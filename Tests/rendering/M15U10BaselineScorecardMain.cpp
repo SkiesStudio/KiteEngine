@@ -35,6 +35,7 @@
 #include <map>
 #include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -661,7 +662,7 @@ namespace {
         return targets;
     }
 
-    bool VerifyTextureHasFiniteRenderedPixels(RHITexture* tex) {
+    bool VerifyNonBlackOutput(RHITexture* tex) {
         if (!tex || !tex->IsValid()) return false;
         const auto pixels = RenderTests::ReadTexture(*tex);
         if (pixels.size() != static_cast<size_t>(tex->GetWidth()) * tex->GetHeight() * 4u) return false;
@@ -840,7 +841,7 @@ namespace {
             cycleFinalVram = vram;
         }
         RENDER_CHECK(device.WaitIdle(), "WaitIdle after resize/minimize/restore cycles");
-        RENDER_CHECK(VerifyTextureHasFiniteRenderedPixels(service.GetDefaultMainColorTarget()),
+        RENDER_CHECK(VerifyNonBlackOutput(service.GetDefaultMainColorTarget()),
                      "Restored main view contains finite rendered geometry pixels");
         std::cout << "[PASS] M15-U10-12.1 resize/minimize/restore (4 cycles x 7 states, cycle1VRAM="
                   << (cycle1Vram / (1024.0 * 1024.0)) << " MiB, cycle4VRAM="
@@ -945,7 +946,7 @@ namespace {
                                                service.GetDefaultMainColorTarget()->GetNative()) == RHIPresentOutcome::Presented,
                          "Epoch 2 swapchain presentation succeeds");
         }
-        RENDER_CHECK(VerifyTextureHasFiniteRenderedPixels(service.GetDefaultMainColorTarget()),
+        RENDER_CHECK(VerifyNonBlackOutput(service.GetDefaultMainColorTarget()),
                      "Epoch 2 color output contains finite rendered pixels");
 
         presenter.Shutdown();
@@ -1072,8 +1073,8 @@ namespace {
         }
 
         RENDER_CHECK(device.WaitIdle(), "WaitIdle at end of soak");
-        RENDER_CHECK(VerifyTextureHasFiniteRenderedPixels(service.GetDefaultMainColorTarget()),
-                     "Final soak frame retains finite rendered pixels");
+        RENDER_CHECK(VerifyNonBlackOutput(service.GetDefaultMainColorTarget()),
+                     "Final soak frame retains non-black SDR output");
 
         outResult.PresentCount = presenter.GetPresentCount();
         outResult.TotalFrameWallMs = Summarize(std::move(wallFrameMs));
@@ -1153,7 +1154,7 @@ namespace {
         out.DrawCalls = renderer.GetDrawCallCount();
         out.RenderedEntities = renderer.GetRenderedEntityCount();
 
-        if (!VerifyTextureHasFiniteRenderedPixels(colorTarget)) {
+        if (!VerifyNonBlackOutput(colorTarget)) {
             std::cerr << "[BENCH FAIL] Frame 0 readback verification produced empty/black image on " << presetName << "\n";
             return false;
         }
@@ -1172,15 +1173,17 @@ namespace {
         out.ViewInventory = InspectViewTargets(*targets);
 
         // Warm-up remaining frames (note Frame 0 already consumed 1 frame)
-        RHICompletionToken prevToken = renderer.GetLastCompletion();
-        bool capturedFrame0Gpu = false;
+        const RHICompletionToken frame0Token = renderer.GetLastCompletion();
+        RHICompletionToken prevToken = frame0Token;
         for (uint32_t w = 1; w < warmupFrames; ++w) {
             RENDER_CHECK(device.WaitForCompletion(prevToken), "Wait during warmup");
             renderer.RenderWorldView(world, spec.Camera, colorTarget, depthTarget, effective, nullptr, targets, false, RenderViewKind::Main, 1.0f / 60.0f);
             if (!renderer.WasLastRenderSuccessful()) return false;
-            if (!capturedFrame0Gpu && renderer.GetLastGPUTimingFrame().Validity == DiagnosticValidity::Valid) {
-                out.Frame0GPUMs = renderer.GetLastGPUTimingFrame().Milliseconds;
-                capturedFrame0Gpu = true;
+            if (w == 1) {
+                const auto& timing = renderer.GetLastGPUTimingFrame();
+                RENDER_CHECK(timing.Completion == frame0Token && timing.Validity == DiagnosticValidity::Valid,
+                    "First-use GPU timing belongs to frame 0's completed submission");
+                out.Frame0GPUMs = timing.Milliseconds;
             }
             prevToken = renderer.GetLastCompletion();
         }
@@ -1203,24 +1206,35 @@ namespace {
         geometrySamples.reserve(measuredFrames);
         postSamples.reserve(measuredFrames);
 
-        auto ingestLastGpuFrame = [&](const RHISceneRenderer::GPUTimingFrame& gf) {
-            if (gf.Validity != DiagnosticValidity::Valid) return;
+        auto ingestLastGpuFrame = [&](RHICompletionToken expected) {
+            const auto& gf = renderer.GetLastGPUTimingFrame();
+            if (gf.Completion != expected || gf.Validity != DiagnosticValidity::Valid) return;
             ++out.ValidGPUTimestampFrames;
             gpuSamples.push_back(gf.Milliseconds);
             double lightSum = 0.0;
             double geomSum = 0.0;
             double postSum = 0.0;
+            bool lightingValid = true;
+            bool geometryValid = true;
+            bool postValid = true;
             for (const auto& p : gf.Passes) {
-                if (p.Validity != DiagnosticValidity::Valid) continue;
-                passAccum[p.Name].GPUMs.push_back(p.Milliseconds);
                 const auto cat = ClassifyPass(p.Name);
-                if (IsLightingSubsetCategory(cat)) lightSum += p.Milliseconds;
-                else if (cat == PassCategory::GeometryAndOpaque) geomSum += p.Milliseconds;
-                else if (cat == PassCategory::PostProcess) postSum += p.Milliseconds;
+                const bool valid = p.Validity == DiagnosticValidity::Valid;
+                if (valid) passAccum[p.Name].GPUMs.push_back(p.Milliseconds);
+                if (IsLightingSubsetCategory(cat)) {
+                    lightingValid &= valid;
+                    lightSum += p.Milliseconds;
+                } else if (cat == PassCategory::GeometryAndOpaque) {
+                    geometryValid &= valid;
+                    geomSum += p.Milliseconds;
+                } else if (cat == PassCategory::PostProcess) {
+                    postValid &= valid;
+                    postSum += p.Milliseconds;
+                }
             }
-            lightingSubsetSamples.push_back(lightSum);
-            geometrySamples.push_back(geomSum);
-            postSamples.push_back(postSum);
+            if (lightingValid) lightingSubsetSamples.push_back(lightSum);
+            if (geometryValid) geometrySamples.push_back(geomSum);
+            if (postValid) postSamples.push_back(postSum);
         };
 
         for (uint32_t i = 0; i < measuredFrames; ++i) {
@@ -1241,7 +1255,7 @@ namespace {
 
             // ConsumeReadyGPUTimestamps at the start of frame i harvested frame i-1's timestamps
             if (i > 0) {
-                ingestLastGpuFrame(renderer.GetLastGPUTimingFrame());
+                ingestLastGpuFrame(prevToken);
             }
 
             prevToken = renderer.GetLastCompletion();
@@ -1256,7 +1270,8 @@ namespace {
         // Flush final measured frame's GPU timestamp slot
         RENDER_CHECK(device.WaitForCompletion(prevToken), "Wait for final measured frame");
         renderer.RenderWorldView(world, spec.Camera, colorTarget, depthTarget, effective, nullptr, targets, false, RenderViewKind::Main, 1.0f / 60.0f);
-        ingestLastGpuFrame(renderer.GetLastGPUTimingFrame());
+        RENDER_CHECK(renderer.WasLastRenderSuccessful(), "Timestamp flush frame submitted");
+        ingestLastGpuFrame(prevToken);
         RENDER_CHECK(device.WaitForCompletion(renderer.GetLastCompletion()), "Drain final flush frame");
 
         out.VRAMPeakBytes = vramPeak;
@@ -1275,6 +1290,9 @@ namespace {
 
         RENDER_CHECK(out.ValidGPUTimestampFrames == measuredFrames,
                      "Every measured frame yielded valid GPU timestamps");
+        RENDER_CHECK(out.GPULightingSubset.Count == measuredFrames &&
+                     out.GPUGeometryAndOpaque.Count == measuredFrames && out.GPUPostProcess.Count == measuredFrames,
+                     "Every measured frame yielded valid timestamps for each recorded lighting, geometry and post pass");
 
         std::cout << std::fixed << std::setprecision(3)
                   << "[BENCH] " << out.Backend << " | " << out.Preset << " @ " << width << "x" << height
@@ -1441,6 +1459,15 @@ namespace {
 
     CliOptions ParseArgs(int argc, char** argv) {
         CliOptions opt;
+        const auto frameCount = [](const std::string& value) {
+            size_t consumed = 0;
+            const auto count = std::stoul(value, &consumed);
+            if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos ||
+                consumed != value.size() || count > UINT32_MAX) {
+                throw std::invalid_argument("invalid frame count: " + value);
+            }
+            return static_cast<uint32_t>(count);
+        };
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
             auto split = [&](std::string_view prefix, std::string& dst) -> bool {
@@ -1455,27 +1482,51 @@ namespace {
             if (split("--backend=", opt.Backend)) continue;
             if (split("--res=", opt.Res)) continue;
             if (split("--preset=", opt.Preset)) continue;
-            if (split("--warmup=", val)) { opt.Warmup = static_cast<uint32_t>(std::stoul(val)); continue; }
-            if (split("--frames=", val)) { opt.Frames = static_cast<uint32_t>(std::stoul(val)); continue; }
+            if (split("--warmup=", val)) { opt.Warmup = frameCount(val); continue; }
+            if (split("--frames=", val)) { opt.Frames = frameCount(val); continue; }
             if (arg == "--validate") { opt.Validate = true; continue; }
             if (split("--json-out=", opt.JsonOut)) continue;
             if (split("--scene-out=", opt.SceneOut)) continue;
             if (arg == "dx12" || arg == "vulkan") { opt.Backend = arg; continue; }
             if (arg == "lifecycle" || arg == "soak" || arg == "benchmark" || arg == "export-scene" || arg == "all") {
                 opt.Mode = arg;
+                continue;
             }
+            throw std::invalid_argument("unknown argument: " + arg);
         }
+        if (opt.Backend != "dx12" && opt.Backend != "vulkan")
+            throw std::invalid_argument("unknown backend: " + opt.Backend);
+        if (opt.Mode != "lifecycle" && opt.Mode != "benchmark" && opt.Mode != "soak" &&
+            opt.Mode != "export-scene" && opt.Mode != "all")
+            throw std::invalid_argument("unknown mode: " + opt.Mode);
+        if (opt.Res != "1080p" && opt.Res != "1440p" && opt.Res != "all")
+            throw std::invalid_argument("unknown resolution: " + opt.Res);
+        if (opt.Preset != "all" && opt.Preset != "UltraDDGI") {
+            RenderQualityPreset preset;
+            if (!ParseRenderQualityPreset(opt.Preset, preset) || preset == RenderQualityPreset::Custom)
+                throw std::invalid_argument("unknown benchmark preset: " + opt.Preset);
+            opt.Preset = RenderQualityPresetName(preset);
+        }
+        if (opt.Warmup < 2 || opt.Frames == 0 || opt.Frames > UINT32_MAX - opt.Warmup)
+            throw std::invalid_argument("need two warm-up frames, at least one measured frame, and a representable total");
         return opt;
     }
 
 } // namespace
 
 int main(int argc, char** argv) {
+    CliOptions opt;
+    try {
+        opt = ParseArgs(argc, argv);
+    } catch (const std::exception& e) {
+        std::cerr << "[U10 SCORECARD ARGUMENT ERROR] " << e.what() << '\n';
+        return 2;
+    }
+
     Axle::RenderTests::ConfigureFailureReporting();
     Log::Init();
     JobSystem::Init(4);
 
-    const CliOptions opt = ParseArgs(argc, argv);
     const RHIType backend = (opt.Backend == "vulkan") ? RHIType::Vulkan : RHIType::Direct3D12;
 
     if (opt.Mode == "export-scene") {
@@ -1515,18 +1566,10 @@ int main(int argc, char** argv) {
                 passed = RHIDevice::IsGraphicsAPIValidationAvailable(backend) && passed;
             }
             if (passed && device.Init(desc) && device.GetBackend() == backend && !device.IsSoftwareAdapter()) {
-                for (const auto& a : device.GetAdapters()) {
-                    if (a.IsDiscreteGPU) {
-                        adapterName = a.Name;
-                        dedicatedVram = a.DedicatedVideoMemory;
-                        break;
-                    }
-                }
-                if (adapterName.empty() && !device.GetAdapters().empty()) {
-                    adapterName = device.GetAdapters().front().Name;
-                    dedicatedVram = device.GetAdapters().front().DedicatedVideoMemory;
-                }
-                timestampHz = device.GetCapabilities().TimestampFrequencyHz;
+                const auto& caps = device.GetCapabilities();
+                adapterName = caps.AdapterName;
+                dedicatedVram = caps.DedicatedVideoMemory;
+                timestampHz = caps.TimestampFrequencyHz;
 
                 passed = RHIMeshRegistry::Get().Init();
                 RHISceneRenderer renderer;
