@@ -23,6 +23,8 @@ namespace Axle {
         mix(settings.EnableToneMapping);
         mix(settings.EnableFXAA);
         mix(settings.EnableGTAO);
+        mix(settings.GTAOSliceCount);
+        mix(settings.GTAOStepCount);
         mix(settings.GTAORadiusPixels);
         mix(settings.GTAOStrength);
         mix(settings.GTAOWorldRadius);
@@ -30,7 +32,9 @@ namespace Axle {
         mix(settings.GTAOPower);
         mix(settings.GTAOMultiBounce);
         mix(settings.EnableContactShadows);
+        mix(settings.ContactShadowSteps);
         mix(settings.EnableSSR);
+        mix(settings.SSRMaxSteps);
         mix(settings.EnablePlanarReflections);
         mix(settings.PlanarReflectionResolutionScale);
         mix(settings.PlanarReflectionStrength);
@@ -48,6 +52,7 @@ namespace Axle {
         mix(settings.FogColor.y);
         mix(settings.FogColor.z);
         mix(settings.EnableDDGI);
+        mix(settings.EnableSubsurfaceScattering);
         mix(settings.EnableBloom);
         mix(settings.EnableAutoExposure);
         mix(settings.EnableTAA);

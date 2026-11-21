@@ -978,8 +978,6 @@ namespace Axle {
         const bool wantsSSS = m_PreviewScene &&
             Axle::SceneRequiresSubsurfacePass(*m_PreviewScene, settings, probeSampleCount);
         settings = BuildEffectivePreviewSettings(isMaterial, wantsSSS);
-        const bool cameraCut = m_PendingHistoryReset;
-        m_PendingHistoryReset = false;
         m_LastEffectiveSettings = settings;
 
         ViewRequest request;
@@ -987,15 +985,24 @@ namespace Axle {
         request.Width = m_ViewportWidth;
         request.Height = m_ViewportHeight;
         request.Camera = camera;
-        request.CameraCut = cameraCut;
+        request.CameraCut = m_PendingHistoryReset;
+        request.DeltaTime = ImGui::GetIO().DeltaTime;
         request.Settings = settings;
         request.Name = "AssetPreview";
+        if (m_EnvironmentMode == PreviewEnvironmentMode::MatchScene && m_HasMatchedSceneLights && m_Scene) {
+            const auto lifetime = m_Scene->GetLifetime();
+            request.ReflectionCaptureSource = RenderWorld::SceneIdentity{
+                m_Scene->GetInstanceId(), lifetime ? lifetime->Epoch.load(std::memory_order_relaxed) : 0};
+        }
 
         const auto authoredFog = m_PreviewScene ? Axle::ExtractVolumetricFog(*m_PreviewScene) : std::nullopt;
         const auto authoredDDGI = m_PreviewScene ? Axle::ExtractDDGIProbeGrid(*m_PreviewScene) : std::nullopt;
         if (RHI::RHIDevice::Get().IsNativeReady() && m_RHIViewport && m_RHIViewport->IsValid()) {
             if (!m_RHIViewport->SetRenderOptions(settings, authoredFog ? &*authoredFog : nullptr,
-                                                 authoredDDGI ? &*authoredDDGI : nullptr, wantsSSS)) return;
+                                                 authoredDDGI ? &*authoredDDGI : nullptr, wantsSSS)) {
+                m_RenderDiagnostic = "Preview target reconfiguration failed";
+                return;
+            }
             request.ColorTarget = m_RHIViewport->GetColorTexture();
             request.DepthTarget = m_RHIViewport->GetDepthTexture();
             request.ViewTargets = m_RHIViewport->GetTargets();
@@ -1005,9 +1012,19 @@ namespace Axle {
 
         const auto result=RenderService::Get().RenderView(*m_PreviewScene, request);
         m_RenderDiagnostic=result.ErrorMessage;
+        if (result.Success) m_PendingHistoryReset = false;
         std::vector<std::string> readiness;
-        if (!m_PreviewScene->ExtensionsReady(readiness)) {
-            for (const auto& error : readiness) { if (!m_RenderDiagnostic.empty()) m_RenderDiagnostic += '\n'; m_RenderDiagnostic += error; }
+        m_PreviewScene->ExtensionsReady(readiness);
+        readiness.insert(readiness.end(), result.Fallbacks.begin(), result.Fallbacks.end());
+        if (m_MatchSceneRenderPolicy && m_HasSceneRenderSettings) {
+            if (m_SceneRenderSettings.EnablePlanarReflections)
+                readiness.emplace_back("Planar reflections require a scene reflector and are disabled in Asset Preview.");
+            if (settings.MSAASamples != m_SceneRenderSettings.MSAASamples)
+                readiness.emplace_back("Asset Preview uses single-sample targets for material refraction or subsurface scattering.");
+        }
+        for (const auto& diagnostic : readiness) {
+            if (!m_RenderDiagnostic.empty()) m_RenderDiagnostic += '\n';
+            m_RenderDiagnostic += diagnostic;
         }
         if (!result.Success) AXLE_CORE_WARN("Asset preview failed: {0}",m_RenderDiagnostic);
     }
@@ -1047,12 +1064,16 @@ namespace Axle {
                 InitRHI(m_ImGuiLayer);
             }
             if (m_RHIViewport && m_RHIViewport->IsValid()) {
-                if ((uint32_t)availW != m_ViewportWidth || (uint32_t)viewportH != m_ViewportHeight) {
-                    m_ViewportWidth = (uint32_t)availW;
-                    m_ViewportHeight = (uint32_t)viewportH;
-                    m_RHIViewport->Resize(m_ViewportWidth, m_ViewportHeight);
+                const auto width = static_cast<uint32_t>(std::max(1.0f, availW));
+                const auto height = static_cast<uint32_t>(viewportH);
+                if ((width == m_RHIViewport->GetWidth() && height == m_RHIViewport->GetHeight()) ||
+                    m_RHIViewport->Resize(width, height)) {
+                    m_ViewportWidth = width;
+                    m_ViewportHeight = height;
+                    RenderPreview(availW, viewportH);
+                } else {
+                    m_RenderDiagnostic = "Preview target resize failed";
                 }
-                RenderPreview(availW, viewportH);
                 uint64_t rhiTexID = m_RHIViewport->GetImTextureID();
                 if (rhiTexID != 0) {
                     glm::vec2 uv0 = m_RHIViewport->GetUV0();
@@ -1230,7 +1251,17 @@ namespace Axle {
                           IM_COL32(210, 210, 210, 255), badgeText.c_str());
         ImGui::SetCursorScreenPos(footer0);
         ImGui::Dummy(ImVec2(availW, footerHeight));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", PathToUtf8(m_CurrentAssetPath.filename()).c_str());
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted(PathToUtf8(m_CurrentAssetPath.filename()).c_str());
+            if (!m_RenderDiagnostic.empty()) {
+                ImGui::Separator();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
+                ImGui::TextUnformatted(m_RenderDiagnostic.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::EndTooltip();
+        }
 
         if (m_IsViewportHovered) {
             // Zoom scales the object, leaving the camera and lights fixed.

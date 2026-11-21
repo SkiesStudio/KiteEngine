@@ -147,6 +147,9 @@ namespace Axle {
 
         const ViewContextInput& GetInput() const { return m_Input; }
         std::shared_ptr<RHI::RHIViewTargets> GetTargets() const { return m_Input.Targets; }
+        bool ReferencesTargets(const RHI::RHIViewTargets* targets) const {
+            return targets && m_TargetIdentity.lock().get() == targets;
+        }
         uint64_t GetDeviceEpoch() const { return m_DeviceEpoch; }
 
         FroxelHistoryFrame GetFroxelHistory() const;

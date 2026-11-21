@@ -123,6 +123,8 @@ namespace Axle {
             resolved.EnableToneMapping = false;
             resolved.EnableBloom = false;
             resolved.EnableAutoExposure = false;
+            resolved.EnableSSR = false;
+            resolved.EnablePlanarReflections = false;
             resolved.EnableVolumetricFog = false;
             resolved.EnableSubsurfaceScattering = false;
         }
@@ -142,7 +144,18 @@ namespace Axle {
             resolved.EnablePlanarReflections = false;
             resolved.EnableSubsurfaceScattering = false;
         }
-        if (resolved.EnableTAA && resolved.MSAASamples == 1 && resolved.EnableFXAA) {
+        if (resolved.MSAASamples > 1) {
+            resolved.EnableGTAO = false;
+            resolved.EnableContactShadows = false;
+            resolved.EnableSSR = false;
+            resolved.HiZVisualizationLevel = -1;
+            resolved.EnablePlanarReflections = false;
+            resolved.EnableVolumetricFog = false;
+            resolved.EnableDDGI = false;
+            resolved.EnableSubsurfaceScattering = false;
+            resolved.EnableTAA = false;
+        }
+        if (resolved.EnableTAA) {
             resolved.EnableFXAA = false;
         }
         return resolved;
@@ -159,43 +172,50 @@ namespace Axle {
         if (authored.EnableToneMapping && !resolved.EnableToneMapping) reasons.push_back("tone_mapping_disabled:sdr_output");
         if (authored.EnableBloom && !resolved.EnableBloom) reasons.push_back("bloom_disabled:compute_or_hdr_unavailable");
         if (authored.EnableAutoExposure && !resolved.EnableAutoExposure) reasons.push_back("auto_exposure_disabled:compute_or_hdr_unavailable");
-        if (authored.EnableTAA && !resolved.EnableTAA) reasons.push_back("taa_disabled:compatibility_backend");
+        const bool multisampled = resolved.MSAASamples > 1;
+        const bool hasScreenCompute = Supports(BackendFeature::Compute) && Supports(BackendFeature::StorageTextures);
+        const bool hasHDR = Supports(BackendFeature::HDRFormats);
+        if (authored.EnableTAA && !resolved.EnableTAA) {
+            reasons.push_back(multisampled ? "taa_motion_vectors_disabled:msaa_requires_single_sample" :
+                                             "taa_disabled:compatibility_backend");
+        }
         if (authored.EnableFXAA && !resolved.EnableFXAA) {
             reasons.push_back(resolved.EnableTAA
                 ? "fxaa_suppressed_by_taa: mutual_exclusion_prevents_silent_stacking"
                 : "fxaa_disabled:backend_unsupported");
         }
-        if (authored.EnableGTAO && !resolved.EnableGTAO) reasons.push_back("gtao_disabled:compute_or_storage_unavailable");
-        if (authored.EnableContactShadows && !resolved.EnableContactShadows) reasons.push_back("contact_shadows_disabled:compute_or_storage_unavailable");
-        if (authored.EnableSSR && !resolved.EnableSSR) reasons.push_back("ssr_disabled:compute_or_storage_unavailable");
-        if (authored.EnablePlanarReflections && !resolved.EnablePlanarReflections) reasons.push_back("planar_reflections_disabled:compatibility_backend");
+        if (authored.EnableGTAO && !resolved.EnableGTAO)
+            reasons.push_back(hasScreenCompute ? "gtao_disabled:msaa_requires_single_sample" :
+                                                 "gtao_disabled:compute_or_storage_unavailable");
+        if (authored.EnableContactShadows && !resolved.EnableContactShadows)
+            reasons.push_back(hasScreenCompute ? "contact_shadows_disabled:msaa_requires_single_sample" :
+                                                 "contact_shadows_disabled:compute_or_storage_unavailable");
+        if (multisampled && ((authored.EnableSSR && hasScreenCompute && hasHDR) ||
+                            (authored.EnablePlanarReflections && hasHDR)))
+            reasons.push_back("screen_reflections_disabled:msaa_requires_single_sample");
+        if (authored.EnableSSR && !resolved.EnableSSR) {
+            if (!hasScreenCompute) reasons.push_back("ssr_disabled:compute_or_storage_unavailable");
+            else if (!hasHDR) reasons.push_back("ssr_disabled:linear_hdr_unavailable");
+        }
+        if (authored.EnablePlanarReflections && !resolved.EnablePlanarReflections && !hasHDR)
+            reasons.push_back(m_QualityTier == BackendQualityTier::Compatibility
+                ? "planar_reflections_disabled:compatibility_backend" :
+                  "planar_reflections_disabled:linear_hdr_unavailable");
         if (authored.HiZVisualizationLevel >= 0 && resolved.HiZVisualizationLevel < 0)
-            reasons.push_back("hiz_visualization_disabled:compute_or_storage_unavailable");
+            reasons.push_back(hasScreenCompute ? "hiz_visualization_disabled:msaa_requires_single_sample" :
+                                                 "hiz_visualization_disabled:compute_or_storage_unavailable");
         if (authored.EnableVolumetricFog && !resolved.EnableVolumetricFog)
-            reasons.push_back(Supports(BackendFeature::HDRFormats) ? "volumetric_fog_disabled:compute_or_storage_unavailable" :
-                "volumetric_fog_disabled:linear_hdr_unavailable");
-        if (authored.EnableDDGI && !resolved.EnableDDGI) reasons.push_back("ddgi_disabled:compute_or_storage_unavailable");
+            reasons.push_back(!hasHDR ? "volumetric_fog_disabled:linear_hdr_unavailable" :
+                (hasScreenCompute ? "volumetric_fog_disabled:msaa_requires_single_sample" :
+                                    "volumetric_fog_disabled:compute_or_storage_unavailable"));
+        if (authored.EnableDDGI && !resolved.EnableDDGI)
+            reasons.push_back(hasScreenCompute ? "ddgi_disabled:msaa_requires_single_sample" :
+                                                 "ddgi_disabled:compute_or_storage_unavailable");
         if (authored.EnableSubsurfaceScattering && !resolved.EnableSubsurfaceScattering) {
             reasons.push_back(m_QualityTier == BackendQualityTier::Compatibility
                 ? "subsurface_scattering_disabled:compatibility_backend"
-                : "subsurface_scattering_disabled:hdr_unavailable");
-        }
-        if (resolved.MSAASamples > 1) {
-            if (resolved.EnableSubsurfaceScattering) {
-                reasons.push_back("subsurface_scattering_disabled:msaa_requires_single_sample");
-            }
-            if (resolved.EnableSSR || resolved.EnablePlanarReflections) {
-                reasons.push_back("screen_reflections_disabled:msaa_requires_single_sample");
-            }
-            if (resolved.EnableVolumetricFog) {
-                reasons.push_back("volumetric_fog_disabled:msaa_requires_single_sample");
-            }
-            if (resolved.EnableDDGI) {
-                reasons.push_back("ddgi_disabled:msaa_requires_single_sample");
-            }
-            if (resolved.EnableTAA) {
-                reasons.push_back("taa_motion_vectors_disabled:msaa_requires_single_sample");
-            }
+                : (hasHDR ? "subsurface_scattering_disabled:msaa_requires_single_sample" :
+                            "subsurface_scattering_disabled:hdr_unavailable"));
         }
         return reasons;
     }
@@ -226,10 +246,10 @@ namespace Axle {
         if (usesSubsurface) {
             if (isCompat || !hasNative) {
                 diagnostics.push_back("Separable subsurface scattering requires Direct3D 12 or Vulkan; compatibility path preserves diffuse tint.");
-            } else if (!resolved.EnableSubsurfaceScattering) {
-                diagnostics.push_back("Subsurface scattering pass is disabled in viewport Render FX.");
             } else if (resolved.MSAASamples > 1) {
                 diagnostics.push_back("Subsurface scattering requires single-sample rendering; disabled while viewport MSAA > 1x.");
+            } else if (!resolved.EnableSubsurfaceScattering) {
+                diagnostics.push_back("Subsurface scattering pass is disabled by the view's feature policy.");
             }
         }
         if (usesAbsorptionOrDispersion && (isCompat || !hasNative)) {

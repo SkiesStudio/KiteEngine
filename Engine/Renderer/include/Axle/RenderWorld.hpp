@@ -288,6 +288,7 @@ namespace Axle {
             ViewSceneRevision.reset();
             SceneInstanceID = 0;
             SceneLifetimeEpoch = 0;
+            ReflectionCaptureSource.reset();
             TotalEntities = 0;
         }
 
@@ -325,6 +326,12 @@ namespace Axle {
         uint64_t SceneRevision = 0;
         uint64_t SceneInstanceID = 0;
         uint64_t SceneLifetimeEpoch = 0;
+        struct SceneIdentity {
+            uint64_t Instance = 0;
+            uint64_t LifetimeEpoch = 0;
+        };
+        // A scene-matched product view can sample the source scene's published probe cubemaps.
+        std::optional<SceneIdentity> ReflectionCaptureSource;
         uint32_t TotalEntities = 0;
         // Extracted scenes keep view resets tied to structural edits, separate from pose publication.
         std::optional<uint64_t> ViewSceneRevision;

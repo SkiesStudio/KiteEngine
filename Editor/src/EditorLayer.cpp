@@ -1535,6 +1535,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     renderSettings.ShowPhysicsDebug = m_ShowPhysicsDebug;
     renderSettings.PhysicsDrawSettings = m_PhysicsDrawSettings;
     m_LastRenderSettings = renderSettings;
+    m_LastMainViewFallbacks.clear();
     m_SceneHierarchyPanel.SetActiveRenderSettings(renderSettings);
     m_AssetPreviewPanel.SetSceneRenderSettings(renderSettings);
 
@@ -1618,6 +1619,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         request.ViewTargets = m_RHIViewport->GetTargets();
     } else request.GLTargetFBO = m_Framebuffer;
     const auto result = Axle::RenderService::Get().RenderView(*m_Scene, request);
+    m_LastMainViewFallbacks = result.Fallbacks;
     if (!result.Success) {
         ++m_FailedViewCount;
         AXLE_ERROR("Editor view failed: {0}", result.ErrorMessage);
@@ -1631,12 +1633,12 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
 
 bool EditorLayer::IsViewportFogEnabled() const {
     if (m_ViewportFogOverride.has_value()) return *m_ViewportFogOverride;
-    return m_Scene && Axle::ExtractVolumetricFog(*m_Scene).has_value();
+    return m_EnableSceneFog && m_Scene && Axle::ExtractVolumetricFog(*m_Scene).has_value();
 }
 
 bool EditorLayer::IsViewportDDGIEnabled() const {
     if (m_ViewportDDGIOverride.has_value()) return *m_ViewportDDGIOverride;
-    return m_Scene && Axle::ExtractDDGIProbeGrid(*m_Scene).has_value();
+    return m_EnableSceneDDGI && m_Scene && Axle::ExtractDDGIProbeGrid(*m_Scene).has_value();
 }
 
 void EditorLayer::RenderToolbar() {
@@ -2124,7 +2126,7 @@ void EditorLayer::RenderToolbar() {
                     ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
                     : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
                 auto fallbacks = policy.CollectFallbacks(m_LastRenderSettings);
-                for (const auto& extra : Axle::RenderService::Get().GetLastRenderResult().Fallbacks) {
+                for (const auto& extra : m_LastMainViewFallbacks) {
                     if (std::find(fallbacks.begin(), fallbacks.end(), extra) == fallbacks.end()) {
                         fallbacks.push_back(extra);
                     }
@@ -3952,6 +3954,8 @@ Axle::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() cons
     ps.EnableContactShadows = m_EnableContactShadows;
     ps.EnableBloom = m_EnableBloom;
     ps.EnableSubsurfaceScattering = m_EnableSubsurfaceScattering;
+    ps.EnableVolumetricFog = m_EnableSceneFog;
+    ps.EnableDDGI = m_EnableSceneDDGI;
     ps.FogOverride = m_ViewportFogOverride.has_value() ? (*m_ViewportFogOverride ? 1 : 0) : -1;
     ps.FogQuality = m_FogQuality;
     ps.QualityPreset = m_QualityPreset;
@@ -3999,6 +4003,8 @@ void EditorLayer::ApplyProjectRenderSettingsToEditor() {
     m_EnableContactShadows = ps.EnableContactShadows;
     m_EnableBloom = ps.EnableBloom;
     m_EnableSubsurfaceScattering = ps.EnableSubsurfaceScattering;
+    m_EnableSceneFog = ps.EnableVolumetricFog;
+    m_EnableSceneDDGI = ps.EnableDDGI;
     if (ps.FogOverride < 0) m_ViewportFogOverride.reset();
     else m_ViewportFogOverride = (ps.FogOverride != 0);
     m_FogQuality = ps.FogQuality;
@@ -4059,6 +4065,8 @@ void EditorLayer::ResetRenderFXDefaults() {
     m_EnableContactShadows = defaults.EnableContactShadows;
     m_EnableBloom = defaults.EnableBloom;
     m_EnableSubsurfaceScattering = defaults.EnableSubsurfaceScattering;
+    m_EnableSceneFog = defaults.EnableVolumetricFog;
+    m_EnableSceneDDGI = defaults.EnableDDGI;
     m_ViewportFogOverride.reset();
     m_FogQuality = defaults.FogQuality;
     m_QualityPreset = defaults.QualityPreset;
@@ -4430,7 +4438,7 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
             m_ReflectionCaptureMaxProbesPerFrame = static_cast<int>(s.ReflectionCaptureMaxProbesPerFrame);
             m_ReflectionCaptureMaxFacesPerFrame = static_cast<int>(s.ReflectionCaptureMaxFacesPerFrame);
             m_ReflectionCaptureCacheBudgetMB = static_cast<int>(s.ReflectionCaptureCacheBudgetBytes / (1024ull * 1024ull));
-            if (preset != Axle::RenderQualityPreset::Ultra) m_ViewportDDGIOverride.reset();
+            m_ViewportDDGIOverride = s.EnableDDGI;
         } else {
             m_QualityPreset = 4;
         }

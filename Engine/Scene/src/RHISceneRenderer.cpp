@@ -838,7 +838,6 @@ namespace Axle {
         m_PlanarRenderSucceeded = false;
         m_PlanarSession = {};
         m_PlanarScratchViewTargets.reset();
-        m_LastPlanarCaptureResult = {};
         m_PlanarApplyPipelineSDR = nullptr;
         m_PlanarApplyPipelineHDR = nullptr;
         m_PlanarApplyPipelineLayout.Shutdown();
@@ -850,16 +849,10 @@ namespace Axle {
         m_PlanarSampler.Shutdown();
         m_PlanarPublishScratchColor.Shutdown();
         m_PlanarPublishScratchDepth.Shutdown();
-        m_PublishedPlanarCaptures.clear();
-        m_PlanarStatuses.clear();
-        m_RequestedManualPlanarCaptures.clear();
-        m_ForcedInvalidatedPlanar.clear();
-        m_FailedPlanarCaptureRevisions.clear();
+        m_PlanarViewCache = &m_MainPlanarCache;
+        m_MainPlanarCache = {};
+        for (auto& cache : m_SecondaryPlanarCaches) cache = {};
         m_NextPlanarGenerationID = 1;
-        m_ActivePlanarSceneInstanceID = 0;
-        m_ActivePlanarSceneLifetimeEpoch = 0;
-        m_PlanarCacheStats = {};
-        m_ActivePlanarResolve = {};
         if (m_CaptureLastCompletion) {
             if (m_Device && m_CaptureLastCompletion.Epoch == m_Device->GetEpoch()) {
                 m_Device->WaitForCompletion(m_CaptureLastCompletion);
@@ -868,24 +861,14 @@ namespace Axle {
         }
         m_CaptureRenderSucceeded = false;
         m_CaptureSession = {};
-        m_DynamicProbeCaptures.clear();
-        m_PendingDynamicCaptures.clear();
-        m_DynamicProbeStatuses.clear();
-        m_RequestedManualCaptures.clear();
-        m_ForcedInvalidatedProbes.clear();
+        m_DynamicViewCache = &m_MainDynamicCache;
+        m_MainDynamicCache = {};
+        for (auto& cache : m_SecondaryDynamicCaches) cache = {};
         m_DynamicCaptureTextures.clear();
-        m_FailedDynamicCaptureRevisions.clear();
-        m_LastDynamicCaptureResult = {};
         m_CaptureLRUClock = 0;
-        m_DynamicCaptureEvictionCount = 0;
         m_DynamicCaptureBudgetOverrideBytes = 0;
-        m_LastDynamicCaptureBudgetBytes = 64ull * 1024ull * 1024ull;
         m_HasDynamicCaptureBudgetOverride = false;
         m_ScheduledReflectionProbeKeys.clear();
-        m_ActiveDynamicSceneInstanceID = 0;
-        m_ActiveDynamicSceneLifetimeEpoch = 0;
-        m_LastScheduledProbes = 0;
-        m_LastScheduledFaces = 0;
         if (m_CaptureTargets) {
             m_CaptureTargets->Reset();
             m_CaptureTargets.reset();
@@ -1020,7 +1003,8 @@ namespace Axle {
         m_ToneMappingDescriptorPool.Shutdown();
         m_ToneMappingSampler.Shutdown();
         m_IntermediateHDRTarget = nullptr;
-        m_ActiveViewTargets.reset(); m_ImplicitViewTargets.reset(); m_ImplicitViewColor = {};
+        m_ActiveViewTargets.reset();
+        for (auto& implicit : m_ImplicitViews) implicit = {};
 
         m_Pipeline = nullptr;
         m_PipelineHDR = nullptr;
@@ -1076,7 +1060,7 @@ namespace Axle {
             slot.Readback.Shutdown();
             if (slot.Pool && m_Device && m_Device->GetNRICore().DestroyQueryPool)
                 m_Device->GetNRICore().DestroyQueryPool(slot.Pool);
-            slot.Pool = nullptr; slot.Pending = false; slot.Completion = {};
+            slot.Pool = nullptr; slot.Pending = false; slot.Completion = {}; slot.Context = nullptr;
             slot.PassNames.clear(); slot.QueryCount = 0;
         }
         m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
@@ -1087,6 +1071,9 @@ namespace Axle {
         m_PlanarViewContext.Shutdown();
         m_CaptureViewContext.Shutdown();
         m_ViewContext.Shutdown();
+        for (auto& context : m_SecondaryViewContexts) context.Shutdown();
+        m_ProductViewContext = &m_ViewContext;
+        m_LastProductViewCompletion = {};
         m_Device = nullptr;
         m_Initialized = false;
     }
@@ -4121,7 +4108,8 @@ namespace Axle {
         return out;
     }
 
-    ReflectionPublication RHISceneRenderer::PrepareReflectionProbe(const ReflectionFrame& reflectionFrame) {
+    ReflectionPublication RHISceneRenderer::PrepareReflectionProbe(
+        const ReflectionFrame& reflectionFrame, const RenderWorld& world) {
         m_ActiveReflectionProbePrefilter.reset();
         m_ActiveReflectionProbePrefilters.fill({});
         m_ActiveReflectionProbes.fill({});
@@ -4149,6 +4137,10 @@ namespace Axle {
         ReflectionPublication publication;
         publication.ProbePublications.resize(candidates.size());
         const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
+        const auto& probeSource = world.ReflectionCaptureSource;
+        const bool canReadDynamicProbes = !probeSource ||
+            (probeSource->Instance != 0 && probeSource->Instance == m_DynamicViewCache->SceneInstanceID &&
+             probeSource->LifetimeEpoch == m_DynamicViewCache->SceneLifetimeEpoch);
         bool primarySet = false;
         uint32_t readyCount = 0;
         size_t attemptedCount = 0;
@@ -4160,24 +4152,28 @@ namespace Axle {
             std::shared_ptr<RHITexture> resolvedTexture;
 
             if (cand.DynamicCapture && cand.CubemapPath.empty()) {
+                if (!canReadDynamicProbes) {
+                    entryPub.Diagnostic = "dynamic_probe_unavailable: no published capture for this view's scene";
+                    continue;
+                }
                 const std::string probeKey = ResolveDynamicProbeKey(cand);
                 std::shared_ptr<DynamicReflectionProbeGeneration> dynamicProbe;
-                if (const auto probeIt = m_DynamicProbeCaptures.find(probeKey);
-                    probeIt != m_DynamicProbeCaptures.end() &&
+                if (const auto probeIt = m_DynamicViewCache->Captures.find(probeKey);
+                    probeIt != m_DynamicViewCache->Captures.end() &&
                     probeIt->second &&
                     probeIt->second->IsValidForDevice(currentEpoch)) {
                     dynamicProbe = probeIt->second;
                 }
 
-                if (const auto statusIt = m_DynamicProbeStatuses.find(probeKey);
-                    statusIt != m_DynamicProbeStatuses.end()) {
+                if (const auto statusIt = m_DynamicViewCache->Statuses.find(probeKey);
+                    statusIt != m_DynamicViewCache->Statuses.end()) {
                     entryPub.CapturePending = statusIt->second.Pending;
                     entryPub.CaptureStale = statusIt->second.Stale;
                     entryPub.CaptureFailed = statusIt->second.Failed;
                     entryPub.CaptureCompletedFaces = statusIt->second.CompletedFaces;
                     entryPub.CaptureTotalFaces = statusIt->second.TotalFaces;
                     entryPub.Diagnostic = statusIt->second.LastDiagnostic;
-                    if (dynamicProbe) {
+                    if (dynamicProbe && !probeSource) {
                         statusIt->second.LastUsedSequence = dynamicProbe->LastUsedSequence;
                     }
                 } else {
@@ -4195,9 +4191,9 @@ namespace Axle {
                         entryPub.Diagnostic.clear();
                     }
                 } else if (entryPub.Diagnostic.empty()) {
-                    entryPub.Diagnostic = m_LastDynamicCaptureResult.Diagnostic.empty()
+                    entryPub.Diagnostic = m_DynamicViewCache->LastResult.Diagnostic.empty()
                         ? "dynamic probe cubemap not captured"
-                        : m_LastDynamicCaptureResult.Diagnostic;
+                        : m_DynamicViewCache->LastResult.Diagnostic;
                 }
             } else if (!cand.CubemapPath.empty()) {
                 const std::string path = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(cand.CubemapPath)).lexically_normal());
@@ -4264,11 +4260,13 @@ namespace Axle {
             candidates = std::move(chosen);
             publication.ProbePublications = std::move(receipts);
         }
-        for (size_t i = candidates.size(); i > 0; --i) {
-            if (!publication.ProbePublications[i - 1].Ready) continue;
-            const auto it = m_DynamicProbeCaptures.find(ResolveDynamicProbeKey(candidates[i - 1]));
-            if (it != m_DynamicProbeCaptures.end() && it->second)
-                it->second->LastUsedSequence = ++m_CaptureLRUClock;
+        if (!probeSource) {
+            for (size_t i = candidates.size(); i > 0; --i) {
+                if (!publication.ProbePublications[i - 1].Ready) continue;
+                const auto it = m_DynamicViewCache->Captures.find(ResolveDynamicProbeKey(candidates[i - 1]));
+                if (it != m_DynamicViewCache->Captures.end() && it->second)
+                    it->second->LastUsedSequence = ++m_CaptureLRUClock;
+            }
         }
 
         for (size_t i = 0; i < candidates.size(); ++i) {
@@ -4278,8 +4276,8 @@ namespace Axle {
 
             std::shared_ptr<RHITexture> resolvedTexture;
             if (cand.DynamicCapture && cand.CubemapPath.empty()) {
-                const auto probeIt = m_DynamicProbeCaptures.find(ResolveDynamicProbeKey(cand));
-                if (probeIt != m_DynamicProbeCaptures.end() && probeIt->second &&
+                const auto probeIt = m_DynamicViewCache->Captures.find(ResolveDynamicProbeKey(cand));
+                if (probeIt != m_DynamicViewCache->Captures.end() && probeIt->second &&
                     probeIt->second->IsValidForDevice(currentEpoch)) {
                     resolvedTexture = probeIt->second->Cubemap;
                 }
@@ -4613,9 +4611,9 @@ namespace Axle {
     }
 
     void RHISceneRenderer::RequestDynamicReflectionCapture(const std::string& probeKey) {
-        m_RequestedManualCaptures[probeKey] = true;
-        m_FailedDynamicCaptureRevisions.erase(probeKey);
-        if (auto it = m_DynamicProbeStatuses.find(probeKey); it != m_DynamicProbeStatuses.end()) {
+        m_DynamicViewCache->ManualRequests[probeKey] = true;
+        m_DynamicViewCache->FailedRevisions.erase(probeKey);
+        if (auto it = m_DynamicViewCache->Statuses.find(probeKey); it != m_DynamicViewCache->Statuses.end()) {
             it->second.ManualRefreshRequired = false;
             it->second.Failed = false;
             it->second.Pending = true;
@@ -4633,10 +4631,10 @@ namespace Axle {
     }
 
     void RHISceneRenderer::InvalidateDynamicReflectionProbe(const std::string& probeKey, const std::string& reason) {
-        m_ForcedInvalidatedProbes[probeKey] = reason.empty() ? std::string("manual_invalidation") : reason;
-        m_FailedDynamicCaptureRevisions.erase(probeKey);
-        m_PendingDynamicCaptures.erase(probeKey);
-        if (auto it = m_DynamicProbeStatuses.find(probeKey); it != m_DynamicProbeStatuses.end()) {
+        m_DynamicViewCache->Invalidations[probeKey] = reason.empty() ? std::string("manual_invalidation") : reason;
+        m_DynamicViewCache->FailedRevisions.erase(probeKey);
+        m_DynamicViewCache->Pending.erase(probeKey);
+        if (auto it = m_DynamicViewCache->Statuses.find(probeKey); it != m_DynamicViewCache->Statuses.end()) {
             it->second.Stale = true;
             it->second.Pending = false;
             it->second.CompletedFaces = 0;
@@ -4657,8 +4655,8 @@ namespace Axle {
 
     std::shared_ptr<const DynamicReflectionProbeGeneration> RHISceneRenderer::GetDynamicReflectionProbe(
         const std::string& probeKey) const {
-        const auto it = m_DynamicProbeCaptures.find(probeKey);
-        if (it == m_DynamicProbeCaptures.end() || !it->second) {
+        const auto it = m_DynamicViewCache->Captures.find(probeKey);
+        if (it == m_DynamicViewCache->Captures.end() || !it->second) {
             return nullptr;
         }
         const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0;
@@ -4675,8 +4673,8 @@ namespace Axle {
 
     std::optional<DynamicReflectionProbeStatus> RHISceneRenderer::GetDynamicReflectionProbeStatus(
         const std::string& probeKey) const {
-        const auto it = m_DynamicProbeStatuses.find(probeKey);
-        if (it == m_DynamicProbeStatuses.end()) {
+        const auto it = m_DynamicViewCache->Statuses.find(probeKey);
+        if (it == m_DynamicViewCache->Statuses.end()) {
             return std::nullopt;
         }
         return it->second;
@@ -4695,26 +4693,26 @@ namespace Axle {
     DynamicReflectionCaptureCacheStats RHISceneRenderer::GetDynamicReflectionCaptureCacheStats() const {
         DynamicReflectionCaptureCacheStats stats;
         stats.BudgetBytes = m_HasDynamicCaptureBudgetOverride
-            ? m_DynamicCaptureBudgetOverrideBytes : m_LastDynamicCaptureBudgetBytes;
-        stats.EvictionCount = m_DynamicCaptureEvictionCount;
+            ? m_DynamicCaptureBudgetOverrideBytes : m_DynamicViewCache->BudgetBytes;
+        stats.EvictionCount = m_DynamicViewCache->EvictionCount;
         stats.LRUClock = m_CaptureLRUClock;
-        stats.LastScheduledProbes = m_LastScheduledProbes;
-        stats.LastScheduledFaces = m_LastScheduledFaces;
+        stats.LastScheduledProbes = m_DynamicViewCache->LastScheduledProbes;
+        stats.LastScheduledFaces = m_DynamicViewCache->LastScheduledFaces;
 
         const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0;
-        for (const auto& [key, gen] : m_DynamicProbeCaptures) {
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) {
             if (gen && gen->IsValidForDevice(epoch)) {
                 ++stats.CachedProbeCount;
                 stats.UsedBytes += gen->CachedBytes;
             }
         }
-        for (const auto& [key, job] : m_PendingDynamicCaptures) {
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) {
             (void)key;
             if (!job) continue;
             ++stats.PendingJobCount;
             stats.UsedBytes += job->EstimatedCacheBytes;
         }
-        for (const auto& [key, status] : m_DynamicProbeStatuses) {
+        for (const auto& [key, status] : m_DynamicViewCache->Statuses) {
             (void)key;
             if (status.Stale) ++stats.StaleProbeCount;
             if (status.Failed) ++stats.FailedProbeCount;
@@ -4732,7 +4730,7 @@ namespace Axle {
         m_PlanarRenderSucceeded = false;
         m_PlanarSession = {};
         m_PlanarScratchViewTargets.reset();
-        m_LastPlanarCaptureResult = {};
+        m_PlanarViewCache->LastResult = {};
         ClearPlanarReflectionCaptures();
         if (m_CaptureLastCompletion) {
             if (m_Device && m_CaptureLastCompletion.Epoch == m_Device->GetEpoch()) {
@@ -4740,28 +4738,28 @@ namespace Axle {
             }
             m_CaptureLastCompletion = {};
         }
-        m_DynamicProbeCaptures.clear();
-        m_PendingDynamicCaptures.clear();
-        m_DynamicProbeStatuses.clear();
-        m_RequestedManualCaptures.clear();
-        m_ForcedInvalidatedProbes.clear();
-        m_FailedDynamicCaptureRevisions.clear();
+        m_DynamicViewCache->Captures.clear();
+        m_DynamicViewCache->Pending.clear();
+        m_DynamicViewCache->Statuses.clear();
+        m_DynamicViewCache->ManualRequests.clear();
+        m_DynamicViewCache->Invalidations.clear();
+        m_DynamicViewCache->FailedRevisions.clear();
         m_ActiveReflectionProbePrefilter.reset();
         m_ActiveReflectionProbePrefilters.fill({});
         m_ActiveReflectionProbes.fill({});
         m_ActiveReflectionProbeStale.fill(false);
         m_ActiveReflectionProbeCount = 0;
         m_HasActiveReflectionProbe = false;
-        m_ActiveDynamicSceneInstanceID = 0;
-        m_ActiveDynamicSceneLifetimeEpoch = 0;
-        m_LastScheduledProbes = 0;
-        m_LastScheduledFaces = 0;
-        m_LastDynamicCaptureResult = {};
+        m_DynamicViewCache->SceneInstanceID = 0;
+        m_DynamicViewCache->SceneLifetimeEpoch = 0;
+        m_DynamicViewCache->LastScheduledProbes = 0;
+        m_DynamicViewCache->LastScheduledFaces = 0;
+        m_DynamicViewCache->LastResult = {};
     }
 
     void RHISceneRenderer::EvictDynamicProbeEntry(const std::string& probeKey, const std::string& reason) {
         const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
-        if (const auto capIt = m_DynamicProbeCaptures.find(probeKey); capIt != m_DynamicProbeCaptures.end()) {
+        if (const auto capIt = m_DynamicViewCache->Captures.find(probeKey); capIt != m_DynamicViewCache->Captures.end()) {
             const auto& evicted = capIt->second;
             if (evicted) {
                 if (m_LastCompletion && m_Device && m_LastCompletion.Epoch == currentEpoch) {
@@ -4803,11 +4801,11 @@ namespace Axle {
                     }
                 }
             }
-            m_DynamicProbeCaptures.erase(capIt);
-            ++m_DynamicCaptureEvictionCount;
+            m_DynamicViewCache->Captures.erase(capIt);
+            ++m_DynamicViewCache->EvictionCount;
         }
-        m_PendingDynamicCaptures.erase(probeKey);
-        if (auto statusIt = m_DynamicProbeStatuses.find(probeKey); statusIt != m_DynamicProbeStatuses.end()) {
+        m_DynamicViewCache->Pending.erase(probeKey);
+        if (auto statusIt = m_DynamicViewCache->Statuses.find(probeKey); statusIt != m_DynamicViewCache->Statuses.end()) {
             statusIt->second.HasGeneration = false;
             statusIt->second.Pending = false;
             statusIt->second.Stale = false;
@@ -4832,13 +4830,13 @@ namespace Axle {
         }
 
         const bool sceneReplaced =
-            (world.SceneInstanceID != 0 && m_ActiveDynamicSceneInstanceID != 0 &&
-             (world.SceneInstanceID != m_ActiveDynamicSceneInstanceID ||
-              (world.SceneLifetimeEpoch != 0 && m_ActiveDynamicSceneLifetimeEpoch != 0 &&
-               world.SceneLifetimeEpoch != m_ActiveDynamicSceneLifetimeEpoch)));
+            (world.SceneInstanceID != 0 && m_DynamicViewCache->SceneInstanceID != 0 &&
+             (world.SceneInstanceID != m_DynamicViewCache->SceneInstanceID ||
+              (world.SceneLifetimeEpoch != 0 && m_DynamicViewCache->SceneLifetimeEpoch != 0 &&
+               world.SceneLifetimeEpoch != m_DynamicViewCache->SceneLifetimeEpoch)));
 
         std::vector<std::pair<std::string, std::string>> evictions;
-        for (const auto& [key, gen] : m_DynamicProbeCaptures) {
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) {
             if (!gen || !gen->IsValidForDevice(currentEpoch)) {
                 evictions.emplace_back(key, "DYNAMIC_PROBE_EVICTED: device epoch reset");
                 continue;
@@ -4857,7 +4855,7 @@ namespace Axle {
         }
 
         std::vector<std::string> staleJobs;
-        for (const auto& [key, job] : m_PendingDynamicCaptures) {
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) {
             if (!job) {
                 staleJobs.push_back(key);
                 continue;
@@ -4874,21 +4872,21 @@ namespace Axle {
             }
         }
         for (const auto& key : staleJobs) {
-            m_PendingDynamicCaptures.erase(key);
+            m_DynamicViewCache->Pending.erase(key);
         }
 
         if (sceneReplaced) {
-            m_RequestedManualCaptures.clear();
-            m_ForcedInvalidatedProbes.clear();
-            m_FailedDynamicCaptureRevisions.clear();
-            std::erase_if(m_DynamicProbeStatuses, [](const auto& item) {
+            m_DynamicViewCache->ManualRequests.clear();
+            m_DynamicViewCache->Invalidations.clear();
+            m_DynamicViewCache->FailedRevisions.clear();
+            std::erase_if(m_DynamicViewCache->Statuses, [](const auto& item) {
                 return !item.second.HasGeneration;
             });
         }
 
         if (world.SceneInstanceID != 0) {
-            m_ActiveDynamicSceneInstanceID = world.SceneInstanceID;
-            m_ActiveDynamicSceneLifetimeEpoch = world.SceneLifetimeEpoch;
+            m_DynamicViewCache->SceneInstanceID = world.SceneInstanceID;
+            m_DynamicViewCache->SceneLifetimeEpoch = world.SceneLifetimeEpoch;
         }
         return true;
     }
@@ -4899,8 +4897,8 @@ namespace Axle {
         uint64_t budgetBytes,
         std::string* outReason) {
         std::vector<ReflectionCaptureContract::CaptureCacheSlotInfo> slots;
-        slots.reserve(m_DynamicProbeCaptures.size() + m_PendingDynamicCaptures.size());
-        for (const auto& [key, gen] : m_DynamicProbeCaptures) {
+        slots.reserve(m_DynamicViewCache->Captures.size() + m_DynamicViewCache->Pending.size());
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) {
             if (!gen) continue;
             const bool isViewPinned = std::find(m_ScheduledReflectionProbeKeys.begin(),
                                                 m_ScheduledReflectionProbeKeys.end(),
@@ -4909,10 +4907,10 @@ namespace Axle {
                 key,
                 gen->CachedBytes,
                 gen->LastUsedSequence,
-                key == incomingKey || isViewPinned || m_PendingDynamicCaptures.contains(key)
+                key == incomingKey || isViewPinned || m_DynamicViewCache->Pending.contains(key)
             });
         }
-        for (const auto& [key, job] : m_PendingDynamicCaptures) {
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) {
             if (key == incomingKey || !job) continue;
             slots.push_back(ReflectionCaptureContract::CaptureCacheSlotInfo{
                 "pending:" + key,
@@ -5194,13 +5192,13 @@ namespace Axle {
         const std::string keyCopy = probeKey;
         const std::string diagnosticCopy = diagnostic;
         const RenderReflectionProbe probeCopy = probe;
-        m_PendingDynamicCaptures.erase(keyCopy);
-        m_RequestedManualCaptures.erase(keyCopy);
+        m_DynamicViewCache->Pending.erase(keyCopy);
+        m_DynamicViewCache->ManualRequests.erase(keyCopy);
 
         const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
-        const auto prevIt = m_DynamicProbeCaptures.find(keyCopy);
+        const auto prevIt = m_DynamicViewCache->Captures.find(keyCopy);
         const std::shared_ptr<DynamicReflectionProbeGeneration> existing =
-            (prevIt != m_DynamicProbeCaptures.end() &&
+            (prevIt != m_DynamicViewCache->Captures.end() &&
              prevIt->second &&
              prevIt->second->IsValidForDevice(currentEpoch))
             ? prevIt->second
@@ -5208,15 +5206,15 @@ namespace Axle {
         const bool hasPrevious = bool(existing);
         const uint64_t prevGenerationID = hasPrevious ? existing->GenerationID : 0;
 
-        m_LastDynamicCaptureResult = {};
-        m_LastDynamicCaptureResult.Success = false;
-        m_LastDynamicCaptureResult.CapturedFaces = capturedFaces;
-        m_LastDynamicCaptureResult.PublishedGenerationID = prevGenerationID;
-        m_LastDynamicCaptureResult.PreservedPreviousGeneration = hasPrevious;
-        m_LastDynamicCaptureResult.ProbeKey = keyCopy;
-        m_LastDynamicCaptureResult.Diagnostic = diagnosticCopy;
+        m_DynamicViewCache->LastResult = {};
+        m_DynamicViewCache->LastResult.Success = false;
+        m_DynamicViewCache->LastResult.CapturedFaces = capturedFaces;
+        m_DynamicViewCache->LastResult.PublishedGenerationID = prevGenerationID;
+        m_DynamicViewCache->LastResult.PreservedPreviousGeneration = hasPrevious;
+        m_DynamicViewCache->LastResult.ProbeKey = keyCopy;
+        m_DynamicViewCache->LastResult.Diagnostic = diagnosticCopy;
 
-        auto& status = m_DynamicProbeStatuses[keyCopy];
+        auto& status = m_DynamicViewCache->Statuses[keyCopy];
         status.ProbeKey = keyCopy;
         status.EntityID = probeCopy.EntityID;
         status.StableUUID = probeCopy.StableUUID;
@@ -5239,11 +5237,11 @@ namespace Axle {
         // Capacity is transient: budget edits, completed jobs and evictions can unblock
         // identical input. Only deterministic invalid capture settings suppress retries.
         if (suppressAutoRetry && diagnosticCopy.starts_with("DYNAMIC_PROBE_SETTINGS:")) {
-            m_FailedDynamicCaptureRevisions[keyCopy] = targetInputStamp;
+            m_DynamicViewCache->FailedRevisions[keyCopy] = targetInputStamp;
         } else {
-            m_FailedDynamicCaptureRevisions.erase(keyCopy);
+            m_DynamicViewCache->FailedRevisions.erase(keyCopy);
         }
-        return m_LastDynamicCaptureResult;
+        return m_DynamicViewCache->LastResult;
     }
 
     DynamicReflectionCaptureResult RHISceneRenderer::PublishDynamicProbeGeneration(
@@ -5263,10 +5261,10 @@ namespace Axle {
         const auto rawCopy = rawCubemap;
         const auto prefilteredCopy = prefilteredCubemap;
 
-        m_PendingDynamicCaptures.erase(keyCopy);
-        m_FailedDynamicCaptureRevisions.erase(keyCopy);
-        m_ForcedInvalidatedProbes.erase(keyCopy);
-        m_RequestedManualCaptures.erase(keyCopy);
+        m_DynamicViewCache->Pending.erase(keyCopy);
+        m_DynamicViewCache->FailedRevisions.erase(keyCopy);
+        m_DynamicViewCache->Invalidations.erase(keyCopy);
+        m_DynamicViewCache->ManualRequests.erase(keyCopy);
 
         auto published = std::make_shared<DynamicReflectionProbeGeneration>();
         published->ProbeKey = keyCopy;
@@ -5288,12 +5286,12 @@ namespace Axle {
         published->Cubemap = prefilteredCopy;
         published->RawCubemap = rawCopy;
         published->Completion = m_CaptureLastCompletion;
-        m_DynamicProbeCaptures[keyCopy] = published;
+        m_DynamicViewCache->Captures[keyCopy] = published;
         std::erase_if(m_DynamicCaptureTextures, [&](const auto& handle) { return !m_Device->GetResources().Acquire(handle).IsLive(); });
         m_DynamicCaptureTextures.push_back(prefilteredCopy->GetHandle());
         m_DynamicCaptureTextures.push_back(rawCopy->GetHandle());
 
-        auto& status = m_DynamicProbeStatuses[keyCopy];
+        auto& status = m_DynamicViewCache->Statuses[keyCopy];
         status.ProbeKey = keyCopy;
         status.EntityID = probeCopy.EntityID;
         status.StableUUID = probeCopy.StableUUID;
@@ -5314,13 +5312,13 @@ namespace Axle {
         status.PendingInvalidation = {};
         status.LastDiagnostic.clear();
 
-        m_LastDynamicCaptureResult = {};
-        m_LastDynamicCaptureResult.Success = true;
-        m_LastDynamicCaptureResult.CapturedFaces = ReflectionCaptureContract::FaceCount;
-        m_LastDynamicCaptureResult.PublishedGenerationID = published->GenerationID;
-        m_LastDynamicCaptureResult.PreservedPreviousGeneration = false;
-        m_LastDynamicCaptureResult.ProbeKey = keyCopy;
-        return m_LastDynamicCaptureResult;
+        m_DynamicViewCache->LastResult = {};
+        m_DynamicViewCache->LastResult.Success = true;
+        m_DynamicViewCache->LastResult.CapturedFaces = ReflectionCaptureContract::FaceCount;
+        m_DynamicViewCache->LastResult.PublishedGenerationID = published->GenerationID;
+        m_DynamicViewCache->LastResult.PreservedPreviousGeneration = false;
+        m_DynamicViewCache->LastResult.ProbeKey = keyCopy;
+        return m_DynamicViewCache->LastResult;
     }
 
     DynamicReflectionCaptureResult RHISceneRenderer::CaptureDynamicReflectionProbe(
@@ -5338,14 +5336,14 @@ namespace Axle {
         struct CaptureGuard { bool& Active; ~CaptureGuard() { Active = false; } } captureGuard{m_CaptureInProgress};
 
         const std::string probeKey = ResolveDynamicProbeKey(probe);
-        auto priorMainCompletion = m_ViewContext.GetCompletion();
+        auto priorMainCompletion = m_LastProductViewCompletion;
         if ((priorMainCompletion && m_Device && priorMainCompletion.Epoch == m_Device->GetEpoch() &&
              !WaitForDeviceToken(priorMainCompletion)) || !SynchronizeDynamicCaptureCacheState(world)) {
             return RecordDynamicCaptureFailure(probeKey, probe, 0,
                 "DYNAMIC_PROBE_COMPLETION: prior work did not complete", 0, false);
         }
-        m_LastDynamicCaptureBudgetBytes = settings.ReflectionCaptureCacheBudgetBytes;
-        m_PendingDynamicCaptures.erase(probeKey);
+        m_DynamicViewCache->BudgetBytes = settings.ReflectionCaptureCacheBudgetBytes;
+        m_DynamicViewCache->Pending.erase(probeKey);
         const ReflectionCaptureDomainStamps domainStamps = ComputeDynamicCaptureDomainStamps(world, probe, settings);
         const uint64_t inputStamp = domainStamps.CombinedStamp;
 
@@ -5447,14 +5445,14 @@ namespace Axle {
         }
         m_CaptureInProgress = true;
         struct CaptureGuard { bool& Active; ~CaptureGuard() { Active = false; } } captureGuard{m_CaptureInProgress};
-        m_LastScheduledProbes = 0;
-        m_LastScheduledFaces = 0;
-        m_LastDynamicCaptureBudgetBytes = requestedSettings.ReflectionCaptureCacheBudgetBytes;
+        m_DynamicViewCache->LastScheduledProbes = 0;
+        m_DynamicViewCache->LastScheduledFaces = 0;
+        m_DynamicViewCache->BudgetBytes = requestedSettings.ReflectionCaptureCacheBudgetBytes;
 
         // Public render entry points reset their last-result receipt before reaching
         // this method. The view context retains the actual prior main submission.
         // Wait before capture touches shared uploads, descriptors or cache entries.
-        auto mainCompletion = m_ViewContext.GetCompletion();
+        auto mainCompletion = m_LastProductViewCompletion;
         if (mainCompletion && mainCompletion.Epoch == m_Device->GetEpoch() &&
             !WaitForDeviceToken(mainCompletion)) return;
         if (!SynchronizeDynamicCaptureCacheState(world)) return;
@@ -5466,13 +5464,13 @@ namespace Axle {
             if (probe.DynamicCapture && probe.CubemapPath.empty()) liveKeys.insert(ResolveDynamicProbeKey(probe));
         }
         std::unordered_set<std::string> retiredKeys;
-        for (const auto& [key, gen] : m_DynamicProbeCaptures) if (!liveKeys.contains(key)) retiredKeys.insert(key);
-        for (const auto& [key, job] : m_PendingDynamicCaptures) if (!liveKeys.contains(key)) retiredKeys.insert(key);
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) if (!liveKeys.contains(key)) retiredKeys.insert(key);
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) if (!liveKeys.contains(key)) retiredKeys.insert(key);
         for (const auto& key : retiredKeys) EvictDynamicProbeEntry(key, "DYNAMIC_PROBE_EVICTED: probe removed");
-        std::erase_if(m_DynamicProbeStatuses, [&](const auto& item) { return !liveKeys.contains(item.first); });
-        std::erase_if(m_RequestedManualCaptures, [&](const auto& item) { return !liveKeys.contains(item.first); });
-        std::erase_if(m_ForcedInvalidatedProbes, [&](const auto& item) { return !liveKeys.contains(item.first); });
-        std::erase_if(m_FailedDynamicCaptureRevisions, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_DynamicViewCache->Statuses, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_DynamicViewCache->ManualRequests, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_DynamicViewCache->Invalidations, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_DynamicViewCache->FailedRevisions, [&](const auto& item) { return !liveKeys.contains(item.first); });
 
         const auto samplePoints = CollectReflectionSampleBounds(world);
         const auto previewReflection = m_ReflectionService.PrepareView(
@@ -5520,16 +5518,16 @@ namespace Axle {
             const std::string probeKey = ResolveDynamicProbeKey(probe);
             const ReflectionCaptureDomainStamps currentStamps = ComputeDynamicCaptureDomainStamps(world, probe, requestedSettings);
 
-            const auto existingIt = m_DynamicProbeCaptures.find(probeKey);
+            const auto existingIt = m_DynamicViewCache->Captures.find(probeKey);
             const std::shared_ptr<DynamicReflectionProbeGeneration> existing =
-                (existingIt != m_DynamicProbeCaptures.end() &&
+                (existingIt != m_DynamicViewCache->Captures.end() &&
                  existingIt->second &&
                  existingIt->second->IsValidForDevice(currentEpoch))
                 ? existingIt->second
                 : nullptr;
 
-            const bool forcedInvalidation = m_ForcedInvalidatedProbes.contains(probeKey);
-            const bool manualRequested = m_RequestedManualCaptures.contains(probeKey);
+            const bool forcedInvalidation = m_DynamicViewCache->Invalidations.contains(probeKey);
+            const bool manualRequested = m_DynamicViewCache->ManualRequests.contains(probeKey);
             ReflectionInvalidation invalidation;
             if (existing) {
                 invalidation = m_ReflectionService.EvaluateInvalidation(existing->DomainStamps, currentStamps, manualRequested);
@@ -5542,20 +5540,20 @@ namespace Axle {
             }
 
             const bool needsCapture = !existing || invalidation.Any() || forcedInvalidation;
-            auto pendingIt = m_PendingDynamicCaptures.find(probeKey);
-            if (pendingIt != m_PendingDynamicCaptures.end()) {
+            auto pendingIt = m_DynamicViewCache->Pending.find(probeKey);
+            if (pendingIt != m_DynamicViewCache->Pending.end()) {
                 const auto& job = pendingIt->second;
                 const bool incompatible = !job ||
                     (job->Policy.Resolution != probe.CaptureResolution) ||
                     (job->DomainStamps.CombinedStamp != currentStamps.CombinedStamp);
                 if (incompatible) {
-                    m_PendingDynamicCaptures.erase(pendingIt);
-                    pendingIt = m_PendingDynamicCaptures.end();
+                    m_DynamicViewCache->Pending.erase(pendingIt);
+                    pendingIt = m_DynamicViewCache->Pending.end();
                 }
             }
-            const bool hasPendingJob = (pendingIt != m_PendingDynamicCaptures.end() && pendingIt->second != nullptr);
+            const bool hasPendingJob = (pendingIt != m_DynamicViewCache->Pending.end() && pendingIt->second != nullptr);
 
-            auto& status = m_DynamicProbeStatuses[probeKey];
+            auto& status = m_DynamicViewCache->Statuses[probeKey];
             status.ProbeKey = probeKey;
             status.EntityID = probe.EntityID;
             status.StableUUID = probe.StableUUID;
@@ -5579,7 +5577,7 @@ namespace Axle {
                     if (!status.Failed) {
                         status.State = existing ? DynamicCaptureLifecycleState::Stale : DynamicCaptureLifecycleState::Idle;
                         status.LastDiagnostic = existing
-                            ? (forcedInvalidation ? m_ForcedInvalidatedProbes[probeKey] : std::string("DYNAMIC_PROBE_STALE: manual probe awaiting capture"))
+                            ? (forcedInvalidation ? m_DynamicViewCache->Invalidations[probeKey] : std::string("DYNAMIC_PROBE_STALE: manual probe awaiting capture"))
                             : std::string("DYNAMIC_PROBE_MANUAL_IDLE: awaiting manual capture request");
                     }
                 } else {
@@ -5604,8 +5602,8 @@ namespace Axle {
                 continue;
             }
 
-            const auto failedIt = m_FailedDynamicCaptureRevisions.find(probeKey);
-            if (failedIt != m_FailedDynamicCaptureRevisions.end() &&
+            const auto failedIt = m_DynamicViewCache->FailedRevisions.find(probeKey);
+            if (failedIt != m_DynamicViewCache->FailedRevisions.end() &&
                 failedIt->second == currentStamps.CombinedStamp &&
                 !manualRequested) {
                 status.State = DynamicCaptureLifecycleState::Failed;
@@ -5670,8 +5668,8 @@ namespace Axle {
             const RenderReflectionProbe& probe = *candidate->Probe;
             const std::string& probeKey = candidate->ProbeKey;
 
-            const auto prevIt = m_DynamicProbeCaptures.find(probeKey);
-            const bool hasPrevious = (prevIt != m_DynamicProbeCaptures.end() &&
+            const auto prevIt = m_DynamicViewCache->Captures.find(probeKey);
+            const bool hasPrevious = (prevIt != m_DynamicViewCache->Captures.end() &&
                                       prevIt->second &&
                                       prevIt->second->IsValidForDevice(currentEpoch));
 
@@ -5680,7 +5678,7 @@ namespace Axle {
                     probeKey, probe, candidate->CurrentStamps.CombinedStamp, diagnostic, capturedFaces, true);
             };
 
-            if (!m_PendingDynamicCaptures.contains(probeKey)) {
+            if (!m_DynamicViewCache->Pending.contains(probeKey)) {
                 const ReflectionCaptureContract::ReflectionCapturePolicy policy = BuildDefaultCapturePolicy(probe);
                 uint32_t prefilterMips = 1u;
                 std::string setupDiag;
@@ -5744,21 +5742,21 @@ namespace Axle {
                 newJob->CandidateRawCubemap = std::move(candidateRawCubemap);
                 newJob->CandidateCubemap = std::move(candidateCubemap);
                 newJob->ManualTrigger = candidate->ManualRequested;
-                m_PendingDynamicCaptures.emplace(probeKey, std::move(newJob));
+                m_DynamicViewCache->Pending.emplace(probeKey, std::move(newJob));
             } else {
-                const uint32_t priorFaces = m_PendingDynamicCaptures[probeKey]->CompletedFaces;
+                const uint32_t priorFaces = m_DynamicViewCache->Pending[probeKey]->CompletedFaces;
                 RHICompletionToken pendingMainCompletion = m_LastCompletion;
                 if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion)) {
                     failScheduled("DYNAMIC_PROBE_COMPLETION: prior work did not complete", priorFaces);
                     continue;
                 }
-                if (!m_CaptureTargets || !m_CaptureTargets->Configure(m_PendingDynamicCaptures[probeKey]->Policy.Resolution)) {
+                if (!m_CaptureTargets || !m_CaptureTargets->Configure(m_DynamicViewCache->Pending[probeKey]->Policy.Resolution)) {
                     failScheduled("DYNAMIC_PROBE_ALLOCATION: scratch face target allocation failed", priorFaces);
                     continue;
                 }
             }
 
-            PendingCaptureJob& job = *m_PendingDynamicCaptures.at(probeKey);
+            PendingCaptureJob& job = *m_DynamicViewCache->Pending.at(probeKey);
             bool aborted = false;
             for (uint32_t i = 0; i < step.FacesToRun && job.CompletedFaces < ReflectionCaptureContract::FaceCount; ++i) {
                 if (i > 0 && !WaitForDeviceToken(m_CaptureLastCompletion)) {
@@ -5775,7 +5773,7 @@ namespace Axle {
                     break;
                 }
                 ++job.CompletedFaces;
-                ++m_LastScheduledFaces;
+                ++m_DynamicViewCache->LastScheduledFaces;
             }
             if (aborted) continue;
 
@@ -5784,9 +5782,9 @@ namespace Axle {
                 continue;
             }
 
-            ++m_LastScheduledProbes;
+            ++m_DynamicViewCache->LastScheduledProbes;
             if (job.CompletedFaces < ReflectionCaptureContract::FaceCount) {
-                auto& status = m_DynamicProbeStatuses[probeKey];
+                auto& status = m_DynamicViewCache->Statuses[probeKey];
                 status.State = DynamicCaptureLifecycleState::Pending;
                 status.Pending = true;
                 status.Failed = false;
@@ -5828,7 +5826,7 @@ namespace Axle {
         result.ReflectorEntityID = reflector.EntityID;
         result.ReflectorUUID = reflector.StableUUID;
         auto finish = [&](const PlanarReflectionCaptureResult& out) {
-            m_LastPlanarCaptureResult = out;
+            m_PlanarViewCache->LastResult = out;
             return out;
         };
         auto failCapture = [&](const std::string& diagnostic) {
@@ -5881,7 +5879,7 @@ namespace Axle {
         }
 
         // Synchronize prior main/capture/planar submissions before updating shared buffers or scratch targets.
-        RHICompletionToken pendingMainCompletion = m_ViewContext.GetCompletion();
+        RHICompletionToken pendingMainCompletion = m_LastProductViewCompletion;
         if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion) ||
             !WaitForDeviceToken(m_PlanarLastCompletion)) {
             return failCapture("PLANAR_COMPLETION_FAILED: prior submission synchronization failed");
@@ -5935,15 +5933,15 @@ namespace Axle {
 
         // Explicit captures may target a currently published view texture.
         // Once recording can modify its pixels, old metadata no longer owns them.
-        std::erase_if(m_PublishedPlanarCaptures, [&](const auto& item) {
+        std::erase_if(m_PlanarViewCache->Published, [&](const auto& item) {
             if (item.second.PublishedColorHandle != targetColor->GetHandle()) return false;
-            if (auto st = m_PlanarStatuses.find(item.first); st != m_PlanarStatuses.end()) {
+            if (auto st = m_PlanarViewCache->Statuses.find(item.first); st != m_PlanarViewCache->Statuses.end()) {
                 st->second = {};
                 st->second.LastDiagnostic = "PLANAR_EVICTED: explicit capture replaced published pixels";
             }
             return true;
         });
-        if (m_ActivePlanarResolve.PublishedColorHandle == targetColor->GetHandle()) m_ActivePlanarResolve = {};
+        if (m_PlanarViewCache->Resolve.PublishedColorHandle == targetColor->GetHandle()) m_PlanarViewCache->Resolve = {};
 
         RenderWorldView(
             filteredWorld,
@@ -5985,7 +5983,7 @@ namespace Axle {
             fail.ReflectorEntityID = reflector.EntityID;
             fail.ReflectorUUID = reflector.StableUUID;
             fail.Diagnostic = "PLANAR_TARGETS_DISABLED: RHIViewTargets does not enable valid planar targets";
-            m_LastPlanarCaptureResult = fail;
+            m_PlanarViewCache->LastResult = fail;
             return fail;
         }
         return CapturePlanarReflection(
@@ -6019,9 +6017,9 @@ namespace Axle {
     }
 
     void RHISceneRenderer::RequestPlanarReflectionCapture(const std::string& reflectorKey) {
-        m_RequestedManualPlanarCaptures[reflectorKey] = true;
-        m_FailedPlanarCaptureRevisions.erase(reflectorKey);
-        if (auto it = m_PlanarStatuses.find(reflectorKey); it != m_PlanarStatuses.end()) {
+        m_PlanarViewCache->ManualRequests[reflectorKey] = true;
+        m_PlanarViewCache->FailedRevisions.erase(reflectorKey);
+        if (auto it = m_PlanarViewCache->Statuses.find(reflectorKey); it != m_PlanarViewCache->Statuses.end()) {
             it->second.ManualRefreshRequired = false;
             it->second.Failed = false;
             it->second.LastDiagnostic = "PLANAR_CAPTURE_REQUESTED";
@@ -6038,9 +6036,9 @@ namespace Axle {
 
     void RHISceneRenderer::InvalidatePlanarReflection(const std::string& reflectorKey, const std::string& reason) {
         const std::string diag = reason.empty() ? std::string("manual_invalidation") : reason;
-        m_ForcedInvalidatedPlanar[reflectorKey] = diag;
-        m_FailedPlanarCaptureRevisions.erase(reflectorKey);
-        if (auto it = m_PlanarStatuses.find(reflectorKey); it != m_PlanarStatuses.end()) {
+        m_PlanarViewCache->Invalidations[reflectorKey] = diag;
+        m_PlanarViewCache->FailedRevisions.erase(reflectorKey);
+        if (auto it = m_PlanarViewCache->Statuses.find(reflectorKey); it != m_PlanarViewCache->Statuses.end()) {
             it->second.Stale = true;
             if (it->second.HasCapture) {
                 it->second.State = PlanarCaptureLifecycleState::Stale;
@@ -6059,8 +6057,8 @@ namespace Axle {
 
     std::optional<PlanarReflectionCaptureStatus> RHISceneRenderer::GetPlanarReflectionStatus(
         const std::string& reflectorKey) const {
-        const auto it = m_PlanarStatuses.find(reflectorKey);
-        if (it == m_PlanarStatuses.end()) {
+        const auto it = m_PlanarViewCache->Statuses.find(reflectorKey);
+        if (it == m_PlanarViewCache->Statuses.end()) {
             return std::nullopt;
         }
         return it->second;
@@ -6077,11 +6075,11 @@ namespace Axle {
     }
 
     PlanarReflectionCacheStats RHISceneRenderer::GetPlanarReflectionCacheStats() const {
-        PlanarReflectionCacheStats stats = m_PlanarCacheStats;
-        stats.ActiveEntries = static_cast<uint32_t>(m_PublishedPlanarCaptures.size());
+        PlanarReflectionCacheStats stats = m_PlanarViewCache->Stats;
+        stats.ActiveEntries = static_cast<uint32_t>(m_PlanarViewCache->Published.size());
         stats.StaleEntries = 0;
         stats.FailedEntries = 0;
-        for (const auto& [key, status] : m_PlanarStatuses) {
+        for (const auto& [key, status] : m_PlanarViewCache->Statuses) {
             (void)key;
             if (status.Failed) {
                 ++stats.FailedEntries;
@@ -6101,16 +6099,15 @@ namespace Axle {
         }
         m_PlanarPublishScratchColor.Shutdown();
         m_PlanarPublishScratchDepth.Shutdown();
-        m_PublishedPlanarCaptures.clear();
-        m_PlanarStatuses.clear();
-        m_RequestedManualPlanarCaptures.clear();
-        m_ForcedInvalidatedPlanar.clear();
-        m_FailedPlanarCaptureRevisions.clear();
-        m_NextPlanarGenerationID = 1;
-        m_ActivePlanarSceneInstanceID = 0;
-        m_ActivePlanarSceneLifetimeEpoch = 0;
-        m_PlanarCacheStats = {};
-        m_ActivePlanarResolve = {};
+        m_PlanarViewCache->Published.clear();
+        m_PlanarViewCache->Statuses.clear();
+        m_PlanarViewCache->ManualRequests.clear();
+        m_PlanarViewCache->Invalidations.clear();
+        m_PlanarViewCache->FailedRevisions.clear();
+        m_PlanarViewCache->SceneInstanceID = 0;
+        m_PlanarViewCache->SceneLifetimeEpoch = 0;
+        m_PlanarViewCache->Stats = {};
+        m_PlanarViewCache->Resolve = {};
     }
 
     PlanarReflectionDomainStamps RHISceneRenderer::ComputePlanarCaptureDomainStamps(
@@ -6366,13 +6363,13 @@ namespace Axle {
         }
 
         const bool sceneReplaced =
-            (world.SceneInstanceID != 0 && m_ActivePlanarSceneInstanceID != 0 &&
-             (world.SceneInstanceID != m_ActivePlanarSceneInstanceID ||
-              (world.SceneLifetimeEpoch != 0 && m_ActivePlanarSceneLifetimeEpoch != 0 &&
-               world.SceneLifetimeEpoch != m_ActivePlanarSceneLifetimeEpoch)));
+            (world.SceneInstanceID != 0 && m_PlanarViewCache->SceneInstanceID != 0 &&
+             (world.SceneInstanceID != m_PlanarViewCache->SceneInstanceID ||
+              (world.SceneLifetimeEpoch != 0 && m_PlanarViewCache->SceneLifetimeEpoch != 0 &&
+               world.SceneLifetimeEpoch != m_PlanarViewCache->SceneLifetimeEpoch)));
 
         std::vector<std::pair<std::string, std::string>> evictions;
-        for (const auto& [key, entry] : m_PublishedPlanarCaptures) {
+        for (const auto& [key, entry] : m_PlanarViewCache->Published) {
             if (currentEpoch != 0 && entry.DeviceEpoch != currentEpoch) {
                 evictions.emplace_back(key, "PLANAR_EVICTED: device epoch reset");
                 continue;
@@ -6387,8 +6384,8 @@ namespace Axle {
             }
         }
         for (const auto& [key, reason] : evictions) {
-            m_PublishedPlanarCaptures.erase(key);
-            if (auto st = m_PlanarStatuses.find(key); st != m_PlanarStatuses.end()) {
+            m_PlanarViewCache->Published.erase(key);
+            if (auto st = m_PlanarViewCache->Statuses.find(key); st != m_PlanarViewCache->Statuses.end()) {
                 st->second.HasCapture = false;
                 st->second.Stale = false;
                 st->second.PreservedPreviousGeneration = false;
@@ -6400,14 +6397,14 @@ namespace Axle {
         }
 
         if (sceneReplaced) {
-            m_PlanarStatuses.clear();
-            m_RequestedManualPlanarCaptures.clear();
-            m_ForcedInvalidatedPlanar.clear();
-            m_FailedPlanarCaptureRevisions.clear();
+            m_PlanarViewCache->Statuses.clear();
+            m_PlanarViewCache->ManualRequests.clear();
+            m_PlanarViewCache->Invalidations.clear();
+            m_PlanarViewCache->FailedRevisions.clear();
         }
         if (world.SceneInstanceID != 0) {
-            m_ActivePlanarSceneInstanceID = world.SceneInstanceID;
-            m_ActivePlanarSceneLifetimeEpoch = world.SceneLifetimeEpoch;
+            m_PlanarViewCache->SceneInstanceID = world.SceneInstanceID;
+            m_PlanarViewCache->SceneLifetimeEpoch = world.SceneLifetimeEpoch;
         }
         return true;
     }
@@ -6471,9 +6468,9 @@ namespace Axle {
         dstColor = std::move(candidate);
         // Metadata is not a cache of pixels. Retire every receipt for the
         // overwritten slot, so A -> B -> A cannot reuse B's pixels as A.
-        std::erase_if(m_PublishedPlanarCaptures, [&](const auto& value) {
+        std::erase_if(m_PlanarViewCache->Published, [&](const auto& value) {
             if (value.second.PublishedColorHandle != retiredHandle) return false;
-            if (auto st = m_PlanarStatuses.find(value.first); st != m_PlanarStatuses.end()) {
+            if (auto st = m_PlanarViewCache->Statuses.find(value.first); st != m_PlanarViewCache->Statuses.end()) {
                 st->second.HasCapture = false; st->second.ActiveGenerationID = 0;
                 st->second.State = PlanarCaptureLifecycleState::Idle;
                 st->second.LastDiagnostic = "PLANAR_EVICTED: published view slot replaced";
@@ -6488,11 +6485,11 @@ namespace Axle {
         const PerspectiveCamera& mainCamera,
         const SceneRenderSettings& requestedSettings,
         RHI::RHIViewTargets* viewTargets) {
-        m_ActivePlanarResolve = {};
+        m_PlanarViewCache->Resolve = {};
         if (!m_Initialized || !m_Device || !m_Device->CanSubmit()) {
             return;
         }
-        auto mainCompletion = m_ViewContext.GetCompletion();
+        auto mainCompletion = m_LastProductViewCompletion;
         if (mainCompletion && mainCompletion.Epoch == m_Device->GetEpoch() && !WaitForDeviceToken(mainCompletion)) {
             return;
         }
@@ -6521,11 +6518,11 @@ namespace Axle {
                 bestDistanceSq = distSq;
             }
         }
-        std::erase_if(m_PublishedPlanarCaptures, [&](const auto& item) { return !liveKeys.contains(item.first); });
-        std::erase_if(m_PlanarStatuses, [&](const auto& item) { return !liveKeys.contains(item.first); });
-        std::erase_if(m_RequestedManualPlanarCaptures, [&](const auto& item) { return !liveKeys.contains(item.first); });
-        std::erase_if(m_ForcedInvalidatedPlanar, [&](const auto& item) { return !liveKeys.contains(item.first); });
-        std::erase_if(m_FailedPlanarCaptureRevisions, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->Published, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->Statuses, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->ManualRequests, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->Invalidations, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->FailedRevisions, [&](const auto& item) { return !liveKeys.contains(item.first); });
 
         if (!primaryReflector || !requestedSettings.EnablePlanarReflections ||
             !viewTargets || !viewTargets->IsValid() || !viewTargets->GetDesc().EnablePlanarReflection) {
@@ -6547,14 +6544,14 @@ namespace Axle {
         const PlanarReflectionContract::PlanarReflectionDomainStamps currentStamps =
             ComputePlanarCaptureDomainStamps(world, mainCamera, *primaryReflector, targetW, targetH, requestedSettings);
 
-        const auto existingIt = m_PublishedPlanarCaptures.find(key);
+        const auto existingIt = m_PlanarViewCache->Published.find(key);
         const bool hasPrevious =
-            (existingIt != m_PublishedPlanarCaptures.end() &&
+            (existingIt != m_PlanarViewCache->Published.end() &&
              existingIt->second.DeviceEpoch == currentEpoch &&
              existingIt->second.PublishedColorHandle == dstColor->GetHandle());
 
-        const bool forcedInvalidation = m_ForcedInvalidatedPlanar.contains(key);
-        const bool manualRequested = m_RequestedManualPlanarCaptures.contains(key);
+        const bool forcedInvalidation = m_PlanarViewCache->Invalidations.contains(key);
+        const bool manualRequested = m_PlanarViewCache->ManualRequests.contains(key);
         PlanarReflectionContract::PlanarReflectionInvalidation invalidation;
         if (hasPrevious) {
             invalidation = PlanarReflectionContract::EvaluateInvalidation(
@@ -6565,7 +6562,7 @@ namespace Axle {
         }
         const bool needsCapture = !hasPrevious || invalidation.AnyChange() || forcedInvalidation;
 
-        auto& status = m_PlanarStatuses[key];
+        auto& status = m_PlanarViewCache->Statuses[key];
         status.ReflectorKey = key;
         status.EntityID = primaryReflector->EntityID;
         status.StableUUID = primaryReflector->StableUUID;
@@ -6584,11 +6581,11 @@ namespace Axle {
 
         auto activateExistingResolve = [&] {
             if (hasPrevious) {
-                m_ActivePlanarResolve.ValidForResolve = true;
-                m_ActivePlanarResolve.ReflectorKey = key;
-                m_ActivePlanarResolve.Reflector = *primaryReflector; // Resolve-only controls remain live even for stale/manual captures.
-                m_ActivePlanarResolve.ReflectedViewProj = existingIt->second.ReflectedViewProj;
-                m_ActivePlanarResolve.PublishedColorHandle = existingIt->second.PublishedColorHandle;
+                m_PlanarViewCache->Resolve.ValidForResolve = true;
+                m_PlanarViewCache->Resolve.ReflectorKey = key;
+                m_PlanarViewCache->Resolve.Reflector = *primaryReflector; // Resolve-only controls remain live even for stale/manual captures.
+                m_PlanarViewCache->Resolve.ReflectedViewProj = existingIt->second.ReflectedViewProj;
+                m_PlanarViewCache->Resolve.PublishedColorHandle = existingIt->second.PublishedColorHandle;
             }
         };
 
@@ -6599,7 +6596,7 @@ namespace Axle {
                 if (!status.Failed) {
                     status.State = hasPrevious ? PlanarCaptureLifecycleState::Stale : PlanarCaptureLifecycleState::Idle;
                     status.LastDiagnostic = hasPrevious
-                        ? (forcedInvalidation ? m_ForcedInvalidatedPlanar[key] : std::string("PLANAR_STALE: manual reflector awaiting capture"))
+                        ? (forcedInvalidation ? m_PlanarViewCache->Invalidations[key] : std::string("PLANAR_STALE: manual reflector awaiting capture"))
                         : std::string("PLANAR_MANUAL_IDLE: awaiting manual capture request");
                 }
             } else {
@@ -6607,7 +6604,7 @@ namespace Axle {
                 status.Failed = false;
                 status.PreservedPreviousGeneration = false;
                 status.LastDiagnostic.clear();
-                ++m_PlanarCacheStats.CacheHits;
+                ++m_PlanarViewCache->Stats.CacheHits;
             }
             activateExistingResolve();
             return;
@@ -6620,13 +6617,13 @@ namespace Axle {
             status.ManualRefreshRequired = false;
             status.PreservedPreviousGeneration = false;
             status.LastDiagnostic.clear();
-            ++m_PlanarCacheStats.CacheHits;
+            ++m_PlanarViewCache->Stats.CacheHits;
             activateExistingResolve();
             return;
         }
 
-        if (const auto failedIt = m_FailedPlanarCaptureRevisions.find(key);
-            failedIt != m_FailedPlanarCaptureRevisions.end() &&
+        if (const auto failedIt = m_PlanarViewCache->FailedRevisions.find(key);
+            failedIt != m_PlanarViewCache->FailedRevisions.end() &&
             failedIt->second == currentStamps.CombinedStamp &&
             !manualRequested) {
             status.State = PlanarCaptureLifecycleState::Failed;
@@ -6638,10 +6635,10 @@ namespace Axle {
         }
 
         auto failScheduled = [&](const std::string& diagnostic, bool retryable = true) {
-            m_RequestedManualPlanarCaptures.erase(key);
-            if (retryable) m_FailedPlanarCaptureRevisions.erase(key);
-            else m_FailedPlanarCaptureRevisions[key] = currentStamps.CombinedStamp;
-            ++m_PlanarCacheStats.FailedCaptures;
+            m_PlanarViewCache->ManualRequests.erase(key);
+            if (retryable) m_PlanarViewCache->FailedRevisions.erase(key);
+            else m_PlanarViewCache->FailedRevisions[key] = currentStamps.CombinedStamp;
+            ++m_PlanarViewCache->Stats.FailedCaptures;
             status.State = PlanarCaptureLifecycleState::Failed;
             status.Failed = true;
             status.HasCapture = hasPrevious;
@@ -6712,9 +6709,9 @@ namespace Axle {
             return;
         }
 
-        m_RequestedManualPlanarCaptures.erase(key);
-        m_ForcedInvalidatedPlanar.erase(key);
-        m_FailedPlanarCaptureRevisions.erase(key);
+        m_PlanarViewCache->ManualRequests.erase(key);
+        m_PlanarViewCache->Invalidations.erase(key);
+        m_PlanarViewCache->FailedRevisions.erase(key);
 
         PublishedPlanarEntry entry{};
         entry.ReflectorKey = key;
@@ -6733,13 +6730,13 @@ namespace Axle {
         entry.ReflectedViewProj = mirrored.Camera.GetProjectionMatrixZO() * mirrored.Camera.GetViewMatrix();
         entry.ObliqueClippingApplied = capRes.ObliqueClippingApplied;
         entry.ReverseWindingApplied = capRes.ReverseWindingApplied;
-        m_PublishedPlanarCaptures[key] = entry;
+        m_PlanarViewCache->Published[key] = entry;
 
         if (hasPrevious && invalidation.AnyChange()) {
-            ++m_PlanarCacheStats.InvalidatedCaptures;
+            ++m_PlanarViewCache->Stats.InvalidatedCaptures;
         }
-        ++m_PlanarCacheStats.SuccessfulCaptures;
-        m_PlanarCacheStats.CurrentGenerationID = entry.GenerationID;
+        ++m_PlanarViewCache->Stats.SuccessfulCaptures;
+        m_PlanarViewCache->Stats.CurrentGenerationID = entry.GenerationID;
 
         status.State = PlanarCaptureLifecycleState::Ready;
         status.HasCapture = true;
@@ -6754,11 +6751,11 @@ namespace Axle {
         status.PendingInvalidation = {};
         status.LastDiagnostic.clear();
 
-        m_ActivePlanarResolve.ValidForResolve = true;
-        m_ActivePlanarResolve.ReflectorKey = key;
-        m_ActivePlanarResolve.Reflector = entry.Reflector;
-        m_ActivePlanarResolve.ReflectedViewProj = entry.ReflectedViewProj;
-        m_ActivePlanarResolve.PublishedColorHandle = entry.PublishedColorHandle;
+        m_PlanarViewCache->Resolve.ValidForResolve = true;
+        m_PlanarViewCache->Resolve.ReflectorKey = key;
+        m_PlanarViewCache->Resolve.Reflector = entry.Reflector;
+        m_PlanarViewCache->Resolve.ReflectedViewProj = entry.ReflectedViewProj;
+        m_PlanarViewCache->Resolve.PublishedColorHandle = entry.PublishedColorHandle;
     }
 
     void RHISceneRenderer::ConsumeReadyGPUTimestamps() {
@@ -6793,15 +6790,17 @@ namespace Axle {
                 for (const auto& name : slot.PassNames)
                     result.Passes.push_back({name, 0.0, DiagnosticValidity::Invalid});
             }
+            if (slot.Context)
+                slot.Context->Diagnostics().SetFrameGPUTime(result.Milliseconds, result.Validity);
             if (!hasNewResult || result.Completion.Value > newest.Completion.Value) {
                 newest = std::move(result);
                 hasNewResult = true;
             }
-            slot.Pending = false; slot.Completion = {}; slot.QueryCount = 0; slot.PassNames.clear();
+            slot.Pending = false; slot.Completion = {}; slot.Context = nullptr;
+            slot.QueryCount = 0; slot.PassNames.clear();
         }
         if (hasNewResult) {
             m_LastGPUTimestampMilliseconds = newest.Validity == DiagnosticValidity::Valid ? newest.Milliseconds : 0.0;
-            m_ViewContext.Diagnostics().SetFrameGPUTime(m_LastGPUTimestampMilliseconds, newest.Validity);
             m_LastGPUTimingFrame = std::move(newest);
         }
     }
@@ -6820,7 +6819,7 @@ namespace Axle {
             m_NextGPUTimestampSlot = (index + 1) % m_GPUTimestampSlots.size();
             return;
         }
-        m_ViewContext.Diagnostics().SetFrameGPUTime(0.0, DiagnosticValidity::Unknown);
+        ActiveViewContext().Diagnostics().SetFrameGPUTime(0.0, DiagnosticValidity::Unknown);
     }
 
     void RHISceneRenderer::EndGPUTimestampPass() {
@@ -6952,6 +6951,18 @@ namespace Axle {
                                        std::shared_ptr<RHI::RHIViewTargets> viewTargets, bool cameraCut,
                                        RenderViewKind viewKind, float deltaTime)
     {
+        struct RestoreCaptureCaches {
+            DynamicCaptureViewCache*& CurrentDynamic;
+            DynamicCaptureViewCache* PreviousDynamic;
+            PlanarCaptureViewCache*& CurrentPlanar;
+            PlanarCaptureViewCache* PreviousPlanar;
+            ~RestoreCaptureCaches() {
+                CurrentDynamic = PreviousDynamic;
+                CurrentPlanar = PreviousPlanar;
+            }
+        } restoreCaches{m_DynamicViewCache, m_DynamicViewCache, m_PlanarViewCache, m_PlanarViewCache};
+        const size_t viewIndex = static_cast<size_t>(viewKind);
+        if (viewIndex > SecondaryViewCount) return;
         if (m_PlanarSession.Active) {
             m_PlanarRenderSucceeded = false;
             m_PlanarLastCompletion = {};
@@ -6962,6 +6973,16 @@ namespace Axle {
             ConsumeReadyGPUTimestamps();
             m_LastRenderSucceeded = false;
             m_LastCompletion = {};
+            auto* nextContext = viewIndex == 0 ? &m_ViewContext : &m_SecondaryViewContexts[viewIndex - 1];
+            // The product views still share mutable descriptors and uploads.
+            if (nextContext != m_ProductViewContext && m_LastProductViewCompletion && m_Device &&
+                !m_Device->WaitForCompletion(m_LastProductViewCompletion)) return;
+            m_ProductViewContext = nextContext;
+            if (!m_ProductViewContext->Init()) return;
+            if (viewIndex != 0) {
+                if (!world.ReflectionCaptureSource) m_DynamicViewCache = &m_SecondaryDynamicCaches[viewIndex - 1];
+                m_PlanarViewCache = &m_SecondaryPlanarCaches[viewIndex - 1];
+            }
             if (m_CaptureLastCompletion) {
                 if (m_Device && m_CaptureLastCompletion.Epoch == m_Device->GetEpoch()) {
                     if (!m_Device->WaitForCompletion(m_CaptureLastCompletion)) return;
@@ -7007,6 +7028,7 @@ namespace Axle {
             AXLE_CORE_ERROR("View frame acquisition failed: {0}", world.ErrorMessage);
             return;
         }
+        auto& implicit = m_ImplicitViews[viewIndex];
         if (viewTargets) {
             const RHIViewTargetDesc expected =
                 ViewTargetContract::DeriveExpectedViewTargetDesc(targetDesc, viewTargets->GetDesc());
@@ -7017,30 +7039,36 @@ namespace Axle {
                 return;
             }
             if (!isSubCapture) {
-                m_ImplicitViewTargets.reset();
-                m_ImplicitViewColor = {};
+                implicit = {};
             }
         } else {
             const auto identity = m_Device->GetResources().AcquireNative(colorTarget).GetHandle();
-            if (!m_ImplicitViewTargets || !m_ImplicitViewTargets->IsValid() ||
-                m_ImplicitViewTargets->GetDesc() != targetDesc || m_ImplicitViewColor != identity) {
+            if (!implicit.Targets || !implicit.Targets->IsValid() ||
+                implicit.Targets->GetDesc() != targetDesc || implicit.Color != identity) {
                 auto candidate = std::make_shared<RHIViewTargets>();
                 if (!candidate->Configure(targetDesc, nullptr, nullptr, FroxelHistoryPolicy::AllowStaticFog)) {
                     AXLE_CORE_ERROR("Implicit view target configuration failed");
                     return;
                 }
-                m_ImplicitViewTargets = std::move(candidate);
-                m_ImplicitViewColor = identity;
+                implicit = {std::move(candidate), identity};
             }
-            viewTargets = m_ImplicitViewTargets;
+            viewTargets = implicit.Targets;
         }
 
         if (!isSubCapture) {
-            ScheduleDynamicReflectionCaptures(world, camera.GetPosition(), requestedSettings);
-            SchedulePlanarReflectionCaptures(world, camera, requestedSettings, viewTargets.get());
+            if (!world.ReflectionCaptureSource) ScheduleDynamicReflectionCaptures(world, camera.GetPosition(), settings);
+            SchedulePlanarReflectionCaptures(world, camera, settings, viewTargets.get());
         }
 
         ViewContext& viewCtx = ActiveViewContext();
+        if (!isSubCapture) {
+            const auto resetSharedHistory = [&](ViewContext& other) {
+                if (&other != &viewCtx && other.ReferencesTargets(viewTargets.get()))
+                    other.RequestReset(ViewResetReason::ViewSwitch);
+            };
+            resetSharedHistory(m_ViewContext);
+            for (auto& secondary : m_SecondaryViewContexts) resetSharedHistory(secondary);
+        }
         ViewContextInput viewInput;
         viewInput.Kind = viewKind;
         viewInput.Width = width;
@@ -7064,10 +7092,11 @@ namespace Axle {
         }
         for (const auto& fallback : backendPolicy.CollectFallbacks(requestedSettings))
             viewCtx.Diagnostics().AddFallback(fallback);
+        if (!isSubCapture && requestedSettings.EnableVolumetricFog && activeSampleCount != 1)
+            viewCtx.Diagnostics().AddFallback("froxel_targets_disabled:multisampled_depth");
         if (settings.EnableVolumetricFog && !isSubCapture) {
             if (!targetDesc.EnableVolumetricFog) {
                 if (!targetDesc.EnableDepth) viewCtx.Diagnostics().AddFallback("froxel_targets_disabled:missing_depth");
-                else if (activeSampleCount != 1) viewCtx.Diagnostics().AddFallback("froxel_targets_disabled:multisampled_depth");
                 else viewCtx.Diagnostics().AddFallback("froxel_targets_disabled:invalid_depth_range");
             } else if (targetDesc.FroxelQuality != static_cast<uint8_t>(settings.FogQuality)) {
                 viewCtx.Diagnostics().AddFallback("froxel_quality_fallback:high");

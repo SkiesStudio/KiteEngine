@@ -392,9 +392,9 @@ namespace Axle {
             std::vector<GPUTimingPass> Passes;
         };
         double GetLastGPUTimestampMilliseconds() const { return m_LastGPUTimestampMilliseconds; }
-        bool IsLastGPUTimestampValid() const { return m_ViewContext.Diagnostics().IsGPUTimeValid(); }
+        bool IsLastGPUTimestampValid() const { return m_LastGPUTimingFrame.Validity == DiagnosticValidity::Valid; }
         const GPUTimingFrame& GetLastGPUTimingFrame() const { return m_LastGPUTimingFrame; }
-        const RenderDiagnostics& GetDiagnostics() const { return m_ViewContext.Diagnostics(); }
+        const RenderDiagnostics& GetDiagnostics() const { return m_ProductViewContext->Diagnostics(); }
         uint64_t GetStreamedTransformBytes() const { return m_LastStreamedTransformBytes; }
 
         RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
@@ -407,10 +407,11 @@ namespace Axle {
         bool WasLastRenderSuccessful() const { return m_LastRenderSucceeded; }
         RHI::RHICompletionToken GetLastCompletion() const { return m_LastCompletion; }
         const ViewContext& GetMainViewContext() const { return m_ViewContext; }
+        const ViewContext& GetLastProductViewContext() const { return *m_ProductViewContext; }
         const ViewContext& GetPlanarViewContext() const { return m_PlanarViewContext; }
         bool WasLastPlanarCaptureSuccessful() const { return m_PlanarRenderSucceeded; }
         RHI::RHICompletionToken GetLastPlanarCaptureCompletion() const { return m_PlanarLastCompletion; }
-        const PlanarReflectionCaptureResult& GetLastPlanarCaptureResult() const { return m_LastPlanarCaptureResult; }
+        const PlanarReflectionCaptureResult& GetLastPlanarCaptureResult() const { return m_PlanarViewCache->LastResult; }
         const auto& GetMaterialDiagnostics() const { return m_MaterialDiagnostics; }
         // Apply reflected CPU schema/status on the scene owner after extraction
         // and rendering. Entity IDs are checked against the snapshot's UUIDs.
@@ -480,7 +481,7 @@ namespace Axle {
         void ClearDynamicCaptureBudgetOverride();
         void ClearDynamicReflectionProbes();
         const ReflectionFrame& GetLastReflectionFrame() const { return m_LastReflectionFrame; }
-        const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const { return m_LastDynamicCaptureResult; }
+        const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const { return m_DynamicViewCache->LastResult; }
 
         // Independent mirrored planar reflection capture (M15-U5-46.1..46.3, 46.6)
         PlanarReflectionCaptureResult CapturePlanarReflection(
@@ -794,7 +795,7 @@ namespace Axle {
         void BeginGPUTimestampFrame();
         void BeginGPUTimestampPass(std::string_view name);
         void EndGPUTimestampPass();
-        ReflectionPublication PrepareReflectionProbe(const ReflectionFrame& reflectionFrame);
+        ReflectionPublication PrepareReflectionProbe(const ReflectionFrame& reflectionFrame, const RenderWorld& world);
         RHI::RHIDevice* m_Device = nullptr;
         RHI::RHIPipelineLayout m_PipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
@@ -1036,19 +1037,29 @@ namespace Axle {
         };
         PlanarCaptureSessionState m_PlanarSession;
         std::shared_ptr<RHI::RHIViewTargets> m_PlanarScratchViewTargets;
-        PlanarReflectionCaptureResult m_LastPlanarCaptureResult;
         struct PendingCaptureJob;
-        std::unordered_map<std::string, std::shared_ptr<DynamicReflectionProbeGeneration>> m_DynamicProbeCaptures;
-        std::unordered_map<std::string, std::unique_ptr<PendingCaptureJob>> m_PendingDynamicCaptures;
-        std::unordered_map<std::string, DynamicReflectionProbeStatus> m_DynamicProbeStatuses;
-        std::unordered_map<std::string, bool> m_RequestedManualCaptures;
-        std::unordered_map<std::string, std::string> m_ForcedInvalidatedProbes;
-        std::unordered_map<std::string, uint64_t> m_FailedDynamicCaptureRevisions;
+        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Thumbnail);
+        struct DynamicCaptureViewCache {
+            std::unordered_map<std::string, std::shared_ptr<DynamicReflectionProbeGeneration>> Captures;
+            std::unordered_map<std::string, std::unique_ptr<PendingCaptureJob>> Pending;
+            std::unordered_map<std::string, DynamicReflectionProbeStatus> Statuses;
+            std::unordered_map<std::string, bool> ManualRequests;
+            std::unordered_map<std::string, std::string> Invalidations;
+            std::unordered_map<std::string, uint64_t> FailedRevisions;
+            uint64_t EvictionCount = 0;
+            uint64_t BudgetBytes = 64ull * 1024ull * 1024ull;
+            uint64_t SceneInstanceID = 0;
+            uint64_t SceneLifetimeEpoch = 0;
+            uint32_t LastScheduledProbes = 0;
+            uint32_t LastScheduledFaces = 0;
+            DynamicReflectionCaptureResult LastResult;
+        };
+        DynamicCaptureViewCache m_MainDynamicCache;
+        std::array<DynamicCaptureViewCache, SecondaryViewCount> m_SecondaryDynamicCaches;
+        DynamicCaptureViewCache* m_DynamicViewCache = &m_MainDynamicCache;
         uint64_t m_NextDynamicCaptureGenerationID = 1;
         uint64_t m_CaptureLRUClock = 0;
-        uint64_t m_DynamicCaptureEvictionCount = 0;
         uint64_t m_DynamicCaptureBudgetOverrideBytes = 0;
-        uint64_t m_LastDynamicCaptureBudgetBytes = 64ull * 1024ull * 1024ull;
         bool m_HasDynamicCaptureBudgetOverride = false;
         // Protect the main view's selected reflections from background cache admission.
         std::vector<std::string> m_ScheduledReflectionProbeKeys;
@@ -1061,13 +1072,8 @@ namespace Axle {
             const glm::vec3& skyAmbientColor,
             bool diffuseOnly,
             float skyRotationRad) const;
-        uint64_t m_ActiveDynamicSceneInstanceID = 0;
-        uint64_t m_ActiveDynamicSceneLifetimeEpoch = 0;
-        uint32_t m_LastScheduledProbes = 0;
-        uint32_t m_LastScheduledFaces = 0;
         bool m_CaptureInProgress = false;
         std::vector<RHI::RHIResourceHandle> m_DynamicCaptureTextures;
-        DynamicReflectionCaptureResult m_LastDynamicCaptureResult;
 
         // Planar Reflection Resolve & Transactional Capture Cache Resources (M15-U5-46)
         RHI::RHIPipelineLayout m_PlanarApplyPipelineLayout;
@@ -1105,18 +1111,24 @@ namespace Axle {
             glm::mat4 ReflectedViewProj{ 1.0f };
             RHI::RHIResourceHandle PublishedColorHandle{};
         };
-        std::unordered_map<std::string, PublishedPlanarEntry> m_PublishedPlanarCaptures;
-        std::unordered_map<std::string, PlanarReflectionCaptureStatus> m_PlanarStatuses;
-        std::unordered_map<std::string, bool> m_RequestedManualPlanarCaptures;
-        std::unordered_map<std::string, std::string> m_ForcedInvalidatedPlanar;
-        std::unordered_map<std::string, uint64_t> m_FailedPlanarCaptureRevisions;
+        struct PlanarCaptureViewCache {
+            std::unordered_map<std::string, PublishedPlanarEntry> Published;
+            std::unordered_map<std::string, PlanarReflectionCaptureStatus> Statuses;
+            std::unordered_map<std::string, bool> ManualRequests;
+            std::unordered_map<std::string, std::string> Invalidations;
+            std::unordered_map<std::string, uint64_t> FailedRevisions;
+            uint64_t SceneInstanceID = 0;
+            uint64_t SceneLifetimeEpoch = 0;
+            PlanarReflectionCacheStats Stats{};
+            ActivePlanarResolveState Resolve{};
+            PlanarReflectionCaptureResult LastResult;
+        };
+        PlanarCaptureViewCache m_MainPlanarCache;
+        std::array<PlanarCaptureViewCache, SecondaryViewCount> m_SecondaryPlanarCaches;
+        PlanarCaptureViewCache* m_PlanarViewCache = &m_MainPlanarCache;
         RHI::RHITexture m_PlanarPublishScratchColor;
         RHI::RHITexture m_PlanarPublishScratchDepth;
         uint64_t m_NextPlanarGenerationID = 1;
-        uint64_t m_ActivePlanarSceneInstanceID = 0;
-        uint64_t m_ActivePlanarSceneLifetimeEpoch = 0;
-        PlanarReflectionCacheStats m_PlanarCacheStats{};
-        ActivePlanarResolveState m_ActivePlanarResolve{};
 
         // Volumetric Fog & Atmospheric Media Resources (3D Froxel U6-B / U6-C)
         bool EnsureFogDescriptorSets();
@@ -1235,6 +1247,7 @@ namespace Axle {
             nri::QueryPool* Pool = nullptr;
             RHI::RHIBuffer Readback;
             RHI::RHICompletionToken Completion;
+            ViewContext* Context = nullptr;
             std::vector<std::string> PassNames;
             uint32_t QueryCount = 0;
             bool Pending = false;
@@ -1249,8 +1262,11 @@ namespace Axle {
         // Intermediate Floating-point HDR Target for 2-pass Scene -> ToneMap execution
         RHI::RHITexture* m_IntermediateHDRTarget = nullptr;
         std::weak_ptr<RHI::RHIViewTargets> m_ActiveViewTargets;
-        std::shared_ptr<RHI::RHIViewTargets> m_ImplicitViewTargets;
-        RHI::RHIResourceHandle m_ImplicitViewColor;
+        struct ImplicitViewTarget {
+            std::shared_ptr<RHI::RHIViewTargets> Targets;
+            RHI::RHIResourceHandle Color;
+        };
+        std::array<ImplicitViewTarget, SecondaryViewCount + 1> m_ImplicitViews;
         RHI::RHITexture* GetActiveTarget(RHI::RHIViewTarget slot) const {
             auto targets = m_ActiveViewTargets.lock(); return targets ? targets->Get(slot) : nullptr;
         }
@@ -1266,6 +1282,9 @@ namespace Axle {
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
 
         ViewContext m_ViewContext;
+        std::array<ViewContext, SecondaryViewCount> m_SecondaryViewContexts;
+        ViewContext* m_ProductViewContext = &m_ViewContext;
+        RHI::RHICompletionToken m_LastProductViewCompletion;
         ViewContext m_CaptureViewContext;
         ViewContext m_PlanarViewContext;
         RenderPassScheduler m_PassScheduler;
@@ -1280,11 +1299,11 @@ namespace Axle {
         GIFrame m_LastGIFrame;
         ViewContext& ActiveViewContext() {
             if (m_PlanarSession.Active) return m_PlanarViewContext;
-            return m_CaptureSession.Active ? m_CaptureViewContext : m_ViewContext;
+            return m_CaptureSession.Active ? m_CaptureViewContext : *m_ProductViewContext;
         }
         const ViewContext& ActiveViewContext() const {
             if (m_PlanarSession.Active) return m_PlanarViewContext;
-            return m_CaptureSession.Active ? m_CaptureViewContext : m_ViewContext;
+            return m_CaptureSession.Active ? m_CaptureViewContext : *m_ProductViewContext;
         }
         RHI::RHICommandBuffer& Commands() { return *ActiveViewContext().Commands(); }
         bool m_LastRenderSucceeded = false;

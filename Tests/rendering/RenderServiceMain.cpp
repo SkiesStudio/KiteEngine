@@ -148,6 +148,19 @@ static bool Service(RHIType backend) {
                              probeCacheStats.CachedProbeCount >= 1u && probeCacheStats.UsedBytes > 0u,
                     "U10-B1: RequestDynamicReflectionCapture transitions manual probe to Ready and populates cache telemetry");
 
+                auto previewReq = request;
+                previewReq.Kind = RenderViewKind::AssetPreview;
+                previewReq.ViewTargets = std::make_shared<RHIViewTargets>();
+                RHIViewTargetDesc previewDesc;
+                previewDesc.Width = previewReq.Width;
+                previewDesc.Height = previewReq.Height;
+                RENDER_CHECK(previewReq.ViewTargets->Configure(previewDesc), "private preview targets configure");
+                Scene previewScene;
+                RENDER_CHECK(service.RenderView(previewScene, previewReq).Success, "independent preview renders alongside the main scene");
+                const auto afterPreview = service.GetDynamicReflectionProbeStatus(probeEntID, probeUUID);
+                RENDER_CHECK(afterPreview && afterPreview->ActiveGenerationID == readyProbeStatus->ActiveGenerationID,
+                    "Rendering a preview scene does not evict the main scene's dynamic probe generation");
+
                 service.InvalidateDynamicReflectionProbe(probeEntID, probeUUID, "u10b1_manual_invalidate");
                 const auto staleProbeStatus = service.GetDynamicReflectionProbeStatus(probeEntID, probeUUID);
                 RENDER_CHECK(staleProbeStatus && staleProbeStatus->State == DynamicCaptureLifecycleState::Stale &&
@@ -198,6 +211,14 @@ static bool Service(RHIType backend) {
             auto zero = request; zero.Width = 0;
             const auto prior = device.GetLastSubmittedToken();
             RENDER_CHECK(!service.RenderView(world,zero).Success && device.GetLastSubmittedToken() == prior, "zero extent never submits or allocates");
+            RENDER_CHECK(!service.GetLastRenderResult().Success &&
+                         service.GetLastRenderResult().ErrorMessage.find("empty view") != std::string::npos,
+                "an early rejection replaces the previous view receipt");
+            auto invalidTargets = request;
+            invalidTargets.ViewTargets = std::make_shared<RHIViewTargets>();
+            RENDER_CHECK(!service.RenderView(world,invalidTargets).Success &&
+                         device.GetLastSubmittedToken() == prior && service.GetDefaultMainColorTarget()->GetHandle() == old,
+                "an invalid explicit target cannot fall back to the service-owned main target");
             material.CustomShaderDiagnostic="Current owner diagnostic";
             RENDER_CHECK(!service.RenderView(scene,zero).Success && material.CustomShaderDiagnostic=="Current owner diagnostic",
                 "rejected scene request cannot publish stale feedback from a previous view");
@@ -232,6 +253,9 @@ static bool Service(RHIType backend) {
                 return std::find(v.begin(), v.end(), needle) != v.end();
             };
             RENDER_CHECK(msaaRes.Success && msaaRes.UsedFallback &&
+                         !msaaRes.ResolvedSettings.EnableGTAO && !msaaRes.ResolvedSettings.EnableContactShadows &&
+                         !msaaRes.ResolvedSettings.EnableSSR && !msaaRes.ResolvedSettings.EnablePlanarReflections &&
+                         !msaaRes.ResolvedSettings.EnableTAA &&
                          hasDiag(msaaRes.Fallbacks, "subsurface_scattering_disabled:msaa_requires_single_sample") &&
                          hasDiag(msaaRes.Fallbacks, "screen_reflections_disabled:msaa_requires_single_sample") &&
                          hasDiag(msaaRes.Fallbacks, "volumetric_fog_disabled:msaa_requires_single_sample") &&

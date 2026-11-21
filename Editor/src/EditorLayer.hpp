@@ -156,6 +156,7 @@ private:
     bool m_EnableBloom = true;
     bool m_EnableContactShadows = true;
     std::optional<bool> m_ViewportFogOverride;
+    bool m_EnableSceneFog = true;
     int m_QualityPreset = static_cast<int>(Axle::RenderQualityPreset::Custom);
     int m_GTAOSliceCount = 8;
     int m_GTAOStepCount = 7;
@@ -175,12 +176,14 @@ private:
     float m_AutoExposureKeyValue = 0.18f;
     bool m_EnableFXAA = true;
     std::optional<bool> m_ViewportDDGIOverride;
+    bool m_EnableSceneDDGI = true;
     bool m_EnableTAA = false;
     bool m_EnableSubsurfaceScattering = true;
     int m_MSAASamples = 1;
     int m_HiZVisualizationLevel = -1;
     bool m_PinRenderFXPopup = false;
     Axle::SceneRenderSettings m_LastRenderSettings;
+    std::vector<std::string> m_LastMainViewFallbacks;
     std::string m_PendingFocusWindow;
     std::optional<float> m_PendingInspectorScroll;
     bool m_F1KeyWasPressed = false;

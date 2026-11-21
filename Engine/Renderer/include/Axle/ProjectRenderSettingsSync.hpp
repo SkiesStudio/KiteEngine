@@ -103,7 +103,7 @@ namespace Axle::RenderSettingsSync {
         dst.AutoExposureKeyValue = clamped.AutoExposureKeyValue;
 
         dst.EnableTAA = clamped.EnableTAA;
-        dst.EnableFXAA = clamped.EnableFXAA && !clamped.EnableTAA;
+        dst.EnableFXAA = clamped.EnableFXAA;
         dst.MSAASamples = static_cast<uint8_t>(clamped.MSAASamples);
 
         dst.EnableSSR = clamped.EnableSSR;

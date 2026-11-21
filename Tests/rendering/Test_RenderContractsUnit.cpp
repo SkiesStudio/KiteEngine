@@ -475,8 +475,9 @@ namespace Axle::RenderTests {
         msaaAuthored.MSAASamples = 4;
         const auto msaaDesc = ViewTargetContract::BuildViewTargetDesc(vkPolicy.ResolveSettings(msaaAuthored), mainInput);
         RENDER_CHECK(msaaDesc.Samples == 4 && !msaaDesc.EnableSubsurface && !msaaDesc.EnableReflectionTerms &&
-                     !msaaDesc.EnableVolumetricFog && !msaaDesc.EnableDDGI &&
-                     !msaaDesc.EnableVelocity && !msaaDesc.EnableReactive,
+                     !msaaDesc.EnableVolumetricFog && !msaaDesc.EnableDDGI && !msaaDesc.EnableGTAO &&
+                     !msaaDesc.EnableHiZ && !msaaDesc.EnablePlanarReflection && !msaaDesc.HDR && msaaDesc.FXAA &&
+                     msaaDesc.HistoryCount == 0 && !msaaDesc.EnableVelocity && !msaaDesc.EnableReactive,
             "M15-U10-03.5: MSAA 4x uniformly disables all single-sample passes");
 
         // External target validation compatibility preserves OwnPrimary & super-set aux targets
@@ -664,7 +665,7 @@ namespace Axle::RenderTests {
                      Near(dst.FogTemporalWeight, 0.8f, 1e-5f) && !dst.EnableDDGI &&
                      dst.EnableToneMapping && dst.ToneMappingMode == 2 && Near(dst.Exposure, 16.0f, 1e-5f) &&
                      dst.EnableAutoExposure && dst.AutoExposureMax >= dst.AutoExposureMin + 0.01f &&
-                     !dst.EnableFXAA && dst.EnableTAA && dst.MSAASamples == 4 &&
+                     dst.EnableFXAA && dst.EnableTAA && dst.MSAASamples == 4 &&
                      Near(dst.PlanarReflectionResolutionScale, RHI::RHIViewTargets::MaxPlanarResolutionScale, 1e-5f) &&
                      dst.ReflectionCaptureMaxProbesPerFrame == 8 && dst.ReflectionCaptureMaxFacesPerFrame == 1 &&
                      dst.ReflectionCaptureCacheBudgetBytes == 8ull * 1024ull * 1024ull,

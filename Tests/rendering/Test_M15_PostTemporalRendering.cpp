@@ -1059,10 +1059,11 @@ bool RunM15PostTemporalTests(RHISceneRenderer& renderer, const std::filesystem::
             const uint32_t w = vt->GetVelocity()->GetWidth();
             const uint32_t h = vt->GetVelocity()->GetHeight();
             const glm::vec2& centerVel = vel[(h / 2u) * w + (w / 2u)];
-            const bool committedRestarted = renderer.GetMainViewContext().Temporal().GetCommittedFrameCount() == 1u;
+            const auto committed = renderer.GetLastProductViewContext().Temporal().GetCommittedFrameCount();
+            const bool committedRestarted = committed == 1u;
             if (!committedRestarted || glm::length(centerVel) > 1e-4f) {
                 std::cerr << "[M15U8] FAIL (13.5): Reset trigger '" << label << "' failed! committed="
-                          << renderer.GetMainViewContext().Temporal().GetCommittedFrameCount()
+                          << committed
                           << " vel=(" << centerVel.x << "," << centerVel.y << ")\n";
                 return false;
             }
@@ -1518,10 +1519,23 @@ bool RunM15PostTemporalTests(RHISceneRenderer& renderer, const std::filesystem::
         // ViewSwitch cleanly
         renderer.RenderWorldView(world, cam, &colBig, &depBig, sTaaOnly, nullptr, targetsBig, false, RenderViewKind::AssetPreview, 1.0f / 60.0f);
         if (!renderer.WasLastRenderSuccessful() ||
-            renderer.GetMainViewContext().Temporal().GetCommittedFrameCount() != 1u) {
+            renderer.GetLastProductViewContext().Temporal().GetCommittedFrameCount() != 1u) {
             std::cerr << "[M15U8] FAIL (15.4): ViewSwitch did not reset TAA cleanly\n";
             return false;
         }
+        // Distinct product targets preserve their own temporal accumulation.
+        renderer.RenderWorldView(world, cam, &colBig, &depBig, sTaaOnly, nullptr, targetsBig, false);
+        const auto mainCommitted = renderer.GetMainViewContext().Temporal().GetCommittedFrameCount();
+        cam.SetProjection(60.0f, float(W) / float(H), 0.1f, 50.0f);
+        renderer.RenderWorldView(world, cam, &colA, &depA, sTaaOnly, nullptr, targetsA, false, RenderViewKind::AssetPreview);
+        RENDER_CHECK(renderer.WasLastRenderSuccessful() &&
+                     renderer.GetMainViewContext().Temporal().GetCommittedFrameCount() == mainCommitted,
+            "An independent preview target preserves main-view TAA history");
+        cam.SetProjection(60.0f, float(W2) / float(H2), 0.1f, 50.0f);
+        renderer.RenderWorldView(world, cam, &colBig, &depBig, sTaaOnly, nullptr, targetsBig, false);
+        RENDER_CHECK(renderer.WasLastRenderSuccessful() &&
+                     renderer.GetMainViewContext().Temporal().GetCommittedFrameCount() == mainCommitted + 1,
+            "Main-view temporal accumulation continues after a preview render");
     }
 
     // =========================================================================

@@ -200,8 +200,8 @@ namespace Axle {
             viewTargets->Get(RHIViewTarget::ReflectionEnvironment) &&
             viewTargets->Get(RHIViewTarget::ReflectionResponse) &&
             planarColorTex && planarColorTex->IsValid() &&
-            m_ActivePlanarResolve.ValidForResolve &&
-            m_ActivePlanarResolve.PublishedColorHandle == planarColorTex->GetHandle();
+            m_PlanarViewCache->Resolve.ValidForResolve &&
+            m_PlanarViewCache->Resolve.PublishedColorHandle == planarColorTex->GetHandle();
         if (settings.EnablePlanarReflections && !captureActive && !planarActive && activeSampleCount > 1) {
             viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: single-sample depth, normal, and reflection terms required");
         }
@@ -1127,7 +1127,7 @@ namespace Axle {
             return m_LastReflectionFrame.State==ReflectionState::Fallback
                 ? RenderPassResult::Fallback(m_LastReflectionFrame.Diagnostic) : RenderPassResult{};
         }, [&](const RenderPassContext&) -> RenderPassResult {
-            reflectionPublication=PrepareReflectionProbe(reflectionFrame);
+            reflectionPublication=PrepareReflectionProbe(reflectionFrame, world);
             if (!m_CascadedShadows.Prepare(world, camera, settings, m_MaterialTextures))
                 return RenderPassResult::Failed(m_CascadedShadows.GetDiagnostic());
             if (!m_LocalShadows.Prepare(world, camera, settings, m_MaterialTextures))
@@ -1888,8 +1888,8 @@ namespace Axle {
                     return bindDescriptorSet(index, set, bindPoint);
                 }, beginRendering, endRendering};
             if (!Passes::PlanarReflectionPass::Record(*this,
-                {camera, settings, m_ActivePlanarResolve.Reflector,
-                 m_ActivePlanarResolve.ReflectedViewProj, projZO, viewTargets,
+                {camera, settings, m_PlanarViewCache->Resolve.Reflector,
+                 m_PlanarViewCache->Resolve.ReflectedViewProj, projZO, viewTargets,
                  sceneTargetTexture, sceneDepthTexture, sceneTargetRTV, sceneTargetFormat,
                  width, height, !useSSR, !useSSR && !useHiZVisual}, ops)) {
                 return fail();
@@ -2512,10 +2512,12 @@ namespace Axle {
             return m_CaptureRenderSucceeded;
         }
         m_LastCompletion = viewCtx.GetCompletion();
+        m_LastProductViewCompletion = m_LastCompletion;
         m_LastRenderSucceeded = static_cast<bool>(m_LastCompletion);
         if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
             auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
             slot.Completion = m_LastCompletion;
+            slot.Context = &viewCtx;
             slot.Pending = true;
         }
         m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);

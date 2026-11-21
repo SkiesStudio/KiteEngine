@@ -111,6 +111,9 @@ namespace Axle {
         if (m_Initialized.load(std::memory_order_acquire)) SetState(RenderServiceState::Draining);
         m_DefaultMainTargets.reset(); m_GLMeshes.clear(); m_NativeSourceMeshes.clear();
         m_RHIRenderer.reset(); m_GLRenderer.reset();
+        m_LastRenderResult = {};
+        m_LastBudgetReport = {};
+        m_GLDiagnostics = {};
         m_Initialized.store(false, std::memory_order_release); m_Epoch = 0; m_GLContext = nullptr;
         {
             std::lock_guard lock(m_OwnerMutex);
@@ -193,24 +196,24 @@ namespace Axle {
     }
     std::optional<DynamicReflectionProbeStatus> RenderService::GetDynamicReflectionProbeStatus(
         uint64_t entityID, UUID stableUUID) const {
-        if (!m_RHIRenderer) return std::nullopt;
+        if (!IsOwnerThread() || !m_RHIRenderer) return std::nullopt;
         return m_RHIRenderer->GetDynamicReflectionProbeStatus(entityID, stableUUID);
     }
 
     DynamicReflectionCaptureCacheStats RenderService::GetDynamicReflectionCaptureCacheStats() const {
-        if (!m_RHIRenderer) return {};
+        if (!IsOwnerThread() || !m_RHIRenderer) return {};
         return m_RHIRenderer->GetDynamicReflectionCaptureCacheStats();
     }
 
     void RenderService::RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID) {
-        if (m_RHIRenderer) {
+        if (RequireOwner("RequestDynamicReflectionCapture") && m_RHIRenderer) {
             m_RHIRenderer->RequestDynamicReflectionCapture(entityID, stableUUID);
         }
     }
 
     void RenderService::InvalidateDynamicReflectionProbe(
         uint64_t entityID, UUID stableUUID, const std::string& reason) {
-        if (m_RHIRenderer) {
+        if (RequireOwner("InvalidateDynamicReflectionProbe") && m_RHIRenderer) {
             m_RHIRenderer->InvalidateDynamicReflectionProbe(entityID, stableUUID, reason);
         }
     }
@@ -229,13 +232,22 @@ namespace Axle {
         return QueryRendererCapabilities(RendererBackendType::None);
     }
     RenderResult RenderService::RenderView(const RenderWorld& world, const ViewRequest& request) {
-        RenderResult result;
-        auto fail = [&](std::string error) { result.ErrorMessage = std::move(error); return result; };
+        auto fail = [&](std::string error) {
+            RenderResult failure;
+            failure.ErrorMessage = std::move(error);
+            if (IsOwnerThread()) {
+                m_LastRenderResult = failure;
+                m_LastBudgetReport = {};
+            }
+            return failure;
+        };
         if (!world.ErrorMessage.empty()) return fail(world.ErrorMessage);
         if (!request.Width || !request.Height) return fail("A minimized or empty view cannot record GPU work");
         if (!Init()) return fail("RenderService backend/context is unavailable");
+        RenderResult result;
         // Resource resolution happens after extraction, on owned records only.
         auto prepared = world;
+        prepared.ReflectionCaptureSource = request.ReflectionCaptureSource;
         if (!request.ExtraDebugLines.empty()) {
             prepared.DebugLines.insert(
                 prepared.DebugLines.end(),
@@ -315,14 +327,20 @@ namespace Axle {
             auto& device = RHI::RHIDevice::Get();
             if (!device.CanSubmit()) return finish(fail("Render device cannot submit"));
             const auto backendPolicy = RenderBackendPolicy::FromDevice(device.GetCapabilities());
-            const auto settings = backendPolicy.ResolveSettings(request.Settings);
+            const auto* fog = prepared.VolumetricFog ? &*prepared.VolumetricFog : nullptr;
+            const bool hasDepth = request.ViewTargets ? request.ViewTargets->GetDesc().EnableDepth :
+                request.DepthTarget != nullptr || (!request.ColorTarget && request.Kind == RenderViewKind::Main);
+            const auto settings = ViewTargetContract::ResolveEffectiveSettings(
+                backendPolicy.ResolveSettings(request.Settings), false, hasDepth, fog);
             m_LastBudgetReport = ComputeRenderQualityBudgetReport(request.Width, request.Height, request.Settings, &backendPolicy);
             auto targets = request.ViewTargets;
             auto* color = request.ColorTarget; auto* depth = request.DepthTarget;
-            if (!color && targets && targets->IsValid()) {
-                color = targets->Get(RHI::RHIViewTarget::Color); depth = targets->Get(RHI::RHIViewTarget::Depth);
+            if (targets) {
+                if (!targets->Validate()) return fail("Invalid or unsupported view target configuration");
+                if (!color) color = targets->Get(RHI::RHIViewTarget::Color);
+                if (!depth) depth = targets->Get(RHI::RHIViewTarget::Depth);
             }
-            if (!color && request.Kind == RenderViewKind::Main) {
+            if (!color && !targets && request.Kind == RenderViewKind::Main) {
                 ViewTargetContract::ViewTargetPolicyInput targetInput;
                 targetInput.Width = request.Width;
                 targetInput.Height = request.Height;
@@ -331,7 +349,7 @@ namespace Axle {
                 targetInput.IsSubCapture = false;
                 targetInput.WantsSubsurface = Passes::SubsurfaceScatteringPass::SceneRequiresSubsurfacePass(
                     prepared, settings, std::max<uint8_t>(1u, settings.MSAASamples));
-                targetInput.VolumetricFog = prepared.VolumetricFog ? &*prepared.VolumetricFog : nullptr;
+                targetInput.VolumetricFog = fog;
                 targetInput.DDGIProbeGrid = prepared.DDGIProbeGrid ? &*prepared.DDGIProbeGrid : nullptr;
                 const RHI::RHIViewTargetDesc desc = ViewTargetContract::BuildViewTargetDesc(settings, targetInput);
                 if (!m_DefaultMainTargets || !m_DefaultMainTargets->IsValid() || m_DefaultMainTargets->GetDesc() != desc) {
@@ -343,8 +361,6 @@ namespace Axle {
                 targets = m_DefaultMainTargets;
                 color = targets->Get(RHI::RHIViewTarget::Color); depth = targets->Get(RHI::RHIViewTarget::Depth);
             }
-            if (targets && !targets->Validate())
-                return finish(fail("Invalid or unsupported view target configuration"));
             if (!color || !color->IsValid() || !color->GetRTV() || color->GetHandle().Epoch != m_Epoch ||
                 color->GetWidth() != request.Width || color->GetHeight() != request.Height || color->GetDesc().SampleCount != 1)
                 return finish(fail("Invalid, stale or mismatched view color target"));
@@ -443,6 +459,7 @@ namespace Axle {
     }
 
     RenderFrameDiagnostics RenderService::GetLastFrameDiagnostics() const {
+        if (!m_LastRenderResult.Success) return {};
         return m_RHIRenderer ? m_RHIRenderer->GetDiagnostics().GetFrame() : m_GLDiagnostics.GetFrame();
     }
 
