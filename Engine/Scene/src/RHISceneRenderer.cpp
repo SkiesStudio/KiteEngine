@@ -6779,10 +6779,14 @@ namespace Axle {
                 result.Validity = result.Milliseconds > 0.0 ? DiagnosticValidity::Valid : DiagnosticValidity::Unknown;
                 for (size_t index = 0; index < slot.PassNames.size(); ++index) {
                     const uint32_t query = 2 + static_cast<uint32_t>(index) * 2;
-                    const double milliseconds = query + 1 < slot.QueryCount
-                        ? duration(values[query], values[query + 1]) : 0.0;
-                    result.Passes.push_back({slot.PassNames[index], milliseconds,
-                        milliseconds > 0.0 ? DiagnosticValidity::Valid : DiagnosticValidity::Unknown});
+                    // A completed pass can begin and end on the same GPU clock tick.
+                    const bool measured = result.Validity == DiagnosticValidity::Valid &&
+                        query + 1 < slot.QueryCount &&
+                        values[query] >= values[0] && values[query + 1] <= values[1] &&
+                        values[query + 1] >= values[query];
+                    result.Passes.push_back({slot.PassNames[index],
+                        measured ? duration(values[query], values[query + 1]) : 0.0,
+                        measured ? DiagnosticValidity::Valid : DiagnosticValidity::Unknown});
                 }
                 slot.Readback.Unmap();
             } else {

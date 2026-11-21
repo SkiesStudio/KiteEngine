@@ -751,7 +751,7 @@ namespace {
         uint64_t ValidationErrorCount = 0;
     };
 
-    bool RunLifecycleTests(RHIType backend, bool validate) {
+    bool RunLifecycleTests(RHIType backend, bool validate, RHIDeviceCapabilities& deviceInfo) {
         std::cout << "\n=== U10-D2 Lifecycle & Recovery Suite (" << RHITypeToString(backend)
                   << ", validate=" << (validate ? "true" : "false") << ") ===\n";
 
@@ -778,6 +778,7 @@ namespace {
 
         RENDER_CHECK(device.Init(init) && device.GetBackend() == backend && !device.IsSoftwareAdapter(),
                      "Strict native physical adapter initialization without fallback");
+        deviceInfo = device.GetCapabilities();
         RENDER_CHECK(RHIMeshRegistry::Get().Init(), "RHIMeshRegistry initializes");
 
         auto& service = RenderService::Get();
@@ -968,7 +969,8 @@ namespace {
         uint32_t warmupFrames,
         uint32_t measuredFrames,
         const std::string& presetName,
-        SoakResult& outResult) {
+        SoakResult& outResult,
+        RHIDeviceCapabilities& deviceInfo) {
         std::cout << "\n=== U10-D2 Windowed Soak (" << RHITypeToString(backend)
                   << ", " << width << "x" << height
                   << ", preset=" << presetName
@@ -998,6 +1000,7 @@ namespace {
 
         RENDER_CHECK(device.Init(init) && device.GetBackend() == backend && !device.IsSoftwareAdapter(),
                      "Strict native physical adapter init for soak");
+        deviceInfo = device.GetCapabilities();
         RENDER_CHECK(RHIMeshRegistry::Get().Init(), "RHIMeshRegistry init");
         auto& service = RenderService::Get();
         RENDER_CHECK(service.Init(), "RenderService init");
@@ -1316,21 +1319,27 @@ namespace {
            << ",\"mean\":" << s.Mean << "}";
     }
 
+    bool EnsureOutputDirectory(const std::filesystem::path& path) {
+        const auto parent = path.parent_path();
+        if (parent.empty()) return true;
+        std::error_code error;
+        std::filesystem::create_directories(parent, error);
+        return !error;
+    }
+
     bool WriteJsonReport(
         const std::filesystem::path& path,
-        const std::string& adapterName,
-        uint64_t dedicatedVramBytes,
-        uint64_t timestampHz,
+        const RHIDeviceCapabilities& deviceInfo,
         const std::vector<ConfigBenchmarkResult>& benchmarks,
         const std::vector<SoakResult>& soaks) {
-        std::filesystem::create_directories(path.parent_path());
+        if (!EnsureOutputDirectory(path)) return false;
         std::ofstream os(path, std::ios::binary | std::ios::trunc);
         if (!os.is_open()) return false;
 
         os << "{\n";
-        os << "  \"adapterName\": \"" << EscapeJson(adapterName) << "\",\n";
-        os << "  \"dedicatedVramBytes\": " << dedicatedVramBytes << ",\n";
-        os << "  \"timestampFrequencyHz\": " << timestampHz << ",\n";
+        os << "  \"adapterName\": \"" << EscapeJson(deviceInfo.AdapterName) << "\",\n";
+        os << "  \"dedicatedVramBytes\": " << deviceInfo.DedicatedVideoMemory << ",\n";
+        os << "  \"timestampFrequencyHz\": " << deviceInfo.TimestampFrequencyHz << ",\n";
         os << "  \"benchmarks\": [\n";
         for (size_t i = 0; i < benchmarks.size(); ++i) {
             const auto& b = benchmarks[i];
@@ -1442,7 +1451,8 @@ namespace {
         }
         os << "  ]\n";
         os << "}\n";
-        return true;
+        os.close();
+        return static_cast<bool>(os);
     }
 
     struct CliOptions {
@@ -1534,24 +1544,21 @@ int main(int argc, char** argv) {
         const std::filesystem::path outPath = opt.SceneOut.empty()
             ? std::filesystem::path("build/agent-runs/u10d2/workload/U10D2_Workload.axlescene")
             : std::filesystem::path(opt.SceneOut);
-        std::filesystem::create_directories(outPath.parent_path());
         SceneSerializer serializer(spec.ScenePtr.get(), nullptr);
-        const bool ok = serializer.Serialize(outPath);
+        const bool ok = EnsureOutputDirectory(outPath) && serializer.Serialize(outPath);
         std::cout << "Export scene " << outPath.string() << ": " << (ok ? "PASS" : "FAIL") << "\n";
         JobSystem::Shutdown();
         return ok ? 0 : 1;
     }
 
     bool passed = true;
-    std::string adapterName;
-    uint64_t dedicatedVram = 0;
-    uint64_t timestampHz = 0;
+    RHIDeviceCapabilities deviceInfo{};
     std::vector<ConfigBenchmarkResult> benchResults;
     std::vector<SoakResult> soakResults;
 
     try {
         if (opt.Mode == "lifecycle" || opt.Mode == "all") {
-            passed = RunLifecycleTests(backend, opt.Validate) && passed;
+            passed = RunLifecycleTests(backend, opt.Validate, deviceInfo) && passed;
         }
 
         if (passed && (opt.Mode == "benchmark" || opt.Mode == "all")) {
@@ -1566,10 +1573,7 @@ int main(int argc, char** argv) {
                 passed = RHIDevice::IsGraphicsAPIValidationAvailable(backend) && passed;
             }
             if (passed && device.Init(desc) && device.GetBackend() == backend && !device.IsSoftwareAdapter()) {
-                const auto& caps = device.GetCapabilities();
-                adapterName = caps.AdapterName;
-                dedicatedVram = caps.DedicatedVideoMemory;
-                timestampHz = caps.TimestampFrequencyHz;
+                deviceInfo = device.GetCapabilities();
 
                 passed = RHIMeshRegistry::Get().Init();
                 RHISceneRenderer renderer;
@@ -1622,7 +1626,8 @@ int main(int argc, char** argv) {
             const std::string soakPreset = (opt.Preset == "all") ? "High" : opt.Preset;
             for (const auto& [w, h] : soakRes) {
                 SoakResult sr{};
-                passed = RunWindowedSoak(backend, opt.Validate, w, h, opt.Warmup, opt.Frames, soakPreset, sr) && passed;
+                passed = RunWindowedSoak(backend, opt.Validate, w, h, opt.Warmup, opt.Frames, soakPreset, sr, deviceInfo)
+                    && passed;
                 soakResults.push_back(std::move(sr));
             }
         }
@@ -1637,7 +1642,7 @@ int main(int argc, char** argv) {
     JobSystem::Shutdown();
 
     if (!opt.JsonOut.empty()) {
-        if (!WriteJsonReport(opt.JsonOut, adapterName, dedicatedVram, timestampHz, benchResults, soakResults)) {
+        if (!WriteJsonReport(opt.JsonOut, deviceInfo, benchResults, soakResults)) {
             std::cerr << "[WARN] Failed to write JSON report to " << opt.JsonOut << "\n";
             passed = false;
         }
