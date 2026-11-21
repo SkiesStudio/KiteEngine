@@ -1679,9 +1679,9 @@ U10 serves as the **pre-refactor fidelity, authoring, lifecycle, and 1080p/1440p
 - [ ] **M15-U10-17.1 — Run independent source review.**
   - **Derived summary:** PASS only when every child below is PASS; no separate evidence or execution claim. Follow [U10 acceptance procedure](U10_ACCEPTANCE_REVIEW.md).
 
-- [ ] **M15-U10-17.1.1 — Freeze final review baseline and evidence scope.**
+- [x] **M15-U10-17.1.1 — Freeze final review baseline and evidence scope.**
   - **PASS when:** The integrated source, binaries/configurations, support matrix, required/optional classification, fixture/reference/budget manifests and source-writer boundary are recorded.
-  - **Evidence:** Source/support manifest; every U0-U10 leaf has an owner and planned evidence path.
+  - **Evidence:** The [U10 independent review](../../reviews/M15_U10_CODEX_REVIEW.md) records the delivery and correction boundaries, physical adapter, configurations and frozen reference. The [requirement index](../../reviews/M15_U10_REQUIREMENTS.md) locates planned evidence for every U0-U10 item.
 
 - [ ] **M15-U10-17.1.2 — Audit layer boundaries and pass/service ownership.**
   - **PASS when:** Production dataflow respects Scene/Renderer/RHI/UI boundaries and the M15 progressive pass-extraction contract; duplicated algorithms/policies and remaining monolithic feature adapters receive findings (with `U11`-scoped pass ownership, `friend class` removal and `RenderContracts` splitting logged cleanly to `M15-U11` rather than blocking the `U10` pre-refactor baseline freeze).
@@ -1717,9 +1717,9 @@ U10 serves as the **pre-refactor fidelity, authoring, lifecycle, and 1080p/1440p
   - **PASS when:** Findings within the released review scope are corrected in verified coherent checkpoints while preserving required behavior, references and unrelated work.
   - **Evidence:** Finding-to-correction commits and actual reproduction/verification results; no requirement deletion or assertion weakening solely to obtain PASS.
 
-- [ ] **M15-U10-17.2.2 — Independently recheck significant corrections.**
+- [x] **M15-U10-17.2.2 — Independently recheck significant corrections.**
   - **PASS when:** A separate-context reviewer inspects significant corrections and affected callers after the latest repair; any further necessary repairs receive focused rechecks.
-  - **Evidence:** Independent recheck report naming exact inspected source and remaining findings; source-only review is not execution evidence.
+  - **Evidence:** The separate-context reviewer inspected `4bc3a2d4`, `e7e6a255`, `8297e79e` and `a9aae1ae` and checked the carried-forward U9 terminator and Preview changes. See the [source recheck record](../../reviews/M15_U10_CODEX_REVIEW.md#evidence).
 
 - [ ] **M15-U10-17.2.3 — Reverify the corrected final integrated baseline.**
   - **PASS when:** Changed executables are rebuilt and affected checks plus required final consolidated gates pass against the corrected source; evidence provenance is updated.
@@ -1742,6 +1742,8 @@ U10 serves as the **pre-refactor fidelity, authoring, lifecycle, and 1080p/1440p
   - **Evidence:** Final findings/gate register, supported-default manifest and tested disable/fallback behavior. See [U10 acceptance procedure](U10_ACCEPTANCE_REVIEW.md).
 
 **U10 baseline exit:** every mandatory U0-U10 atomic leaf and required pre-refactor visual, integration, stability and measurement gate is PASS on the U10 integrated baseline source (including shared `RHIViewTargetDesc` unification in `M15-U10-03.5`), with architectural refactoring debt cleanly handed off to `U11` below. No missing mandatory feature, unresolved P1/P2 correctness blocker or required NOT RUN/BLOCKED check remains.
+
+The [U10-E independent review](../../reviews/M15_U10_CODEX_REVIEW.md) records the corrections and current acceptance disposition. The [requirement index](../../reviews/M15_U10_REQUIREMENTS.md) maps the earlier self-verification checkpoints to that review. The frozen maximum-channel parity threshold remains `4/255`.
 
 ### U11 / S11.1–S11.5 — Architecture refactor, frame pipelining and transient aliasing (Phase 45.19)
 

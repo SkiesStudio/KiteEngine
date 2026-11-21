@@ -42,7 +42,7 @@ Evidence root is build/agent-runs/codex-m15-u9. Both builds completed with exit 
 
 Open `materials_viewport.png` for the plum sheen, wax edge and glass over reference stripes. The paired `sss_with_ssr.png` verifies that reflection and SSS attachments can run together. The two `preview_*_editor.png` captures show a fully framed wax sphere with a smooth transition across the light terminator and refractive glass bending the opaque preview bars. Each configuration stores its original PNGs under `<config>_<backend>/`. The exit ledger is `verification-final.txt`.
 
-The code review, fixes and tests are complete. The final separate-context source recheck of the terminator and Preview adjustments remains pending because the available reviewer processes reported a revoked sign-in token. The earlier separate-context recheck covered the render targets, key packing, projection cap, package cache and legacy shader changes.
+The code review, fixes and tests are complete. The U10-E separate-context reviewer checked the shared wrapped diffuse helper before the positive-N·L cutoff for sun, point and spot lights in both shading paths, and checked the sphere framing and opaque refraction reference through the integrated Asset Preview path. The earlier recheck covered the render targets, key packing, projection cap, package cache and legacy shader changes. See the [U10 independent review](M15_U10_CODEX_REVIEW.md).
 
 ## Coverage
 

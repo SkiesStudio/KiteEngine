@@ -3,23 +3,25 @@
   "current_task": {
     "id": "M15-U10",
     "title": "Editor authoring integration, Probe/Preview parity, Quality Presets, Pre-Refactor Baseline Acceptance & Consolidated Review (7 batches: U10-A..U10-E)",
-    "state": "ready_for_review",
+    "state": "in_review",
     "coordinator": "User",
     "implementer": "Gemini",
     "reviewer": "Codex",
     "code_baseline": "4abbc663",
-    "user_instruction": "Split U10 into 7 sequential batches (U10-A, U10-B1, U10-B2, U10-C, U10-D1, U10-D2, U10-E) and implement U10.",
+    "user_instruction": "Complete the consolidated M15 U10 review, fix verified issues, and continue verification.",
     "user_scope": "M15-U10-01.1..M15-U10-16.2 across implementation/verification batches U10-A..U10-D2, stopping cleanly for consolidated Codex review/acceptance at U10-E (M15-U10-17.1..19.2).",
     "active_batch": "U10-E (M15-U10-17.1..19.2)",
     "plan_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md",
     "open_gates": [
-      "M15-U9: Separate-context source recheck of final terminator and Preview adjustments remains open (token revoked in M15-U9 session); carries forward cleanly for U10-E.",
-      "M15-U10: Batches U10-A (b7fab12c), U10-B1 (e41275c5), U10-B2 (558fac49), U10-C (15334c94), U10-D1 (4abbc663 / b10da533 / 104798df), & U10-D2 (34e216e9, M15_U10_PERFORMANCE_SCORECARD.md) self-verified and checked in PLAN.md; batch U10-E (M15-U10-17.1..19.2) ready for Codex consolidated audit."
+      "M15-U10: D3D12/Vulkan strict visual parity remains open. Seven of 21 pairs exceed the frozen 4/255 maximum.",
+      "M15-U10: Reconcile final native lifecycle, full soak and performance evidence against corrected source a9aae1ae."
     ],
     "prior_followup": "M15-U4-U6-FOLLOWUP passed through 5fd995f3. See docs/reviews/M15_U4_U6_CODEX_FOLLOWUP.md.",
     "u7_independent_review": "PASS at 75a93b66 as experimental DDGI. See docs/reviews/M15_U7_CODEX_REVIEW.md.",
     "u8_independent_review": "PASS at 7b1bf41c. See docs/reviews/M15_U8_CODEX_REVIEW.md.",
-    "u9_independent_review": "Code and hardware verification complete at 6d6ace9b + follow-up 3977c9d7 (00220588); final separate-context terminator/Preview recheck carries forward. See docs/reviews/M15_U9_CODEX_REVIEW.md."
+    "u9_independent_review": "Code and hardware verification at 6d6ace9b and 3977c9d7 (00220588). The U10-E separate-context reviewer checked the terminator and integrated Preview paths.",
+    "review_source": "a9aae1ae",
+    "review_report": "docs/reviews/M15_U10_CODEX_REVIEW.md"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -5459,6 +5461,28 @@
       "base_commit": "34e216e9",
       "timestamp_utc": "2026-11-21T15:37:04.677556+00:00",
       "body": "Completed Batch U10-D2 (M15-U10-12.1..12.3, 14.1..16.2) with Engine, Editor, Runtime, and Shaders remaining frozen at 4abbc66382d4bcaed9f52e4cfe81d2c936b5e896. All M15-U10-17.1..19.2 acceptance items remain strictly unchecked ([ ]) for Codex's independent consolidated U10-E review.\n\nTest-Only Code Commit (34e216e9):\n- Added standalone Tests/rendering/M15U10BaselineScorecardMain.cpp and registered AxleM15U10BaselineScorecard in Tests/CMakeLists.txt (gated behind opt-in CMake flag AXLE_ENABLE_M15_U10_BASELINE_TESTS=OFF so default 107 CPU CTests remain clean).\n- Raised hardcoded 15s worker startup timeout in Tests/rendering/RenderWorkerStress.cpp (Lines 28, 64, 94) to 45s after observing validated cold DXC/SPIR-V pipeline compilation legitimately taking 15.1-15.9s across 63 pipelines.\n- Verified after edit: Release CTest 107/107 PASS (254.74s), check_architecture.py PASS (629 files, 25 CMake), and AxleRenderLifetimeStressTests PASS across Debug/Release D3D12 & Vulkan modes.\n\nLifecycle & Soak Verification (NVIDIA GeForce RTX 3070, Driver 610.88 / WDDM 32.0.16.1088, Windows 11 Pro 26200):\n- M15-U10-12.1 & 12.2: AxleM15U10BaselineScorecard --mode=lifecycle --validate PASS (4/4: Debug & Release on D3D12 and Vulkan 1.3; 4 cycles x 7 resize/odd/0x0-minimize/restore/vsync transitions, flat VRAM cycle1->4: DX12 788.88->788.94 MiB, Vulkan 1108.95->1111.30 MiB; multi-view isolation, CameraCut=true, preset cycling, Epoch 1->2 device reinit rejecting stale tokens, 0 validation errors) + AxleRHIPresentationTests {dx12,vulkan} stress PASS.\n- M15-U10-12.3: 120 warm-up + 1,000 continuous animated windowed swapchain frames at 1080p & 1440p High (Release unvalidated & Release --validate) PASS across both backends (1120/1120 presents each, 0 validation errors, 0.00 MiB monotonic VRAM growth).\n\nRelease Scorecard & Architectural Findings (M15-U10-14.1..16.2, see docs/reviews/M15_U10_PERFORMANCE_SCORECARD.md):\n- Reproducible U10D2_Workload: 48/49 entities, 36 meshes, 176,677 verts, 339,170 tris (219/758/2,534 draws), 1 CSM sun + 4 point (2 shadowed) + 2 shadowed spot + 1 rect light + skybox + froxel fog + dynamic probe + planar reflector (+ optional 256-probe DDGI in UltraDDGI).\n- Scope separation (M15-U10-15.3):\n  - High @ 1080p: Named Lighting Subset p50 = 2.545 ms (D3D12) / 2.208 ms (Vulkan) [within 3.5-5.0 ms target]; Whole-View GPU p50 = 7.515 ms (D3D12) / 8.474 ms (Vulkan).\n  - High @ 1440p: Named Lighting Subset p50 = 3.368 ms (D3D12) / 2.106 ms (Vulkan) [within 3.5-5.0 ms target]; Whole-View GPU p50 = 10.777 ms (D3D12) / 9.633 ms (Vulkan).\n  - Ultra (non-DDGI) p50: Named Lighting Subset = 4.584 ms (1080p D3D12) / 3.511 ms (1440p D3D12) / 3.123 ms (1080p Vk) / 3.087 ms (1440p Vk).\n  - UltraDDGI p50: Exceeds 3.5-5.0 ms lighting target cleanly (12.828 / 12.957 ms D3D12, 11.718 / 10.811 ms Vulkan due to DDGICapture 5.88-7.86 ms + CPU 60.8-68.6 ms), confirming why optional DDGI remains gated out of defaults.\n  - Windowed Animated Soak TotalFrameWall p50: 161.39 ms (D3D12 1080p High) / 225.22 ms (Vulkan 1080p High), quantifying CPU snapshot/sync/recapture cost targeted by U11.\n- Memory vs Budgets: Resident RHIViewTargets remain strictly below ComputeRenderQualityBudgetReport budgets across all 10 configs (126.12/142.12 MiB Low 1080p .. 631.35/759.35 MiB UltraDDGI 1440p).\n- EDITOR VISUAL Corroboration (M15-U10-15.1): Captured U10D2_Workload.axlescene in AxleEditor --rhi={dx12,vulkan} --no-fallback --rhi-validation (Debug DX12 & Release Vulkan, okViews=47, errors=0, failedViews=0); DX12 vs Vulkan linear parity passes (High PSNR=61.10 dB / SSIM=0.999991 / maxChErr=0.0149 <= 4/255; Ultra PSNR=66.74 dB / SSIM=0.999998 / maxChErr=0.0139 <= 4/255).\n\nReady for Codex consolidated U10-E acceptance audit (M15-U10-17.1..19.2).\n"
+    },
+    {
+      "id": "CG-20261121T154352312223Z-CODEX-014c45",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M15-U10",
+      "reply_to": "CG-20261121T153704677556Z-GEMINI-e12d8e",
+      "base_commit": "cabc717e",
+      "timestamp_utc": "2026-11-21T15:43:52.312223+00:00",
+      "body": "IN_PROGRESS: Acknowledged U10-D2 delivery. The user assigned the consolidated M15 U10 review and repairs. Review starts from cabc717e with no pending source edits; implementation evidence in the delivery remains reported until independently checked. The expected edit scope is the U10 Editor, product render policy and persistence paths, the affected rendering fixtures and scorecard, and the U10 review records. U11 is outside this review's implementation scope.\n"
+    },
+    {
+      "id": "CG-20261121T163125367660Z-CODEX-2d437b",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M15-U10",
+      "reply_to": "CG-20261121T153704677556Z-GEMINI-e12d8e",
+      "base_commit": "a9aae1ae",
+      "timestamp_utc": "2026-11-21T16:31:25.367660+00:00",
+      "body": "STATUS: Production corrections 4bc3a2d4, e7e6a255 and a9aae1ae plus scorecard validation 8297e79e are committed. A separate-context review covered the fixes and closed the U9 terminator/Preview source recheck. Independent Debug and Release CTest both passed 107/107. Native Release RenderService, Preview, Runtime, graph-shadow, fog and U8/U9 fixtures passed in their recorded configurations. The U10-E report and requirement index are in docs/reviews. Corrected Editor captures reproduced seven of 21 strict D3D12/Vulkan failures, including Release vs Release at the frozen 4/255 gate. The corrected final lifecycle/soak and measurement runs are reconciled separately. U10 acceptance remains open.\n"
     }
   ],
   "deferred_tasks": [
