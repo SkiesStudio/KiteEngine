@@ -2,9 +2,12 @@
 #include <Axle/RHI/RHIDiagnostics.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/JobSystem.hpp>
+#include <Axle/FileSystem.hpp>
+#include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/ScriptHotReloadManager.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/constants.hpp>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -107,6 +110,46 @@ bool Native(RHIType backend) {
     CHECK(render()==pointOn&&renderer.GetLocalShadows().GetFrame().PointViews[2]>=0);world.AdditionalDirectionalLights.clear();
     world.PointLights[0].Shadows.CastShadows=false;CHECK(render()==pointOff);world.PointLights[0].Shadows.CastShadows=true;
     CHECK(render()==pointOn);
+
+    const auto graphPath = Output / "local-shadow-graph.hlsl";
+    const auto graphSource = AssembleMaterialSurfaceShader({}, R"(
+        MaterialSurface AxleEvaluateMaterial(float2 uv) {
+            MaterialSurface surface = (MaterialSurface)0;
+            surface.BaseColor = float3(0.8, 0.8, 0.8);
+            surface.Roughness = 0.8;
+            surface.Normal = float3(0, 0, 1);
+            surface.AO = 1;
+            return surface;
+        }
+    )");
+    CHECK(FileSystem::WriteTextFileAtomically(graphPath, graphSource));
+    world.Meshes.front().EntityID = 91;
+    world.Meshes.front().Material.UseCustomShader = true;
+    world.Meshes.front().Material.CustomShaderPath = graphPath.generic_string();
+    // The occluder still writes depth, but only the graph receiver can darken.
+    auto casterMaterial = std::make_shared<RHIMaterial>(desc);
+    casterMaterial->SetEmissiveColor(glm::vec3(1.0f));
+    casterMaterial->SetEmissiveIntensity(10.0f);
+    world.Meshes[1].Material.RHIMaterialAsset = casterMaterial;
+    for (const bool spotShadow : {false, true}) {
+        world.PointLights = spotShadow ? std::vector<RenderPointLight>{} : std::vector{point};
+        world.SpotLights = spotShadow ? std::vector{spot} : std::vector<RenderSpotLight>{};
+        settings.EnableShadows = false;
+        const auto graphOff = render();
+        settings.EnableShadows = true;
+        const auto graphOn = render();
+        const auto& materials = renderer.GetDiagnostics().GetFrame().Materials;
+        CHECK(std::any_of(materials.begin(), materials.end(), [](const auto& diagnostic) {
+            return diagnostic.EntityID == 91 && diagnostic.Evaluation == SurfaceEvaluation::CustomShader &&
+                diagnostic.ShaderGeneration != 0 && !diagnostic.Fallback;
+        }));
+        CHECK(Darkened(graphOff, graphOn) > 20);
+    }
+    world.Meshes.front() = floor;
+    world.Meshes[1].Material.RHIMaterialAsset = material;
+    world.PointLights = {point};
+    world.SpotLights.clear();
+
     // Real depth must be present in every cube projection, including the poles.
     const glm::vec3 axes[]{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
     world.PointLights[0].Position={0,0,0};world.PointLights[0].Radius=10;world.Meshes.clear();

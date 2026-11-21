@@ -61,21 +61,14 @@ cbuffer CascadeReceiver : register(b4, space0) {
     float4 u_CascadeAtlas;
     float4 u_CascadeBias;
 };
-cbuffer LocalShadowReceiver : register(b5, space0) {
-    float4x4 u_LocalShadowMatrices[16];
-    float4 u_LocalShadowTiles[16];
-    float4 u_LocalShadowBias[16];
-    int4 u_LocalShadowViews[8];
-    float4 u_LocalShadowAtlas;
-};
-
 TextureCube u_IrradianceMap : register(t0, space2);
 TextureCube u_PrefilterMap : register(t1, space2);
 Texture2D u_BRDFLUT : register(t2, space2);
 Texture2D<float> u_CascadeDepth : register(t3, space2);
-Texture2D<float> u_LocalShadowDepth : register(t4, space2);
 SamplerState u_EnvironmentSampler : register(s0, space2);
 SamplerComparisonState u_ShadowSampler : register(s1, space2);
+#define AXLE_LOCAL_SHADOW_DEPTH_REGISTER t4, space2
+#include "LocalShadows.hlsli"
 
 #define AXLE_REFLECTION_PROBE_CBUFFER_REGISTER b6
 TextureCube u_ReflectionProbeCube0 : register(t2, space4);
@@ -277,18 +270,24 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     // supplies the complete local-light list through MultiLightBuffer.
     [loop] for (uint p = 0u; p < min(u_LightCounts.x, 16u); ++p) {
         PointLightData pointLight = u_PointLights[p];
-        float radius = pointLight.PositionAndRadius.w;
-        float3 toLight = pointLight.PositionAndRadius.xyz - input.WorldPos;
-        float distanceToLight = length(toLight);
-        if (radius <= 0.0 || distanceToLight <= 1e-4 || distanceToLight >= radius) continue;
-        float3 localLight = toLight / distanceToLight;
-        float ratio = distanceToLight / radius;
-        float window = saturate(1.0 - ratio * ratio * ratio * ratio);
-        float attenuation = (window * window) / max(distanceToLight * distanceToLight, max(pointLight.Params.y, 0.0025));
-        if (pointLight.Params.x > 0.1 && abs(pointLight.Params.x - 1.0) > 0.01)
-            attenuation = pow(max(attenuation, 0.0), pointLight.Params.x);
-        float3 radiance = max(pointLight.ColorAndIntensity.rgb, 0.0) *
-            (pointLight.ColorAndIntensity.w * attenuation * 0.05);
+        float3 localLight;
+        float3 radiance = max(pointLight.ColorAndIntensity.rgb, 0.0) * pointLight.ColorAndIntensity.w;
+        if (pointLight.Params.z > 0.5) {
+            localLight = normalize(pointLight.PositionAndRadius.xyz);
+        } else {
+            float radius = pointLight.PositionAndRadius.w;
+            float3 toLight = pointLight.PositionAndRadius.xyz - input.WorldPos;
+            float distanceToLight = length(toLight);
+            if (radius <= 0.0 || distanceToLight <= 1e-4 || distanceToLight >= radius) continue;
+            localLight = toLight / distanceToLight;
+            float ratio = distanceToLight / radius;
+            float window = saturate(1.0 - ratio * ratio * ratio * ratio);
+            float attenuation = (window * window) / max(distanceToLight * distanceToLight, max(pointLight.Params.y, 0.0025));
+            if (pointLight.Params.x > 0.1 && abs(pointLight.Params.x - 1.0) > 0.01)
+                attenuation = pow(max(attenuation, 0.0), pointLight.Params.x);
+            radiance *= attenuation * 0.05 *
+                PointShadowVisibility(p, pointLight.PositionAndRadius.xyz, input.WorldPos, normal, localLight);
+        }
         if (hasSSS)
             diffDirect += EvaluateDirectSubsurfaceDiffuse(normal, view, localLight, metallic, sssTint, sssGain) * radiance;
         float localNl = saturate(dot(normal, localLight));
@@ -327,7 +326,8 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
         float window = saturate(1.0 - ratio * ratio * ratio * ratio);
         float attenuation = (window * window) / max(distanceToLight * distanceToLight, 0.0025) * cone * cone;
         float3 radiance = max(spot.ColorAndInnerAngle.rgb, 0.0) *
-            (spot.DirectionAndIntensity.w * attenuation * 0.05);
+            (spot.DirectionAndIntensity.w * attenuation * 0.05) *
+            LocalShadowVisibility(u_LocalShadowViews[4 + s / 4][s % 4], input.WorldPos, normal, localLight);
         if (hasSSS)
             diffDirect += EvaluateDirectSubsurfaceDiffuse(normal, view, localLight, metallic, sssTint, sssGain) * radiance;
         float localNl = saturate(dot(normal, localLight));
