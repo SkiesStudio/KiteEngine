@@ -1,5 +1,6 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/ResolvedSurface.hpp>
 #include <Axle/ShaderSurface.hpp>
 #include <Axle/MaterialGraph.hpp>

@@ -3,6 +3,7 @@
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDevice.hpp>

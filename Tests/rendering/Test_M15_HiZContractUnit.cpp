@@ -1,6 +1,7 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/SceneRenderSettings.hpp>

@@ -2,6 +2,7 @@
 #include "RHIReadback.hpp"
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>

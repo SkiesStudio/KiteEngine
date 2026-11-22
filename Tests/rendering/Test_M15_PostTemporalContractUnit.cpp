@@ -1,5 +1,6 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/PostProcessService.hpp>
 #include <Axle/ViewContext.hpp>
 #include <Axle/ViewRequest.hpp>

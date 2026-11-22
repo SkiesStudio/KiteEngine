@@ -5,6 +5,7 @@
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/RHI/RHISampler.hpp>
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/ProjectRenderSettingsSync.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderQualityPreset.hpp>

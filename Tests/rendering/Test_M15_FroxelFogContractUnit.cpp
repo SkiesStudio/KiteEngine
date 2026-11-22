@@ -1,5 +1,6 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/LightingService.hpp>
 #include <Axle/RenderWorld.hpp>

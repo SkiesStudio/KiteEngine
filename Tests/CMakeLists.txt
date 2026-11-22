@@ -39,7 +39,8 @@ add_executable(AxleEnvironmentRenderingTests EXCLUDE_FROM_ALL
     rendering/Test_M15_ReflectionCaptureRendering.cpp rendering/Test_M15_FroxelFogRendering.cpp
     rendering/Test_M15_DDGIRendering.cpp rendering/Test_M15_PostTemporalRendering.cpp
     rendering/Test_M15_AdvancedMaterialRendering.cpp)
-target_link_libraries(AxleEnvironmentRenderingTests PRIVATE Axle::Scene glad glfw)
+target_include_directories(AxleEnvironmentRenderingTests PRIVATE rendering)
+target_link_libraries(AxleEnvironmentRenderingTests PRIVATE Axle::Scene AxleRenderContractOracles glad glfw)
 target_compile_definitions(AxleEnvironmentRenderingTests PRIVATE
     AXLE_GTAO_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GTAO.hlsl"
     AXLE_HIZ_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/HiZ.hlsl")
@@ -496,6 +497,15 @@ target_link_libraries(AxlePrimitiveTests PRIVATE Axle::UI Axle::Scene glad glfw)
 add_test(NAME PrimitiveIdentityTests COMMAND $<TARGET_FILE:AxlePrimitiveTests> policy)
 set_tests_properties(PrimitiveIdentityTests PROPERTIES LABELS "render;cpu" TIMEOUT 45)
 
+add_library(AxleRenderContractOracles STATIC EXCLUDE_FROM_ALL
+    rendering/RenderContractOracles.cpp
+)
+target_include_directories(AxleRenderContractOracles PUBLIC rendering)
+target_link_libraries(AxleRenderContractOracles PUBLIC Axle::Renderer)
+if (MSVC)
+    target_compile_options(AxleRenderContractOracles PRIVATE /bigobj /FS)
+endif()
+
 add_executable(AxleRenderUnitTests EXCLUDE_FROM_ALL
     rendering/RenderUnitTestMain.cpp
     rendering/Test_RenderContractsUnit.cpp
@@ -579,6 +589,7 @@ target_link_libraries(AxleRenderUnitTests PRIVATE
     Axle::Platform
     Axle::RHI
     Axle::Renderer
+    AxleRenderContractOracles
     Axle::Asset
     Axle::Scene
 )

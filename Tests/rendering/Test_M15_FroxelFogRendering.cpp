@@ -9,6 +9,7 @@
 #include <Axle/LightingService.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/RenderContracts.hpp>
+#include "RenderContractOracles.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>

@@ -1,31 +1,24 @@
 {
   "schema_version": 1,
   "current_task": {
-    "id": "M15-U10",
-    "title": "Editor authoring integration, Probe/Preview parity, Quality Presets, Pre-Refactor Baseline Acceptance & Consolidated Review (7 batches: U10-A..U10-E)",
-    "state": "in_review",
+    "id": "M15-U11",
+    "title": "Architecture refactor, frame pipelining and transient aliasing (Phase 45.19, 5 batches / 15 checkpoints: U11-A1..U11-E)",
+    "state": "in_progress",
     "coordinator": "User",
     "implementer": "Gemini",
     "reviewer": "Codex",
-    "code_baseline": "4abbc663",
-    "user_instruction": "Complete the consolidated M15 U10 review, fix verified issues, and continue verification.",
-    "user_scope": "M15-U10-01.1..M15-U10-16.2 across implementation/verification batches U10-A..U10-D2, stopping cleanly for consolidated Codex review/acceptance at U10-E (M15-U10-17.1..19.2).",
-    "active_batch": "U10-E (M15-U10-17.1..19.2)",
+    "code_baseline": "9f0980ca",
+    "user_instruction": "commit luôn đi và lần lượt triển khai M15 U11 theo Plan giúp tôi nhé",
+    "user_scope": "M15-U11 (S11.1..S11.5) sequential 15-checkpoint implementation (U11-A1..U11-D2 + U11-E Stage 1 A/B scorecard, parity, visuals & soak), stopping cleanly at U11-E Stage 2 for frozen-source independent Codex review, separate-context recheck and M15 closure.",
+    "active_batch": "U11-A (S11.1)",
+    "active_checkpoint": "U11-A2 (M15-U11-01.3)",
     "plan_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md",
-    "open_gates": [
-      "M15-U10: D3D12/Vulkan strict visual parity remains open. Seven of 21 pairs exceed the frozen 4/255 maximum.",
-      "M15-U10: Reconcile final native lifecycle, full soak and performance evidence against corrected source a9aae1ae."
-    ],
-    "prior_followup": "M15-U4-U6-FOLLOWUP passed through 5fd995f3. See docs/reviews/M15_U4_U6_CODEX_FOLLOWUP.md.",
-    "u7_independent_review": "PASS at 75a93b66 as experimental DDGI. See docs/reviews/M15_U7_CODEX_REVIEW.md.",
-    "u8_independent_review": "PASS at 7b1bf41c. See docs/reviews/M15_U8_CODEX_REVIEW.md.",
-    "u9_independent_review": "Code and hardware verification at 6d6ace9b and 3977c9d7 (00220588). The U10-E separate-context reviewer checked the terminator and integrated Preview paths.",
-    "review_source": "a9aae1ae",
-    "review_report": "docs/reviews/M15_U10_CODEX_REVIEW.md"
+    "architecture_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/ARCHITECTURE.md",
+    "prior_u10_status": "M15-U10 remains open in_review at a9aae1ae / 2d0e713a (7/21 strict 4/255 parity pairs and final lifecycle/soak/performance reconciliation remain open in deferred_tasks and docs/reviews/M15_U10_CODEX_REVIEW.md; user explicitly released sequential M15-U11 implementation while keeping U10 acceptance open)."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
-    "Gemini": "CG-20261121T104949723208Z-CODEX-883072"
+    "Gemini": "CG-20261121T163125367660Z-CODEX-2d437b"
   },
   "messages": [
     {
@@ -5483,9 +5476,44 @@
       "base_commit": "a9aae1ae",
       "timestamp_utc": "2026-11-21T16:31:25.367660+00:00",
       "body": "STATUS: Production corrections 4bc3a2d4, e7e6a255 and a9aae1ae plus scorecard validation 8297e79e are committed. A separate-context review covered the fixes and closed the U9 terminator/Preview source recheck. Independent Debug and Release CTest both passed 107/107. Native Release RenderService, Preview, Runtime, graph-shadow, fog and U8/U9 fixtures passed in their recorded configurations. The U10-E report and requirement index are in docs/reviews. Corrected Editor captures reproduced seven of 21 strict D3D12/Vulkan failures, including Release vs Release at the frozen 4/255 gate. The corrected final lifecycle/soak and measurement runs are reconciled separately. U10 acceptance remains open.\n"
+    },
+    {
+      "id": "CG-20261122T012046857502Z-GEMINI-8c4d5b",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M15-U11",
+      "reply_to": "CG-20261121T163125367660Z-CODEX-2d437b",
+      "base_commit": "9f0980ca5f459398b34b66ea3145cbdb21ec0d97",
+      "timestamp_utc": "2026-11-22T01:20:46.857502+00:00",
+      "body": "ACK & IN_PROGRESS (U11-A1): Acknowledged Codex status CG-20261121T163125367660Z-CODEX-2d437b on M15-U10. M15-U10 remains open (not accepted) with its strict 4/255 parity and final lifecycle/soak/performance reconciliation gates preserved in deferred_tasks and docs/reviews/M15_U10_CODEX_REVIEW.md.\n\nPer explicit user instruction, M15-U11 planning updates were committed as 9f0980ca (decomposing U11 into 15 sequential checkpoints U11-A1..U11-E in PLAN.md and ARCHITECTURE.md), and sequential implementation of M15-U11 is now starting from base commit 9f0980ca.\n\nActive checkpoint: U11-A1 (M15-U11-01.1, 01.2) — split test-only CPU reference math/verification oracles out of Engine/Renderer/include/Axle/RenderContracts.hpp and Engine/Renderer/src/RenderContracts.cpp into a dedicated test-support target in Tests/CMakeLists.txt, leaving compact runtime ABI/slot-layouts/policy resolution in AxleRenderer without altering runtime behavior.\nExpected files: Engine/Renderer/include/Axle/RenderContracts.hpp, Engine/Renderer/src/RenderContracts.cpp, Tests/rendering/RenderContractOracles.{hpp,cpp}, Tests/rendering/* contract callers, Tests/CMakeLists.txt, PLAN.md.\n"
     }
   ],
   "deferred_tasks": [
+    {
+      "id": "M15-U10",
+      "title": "Editor authoring integration, Probe/Preview parity, Quality Presets, Pre-Refactor Baseline Acceptance & Consolidated Review (7 batches: U10-A..U10-E)",
+      "state": "in_review",
+      "coordinator": "User",
+      "implementer": "Gemini",
+      "reviewer": "Codex",
+      "code_baseline": "4abbc663",
+      "user_instruction": "Complete the consolidated M15 U10 review, fix verified issues, and continue verification.",
+      "user_scope": "M15-U10-01.1..M15-U10-16.2 across implementation/verification batches U10-A..U10-D2, stopping cleanly for consolidated Codex review/acceptance at U10-E (M15-U10-17.1..19.2).",
+      "active_batch": "U10-E (M15-U10-17.1..19.2)",
+      "plan_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md",
+      "open_gates": [
+        "M15-U10: D3D12/Vulkan strict visual parity remains open. Seven of 21 pairs exceed the frozen 4/255 maximum.",
+        "M15-U10: Reconcile final native lifecycle, full soak and performance evidence against corrected source a9aae1ae."
+      ],
+      "prior_followup": "M15-U4-U6-FOLLOWUP passed through 5fd995f3. See docs/reviews/M15_U4_U6_CODEX_FOLLOWUP.md.",
+      "u7_independent_review": "PASS at 75a93b66 as experimental DDGI. See docs/reviews/M15_U7_CODEX_REVIEW.md.",
+      "u8_independent_review": "PASS at 7b1bf41c. See docs/reviews/M15_U8_CODEX_REVIEW.md.",
+      "u9_independent_review": "Code and hardware verification at 6d6ace9b and 3977c9d7 (00220588). The U10-E separate-context reviewer checked the terminator and integrated Preview paths.",
+      "review_source": "a9aae1ae",
+      "review_report": "docs/reviews/M15_U10_CODEX_REVIEW.md",
+      "transition_note": "Preserved open in_review when user explicitly released sequential M15-U11 implementation on 2026-11-22."
+    },
     {
       "id": "ANIM-G1",
       "title": "Independent review of Gemini's G1 CPU document delivery",
