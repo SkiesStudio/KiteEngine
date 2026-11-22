@@ -2040,7 +2040,7 @@ namespace Axle {
         });
         }
 
-        const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((settings.ShowPhysicsDebug && physicsScene) || !world.DebugLines.empty());
+        const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((settings.ShowPhysicsDebug && physicsScene) || HasAnyDebugLines(world));
         const bool deferPhysicsDebugOverlay = hasPhysicsDebug && (useTAA || useAutoExposure || useBloom);
         if (allowCaptureParticlesAndOverlays || useMSAA) {
         addPass("ParticlesAndResolve", [&](const RenderPassContext&) -> RenderPassResult {
@@ -2095,7 +2095,9 @@ namespace Axle {
                                                  settings.PhysicsAlphaMultiplier);
 
                     if (settings.ShowPhysicsDebug && activePhysics) activePhysics->DrawDebug(*m_PhysicsDebugRenderer, settings.PhysicsDrawSettings);
-                    for (const auto& line : world.DebugLines) m_PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
+                    ForEachDebugLine(world, [&](const RenderDebugLine& line) {
+                        m_PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
+                    });
 
                     if (!m_PhysicsDebugRenderer->End(Commands())) {
                         endRendering(); return RenderPassResult::Failed("physics debug upload or recording failed");
@@ -2360,7 +2362,9 @@ namespace Axle {
                                          settings.PhysicsAlphaMultiplier);
             PhysicsScene* activePhysics = settings.ShowPhysicsDebug ? physicsScene : nullptr;
             if (settings.ShowPhysicsDebug && activePhysics) activePhysics->DrawDebug(*m_PhysicsDebugRenderer, settings.PhysicsDrawSettings);
-            for (const auto& line : world.DebugLines) m_PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
+            ForEachDebugLine(world, [&](const RenderDebugLine& line) {
+                m_PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
+            });
             if (!m_PhysicsDebugRenderer->End(Commands())) {
                 endRendering(); return fail();
             }

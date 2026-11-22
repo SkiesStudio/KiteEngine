@@ -46,6 +46,12 @@ namespace Axle {
         std::optional<RenderWorld::SceneIdentity> ReflectionCaptureSource;
     };
 
+    struct RenderViewOverrides {
+        bool OverrideReflectionCaptureSource = false;
+        std::optional<RenderWorld::SceneIdentity> ReflectionCaptureSource;
+        const std::vector<RenderDebugLine>* ExtraDebugLines = nullptr;
+    };
+
     struct RenderResult {
         bool Success = false;
         bool UsedFallback = false;

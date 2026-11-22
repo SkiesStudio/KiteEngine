@@ -4137,7 +4137,7 @@ namespace Axle {
         ReflectionPublication publication;
         publication.ProbePublications.resize(candidates.size());
         const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
-        const auto& probeSource = world.ReflectionCaptureSource;
+        const auto& probeSource = EffectiveReflectionCaptureSource(world);
         const bool canReadDynamicProbes = !probeSource ||
             (probeSource->Instance != 0 && probeSource->Instance == m_DynamicViewCache->SceneInstanceID &&
              probeSource->LifetimeEpoch == m_DynamicViewCache->SceneLifetimeEpoch);
@@ -6922,7 +6922,8 @@ namespace Axle {
                                            const SceneRenderSettings& settings,
                                            PhysicsScene* physicsScene,
                                            std::shared_ptr<RHI::RHIViewTargets> viewTargets, bool cameraCut,
-                                           RenderViewKind viewKind, float deltaTime)
+                                           RenderViewKind viewKind, float deltaTime,
+                                           const RenderViewOverrides* overrides)
     {
         ConsumeReadyGPUTimestamps();
         m_LastRenderSucceeded = false; m_LastCompletion = {};
@@ -6940,7 +6941,7 @@ namespace Axle {
                         nativeColor, colorRTV,
                         nativeDepth, depthDSV,
                         colorTarget->GetWidth(), colorTarget->GetHeight(),
-                        settings, physicsScene, viewTargets, cameraCut, viewKind, deltaTime);
+                        settings, physicsScene, viewTargets, cameraCut, viewKind, deltaTime, overrides);
     }
 
     void RHISceneRenderer::RenderWorldView(const RenderWorld& world,
@@ -6953,18 +6954,23 @@ namespace Axle {
                                        const SceneRenderSettings& requestedSettings,
                                        PhysicsScene* physicsScene,
                                        std::shared_ptr<RHI::RHIViewTargets> viewTargets, bool cameraCut,
-                                       RenderViewKind viewKind, float deltaTime)
+                                       RenderViewKind viewKind, float deltaTime,
+                                       const RenderViewOverrides* overrides)
     {
         struct RestoreCaptureCaches {
             DynamicCaptureViewCache*& CurrentDynamic;
             DynamicCaptureViewCache* PreviousDynamic;
             PlanarCaptureViewCache*& CurrentPlanar;
             PlanarCaptureViewCache* PreviousPlanar;
+            const RenderViewOverrides*& CurrentOverrides;
+            const RenderViewOverrides* PreviousOverrides;
             ~RestoreCaptureCaches() {
                 CurrentDynamic = PreviousDynamic;
                 CurrentPlanar = PreviousPlanar;
+                CurrentOverrides = PreviousOverrides;
             }
-        } restoreCaches{m_DynamicViewCache, m_DynamicViewCache, m_PlanarViewCache, m_PlanarViewCache};
+        } restoreCaches{m_DynamicViewCache, m_DynamicViewCache, m_PlanarViewCache, m_PlanarViewCache, m_ActiveViewOverrides, m_ActiveViewOverrides};
+        m_ActiveViewOverrides = overrides;
         const size_t viewIndex = static_cast<size_t>(viewKind);
         if (viewIndex > SecondaryViewCount) return;
         if (m_PlanarSession.Active) {
@@ -6984,7 +6990,7 @@ namespace Axle {
             m_ProductViewContext = nextContext;
             if (!m_ProductViewContext->Init()) return;
             if (viewIndex != 0) {
-                if (!world.ReflectionCaptureSource) m_DynamicViewCache = &m_SecondaryDynamicCaches[viewIndex - 1];
+                if (!EffectiveReflectionCaptureSource(world)) m_DynamicViewCache = &m_SecondaryDynamicCaches[viewIndex - 1];
                 m_PlanarViewCache = &m_SecondaryPlanarCaches[viewIndex - 1];
             }
             if (m_CaptureLastCompletion) {
@@ -7060,7 +7066,7 @@ namespace Axle {
         }
 
         if (!isSubCapture) {
-            if (!world.ReflectionCaptureSource) ScheduleDynamicReflectionCaptures(world, camera.GetPosition(), settings);
+            if (!EffectiveReflectionCaptureSource(world)) ScheduleDynamicReflectionCaptures(world, camera.GetPosition(), settings);
             SchedulePlanarReflectionCaptures(world, camera, settings, viewTargets.get());
         }
 
@@ -7134,9 +7140,11 @@ namespace Axle {
         }
         // The extracted CPU snapshot may be released immediately after this
         // call. Record executable owners in the actual submission pin chain.
-        if (!world.DebugLines.empty()) {
+        if (HasAnyDebugLines(world)) {
             std::vector<std::shared_ptr<void>> owners;
-            for (const auto& line : world.DebugLines) if (line.OwnerLease) owners.push_back(line.OwnerLease);
+            ForEachDebugLine(world, [&](const RenderDebugLine& line) {
+                if (line.OwnerLease) owners.push_back(line.OwnerLease);
+            });
             if (!owners.empty()) {
                 auto lease = m_Device->GetResources().Publish(RHIResourceKind::Memory, "Scene extension owners", {},
                     [owners = std::move(owners)] {});

@@ -9,6 +9,8 @@
 #include <sstream>
 #include <atomic>
 #include <chrono>
+#include <mutex>
+#include <unordered_map>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -25,7 +27,26 @@ namespace Axle {
     static std::filesystem::path s_AssetDirectory;
     static std::unique_ptr<Package> s_MountedPackage = nullptr;
     static uint64_t s_SourceGeneration = 1;
+    static std::atomic<uint64_t> s_ContentRevision{1};
+    static std::mutex s_PathRevisionMutex;
+    static std::unordered_map<std::string, uint64_t> s_PathRevisions;
+
+    static std::string NormalizeTrackedPathKey(const std::filesystem::path& filepath) {
+        std::error_code ec;
+        auto abs = std::filesystem::absolute(filepath, ec);
+        if (ec) return PathToUtf8(filepath.lexically_normal());
+        return PathToUtf8(abs.lexically_normal());
+    }
+
     uint64_t FileSystem::GetSourceGeneration() { return s_SourceGeneration; }
+    uint64_t FileSystem::GetContentRevision() { return s_ContentRevision.load(std::memory_order_acquire); }
+    uint64_t FileSystem::GetPathWriteRevision(const std::filesystem::path& filepath) {
+        if (filepath.empty()) return 0;
+        const std::string key = NormalizeTrackedPathKey(filepath);
+        std::lock_guard<std::mutex> lock(s_PathRevisionMutex);
+        const auto it = s_PathRevisions.find(key);
+        return it != s_PathRevisions.end() ? it->second : 0;
+    }
 
     static std::string PackageKey(const std::filesystem::path& path) {
         auto relative = path;
@@ -49,6 +70,7 @@ namespace Axle {
         if (pkg->Open(packagePath)) {
             s_MountedPackage = std::move(pkg);
             ++s_SourceGeneration;
+            s_ContentRevision.fetch_add(1, std::memory_order_release);
             return true;
         }
         return false;
@@ -59,6 +81,7 @@ namespace Axle {
             s_MountedPackage->Close();
             s_MountedPackage.reset();
             ++s_SourceGeneration;
+            s_ContentRevision.fetch_add(1, std::memory_order_release);
         }
     }
 
@@ -71,7 +94,10 @@ namespace Axle {
     }
 
     void FileSystem::SetAssetDirectory(const std::filesystem::path& path) {
-        if (s_AssetDirectory != path) ++s_SourceGeneration;
+        if (s_AssetDirectory != path) {
+            ++s_SourceGeneration;
+            s_ContentRevision.fetch_add(1, std::memory_order_release);
+        }
         s_AssetDirectory = path;
     }
 
@@ -293,9 +319,15 @@ namespace Axle {
         }
 #endif
 
+        s_ContentRevision.fetch_add(1, std::memory_order_release);
+        {
+            const std::string trackedKey = NormalizeTrackedPathKey(target);
+            std::lock_guard<std::mutex> lock(s_PathRevisionMutex);
+            auto& rev = s_PathRevisions[trackedKey];
+            ++rev;
+        }
         return true;
     }
-
 
     bool FileSystem::MakeAssetReference(const std::filesystem::path& path, std::string& reference) {
         reference.clear();
@@ -398,6 +430,50 @@ namespace Axle {
             }
         }
         return std::filesystem::exists(filepath);
+    }
+
+    FileSystem::FileStatResult FileSystem::StatFile(const std::filesystem::path& filepath) {
+        FileStatResult result{};
+        if (filepath.empty()) return result;
+
+        if (s_MountedPackage && s_MountedPackage->IsOpen()) {
+            const std::string norm = PackageKey(filepath);
+            if (const auto* entry = s_MountedPackage->GetEntry(norm)) {
+                result.Exists = true;
+                result.IsRegularFile = true;
+                result.Size = entry->Size;
+                result.LastWriteTicks = static_cast<int64_t>(entry->Checksum);
+                return result;
+            }
+        }
+
+#ifdef _WIN32
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (GetFileAttributesExW(filepath.c_str(), GetFileExInfoStandard, &data)) {
+            result.Exists = true;
+            result.IsRegularFile = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+            result.Size = (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | static_cast<uint64_t>(data.nFileSizeLow);
+            result.LastWriteTicks = (static_cast<int64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) |
+                                    static_cast<int64_t>(data.ftLastWriteTime.dwLowDateTime);
+        }
+#else
+        std::error_code ec;
+        const auto status = std::filesystem::status(filepath, ec);
+        if (!ec && std::filesystem::exists(status)) {
+            result.Exists = true;
+            result.IsRegularFile = std::filesystem::is_regular_file(status);
+            if (result.IsRegularFile) {
+                const auto sz = std::filesystem::file_size(filepath, ec);
+                if (!ec) result.Size = static_cast<uint64_t>(sz);
+                const auto mtime = std::filesystem::last_write_time(filepath, ec);
+                if (!ec) result.LastWriteTicks = static_cast<int64_t>(mtime.time_since_epoch().count());
+            }
+        }
+#endif
+        if (result.Exists) {
+            result.WriteRevision = GetPathWriteRevision(filepath);
+        }
+        return result;
     }
 
 }

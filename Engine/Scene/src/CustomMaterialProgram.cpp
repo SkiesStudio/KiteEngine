@@ -123,8 +123,116 @@ namespace Axle {
     }
 
     std::string CustomProgramCache::ComputeFingerprint(const CustomProgramKey& key) const {
-        const auto* entry=FindEntry(key);
-        return ComputeFingerprint(PathFromUtf8(key.ShaderPath),entry?entry->Dependencies:std::vector<std::filesystem::path>{});
+        if (key.ShaderPath.empty()) return "";
+        const std::filesystem::path shaderPath = PathFromUtf8(key.ShaderPath);
+        const ProgramEntry* entry = FindEntry(key);
+        const uint64_t srcGen = FileSystem::GetSourceGeneration();
+        const uint64_t globalRev = FileSystem::GetContentRevision();
+
+        auto collectMatched = [&](const CachedFingerprintRecord& record) -> bool {
+            if (record.SourceGeneration != srcGen) return false;
+            const bool globalChanged = record.GlobalContentRevision != globalRev;
+            if (entry) {
+                for (const auto& obs : entry->Dependencies) {
+                    const std::string obsId = PathToUtf8(std::filesystem::absolute(obs).lexically_normal());
+                    const bool known = std::any_of(record.Dependencies.begin(), record.Dependencies.end(),
+                        [&](const CachedFingerprintDep& dep) { return dep.Identity == obsId; });
+                    if (!known) return false;
+                }
+            }
+            for (const auto& dep : record.Dependencies) {
+                const auto stat = FileSystem::StatFile(dep.Path);
+                if (stat.Exists != dep.Stat.Exists ||
+                    stat.IsRegularFile != dep.Stat.IsRegularFile ||
+                    stat.Size != dep.Stat.Size ||
+                    stat.LastWriteTicks != dep.Stat.LastWriteTicks) {
+                    return false;
+                }
+                if (globalChanged && stat.WriteRevision != dep.Stat.WriteRevision) {
+                    return false;
+                }
+            }
+            return true;
+        };
+
+        if (const auto cached = m_FingerprintCache.find(key); cached != m_FingerprintCache.end()) {
+            if (collectMatched(cached->second)) {
+                cached->second.GlobalContentRevision = globalRev;
+                return cached->second.Fingerprint;
+            }
+        }
+
+        ++m_FingerprintScanCount;
+        std::error_code ec;
+        const auto mainStat = FileSystem::StatFile(shaderPath);
+        const bool looseSource = mainStat.Exists && mainStat.IsRegularFile &&
+            (!FileSystem::HasMountedPackage() || std::filesystem::is_regular_file(shaderPath, ec));
+        std::vector<std::filesystem::path> rawDeps = looseSource
+            ? RHI::RHIShaderCompiler::ExtractIncludeDependencies(shaderPath)
+            : std::vector<std::filesystem::path>{};
+        if (entry) {
+            rawDeps.insert(rawDeps.end(), entry->Dependencies.begin(), entry->Dependencies.end());
+        }
+        rawDeps.push_back(shaderPath);
+
+        struct CandidateDep {
+            std::filesystem::path Path;
+            std::string Identity;
+        };
+        std::vector<CandidateDep> ordered;
+        ordered.reserve(rawDeps.size());
+        for (const auto& dep : rawDeps) {
+            ordered.push_back({dep, PathToUtf8(std::filesystem::absolute(dep, ec).lexically_normal())});
+        }
+        std::sort(ordered.begin(), ordered.end(),
+            [](const CandidateDep& a, const CandidateDep& b) { return a.Identity < b.Identity; });
+        ordered.erase(std::unique(ordered.begin(), ordered.end(),
+            [](const CandidateDep& a, const CandidateDep& b) { return a.Identity == b.Identity; }), ordered.end());
+
+        const std::string mainIdentity = PathToUtf8(std::filesystem::absolute(shaderPath, ec).lexically_normal());
+        CachedFingerprintRecord record;
+        record.SourceGeneration = srcGen;
+        record.GlobalContentRevision = globalRev;
+        record.Dependencies.reserve(ordered.size());
+
+        bool mainMissingOrEmpty = false;
+        uint64_t hash = 14695981039346656037ull;
+        auto mixValue = [&hash](const void* ptr, size_t size) {
+            const auto* bytes = static_cast<const uint8_t*>(ptr);
+            for (size_t i = 0; i < size; ++i) {
+                hash ^= bytes[i];
+                hash *= 1099511628211ull;
+            }
+        };
+        mixValue(&srcGen, sizeof(srcGen));
+
+        for (const auto& cand : ordered) {
+            CachedFingerprintDep depRecord;
+            depRecord.Path = cand.Path;
+            depRecord.Identity = cand.Identity;
+            depRecord.Stat = FileSystem::StatFile(cand.Path);
+            depRecord.LooseFile = depRecord.Stat.IsRegularFile;
+            if (cand.Identity == mainIdentity && (!depRecord.Stat.Exists || !depRecord.Stat.IsRegularFile || depRecord.Stat.Size == 0)) {
+                mainMissingOrEmpty = true;
+            }
+            mixValue(cand.Identity.data(), cand.Identity.size());
+            mixValue(&depRecord.Stat.Exists, sizeof(depRecord.Stat.Exists));
+            mixValue(&depRecord.Stat.IsRegularFile, sizeof(depRecord.Stat.IsRegularFile));
+            mixValue(&depRecord.Stat.Size, sizeof(depRecord.Stat.Size));
+            mixValue(&depRecord.Stat.LastWriteTicks, sizeof(depRecord.Stat.LastWriteTicks));
+            mixValue(&depRecord.Stat.WriteRevision, sizeof(depRecord.Stat.WriteRevision));
+            record.Dependencies.push_back(std::move(depRecord));
+        }
+
+        if (mainMissingOrEmpty) {
+            record.Fingerprint.clear();
+        } else {
+            std::ostringstream oss;
+            oss << std::hex << hash;
+            record.Fingerprint = oss.str();
+        }
+        m_FingerprintCache.insert_or_assign(key, std::move(record));
+        return m_FingerprintCache.at(key).Fingerprint;
     }
 
     ProgramEntry& CustomProgramCache::RefreshEntry(const CustomProgramKey& key, const std::string& fingerprint) {
@@ -197,6 +305,8 @@ namespace Axle {
 
     void CustomProgramCache::Clear() {
         m_Entries.clear();
+        m_FingerprintCache.clear();
+        m_FingerprintScanCount = 0;
     }
 
     CandidateBuildResult CustomProgramCache::DefaultBuildCandidate(const CustomProgramKey& key, const std::string& fingerprint) {

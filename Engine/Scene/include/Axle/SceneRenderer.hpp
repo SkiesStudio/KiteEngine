@@ -10,6 +10,7 @@
 #include <Axle/PhysicsDebugRenderer.hpp>
 #include <Axle/SkinningPipeline.hpp>
 #include <Axle/RenderWorld.hpp>
+#include <Axle/ViewRequest.hpp>
 
 #include <memory>
 #include <glm/glm.hpp>
@@ -43,7 +44,8 @@ namespace Axle {
                              const std::shared_ptr<Framebuffer>& targetFBO = nullptr,
                              PhysicsScene* physicsScene = nullptr,
                              PhysicsDebugRenderer* physicsDebugRenderer = nullptr,
-                             const SceneRenderSettings& settings = SceneRenderSettings{});
+                             const SceneRenderSettings& settings = SceneRenderSettings{},
+                             const RenderViewOverrides* overrides = nullptr);
 
         void SetViewportSize(u32 width, u32 height) {
             m_ViewportWidth = width;

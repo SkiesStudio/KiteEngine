@@ -1,6 +1,7 @@
 #include "MaterialTestHarness.hpp"
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/RHISceneRenderer.hpp>
+#include <Axle/FileSystem.hpp>
 #include <fstream>
 
 using namespace Axle;
@@ -182,6 +183,46 @@ namespace {
         return true;
     }
 
+    bool TestHotFingerprintCacheMetadataAndWriteInvalidation() {
+        ScopedTempDir temp("u11_a3_fingerprint_cache");
+        const auto mainPath = temp.Path / "main.hlsl";
+        const auto incPath = temp.Path / "common.hlsl";
+        const auto unrelatedPath = temp.Path / "unrelated.hlsl";
+
+        MAT_TEST_CHECK(FileSystem::WriteTextFileAtomically(mainPath, "#include \"common.hlsl\"\n"), "Write main shader");
+        MAT_TEST_CHECK(FileSystem::WriteTextFileAtomically(incPath, "float4 Value = float4(1, 0, 0, 1);"), "Write include shader");
+        MAT_TEST_CHECK(FileSystem::WriteTextFileAtomically(unrelatedPath, "float Other = 1.0;"), "Write unrelated shader");
+
+        CustomProgramCache cache;
+        CustomProgramKey key{ mainPath.string(), "VSMain", "PSMain", RHI::RHIType::Direct3D12, 1 };
+        const std::string fp1 = cache.ComputeFingerprint(key);
+        MAT_TEST_CHECK(!fp1.empty() && cache.GetFingerprintScanCountForDiagnostics() == 1,
+            "U11-A3: initial key fingerprint triggers exactly one metadata/include scan");
+
+        for (int i = 0; i < 100; ++i) {
+            const std::string repeated = cache.ComputeFingerprint(key);
+            MAT_TEST_CHECK(repeated == fp1, "U11-A3: repeated hot fingerprint matches");
+        }
+        MAT_TEST_CHECK(cache.GetFingerprintScanCountForDiagnostics() == 1,
+            "U11-A3: unchanged dependencies avoid rescanning includes or reading bytes across 100 calls");
+
+        MAT_TEST_CHECK(FileSystem::WriteTextFileAtomically(unrelatedPath, "float Other = 2.0;"), "Update unrelated file");
+        const std::string fpUnrelated = cache.ComputeFingerprint(key);
+        MAT_TEST_CHECK(fpUnrelated == fp1 && cache.GetFingerprintScanCountForDiagnostics() == 1,
+            "U11-A3: unrelated file writes do not invalidate cached shader key");
+
+        MAT_TEST_CHECK(FileSystem::WriteTextFileAtomically(incPath, "float4 Value = float4(2, 0, 0, 1);"),
+            "Same-size edit via FileSystem atomic write");
+        const std::string fp2 = cache.ComputeFingerprint(key);
+        MAT_TEST_CHECK(!fp2.empty() && fp2 != fp1 && cache.GetFingerprintScanCountForDiagnostics() == 2,
+            "U11-A3: same-size include edit via FileSystem invalidates key immediately");
+
+        std::filesystem::remove(mainPath);
+        const std::string fpDeleted = cache.ComputeFingerprint(key);
+        MAT_TEST_CHECK(fpDeleted.empty(), "U11-A3: deleting main shader clears fingerprint immediately");
+        return true;
+    }
+
 } // namespace
 
 bool RunMaterialProgramCacheUnitTests() {
@@ -207,6 +248,9 @@ bool RunMaterialProgramCacheUnitTests() {
 
     std::cout << "  - Running TestCustomPipelineKeyHashAndEquality ...\n";
     if (!TestCustomPipelineKeyHashAndEquality()) return false;
+
+    std::cout << "  - Running TestHotFingerprintCacheMetadataAndWriteInvalidation ...\n";
+    if (!TestHotFingerprintCacheMetadataAndWriteInvalidation()) return false;
 
     return true;
 }

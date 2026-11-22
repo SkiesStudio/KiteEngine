@@ -136,10 +136,13 @@ namespace Axle {
         UIDataContext& GetUIDataContext() { return m_UIDataContext; }
         const UIDataContext& GetUIDataContext() const { return m_UIDataContext; }
 
+        std::shared_ptr<void>& GetExtractionMaterialCacheSlot() const { return m_ExtractionMaterialCache; }
+
     private:
         bool RunExtensionPhase(ExtensionPhase phase, float dt);
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
         UIDataContext m_UIDataContext;
+        mutable std::shared_ptr<void> m_ExtractionMaterialCache;
         bool m_PhaseTracingEnabled = false;
         bool m_RuntimeActive = false;
         bool m_SimulationFaulted = false;

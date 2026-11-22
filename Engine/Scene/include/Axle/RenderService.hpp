@@ -104,6 +104,10 @@ namespace Axle {
         RHI::RHITexture* GetDefaultMainColorTarget() const;
 
     private:
+        RenderResult RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request);
+        struct ResolvedGLMaterialEntry {
+            std::shared_ptr<const Material> Resolved;
+        };
         static uint64_t PackState(RenderServiceState state, uint64_t epoch);
         static RenderStateSnapshot UnpackState(uint64_t packed);
         void SetState(RenderServiceState state);
@@ -116,6 +120,7 @@ namespace Axle {
         RenderProductRollout m_ProductRollout = EvaluateRenderProductRollout({});
         std::shared_ptr<int> m_Lifetime = std::make_shared<int>(0);
         std::unordered_map<std::string, std::shared_ptr<VertexArray>> m_GLMeshes;
+        std::unordered_map<uint64_t, ResolvedGLMaterialEntry> m_ResolvedGLMaterials;
         std::unordered_map<std::string, std::shared_ptr<RHI::RHIMesh>> m_NativeSourceMeshes;
         std::unique_ptr<RHISceneRenderer> m_RHIRenderer;
         std::unique_ptr<SceneRenderer> m_GLRenderer;

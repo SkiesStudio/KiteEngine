@@ -21,6 +21,17 @@ namespace Axle {
         static void SetAssetDirectory(const std::filesystem::path& path);
         static const std::filesystem::path& GetAssetDirectory();
         static uint64_t GetSourceGeneration();
+        static uint64_t GetContentRevision();
+        static uint64_t GetPathWriteRevision(const std::filesystem::path& filepath);
+
+        struct FileStatResult {
+            bool Exists = false;
+            bool IsRegularFile = false;
+            uint64_t Size = 0;
+            int64_t LastWriteTicks = 0;
+            uint64_t WriteRevision = 0;
+        };
+        static FileStatResult StatFile(const std::filesystem::path& filepath);
 
         // Resolve a relative asset path (e.g. "shaders/Checkerboard.vert") to an existing filesystem path
         static std::filesystem::path ResolveAssetPath(const std::filesystem::path& relativePath);

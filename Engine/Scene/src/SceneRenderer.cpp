@@ -136,7 +136,8 @@ namespace Axle {
                                         const std::shared_ptr<Framebuffer>& targetFBO,
                                         PhysicsScene* physicsScene,
                                         PhysicsDebugRenderer* physicsDebugRenderer,
-                                        const SceneRenderSettings& settings) {
+                                        const SceneRenderSettings& settings,
+                                        const RenderViewOverrides* overrides) {
         m_PhysicsDebugLineCount=0;
         if (!Window::HasActiveContext() || !m_Shader) return;
 
@@ -408,12 +409,17 @@ namespace Axle {
 
         // 5. Physics debug wireframes
         PhysicsDebugRenderer* activeDebug = physicsDebugRenderer ? physicsDebugRenderer : m_InternalDebugRenderer.get();
-        if (activeDebug && ((settings.ShowPhysicsDebug && physicsScene) || !world.DebugLines.empty())) {
+        const bool hasExtraDebug = overrides && overrides->ExtraDebugLines && !overrides->ExtraDebugLines->empty();
+        if (activeDebug && ((settings.ShowPhysicsDebug && physicsScene) || !world.DebugLines.empty() || hasExtraDebug)) {
             activeDebug->Begin(camera.GetPosition(),settings.PhysicsDepthBias,settings.PhysicsAlphaMultiplier);
             if (settings.ShowPhysicsDebug && physicsScene) physicsScene->DrawDebug(*activeDebug, settings.PhysicsDrawSettings);
-            for (const auto& line : world.DebugLines) activeDebug->DrawLine(
-                JPH::RVec3(line.From.x, line.From.y, line.From.z), JPH::RVec3(line.To.x, line.To.y, line.To.z),
-                JPH::Color(static_cast<uint8_t>(line.Color.r * 255), static_cast<uint8_t>(line.Color.g * 255), static_cast<uint8_t>(line.Color.b * 255), static_cast<uint8_t>(line.Color.a * 255)));
+            auto emitDebugLine = [&](const RenderDebugLine& line) {
+                activeDebug->DrawLine(
+                    JPH::RVec3(line.From.x, line.From.y, line.From.z), JPH::RVec3(line.To.x, line.To.y, line.To.z),
+                    JPH::Color(static_cast<uint8_t>(line.Color.r * 255), static_cast<uint8_t>(line.Color.g * 255), static_cast<uint8_t>(line.Color.b * 255), static_cast<uint8_t>(line.Color.a * 255)));
+            };
+            for (const auto& line : world.DebugLines) emitDebugLine(line);
+            if (hasExtraDebug) for (const auto& line : *overrides->ExtraDebugLines) emitDebugLine(line);
             activeDebug->End(camera.GetViewProjectionMatrix());
             m_PhysicsDebugLineCount=activeDebug->GetLineCount();
         }

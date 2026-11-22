@@ -385,11 +385,86 @@ namespace Axle::RenderTests {
         return true;
     }
 
+    static bool Test_U11_A3_ExtractionReusesImmutableMaterialSnapshots() {
+        Scene scene;
+        auto e1 = scene.CreateEntity("StationaryMat1");
+        e1.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+        auto& m1 = e1.AddComponent<MaterialComponent>();
+        m1.AlbedoColor = {0.8f, 0.2f, 0.1f, 1.0f};
+        m1.Roughness = 0.35f;
+
+        auto e2 = scene.CreateEntity("InlineRHIMesh");
+        auto& mesh2 = e2.AddComponent<MeshInstance3D>();
+        mesh2.AssetPath = "builtin://sphere";
+        mesh2.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>("InlineMeshMat");
+        mesh2.RHIMaterialAsset->SetRoughness(0.25f);
+
+        auto e3 = scene.CreateEntity("StationaryMat2SameValues");
+        e3.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+        auto& m3 = e3.AddComponent<MaterialComponent>();
+        m3.AlbedoColor = {0.8f, 0.2f, 0.1f, 1.0f};
+        m3.Roughness = 0.35f;
+
+        const auto snap1 = ExtractRenderWorld(static_cast<const Scene&>(scene));
+        const auto snap2 = ExtractRenderWorld(static_cast<const Scene&>(scene));
+        RENDER_CHECK(snap1.Meshes.size() == 3 && snap2.Meshes.size() == 3, "All 3 meshes extracted");
+        RENDER_CHECK(m1.RHIMaterialAsset == nullptr && m3.RHIMaterialAsset == nullptr,
+            "U11-A3: const extraction never mutates ECS MaterialComponent caches");
+
+        auto findByEntity = [](const RenderWorld& w, Entity e) -> const RenderMeshInstance* {
+            const uint32_t id = static_cast<uint32_t>(e);
+            for (const auto& m : w.Meshes) if (m.EntityID == id) return &m;
+            return nullptr;
+        };
+        const auto* s1e1 = findByEntity(snap1, e1);
+        const auto* s2e1 = findByEntity(snap2, e1);
+        const auto* s1e2 = findByEntity(snap1, e2);
+        const auto* s2e2 = findByEntity(snap2, e2);
+        const auto* s1e3 = findByEntity(snap1, e3);
+        const auto* s2e3 = findByEntity(snap2, e3);
+        RENDER_CHECK(s1e1 && s2e1 && s1e2 && s2e2 && s1e3 && s2e3, "All entities present in both snapshots");
+        RENDER_CHECK(s1e1->Material.MaterialAsset.get() == s2e1->Material.MaterialAsset.get() &&
+                     s1e1->Material.RHIMaterialAsset.get() == s2e1->Material.RHIMaterialAsset.get(),
+            "U11-A3: stationary MaterialComponent reuses exact immutable Material & RHIMaterial handles");
+        RENDER_CHECK(s1e2->Material.RHIMaterialAsset.get() == s2e2->Material.RHIMaterialAsset.get(),
+            "U11-A3: stationary MeshInstance3D::RHIMaterialAsset reuses exact immutable handle");
+        RENDER_CHECK(s1e1->Material.MaterialAsset.get() == s1e3->Material.MaterialAsset.get() &&
+                     s1e1->Material.RHIMaterialAsset.get() == s1e3->Material.RHIMaterialAsset.get(),
+            "U11-A3: identical material values share immutable handles across entities");
+
+        // Mutate e1 MaterialComponent and e2 inline RHIMaterialAsset; e3 stays stationary.
+        m1.AlbedoColor = {0.1f, 0.9f, 0.2f, 1.0f};
+        mesh2.RHIMaterialAsset->SetRoughness(0.92f);
+        const auto snap3 = ExtractRenderWorld(scene);
+        const auto* s3e1 = findByEntity(snap3, e1);
+        const auto* s3e2 = findByEntity(snap3, e2);
+        const auto* s3e3 = findByEntity(snap3, e3);
+        RENDER_CHECK(s3e1 && s3e2 && s3e3, "All entities present after partial edit");
+        RENDER_CHECK(s1e1->Material.MaterialAsset->GetAlbedoColor().r > 0.75f &&
+                     s3e1->Material.MaterialAsset->GetAlbedoColor().g > 0.85f &&
+                     s3e1->Material.MaterialAsset.get() != s1e1->Material.MaterialAsset.get(),
+            "U11-A3: editing MaterialComponent preserves earlier snapshot immutability and updates only edited entity");
+        RENDER_CHECK(s3e3->Material.MaterialAsset.get() == s1e3->Material.MaterialAsset.get(),
+            "U11-A3: unedited entity continues reusing previous immutable handle");
+        RENDER_CHECK(s1e2->Material.RHIMaterialAsset->GetRoughness() < 0.3f &&
+                     s3e2->Material.RHIMaterialAsset->GetRoughness() > 0.9f,
+            "U11-A3: editing inline MeshInstance3D::RHIMaterialAsset invalidates cache without corrupting prior snapshot");
+
+        RENDER_CHECK(RenderWorldNeedsResourceResolution(snap1, true, false),
+            "U11-A3: unresolved builtin native mesh reports needing resolution");
+        RenderWorld preResolved = snap1;
+        preResolved.Meshes.clear();
+        RENDER_CHECK(!RenderWorldNeedsResourceResolution(preResolved, true, false),
+            "U11-A3: world without unresolved resources requires zero copy in RenderService::RenderView");
+        return true;
+    }
+
 } // namespace Axle::RenderTests
 
 bool RunRenderWorldExtractionUnitTests() {
     std::cout << "  [RenderWorld] Running RenderWorld extraction unit tests...\n";
     if (!Axle::RenderTests::Test_OwnedSnapshotValues()) return false;
+    if (!Axle::RenderTests::Test_U11_A3_ExtractionReusesImmutableMaterialSnapshots()) return false;
     if (!Axle::RenderTests::Test_RenderWorldEmptyScene()) return false;
     if (!Axle::RenderTests::Test_RenderWorldMeshAndMaterialExtraction()) return false;
     if (!Axle::RenderTests::Test_RenderWorldNestedTransforms()) return false;

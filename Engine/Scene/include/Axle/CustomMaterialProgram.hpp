@@ -2,6 +2,7 @@
 #include <Axle/Types.hpp>
 #include <Axle/MaterialBindingPlan.hpp>
 #include <Axle/CustomShaderInterface.hpp>
+#include <Axle/FileSystem.hpp>
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <string>
@@ -114,14 +115,31 @@ namespace Axle {
 
         void Clear();
         size_t GetEntryCount() const { return m_Entries.size(); }
+        size_t GetFingerprintScanCountForDiagnostics() const { return m_FingerprintScanCount; }
 
         static uint64_t AllocateGenerationID() { return s_NextGenerationID.fetch_add(1); }
 
     private:
+        struct CachedFingerprintDep {
+            std::filesystem::path Path;
+            std::string Identity;
+            bool LooseFile = false;
+            FileSystem::FileStatResult Stat;
+        };
+
+        struct CachedFingerprintRecord {
+            uint64_t SourceGeneration = 0;
+            uint64_t GlobalContentRevision = 0;
+            std::vector<CachedFingerprintDep> Dependencies;
+            std::string Fingerprint;
+        };
+
         CandidateBuildResult DefaultBuildCandidate(const CustomProgramKey& key, const std::string& fingerprint);
 
     private:
         std::unordered_map<CustomProgramKey, ProgramEntry, CustomProgramKeyHash> m_Entries;
+        mutable std::unordered_map<CustomProgramKey, CachedFingerprintRecord, CustomProgramKeyHash> m_FingerprintCache;
+        mutable size_t m_FingerprintScanCount = 0;
         CandidateBuilderFunc m_CandidateBuilder;
         static inline std::atomic<uint64_t> s_NextGenerationID{ 1 };
     };

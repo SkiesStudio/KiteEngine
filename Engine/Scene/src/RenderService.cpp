@@ -109,7 +109,7 @@ namespace Axle {
             return;
         }
         if (m_Initialized.load(std::memory_order_acquire)) SetState(RenderServiceState::Draining);
-        m_DefaultMainTargets.reset(); m_GLMeshes.clear(); m_NativeSourceMeshes.clear();
+        m_DefaultMainTargets.reset(); m_GLMeshes.clear(); m_ResolvedGLMaterials.clear(); m_NativeSourceMeshes.clear();
         m_RHIRenderer.reset(); m_GLRenderer.reset();
         m_LastRenderResult = {};
         m_LastBudgetReport = {};
@@ -231,7 +231,8 @@ namespace Axle {
             return QueryRendererCapabilities(RendererBackendType::OpenGL_Compatibility);
         return QueryRendererCapabilities(RendererBackendType::None);
     }
-    RenderResult RenderService::RenderView(const RenderWorld& world, const ViewRequest& request) {
+    RenderResult RenderService::RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request) {
+        const RenderWorld& sourceWorld = ownedWorld ? *ownedWorld : *borrowedWorld;
         auto fail = [&](std::string error) {
             RenderResult failure;
             failure.ErrorMessage = std::move(error);
@@ -241,19 +242,22 @@ namespace Axle {
             }
             return failure;
         };
-        if (!world.ErrorMessage.empty()) return fail(world.ErrorMessage);
+        if (!sourceWorld.ErrorMessage.empty()) return fail(sourceWorld.ErrorMessage);
         if (!request.Width || !request.Height) return fail("A minimized or empty view cannot record GPU work");
         if (!Init()) return fail("RenderService backend/context is unavailable");
         RenderResult result;
         // Resource resolution happens after extraction, on owned records only.
-        auto prepared = world;
-        prepared.ReflectionCaptureSource = request.ReflectionCaptureSource;
-        if (!request.ExtraDebugLines.empty()) {
-            prepared.DebugLines.insert(
-                prepared.DebugLines.end(),
-                request.ExtraDebugLines.begin(),
-                request.ExtraDebugLines.end());
-        }
+        RenderViewOverrides overrides;
+        overrides.OverrideReflectionCaptureSource = true;
+        overrides.ReflectionCaptureSource = request.ReflectionCaptureSource;
+        overrides.ExtraDebugLines = &request.ExtraDebugLines;
+
+        std::optional<RenderWorld> localPrepared;
+        auto ensureMutablePrepared = [&]() -> RenderWorld& {
+            if (ownedWorld) return *ownedWorld;
+            if (!localPrepared) localPrepared.emplace(sourceWorld);
+            return *localPrepared;
+        };
         auto meshKey = [](const RenderMeshInstance& mesh) {
             auto key = std::to_string(FileSystem::GetSourceGeneration()) + ":" + mesh.MeshURI;
             if (mesh.Source) return key + ":source:" + std::to_string(MeshSourceRevision(*mesh.Source));
@@ -265,44 +269,106 @@ namespace Axle {
             }
             return key;
         };
-        if (m_RHIRenderer) for (auto& mesh : prepared.Meshes) if (mesh.Source && !mesh.NativeMesh) {
-            if (auto found=m_NativeSourceMeshes.find(meshKey(mesh));found!=m_NativeSourceMeshes.end()) mesh.NativeMesh=found->second;
-        }
-        if (m_GLRenderer) for (auto& mesh : prepared.Meshes) {
-            if (!mesh.GLMesh) {
-                const auto found = m_GLMeshes.find(meshKey(mesh));
-                if (found != m_GLMeshes.end()) mesh.GLMesh = found->second;
+        if (m_RHIRenderer) {
+            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
+            for (size_t i = 0; i < readMeshes.size(); ++i) {
+                if (readMeshes[i].Source && !readMeshes[i].NativeMesh) {
+                    if (auto found = m_NativeSourceMeshes.find(meshKey(readMeshes[i])); found != m_NativeSourceMeshes.end()) {
+                        ensureMutablePrepared().Meshes[i].NativeMesh = found->second;
+                    }
+                }
             }
         }
-        if (!ResolveRenderWorldResources(prepared)) return fail(prepared.ErrorMessage);
-        if (m_RHIRenderer) for (const auto& mesh : prepared.Meshes) if (mesh.Source && mesh.NativeMesh) {
-            if (m_NativeSourceMeshes.size()>=256) m_NativeSourceMeshes.clear();
-            m_NativeSourceMeshes[meshKey(mesh)]=mesh.NativeMesh;
-        }
-        if (m_GLRenderer) for (auto& mesh : prepared.Meshes) {
-            if (!mesh.MeshURI.empty() && mesh.GLMesh) {
-                if (m_GLMeshes.size() >= 256) m_GLMeshes.clear();
-                m_GLMeshes[meshKey(mesh)] = mesh.GLMesh;
+        if (m_GLRenderer) {
+            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
+            for (size_t i = 0; i < readMeshes.size(); ++i) {
+                if (!readMeshes[i].GLMesh) {
+                    if (const auto found = m_GLMeshes.find(meshKey(readMeshes[i])); found != m_GLMeshes.end()) {
+                        ensureMutablePrepared().Meshes[i].GLMesh = found->second;
+                    }
+                }
             }
-            if (mesh.Material.MaterialAsset) {
-                auto material = std::make_shared<Material>(*mesh.Material.MaterialAsset);
-                auto load = [&](const std::string& path, bool srgb) {
-                    TextureSpecification specification; specification.sRGB = srgb; specification.FlipVertically = false;
-                    return ImageTextureCache::GetGL(LoadImageSource(path, {}), specification);
+        }
+        {
+            const RenderWorld& checkWorld = localPrepared ? *localPrepared : sourceWorld;
+            if (RenderWorldNeedsResourceResolution(checkWorld, m_RHIRenderer != nullptr, m_GLRenderer != nullptr)) {
+                auto& dst = ensureMutablePrepared();
+                if (!ResolveRenderWorldResources(dst)) return fail(dst.ErrorMessage);
+            }
+        }
+        if (m_RHIRenderer) {
+            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
+            for (const auto& mesh : readMeshes) if (mesh.Source && mesh.NativeMesh) {
+                if (m_NativeSourceMeshes.size() >= 256) m_NativeSourceMeshes.clear();
+                m_NativeSourceMeshes[meshKey(mesh)] = mesh.NativeMesh;
+            }
+        }
+        if (m_GLRenderer) {
+            auto glMaterialMissingLoadedMap = [](const Material& m) {
+                return (m.IsAlbedoMapEnabled() && !m.GetAlbedoMap() && !m.GetAlbedoPath().empty()) ||
+                       (m.IsNormalMapEnabled() && !m.GetNormalMap() && !m.GetNormalPath().empty()) ||
+                       (m.IsRoughnessMapEnabled() && !m.GetRoughnessMap() && !m.GetRoughnessPath().empty()) ||
+                       (m.IsMetallicMapEnabled() && !m.GetMetallicMap() && !m.GetMetallicPath().empty()) ||
+                       (m.IsORMMapEnabled() && !m.GetORMMap() && !m.GetORMPath().empty());
+            };
+            auto computeGLMatKey = [](const Material& m) {
+                uint64_t h = 14695981039346656037ull;
+                auto mix = [&](const auto& val) {
+                    const auto* b = reinterpret_cast<const uint8_t*>(&val);
+                    for (size_t i = 0; i < sizeof(val); ++i) { h ^= b[i]; h *= 1099511628211ull; }
                 };
-                if (material->IsAlbedoMapEnabled() && !material->GetAlbedoMap() && !material->GetAlbedoPath().empty())
-                    material->SetAlbedoTexture(load(material->GetAlbedoPath(),true),material->GetAlbedoPath());
-                if (material->IsNormalMapEnabled() && !material->GetNormalMap() && !material->GetNormalPath().empty())
-                    material->SetNormalTexture(load(material->GetNormalPath(),false),material->GetNormalPath());
-                if (material->IsRoughnessMapEnabled() && !material->GetRoughnessMap() && !material->GetRoughnessPath().empty())
-                    material->SetRoughnessTexture(load(material->GetRoughnessPath(),false),material->GetRoughnessPath());
-                if (material->IsMetallicMapEnabled() && !material->GetMetallicMap() && !material->GetMetallicPath().empty())
-                    material->SetMetallicTexture(load(material->GetMetallicPath(),false),material->GetMetallicPath());
-                if (material->IsORMMapEnabled() && !material->GetORMMap() && !material->GetORMPath().empty())
-                    material->SetORMTexture(load(material->GetORMPath(),false),material->GetORMPath());
-                mesh.Material.MaterialAsset = std::move(material);
+                auto mixStr = [&](const std::string& s) {
+                    const size_t n = s.size(); mix(n);
+                    for (unsigned char c : s) mix(c);
+                };
+                mix(FileSystem::GetSourceGeneration());
+                mix(m.GetHandle());
+                mix(m.GetAlbedoColor()); mix(m.GetRoughness()); mix(m.GetMetallic()); mix(m.GetAO());
+                mix(m.GetNormalStrength()); mix(m.GetEmissionColor()); mix(m.GetEmissionIntensity());
+                mix(m.GetUVScale()); mix(m.GetUVOffset());
+                mix(m.GetSurfaceType()); mix(m.GetCullMode()); mix(m.GetAlphaCutoff()); mix(m.GetDepthWrite());
+                mix(m.GetTextureMode()); mix(m.GetRenderQueue());
+                mix(m.IsAlbedoMapEnabled()); mixStr(m.GetAlbedoPath());
+                mix(m.IsNormalMapEnabled()); mixStr(m.GetNormalPath());
+                mix(m.IsRoughnessMapEnabled()); mixStr(m.GetRoughnessPath());
+                mix(m.IsMetallicMapEnabled()); mixStr(m.GetMetallicPath());
+                mix(m.IsORMMapEnabled()); mixStr(m.GetORMPath());
+                return h ? h : 1ull;
+            };
+            const auto& readMeshes = (localPrepared ? *localPrepared : sourceWorld).Meshes;
+            for (size_t i = 0; i < readMeshes.size(); ++i) {
+                const auto& mesh = readMeshes[i];
+                if (!mesh.MeshURI.empty() && mesh.GLMesh) {
+                    if (m_GLMeshes.size() >= 256) m_GLMeshes.clear();
+                    m_GLMeshes[meshKey(mesh)] = mesh.GLMesh;
+                }
+                if (mesh.Material.MaterialAsset && glMaterialMissingLoadedMap(*mesh.Material.MaterialAsset)) {
+                    const uint64_t key = computeGLMatKey(*mesh.Material.MaterialAsset);
+                    auto it = m_ResolvedGLMaterials.find(key);
+                    if (it == m_ResolvedGLMaterials.end() || !it->second.Resolved) {
+                        auto material = std::make_shared<Material>(*mesh.Material.MaterialAsset);
+                        auto load = [&](const std::string& path, bool srgb) {
+                            TextureSpecification specification; specification.sRGB = srgb; specification.FlipVertically = false;
+                            return ImageTextureCache::GetGL(LoadImageSource(path, {}), specification);
+                        };
+                        if (material->IsAlbedoMapEnabled() && !material->GetAlbedoMap() && !material->GetAlbedoPath().empty())
+                            material->SetAlbedoTexture(load(material->GetAlbedoPath(), true), material->GetAlbedoPath());
+                        if (material->IsNormalMapEnabled() && !material->GetNormalMap() && !material->GetNormalPath().empty())
+                            material->SetNormalTexture(load(material->GetNormalPath(), false), material->GetNormalPath());
+                        if (material->IsRoughnessMapEnabled() && !material->GetRoughnessMap() && !material->GetRoughnessPath().empty())
+                            material->SetRoughnessTexture(load(material->GetRoughnessPath(), false), material->GetRoughnessPath());
+                        if (material->IsMetallicMapEnabled() && !material->GetMetallicMap() && !material->GetMetallicPath().empty())
+                            material->SetMetallicTexture(load(material->GetMetallicPath(), false), material->GetMetallicPath());
+                        if (material->IsORMMapEnabled() && !material->GetORMMap() && !material->GetORMPath().empty())
+                            material->SetORMTexture(load(material->GetORMPath(), false), material->GetORMPath());
+                        if (m_ResolvedGLMaterials.size() >= 1024) m_ResolvedGLMaterials.clear();
+                        it = m_ResolvedGLMaterials.insert_or_assign(key, ResolvedGLMaterialEntry{std::move(material)}).first;
+                    }
+                    ensureMutablePrepared().Meshes[i].Material.MaterialAsset = it->second.Resolved;
+                }
             }
         }
+        const RenderWorld& prepared = localPrepared ? *localPrepared : sourceWorld;
         auto appendUnique = [](std::vector<std::string>& dst, const std::string& item) {
             if (!item.empty() && std::find(dst.begin(), dst.end(), item) == dst.end()) dst.push_back(item);
         };
@@ -369,7 +435,7 @@ namespace Axle {
                 return finish(fail("Invalid, stale or mismatched view depth target"));
             m_RHIRenderer->RenderWorldView(prepared, request.Camera, color, depth, request.Settings,
                                            request.PhysicsScene, targets, request.CameraCut, request.Kind,
-                                           request.DeltaTime);
+                                           request.DeltaTime, &overrides);
             if (!m_RHIRenderer->WasLastRenderSuccessful()) {
                 const auto& diagnostic=m_RHIRenderer->GetCascadedShadows().GetDiagnostic();
                 return finish(fail(diagnostic.empty()?"View preparation, recording or submission failed":diagnostic));
@@ -404,7 +470,7 @@ namespace Axle {
         const auto resolvedGL = glPolicy.ResolveSettings(request.Settings);
         m_LastBudgetReport = ComputeRenderQualityBudgetReport(request.Width, request.Height, request.Settings, &glPolicy);
         m_GLRenderer->SetViewportSize(request.Width, request.Height);
-        m_GLRenderer->RenderWorldView(prepared, request.Camera, request.GLTargetFBO, request.PhysicsScene, nullptr, request.Settings);
+        m_GLRenderer->RenderWorldView(prepared, request.Camera, request.GLTargetFBO, request.PhysicsScene, nullptr, request.Settings, &overrides);
         result.Success = true; result.DrawCallCount = static_cast<uint32_t>(prepared.Meshes.size());
         result.RenderedEntityCount = result.DrawCallCount;
         result.ResolvedSettings = resolvedGL;
@@ -450,10 +516,14 @@ namespace Axle {
         m_GLDiagnostics.SetCounters(result.DrawCallCount, 0u);
         return finish(std::move(result));
     }
+    RenderResult RenderService::RenderView(const RenderWorld& world, const ViewRequest& request) {
+        return RenderViewInternal(&world, nullptr, request);
+    }
+
     RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request) {
         SceneExtractionOptions options; options.CameraOverride = &request.Camera;
         auto world = ExtractRenderWorld(scene, options);
-        auto result = RenderView(world, request);
+        auto result = RenderViewInternal(nullptr, &world, request);
         if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);
         return result;
     }

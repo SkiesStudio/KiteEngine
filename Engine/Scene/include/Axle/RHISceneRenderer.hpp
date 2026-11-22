@@ -360,7 +360,8 @@ namespace Axle {
                              std::shared_ptr<RHI::RHIViewTargets> viewTargets = {},
                              bool cameraCut = false,
                              RenderViewKind viewKind = RenderViewKind::Main,
-                             float deltaTime = 1.0f / 60.0f);
+                             float deltaTime = 1.0f / 60.0f,
+                             const RenderViewOverrides* overrides = nullptr);
 
         // Render an immutable RenderWorld snapshot into specific native render targets
         void RenderWorldView(const RenderWorld& world,
@@ -375,7 +376,8 @@ namespace Axle {
                              std::shared_ptr<RHI::RHIViewTargets> viewTargets = {},
                              bool cameraCut = false,
                              RenderViewKind viewKind = RenderViewKind::Main,
-                             float deltaTime = 1.0f / 60.0f);
+                             float deltaTime = 1.0f / 60.0f,
+                             const RenderViewOverrides* overrides = nullptr);
 
         // Performance & Telemetry metrics
         uint32_t GetDrawCallCount() const { return m_LastDrawCallCount; }
@@ -791,6 +793,23 @@ namespace Axle {
             std::string* outDiagnostic = nullptr);
 
     private:
+        const std::optional<RenderWorld::SceneIdentity>& EffectiveReflectionCaptureSource(const RenderWorld& world) const {
+            return (m_ActiveViewOverrides && m_ActiveViewOverrides->OverrideReflectionCaptureSource)
+                ? m_ActiveViewOverrides->ReflectionCaptureSource
+                : world.ReflectionCaptureSource;
+        }
+        bool HasAnyDebugLines(const RenderWorld& world) const {
+            return !world.DebugLines.empty() ||
+                (m_ActiveViewOverrides && m_ActiveViewOverrides->ExtraDebugLines && !m_ActiveViewOverrides->ExtraDebugLines->empty());
+        }
+        template<typename Fn>
+        void ForEachDebugLine(const RenderWorld& world, Fn&& fn) const {
+            for (const auto& line : world.DebugLines) fn(line);
+            if (m_ActiveViewOverrides && m_ActiveViewOverrides->ExtraDebugLines) {
+                for (const auto& line : *m_ActiveViewOverrides->ExtraDebugLines) fn(line);
+            }
+        }
+        const RenderViewOverrides* m_ActiveViewOverrides = nullptr;
         void ConsumeReadyGPUTimestamps();
         void BeginGPUTimestampFrame();
         void BeginGPUTimestampPass(std::string_view name);

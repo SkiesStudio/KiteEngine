@@ -9,11 +9,273 @@
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/ImageSource.hpp>
 #include <Axle/ImageTextureCache.hpp>
+#include <Axle/ResolvedSurface.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <cstring>
+#include <type_traits>
+#include <unordered_map>
 
 namespace Axle {
+
+    namespace {
+        struct MaterialHash128 {
+            uint64_t Lo = 14695981039346656037ull;
+            uint64_t Hi = 0x9e3779b97f4a7c15ull;
+
+            bool operator==(const MaterialHash128&) const = default;
+        };
+
+        struct MaterialHash128Hasher {
+            size_t operator()(const MaterialHash128& h) const noexcept {
+                return static_cast<size_t>(h.Lo ^ (h.Hi * 0x9e3779b97f4a7c15ull));
+            }
+        };
+
+        template<typename T>
+        void MixBytes(MaterialHash128& h, const T& val) {
+            static_assert(std::is_trivially_copyable_v<T>);
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&val);
+            for (size_t i = 0; i < sizeof(T); ++i) {
+                h.Lo ^= bytes[i];
+                h.Lo *= 1099511628211ull;
+                h.Hi ^= static_cast<uint64_t>(bytes[i]) + 0x517cc1b727220a95ull + (h.Hi << 6) + (h.Hi >> 2);
+            }
+        }
+
+        void MixString(MaterialHash128& h, const std::string& s) {
+            const size_t len = s.size();
+            MixBytes(h, len);
+            for (unsigned char c : s) {
+                MixBytes(h, c);
+            }
+        }
+
+        void MixTexture(MaterialHash128& h, const std::shared_ptr<Texture2D>& tex, const std::string& path, bool enabled) {
+            const uintptr_t ptr = reinterpret_cast<uintptr_t>(tex.get());
+            const uint32_t id = tex ? tex->GetRendererID() : 0u;
+            MixBytes(h, ptr);
+            MixBytes(h, id);
+            MixBytes(h, enabled);
+            MixString(h, path);
+        }
+
+        void MixProperties(MaterialHash128& h, const std::vector<ShaderPropertyInstance>& props) {
+            const size_t count = props.size();
+            MixBytes(h, count);
+            for (const auto& prop : props) {
+                MixString(h, prop.Desc.Name);
+                MixString(h, prop.Desc.DisplayName);
+                MixBytes(h, prop.Desc.Type);
+                MixBytes(h, prop.Desc.MinValue);
+                MixBytes(h, prop.Desc.MaxValue);
+                MixBytes(h, prop.Desc.HasRange);
+                MixString(h, prop.Desc.Header);
+                MixString(h, prop.Desc.Tooltip);
+                MixBytes(h, prop.Desc.DefaultFloat);
+                MixBytes(h, prop.Desc.DefaultVec4);
+                MixBytes(h, prop.Desc.DefaultInt);
+                MixBytes(h, prop.Desc.DefaultBool);
+                MixString(h, prop.Desc.DefaultTexturePath);
+                MixBytes(h, prop.Desc.TextureColorSpace);
+                MixString(h, prop.Desc.SamplerName);
+                MixBytes(h, prop.Desc.SamplerPolicy);
+                MixBytes(h, prop.Desc.Offset);
+                MixBytes(h, prop.Desc.Size);
+                MixString(h, prop.Desc.ConstantBufferName);
+                MixBytes(h, prop.FloatVal);
+                MixBytes(h, prop.Vec4Val);
+                MixBytes(h, prop.IntVal);
+                MixBytes(h, prop.BoolVal);
+                MixString(h, prop.TexturePath);
+            }
+        }
+
+        MaterialHash128 ComputeEffectiveMaterialHash(const MaterialComponent& comp, const MeshInstance3D& mc) {
+            MaterialHash128 h;
+            const bool fromAsset = comp.HasAsset() && comp.MaterialAsset;
+            MixBytes(h, fromAsset);
+            MixBytes(h, comp.MaterialHandle);
+            MixString(h, comp.AssetPath);
+            MixBytes(h, mc.TileScale);
+            MixBytes(h, mc.PatternMode);
+
+            if (fromAsset) {
+                const Material& m = *comp.MaterialAsset;
+                MixBytes(h, m.GetHandle());
+                MixString(h, m.GetName());
+                MixString(h, m.GetFilePath().generic_string());
+                MixBytes(h, m.GetTextureMode());
+                MixTexture(h, m.GetORMMap(), m.GetORMPath(), m.IsORMMapEnabled());
+                MixTexture(h, m.GetClearcoatMap(), m.GetClearcoatPath(), m.IsClearcoatMapEnabled());
+                MixTexture(h, m.GetAnisotropyFlowMap(), m.GetAnisotropyFlowPath(), m.IsAnisotropyFlowMapEnabled());
+                MixTexture(h, m.GetDetailNormalMap(), m.GetDetailNormalPath(), m.IsDetailNormalMapEnabled());
+                MixTexture(h, m.GetDetailMaskMap(), m.GetDetailMaskPath(), m.IsDetailMaskMapEnabled());
+                MixTexture(h, m.GetAlbedoMap(), m.GetAlbedoPath(), m.IsAlbedoMapEnabled());
+                MixTexture(h, m.GetNormalMap(), m.GetNormalPath(), m.IsNormalMapEnabled());
+                MixTexture(h, m.GetRoughnessMap(), m.GetRoughnessPath(), m.IsRoughnessMapEnabled());
+                MixTexture(h, m.GetMetallicMap(), m.GetMetallicPath(), m.IsMetallicMapEnabled());
+                MixTexture(h, m.GetAOMap(), m.GetAOPath(), m.IsAOMapEnabled());
+                MixTexture(h, m.GetEmissiveMap(), m.GetEmissivePath(), m.IsEmissiveMapEnabled());
+                MixBytes(h, m.GetDetailNormalStrength());
+                MixBytes(h, m.GetDetailUVScale());
+                MixBytes(h, m.GetDetailUVOffset());
+                MixBytes(h, m.GetRefractionEnabled());
+                MixBytes(h, m.GetRefractionStrength());
+                MixBytes(h, m.GetRefractionIOR());
+                MixBytes(h, m.GetRefractionThickness());
+                MixBytes(h, m.GetRefractionTint());
+                MixBytes(h, m.GetClearcoatStrength());
+                MixBytes(h, m.GetClearcoatRoughness());
+                MixBytes(h, m.GetAnisotropyStrength());
+                MixBytes(h, m.GetAnisotropyRotation());
+                MixBytes(h, m.GetSheenEnabled());
+                MixBytes(h, m.GetSheenColor());
+                MixBytes(h, m.GetSheenRoughness());
+                MixBytes(h, m.GetSubsurfaceEnabled());
+                MixBytes(h, m.GetSubsurfaceColor());
+                MixBytes(h, m.GetSubsurfaceRadius());
+                MixBytes(h, m.GetAbsorptionEnabled());
+                MixBytes(h, m.GetAbsorptionColor());
+                MixBytes(h, m.GetDispersion());
+                MixBytes(h, m.GetAlbedoColor());
+                MixBytes(h, m.GetNormalStrength());
+                MixBytes(h, m.GetRoughness());
+                MixBytes(h, m.GetMetallic());
+                MixBytes(h, m.GetAO());
+                MixBytes(h, m.GetEmissionColor());
+                MixBytes(h, m.GetEmissionIntensity());
+                MixBytes(h, m.GetUVScale());
+                MixBytes(h, m.GetUVOffset());
+                MixBytes(h, m.GetSurfaceType());
+                MixBytes(h, m.GetCullMode());
+                MixBytes(h, m.GetAlphaCutoff());
+                MixBytes(h, m.GetDepthWrite());
+                MixBytes(h, m.GetEnableSpecularHighlights());
+                MixBytes(h, m.GetEnableEnvironmentReflections());
+                MixBytes(h, m.GetRenderQueue());
+                MixBytes(h, m.GetUseCustomShader());
+                MixString(h, m.GetCustomShaderPath());
+                MixProperties(h, m.GetCustomProperties());
+            } else {
+                MixBytes(h, comp.TextureMode);
+                MixTexture(h, comp.ORMMap, comp.ORMPath, comp.UseORMMap);
+                MixTexture(h, comp.ClearcoatMap, comp.ClearcoatPath, comp.UseClearcoatMap);
+                MixTexture(h, comp.AnisotropyFlowMap, comp.AnisotropyFlowPath, comp.UseAnisotropyFlowMap);
+                MixTexture(h, comp.DetailNormalMap, comp.DetailNormalPath, comp.UseDetailNormalMap);
+                MixTexture(h, comp.DetailMaskMap, comp.DetailMaskPath, comp.UseDetailMaskMap);
+                MixTexture(h, comp.AlbedoMap, comp.AlbedoPath, comp.UseAlbedoMap);
+                MixTexture(h, comp.NormalMap, comp.NormalPath, comp.UseNormalMap);
+                MixTexture(h, comp.RoughnessMap, comp.RoughnessPath, comp.UseRoughnessMap);
+                MixTexture(h, comp.MetallicMap, comp.MetallicPath, comp.UseMetallicMap);
+                MixTexture(h, comp.AOMap, comp.AOPath, comp.UseAOMap);
+                MixTexture(h, comp.EmissiveMap, comp.EmissivePath, comp.UseEmissiveMap);
+                MixBytes(h, comp.DetailNormalStrength);
+                MixBytes(h, comp.DetailUVScale);
+                MixBytes(h, comp.DetailUVOffset);
+                MixBytes(h, comp.RefractionEnabled);
+                MixBytes(h, comp.RefractionStrength);
+                MixBytes(h, comp.RefractionIOR);
+                MixBytes(h, comp.RefractionThickness);
+                MixBytes(h, comp.RefractionTint);
+                MixBytes(h, comp.ClearcoatStrength);
+                MixBytes(h, comp.ClearcoatRoughness);
+                MixBytes(h, comp.AnisotropyStrength);
+                MixBytes(h, comp.AnisotropyRotation);
+                MixBytes(h, comp.SheenEnabled);
+                MixBytes(h, comp.SheenColor);
+                MixBytes(h, comp.SheenRoughness);
+                MixBytes(h, comp.SubsurfaceEnabled);
+                MixBytes(h, comp.SubsurfaceColor);
+                MixBytes(h, comp.SubsurfaceRadius);
+                MixBytes(h, comp.AbsorptionEnabled);
+                MixBytes(h, comp.AbsorptionColor);
+                MixBytes(h, comp.Dispersion);
+                MixBytes(h, comp.AlbedoColor);
+                MixBytes(h, comp.NormalStrength);
+                MixBytes(h, comp.Roughness);
+                MixBytes(h, comp.Metallic);
+                MixBytes(h, comp.AOStrength);
+                MixBytes(h, comp.EmissionColor);
+                MixBytes(h, comp.EmissionIntensity);
+                MixBytes(h, comp.UVScale);
+                MixBytes(h, comp.UVOffset);
+                MixBytes(h, comp.SurfaceType);
+                MixBytes(h, comp.CullMode);
+                MixBytes(h, comp.AlphaCutoff);
+                MixBytes(h, comp.DepthWrite);
+                MixBytes(h, comp.EnableSpecularHighlights);
+                MixBytes(h, comp.EnableEnvironmentReflections);
+                MixBytes(h, comp.RenderQueue);
+                MixBytes(h, comp.UseCustomShader);
+                MixString(h, comp.CustomShaderPath);
+                MixProperties(h, comp.CustomProperties);
+            }
+            return h;
+        }
+
+        MaterialHash128 ComputeMeshRHIMaterialHash(const MeshInstance3D& mc) {
+            MaterialHash128 h;
+            const uintptr_t ptr = reinterpret_cast<uintptr_t>(mc.RHIMaterialAsset.get());
+            const uint64_t rhiGen = mc.RHIMaterialAsset ? MaterialResolver::ComputeGeneration(*mc.RHIMaterialAsset) : 0ull;
+            MixBytes(h, ptr);
+            MixBytes(h, rhiGen);
+            MixBytes(h, mc.Color1);
+            MixBytes(h, mc.Color2);
+            MixBytes(h, mc.TileScale);
+            MixBytes(h, mc.PatternMode);
+            return h;
+        }
+
+        struct SceneExtractionMaterialCache {
+            struct EntityEntry {
+                MaterialHash128 Hash;
+                bool FromMaterialComponent = false;
+                RenderMaterialData Data;
+            };
+            std::unordered_map<uint32_t, EntityEntry> Entities;
+            std::unordered_map<MaterialHash128, RenderMaterialData, MaterialHash128Hasher> SharedPool;
+        };
+
+        RenderMaterialData BuildMaterialSnapshotUncached(const MaterialComponent& srcComp, const MeshInstance3D& mc) {
+            MaterialComponent matComp = srcComp;
+            matComp.RHIMaterialAsset.reset();
+            if (matComp.HasAsset() && matComp.MaterialAsset) matComp.SyncFromAsset();
+            else matComp.SyncToRHI();
+            matComp.MaterialAsset = std::make_shared<Material>("Render snapshot", matComp.MaterialHandle);
+            matComp.SyncToAsset();
+
+            RenderMaterialData out;
+            out.MaterialUUID = matComp.MaterialHandle;
+            out.MaterialPath = matComp.AssetPath;
+            out.MaterialAsset = matComp.MaterialAsset;
+            out.RHIMaterialAsset = matComp.RHIMaterialAsset;
+            out.CustomProperties = matComp.CustomProperties;
+            out.UVScale = matComp.UVScale; out.UVOffset = matComp.UVOffset;
+            out.AO = matComp.AOStrength; out.AlbedoPath = matComp.AlbedoPath;
+            out.UseAlbedoMap = matComp.UseAlbedoMap;
+            out.UseCustomShader = matComp.UseCustomShader;
+            out.CustomShaderPath = matComp.CustomShaderPath;
+            out.AlbedoColor = matComp.AlbedoColor;
+            out.SecondaryColor = matComp.AlbedoColor * 0.85f;
+            out.Roughness = matComp.Roughness;
+            out.Metallic = matComp.Metallic;
+            out.Emission = matComp.EmissionIntensity;
+            out.SheenEnabled = matComp.SheenEnabled;
+            out.SheenColor = glm::clamp(matComp.SheenColor, glm::vec3(0.0f), glm::vec3(1.0f));
+            out.SheenRoughness = std::clamp(matComp.SheenRoughness, 0.01f, 1.0f);
+            out.SubsurfaceEnabled = matComp.SubsurfaceEnabled;
+            out.SubsurfaceColor = glm::clamp(matComp.SubsurfaceColor, glm::vec3(0.0f), glm::vec3(1.0f));
+            out.SubsurfaceRadius = std::clamp(matComp.SubsurfaceRadius, 0.0f, 16.0f);
+            out.AbsorptionEnabled = matComp.AbsorptionEnabled;
+            out.AbsorptionColor = glm::max(matComp.AbsorptionColor, glm::vec3(0.0f));
+            out.Dispersion = std::clamp(matComp.Dispersion, 0.0f, 1.0f);
+            out.TileScale = glm::vec2(mc.TileScale);
+            out.PatternMode = mc.PatternMode;
+            return out;
+        }
+    }
 
     bool SceneRequiresSubsurfacePass(const Scene& scene, const SceneRenderSettings& settings, uint8_t sampleCount) {
         if (!settings.EnableSubsurfaceScattering || sampleCount != 1u) {
@@ -430,48 +692,64 @@ namespace Axle {
             rmi.WorldTransform = scene.GetWorldTransform(entity);
             rmi.Selected = options.SelectedEntities && (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
 
-            // Material properties
+            // Material properties (cached as immutable shared handles per content fingerprint)
+            auto& cacheSlot = scene.GetExtractionMaterialCacheSlot();
+            if (!cacheSlot) {
+                cacheSlot = std::make_shared<SceneExtractionMaterialCache>();
+            }
+            auto* matCache = static_cast<SceneExtractionMaterialCache*>(cacheSlot.get());
+
             if (registry.all_of<MaterialComponent>(entity)) {
-                // Copy authoring values and caches. Synchronization operates only on
-                // this local candidate; RHIMaterial construction itself is CPU-only.
-                auto matComp = registry.get<MaterialComponent>(entity);
-                matComp.RHIMaterialAsset.reset();
-                if (matComp.HasAsset() && matComp.MaterialAsset) matComp.SyncFromAsset();
-                else matComp.SyncToRHI();
-                matComp.MaterialAsset = std::make_shared<Material>("Render snapshot", matComp.MaterialHandle);
-                matComp.SyncToAsset();
-                rmi.Material.MaterialUUID = matComp.MaterialHandle;
-                rmi.Material.MaterialPath = matComp.AssetPath;
-                rmi.Material.MaterialAsset = matComp.MaterialAsset;
-                rmi.Material.RHIMaterialAsset = matComp.RHIMaterialAsset;
-                rmi.Material.CustomProperties = matComp.CustomProperties;
-                rmi.Material.UVScale = matComp.UVScale; rmi.Material.UVOffset = matComp.UVOffset;
-                rmi.Material.AO = matComp.AOStrength; rmi.Material.AlbedoPath = matComp.AlbedoPath;
-                rmi.Material.UseAlbedoMap = matComp.UseAlbedoMap;
-                rmi.Material.UseCustomShader = matComp.UseCustomShader;
-                rmi.Material.CustomShaderPath = matComp.CustomShaderPath;
-                rmi.Material.AlbedoColor = matComp.AlbedoColor;
-                rmi.Material.SecondaryColor = matComp.AlbedoColor * 0.85f;
-                rmi.Material.Roughness = matComp.Roughness;
-                rmi.Material.Metallic = matComp.Metallic;
-                rmi.Material.Emission = matComp.EmissionIntensity;
-                rmi.Material.SheenEnabled = matComp.SheenEnabled;
-                rmi.Material.SheenColor = glm::clamp(matComp.SheenColor, glm::vec3(0.0f), glm::vec3(1.0f));
-                rmi.Material.SheenRoughness = std::clamp(matComp.SheenRoughness, 0.01f, 1.0f);
-                rmi.Material.SubsurfaceEnabled = matComp.SubsurfaceEnabled;
-                rmi.Material.SubsurfaceColor = glm::clamp(matComp.SubsurfaceColor, glm::vec3(0.0f), glm::vec3(1.0f));
-                rmi.Material.SubsurfaceRadius = std::clamp(matComp.SubsurfaceRadius, 0.0f, 16.0f);
-                rmi.Material.AbsorptionEnabled = matComp.AbsorptionEnabled;
-                rmi.Material.AbsorptionColor = glm::max(matComp.AbsorptionColor, glm::vec3(0.0f));
-                rmi.Material.Dispersion = std::clamp(matComp.Dispersion, 0.0f, 1.0f);
-                rmi.Material.TileScale = glm::vec2(mc.TileScale);
-                rmi.Material.PatternMode = mc.PatternMode;
+                const auto& srcMat = registry.get<MaterialComponent>(entity);
+                const MaterialHash128 hash = ComputeEffectiveMaterialHash(srcMat, mc);
+                auto& entry = matCache->Entities[rmi.EntityID];
+                if (entry.FromMaterialComponent && entry.Hash == hash &&
+                    entry.Data.MaterialAsset && entry.Data.RHIMaterialAsset) {
+                    rmi.Material = entry.Data;
+                } else {
+                    if (const auto sharedIt = matCache->SharedPool.find(hash); sharedIt != matCache->SharedPool.end()) {
+                        entry.Data = sharedIt->second;
+                    } else {
+                        entry.Data = BuildMaterialSnapshotUncached(srcMat, mc);
+                        if (matCache->SharedPool.size() < 4096) {
+                            matCache->SharedPool.emplace(hash, entry.Data);
+                        }
+                    }
+                    entry.FromMaterialComponent = true;
+                    entry.Hash = hash;
+                    rmi.Material = entry.Data;
+                }
             } else {
-                if (mc.RHIMaterialAsset) rmi.Material.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(*mc.RHIMaterialAsset);
-                rmi.Material.AlbedoColor = mc.Color1;
-                rmi.Material.SecondaryColor = mc.Color2;
-                rmi.Material.TileScale = glm::vec2(mc.TileScale);
-                rmi.Material.PatternMode = mc.PatternMode;
+                if (mc.RHIMaterialAsset) {
+                    const MaterialHash128 hash = ComputeMeshRHIMaterialHash(mc);
+                    auto& entry = matCache->Entities[rmi.EntityID];
+                    if (!entry.FromMaterialComponent && entry.Hash == hash && entry.Data.RHIMaterialAsset) {
+                        rmi.Material = entry.Data;
+                    } else {
+                        RenderMaterialData data;
+                        if (const auto sharedIt = matCache->SharedPool.find(hash); sharedIt != matCache->SharedPool.end()) {
+                            data = sharedIt->second;
+                        } else {
+                            data.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(*mc.RHIMaterialAsset);
+                            data.AlbedoColor = mc.Color1;
+                            data.SecondaryColor = mc.Color2;
+                            data.TileScale = glm::vec2(mc.TileScale);
+                            data.PatternMode = mc.PatternMode;
+                            if (matCache->SharedPool.size() < 4096) {
+                                matCache->SharedPool.emplace(hash, data);
+                            }
+                        }
+                        entry.FromMaterialComponent = false;
+                        entry.Hash = hash;
+                        entry.Data = data;
+                        rmi.Material = entry.Data;
+                    }
+                } else {
+                    rmi.Material.AlbedoColor = mc.Color1;
+                    rmi.Material.SecondaryColor = mc.Color2;
+                    rmi.Material.TileScale = glm::vec2(mc.TileScale);
+                    rmi.Material.PatternMode = mc.PatternMode;
+                }
             }
 
             world.Meshes.push_back(std::move(rmi));
@@ -536,9 +814,35 @@ namespace Axle {
             world.DebugLines.push_back({line.CodeLease, {line.From[0], line.From[1], line.From[2]},
                 {line.To[0], line.To[1], line.To[2]}, {line.Color[0], line.Color[1], line.Color[2], line.Color[3]}});
         }
+        if (auto* matCache = static_cast<SceneExtractionMaterialCache*>(scene.GetExtractionMaterialCacheSlot().get())) {
+            if (matCache->Entities.size() > world.Meshes.size() * 2 + 64) {
+                std::erase_if(matCache->Entities, [&](const auto& kv) {
+                    return world.EntityToStableUUID.find(kv.first) == world.EntityToStableUUID.end();
+                });
+                if (matCache->SharedPool.size() > 4096) matCache->SharedPool.clear();
+            }
+        }
         world.TotalEntities = registry.storage<entt::entity>() ? static_cast<uint32_t>(registry.storage<entt::entity>()->size()) : 0;
 
         return world;
+    }
+
+    bool RenderWorldNeedsResourceResolution(const RenderWorld& world, bool forNativeRHI, bool forOpenGL) {
+        if (!world.ErrorMessage.empty()) return true;
+        for (const auto& mesh : world.Meshes) {
+            if (forNativeRHI) {
+                if (!mesh.NativeMesh || !mesh.NativeMesh->IsValid() || !mesh.NativeView || !mesh.NativeView->IsValid()) {
+                    if (!mesh.MeshURI.empty() || mesh.BuiltinId || mesh.Source) return true;
+                }
+            }
+            if (forOpenGL) {
+                if (!mesh.GLMesh && (!mesh.MeshURI.empty() || mesh.BuiltinId || mesh.Source)) return true;
+            }
+        }
+        for (const auto& particle : world.Particles) {
+            if (particle && !particle->MaterialResolved) return true;
+        }
+        return false;
     }
 
     RenderWorld ExtractRenderWorld(Scene& scene, const SceneExtractionOptions& options) {
