@@ -1,13 +1,14 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
+#include <Axle/RenderDiagnostics.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
 #include <Axle/ScenePassConstants.hpp>
 #include <Axle/ViewContext.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
@@ -135,58 +136,78 @@ namespace Axle::Passes {
         return gfxDesc;
     }
 
-    struct StandalonePassOpState {
-        std::string ActivePass;
-        std::unordered_map<std::string, RHI::RHIBuffer*> Uniforms;
-        bool RenderingActive = false;
-
-        void Reset() {
-            ActivePass.clear();
-            Uniforms.clear();
-            RenderingActive = false;
+    class PassRecorder {
+    public:
+        void Reset(const RenderPassContext* context = nullptr) {
+            m_Context = context;
+            m_ActivePass.clear();
+            m_Uniforms.clear();
+            m_RenderingActive = false;
         }
-    };
 
-    inline bool PrepareStandaloneUniform(const RenderPassContext& context,
-                                         StandalonePassOpState& state,
-                                         const std::string& passName,
-                                         size_t size) {
-        if (!context.View || !context.Graph) return false;
-        RHI::RHIBuffer* buffer = context.View->PreparePassUniform(passName, size);
-        if (!buffer || !context.Graph->DeclareRead(passName, buffer->GetCBV())) return false;
-        state.Uniforms[passName] = buffer;
-        return true;
-    }
+        void SetContext(const RenderPassContext* context) { m_Context = context; }
+        const RenderPassContext* GetContext() const { return m_Context; }
+        const std::string& GetActivePass() const { return m_ActivePass; }
 
-    inline PassRecordOps MakeStandalonePassOps(const RenderPassContext& context, StandalonePassOpState& state) {
-        return PassRecordOps{
-            [&](std::string_view passName) -> bool {
-                if (!context.Graph || !context.Commands) return false;
-                state.ActivePass = std::string(passName);
-                return context.Graph->BeginPass(passName, *context.Commands);
-            },
-            [&]() -> RHI::RHIBuffer& {
-                return *state.Uniforms.at(state.ActivePass);
-            },
-            [&](uint32_t setIndex, nri::DescriptorSet* set, nri::BindPoint bindPoint) -> bool {
-                if (!context.Graph || !context.Commands || !set) return false;
-                if (!context.Graph->DeclareDescriptorRead(set, *context.Commands)) return false;
-                RHI::RHIDescriptorPool::BindDescriptorSet(context.Commands->GetNative(), setIndex, set, bindPoint);
-                return context.Commands->IsRecording();
-            },
-            [&](const nri::RenderingDesc& desc) {
-                if (context.Commands) {
-                    context.Commands->BeginRendering(desc);
-                    state.RenderingActive = true;
-                }
-            },
-            [&]() {
-                if (context.Commands && state.RenderingActive) {
-                    context.Commands->EndRendering();
-                    state.RenderingActive = false;
-                }
+        bool PrepareUniform(const std::string& passName, size_t size) {
+            if (!m_Context || !m_Context->View || !m_Context->Graph) return false;
+            return RegisterUniform(passName, m_Context->View->PreparePassUniform(passName, size));
+        }
+
+        bool RegisterUniform(const std::string& passName, RHI::RHIBuffer* buffer) {
+            if (!m_Context || !m_Context->Graph || !buffer || !buffer->GetCBV()) return false;
+            if (!m_Context->Graph->DeclareRead(passName, buffer->GetCBV())) return false;
+            m_Uniforms[passName] = buffer;
+            return true;
+        }
+
+        bool BeginPass(std::string_view passName) {
+            if (!m_Context || !m_Context->Graph || !m_Context->Commands) return false;
+            if (m_Context->TimestampSink) m_Context->TimestampSink->OnEndGraphPass();
+            if (m_Context->View && m_Context->View->Diagnostics().IsPassActive()) {
+                m_Context->View->Diagnostics().EndPass();
             }
-        };
-    }
+            m_ActivePass = std::string(passName);
+            if (m_Context->Graph->BeginPass(passName, *m_Context->Commands)) {
+                if (m_Context->TimestampSink) m_Context->TimestampSink->OnBeginGraphPass(passName);
+                if (m_Context->View) m_Context->View->Diagnostics().BeginPass(m_ActivePass);
+                return true;
+            }
+            if (m_Context->View) {
+                m_Context->View->Diagnostics().AddError("graph_begin_failed:" + m_ActivePass);
+            }
+            return false;
+        }
+
+        RHI::RHIBuffer& Uniform() const { return *m_Uniforms.at(m_ActivePass); }
+
+        bool BindDescriptor(uint32_t setIndex, nri::DescriptorSet* set,
+                            nri::BindPoint bindPoint = nri::BindPoint::GRAPHICS) const {
+            if (!m_Context || !m_Context->Graph || !m_Context->Commands || !set) return false;
+            if (!m_Context->Graph->DeclareDescriptorRead(set, *m_Context->Commands)) return false;
+            RHI::RHIDescriptorPool::BindDescriptorSet(m_Context->Commands->GetNative(), setIndex, set, bindPoint);
+            return m_Context->Commands->IsRecording();
+        }
+
+        void BeginRendering(const nri::RenderingDesc& desc) {
+            if (m_Context && m_Context->Commands) {
+                m_Context->Commands->BeginRendering(desc);
+                m_RenderingActive = true;
+            }
+        }
+
+        void EndRendering() {
+            if (m_Context && m_Context->Commands && m_RenderingActive) {
+                m_Context->Commands->EndRendering();
+                m_RenderingActive = false;
+            }
+        }
+
+    private:
+        const RenderPassContext* m_Context = nullptr;
+        std::string m_ActivePass;
+        std::unordered_map<std::string, RHI::RHIBuffer*> m_Uniforms;
+        bool m_RenderingActive = false;
+    };
 
 } // namespace Axle::Passes

@@ -391,6 +391,9 @@ bool RunM15DDGIContractUnitTests() {
         }
 #endif
         const std::string scenePassesSrc = ReadText(AXLE_SCENE_PASSES_SOURCE_PATH);
+        const std::filesystem::path passesDir = std::filesystem::path(AXLE_SCENE_PASSES_SOURCE_PATH).parent_path() / "Passes";
+        const std::string forwardPassSrc = ReadText((passesDir / "ForwardOpaquePass.cpp").string().c_str());
+        const std::string frameStateSrc = ReadText((passesDir / "SceneFrameState.cpp").string().c_str());
         const std::string assembled = AssembleMaterialSurfaceShader("", "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; return s; }");
         RENDER_CHECK(!materialSurfaceSrc.empty() && !scenePassesSrc.empty() &&
                      forwardSrc.find("AXLE_DDGI_CBUFFER_REGISTER b8") != std::string::npos &&
@@ -402,8 +405,8 @@ bool RunM15DDGIContractUnitTests() {
                      assembled.find("#include \"DDGICommon.hlsli\"") == std::string::npos &&
                      assembled.find("DDGISampleVolumeIrradiance") != std::string::npos &&
                      ddgiPassSrc.find("CaptureConstantsCB") != std::string::npos &&
-                     scenePassesSrc.find("m_DDGICaptureOcclusionSet") != std::string::npos &&
-                     scenePassesSrc.find("m_LastGIFrame.SamplingEnabled = true") != std::string::npos,
+                     forwardPassSrc.find("m_DDGICaptureOcclusionSet") != std::string::npos &&
+                     frameStateSrc.find("LastGIFrame->SamplingEnabled = true") != std::string::npos,
             "M15-U7-06 / 07.2: ForwardPBR, MaterialSurface, and render passes wire DDGI volume irradiance, capture multi-bounce, and SamplingEnabled");
 
         RHI::RHIShaderConstantBuffer ddgiCb{"DDGIConstants", 8u, 0u, sizeof(DDGIContract::DDGIShaderConstants), {}};

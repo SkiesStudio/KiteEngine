@@ -1,0 +1,216 @@
+#pragma once
+
+#include "EnvironmentCoordinator.hpp"
+#include "PassShaderUtils.hpp"
+#include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
+#include <Axle/ScenePassConstants.hpp>
+#include <Axle/SceneRenderSettings.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHILight.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHISampler.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHITexture.hpp>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace Axle {
+    class LightingService;
+    class ReflectionService;
+    class RHIParticleRenderer;
+    class MaterialTextureCache;
+    struct LightingFrame;
+    struct ReflectionFrame;
+    struct ReflectionPublication;
+}
+
+namespace Axle::Passes {
+    struct SceneFrameState;
+    class ShadowPass;
+    class SceneDrawListBuilder;
+    class SkyboxAndResolvePass;
+
+    struct LightingAndShadowsBinding {
+        SceneFrameState* FrameState = nullptr;
+        MaterialTextureCache* MaterialTextures = nullptr;
+        LightingService* LightingSvc = nullptr;
+        ReflectionService* ReflectionSvc = nullptr;
+        RHIParticleRenderer* ParticleRenderer = nullptr;
+        const ReflectionFrame* Reflection = nullptr;
+        LightingFrame* OutLightingFrame = nullptr;
+        ReflectionFrame* OutReflectionFrame = nullptr;
+        std::optional<RenderWorld::SceneIdentity> CaptureSource{};
+    };
+
+    struct ForwardOpaqueBinding {
+        SceneFrameState* FrameState = nullptr;
+        nri::Texture* SceneTargetTexture = nullptr;
+        nri::Descriptor* SceneTargetRTV = nullptr;
+        nri::Texture* SceneDepthTexture = nullptr;
+        nri::Descriptor* SceneDepthDSV = nullptr;
+        nri::Pipeline* ActivePipeline = nullptr;
+        RenderGraph::Resource SceneColor{};
+        RenderGraph::Resource SceneDepth{};
+        RenderGraph::Resource ReflectionEnvironment{};
+        RenderGraph::Resource ReflectionResponse{};
+        RenderGraph::Resource SSSDiffuse{};
+        RenderGraph::Resource SSSControl{};
+        RenderGraph::Resource SSSCrisp{};
+        RenderGraph::Resource DDGIOutput{};
+        RenderGraph::Resource DDGIDistanceOutput{};
+        RenderGraph::Resource Output{};
+        nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint8_t SampleCount = 1;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool UseSSR = false;
+        bool UsePlanarResolve = false;
+        bool UseSSS = false;
+        bool UseDDGI = false;
+        bool UseSurfaceNormal = false;
+        bool OpaqueNormalValid = false;
+    };
+
+    class ForwardOpaquePass final : public IRenderPass {
+    public:
+        class LightingAndShadowsStagePass final : public IRenderPass {
+        public:
+            explicit LightingAndShadowsStagePass(ForwardOpaquePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "LightingAndShadows"; }
+            void SetFrameInputs(const LightingAndShadowsBinding& binding) { m_Binding = binding; }
+            void ClearFrameInputs() { m_Binding.reset(); }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            ForwardOpaquePass* m_Owner = nullptr;
+            std::optional<LightingAndShadowsBinding> m_Binding;
+            PassRecorder m_Recorder;
+        };
+
+        ForwardOpaquePass() = default;
+        ~ForwardOpaquePass() override { Shutdown(); }
+
+        ForwardOpaquePass(const ForwardOpaquePass&) = delete;
+        ForwardOpaquePass& operator=(const ForwardOpaquePass&) = delete;
+
+        bool Init(RHI::RHIDevice& device,
+                  ShadowPass& shadowPass,
+                  EnvironmentCoordinator& envCoordinator);
+        void Shutdown();
+
+        bool IsInitialized() const {
+            return m_Initialized && m_Pipeline != nullptr && m_PipelineHDR != nullptr &&
+                   m_PipelineLayout.IsValid() && m_DescriptorPool.IsValid();
+        }
+
+        LightingAndShadowsStagePass& LightingAndShadowsStage() { return m_LightingStage; }
+
+        void SetDependencies(ShadowPass* shadowPass,
+                             SceneDrawListBuilder* drawListBuilder,
+                             SkyboxAndResolvePass* skyboxPass,
+                             EnvironmentCoordinator* envCoordinator) {
+            m_ShadowPass = shadowPass;
+            m_DrawListBuilder = drawListBuilder;
+            m_SkyboxPass = skyboxPass;
+            m_Environment = envCoordinator;
+        }
+
+        void SetFrameInputs(const ForwardOpaqueBinding& binding) { m_Frame = binding; }
+        const char* GetName() const override { return "OpaqueAndSky"; }
+        RenderPassResult Configure(const RenderPassContext& context) override;
+        void Declare(RenderGraph& graph) override;
+        RenderPassResult Prepare(const RenderPassContext& context) override;
+        RenderPassResult Record(const RenderPassContext& context) override;
+        void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        nri::Pipeline* GetOrCreatePipeline(nri::Format colorFormat,
+                                           nri::Format depthFormat = nri::Format::D32_SFLOAT,
+                                           uint8_t sampleCount = 1,
+                                           Axle::SurfaceType surfaceType = Axle::SurfaceType::Opaque,
+                                           Axle::CullMode cullMode = Axle::CullMode::None,
+                                           bool depthWrite = true,
+                                           bool reflectionTerms = false,
+                                           bool reverseWinding = false,
+                                           bool sssTerms = false);
+        nri::Pipeline* GetOrCreateDDGICapturePipeline();
+
+        RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
+        const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_PipelineLayout; }
+        nri::Pipeline* GetPipeline() const { return m_Pipeline; }
+        nri::Pipeline* GetHDRPipeline() const { return m_PipelineHDR; }
+        const RHI::RHIShaderBytecode& GetVertexShader() const { return m_VertexShader; }
+        bool HasValidSSSPixelShaders() const {
+            return m_SSSPixelShader.IsValid() && m_ReflectionSSSPixelShader.IsValid();
+        }
+        RHI::RHISampler& GetSampler() { return m_AnisoSampler; }
+        RHI::RHIDescriptorPool& GetDescriptorPool() { return m_DescriptorPool; }
+        nri::DescriptorSet* GetDefaultDescriptorSet() const { return m_DefaultDescriptorSet; }
+        nri::DescriptorSet* GetForwardOcclusionDescriptorSet() const { return m_ForwardOcclusionDescriptorSet; }
+        nri::DescriptorSet* GetDDGICaptureOcclusionSet() const { return m_DDGICaptureOcclusionSet; }
+        nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const { return m_ForwardFogFallbackDescriptorSet; }
+        std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_ForwardFogSets; }
+        const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
+        RHI::RHIBuffer& GetDisabledFogConstantBuffer() { return m_DisabledFogConstantBuffer; }
+        RHI::RHIBuffer& GetSceneConstantBuffer() { return m_SceneConstantBuffer; }
+        const RHI::RHIBuffer& GetSceneConstantBuffer() const { return m_SceneConstantBuffer; }
+        RHI::RHIMultiLightBuffer& GetLightBuffer() { return m_LightBuffer; }
+        const RHI::RHIMultiLightBuffer& GetLightBuffer() const { return m_LightBuffer; }
+        RHI::RHITexture& GetAreaLightLTC() { return m_AreaLightLTC; }
+        const RHI::RHITexture& GetAreaLightLTC() const { return m_AreaLightLTC; }
+
+        void InvalidateBoundAtlases() {
+            m_BoundLocalAtlas = {};
+            m_BoundCascadeAtlas = {};
+        }
+
+    private:
+        bool CompileShaders(RHI::RHIDevice& device);
+        bool CreatePipelineLayout();
+        bool CreateGraphicsPipeline();
+
+        RHI::RHIDevice* m_Device = nullptr;
+        ShadowPass* m_ShadowPass = nullptr;
+        SceneDrawListBuilder* m_DrawListBuilder = nullptr;
+        SkyboxAndResolvePass* m_SkyboxPass = nullptr;
+        EnvironmentCoordinator* m_Environment = nullptr;
+
+        RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
+        RHI::RHISampler m_AnisoSampler;
+        RHI::RHIDescriptorPool m_DescriptorPool;
+        nri::DescriptorSet* m_DefaultDescriptorSet = nullptr;
+        nri::DescriptorSet* m_ForwardOcclusionDescriptorSet = nullptr;
+        nri::DescriptorSet* m_DDGICaptureOcclusionSet = nullptr;
+        nri::DescriptorSet* m_ForwardFogFallbackDescriptorSet = nullptr;
+        std::vector<nri::DescriptorSet*> m_ForwardFogSets;
+        RHI::RHIBuffer m_DisabledFogConstantBuffer;
+        RHI::RHITexture m_AreaLightLTC;
+        RHI::RHIShaderBytecode m_VertexShader;
+        RHI::RHIShaderBytecode m_PixelShader;
+        RHI::RHIShaderBytecode m_ReflectionPixelShader;
+        RHI::RHIShaderBytecode m_SSSPixelShader;
+        RHI::RHIShaderBytecode m_ReflectionSSSPixelShader;
+        RHI::RHIShaderBytecode m_DDGICapturePixelShader;
+        RHI::RHIBuffer m_SceneConstantBuffer;
+        RHI::RHIMultiLightBuffer m_LightBuffer;
+        RHI::RHIResourceHandle m_BoundLocalAtlas;
+        RHI::RHIResourceHandle m_BoundCascadeAtlas;
+
+        bool m_Initialized = false;
+        std::optional<ForwardOpaqueBinding> m_Frame;
+        PassRecorder m_Recorder;
+        LightingAndShadowsStagePass m_LightingStage{*this};
+    };
+}

@@ -11,7 +11,13 @@
 #include "../../Engine/Scene/src/Passes/ShadowPass.hpp"
 #include "../../Engine/Scene/src/Passes/SceneDrawListBuilder.hpp"
 #include "../../Engine/Scene/src/Passes/GeometrySurfacePass.hpp"
+#include "../../Engine/Scene/src/Passes/EnvironmentCoordinator.hpp"
+#include "../../Engine/Scene/src/Passes/CaptureCoordinator.hpp"
+#include "../../Engine/Scene/src/Passes/ForwardOpaquePass.hpp"
+#include "../../Engine/Scene/src/Passes/TransparentAndRefractionPass.hpp"
+#include "../../Engine/Scene/src/Passes/SkyboxAndResolvePass.hpp"
 #include <Axle/CustomMaterialProgram.hpp>
+#include <filesystem>
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RenderPass.hpp>
 #include <algorithm>
@@ -310,17 +316,122 @@ bool RunRenderPassUnitTests() {
             "U11-B3: RHISceneRenderer delegates shadow/draw-list/geometry state to extracted owners");
 
         const std::filesystem::path passesSrcDir = headerPath.parent_path().parent_path().parent_path() / "src";
+        const std::filesystem::path passesDir = passesSrcDir / "Passes";
+        auto readFileText = [](const std::filesystem::path& path) {
+            std::ifstream in(path);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
         const std::filesystem::path passesCppPath = passesSrcDir / "RHISceneRendererPasses.cpp";
-        std::ifstream passesCppIn(passesCppPath);
-        std::string passesCppText((std::istreambuf_iterator<char>(passesCppIn)), std::istreambuf_iterator<char>());
+        const std::string passesCppText = readFileText(passesCppPath);
+        const std::string forwardPassText = readFileText(passesDir / "ForwardOpaquePass.cpp");
+        const std::string frameStateText = readFileText(passesDir / "SceneFrameState.cpp");
+        const std::string geometryPassText = readFileText(passesDir / "GeometrySurfacePass.cpp");
         RENDER_CHECK(
             passesCppText.find("struct DrawItem") == std::string::npos &&
-            passesCppText.find("m_ShadowPass->DeclareShadowAtlases") != std::string::npos &&
-            passesCppText.find("m_DrawListBuilder->BuildQueues") != std::string::npos &&
-            passesCppText.find("m_GeometrySurfacePass->RecordMotionVectors") != std::string::npos &&
-            passesCppText.find("m_GeometrySurfacePass->RecordReactiveMask") != std::string::npos,
-            "U11-B3: RHISceneRendererPasses.cpp delegates shadow, draw-list, and geometry surface passes");
+            forwardPassText.find("DeclareShadowAtlases") != std::string::npos &&
+            frameStateText.find("BuildQueues") != std::string::npos &&
+            geometryPassText.find("RecordMotionVectors") != std::string::npos &&
+            geometryPassText.find("RecordReactiveMask") != std::string::npos,
+            "U11-B3: Extracted passes delegate shadow, draw-list, and geometry surface passes");
+
+        // U11-B4: Dissolve CallbackRenderPass & PassRecordOps; extract core scene passes & coordinators.
+        RENDER_CHECK(
+            headerText.find("friend ") == std::string::npos &&
+            headerText.find("m_PipelineLayout;") == std::string::npos &&
+            headerText.find("m_Pipeline;") == std::string::npos &&
+            headerText.find("m_PipelineHDR;") == std::string::npos &&
+            headerText.find("m_DescriptorPool;") == std::string::npos &&
+            headerText.find("m_Environment;") == std::string::npos &&
+            headerText.find("m_CaptureTargets;") == std::string::npos &&
+            headerText.find("m_CaptureSession;") == std::string::npos &&
+            headerText.find("m_PlanarSession;") == std::string::npos &&
+            headerText.find("m_EnvironmentCoordinator;") != std::string::npos &&
+            headerText.find("m_CaptureCoordinator;") != std::string::npos &&
+            headerText.find("m_ForwardOpaquePass;") != std::string::npos &&
+            headerText.find("m_TransparentAndRefractionPass;") != std::string::npos &&
+            headerText.find("m_SkyboxAndResolvePass;") != std::string::npos,
+            "U11-B4: RHISceneRenderer.hpp is a friendless thin facade delegating core scene passes and coordinators");
+
+        RENDER_CHECK(
+            passesCppText.find("CallbackRenderPass") == std::string::npos &&
+            passesCppText.find("PassRecordOps") == std::string::npos &&
+            passesCppText.find("addPass(") == std::string::npos &&
+            passesCppText.find("AddBorrowed(*m_ForwardOpaquePass)") != std::string::npos &&
+            passesCppText.find("AddBorrowed(*m_TransparentAndRefractionPass)") != std::string::npos &&
+            passesCppText.find("AddBorrowed(m_SkyboxAndResolvePass->ParticlesAndResolveStage())") != std::string::npos &&
+            passesCppText.find("AddBorrowed(m_SkyboxAndResolvePass->ExportStage())") != std::string::npos,
+            "U11-B4: RHISceneRendererPasses.cpp schedules extracted IRenderPass objects via AddBorrowed without CallbackRenderPass");
+
+        RENDER_CHECK(!std::filesystem::exists(passesDir / "PassRecordOps.hpp"),
+                     "U11-B4: PassRecordOps.hpp is retired and deleted");
+        bool legacyPassOpFound = false;
+        for (const auto& entry : std::filesystem::directory_iterator(passesDir)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string ext = entry.path().extension().string();
+            if (ext != ".hpp" && ext != ".cpp") continue;
+            const std::string txt = readFileText(entry.path());
+            if (txt.find("PassRecordOps") != std::string::npos ||
+                txt.find("StandalonePassOpState") != std::string::npos ||
+                txt.find("MakeStandalonePassOps") != std::string::npos) {
+                legacyPassOpFound = true;
+                break;
+            }
+        }
+        RENDER_CHECK(!legacyPassOpFound,
+                     "U11-B4: Zero PassRecordOps/StandalonePassOpState/MakeStandalonePassOps symbols remain in Engine/Scene/src/Passes");
 #endif
+    }
+
+    {
+        static_assert(std::is_base_of_v<IRenderPass, Passes::ForwardOpaquePass>, "ForwardOpaquePass implements IRenderPass");
+        static_assert(std::is_base_of_v<IRenderPass, Passes::ForwardOpaquePass::LightingAndShadowsStagePass>,
+                      "LightingAndShadowsStagePass implements IRenderPass");
+        static_assert(std::is_base_of_v<IRenderPass, Passes::TransparentAndRefractionPass>,
+                      "TransparentAndRefractionPass implements IRenderPass");
+        static_assert(std::is_base_of_v<IRenderPass, Passes::SkyboxAndResolvePass::ParticlesAndResolveStagePass>,
+                      "ParticlesAndResolveStagePass implements IRenderPass");
+        static_assert(std::is_base_of_v<IRenderPass, Passes::SkyboxAndResolvePass::PhysicsDebugOverlayStagePass>,
+                      "PhysicsDebugOverlayStagePass implements IRenderPass");
+        static_assert(std::is_base_of_v<IRenderPass, Passes::SkyboxAndResolvePass::ExportStagePass>,
+                      "ExportStagePass implements IRenderPass");
+
+        Passes::ForwardOpaquePass forwardPass;
+        Passes::TransparentAndRefractionPass transparentPass;
+        Passes::SkyboxAndResolvePass skyboxPass;
+        Passes::EnvironmentCoordinator envCoordinator;
+        Passes::CaptureCoordinator captureCoordinator;
+        RENDER_CHECK(!forwardPass.IsInitialized() && !skyboxPass.IsInitialized(),
+                     "U11-B4: ForwardOpaquePass and SkyboxAndResolvePass start uninitialized");
+
+        RenderPassScheduler borrowedScheduler;
+        RenderGraph borrowedGraph;
+        RenderPassContext borrowedCtx;
+        borrowedCtx.Graph = &borrowedGraph;
+        borrowedCtx.Capabilities = {true, true, true, false, false};
+        borrowedScheduler.AddBorrowed(forwardPass.LightingAndShadowsStage());
+        const RenderPassResult uninitFwd = borrowedScheduler.Execute(borrowedCtx);
+        RENDER_CHECK(!uninitFwd && uninitFwd.Status == RenderPassStatus::Failed && borrowedScheduler.Size() == 0,
+                     "U11-B4: AddBorrowed runs uninitialized LightingAndShadowsStagePass Configure failure cleanly");
+
+        RenderPassScheduler disabledScheduler;
+        RenderGraph disabledGraph;
+        RenderPassContext disabledCtx;
+        disabledCtx.Graph = &disabledGraph;
+        disabledCtx.Capabilities = {true, true, true, false, false};
+        disabledScheduler.AddBorrowed(transparentPass);
+        disabledScheduler.AddBorrowed(skyboxPass.ParticlesAndResolveStage());
+        const RenderPassResult disabledRes = disabledScheduler.Execute(disabledCtx);
+        RENDER_CHECK(static_cast<bool>(disabledRes) && disabledRes.Status == RenderPassStatus::Supported &&
+                     disabledScheduler.Size() == 0,
+                     "U11-B4: Disabled TransparentAndRefractionPass & ParticlesAndResolveStagePass are skipped cleanly via AddBorrowed");
+
+        RHISceneRenderer uninitRenderer;
+        const auto probeStats = uninitRenderer.GetDynamicReflectionCaptureCacheStats();
+        const auto planarStats = uninitRenderer.GetPlanarReflectionCacheStats();
+        RENDER_CHECK(probeStats.CachedProbeCount == 0 && planarStats.ActiveEntries == 0 &&
+                     !captureCoordinator.IsAnySessionActive(),
+                     "U11-B4: Uninitialized RHISceneRenderer capture stats and CaptureCoordinator session state are valid");
+        (void)envCoordinator;
     }
 
     std::cout << "  [RenderPass] Pass lifecycle and orchestration tests passed.\n";

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/FroxelShaderConstants.hpp>
 #include <Axle/RenderGraph.hpp>
@@ -20,6 +19,7 @@
 namespace Axle::FroxelFogContract { struct FroxelMediaState; }
 
 namespace Axle::Passes {
+    struct SceneFrameState;
     struct FroxelFogResources {
         RenderGraph::Resource SceneColor, Input, SceneDepth, Depth, FroxelScattering, FroxelIntegrated;
         RenderGraph::Resource CascadeAtlas, LocalShadowAtlas;
@@ -49,6 +49,7 @@ namespace Axle::Passes {
         nri::Descriptor* LocalShadowCBV = nullptr;
         RHI::RHITexture* CascadeAtlas = nullptr;
         RHI::RHITexture* LocalShadowAtlas = nullptr;
+        SceneFrameState* FrameState = nullptr;
     };
 
     struct FroxelFogFrameBinding {
@@ -72,6 +73,7 @@ namespace Axle::Passes {
         nri::Descriptor* LocalShadowCBV = nullptr;
         RHI::RHITexture* CascadeAtlas = nullptr;
         RHI::RHITexture* LocalShadowAtlas = nullptr;
+        SceneFrameState* FrameState = nullptr;
     };
 
     class FroxelFogPass final : public IRenderPass {
@@ -118,7 +120,7 @@ namespace Axle::Passes {
         static void Declare(RenderGraph& graph, const FroxelFogResources& resources);
         bool Record(RHI::RHICommandBuffer& commands,
                     const FroxelFogRecordInputs& inputs,
-                    const PassRecordOps& ops);
+                    PassRecorder& recorder);
 
     private:
         bool CompileShaders(const RHI::RHIDevice& device);
@@ -152,6 +154,6 @@ namespace Axle::Passes {
         bool m_Initialized = false;
 
         std::optional<FroxelFogFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 }

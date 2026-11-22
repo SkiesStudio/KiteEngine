@@ -1,7 +1,7 @@
 #pragma once
 
 #include "DDGIPass.hpp"
-#include "PassRecordOps.hpp"
+#include "PassShaderUtils.hpp"
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/DDGIShaderConstants.hpp>
 #include <Axle/FroxelShaderConstants.hpp>
@@ -237,7 +237,7 @@ namespace Axle::Passes {
         bool RenderDrawItem(RHI::RHICommandBuffer& commands,
                             const DrawItem& item,
                             const ForwardDrawBindState& state,
-                            const PassRecordOps& ops,
+                            PassRecorder& recorder,
                             uint32_t& ioDrawCallCount,
                             uint32_t& ioRenderedEntityCount,
                             uint64_t& ioStreamedTransformBytes) const;

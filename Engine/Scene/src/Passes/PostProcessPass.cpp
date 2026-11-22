@@ -1,4 +1,5 @@
 #include "PostProcessPass.hpp"
+#include "SceneFrameState.hpp"
 #include <Axle/Log.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -25,7 +26,7 @@ namespace Axle::Passes {
 
     void PostProcessPass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
 
         m_ToneMappingPipelineSDR = nullptr;
         m_ToneMappingPipelineHDR = nullptr;
@@ -774,27 +775,27 @@ namespace Axle::Passes {
         if (!m_Frame.has_value()) {
             return RenderPassResult::Failed("PostProcessPass: missing frame binding");
         }
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset(&context);
         const auto& f = *m_Frame;
         if (f.UseBloom) {
-            if (!PrepareStandaloneUniform(context, m_StandaloneOps, "BloomApply", sizeof(RHIBloomConstants))) {
+            if (!m_Recorder.PrepareUniform("BloomApply", sizeof(RHIBloomConstants))) {
                 return RenderPassResult::Failed("PostProcessPass: failed to prepare BloomApply uniform");
             }
             for (uint32_t level = 0; level < f.Resources.Bloom.size(); ++level) {
-                if (!PrepareStandaloneUniform(context, m_StandaloneOps, "BloomDown" + std::to_string(level), sizeof(RHIBloomConstants))) {
+                if (!m_Recorder.PrepareUniform("BloomDown" + std::to_string(level), sizeof(RHIBloomConstants))) {
                     return RenderPassResult::Failed("PostProcessPass: failed to prepare BloomDown uniform");
                 }
             }
             for (int level = static_cast<int>(f.Resources.Bloom.size()) - 2; level >= 0; --level) {
-                if (!PrepareStandaloneUniform(context, m_StandaloneOps, "BloomUp" + std::to_string(level), sizeof(RHIBloomConstants))) {
+                if (!m_Recorder.PrepareUniform("BloomUp" + std::to_string(level), sizeof(RHIBloomConstants))) {
                     return RenderPassResult::Failed("PostProcessPass: failed to prepare BloomUp uniform");
                 }
             }
         }
         if (f.UseAutoExposure &&
-            (!PrepareStandaloneUniform(context, m_StandaloneOps, "AutoExposureHistogramClear", sizeof(RHIExposureConstants)) ||
-             !PrepareStandaloneUniform(context, m_StandaloneOps, "AutoExposureHistogram", sizeof(RHIExposureConstants)) ||
-             !PrepareStandaloneUniform(context, m_StandaloneOps, "AutoExposure", sizeof(RHIExposureConstants)))) {
+            (!m_Recorder.PrepareUniform("AutoExposureHistogramClear", sizeof(RHIExposureConstants)) ||
+             !m_Recorder.PrepareUniform("AutoExposureHistogram", sizeof(RHIExposureConstants)) ||
+             !m_Recorder.PrepareUniform("AutoExposure", sizeof(RHIExposureConstants)))) {
             return RenderPassResult::Failed("PostProcessPass: failed to prepare AutoExposure uniforms");
         }
         if (f.UseTAA) {
@@ -809,7 +810,7 @@ namespace Axle::Passes {
                 (f.UseVelocity && !f.MotionPreviousDepth) ||
                 !PrepareTAADescriptors(currentTex->GetSRV(), f.OpaqueDepth->GetSRV(), f.HistoryRead->GetSRV(),
                                        taaVelSRV, taaReactSRV, f.HistoryDepth->GetSRV(), motionPrevSRV) ||
-                !PrepareStandaloneUniform(context, m_StandaloneOps, "TAAResolve", sizeof(RHITAAConstants))) {
+                !m_Recorder.PrepareUniform("TAAResolve", sizeof(RHITAAConstants))) {
                 return RenderPassResult::Failed("PostProcessPass: failed to prepare TAA descriptor/uniform");
             }
             if (context.Graph) {
@@ -826,7 +827,7 @@ namespace Axle::Passes {
             }
         }
         if (f.UseToneMap &&
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "ToneMapping", sizeof(RHIToneMappingConstants))) {
+            !m_Recorder.PrepareUniform("ToneMapping", sizeof(RHIToneMappingConstants))) {
             return RenderPassResult::Failed("PostProcessPass: failed to prepare ToneMapping uniform");
         }
         if (f.UseToneMap && f.UseAutoExposure && context.Graph && f.Targets && f.Targets->GetExposure() &&
@@ -834,7 +835,7 @@ namespace Axle::Passes {
             return RenderPassResult::Failed("PostProcessPass: failed to declare ToneMapping exposure read");
         }
         if (f.UseFXAA && !f.UseTAA) {
-            if (!PrepareStandaloneUniform(context, m_StandaloneOps, "FXAA", sizeof(RHIFXAAConstants)) ||
+            if (!m_Recorder.PrepareUniform("FXAA", sizeof(RHIFXAAConstants)) ||
                 (context.Graph && !context.Graph->DeclareRead("FXAA", RHIMaterial::GetDefaultWhiteTexture()->GetSRV()))) {
                 return RenderPassResult::Failed("PostProcessPass: failed to prepare FXAA");
             }
@@ -847,13 +848,23 @@ namespace Axle::Passes {
             return RenderPassResult::Failed("PostProcessPass: missing frame inputs");
         }
         const auto& f = *m_Frame;
+        if (f.FrameState) {
+            f.FrameState->ObserveMaterialGenerationOnce();
+        }
+        m_Recorder.SetContext(&context);
         uint32_t localDispatch = 0;
         uint32_t localDraw = 0;
         uint32_t& dispatchRef = f.DispatchCount ? *f.DispatchCount : localDispatch;
         uint32_t& drawRef = f.DrawCallCount ? *f.DrawCallCount : localDraw;
+        const TemporalHistorySelection& activeTemporal = (f.FrameState && f.FrameState->TemporalSelection)
+            ? *f.FrameState->TemporalSelection
+            : f.TemporalSelection;
+        const glm::mat4 prevUnjitteredVP = (f.FrameState && context.View)
+            ? context.View->Temporal().GetPreviousUnjitteredViewProjection()
+            : f.PreviousUnjitteredViewProjectionZO;
         const PostProcessRecordInputs inputs{
-            *f.Settings, f.Targets, f.TemporalSelection,
-            f.ViewProjectionZO, f.UnjitteredViewProjectionZO, f.PreviousUnjitteredViewProjectionZO,
+            *f.Settings, f.Targets, activeTemporal,
+            f.ViewProjectionZO, f.UnjitteredViewProjectionZO, prevUnjitteredVP,
             f.SceneTarget, f.SceneTargetRTV, f.ColorTarget, f.ColorRTV,
             f.SceneTargetFormat, f.ColorOutputFormat, f.Width, f.Height,
             f.JitterX, f.JitterY, f.DeltaTime, f.ResetAutoExposure,
@@ -864,14 +875,14 @@ namespace Axle::Passes {
             f.OpaqueColor, f.OpaqueDepth,
             f.IntermediateHDRTarget, f.IntermediateFXAATarget, f.TAADepthTarget,
             dispatchRef, drawRef};
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
-        return Record(*context.Commands, inputs, ops)
+        return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("PostProcessPass: recording failed");
     }
 
     void PostProcessPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
         m_Frame.reset();
     }
 
@@ -953,7 +964,7 @@ namespace Axle::Passes {
 
     bool PostProcessPass::Record(RHICommandBuffer& commands,
                                  const PostProcessRecordInputs& i,
-                                 const PassRecordOps& ops) {
+                                 PassRecorder& recorder) {
         if (!IsInitialized()) return false;
         const auto& settings = i.Settings;
         const auto& viewTargets = i.Targets;
@@ -971,14 +982,14 @@ namespace Axle::Passes {
         auto* historyRead = i.HistoryRead;
         auto* historyWrite = i.HistoryWrite;
         auto& dispatchCount = i.DispatchCount;
-        const auto& beginPass = ops.BeginPass;
-        const auto& passUniform = ops.Uniform;
+        auto beginPass = [&](std::string_view name) { return recorder.BeginPass(name); };
+        auto passUniform = [&]() -> RHI::RHIBuffer& { return recorder.Uniform(); };
         auto bindDescriptorSet = [&](uint32_t index, nri::DescriptorSet* set,
                                      nri::BindPoint point = nri::BindPoint::GRAPHICS) {
-            return ops.BindDescriptor(index, set, point);
+            return recorder.BindDescriptor(index, set, point);
         };
-        const auto& beginRendering = ops.BeginRendering;
-        const auto& endRendering = ops.EndRendering;
+        auto beginRendering = [&](const nri::RenderingDesc& desc) { recorder.BeginRendering(desc); };
+        auto endRendering = [&]() { recorder.EndRendering(); };
 
         // 7b. Histogram-based eye adaptation runs on clean linear HDR BEFORE Bloom/UI
         if (useAutoExposure) {

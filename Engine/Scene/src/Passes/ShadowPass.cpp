@@ -97,11 +97,11 @@ namespace Axle::Passes {
     }
 
     bool ShadowPass::Record(RHICommandBuffer& commands,
-                            const PassRecordOps& ops,
+                            PassRecorder& recorder,
                             uint32_t& ioDrawCallCount,
                             std::string* outDiagnostic) {
         if (m_CascadedShadows.IsActive()) {
-            if (!ops.BeginPass || !ops.BeginPass("CascadedShadows") || !m_CascadedShadows.Record(commands)) {
+            if (!recorder.BeginPass("CascadedShadows") || !m_CascadedShadows.Record(commands)) {
                 if (outDiagnostic) {
                     *outDiagnostic = "CascadedShadows: recording failed" +
                         (m_CascadedShadows.GetDiagnostic().empty() ? std::string{} : " (" + m_CascadedShadows.GetDiagnostic() + ")");
@@ -112,7 +112,7 @@ namespace Axle::Passes {
         ioDrawCallCount += m_CascadedShadows.GetDrawCount();
 
         if (m_LocalShadows.NeedsRender()) {
-            if (!ops.BeginPass || !ops.BeginPass("LocalShadows") || !m_LocalShadows.Record(commands)) {
+            if (!recorder.BeginPass("LocalShadows") || !m_LocalShadows.Record(commands)) {
                 if (outDiagnostic) {
                     *outDiagnostic = "LocalShadows: recording failed" +
                         (m_LocalShadows.GetDiagnostic().empty() ? std::string{} : " (" + m_LocalShadows.GetDiagnostic() + ")");
@@ -128,17 +128,17 @@ namespace Axle::Passes {
         if (!context.Commands || !m_Frame.has_value()) {
             return RenderPassResult::Failed("ShadowPass: missing active command buffer");
         }
-        StandalonePassOpState standaloneOps;
-        const PassRecordOps ops = MakeStandalonePassOps(context, standaloneOps);
+        m_Recorder.Reset(&context);
         uint32_t localDraws = 0;
         uint32_t& drawRef = m_Frame->DrawCallCount ? *m_Frame->DrawCallCount : localDraws;
         std::string diag;
-        return Record(*context.Commands, ops, drawRef, &diag)
+        return Record(*context.Commands, m_Recorder, drawRef, &diag)
             ? RenderPassResult{}
             : RenderPassResult::Failed(diag);
     }
 
     void ShadowPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
         m_Frame.reset();
         m_FrameResources = {};
     }

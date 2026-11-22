@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
@@ -85,7 +84,7 @@ namespace Axle::Passes {
         void DeclareOrientAndCopy(RenderGraph& graph, const ReflectionCaptureResources& resources) const;
         bool RecordOrientAndCopy(RHI::RHICommandBuffer& commands,
                                  const ReflectionCaptureInputs& inputs,
-                                 const PassRecordOps& ops);
+                                 PassRecorder& recorder);
 
     private:
         bool CompileShaders(const RHI::RHIDevice& device);
@@ -101,7 +100,7 @@ namespace Axle::Passes {
         bool m_Initialized = false;
 
         std::optional<ReflectionCaptureFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 
 } // namespace Axle::Passes

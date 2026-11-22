@@ -41,21 +41,23 @@
 #include <Axle/GIService.hpp>
 
 #include <memory>
-#include <array>
 #include <optional>
-#include <string>
 #include <glm/glm.hpp>
 
 namespace Axle {
 
     namespace Passes {
+        class EnvironmentCoordinator;
+        class CaptureCoordinator;
+        class ForwardOpaquePass;
+        class TransparentAndRefractionPass;
+        class SkyboxAndResolvePass;
         class GTAOPass;
         class HiZGenerationPass;
         class ScreenSpaceReflectionPass;
         class PlanarReflectionPass;
         class FroxelFogPass;
         class PostProcessPass;
-        struct ReflectionCaptureTargets;
         class ReflectionCapturePass;
         class DDGIPass;
         class SubsurfaceScatteringPass;
@@ -214,35 +216,35 @@ namespace Axle {
         const RenderDiagnostics& GetDiagnostics() const { return m_ProductViewContext->Diagnostics(); }
         uint64_t GetStreamedTransformBytes() const { return m_LastStreamedTransformBytes; }
 
-        RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
-        nri::Pipeline* GetPipeline() const { return m_Pipeline; }
-        nri::Pipeline* GetHDRPipeline() const { return m_PipelineHDR; }
+        RHI::RHIPipelineLayout& GetPipelineLayout();
+        nri::Pipeline* GetPipeline() const;
+        nri::Pipeline* GetHDRPipeline() const;
         const RHICascadedShadows& GetCascadedShadows() const;
         RHICascadedShadows& GetCascadedShadows();
-        const RHI::RHIBuffer& GetReflectionProbeBuffer() const { return m_ReflectionProbeBuffer; }
-        const RHI::RHITexture& GetAreaLightLTC() const { return m_AreaLightLTC; }
+        const RHI::RHIBuffer& GetReflectionProbeBuffer() const;
+        const RHI::RHITexture& GetAreaLightLTC() const;
         bool WasLastRenderSuccessful() const { return m_LastRenderSucceeded; }
         RHI::RHICompletionToken GetLastCompletion() const { return m_LastCompletion; }
         const ViewContext& GetMainViewContext() const { return m_ViewContext; }
         const ViewContext& GetLastProductViewContext() const { return *m_ProductViewContext; }
         const ViewContext& GetPlanarViewContext() const { return m_PlanarViewContext; }
-        bool WasLastPlanarCaptureSuccessful() const { return m_PlanarRenderSucceeded; }
-        RHI::RHICompletionToken GetLastPlanarCaptureCompletion() const { return m_PlanarLastCompletion; }
-        const PlanarReflectionCaptureResult& GetLastPlanarCaptureResult() const { return m_PlanarViewCache->LastResult; }
+        bool WasLastPlanarCaptureSuccessful() const;
+        RHI::RHICompletionToken GetLastPlanarCaptureCompletion() const;
+        const PlanarReflectionCaptureResult& GetLastPlanarCaptureResult() const;
         const std::unordered_map<uint32_t, std::string>& GetMaterialDiagnostics() const;
         // Apply reflected CPU schema/status on the scene owner after extraction
         // and rendering. Entity IDs are checked against the snapshot's UUIDs.
         void PublishMaterialFeedback(Scene& scene, const RenderWorld& world) const;
-        RHI::RHISampler& GetSampler() { return m_AnisoSampler; }
-        RHI::RHIDescriptorPool& GetDescriptorPool() { return m_DescriptorPool; }
-        nri::DescriptorSet* GetDefaultDescriptorSet() const { return m_DefaultDescriptorSet; }
-        nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const { return m_ForwardFogFallbackDescriptorSet; }
-        const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
+        RHI::RHISampler& GetSampler();
+        RHI::RHIDescriptorPool& GetDescriptorPool();
+        nri::DescriptorSet* GetDefaultDescriptorSet() const;
+        nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const;
+        const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const;
         const RHI::RHIBuffer& GetDisabledDDGIConstantBuffer() const;
         const RHI::RHITexture& GetDDGICaptureColor() const;
         const RHI::RHITexture& GetDDGICaptureDepth() const;
-        RHI::RHIMultiLightBuffer& GetLightBuffer() { return m_LightBuffer; }
-        const RHI::RHIMultiLightBuffer& GetLightBuffer() const { return m_LightBuffer; }
+        RHI::RHIMultiLightBuffer& GetLightBuffer();
+        const RHI::RHIMultiLightBuffer& GetLightBuffer() const;
 
         // Render target format & HDR configuration
         void SetRenderTargetFormat(RHI::RHITextureFormat colorFormat, RHI::RHITextureFormat depthFormat = RHI::RHITextureFormat::D32_FLOAT);
@@ -261,14 +263,14 @@ namespace Axle {
         void SetIBLMaps(const std::shared_ptr<RHI::RHITexture>& irradiance,
                         const std::shared_ptr<RHI::RHITexture>& prefilter,
                         const std::shared_ptr<RHI::RHITexture>& brdfLUT);
-        void SetUseIBL(bool useIBL) { m_UseIBL = useIBL; m_IBLAllowed=useIBL; }
-        bool IsIBLEnabled() const { return m_IBLAllowed && (m_UseIBL || bool(m_Environment.Ready())); }
+        void SetUseIBL(bool useIBL);
+        bool IsIBLEnabled() const;
         RHILocalShadows& GetLocalShadows();
-        RHIEnvironment& GetEnvironment() { return m_Environment; }
-        const RHIEnvironment& GetEnvironment() const { return m_Environment; }
-        std::shared_ptr<RHI::RHITexture> GetIrradianceMap() const { return m_IrradianceMap; }
-        std::shared_ptr<RHI::RHITexture> GetPrefilterMap() const { return m_PrefilterMap; }
-        std::shared_ptr<RHI::RHITexture> GetBRDFLUT() const { return m_BRDFLUT; }
+        RHIEnvironment& GetEnvironment();
+        const RHIEnvironment& GetEnvironment() const;
+        std::shared_ptr<RHI::RHITexture> GetIrradianceMap() const;
+        std::shared_ptr<RHI::RHITexture> GetPrefilterMap() const;
+        std::shared_ptr<RHI::RHITexture> GetBRDFLUT() const;
 
         // Dynamic six-face reflection probe capture, invalidation & scheduling (M15-U5-B/C/D)
         static std::string ResolveDynamicProbeKey(const RenderReflectionProbe& probe);
@@ -299,7 +301,7 @@ namespace Axle {
         void ClearDynamicCaptureBudgetOverride();
         void ClearDynamicReflectionProbes();
         const ReflectionFrame& GetLastReflectionFrame() const { return m_LastReflectionFrame; }
-        const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const { return m_DynamicViewCache->LastResult; }
+        const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const;
 
         // Independent mirrored planar reflection capture (M15-U5-46.1..46.3, 46.6)
         PlanarReflectionCaptureResult CapturePlanarReflection(
@@ -339,13 +341,13 @@ namespace Axle {
             const SceneRenderSettings& settings) const;
 
         // Procedural Atmospheric Skybox pass configuration
-        void SetSkyboxParameters(const SkyboxComponent& skybox) { m_SkyboxParams = skybox; }
-        const SkyboxComponent& GetSkyboxParameters() const { return m_SkyboxParams; }
-        SkyboxComponent& GetSkyboxParameters() { return m_SkyboxParams; }
-        nri::Pipeline* GetSkyboxPipeline() const { return m_SkyboxPipeline; }
-        nri::Pipeline* GetHDRSkyboxPipeline() const { return m_SkyboxPipelineHDR; }
-        RHI::RHIPipelineLayout& GetSkyboxPipelineLayout() { return m_SkyboxPipelineLayout; }
-        RHI::RHIBuffer& GetSkyboxConstantBuffer() { return m_SkyboxConstantBuffer; }
+        void SetSkyboxParameters(const SkyboxComponent& skybox);
+        const SkyboxComponent& GetSkyboxParameters() const;
+        SkyboxComponent& GetSkyboxParameters();
+        nri::Pipeline* GetSkyboxPipeline() const;
+        nri::Pipeline* GetHDRSkyboxPipeline() const;
+        RHI::RHIPipelineLayout& GetSkyboxPipelineLayout();
+        RHI::RHIBuffer& GetSkyboxConstantBuffer();
 
         // Film-Grade Tone Mapping & Post-Processing Pass
         bool RenderToneMapping(RHI::RHICommandBuffer& cmd,
@@ -434,7 +436,6 @@ namespace Axle {
         // Custom Material Program Cache
         CustomProgramCache& GetCustomProgramCache() { return m_CustomProgramCache; }
         const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
-        // Contains only active synchronous work; frame callbacks are released on return.
         const RenderPassScheduler& GetPassScheduler() const { return m_PassScheduler; }
         const LightingFrame& GetLightingFrame() const { return m_LastLightingFrame; }
         const ReflectionFrame& GetReflectionFrame() const { return m_LastReflectionFrame; }
@@ -444,82 +445,9 @@ namespace Axle {
         using CustomPipelineKeyHash = Axle::CustomPipelineKeyHash;
 
     private:
-        friend struct CaptureViewStateGuard;
-        bool CompileShaders(RHI::RHIDevice& device);
-        bool IsCaptureFeedbackTexture(const RHI::RHITexture& texture) const;
-        uint64_t ComputeDynamicCaptureStamp(const RenderWorld& world, const RenderReflectionProbe& probe,
-                                            const SceneRenderSettings& settings) const;
-        uint64_t EffectiveDynamicCaptureBudgetBytes(const SceneRenderSettings& settings) const;
-        bool WaitForDeviceToken(RHI::RHICompletionToken& token);
-        bool SynchronizeDynamicCaptureCacheState(const RenderWorld& world);
-        void EvictDynamicProbeEntry(const std::string& probeKey, const std::string& reason);
-        bool EnforceDynamicCaptureCacheBudget(
-            const std::string& incomingKey,
-            uint64_t incomingBytes,
-            uint64_t budgetBytes,
-            std::string* outReason);
-        bool ValidateDynamicCaptureSetup(
-            const RenderReflectionProbe& probe,
-            const ReflectionCaptureContract::ReflectionCapturePolicy& policy,
-            uint32_t* outPrefilterMips,
-            std::string* outDiagnostic) const;
-        DynamicReflectionCaptureResult RecordDynamicCaptureFailure(
-            const std::string& probeKey,
-            const RenderReflectionProbe& probe,
-            uint64_t targetInputStamp,
-            const std::string& diagnostic,
-            uint32_t capturedFaces,
-            bool suppressAutoRetry);
-        DynamicReflectionCaptureResult PublishDynamicProbeGeneration(
-            const std::string& probeKey,
-            const RenderReflectionProbe& probe,
-            const ReflectionCaptureDomainStamps& domainStamps,
-            uint64_t inputStampValue,
-            uint32_t resolution,
-            uint32_t prefilterMips,
-            uint64_t cachedBytes,
-            const std::shared_ptr<RHI::RHITexture>& rawCubemap,
-            const std::shared_ptr<RHI::RHITexture>& prefilteredCubemap);
-        bool CaptureSingleProbeFace(
-            const RenderWorld& filteredWorld,
-            const RenderReflectionProbe& probe,
-            const ReflectionCaptureContract::ReflectionCapturePolicy& policy,
-            const SceneRenderSettings& captureSettings,
-            const std::shared_ptr<RHI::RHITexture>& candidateRawCubemap,
-            uint32_t faceIndex,
-            std::string* outDiagnostic);
-        void ScheduleDynamicReflectionCaptures(
-            const RenderWorld& world,
-            const glm::vec3& cameraPosition,
-            const SceneRenderSettings& requestedSettings);
         struct FramePassInputs;
         bool RecordFramePasses(const FramePassInputs& inputs);
-        bool CreatePipelineLayout(RHI::RHIDevice& device);
-        bool CreateGraphicsPipeline(RHI::RHIDevice& device);
 
-        bool CompileSkyboxShaders(RHI::RHIDevice& device);
-        bool CreateSkyboxPipelineLayout(RHI::RHIDevice& device);
-        bool CreateSkyboxPipeline(RHI::RHIDevice& device);
-
-        bool SynchronizePlanarCaptureCacheState(const RenderWorld& world);
-        bool PublishPlanarScratchCopy(RHI::RHITexture& srcColor, RHI::RHITexture& dstColor, std::string* outDiagnostic);
-        void SchedulePlanarReflectionCaptures(
-            const RenderWorld& world,
-            const PerspectiveCamera& mainCamera,
-            const SceneRenderSettings& requestedSettings,
-            RHI::RHIViewTargets* viewTargets);
-
-        bool CompileCubemapPrefilterShaders(RHI::RHIDevice& device);
-        bool CreateCubemapPrefilterPipelineLayout(RHI::RHIDevice& device);
-        bool CreateCubemapPrefilterPipelines(RHI::RHIDevice& device);
-        bool PrefilterCapturedCubemap(
-            RHI::RHITexture& rawCubemap,
-            RHI::RHITexture& prefilteredCubemap,
-            uint32_t resolution,
-            uint32_t mipCount,
-            std::string* outDiagnostic = nullptr);
-
-    private:
         const std::optional<RenderWorld::SceneIdentity>& EffectiveReflectionCaptureSource(const RenderWorld& world) const {
             return (m_ActiveViewOverrides && m_ActiveViewOverrides->OverrideReflectionCaptureSource)
                 ? m_ActiveViewOverrides->ReflectionCaptureSource
@@ -536,68 +464,40 @@ namespace Axle {
                 for (const auto& line : *m_ActiveViewOverrides->ExtraDebugLines) fn(line);
             }
         }
-        const RenderViewOverrides* m_ActiveViewOverrides = nullptr;
+
         void ConsumeReadyGPUTimestamps();
         void BeginGPUTimestampFrame();
         void BeginGPUTimestampPass(std::string_view name);
         void EndGPUTimestampPass();
-        ReflectionPublication PrepareReflectionProbe(const ReflectionFrame& reflectionFrame, const RenderWorld& world);
+
+        ViewContext& ActiveViewContext();
+        const ViewContext& ActiveViewContext() const;
+        RHI::RHICommandBuffer& Commands() { return *ActiveViewContext().Commands(); }
+
+        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Thumbnail);
+        static constexpr uint32_t MaxGPUTimestampQueries = 128;
+
         RHI::RHIDevice* m_Device = nullptr;
-        RHI::RHIPipelineLayout m_PipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
-        RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
+        const RenderViewOverrides* m_ActiveViewOverrides = nullptr;
 
         nri::Format m_CurrentColorFormat = nri::Format::RGBA8_UNORM;
         nri::Format m_CurrentDepthFormat = nri::Format::D32_SFLOAT;
 
-        RHI::RHISampler m_AnisoSampler;
-        RHI::RHIDescriptorPool m_DescriptorPool;
-        nri::DescriptorSet* m_DefaultDescriptorSet = nullptr;
-        nri::DescriptorSet* m_ForwardOcclusionDescriptorSet = nullptr;
-        RHI::RHITexture m_AreaLightLTC;
         CustomProgramCache m_CustomProgramCache;
-
         MaterialTextureCache m_MaterialTextures;
+
         RHI::RHITexture* m_OpaqueSceneColor = nullptr;
         RHI::RHITexture* m_OpaqueSceneDepth = nullptr;
         RHI::RHITexture* m_ParticleSceneDepth = nullptr;
         RHI::RHITexture* m_OpaqueSceneNormal = nullptr;
         RHI::RHITexture* m_ScreenStorageTarget = nullptr;
 
+        std::unique_ptr<Passes::EnvironmentCoordinator> m_EnvironmentCoordinator;
+        std::unique_ptr<Passes::CaptureCoordinator> m_CaptureCoordinator;
+        std::unique_ptr<Passes::ForwardOpaquePass> m_ForwardOpaquePass;
+        std::unique_ptr<Passes::TransparentAndRefractionPass> m_TransparentAndRefractionPass;
+        std::unique_ptr<Passes::SkyboxAndResolvePass> m_SkyboxAndResolvePass;
 
-        std::shared_ptr<RHI::RHITexture> m_IrradianceMap;
-        std::shared_ptr<RHI::RHITexture> m_PrefilterMap;
-        std::shared_ptr<RHI::RHITexture> m_BRDFLUT;
-        bool m_UseIBL = false, m_IBLAllowed=true, m_PreparedManualIBL=false;
-        RHIEnvironment m_Environment;
-        std::array<RHI::RHIResourceHandle,3> m_BoundIBL{};
-        std::shared_ptr<RHI::RHITexture> ActiveIrradiance() const;
-        std::shared_ptr<RHI::RHITexture> ActivePrefilter() const;
-        std::shared_ptr<RHI::RHITexture> ActiveBRDF() const;
-
-        RHI::RHIResourceHandle m_BoundLocalAtlas;
-        RHI::RHIResourceHandle m_BoundCascadeAtlas;
-        RHI::RHIBuffer m_SceneConstantBuffer;
-        RHI::RHIMultiLightBuffer m_LightBuffer;
-
-        RHI::RHIShaderBytecode m_VertexShader;
-        RHI::RHIShaderBytecode m_PixelShader;
-        RHI::RHIShaderBytecode m_ReflectionPixelShader;
-        RHI::RHIShaderBytecode m_SSSPixelShader;
-        RHI::RHIShaderBytecode m_ReflectionSSSPixelShader;
-        RHI::RHIShaderBytecode m_DDGICapturePixelShader;
-
-        // Atmospheric Skybox Resources
-        RHI::RHIPipelineLayout m_SkyboxPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_SkyboxPipeline;
-        RHI::RHIResourceRef<nri::Pipeline> m_SkyboxPipelineHDR;
-        RHI::RHIBuffer m_SkyboxConstantBuffer;
-        nri::DescriptorSet* m_SkyboxDescriptorSet=nullptr;
-        RHI::RHIShaderBytecode m_SkyboxVertexShader;
-        RHI::RHIShaderBytecode m_SkyboxPixelShader;
-        SkyboxComponent m_SkyboxParams;
-
-        // Stateful Secondary Render Passes (M15-U11-B1 Group 1 & M15-U11-B2 Group 2)
         std::unique_ptr<Passes::GTAOPass> m_GTAOPass;
         std::unique_ptr<Passes::HiZGenerationPass> m_HiZPass;
         std::unique_ptr<Passes::ScreenSpaceReflectionPass> m_SSRPass;
@@ -611,190 +511,6 @@ namespace Axle {
         std::unique_ptr<Passes::SceneDrawListBuilder> m_DrawListBuilder;
         std::unique_ptr<Passes::GeometrySurfacePass> m_GeometrySurfacePass;
 
-        // Reflection Probes Resources (pass-local SSR state moved to ScreenSpaceReflectionPass)
-        std::unordered_map<std::string, std::unique_ptr<RHIEnvironment>> m_ReflectionProbeEnvironments;
-        std::shared_ptr<RHI::RHITexture> m_ActiveReflectionProbePrefilter;
-        RenderReflectionProbe m_ActiveReflectionProbe{};
-        bool m_HasActiveReflectionProbe = false;
-        std::array<std::shared_ptr<RHI::RHITexture>, MaxActiveReflectionProbes> m_ActiveReflectionProbePrefilters{};
-        std::array<RenderReflectionProbe, MaxActiveReflectionProbes> m_ActiveReflectionProbes{};
-        std::array<bool, MaxActiveReflectionProbes> m_ActiveReflectionProbeStale{};
-        uint32_t m_ActiveReflectionProbeCount = 0;
-        RHI::RHIBuffer m_ReflectionProbeBuffer;
-
-        // Dynamic six-face reflection cubemap capture session target resources
-        std::unique_ptr<Passes::ReflectionCaptureTargets> m_CaptureTargets;
-
-        // Dynamic reflection cubemap downsample & GGX roughness prefilter resources (M15-U5-C)
-        static constexpr uint32_t MaxCapturePrefilterMips = 5u;
-        RHI::RHIPipelineLayout m_CapturePrefilterPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_CaptureDownsamplePipeline;
-        RHI::RHIResourceRef<nri::Pipeline> m_CapturePrefilterPipeline;
-        RHI::RHIShaderBytecode m_CaptureDownsampleComputeShader;
-        RHI::RHIShaderBytecode m_CapturePrefilterComputeShader;
-        RHI::RHISampler m_CapturePrefilterSampler;
-        RHI::RHIDescriptorPool m_CapturePrefilterDescriptorPool;
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CaptureDownsampleTextureSets{};
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CaptureDownsampleStorageSets{};
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CapturePrefilterTextureSets{};
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CapturePrefilterStorageSets{};
-        std::array<RHI::RHIBuffer, MaxCapturePrefilterMips * 2> m_CapturePrefilterConstantBuffers;
-
-        struct CaptureSessionState {
-            bool Active = false;
-            uint32_t FaceIndex = 0;
-            uint32_t Resolution = 0;
-            bool FlipHorizontal = true;
-            bool IncludeTransparent = false;
-            bool IncludeParticles = false;
-            bool IncludeEditorOverlays = false;
-            std::shared_ptr<RHI::RHITexture> CandidateCubemap;
-            RHI::RHITexture* SourceFace = nullptr;
-            RHI::RHITexture* OrientedFace = nullptr;
-        };
-        CaptureSessionState m_CaptureSession;
-        struct PlanarCaptureSessionState {
-            bool Active = false;
-            bool ReverseWinding = false;
-            bool IncludeTransparent = false;
-            bool IncludeParticles = false;
-            bool IncludeEditorOverlays = false;
-            uint64_t ExcludeEntityID = 0;
-            RHI::RHITexture* TargetColor = nullptr;
-            RHI::RHITexture* TargetDepth = nullptr;
-            glm::vec4 WorldPlane{ 0.0f, 1.0f, 0.0f, 0.0f };
-        };
-        PlanarCaptureSessionState m_PlanarSession;
-        std::shared_ptr<RHI::RHIViewTargets> m_PlanarScratchViewTargets;
-        struct PendingCaptureJob;
-        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Thumbnail);
-        struct CachedWorldMeshStamps {
-            bool Valid = false;
-            uint64_t SceneInstanceID = 0;
-            uint64_t SceneLifetimeEpoch = 0;
-            uint64_t SceneRevision = 0;
-            std::optional<uint64_t> ViewSceneRevision;
-            uint64_t DeviceEpoch = 0;
-            uint64_t SourceGeneration = 0;
-            uint64_t ExcludeEntityID = 0;
-            UUID ExcludeUUID = 0;
-            size_t MeshCount = 0;
-            size_t SkinCount = 0;
-            uint64_t FastDigest = 0;
-            std::vector<const RHI::RHIMaterial*> MaterialPtrs;
-            std::vector<std::pair<std::string, FileSystem::FileStatResult>> AssetFileStats;
-            std::vector<std::pair<CustomProgramKey, std::string>> CustomFingerprints;
-            uint64_t GeometryStamp = 0;
-            uint64_t MaterialStamp = 0;
-            uint64_t WorldAssetStamp = 0;
-        };
-
-        struct CaptureMaterialSummary {
-            uint64_t Generation = 0;
-            std::vector<std::string> TexturePaths;
-        };
-
-        struct CaptureFrameMemo {
-            std::unordered_map<std::string, uint64_t> PathFileTimeHashes;
-            std::unordered_map<const RHI::RHIMaterial*, CaptureMaterialSummary> AuthoredMaterialCache;
-            std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> CustomFingerprints;
-        };
-        mutable CaptureFrameMemo* m_ActiveCaptureMemo = nullptr;
-
-        struct DynamicCaptureViewCache {
-            std::unordered_map<std::string, std::shared_ptr<DynamicReflectionProbeGeneration>> Captures;
-            std::unordered_map<std::string, std::unique_ptr<PendingCaptureJob>> Pending;
-            std::unordered_map<std::string, DynamicReflectionProbeStatus> Statuses;
-            std::unordered_map<std::string, bool> ManualRequests;
-            std::unordered_map<std::string, std::string> Invalidations;
-            std::unordered_map<std::string, uint64_t> FailedRevisions;
-            mutable CachedWorldMeshStamps WorldMeshStampCache;
-            uint64_t EvictionCount = 0;
-            uint64_t BudgetBytes = 64ull * 1024ull * 1024ull;
-            uint64_t SceneInstanceID = 0;
-            uint64_t SceneLifetimeEpoch = 0;
-            uint32_t LastScheduledProbes = 0;
-            uint32_t LastScheduledFaces = 0;
-            DynamicReflectionCaptureResult LastResult;
-        };
-        DynamicCaptureViewCache m_MainDynamicCache;
-        std::array<DynamicCaptureViewCache, SecondaryViewCount> m_SecondaryDynamicCaches;
-        DynamicCaptureViewCache* m_DynamicViewCache = &m_MainDynamicCache;
-        uint64_t m_NextDynamicCaptureGenerationID = 1;
-        uint64_t m_CaptureLRUClock = 0;
-        uint64_t m_DynamicCaptureBudgetOverrideBytes = 0;
-        bool m_HasDynamicCaptureBudgetOverride = false;
-        // Protect the main view's selected reflections from background cache admission.
-        std::vector<std::string> m_ScheduledReflectionProbeKeys;
-        static std::vector<ReflectionSampleBounds> CollectReflectionSampleBounds(const RenderWorld& world);
-        RHIReflectionProbeBufferData BuildReflectionProbeBufferData(
-            const ReflectionFrame& reflectionFrame,
-            bool useIBL,
-            bool useSSR,
-            float envIntensity,
-            const glm::vec3& skyAmbientColor,
-            bool diffuseOnly,
-            float skyRotationRad) const;
-        bool m_CaptureInProgress = false;
-        std::vector<RHI::RHIResourceHandle> m_DynamicCaptureTextures;
-
-        // Planar Reflection Cache Structures (pass-local resolve state moved to PlanarReflectionPass, M15-U5-46)
-
-        struct PublishedPlanarEntry {
-            std::string ReflectorKey;
-            uint64_t EntityID = 0;
-            UUID StableUUID = 0;
-            uint64_t GenerationID = 0;
-            uint64_t SceneInstanceID = 0;
-            uint64_t SceneLifetimeEpoch = 0;
-            uint64_t DeviceEpoch = 0;
-            RHI::RHIResourceHandle PublishedColorHandle{};
-            uint32_t TargetWidth = 0;
-            uint32_t TargetHeight = 0;
-            PlanarReflectionDomainStamps DomainStamps{};
-            RenderPlanarReflector Reflector{};
-            PerspectiveCamera MirroredCamera;
-            glm::mat4 ReflectedViewProj{ 1.0f };
-            bool ObliqueClippingApplied = false;
-            bool ReverseWindingApplied = false;
-        };
-        struct ActivePlanarResolveState {
-            bool ValidForResolve = false;
-            std::string ReflectorKey;
-            RenderPlanarReflector Reflector{};
-            glm::mat4 ReflectedViewProj{ 1.0f };
-            RHI::RHIResourceHandle PublishedColorHandle{};
-        };
-        struct PlanarCaptureViewCache {
-            std::unordered_map<std::string, PublishedPlanarEntry> Published;
-            std::unordered_map<std::string, PlanarReflectionCaptureStatus> Statuses;
-            std::unordered_map<std::string, bool> ManualRequests;
-            std::unordered_map<std::string, std::string> Invalidations;
-            std::unordered_map<std::string, uint64_t> FailedRevisions;
-            mutable CachedWorldMeshStamps WorldMeshStampCache;
-            uint64_t SceneInstanceID = 0;
-            uint64_t SceneLifetimeEpoch = 0;
-            PlanarReflectionCacheStats Stats{};
-            ActivePlanarResolveState Resolve{};
-            PlanarReflectionCaptureResult LastResult;
-        };
-        PlanarCaptureViewCache m_MainPlanarCache;
-        std::array<PlanarCaptureViewCache, SecondaryViewCount> m_SecondaryPlanarCaches;
-        PlanarCaptureViewCache* m_PlanarViewCache = &m_MainPlanarCache;
-        RHI::RHITexture m_PlanarPublishScratchColor;
-        RHI::RHITexture m_PlanarPublishScratchDepth;
-        uint64_t m_NextPlanarGenerationID = 1;
-
-        // Volumetric Fog & Atmospheric Media Resources (3D Froxel U6-B / U6-C)
-        std::vector<nri::DescriptorSet*> m_ForwardFogSets;
-        nri::DescriptorSet* m_ForwardFogFallbackDescriptorSet = nullptr;
-        RHI::RHIBuffer m_DisabledFogConstantBuffer;
-
-        // Bounded DDGI forward capture pipeline & occlusion binding
-        RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
-        nri::DescriptorSet* m_DDGICaptureOcclusionSet = nullptr;
-
-        static constexpr uint32_t MaxGPUTimestampQueries = 128;
         struct GPUTimestampSlot {
             nri::QueryPool* Pool = nullptr;
             RHI::RHIBuffer Readback;
@@ -811,7 +527,6 @@ namespace Axle {
         GPUTimingFrame m_LastGPUTimingFrame;
         double m_LastGPUTimestampMilliseconds = 0.0;
 
-        // Intermediate Floating-point HDR Target for 2-pass Scene -> ToneMap execution
         RHI::RHITexture* m_IntermediateHDRTarget = nullptr;
         std::weak_ptr<RHI::RHIViewTargets> m_ActiveViewTargets;
         struct ImplicitViewTarget {
@@ -823,7 +538,6 @@ namespace Axle {
             auto targets = m_ActiveViewTargets.lock(); return targets ? targets->Get(slot) : nullptr;
         }
 
-        // Intermediate FXAA Target and Hardware MSAA Targets
         RHI::RHITexture* m_IntermediateFXAATarget = nullptr;
         RHI::RHITexture* m_MSAAColorTarget = nullptr;
         RHI::RHITexture* m_MSAADepthTarget = nullptr;
@@ -840,30 +554,16 @@ namespace Axle {
         ViewContext m_CaptureViewContext;
         ViewContext m_PlanarViewContext;
         RenderPassScheduler m_PassScheduler;
-        // Policy services are view execution collaborators.  The renderer
-        // keeps the facade for compatibility, while policy and fallback state
-        // are produced through these immutable-snapshot seams.
+
         LightingService m_LightingService;
         ReflectionService m_ReflectionService;
         GIService m_GIService;
         LightingFrame m_LastLightingFrame;
         ReflectionFrame m_LastReflectionFrame;
         GIFrame m_LastGIFrame;
-        ViewContext& ActiveViewContext() {
-            if (m_PlanarSession.Active) return m_PlanarViewContext;
-            return m_CaptureSession.Active ? m_CaptureViewContext : *m_ProductViewContext;
-        }
-        const ViewContext& ActiveViewContext() const {
-            if (m_PlanarSession.Active) return m_PlanarViewContext;
-            return m_CaptureSession.Active ? m_CaptureViewContext : *m_ProductViewContext;
-        }
-        RHI::RHICommandBuffer& Commands() { return *ActiveViewContext().Commands(); }
+
         bool m_LastRenderSucceeded = false;
         RHI::RHICompletionToken m_LastCompletion;
-        bool m_CaptureRenderSucceeded = false;
-        RHI::RHICompletionToken m_CaptureLastCompletion;
-        bool m_PlanarRenderSucceeded = false;
-        RHI::RHICompletionToken m_PlanarLastCompletion;
 
         uint32_t m_LastDrawCallCount = 0;
         uint32_t m_LastRenderedEntityCount = 0;

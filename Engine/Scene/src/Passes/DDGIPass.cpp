@@ -1,4 +1,5 @@
 #include "DDGIPass.hpp"
+#include "SceneFrameState.hpp"
 #include <Axle/GIService.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RenderWorld.hpp>
@@ -60,7 +61,7 @@ namespace Axle::Passes {
 
     void DDGIPass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_SeedPipeline = nullptr;
         m_IrradiancePipeline = nullptr;
         m_DistancePipeline = nullptr;
@@ -242,26 +243,48 @@ namespace Axle::Passes {
 
     void DDGIPass::Declare(RenderGraph& graph) {
         if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->Plan) return;
+        auto shadowAtlas = m_Frame->ShadowAtlas;
+        auto localAtlas = m_Frame->LocalShadowAtlas;
+        bool hasCascade = m_Frame->HasCascadeAtlas;
+        bool hasLocal = m_Frame->HasLocalAtlas;
+        if (m_Frame->FrameState) {
+            const auto& s = m_Frame->FrameState->Shadows;
+            shadowAtlas = s.CascadeAtlas;
+            localAtlas = s.LocalShadowAtlas;
+            hasCascade = s.SampledCascadeAtlas != nullptr;
+            hasLocal = s.SampledLocalAtlas != nullptr;
+        }
         Declare(graph, *m_Frame->Plan,
                 m_Frame->CaptureColor, m_Frame->CaptureDepth,
                 m_Frame->IrradAtlas, m_Frame->DistAtlas,
-                m_Frame->ShadowAtlas, m_Frame->LocalShadowAtlas,
-                m_Frame->HasCascadeAtlas, m_Frame->HasLocalAtlas);
+                shadowAtlas, localAtlas,
+                hasCascade, hasLocal);
     }
 
     RenderPassResult DDGIPass::Prepare(const RenderPassContext& context) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->Plan) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
             return RenderPassResult::Failed("DDGIPass: missing frame binding");
         }
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset(&context);
+        if (m_Frame->FrameState) {
+            if (!m_Frame->FrameState->PrepareSceneQueues(*context.Graph) ||
+                !m_Frame->FrameState->PrepareDDGI(*context.Graph, *this, m_Frame->CaptureInputs, m_Frame->GraphBindings)) {
+                return RenderPassResult::Failed("DDGIPass: failed to prepare DDGI plan");
+            }
+            m_Frame->Plan = &m_Frame->FrameState->DDGIPlanData;
+        }
+        if (!m_Frame->Plan) {
+            return RenderPassResult::Failed("DDGIPass: missing frame plan");
+        }
         if (m_Frame->Plan->ResetSeed &&
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "DDGISeed", sizeof(RHIDDGIConstants))) {
+            !m_Recorder.PrepareUniform("DDGISeed", sizeof(RHIDDGIConstants))) {
             return RenderPassResult::Failed("DDGIPass: failed to prepare seed uniform");
         }
-        if (!PrepareStandaloneUniform(context, m_StandaloneOps, "DDGIUpdate", sizeof(RHIDDGIConstants))) {
+        if (!m_Recorder.PrepareUniform("DDGIUpdate", sizeof(RHIDDGIConstants))) {
             return RenderPassResult::Failed("DDGIPass: failed to prepare update uniform");
         }
-        if (context.Graph && !PrepareGraphBindings(*context.Graph, *m_Frame->Plan, m_Frame->GraphBindings)) {
+        if (!m_Frame->FrameState && context.Graph &&
+            !PrepareGraphBindings(*context.Graph, *m_Frame->Plan, m_Frame->GraphBindings)) {
             return RenderPassResult::Failed("DDGIPass: failed to prepare graph bindings");
         }
         return {};
@@ -271,20 +294,21 @@ namespace Axle::Passes {
         if (!context.Commands || !m_Frame.has_value() || !m_Frame->Plan) {
             return RenderPassResult::Failed("DDGIPass: missing frame inputs");
         }
+        m_Recorder.SetContext(&context);
         uint32_t localDraw = 0;
         uint32_t localDispatch = 0;
         uint32_t& drawRef = m_Frame->DrawCount ? *m_Frame->DrawCount : localDraw;
         uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
-        if (!RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, ops, drawRef) ||
-            !RecordSeedAndUpdate(*context.Commands, *m_Frame->Plan, ops, dispatchRef)) {
+        if (!RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, m_Recorder, drawRef) ||
+            !RecordSeedAndUpdate(*context.Commands, *m_Frame->Plan, m_Recorder, dispatchRef)) {
             return RenderPassResult::Failed("DDGIPass: recording failed");
         }
         return {};
     }
 
     void DDGIPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
         m_Frame.reset();
     }
 
@@ -606,7 +630,7 @@ namespace Axle::Passes {
         RHICommandBuffer& cmd,
         const DDGIPlan& plan,
         const DDGICaptureRecordInputs& inputs,
-        const PassRecordOps& ops,
+        PassRecorder& recorder,
         uint32_t& outDrawCount) {
         if (!plan.Active) {
             return true;
@@ -615,7 +639,7 @@ namespace Axle::Passes {
             !m_CaptureColor.IsValid() || !m_CaptureDepth.IsValid()) {
             return false;
         }
-        if (!ops.BeginPass("DDGICapture")) {
+        if (!recorder.BeginPass("DDGICapture")) {
             return false;
         }
 
@@ -635,7 +659,7 @@ namespace Axle::Passes {
         renderDesc.colors = &colorAttach;
         renderDesc.colorNum = 1;
         renderDesc.depth = depthAttach;
-        ops.BeginRendering(renderDesc);
+        recorder.BeginRendering(renderDesc);
 
         const float faceResF = static_cast<float>(DDGIContract::CaptureFaceResolution);
         const auto faceResI = static_cast<nri::Dim_t>(DDGIContract::CaptureFaceResolution);
@@ -651,9 +675,9 @@ namespace Axle::Passes {
             cmd.SetRootDescriptor(6, inputs.DisabledFogCBV);
             cmd.SetRootDescriptor(7, plan.CaptureConstantsCB->GetCBV());
             inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
-            if (!ops.BindDescriptor(1, inputs.CaptureOcclusionSet, nri::BindPoint::GRAPHICS) ||
-                !ops.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS)) {
-                ops.EndRendering();
+            if (!recorder.BindDescriptor(1, inputs.CaptureOcclusionSet, nri::BindPoint::GRAPHICS) ||
+                !recorder.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS)) {
+                recorder.EndRendering();
                 return false;
             }
 
@@ -668,8 +692,8 @@ namespace Axle::Passes {
 
                 for (const auto& draw : plan.Draws) {
                     cmd.SetRootDescriptor(2, draw.MaterialCBV);
-                    if (!ops.BindDescriptor(0, draw.MaterialSet, nri::BindPoint::GRAPHICS)) {
-                        ops.EndRendering();
+                    if (!recorder.BindDescriptor(0, draw.MaterialSet, nri::BindPoint::GRAPHICS)) {
+                        recorder.EndRendering();
                         return false;
                     }
                     cmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
@@ -685,8 +709,8 @@ namespace Axle::Passes {
             cmd.SetPipeline(inputs.SkyboxPipeline);
             cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, *inputs.SkyboxPipelineLayout);
             inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
-            if (!ops.BindDescriptor(0, inputs.SkyboxDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                ops.EndRendering();
+            if (!recorder.BindDescriptor(0, inputs.SkyboxDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                recorder.EndRendering();
                 return false;
             }
 
@@ -706,14 +730,14 @@ namespace Axle::Passes {
             }
         }
 
-        ops.EndRendering();
+        recorder.EndRendering();
         return cmd.IsRecording();
     }
 
     bool DDGIPass::RecordSeedAndUpdate(
         RHICommandBuffer& cmd,
         const DDGIPlan& plan,
-        const PassRecordOps& ops,
+        PassRecorder& recorder,
         uint32_t& outDispatchCount) {
         if (!plan.Active) {
             return true;
@@ -724,16 +748,16 @@ namespace Axle::Passes {
         auto& pool = m_DescriptorPool;
 
         if (plan.ResetSeed) {
-            if (!ops.BeginPass("DDGISeed") ||
-                !ops.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
+            if (!recorder.BeginPass("DDGISeed") ||
+                !recorder.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
                 return false;
             }
             cmd.SetPipeline(m_SeedPipeline);
             cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
-            cmd.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+            cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             pool.Bind(cmd.GetNative());
-            if (!ops.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
+            if (!recorder.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
+                !recorder.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             cmd.Dispatch((plan.AtlasExtent.DistanceWidth + 7u) / 8u,
@@ -741,15 +765,15 @@ namespace Axle::Passes {
             ++outDispatchCount;
         }
 
-        if (!ops.BeginPass("DDGIUpdate") ||
-            !ops.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
+        if (!recorder.BeginPass("DDGIUpdate") ||
+            !recorder.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
             return false;
         }
         cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
-        cmd.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
         pool.Bind(cmd.GetNative());
-        if (!ops.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
-            !ops.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
+        if (!recorder.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
 

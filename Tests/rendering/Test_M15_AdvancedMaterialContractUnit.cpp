@@ -161,8 +161,8 @@ bool RunM15AdvancedMaterialContractUnitTests() {
                      forwardPBR.find("PSReflectionSSSMain") != std::string::npos,
             "SSS.hlsl, SubsurfaceScatteringPass, and ForwardPBR SSS MRT entry points exist and wire separable diffusion");
 
-        const auto sssPos = scenePasses.find("\"SubsurfaceScatteringPass\"");
-        const auto ssrPos = scenePasses.find("\"ScreenSpaceReflectionPass\"");
+        const auto sssPos = scenePasses.find("AddBorrowed(*m_SubsurfaceScatteringPass)");
+        const auto ssrPos = scenePasses.find("AddBorrowed(*m_SSRPass)");
         RENDER_CHECK(sssPos != std::string::npos && ssrPos != std::string::npos && sssPos < ssrPos,
             "SubsurfaceScatteringPass executes before ScreenSpaceReflectionPass in scene frame pass schedule");
     }

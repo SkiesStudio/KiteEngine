@@ -71,7 +71,7 @@ namespace Axle::Passes {
 
     void SubsurfaceScatteringPass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_BlurHPipeline = nullptr;
         m_PipelineLayout.Shutdown();
         m_BlurHDescriptorSet = nullptr;
@@ -176,10 +176,10 @@ namespace Axle::Passes {
         if (!m_Frame.has_value() || !m_Frame->Enabled) {
             return RenderPassResult::Failed("SubsurfaceScatteringPass: missing frame binding");
         }
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset(&context);
         if (!GetOrCreateCompositePipeline(m_Frame->SceneTargetFormat) ||
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "SSSBlurH", sizeof(RHISSSConstants)) ||
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "SSSBlurV", sizeof(RHISSSConstants))) {
+            !m_Recorder.PrepareUniform("SSSBlurH", sizeof(RHISSSConstants)) ||
+            !m_Recorder.PrepareUniform("SSSBlurV", sizeof(RHISSSConstants))) {
             return RenderPassResult::Failed("SubsurfaceScatteringPass: failed to prepare uniforms or composite pipeline");
         }
         return {};
@@ -189,20 +189,21 @@ namespace Axle::Passes {
         if (!context.Commands || !m_Frame.has_value() || !m_Frame->Settings) {
             return RenderPassResult::Failed("SubsurfaceScatteringPass: missing frame inputs");
         }
+        m_Recorder.SetContext(&context);
         auto* compositePipeline = GetOrCreateCompositePipeline(m_Frame->SceneTargetFormat);
         const SubsurfaceRecordInputs inputs{
             *m_Frame->Settings, m_Frame->Targets, m_Frame->ProjectionZO,
             m_Frame->SceneTarget, m_Frame->SceneDepthTarget, m_Frame->SceneTargetRTV,
             compositePipeline, m_Frame->Width, m_Frame->Height,
             m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal};
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
-        return Record(*context.Commands, inputs, ops)
+        return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("SubsurfaceScatteringPass: recording failed");
     }
 
     void SubsurfaceScatteringPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
         m_Frame.reset();
     }
 
@@ -246,7 +247,7 @@ namespace Axle::Passes {
 
     bool SubsurfaceScatteringPass::Record(RHICommandBuffer& commands,
                                           const SubsurfaceRecordInputs& i,
-                                          const PassRecordOps& ops) {
+                                          PassRecorder& recorder) {
         auto* sceneColorCopy = i.OpaqueColor;
         auto* depthCopy = i.OpaqueDepth;
         auto* normalTex = i.OpaqueNormal;
@@ -263,7 +264,7 @@ namespace Axle::Passes {
             return false;
         }
 
-        if (!ops.BeginPass("SSSCopy")) return false;
+        if (!recorder.BeginPass("SSSCopy")) return false;
         commands.CopyTexture(*sceneColorCopy->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depthCopy->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
 
@@ -273,9 +274,9 @@ namespace Axle::Passes {
 
         // Horizontal Separable SSS Pass
         {
-            if (!ops.BeginPass("SSSBlurH")) return false;
+            if (!recorder.BeginPass("SSSBlurH")) return false;
             const auto hConstants = BuildSSSConstants(i, 1.0f, 0.0f);
-            if (!ops.Uniform().UpdateData(&hConstants, sizeof(hConstants)) ||
+            if (!recorder.Uniform().UpdateData(&hConstants, sizeof(hConstants)) ||
                 !pool.UpdateTexture(m_BlurHDescriptorSet, 0, 0, sssDiffuse->GetSRV()) ||
                 !pool.UpdateTexture(m_BlurHDescriptorSet, 1, 0, depthCopy->GetSRV()) ||
                 !pool.UpdateTexture(m_BlurHDescriptorSet, 2, 0, normalTex->GetSRV()) ||
@@ -294,26 +295,26 @@ namespace Axle::Passes {
             nri::RenderingDesc renderDesc{};
             renderDesc.colors = &att;
             renderDesc.colorNum = 1;
-            ops.BeginRendering(renderDesc);
+            recorder.BeginRendering(renderDesc);
             commands.SetViewport(vp);
             commands.SetScissor(scissor);
             commands.SetPipeline(m_BlurHPipeline);
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-            commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+            commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
             pool.Bind(commands.GetNative());
-            if (!ops.BindDescriptor(0, m_BlurHDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                ops.EndRendering();
+            if (!recorder.BindDescriptor(0, m_BlurHDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                recorder.EndRendering();
                 return false;
             }
             commands.Draw(3, 1, 0, 0);
-            ops.EndRendering();
+            recorder.EndRendering();
         }
 
         // Vertical Separable SSS Pass + Recombine with crisp specular & untouched non-SSS scene
         {
-            if (!ops.BeginPass("SSSBlurV")) return false;
+            if (!recorder.BeginPass("SSSBlurV")) return false;
             const auto vConstants = BuildSSSConstants(i, 0.0f, 1.0f);
-            if (!ops.Uniform().UpdateData(&vConstants, sizeof(vConstants)) ||
+            if (!recorder.Uniform().UpdateData(&vConstants, sizeof(vConstants)) ||
                 !pool.UpdateTexture(m_BlurVDescriptorSet, 0, 0, sssTemp->GetSRV()) ||
                 !pool.UpdateTexture(m_BlurVDescriptorSet, 1, 0, depthCopy->GetSRV()) ||
                 !pool.UpdateTexture(m_BlurVDescriptorSet, 2, 0, normalTex->GetSRV()) ||
@@ -332,19 +333,19 @@ namespace Axle::Passes {
             nri::RenderingDesc renderDesc{};
             renderDesc.colors = &att;
             renderDesc.colorNum = 1;
-            ops.BeginRendering(renderDesc);
+            recorder.BeginRendering(renderDesc);
             commands.SetViewport(vp);
             commands.SetScissor(scissor);
             commands.SetPipeline(i.CompositePipeline);
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-            commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+            commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
             pool.Bind(commands.GetNative());
-            if (!ops.BindDescriptor(0, m_BlurVDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                ops.EndRendering();
+            if (!recorder.BindDescriptor(0, m_BlurVDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                recorder.EndRendering();
                 return false;
             }
             commands.Draw(3, 1, 0, 0);
-            ops.EndRendering();
+            recorder.EndRendering();
         }
         return commands.IsRecording();
     }

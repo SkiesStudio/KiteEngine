@@ -66,6 +66,7 @@ namespace Axle {
         void SetTargetGeneration(uint64_t generation) { m_Frame.TargetGeneration = generation; }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
+        bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }
         bool HasErrors() const { return !m_Frame.Errors.empty(); }
         bool IsGPUTimeValid() const { return m_Frame.GPUValidity == DiagnosticValidity::Valid; }
 

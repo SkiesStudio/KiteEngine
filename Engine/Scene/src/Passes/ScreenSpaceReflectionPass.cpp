@@ -1,4 +1,5 @@
 #include "ScreenSpaceReflectionPass.hpp"
+#include "EnvironmentCoordinator.hpp"
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/SceneRenderSettings.hpp>
@@ -58,7 +59,7 @@ namespace Axle::Passes {
 
     void ScreenSpaceReflectionPass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_ComputePipeline = nullptr;
         m_DownsamplePipeline = nullptr;
         m_ApplyPipelineSDR = nullptr;
@@ -246,65 +247,116 @@ namespace Axle::Passes {
         if (!IsInitialized()) {
             return RenderPassResult::Failed("ScreenSpaceReflectionPass: GPU resources not initialized");
         }
-        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+        if (!m_Frame.has_value() || (!m_Frame->Enabled && !m_Frame->EnableHiZVisualization)) {
             return {RenderPassStatus::Disabled, "ScreenSpaceReflectionPass: disabled"};
         }
-        if (!context.Capabilities.Compute || !context.Capabilities.StorageTextures ||
-            !m_Frame->HiZPass || !m_Frame->HiZPass->IsInitialized()) {
-            return RenderPassResult::Failed("ScreenSpaceReflectionPass: compute/storage/HiZ dependency unavailable");
+        if (!m_Frame->HiZPass || !m_Frame->HiZPass->IsInitialized()) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: HiZ dependency unavailable");
+        }
+        if (m_Frame->Enabled && (!context.Capabilities.Compute || !context.Capabilities.StorageTextures)) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: compute/storage capability unavailable");
         }
         return {};
     }
 
     void ScreenSpaceReflectionPass::Declare(RenderGraph& graph) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled) return;
-        Declare(graph, m_Frame->Resources);
+        if (!m_Frame.has_value() || (!m_Frame->Enabled && !m_Frame->EnableHiZVisualization)) return;
+        if (m_Frame->Enabled) {
+            Declare(graph, m_Frame->Resources);
+        } else if (m_Frame->EnableHiZVisualization) {
+            graph.AddPass("HiZCopy", {
+                {m_Frame->Resources.SceneDepth, RHI::RHIResourceLayout::CopySource},
+                {m_Frame->Resources.Depth, RHI::RHIResourceLayout::CopyDest, RenderGraph::Access::Write}});
+            m_Frame->HiZPass->Declare(graph, {m_Frame->Resources.Depth, m_Frame->Resources.HiZ});
+        }
+        if (m_Frame->EnableHiZVisualization) {
+            m_Frame->HiZPass->DeclareVisualization(graph, m_Frame->HiZVisResources);
+        }
     }
 
     RenderPassResult ScreenSpaceReflectionPass::Prepare(const RenderPassContext& context) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+        if (!m_Frame.has_value() || (!m_Frame->Enabled && !m_Frame->EnableHiZVisualization)) {
             return RenderPassResult::Failed("ScreenSpaceReflectionPass: missing frame binding");
         }
-        m_StandaloneOps.Reset();
-        if (!GetOrCreateApplyPipeline(m_Frame->SceneTargetFormat) ||
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "SSRCompute", sizeof(RHISSRConstants)) ||
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "SSRApply", sizeof(RHISSRConstants))) {
-            return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare core uniforms");
-        }
-        for (uint32_t i = 0; i < m_Frame->Resources.HiZ.size(); ++i) {
-            if (!PrepareStandaloneUniform(context, m_StandaloneOps, "HiZ" + std::to_string(i), sizeof(RHIHiZConstants))) {
-                return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare HiZ uniform");
+        m_Recorder.Reset(&context);
+        if (m_Frame->Enabled) {
+            if (!GetOrCreateApplyPipeline(m_Frame->SceneTargetFormat) ||
+                !m_Recorder.PrepareUniform("SSRCompute", sizeof(RHISSRConstants)) ||
+                !m_Recorder.PrepareUniform("SSRApply", sizeof(RHISSRConstants))) {
+                return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare core uniforms");
+            }
+            for (uint32_t i = 0; i < m_Frame->Resources.HiZ.size(); ++i) {
+                if (!m_Recorder.PrepareUniform("HiZ" + std::to_string(i), sizeof(RHIHiZConstants))) {
+                    return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare HiZ uniform");
+                }
+            }
+            for (uint32_t i = 0; i < m_Frame->Resources.SSRColors.size(); ++i) {
+                if (!m_Recorder.PrepareUniform("SSRColor" + std::to_string(i), sizeof(RHIHiZConstants))) {
+                    return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare SSRColor uniform");
+                }
+            }
+        } else if (m_Frame->EnableHiZVisualization) {
+            for (uint32_t i = 0; i < m_Frame->Resources.HiZ.size(); ++i) {
+                if (!m_Recorder.PrepareUniform("HiZ" + std::to_string(i), sizeof(RHIHiZConstants))) {
+                    return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare HiZ uniform");
+                }
             }
         }
-        for (uint32_t i = 0; i < m_Frame->Resources.SSRColors.size(); ++i) {
-            if (!PrepareStandaloneUniform(context, m_StandaloneOps, "SSRColor" + std::to_string(i), sizeof(RHIHiZConstants))) {
-                return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare SSRColor uniform");
+        if (m_Frame->EnableHiZVisualization) {
+            if (!m_Frame->HiZPass->GetOrCreateVisualizePipeline(m_Frame->SceneTargetFormat) ||
+                !m_Recorder.PrepareUniform("HiZVisualize", sizeof(RHIHiZConstants))) {
+                return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare HiZ visualize state");
             }
         }
         return {};
     }
 
     RenderPassResult ScreenSpaceReflectionPass::Record(const RenderPassContext& context) {
-        if (!context.Commands || !m_Frame.has_value() || !m_Frame->Camera || !m_Frame->Settings) {
+        if (!context.Commands || !m_Frame.has_value() ||
+            (m_Frame->Enabled && (!m_Frame->Camera || !m_Frame->Settings))) {
             return RenderPassResult::Failed("ScreenSpaceReflectionPass: missing frame inputs");
         }
+        m_Recorder.SetContext(&context);
         uint32_t localDispatch = 0;
         uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
-        const ScreenSpaceReflectionRecordInputs inputs{
-            *m_Frame->Camera, *m_Frame->Settings, m_Frame->Targets, m_Frame->ProjectionZO,
-            m_Frame->SceneTarget, m_Frame->SceneDepthTarget, m_Frame->SceneTargetRTV,
-            m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height, dispatchRef,
-            m_Frame->HiZPass, m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal,
-            m_Frame->StorageTarget,
-            m_Frame->ActiveReflectionProbe.has_value() ? &(*m_Frame->ActiveReflectionProbe) : nullptr};
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
-        return Record(*context.Commands, inputs, ops)
-            ? RenderPassResult{}
-            : RenderPassResult::Failed("ScreenSpaceReflectionPass: recording failed");
+        if (m_Frame->Enabled) {
+            const RenderReflectionProbe* activeProbe =
+                (m_Frame->EnvCoordinator && m_Frame->EnvCoordinator->HasActiveReflectionProbe())
+                    ? &m_Frame->EnvCoordinator->GetActiveReflectionProbe()
+                    : (m_Frame->ActiveReflectionProbe.has_value() ? &(*m_Frame->ActiveReflectionProbe) : nullptr);
+            const ScreenSpaceReflectionRecordInputs inputs{
+                *m_Frame->Camera, *m_Frame->Settings, m_Frame->Targets, m_Frame->ProjectionZO,
+                m_Frame->SceneTarget, m_Frame->SceneDepthTarget, m_Frame->SceneTargetRTV,
+                m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height, dispatchRef,
+                m_Frame->HiZPass, m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal,
+                m_Frame->StorageTarget,
+                activeProbe};
+            if (!Record(*context.Commands, inputs, m_Recorder)) {
+                return RenderPassResult::Failed("ScreenSpaceReflectionPass: recording failed");
+            }
+        } else if (m_Frame->EnableHiZVisualization) {
+            if (!m_Frame->OpaqueDepth || !m_Frame->SceneDepthTarget || !m_Recorder.BeginPass("HiZCopy")) {
+                return RenderPassResult::Failed("ScreenSpaceReflectionPass: HiZCopy failed");
+            }
+            context.Commands->CopyTexture(*m_Frame->OpaqueDepth->GetNative(), nullptr, *m_Frame->SceneDepthTarget, nullptr);
+            if (!m_Frame->HiZPass->Record(*context.Commands, {m_Frame->OpaqueDepth, m_Frame->Targets, dispatchRef}, m_Recorder)) {
+                return RenderPassResult::Failed("ScreenSpaceReflectionPass: HiZ generation failed");
+            }
+        }
+        if (m_Frame->EnableHiZVisualization &&
+            !m_Frame->HiZPass->RecordVisualization(
+                *context.Commands,
+                {m_Frame->Targets, m_Frame->SceneTargetRTV, m_Frame->SceneTargetFormat,
+                 m_Frame->Width, m_Frame->Height, m_Frame->HiZVisualizeLevel},
+                m_Recorder)) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: HiZ visualization failed");
+        }
+        return {};
     }
 
     void ScreenSpaceReflectionPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
         m_Frame.reset();
     }
 
@@ -339,7 +391,7 @@ namespace Axle::Passes {
 
     bool ScreenSpaceReflectionPass::Record(RHICommandBuffer& commands,
                                            const ScreenSpaceReflectionRecordInputs& i,
-                                           const PassRecordOps& ops) {
+                                           PassRecorder& recorder) {
         auto* color = i.OpaqueColor;
         auto* depth = i.OpaqueDepth;
         auto* storage = i.StorageTarget;
@@ -349,13 +401,13 @@ namespace Axle::Passes {
             return false;
         }
 
-        if (!ops.BeginPass("SSRCopy")) return false;
+        if (!recorder.BeginPass("SSRCopy")) return false;
         commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
-        if (!i.HiZPass->Record(commands, {depth, i.Targets, i.DispatchCount}, ops)) return false;
+        if (!i.HiZPass->Record(commands, {depth, i.Targets, i.DispatchCount}, recorder)) return false;
 
         for (uint32_t level = 0; level < m_DownsampleTextureSets.size(); ++level) {
-            if (!ops.BeginPass("SSRColor" + std::to_string(level))) return false;
+            if (!recorder.BeginPass("SSRColor" + std::to_string(level))) return false;
             auto* source = level == 0 ? color : i.Targets->GetSSRColor(level - 1);
             auto* destination = i.Targets->GetSSRColor(level);
             if (!source || !destination || !source->IsValid() || !destination->IsValid()) return false;
@@ -369,7 +421,7 @@ namespace Axle::Passes {
                 1.0f / static_cast<float>(destination->GetWidth()),
                 1.0f / static_cast<float>(destination->GetHeight()));
             dsConstants.Params = glm::vec4(static_cast<float>(level), 0.0f, 0.0f, 0.0f);
-            if (!ops.Uniform().UpdateData(&dsConstants, sizeof(dsConstants))) return false;
+            if (!recorder.Uniform().UpdateData(&dsConstants, sizeof(dsConstants))) return false;
             auto* texSet = m_DownsampleTextureSets[level];
             auto* stSet = m_DownsampleStorageSets[level];
             if (!texSet || !stSet ||
@@ -380,17 +432,17 @@ namespace Axle::Passes {
             }
             commands.SetPipeline(m_DownsamplePipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_DownsamplePipelineLayout);
-            commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+            commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             m_DescriptorPool.Bind(commands.GetNative());
-            if (!ops.BindDescriptor(0, texSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, stSet, nri::BindPoint::COMPUTE)) {
+            if (!recorder.BindDescriptor(0, texSet, nri::BindPoint::COMPUTE) ||
+                !recorder.BindDescriptor(1, stSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             commands.Dispatch((destination->GetWidth() + 7) / 8, (destination->GetHeight() + 7) / 8, 1);
             ++i.DispatchCount;
         }
 
-        if (!ops.BeginPass("SSRCompute")) return false;
+        if (!recorder.BeginPass("SSRCompute")) return false;
         RHISSRConstants constants{};
         constants.View = i.Camera.GetViewMatrix();
         constants.InvView = glm::inverse(constants.View);
@@ -416,7 +468,7 @@ namespace Axle::Passes {
             constants.ProbeBoxMax = glm::vec4(10.0f, 10.0f, 10.0f, 1.0f);
             constants.ProbePosition = glm::vec4(0.0f);
         }
-        if (!ops.Uniform().UpdateData(&constants, sizeof(constants))) return false;
+        if (!recorder.Uniform().UpdateData(&constants, sizeof(constants))) return false;
 
         for (uint32_t level = 0; level < 8; ++level) {
             auto* hiz = i.Targets->GetHiZ(level);
@@ -435,10 +487,10 @@ namespace Axle::Passes {
         }
         commands.SetPipeline(m_ComputePipeline);
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputePipelineLayout);
-        commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
         m_DescriptorPool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, m_ComputeTextureSet, nri::BindPoint::COMPUTE) ||
-            !ops.BindDescriptor(1, m_ComputeStorageSet, nri::BindPoint::COMPUTE)) {
+        if (!recorder.BindDescriptor(0, m_ComputeTextureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, m_ComputeStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((i.Width + 7) / 8, (i.Height + 7) / 8, 1);
@@ -447,7 +499,7 @@ namespace Axle::Passes {
         auto* environment = i.Targets->Get(RHI::RHIViewTarget::ReflectionEnvironment);
         auto* response = i.Targets->Get(RHI::RHIViewTarget::ReflectionResponse);
         if (!environment || !response) return false;
-        if (!ops.BeginPass("SSRApply") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
+        if (!recorder.BeginPass("SSRApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
             !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
             !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 1, 0, storage->GetSRV()) ||
             !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 2, 0, color->GetSRV()) ||
@@ -473,19 +525,19 @@ namespace Axle::Passes {
         nri::RenderingDesc rendering{};
         rendering.colors = &attachment;
         rendering.colorNum = 1;
-        ops.BeginRendering(rendering);
+        recorder.BeginRendering(rendering);
         commands.SetViewport({0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f});
         commands.SetScissor({0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height)});
         commands.SetPipeline(applyPipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
-        commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
         m_DescriptorPool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
-            ops.EndRendering();
+        if (!recorder.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            recorder.EndRendering();
             return false;
         }
         commands.Draw(3, 1, 0, 0);
-        ops.EndRendering();
+        recorder.EndRendering();
         return commands.IsRecording();
     }
 }

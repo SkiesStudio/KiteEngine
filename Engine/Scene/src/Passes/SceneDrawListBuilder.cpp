@@ -595,18 +595,17 @@ namespace Axle::Passes {
     bool SceneDrawListBuilder::RenderDrawItem(RHICommandBuffer& commands,
                                               const DrawItem& item,
                                               const ForwardDrawBindState& state,
-                                              const PassRecordOps& ops,
+                                              PassRecorder& recorder,
                                               uint32_t& ioDrawCallCount,
                                               uint32_t& ioRenderedEntityCount,
                                               uint64_t& ioStreamedTransformBytes) const {
-        if (!ops.BindDescriptor) return false;
         if (item.UseCustomShader) {
             const auto& generation = *item.CustomGeneration;
             const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
             const_cast<RHIDescriptorPool&>(m_CustomDescriptorPool).Bind(commands.GetNative());
             for (size_t i = 0; i < resource.Sets.size(); ++i) {
-                if (!ops.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
+                if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
             }
             commands.SetPipeline(item.PreparedPipeline);
             item.Mesh->Bind(commands);
@@ -625,9 +624,9 @@ namespace Axle::Passes {
             const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
             commands.SetPipeline(item.PreparedPipeline);
             commands.SetRootDescriptor(2, resource.Constants.GetCBV());
-            if (!ops.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS) ||
-                !ops.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
-                !ops.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
+            if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS) ||
+                !recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
+                !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
                 return false;
             }
             commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));

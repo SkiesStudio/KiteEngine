@@ -1,0 +1,212 @@
+#include "TransparentAndRefractionPass.hpp"
+#include "ForwardOpaquePass.hpp"
+#include "SceneDrawListBuilder.hpp"
+#include "SceneFrameState.hpp"
+#include "ShadowPass.hpp"
+#include <Axle/RHI/RHIDevice.hpp>
+#include <algorithm>
+
+namespace Axle::Passes {
+    using namespace Axle::RHI;
+
+    RenderPassResult TransparentAndRefractionPass::Configure(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return {RenderPassStatus::Disabled, "Transparent: disabled"};
+        }
+        if (!m_Frame->FrameState || !m_Frame->ForwardPass || !m_Frame->DrawListBuilder) {
+            return RenderPassResult::Failed("Transparent: missing dependencies");
+        }
+        if (!context.World || !context.Camera || !context.Settings || !context.View ||
+            !context.Graph || !context.Commands || !context.Commands->IsRecording()) {
+            return RenderPassResult::Failed("Transparent: incomplete active frame context");
+        }
+        return {};
+    }
+
+    void TransparentAndRefractionPass::Declare(RenderGraph& graph) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->FrameState) return;
+        const auto& b = *m_Frame;
+        const auto& fs = *b.FrameState;
+        using Layout = RHIResourceLayout;
+        using Access = RenderGraph::Access;
+        using Load = RenderGraph::Load;
+
+        if (fs.CopyRefraction) {
+            graph.AddPass("RefractionCopy", {
+                {b.SceneColor, Layout::CopySource},
+                {b.SceneDepth, Layout::CopySource},
+                {b.OpaqueColor, Layout::CopyDest, Access::Write},
+                {b.OpaqueDepth, Layout::CopyDest, Access::Write}});
+        }
+
+        std::vector<RenderGraph::Use> uses{{b.SceneColor, Layout::ColorAttachment, Access::Write, Load::Load}};
+        if (b.SceneDepthDSV) {
+            uses.push_back({b.SceneDepth, Layout::DepthStencilWrite, Access::Write, Load::Load});
+        }
+        if (fs.Shadows.SampledLocalAtlas) uses.push_back({fs.Shadows.LocalShadowAtlas, Layout::ShaderResource});
+        if (fs.Shadows.SampledCascadeAtlas) uses.push_back({fs.Shadows.CascadeAtlas, Layout::ShaderResource});
+        if (fs.CopyRefraction) {
+            uses.push_back({b.OpaqueColor, Layout::ShaderResource});
+            uses.push_back({b.OpaqueDepth, Layout::ShaderResource});
+        }
+        if (fs.UseFog) {
+            uses.push_back({b.FogIntegrated, Layout::ShaderResource});
+            uses.push_back({b.FogResolved, Layout::ShaderResource});
+        }
+        if (fs.UseDDGI) {
+            uses.push_back({b.DDGIOutput, Layout::ShaderResource});
+            uses.push_back({b.DDGIDistanceOutput, Layout::ShaderResource});
+        }
+        graph.AddPass("Transparent", std::move(uses));
+    }
+
+    RenderPassResult TransparentAndRefractionPass::Prepare(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->FrameState) {
+            return RenderPassResult::Failed("Transparent: missing frame binding");
+        }
+        m_Recorder.Reset(&context);
+        auto& b = *m_Frame;
+        auto& fs = *b.FrameState;
+        auto& graph = *context.Graph;
+
+        if (!fs.PrepareSceneQueues(graph)) {
+            return RenderPassResult::Failed(fs.QueuesPrepareError.empty()
+                ? "Transparent: scene queue preparation failed"
+                : fs.QueuesPrepareError);
+        }
+        if (!fs.DeclareForwardPassReads(graph, "Transparent")) {
+            return RenderPassResult::Failed("Transparent: forward resource declaration failed");
+        }
+        if (fs.UseFog && !fs.DrawList.TransparentQueue.empty()) {
+            auto& resources = fs.Device->GetResources();
+            nri::DescriptorSet* chosenSet = nullptr;
+            for (auto* candidate : b.ForwardPass->GetForwardFogSets()) {
+                if (!candidate) continue;
+                auto lease = resources.AcquireNative(candidate);
+                if (lease.IsLive() && !resources.IsInUse(lease)) {
+                    chosenSet = candidate;
+                    break;
+                }
+            }
+            if (!chosenSet) {
+                chosenSet = b.ForwardPass->GetDescriptorPool().AllocateDescriptorSet(b.ForwardPass->GetPipelineLayout(), 2);
+                if (chosenSet) b.ForwardPass->GetForwardFogSets().push_back(chosenSet);
+            }
+            if (!chosenSet ||
+                !graph.DeclareRead("Transparent", fs.TransparentFogCBV) ||
+                !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 0, 0, fs.FroxelIntegratedTex->GetSRV()) ||
+                !b.ForwardPass->GetDescriptorPool().UpdateTexture(chosenSet, 1, 0, fs.ResolvedFogMediaTex->GetSRV()) ||
+                !graph.DeclareRead("Transparent", chosenSet)) {
+                return RenderPassResult::Failed("Transparent: volumetric fog descriptor allocation/declaration failed");
+            }
+            fs.TransparentFogSet = chosenSet;
+        } else {
+            if (!graph.DeclareRead("Transparent", b.ForwardPass->GetForwardFogFallbackDescriptorSet()) ||
+                !graph.DeclareRead("Transparent", b.ForwardPass->GetDisabledFogConstantBuffer().GetCBV())) {
+                return RenderPassResult::Failed("Transparent: fallback fog declaration failed");
+            }
+        }
+        return {};
+    }
+
+    RenderPassResult TransparentAndRefractionPass::Record(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->FrameState || !context.Commands) {
+            return RenderPassResult::Failed("Transparent: missing frame inputs");
+        }
+        m_Recorder.SetContext(&context);
+        const auto& b = *m_Frame;
+        auto& fs = *b.FrameState;
+        fs.ObserveMaterialGenerationOnce();
+        auto& commands = *context.Commands;
+
+        if (fs.CopyRefraction) {
+            if (!m_Recorder.BeginPass("RefractionCopy") || !b.OpaqueSceneColor || !b.OpaqueSceneDepth ||
+                !b.SceneTargetTexture || !b.SceneDepthTexture) {
+                return RenderPassResult::Failed("RefractionCopy: recording failed");
+            }
+            commands.CopyTexture(*b.OpaqueSceneColor->GetNative(), nullptr, *b.SceneTargetTexture, nullptr);
+            commands.CopyTexture(*b.OpaqueSceneDepth->GetNative(), nullptr, *b.SceneDepthTexture, nullptr);
+        }
+
+        if (!m_Recorder.BeginPass("Transparent")) {
+            return RenderPassResult::Failed("Transparent: begin pass failed");
+        }
+
+        nri::Descriptor* activeFogCBV = (fs.UseFog && !fs.DrawList.TransparentQueue.empty())
+            ? fs.TransparentFogCBV
+            : b.ForwardPass->GetDisabledFogConstantBuffer().GetCBV();
+        nri::DescriptorSet* activeFogSet = (fs.UseFog && !fs.DrawList.TransparentQueue.empty())
+            ? fs.TransparentFogSet
+            : b.ForwardPass->GetForwardFogFallbackDescriptorSet();
+
+        nri::AttachmentDesc colorAttachment{};
+        colorAttachment.descriptor = b.SceneTargetRTV;
+        colorAttachment.loadOp = nri::LoadOp::LOAD;
+        colorAttachment.storeOp = nri::StoreOp::STORE;
+        nri::AttachmentDesc depthAttachment{};
+        nri::RenderingDesc renderingDesc{};
+        renderingDesc.colors = &colorAttachment;
+        renderingDesc.colorNum = 1;
+        if (b.SceneDepthDSV) {
+            depthAttachment.descriptor = b.SceneDepthDSV;
+            depthAttachment.loadOp = nri::LoadOp::LOAD;
+            depthAttachment.storeOp = nri::StoreOp::STORE;
+            renderingDesc.depth = depthAttachment;
+        }
+
+        m_Recorder.BeginRendering(renderingDesc);
+        commands.SetViewport({0.0f, 0.0f, static_cast<float>(b.Width), static_cast<float>(b.Height), 0.0f, 1.0f});
+        commands.SetScissor({0, 0, static_cast<nri::Dim_t>(b.Width), static_cast<nri::Dim_t>(b.Height)});
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, b.ForwardPass->GetPipelineLayout());
+        b.ForwardPass->GetDescriptorPool().Bind(commands.GetNative());
+        commands.SetRootDescriptor(0, b.ForwardPass->GetSceneConstantBuffer().GetCBV());
+        commands.SetRootDescriptor(1, b.ForwardPass->GetLightBuffer().GetCBV());
+        commands.SetRootDescriptor(3, fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV());
+        commands.SetRootDescriptor(4, fs.ShadowsPass->GetLocalShadows().GetConstantsCBV());
+        commands.SetRootDescriptor(5, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV());
+        commands.SetRootDescriptor(6, activeFogCBV);
+        commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
+
+        if (!fs.DrawList.TransparentQueue.empty()) {
+            std::sort(fs.DrawList.TransparentQueue.begin(), fs.DrawList.TransparentQueue.end(),
+                [](const DrawItem& a, const DrawItem& rhs) {
+                    return a.RenderQueue == rhs.RenderQueue ? a.DistanceSq > rhs.DistanceSq : a.RenderQueue < rhs.RenderQueue;
+                });
+            const ForwardDrawBindState drawBindState{
+                &b.ForwardPass->GetPipelineLayout(),
+                &b.ForwardPass->GetDescriptorPool(),
+                b.ForwardPass->GetSceneConstantBuffer().GetCBV(),
+                b.ForwardPass->GetLightBuffer().GetCBV(),
+                fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV(),
+                fs.ShadowsPass->GetLocalShadows().GetConstantsCBV(),
+                fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV(),
+                activeFogCBV,
+                fs.ActiveForwardDDGICBV,
+                b.ForwardPass->GetForwardOcclusionDescriptorSet(),
+                activeFogSet};
+
+            uint32_t localDraws = 0, localEntities = 0;
+            uint64_t localBytes = 0;
+            uint32_t& drawRef = fs.DrawCallCount ? *fs.DrawCallCount : localDraws;
+            uint32_t& entityRef = fs.RenderedEntityCount ? *fs.RenderedEntityCount : localEntities;
+            uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
+
+            for (const auto& item : fs.DrawList.TransparentQueue) {
+                if (!b.DrawListBuilder->RenderDrawItem(commands, item, drawBindState, m_Recorder,
+                                                       drawRef, entityRef, byteRef)) {
+                    m_Recorder.EndRendering();
+                    return RenderPassResult::Failed("Transparent: draw recording failed");
+                }
+            }
+        }
+
+        m_Recorder.EndRendering();
+        return {};
+    }
+
+    void TransparentAndRefractionPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
+        m_Frame.reset();
+    }
+}

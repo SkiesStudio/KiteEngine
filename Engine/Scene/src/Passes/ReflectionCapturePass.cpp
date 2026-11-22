@@ -94,7 +94,7 @@ namespace Axle::Passes {
 
     void ReflectionCapturePass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_OrientationPipeline = nullptr;
         m_OrientationPipelineLayout.Shutdown();
         m_OrientationTextureSet = nullptr;
@@ -180,9 +180,9 @@ namespace Axle::Passes {
         if (!m_Frame.has_value() || !m_Frame->Enabled) {
             return RenderPassResult::Failed("ReflectionCapturePass: missing frame binding");
         }
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset(&context);
         if (m_Frame->FlipHorizontal &&
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "CaptureOrient", sizeof(RHICubemapCaptureConstants))) {
+            !m_Recorder.PrepareUniform("CaptureOrient", sizeof(RHICubemapCaptureConstants))) {
             return RenderPassResult::Failed("ReflectionCapturePass: failed to prepare uniform");
         }
         return {};
@@ -192,19 +192,19 @@ namespace Axle::Passes {
         if (!context.Commands || !m_Frame.has_value()) {
             return RenderPassResult::Failed("ReflectionCapturePass: missing frame inputs");
         }
+        m_Recorder.SetContext(&context);
         uint32_t localDispatch = 0;
         uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
         const ReflectionCaptureInputs inputs{
             m_Frame->SourceFace, m_Frame->OrientedFace, m_Frame->Cubemap,
             m_Frame->FaceIndex, m_Frame->Resolution, m_Frame->FlipHorizontal, dispatchRef};
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
-        return RecordOrientAndCopy(*context.Commands, inputs, ops)
+        return RecordOrientAndCopy(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("ReflectionCapturePass: recording failed");
     }
 
     void ReflectionCapturePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_Frame.reset();
     }
 
@@ -227,7 +227,7 @@ namespace Axle::Passes {
 
     bool ReflectionCapturePass::RecordOrientAndCopy(RHICommandBuffer& commands,
                                                     const ReflectionCaptureInputs& i,
-                                                    const PassRecordOps& ops) {
+                                                    PassRecorder& recorder) {
         if (!i.SourceFace || !i.SourceFace->IsValid() ||
             !i.Cubemap || !i.Cubemap->IsValid() ||
             i.Resolution == 0 || i.FaceIndex >= 6) {
@@ -240,13 +240,13 @@ namespace Axle::Passes {
             if (!IsInitialized() || !i.OrientedFace || !i.OrientedFace->IsValid()) {
                 return false;
             }
-            if (!ops.BeginPass("CaptureOrient")) {
+            if (!recorder.BeginPass("CaptureOrient")) {
                 return false;
             }
 
             RHICubemapCaptureConstants constants{};
             constants.Params = glm::uvec4(i.Resolution, 1u, i.FaceIndex, 0u);
-            if (!ops.Uniform().UpdateData(&constants, sizeof(constants))) {
+            if (!recorder.Uniform().UpdateData(&constants, sizeof(constants))) {
                 return false;
             }
 
@@ -257,10 +257,10 @@ namespace Axle::Passes {
 
             commands.SetPipeline(m_OrientationPipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_OrientationPipelineLayout);
-            commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+            commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             m_OrientationDescriptorPool.Bind(commands.GetNative());
-            if (!ops.BindDescriptor(0, m_OrientationTextureSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, m_OrientationStorageSet, nri::BindPoint::COMPUTE)) {
+            if (!recorder.BindDescriptor(0, m_OrientationTextureSet, nri::BindPoint::COMPUTE) ||
+                !recorder.BindDescriptor(1, m_OrientationStorageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             const uint32_t groups = (i.Resolution + 7u) / 8u;
@@ -269,7 +269,7 @@ namespace Axle::Passes {
             copySource = i.OrientedFace;
         }
 
-        if (!ops.BeginPass("CaptureCopy")) {
+        if (!recorder.BeginPass("CaptureCopy")) {
             return false;
         }
 

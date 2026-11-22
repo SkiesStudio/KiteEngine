@@ -1,7 +1,6 @@
 #pragma once
 
 #include "HiZGenerationPass.hpp"
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
@@ -25,6 +24,7 @@ namespace Axle {
 }
 
 namespace Axle::Passes {
+    class EnvironmentCoordinator;
     struct ScreenSpaceReflectionResources {
         RenderGraph::Resource SceneColor, Input, SceneDepth, Depth, SceneNormal, Storage;
         std::vector<RenderGraph::Resource> HiZ;
@@ -54,7 +54,10 @@ namespace Axle::Passes {
 
     struct ScreenSpaceReflectionFrameBinding {
         bool Enabled = false;
+        bool EnableHiZVisualization = false;
+        uint32_t HiZVisualizeLevel = 0;
         ScreenSpaceReflectionResources Resources;
+        HiZVisualizationResources HiZVisResources;
         const PerspectiveCamera* Camera = nullptr;
         const SceneRenderSettings* Settings = nullptr;
         std::shared_ptr<RHI::RHIViewTargets> Targets;
@@ -71,6 +74,7 @@ namespace Axle::Passes {
         RHI::RHITexture* OpaqueDepth = nullptr;
         RHI::RHITexture* OpaqueNormal = nullptr;
         RHI::RHITexture* StorageTarget = nullptr;
+        const EnvironmentCoordinator* EnvCoordinator = nullptr;
         std::optional<RenderReflectionProbe> ActiveReflectionProbe;
     };
 
@@ -101,7 +105,7 @@ namespace Axle::Passes {
         void Declare(RenderGraph& graph, const ScreenSpaceReflectionResources& resources) const;
         bool Record(RHI::RHICommandBuffer& commands,
                     const ScreenSpaceReflectionRecordInputs& inputs,
-                    const PassRecordOps& ops);
+                    PassRecorder& recorder);
 
     private:
         bool CompileShaders(const RHI::RHIDevice& device);
@@ -129,6 +133,6 @@ namespace Axle::Passes {
         bool m_Initialized = false;
 
         std::optional<ScreenSpaceReflectionFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 }

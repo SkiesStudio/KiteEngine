@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
@@ -24,6 +23,7 @@
 #include <vector>
 
 namespace Axle::Passes {
+    struct SceneFrameState;
     struct PostProcessResources {
         RenderGraph::Resource SceneColor, SceneDepth, Output, HDR, FXAA;
         RenderGraph::Resource BloomInput, ExposureInput, ExposureHistogram, ExposureOutput;
@@ -89,6 +89,7 @@ namespace Axle::Passes {
         nri::Texture* TAADepthTarget = nullptr;
         uint32_t* DispatchCount = nullptr;
         uint32_t* DrawCallCount = nullptr;
+        SceneFrameState* FrameState = nullptr;
     };
 
     class PostProcessPass final : public IRenderPass {
@@ -188,7 +189,7 @@ namespace Axle::Passes {
         static void Declare(RenderGraph& graph, const PostProcessResources& resources);
         bool Record(RHI::RHICommandBuffer& commands,
                     const PostProcessRecordInputs& inputs,
-                    const PassRecordOps& ops);
+                    PassRecorder& recorder);
 
     private:
         bool InitToneMapping(const RHI::RHIDevice& device);
@@ -269,6 +270,6 @@ namespace Axle::Passes {
 
         bool m_Initialized = false;
         std::optional<PostProcessFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 }

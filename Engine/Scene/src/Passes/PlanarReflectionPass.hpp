@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
@@ -111,7 +110,7 @@ namespace Axle::Passes {
         void Declare(RenderGraph& graph, const PlanarReflectionResources& resources) const;
         bool Record(RHI::RHICommandBuffer& commands,
                     const PlanarReflectionRecordInputs& inputs,
-                    const PassRecordOps& ops);
+                    PassRecorder& recorder);
         bool RecordScratchResample(RHI::RHICommandBuffer& cmd,
                                    RHI::RHITexture& srcColor,
                                    RHI::RHITexture& dstCandidate,
@@ -136,6 +135,6 @@ namespace Axle::Passes {
         bool m_Initialized = false;
 
         std::optional<PlanarReflectionFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 }

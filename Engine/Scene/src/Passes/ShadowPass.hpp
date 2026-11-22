@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
+#include "PassShaderUtils.hpp"
 #include <Axle/MaterialTextureCache.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/RHICascadedShadows.hpp>
@@ -64,7 +64,7 @@ namespace Axle::Passes {
                                std::string* outDiagnostic = nullptr);
         ShadowResources DeclareShadowAtlases(RenderGraph& graph);
         bool Record(RHI::RHICommandBuffer& commands,
-                    const PassRecordOps& ops,
+                    PassRecorder& recorder,
                     uint32_t& ioDrawCallCount,
                     std::string* outDiagnostic = nullptr);
         void OnSubmitted();
@@ -74,6 +74,7 @@ namespace Axle::Passes {
         RHILocalShadows m_LocalShadows;
         ShadowResources m_FrameResources{};
         std::optional<ShadowFrameBinding> m_Frame;
+        PassRecorder m_Recorder;
         bool m_Initialized = false;
     };
 }

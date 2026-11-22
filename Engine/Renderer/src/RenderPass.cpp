@@ -10,15 +10,22 @@ namespace Axle {
 
     void RenderPassScheduler::Clear() {
         m_Passes.clear();
+        m_OwnedPasses.clear();
         m_Disabled.clear();
         m_Diagnostic.clear();
     }
 
     void RenderPassScheduler::Add(std::unique_ptr<IRenderPass> pass) {
         if (pass) {
-            m_Passes.push_back(std::move(pass));
+            m_Passes.push_back(pass.get());
+            m_OwnedPasses.push_back(std::move(pass));
             m_Disabled.push_back(false);
         }
+    }
+
+    void RenderPassScheduler::AddBorrowed(IRenderPass& pass) {
+        m_Passes.push_back(&pass);
+        m_Disabled.push_back(false);
     }
 
     std::vector<std::string> RenderPassScheduler::GetPassNames() const {
@@ -75,6 +82,7 @@ namespace Axle {
         auto finish = [&](RenderPassScheduler*) {
             Finalize(context, result);
             m_Passes.clear();
+            m_OwnedPasses.clear();
             m_Disabled.clear();
         };
         std::unique_ptr<RenderPassScheduler, decltype(finish)> cleanup(this, finish);

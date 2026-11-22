@@ -1,0 +1,133 @@
+#pragma once
+
+#include "DDGIPass.hpp"
+#include "SceneDrawListBuilder.hpp"
+#include "ShadowPass.hpp"
+#include <Axle/FroxelShaderConstants.hpp>
+#include <Axle/GIService.hpp>
+#include <Axle/LightingService.hpp>
+#include <Axle/ReflectionService.hpp>
+#include <Axle/RenderParticleData.hpp>
+#include <Axle/ScenePassConstants.hpp>
+#include <Axle/RHI/RHITexture.hpp>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Axle {
+    class CustomProgramCache;
+    class MaterialTextureCache;
+    class PerspectiveCamera;
+    class RenderGraph;
+    class RenderWorld;
+    class RHIParticleRenderer;
+    class ViewContext;
+    struct GIFrame;
+    struct SceneRenderSettings;
+    struct TemporalHistorySelection;
+    namespace RHI {
+        class RHIDevice;
+        class RHIViewTargets;
+    }
+}
+
+namespace Axle::Passes {
+    class EnvironmentCoordinator;
+    class ForwardOpaquePass;
+    class SkyboxAndResolvePass;
+
+    struct PreparedParticleEntry {
+        std::shared_ptr<const RenderParticleData> Batch;
+        EffectiveParticleRenderSettings Material;
+        std::shared_ptr<RHI::RHITexture> Texture;
+        std::shared_ptr<RHI::RHITexture> Normal;
+    };
+
+    struct SceneFrameState {
+        SceneDrawList DrawList;
+        bool QueuesPrepared = false;
+        bool QueuesPrepareSucceeded = false;
+        std::string QueuesPrepareError;
+        bool MaterialGenerationObserved = false;
+
+        ShadowResources Shadows{};
+        LightingFrame Lighting{};
+        RHI::RHISceneConstants SceneConstants{};
+        ReflectionPublication ReflectionPub{};
+        DDGIPlan DDGIPlanData{};
+        std::vector<PreparedParticleEntry> PreparedParticles;
+
+        const RenderWorld* World = nullptr;
+        const PerspectiveCamera* Camera = nullptr;
+        const SceneRenderSettings* Settings = nullptr;
+        RHI::RHIDevice* Device = nullptr;
+        ViewContext* ViewCtx = nullptr;
+        std::shared_ptr<RHI::RHIViewTargets> ViewTargets;
+        MaterialTextureCache* MaterialTextures = nullptr;
+        CustomProgramCache* ProgramCache = nullptr;
+        SceneDrawListBuilder* DrawListBuilder = nullptr;
+        ForwardOpaquePass* ForwardPass = nullptr;
+        SkyboxAndResolvePass* SkyboxPass = nullptr;
+        ShadowPass* ShadowsPass = nullptr;
+        EnvironmentCoordinator* EnvCoordinator = nullptr;
+        GIFrame* LastGIFrame = nullptr;
+        TemporalHistorySelection* TemporalSelection = nullptr;
+
+        uint64_t DDGIHash = 0;
+        uint64_t DDGIStartMatGen = 0;
+        bool DDGIResetSeed = false;
+        GIFrame CurrentGIFrame{};
+
+        RHI::RHITexture* OpaqueSceneColor = nullptr;
+        RHI::RHITexture* OpaqueSceneDepth = nullptr;
+        RHI::RHITexture* FroxelIntegratedTex = nullptr;
+        RHI::RHITexture* ResolvedFogMediaTex = nullptr;
+        RHI::RHITexture* DDGIIrradTex = nullptr;
+        RHI::RHITexture* DDGIDistTex = nullptr;
+
+        nri::Descriptor* ActiveForwardDDGICBV = nullptr;
+        nri::Descriptor* TransparentFogCBV = nullptr;
+        nri::Descriptor* AdditiveFogCBV = nullptr;
+        nri::DescriptorSet* TransparentFogSet = nullptr;
+        RHIVolumetricFogConstants ActiveFogConstants{};
+
+        CaptureFeedbackFilter FeedbackFilter{};
+        bool CaptureActive = false;
+        bool PlanarActive = false;
+        bool ReverseWinding = false;
+        bool CaptureLinearHdr = false;
+        bool AllowCaptureTransparent = true;
+        bool CopyRefraction = false;
+        bool UseSSR = false;
+        bool UsePlanarResolve = false;
+        bool UseSSS = false;
+        bool UseFog = false;
+        bool UseGTAO = false;
+        bool UseDDGI = false;
+        bool UseTAA = false;
+
+        nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint8_t SampleCount = 1;
+        uint32_t Width = 1;
+        uint32_t Height = 1;
+        float JitterX = 0.0f;
+        float JitterY = 0.0f;
+
+        uint32_t* DrawCallCount = nullptr;
+        uint32_t* RenderedEntityCount = nullptr;
+        uint64_t* StreamedTransformBytes = nullptr;
+        uint32_t DispatchCount = 0;
+
+        BuiltinMaterialBindContext BuildBuiltinBindContext() const;
+        SceneDrawPrepareContext BuildDrawPrepareContext() const;
+        bool PrepareSceneQueues(RenderGraph& graph);
+        bool DeclareForwardPassReads(RenderGraph& graph, const char* passName) const;
+        bool PrepareDDGI(RenderGraph& graph,
+                         DDGIPass& ddgiPass,
+                         DDGICaptureRecordInputs& outCaptureInputs,
+                         DDGIGraphBindingInputs& outGraphBindings);
+        void ObserveMaterialGenerationOnce();
+    };
+}

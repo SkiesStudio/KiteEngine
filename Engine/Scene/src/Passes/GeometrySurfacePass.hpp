@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include "SceneDrawListBuilder.hpp"
 #include <Axle/RenderGraph.hpp>
@@ -23,6 +22,7 @@
 #include <string_view>
 
 namespace Axle::Passes {
+    struct SceneFrameState;
     enum class GeometrySurfaceMode : uint8_t {
         SurfaceNormals = 0,
         MotionVectors,
@@ -121,15 +121,47 @@ namespace Axle::Passes {
         nri::DescriptorSet* DefaultDescriptorSet = nullptr;
         nri::Descriptor* SceneConstantCBV = nullptr;
         uint32_t* DrawCallCount = nullptr;
+        SceneFrameState* FrameState = nullptr;
     };
 
     class GeometrySurfacePass final : public IRenderPass {
     public:
+        class StagePass final : public IRenderPass {
+        public:
+            StagePass(GeometrySurfacePass& owner, GeometrySurfaceMode mode)
+                : m_Owner(&owner), m_Mode(mode) {}
+            const char* GetName() const override {
+                switch (m_Mode) {
+                    case GeometrySurfaceMode::SurfaceNormals: return "SurfaceNormals";
+                    case GeometrySurfaceMode::MotionVectors: return "MotionVectors";
+                    case GeometrySurfaceMode::ReactiveMask: return "ReactiveMask";
+                }
+                return "GeometrySurfaceStage";
+            }
+            void SetFrameInputs(const GeometrySurfaceFrameBinding& binding) { m_Binding = binding; }
+            void ClearFrameInputs() { m_Binding.reset(); }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            GeometrySurfacePass* m_Owner = nullptr;
+            GeometrySurfaceMode m_Mode = GeometrySurfaceMode::SurfaceNormals;
+            std::optional<GeometrySurfaceFrameBinding> m_Binding;
+            PassRecorder m_Recorder;
+        };
+
         GeometrySurfacePass() = default;
         ~GeometrySurfacePass() override { Shutdown(); }
 
         GeometrySurfacePass(const GeometrySurfacePass&) = delete;
         GeometrySurfacePass& operator=(const GeometrySurfacePass&) = delete;
+
+        StagePass& SurfaceNormalStage() { return m_SurfaceNormalStage; }
+        StagePass& MotionVectorsStage() { return m_MotionVectorsStage; }
+        StagePass& ReactiveMaskStage() { return m_ReactiveMaskStage; }
 
         bool Init(const RHI::RHIDevice& device,
                   const RHI::RHIPipelineLayout& forwardPipelineLayout,
@@ -175,7 +207,7 @@ namespace Axle::Passes {
         bool RecordSurfaceNormal(RHI::RHICommandBuffer& commands,
                                  ViewContext& viewCtx,
                                  const SurfaceNormalRecordInputs& inputs,
-                                 const PassRecordOps& ops);
+                                 PassRecorder& recorder);
 
         static void DeclareMotionVectors(RenderGraph& graph,
                                          RenderGraph::Resource sceneDepth,
@@ -191,7 +223,7 @@ namespace Axle::Passes {
         bool RecordMotionVectors(RHI::RHICommandBuffer& commands,
                                  const ViewContext& viewCtx,
                                  const MotionVectorsRecordInputs& inputs,
-                                 const PassRecordOps& ops);
+                                 PassRecorder& recorder);
 
         static void DeclareReactiveMask(RenderGraph& graph,
                                         RenderGraph::Resource sceneDepth,
@@ -205,12 +237,22 @@ namespace Axle::Passes {
                                  RHI::RHIBuffer*& outPassUniform) const;
         bool RecordReactiveMask(RHI::RHICommandBuffer& commands,
                                 const ReactiveMaskRecordInputs& inputs,
-                                const PassRecordOps& ops);
+                                PassRecorder& recorder);
 
         RHI::RHIBuffer& GetDefaultVelocityMaterialBuffer() { return m_DefaultVelocityMaterialBuffer; }
         RHI::RHIBuffer& GetDefaultReactiveMaterialBuffer() { return m_DefaultReactiveMaterialBuffer; }
 
     private:
+        RenderPassResult ConfigureBinding(const RenderPassContext& context,
+                                          const std::optional<GeometrySurfaceFrameBinding>& binding) const;
+        void DeclareBinding(RenderGraph& graph, const std::optional<GeometrySurfaceFrameBinding>& binding) const;
+        RenderPassResult PrepareBinding(const RenderPassContext& context,
+                                        std::optional<GeometrySurfaceFrameBinding>& binding,
+                                        PassRecorder& recorder) const;
+        RenderPassResult RecordBinding(const RenderPassContext& context,
+                                       const std::optional<GeometrySurfaceFrameBinding>& binding,
+                                       PassRecorder& recorder);
+
         bool CompileShaders(const RHI::RHIDevice& device);
         bool CreateVelocityPipelineLayout();
         bool CreateVelocityPipeline();
@@ -232,6 +274,9 @@ namespace Axle::Passes {
 
         bool m_Initialized = false;
         std::optional<GeometrySurfaceFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
+        StagePass m_SurfaceNormalStage{*this, GeometrySurfaceMode::SurfaceNormals};
+        StagePass m_MotionVectorsStage{*this, GeometrySurfaceMode::MotionVectors};
+        StagePass m_ReactiveMaskStage{*this, GeometrySurfaceMode::ReactiveMask};
     };
 }

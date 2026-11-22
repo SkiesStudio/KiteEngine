@@ -41,7 +41,7 @@ namespace Axle::Passes {
 
     void PlanarReflectionPass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_PipelineSDR = nullptr;
         m_PipelineHDR = nullptr;
         m_PipelineLayout.Shutdown();
@@ -137,9 +137,9 @@ namespace Axle::Passes {
         if (!m_Frame.has_value() || !m_Frame->Enabled) {
             return RenderPassResult::Failed("PlanarReflectionPass: missing frame binding");
         }
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset(&context);
         if (!GetOrCreatePlanarApplyPipeline(m_Frame->SceneTargetFormat) ||
-            !PrepareStandaloneUniform(context, m_StandaloneOps, "PlanarResolve", sizeof(RHIPlanarReflectionConstants))) {
+            !m_Recorder.PrepareUniform("PlanarResolve", sizeof(RHIPlanarReflectionConstants))) {
             return RenderPassResult::Failed("PlanarReflectionPass: failed to prepare uniform");
         }
         return {};
@@ -149,6 +149,7 @@ namespace Axle::Passes {
         if (!context.Commands || !m_Frame.has_value() || !m_Frame->Camera || !m_Frame->Settings) {
             return RenderPassResult::Failed("PlanarReflectionPass: missing frame inputs");
         }
+        m_Recorder.SetContext(&context);
         uint32_t localDrawCalls = 0;
         uint32_t& drawCallRef = m_Frame->DrawCallCount ? *m_Frame->DrawCallCount : localDrawCalls;
         const PlanarReflectionRecordInputs inputs{
@@ -157,14 +158,14 @@ namespace Axle::Passes {
             m_Frame->SceneTargetRTV, m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height,
             m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy,
             m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal, drawCallRef};
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
-        return Record(*context.Commands, inputs, ops)
+        return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("PlanarReflectionPass: recording failed");
     }
 
     void PlanarReflectionPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
         m_Frame.reset();
     }
 
@@ -203,7 +204,7 @@ namespace Axle::Passes {
 
     bool PlanarReflectionPass::Record(RHICommandBuffer& commands,
                                       const PlanarReflectionRecordInputs& i,
-                                      const PassRecordOps& ops) {
+                                      PassRecorder& recorder) {
         auto* color = i.OpaqueColor;
         auto* depth = i.OpaqueDepth;
         auto* normal = i.OpaqueNormal;
@@ -220,7 +221,7 @@ namespace Axle::Passes {
         }
 
         if (i.NeedsColorCopy || i.NeedsDepthCopy) {
-            if (!ops.BeginPass("PlanarCopy")) {
+            if (!recorder.BeginPass("PlanarCopy")) {
                 return false;
             }
             if (i.NeedsColorCopy) {
@@ -274,10 +275,10 @@ namespace Axle::Passes {
             static_cast<float>(planarColor->GetWidth()),
             static_cast<float>(planarColor->GetHeight()));
 
-        if (!ops.BeginPass("PlanarResolve")) {
+        if (!recorder.BeginPass("PlanarResolve")) {
             return false;
         }
-        if (!ops.Uniform().UpdateData(&constants, sizeof(constants))) {
+        if (!recorder.Uniform().UpdateData(&constants, sizeof(constants))) {
             return false;
         }
 
@@ -300,22 +301,22 @@ namespace Axle::Passes {
         applyDesc.colors = &applyColorAttachment;
         applyDesc.colorNum = 1;
 
-        ops.BeginRendering(applyDesc);
+        recorder.BeginRendering(applyDesc);
         commands.SetViewport({0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f});
         commands.SetScissor({0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height)});
         commands.SetPipeline(applyPipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-        commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
         m_DescriptorPool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
-            ops.EndRendering();
+        if (!recorder.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            recorder.EndRendering();
             return false;
         }
         commands.Draw(3, 1, 0, 0);
         ++i.DrawCallCount;
-        ops.EndRendering();
+        recorder.EndRendering();
 
-        return ops.BeginPass("PlanarRelease");
+        return recorder.BeginPass("PlanarRelease");
     }
 
     bool PlanarReflectionPass::RecordScratchResample(RHICommandBuffer& cmd,

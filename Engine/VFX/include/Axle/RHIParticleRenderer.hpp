@@ -168,7 +168,7 @@ namespace Axle {
         void BeginPreparation() { m_DrawResourceCursor = 0; m_PreparedReactiveDraws.clear(); }
         bool PrepareInputs(RenderGraph&, std::string_view pass, const ParticlePool&,
             nri::Descriptor* texture, nri::Descriptor* normal, nri::Descriptor* depth,
-            std::string_view reactivePass = {});
+            std::string_view reactivePass = {}, bool* outAllocationFailed = nullptr);
         bool RenderPreparedReactive(RHI::RHICommandBuffer& cmd,
                                     nri::Format depthFormat = nri::Format::D32_SFLOAT,
                                     uint8_t sampleCount = 1);

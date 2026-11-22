@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
@@ -89,7 +88,7 @@ namespace Axle::Passes {
         static void Declare(RenderGraph& graph, const SubsurfaceResources& resources);
         bool Record(RHI::RHICommandBuffer& commands,
                     const SubsurfaceRecordInputs& inputs,
-                    const PassRecordOps& ops);
+                    PassRecorder& recorder);
 
     private:
         bool CompileShaders(const RHI::RHIDevice& device);
@@ -110,6 +109,6 @@ namespace Axle::Passes {
         bool m_Initialized = false;
 
         std::optional<SubsurfaceFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 }

@@ -44,7 +44,7 @@ namespace Axle::Passes {
 
     void HiZGenerationPass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_Pipeline = nullptr;
         m_VisualizePipelineSDR = nullptr;
         m_VisualizePipelineHDR = nullptr;
@@ -194,17 +194,17 @@ namespace Axle::Passes {
 
     RenderPassResult HiZGenerationPass::Prepare(const RenderPassContext& context) {
         if (!m_Frame.has_value()) return RenderPassResult::Failed("HiZGenerationPass: missing frame binding");
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset(&context);
         if (m_Frame->EnableGeneration) {
             for (uint32_t level = 0; level < m_Frame->Resources.Levels.size(); ++level) {
-                if (!PrepareStandaloneUniform(context, m_StandaloneOps, "HiZ" + std::to_string(level), sizeof(RHIHiZConstants))) {
+                if (!m_Recorder.PrepareUniform("HiZ" + std::to_string(level), sizeof(RHIHiZConstants))) {
                     return RenderPassResult::Failed("HiZGenerationPass: failed to prepare uniform");
                 }
             }
         }
         if (m_Frame->EnableVisualization) {
             if (!GetOrCreateVisualizePipeline(m_Frame->VisualizeInputs.SceneTargetFormat) ||
-                !PrepareStandaloneUniform(context, m_StandaloneOps, "HiZVisualize", sizeof(RHIHiZConstants))) {
+                !m_Recorder.PrepareUniform("HiZVisualize", sizeof(RHIHiZConstants))) {
                 return RenderPassResult::Failed("HiZGenerationPass: failed to prepare visualize state");
             }
         }
@@ -215,16 +215,16 @@ namespace Axle::Passes {
         if (!context.Commands || !m_Frame.has_value()) {
             return RenderPassResult::Failed("HiZGenerationPass: missing command buffer or frame binding");
         }
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
+        m_Recorder.SetContext(&context);
         if (m_Frame->EnableGeneration) {
             uint32_t localDispatch = 0;
             uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
-            if (!Record(*context.Commands, {m_Frame->DepthSource, m_Frame->Targets, dispatchRef}, ops)) {
+            if (!Record(*context.Commands, {m_Frame->DepthSource, m_Frame->Targets, dispatchRef}, m_Recorder)) {
                 return RenderPassResult::Failed("HiZGenerationPass: compute recording failed");
             }
         }
         if (m_Frame->EnableVisualization) {
-            if (!RecordVisualization(*context.Commands, m_Frame->VisualizeInputs, ops)) {
+            if (!RecordVisualization(*context.Commands, m_Frame->VisualizeInputs, m_Recorder)) {
                 return RenderPassResult::Failed("HiZGenerationPass: visualization recording failed");
             }
         }
@@ -232,7 +232,8 @@ namespace Axle::Passes {
     }
 
     void HiZGenerationPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
         m_Frame.reset();
     }
 
@@ -252,14 +253,14 @@ namespace Axle::Passes {
 
     bool HiZGenerationPass::Record(RHICommandBuffer& commands,
                                    const HiZRecordInputs& i,
-                                   const PassRecordOps& ops) {
+                                   PassRecorder& recorder) {
         const uint32_t levelCount = i.Targets ? i.Targets->GetHiZLevelCount() : 0;
         if (!IsInitialized() || !i.DepthSource || !i.DepthSource->IsValid() ||
             levelCount == 0 || levelCount > m_TextureSets.size()) {
             return false;
         }
         for (uint32_t level = 0; level < levelCount; ++level) {
-            if (!ops.BeginPass("HiZ" + std::to_string(level))) return false;
+            if (!recorder.BeginPass("HiZ" + std::to_string(level))) return false;
             auto* source = level == 0 ? i.DepthSource : i.Targets->GetHiZ(level - 1);
             auto* destination = i.Targets->GetHiZ(level);
             if (!source || !destination || !source->IsValid() || !destination->IsValid()) return false;
@@ -274,7 +275,7 @@ namespace Axle::Passes {
                 1.0f / static_cast<float>(destination->GetHeight()));
             constants.Params.x = level == 0 ? 1.0f : 0.0f;
             constants.Params.y = static_cast<float>(level);
-            if (!ops.Uniform().UpdateData(&constants, sizeof(constants))) return false;
+            if (!recorder.Uniform().UpdateData(&constants, sizeof(constants))) return false;
             auto* textureSet = m_TextureSets[level];
             auto* storageSet = m_StorageSets[level];
             if (!textureSet || !storageSet ||
@@ -285,10 +286,10 @@ namespace Axle::Passes {
             }
             commands.SetPipeline(m_Pipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
-            commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
+            commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             m_DescriptorPool.Bind(commands.GetNative());
-            if (!ops.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
+            if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
+                !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             commands.Dispatch((destination->GetWidth() + 7) / 8,
@@ -306,7 +307,7 @@ namespace Axle::Passes {
 
     bool HiZGenerationPass::RecordVisualization(RHICommandBuffer& commands,
                                                 const HiZVisualizationInputs& i,
-                                                const PassRecordOps& ops) {
+                                                PassRecorder& recorder) {
         auto* hiz = i.Targets ? i.Targets->GetHiZ(i.Level) : nullptr;
         if (!m_Initialized || !hiz || !hiz->IsValid() || !i.SceneTargetRTV ||
             i.Width == 0 || i.Height == 0 || !m_VisualizeTextureSet) {
@@ -314,14 +315,14 @@ namespace Axle::Passes {
         }
         nri::Pipeline* pipeline = GetOrCreateVisualizePipeline(i.SceneTargetFormat);
         if (!pipeline) return false;
-        if (!ops.BeginPass("HiZVisualize")) return false;
+        if (!recorder.BeginPass("HiZVisualize")) return false;
         RHIHiZConstants constants{};
         constants.SourceSize = glm::vec4(static_cast<float>(hiz->GetWidth()), static_cast<float>(hiz->GetHeight()),
             1.0f / static_cast<float>(hiz->GetWidth()), 1.0f / static_cast<float>(hiz->GetHeight()));
         constants.DestinationSize = glm::vec4(static_cast<float>(i.Width), static_cast<float>(i.Height),
             1.0f / static_cast<float>(i.Width), 1.0f / static_cast<float>(i.Height));
         constants.Params = glm::vec4(0.0f, static_cast<float>(i.Level), 1.0f, 0.0f);
-        if (!ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
+        if (!recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
             !m_DescriptorPool.UpdateTexture(m_VisualizeTextureSet, 0, 0, hiz->GetSRV())) {
             return false;
         }
@@ -333,19 +334,19 @@ namespace Axle::Passes {
         nri::RenderingDesc rendering{};
         rendering.colors = &attachment;
         rendering.colorNum = 1;
-        ops.BeginRendering(rendering);
+        recorder.BeginRendering(rendering);
         commands.SetViewport({0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f});
         commands.SetScissor({0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height)});
         commands.SetPipeline(pipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VisualizePipelineLayout);
-        commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
         m_DescriptorPool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, m_VisualizeTextureSet, nri::BindPoint::GRAPHICS)) {
-            ops.EndRendering();
+        if (!recorder.BindDescriptor(0, m_VisualizeTextureSet, nri::BindPoint::GRAPHICS)) {
+            recorder.EndRendering();
             return false;
         }
         commands.Draw(3, 1, 0, 0);
-        ops.EndRendering();
+        recorder.EndRendering();
         return commands.IsRecording();
     }
 }

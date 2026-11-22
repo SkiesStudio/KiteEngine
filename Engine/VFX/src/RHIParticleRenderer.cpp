@@ -96,7 +96,7 @@ namespace Axle {
         while (capacity < instanceCount) capacity = std::min(capacity * 2, MAX_PARTICLES_PER_BATCH);
         const uint64_t bytes = static_cast<uint64_t>(capacity) * sizeof(ParticleInstanceVertex);
         if (m_DrawResourceCursor < m_DrawResources.size()) {
-            auto *resource = m_DrawResources[m_DrawResourceCursor++].get();
+            auto *resource = m_DrawResources[m_DrawResourceCursor].get();
             if (!resource->Instances.IsValid() ||
                 resource->Instances.GetSize() < static_cast<uint64_t>(instanceCount) * sizeof(ParticleInstanceVertex)) {
                 RHI::RHIBuffer replacement;
@@ -106,6 +106,7 @@ namespace Axle {
                 // Keep the previous valid buffer on failure, so the next frame can retry.
                 resource->Instances = std::move(replacement);
             }
+            ++m_DrawResourceCursor;
             return resource;
         }
 
@@ -497,7 +498,9 @@ namespace Axle {
     }
 
     bool RHIParticleRenderer::PrepareInputs(RenderGraph& graph, std::string_view pass, const ParticlePool& pool,
-        nri::Descriptor* texture, nri::Descriptor* normal, nri::Descriptor* depth, std::string_view reactivePass) {
+        nri::Descriptor* texture, nri::Descriptor* normal, nri::Descriptor* depth,
+        std::string_view reactivePass, bool* outAllocationFailed) {
+        if (outAllocationFailed) *outAllocationFailed = false;
         if (!pool.GetActiveCount()) return true;
         auto white=RHI::RHIMaterial::GetDefaultWhiteTexture();
         auto flat=RHI::RHIMaterial::GetDefaultFlatNormalTexture();
@@ -517,9 +520,15 @@ namespace Axle {
         };
         if (!white || !flat || !emptyFog || !fogIntegratedSRV || !fogMediaSRV || !declareShared(pass) ||
             (!reactivePass.empty() && !declareShared(reactivePass))) return false;
+        const size_t initialCursor = m_DrawResourceCursor;
         for (uint32_t offset=0; offset<pool.GetActiveCount(); offset+=MAX_PARTICLES_PER_BATCH) {
             auto* draw=AcquireDrawResources(std::min(MAX_PARTICLES_PER_BATCH, pool.GetActiveCount()-offset));
-            if (!draw || !graph.DeclareRead(pass, draw->Constants.GetCBV()) ||
+            if (!draw) {
+                m_DrawResourceCursor = initialCursor;
+                if (outAllocationFailed) *outAllocationFailed = true;
+                return false;
+            }
+            if (!graph.DeclareRead(pass, draw->Constants.GetCBV()) ||
                 !graph.DeclareBuffer(pass, draw->Instances.AcquireLease(), RHI::RHIAccess::VertexBuffer)) return false;
             if (!reactivePass.empty() && (!graph.DeclareRead(reactivePass, draw->Constants.GetCBV()) ||
                 !graph.DeclareBuffer(reactivePass, draw->Instances.AcquireLease(), RHI::RHIAccess::VertexBuffer))) return false;

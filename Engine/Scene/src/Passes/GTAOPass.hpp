@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
@@ -93,11 +92,11 @@ namespace Axle::Passes {
         void Declare(RenderGraph& graph, const GTAOResources& resources) const;
         bool Record(RHI::RHICommandBuffer& commands,
                     const GTAORecordInputs& inputs,
-                    const PassRecordOps& ops);
+                    PassRecorder& recorder);
         void DeclarePreLighting(RenderGraph& graph, const GTAOResources& resources) const;
         bool RecordPreLighting(RHI::RHICommandBuffer& commands,
                                const GTAORecordInputs& inputs,
-                               const PassRecordOps& ops);
+                               PassRecorder& recorder);
 
         // M15-U4 pre-lighting dataflow and indirect target query contracts
         static bool IsPreLightingDataflowSupported();
@@ -111,10 +110,10 @@ namespace Axle::Passes {
 
         bool RecordCompute(RHI::RHICommandBuffer& commands,
                            const GTAORecordInputs& inputs,
-                           const PassRecordOps& ops);
+                           PassRecorder& recorder);
         bool RecordUpsample(RHI::RHICommandBuffer& commands,
                             const GTAORecordInputs& inputs,
-                            const PassRecordOps& ops);
+                            PassRecorder& recorder);
 
         RHI::RHIPipelineLayout m_ComputePipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_ComputePipeline;
@@ -137,6 +136,6 @@ namespace Axle::Passes {
         bool m_Initialized = false;
 
         std::optional<GTAOFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 }

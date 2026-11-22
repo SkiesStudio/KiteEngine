@@ -1,0 +1,240 @@
+#include "SceneFrameState.hpp"
+#include "EnvironmentCoordinator.hpp"
+#include "ForwardOpaquePass.hpp"
+#include "SkyboxAndResolvePass.hpp"
+#include <Axle/RenderContracts.hpp>
+#include <Axle/ViewContext.hpp>
+#include <algorithm>
+#include <array>
+
+namespace Axle::Passes {
+    using namespace Axle::RHI;
+
+    BuiltinMaterialBindContext SceneFrameState::BuildBuiltinBindContext() const {
+        BuiltinMaterialBindContext ctx;
+        ctx.MaterialTextures = MaterialTextures;
+        ctx.FeedbackFilter = FeedbackFilter;
+        ctx.ForwardDescriptorPool = &ForwardPass->GetDescriptorPool();
+        ctx.IrradianceSRV = EnvCoordinator->ActiveIrradiance() ? EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
+        ctx.PrefilterSRV = EnvCoordinator->ActivePrefilter() ? EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;
+        ctx.BrdfLUTSRV = EnvCoordinator->ActiveBRDF() ? EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;
+        ctx.OpaqueSceneColor = OpaqueSceneColor;
+        ctx.OpaqueSceneDepth = OpaqueSceneDepth;
+        ctx.CascadeShadowSRV = ShadowsPass->GetCascadedShadows().GetSRV();
+        ctx.LocalShadowSRV = ShadowsPass->GetLocalShadows().GetSRV();
+        ctx.Width = Width;
+        ctx.Height = Height;
+        return ctx;
+    }
+
+    SceneDrawPrepareContext SceneFrameState::BuildDrawPrepareContext() const {
+        SceneDrawPrepareContext ctx;
+        ctx.Device = Device;
+        ctx.MaterialTextures = MaterialTextures;
+        ctx.FeedbackFilter = FeedbackFilter;
+        ctx.ForwardPipelineLayout = &ForwardPass->GetPipelineLayout();
+        ctx.ForwardDescriptorPool = &ForwardPass->GetDescriptorPool();
+        ctx.DefaultPipelineSDR = ForwardPass->GetPipeline();
+        ctx.DefaultPipelineHDR = ForwardPass->GetHDRPipeline();
+        ForwardOpaquePass* fwd = ForwardPass;
+        ctx.CreateBuiltinPipeline = [fwd](nri::Format colorFmt, nri::Format depthFmt, uint8_t samples,
+                                          SurfaceType surface, CullMode cull, bool depthWrite,
+                                          bool reflectionMRT, bool reverseWind, bool sssMRT) {
+            return fwd->GetOrCreatePipeline(colorFmt, depthFmt, samples, surface, cull, depthWrite,
+                                            reflectionMRT, reverseWind, sssMRT);
+        };
+        ctx.SceneTargetFormat = SceneTargetFormat;
+        ctx.DepthFormat = DepthFormat;
+        ctx.SampleCount = SampleCount;
+        ctx.UseSSR = UseSSR;
+        ctx.UsePlanarResolve = UsePlanarResolve;
+        ctx.UseSSS = UseSSS;
+        ctx.UseFog = UseFog;
+        ctx.UseGTAO = UseGTAO;
+        ctx.UseDDGI = UseDDGI;
+        ctx.ReverseWinding = ReverseWinding;
+        ctx.OpaqueSceneColor = OpaqueSceneColor;
+        ctx.OpaqueSceneDepth = OpaqueSceneDepth;
+        ctx.LightCBV = ForwardPass->GetLightBuffer().GetCBV();
+        ctx.CascadeShadowCBV = ShadowsPass->GetCascadedShadows().GetConstantsCBV();
+        ctx.LocalShadowCBV = ShadowsPass->GetLocalShadows().GetConstantsCBV();
+        ctx.ReflectionProbeCBV = EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
+        ctx.ActiveForwardDDGICBV = ActiveForwardDDGICBV;
+        ctx.DisabledFogCBV = ForwardPass->GetDisabledFogConstantBuffer().GetCBV();
+        ctx.TransparentFogCBV = TransparentFogCBV;
+        ctx.AdditiveFogCBV = AdditiveFogCBV;
+        ctx.FroxelIntegratedSRV = FroxelIntegratedTex ? FroxelIntegratedTex->GetSRV() : nullptr;
+        ctx.FroxelResolvedSRV = ResolvedFogMediaTex ? ResolvedFogMediaTex->GetSRV() : nullptr;
+        ctx.GTAOResolvedSRV = (UseGTAO && ViewTargets && ViewTargets->GetGTAOResolved())
+            ? ViewTargets->GetGTAOResolved()->GetSRV() : nullptr;
+        ctx.AreaLightLTC = ForwardPass->GetAreaLightLTC().IsValid() ? &ForwardPass->GetAreaLightLTC() : nullptr;
+        ctx.DDGIIrradianceSRV = (UseDDGI && DDGIIrradTex) ? DDGIIrradTex->GetSRV() : nullptr;
+        ctx.DDGIDistanceSRV = (UseDDGI && DDGIDistTex) ? DDGIDistTex->GetSRV() : nullptr;
+        ctx.ActiveReflectionProbePrefilters = EnvCoordinator->GetActiveProbePrefilters();
+        ctx.IrradianceSRV = EnvCoordinator->ActiveIrradiance() ? EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
+        ctx.PrefilterSRV = EnvCoordinator->ActivePrefilter() ? EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;
+        ctx.BrdfLUTSRV = EnvCoordinator->ActiveBRDF() ? EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;
+        ctx.CascadeShadowSRV = ShadowsPass->GetCascadedShadows().GetSRV();
+        ctx.LocalShadowSRV = ShadowsPass->GetLocalShadows().GetSRV();
+        ctx.Width = Width;
+        ctx.Height = Height;
+        return ctx;
+    }
+
+    bool SceneFrameState::PrepareSceneQueues(RenderGraph& graph) {
+        if (QueuesPrepared) return QueuesPrepareSucceeded;
+        QueuesPrepared = true;
+        QueuesPrepareSucceeded = false;
+
+        std::string buildDiag;
+        if (!DrawListBuilder->BuildQueues(*World, *Camera, SceneConstants, UseSSS,
+                                          *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag)) {
+            QueuesPrepareError = buildDiag;
+            return false;
+        }
+        if (UseFog) {
+            auto* fogUniform = ViewCtx->PreparePassUniform("TransparentFog", sizeof(ActiveFogConstants));
+            if (!fogUniform || !fogUniform->UpdateData(&ActiveFogConstants, sizeof(ActiveFogConstants))) {
+                QueuesPrepareError = "TransparentFog uniform preparation failed";
+                return false;
+            }
+            TransparentFogCBV = fogUniform->GetCBV();
+            if (std::any_of(DrawList.TransparentQueue.begin(), DrawList.TransparentQueue.end(), [](const auto& item) {
+                    return item.UseCustomShader && item.SurfaceType == SurfaceType::Additive;
+                })) {
+                auto additiveFog = ActiveFogConstants;
+                additiveFog.FogParams.w = 1.0f;
+                auto* additiveUniform = ViewCtx->PreparePassUniform("AdditiveFog", sizeof(additiveFog));
+                if (!additiveUniform || !additiveUniform->UpdateData(&additiveFog, sizeof(additiveFog))) {
+                    QueuesPrepareError = "AdditiveFog uniform preparation failed";
+                    return false;
+                }
+                AdditiveFogCBV = additiveUniform->GetCBV();
+            }
+        }
+        const auto prepareCtx = BuildDrawPrepareContext();
+        std::string prepError;
+        if (!DrawListBuilder->PrepareQueueResources(graph, "OpaqueAndSky", DrawList.OpaqueQueue, false, prepareCtx, *ViewCtx, &prepError) ||
+            (AllowCaptureTransparent &&
+             !DrawListBuilder->PrepareQueueResources(graph, "Transparent", DrawList.TransparentQueue, CopyRefraction, prepareCtx, *ViewCtx, &prepError))) {
+            QueuesPrepareError = "material input preparation failed: " + (graph.GetError().empty() ? prepError : graph.GetError());
+            return false;
+        }
+        QueuesPrepareSucceeded = true;
+        return true;
+    }
+
+    bool SceneFrameState::DeclareForwardPassReads(RenderGraph& graph, const char* passName) const {
+        if (!graph.DeclareRead(passName, ForwardPass->GetForwardOcclusionDescriptorSet())) return false;
+        for (auto* cbv : {ForwardPass->GetSceneConstantBuffer().GetCBV(),
+                          ForwardPass->GetLightBuffer().GetCBV(),
+                          ShadowsPass->GetCascadedShadows().GetConstantsCBV(),
+                          ShadowsPass->GetLocalShadows().GetConstantsCBV(),
+                          EnvCoordinator->GetReflectionProbeBuffer().GetCBV(),
+                          ActiveForwardDDGICBV}) {
+            if (!graph.DeclareRead(passName, cbv)) return false;
+        }
+        const auto& activeProbes = EnvCoordinator->GetActiveProbePrefilters();
+        for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
+            const auto& probeTex = activeProbes[slot];
+            if (probeTex && probeTex->IsValid() && !EnvCoordinator->IsCaptureFeedbackTexture(*probeTex)) {
+                if (!graph.DeclareRead(passName, probeTex->GetSRV())) return false;
+            }
+        }
+        return true;
+    }
+
+    bool SceneFrameState::PrepareDDGI(RenderGraph& graph,
+                                      DDGIPass& ddgiPass,
+                                      DDGICaptureRecordInputs& outCaptureInputs,
+                                      DDGIGraphBindingInputs& outGraphBindings) {
+        std::vector<DDGICaptureDraw> ddgiDraws;
+        std::string ddgiDrawError;
+        if (!DrawListBuilder->BuildDDGICaptureDraws(DrawList.OpaqueQueue, BuildBuiltinBindContext(),
+                                                    ForwardPass->GetPipelineLayout(), ForwardPass->GetDescriptorPool(),
+                                                    ddgiDraws, &ddgiDrawError)) {
+            return false;
+        }
+        RHISkyboxConstants skyboxBase{};
+        nri::Pipeline* ddgiSkyboxPipeline = nullptr;
+        const bool hasSkyDraw = SkyboxPass->ComputeSkyboxState(
+            *World, *Settings, Lighting.Scene, *EnvCoordinator, *Camera,
+            false, 0.0f, 0.0f, true, false, false,
+            nri::Format::RGBA16_SFLOAT, nri::Format::D32_SFLOAT, 1,
+            skyboxBase, ddgiSkyboxPipeline);
+
+        std::array<nri::Descriptor*, MaxActiveReflectionProbes> activeProbeSRVs{};
+        const auto& activeProbes = EnvCoordinator->GetActiveProbePrefilters();
+        for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
+            const auto& probeTex = activeProbes[slot];
+            if (probeTex && probeTex->IsValid() && !EnvCoordinator->IsCaptureFeedbackTexture(*probeTex)) {
+                activeProbeSRVs[slot] = probeTex->GetSRV();
+            }
+        }
+
+        const auto prevDDGI = ViewCtx->GetDDGIHistory();
+        DDGIHistoryFrame filteredPrev = prevDDGI;
+        if (filteredPrev.StateHash != DDGIHash || filteredPrev.ProbeCount != CurrentGIFrame.ProbeCount) {
+            filteredPrev = {};
+        }
+
+        outGraphBindings = DDGIGraphBindingInputs{
+            DDGIIrradTex,
+            DDGIDistTex,
+            &ForwardPass->GetDescriptorPool(),
+            ForwardPass->GetForwardOcclusionDescriptorSet(),
+            ForwardPass->GetDDGICaptureOcclusionSet(),
+            ForwardPass->GetForwardFogFallbackDescriptorSet(),
+            ForwardPass->GetDisabledFogConstantBuffer().GetCBV(),
+            ForwardPass->GetDefaultDescriptorSet(),
+            ForwardPass->GetLightBuffer().GetCBV(),
+            ShadowsPass->GetCascadedShadows().GetConstantsCBV(),
+            ShadowsPass->GetLocalShadows().GetConstantsCBV(),
+            EnvCoordinator->GetReflectionProbeBuffer().GetCBV(),
+            activeProbeSRVs,
+            hasSkyDraw,
+            SkyboxPass->GetSkyboxDescriptorSet()};
+
+        if (!ddgiPass.BuildPlan(*ViewCtx, *World, filteredPrev, DDGIHash, CurrentGIFrame, SceneConstants,
+                                hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, ViewTargets.get(),
+                                std::move(ddgiDraws), DDGIPlanData) ||
+            DDGIPlanData.ResetSeed != DDGIResetSeed ||
+            !ddgiPass.PrepareGraphBindings(graph, DDGIPlanData, outGraphBindings)) {
+            return false;
+        }
+
+        outCaptureInputs = DDGICaptureRecordInputs{
+            ForwardPass->GetOrCreateDDGICapturePipeline(),
+            ddgiSkyboxPipeline,
+            &ForwardPass->GetPipelineLayout(),
+            &SkyboxPass->GetSkyboxPipelineLayout(),
+            &ForwardPass->GetDescriptorPool(),
+            ForwardPass->GetLightBuffer().GetCBV(),
+            ShadowsPass->GetCascadedShadows().GetConstantsCBV(),
+            ShadowsPass->GetLocalShadows().GetConstantsCBV(),
+            EnvCoordinator->GetReflectionProbeBuffer().GetCBV(),
+            ForwardPass->GetDisabledFogConstantBuffer().GetCBV(),
+            ForwardPass->GetDDGICaptureOcclusionSet(),
+            ForwardPass->GetForwardFogFallbackDescriptorSet(),
+            SkyboxPass->GetSkyboxDescriptorSet()};
+
+        if (LastGIFrame) {
+            LastGIFrame->IrradianceAvailable = true;
+            LastGIFrame->VisibilityAvailable = true;
+            LastGIFrame->SamplingEnabled = true;
+            LastGIFrame->UpdatedProbeCount = DDGIPlanData.UpdateCount;
+            LastGIFrame->ProbeCursor = DDGIPlanData.StartProbeCursor;
+            LastGIFrame->Diagnostic = DDGIPlanData.ResetSeed
+                ? "ddgi_experimental_seeded_and_sampling: world-space capture + diffuse GI active"
+                : "ddgi_experimental_active: world-space capture + diffuse GI sampling";
+        }
+        return true;
+    }
+
+    void SceneFrameState::ObserveMaterialGenerationOnce() {
+        if (MaterialGenerationObserved || !DrawListBuilder || !ViewCtx || !TemporalSelection) return;
+        MaterialGenerationObserved = true;
+        DrawListBuilder->ObserveMaterialGeneration(
+            DrawList, AllowCaptureTransparent, *ViewCtx, UseTAA, JitterX, JitterY, *TemporalSelection);
+    }
+}

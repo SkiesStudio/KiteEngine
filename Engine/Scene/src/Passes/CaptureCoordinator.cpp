@@ -1,0 +1,3241 @@
+#include "CaptureCoordinator.hpp"
+#include "EnvironmentCoordinator.hpp"
+#include "ForwardOpaquePass.hpp"
+#include "PassShaderUtils.hpp"
+#include "PlanarReflectionPass.hpp"
+#include "ReflectionCapturePass.hpp"
+#include "SceneDrawListBuilder.hpp"
+#include "SkyboxAndResolvePass.hpp"
+#include <Axle/FileSystem.hpp>
+#include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
+#include <Axle/RenderBackendPolicy.hpp>
+#include <Axle/RenderContracts.hpp>
+#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Axle/RHI/RHIMaterial.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <unordered_set>
+
+namespace Axle::Passes {
+    using namespace Axle::RHI;
+
+    struct CaptureCoordinator::PendingCaptureJob {
+        std::string ProbeKey;
+        RenderReflectionProbe Probe{};
+        ReflectionCaptureDomainStamps DomainStamps{};
+        ReflectionCaptureContract::ReflectionCapturePolicy Policy{};
+        SceneRenderSettings CaptureSettings{};
+        RenderWorld FilteredWorld;
+        uint32_t PrefilterMips = 1;
+        uint64_t EstimatedCacheBytes = 0;
+        uint32_t CompletedFaces = 0;
+        std::shared_ptr<RHI::RHITexture> CandidateRawCubemap;
+        std::shared_ptr<RHI::RHITexture> CandidateCubemap;
+        bool ManualTrigger = false;
+    };
+
+    struct CaptureCoordinator::CachedWorldMeshStamps {
+        bool Valid = false;
+        uint64_t SceneInstanceID = 0;
+        uint64_t SceneLifetimeEpoch = 0;
+        uint64_t SceneRevision = 0;
+        std::optional<uint64_t> ViewSceneRevision;
+        uint64_t DeviceEpoch = 0;
+        uint64_t SourceGeneration = 0;
+        uint64_t ExcludeEntityID = 0;
+        UUID ExcludeUUID = 0;
+        size_t MeshCount = 0;
+        size_t SkinCount = 0;
+        uint64_t FastDigest = 0;
+        std::vector<const RHI::RHIMaterial*> MaterialPtrs;
+        std::vector<std::pair<std::string, FileSystem::FileStatResult>> AssetFileStats;
+        std::vector<std::pair<CustomProgramKey, std::string>> CustomFingerprints;
+        uint64_t GeometryStamp = 0;
+        uint64_t MaterialStamp = 0;
+        uint64_t WorldAssetStamp = 0;
+    };
+
+    struct CaptureCoordinator::CaptureMaterialSummary {
+        uint64_t Generation = 0;
+        std::vector<std::string> TexturePaths;
+    };
+
+    struct CaptureCoordinator::CaptureFrameMemo {
+        std::unordered_map<std::string, uint64_t> PathFileTimeHashes;
+        std::unordered_map<const RHI::RHIMaterial*, CaptureMaterialSummary> AuthoredMaterialCache;
+        std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> CustomFingerprints;
+    };
+
+    struct CaptureCoordinator::DynamicCaptureViewCache {
+        std::unordered_map<std::string, std::shared_ptr<DynamicReflectionProbeGeneration>> Captures;
+        std::unordered_map<std::string, std::unique_ptr<PendingCaptureJob>> Pending;
+        std::unordered_map<std::string, DynamicReflectionProbeStatus> Statuses;
+        std::unordered_map<std::string, bool> ManualRequests;
+        std::unordered_map<std::string, std::string> Invalidations;
+        std::unordered_map<std::string, uint64_t> FailedRevisions;
+        mutable CachedWorldMeshStamps WorldMeshStampCache;
+        uint64_t EvictionCount = 0;
+        uint64_t BudgetBytes = 64ull * 1024ull * 1024ull;
+        uint64_t SceneInstanceID = 0;
+        uint64_t SceneLifetimeEpoch = 0;
+        uint32_t LastScheduledProbes = 0;
+        uint32_t LastScheduledFaces = 0;
+        DynamicReflectionCaptureResult LastResult;
+    };
+
+    struct CaptureCoordinator::PublishedPlanarEntry {
+        std::string ReflectorKey;
+        uint64_t EntityID = 0;
+        UUID StableUUID = 0;
+        uint64_t GenerationID = 0;
+        uint64_t SceneInstanceID = 0;
+        uint64_t SceneLifetimeEpoch = 0;
+        uint64_t DeviceEpoch = 0;
+        RHI::RHIResourceHandle PublishedColorHandle{};
+        uint32_t TargetWidth = 0;
+        uint32_t TargetHeight = 0;
+        PlanarReflectionDomainStamps DomainStamps{};
+        RenderPlanarReflector Reflector{};
+        PerspectiveCamera MirroredCamera;
+        glm::mat4 ReflectedViewProj{ 1.0f };
+        bool ObliqueClippingApplied = false;
+        bool ReverseWindingApplied = false;
+    };
+
+    struct CaptureCoordinator::PlanarCaptureViewCache {
+        std::unordered_map<std::string, PublishedPlanarEntry> Published;
+        std::unordered_map<std::string, PlanarReflectionCaptureStatus> Statuses;
+        std::unordered_map<std::string, bool> ManualRequests;
+        std::unordered_map<std::string, std::string> Invalidations;
+        std::unordered_map<std::string, uint64_t> FailedRevisions;
+        mutable CachedWorldMeshStamps WorldMeshStampCache;
+        uint64_t SceneInstanceID = 0;
+        uint64_t SceneLifetimeEpoch = 0;
+        PlanarReflectionCacheStats Stats{};
+        ActivePlanarResolveState Resolve{};
+        PlanarReflectionCaptureResult LastResult;
+    };
+
+    struct CaptureCoordinator::CaptureViewStateGuard {
+        CaptureCoordinator& Owner;
+        PlanarCaptureSessionState SavedPlanarSession;
+        EnvironmentCoordinator::CaptureStateSnapshot SavedEnvironmentState;
+        nri::Format SavedColorFormat{};
+        nri::Format SavedDepthFormat{};
+        uint8_t SavedMSAASamples = 1;
+        std::weak_ptr<RHI::RHIViewTargets> SavedActiveViewTargets;
+        RHI::RHITexture* SavedMSAAColor = nullptr;
+        RHI::RHITexture* SavedMSAADepth = nullptr;
+        RHI::RHITexture* SavedHDR = nullptr;
+        RHI::RHITexture* SavedFXAA = nullptr;
+        RHI::RHITexture* SavedOpaqueColor = nullptr;
+        RHI::RHITexture* SavedOpaqueDepth = nullptr;
+        RHI::RHITexture* SavedParticleDepth = nullptr;
+        RHI::RHITexture* SavedOpaqueNormal = nullptr;
+        RHI::RHITexture* SavedScreenStorage = nullptr;
+        LightingFrame SavedLightingFrame{};
+        ReflectionFrame SavedReflectionFrame{};
+        GIFrame SavedGIFrame{};
+        std::unordered_map<uint32_t, std::string> SavedMaterialDiagnostics;
+        std::unordered_map<uint32_t, MaterialFeedbackRecord> SavedMaterialFeedback;
+        uint32_t SavedDrawCalls = 0;
+        uint32_t SavedEntityCount = 0;
+        uint64_t SavedStreamedBytes = 0;
+        bool SavedRenderSucceeded = false;
+        RHICompletionToken SavedCompletion{};
+
+        explicit CaptureViewStateGuard(CaptureCoordinator& owner)
+            : Owner(owner),
+              SavedPlanarSession(owner.m_PlanarSession),
+              SavedEnvironmentState(owner.m_Env ? owner.m_Env->SnapshotCaptureState() : EnvironmentCoordinator::CaptureStateSnapshot{}),
+              SavedColorFormat(owner.m_HostRefs.CurrentColorFormat ? *owner.m_HostRefs.CurrentColorFormat : nri::Format::RGBA8_UNORM),
+              SavedDepthFormat(owner.m_HostRefs.CurrentDepthFormat ? *owner.m_HostRefs.CurrentDepthFormat : nri::Format::D32_SFLOAT),
+              SavedMSAASamples(owner.m_HostRefs.CurrentMSAASamples ? *owner.m_HostRefs.CurrentMSAASamples : 1),
+              SavedActiveViewTargets(owner.m_HostRefs.ActiveViewTargets ? *owner.m_HostRefs.ActiveViewTargets : std::weak_ptr<RHIViewTargets>{}),
+              SavedMSAAColor(owner.m_HostRefs.MSAAColorTarget ? *owner.m_HostRefs.MSAAColorTarget : nullptr),
+              SavedMSAADepth(owner.m_HostRefs.MSAADepthTarget ? *owner.m_HostRefs.MSAADepthTarget : nullptr),
+              SavedHDR(owner.m_HostRefs.IntermediateHDRTarget ? *owner.m_HostRefs.IntermediateHDRTarget : nullptr),
+              SavedFXAA(owner.m_HostRefs.IntermediateFXAATarget ? *owner.m_HostRefs.IntermediateFXAATarget : nullptr),
+              SavedOpaqueColor(owner.m_HostRefs.OpaqueSceneColor ? *owner.m_HostRefs.OpaqueSceneColor : nullptr),
+              SavedOpaqueDepth(owner.m_HostRefs.OpaqueSceneDepth ? *owner.m_HostRefs.OpaqueSceneDepth : nullptr),
+              SavedParticleDepth(owner.m_HostRefs.ParticleSceneDepth ? *owner.m_HostRefs.ParticleSceneDepth : nullptr),
+              SavedOpaqueNormal(owner.m_HostRefs.OpaqueSceneNormal ? *owner.m_HostRefs.OpaqueSceneNormal : nullptr),
+              SavedScreenStorage(owner.m_HostRefs.ScreenStorageTarget ? *owner.m_HostRefs.ScreenStorageTarget : nullptr),
+              SavedLightingFrame(owner.m_HostRefs.LastLightingFrame ? *owner.m_HostRefs.LastLightingFrame : LightingFrame{}),
+              SavedReflectionFrame(owner.m_HostRefs.LastReflectionFrame ? *owner.m_HostRefs.LastReflectionFrame : ReflectionFrame{}),
+              SavedGIFrame(owner.m_HostRefs.LastGIFrame ? *owner.m_HostRefs.LastGIFrame : GIFrame{}),
+              SavedMaterialDiagnostics(owner.m_DrawListBuilder ? owner.m_DrawListBuilder->GetMaterialDiagnostics() : std::unordered_map<uint32_t, std::string>{}),
+              SavedMaterialFeedback(owner.m_DrawListBuilder ? owner.m_DrawListBuilder->GetMaterialFeedback() : std::unordered_map<uint32_t, MaterialFeedbackRecord>{}),
+              SavedDrawCalls(owner.m_HostRefs.LastDrawCallCount ? *owner.m_HostRefs.LastDrawCallCount : 0u),
+              SavedEntityCount(owner.m_HostRefs.LastRenderedEntityCount ? *owner.m_HostRefs.LastRenderedEntityCount : 0u),
+              SavedStreamedBytes(owner.m_HostRefs.LastStreamedTransformBytes ? *owner.m_HostRefs.LastStreamedTransformBytes : 0ull),
+              SavedRenderSucceeded(owner.m_HostRefs.LastRenderSucceeded ? *owner.m_HostRefs.LastRenderSucceeded : false),
+              SavedCompletion(owner.m_HostRefs.LastCompletion ? *owner.m_HostRefs.LastCompletion : RHICompletionToken{}) {}
+
+        ~CaptureViewStateGuard() {
+            Owner.m_CaptureSession = {};
+            Owner.m_PlanarSession = SavedPlanarSession;
+            if (Owner.m_Env) {
+                Owner.m_Env->RestoreCaptureState(std::move(SavedEnvironmentState));
+            }
+            if (Owner.m_HostRefs.CurrentColorFormat) *Owner.m_HostRefs.CurrentColorFormat = SavedColorFormat;
+            if (Owner.m_HostRefs.CurrentDepthFormat) *Owner.m_HostRefs.CurrentDepthFormat = SavedDepthFormat;
+            if (Owner.m_HostRefs.CurrentMSAASamples) *Owner.m_HostRefs.CurrentMSAASamples = SavedMSAASamples;
+            if (Owner.m_HostRefs.ActiveViewTargets) *Owner.m_HostRefs.ActiveViewTargets = SavedActiveViewTargets;
+            if (Owner.m_HostRefs.MSAAColorTarget) *Owner.m_HostRefs.MSAAColorTarget = SavedMSAAColor;
+            if (Owner.m_HostRefs.MSAADepthTarget) *Owner.m_HostRefs.MSAADepthTarget = SavedMSAADepth;
+            if (Owner.m_HostRefs.IntermediateHDRTarget) *Owner.m_HostRefs.IntermediateHDRTarget = SavedHDR;
+            if (Owner.m_HostRefs.IntermediateFXAATarget) *Owner.m_HostRefs.IntermediateFXAATarget = SavedFXAA;
+            if (Owner.m_HostRefs.OpaqueSceneColor) *Owner.m_HostRefs.OpaqueSceneColor = SavedOpaqueColor;
+            if (Owner.m_HostRefs.OpaqueSceneDepth) *Owner.m_HostRefs.OpaqueSceneDepth = SavedOpaqueDepth;
+            if (Owner.m_HostRefs.ParticleSceneDepth) *Owner.m_HostRefs.ParticleSceneDepth = SavedParticleDepth;
+            if (Owner.m_HostRefs.OpaqueSceneNormal) *Owner.m_HostRefs.OpaqueSceneNormal = SavedOpaqueNormal;
+            if (Owner.m_HostRefs.ScreenStorageTarget) *Owner.m_HostRefs.ScreenStorageTarget = SavedScreenStorage;
+            if (Owner.m_HostRefs.LastLightingFrame) *Owner.m_HostRefs.LastLightingFrame = SavedLightingFrame;
+            if (Owner.m_HostRefs.LastReflectionFrame) *Owner.m_HostRefs.LastReflectionFrame = SavedReflectionFrame;
+            if (Owner.m_HostRefs.LastGIFrame) *Owner.m_HostRefs.LastGIFrame = SavedGIFrame;
+            if (Owner.m_DrawListBuilder) {
+                Owner.m_DrawListBuilder->MaterialDiagnostics() = SavedMaterialDiagnostics;
+                Owner.m_DrawListBuilder->MaterialFeedback() = SavedMaterialFeedback;
+            }
+            if (Owner.m_HostRefs.LastDrawCallCount) *Owner.m_HostRefs.LastDrawCallCount = SavedDrawCalls;
+            if (Owner.m_HostRefs.LastRenderedEntityCount) *Owner.m_HostRefs.LastRenderedEntityCount = SavedEntityCount;
+            if (Owner.m_HostRefs.LastStreamedTransformBytes) *Owner.m_HostRefs.LastStreamedTransformBytes = SavedStreamedBytes;
+            if (Owner.m_HostRefs.LastRenderSucceeded) *Owner.m_HostRefs.LastRenderSucceeded = SavedRenderSucceeded;
+            if (Owner.m_HostRefs.LastCompletion) *Owner.m_HostRefs.LastCompletion = SavedCompletion;
+        }
+    };
+
+    CaptureCoordinator::FrameCacheScope::FrameCacheScope(CaptureCoordinator& owner)
+        : m_Owner(owner),
+          m_PreviousDynamic(owner.m_DynamicViewCache),
+          m_PreviousPlanar(owner.m_PlanarViewCache),
+          m_PreviousMemo(owner.m_ActiveCaptureMemo),
+          m_Memo(std::make_unique<CaptureFrameMemo>()) {
+        m_Owner.m_ActiveCaptureMemo = m_Memo.get();
+    }
+
+    CaptureCoordinator::FrameCacheScope::~FrameCacheScope() {
+        m_Owner.m_DynamicViewCache = m_PreviousDynamic;
+        m_Owner.m_PlanarViewCache = m_PreviousPlanar;
+        m_Owner.m_ActiveCaptureMemo = m_PreviousMemo;
+    }
+
+    void CaptureCoordinator::FrameCacheScope::SelectSecondaryView(size_t viewIndex, bool overrideDynamicCache) {
+        if (viewIndex > 0 && viewIndex <= SecondaryViewCount) {
+            if (!overrideDynamicCache) {
+                m_Owner.m_DynamicViewCache = m_Owner.m_SecondaryDynamicCaches[viewIndex - 1].get();
+            }
+            m_Owner.m_PlanarViewCache = m_Owner.m_SecondaryPlanarCaches[viewIndex - 1].get();
+        }
+    }
+
+    namespace {
+        constexpr uint64_t kFNVOffset = 1469598103934665603ull;
+        constexpr uint64_t kFNVPrime = 1099511628211ull;
+
+        void MixBytes(uint64_t& hash, const void* data, size_t size) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(data);
+            for (size_t i = 0; i < size; ++i) {
+                hash ^= bytes[i];
+                hash *= kFNVPrime;
+            }
+        }
+
+        template<typename... Ts>
+        void MixVal(uint64_t& hash, const Ts&... values) {
+            (MixBytes(hash, &values, sizeof(values)), ...);
+        }
+
+        void MixText(uint64_t& hash, const std::string& value) {
+            MixVal(hash, value.size());
+            for (char c : value) {
+                MixVal(hash, c);
+            }
+        }
+
+        ReflectionCaptureContract::ReflectionCapturePolicy BuildDefaultCapturePolicy(const RenderReflectionProbe& probe) {
+            ReflectionCaptureContract::ReflectionCapturePolicy policy;
+            policy.Resolution = probe.CaptureResolution;
+            policy.SampleCount = 1u;
+            policy.ColorFormat = nri::Format::RGBA16_SFLOAT;
+            policy.DepthFormat = nri::Format::D32_SFLOAT;
+            policy.IncludeOpaqueAndCutout = true;
+            policy.IncludeSkybox = true;
+            policy.IncludeSelectedShadows = probe.CaptureShadows;
+            policy.IncludeDirectionalShadows = probe.CaptureShadows;
+            policy.IncludeLocalShadows = probe.CaptureShadows;
+            policy.IncludeTransparent = false;
+            policy.IncludeParticles = false;
+            policy.IncludeEditorOverlays = false;
+            policy.AllowSSR = false;
+            policy.AllowProbeSampling = false;
+            policy.IsolateMainViewTAA = true;
+            policy.NearPlane = probe.CaptureNearPlane;
+            policy.FarPlane = probe.CaptureFarPlane;
+            policy.ExcludeEntityID = probe.EntityID;
+            return policy;
+        }
+
+        uint64_t ComputeCaptureWorldMeshFastDigest(const RenderWorld& world, uint64_t excludeEntity, UUID excludeUUID) {
+            uint64_t h = kFNVOffset;
+            MixVal(h, world.Meshes.size(), world.Skins.size(), excludeEntity, static_cast<uint64_t>(excludeUUID));
+            for (const auto& mesh : world.Meshes) {
+                if (excludeEntity != 0 && mesh.EntityID == excludeEntity) continue;
+                if (excludeUUID != UUID(0) && mesh.StableUUID == excludeUUID) continue;
+                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                const uintptr_t rhiPtr = reinterpret_cast<uintptr_t>(mesh.Material.RHIMaterialAsset.get());
+                const uintptr_t matPtr = reinterpret_cast<uintptr_t>(mesh.Material.MaterialAsset.get());
+                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
+                const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
+                const auto& m = mesh.Material;
+                MixVal(h, mesh.EntityID, static_cast<uint64_t>(mesh.StableUUID), mesh.WorldTransform,
+                    mesh.CastsShadows, mesh.MeshSourceUUID, builtinVal, rhiPtr, matPtr,
+                    m.ContentRevision, static_cast<uint64_t>(m.MaterialUUID),
+                    handle.Epoch, handle.Slot, handle.Generation,
+                    indices.Epoch, indices.Slot, indices.Generation,
+                    m.AlbedoColor, m.SecondaryColor, m.TileScale, m.PatternMode,
+                    m.Roughness, m.Metallic, m.Emission, m.UVScale, m.UVOffset, m.AO,
+                    m.UseAlbedoMap, m.UseCustomShader, m.SheenEnabled, m.SheenColor, m.SheenRoughness,
+                    m.SubsurfaceEnabled, m.SubsurfaceColor, m.SubsurfaceRadius,
+                    m.AbsorptionEnabled, m.AbsorptionColor, m.Dispersion);
+                MixText(h, mesh.MeshURI);
+                MixText(h, m.MaterialPath);
+                MixText(h, m.AlbedoMapPath);
+                MixText(h, m.NormalMapPath);
+                MixText(h, m.MetallicRoughnessMapPath);
+                MixText(h, m.EmissiveMapPath);
+                MixText(h, m.AlbedoPath);
+                MixText(h, m.CustomShaderPath);
+                for (const auto& prop : m.CustomProperties) {
+                    MixText(h, prop.Desc.Name);
+                    MixVal(h, prop.FloatVal, prop.Vec4Val, prop.IntVal, prop.BoolVal);
+                    MixText(h, prop.TexturePath);
+                }
+            }
+            for (const auto& skin : world.Skins) {
+                MixVal(h, static_cast<bool>(skin.GLMesh != nullptr), skin.WorldTransform,
+                    skin.Color, skin.CastsShadows, skin.BoneMatrices.size());
+                if (!skin.BoneMatrices.empty()) {
+                    MixBytes(h, skin.BoneMatrices.data(), skin.BoneMatrices.size() * sizeof(glm::mat4));
+                }
+            }
+            return h;
+        }
+
+        template<typename TStamp>
+        void HashLightingAndSkyDomain(TStamp& stamps,
+                                      const RenderWorld& world,
+                                      const SceneRenderSettings& settings,
+                                      const EnvironmentCoordinator* env,
+                                      const SkyboxAndResolvePass* skyboxPass,
+                                      uint64_t (*evalFileTime)(void*, const std::string&),
+                                      void* evalCtx) {
+            MixVal(stamps.AssetStamp, stamps.DeviceEpoch);
+            if (env) {
+                for (const auto& texture : {env->GetIrradianceMap(), env->GetPrefilterMap(), env->GetBRDFLUT()}) {
+                    const auto handle = texture ? texture->GetHandle() : RHIResourceHandle{};
+                    MixVal(stamps.AssetStamp, handle.Epoch, handle.Slot, handle.Generation);
+                }
+            } else {
+                const RHIResourceHandle empty{};
+                for (int i = 0; i < 3; ++i) {
+                    MixVal(stamps.AssetStamp, empty.Epoch, empty.Slot, empty.Generation);
+                }
+            }
+
+            const bool useIBL = env ? env->GetUseIBL() : false;
+            const bool iblAllowed = env ? env->IsIBLAllowed() : true;
+            MixVal(stamps.LightingStamp,
+                useIBL,
+                iblAllowed,
+                settings.EnableShadows,
+                settings.EnableSkybox,
+                settings.LocalShadowResolution,
+                settings.MaxShadowedPointLights,
+                settings.MaxShadowedSpotLights,
+                settings.LocalShadowDistance,
+                settings.ShadowCascadeCount,
+                settings.EnableStudioLightLobes);
+
+            const auto hashDirectional = [&](const RenderDirectionalLight& light) {
+                MixVal(stamps.LightingStamp,
+                    light.Direction, light.Color, light.Intensity, light.AmbientIntensity, light.SolarAngularRadius,
+                    light.CastsShadows, light.ShadowQuality, light.ShadowBias, light.ShadowSlopeBias,
+                    light.ShadowNormalBias, light.ShadowFilterRadius, light.MaxShadowDistance, light.CascadeSplitLambda);
+            };
+            MixVal(stamps.LightingStamp, world.DirectionalLight.has_value());
+            if (world.DirectionalLight) {
+                hashDirectional(*world.DirectionalLight);
+            }
+            MixVal(stamps.LightingStamp, world.AdditionalDirectionalLights.size());
+            for (const auto& light : world.AdditionalDirectionalLights) {
+                hashDirectional(light);
+            }
+            const auto hashShadow = [&](const LocalShadowSettings& s) {
+                MixVal(stamps.LightingStamp, s.CastShadows, s.Bias, s.SlopeBias, s.NormalBias, s.FilterRadius, s.NearPlane);
+            };
+            MixVal(stamps.LightingStamp, world.PointLights.size(), world.SpotLights.size(), world.RectLights.size());
+            for (const auto& light : world.PointLights) {
+                MixVal(stamps.LightingStamp, light.EntityID, light.Position, light.Color, light.Intensity, light.Radius, light.Falloff);
+                hashShadow(light.Shadows);
+            }
+            for (const auto& light : world.SpotLights) {
+                MixVal(stamps.LightingStamp, light.EntityID, light.Position, light.Direction, light.Color, light.Intensity, light.Range, light.InnerAngle, light.OuterAngle);
+                hashShadow(light.Shadows);
+            }
+            for (const auto& light : world.RectLights) {
+                MixVal(stamps.LightingStamp, light.EntityID, light.Position, light.Direction, light.Up, light.Color, light.Intensity, light.Width, light.Height, light.Range, light.TwoSided, light.Shape, light.ShadowPolicy);
+            }
+
+            const auto& sky = world.Skybox;
+            MixVal(stamps.LightingStamp,
+                sky.Authored, sky.Enabled, sky.EnvironmentLighting, sky.SyncWithSun, sky.CustomAzimuth, sky.CustomElevation,
+                sky.HemisphereAmbient, sky.SunSize, sky.SunGlow, sky.Turbidity, sky.Type, sky.SunDirection, sky.SunColor,
+                sky.ZenithColor, sky.HorizonColor, sky.GroundColor, sky.Intensity, sky.Exposure, sky.EnvironmentRotation);
+            if (!sky.HDRPath.empty()) {
+                MixText(stamps.LightingStamp, sky.HDRPath);
+            }
+            MixVal(stamps.AssetStamp, evalFileTime(evalCtx, sky.HDRPath));
+            if (!sky.Authored && skyboxPass) {
+                const auto& sp = skyboxPass->GetSkyboxParameters();
+                MixVal(stamps.LightingStamp,
+                    sp.Enabled, sp.Type, sp.Intensity, sp.Exposure,
+                    sp.ZenithColor, sp.HorizonColor, sp.GroundColor, sp.SunSize,
+                    sp.SunGlow, sp.Turbidity, sp.EnvironmentRotation);
+            }
+        }
+    } // namespace
+
+    CaptureCoordinator::CaptureCoordinator()
+        : m_CaptureTargets(std::make_unique<ReflectionCaptureTargets>()),
+          m_MainDynamicCache(std::make_unique<DynamicCaptureViewCache>()),
+          m_MainPlanarCache(std::make_unique<PlanarCaptureViewCache>()) {
+        m_DynamicViewCache = m_MainDynamicCache.get();
+        m_PlanarViewCache = m_MainPlanarCache.get();
+        for (size_t i = 0; i < SecondaryViewCount; ++i) {
+            m_SecondaryDynamicCaches[i] = std::make_unique<DynamicCaptureViewCache>();
+            m_SecondaryPlanarCaches[i] = std::make_unique<PlanarCaptureViewCache>();
+        }
+    }
+
+    CaptureCoordinator::~CaptureCoordinator() {
+        Shutdown();
+    }
+
+    void CaptureCoordinator::BindHost(RHISceneRenderer& renderer,
+                                      RHIDevice* device,
+                                      EnvironmentCoordinator& envCoordinator,
+                                      ForwardOpaquePass& forwardPass,
+                                      SkyboxAndResolvePass& skyboxPass,
+                                      SceneDrawListBuilder& drawListBuilder,
+                                      ReflectionCapturePass* reflectionCapturePass,
+                                      PlanarReflectionPass* planarReflectionPass,
+                                      ReflectionService* reflectionService,
+                                      CustomProgramCache* customProgramCache,
+                                      const CaptureHostFrameRefs& hostRefs) {
+        m_Renderer = &renderer;
+        m_Device = device;
+        m_Env = &envCoordinator;
+        m_ForwardPass = &forwardPass;
+        m_SkyboxPass = &skyboxPass;
+        m_DrawListBuilder = &drawListBuilder;
+        m_ReflectionCapturePass = reflectionCapturePass;
+        m_PlanarReflectionPass = planarReflectionPass;
+        m_ReflectionService = reflectionService;
+        m_CustomProgramCache = customProgramCache;
+        m_HostRefs = hostRefs;
+    }
+
+    bool CaptureCoordinator::Init(RHIDevice& device) {
+        Shutdown();
+        m_Device = &device;
+        if (!m_CaptureTargets) {
+            m_CaptureTargets = std::make_unique<ReflectionCaptureTargets>();
+        }
+        if (!CompileCubemapPrefilterShaders(device) ||
+            !CreateCubemapPrefilterPipelineLayout() ||
+            !CreateCubemapPrefilterPipelines()) {
+            Shutdown();
+            return false;
+        }
+        if (!m_CapturePrefilterSampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge))) {
+            Shutdown();
+            return false;
+        }
+        RHIDescriptorPoolDesc prefilterPoolDesc;
+        prefilterPoolDesc.MaxDescriptorSets = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterPoolDesc.MaxTextures = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterPoolDesc.MaxSamplers = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterPoolDesc.MaxStorageTextures = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterPoolDesc.MaxConstantBuffers = 0;
+        if (!m_CapturePrefilterDescriptorPool.Init(prefilterPoolDesc)) {
+            Shutdown();
+            return false;
+        }
+        for (uint32_t mip = 0; mip < ReflectionCaptureContract::MaxPrefilterMipCount; ++mip) {
+            m_CaptureDownsampleTextureSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 0);
+            m_CaptureDownsampleStorageSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 1);
+            m_CapturePrefilterTextureSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 0);
+            m_CapturePrefilterStorageSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 1);
+            if (!m_CaptureDownsampleTextureSets[mip] || !m_CaptureDownsampleStorageSets[mip] ||
+                !m_CapturePrefilterTextureSets[mip] || !m_CapturePrefilterStorageSets[mip]) {
+                Shutdown();
+                return false;
+            }
+            if (!m_CapturePrefilterDescriptorPool.UpdateSampler(m_CaptureDownsampleTextureSets[mip], 1, 0, m_CapturePrefilterSampler.GetNative()) ||
+                !m_CapturePrefilterDescriptorPool.UpdateSampler(m_CapturePrefilterTextureSets[mip], 1, 0, m_CapturePrefilterSampler.GetNative())) {
+                Shutdown();
+                return false;
+            }
+        }
+        for (size_t i = 0; i < m_CapturePrefilterConstantBuffers.size(); ++i) {
+            if (!m_CapturePrefilterConstantBuffers[i].Init(
+                    RHIBufferDesc::Constant(sizeof(RHICubemapPrefilterConstants), RHIMemoryLocation::HostUpload,
+                                            "CubemapPrefilterConstants_" + std::to_string(i)))) {
+                Shutdown();
+                return false;
+            }
+        }
+        m_Initialized = true;
+        return true;
+    }
+
+    void CaptureCoordinator::Shutdown() {
+        WaitForDeviceToken(m_PlanarLastCompletion);
+        m_PlanarLastCompletion = {};
+        m_PlanarRenderSucceeded = false;
+        m_PlanarSession = {};
+        m_PlanarScratchViewTargets.reset();
+        m_PlanarPublishScratchColor.Shutdown();
+        m_PlanarPublishScratchDepth.Shutdown();
+        m_PlanarViewCache = m_MainPlanarCache.get();
+        if (m_MainPlanarCache) *m_MainPlanarCache = {};
+        for (auto& cache : m_SecondaryPlanarCaches) {
+            if (cache) *cache = {};
+        }
+        m_NextPlanarGenerationID = 1;
+
+        WaitForDeviceToken(m_CaptureLastCompletion);
+        m_CaptureLastCompletion = {};
+        m_CaptureRenderSucceeded = false;
+        m_CaptureSession = {};
+        m_DynamicViewCache = m_MainDynamicCache.get();
+        if (m_MainDynamicCache) *m_MainDynamicCache = {};
+        for (auto& cache : m_SecondaryDynamicCaches) {
+            if (cache) *cache = {};
+        }
+        m_DynamicCaptureTextures.clear();
+        m_CaptureLRUClock = 0;
+        m_DynamicCaptureBudgetOverrideBytes = 0;
+        m_HasDynamicCaptureBudgetOverride = false;
+        m_ScheduledReflectionProbeKeys.clear();
+        m_CaptureInProgress = false;
+        if (m_CaptureTargets) {
+            m_CaptureTargets->Reset();
+        }
+
+        m_CaptureDownsamplePipeline = nullptr;
+        m_CapturePrefilterPipeline = nullptr;
+        m_CapturePrefilterPipelineLayout.Shutdown();
+        m_CaptureDownsampleTextureSets.fill(nullptr);
+        m_CaptureDownsampleStorageSets.fill(nullptr);
+        m_CapturePrefilterTextureSets.fill(nullptr);
+        m_CapturePrefilterStorageSets.fill(nullptr);
+        m_CapturePrefilterDescriptorPool.Shutdown();
+        m_CapturePrefilterSampler.Shutdown();
+        for (auto& cb : m_CapturePrefilterConstantBuffers) {
+            cb.Shutdown();
+        }
+        m_CaptureDownsampleComputeShader = {};
+        m_CapturePrefilterComputeShader = {};
+        m_Initialized = false;
+    }
+
+    bool CaptureCoordinator::CompileCubemapPrefilterShaders(RHIDevice& device) {
+        auto shaderPath = FindSceneShaderPath("CubemapPrefilter.hlsl");
+        if (shaderPath.empty()) return false;
+        std::ifstream file(shaderPath);
+        std::stringstream sourceStream;
+        sourceStream << file.rdbuf();
+        const auto source = sourceStream.str();
+        if (source.empty()) return false;
+
+        RHIShaderCompileDesc downDesc;
+        downDesc.Source = source;
+        downDesc.SourcePath = PathToUtf8(shaderPath);
+        downDesc.EntryPoint = "DownsampleCubeCS";
+        downDesc.Stage = RHIShaderStage::Compute;
+        downDesc.HLSLVersion = "2021";
+        downDesc.ShaderModel = "6_0";
+        downDesc.Format = device.GetCapabilities().ActiveBackend == RHIType::Vulkan ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
+        downDesc.Optimization = true;
+        const auto downResult = RHIShaderCompiler::Get().Compile(downDesc);
+        if (!downResult.Success) return false;
+        m_CaptureDownsampleComputeShader = downResult.Bytecode;
+
+        RHIShaderCompileDesc preDesc = downDesc;
+        preDesc.EntryPoint = "PrefilterCubeCS";
+        const auto preResult = RHIShaderCompiler::Get().Compile(preDesc);
+        if (!preResult.Success) return false;
+        m_CapturePrefilterComputeShader = preResult.Bytecode;
+        return true;
+    }
+
+    bool CaptureCoordinator::CreateCubemapPrefilterPipelineLayout() {
+        nri::RootDescriptorDesc root{};
+        root.registerIndex = 0;
+        root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        root.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+        nri::DescriptorRangeDesc textureRanges[2]{};
+        textureRanges[0].baseRegisterIndex = 0;
+        textureRanges[0].descriptorNum = 1;
+        textureRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        textureRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        textureRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        textureRanges[1].baseRegisterIndex = 0;
+        textureRanges[1].descriptorNum = 1;
+        textureRanges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        textureRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        textureRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorRangeDesc storageRange{};
+        storageRange.baseRegisterIndex = 0;
+        storageRange.descriptorNum = 1;
+        storageRange.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        storageRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        storageRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc sets[2]{};
+        sets[0].registerSpace = 1;
+        sets[0].ranges = textureRanges;
+        sets[0].rangeNum = 2;
+        sets[1].registerSpace = 2;
+        sets[1].ranges = &storageRange;
+        sets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc layout{};
+        layout.rootRegisterSpace = 0;
+        layout.rootDescriptors = &root;
+        layout.rootDescriptorNum = 1;
+        layout.descriptorSets = sets;
+        layout.descriptorSetNum = 2;
+        layout.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        return m_CapturePrefilterPipelineLayout.Init(layout);
+    }
+
+    bool CaptureCoordinator::CreateCubemapPrefilterPipelines() {
+        auto& cache = RHIPipelineCache::Get();
+        RHIComputePipelineDesc downDesc;
+        downDesc.Layout = &m_CapturePrefilterPipelineLayout;
+        downDesc.ComputeShader = m_CaptureDownsampleComputeShader;
+        m_CaptureDownsamplePipeline = cache.GetOrCreateComputePipeline(downDesc);
+
+        RHIComputePipelineDesc preDesc;
+        preDesc.Layout = &m_CapturePrefilterPipelineLayout;
+        preDesc.ComputeShader = m_CapturePrefilterComputeShader;
+        m_CapturePrefilterPipeline = cache.GetOrCreateComputePipeline(preDesc);
+        return m_CaptureDownsamplePipeline != nullptr && m_CapturePrefilterPipeline != nullptr;
+    }
+
+    bool CaptureCoordinator::PrefilterCapturedCubemap(
+        RHITexture& rawCubemap,
+        RHITexture& prefilteredCubemap,
+        uint32_t resolution,
+        uint32_t mipCount,
+        std::string* outDiagnostic) {
+        static_assert(MaxCapturePrefilterMips == ReflectionCaptureContract::MaxPrefilterMipCount,
+            "MaxCapturePrefilterMips must match ReflectionCaptureContract::MaxPrefilterMipCount");
+        if (outDiagnostic) outDiagnostic->clear();
+        if (!m_Device || !m_Device->CanSubmit() ||
+            !rawCubemap.IsValid() || !prefilteredCubemap.IsValid() ||
+            !m_CaptureDownsamplePipeline || !m_CapturePrefilterPipeline ||
+            !m_CapturePrefilterSampler.IsValid() ||
+            mipCount == 0 || mipCount > ReflectionCaptureContract::MaxPrefilterMipCount ||
+            rawCubemap.GetMipCount() < mipCount || prefilteredCubemap.GetMipCount() < mipCount) {
+            if (outDiagnostic) *outDiagnostic = "prefilter pipeline or target cubemap prerequisites invalid";
+            return false;
+        }
+
+        RHICommandBuffer commands;
+        if (!commands.Init(m_Device->GetGraphicsQueue()) || !commands.Begin()) {
+            if (outDiagnostic) *outDiagnostic = "failed to begin cubemap prefilter command buffer";
+            return false;
+        }
+
+        commands.KeepAlive(rawCubemap.AcquireLease());
+        commands.KeepAlive(prefilteredCubemap.AcquireLease());
+        commands.KeepAlive(m_CapturePrefilterPipelineLayout.AcquireLease());
+        commands.KeepAlive(m_CapturePrefilterSampler.AcquireLease());
+        commands.KeepAlive(m_CapturePrefilterDescriptorPool.AcquireLease());
+
+        for (uint32_t mip = 1u; mip < mipCount; ++mip) {
+            const uint32_t dstSize = std::max(1u, resolution >> mip);
+            nri::Descriptor* srcMipSRV = rawCubemap.GetMipSRV(mip - 1u);
+            nri::Descriptor* dstMipUAV = rawCubemap.GetMipUAV(mip);
+            auto* texSet = m_CaptureDownsampleTextureSets[mip];
+            auto* storageSet = m_CaptureDownsampleStorageSets[mip];
+            auto& cb = m_CapturePrefilterConstantBuffers[mip];
+            if (!srcMipSRV || !dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
+                if (outDiagnostic) *outDiagnostic = "missing downsample per-mip views or descriptor set";
+                return false;
+            }
+
+            RHICubemapPrefilterConstants constants{};
+            constants.Dims = glm::uvec4(dstSize, resolution, mip, mipCount);
+            constants.Params = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+            if (!cb.UpdateData(&constants, sizeof(constants)) ||
+                !m_CapturePrefilterDescriptorPool.UpdateTexture(texSet, 0, 0, srcMipSRV) ||
+                !m_CapturePrefilterDescriptorPool.UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
+                if (outDiagnostic) *outDiagnostic = "failed to update downsample descriptor or constants";
+                return false;
+            }
+
+            RHITextureBarrier toStorage(rawCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
+            toStorage.AfterStage = RHIPipelineStage::ComputeShader;
+            toStorage.MipOffset = static_cast<uint16_t>(mip);
+            toStorage.MipNum = 1u;
+            toStorage.LayerOffset = 0u;
+            toStorage.LayerNum = ReflectionCaptureContract::FaceCount;
+            toStorage.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup beginGroup;
+            beginGroup.AddTexture(toStorage);
+            commands.PipelineBarrier(beginGroup);
+
+            commands.KeepAlive(cb.AcquireLease());
+            commands.SetPipeline(m_CaptureDownsamplePipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
+            commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
+            m_CapturePrefilterDescriptorPool.Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
+            const uint32_t groups = (dstSize + 7u) / 8u;
+            commands.Dispatch(groups, groups, ReflectionCaptureContract::FaceCount);
+
+            RHITextureBarrier toSRV(rawCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+            toSRV.AfterStage = RHIPipelineStage::ComputeShader;
+            toSRV.MipOffset = static_cast<uint16_t>(mip);
+            toSRV.MipNum = 1u;
+            toSRV.LayerOffset = 0u;
+            toSRV.LayerNum = ReflectionCaptureContract::FaceCount;
+            toSRV.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup endGroup;
+            endGroup.AddTexture(toSRV);
+            commands.PipelineBarrier(endGroup);
+            if (!commands.IsRecording()) {
+                if (outDiagnostic) *outDiagnostic = "downsample command recording failed";
+                return false;
+            }
+        }
+
+        {
+            RHITextureBarrier prefilterWrite(prefilteredCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
+            prefilterWrite.AfterStage = RHIPipelineStage::ComputeShader;
+            prefilterWrite.MipOffset = 0u;
+            prefilterWrite.MipNum = static_cast<uint16_t>(mipCount);
+            prefilterWrite.LayerOffset = 0u;
+            prefilterWrite.LayerNum = ReflectionCaptureContract::FaceCount;
+            prefilterWrite.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup writeGroup;
+            writeGroup.AddTexture(prefilterWrite);
+            commands.PipelineBarrier(writeGroup);
+        }
+
+        nri::Descriptor* rawCubeSRV = rawCubemap.GetSRV();
+        if (!rawCubeSRV) {
+            if (outDiagnostic) *outDiagnostic = "source cubemap SRV missing";
+            return false;
+        }
+        for (uint32_t mip = 0u; mip < mipCount; ++mip) {
+            const uint32_t dstSize = std::max(1u, resolution >> mip);
+            const float roughness = ReflectionCaptureContract::ComputePrefilterRoughness(mip, mipCount);
+            nri::Descriptor* dstMipUAV = prefilteredCubemap.GetMipUAV(mip);
+            auto* texSet = m_CapturePrefilterTextureSets[mip];
+            auto* storageSet = m_CapturePrefilterStorageSets[mip];
+            auto& cb = m_CapturePrefilterConstantBuffers[ReflectionCaptureContract::MaxPrefilterMipCount + mip];
+            if (!dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
+                if (outDiagnostic) *outDiagnostic = "missing prefilter per-mip UAV or descriptor set";
+                return false;
+            }
+
+            RHICubemapPrefilterConstants constants{};
+            constants.Dims = glm::uvec4(dstSize, resolution, mip, mipCount);
+            constants.Params = glm::vec4(
+                roughness,
+                static_cast<float>(ReflectionCaptureContract::DefaultPrefilterSampleCount),
+                0.0f,
+                0.0f);
+            if (!cb.UpdateData(&constants, sizeof(constants)) ||
+                !m_CapturePrefilterDescriptorPool.UpdateTexture(texSet, 0, 0, rawCubeSRV) ||
+                !m_CapturePrefilterDescriptorPool.UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
+                if (outDiagnostic) *outDiagnostic = "failed to update prefilter descriptor or constants";
+                return false;
+            }
+
+            commands.KeepAlive(cb.AcquireLease());
+            commands.SetPipeline(m_CapturePrefilterPipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
+            commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
+            m_CapturePrefilterDescriptorPool.Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
+            const uint32_t groups = (dstSize + 7u) / 8u;
+            commands.Dispatch(groups, groups, ReflectionCaptureContract::FaceCount);
+            if (!commands.IsRecording()) {
+                if (outDiagnostic) *outDiagnostic = "prefilter dispatch recording failed";
+                return false;
+            }
+        }
+
+        {
+            RHITextureBarrier prefilterRead(prefilteredCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+            prefilterRead.MipOffset = 0u;
+            prefilterRead.MipNum = static_cast<uint16_t>(mipCount);
+            prefilterRead.LayerOffset = 0u;
+            prefilterRead.LayerNum = ReflectionCaptureContract::FaceCount;
+            prefilterRead.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup readGroup;
+            readGroup.AddTexture(prefilterRead);
+            commands.PipelineBarrier(readGroup);
+        }
+
+        if (!commands.End() || !commands.Submit()) {
+            if (outDiagnostic) *outDiagnostic = "cubemap prefilter command submit failed";
+            return false;
+        }
+        m_CaptureLastCompletion = m_Device->GetLastSubmittedToken();
+        return static_cast<bool>(m_CaptureLastCompletion);
+    }
+
+    std::string CaptureCoordinator::ResolveDynamicProbeKey(const RenderReflectionProbe& probe) {
+        if (probe.StableUUID != 0) {
+            return "dynamic:uuid:" + std::to_string(static_cast<uint64_t>(probe.StableUUID));
+        }
+        if (probe.EntityID != 0) {
+            return "dynamic:entity:" + std::to_string(probe.EntityID);
+        }
+        const auto px = std::bit_cast<uint32_t>(probe.Position.x);
+        const auto py = std::bit_cast<uint32_t>(probe.Position.y);
+        const auto pz = std::bit_cast<uint32_t>(probe.Position.z);
+        return "dynamic:anon:" + std::to_string(px) + ":" + std::to_string(py) + ":" + std::to_string(pz);
+    }
+
+    std::string CaptureCoordinator::ResolveDynamicProbeKey(uint64_t entityID, UUID stableUUID) {
+        RenderReflectionProbe key{};
+        key.EntityID = entityID;
+        key.StableUUID = stableUUID;
+        return ResolveDynamicProbeKey(key);
+    }
+
+    std::string CaptureCoordinator::ResolvePlanarReflectorKey(const RenderPlanarReflector& reflector) {
+        if (reflector.StableUUID != 0) {
+            return "planar:uuid:" + std::to_string(static_cast<uint64_t>(reflector.StableUUID));
+        }
+        if (reflector.EntityID != 0) {
+            return "planar:entity:" + std::to_string(reflector.EntityID);
+        }
+        const auto px = std::bit_cast<uint32_t>(reflector.Position.x);
+        const auto py = std::bit_cast<uint32_t>(reflector.Position.y);
+        const auto pz = std::bit_cast<uint32_t>(reflector.Position.z);
+        return "planar:anon:" + std::to_string(px) + ":" + std::to_string(py) + ":" + std::to_string(pz);
+    }
+
+    std::string CaptureCoordinator::ResolvePlanarReflectorKey(uint64_t entityID, UUID stableUUID) {
+        RenderPlanarReflector key{};
+        key.EntityID = entityID;
+        key.StableUUID = stableUUID;
+        return ResolvePlanarReflectorKey(key);
+    }
+
+    bool CaptureCoordinator::WaitForDeviceToken(RHICompletionToken& token) {
+        if (token) {
+            if (m_Device && token.Epoch == m_Device->GetEpoch()) {
+                if (!m_Device->WaitForCompletion(token)) return false;
+            } else {
+                return false;
+            }
+            token = {};
+        }
+        return true;
+    }
+
+    uint64_t CaptureCoordinator::EffectiveDynamicCaptureBudgetBytes(const SceneRenderSettings& settings) const {
+        if (m_HasDynamicCaptureBudgetOverride) {
+            return m_DynamicCaptureBudgetOverrideBytes;
+        }
+        return settings.ReflectionCaptureCacheBudgetBytes;
+    }
+
+    void CaptureCoordinator::SetDynamicReflectionCaptureCacheBudget(uint64_t budgetBytes) {
+        m_HasDynamicCaptureBudgetOverride = true;
+        m_DynamicCaptureBudgetOverrideBytes = budgetBytes;
+    }
+
+    void CaptureCoordinator::ClearDynamicCaptureBudgetOverride() {
+        m_HasDynamicCaptureBudgetOverride = false;
+        m_DynamicCaptureBudgetOverrideBytes = 0;
+    }
+
+    void CaptureCoordinator::RequestDynamicReflectionCapture(const std::string& probeKey) {
+        m_DynamicViewCache->ManualRequests[probeKey] = true;
+        m_DynamicViewCache->FailedRevisions.erase(probeKey);
+        if (auto it = m_DynamicViewCache->Statuses.find(probeKey); it != m_DynamicViewCache->Statuses.end()) {
+            it->second.ManualRefreshRequired = false;
+            it->second.Failed = false;
+            it->second.Pending = true;
+            it->second.State = DynamicCaptureLifecycleState::Pending;
+            it->second.LastDiagnostic = "DYNAMIC_PROBE_PENDING: manual capture requested";
+        }
+    }
+
+    void CaptureCoordinator::InvalidateDynamicReflectionProbe(const std::string& probeKey, const std::string& reason) {
+        m_DynamicViewCache->Invalidations[probeKey] = reason.empty() ? std::string("manual_invalidation") : reason;
+        m_DynamicViewCache->FailedRevisions.erase(probeKey);
+        m_DynamicViewCache->Pending.erase(probeKey);
+        if (auto it = m_DynamicViewCache->Statuses.find(probeKey); it != m_DynamicViewCache->Statuses.end()) {
+            it->second.Stale = true;
+            it->second.Pending = false;
+            it->second.CompletedFaces = 0;
+            if (it->second.HasGeneration) {
+                it->second.State = DynamicCaptureLifecycleState::Stale;
+            }
+            it->second.LastDiagnostic = reason;
+        }
+    }
+
+    std::shared_ptr<const DynamicReflectionProbeGeneration> CaptureCoordinator::GetDynamicReflectionProbe(
+        const std::string& probeKey) const {
+        const auto it = m_DynamicViewCache->Captures.find(probeKey);
+        if (it == m_DynamicViewCache->Captures.end() || !it->second) {
+            return nullptr;
+        }
+        const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0;
+        if (!it->second->IsValidForDevice(epoch)) {
+            return nullptr;
+        }
+        return it->second;
+    }
+
+    std::optional<DynamicReflectionProbeStatus> CaptureCoordinator::GetDynamicReflectionProbeStatus(
+        const std::string& probeKey) const {
+        const auto it = m_DynamicViewCache->Statuses.find(probeKey);
+        if (it == m_DynamicViewCache->Statuses.end()) {
+            return std::nullopt;
+        }
+        return it->second;
+    }
+
+    DynamicReflectionCaptureCacheStats CaptureCoordinator::GetDynamicReflectionCaptureCacheStats() const {
+        DynamicReflectionCaptureCacheStats stats;
+        stats.BudgetBytes = m_HasDynamicCaptureBudgetOverride
+            ? m_DynamicCaptureBudgetOverrideBytes : m_DynamicViewCache->BudgetBytes;
+        stats.EvictionCount = m_DynamicViewCache->EvictionCount;
+        stats.LRUClock = m_CaptureLRUClock;
+        stats.LastScheduledProbes = m_DynamicViewCache->LastScheduledProbes;
+        stats.LastScheduledFaces = m_DynamicViewCache->LastScheduledFaces;
+
+        const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0;
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) {
+            if (gen && gen->IsValidForDevice(epoch)) {
+                ++stats.CachedProbeCount;
+                stats.UsedBytes += gen->CachedBytes;
+            }
+        }
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) {
+            (void)key;
+            if (!job) continue;
+            ++stats.PendingJobCount;
+            stats.UsedBytes += job->EstimatedCacheBytes;
+        }
+        for (const auto& [key, status] : m_DynamicViewCache->Statuses) {
+            (void)key;
+            if (status.Stale) ++stats.StaleProbeCount;
+            if (status.Failed) ++stats.FailedProbeCount;
+        }
+        return stats;
+    }
+
+    const DynamicReflectionCaptureResult& CaptureCoordinator::GetLastDynamicCaptureResult() const {
+        return m_DynamicViewCache->LastResult;
+    }
+
+    void CaptureCoordinator::ClearDynamicReflectionProbes() {
+        WaitForDeviceToken(m_PlanarLastCompletion);
+        m_PlanarLastCompletion = {};
+        m_PlanarRenderSucceeded = false;
+        m_PlanarSession = {};
+        m_PlanarScratchViewTargets.reset();
+        m_PlanarViewCache->LastResult = {};
+        ClearPlanarReflectionCaptures();
+        WaitForDeviceToken(m_CaptureLastCompletion);
+        m_CaptureLastCompletion = {};
+        m_DynamicViewCache->Captures.clear();
+        m_DynamicViewCache->Pending.clear();
+        m_DynamicViewCache->Statuses.clear();
+        m_DynamicViewCache->ManualRequests.clear();
+        m_DynamicViewCache->Invalidations.clear();
+        m_DynamicViewCache->FailedRevisions.clear();
+        if (m_Env) {
+            m_Env->ClearActiveProbes();
+        }
+        m_DynamicViewCache->SceneInstanceID = 0;
+        m_DynamicViewCache->SceneLifetimeEpoch = 0;
+        m_DynamicViewCache->LastScheduledProbes = 0;
+        m_DynamicViewCache->LastScheduledFaces = 0;
+        m_DynamicViewCache->LastResult = {};
+    }
+
+    void CaptureCoordinator::RequestPlanarReflectionCapture(const std::string& reflectorKey) {
+        m_PlanarViewCache->ManualRequests[reflectorKey] = true;
+        m_PlanarViewCache->FailedRevisions.erase(reflectorKey);
+        if (auto it = m_PlanarViewCache->Statuses.find(reflectorKey); it != m_PlanarViewCache->Statuses.end()) {
+            it->second.ManualRefreshRequired = false;
+            it->second.Failed = false;
+            it->second.LastDiagnostic = "PLANAR_CAPTURE_REQUESTED";
+        }
+    }
+
+    void CaptureCoordinator::InvalidatePlanarReflection(const std::string& reflectorKey, const std::string& reason) {
+        const std::string diag = reason.empty() ? std::string("manual_invalidation") : reason;
+        m_PlanarViewCache->Invalidations[reflectorKey] = diag;
+        m_PlanarViewCache->FailedRevisions.erase(reflectorKey);
+        if (auto it = m_PlanarViewCache->Statuses.find(reflectorKey); it != m_PlanarViewCache->Statuses.end()) {
+            it->second.Stale = true;
+            if (it->second.HasCapture) {
+                it->second.State = PlanarCaptureLifecycleState::Stale;
+            }
+            it->second.LastDiagnostic = diag;
+        }
+    }
+
+    std::optional<PlanarReflectionCaptureStatus> CaptureCoordinator::GetPlanarReflectionStatus(
+        const std::string& reflectorKey) const {
+        const auto it = m_PlanarViewCache->Statuses.find(reflectorKey);
+        if (it == m_PlanarViewCache->Statuses.end()) {
+            return std::nullopt;
+        }
+        return it->second;
+    }
+
+    PlanarReflectionCacheStats CaptureCoordinator::GetPlanarReflectionCacheStats() const {
+        PlanarReflectionCacheStats stats = m_PlanarViewCache->Stats;
+        stats.ActiveEntries = static_cast<uint32_t>(m_PlanarViewCache->Published.size());
+        stats.StaleEntries = 0;
+        stats.FailedEntries = 0;
+        for (const auto& [key, status] : m_PlanarViewCache->Statuses) {
+            (void)key;
+            if (status.Failed) {
+                ++stats.FailedEntries;
+            } else if (status.Stale) {
+                ++stats.StaleEntries;
+            }
+        }
+        return stats;
+    }
+
+    void CaptureCoordinator::ClearPlanarReflectionCaptures() {
+        WaitForDeviceToken(m_PlanarLastCompletion);
+        m_PlanarLastCompletion = {};
+        m_PlanarPublishScratchColor.Shutdown();
+        m_PlanarPublishScratchDepth.Shutdown();
+        m_PlanarViewCache->Published.clear();
+        m_PlanarViewCache->Statuses.clear();
+        m_PlanarViewCache->ManualRequests.clear();
+        m_PlanarViewCache->Invalidations.clear();
+        m_PlanarViewCache->FailedRevisions.clear();
+        m_PlanarViewCache->SceneInstanceID = 0;
+        m_PlanarViewCache->SceneLifetimeEpoch = 0;
+        m_PlanarViewCache->Stats = {};
+        m_PlanarViewCache->Resolve = {};
+    }
+
+    const PlanarReflectionCaptureResult& CaptureCoordinator::GetLastPlanarCaptureResult() const {
+        return m_PlanarViewCache->LastResult;
+    }
+
+    const CaptureCoordinator::ActivePlanarResolveState& CaptureCoordinator::GetPlanarResolveState() const {
+        return m_PlanarViewCache->Resolve;
+    }
+
+    bool CaptureCoordinator::IsCaptureFeedbackTexture(const RHITexture& texture) const {
+        if (m_PlanarSession.Active &&
+            m_PlanarSession.TargetColor &&
+            m_PlanarSession.TargetColor->GetNative() == texture.GetNative()) {
+            return true;
+        }
+        if (!m_CaptureSession.Active) return false;
+        if (m_CaptureSession.CandidateCubemap && m_CaptureSession.CandidateCubemap->GetNative() == texture.GetNative()) return true;
+        for (const auto& handle : m_DynamicCaptureTextures) {
+            if (handle == texture.GetHandle()) return true;
+        }
+        return false;
+    }
+
+    void CaptureCoordinator::FillCaptureFeedbackHandles(const nri::Texture*& outPlanarTargetColor,
+                                                        const nri::Texture*& outCaptureCandidateCubemap,
+                                                        std::span<const RHIResourceHandle>& outDynamicHandles) const {
+        outPlanarTargetColor = (m_PlanarSession.Active && m_PlanarSession.TargetColor)
+            ? m_PlanarSession.TargetColor->GetNative() : nullptr;
+        outCaptureCandidateCubemap = (m_CaptureSession.Active && m_CaptureSession.CandidateCubemap)
+            ? m_CaptureSession.CandidateCubemap->GetNative() : nullptr;
+        outDynamicHandles = m_CaptureSession.Active
+            ? std::span<const RHIResourceHandle>(m_DynamicCaptureTextures.data(), m_DynamicCaptureTextures.size())
+            : std::span<const RHIResourceHandle>{};
+    }
+
+    bool CaptureCoordinator::HasDynamicSceneMatch(const RenderWorld::SceneIdentity& probeSource) const {
+        return probeSource.Instance != 0 &&
+               probeSource.Instance == m_DynamicViewCache->SceneInstanceID &&
+               probeSource.LifetimeEpoch == m_DynamicViewCache->SceneLifetimeEpoch;
+    }
+
+    ReflectionPublication CaptureCoordinator::LookupDynamicProbeForPublication(
+        const std::string& probeKey,
+        const RenderReflectionProbe& cand,
+        uint64_t currentEpoch,
+        bool canReadDynamicProbes,
+        const std::optional<RenderWorld::SceneIdentity>& probeSource,
+        std::shared_ptr<RHITexture>& outResolvedTexture,
+        ReflectionProbePublication& outEntryPub) {
+        if (!canReadDynamicProbes) {
+            outEntryPub.Diagnostic = "dynamic_probe_unavailable: no published capture for this view's scene";
+            return {};
+        }
+        std::shared_ptr<DynamicReflectionProbeGeneration> dynamicProbe;
+        if (const auto probeIt = m_DynamicViewCache->Captures.find(probeKey);
+            probeIt != m_DynamicViewCache->Captures.end() &&
+            probeIt->second &&
+            probeIt->second->IsValidForDevice(currentEpoch)) {
+            dynamicProbe = probeIt->second;
+        }
+
+        if (const auto statusIt = m_DynamicViewCache->Statuses.find(probeKey);
+            statusIt != m_DynamicViewCache->Statuses.end()) {
+            outEntryPub.CapturePending = statusIt->second.Pending;
+            outEntryPub.CaptureStale = statusIt->second.Stale;
+            outEntryPub.CaptureFailed = statusIt->second.Failed;
+            outEntryPub.CaptureCompletedFaces = statusIt->second.CompletedFaces;
+            outEntryPub.CaptureTotalFaces = statusIt->second.TotalFaces;
+            outEntryPub.Diagnostic = statusIt->second.LastDiagnostic;
+            if (dynamicProbe && !probeSource) {
+                statusIt->second.LastUsedSequence = dynamicProbe->LastUsedSequence;
+            }
+        } else {
+            outEntryPub.CaptureTotalFaces = ReflectionCaptureContract::FaceCount;
+            outEntryPub.CapturePending = (cand.CaptureMode == ReflectionProbeCaptureMode::Automatic);
+        }
+
+        if (dynamicProbe && dynamicProbe->Cubemap && dynamicProbe->Cubemap->IsValid() &&
+            !IsCaptureFeedbackTexture(*dynamicProbe->Cubemap)) {
+            outResolvedTexture = dynamicProbe->Cubemap;
+            outEntryPub.Ready = true;
+            outEntryPub.PrefilterGeneration = outResolvedTexture->GetHandle();
+            outEntryPub.ActiveGenerationID = dynamicProbe->GenerationID;
+            if (!outEntryPub.CapturePending && !outEntryPub.CaptureStale && !outEntryPub.CaptureFailed) {
+                outEntryPub.Diagnostic.clear();
+            }
+        } else if (outEntryPub.Diagnostic.empty()) {
+            outEntryPub.Diagnostic = m_DynamicViewCache->LastResult.Diagnostic.empty()
+                ? "dynamic probe cubemap not captured"
+                : m_DynamicViewCache->LastResult.Diagnostic;
+        }
+        return {};
+    }
+
+    void CaptureCoordinator::MarkDynamicProbeUsed(const std::string& probeKey) {
+        if (const auto probeIt = m_DynamicViewCache->Captures.find(probeKey);
+            probeIt != m_DynamicViewCache->Captures.end() && probeIt->second) {
+            probeIt->second->LastUsedSequence = ++m_CaptureLRUClock;
+            if (auto statusIt = m_DynamicViewCache->Statuses.find(probeKey);
+                statusIt != m_DynamicViewCache->Statuses.end()) {
+                statusIt->second.LastUsedSequence = probeIt->second->LastUsedSequence;
+            }
+        }
+    }
+
+    std::shared_ptr<RHITexture> CaptureCoordinator::GetDynamicProbeCubemapForSlot(
+        const std::string& probeKey, uint64_t currentEpoch) const {
+        if (const auto probeIt = m_DynamicViewCache->Captures.find(probeKey);
+            probeIt != m_DynamicViewCache->Captures.end() &&
+            probeIt->second &&
+            probeIt->second->IsValidForDevice(currentEpoch)) {
+            return probeIt->second->Cubemap;
+        }
+        return nullptr;
+    }
+
+    ReflectionCaptureDomainStamps CaptureCoordinator::ComputeDynamicCaptureDomainStamps(
+        const RenderWorld& world,
+        const RenderReflectionProbe& probe,
+        const SceneRenderSettings& settings) const {
+        struct MemoEvalCtx {
+            CaptureFrameMemo* Memo;
+        } evalCtx{m_ActiveCaptureMemo};
+
+        const auto evalPathFileTimeHash = [](void* rawCtx, const std::string& path) -> uint64_t {
+            auto* ctx = static_cast<MemoEvalCtx*>(rawCtx);
+            if (ctx->Memo) {
+                if (const auto it = ctx->Memo->PathFileTimeHashes.find(path);
+                    it != ctx->Memo->PathFileTimeHashes.end()) {
+                    return it->second;
+                }
+            }
+            uint64_t fh = kFNVOffset;
+            MixText(fh, path);
+            if (!path.empty()) {
+                const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(path));
+                const auto stat = FileSystem::StatFile(resolved);
+                MixVal(fh, stat.Exists, stat.IsRegularFile, stat.Size, stat.LastWriteTicks, stat.WriteRevision);
+            }
+            if (ctx->Memo) {
+                ctx->Memo->PathFileTimeHashes.emplace(path, fh);
+            }
+            return fh;
+        };
+
+        ReflectionCaptureDomainStamps stamps{};
+        stamps.TransformStamp = kFNVOffset;
+        stamps.GeometryStamp = kFNVOffset;
+        stamps.MaterialStamp = kFNVOffset;
+        stamps.LightingStamp = kFNVOffset;
+        stamps.AssetStamp = kFNVOffset;
+        stamps.SettingsStamp = kFNVOffset;
+        stamps.SceneRevision = world.SceneRevision;
+        stamps.SceneInstanceID = world.SceneInstanceID;
+        stamps.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+        stamps.DeviceEpoch = m_Device ? m_Device->GetEpoch() : 0ull;
+
+        MixVal(stamps.TransformStamp,
+            probe.EntityID,
+            static_cast<uint64_t>(probe.StableUUID),
+            probe.Position,
+            probe.BoxOffset,
+            probe.BoxExtents,
+            probe.Radius,
+            probe.Shape,
+            probe.WorldTransform,
+            probe.ParallaxCorrected);
+
+        MixVal(stamps.SettingsStamp,
+            probe.CaptureResolution,
+            probe.CaptureNearPlane,
+            probe.CaptureFarPlane,
+            probe.CaptureShadows,
+            static_cast<uint8_t>(probe.CaptureMode),
+            probe.Intensity);
+
+        HashLightingAndSkyDomain(stamps, world, settings, m_Env, m_SkyboxPass, evalPathFileTimeHash, &evalCtx);
+
+        const uint64_t sourceGeneration = FileSystem::GetSourceGeneration();
+        const uint64_t fastDigest = (world.SceneInstanceID != 0 && m_DynamicViewCache)
+            ? ComputeCaptureWorldMeshFastDigest(world, 0, UUID(0))
+            : 0ull;
+        bool dynamicMeshCacheHit = false;
+        if (world.SceneInstanceID != 0 && m_DynamicViewCache && m_CustomProgramCache) {
+            const auto& cached = m_DynamicViewCache->WorldMeshStampCache;
+            if (cached.Valid &&
+                cached.SceneInstanceID == world.SceneInstanceID &&
+                cached.SceneLifetimeEpoch == world.SceneLifetimeEpoch &&
+                cached.SceneRevision == world.SceneRevision &&
+                cached.ViewSceneRevision == world.ViewSceneRevision &&
+                cached.DeviceEpoch == stamps.DeviceEpoch &&
+                cached.SourceGeneration == sourceGeneration &&
+                cached.MeshCount == world.Meshes.size() &&
+                cached.SkinCount == world.Skins.size() &&
+                cached.FastDigest == fastDigest) {
+                bool assetsValid = true;
+                for (size_t i = 0; i < world.Meshes.size(); ++i) {
+                    if (world.Meshes[i].Material.RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
+                        assetsValid = false;
+                        break;
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [path, expectedStat] : cached.AssetFileStats) {
+                        const auto stat = FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(path)));
+                        if (stat.Exists != expectedStat.Exists ||
+                            stat.IsRegularFile != expectedStat.IsRegularFile ||
+                            stat.Size != expectedStat.Size ||
+                            stat.LastWriteTicks != expectedStat.LastWriteTicks ||
+                            stat.WriteRevision != expectedStat.WriteRevision) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [key, expectedFp] : cached.CustomFingerprints) {
+                        if (m_CustomProgramCache->ComputeFingerprint(key) != expectedFp) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    stamps.GeometryStamp = cached.GeometryStamp;
+                    stamps.MaterialStamp = cached.MaterialStamp;
+                    stamps.AssetStamp ^= cached.WorldAssetStamp;
+                    stamps.AssetStamp *= kFNVPrime;
+                    dynamicMeshCacheHit = true;
+                }
+            }
+        }
+
+        if (!dynamicMeshCacheHit) {
+            const uint64_t assetBaseStamp = stamps.AssetStamp;
+            uint64_t worldMeshAssetStamp = kFNVOffset;
+            std::vector<std::string> trackedPaths;
+            std::vector<CustomProgramKey> trackedCustomKeys;
+            MixVal(stamps.GeometryStamp, world.Meshes.size(), world.Skins.size());
+            MixVal(stamps.MaterialStamp, world.Meshes.size());
+            for (const auto& mesh : world.Meshes) {
+                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                MixVal(stamps.GeometryStamp,
+                    mesh.EntityID,
+                    static_cast<uint64_t>(mesh.StableUUID),
+                    mesh.WorldTransform,
+                    mesh.CastsShadows,
+                    mesh.MeshSourceUUID,
+                    builtinVal);
+                MixText(stamps.GeometryStamp, mesh.MeshURI);
+
+                uint64_t surfaceGen = 0;
+                const std::vector<std::string>* cachedTexPaths = nullptr;
+                std::vector<std::string> localTexPaths;
+                if (m_ActiveCaptureMemo && mesh.Material.RHIMaterialAsset && mesh.Material.ContentRevision == 0) {
+                    const auto* rhiPtr = mesh.Material.RHIMaterialAsset.get();
+                    if (const auto it = m_ActiveCaptureMemo->AuthoredMaterialCache.find(rhiPtr);
+                        it != m_ActiveCaptureMemo->AuthoredMaterialCache.end()) {
+                        surfaceGen = it->second.Generation;
+                        cachedTexPaths = &it->second.TexturePaths;
+                    } else {
+                        const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                        CaptureMaterialSummary summary;
+                        summary.Generation = resolved.Generation;
+                        summary.TexturePaths.reserve(resolved.Textures.size());
+                        for (const auto& b : resolved.Textures) summary.TexturePaths.push_back(b.Path);
+                        auto [insIt, _] = m_ActiveCaptureMemo->AuthoredMaterialCache.emplace(rhiPtr, std::move(summary));
+                        surfaceGen = insIt->second.Generation;
+                        cachedTexPaths = &insIt->second.TexturePaths;
+                    }
+                } else {
+                    const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                    surfaceGen = resolved.Generation;
+                    localTexPaths.reserve(resolved.Textures.size());
+                    for (const auto& b : resolved.Textures) localTexPaths.push_back(b.Path);
+                    cachedTexPaths = &localTexPaths;
+                }
+                MixVal(stamps.MaterialStamp,
+                    mesh.EntityID,
+                    surfaceGen,
+                    static_cast<uint64_t>(mesh.Material.MaterialUUID),
+                    mesh.Material.AlbedoColor,
+                    mesh.Material.SecondaryColor,
+                    mesh.Material.TileScale,
+                    mesh.Material.PatternMode,
+                    mesh.Material.Roughness,
+                    mesh.Material.Metallic,
+                    mesh.Material.Emission,
+                    mesh.Material.UVScale,
+                    mesh.Material.UVOffset,
+                    mesh.Material.AO,
+                    mesh.Material.UseAlbedoMap,
+                    mesh.Material.UseCustomShader,
+                    mesh.Material.SheenEnabled,
+                    mesh.Material.SheenColor,
+                    mesh.Material.SheenRoughness,
+                    mesh.Material.SubsurfaceEnabled,
+                    mesh.Material.SubsurfaceColor,
+                    mesh.Material.SubsurfaceRadius,
+                    mesh.Material.AbsorptionEnabled,
+                    mesh.Material.AbsorptionColor,
+                    mesh.Material.Dispersion);
+                MixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
+                MixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
+
+                for (const auto& texPath : *cachedTexPaths) {
+                    MixText(stamps.MaterialStamp, texPath);
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, texPath));
+                    if (!texPath.empty()) trackedPaths.push_back(texPath);
+                }
+
+                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
+                MixVal(worldMeshAssetStamp, handle.Epoch, handle.Slot, handle.Generation);
+                const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
+                MixVal(worldMeshAssetStamp, indices.Epoch, indices.Slot, indices.Generation);
+
+                MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
+                if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
+                if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty() && m_CustomProgramCache) {
+                    CustomProgramKey key;
+                    key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
+                    key.Backend = m_Device ? m_Device->GetBackend() : RHIType::None;
+                    std::string fp;
+                    if (m_ActiveCaptureMemo) {
+                        if (const auto fpIt = m_ActiveCaptureMemo->CustomFingerprints.find(key);
+                            fpIt != m_ActiveCaptureMemo->CustomFingerprints.end()) {
+                            fp = fpIt->second;
+                        } else {
+                            fp = m_CustomProgramCache->ComputeFingerprint(key);
+                            m_ActiveCaptureMemo->CustomFingerprints.emplace(key, fp);
+                        }
+                    } else {
+                        fp = m_CustomProgramCache->ComputeFingerprint(key);
+                    }
+                    MixText(worldMeshAssetStamp, fp);
+                    trackedCustomKeys.push_back(key);
+                }
+                for (const auto& property : mesh.Material.CustomProperties) {
+                    MixText(stamps.MaterialStamp, property.Desc.Name);
+                    MixVal(stamps.MaterialStamp, property.FloatVal, property.Vec4Val, property.IntVal, property.BoolVal);
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, property.TexturePath));
+                    if (!property.TexturePath.empty()) trackedPaths.push_back(property.TexturePath);
+                }
+            }
+
+            for (const auto& skin : world.Skins) {
+                MixVal(stamps.GeometryStamp,
+                    static_cast<bool>(skin.GLMesh != nullptr),
+                    skin.WorldTransform,
+                    skin.Color,
+                    skin.CastsShadows,
+                    skin.BoneMatrices.size());
+                for (const auto& bone : skin.BoneMatrices) {
+                    MixVal(stamps.GeometryStamp, bone);
+                }
+            }
+
+            stamps.AssetStamp = assetBaseStamp;
+            stamps.AssetStamp ^= worldMeshAssetStamp;
+            stamps.AssetStamp *= kFNVPrime;
+
+            if (world.SceneInstanceID != 0 && m_DynamicViewCache && m_CustomProgramCache) {
+                auto& cached = m_DynamicViewCache->WorldMeshStampCache;
+                cached.Valid = true;
+                cached.SceneInstanceID = world.SceneInstanceID;
+                cached.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+                cached.SceneRevision = world.SceneRevision;
+                cached.ViewSceneRevision = world.ViewSceneRevision;
+                cached.DeviceEpoch = stamps.DeviceEpoch;
+                cached.SourceGeneration = sourceGeneration;
+                cached.ExcludeEntityID = 0;
+                cached.ExcludeUUID = 0;
+                cached.MeshCount = world.Meshes.size();
+                cached.SkinCount = world.Skins.size();
+                cached.FastDigest = fastDigest;
+                cached.MaterialPtrs.resize(world.Meshes.size());
+                for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();
+                std::sort(trackedPaths.begin(), trackedPaths.end());
+                trackedPaths.erase(std::unique(trackedPaths.begin(), trackedPaths.end()), trackedPaths.end());
+                cached.AssetFileStats.clear();
+                cached.AssetFileStats.reserve(trackedPaths.size());
+                for (const auto& p : trackedPaths) {
+                    cached.AssetFileStats.emplace_back(p, FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(p))));
+                }
+                cached.CustomFingerprints.clear();
+                for (const auto& key : trackedCustomKeys) {
+                    if (std::none_of(cached.CustomFingerprints.begin(), cached.CustomFingerprints.end(),
+                            [&](const auto& item) { return item.first == key; })) {
+                        cached.CustomFingerprints.emplace_back(key, m_CustomProgramCache->ComputeFingerprint(key));
+                    }
+                }
+                cached.GeometryStamp = stamps.GeometryStamp;
+                cached.MaterialStamp = stamps.MaterialStamp;
+                cached.WorldAssetStamp = worldMeshAssetStamp;
+            }
+        }
+
+        stamps.CombinedStamp = kFNVOffset;
+        MixVal(stamps.CombinedStamp,
+            stamps.TransformStamp,
+            stamps.SceneRevision,
+            stamps.SceneInstanceID,
+            stamps.SceneLifetimeEpoch,
+            stamps.GeometryStamp,
+            stamps.MaterialStamp,
+            stamps.LightingStamp,
+            stamps.AssetStamp,
+            stamps.SettingsStamp,
+            stamps.DeviceEpoch);
+        if (stamps.CombinedStamp == 0) {
+            stamps.CombinedStamp = 1;
+        }
+        return stamps;
+    }
+
+    uint64_t CaptureCoordinator::ComputeDynamicCaptureStamp(
+        const RenderWorld& world,
+        const RenderReflectionProbe& probe,
+        const SceneRenderSettings& settings) const {
+        return ComputeDynamicCaptureDomainStamps(world, probe, settings).CombinedStamp;
+    }
+
+    PlanarReflectionDomainStamps CaptureCoordinator::ComputePlanarCaptureDomainStamps(
+        const RenderWorld& world,
+        const PerspectiveCamera& mainCamera,
+        const RenderPlanarReflector& reflector,
+        uint32_t targetWidth,
+        uint32_t targetHeight,
+        const SceneRenderSettings& settings) const {
+        struct MemoEvalCtx {
+            CaptureFrameMemo* Memo;
+        } evalCtx{m_ActiveCaptureMemo};
+
+        const auto evalPathFileTimeHash = [](void* rawCtx, const std::string& path) -> uint64_t {
+            auto* ctx = static_cast<MemoEvalCtx*>(rawCtx);
+            if (ctx->Memo) {
+                if (const auto it = ctx->Memo->PathFileTimeHashes.find(path);
+                    it != ctx->Memo->PathFileTimeHashes.end()) {
+                    return it->second;
+                }
+            }
+            uint64_t fh = kFNVOffset;
+            MixText(fh, path);
+            if (!path.empty()) {
+                const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(path));
+                const auto stat = FileSystem::StatFile(resolved);
+                MixVal(fh, stat.Exists, stat.IsRegularFile, stat.Size, stat.LastWriteTicks, stat.WriteRevision);
+            }
+            if (ctx->Memo) {
+                ctx->Memo->PathFileTimeHashes.emplace(path, fh);
+            }
+            return fh;
+        };
+
+        PlanarReflectionContract::PlanarReflectionDomainStamps stamps{};
+        stamps.PlaneStamp = kFNVOffset;
+        stamps.CameraStamp = kFNVOffset;
+        stamps.GeometryStamp = kFNVOffset;
+        stamps.MaterialStamp = kFNVOffset;
+        stamps.LightingStamp = kFNVOffset;
+        stamps.AssetStamp = kFNVOffset;
+        stamps.SettingsStamp = kFNVOffset;
+        stamps.SceneRevision = world.SceneRevision;
+        stamps.SceneInstanceID = world.SceneInstanceID;
+        stamps.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+        stamps.DeviceEpoch = m_Device ? m_Device->GetEpoch() : 0ull;
+        stamps.TargetWidth = targetWidth;
+        stamps.TargetHeight = targetHeight;
+
+        MixVal(stamps.PlaneStamp,
+            reflector.EntityID,
+            static_cast<uint64_t>(reflector.StableUUID),
+            reflector.Enabled,
+            reflector.WorldTransform,
+            reflector.Position,
+            reflector.Normal,
+            reflector.Tangent,
+            reflector.Bitangent,
+            reflector.HalfExtents,
+            reflector.ClipPlaneOffset,
+            reflector.ClipToExtents);
+
+        const glm::mat4 camView = mainCamera.GetViewMatrix();
+        const glm::mat4 camProj = mainCamera.GetProjectionMatrixZO();
+        MixVal(stamps.CameraStamp,
+            mainCamera.GetPosition(),
+            mainCamera.GetFOV(),
+            mainCamera.GetAspectRatio(),
+            mainCamera.GetNearClip(),
+            mainCamera.GetFarClip(),
+            camView,
+            camProj);
+
+        MixVal(stamps.SettingsStamp,
+            reflector.ResolutionScale,
+            reflector.CaptureNearPlane,
+            reflector.CaptureFarPlane,
+            reflector.CaptureShadows,
+            reflector.CaptureSkybox,
+            static_cast<uint8_t>(reflector.CaptureMode),
+            reflector.EdgeFadeDistance,
+            reflector.MaxRoughness,
+            reflector.Intensity,
+            settings.EnableShadows,
+            settings.EnableSkybox,
+            settings.EnableStudioLightLobes);
+
+        HashLightingAndSkyDomain(stamps, world, settings, m_Env, m_SkyboxPass, evalPathFileTimeHash, &evalCtx);
+
+        const uint64_t sourceGeneration = FileSystem::GetSourceGeneration();
+        const uint64_t fastDigest = (world.SceneInstanceID != 0 && m_PlanarViewCache)
+            ? ComputeCaptureWorldMeshFastDigest(world, reflector.EntityID, reflector.StableUUID)
+            : 0ull;
+        bool planarMeshCacheHit = false;
+        if (world.SceneInstanceID != 0 && m_PlanarViewCache && m_CustomProgramCache) {
+            const auto& cached = m_PlanarViewCache->WorldMeshStampCache;
+            if (cached.Valid &&
+                cached.SceneInstanceID == world.SceneInstanceID &&
+                cached.SceneLifetimeEpoch == world.SceneLifetimeEpoch &&
+                cached.SceneRevision == world.SceneRevision &&
+                cached.ViewSceneRevision == world.ViewSceneRevision &&
+                cached.DeviceEpoch == stamps.DeviceEpoch &&
+                cached.SourceGeneration == sourceGeneration &&
+                cached.ExcludeEntityID == reflector.EntityID &&
+                cached.ExcludeUUID == reflector.StableUUID &&
+                cached.MeshCount == world.Meshes.size() &&
+                cached.SkinCount == world.Skins.size() &&
+                cached.FastDigest == fastDigest) {
+                bool assetsValid = true;
+                for (size_t i = 0; i < world.Meshes.size(); ++i) {
+                    if (world.Meshes[i].Material.RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
+                        assetsValid = false;
+                        break;
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [path, expectedStat] : cached.AssetFileStats) {
+                        const auto stat = FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(path)));
+                        if (stat.Exists != expectedStat.Exists ||
+                            stat.IsRegularFile != expectedStat.IsRegularFile ||
+                            stat.Size != expectedStat.Size ||
+                            stat.LastWriteTicks != expectedStat.LastWriteTicks ||
+                            stat.WriteRevision != expectedStat.WriteRevision) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [key, expectedFp] : cached.CustomFingerprints) {
+                        if (m_CustomProgramCache->ComputeFingerprint(key) != expectedFp) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    stamps.GeometryStamp = cached.GeometryStamp;
+                    stamps.MaterialStamp = cached.MaterialStamp;
+                    stamps.AssetStamp ^= cached.WorldAssetStamp;
+                    stamps.AssetStamp *= kFNVPrime;
+                    planarMeshCacheHit = true;
+                }
+            }
+        }
+
+        if (!planarMeshCacheHit) {
+            const uint64_t assetBaseStamp = stamps.AssetStamp;
+            uint64_t worldMeshAssetStamp = kFNVOffset;
+            std::vector<std::string> trackedPaths;
+            std::vector<CustomProgramKey> trackedCustomKeys;
+            for (const auto& mesh : world.Meshes) {
+                if ((reflector.EntityID != 0 && mesh.EntityID == reflector.EntityID) ||
+                    (reflector.StableUUID != UUID(0) && mesh.StableUUID == reflector.StableUUID)) {
+                    continue;
+                }
+                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                MixVal(stamps.GeometryStamp,
+                    mesh.EntityID,
+                    static_cast<uint64_t>(mesh.StableUUID),
+                    mesh.WorldTransform,
+                    mesh.CastsShadows,
+                    mesh.MeshSourceUUID,
+                    builtinVal);
+                MixText(stamps.GeometryStamp, mesh.MeshURI);
+
+                uint64_t surfaceGen = 0;
+                const std::vector<std::string>* cachedTexPaths = nullptr;
+                std::vector<std::string> localTexPaths;
+                if (m_ActiveCaptureMemo && mesh.Material.RHIMaterialAsset && mesh.Material.ContentRevision == 0) {
+                    const auto* rhiPtr = mesh.Material.RHIMaterialAsset.get();
+                    if (const auto it = m_ActiveCaptureMemo->AuthoredMaterialCache.find(rhiPtr);
+                        it != m_ActiveCaptureMemo->AuthoredMaterialCache.end()) {
+                        surfaceGen = it->second.Generation;
+                        cachedTexPaths = &it->second.TexturePaths;
+                    } else {
+                        const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                        CaptureMaterialSummary summary;
+                        summary.Generation = resolved.Generation;
+                        summary.TexturePaths.reserve(resolved.Textures.size());
+                        for (const auto& b : resolved.Textures) summary.TexturePaths.push_back(b.Path);
+                        auto [insIt, _] = m_ActiveCaptureMemo->AuthoredMaterialCache.emplace(rhiPtr, std::move(summary));
+                        surfaceGen = insIt->second.Generation;
+                        cachedTexPaths = &insIt->second.TexturePaths;
+                    }
+                } else {
+                    const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                    surfaceGen = resolved.Generation;
+                    localTexPaths.reserve(resolved.Textures.size());
+                    for (const auto& b : resolved.Textures) localTexPaths.push_back(b.Path);
+                    cachedTexPaths = &localTexPaths;
+                }
+                MixVal(stamps.MaterialStamp,
+                    mesh.EntityID,
+                    surfaceGen,
+                    static_cast<uint64_t>(mesh.Material.MaterialUUID),
+                    mesh.Material.AlbedoColor,
+                    mesh.Material.SecondaryColor,
+                    mesh.Material.TileScale,
+                    mesh.Material.PatternMode,
+                    mesh.Material.Roughness,
+                    mesh.Material.Metallic,
+                    mesh.Material.Emission,
+                    mesh.Material.UVScale,
+                    mesh.Material.UVOffset,
+                    mesh.Material.AO,
+                    mesh.Material.UseAlbedoMap,
+                    mesh.Material.UseCustomShader);
+                MixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
+                MixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
+
+                for (const auto& texPath : *cachedTexPaths) {
+                    MixText(stamps.MaterialStamp, texPath);
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, texPath));
+                    if (!texPath.empty()) trackedPaths.push_back(texPath);
+                }
+
+                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
+                MixVal(worldMeshAssetStamp, handle.Epoch, handle.Slot, handle.Generation);
+                const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
+                MixVal(worldMeshAssetStamp, indices.Epoch, indices.Slot, indices.Generation);
+
+                MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
+                if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
+                if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty() && m_CustomProgramCache) {
+                    CustomProgramKey key;
+                    key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
+                    key.Backend = m_Device ? m_Device->GetBackend() : RHIType::None;
+                    std::string fp;
+                    if (m_ActiveCaptureMemo) {
+                        if (const auto fpIt = m_ActiveCaptureMemo->CustomFingerprints.find(key);
+                            fpIt != m_ActiveCaptureMemo->CustomFingerprints.end()) {
+                            fp = fpIt->second;
+                        } else {
+                            fp = m_CustomProgramCache->ComputeFingerprint(key);
+                            m_ActiveCaptureMemo->CustomFingerprints.emplace(key, fp);
+                        }
+                    } else {
+                        fp = m_CustomProgramCache->ComputeFingerprint(key);
+                    }
+                    MixText(worldMeshAssetStamp, fp);
+                    trackedCustomKeys.push_back(key);
+                }
+                for (const auto& property : mesh.Material.CustomProperties) {
+                    MixText(stamps.MaterialStamp, property.Desc.Name);
+                    MixVal(stamps.MaterialStamp, property.FloatVal, property.Vec4Val, property.IntVal, property.BoolVal);
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, property.TexturePath));
+                    if (!property.TexturePath.empty()) trackedPaths.push_back(property.TexturePath);
+                }
+            }
+
+            for (const auto& skin : world.Skins) {
+                MixVal(stamps.GeometryStamp,
+                    static_cast<bool>(skin.GLMesh != nullptr),
+                    skin.WorldTransform,
+                    skin.Color,
+                    skin.CastsShadows,
+                    skin.BoneMatrices.size());
+                for (const auto& bone : skin.BoneMatrices) {
+                    MixVal(stamps.GeometryStamp, bone);
+                }
+            }
+
+            stamps.AssetStamp = assetBaseStamp;
+            stamps.AssetStamp ^= worldMeshAssetStamp;
+            stamps.AssetStamp *= kFNVPrime;
+
+            if (world.SceneInstanceID != 0 && m_PlanarViewCache && m_CustomProgramCache) {
+                auto& cached = m_PlanarViewCache->WorldMeshStampCache;
+                cached.Valid = true;
+                cached.SceneInstanceID = world.SceneInstanceID;
+                cached.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+                cached.SceneRevision = world.SceneRevision;
+                cached.ViewSceneRevision = world.ViewSceneRevision;
+                cached.DeviceEpoch = stamps.DeviceEpoch;
+                cached.SourceGeneration = sourceGeneration;
+                cached.ExcludeEntityID = reflector.EntityID;
+                cached.ExcludeUUID = reflector.StableUUID;
+                cached.MeshCount = world.Meshes.size();
+                cached.SkinCount = world.Skins.size();
+                cached.FastDigest = fastDigest;
+                cached.MaterialPtrs.resize(world.Meshes.size());
+                for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();
+                std::sort(trackedPaths.begin(), trackedPaths.end());
+                trackedPaths.erase(std::unique(trackedPaths.begin(), trackedPaths.end()), trackedPaths.end());
+                cached.AssetFileStats.clear();
+                cached.AssetFileStats.reserve(trackedPaths.size());
+                for (const auto& p : trackedPaths) {
+                    cached.AssetFileStats.emplace_back(p, FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(p))));
+                }
+                cached.CustomFingerprints.clear();
+                for (const auto& key : trackedCustomKeys) {
+                    if (std::none_of(cached.CustomFingerprints.begin(), cached.CustomFingerprints.end(),
+                            [&](const auto& item) { return item.first == key; })) {
+                        cached.CustomFingerprints.emplace_back(key, m_CustomProgramCache->ComputeFingerprint(key));
+                    }
+                }
+                cached.GeometryStamp = stamps.GeometryStamp;
+                cached.MaterialStamp = stamps.MaterialStamp;
+                cached.WorldAssetStamp = worldMeshAssetStamp;
+            }
+        }
+
+        stamps.CombinedStamp = kFNVOffset;
+        MixVal(stamps.CombinedStamp,
+            stamps.PlaneStamp,
+            stamps.CameraStamp,
+            stamps.SceneRevision,
+            stamps.SceneInstanceID,
+            stamps.SceneLifetimeEpoch,
+            stamps.GeometryStamp,
+            stamps.MaterialStamp,
+            stamps.LightingStamp,
+            stamps.AssetStamp,
+            stamps.SettingsStamp,
+            stamps.DeviceEpoch,
+            stamps.TargetWidth,
+            stamps.TargetHeight);
+        if (stamps.CombinedStamp == 0) {
+            stamps.CombinedStamp = 1;
+        }
+        return stamps;
+    }
+
+    void CaptureCoordinator::EvictDynamicProbeEntry(const std::string& probeKey, const std::string& reason) {
+        const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
+        if (const auto capIt = m_DynamicViewCache->Captures.find(probeKey); capIt != m_DynamicViewCache->Captures.end()) {
+            const auto& evicted = capIt->second;
+            if (evicted) {
+                if (m_HostRefs.LastCompletion && *m_HostRefs.LastCompletion && m_Device &&
+                    m_HostRefs.LastCompletion->Epoch == currentEpoch) {
+                    m_Device->WaitForCompletion(*m_HostRefs.LastCompletion);
+                    *m_HostRefs.LastCompletion = {};
+                }
+                if (evicted->Completion && m_Device && evicted->Completion.Epoch == currentEpoch) {
+                    m_Device->WaitForCompletion(evicted->Completion);
+                }
+                if (evicted->Cubemap && m_Env) {
+                    m_Env->OnDynamicProbeEvicted(evicted->Cubemap->GetHandle());
+                }
+            }
+            m_DynamicViewCache->Captures.erase(capIt);
+            ++m_DynamicViewCache->EvictionCount;
+        }
+        m_DynamicViewCache->Pending.erase(probeKey);
+        if (auto statusIt = m_DynamicViewCache->Statuses.find(probeKey); statusIt != m_DynamicViewCache->Statuses.end()) {
+            statusIt->second.HasGeneration = false;
+            statusIt->second.Pending = false;
+            statusIt->second.Stale = false;
+            statusIt->second.CachedBytes = 0;
+            statusIt->second.ActiveGenerationID = 0;
+            statusIt->second.ActiveInputStamp = 0;
+            statusIt->second.CompletedFaces = 0;
+            if (!statusIt->second.Failed) {
+                statusIt->second.State = DynamicCaptureLifecycleState::Idle;
+                statusIt->second.LastDiagnostic = reason;
+            }
+        }
+    }
+
+    bool CaptureCoordinator::SynchronizeDynamicCaptureCacheState(const RenderWorld& world) {
+        const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
+        if (m_CaptureLastCompletion) {
+            if (m_Device && currentEpoch != 0 && m_CaptureLastCompletion.Epoch == currentEpoch) {
+                if (!m_Device->WaitForCompletion(m_CaptureLastCompletion)) return false;
+            }
+            m_CaptureLastCompletion = {};
+        }
+
+        const bool sceneReplaced =
+            (world.SceneInstanceID != 0 && m_DynamicViewCache->SceneInstanceID != 0 &&
+             (world.SceneInstanceID != m_DynamicViewCache->SceneInstanceID ||
+              (world.SceneLifetimeEpoch != 0 && m_DynamicViewCache->SceneLifetimeEpoch != 0 &&
+               world.SceneLifetimeEpoch != m_DynamicViewCache->SceneLifetimeEpoch)));
+
+        std::vector<std::pair<std::string, std::string>> evictions;
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) {
+            if (!gen || !gen->IsValidForDevice(currentEpoch)) {
+                evictions.emplace_back(key, "DYNAMIC_PROBE_EVICTED: device epoch reset");
+                continue;
+            }
+            const bool entrySceneMismatch =
+                (world.SceneInstanceID != 0 && gen->SceneInstanceID != 0 &&
+                 (gen->SceneInstanceID != world.SceneInstanceID ||
+                  (world.SceneLifetimeEpoch != 0 && gen->SceneLifetimeEpoch != 0 &&
+                   gen->SceneLifetimeEpoch != world.SceneLifetimeEpoch)));
+            if (sceneReplaced || entrySceneMismatch) {
+                evictions.emplace_back(key, "DYNAMIC_PROBE_EVICTED: retired scene replaced");
+            }
+        }
+        for (const auto& [key, reason] : evictions) {
+            EvictDynamicProbeEntry(key, reason);
+        }
+
+        std::vector<std::string> staleJobs;
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) {
+            if (!job) {
+                staleJobs.push_back(key);
+                continue;
+            }
+            const bool badDevice = (currentEpoch != 0 && job->DomainStamps.DeviceEpoch != currentEpoch);
+            const bool badScene =
+                sceneReplaced ||
+                (world.SceneInstanceID != 0 && job->DomainStamps.SceneInstanceID != 0 &&
+                 (job->DomainStamps.SceneInstanceID != world.SceneInstanceID ||
+                  (world.SceneLifetimeEpoch != 0 && job->DomainStamps.SceneLifetimeEpoch != 0 &&
+                   job->DomainStamps.SceneLifetimeEpoch != world.SceneLifetimeEpoch)));
+            if (badDevice || badScene) {
+                staleJobs.push_back(key);
+            }
+        }
+        for (const auto& key : staleJobs) {
+            m_DynamicViewCache->Pending.erase(key);
+        }
+
+        if (sceneReplaced) {
+            m_DynamicViewCache->ManualRequests.clear();
+            m_DynamicViewCache->Invalidations.clear();
+            m_DynamicViewCache->FailedRevisions.clear();
+            std::erase_if(m_DynamicViewCache->Statuses, [](const auto& item) {
+                return !item.second.HasGeneration;
+            });
+        }
+
+        if (world.SceneInstanceID != 0) {
+            m_DynamicViewCache->SceneInstanceID = world.SceneInstanceID;
+            m_DynamicViewCache->SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+        }
+        return true;
+    }
+
+    bool CaptureCoordinator::EnforceDynamicCaptureCacheBudget(
+        const std::string& incomingKey,
+        uint64_t incomingBytes,
+        uint64_t budgetBytes,
+        std::string* outReason) {
+        std::vector<ReflectionCaptureContract::CaptureCacheSlotInfo> slots;
+        slots.reserve(m_DynamicViewCache->Captures.size() + m_DynamicViewCache->Pending.size());
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) {
+            if (!gen) continue;
+            const bool isViewPinned = std::find(m_ScheduledReflectionProbeKeys.begin(),
+                                                m_ScheduledReflectionProbeKeys.end(),
+                                                key) != m_ScheduledReflectionProbeKeys.end();
+            slots.push_back(ReflectionCaptureContract::CaptureCacheSlotInfo{
+                key,
+                gen->CachedBytes,
+                gen->LastUsedSequence,
+                key == incomingKey || isViewPinned || m_DynamicViewCache->Pending.contains(key)
+            });
+        }
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) {
+            if (key == incomingKey || !job) continue;
+            slots.push_back(ReflectionCaptureContract::CaptureCacheSlotInfo{
+                "pending:" + key,
+                job->EstimatedCacheBytes,
+                std::numeric_limits<uint64_t>::max(),
+                true
+            });
+        }
+
+        std::vector<std::string> evictKeys;
+        if (!ReflectionCaptureContract::ComputeLRUCacheEvictionPlan(slots, budgetBytes, incomingBytes, &evictKeys, outReason)) {
+            return false;
+        }
+        for (const auto& key : evictKeys) {
+            EvictDynamicProbeEntry(key, "DYNAMIC_PROBE_EVICTED: LRU cache budget");
+        }
+        return true;
+    }
+
+    bool CaptureCoordinator::ValidateDynamicCaptureSetup(
+        const RenderReflectionProbe& probe,
+        const ReflectionCaptureContract::ReflectionCapturePolicy& policy,
+        uint32_t* outPrefilterMips,
+        std::string* outDiagnostic) const {
+        const bool rendererInitialized = m_HostRefs.Initialized && *m_HostRefs.Initialized;
+        if (!rendererInitialized || !m_Initialized || !m_Device || !m_Device->CanSubmit() || !m_Device->CanCreateResources()) {
+            if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_DEVICE: native render owner is unavailable";
+            return false;
+        }
+        if (!std::isfinite(probe.Position.x) || !std::isfinite(probe.Position.y) || !std::isfinite(probe.Position.z)) {
+            if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_SETTINGS: non-finite probe position";
+            return false;
+        }
+        std::string policyReason;
+        if (!ReflectionCaptureContract::ValidateCapturePolicy(policy, &policyReason)) {
+            if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_SETTINGS: " + policyReason;
+            return false;
+        }
+        const uint32_t prefilterMips = ReflectionCaptureContract::ComputePrefilterMipCount(policy.Resolution);
+        ReflectionCaptureContract::ReflectionPrefilterPolicy prefilterPolicy;
+        prefilterPolicy.Resolution = policy.Resolution;
+        prefilterPolicy.MipCount = prefilterMips;
+        prefilterPolicy.SampleCount = ReflectionCaptureContract::DefaultPrefilterSampleCount;
+        prefilterPolicy.ColorFormat = policy.ColorFormat;
+        std::string prefilterPolicyReason;
+        if (!ReflectionCaptureContract::ValidatePrefilterPolicy(prefilterPolicy, &prefilterPolicyReason)) {
+            if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_SETTINGS: " + prefilterPolicyReason;
+            return false;
+        }
+        for (uint32_t face = 0; face < ReflectionCaptureContract::FaceCount; ++face) {
+            const auto basis = ReflectionCaptureContract::GetCubeFaceBasis(face);
+            std::string basisReason;
+            if (!ReflectionCaptureContract::ValidateCubeFaceBasis(basis, &basisReason)) {
+                if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_BASIS: " + basisReason;
+                return false;
+            }
+        }
+        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        if (!backendPolicy.Supports(BackendFeature::Compute) ||
+            !backendPolicy.Supports(BackendFeature::StorageTextures) ||
+            !m_ReflectionCapturePass || !m_ReflectionCapturePass->IsInitialized() ||
+            !m_CaptureDownsamplePipeline ||
+            !m_CapturePrefilterPipeline ||
+            !m_CapturePrefilterSampler.IsValid()) {
+            if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_UNAVAILABLE: compute capture/prefilter pipeline unavailable on active backend";
+            return false;
+        }
+        if (outPrefilterMips) *outPrefilterMips = prefilterMips;
+        return true;
+    }
+
+    DynamicReflectionCaptureResult CaptureCoordinator::RecordDynamicCaptureFailure(
+        const std::string& probeKey,
+        const RenderReflectionProbe& probe,
+        uint64_t targetInputStamp,
+        const std::string& diagnostic,
+        uint32_t capturedFaces,
+        bool suppressAutoRetry) {
+        WaitForDeviceToken(m_CaptureLastCompletion);
+        m_CaptureSession = {};
+        const std::string keyCopy = probeKey;
+        const std::string diagnosticCopy = diagnostic;
+        const RenderReflectionProbe probeCopy = probe;
+        m_DynamicViewCache->Pending.erase(keyCopy);
+        m_DynamicViewCache->ManualRequests.erase(keyCopy);
+
+        const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
+        const auto prevIt = m_DynamicViewCache->Captures.find(keyCopy);
+        const std::shared_ptr<DynamicReflectionProbeGeneration> existing =
+            (prevIt != m_DynamicViewCache->Captures.end() &&
+             prevIt->second &&
+             prevIt->second->IsValidForDevice(currentEpoch))
+            ? prevIt->second
+            : nullptr;
+        const bool hasPrevious = bool(existing);
+        const uint64_t prevGenerationID = hasPrevious ? existing->GenerationID : 0;
+
+        m_DynamicViewCache->LastResult = {};
+        m_DynamicViewCache->LastResult.Success = false;
+        m_DynamicViewCache->LastResult.CapturedFaces = capturedFaces;
+        m_DynamicViewCache->LastResult.PublishedGenerationID = prevGenerationID;
+        m_DynamicViewCache->LastResult.PreservedPreviousGeneration = hasPrevious;
+        m_DynamicViewCache->LastResult.ProbeKey = keyCopy;
+        m_DynamicViewCache->LastResult.Diagnostic = diagnosticCopy;
+
+        auto& status = m_DynamicViewCache->Statuses[keyCopy];
+        status.ProbeKey = keyCopy;
+        status.EntityID = probeCopy.EntityID;
+        status.StableUUID = probeCopy.StableUUID;
+        status.CaptureMode = probeCopy.CaptureMode;
+        status.HasGeneration = hasPrevious;
+        status.Stale = hasPrevious;
+        status.Pending = false;
+        status.Failed = true;
+        status.State = DynamicCaptureLifecycleState::Failed;
+        status.ActiveGenerationID = prevGenerationID;
+        status.ActiveInputStamp = hasPrevious ? existing->InputStamp : 0;
+        status.TargetInputStamp = targetInputStamp;
+        status.CachedBytes = hasPrevious ? existing->CachedBytes : 0;
+        status.LastUsedSequence = hasPrevious ? existing->LastUsedSequence : 0;
+        status.CompletedFaces = capturedFaces;
+        status.TotalFaces = ReflectionCaptureContract::FaceCount;
+        ++status.FailureCount;
+        status.LastDiagnostic = diagnosticCopy;
+
+        if (suppressAutoRetry && diagnosticCopy.starts_with("DYNAMIC_PROBE_SETTINGS:")) {
+            m_DynamicViewCache->FailedRevisions[keyCopy] = targetInputStamp;
+        } else {
+            m_DynamicViewCache->FailedRevisions.erase(keyCopy);
+        }
+        return m_DynamicViewCache->LastResult;
+    }
+
+    DynamicReflectionCaptureResult CaptureCoordinator::PublishDynamicProbeGeneration(
+        const std::string& probeKey,
+        const RenderReflectionProbe& probe,
+        const ReflectionCaptureDomainStamps& domainStamps,
+        uint64_t inputStampValue,
+        uint32_t resolution,
+        uint32_t prefilterMips,
+        uint64_t cachedBytes,
+        const std::shared_ptr<RHITexture>& rawCubemap,
+        const std::shared_ptr<RHITexture>& prefilteredCubemap) {
+        const std::string keyCopy = probeKey;
+        const RenderReflectionProbe probeCopy = probe;
+        const ReflectionCaptureDomainStamps stampsCopy = domainStamps;
+        const auto rawCopy = rawCubemap;
+        const auto prefilteredCopy = prefilteredCubemap;
+
+        m_DynamicViewCache->Pending.erase(keyCopy);
+        m_DynamicViewCache->FailedRevisions.erase(keyCopy);
+        m_DynamicViewCache->Invalidations.erase(keyCopy);
+        m_DynamicViewCache->ManualRequests.erase(keyCopy);
+
+        auto published = std::make_shared<DynamicReflectionProbeGeneration>();
+        published->ProbeKey = keyCopy;
+        published->EntityID = probeCopy.EntityID;
+        published->StableUUID = probeCopy.StableUUID;
+        published->GenerationID = m_NextDynamicCaptureGenerationID++;
+        published->SceneRevision = stampsCopy.SceneRevision;
+        published->SceneInstanceID = stampsCopy.SceneInstanceID;
+        published->SceneLifetimeEpoch = stampsCopy.SceneLifetimeEpoch;
+        published->InputStamp = inputStampValue;
+        published->DomainStamps = stampsCopy;
+        published->DeviceEpoch = stampsCopy.DeviceEpoch;
+        published->CachedBytes = cachedBytes;
+        published->LastUsedSequence = ++m_CaptureLRUClock;
+        published->Resolution = resolution;
+        published->MipCount = prefilterMips;
+        published->CaptureMode = probeCopy.CaptureMode;
+        published->Position = probeCopy.Position;
+        published->Cubemap = prefilteredCopy;
+        published->RawCubemap = rawCopy;
+        published->Completion = m_CaptureLastCompletion;
+        m_DynamicViewCache->Captures[keyCopy] = published;
+        std::erase_if(m_DynamicCaptureTextures, [&](const auto& handle) { return !m_Device->GetResources().Acquire(handle).IsLive(); });
+        m_DynamicCaptureTextures.push_back(prefilteredCopy->GetHandle());
+        m_DynamicCaptureTextures.push_back(rawCopy->GetHandle());
+
+        auto& status = m_DynamicViewCache->Statuses[keyCopy];
+        status.ProbeKey = keyCopy;
+        status.EntityID = probeCopy.EntityID;
+        status.StableUUID = probeCopy.StableUUID;
+        status.CaptureMode = probeCopy.CaptureMode;
+        status.State = DynamicCaptureLifecycleState::Ready;
+        status.HasGeneration = true;
+        status.Stale = false;
+        status.Pending = false;
+        status.Failed = false;
+        status.ManualRefreshRequired = false;
+        status.ActiveGenerationID = published->GenerationID;
+        status.ActiveInputStamp = published->InputStamp;
+        status.TargetInputStamp = stampsCopy.CombinedStamp;
+        status.CachedBytes = cachedBytes;
+        status.LastUsedSequence = published->LastUsedSequence;
+        status.CompletedFaces = ReflectionCaptureContract::FaceCount;
+        status.TotalFaces = ReflectionCaptureContract::FaceCount;
+        status.PendingInvalidation = {};
+        status.LastDiagnostic.clear();
+
+        m_DynamicViewCache->LastResult = {};
+        m_DynamicViewCache->LastResult.Success = true;
+        m_DynamicViewCache->LastResult.CapturedFaces = ReflectionCaptureContract::FaceCount;
+        m_DynamicViewCache->LastResult.PublishedGenerationID = published->GenerationID;
+        m_DynamicViewCache->LastResult.PreservedPreviousGeneration = false;
+        m_DynamicViewCache->LastResult.ProbeKey = keyCopy;
+        return m_DynamicViewCache->LastResult;
+    }
+
+    bool CaptureCoordinator::CaptureSingleProbeFace(
+        const RenderWorld& filteredWorld,
+        const RenderReflectionProbe& probe,
+        const ReflectionCaptureContract::ReflectionCapturePolicy& policy,
+        const SceneRenderSettings& captureSettings,
+        const std::shared_ptr<RHI::RHITexture>& candidateRawCubemap,
+        uint32_t faceIndex,
+        std::string* outDiagnostic) {
+        if (!m_Renderer || !m_CaptureTargets || !m_CaptureTargets->FaceColor ||
+            !m_CaptureTargets->FaceDepth || !m_CaptureTargets->OrientedColor) {
+            if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_ALLOCATION: capture scratch targets unavailable";
+            return false;
+        }
+        if (m_HostRefs.CurrentColorFormat) *m_HostRefs.CurrentColorFormat = nri::Format::RGBA16_SFLOAT;
+        if (m_HostRefs.CurrentDepthFormat) *m_HostRefs.CurrentDepthFormat = nri::Format::D32_SFLOAT;
+        if (m_HostRefs.CurrentMSAASamples) *m_HostRefs.CurrentMSAASamples = 1;
+
+        m_CaptureSession.Active = true;
+        m_CaptureSession.FaceIndex = faceIndex;
+        m_CaptureSession.Resolution = policy.Resolution;
+        m_CaptureSession.FlipHorizontal = ReflectionCaptureContract::GetCubeFaceBasis(faceIndex).FlipHorizontalForCubemapCopy;
+        m_CaptureSession.IncludeTransparent = policy.IncludeTransparent;
+        m_CaptureSession.IncludeParticles = policy.IncludeParticles;
+        m_CaptureSession.IncludeEditorOverlays = policy.IncludeEditorOverlays;
+        m_CaptureSession.CandidateCubemap = candidateRawCubemap;
+        m_CaptureSession.SourceFace = m_CaptureTargets->FaceColor.get();
+        m_CaptureSession.OrientedFace = m_CaptureTargets->OrientedColor.get();
+
+        const PerspectiveCamera faceCamera = ReflectionCaptureContract::BuildCubeFaceCamera(
+            probe.Position, faceIndex, policy.NearPlane, policy.FarPlane);
+
+        m_Renderer->RenderWorldView(
+            filteredWorld,
+            faceCamera,
+            m_CaptureTargets->FaceColor->GetNative(),
+            m_CaptureTargets->FaceColor->GetRTV(),
+            m_CaptureTargets->FaceDepth->GetNative(),
+            m_CaptureTargets->FaceDepth->GetDSV(),
+            policy.Resolution,
+            policy.Resolution,
+            captureSettings,
+            nullptr,
+            m_CaptureTargets->ViewTargets);
+
+        m_CaptureSession = {};
+        if (!m_CaptureRenderSucceeded || !m_CaptureLastCompletion) {
+            if (outDiagnostic) *outDiagnostic = "DYNAMIC_PROBE_FACE_FAILED: face " + std::to_string(faceIndex) + " capture failed";
+            return false;
+        }
+        return true;
+    }
+
+    DynamicReflectionCaptureResult CaptureCoordinator::CaptureDynamicReflectionProbe(
+        const RenderWorld& world,
+        const RenderReflectionProbe& probe,
+        const SceneRenderSettings& settings,
+        const ReflectionCaptureContract::ReflectionCapturePolicy* policyOverride) {
+        if (m_CaptureInProgress) {
+            DynamicReflectionCaptureResult rejected;
+            rejected.Diagnostic = "DYNAMIC_PROBE_RECURSION: nested reflection capture is forbidden";
+            return rejected;
+        }
+        m_CaptureInProgress = true;
+        struct CaptureGuard { bool& Active; ~CaptureGuard() { Active = false; } } captureGuard{m_CaptureInProgress};
+
+        const std::string probeKey = ResolveDynamicProbeKey(probe);
+        auto priorMainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
+        if ((priorMainCompletion && m_Device && priorMainCompletion.Epoch == m_Device->GetEpoch() &&
+             !WaitForDeviceToken(priorMainCompletion)) || !SynchronizeDynamicCaptureCacheState(world)) {
+            return RecordDynamicCaptureFailure(probeKey, probe, 0,
+                "DYNAMIC_PROBE_COMPLETION: prior work did not complete", 0, false);
+        }
+        m_DynamicViewCache->BudgetBytes = settings.ReflectionCaptureCacheBudgetBytes;
+        m_DynamicViewCache->Pending.erase(probeKey);
+        const ReflectionCaptureDomainStamps domainStamps = ComputeDynamicCaptureDomainStamps(world, probe, settings);
+        const uint64_t inputStamp = domainStamps.CombinedStamp;
+
+        auto failCapture = [&](const std::string& diagnostic, uint32_t capturedFaces = 0) {
+            return RecordDynamicCaptureFailure(probeKey, probe, inputStamp, diagnostic, capturedFaces, policyOverride == nullptr);
+        };
+
+        if (!world.ErrorMessage.empty()) {
+            return failCapture("DYNAMIC_PROBE_WORLD_INVALID: " + world.ErrorMessage);
+        }
+
+        const ReflectionCaptureContract::ReflectionCapturePolicy policy =
+            policyOverride ? *policyOverride : BuildDefaultCapturePolicy(probe);
+        uint32_t prefilterMips = 1u;
+        std::string setupDiag;
+        if (!ValidateDynamicCaptureSetup(probe, policy, &prefilterMips, &setupDiag)) {
+            return failCapture(setupDiag);
+        }
+
+        const uint64_t estimatedCacheBytes = ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(
+            policy.Resolution, prefilterMips, policy.ColorFormat);
+        const uint64_t effectiveBudget = EffectiveDynamicCaptureBudgetBytes(settings);
+        std::string budgetReason;
+        if (!EnforceDynamicCaptureCacheBudget(probeKey, estimatedCacheBytes, effectiveBudget, &budgetReason)) {
+            return failCapture("DYNAMIC_PROBE_BUDGET: " + budgetReason);
+        }
+
+        RHICompletionToken pendingMainCompletion = m_HostRefs.LastCompletion ? *m_HostRefs.LastCompletion : RHICompletionToken{};
+        if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion)) {
+            return failCapture("DYNAMIC_PROBE_COMPLETION: prior work did not complete");
+        }
+
+        if (!m_CaptureTargets || !m_CaptureTargets->Configure(policy.Resolution)) {
+            return failCapture("DYNAMIC_PROBE_ALLOCATION: scratch face target allocation failed");
+        }
+
+        auto candidateRawCubemap = std::make_shared<RHITexture>();
+        if (!candidateRawCubemap->Init(RHITextureDesc::CubemapStorage(
+                policy.Resolution,
+                prefilterMips,
+                RHITextureFormat::RGBA16_FLOAT,
+                "DynamicReflectionProbeRawCubemap_" + probeKey)) ||
+            !candidateRawCubemap->IsValid()) {
+            return failCapture("DYNAMIC_PROBE_ALLOCATION: candidate raw cubemap allocation failed");
+        }
+
+        auto candidateCubemap = std::make_shared<RHITexture>();
+        if (!candidateCubemap->Init(RHITextureDesc::CubemapStorage(
+                policy.Resolution,
+                prefilterMips,
+                RHITextureFormat::RGBA16_FLOAT,
+                "DynamicReflectionProbeCubemap_" + probeKey)) ||
+            !candidateCubemap->IsValid()) {
+            return failCapture("DYNAMIC_PROBE_ALLOCATION: candidate prefiltered cubemap allocation failed");
+        }
+
+        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        const SceneRenderSettings captureSettings = backendPolicy.ResolveSettings(
+            ReflectionCaptureContract::SanitizeCaptureSettings(settings, policy));
+        const RenderWorld filteredWorld = ReflectionCaptureContract::FilterCaptureWorld(world, policy);
+
+        CaptureViewStateGuard viewStateGuard(*this);
+
+        for (uint32_t face = 0; face < ReflectionCaptureContract::FaceCount; ++face) {
+            if (face > 0 && !WaitForDeviceToken(m_CaptureLastCompletion)) {
+                return failCapture("DYNAMIC_PROBE_COMPLETION: prior face did not complete", face);
+            }
+            std::string faceDiag;
+            if (!CaptureSingleProbeFace(filteredWorld, probe, policy, captureSettings, candidateRawCubemap, face, &faceDiag)) {
+                return failCapture(faceDiag, face);
+            }
+        }
+
+        if (!WaitForDeviceToken(m_CaptureLastCompletion)) {
+            return failCapture("DYNAMIC_PROBE_COMPLETION: final face capture did not complete", ReflectionCaptureContract::FaceCount);
+        }
+
+        std::string prefilterDiag;
+        if (!PrefilterCapturedCubemap(*candidateRawCubemap, *candidateCubemap, policy.Resolution, prefilterMips, &prefilterDiag)) {
+            return failCapture("DYNAMIC_PROBE_PREFILTER_FAILED: " + prefilterDiag, ReflectionCaptureContract::FaceCount);
+        }
+
+        if (!EnforceDynamicCaptureCacheBudget(probeKey, estimatedCacheBytes, effectiveBudget, &budgetReason)) {
+            return failCapture("DYNAMIC_PROBE_BUDGET: " + budgetReason, ReflectionCaptureContract::FaceCount);
+        }
+
+        return PublishDynamicProbeGeneration(
+            probeKey, probe, domainStamps, policyOverride ? 0 : inputStamp,
+            policy.Resolution, prefilterMips, estimatedCacheBytes,
+            candidateRawCubemap, candidateCubemap);
+    }
+
+    void CaptureCoordinator::ScheduleDynamicReflectionCaptures(
+        const RenderWorld& world,
+        const glm::vec3& cameraPosition,
+        const SceneRenderSettings& requestedSettings) {
+        if (m_CaptureInProgress) {
+            return;
+        }
+        m_CaptureInProgress = true;
+        struct CaptureGuard { bool& Active; ~CaptureGuard() { Active = false; } } captureGuard{m_CaptureInProgress};
+        m_DynamicViewCache->LastScheduledProbes = 0;
+        m_DynamicViewCache->LastScheduledFaces = 0;
+        m_DynamicViewCache->BudgetBytes = requestedSettings.ReflectionCaptureCacheBudgetBytes;
+
+        auto mainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
+        if (mainCompletion && m_Device && mainCompletion.Epoch == m_Device->GetEpoch() &&
+            !WaitForDeviceToken(mainCompletion)) {
+            return;
+        }
+        if (!SynchronizeDynamicCaptureCacheState(world)) return;
+
+        std::unordered_set<std::string> liveKeys;
+        for (const auto& probe : world.ReflectionProbes) {
+            if (probe.DynamicCapture && probe.CubemapPath.empty()) liveKeys.insert(ResolveDynamicProbeKey(probe));
+        }
+        std::unordered_set<std::string> retiredKeys;
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) if (!liveKeys.contains(key)) retiredKeys.insert(key);
+        for (const auto& [key, job] : m_DynamicViewCache->Pending) if (!liveKeys.contains(key)) retiredKeys.insert(key);
+        for (const auto& key : retiredKeys) EvictDynamicProbeEntry(key, "DYNAMIC_PROBE_EVICTED: probe removed");
+        std::erase_if(m_DynamicViewCache->Statuses, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_DynamicViewCache->ManualRequests, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_DynamicViewCache->Invalidations, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_DynamicViewCache->FailedRevisions, [&](const auto& item) { return !liveKeys.contains(item.first); });
+
+        const auto samplePoints = EnvironmentCoordinator::CollectReflectionSampleBounds(world);
+        const auto previewReflection = m_ReflectionService
+            ? m_ReflectionService->PrepareView(world, cameraPosition, {}, requestedSettings.EnableSSR, world.SceneRevision, samplePoints)
+            : ReflectionFrame{};
+        std::vector<std::string> viewPriorityKeys;
+        viewPriorityKeys.reserve(previewReflection.ActiveProbes.size());
+        for (const auto& active : previewReflection.ActiveProbes) {
+            if (active.DynamicCapture) {
+                viewPriorityKeys.push_back(ResolveDynamicProbeKey(active.Probe));
+            }
+        }
+        m_ScheduledReflectionProbeKeys.clear();
+        auto pinCandidates = previewReflection.ActiveProbes;
+        pinCandidates.insert(pinCandidates.end(), previewReflection.AdditionalCandidates.begin(), previewReflection.AdditionalCandidates.end());
+        for (const auto& active : pinCandidates) {
+            if (active.DynamicCapture && GetDynamicReflectionProbe(ResolveDynamicProbeKey(active.Probe))) {
+                m_ScheduledReflectionProbeKeys.push_back(ResolveDynamicProbeKey(active.Probe));
+                if (m_ScheduledReflectionProbeKeys.size() == MaxActiveReflectionProbes) break;
+            }
+        }
+        struct SelectionGuard {
+            std::vector<std::string>& Keys;
+            ~SelectionGuard() { Keys.clear(); }
+        } selectionGuard{m_ScheduledReflectionProbeKeys};
+
+        struct CandidateProbe {
+            const RenderReflectionProbe* Probe = nullptr;
+            std::string ProbeKey;
+            ReflectionCaptureDomainStamps CurrentStamps{};
+            uint64_t PriorityScore = 0;
+            bool ManualRequested = false;
+        };
+        std::vector<CandidateProbe> candidates;
+        candidates.reserve(world.ReflectionProbes.size());
+        std::vector<ReflectionCaptureContract::ScheduledCaptureWork> workQueue;
+
+        const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
+        const uint64_t effectiveBudget = EffectiveDynamicCaptureBudgetBytes(requestedSettings);
+
+        for (size_t idx = 0; idx < world.ReflectionProbes.size(); ++idx) {
+            const auto& probe = world.ReflectionProbes[idx];
+            if (!probe.DynamicCapture || !probe.CubemapPath.empty()) {
+                continue;
+            }
+            const std::string probeKey = ResolveDynamicProbeKey(probe);
+            const ReflectionCaptureDomainStamps currentStamps = ComputeDynamicCaptureDomainStamps(world, probe, requestedSettings);
+
+            const auto existingIt = m_DynamicViewCache->Captures.find(probeKey);
+            const std::shared_ptr<DynamicReflectionProbeGeneration> existing =
+                (existingIt != m_DynamicViewCache->Captures.end() &&
+                 existingIt->second &&
+                 existingIt->second->IsValidForDevice(currentEpoch))
+                ? existingIt->second
+                : nullptr;
+
+            const bool forcedInvalidation = m_DynamicViewCache->Invalidations.contains(probeKey);
+            const bool manualRequested = m_DynamicViewCache->ManualRequests.contains(probeKey);
+            ReflectionInvalidation invalidation;
+            if (existing && m_ReflectionService) {
+                invalidation = m_ReflectionService->EvaluateInvalidation(existing->DomainStamps, currentStamps, manualRequested);
+                if (existing->InputStamp == 0) {
+                    invalidation.SettingsChanged = true;
+                }
+            } else {
+                invalidation = ReflectionInvalidation{true, true, true, true, true, true, true, true, manualRequested};
+            }
+
+            const bool needsCapture = !existing || invalidation.Any() || forcedInvalidation;
+            auto pendingIt = m_DynamicViewCache->Pending.find(probeKey);
+            if (pendingIt != m_DynamicViewCache->Pending.end()) {
+                const auto& job = pendingIt->second;
+                const bool incompatible = !job ||
+                    (job->Policy.Resolution != probe.CaptureResolution) ||
+                    (job->DomainStamps.CombinedStamp != currentStamps.CombinedStamp);
+                if (incompatible) {
+                    m_DynamicViewCache->Pending.erase(pendingIt);
+                    pendingIt = m_DynamicViewCache->Pending.end();
+                }
+            }
+            const bool hasPendingJob = (pendingIt != m_DynamicViewCache->Pending.end() && pendingIt->second != nullptr);
+
+            auto& status = m_DynamicViewCache->Statuses[probeKey];
+            status.ProbeKey = probeKey;
+            status.EntityID = probe.EntityID;
+            status.StableUUID = probe.StableUUID;
+            status.CaptureMode = probe.CaptureMode;
+            status.HasGeneration = bool(existing);
+            status.ActiveGenerationID = existing ? existing->GenerationID : 0;
+            status.ActiveInputStamp = existing ? existing->InputStamp : 0;
+            status.TargetInputStamp = currentStamps.CombinedStamp;
+            status.CachedBytes = existing ? existing->CachedBytes : 0;
+            status.LastUsedSequence = existing ? existing->LastUsedSequence : 0;
+            status.TotalFaces = ReflectionCaptureContract::FaceCount;
+            status.PendingInvalidation = needsCapture ? invalidation : ReflectionInvalidation{};
+
+            if (probe.CaptureMode == ReflectionProbeCaptureMode::Manual && !manualRequested && !hasPendingJob) {
+                status.Pending = false;
+                if (needsCapture) {
+                    status.ManualRefreshRequired = true;
+                    status.Stale = bool(existing);
+                    status.CompletedFaces = existing ? ReflectionCaptureContract::FaceCount : 0u;
+                    if (!status.Failed) {
+                        status.State = existing ? DynamicCaptureLifecycleState::Stale : DynamicCaptureLifecycleState::Idle;
+                        status.LastDiagnostic = existing
+                            ? (forcedInvalidation ? m_DynamicViewCache->Invalidations[probeKey] : std::string("DYNAMIC_PROBE_STALE: manual probe awaiting capture"))
+                            : std::string("DYNAMIC_PROBE_MANUAL_IDLE: awaiting manual capture request");
+                    }
+                } else {
+                    status.ManualRefreshRequired = false;
+                    status.Stale = false;
+                    status.Failed = false;
+                    status.State = DynamicCaptureLifecycleState::Ready;
+                    status.CompletedFaces = ReflectionCaptureContract::FaceCount;
+                    status.LastDiagnostic.clear();
+                }
+                continue;
+            }
+
+            if (!needsCapture && !hasPendingJob) {
+                status.State = DynamicCaptureLifecycleState::Ready;
+                status.Stale = false;
+                status.Pending = false;
+                status.Failed = false;
+                status.ManualRefreshRequired = false;
+                status.CompletedFaces = ReflectionCaptureContract::FaceCount;
+                status.LastDiagnostic.clear();
+                continue;
+            }
+
+            const auto failedIt = m_DynamicViewCache->FailedRevisions.find(probeKey);
+            if (failedIt != m_DynamicViewCache->FailedRevisions.end() &&
+                failedIt->second == currentStamps.CombinedStamp &&
+                !manualRequested) {
+                status.State = DynamicCaptureLifecycleState::Failed;
+                status.Failed = true;
+                status.Pending = false;
+                status.Stale = bool(existing);
+                status.CompletedFaces = existing ? ReflectionCaptureContract::FaceCount : 0u;
+                continue;
+            }
+
+            uint64_t priorityScore = static_cast<uint64_t>(world.ReflectionProbes.size() - idx);
+            if (std::find(viewPriorityKeys.begin(), viewPriorityKeys.end(), probeKey) != viewPriorityKeys.end()) {
+                priorityScore += 1000000ull;
+            }
+            if (hasPendingJob) priorityScore += 10000ull;
+            if (manualRequested) priorityScore += 1000ull;
+
+            status.State = DynamicCaptureLifecycleState::Pending;
+            status.Pending = true;
+            status.Failed = false;
+            status.ManualRefreshRequired = false;
+            status.Stale = bool(existing) || invalidation.Any();
+            status.CompletedFaces = hasPendingJob ? pendingIt->second->CompletedFaces : 0u;
+            status.LastDiagnostic = hasPendingJob
+                ? ("DYNAMIC_PROBE_PENDING: captured " + std::to_string(pendingIt->second->CompletedFaces) + "/6 faces")
+                : "DYNAMIC_PROBE_PENDING: queued for bounded capture";
+
+            candidates.push_back(CandidateProbe{&probe, probeKey, currentStamps, priorityScore, manualRequested});
+            workQueue.push_back(ReflectionCaptureContract::ScheduledCaptureWork{
+                probeKey,
+                hasPendingJob ? (ReflectionCaptureContract::FaceCount - pendingIt->second->CompletedFaces)
+                              : ReflectionCaptureContract::FaceCount,
+                priorityScore
+            });
+        }
+
+        if (workQueue.empty()) {
+            return;
+        }
+
+        const auto plan = ReflectionCaptureContract::ComputeFrameCaptureSchedule(
+            workQueue,
+            requestedSettings.ReflectionCaptureMaxProbesPerFrame,
+            requestedSettings.ReflectionCaptureMaxFacesPerFrame);
+        if (plan.empty()) {
+            return;
+        }
+
+        auto findCandidate = [&](const std::string& key) -> const CandidateProbe* {
+            for (const auto& c : candidates) {
+                if (c.ProbeKey == key) return &c;
+            }
+            return nullptr;
+        };
+
+        CaptureViewStateGuard viewStateGuard(*this);
+
+        for (const auto& step : plan) {
+            const CandidateProbe* candidate = findCandidate(step.ProbeKey);
+            if (!candidate) continue;
+            const RenderReflectionProbe& probe = *candidate->Probe;
+            const std::string& probeKey = candidate->ProbeKey;
+
+            const auto prevIt = m_DynamicViewCache->Captures.find(probeKey);
+            const bool hasPrevious = (prevIt != m_DynamicViewCache->Captures.end() &&
+                                      prevIt->second &&
+                                      prevIt->second->IsValidForDevice(currentEpoch));
+
+            auto failScheduled = [&](const std::string& diagnostic, uint32_t capturedFaces) {
+                RecordDynamicCaptureFailure(
+                    probeKey, probe, candidate->CurrentStamps.CombinedStamp, diagnostic, capturedFaces, true);
+            };
+
+            if (!m_DynamicViewCache->Pending.contains(probeKey)) {
+                const ReflectionCaptureContract::ReflectionCapturePolicy policy = BuildDefaultCapturePolicy(probe);
+                uint32_t prefilterMips = 1u;
+                std::string setupDiag;
+                if (!ValidateDynamicCaptureSetup(probe, policy, &prefilterMips, &setupDiag)) {
+                    failScheduled(setupDiag, 0);
+                    continue;
+                }
+
+                const uint64_t estimatedBytes = ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(
+                    policy.Resolution, prefilterMips, policy.ColorFormat);
+                std::string budgetReason;
+                if (!EnforceDynamicCaptureCacheBudget(probeKey, estimatedBytes, effectiveBudget, &budgetReason)) {
+                    failScheduled("DYNAMIC_PROBE_BUDGET: " + budgetReason, 0);
+                    continue;
+                }
+
+                RHICompletionToken pendingMainCompletion = m_HostRefs.LastCompletion ? *m_HostRefs.LastCompletion : RHICompletionToken{};
+                if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion)) {
+                    failScheduled("DYNAMIC_PROBE_COMPLETION: prior work did not complete", 0);
+                    continue;
+                }
+                if (!m_CaptureTargets || !m_CaptureTargets->Configure(policy.Resolution)) {
+                    failScheduled("DYNAMIC_PROBE_ALLOCATION: scratch face target allocation failed", 0);
+                    continue;
+                }
+
+                auto candidateRawCubemap = std::make_shared<RHITexture>();
+                if (!candidateRawCubemap->Init(RHITextureDesc::CubemapStorage(
+                        policy.Resolution,
+                        prefilterMips,
+                        RHITextureFormat::RGBA16_FLOAT,
+                        "DynamicReflectionProbeRawCubemap_" + probeKey)) ||
+                    !candidateRawCubemap->IsValid()) {
+                    failScheduled("DYNAMIC_PROBE_ALLOCATION: candidate raw cubemap allocation failed", 0);
+                    continue;
+                }
+
+                auto candidateCubemap = std::make_shared<RHITexture>();
+                if (!candidateCubemap->Init(RHITextureDesc::CubemapStorage(
+                        policy.Resolution,
+                        prefilterMips,
+                        RHITextureFormat::RGBA16_FLOAT,
+                        "DynamicReflectionProbeCubemap_" + probeKey)) ||
+                    !candidateCubemap->IsValid()) {
+                    failScheduled("DYNAMIC_PROBE_ALLOCATION: candidate prefiltered cubemap allocation failed", 0);
+                    continue;
+                }
+
+                const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+                auto newJob = std::make_unique<PendingCaptureJob>();
+                newJob->ProbeKey = probeKey;
+                newJob->Probe = probe;
+                newJob->DomainStamps = candidate->CurrentStamps;
+                newJob->Policy = policy;
+                newJob->CaptureSettings = backendPolicy.ResolveSettings(
+                    ReflectionCaptureContract::SanitizeCaptureSettings(requestedSettings, policy));
+                newJob->FilteredWorld = ReflectionCaptureContract::FilterCaptureWorld(world, policy);
+                newJob->PrefilterMips = prefilterMips;
+                newJob->EstimatedCacheBytes = estimatedBytes;
+                newJob->CompletedFaces = 0;
+                newJob->CandidateRawCubemap = std::move(candidateRawCubemap);
+                newJob->CandidateCubemap = std::move(candidateCubemap);
+                newJob->ManualTrigger = candidate->ManualRequested;
+                m_DynamicViewCache->Pending.emplace(probeKey, std::move(newJob));
+            } else {
+                const uint32_t priorFaces = m_DynamicViewCache->Pending[probeKey]->CompletedFaces;
+                RHICompletionToken pendingMainCompletion = m_HostRefs.LastCompletion ? *m_HostRefs.LastCompletion : RHICompletionToken{};
+                if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion)) {
+                    failScheduled("DYNAMIC_PROBE_COMPLETION: prior work did not complete", priorFaces);
+                    continue;
+                }
+                if (!m_CaptureTargets || !m_CaptureTargets->Configure(m_DynamicViewCache->Pending[probeKey]->Policy.Resolution)) {
+                    failScheduled("DYNAMIC_PROBE_ALLOCATION: scratch face target allocation failed", priorFaces);
+                    continue;
+                }
+            }
+
+            PendingCaptureJob& job = *m_DynamicViewCache->Pending.at(probeKey);
+            bool aborted = false;
+            for (uint32_t i = 0; i < step.FacesToRun && job.CompletedFaces < ReflectionCaptureContract::FaceCount; ++i) {
+                if (i > 0 && !WaitForDeviceToken(m_CaptureLastCompletion)) {
+                    failScheduled("DYNAMIC_PROBE_COMPLETION: prior face did not complete", job.CompletedFaces);
+                    aborted = true;
+                    break;
+                }
+                std::string faceDiag;
+                if (!CaptureSingleProbeFace(
+                        job.FilteredWorld, job.Probe, job.Policy, job.CaptureSettings,
+                        job.CandidateRawCubemap, job.CompletedFaces, &faceDiag)) {
+                    failScheduled(faceDiag, job.CompletedFaces);
+                    aborted = true;
+                    break;
+                }
+                ++job.CompletedFaces;
+                ++m_DynamicViewCache->LastScheduledFaces;
+            }
+            if (aborted) continue;
+
+            if (!WaitForDeviceToken(m_CaptureLastCompletion)) {
+                failScheduled("DYNAMIC_PROBE_COMPLETION: captured faces did not complete", job.CompletedFaces);
+                continue;
+            }
+
+            ++m_DynamicViewCache->LastScheduledProbes;
+            if (job.CompletedFaces < ReflectionCaptureContract::FaceCount) {
+                auto& status = m_DynamicViewCache->Statuses[probeKey];
+                status.State = DynamicCaptureLifecycleState::Pending;
+                status.Pending = true;
+                status.Failed = false;
+                status.HasGeneration = hasPrevious;
+                status.Stale = hasPrevious;
+                status.CompletedFaces = job.CompletedFaces;
+                status.LastDiagnostic = "DYNAMIC_PROBE_PENDING: captured " + std::to_string(job.CompletedFaces) + "/6 faces";
+                continue;
+            }
+
+            std::string budgetReason;
+            if (!EnforceDynamicCaptureCacheBudget(probeKey, job.EstimatedCacheBytes, effectiveBudget, &budgetReason)) {
+                failScheduled("DYNAMIC_PROBE_BUDGET: " + budgetReason, job.CompletedFaces);
+                continue;
+            }
+
+            std::string prefilterDiag;
+            if (!PrefilterCapturedCubemap(*job.CandidateRawCubemap, *job.CandidateCubemap, job.Policy.Resolution, job.PrefilterMips, &prefilterDiag)) {
+                failScheduled("DYNAMIC_PROBE_PREFILTER_FAILED: " + prefilterDiag, job.CompletedFaces);
+                continue;
+            }
+
+            PublishDynamicProbeGeneration(
+                probeKey, job.Probe, job.DomainStamps, job.DomainStamps.CombinedStamp,
+                job.Policy.Resolution, job.PrefilterMips, job.EstimatedCacheBytes,
+                job.CandidateRawCubemap, job.CandidateCubemap);
+        }
+    }
+
+    PlanarReflectionCaptureResult CaptureCoordinator::CapturePlanarReflection(
+        const RenderWorld& world,
+        const PerspectiveCamera& mainCamera,
+        const RenderPlanarReflector& reflector,
+        RHITexture* targetColor,
+        RHITexture* targetDepth,
+        const SceneRenderSettings& settings,
+        const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride) {
+        PlanarReflectionCaptureResult result{};
+        result.ReflectorEntityID = reflector.EntityID;
+        result.ReflectorUUID = reflector.StableUUID;
+        auto finish = [&](const PlanarReflectionCaptureResult& out) {
+            m_PlanarViewCache->LastResult = out;
+            return out;
+        };
+        auto failCapture = [&](const std::string& diagnostic) {
+            result.Success = false;
+            result.Diagnostic = diagnostic;
+            return finish(result);
+        };
+
+        const bool rendererInitialized = m_HostRefs.Initialized && *m_HostRefs.Initialized;
+        if (!rendererInitialized || !m_Device || !m_Device->CanSubmit()) {
+            return failCapture("PLANAR_CAPTURE_NOT_READY: renderer device cannot submit");
+        }
+        if (m_PlanarSession.Active) {
+            return failCapture("PLANAR_RECURSION_BLOCKED: planar capture cannot re-enter itself");
+        }
+        if (!world.ErrorMessage.empty()) {
+            return failCapture("PLANAR_WORLD_INVALID: " + world.ErrorMessage);
+        }
+        if (!targetColor || !targetColor->IsValid() || !targetColor->GetRTV() ||
+            !targetDepth || !targetDepth->IsValid() || !targetDepth->GetDSV()) {
+            return failCapture("PLANAR_TARGET_INVALID: valid planar color RTV and depth DSV required");
+        }
+        const uint64_t currentEpoch = m_Device->GetEpoch();
+        if (targetColor->GetHandle().Epoch != currentEpoch || targetDepth->GetHandle().Epoch != currentEpoch) {
+            return failCapture("PLANAR_TARGET_EPOCH_MISMATCH: planar target generation belongs to a stale device epoch");
+        }
+        if (targetColor->GetWidth() == 0u || targetColor->GetHeight() == 0u ||
+            targetColor->GetWidth() != targetDepth->GetWidth() ||
+            targetColor->GetHeight() != targetDepth->GetHeight() ||
+            targetColor->GetDesc().SampleCount != 1u || targetDepth->GetDesc().SampleCount != 1u) {
+            return failCapture("PLANAR_TARGET_MISMATCH: planar color and depth must be single-sample with matching extents");
+        }
+
+        const PlanarReflectionContract::PlanarReflectionSurface surface =
+            PlanarReflectionContract::BuildSurfaceFromReflector(reflector);
+        PlanarReflectionContract::PlanarReflectionPolicy policy;
+        if (policyOverride) {
+            policy = *policyOverride;
+        } else {
+            policy.ResolutionScale = reflector.ResolutionScale;
+            policy.IncludeSkybox = reflector.CaptureSkybox;
+            policy.IncludeShadows = reflector.CaptureShadows;
+            policy.ExcludeEntityID = reflector.EntityID;
+        }
+
+        const PlanarReflectionContract::MirroredCameraResult mirrored =
+            PlanarReflectionContract::BuildMirroredCamera(mainCamera, surface, policy);
+        if (!mirrored.Valid) {
+            return failCapture(mirrored.Diagnostic.empty() ? "PLANAR_CAMERA_INVALID" : mirrored.Diagnostic);
+        }
+
+        RHICompletionToken pendingMainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
+        if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion) ||
+            !WaitForDeviceToken(m_PlanarLastCompletion)) {
+            return failCapture("PLANAR_COMPLETION_FAILED: prior submission synchronization failed");
+        }
+
+        const uint32_t targetW = targetColor->GetWidth();
+        const uint32_t targetH = targetColor->GetHeight();
+        RHIViewTargetDesc scratchDesc{};
+        scratchDesc.Width = targetW;
+        scratchDesc.Height = targetH;
+        scratchDesc.ColorFormat = targetColor->GetFormat();
+        scratchDesc.DepthFormat = targetDepth->GetFormat();
+        scratchDesc.EnableDepth = true;
+        scratchDesc.Samples = 1u;
+        scratchDesc.OwnPrimary = false;
+        scratchDesc.EnablePlanarReflection = false;
+        if (!m_PlanarScratchViewTargets) {
+            m_PlanarScratchViewTargets = std::make_shared<RHIViewTargets>();
+        }
+        if (!m_PlanarScratchViewTargets->IsValid() ||
+            m_PlanarScratchViewTargets->GetDesc() != scratchDesc ||
+            !m_PlanarScratchViewTargets->Get(RHIViewTarget::Color) ||
+            m_PlanarScratchViewTargets->Get(RHIViewTarget::Color)->GetNative() != targetColor->GetNative() ||
+            !m_PlanarScratchViewTargets->Get(RHIViewTarget::Depth) ||
+            m_PlanarScratchViewTargets->Get(RHIViewTarget::Depth)->GetNative() != targetDepth->GetNative()) {
+            if (!m_PlanarScratchViewTargets->Configure(scratchDesc, targetColor, targetDepth)) {
+                return failCapture("PLANAR_SCRATCH_TARGETS_FAILED: unable to configure planar capture view targets");
+            }
+        }
+
+        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        const SceneRenderSettings captureSettings = backendPolicy.ResolveSettings(
+            PlanarReflectionContract::SanitizeCaptureSettings(settings, policy));
+        const RenderWorld filteredWorld = PlanarReflectionContract::FilterCaptureWorld(world, reflector, policy);
+
+        CaptureViewStateGuard viewStateGuard(*this);
+        if (m_HostRefs.CurrentColorFormat) *m_HostRefs.CurrentColorFormat = ToNRIFormat(targetColor->GetFormat());
+        if (m_HostRefs.CurrentDepthFormat) *m_HostRefs.CurrentDepthFormat = ToNRIFormat(targetDepth->GetFormat());
+        if (m_HostRefs.CurrentMSAASamples) *m_HostRefs.CurrentMSAASamples = 1u;
+
+        m_PlanarSession = {};
+        m_PlanarSession.Active = true;
+        m_PlanarSession.ReverseWinding = mirrored.ReverseWinding;
+        m_PlanarSession.IncludeTransparent = policy.IncludeTransparent;
+        m_PlanarSession.IncludeParticles = policy.IncludeParticles;
+        m_PlanarSession.IncludeEditorOverlays = policy.IncludeEditorOverlays;
+        m_PlanarSession.ExcludeEntityID = reflector.EntityID;
+        m_PlanarSession.TargetColor = targetColor;
+        m_PlanarSession.TargetDepth = targetDepth;
+        m_PlanarSession.WorldPlane = mirrored.WorldPlane;
+
+        std::erase_if(m_PlanarViewCache->Published, [&](const auto& item) {
+            if (item.second.PublishedColorHandle != targetColor->GetHandle()) return false;
+            if (auto st = m_PlanarViewCache->Statuses.find(item.first); st != m_PlanarViewCache->Statuses.end()) {
+                st->second = {};
+                st->second.LastDiagnostic = "PLANAR_EVICTED: explicit capture replaced published pixels";
+            }
+            return true;
+        });
+        if (m_PlanarViewCache->Resolve.PublishedColorHandle == targetColor->GetHandle()) {
+            m_PlanarViewCache->Resolve = {};
+        }
+
+        if (!m_Renderer) {
+            m_PlanarSession = {};
+            return failCapture("PLANAR_CAPTURE_NOT_READY: renderer host unbound");
+        }
+
+        m_Renderer->RenderWorldView(
+            filteredWorld,
+            mirrored.Camera,
+            targetColor->GetNative(),
+            targetColor->GetRTV(),
+            targetDepth->GetNative(),
+            targetDepth->GetDSV(),
+            targetW,
+            targetH,
+            captureSettings,
+            nullptr,
+            m_PlanarScratchViewTargets);
+
+        m_PlanarSession = {};
+        if (!m_PlanarRenderSucceeded || !m_PlanarLastCompletion || !WaitForDeviceToken(m_PlanarLastCompletion)) {
+            return failCapture("PLANAR_CAPTURE_RENDER_FAILED: planar scene render or completion failed");
+        }
+
+        result.Success = true;
+        result.ObliqueClippingApplied = mirrored.ObliqueClippingApplied;
+        result.ReverseWindingApplied = mirrored.ReverseWinding;
+        result.TargetWidth = targetW;
+        result.TargetHeight = targetH;
+        result.WorldPlane = mirrored.WorldPlane;
+        result.ViewPlane = mirrored.ViewPlane;
+        return finish(result);
+    }
+
+    PlanarReflectionCaptureResult CaptureCoordinator::CapturePlanarReflectionToTargets(
+        const RenderWorld& world,
+        const PerspectiveCamera& mainCamera,
+        const RenderPlanarReflector& reflector,
+        RHIViewTargets& viewTargets,
+        const SceneRenderSettings& settings,
+        const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride) {
+        if (!viewTargets.Validate() || !viewTargets.GetDesc().EnablePlanarReflection) {
+            PlanarReflectionCaptureResult fail{};
+            fail.ReflectorEntityID = reflector.EntityID;
+            fail.ReflectorUUID = reflector.StableUUID;
+            fail.Diagnostic = "PLANAR_TARGETS_DISABLED: RHIViewTargets does not enable valid planar targets";
+            m_PlanarViewCache->LastResult = fail;
+            return fail;
+        }
+        return CapturePlanarReflection(
+            world,
+            mainCamera,
+            reflector,
+            viewTargets.GetPlanarColor(),
+            viewTargets.GetPlanarDepth(),
+            settings,
+            policyOverride);
+    }
+
+    bool CaptureCoordinator::SynchronizePlanarCaptureCacheState(const RenderWorld& world) {
+        const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
+        if (m_PlanarLastCompletion) {
+            if (m_Device && currentEpoch != 0 && m_PlanarLastCompletion.Epoch == currentEpoch) {
+                if (!m_Device->WaitForCompletion(m_PlanarLastCompletion)) return false;
+            }
+            m_PlanarLastCompletion = {};
+        }
+
+        const bool sceneReplaced =
+            (world.SceneInstanceID != 0 && m_PlanarViewCache->SceneInstanceID != 0 &&
+             (world.SceneInstanceID != m_PlanarViewCache->SceneInstanceID ||
+              (world.SceneLifetimeEpoch != 0 && m_PlanarViewCache->SceneLifetimeEpoch != 0 &&
+               world.SceneLifetimeEpoch != m_PlanarViewCache->SceneLifetimeEpoch)));
+
+        std::vector<std::pair<std::string, std::string>> evictions;
+        for (const auto& [key, entry] : m_PlanarViewCache->Published) {
+            if (currentEpoch != 0 && entry.DeviceEpoch != currentEpoch) {
+                evictions.emplace_back(key, "PLANAR_EVICTED: device epoch reset");
+                continue;
+            }
+            const bool entrySceneMismatch =
+                (world.SceneInstanceID != 0 && entry.SceneInstanceID != 0 &&
+                 (entry.SceneInstanceID != world.SceneInstanceID ||
+                  (world.SceneLifetimeEpoch != 0 && entry.SceneLifetimeEpoch != 0 &&
+                   entry.SceneLifetimeEpoch != world.SceneLifetimeEpoch)));
+            if (sceneReplaced || entrySceneMismatch) {
+                evictions.emplace_back(key, "PLANAR_EVICTED: retired scene replaced");
+            }
+        }
+        for (const auto& [key, reason] : evictions) {
+            m_PlanarViewCache->Published.erase(key);
+            if (auto st = m_PlanarViewCache->Statuses.find(key); st != m_PlanarViewCache->Statuses.end()) {
+                st->second.HasCapture = false;
+                st->second.Stale = false;
+                st->second.PreservedPreviousGeneration = false;
+                st->second.ActiveGenerationID = 0;
+                st->second.ActiveInputStamp = 0;
+                st->second.State = PlanarCaptureLifecycleState::Idle;
+                st->second.LastDiagnostic = reason;
+            }
+        }
+
+        if (sceneReplaced) {
+            m_PlanarViewCache->Statuses.clear();
+            m_PlanarViewCache->ManualRequests.clear();
+            m_PlanarViewCache->Invalidations.clear();
+            m_PlanarViewCache->FailedRevisions.clear();
+        }
+        if (world.SceneInstanceID != 0) {
+            m_PlanarViewCache->SceneInstanceID = world.SceneInstanceID;
+            m_PlanarViewCache->SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+        }
+        return true;
+    }
+
+    bool CaptureCoordinator::PublishPlanarScratchCopy(RHITexture& srcColor, RHITexture& dstColor, std::string* outDiagnostic) {
+        auto fail = [&](const char* reason) { if (outDiagnostic) *outDiagnostic = reason; return false; };
+        if (!m_Device || !m_Device->CanSubmit() || !srcColor.IsValid() || !dstColor.IsValid())
+            return fail("PLANAR_PUBLISH_COPY_INVALID: invalid scratch/target");
+        if (ScopedRHIFault::Invoke("PlanarPublishCopy", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
+            return fail("PLANAR_PUBLISH_COPY_FAULT: publication blocked");
+
+        RHITexture candidate;
+        auto desc = RHITextureDesc::RenderTarget2D(dstColor.GetWidth(), dstColor.GetHeight(),
+            dstColor.GetFormat(), "PlanarPublicationCandidate");
+        if (!candidate.Init(desc)) return fail("PLANAR_PUBLISH_ALLOC_FAILED");
+        RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Begin()) return fail("PLANAR_PUBLISH_COPY_FAILED");
+        RHIDescriptorPool copyPool;
+        RHIBuffer copyConstants;
+        if (srcColor.GetWidth() == candidate.GetWidth() && srcColor.GetHeight() == candidate.GetHeight()) {
+            cmd.CopyTexture(*candidate.GetNative(), nullptr, *srcColor.GetNative(), nullptr);
+            cmd.TransitionTexture(candidate.GetNative(), RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
+        } else {
+            std::string resampleDiag;
+            if (!m_PlanarReflectionPass ||
+                !m_PlanarReflectionPass->RecordScratchResample(cmd, srcColor, candidate, copyPool, copyConstants, resampleDiag)) {
+                return fail(resampleDiag.empty() ? "PLANAR_RESAMPLE_SETUP_FAILED" : resampleDiag.c_str());
+            }
+        }
+        if (!cmd.End() || !cmd.Submit() || !m_Device->WaitIdle())
+            return fail("PLANAR_PUBLISH_COPY_SUBMIT_FAILED");
+        if (ScopedRHIFault::Invoke("PlanarPublishAfterSubmit", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
+            return fail("PLANAR_PUBLISH_AFTER_SUBMIT_FAILED");
+        const auto retiredHandle = dstColor.GetHandle();
+        dstColor = std::move(candidate);
+        std::erase_if(m_PlanarViewCache->Published, [&](const auto& value) {
+            if (value.second.PublishedColorHandle != retiredHandle) return false;
+            if (auto st = m_PlanarViewCache->Statuses.find(value.first); st != m_PlanarViewCache->Statuses.end()) {
+                st->second.HasCapture = false;
+                st->second.ActiveGenerationID = 0;
+                st->second.State = PlanarCaptureLifecycleState::Idle;
+                st->second.LastDiagnostic = "PLANAR_EVICTED: published view slot replaced";
+            }
+            return true;
+        });
+        return true;
+    }
+
+    void CaptureCoordinator::SchedulePlanarReflectionCaptures(
+        const RenderWorld& world,
+        const PerspectiveCamera& mainCamera,
+        const SceneRenderSettings& requestedSettings,
+        RHIViewTargets* viewTargets) {
+        m_PlanarViewCache->Resolve = {};
+        const bool rendererInitialized = m_HostRefs.Initialized && *m_HostRefs.Initialized;
+        if (!rendererInitialized || !m_Device || !m_Device->CanSubmit()) {
+            return;
+        }
+        auto mainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
+        if (mainCompletion && mainCompletion.Epoch == m_Device->GetEpoch() && !WaitForDeviceToken(mainCompletion)) {
+            return;
+        }
+        if (!SynchronizePlanarCaptureCacheState(world)) {
+            return;
+        }
+
+        std::unordered_set<std::string> liveKeys;
+        const RenderPlanarReflector* primaryReflector = nullptr;
+        float bestDistanceSq = std::numeric_limits<float>::max();
+        bool primaryValid = false;
+        for (const auto& reflector : world.PlanarReflectors) {
+            if (!reflector.Enabled) {
+                continue;
+            }
+            liveKeys.insert(ResolvePlanarReflectorKey(reflector));
+            const glm::vec3 d = reflector.Position - mainCamera.GetPosition();
+            const float distSq = glm::dot(d, d);
+            const auto surface = PlanarReflectionContract::BuildSurfaceFromReflector(reflector);
+            const bool valid = PlanarReflectionContract::BuildMirroredCamera(mainCamera, surface).Valid;
+            if (!primaryReflector || (valid && !primaryValid) || (valid == primaryValid && distSq < bestDistanceSq)) {
+                primaryReflector = &reflector;
+                primaryValid = valid;
+                bestDistanceSq = distSq;
+            }
+        }
+        std::erase_if(m_PlanarViewCache->Published, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->Statuses, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->ManualRequests, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->Invalidations, [&](const auto& item) { return !liveKeys.contains(item.first); });
+        std::erase_if(m_PlanarViewCache->FailedRevisions, [&](const auto& item) { return !liveKeys.contains(item.first); });
+
+        if (!primaryReflector || !requestedSettings.EnablePlanarReflections ||
+            !viewTargets || !viewTargets->IsValid() || !viewTargets->GetDesc().EnablePlanarReflection) {
+            return;
+        }
+        RHITexture* dstColor = viewTargets->GetPlanarColor();
+        RHITexture* dstDepth = viewTargets->GetPlanarDepth();
+        if (!dstColor || !dstColor->IsValid() || !dstDepth || !dstDepth->IsValid()) {
+            return;
+        }
+
+        const uint64_t currentEpoch = m_Device->GetEpoch();
+        const float componentScale = std::isfinite(primaryReflector->ResolutionScale)
+            ? std::clamp(primaryReflector->ResolutionScale, 0.25f, 1.0f) : 0.5f;
+        const float captureScale = std::min(viewTargets->GetDesc().PlanarResolutionScale, componentScale);
+        const uint32_t targetW = RHIViewTargets::ComputePlanarTargetDimension(viewTargets->GetDesc().Width, captureScale);
+        const uint32_t targetH = RHIViewTargets::ComputePlanarTargetDimension(viewTargets->GetDesc().Height, captureScale);
+        const std::string key = ResolvePlanarReflectorKey(*primaryReflector);
+        const PlanarReflectionContract::PlanarReflectionDomainStamps currentStamps =
+            ComputePlanarCaptureDomainStamps(world, mainCamera, *primaryReflector, targetW, targetH, requestedSettings);
+
+        const auto existingIt = m_PlanarViewCache->Published.find(key);
+        const bool hasPrevious =
+            (existingIt != m_PlanarViewCache->Published.end() &&
+             existingIt->second.DeviceEpoch == currentEpoch &&
+             existingIt->second.PublishedColorHandle == dstColor->GetHandle());
+
+        const bool forcedInvalidation = m_PlanarViewCache->Invalidations.contains(key);
+        const bool manualRequested = m_PlanarViewCache->ManualRequests.contains(key);
+        PlanarReflectionContract::PlanarReflectionInvalidation invalidation;
+        if (hasPrevious) {
+            invalidation = PlanarReflectionContract::EvaluateInvalidation(
+                existingIt->second.DomainStamps, currentStamps, manualRequested);
+        } else {
+            invalidation = PlanarReflectionContract::PlanarReflectionInvalidation{
+                true, true, true, true, true, true, true, true, true, true, manualRequested};
+        }
+        const bool needsCapture = !hasPrevious || invalidation.AnyChange() || forcedInvalidation;
+
+        auto& status = m_PlanarViewCache->Statuses[key];
+        status.ReflectorKey = key;
+        status.EntityID = primaryReflector->EntityID;
+        status.StableUUID = primaryReflector->StableUUID;
+        status.CaptureMode = primaryReflector->CaptureMode;
+        status.HasCapture = hasPrevious;
+        status.ActiveGenerationID = hasPrevious ? existingIt->second.GenerationID : 0;
+        status.ActiveInputStamp = hasPrevious ? existingIt->second.DomainStamps.CombinedStamp : 0;
+        status.TargetInputStamp = currentStamps.CombinedStamp;
+        status.TargetWidth = targetW;
+        status.TargetHeight = targetH;
+        status.PendingInvalidation = needsCapture ? invalidation : PlanarReflectionContract::PlanarReflectionInvalidation{};
+        if (hasPrevious) {
+            status.ObliqueClippingApplied = existingIt->second.ObliqueClippingApplied;
+            status.ReverseWindingApplied = existingIt->second.ReverseWindingApplied;
+        }
+
+        auto activateExistingResolve = [&] {
+            if (hasPrevious) {
+                m_PlanarViewCache->Resolve.ValidForResolve = true;
+                m_PlanarViewCache->Resolve.ReflectorKey = key;
+                m_PlanarViewCache->Resolve.Reflector = *primaryReflector;
+                m_PlanarViewCache->Resolve.ReflectedViewProj = existingIt->second.ReflectedViewProj;
+                m_PlanarViewCache->Resolve.PublishedColorHandle = existingIt->second.PublishedColorHandle;
+            }
+        };
+
+        if (primaryReflector->CaptureMode == PlanarReflectionCaptureMode::Manual && !manualRequested) {
+            status.ManualRefreshRequired = needsCapture;
+            status.Stale = hasPrevious && needsCapture;
+            if (needsCapture) {
+                if (!status.Failed) {
+                    status.State = hasPrevious ? PlanarCaptureLifecycleState::Stale : PlanarCaptureLifecycleState::Idle;
+                    status.LastDiagnostic = hasPrevious
+                        ? (forcedInvalidation ? m_PlanarViewCache->Invalidations[key] : std::string("PLANAR_STALE: manual reflector awaiting capture"))
+                        : std::string("PLANAR_MANUAL_IDLE: awaiting manual capture request");
+                }
+            } else {
+                status.State = PlanarCaptureLifecycleState::Ready;
+                status.Failed = false;
+                status.PreservedPreviousGeneration = false;
+                status.LastDiagnostic.clear();
+                ++m_PlanarViewCache->Stats.CacheHits;
+            }
+            activateExistingResolve();
+            return;
+        }
+
+        if (!needsCapture) {
+            status.State = PlanarCaptureLifecycleState::Ready;
+            status.Stale = false;
+            status.Failed = false;
+            status.ManualRefreshRequired = false;
+            status.PreservedPreviousGeneration = false;
+            status.LastDiagnostic.clear();
+            ++m_PlanarViewCache->Stats.CacheHits;
+            activateExistingResolve();
+            return;
+        }
+
+        if (const auto failedIt = m_PlanarViewCache->FailedRevisions.find(key);
+            failedIt != m_PlanarViewCache->FailedRevisions.end() &&
+            failedIt->second == currentStamps.CombinedStamp &&
+            !manualRequested) {
+            status.State = PlanarCaptureLifecycleState::Failed;
+            status.Failed = true;
+            status.Stale = hasPrevious;
+            status.PreservedPreviousGeneration = hasPrevious;
+            activateExistingResolve();
+            return;
+        }
+
+        auto failScheduled = [&](const std::string& diagnostic, bool retryable = true) {
+            m_PlanarViewCache->ManualRequests.erase(key);
+            if (retryable) m_PlanarViewCache->FailedRevisions.erase(key);
+            else m_PlanarViewCache->FailedRevisions[key] = currentStamps.CombinedStamp;
+            ++m_PlanarViewCache->Stats.FailedCaptures;
+            status.State = PlanarCaptureLifecycleState::Failed;
+            status.Failed = true;
+            status.HasCapture = hasPrevious;
+            status.Stale = hasPrevious;
+            status.ManualRefreshRequired = (primaryReflector->CaptureMode == PlanarReflectionCaptureMode::Manual);
+            status.PreservedPreviousGeneration = hasPrevious;
+            status.LastDiagnostic = diagnostic;
+            activateExistingResolve();
+        };
+
+        const PlanarReflectionContract::PlanarReflectionSurface surface =
+            PlanarReflectionContract::BuildSurfaceFromReflector(*primaryReflector);
+        PlanarReflectionContract::PlanarReflectionPolicy policy;
+        policy.ResolutionScale = primaryReflector->ResolutionScale;
+        policy.IncludeSkybox = primaryReflector->CaptureSkybox;
+        policy.IncludeShadows = primaryReflector->CaptureShadows;
+        policy.ExcludeEntityID = primaryReflector->EntityID;
+
+        const PlanarReflectionContract::MirroredCameraResult mirrored =
+            PlanarReflectionContract::BuildMirroredCamera(mainCamera, surface, policy);
+        if (!surface.Valid || !mirrored.Valid) {
+            failScheduled(mirrored.Diagnostic.empty() ? "PLANAR_CAMERA_INVALID" : mirrored.Diagnostic, false);
+            return;
+        }
+
+        if (!m_PlanarPublishScratchColor.IsValid() ||
+            m_PlanarPublishScratchColor.GetHandle().Epoch != currentEpoch ||
+            m_PlanarPublishScratchColor.GetWidth() != targetW ||
+            m_PlanarPublishScratchColor.GetHeight() != targetH ||
+            m_PlanarPublishScratchColor.GetFormat() != dstColor->GetFormat()) {
+            RHITextureDesc scratchColorDesc = RHITextureDesc::RenderTarget2D(
+                targetW, targetH, dstColor->GetFormat(), "PlanarPublishScratchColor");
+            if (!m_PlanarPublishScratchColor.Init(scratchColorDesc)) {
+                failScheduled("PLANAR_SCRATCH_ALLOC_FAILED: unable to allocate planar scratch color target");
+                return;
+            }
+        }
+        if (!m_PlanarPublishScratchDepth.IsValid() ||
+            m_PlanarPublishScratchDepth.GetHandle().Epoch != currentEpoch ||
+            m_PlanarPublishScratchDepth.GetWidth() != targetW ||
+            m_PlanarPublishScratchDepth.GetHeight() != targetH ||
+            m_PlanarPublishScratchDepth.GetFormat() != dstDepth->GetFormat()) {
+            RHITextureDesc scratchDepthDesc = RHITextureDesc::DepthStencil2D(
+                targetW, targetH, dstDepth->GetFormat(), "PlanarPublishScratchDepth");
+            if (!m_PlanarPublishScratchDepth.Init(scratchDepthDesc)) {
+                failScheduled("PLANAR_SCRATCH_DEPTH_ALLOC_FAILED: unable to allocate planar scratch depth target");
+                return;
+            }
+        }
+
+        const PlanarReflectionCaptureResult capRes = CapturePlanarReflection(
+            world,
+            mainCamera,
+            *primaryReflector,
+            &m_PlanarPublishScratchColor,
+            &m_PlanarPublishScratchDepth,
+            requestedSettings,
+            &policy);
+        if (!capRes.Success) {
+            failScheduled(capRes.Diagnostic.empty() ? "PLANAR_CAPTURE_FAILED" : capRes.Diagnostic);
+            return;
+        }
+
+        std::string copyDiag;
+        if (!PublishPlanarScratchCopy(m_PlanarPublishScratchColor, *dstColor, &copyDiag)) {
+            failScheduled(copyDiag);
+            return;
+        }
+
+        m_PlanarViewCache->ManualRequests.erase(key);
+        m_PlanarViewCache->Invalidations.erase(key);
+        m_PlanarViewCache->FailedRevisions.erase(key);
+
+        PublishedPlanarEntry entry{};
+        entry.ReflectorKey = key;
+        entry.EntityID = primaryReflector->EntityID;
+        entry.StableUUID = primaryReflector->StableUUID;
+        entry.GenerationID = m_NextPlanarGenerationID++;
+        entry.SceneInstanceID = world.SceneInstanceID;
+        entry.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+        entry.DeviceEpoch = currentEpoch;
+        entry.PublishedColorHandle = dstColor->GetHandle();
+        entry.TargetWidth = targetW;
+        entry.TargetHeight = targetH;
+        entry.DomainStamps = currentStamps;
+        entry.Reflector = *primaryReflector;
+        entry.MirroredCamera = mirrored.Camera;
+        entry.ReflectedViewProj = mirrored.Camera.GetProjectionMatrixZO() * mirrored.Camera.GetViewMatrix();
+        entry.ObliqueClippingApplied = capRes.ObliqueClippingApplied;
+        entry.ReverseWindingApplied = capRes.ReverseWindingApplied;
+        m_PlanarViewCache->Published[key] = entry;
+
+        if (hasPrevious && invalidation.AnyChange()) {
+            ++m_PlanarViewCache->Stats.InvalidatedCaptures;
+        }
+        ++m_PlanarViewCache->Stats.SuccessfulCaptures;
+        m_PlanarViewCache->Stats.CurrentGenerationID = entry.GenerationID;
+
+        status.State = PlanarCaptureLifecycleState::Ready;
+        status.HasCapture = true;
+        status.Stale = false;
+        status.Failed = false;
+        status.ManualRefreshRequired = false;
+        status.PreservedPreviousGeneration = false;
+        status.ObliqueClippingApplied = entry.ObliqueClippingApplied;
+        status.ReverseWindingApplied = entry.ReverseWindingApplied;
+        status.ActiveGenerationID = entry.GenerationID;
+        status.ActiveInputStamp = currentStamps.CombinedStamp;
+        status.PendingInvalidation = {};
+        status.LastDiagnostic.clear();
+
+        m_PlanarViewCache->Resolve.ValidForResolve = true;
+        m_PlanarViewCache->Resolve.ReflectorKey = key;
+        m_PlanarViewCache->Resolve.Reflector = entry.Reflector;
+        m_PlanarViewCache->Resolve.ReflectedViewProj = entry.ReflectedViewProj;
+        m_PlanarViewCache->Resolve.PublishedColorHandle = entry.PublishedColorHandle;
+    }
+}

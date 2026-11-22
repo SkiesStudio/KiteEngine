@@ -1,6 +1,5 @@
 #pragma once
 
-#include "PassRecordOps.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/DDGIShaderConstants.hpp>
 #include <Axle/RenderGraph.hpp>
@@ -34,6 +33,7 @@ namespace Axle {
 }
 
 namespace Axle::Passes {
+    struct SceneFrameState;
     struct DDGICaptureDraw {
         const RHI::RHIMeshView* Mesh = nullptr;
         nri::Descriptor* MaterialCBV = nullptr;
@@ -123,6 +123,7 @@ namespace Axle::Passes {
         DDGICaptureRecordInputs CaptureInputs{};
         uint32_t* DrawCount = nullptr;
         uint32_t* DispatchCount = nullptr;
+        SceneFrameState* FrameState = nullptr;
     };
 
     class DDGIPass final : public IRenderPass {
@@ -191,13 +192,13 @@ namespace Axle::Passes {
             RHI::RHICommandBuffer& commands,
             const DDGIPlan& plan,
             const DDGICaptureRecordInputs& inputs,
-            const PassRecordOps& ops,
+            PassRecorder& recorder,
             uint32_t& outDrawCount);
 
         bool RecordSeedAndUpdate(
             RHI::RHICommandBuffer& commands,
             const DDGIPlan& plan,
-            const PassRecordOps& ops,
+            PassRecorder& recorder,
             uint32_t& outDispatchCount);
 
     private:
@@ -224,6 +225,6 @@ namespace Axle::Passes {
         bool m_Initialized = false;
 
         std::optional<DDGIFrameBinding> m_Frame;
-        StandalonePassOpState m_StandaloneOps;
+        PassRecorder m_Recorder;
     };
 }

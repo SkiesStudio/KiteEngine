@@ -1,4 +1,5 @@
 #include "GeometrySurfacePass.hpp"
+#include "SceneFrameState.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderContracts.hpp>
 #include <Axle/ScenePassConstants.hpp>
@@ -47,7 +48,7 @@ namespace Axle::Passes {
 
     void GeometrySurfacePass::Shutdown() {
         m_Frame.reset();
-        m_StandaloneOps.Reset();
+        m_Recorder.Reset();
         m_VelocityBgPipeline = nullptr;
         m_VelocityBgPipelineLayout.Shutdown();
         m_VelocityMeshPipelineLayout.Shutdown();
@@ -290,13 +291,12 @@ namespace Axle::Passes {
     bool GeometrySurfacePass::RecordSurfaceNormal(RHICommandBuffer& commands,
                                                   ViewContext& viewCtx,
                                                   const SurfaceNormalRecordInputs& i,
-                                                  const PassRecordOps& ops) {
+                                                  PassRecorder& recorder) {
         if (!i.DrawList || !i.Builder || !i.OpaqueSceneNormal || !i.OpaqueSceneNormal->IsValid() ||
-            !i.SceneDepthDSV || !m_ForwardPipelineLayout ||
-            !ops.BeginPass || !ops.BindDescriptor || !ops.BeginRendering || !ops.EndRendering) {
+            !i.SceneDepthDSV || !m_ForwardPipelineLayout) {
             return false;
         }
-        if (!ops.BeginPass(i.PassName)) return false;
+        if (!recorder.BeginPass(i.PassName)) return false;
 
         nri::Pipeline* normalPipeline = GetOrCreateSurfaceNormalPipeline(
             ToNRIFormat(i.OpaqueSceneNormal->GetFormat()), i.DepthFormat, i.UseGTAO, CullMode::None, i.ReverseWinding);
@@ -323,7 +323,7 @@ namespace Axle::Passes {
         const nri::Viewport vp = { 0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f };
         const nri::Rect scissor = { 0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height) };
 
-        ops.BeginRendering(normalRenderingDesc);
+        recorder.BeginRendering(normalRenderingDesc);
         commands.SetViewport(vp);
         commands.SetScissor(scissor);
         commands.SetPipeline(normalPipeline);
@@ -349,15 +349,15 @@ namespace Axle::Passes {
                     i.DepthFormat, i.SampleCount, item.SurfaceType, item.CullMode,
                     i.UseGTAO && item.DepthWrite, true, false, i.ReverseWinding);
                 if (!customNormalPipeline) {
-                    ops.EndRendering();
+                    recorder.EndRendering();
                     return false;
                 }
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *item.CustomGeneration->PipelineLayout);
                 mutableCustomPool.Bind(commands.GetNative());
                 for (size_t setIndex = 0; setIndex < customRes->Sets.size(); ++setIndex) {
                     if (item.CustomGeneration->LayoutDescription.DescriptorSets[setIndex].RegisterSpace != 4 &&
-                        !ops.BindDescriptor(static_cast<uint32_t>(setIndex), customRes->Sets[setIndex], nri::BindPoint::GRAPHICS)) {
-                        ops.EndRendering();
+                        !recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customRes->Sets[setIndex], nri::BindPoint::GRAPHICS)) {
+                        recorder.EndRendering();
                         return false;
                     }
                 }
@@ -375,24 +375,24 @@ namespace Axle::Passes {
                     auto* itemNormalPipeline = GetOrCreateSurfaceNormalPipeline(
                         ToNRIFormat(i.OpaqueSceneNormal->GetFormat()), i.DepthFormat, i.UseGTAO, item.CullMode, i.ReverseWinding);
                     if (!itemNormalPipeline) {
-                        ops.EndRendering();
+                        recorder.EndRendering();
                         return false;
                     }
                     commands.SetPipeline(itemNormalPipeline);
                     commands.SetRootDescriptor(2, matRes->Constants.GetCBV());
-                    if (!ops.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
-                        ops.EndRendering();
+                    if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
+                        recorder.EndRendering();
                         return false;
                     }
                 } else if (i.DefaultDescriptorSet) {
-                    if (!ops.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                        ops.EndRendering();
+                    if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                        recorder.EndRendering();
                         return false;
                     }
                 }
             } else if (i.DefaultDescriptorSet) {
-                if (!ops.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                    ops.EndRendering();
+                if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                    recorder.EndRendering();
                     return false;
                 }
             }
@@ -401,7 +401,7 @@ namespace Axle::Passes {
             item.Mesh->Draw(commands);
             i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
         }
-        ops.EndRendering();
+        recorder.EndRendering();
         return true;
     }
 
@@ -450,13 +450,12 @@ namespace Axle::Passes {
     bool GeometrySurfacePass::RecordMotionVectors(RHICommandBuffer& commands,
                                                   const ViewContext& viewCtx,
                                                   const MotionVectorsRecordInputs& i,
-                                                  const PassRecordOps& ops) {
+                                                  PassRecorder& recorder) {
         if (!i.DrawList || !i.Builder || !i.VelocityTexture || !i.MotionPreviousDepth ||
-            !i.SceneDepthDSV || !ops.BeginPass || !ops.Uniform ||
-            !ops.BindDescriptor || !ops.BeginRendering || !ops.EndRendering) {
+            !i.SceneDepthDSV) {
             return false;
         }
-        if (!ops.BeginPass("MotionVectors")) return false;
+        if (!recorder.BeginPass("MotionVectors")) return false;
 
         RHIVelocitySceneConstants velScene{};
         velScene.CurrJitteredVP = i.ViewProjectionZO;
@@ -470,7 +469,7 @@ namespace Axle::Passes {
             static_cast<float>(i.Width),
             static_cast<float>(i.Height),
             0.0f);
-        auto& ubo = ops.Uniform();
+        auto& ubo = recorder.Uniform();
         if (!ubo.UpdateData(&velScene, sizeof(velScene))) return false;
 
         nri::AttachmentDesc velBgColorAttachment{};
@@ -489,7 +488,7 @@ namespace Axle::Passes {
         const nri::Viewport vp = { 0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f };
         const nri::Rect scissor = { 0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height) };
 
-        ops.BeginRendering(velBgRendering);
+        recorder.BeginRendering(velBgRendering);
         commands.SetViewport(vp);
         commands.SetScissor(scissor);
         commands.SetPipeline(m_VelocityBgPipeline);
@@ -497,7 +496,7 @@ namespace Axle::Passes {
         commands.SetRootDescriptor(0, ubo.GetCBV());
         commands.Draw(3, 1, 0, 0);
         ++i.DrawCallCount;
-        ops.EndRendering();
+        recorder.EndRendering();
 
         const bool anyMesh = std::any_of(i.DrawList->OpaqueQueue.begin(), i.DrawList->OpaqueQueue.end(),
             [](const DrawItem& item) { return item.DepthWrite && item.Mesh && item.Mesh->IsValid(); });
@@ -515,7 +514,7 @@ namespace Axle::Passes {
             velMeshRendering.colorNum = 2;
             velMeshRendering.depth = velDepthAttachment;
 
-            ops.BeginRendering(velMeshRendering);
+            recorder.BeginRendering(velMeshRendering);
             commands.SetViewport(vp);
             commands.SetScissor(scissor);
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VelocityMeshPipelineLayout);
@@ -527,21 +526,21 @@ namespace Axle::Passes {
                 if (!item.DepthWrite || !item.Mesh || !item.Mesh->IsValid()) continue;
                 auto* meshPipeline = GetOrCreateVelocityMeshPipeline(i.DepthFormat, item.CullMode, i.ReverseWinding);
                 if (!meshPipeline) {
-                    ops.EndRendering();
+                    recorder.EndRendering();
                     return false;
                 }
                 commands.SetPipeline(meshPipeline);
                 const MaterialDrawResources* matRes = item.UseCustomShader ? nullptr : i.Builder->GetMaterialDraw(item.DrawResourceIndex);
                 if (matRes) {
                     commands.SetRootDescriptor(1, matRes->Constants.GetCBV());
-                    if (!ops.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
-                        ops.EndRendering();
+                    if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
+                        recorder.EndRendering();
                         return false;
                     }
                 } else {
                     commands.SetRootDescriptor(1, m_DefaultVelocityMaterialBuffer.GetCBV());
-                    if (i.DefaultDescriptorSet && !ops.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                        ops.EndRendering();
+                    if (i.DefaultDescriptorSet && !recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                        recorder.EndRendering();
                         return false;
                     }
                 }
@@ -559,7 +558,7 @@ namespace Axle::Passes {
                 item.Mesh->Draw(commands);
                 i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
-            ops.EndRendering();
+            recorder.EndRendering();
         }
         return true;
     }
@@ -610,13 +609,11 @@ namespace Axle::Passes {
 
     bool GeometrySurfacePass::RecordReactiveMask(RHICommandBuffer& commands,
                                                  const ReactiveMaskRecordInputs& i,
-                                                 const PassRecordOps& ops) {
-        if (!i.DrawList || !i.Builder || !i.ReactiveTexture || !i.SceneDepthDSV ||
-            !ops.BeginPass || !ops.Uniform || !ops.BindDescriptor ||
-            !ops.BeginRendering || !ops.EndRendering) {
+                                                 PassRecorder& recorder) {
+        if (!i.DrawList || !i.Builder || !i.ReactiveTexture || !i.SceneDepthDSV) {
             return false;
         }
-        if (!ops.BeginPass("ReactiveMask")) return false;
+        if (!recorder.BeginPass("ReactiveMask")) return false;
 
         RHIVelocitySceneConstants velScene{};
         velScene.CurrJitteredVP = i.ViewProjectionZO;
@@ -624,7 +621,7 @@ namespace Axle::Passes {
         velScene.PrevUnjitteredVP = i.UnjitteredViewProjectionZO;
         velScene.InvCurrUnjitteredVP = glm::inverse(i.UnjitteredViewProjectionZO);
         velScene.VelocityParams = glm::vec4(1.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f);
-        auto& ubo = ops.Uniform();
+        auto& ubo = recorder.Uniform();
         if (!ubo.UpdateData(&velScene, sizeof(velScene))) return false;
 
         nri::AttachmentDesc reactColorAttachment{};
@@ -646,7 +643,7 @@ namespace Axle::Passes {
         const nri::Viewport vp = { 0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f };
         const nri::Rect scissor = { 0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height) };
 
-        ops.BeginRendering(reactRendering);
+        recorder.BeginRendering(reactRendering);
         commands.SetViewport(vp);
         commands.SetScissor(scissor);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VelocityMeshPipelineLayout);
@@ -663,10 +660,10 @@ namespace Axle::Passes {
             const MaterialDrawResources* matRes = item.UseCustomShader ? nullptr : i.Builder->GetMaterialDraw(item.DrawResourceIndex);
             if (matRes) {
                 commands.SetRootDescriptor(1, matRes->Constants.GetCBV());
-                if (!ops.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) return false;
+                if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) return false;
             } else {
                 commands.SetRootDescriptor(1, defaultToTransparent ? m_DefaultReactiveMaterialBuffer.GetCBV() : m_DefaultVelocityMaterialBuffer.GetCBV());
-                if (i.DefaultDescriptorSet && !ops.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+                if (i.DefaultDescriptorSet && !recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
             }
             RHIVelocityObjectConstants objConsts{};
             objConsts.CurrModel = item.PushConsts.Model;
@@ -682,32 +679,33 @@ namespace Axle::Passes {
             const MaterialDrawResources* matRes = item.UseCustomShader ? nullptr : i.Builder->GetMaterialDraw(item.DrawResourceIndex);
             if (matRes && matRes->IsReactive) {
                 if (!drawReactiveItem(item, false)) {
-                    ops.EndRendering();
+                    recorder.EndRendering();
                     return false;
                 }
             }
         }
         for (const auto& item : i.DrawList->TransparentQueue) {
             if (!drawReactiveItem(item, true)) {
-                ops.EndRendering();
+                recorder.EndRendering();
                 return false;
             }
         }
         if (i.RenderParticles && i.ParticleRenderer && i.HasPreparedParticles) {
             if (!i.ParticleRenderer->RenderPreparedReactive(commands, i.DepthFormat, i.SampleCount)) {
-                ops.EndRendering();
+                recorder.EndRendering();
                 return false;
             }
         }
-        ops.EndRendering();
+        recorder.EndRendering();
         return true;
     }
 
-    RenderPassResult GeometrySurfacePass::Configure(const RenderPassContext& context) {
+    RenderPassResult GeometrySurfacePass::ConfigureBinding(const RenderPassContext& context,
+                                                           const std::optional<GeometrySurfaceFrameBinding>& binding) const {
         if (!IsInitialized()) {
             return RenderPassResult::Failed("GeometrySurfacePass: GPU resources not initialized");
         }
-        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+        if (!binding.has_value() || !binding->Enabled) {
             return { RenderPassStatus::Disabled, "GeometrySurfacePass: disabled" };
         }
         if (!context.Graph || !context.Commands || !context.Commands->IsRecording() || !context.View) {
@@ -716,9 +714,10 @@ namespace Axle::Passes {
         return {};
     }
 
-    void GeometrySurfacePass::Declare(RenderGraph& graph) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled) return;
-        const auto& f = *m_Frame;
+    void GeometrySurfacePass::DeclareBinding(RenderGraph& graph,
+                                             const std::optional<GeometrySurfaceFrameBinding>& binding) const {
+        if (!binding.has_value() || !binding->Enabled) return;
+        const auto& f = *binding;
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
                 DeclareSurfaceNormal(graph, f.SurfaceNormalPassName, f.ClearDepth ? f.TargetDepth : f.SceneDepth, f.SurfaceNormal, f.ClearDepth);
@@ -732,13 +731,26 @@ namespace Axle::Passes {
         }
     }
 
-    RenderPassResult GeometrySurfacePass::Prepare(const RenderPassContext& context) {
-        if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->DrawList || !m_Frame->Builder || !context.Graph || !context.View) {
+    RenderPassResult GeometrySurfacePass::PrepareBinding(const RenderPassContext& context,
+                                                         std::optional<GeometrySurfaceFrameBinding>& binding,
+                                                         PassRecorder& recorder) const {
+        if (!binding.has_value() || !binding->Enabled) {
             return RenderPassResult::Failed("GeometrySurfacePass: missing frame inputs");
         }
-        const auto& f = *m_Frame;
+        auto& f = *binding;
+        if (f.FrameState && !f.FrameState->PrepareSceneQueues(*context.Graph)) {
+            return RenderPassResult::Failed(f.FrameState->QueuesPrepareError.empty()
+                ? "GeometrySurfacePass: scene queue preparation failed"
+                : f.FrameState->QueuesPrepareError);
+        }
+        if (f.FrameState && f.Mode == GeometrySurfaceMode::ReactiveMask) {
+            f.HasPreparedParticles = !f.FrameState->PreparedParticles.empty();
+        }
+        if (!f.DrawList || !f.Builder || !context.Graph || !context.View) {
+            return RenderPassResult::Failed("GeometrySurfacePass: missing frame inputs");
+        }
         const auto& device = RHIDevice::Get();
-        m_StandaloneOps.Reset();
+        recorder.Reset(&context);
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
                 return PrepareSurfaceNormal(*context.Graph, device, f.SurfaceNormalPassName,
@@ -752,8 +764,9 @@ namespace Axle::Passes {
                     !passUniform) {
                     return RenderPassResult::Failed("GeometrySurfacePass: MotionVectors prepare failed");
                 }
-                m_StandaloneOps.Uniforms["MotionVectors"] = passUniform;
-                return {};
+                return recorder.RegisterUniform("MotionVectors", passUniform)
+                    ? RenderPassResult{}
+                    : RenderPassResult::Failed("GeometrySurfacePass: MotionVectors register uniform failed");
             }
             case GeometrySurfaceMode::ReactiveMask: {
                 RHIBuffer* passUniform = nullptr;
@@ -762,21 +775,27 @@ namespace Axle::Passes {
                     !passUniform) {
                     return RenderPassResult::Failed("GeometrySurfacePass: ReactiveMask prepare failed");
                 }
-                m_StandaloneOps.Uniforms["ReactiveMask"] = passUniform;
-                return {};
+                return recorder.RegisterUniform("ReactiveMask", passUniform)
+                    ? RenderPassResult{}
+                    : RenderPassResult::Failed("GeometrySurfacePass: ReactiveMask register uniform failed");
             }
         }
         return RenderPassResult::Failed("GeometrySurfacePass: unknown mode");
     }
 
-    RenderPassResult GeometrySurfacePass::Record(const RenderPassContext& context) {
-        if (!context.Commands || !context.View || !m_Frame.has_value() || !m_Frame->DrawList || !m_Frame->Builder) {
+    RenderPassResult GeometrySurfacePass::RecordBinding(const RenderPassContext& context,
+                                                        const std::optional<GeometrySurfaceFrameBinding>& binding,
+                                                        PassRecorder& recorder) {
+        if (!context.Commands || !context.View || !binding.has_value() || !binding->DrawList || !binding->Builder) {
             return RenderPassResult::Failed("GeometrySurfacePass: missing record inputs");
         }
-        const auto& f = *m_Frame;
-        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
+        recorder.SetContext(&context);
+        const auto& f = *binding;
         uint32_t localDraws = 0;
         uint32_t& drawRef = f.DrawCallCount ? *f.DrawCallCount : localDraws;
+        const bool hasParticles = (f.Mode == GeometrySurfaceMode::ReactiveMask && f.FrameState)
+            ? !f.FrameState->PreparedParticles.empty()
+            : f.HasPreparedParticles;
         bool ok = false;
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
@@ -785,7 +804,7 @@ namespace Axle::Passes {
                       f.SceneDepthDSV, f.DepthFormat, f.SampleCount, f.Width, f.Height,
                       f.UseGTAO, f.ReverseWinding, f.SurfaceNormalPassName,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SceneConstantCBV, drawRef },
-                    ops);
+                    recorder);
                 break;
             case GeometrySurfaceMode::MotionVectors:
                 ok = RecordMotionVectors(*context.Commands, *context.View,
@@ -793,22 +812,61 @@ namespace Axle::Passes {
                       f.SceneDepthDSV, f.DepthFormat, f.Width, f.Height, f.ReverseWinding,
                       f.ViewProjectionZO, f.UnjitteredViewProjectionZO, f.TemporalSelection,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, drawRef },
-                    ops);
+                    recorder);
                 break;
             case GeometrySurfaceMode::ReactiveMask:
                 ok = RecordReactiveMask(*context.Commands,
                     { f.DrawList, f.Builder, f.ReactiveTexture, f.SceneDepthDSV, f.DepthFormat,
                       f.SampleCount, f.Width, f.Height, f.ReverseWinding, f.RenderParticles,
-                      f.HasPreparedParticles, f.ParticleRenderer, f.ViewProjectionZO,
+                      hasParticles, f.ParticleRenderer, f.ViewProjectionZO,
                       f.UnjitteredViewProjectionZO, f.ForwardDescriptorPool, f.DefaultDescriptorSet, drawRef },
-                    ops);
+                    recorder);
                 break;
         }
         return ok ? RenderPassResult{} : RenderPassResult::Failed("GeometrySurfacePass: recording failed");
     }
 
+    RenderPassResult GeometrySurfacePass::Configure(const RenderPassContext& context) {
+        return ConfigureBinding(context, m_Frame);
+    }
+
+    void GeometrySurfacePass::Declare(RenderGraph& graph) {
+        DeclareBinding(graph, m_Frame);
+    }
+
+    RenderPassResult GeometrySurfacePass::Prepare(const RenderPassContext& context) {
+        return PrepareBinding(context, m_Frame, m_Recorder);
+    }
+
+    RenderPassResult GeometrySurfacePass::Record(const RenderPassContext& context) {
+        return RecordBinding(context, m_Frame, m_Recorder);
+    }
+
     void GeometrySurfacePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
-        m_StandaloneOps.Reset();
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
         m_Frame.reset();
+    }
+
+    RenderPassResult GeometrySurfacePass::StagePass::Configure(const RenderPassContext& context) {
+        return m_Owner->ConfigureBinding(context, m_Binding);
+    }
+
+    void GeometrySurfacePass::StagePass::Declare(RenderGraph& graph) {
+        m_Owner->DeclareBinding(graph, m_Binding);
+    }
+
+    RenderPassResult GeometrySurfacePass::StagePass::Prepare(const RenderPassContext& context) {
+        return m_Owner->PrepareBinding(context, m_Binding, m_Recorder);
+    }
+
+    RenderPassResult GeometrySurfacePass::StagePass::Record(const RenderPassContext& context) {
+        return m_Owner->RecordBinding(context, m_Binding, m_Recorder);
+    }
+
+    void GeometrySurfacePass::StagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
+        m_Binding.reset();
     }
 }

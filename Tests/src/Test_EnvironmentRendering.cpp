@@ -11,6 +11,12 @@
 #include "../../Engine/Scene/src/Passes/ShadowPass.hpp"
 #include "../../Engine/Scene/src/Passes/SceneDrawListBuilder.hpp"
 #include "../../Engine/Scene/src/Passes/GeometrySurfacePass.hpp"
+#include "../../Engine/Scene/src/Passes/EnvironmentCoordinator.hpp"
+#include "../../Engine/Scene/src/Passes/CaptureCoordinator.hpp"
+#include "../../Engine/Scene/src/Passes/ForwardOpaquePass.hpp"
+#include "../../Engine/Scene/src/Passes/TransparentAndRefractionPass.hpp"
+#include "../../Engine/Scene/src/Passes/SkyboxAndResolvePass.hpp"
+#include "../../Engine/Scene/src/Passes/SceneFrameState.hpp"
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
@@ -539,6 +545,190 @@ bool RunU11B2Group2PassLifecycleTests(RHIDevice& device) {
 
     CHECK(device.WaitIdle() && GetRHIValidationErrorCount() == 0);
     std::cout << "PASS U11-B2 Group-2 stateful pass init/shutdown/reinit & persistent TAA execution\n";
+    return true;
+}
+
+bool RunU11B4CorePassLifecycleTests(RHIDevice& device) {
+    // 1. Stateful init -> shutdown -> idempotent shutdown -> clean re-init for U11-B4 core scene passes & coordinators.
+    {
+        Passes::ShadowPass shadowPass;
+        Passes::EnvironmentCoordinator envCoordinator;
+        Passes::ForwardOpaquePass forwardPass;
+        Passes::SkyboxAndResolvePass skyboxPass;
+        Passes::SceneDrawListBuilder builder;
+        Passes::CaptureCoordinator captureCoordinator;
+
+        CHECK(!forwardPass.IsInitialized() && !skyboxPass.IsInitialized());
+        CHECK(shadowPass.Init(device));
+        CHECK(envCoordinator.Init());
+        CHECK(forwardPass.Init(device, shadowPass, envCoordinator) && forwardPass.IsInitialized());
+        CHECK(skyboxPass.Init(device, forwardPass.GetDescriptorPool()) && skyboxPass.IsInitialized());
+        CHECK(builder.Init(device));
+        CHECK(captureCoordinator.Init(device));
+
+        captureCoordinator.Shutdown();
+        captureCoordinator.Shutdown();
+        skyboxPass.Shutdown();
+        skyboxPass.Shutdown();
+        forwardPass.Shutdown();
+        forwardPass.Shutdown();
+        envCoordinator.Shutdown();
+        envCoordinator.Shutdown();
+        builder.Shutdown();
+        shadowPass.Shutdown();
+        CHECK(!forwardPass.IsInitialized() && !skyboxPass.IsInitialized());
+
+        CHECK(shadowPass.Init(device));
+        CHECK(envCoordinator.Init());
+        CHECK(forwardPass.Init(device, shadowPass, envCoordinator) && forwardPass.IsInitialized());
+        CHECK(skyboxPass.Init(device, forwardPass.GetDescriptorPool()) && skyboxPass.IsInitialized());
+        CHECK(builder.Init(device));
+        CHECK(captureCoordinator.Init(device));
+
+        captureCoordinator.Shutdown();
+        skyboxPass.Shutdown();
+        forwardPass.Shutdown();
+        envCoordinator.Shutdown();
+        builder.Shutdown();
+        shadowPass.Shutdown();
+    }
+
+    // 2. Borrowed scheduler execution for LightingAndShadows -> ForwardOpaquePass -> TransparentAndRefractionPass -> ParticlesAndResolve -> Export.
+    {
+        Passes::ShadowPass shadowPass;
+        Passes::EnvironmentCoordinator envCoordinator;
+        Passes::ForwardOpaquePass forwardPass;
+        Passes::TransparentAndRefractionPass transparentPass;
+        Passes::SkyboxAndResolvePass skyboxPass;
+        Passes::SceneDrawListBuilder builder;
+        CHECK(shadowPass.Init(device) && envCoordinator.Init() &&
+              forwardPass.Init(device, shadowPass, envCoordinator) &&
+              skyboxPass.Init(device, forwardPass.GetDescriptorPool()) &&
+              builder.Init(device));
+        forwardPass.SetDependencies(&shadowPass, &builder, &skyboxPass, &envCoordinator);
+
+        RHITexture color;
+        RHITexture depth;
+        CHECK(color.Init(RHITextureDesc::RenderTarget2D(64, 64, RHITextureFormat::RGBA8_UNORM, "U11B4Color")));
+        CHECK(depth.Init(RHITextureDesc::DepthStencil2D(64, 64, RHITextureFormat::D32_FLOAT, "U11B4Depth")));
+
+        auto viewTargets = std::make_shared<RHIViewTargets>();
+        RHIViewTargetDesc targetDesc{};
+        targetDesc.Width = 64;
+        targetDesc.Height = 64;
+        targetDesc.ColorFormat = RHITextureFormat::RGBA8_UNORM;
+        targetDesc.DepthFormat = RHITextureFormat::D32_FLOAT;
+        targetDesc.EnableDepth = true;
+        targetDesc.OwnPrimary = false;
+        CHECK(viewTargets->Configure(targetDesc, &color, &depth, FroxelHistoryPolicy::AllowStaticFog));
+
+        ViewContext viewCtx;
+        CHECK(viewCtx.Init());
+        ViewContextInput viewInput{};
+        viewInput.Kind = RenderViewKind::Main;
+        viewInput.Width = 64;
+        viewInput.Height = 64;
+        viewInput.Camera = PerspectiveCamera(60.0f, 1.0f, 0.1f, 100.0f);
+        viewInput.Targets = viewTargets;
+        viewCtx.Observe(viewInput, device.GetEpoch());
+        CHECK(viewCtx.BeginFrame());
+
+        RenderWorld world;
+        SceneRenderSettings settings{};
+        settings.EnableShadows = false;
+        settings.EnableSkybox = true;
+        LightingService lightingSvc;
+        ReflectionService reflectionSvc;
+        CustomProgramCache programCache;
+        MaterialTextureCache matTextures;
+        const auto reflectionFrame = reflectionSvc.PrepareView(world, viewInput.Camera.GetPosition(), {}, false, 0, {});
+
+        RenderGraph graph;
+        const auto sceneColorRes = graph.Import("SceneColor", color.GetNative());
+        const auto sceneDepthRes = graph.Import("SceneDepth", depth.GetNative());
+
+        Passes::SceneFrameState fs;
+        fs.Lighting = lightingSvc.BuildFrame(world, settings);
+        fs.SceneConstants.ViewProjection = viewInput.Camera.GetViewProjectionMatrixZO();
+        fs.SceneConstants.Projection = viewInput.Camera.GetProjectionMatrixZO();
+        fs.World = &world;
+        fs.Camera = &viewInput.Camera;
+        fs.Settings = &settings;
+        fs.Device = &device;
+        fs.ViewCtx = &viewCtx;
+        fs.ViewTargets = viewTargets;
+        fs.MaterialTextures = &matTextures;
+        fs.ProgramCache = &programCache;
+        fs.DrawListBuilder = &builder;
+        fs.ForwardPass = &forwardPass;
+        fs.SkyboxPass = &skyboxPass;
+        fs.ShadowsPass = &shadowPass;
+        fs.EnvCoordinator = &envCoordinator;
+        fs.ActiveForwardDDGICBV = forwardPass.GetDisabledFogConstantBuffer().GetCBV();
+        fs.TransparentFogCBV = forwardPass.GetDisabledFogConstantBuffer().GetCBV();
+        fs.AdditiveFogCBV = forwardPass.GetDisabledFogConstantBuffer().GetCBV();
+        fs.TransparentFogSet = forwardPass.GetForwardFogFallbackDescriptorSet();
+        fs.AllowCaptureTransparent = true;
+        fs.Width = 64;
+        fs.Height = 64;
+
+        LightingFrame outLighting;
+        ReflectionFrame outReflection;
+        forwardPass.LightingAndShadowsStage().SetFrameInputs({
+            &fs, &matTextures, &lightingSvc, &reflectionSvc, nullptr, &reflectionFrame, &outLighting, &outReflection, std::nullopt
+        });
+        forwardPass.SetFrameInputs({
+            &fs, color.GetNative(), color.GetRTV(), depth.GetNative(), depth.GetDSV(), forwardPass.GetPipeline(),
+            sceneColorRes, sceneDepthRes, {}, {}, {}, {}, {}, {}, {}, sceneColorRes,
+            nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT, 1, 64, 64,
+            false, false, false, false, false, false
+        });
+        transparentPass.SetFrameInputs({
+            true, &fs, &forwardPass, &builder,
+            sceneColorRes, sceneDepthRes, sceneColorRes, sceneDepthRes, {}, {}, {}, {},
+            color.GetNative(), color.GetRTV(), depth.GetNative(), depth.GetDSV(),
+            nullptr, nullptr, 64, 64
+        });
+        skyboxPass.ParticlesAndResolveStage().SetFrameInputs({
+            true, true, false, false, false, false, false, false, false, false,
+            1, 64, 64, nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT,
+            sceneColorRes, sceneDepthRes, {}, {}, {}, sceneColorRes,
+            color.GetRTV(), depth.GetDSV(), color.GetNative(), depth.GetNative(),
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &fs, nullptr
+        });
+        skyboxPass.ExportStage().SetFrameInputs({
+            sceneColorRes, sceneDepthRes, {}, {}, {}, true, false, false, {}
+        });
+
+        RenderPassScheduler scheduler;
+        scheduler.AddBorrowed(forwardPass.LightingAndShadowsStage());
+        scheduler.AddBorrowed(forwardPass);
+        scheduler.AddBorrowed(transparentPass);
+        scheduler.AddBorrowed(skyboxPass.ParticlesAndResolveStage());
+        scheduler.AddBorrowed(skyboxPass.ExportStage());
+
+        RenderPassContext ctx;
+        ctx.World = &world;
+        ctx.Camera = &viewInput.Camera;
+        ctx.Settings = &settings;
+        ctx.View = &viewCtx;
+        ctx.Graph = &graph;
+        ctx.Commands = viewCtx.Commands();
+        ctx.Capabilities = {true, true, true, false, false};
+        const auto res = scheduler.Execute(ctx, true);
+        CHECK(static_cast<bool>(res));
+        graph.EndRecording();
+        CHECK(viewCtx.EndFrameAndSubmit() && device.WaitIdle());
+
+        viewCtx.Shutdown();
+        skyboxPass.Shutdown();
+        forwardPass.Shutdown();
+        envCoordinator.Shutdown();
+        builder.Shutdown();
+        shadowPass.Shutdown();
+    }
+
+    CHECK(GetRHIValidationErrorCount() == 0);
     return true;
 }
 
@@ -1692,6 +1882,7 @@ bool Native(RHIType backend) {
     CHECK(RunU11B1Group1PassLifecycleTests(device));
     CHECK(RunU11B2Group2PassLifecycleTests(device));
     CHECK(RunU11B3CorePassLifecycleTests(device));
+    CHECK(RunU11B4CorePassLifecycleTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;

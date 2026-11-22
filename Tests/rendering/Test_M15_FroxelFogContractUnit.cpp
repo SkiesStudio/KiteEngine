@@ -620,10 +620,12 @@ bool RunM15FroxelFogContractUnitTests() {
                      fogPassSrc.find("r.UseCascadeAtlas") != std::string::npos &&
                      fogPassSrc.find("r.UseLocalShadowAtlas") != std::string::npos &&
                      fogPassSrc.find("m_FogInjectTextureSet") != std::string::npos &&
-                     scenePassesSrc.find("graph.DeclareRead(\"FogInject\", m_LightBuffer.GetCBV())") != std::string::npos &&
-                     scenePassesSrc.find("graph.DeclareRead(\"FogInject\", m_ShadowPass->GetCascadedShadows().GetConstantsCBV())") != std::string::npos &&
-                     scenePassesSrc.find("graph.DeclareRead(\"FogInject\", m_ShadowPass->GetLocalShadows().GetConstantsCBV())") != std::string::npos &&
-                     scenePassesSrc.find("injectFogShadows && shadowAtlas, injectFogShadows && localAtlas") != std::string::npos &&
+                     fogPassSrc.find("DeclareRead(\"FogInject\", m_Frame->LightCBV)") != std::string::npos &&
+                     fogPassSrc.find("DeclareRead(\"FogInject\", m_Frame->CascadeCBV)") != std::string::npos &&
+                     fogPassSrc.find("DeclareRead(\"FogInject\", m_Frame->LocalShadowCBV)") != std::string::npos &&
+                     scenePassesSrc.find("m_ShadowPass->GetCascadedShadows().GetConstantsCBV()") != std::string::npos &&
+                     scenePassesSrc.find("m_ShadowPass->GetLocalShadows().GetConstantsCBV()") != std::string::npos &&
+                     scenePassesSrc.find("m_FroxelFogPass->SetFrameInputs(") != std::string::npos &&
                      fogShaderSrc.find("AXLE_FOG_SHADOWS_DISABLED") != std::string::npos,
             "M15-U6-02.2: U6-C VolumetricFog.hlsl, FroxelFogPass.cpp, and RHISceneRendererPasses.cpp shadow/light bindings match");
     }
@@ -689,9 +691,9 @@ bool RunM15FroxelFogContractUnitTests() {
 
         // M15-U6-05.1 pass order & shader parity source check
         const std::string scenePassesSrc = ReadText(AXLE_SCENE_PASSES_SOURCE_PATH);
-        const size_t fogPos = scenePassesSrc.find("addPass(\"FroxelFogPass\"");
-        const size_t transPos = scenePassesSrc.find("addPass(\"Transparent\"");
-        const size_t partPos = scenePassesSrc.find("addPass(\"ParticlesAndResolve\"");
+        const size_t fogPos = scenePassesSrc.find("AddBorrowed(*m_FroxelFogPass)");
+        const size_t transPos = scenePassesSrc.find("AddBorrowed(*m_TransparentAndRefractionPass)");
+        const size_t partPos = scenePassesSrc.find("AddBorrowed(m_SkyboxAndResolvePass->ParticlesAndResolveStage())");
         RENDER_CHECK(fogPos != std::string::npos && transPos != std::string::npos && partPos != std::string::npos &&
                      fogPos < transPos && transPos < partPos,
             "M15-U6-05.1: FroxelFogPass executes before Transparent and ParticlesAndResolve");

@@ -163,11 +163,14 @@ bool RunM15OcclusionContractUnitTests() {
         RENDER_CHECK(matSource.find("float3 color = ambient + Lo + emissive;") != std::string::npos,
             "M15-U4-03.1: MaterialSurface adds direct and emission unscaled by AO");
         const auto passesSource = ReadShaderSource(AXLE_SCENE_PASSES_SOURCE_PATH);
-        const auto prepass = passesSource.find("if (useGTAO) registerSurfaceNormal();");
-        const auto compute = passesSource.find("addPass(\"GTAOPreLighting\"");
-        const auto color = passesSource.find("addPass(\"OpaqueAndSky\"");
+        const std::filesystem::path gtaoPassPath = std::filesystem::path(AXLE_SCENE_PASSES_SOURCE_PATH).parent_path() / "Passes" / "GTAOPass.cpp";
+        const auto gtaoSource = ReadShaderSource(gtaoPassPath.string().c_str());
+        const auto prepass = passesSource.find("if (useGTAO)");
+        const auto compute = passesSource.find("AddBorrowed(*m_GTAOPass)");
+        const auto color = passesSource.find("AddBorrowed(*m_ForwardOpaquePass)");
         RENDER_CHECK(prepass != std::string::npos && compute != std::string::npos && color != std::string::npos &&
-                     prepass < compute && compute < color && passesSource.find("m_GTAOPass->RecordPreLighting(") != std::string::npos,
+                     prepass < compute && compute < color &&
+                     gtaoSource.find("RecordPreLighting(") != std::string::npos,
             "M15-U4-03.1: production graph runs depth/normal prepass and GTAO compute before forward color");
         RENDER_CHECK(fwdSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
                      matSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&

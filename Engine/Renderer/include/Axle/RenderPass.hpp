@@ -36,6 +36,13 @@ namespace Axle {
         bool RayTracing = false;
     };
 
+    class IRenderPassTimestampSink {
+    public:
+        virtual ~IRenderPassTimestampSink() = default;
+        virtual void OnBeginGraphPass(std::string_view name) = 0;
+        virtual void OnEndGraphPass() = 0;
+    };
+
     struct RenderPassContext {
         const RenderWorld* World = nullptr;
         const PerspectiveCamera* Camera = nullptr;
@@ -44,6 +51,7 @@ namespace Axle {
         RenderGraph* Graph = nullptr;
         RHI::RHICommandBuffer* Commands = nullptr;
         RenderPassCapabilities Capabilities;
+        IRenderPassTimestampSink* TimestampSink = nullptr;
     };
 
     class IRenderPass {
@@ -88,6 +96,7 @@ namespace Axle {
     public:
         void Clear();
         void Add(std::unique_ptr<IRenderPass> pass);
+        void AddBorrowed(IRenderPass& pass);
         size_t Size() const { return m_Passes.size(); }
         std::vector<std::string> GetPassNames() const;
         RenderPassResult Configure(const RenderPassContext& context);
@@ -103,7 +112,8 @@ namespace Axle {
 
     private:
         template<class Fn> RenderPassResult Run(Fn&& fn, const RenderPassContext& context, bool configuring = false);
-        std::vector<std::unique_ptr<IRenderPass>> m_Passes;
+        std::vector<IRenderPass*> m_Passes;
+        std::vector<std::unique_ptr<IRenderPass>> m_OwnedPasses;
         std::vector<bool> m_Disabled;
         std::string m_Diagnostic;
     };
