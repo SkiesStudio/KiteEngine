@@ -273,37 +273,78 @@ The pass names above are the current `RHISceneRendererPasses.cpp` scheduler grou
 
 ### 3B. Target modular pass architecture & progressive extraction
 
-To eliminate the monolithic callback adapter debt in `RHISceneRendererPasses.cpp`, M15 establishes a progressive extraction architecture:
+To eliminate the monolithic callback adapter debt in `RHISceneRendererPasses.cpp` and direct `renderer.m_*` field access across `Engine/Scene/src/Passes/*`, M15 establishes a progressive extraction architecture that strictly respects `scripts/architecture_rules.json` module layering:
 
-1. **Dedicated Pass Modules**: Each render pass is authored as a standalone C++ class implementing the `Axle::IRenderPass` interface, located under:
-   - Headers: `Engine/Renderer/include/Axle/Passes/<PassName>.hpp`
-   - Implementations: `Engine/Renderer/src/Passes/<PassName>.cpp`
-2. **Standard Pass Lifecycle**:
-   - `Configure(context)`: Evaluates feature flags and device capabilities; returns `Supported` or `Disabled`.
-   - `Declare(graph)`: Strictly declares all physical texture, buffer, and descriptor reads/writes into the `RenderGraph`.
-   - `Prepare(context)`: Updates pass-specific uniform buffers, push constants, and descriptor sets.
+1. **Module Layering Constraint (`architecture_rules.json`)**:
+   - `Engine/Renderer` (`Level2_Resources_Visuals`) links `Core`, `Platform`, `RHI`, and `glad` only; it **must not** include or depend on `Engine/Scene` (`Level3_Scene_Simulation`), `RenderService`, `CustomMaterialProgram`, `RHILocalShadows`, `RHICascadedShadows`, `RHIMeshRegistry`, `RHIEnvironment`, `MaterialTextureCache`, `RHIParticleRenderer`, `RHIPhysicsDebugRenderer`, or `PhysicsScene`.
+   - Therefore, shared pass/graph/transient abstractions (`IRenderPass`, `RenderPassScheduler`, `RenderGraph`, `RenderTransientGraph`, `RenderTransientFrame`, `ViewContext`, `RenderContracts`) live in `Engine/Renderer`, while `Scene`-dependent pass implementations and draw-list/shadow/particle/capture modules live under `Engine/Scene` (e.g., `Engine/Scene/src/Passes/` or `Engine/Scene/include/Axle/Passes/` + `Engine/Scene/src/`). Pure RHI/Renderer passes with zero `Scene` dependencies may live under `Engine/Renderer` (`include/Axle/Passes/` and `src/Passes/`).
+2. **Dedicated Stateful Pass Modules**: Each render pass is authored as a standalone stateful C++ class implementing `Axle::IRenderPass` and owning its own shaders, pipeline layouts, PSOs, samplers, constant buffers, and pass descriptor allocations (eliminating `friend class` declarations on `RHISceneRenderer` and borrowed `PassRecordOps` adapters).
+3. **Standard Pass Lifecycle**:
+   - `Configure(context)`: Evaluates feature flags and device capabilities; returns `Supported`, `Disabled`, `Fallback`, or `Failed`.
+   - `Declare(graph)`: Strictly declares all physical texture, buffer, and descriptor reads/writes into `RenderGraph` (and transient intervals into `RenderTransientGraph` once migrated in `U11-D`).
+   - `Prepare(context)`: Updates pass-specific uniform buffers, push constants, and per-frame ring/linear descriptor sets.
    - `Record(context)`: Binds pipeline state and dispatches draw/compute commands.
    - `Finalize(context, result)`: Reports timing and diagnostics to `RenderDiagnostics`.
-3. **Progressive Rollout Schedule across M15 Packages**:
+4. **Progressive Rollout Schedule across M15 Packages**:
    - `P3 (Occlusion)` $\rightarrow$ `GTAOPass`
    - `P4 (Hi-Z Foundation)` $\rightarrow$ `HiZGenerationPass`
    - `P6 (Reflections)` $\rightarrow$ `ScreenSpaceReflectionPass`
    - `S5.8 (Planar Reflection)` $\rightarrow$ `PlanarReflectionPass` with an isolated capture `ViewContext`
-   - `P8 (Post & Temporal)` $\rightarrow$ `PostProcessPass` and `TAAPass`
+   - `P8 (Post & Temporal)` $\rightarrow$ `PostProcessPass` (exposure, bloom, TAA, tonemapping, FXAA)
    - `P9 (Atmosphere)` $\rightarrow$ `FroxelFogPass`
-   - `U0/U1 (Shadows & Opaque)` $\rightarrow$ `CascadedShadowPass` and `ForwardOpaquePass`
-4. **Renderer Role Transition**: `RHISceneRenderer` transitions into a lightweight facade that instantiates and registers these passes into `RenderPassScheduler` during initialization and dispatches execution via `m_PassScheduler.Execute(context)` per frame.
+   - `U9 (Advanced Materials)` $\rightarrow$ `SubsurfaceScatteringPass`
+   - `U7 (Experimental GI)` $\rightarrow$ `DDGIPass`
+   - `U5 (Dynamic Probes)` $\rightarrow$ `ReflectionCapturePass`
+   - `U0/U1/U11 Core Extraction` $\rightarrow$ `ShadowPass`, `GeometrySurfacePass` (`SurfaceNormals`, `MotionVectors`, `ReactiveMask`), `ForwardOpaquePass`, `TransparentAndRefractionPass`, `SkyboxAndResolvePass` (`ParticlesAndResolve`, `PhysicsDebugOverlay`, `Export`), `SceneDrawListBuilder`, and `CustomProgramCache`.
+5. **Renderer Role Transition**: `RHISceneRenderer` transitions into a lightweight facade (preserving the `RenderService` boundary for `Editor`, `Runtime`, and `UI`) that instantiates and registers these stateful passes into `RenderPassScheduler` during initialization and executes `m_PassScheduler.Execute(context)` per view.
 
 ### 3C. Scope boundaries across M15, M16 and M21
 
-U3-09.1–10.2 implementation checkpoint: the first pass contracts and graph declarations are under `Engine/Scene/src/Passes`, where the scene renderer currently owns their resources. GTAO and Hi-Z recording has moved there, but the existing scheduler adapter still invokes it. The `Engine/Renderer` paths and direct `IRenderPass` scheduler registration above remain the target for the later pass extraction/orchestration steps, not a claim about the current tree.
+U3-09.1–10.2 implementation checkpoint: the initial pass contracts and graph declarations exist under `Engine/Scene/src/Passes`, where `RHISceneRenderer` currently owns their pipelines/descriptors through 9 `friend class` declarations and `RHISceneRendererPasses.cpp` invokes them via `CallbackRenderPass` lambdas and `PassRecordOps`. Completing stateful ownership and removing those adapters belongs to `U11` (`S11.2`, checkpoints `U11-B1`..`U11-B5`), not an already-completed tree claim.
 
-**U11 completion boundary (Phase 45.19 — Zero-Debt Refactor):** Once `U10` closes feature fidelity and freezes the pre-refactor 1080p/1440p baseline, `U11` eliminates remaining M15 structural and CPU/GPU pipeline debt prior to M16:
-- Splits `RenderContracts` runtime ABI/policy cleanly from test-only CPU math oracles;
-- Unifies built-in `ForwardPBR.hlsl` and graph `MaterialSurface.hlsl` onto one shared HLSL lighting kernel (`SurfaceLightingCommon.hlsli`), replaces per-frame `Material` snapshot cloning, whole-`RenderWorld` redundant copies and byte-by-byte shader hashing with revision-tracked handles and mtime/revision-cached custom programs, eliminates duplicate per-frame `UpdateWorldTransforms()` passes, and tracks true dirty-only transform/content changes (`EffectiveTransformRevision`, preserving or explicitly migrating legacy `GetTransformRevision()` test contracts) so idle frames never trigger false dynamic probe or planar reflection recaptures;
-- Extracts both secondary `Passes::*` and core scene subsystems (`ShadowPass`, `GeometrySurfacePass`, `ForwardOpaquePass`, `TransparentAndRefractionPass`, `SkyboxAndResolvePass`, `SceneDrawListBuilder`, `CustomProgramCache`) into stateful `IRenderPass`/service modules (removing the 9 `friend class` declarations from `RHISceneRenderer.hpp`, dissolving `RecordFramePasses` lambdas, adding camera frustum culling + PSO/material sort + instancing readiness, and respecting `architecture_rules.json` module layering);
-- Moves to per-frame-in-flight linear/ring descriptor allocation paired with multi-frame-in-flight synchronization (removing unconditional `device.WaitIdle()` calls from `RHISwapChain::BeginFrame()` and `PublishPlanarScratchCopy` alongside redundant `WaitForDeviceToken` CPU barriers, enabling `N >= 2` frame contexts);
-- Migrates short-lived intermediate targets onto cached `RenderTransientGraph` aliasing (`UAV`/HDR/depth/storage support) to eliminate redundant full-resolution `CopyTexture` passes.
+**U11 completion boundary (Phase 45.19 — 15-Checkpoint Zero-Debt Refactor):** Once `U10` closes feature fidelity and freezes the pre-refactor 1080p/1440p baseline, `U11` eliminates remaining M15 structural and CPU/GPU pipeline debt across 5 batches / 15 sequential checkpoints prior to M16:
+- **Contracts, Unified Kernel & Zero-Clone Extraction (`U11-A1`..`U11-A4` / `S11.1`):**
+  - Splits test-only CPU reference math oracles out of `RenderContracts` into a test-support target while keeping runtime ABI/policy (`VertexLayoutContract`, `ConstantBufferContract`, `TextureSlotContract`, `ColorSpaceContract`, `DepthClipContract`, `SurfaceBlendContract`, `CapabilityContract`, `ViewTargetContract`) in `AxleRenderer` (`U11-A1`);
+  - Unifies built-in `ForwardPBR.hlsl` and graph `MaterialSurface.hlsl` onto one shared HLSL lighting kernel (`SurfaceLightingCommon.hlsli`) across all material entry points without runtime graph synthesis overhead for built-in materials (`U11-A2`);
+  - Replaces per-frame `Material` snapshot cloning (`SceneExtraction.cpp`), whole-`RenderWorld` redundant vector copies (`RenderService.cpp`), and byte-by-byte shader hashing (`CustomProgramCache::ComputeFingerprint`) with revision-tracked immutable GPU material handles and mtime/revision-cached programs, preserving live reload and OpenGL compatibility (`U11-A3`);
+  - Eliminates duplicate per-frame `UpdateWorldTransforms()` passes between `EditorLayer::OnUpdate` and `SceneExtraction`, and introduces dirty-only `EffectiveTransformRevision` (separated from legacy monotonic call-counter `GetTransformRevision()` expectations) consumed by `ComputeDynamicCaptureDomainStamps` and `ComputePlanarCaptureDomainStamps` so idle scenes incur `0` spurious recaptures/frame (`U11-A4`).
+- **Complete Stateful `IRenderPass` Extraction, Culling & Sort (`U11-B1`..`U11-B5` / `S11.2`):**
+  - Moves shaders, pipeline layouts, PSOs, samplers, and descriptors out of `RHISceneRenderer` into all 9 secondary `Passes::*` modules in two risk-ordered groups (`U11-B1`: `HiZGenerationPass`, `GTAOPass`, `ScreenSpaceReflectionPass`, `PlanarReflectionPass`, `ReflectionCapturePass`; `U11-B2`: `SubsurfaceScatteringPass`, `FroxelFogPass`, `DDGIPass`, `PostProcessPass`), removing per-frame `m_TAADescriptorPool.Init` and deleting all 9 `friend class` declarations from `RHISceneRenderer.hpp`;
+  - Extracts core rendering into standalone stateful modules under `Engine/Scene` in two steps (`U11-B3`: `CustomProgramCache`, `SceneDrawListBuilder`, `ShadowPass`, `GeometrySurfacePass` covering `SurfaceNormals`, `MotionVectors`, `ReactiveMask`; `U11-B4`: `ForwardOpaquePass`, `TransparentAndRefractionPass`, `SkyboxAndResolvePass` covering `ParticlesAndResolve`, `PhysicsDebugOverlay`, `Export`, plus environment/capture coordinators), dissolving all `RecordFramePasses` `CallbackRenderPass` lambdas and retiring `PassRecordOps.hpp`;
+  - Adds main-view camera frustum culling (without dropping off-screen shadow/probe/planar casters in sub-passes), opaque PSO/shader/material/mesh draw sorting (preserving transparent ordering), and instancing-ready batching (`U11-B5`), verified for `Main`/`Preview`/capture isolation and D3D12/Vulkan/OpenGL parity.
+- **Per-Frame Descriptor Rings & Multi-Frame-in-Flight Sync (`U11-C1`..`U11-C3` / `S11.3`):**
+  - Replaces in-place descriptor mutation and mid-frame whole-pool resets with frame-token-indexed linear/ring descriptor arenas (`U11-C1`);
+  - Removes unconditional `device.WaitIdle()` from `RHISwapChain::BeginFrame()` and `PublishPlanarScratchCopy` (moving planar publication to completion-token sync + multi-frame/double-buffered scratch targets), generalizes `RHIFrameContext` / `ViewContext` and GPU timestamp slots to `N >= 2` overlapping frames in flight, and removes redundant `WaitForDeviceToken` CPU barriers while retaining explicit idle only on resize/shutdown teardown (`U11-C2`);
+  - Validates clean multi-frame lifetimes across rapid resize/minimize, `DeviceEpoch` reinit, capture interleaving, and live material/shader reload (`U11-C3`).
+- **Cached `RenderTransientGraph` Aliasing & Copy Elimination (`U11-D1`..`U11-D2` / `S11.4`):**
+  - Adds `UAV` support to `RHITransientView`, extends `RenderTransientFrame::AliasClassSupported` to validated HDR (`RGBA16_FLOAT`), compute-storage, and depth/stencil classes with native alias barriers, and caches compiled plans + placed allocations per `RHIViewTargetDesc` generation with conservative fallback if `ProbeAliasing()` is unsupported (`U11-D1`);
+  - Migrates short-lived intermediate targets (`Bloom*`, `SSRColor*`, `ScreenStorage`, `SubsurfaceTemp`, `OpaqueColor/Depth`, eligible post intermediates) incrementally off the fixed 52-slot `RHIViewTarget` table onto cached transient/ping-pong targets (keeping persistent temporal histories in `RHIViewTargets`) and eliminates redundant full-resolution `CopyTexture` passes, including Vulkan `fog_copy`/`fog_apply` overhead (`U11-D2`).
+- **Post-Refactor A/B Scorecard & Zero-Debt M15 Closure (`U11-E` / `S11.5`):**
+  - Re-measures 1080p/1440p offscreen and live `RenderService::RenderView(Scene&)` / Editor `M15_Showcase` A/B deltas vs U10, re-verifies parity, visuals, and 1,000-frame soak, and closes M15 via frozen-source independent Codex review and separate-context rechecks.
+
+### 3D. U11 Target Pipelining & Resource Ownership Topology
+
+```text
+Live Scene ECS (single UpdateWorldTransforms + dirty-only EffectiveTransformRevision)
+        ↓ immutable borrow + revision-tracked GPU material handles (0 per-frame clones)
+RenderService (ViewRequest / ViewTargetContract)
+        ↓ RenderPassScheduler (N >= 2 in-flight frames, frame-token ring descriptors)
+    ┌───┴────────────────────────────────────────────────────────────────────────┐
+    │ Core & Secondary Stateful IRenderPass Modules (Engine/Scene, 0 friends)    │
+    │  ShadowPass · GeometrySurfacePass (Normal/Motion/Reactive) · GTAOPass      │
+    │  HiZGenerationPass · ForwardOpaquePass · SubsurfaceScatteringPass          │
+    │  ScreenSpaceReflectionPass · PlanarReflectionPass · FroxelFogPass          │
+    │  DDGIPass · TransparentAndRefractionPass · SkyboxAndResolvePass            │
+    │  PostProcessPass · ReflectionCapturePass · PhysicsDebugOverlay · Export    │
+    └───────────────────────────┬──────────────────────────┬─────────────────────┘
+                                ↓                          ↓
+             Persistent Histories (RHIViewTargets)   Cached Transient Aliases
+             (History0/1, FroxelHistory0/1,           (RenderTransientGraph /
+              Exposure, DDGI, Planar/Probe cache)      RenderTransientFrame UAV/HDR/Depth)
+                                └───────────┬──────────────┘
+                                            ↓ completion tokens (no BeginFrame WaitIdle)
+                               RHISwapChain / Presentation
+```
 
 To prevent scope creep and maintain milestone focus, technical responsibilities are split as follows:
 
