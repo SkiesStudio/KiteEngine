@@ -456,6 +456,25 @@ namespace Axle::RenderTests {
         preResolved.Meshes.clear();
         RENDER_CHECK(!RenderWorldNeedsResourceResolution(preResolved, true, false),
             "U11-A3: world without unresolved resources requires zero copy in RenderService::RenderView");
+
+        // U11-A4: Idle static scene extraction keeps world.SceneRevision unchanged across repeated frames.
+        const auto idle1 = ExtractRenderWorld(scene);
+        const auto idle2 = ExtractRenderWorld(scene);
+        const auto idle3 = ExtractRenderWorld(scene);
+        RENDER_CHECK(idle1.SceneRevision == idle2.SceneRevision && idle2.SceneRevision == idle3.SceneRevision,
+            "U11-A4: idle scene preserves constant effective world.SceneRevision across repeated extractions");
+
+        SceneExtractionOptions skipSyncOpts;
+        skipSyncOpts.UpdateTransforms = false;
+        const auto preSynced = ExtractRenderWorld(scene, skipSyncOpts);
+        RENDER_CHECK(preSynced.SceneRevision == idle3.SceneRevision,
+            "U11-A4: UpdateTransforms=false reuses already-synchronized transforms without redundant walk");
+
+        e1.GetComponent<TransformComponent>().Translation = {7.0f, 0.0f, 0.0f};
+        const auto movedSnap = ExtractRenderWorld(scene);
+        RENDER_CHECK(movedSnap.SceneRevision > idle3.SceneRevision &&
+                     glm::distance(glm::vec3(movedSnap.Meshes[0].WorldTransform[3]), glm::vec3(7.0f, 0.0f, 0.0f)) < 1e-4f,
+            "U11-A4: transforming entity bumps effective world.SceneRevision immediately");
         return true;
     }
 

@@ -307,6 +307,49 @@ namespace {
         return true;
     }
 
+    bool TestDirtyOnlyEffectiveTransformRevision() {
+        std::cout << "[RUN] TestDirtyOnlyEffectiveTransformRevision..." << std::endl;
+
+        Axle::Scene scene;
+        Axle::Entity flat = scene.CreateEntity("Flat");
+        flat.GetComponent<Axle::TransformComponent>().Translation = {1.0f, 2.0f, 3.0f};
+        scene.UpdateWorldTransforms();
+
+        const uint64_t eff0 = scene.GetEffectiveTransformRevision();
+        const uint64_t rev0 = scene.GetTransformRevision();
+        for (int i = 0; i < 10; ++i) {
+            scene.UpdateWorldTransforms();
+        }
+        TEST_ASSERT(scene.GetTransformRevision() > rev0, "Legacy transform revision preserves call progression");
+        TEST_ASSERT(scene.GetEffectiveTransformRevision() == eff0,
+            "U11-A4: idle static flat scene keeps EffectiveTransformRevision unchanged across repeated updates");
+
+        flat.GetComponent<Axle::TransformComponent>().Translation.x = 4.0f;
+        scene.UpdateWorldTransforms();
+        const uint64_t eff1 = scene.GetEffectiveTransformRevision();
+        TEST_ASSERT(eff1 > eff0, "U11-A4: moving flat entity increments EffectiveTransformRevision");
+
+        Axle::Entity child = scene.CreateEntity("Child");
+        child.SetParent(flat, false);
+        scene.UpdateWorldTransforms();
+        const uint64_t eff2 = scene.GetEffectiveTransformRevision();
+        TEST_ASSERT(eff2 > eff1, "U11-A4: structural parenting increments EffectiveTransformRevision");
+
+        for (int i = 0; i < 10; ++i) {
+            scene.UpdateWorldTransforms();
+        }
+        TEST_ASSERT(scene.GetEffectiveTransformRevision() == eff2,
+            "U11-A4: idle hierarchical scene keeps EffectiveTransformRevision unchanged");
+
+        flat.GetComponent<Axle::TransformComponent>().Translation.y = 9.0f;
+        scene.UpdateWorldTransforms();
+        TEST_ASSERT(scene.GetEffectiveTransformRevision() > eff2,
+            "U11-A4: moving parent increments EffectiveTransformRevision on hierarchical scene");
+
+        std::cout << "[PASS] TestDirtyOnlyEffectiveTransformRevision" << std::endl;
+        return true;
+    }
+
 }
 
 int main() {
@@ -323,6 +366,7 @@ int main() {
     allPassed &= TestSceneDataComponentCodecsAndCopy();
     allPassed &= TestSceneDataPassiveExtensionPreservation();
     allPassed &= TestSceneFacadeParity();
+    allPassed &= TestDirtyOnlyEffectiveTransformRevision();
 
     Axle::JobSystem::Shutdown();
 

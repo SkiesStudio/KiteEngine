@@ -1544,6 +1544,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     request.Camera = activeCamera; request.Settings = renderSettings; request.PhysicsScene = m_PhysicsScene.get();
     request.Name = "Editor main view";
     request.CameraCut = m_PendingViewCameraCut || viewCamera != m_LastViewCamera;
+    request.TransformsCurrent = true;
     request.DeltaTime = ts.GetSeconds();
     if (m_SceneState != SceneState::Play && m_Scene) {
         if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity();

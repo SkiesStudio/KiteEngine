@@ -1058,6 +1058,39 @@ namespace Axle {
         std::shared_ptr<RHI::RHIViewTargets> m_PlanarScratchViewTargets;
         struct PendingCaptureJob;
         static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Thumbnail);
+        struct CachedWorldMeshStamps {
+            bool Valid = false;
+            uint64_t SceneInstanceID = 0;
+            uint64_t SceneLifetimeEpoch = 0;
+            uint64_t SceneRevision = 0;
+            std::optional<uint64_t> ViewSceneRevision;
+            uint64_t DeviceEpoch = 0;
+            uint64_t SourceGeneration = 0;
+            uint64_t ExcludeEntityID = 0;
+            UUID ExcludeUUID = 0;
+            size_t MeshCount = 0;
+            size_t SkinCount = 0;
+            uint64_t FastDigest = 0;
+            std::vector<const RHI::RHIMaterial*> MaterialPtrs;
+            std::vector<std::pair<std::string, FileSystem::FileStatResult>> AssetFileStats;
+            std::vector<std::pair<CustomProgramKey, std::string>> CustomFingerprints;
+            uint64_t GeometryStamp = 0;
+            uint64_t MaterialStamp = 0;
+            uint64_t WorldAssetStamp = 0;
+        };
+
+        struct CaptureMaterialSummary {
+            uint64_t Generation = 0;
+            std::vector<std::string> TexturePaths;
+        };
+
+        struct CaptureFrameMemo {
+            std::unordered_map<std::string, uint64_t> PathFileTimeHashes;
+            std::unordered_map<const RHI::RHIMaterial*, CaptureMaterialSummary> AuthoredMaterialCache;
+            std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> CustomFingerprints;
+        };
+        mutable CaptureFrameMemo* m_ActiveCaptureMemo = nullptr;
+
         struct DynamicCaptureViewCache {
             std::unordered_map<std::string, std::shared_ptr<DynamicReflectionProbeGeneration>> Captures;
             std::unordered_map<std::string, std::unique_ptr<PendingCaptureJob>> Pending;
@@ -1065,6 +1098,7 @@ namespace Axle {
             std::unordered_map<std::string, bool> ManualRequests;
             std::unordered_map<std::string, std::string> Invalidations;
             std::unordered_map<std::string, uint64_t> FailedRevisions;
+            mutable CachedWorldMeshStamps WorldMeshStampCache;
             uint64_t EvictionCount = 0;
             uint64_t BudgetBytes = 64ull * 1024ull * 1024ull;
             uint64_t SceneInstanceID = 0;
@@ -1136,6 +1170,7 @@ namespace Axle {
             std::unordered_map<std::string, bool> ManualRequests;
             std::unordered_map<std::string, std::string> Invalidations;
             std::unordered_map<std::string, uint64_t> FailedRevisions;
+            mutable CachedWorldMeshStamps WorldMeshStampCache;
             uint64_t SceneInstanceID = 0;
             uint64_t SceneLifetimeEpoch = 0;
             PlanarReflectionCacheStats Stats{};

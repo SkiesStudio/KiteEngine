@@ -4357,15 +4357,62 @@ namespace Axle {
                 mixVal(hash, c);
             }
         };
-        auto mixFileTime = [&](uint64_t& hash, const std::string& path) {
-            mixText(hash, path);
-            if (path.empty()) return;
-            std::error_code error;
-            const auto time = std::filesystem::last_write_time(FileSystem::ResolveAssetPath(PathFromUtf8(path)), error);
-            mixVal(hash, error.value());
-            if (!error) {
-                mixVal(hash, time.time_since_epoch().count());
+        auto evalPathFileTimeHash = [&](const std::string& path) -> uint64_t {
+            if (m_ActiveCaptureMemo) {
+                if (const auto it = m_ActiveCaptureMemo->PathFileTimeHashes.find(path);
+                    it != m_ActiveCaptureMemo->PathFileTimeHashes.end()) {
+                    return it->second;
+                }
             }
+            uint64_t fh = 1469598103934665603ull;
+            mixText(fh, path);
+            if (!path.empty()) {
+                const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(path));
+                const auto stat = FileSystem::StatFile(resolved);
+                mixVal(fh, stat.Exists, stat.IsRegularFile, stat.Size, stat.LastWriteTicks, stat.WriteRevision);
+            }
+            if (m_ActiveCaptureMemo) {
+                m_ActiveCaptureMemo->PathFileTimeHashes.emplace(path, fh);
+            }
+            return fh;
+        };
+        auto mixFileTime = [&](uint64_t& hash, const std::string& path) {
+            const uint64_t fh = evalPathFileTimeHash(path);
+            mixVal(hash, fh);
+        };
+        auto computeMeshWorldFastDigest = [&](uint64_t excludeEntity, UUID excludeUUID) -> uint64_t {
+            uint64_t h = 1469598103934665603ull;
+            mixVal(h, world.Meshes.size(), world.Skins.size());
+            for (const auto& mesh : world.Meshes) {
+                if (excludeEntity != 0 && mesh.EntityID == excludeEntity) continue;
+                if (excludeUUID != UUID(0) && mesh.StableUUID == excludeUUID) continue;
+                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                const uintptr_t rhiPtr = reinterpret_cast<uintptr_t>(mesh.Material.RHIMaterialAsset.get());
+                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
+                const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
+                mixVal(h, mesh.EntityID, static_cast<uint64_t>(mesh.StableUUID), mesh.WorldTransform,
+                    mesh.CastsShadows, mesh.MeshSourceUUID, builtinVal, rhiPtr, mesh.Material.ContentRevision,
+                    handle.Epoch, handle.Slot, handle.Generation,
+                    indices.Epoch, indices.Slot, indices.Generation,
+                    mesh.Material.AlbedoColor, mesh.Material.SecondaryColor, mesh.Material.TileScale,
+                    mesh.Material.PatternMode, mesh.Material.UseCustomShader);
+                mixText(h, mesh.MeshURI);
+                mixText(h, mesh.Material.CustomShaderPath);
+                for (const auto& prop : mesh.Material.CustomProperties) {
+                    mixText(h, prop.Desc.Name);
+                    mixVal(h, prop.FloatVal, prop.Vec4Val, prop.IntVal, prop.BoolVal);
+                    mixText(h, prop.TexturePath);
+                }
+            }
+            for (const auto& skin : world.Skins) {
+                mixVal(h, static_cast<bool>(skin.GLMesh != nullptr), skin.WorldTransform,
+                    skin.Color, skin.CastsShadows, skin.BoneMatrices.size());
+                if (!skin.BoneMatrices.empty()) {
+                    mixBytes(h, skin.BoneMatrices.data(), skin.BoneMatrices.size() * sizeof(glm::mat4));
+                }
+            }
+            return h;
         };
 
         constexpr uint64_t kFNVOffset = 1469598103934665603ull;
@@ -4469,6 +4516,66 @@ namespace Axle {
         }
 
         // Domains 3, 4, 6: Geometry, materials/custom properties & asset generation/timestamps (M15-U5-21.3, 21.5)
+        const uint64_t sourceGeneration = FileSystem::GetSourceGeneration();
+        const uint64_t fastDigest = (world.SceneInstanceID != 0 && m_DynamicViewCache)
+            ? computeMeshWorldFastDigest(0, UUID(0))
+            : 0ull;
+        bool dynamicMeshCacheHit = false;
+        if (world.SceneInstanceID != 0 && m_DynamicViewCache) {
+            const auto& cached = m_DynamicViewCache->WorldMeshStampCache;
+            if (cached.Valid &&
+                cached.SceneInstanceID == world.SceneInstanceID &&
+                cached.SceneLifetimeEpoch == world.SceneLifetimeEpoch &&
+                cached.SceneRevision == world.SceneRevision &&
+                cached.ViewSceneRevision == world.ViewSceneRevision &&
+                cached.DeviceEpoch == stamps.DeviceEpoch &&
+                cached.SourceGeneration == sourceGeneration &&
+                cached.MeshCount == world.Meshes.size() &&
+                cached.SkinCount == world.Skins.size() &&
+                cached.FastDigest == fastDigest) {
+                bool assetsValid = true;
+                for (size_t i = 0; i < world.Meshes.size(); ++i) {
+                    if (world.Meshes[i].Material.RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
+                        assetsValid = false;
+                        break;
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [path, expectedStat] : cached.AssetFileStats) {
+                        const auto stat = FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(path)));
+                        if (stat.Exists != expectedStat.Exists ||
+                            stat.IsRegularFile != expectedStat.IsRegularFile ||
+                            stat.Size != expectedStat.Size ||
+                            stat.LastWriteTicks != expectedStat.LastWriteTicks ||
+                            stat.WriteRevision != expectedStat.WriteRevision) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [key, expectedFp] : cached.CustomFingerprints) {
+                        if (m_CustomProgramCache.ComputeFingerprint(key) != expectedFp) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    stamps.GeometryStamp = cached.GeometryStamp;
+                    stamps.MaterialStamp = cached.MaterialStamp;
+                    stamps.AssetStamp ^= cached.WorldAssetStamp;
+                    stamps.AssetStamp *= 1099511628211ull;
+                    dynamicMeshCacheHit = true;
+                }
+            }
+        }
+
+        if (!dynamicMeshCacheHit) {
+        const uint64_t assetBaseStamp = stamps.AssetStamp;
+        uint64_t worldMeshAssetStamp = kFNVOffset;
+        std::vector<std::string> trackedPaths;
+        std::vector<CustomProgramKey> trackedCustomKeys;
         mixVal(stamps.GeometryStamp, world.Meshes.size(), world.Skins.size());
         mixVal(stamps.MaterialStamp, world.Meshes.size());
         for (const auto& mesh : world.Meshes) {
@@ -4482,10 +4589,35 @@ namespace Axle {
                 builtinVal);
             mixText(stamps.GeometryStamp, mesh.MeshURI);
 
-            const auto surface = MaterialResolver::Resolve(mesh.Material);
+            uint64_t surfaceGen = 0;
+            const std::vector<std::string>* cachedTexPaths = nullptr;
+            std::vector<std::string> localTexPaths;
+            if (m_ActiveCaptureMemo && mesh.Material.RHIMaterialAsset && mesh.Material.ContentRevision == 0) {
+                const auto* rhiPtr = mesh.Material.RHIMaterialAsset.get();
+                if (const auto it = m_ActiveCaptureMemo->AuthoredMaterialCache.find(rhiPtr);
+                    it != m_ActiveCaptureMemo->AuthoredMaterialCache.end()) {
+                    surfaceGen = it->second.Generation;
+                    cachedTexPaths = &it->second.TexturePaths;
+                } else {
+                    const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                    CaptureMaterialSummary summary;
+                    summary.Generation = resolved.Generation;
+                    summary.TexturePaths.reserve(resolved.Textures.size());
+                    for (const auto& b : resolved.Textures) summary.TexturePaths.push_back(b.Path);
+                    auto [insIt, _] = m_ActiveCaptureMemo->AuthoredMaterialCache.emplace(rhiPtr, std::move(summary));
+                    surfaceGen = insIt->second.Generation;
+                    cachedTexPaths = &insIt->second.TexturePaths;
+                }
+            } else {
+                const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                surfaceGen = resolved.Generation;
+                localTexPaths.reserve(resolved.Textures.size());
+                for (const auto& b : resolved.Textures) localTexPaths.push_back(b.Path);
+                cachedTexPaths = &localTexPaths;
+            }
             mixVal(stamps.MaterialStamp,
                 mesh.EntityID,
-                surface.Generation,
+                surfaceGen,
                 static_cast<uint64_t>(mesh.Material.MaterialUUID),
                 mesh.Material.AlbedoColor,
                 mesh.Material.SecondaryColor,
@@ -4511,28 +4643,44 @@ namespace Axle {
             mixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
             mixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
 
-            for (const auto& binding : surface.Textures) {
-                mixText(stamps.MaterialStamp, binding.Path);
-                mixFileTime(stamps.AssetStamp, binding.Path);
+            for (const auto& texPath : *cachedTexPaths) {
+                mixText(stamps.MaterialStamp, texPath);
+                mixFileTime(worldMeshAssetStamp, texPath);
+                if (!texPath.empty()) trackedPaths.push_back(texPath);
             }
 
             const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
             const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
-            mixVal(stamps.AssetStamp, handle.Epoch, handle.Slot, handle.Generation);
+            mixVal(worldMeshAssetStamp, handle.Epoch, handle.Slot, handle.Generation);
             const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
-            mixVal(stamps.AssetStamp, indices.Epoch, indices.Slot, indices.Generation);
+            mixVal(worldMeshAssetStamp, indices.Epoch, indices.Slot, indices.Generation);
 
-            mixFileTime(stamps.AssetStamp, mesh.Material.CustomShaderPath);
+            mixFileTime(worldMeshAssetStamp, mesh.Material.CustomShaderPath);
+            if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
             if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty()) {
                 CustomProgramKey key;
                 key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
                 key.Backend = m_Device ? m_Device->GetBackend() : RHIType::None;
-                mixText(stamps.AssetStamp, m_CustomProgramCache.ComputeFingerprint(key));
+                std::string fp;
+                if (m_ActiveCaptureMemo) {
+                    if (const auto fpIt = m_ActiveCaptureMemo->CustomFingerprints.find(key);
+                        fpIt != m_ActiveCaptureMemo->CustomFingerprints.end()) {
+                        fp = fpIt->second;
+                    } else {
+                        fp = m_CustomProgramCache.ComputeFingerprint(key);
+                        m_ActiveCaptureMemo->CustomFingerprints.emplace(key, fp);
+                    }
+                } else {
+                    fp = m_CustomProgramCache.ComputeFingerprint(key);
+                }
+                mixText(worldMeshAssetStamp, fp);
+                trackedCustomKeys.push_back(key);
             }
             for (const auto& property : mesh.Material.CustomProperties) {
                 mixText(stamps.MaterialStamp, property.Desc.Name);
                 mixVal(stamps.MaterialStamp, property.FloatVal, property.Vec4Val, property.IntVal, property.BoolVal);
-                mixFileTime(stamps.AssetStamp, property.TexturePath);
+                mixFileTime(worldMeshAssetStamp, property.TexturePath);
+                if (!property.TexturePath.empty()) trackedPaths.push_back(property.TexturePath);
             }
         }
 
@@ -4546,6 +4694,46 @@ namespace Axle {
             for (const auto& bone : skin.BoneMatrices) {
                 mixVal(stamps.GeometryStamp, bone);
             }
+        }
+
+        stamps.AssetStamp = assetBaseStamp;
+        stamps.AssetStamp ^= worldMeshAssetStamp;
+        stamps.AssetStamp *= 1099511628211ull;
+
+        if (world.SceneInstanceID != 0 && m_DynamicViewCache) {
+            auto& cached = m_DynamicViewCache->WorldMeshStampCache;
+            cached.Valid = true;
+            cached.SceneInstanceID = world.SceneInstanceID;
+            cached.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+            cached.SceneRevision = world.SceneRevision;
+            cached.ViewSceneRevision = world.ViewSceneRevision;
+            cached.DeviceEpoch = stamps.DeviceEpoch;
+            cached.SourceGeneration = sourceGeneration;
+            cached.ExcludeEntityID = 0;
+            cached.ExcludeUUID = 0;
+            cached.MeshCount = world.Meshes.size();
+            cached.SkinCount = world.Skins.size();
+            cached.FastDigest = fastDigest;
+            cached.MaterialPtrs.resize(world.Meshes.size());
+            for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();
+            std::sort(trackedPaths.begin(), trackedPaths.end());
+            trackedPaths.erase(std::unique(trackedPaths.begin(), trackedPaths.end()), trackedPaths.end());
+            cached.AssetFileStats.clear();
+            cached.AssetFileStats.reserve(trackedPaths.size());
+            for (const auto& p : trackedPaths) {
+                cached.AssetFileStats.emplace_back(p, FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(p))));
+            }
+            cached.CustomFingerprints.clear();
+            for (const auto& key : trackedCustomKeys) {
+                if (std::none_of(cached.CustomFingerprints.begin(), cached.CustomFingerprints.end(),
+                        [&](const auto& item) { return item.first == key; })) {
+                    cached.CustomFingerprints.emplace_back(key, m_CustomProgramCache.ComputeFingerprint(key));
+                }
+            }
+            cached.GeometryStamp = stamps.GeometryStamp;
+            cached.MaterialStamp = stamps.MaterialStamp;
+            cached.WorldAssetStamp = worldMeshAssetStamp;
+        }
         }
 
         stamps.CombinedStamp = kFNVOffset;
@@ -6133,15 +6321,62 @@ namespace Axle {
                 mixVal(hash, c);
             }
         };
-        auto mixFileTime = [&](uint64_t& hash, const std::string& path) {
-            mixText(hash, path);
-            if (path.empty()) return;
-            std::error_code error;
-            const auto time = std::filesystem::last_write_time(FileSystem::ResolveAssetPath(PathFromUtf8(path)), error);
-            mixVal(hash, error.value());
-            if (!error) {
-                mixVal(hash, time.time_since_epoch().count());
+        auto evalPathFileTimeHash = [&](const std::string& path) -> uint64_t {
+            if (m_ActiveCaptureMemo) {
+                if (const auto it = m_ActiveCaptureMemo->PathFileTimeHashes.find(path);
+                    it != m_ActiveCaptureMemo->PathFileTimeHashes.end()) {
+                    return it->second;
+                }
             }
+            uint64_t fh = 1469598103934665603ull;
+            mixText(fh, path);
+            if (!path.empty()) {
+                const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(path));
+                const auto stat = FileSystem::StatFile(resolved);
+                mixVal(fh, stat.Exists, stat.IsRegularFile, stat.Size, stat.LastWriteTicks, stat.WriteRevision);
+            }
+            if (m_ActiveCaptureMemo) {
+                m_ActiveCaptureMemo->PathFileTimeHashes.emplace(path, fh);
+            }
+            return fh;
+        };
+        auto mixFileTime = [&](uint64_t& hash, const std::string& path) {
+            const uint64_t fh = evalPathFileTimeHash(path);
+            mixVal(hash, fh);
+        };
+        auto computeMeshWorldFastDigest = [&](uint64_t excludeEntity, UUID excludeUUID) -> uint64_t {
+            uint64_t h = 1469598103934665603ull;
+            mixVal(h, world.Meshes.size(), world.Skins.size());
+            for (const auto& mesh : world.Meshes) {
+                if (excludeEntity != 0 && mesh.EntityID == excludeEntity) continue;
+                if (excludeUUID != UUID(0) && mesh.StableUUID == excludeUUID) continue;
+                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                const uintptr_t rhiPtr = reinterpret_cast<uintptr_t>(mesh.Material.RHIMaterialAsset.get());
+                const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
+                const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
+                const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
+                mixVal(h, mesh.EntityID, static_cast<uint64_t>(mesh.StableUUID), mesh.WorldTransform,
+                    mesh.CastsShadows, mesh.MeshSourceUUID, builtinVal, rhiPtr, mesh.Material.ContentRevision,
+                    handle.Epoch, handle.Slot, handle.Generation,
+                    indices.Epoch, indices.Slot, indices.Generation,
+                    mesh.Material.AlbedoColor, mesh.Material.SecondaryColor, mesh.Material.TileScale,
+                    mesh.Material.PatternMode, mesh.Material.UseCustomShader);
+                mixText(h, mesh.MeshURI);
+                mixText(h, mesh.Material.CustomShaderPath);
+                for (const auto& prop : mesh.Material.CustomProperties) {
+                    mixText(h, prop.Desc.Name);
+                    mixVal(h, prop.FloatVal, prop.Vec4Val, prop.IntVal, prop.BoolVal);
+                    mixText(h, prop.TexturePath);
+                }
+            }
+            for (const auto& skin : world.Skins) {
+                mixVal(h, static_cast<bool>(skin.GLMesh != nullptr), skin.WorldTransform,
+                    skin.Color, skin.CastsShadows, skin.BoneMatrices.size());
+                if (!skin.BoneMatrices.empty()) {
+                    mixBytes(h, skin.BoneMatrices.data(), skin.BoneMatrices.size() * sizeof(glm::mat4));
+                }
+            }
+            return h;
         };
 
         constexpr uint64_t kFNVOffset = 1469598103934665603ull;
@@ -6260,6 +6495,68 @@ namespace Axle {
                 m_SkyboxParams.SunGlow, m_SkyboxParams.Turbidity, m_SkyboxParams.EnvironmentRotation);
         }
 
+        const uint64_t sourceGeneration = FileSystem::GetSourceGeneration();
+        const uint64_t fastDigest = (world.SceneInstanceID != 0 && m_PlanarViewCache)
+            ? computeMeshWorldFastDigest(reflector.EntityID, reflector.StableUUID)
+            : 0ull;
+        bool planarMeshCacheHit = false;
+        if (world.SceneInstanceID != 0 && m_PlanarViewCache) {
+            const auto& cached = m_PlanarViewCache->WorldMeshStampCache;
+            if (cached.Valid &&
+                cached.SceneInstanceID == world.SceneInstanceID &&
+                cached.SceneLifetimeEpoch == world.SceneLifetimeEpoch &&
+                cached.SceneRevision == world.SceneRevision &&
+                cached.ViewSceneRevision == world.ViewSceneRevision &&
+                cached.DeviceEpoch == stamps.DeviceEpoch &&
+                cached.SourceGeneration == sourceGeneration &&
+                cached.ExcludeEntityID == reflector.EntityID &&
+                cached.ExcludeUUID == reflector.StableUUID &&
+                cached.MeshCount == world.Meshes.size() &&
+                cached.SkinCount == world.Skins.size() &&
+                cached.FastDigest == fastDigest) {
+                bool assetsValid = true;
+                for (size_t i = 0; i < world.Meshes.size(); ++i) {
+                    if (world.Meshes[i].Material.RHIMaterialAsset.get() != cached.MaterialPtrs[i]) {
+                        assetsValid = false;
+                        break;
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [path, expectedStat] : cached.AssetFileStats) {
+                        const auto stat = FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(path)));
+                        if (stat.Exists != expectedStat.Exists ||
+                            stat.IsRegularFile != expectedStat.IsRegularFile ||
+                            stat.Size != expectedStat.Size ||
+                            stat.LastWriteTicks != expectedStat.LastWriteTicks ||
+                            stat.WriteRevision != expectedStat.WriteRevision) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    for (const auto& [key, expectedFp] : cached.CustomFingerprints) {
+                        if (m_CustomProgramCache.ComputeFingerprint(key) != expectedFp) {
+                            assetsValid = false;
+                            break;
+                        }
+                    }
+                }
+                if (assetsValid) {
+                    stamps.GeometryStamp = cached.GeometryStamp;
+                    stamps.MaterialStamp = cached.MaterialStamp;
+                    stamps.AssetStamp ^= cached.WorldAssetStamp;
+                    stamps.AssetStamp *= 1099511628211ull;
+                    planarMeshCacheHit = true;
+                }
+            }
+        }
+
+        if (!planarMeshCacheHit) {
+        const uint64_t assetBaseStamp = stamps.AssetStamp;
+        uint64_t worldMeshAssetStamp = kFNVOffset;
+        std::vector<std::string> trackedPaths;
+        std::vector<CustomProgramKey> trackedCustomKeys;
         for (const auto& mesh : world.Meshes) {
             if ((reflector.EntityID != 0 && mesh.EntityID == reflector.EntityID) ||
                 (reflector.StableUUID != UUID(0) && mesh.StableUUID == reflector.StableUUID)) {
@@ -6275,10 +6572,35 @@ namespace Axle {
                 builtinVal);
             mixText(stamps.GeometryStamp, mesh.MeshURI);
 
-            const auto surface = MaterialResolver::Resolve(mesh.Material);
+            uint64_t surfaceGen = 0;
+            const std::vector<std::string>* cachedTexPaths = nullptr;
+            std::vector<std::string> localTexPaths;
+            if (m_ActiveCaptureMemo && mesh.Material.RHIMaterialAsset && mesh.Material.ContentRevision == 0) {
+                const auto* rhiPtr = mesh.Material.RHIMaterialAsset.get();
+                if (const auto it = m_ActiveCaptureMemo->AuthoredMaterialCache.find(rhiPtr);
+                    it != m_ActiveCaptureMemo->AuthoredMaterialCache.end()) {
+                    surfaceGen = it->second.Generation;
+                    cachedTexPaths = &it->second.TexturePaths;
+                } else {
+                    const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                    CaptureMaterialSummary summary;
+                    summary.Generation = resolved.Generation;
+                    summary.TexturePaths.reserve(resolved.Textures.size());
+                    for (const auto& b : resolved.Textures) summary.TexturePaths.push_back(b.Path);
+                    auto [insIt, _] = m_ActiveCaptureMemo->AuthoredMaterialCache.emplace(rhiPtr, std::move(summary));
+                    surfaceGen = insIt->second.Generation;
+                    cachedTexPaths = &insIt->second.TexturePaths;
+                }
+            } else {
+                const auto resolved = MaterialResolver::Resolve(mesh.Material);
+                surfaceGen = resolved.Generation;
+                localTexPaths.reserve(resolved.Textures.size());
+                for (const auto& b : resolved.Textures) localTexPaths.push_back(b.Path);
+                cachedTexPaths = &localTexPaths;
+            }
             mixVal(stamps.MaterialStamp,
                 mesh.EntityID,
-                surface.Generation,
+                surfaceGen,
                 static_cast<uint64_t>(mesh.Material.MaterialUUID),
                 mesh.Material.AlbedoColor,
                 mesh.Material.SecondaryColor,
@@ -6295,28 +6617,44 @@ namespace Axle {
             mixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
             mixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
 
-            for (const auto& binding : surface.Textures) {
-                mixText(stamps.MaterialStamp, binding.Path);
-                mixFileTime(stamps.AssetStamp, binding.Path);
+            for (const auto& texPath : *cachedTexPaths) {
+                mixText(stamps.MaterialStamp, texPath);
+                mixFileTime(worldMeshAssetStamp, texPath);
+                if (!texPath.empty()) trackedPaths.push_back(texPath);
             }
 
             const auto view = mesh.NativeView ? mesh.NativeView : mesh.NativeMesh ? mesh.NativeMesh->CaptureView() : nullptr;
             const auto handle = view ? view->GetVertexHandle() : RHIResourceHandle{};
-            mixVal(stamps.AssetStamp, handle.Epoch, handle.Slot, handle.Generation);
+            mixVal(worldMeshAssetStamp, handle.Epoch, handle.Slot, handle.Generation);
             const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
-            mixVal(stamps.AssetStamp, indices.Epoch, indices.Slot, indices.Generation);
+            mixVal(worldMeshAssetStamp, indices.Epoch, indices.Slot, indices.Generation);
 
-            mixFileTime(stamps.AssetStamp, mesh.Material.CustomShaderPath);
+            mixFileTime(worldMeshAssetStamp, mesh.Material.CustomShaderPath);
+            if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
             if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty()) {
                 CustomProgramKey key;
                 key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
                 key.Backend = m_Device ? m_Device->GetBackend() : RHIType::None;
-                mixText(stamps.AssetStamp, m_CustomProgramCache.ComputeFingerprint(key));
+                std::string fp;
+                if (m_ActiveCaptureMemo) {
+                    if (const auto fpIt = m_ActiveCaptureMemo->CustomFingerprints.find(key);
+                        fpIt != m_ActiveCaptureMemo->CustomFingerprints.end()) {
+                        fp = fpIt->second;
+                    } else {
+                        fp = m_CustomProgramCache.ComputeFingerprint(key);
+                        m_ActiveCaptureMemo->CustomFingerprints.emplace(key, fp);
+                    }
+                } else {
+                    fp = m_CustomProgramCache.ComputeFingerprint(key);
+                }
+                mixText(worldMeshAssetStamp, fp);
+                trackedCustomKeys.push_back(key);
             }
             for (const auto& property : mesh.Material.CustomProperties) {
                 mixText(stamps.MaterialStamp, property.Desc.Name);
                 mixVal(stamps.MaterialStamp, property.FloatVal, property.Vec4Val, property.IntVal, property.BoolVal);
-                mixFileTime(stamps.AssetStamp, property.TexturePath);
+                mixFileTime(worldMeshAssetStamp, property.TexturePath);
+                if (!property.TexturePath.empty()) trackedPaths.push_back(property.TexturePath);
             }
         }
 
@@ -6330,6 +6668,46 @@ namespace Axle {
             for (const auto& bone : skin.BoneMatrices) {
                 mixVal(stamps.GeometryStamp, bone);
             }
+        }
+
+        stamps.AssetStamp = assetBaseStamp;
+        stamps.AssetStamp ^= worldMeshAssetStamp;
+        stamps.AssetStamp *= 1099511628211ull;
+
+        if (world.SceneInstanceID != 0 && m_PlanarViewCache) {
+            auto& cached = m_PlanarViewCache->WorldMeshStampCache;
+            cached.Valid = true;
+            cached.SceneInstanceID = world.SceneInstanceID;
+            cached.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+            cached.SceneRevision = world.SceneRevision;
+            cached.ViewSceneRevision = world.ViewSceneRevision;
+            cached.DeviceEpoch = stamps.DeviceEpoch;
+            cached.SourceGeneration = sourceGeneration;
+            cached.ExcludeEntityID = reflector.EntityID;
+            cached.ExcludeUUID = reflector.StableUUID;
+            cached.MeshCount = world.Meshes.size();
+            cached.SkinCount = world.Skins.size();
+            cached.FastDigest = fastDigest;
+            cached.MaterialPtrs.resize(world.Meshes.size());
+            for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();
+            std::sort(trackedPaths.begin(), trackedPaths.end());
+            trackedPaths.erase(std::unique(trackedPaths.begin(), trackedPaths.end()), trackedPaths.end());
+            cached.AssetFileStats.clear();
+            cached.AssetFileStats.reserve(trackedPaths.size());
+            for (const auto& p : trackedPaths) {
+                cached.AssetFileStats.emplace_back(p, FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(p))));
+            }
+            cached.CustomFingerprints.clear();
+            for (const auto& key : trackedCustomKeys) {
+                if (std::none_of(cached.CustomFingerprints.begin(), cached.CustomFingerprints.end(),
+                        [&](const auto& item) { return item.first == key; })) {
+                    cached.CustomFingerprints.emplace_back(key, m_CustomProgramCache.ComputeFingerprint(key));
+                }
+            }
+            cached.GeometryStamp = stamps.GeometryStamp;
+            cached.MaterialStamp = stamps.MaterialStamp;
+            cached.WorldAssetStamp = worldMeshAssetStamp;
+        }
         }
 
         stamps.CombinedStamp = kFNVOffset;
@@ -6964,12 +7342,17 @@ namespace Axle {
             PlanarCaptureViewCache* PreviousPlanar;
             const RenderViewOverrides*& CurrentOverrides;
             const RenderViewOverrides* PreviousOverrides;
+            CaptureFrameMemo*& CurrentMemo;
+            CaptureFrameMemo* PreviousMemo;
             ~RestoreCaptureCaches() {
                 CurrentDynamic = PreviousDynamic;
                 CurrentPlanar = PreviousPlanar;
                 CurrentOverrides = PreviousOverrides;
+                CurrentMemo = PreviousMemo;
             }
-        } restoreCaches{m_DynamicViewCache, m_DynamicViewCache, m_PlanarViewCache, m_PlanarViewCache, m_ActiveViewOverrides, m_ActiveViewOverrides};
+        } restoreCaches{m_DynamicViewCache, m_DynamicViewCache, m_PlanarViewCache, m_PlanarViewCache, m_ActiveViewOverrides, m_ActiveViewOverrides, m_ActiveCaptureMemo, m_ActiveCaptureMemo};
+        CaptureFrameMemo frameCaptureMemo;
+        m_ActiveCaptureMemo = &frameCaptureMemo;
         m_ActiveViewOverrides = overrides;
         const size_t viewIndex = static_cast<size_t>(viewKind);
         if (viewIndex > SecondaryViewCount) return;

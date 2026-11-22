@@ -3926,6 +3926,95 @@ bool RunM15ReflectionCaptureTests(RHISceneRenderer& renderer, const std::filesys
         RENDER_CHECK(directCapture.Success && overwrittenStatus && !overwrittenStatus->HasCapture,
             "M15-U5-46.7: explicit overwrite retires the scheduled cache receipt");
 
+        // U11-A4: Idle live-Scene frames must keep EffectiveTransformRevision constant and incur 0 idle recaptures.
+        {
+            renderer.ClearPlanarReflectionCaptures();
+            renderer.ClearDynamicReflectionProbes();
+            Scene liveScene;
+            auto emitter = liveScene.CreateEntity("IdleBeacon");
+            emitter.GetComponent<TransformComponent>().Translation = {0.0f, 1.5f, -5.0f};
+            emitter.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+            auto& mat = emitter.AddComponent<MaterialComponent>();
+            mat.EmissionColor = {0.0f, 1.0f, 0.0f};
+            mat.EmissionIntensity = 4.0f;
+            mat.AlbedoColor = {0.0f, 0.0f, 0.0f, 1.0f};
+
+            auto mirror = liveScene.CreateEntity("IdleMirror");
+            mirror.GetComponent<TransformComponent>().Translation = {0.0f, -1.5f, -2.5f};
+            auto& planar = mirror.AddComponent<PlanarReflectionComponent>();
+            planar.Enabled = true;
+            planar.CaptureMode = PlanarReflectionCaptureMode::Automatic;
+            planar.CaptureShadows = false;
+            planar.CaptureSkybox = false;
+
+            auto probeEnt = liveScene.CreateEntity("IdleDynamicProbe");
+            probeEnt.GetComponent<TransformComponent>().Translation = {0.0f, 0.5f, -2.5f};
+            auto& probeComp = probeEnt.AddComponent<ReflectionProbeComponent>();
+            probeComp.Enabled = true;
+            probeComp.DynamicCapture = true;
+            probeComp.CaptureResolution = 32;
+            probeComp.CaptureShadows = false;
+            probeComp.CaptureMode = ReflectionProbeCaptureMode::Automatic;
+
+            SceneRenderSettings liveSettings = baseSettings;
+            liveSettings.EnableSkybox = false;
+            liveSettings.EnablePlanarReflections = true;
+            liveSettings.EnableShadows = false;
+
+            auto renderLiveFrame = [&](bool& ok) {
+                liveScene.UpdateWorldTransforms();
+                SceneExtractionOptions extOpts;
+                extOpts.UpdateTransforms = false;
+                auto w = ExtractRenderWorld(liveScene, extOpts);
+                ok = ResolveRenderWorldResources(w);
+                if (!ok) return;
+                renderer.RenderWorldView(w, cam,
+                    retentionTargets->Get(RHIViewTarget::Color)->GetNative(),
+                    retentionTargets->Get(RHIViewTarget::Color)->GetRTV(),
+                    retentionTargets->Get(RHIViewTarget::Depth)->GetNative(),
+                    retentionTargets->Get(RHIViewTarget::Depth)->GetDSV(),
+                    128, 128, liveSettings, nullptr, retentionTargets);
+                ok = renderer.WasLastRenderSuccessful();
+            };
+
+            bool ok = false;
+            for (int warmup = 0; warmup < 8; ++warmup) {
+                renderLiveFrame(ok);
+                RENDER_CHECK(ok, "U11-A4: live idle warmup render succeeds");
+                const auto pStatus = renderer.GetDynamicReflectionProbeStatus(
+                    static_cast<uint64_t>((entt::entity)probeEnt), probeEnt.GetUUID());
+                if (pStatus && pStatus->State == DynamicCaptureLifecycleState::Ready && !pStatus->Pending) break;
+            }
+            const auto readyProbe = renderer.GetDynamicReflectionProbe(
+                static_cast<uint64_t>((entt::entity)probeEnt), probeEnt.GetUUID());
+            RENDER_CHECK(readyProbe != nullptr, "U11-A4: warmup finished dynamic probe capture");
+            const uint64_t dynGen0 = readyProbe->GenerationID;
+            const auto planar0 = renderer.GetPlanarReflectionCacheStats();
+
+            for (int idle = 0; idle < 5; ++idle) {
+                renderLiveFrame(ok);
+                RENDER_CHECK(ok, "U11-A4: live idle frame render succeeds");
+                RENDER_CHECK(renderer.GetDynamicReflectionCaptureCacheStats().LastScheduledProbes == 0u,
+                    "U11-A4: idle static Scene frame incurs 0 dynamic probe recaptures");
+            }
+            const auto readyAfterIdle = renderer.GetDynamicReflectionProbe(
+                static_cast<uint64_t>((entt::entity)probeEnt), probeEnt.GetUUID());
+            const auto planarAfterIdle = renderer.GetPlanarReflectionCacheStats();
+            RENDER_CHECK(readyAfterIdle && readyAfterIdle->GenerationID == dynGen0,
+                "U11-A4: dynamic probe generation stays unchanged across idle frames");
+            RENDER_CHECK(planarAfterIdle.SuccessfulCaptures == planar0.SuccessfulCaptures &&
+                         planarAfterIdle.CacheHits == planar0.CacheHits + 5u,
+                "U11-A4: planar reflector incurs 0 recaptures and 5 cache hits across 5 idle frames");
+
+            emitter.GetComponent<TransformComponent>().Translation.y = 2.75f;
+            renderLiveFrame(ok);
+            RENDER_CHECK(ok, "U11-A4: post-move live frame render succeeds");
+            const auto planarAfterMove = renderer.GetPlanarReflectionCacheStats();
+            RENDER_CHECK(renderer.GetDynamicReflectionCaptureCacheStats().LastScheduledProbes == 1u &&
+                         planarAfterMove.SuccessfulCaptures == planar0.SuccessfulCaptures + 1u,
+                "U11-A4: moving scene mesh invalidates effective SceneRevision and recaptures immediately");
+        }
+
     }
 
     renderer.ClearPlanarReflectionCaptures();

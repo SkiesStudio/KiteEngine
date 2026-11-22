@@ -124,18 +124,25 @@ namespace Axle {
 
         /// Evaluates local and world transforms in parallel without lock contention.
         /// Identifies root entities and distributes disjoint subtrees across worker threads.
-        static void UpdateWorldTransforms(entt::registry& registry, uint32_t minBatchSize = 64) {
+        /// Returns true if any entity matrix or hierarchy link changed.
+        static bool UpdateWorldTransforms(entt::registry& registry, uint32_t minBatchSize = 64) {
             auto view = registry.view<TransformComponent>();
-            if (view.begin() == view.end()) return;
+            if (view.begin() == view.end()) return false;
+
+            bool anyHierarchy = false;
+            bool hierarchyRepaired = false;
 
             // 1. Detect and repair cycles/self-parenting in hierarchy links
             for (auto entityID : view) {
                 if (registry.all_of<HierarchyComponent>(entityID)) {
                     auto& hc = registry.get<HierarchyComponent>(entityID);
+                    if (!hc.Children.empty()) anyHierarchy = true;
                     if (hc.Parent != entt::null) {
                         if (!registry.valid(hc.Parent) || !registry.all_of<TransformComponent>(hc.Parent) || hc.Parent == entityID) {
                             hc.Parent = entt::null;
+                            hierarchyRepaired = true;
                         } else {
+                            anyHierarchy = true;
                             // Cycle detection: walk up parent chain with Floyd's Tortoise-and-Hare algorithm
                             entt::entity slow = hc.Parent;
                             entt::entity fast = hc.Parent;
@@ -153,10 +160,49 @@ namespace Axle {
                             }
                             if (hasCycle) {
                                 hc.Parent = entt::null; // Break cycle
+                                hierarchyRepaired = true;
                             }
                         }
                     }
                 }
+            }
+
+            // Fast path for flat scenes (no active parent/child links): skip rebuilding Children vectors.
+            if (!anyHierarchy) {
+                std::vector<entt::entity> entities;
+                entities.reserve(GetViewSizeHint(view));
+                for (auto entityID : view) entities.push_back(entityID);
+                const uint32_t count = static_cast<uint32_t>(entities.size());
+                if (count == 0) return hierarchyRepaired;
+
+                auto updateFlat = [&registry](entt::entity entityID) -> bool {
+                    auto& transform = registry.get<TransformComponent>(entityID);
+                    const glm::mat4 nextLocal = transform.GetLocalTransform();
+                    if (!(nextLocal == transform.LocalMatrix && nextLocal == transform.WorldMatrix)) {
+                        transform.LocalMatrix = nextLocal;
+                        transform.WorldMatrix = nextLocal;
+                        return true;
+                    }
+                    return false;
+                };
+
+                if (!JobSystem::IsInitialized() || count < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
+                    bool changed = hierarchyRepaired;
+                    for (uint32_t i = 0; i < count; ++i) {
+                        if (updateFlat(entities[i])) changed = true;
+                    }
+                    return changed;
+                }
+
+                std::atomic<bool> anyChanged{hierarchyRepaired};
+                JobSystem::ParallelForRange(count, [&entities, &updateFlat, &anyChanged](uint32_t start, uint32_t end, uint32_t) {
+                    bool localChanged = false;
+                    for (uint32_t i = start; i < end; ++i) {
+                        if (updateFlat(entities[i])) localChanged = true;
+                    }
+                    if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
+                }, minBatchSize);
+                return anyChanged.load(std::memory_order_relaxed);
             }
 
             // Parent is authoritative. Rebuild inverse links before partitioning;
@@ -191,23 +237,28 @@ namespace Axle {
             }
 
             const uint32_t rootCount = static_cast<uint32_t>(rootEntities.size());
-            if (rootCount == 0) return;
+            if (rootCount == 0) return hierarchyRepaired;
 
             // 3. Sequential fallback if small, single thread, or JobSystem uninitialized
             if (!JobSystem::IsInitialized() || rootCount < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
+                bool changed = hierarchyRepaired;
                 for (uint32_t i = 0; i < rootCount; ++i) {
-                    UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), 0);
+                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), 0)) changed = true;
                 }
-                return;
+                return changed;
             }
 
             // 4. Parallel evaluation: Each thread processes its slice of root subtrees (disjoint memory)
-            JobSystem::ParallelForRange(rootCount, [&registry, &rootEntities](uint32_t start, uint32_t end, uint32_t threadNum) {
+            std::atomic<bool> anyChanged{hierarchyRepaired};
+            JobSystem::ParallelForRange(rootCount, [&registry, &rootEntities, &anyChanged](uint32_t start, uint32_t end, uint32_t threadNum) {
                 (void)threadNum;
+                bool localChanged = false;
                 for (uint32_t i = start; i < end; ++i) {
-                    UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), 0);
+                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), 0)) localChanged = true;
                 }
+                if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
             }, minBatchSize);
+            return anyChanged.load(std::memory_order_relaxed);
         }
 
         // =====================================================================
@@ -286,21 +337,28 @@ namespace Axle {
         template<typename...>
         struct always_false : std::false_type {};
 
-        static void UpdateEntitySubtree(entt::registry& registry, entt::entity entityID, const glm::mat4& parentWorld, uint32_t = 0) {
+        static bool UpdateEntitySubtree(entt::registry& registry, entt::entity entityID, const glm::mat4& parentWorld, uint32_t = 0) {
+            bool anyChanged = false;
             std::vector<std::pair<entt::entity, glm::mat4>> pending{{entityID, parentWorld}};
             while (!pending.empty()) {
                 auto [current, parent] = pending.back();
                 pending.pop_back();
                 if (!registry.valid(current) || !registry.all_of<TransformComponent>(current)) continue;
                 auto& transform = registry.get<TransformComponent>(current);
-                transform.LocalMatrix = transform.GetLocalTransform();
-                transform.WorldMatrix = parent * transform.LocalMatrix;
+                const glm::mat4 nextLocal = transform.GetLocalTransform();
+                const glm::mat4 nextWorld = parent * nextLocal;
+                if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
+                    transform.LocalMatrix = nextLocal;
+                    transform.WorldMatrix = nextWorld;
+                    anyChanged = true;
+                }
                 if (!registry.all_of<HierarchyComponent>(current)) continue;
                 for (auto child : registry.get<HierarchyComponent>(current).Children) {
                     const auto& hierarchy = registry.get<HierarchyComponent>(child);
                     pending.emplace_back(child, InheritedParentTransform(transform.WorldMatrix, hierarchy));
                 }
             }
+            return anyChanged;
         }
 
         // Helper: Invokes custom lambda with variable signatures based on SFINAE / is_invocable_v

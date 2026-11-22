@@ -125,7 +125,7 @@ namespace Axle {
             auto* physics = physicsScene ? physicsScene : m_RuntimePhysicsScene;
             if (physics) for (auto clone : created) ScenePhysicsBridge::CreateBodyForEntity(*this, clone, physics);
             if (!transaction.Commit()) { rollback(); StopAfterExtensionFailure(); return {}; }
-            ++m_SceneGeneration; ++m_TransformRevision;
+            ++m_SceneGeneration; ++m_TransformRevision; ++m_EffectiveTransformRevision;
             return created.front();
         } catch (...) { rollback(); return {}; }
     }

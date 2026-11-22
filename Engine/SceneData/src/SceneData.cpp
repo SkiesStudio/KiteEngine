@@ -58,6 +58,7 @@ namespace Axle {
         }
         m_SceneGeneration++;
         m_TransformRevision++;
+        m_EffectiveTransformRevision++;
 
         m_Registry.clear();
     }
@@ -112,6 +113,7 @@ namespace Axle {
         m_Registry.destroy(entityID);
         m_SceneGeneration++;
         m_TransformRevision++;
+        m_EffectiveTransformRevision++;
     }
 
     Entity SceneData::DuplicateEntity(Entity entity) {
@@ -157,6 +159,7 @@ namespace Axle {
 
         m_SceneGeneration++;
         m_TransformRevision++;
+        m_EffectiveTransformRevision++;
         return newEntity;
     }
 
@@ -189,16 +192,25 @@ namespace Axle {
             current = parent;
         }
         glm::mat4 world(1.0f);
+        bool anyMatrixChanged = false;
         for (auto it = path.rbegin(); it != path.rend(); ++it) {
             if (m_Registry.all_of<HierarchyComponent>(*it)) {
                 world = InheritedParentTransform(world, m_Registry.get<HierarchyComponent>(*it));
             }
             auto& transform = m_Registry.get<TransformComponent>(*it);
-            transform.LocalMatrix = transform.GetLocalTransform();
-            transform.WorldMatrix = world * transform.LocalMatrix;
+            const glm::mat4 nextLocal = transform.GetLocalTransform();
+            const glm::mat4 nextWorld = world * nextLocal;
+            if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
+                transform.LocalMatrix = nextLocal;
+                transform.WorldMatrix = nextWorld;
+                anyMatrixChanged = true;
+            }
             world = transform.WorldMatrix;
         }
-        if (!path.empty()) ++m_TransformRevision;
+        if (!path.empty()) {
+            ++m_TransformRevision;
+            if (anyMatrixChanged) ++m_EffectiveTransformRevision;
+        }
         return GetWorldTransform(entityID);
     }
 
@@ -208,8 +220,9 @@ namespace Axle {
 
     void SceneData::UpdateWorldTransformsParallel(u32 minBatchSize) {
         if (!CanMutate()) return;
-        ParallelECS::UpdateWorldTransforms(m_Registry, minBatchSize);
+        const bool anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, minBatchSize);
         m_TransformRevision++;
+        if (anyChanged) ++m_EffectiveTransformRevision;
     }
 
     void SceneData::SetParent(Entity child, Entity parent, bool keepWorldPosition) {
@@ -248,7 +261,10 @@ namespace Axle {
             }
         }
 
-        if (childHC.Parent != parentID) ++m_SceneGeneration;
+        if (childHC.Parent != parentID) {
+            ++m_SceneGeneration;
+            ++m_EffectiveTransformRevision;
+        }
         childHC.Parent = parentID;
 
         // Link into new parent's children vector

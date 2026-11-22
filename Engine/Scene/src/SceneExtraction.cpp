@@ -805,7 +805,7 @@ namespace Axle {
             auto batch=std::make_shared<RenderParticleData>(*immutable);ResolveParticleMaterial(*batch);immutable=std::move(batch);
         }
 
-        world.SceneRevision = scene.GetTransformRevision();
+        world.SceneRevision = scene.GetEffectiveTransformRevision();
         world.ViewSceneRevision = scene.GetSceneGeneration();
         world.SceneInstanceID = scene.GetInstanceId();
         const auto sceneLifetime = scene.GetLifetime();
@@ -847,7 +847,7 @@ namespace Axle {
 
     RenderWorld ExtractRenderWorld(Scene& scene, const SceneExtractionOptions& options) {
         if (!scene.CanMutate()) { RenderWorld rejected; rejected.ErrorMessage = "Extraction requires the scene owner boundary"; return rejected; }
-        scene.UpdateWorldTransforms();
+        if (options.UpdateTransforms) scene.UpdateWorldTransforms();
         return ExtractInternal(scene, options);
     }
 

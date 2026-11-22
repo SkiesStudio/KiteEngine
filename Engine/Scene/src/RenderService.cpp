@@ -521,7 +521,9 @@ namespace Axle {
     }
 
     RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request) {
-        SceneExtractionOptions options; options.CameraOverride = &request.Camera;
+        SceneExtractionOptions options;
+        options.CameraOverride = &request.Camera;
+        options.UpdateTransforms = !request.TransformsCurrent;
         auto world = ExtractRenderWorld(scene, options);
         auto result = RenderViewInternal(nullptr, &world, request);
         if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);

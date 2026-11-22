@@ -11,6 +11,7 @@ namespace Axle {
         const PerspectiveCamera* CameraOverride = nullptr;
         const std::unordered_set<uint32_t>* SelectedEntities = nullptr;
         bool ResolveResources = true; // Compatibility field; GPU resolution belongs to RenderService.
+        bool UpdateTransforms = true;
     };
 
     bool ResolveRenderWorldResources(RenderWorld& world);

@@ -223,6 +223,7 @@ namespace Axle {
             request.GLTargetFBO = nullptr;
             request.Name = "RuntimeGameView";
             request.CameraCut = viewCamera != m_LastViewCamera;
+            request.TransformsCurrent = true;
             request.DeltaTime = ts.GetSeconds();
 
             const auto result = RenderService::Get().RenderView(*m_Scene, request);

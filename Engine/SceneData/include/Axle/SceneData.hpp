@@ -62,6 +62,7 @@ namespace Axle {
         void UpdateWorldTransforms();
         void UpdateWorldTransformsParallel(u32 minBatchSize = 64);
         uint64_t GetTransformRevision() const { return m_TransformRevision; }
+        uint64_t GetEffectiveTransformRevision() const { return m_EffectiveTransformRevision; }
 
         // Reparenting API with cycle check and World Position Stays logic
         void SetParent(Entity child, Entity parent, bool keepWorldPosition = true);
@@ -114,6 +115,7 @@ namespace Axle {
         std::unique_ptr<SceneCommandBuffer> m_CommandBuffer;
         u32 m_SceneGeneration = 1;
         uint64_t m_TransformRevision = 1;
+        uint64_t m_EffectiveTransformRevision = 1;
         std::shared_ptr<SceneLifetime> m_Lifetime = std::make_shared<SceneLifetime>();
         std::thread::id m_OwnerThread = std::this_thread::get_id();
         uint32_t m_IterationDepth = 0;
