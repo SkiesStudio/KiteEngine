@@ -1,7 +1,10 @@
 #include "DDGIPass.hpp"
-#include "../RHISceneRendererPasses.hpp"
+#include <Axle/GIService.hpp>
+#include <Axle/RenderContracts.hpp>
+#include <Axle/RenderWorld.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
+#include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/ViewContext.hpp>
 #include <algorithm>
 #include <cmath>
@@ -12,7 +15,142 @@ namespace Axle::Passes {
     static_assert(sizeof(DDGICaptureDraw{}.PushConstants) == sizeof(RHIObjectPushConstants),
         "DDGICaptureDraw push constant staging must match 128-byte RHIObjectPushConstants");
 
-    bool DDGIPass::EnsureScratchTargets(RHISceneRenderer& renderer) {
+    bool DDGIPass::Init(const RHIDevice& device) {
+        Shutdown();
+        if (!CompileShaders(device) || !CreatePipelineLayout() || !CreatePipelines()) {
+            Shutdown();
+            return false;
+        }
+        if (!m_Sampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
+            AXLE_CORE_WARN("DDGIPass: Failed to initialize Linear Clamp Sampler.");
+            Shutdown();
+            return false;
+        }
+        RHIDescriptorPoolDesc ddgiPoolDesc;
+        ddgiPoolDesc.MaxDescriptorSets = 8;
+        ddgiPoolDesc.MaxTextures = 16;
+        ddgiPoolDesc.MaxSamplers = 8;
+        ddgiPoolDesc.MaxStorageTextures = 8;
+        ddgiPoolDesc.MaxConstantBuffers = 8;
+        if (!m_DescriptorPool.Init(ddgiPoolDesc)) {
+            Shutdown();
+            return false;
+        }
+        m_TextureSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
+        m_StorageSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
+        if (!m_TextureSet || !m_StorageSet ||
+            !m_DescriptorPool.UpdateSampler(m_TextureSet, 1, 0, m_Sampler.GetNative())) {
+            Shutdown();
+            return false;
+        }
+        if (!m_ConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DDGIConstantsBuffer")) ||
+            !m_DisabledConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DisabledDDGIConstantsBuffer"))) {
+            Shutdown();
+            return false;
+        }
+        const RHIDDGIConstants disabledConstants{};
+        if (!m_ConstantBuffer.UpdateData(&disabledConstants, sizeof(disabledConstants)) ||
+            !m_DisabledConstantBuffer.UpdateData(&disabledConstants, sizeof(disabledConstants))) {
+            Shutdown();
+            return false;
+        }
+        m_Initialized = true;
+        return true;
+    }
+
+    void DDGIPass::Shutdown() {
+        m_Frame.reset();
+        m_StandaloneOps.Reset();
+        m_SeedPipeline = nullptr;
+        m_IrradiancePipeline = nullptr;
+        m_DistancePipeline = nullptr;
+        m_CaptureColor.Shutdown();
+        m_CaptureDepth.Shutdown();
+        m_PipelineLayout.Shutdown();
+        m_ConstantBuffer.Shutdown();
+        m_DisabledConstantBuffer.Shutdown();
+        m_TextureSet = nullptr;
+        m_StorageSet = nullptr;
+        m_DescriptorPool.Shutdown();
+        m_Sampler.Shutdown();
+        m_SeedShader = {};
+        m_UpdateIrradianceShader = {};
+        m_UpdateDistanceShader = {};
+        m_Initialized = false;
+    }
+
+    bool DDGIPass::CompileShaders(const RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string shaderSource;
+        if (!LoadSceneShaderSource("DDGI.hlsl", shaderPath, shaderSource, "DDGIPass")) return false;
+        return CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSSeedClear", RHIShaderStage::Compute,
+                   m_SeedShader, "DDGIPass Seed CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSUpdateIrradiance", RHIShaderStage::Compute,
+                   m_UpdateIrradianceShader, "DDGIPass Irradiance CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSUpdateDistanceMoments", RHIShaderStage::Compute,
+                   m_UpdateDistanceShader, "DDGIPass Distance CS");
+    }
+
+    bool DDGIPass::CreatePipelineLayout() {
+        nri::RootDescriptorDesc root{};
+        root.registerIndex = 0;
+        root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        root.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+        nri::DescriptorRangeDesc ranges[2]{};
+        ranges[0].baseRegisterIndex = 0;
+        ranges[0].descriptorNum = 2;
+        ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        ranges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        ranges[1].baseRegisterIndex = 0;
+        ranges[1].descriptorNum = 1;
+        ranges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        ranges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorRangeDesc storage{};
+        storage.baseRegisterIndex = 0;
+        storage.descriptorNum = 2;
+        storage.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        storage.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        storage.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc sets[2]{};
+        sets[0].registerSpace = 1;
+        sets[0].ranges = ranges;
+        sets[0].rangeNum = 2;
+        sets[1].registerSpace = 2;
+        sets[1].ranges = &storage;
+        sets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc layout{};
+        layout.rootRegisterSpace = 0;
+        layout.rootDescriptors = &root;
+        layout.rootDescriptorNum = 1;
+        layout.descriptorSets = sets;
+        layout.descriptorSetNum = 2;
+        layout.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        return m_PipelineLayout.Init(layout);
+    }
+
+    bool DDGIPass::CreatePipelines() {
+        auto createCS = [&](const RHIShaderBytecode& shader) {
+            RHIComputePipelineDesc desc;
+            desc.Layout = &m_PipelineLayout;
+            desc.ComputeShader = shader;
+            return RHIPipelineCache::Get().GetOrCreateComputePipeline(desc);
+        };
+        m_SeedPipeline = createCS(m_SeedShader);
+        m_IrradiancePipeline = createCS(m_UpdateIrradianceShader);
+        m_DistancePipeline = createCS(m_UpdateDistanceShader);
+        return m_SeedPipeline != nullptr &&
+               m_IrradiancePipeline != nullptr &&
+               m_DistancePipeline != nullptr;
+    }
+
+    bool DDGIPass::EnsureScratchTargets() {
         auto& device = RHIDevice::Get();
         if (!device.CanCreateResources()) {
             return false;
@@ -22,30 +160,135 @@ namespace Axle::Passes {
             DDGIContract::HardMaxProbesPerFrame, maxCols, maxRows, maxWidth, maxHeight);
         const uint64_t epoch = device.GetEpoch();
 
-        if (!renderer.m_DDGICaptureColor.IsValid() ||
-            renderer.m_DDGICaptureColor.GetWidth() != maxWidth ||
-            renderer.m_DDGICaptureColor.GetHeight() != maxHeight ||
-            renderer.m_DDGICaptureColor.GetHandle().Epoch != epoch) {
-            if (!renderer.m_DDGICaptureColor.Init(RHITextureDesc::RenderTarget2D(
+        if (!m_CaptureColor.IsValid() ||
+            m_CaptureColor.GetWidth() != maxWidth ||
+            m_CaptureColor.GetHeight() != maxHeight ||
+            m_CaptureColor.GetHandle().Epoch != epoch) {
+            if (!m_CaptureColor.Init(RHITextureDesc::RenderTarget2D(
                     maxWidth, maxHeight, RHITextureFormat::RGBA16_FLOAT, "DDGICaptureColor"))) {
                 return false;
             }
         }
-        if (!renderer.m_DDGICaptureDepth.IsValid() ||
-            renderer.m_DDGICaptureDepth.GetWidth() != maxWidth ||
-            renderer.m_DDGICaptureDepth.GetHeight() != maxHeight ||
-            renderer.m_DDGICaptureDepth.GetHandle().Epoch != epoch) {
-            if (!renderer.m_DDGICaptureDepth.Init(RHITextureDesc::DepthStencil2D(
+        if (!m_CaptureDepth.IsValid() ||
+            m_CaptureDepth.GetWidth() != maxWidth ||
+            m_CaptureDepth.GetHeight() != maxHeight ||
+            m_CaptureDepth.GetHandle().Epoch != epoch) {
+            if (!m_CaptureDepth.Init(RHITextureDesc::DepthStencil2D(
                     maxWidth, maxHeight, RHITextureFormat::D32_FLOAT, "DDGICaptureDepth"))) {
                 return false;
             }
         }
-        return renderer.m_DDGICaptureColor.GetRTV() && renderer.m_DDGICaptureColor.GetSRV() &&
-               renderer.m_DDGICaptureDepth.GetDSV() && renderer.m_DDGICaptureDepth.GetSRV();
+        return m_CaptureColor.GetRTV() && m_CaptureColor.GetSRV() &&
+               m_CaptureDepth.GetDSV() && m_CaptureDepth.GetSRV();
+    }
+
+    bool DDGIPass::EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV) {
+        if (!m_Sampler.IsValid() || !m_CaptureColor.GetSRV() || !m_CaptureDepth.GetSRV() ||
+            !irradUAV || !distUAV) {
+            return false;
+        }
+        auto& resources = RHIDevice::Get().GetResources();
+        bool needRebuild = !m_DescriptorPool.IsValid() || !m_TextureSet || !m_StorageSet;
+        if (!needRebuild) {
+            for (nri::DescriptorSet* set : {m_TextureSet, m_StorageSet}) {
+                auto lease = resources.AcquireNative(set);
+                if (!lease.IsLive() || resources.IsInUse(lease)) {
+                    needRebuild = true;
+                    break;
+                }
+            }
+        }
+        if (needRebuild) {
+            RHIDescriptorPoolDesc ddgiPoolDesc;
+            ddgiPoolDesc.MaxDescriptorSets = 8;
+            ddgiPoolDesc.MaxTextures = 16;
+            ddgiPoolDesc.MaxSamplers = 8;
+            ddgiPoolDesc.MaxStorageTextures = 8;
+            ddgiPoolDesc.MaxConstantBuffers = 8;
+            RHIDescriptorPool candidate;
+            if (!candidate.Init(ddgiPoolDesc)) {
+                return false;
+            }
+            auto* texSet = candidate.AllocateDescriptorSet(m_PipelineLayout, 0);
+            auto* storSet = candidate.AllocateDescriptorSet(m_PipelineLayout, 1);
+            if (!texSet || !storSet) {
+                candidate.Shutdown();
+                return false;
+            }
+            m_DescriptorPool = std::move(candidate);
+            m_TextureSet = texSet;
+            m_StorageSet = storSet;
+        }
+
+        return m_DescriptorPool.UpdateTexture(m_TextureSet, 0, 0, m_CaptureColor.GetSRV()) &&
+               m_DescriptorPool.UpdateTexture(m_TextureSet, 0, 1, m_CaptureDepth.GetSRV()) &&
+               m_DescriptorPool.UpdateSampler(m_TextureSet, 1, 0, m_Sampler.GetNative()) &&
+               m_DescriptorPool.UpdateStorageTexture(m_StorageSet, 0, 0, irradUAV) &&
+               m_DescriptorPool.UpdateStorageTexture(m_StorageSet, 0, 1, distUAV);
+    }
+
+    RenderPassResult DDGIPass::Configure(const RenderPassContext& context) {
+        if (!IsInitialized()) {
+            return RenderPassResult::Failed("DDGIPass: GPU resources not initialized");
+        }
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return {RenderPassStatus::Disabled, "DDGIPass: disabled"};
+        }
+        if (!context.Capabilities.Compute || !context.Capabilities.StorageTextures) {
+            return RenderPassResult::Failed("DDGIPass: compute/storage capability unavailable");
+        }
+        return {};
+    }
+
+    void DDGIPass::Declare(RenderGraph& graph) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->Plan) return;
+        Declare(graph, *m_Frame->Plan,
+                m_Frame->CaptureColor, m_Frame->CaptureDepth,
+                m_Frame->IrradAtlas, m_Frame->DistAtlas,
+                m_Frame->ShadowAtlas, m_Frame->LocalShadowAtlas,
+                m_Frame->HasCascadeAtlas, m_Frame->HasLocalAtlas);
+    }
+
+    RenderPassResult DDGIPass::Prepare(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled || !m_Frame->Plan) {
+            return RenderPassResult::Failed("DDGIPass: missing frame binding");
+        }
+        m_StandaloneOps.Reset();
+        if (m_Frame->Plan->ResetSeed &&
+            !PrepareStandaloneUniform(context, m_StandaloneOps, "DDGISeed", sizeof(RHIDDGIConstants))) {
+            return RenderPassResult::Failed("DDGIPass: failed to prepare seed uniform");
+        }
+        if (!PrepareStandaloneUniform(context, m_StandaloneOps, "DDGIUpdate", sizeof(RHIDDGIConstants))) {
+            return RenderPassResult::Failed("DDGIPass: failed to prepare update uniform");
+        }
+        if (context.Graph && !PrepareGraphBindings(*context.Graph, *m_Frame->Plan, m_Frame->GraphBindings)) {
+            return RenderPassResult::Failed("DDGIPass: failed to prepare graph bindings");
+        }
+        return {};
+    }
+
+    RenderPassResult DDGIPass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !m_Frame.has_value() || !m_Frame->Plan) {
+            return RenderPassResult::Failed("DDGIPass: missing frame inputs");
+        }
+        uint32_t localDraw = 0;
+        uint32_t localDispatch = 0;
+        uint32_t& drawRef = m_Frame->DrawCount ? *m_Frame->DrawCount : localDraw;
+        uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
+        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
+        if (!RecordCapture(*context.Commands, *m_Frame->Plan, m_Frame->CaptureInputs, ops, drawRef) ||
+            !RecordSeedAndUpdate(*context.Commands, *m_Frame->Plan, ops, dispatchRef)) {
+            return RenderPassResult::Failed("DDGIPass: recording failed");
+        }
+        return {};
+    }
+
+    void DDGIPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_StandaloneOps.Reset();
+        m_Frame.reset();
     }
 
     bool DDGIPass::BuildPlan(
-        RHISceneRenderer& renderer,
         ViewContext& viewCtx,
         const RenderWorld& world,
         const DDGIHistoryFrame& previous,
@@ -67,7 +310,7 @@ namespace Axle::Passes {
             !dist || !dist->IsValid() || !dist->GetUAV() || !dist->GetSRV()) {
             return false;
         }
-        if (!EnsureScratchTargets(renderer)) {
+        if (!EnsureScratchTargets()) {
             return false;
         }
 
@@ -115,7 +358,6 @@ namespace Axle::Passes {
         outPlan.Draws = std::move(draws);
 
         auto& cb = outPlan.Constants;
-        cb.ScreenSize = mainSceneConstants.CameraPosition; // Populated accurately in Constants.ScreenSize below if needed; keep view extents:
         cb.ScreenSize = glm::vec4(
             static_cast<float>(viewCtx.GetInput().Width),
             static_cast<float>(viewCtx.GetInput().Height),
@@ -276,31 +518,31 @@ namespace Axle::Passes {
     }
 
     bool DDGIPass::PrepareGraphBindings(
-        RHISceneRenderer& renderer,
         RenderGraph& graph,
         const DDGIPlan& plan,
-        RHITexture* irradAtlas,
-        RHITexture* distAtlas,
-        nri::DescriptorSet* captureOcclusionSet,
-        bool hasSkybox) {
+        const DDGIGraphBindingInputs& b) {
         if (!plan.Active) {
             return true;
         }
         auto* neutral = RHIMaterial::GetDefaultWhiteTexture().get();
-        if (!irradAtlas || !distAtlas || !irradAtlas->GetUAV() || !distAtlas->GetUAV() ||
+        auto* irradAtlas = b.IrradianceAtlas;
+        auto* distAtlas = b.DistanceAtlas;
+        if (!IsInitialized() || !irradAtlas || !distAtlas ||
+            !irradAtlas->GetUAV() || !distAtlas->GetUAV() ||
             !irradAtlas->GetSRV() || !distAtlas->GetSRV() || !neutral || !neutral->GetSRV() ||
-            !renderer.m_DDGICaptureColor.GetSRV() || !renderer.m_DDGICaptureDepth.GetSRV()) {
+            !m_CaptureColor.GetSRV() || !m_CaptureDepth.GetSRV() ||
+            !b.ForwardDescriptorPool) {
             return false;
         }
 
-        if (!renderer.m_DDGIConstantBuffer.UpdateData(&plan.Constants, sizeof(plan.Constants))) {
+        if (!m_ConstantBuffer.UpdateData(&plan.Constants, sizeof(plan.Constants))) {
             return false;
         }
-        if (!captureOcclusionSet || !renderer.m_ForwardOcclusionDescriptorSet ||
-            !renderer.m_DescriptorPool.UpdateTextureRange(captureOcclusionSet, 3, 0,
+        if (!b.CaptureOcclusionSet || !b.ForwardOcclusionSet ||
+            !b.ForwardDescriptorPool->UpdateTextureRange(b.CaptureOcclusionSet, 3, 0,
                 {plan.HasHistory ? irradAtlas->GetSRV() : neutral->GetSRV(),
                  plan.HasHistory ? distAtlas->GetSRV() : neutral->GetSRV()}) ||
-            !renderer.m_DescriptorPool.UpdateTextureRange(renderer.m_ForwardOcclusionDescriptorSet, 3, 0,
+            !b.ForwardDescriptorPool->UpdateTextureRange(b.ForwardOcclusionSet, 3, 0,
                 {irradAtlas->GetSRV(), distAtlas->GetSRV()})) {
             return false;
         }
@@ -308,32 +550,24 @@ namespace Axle::Passes {
         // Capture pass descriptor & buffer read declarations
         if (!plan.CaptureConstantsCB || !plan.CaptureConstantsCB->GetCBV() ||
             !graph.DeclareRead("DDGICapture", plan.CaptureConstantsCB->GetCBV()) ||
-            !graph.DeclareRead("DDGICapture", captureOcclusionSet) ||
-            !graph.DeclareRead("DDGICapture", renderer.m_ForwardFogFallbackDescriptorSet) ||
-            !graph.DeclareRead("DDGICapture", renderer.m_DisabledFogConstantBuffer.GetCBV()) ||
-            !graph.DeclareRead("DDGICapture", renderer.m_DefaultDescriptorSet)) {
+            !graph.DeclareRead("DDGICapture", b.CaptureOcclusionSet) ||
+            !graph.DeclareRead("DDGICapture", b.ForwardFogFallbackSet) ||
+            !graph.DeclareRead("DDGICapture", b.DisabledFogCBV) ||
+            !graph.DeclareRead("DDGICapture", b.DefaultMaterialSet)) {
             return false;
         }
-        for (auto* cbv : {
-            renderer.m_LightBuffer.GetCBV(),
-            renderer.m_CascadedShadows.GetConstantsCBV(),
-            renderer.m_LocalShadows.GetConstantsCBV(),
-            renderer.m_ReflectionProbeBuffer.GetCBV()
-        }) {
+        for (auto* cbv : {b.LightCBV, b.CascadeShadowCBV, b.LocalShadowCBV, b.ReflectionProbeCBV}) {
             if (!cbv || !graph.DeclareRead("DDGICapture", cbv)) {
                 return false;
             }
         }
-        for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
-            const auto& probeTex = renderer.m_ActiveReflectionProbePrefilters[slot];
-            if (probeTex && probeTex->IsValid() && !renderer.IsCaptureFeedbackTexture(*probeTex)) {
-                if (!graph.DeclareRead("DDGICapture", probeTex->GetSRV())) {
-                    return false;
-                }
+        for (auto* probeSRV : b.ActiveProbePrefilterSRVs) {
+            if (probeSRV && !graph.DeclareRead("DDGICapture", probeSRV)) {
+                return false;
             }
         }
-        if (hasSkybox && renderer.m_SkyboxDescriptorSet &&
-            !graph.DeclareRead("DDGICapture", renderer.m_SkyboxDescriptorSet)) {
+        if (b.HasSkybox && b.SkyboxDescriptorSet &&
+            !graph.DeclareRead("DDGICapture", b.SkyboxDescriptorSet)) {
             return false;
         }
         for (const auto& face : plan.Faces) {
@@ -357,42 +591,28 @@ namespace Axle::Passes {
             }
         }
 
-        // Rebuild compute descriptor arena safely so concurrent views/resizes never mutate in-flight sets
-        if (!renderer.m_DDGIDescriptorPool.Init(renderer.m_DDGIDescriptorPool.GetDesc())) {
-            return false;
-        }
-        renderer.m_DDGITextureSet = renderer.m_DDGIDescriptorPool.AllocateDescriptorSet(renderer.m_DDGIPipelineLayout, 0);
-        renderer.m_DDGIStorageSet = renderer.m_DDGIDescriptorPool.AllocateDescriptorSet(renderer.m_DDGIPipelineLayout, 1);
-        if (!renderer.m_DDGITextureSet || !renderer.m_DDGIStorageSet) {
-            return false;
-        }
-        if (!renderer.m_DDGIDescriptorPool.UpdateTexture(renderer.m_DDGITextureSet, 0, 0, renderer.m_DDGICaptureColor.GetSRV()) ||
-            !renderer.m_DDGIDescriptorPool.UpdateTexture(renderer.m_DDGITextureSet, 0, 1, renderer.m_DDGICaptureDepth.GetSRV()) ||
-            !renderer.m_DDGIDescriptorPool.UpdateSampler(renderer.m_DDGITextureSet, 1, 0, renderer.m_DDGISampler.GetNative()) ||
-            !renderer.m_DDGIDescriptorPool.UpdateStorageTexture(renderer.m_DDGIStorageSet, 0, 0, irradAtlas->GetUAV()) ||
-            !renderer.m_DDGIDescriptorPool.UpdateStorageTexture(renderer.m_DDGIStorageSet, 0, 1, distAtlas->GetUAV())) {
+        if (!EnsureDescriptorSets(irradAtlas->GetUAV(), distAtlas->GetUAV())) {
             return false;
         }
 
         // Only declare SRV descriptor set reads via DeclareRead; UAV storage sets use ShaderResourceStorage in Declare()
-        if (plan.ResetSeed && !graph.DeclareRead("DDGISeed", renderer.m_DDGITextureSet)) {
+        if (plan.ResetSeed && !graph.DeclareRead("DDGISeed", m_TextureSet)) {
             return false;
         }
-        return graph.DeclareRead("DDGIUpdate", renderer.m_DDGITextureSet);
+        return graph.DeclareRead("DDGIUpdate", m_TextureSet);
     }
 
     bool DDGIPass::RecordCapture(
-        RHISceneRenderer& renderer,
+        RHICommandBuffer& cmd,
         const DDGIPlan& plan,
+        const DDGICaptureRecordInputs& inputs,
         const PassRecordOps& ops,
-        nri::Pipeline* skyboxPipeline,
-        nri::DescriptorSet* captureOcclusionSet,
         uint32_t& outDrawCount) {
         if (!plan.Active) {
             return true;
         }
-        auto* capturePipeline = renderer.GetOrCreateDDGICapturePipeline();
-        if (!capturePipeline || !renderer.m_DDGICaptureColor.IsValid() || !renderer.m_DDGICaptureDepth.IsValid()) {
+        if (!inputs.CapturePipeline || !inputs.ForwardPipelineLayout || !inputs.ForwardDescriptorPool ||
+            !m_CaptureColor.IsValid() || !m_CaptureDepth.IsValid()) {
             return false;
         }
         if (!ops.BeginPass("DDGICapture")) {
@@ -400,13 +620,13 @@ namespace Axle::Passes {
         }
 
         nri::AttachmentDesc colorAttach{};
-        colorAttach.descriptor = renderer.m_DDGICaptureColor.GetRTV();
+        colorAttach.descriptor = m_CaptureColor.GetRTV();
         colorAttach.loadOp = nri::LoadOp::CLEAR;
         colorAttach.storeOp = nri::StoreOp::STORE;
         colorAttach.clearValue.color.f = { 0.0f, 0.0f, 0.0f, 1.0f }; // Alpha 1.0 keeps sky/miss distinct from backface 0.0
 
         nri::AttachmentDesc depthAttach{};
-        depthAttach.descriptor = renderer.m_DDGICaptureDepth.GetDSV();
+        depthAttach.descriptor = m_CaptureDepth.GetDSV();
         depthAttach.loadOp = nri::LoadOp::CLEAR;
         depthAttach.storeOp = nri::StoreOp::STORE;
         depthAttach.clearValue.depthStencil.depth = 1.0f;
@@ -417,23 +637,22 @@ namespace Axle::Passes {
         renderDesc.depth = depthAttach;
         ops.BeginRendering(renderDesc);
 
-        auto& cmd = renderer.Commands();
         const float faceResF = static_cast<float>(DDGIContract::CaptureFaceResolution);
         const auto faceResI = static_cast<nri::Dim_t>(DDGIContract::CaptureFaceResolution);
 
         // Pass 1 across all probe face tiles: opaque geometry
         if (!plan.Draws.empty()) {
-            cmd.SetPipeline(capturePipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, renderer.m_PipelineLayout);
-            cmd.SetRootDescriptor(1, renderer.m_LightBuffer.GetCBV());
-            cmd.SetRootDescriptor(3, renderer.m_CascadedShadows.GetConstantsCBV());
-            cmd.SetRootDescriptor(4, renderer.m_LocalShadows.GetConstantsCBV());
-            cmd.SetRootDescriptor(5, renderer.m_ReflectionProbeBuffer.GetCBV());
-            cmd.SetRootDescriptor(6, renderer.m_DisabledFogConstantBuffer.GetCBV());
+            cmd.SetPipeline(inputs.CapturePipeline);
+            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, *inputs.ForwardPipelineLayout);
+            cmd.SetRootDescriptor(1, inputs.LightCBV);
+            cmd.SetRootDescriptor(3, inputs.CascadeShadowCBV);
+            cmd.SetRootDescriptor(4, inputs.LocalShadowCBV);
+            cmd.SetRootDescriptor(5, inputs.ReflectionProbeCBV);
+            cmd.SetRootDescriptor(6, inputs.DisabledFogCBV);
             cmd.SetRootDescriptor(7, plan.CaptureConstantsCB->GetCBV());
-            renderer.m_DescriptorPool.Bind(cmd.GetNative());
-            if (!ops.BindDescriptor(1, captureOcclusionSet, nri::BindPoint::GRAPHICS) ||
-                !ops.BindDescriptor(2, renderer.m_ForwardFogFallbackDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
+            if (!ops.BindDescriptor(1, inputs.CaptureOcclusionSet, nri::BindPoint::GRAPHICS) ||
+                !ops.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS)) {
                 ops.EndRendering();
                 return false;
             }
@@ -462,11 +681,11 @@ namespace Axle::Passes {
         }
 
         // Pass 2 across all probe face tiles: procedural/HDR skybox fill at depth == 1.0
-        if (plan.HasSkyboxDraw && skyboxPipeline && renderer.m_SkyboxDescriptorSet) {
-            cmd.SetPipeline(skyboxPipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, renderer.m_SkyboxPipelineLayout);
-            renderer.m_DescriptorPool.Bind(cmd.GetNative());
-            if (!ops.BindDescriptor(0, renderer.m_SkyboxDescriptorSet, nri::BindPoint::GRAPHICS)) {
+        if (plan.HasSkyboxDraw && inputs.SkyboxPipeline && inputs.SkyboxPipelineLayout && inputs.SkyboxDescriptorSet) {
+            cmd.SetPipeline(inputs.SkyboxPipeline);
+            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, *inputs.SkyboxPipelineLayout);
+            inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
+            if (!ops.BindDescriptor(0, inputs.SkyboxDescriptorSet, nri::BindPoint::GRAPHICS)) {
                 ops.EndRendering();
                 return false;
             }
@@ -492,30 +711,29 @@ namespace Axle::Passes {
     }
 
     bool DDGIPass::RecordSeedAndUpdate(
-        RHISceneRenderer& renderer,
+        RHICommandBuffer& cmd,
         const DDGIPlan& plan,
         const PassRecordOps& ops,
         uint32_t& outDispatchCount) {
         if (!plan.Active) {
             return true;
         }
-        auto& cmd = renderer.Commands();
-        auto& pool = renderer.m_DDGIDescriptorPool;
+        if (!IsInitialized() || !m_TextureSet || !m_StorageSet) {
+            return false;
+        }
+        auto& pool = m_DescriptorPool;
 
         if (plan.ResetSeed) {
-            if (!renderer.m_DDGISeedPipeline) {
-                return false;
-            }
             if (!ops.BeginPass("DDGISeed") ||
                 !ops.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
                 return false;
             }
-            cmd.SetPipeline(renderer.m_DDGISeedPipeline);
-            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_DDGIPipelineLayout);
+            cmd.SetPipeline(m_SeedPipeline);
+            cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
             cmd.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             pool.Bind(cmd.GetNative());
-            if (!ops.BindDescriptor(0, renderer.m_DDGITextureSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, renderer.m_DDGIStorageSet, nri::BindPoint::COMPUTE)) {
+            if (!ops.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
+                !ops.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             cmd.Dispatch((plan.AtlasExtent.DistanceWidth + 7u) / 8u,
@@ -523,30 +741,26 @@ namespace Axle::Passes {
             ++outDispatchCount;
         }
 
-        if (!renderer.m_DDGIIrradiancePipeline || !renderer.m_DDGIDistancePipeline) {
-            return false;
-        }
         if (!ops.BeginPass("DDGIUpdate") ||
             !ops.Uniform().UpdateData(&plan.Constants, sizeof(plan.Constants))) {
             return false;
         }
-        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_DDGIPipelineLayout);
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
         cmd.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
         pool.Bind(cmd.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_DDGITextureSet, nri::BindPoint::COMPUTE) ||
-            !ops.BindDescriptor(1, renderer.m_DDGIStorageSet, nri::BindPoint::COMPUTE)) {
+        if (!ops.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
+            !ops.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
 
-        cmd.SetPipeline(renderer.m_DDGIIrradiancePipeline);
+        cmd.SetPipeline(m_IrradiancePipeline);
         cmd.Dispatch(plan.UpdateCount, 1u, 1u);
         ++outDispatchCount;
 
-        cmd.SetPipeline(renderer.m_DDGIDistancePipeline);
+        cmd.SetPipeline(m_DistancePipeline);
         cmd.Dispatch(plan.UpdateCount, 1u, 1u);
         ++outDispatchCount;
 
         return cmd.IsRecording();
     }
-
-} // namespace Axle::Passes
+}

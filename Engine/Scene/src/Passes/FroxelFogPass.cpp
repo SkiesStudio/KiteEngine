@@ -1,12 +1,411 @@
 #include "FroxelFogPass.hpp"
-#include "../RHISceneRendererPasses.hpp"
-#include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/ScenePassConstants.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHIViewTargets.hpp>
 #include <cmath>
 #include <utility>
 #include <vector>
 
 namespace Axle::Passes {
+    using namespace RHI;
+
+    bool FroxelFogPass::Init(const RHIDevice& device) {
+        Shutdown();
+        {
+            ScopedRHIOperation operation("FogShadowSampler");
+            if (!m_FogShadowSampler.Init(RHISamplerDesc::ShadowPCF())) {
+                AXLE_CORE_WARN("FroxelFogPass: Failed to initialize Shadow PCF Sampler; froxel fog shadow injection disabled.");
+            }
+        }
+        if (!CompileShaders(device) || !CreatePipelineLayouts() || !CreatePipelines()) {
+            Shutdown();
+            return false;
+        }
+        if (!m_FogSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
+            AXLE_CORE_WARN("FroxelFogPass: Failed to initialize Linear Clamp Sampler.");
+            Shutdown();
+            return false;
+        }
+        m_Initialized = true;
+        return true;
+    }
+
+    void FroxelFogPass::Shutdown() {
+        m_Frame.reset();
+        m_StandaloneOps.Reset();
+        m_InjectPipeline = nullptr;
+        m_ReprojectPipeline = nullptr;
+        m_IntegratePipeline = nullptr;
+        m_ApplyPipelineSDR = nullptr;
+        m_ApplyPipelineHDR = nullptr;
+        m_InjectPipelineLayout.Shutdown();
+        m_ReprojectPipelineLayout.Shutdown();
+        m_IntegratePipelineLayout.Shutdown();
+        m_ApplyPipelineLayout.Shutdown();
+        m_InjectShader = {};
+        m_ReprojectShader = {};
+        m_IntegrateShader = {};
+        m_ApplyVertexShader = {};
+        m_ApplyPixelShader = {};
+        m_FogInjectTextureSet = nullptr;
+        m_FogInjectStorageSet = nullptr;
+        m_FogReprojectTextureSet = nullptr;
+        m_FogReprojectStorageSet = nullptr;
+        m_FogIntegrateTextureSet = nullptr;
+        m_FogIntegrateStorageSet = nullptr;
+        m_FogApplyDescriptorSet = nullptr;
+        m_FogDescriptorPool.Shutdown();
+        m_FogShadowSampler.Shutdown();
+        m_FogSampler.Shutdown();
+        m_Initialized = false;
+    }
+
+    bool FroxelFogPass::CompileShaders(const RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string shaderSource;
+        if (!LoadSceneShaderSource("VolumetricFog.hlsl", shaderPath, shaderSource, "FroxelFogPass")) return false;
+
+        auto& compiler = RHIShaderCompiler::Get();
+        if (!compiler.IsInitialized()) {
+            compiler.Init();
+        }
+        const RHIShaderFormat format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan)
+            ? RHIShaderFormat::SPIRV
+            : RHIShaderFormat::DXIL;
+        const bool fogShadowsDisabled = !m_FogShadowSampler.IsValid();
+        auto compileEntry = [&](const char* entryPoint, RHIShaderStage stage, RHIShaderBytecode& outBytecode) -> bool {
+            RHIShaderCompileDesc desc;
+            desc.Source = shaderSource;
+            desc.SourcePath = PathToUtf8(shaderPath);
+            desc.EntryPoint = entryPoint;
+            desc.Stage = stage;
+            desc.HLSLVersion = "2021";
+            desc.ShaderModel = "6_0";
+            desc.Format = format;
+            desc.Optimization = true;
+            if (fogShadowsDisabled) {
+                desc.Macros.push_back({"AXLE_FOG_SHADOWS_DISABLED", "1"});
+            }
+            const auto res = compiler.Compile(desc);
+            if (!res.Success) {
+                AXLE_CORE_ERROR("FroxelFogPass: Failed to compile VolumetricFog {0}: {1}", entryPoint, res.ErrorMessage);
+                return false;
+            }
+            outBytecode = res.Bytecode;
+            return true;
+        };
+
+        if (!compileEntry("CSInjectMedia", RHIShaderStage::Compute, m_InjectShader) ||
+            !compileEntry("CSIntegrate", RHIShaderStage::Compute, m_IntegrateShader) ||
+            !compileEntry("VSMain", RHIShaderStage::Vertex, m_ApplyVertexShader) ||
+            !compileEntry("PSMain", RHIShaderStage::Fragment, m_ApplyPixelShader)) {
+            return false;
+        }
+        compileEntry("CSReproject", RHIShaderStage::Compute, m_ReprojectShader);
+        return true;
+    }
+
+    bool FroxelFogPass::CreatePipelineLayouts() {
+        auto makeRange = [](uint32_t baseRegister, nri::DescriptorType type, nri::StageBits stages) {
+            nri::DescriptorRangeDesc range{};
+            range.baseRegisterIndex = baseRegister;
+            range.descriptorNum = 1;
+            range.descriptorType = type;
+            range.shaderStages = stages;
+            range.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+            return range;
+        };
+
+        nri::RootDescriptorDesc compRootDesc{};
+        compRootDesc.registerIndex = 0;
+        compRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        compRootDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+        auto makeRootCBV = [](uint32_t registerIndex) {
+            nri::RootDescriptorDesc desc{};
+            desc.registerIndex = registerIndex;
+            desc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+            desc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+            return desc;
+        };
+        nri::RootDescriptorDesc injectRoots[] = {
+            makeRootCBV(0),
+            makeRootCBV(ConstantBufferContract::LightConstantsRegister),
+            makeRootCBV(4),
+            makeRootCBV(5),
+        };
+        nri::DescriptorRangeDesc injectTexRanges[] = {
+            makeRange(4, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
+            makeRange(5, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
+            makeRange(1, nri::DescriptorType::SAMPLER, nri::StageBits::COMPUTE_SHADER),
+        };
+        nri::DescriptorRangeDesc injectStorageRange = makeRange(0, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER);
+        nri::DescriptorSetDesc injectDescSets[2]{};
+        injectDescSets[0].registerSpace = 1;
+        injectDescSets[0].ranges = injectTexRanges;
+        injectDescSets[0].rangeNum = std::size(injectTexRanges);
+        injectDescSets[1].registerSpace = 2;
+        injectDescSets[1].ranges = &injectStorageRange;
+        injectDescSets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc injectLayoutDesc{};
+        const bool injectShadows = m_FogShadowSampler.IsValid();
+        injectLayoutDesc.rootRegisterSpace = 0;
+        injectLayoutDesc.rootDescriptors = injectRoots;
+        injectLayoutDesc.rootDescriptorNum = injectShadows ? std::size(injectRoots) : 2;
+        injectLayoutDesc.descriptorSets = injectShadows ? injectDescSets : &injectDescSets[1];
+        injectLayoutDesc.descriptorSetNum = injectShadows ? std::size(injectDescSets) : 1;
+        injectLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        if (!m_InjectPipelineLayout.Init(injectLayoutDesc)) return false;
+
+        nri::DescriptorRangeDesc integrateTexRange = makeRange(2, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER);
+        nri::DescriptorRangeDesc integrateStorageRange = makeRange(0, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER);
+        nri::DescriptorSetDesc integrateDescSets[2]{};
+        integrateDescSets[0].registerSpace = 1;
+        integrateDescSets[0].ranges = &integrateTexRange;
+        integrateDescSets[0].rangeNum = 1;
+        integrateDescSets[1].registerSpace = 2;
+        integrateDescSets[1].ranges = &integrateStorageRange;
+        integrateDescSets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc integrateLayoutDesc{};
+        integrateLayoutDesc.rootRegisterSpace = 0;
+        integrateLayoutDesc.rootDescriptors = &compRootDesc;
+        integrateLayoutDesc.rootDescriptorNum = 1;
+        integrateLayoutDesc.descriptorSets = integrateDescSets;
+        integrateLayoutDesc.descriptorSetNum = 2;
+        integrateLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        if (!m_IntegratePipelineLayout.Init(integrateLayoutDesc)) return false;
+
+        nri::DescriptorRangeDesc reprojectTexRanges[] = {
+            integrateTexRange,
+            makeRange(3, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
+            makeRange(0, nri::DescriptorType::SAMPLER, nri::StageBits::COMPUTE_SHADER),
+        };
+        nri::DescriptorSetDesc reprojectSets[] = {integrateDescSets[0], integrateDescSets[1]};
+        reprojectSets[0].ranges = reprojectTexRanges;
+        reprojectSets[0].rangeNum = std::size(reprojectTexRanges);
+        auto reprojectLayout = integrateLayoutDesc;
+        reprojectLayout.descriptorSets = reprojectSets;
+        if (m_ReprojectShader.IsValid()) {
+            ScopedRHIOperation operation("FogReprojectLayout");
+            m_ReprojectPipelineLayout.Init(reprojectLayout);
+        }
+
+        nri::RootDescriptorDesc applyRootDesc{};
+        applyRootDesc.registerIndex = 0;
+        applyRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        applyRootDesc.shaderStages = nri::StageBits::ALL;
+
+        nri::DescriptorRangeDesc applyRanges[] = {
+            makeRange(0, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
+            makeRange(1, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
+            makeRange(2, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
+            makeRange(3, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
+            makeRange(0, nri::DescriptorType::SAMPLER, nri::StageBits::FRAGMENT_SHADER),
+        };
+        nri::DescriptorSetDesc applyDescSet{};
+        applyDescSet.registerSpace = 1;
+        applyDescSet.ranges = applyRanges;
+        applyDescSet.rangeNum = std::size(applyRanges);
+
+        nri::PipelineLayoutDesc applyLayoutDesc{};
+        applyLayoutDesc.rootRegisterSpace = 0;
+        applyLayoutDesc.rootDescriptors = &applyRootDesc;
+        applyLayoutDesc.rootDescriptorNum = 1;
+        applyLayoutDesc.descriptorSets = &applyDescSet;
+        applyLayoutDesc.descriptorSetNum = 1;
+        applyLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        return m_ApplyPipelineLayout.Init(applyLayoutDesc);
+    }
+
+    nri::Pipeline* FroxelFogPass::GetOrCreateApplyPipeline(nri::Format colorFormat) {
+        if (colorFormat == nri::Format::RGBA8_UNORM && m_ApplyPipelineSDR) return m_ApplyPipelineSDR;
+        if (colorFormat == nri::Format::RGBA16_SFLOAT && m_ApplyPipelineHDR) return m_ApplyPipelineHDR;
+        if (!m_ApplyPipelineLayout.IsValid() || !m_ApplyVertexShader.IsValid() || !m_ApplyPixelShader.IsValid()) {
+            return nullptr;
+        }
+        auto gfxDesc = BuildFullscreenGraphicsPipelineDesc(
+            &m_ApplyPipelineLayout, m_ApplyVertexShader, m_ApplyPixelShader, colorFormat);
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
+    bool FroxelFogPass::CreatePipelines() {
+        auto& cache = RHIPipelineCache::Get();
+
+        RHIComputePipelineDesc injectDesc;
+        injectDesc.Layout = &m_InjectPipelineLayout;
+        injectDesc.ComputeShader = m_InjectShader;
+        m_InjectPipeline = cache.GetOrCreateComputePipeline(injectDesc);
+
+        if (m_ReprojectPipelineLayout.IsValid()) {
+            RHIComputePipelineDesc reprojectDesc;
+            reprojectDesc.Layout = &m_ReprojectPipelineLayout;
+            reprojectDesc.ComputeShader = m_ReprojectShader;
+            m_ReprojectPipeline = cache.GetOrCreateComputePipeline(reprojectDesc);
+        }
+
+        RHIComputePipelineDesc integrateDesc;
+        integrateDesc.Layout = &m_IntegratePipelineLayout;
+        integrateDesc.ComputeShader = m_IntegrateShader;
+        m_IntegratePipeline = cache.GetOrCreateComputePipeline(integrateDesc);
+
+        m_ApplyPipelineSDR = GetOrCreateApplyPipeline(nri::Format::RGBA8_UNORM);
+        m_ApplyPipelineHDR = GetOrCreateApplyPipeline(nri::Format::RGBA16_SFLOAT);
+
+        return m_InjectPipeline != nullptr &&
+               m_IntegratePipeline != nullptr &&
+               m_ApplyPipelineSDR != nullptr &&
+               m_ApplyPipelineHDR != nullptr;
+    }
+
+    bool FroxelFogPass::EnsureDescriptorSets() {
+        if (!m_FogSampler.IsValid()) {
+            return false;
+        }
+        const bool injectShadows = m_FogShadowSampler.IsValid();
+        auto& resources = RHIDevice::Get().GetResources();
+        const bool hasAllSets = (!injectShadows || m_FogInjectTextureSet) && m_FogInjectStorageSet &&
+                                (!m_ReprojectPipeline || (m_FogReprojectTextureSet && m_FogReprojectStorageSet)) &&
+                                m_FogIntegrateTextureSet && m_FogIntegrateStorageSet && m_FogApplyDescriptorSet;
+        if (hasAllSets && m_FogDescriptorPool.IsValid()) {
+            bool anyInUse = false;
+            for (nri::DescriptorSet* set : { m_FogInjectTextureSet, m_FogInjectStorageSet,
+                                             m_FogReprojectTextureSet, m_FogReprojectStorageSet,
+                                             m_FogIntegrateTextureSet, m_FogIntegrateStorageSet, m_FogApplyDescriptorSet }) {
+                if (!set) continue;
+                auto lease = resources.AcquireNative(set);
+                if (!lease.IsLive() || resources.IsInUse(lease)) {
+                    anyInUse = true;
+                    break;
+                }
+            }
+            if (!anyInUse) {
+                return true;
+            }
+        }
+
+        RHIDescriptorPoolDesc fogPoolDesc;
+        fogPoolDesc.DebugName = "FogDescriptorPool";
+        fogPoolDesc.MaxDescriptorSets = 16;
+        fogPoolDesc.MaxTextures = 64;
+        fogPoolDesc.MaxSamplers = 16;
+        fogPoolDesc.MaxStorageTextures = 16;
+        fogPoolDesc.MaxConstantBuffers = 16;
+        RHIDescriptorPool candidate;
+        if (!candidate.Init(fogPoolDesc)) return false;
+
+        auto* injectTexture = injectShadows ? candidate.AllocateDescriptorSet(m_InjectPipelineLayout, 0) : nullptr;
+        auto* injectStorage = candidate.AllocateDescriptorSet(m_InjectPipelineLayout, injectShadows ? 1 : 0);
+        auto* integrateInput = candidate.AllocateDescriptorSet(m_IntegratePipelineLayout, 0);
+        auto* integrateOutput = candidate.AllocateDescriptorSet(m_IntegratePipelineLayout, 1);
+        auto* apply = candidate.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
+        if (!injectStorage || !integrateInput || !integrateOutput || !apply ||
+            (injectShadows && (!injectTexture ||
+                !candidate.UpdateSampler(injectTexture, 2, 0, m_FogShadowSampler.GetNative()))) ||
+            !candidate.UpdateSampler(apply, 4, 0, m_FogSampler.GetNative())) {
+            candidate.Shutdown();
+            return false;
+        }
+        nri::DescriptorSet* reprojectInput = nullptr;
+        nri::DescriptorSet* reprojectOutput = nullptr;
+        if (m_ReprojectPipeline) {
+            reprojectInput = candidate.AllocateDescriptorSet(m_ReprojectPipelineLayout, 0);
+            reprojectOutput = candidate.AllocateDescriptorSet(m_ReprojectPipelineLayout, 1);
+            if (!reprojectInput || !reprojectOutput ||
+                !candidate.UpdateSampler(reprojectInput, 2, 0, m_FogSampler.GetNative())) {
+                reprojectInput = nullptr;
+                reprojectOutput = nullptr;
+            }
+        }
+
+        m_FogDescriptorPool = std::move(candidate);
+        m_FogInjectTextureSet = injectTexture;
+        m_FogInjectStorageSet = injectStorage;
+        m_FogReprojectTextureSet = reprojectInput;
+        m_FogReprojectStorageSet = reprojectOutput;
+        m_FogIntegrateTextureSet = integrateInput;
+        m_FogIntegrateStorageSet = integrateOutput;
+        m_FogApplyDescriptorSet = apply;
+        return true;
+    }
+
+    RenderPassResult FroxelFogPass::Configure(const RenderPassContext& context) {
+        if (!IsInitialized()) {
+            return RenderPassResult::Failed("FroxelFogPass: GPU resources not initialized");
+        }
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return {RenderPassStatus::Disabled, "FroxelFogPass: disabled"};
+        }
+        if (!context.Capabilities.Compute || !context.Capabilities.StorageTextures) {
+            return RenderPassResult::Failed("FroxelFogPass: compute/storage capability unavailable");
+        }
+        return {};
+    }
+
+    void FroxelFogPass::Declare(RenderGraph& graph) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) return;
+        Declare(graph, m_Frame->Resources);
+    }
+
+    RenderPassResult FroxelFogPass::Prepare(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return RenderPassResult::Failed("FroxelFogPass: missing frame binding");
+        }
+        m_StandaloneOps.Reset();
+        if (!EnsureDescriptorSets() || !GetOrCreateApplyPipeline(m_Frame->SceneTargetFormat)) {
+            return RenderPassResult::Failed("FroxelFogPass: failed to prepare descriptor sets or pipeline");
+        }
+        if (!PrepareStandaloneUniform(context, m_StandaloneOps, "FogInject", sizeof(RHIVolumetricFogConstants)) ||
+            !PrepareStandaloneUniform(context, m_StandaloneOps, "FogIntegrate", sizeof(RHIVolumetricFogConstants)) ||
+            !PrepareStandaloneUniform(context, m_StandaloneOps, "FogApply", sizeof(RHIVolumetricFogConstants))) {
+            return RenderPassResult::Failed("FroxelFogPass: failed to prepare fog uniforms");
+        }
+        if (m_Frame->Resources.Reproject &&
+            !PrepareStandaloneUniform(context, m_StandaloneOps, "FogReproject", sizeof(RHIVolumetricFogConstants))) {
+            return RenderPassResult::Failed("FroxelFogPass: failed to prepare reprojection uniform");
+        }
+        if (context.Graph) {
+            if (!m_Frame->LightCBV || !context.Graph->DeclareRead("FogInject", m_Frame->LightCBV)) {
+                return RenderPassResult::Failed("FroxelFogPass: missing light constants");
+            }
+            if (SupportsShadowInjection()) {
+                if (!m_Frame->CascadeCBV || !m_Frame->LocalShadowCBV ||
+                    !context.Graph->DeclareRead("FogInject", m_Frame->CascadeCBV) ||
+                    !context.Graph->DeclareRead("FogInject", m_Frame->LocalShadowCBV)) {
+                    return RenderPassResult::Failed("FroxelFogPass: missing shadow constants");
+                }
+            }
+        }
+        return {};
+    }
+
+    RenderPassResult FroxelFogPass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !m_Frame.has_value()) {
+            return RenderPassResult::Failed("FroxelFogPass: missing frame inputs");
+        }
+        uint32_t localDispatch = 0;
+        uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
+        const FroxelFogRecordInputs inputs{
+            m_Frame->Constants, m_Frame->Targets,
+            m_Frame->HistoryRead, m_Frame->HistoryWrite,
+            m_Frame->SceneTarget, m_Frame->SceneDepthTarget, m_Frame->SceneTargetRTV,
+            m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height, dispatchRef,
+            m_Frame->OpaqueColor, m_Frame->OpaqueDepth,
+            m_Frame->LightCBV, m_Frame->CascadeCBV, m_Frame->LocalShadowCBV,
+            m_Frame->CascadeAtlas, m_Frame->LocalShadowAtlas};
+        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
+        return Record(*context.Commands, inputs, ops)
+            ? RenderPassResult{}
+            : RenderPassResult::Failed("FroxelFogPass: recording failed");
+    }
+
+    void FroxelFogPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_StandaloneOps.Reset();
+        m_Frame.reset();
+    }
+
     FroxelFogContract::FroxelShaderConstants FroxelFogPass::BuildConstants(
         const FroxelFogContract::FroxelMediaState& media,
         const PerspectiveCamera& camera,
@@ -85,18 +484,16 @@ namespace Axle::Passes {
             {r.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}});
     }
 
-    bool FroxelFogPass::Record(RHISceneRenderer& renderer, const FroxelFogRecordInputs& i,
+    bool FroxelFogPass::Record(RHICommandBuffer& commands, const FroxelFogRecordInputs& i,
                                const PassRecordOps& ops) {
-        auto& commands = renderer.Commands();
-        auto* color = renderer.m_OpaqueSceneColor;
-        auto* depth = renderer.m_OpaqueSceneDepth;
+        auto* color = i.OpaqueColor;
+        auto* depth = i.OpaqueDepth;
         auto* scattering = i.Targets ? i.Targets->GetFroxelScattering() : nullptr;
         auto* integrated = i.Targets ? i.Targets->GetFroxelIntegrated() : nullptr;
-        if (!color || !depth || !scattering || !integrated ||
+        if (!IsInitialized() || !color || !depth || !scattering || !integrated ||
             !color->IsValid() || !depth->IsValid() || !scattering->IsValid() || !integrated->IsValid() ||
             !scattering->GetUAV() || !scattering->GetSRV() || !integrated->GetUAV() || !integrated->GetSRV() ||
-            !i.SceneTarget || !i.SceneDepthTarget || !i.SceneTargetRTV || i.Width == 0 || i.Height == 0 ||
-            !renderer.m_FogInjectPipeline || !renderer.m_FogIntegratePipeline) {
+            !i.SceneTarget || !i.SceneDepthTarget || !i.SceneTargetRTV || i.Width == 0 || i.Height == 0) {
             return false;
         }
 
@@ -114,37 +511,37 @@ namespace Axle::Passes {
         commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
 
-        auto& pool = renderer.m_FogDescriptorPool;
-        nri::Descriptor* lightCBV = renderer.m_LightBuffer.IsValid() ? renderer.m_LightBuffer.GetCBV() : nullptr;
-        if (!lightCBV || !renderer.m_FogInjectStorageSet) {
+        auto& pool = m_FogDescriptorPool;
+        nri::Descriptor* lightCBV = i.LightCBV;
+        if (!lightCBV || !m_FogInjectStorageSet) {
             return false;
         }
 
         if (!ops.BeginPass("FogInject") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateStorageTexture(renderer.m_FogInjectStorageSet, 0, 0, scattering->GetUAV())) {
+            !pool.UpdateStorageTexture(m_FogInjectStorageSet, 0, 0, scattering->GetUAV())) {
             return false;
         }
-        commands.SetPipeline(renderer.m_FogInjectPipeline);
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_FogInjectPipelineLayout);
+        commands.SetPipeline(m_InjectPipeline);
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_InjectPipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(1, lightCBV, 0, nri::BindPoint::COMPUTE);
         pool.Bind(commands.GetNative());
-        const bool injectShadows = renderer.m_FogShadowSampler.IsValid();
+        const bool injectShadows = m_FogShadowSampler.IsValid();
         if (injectShadows) {
-            auto* cascadeCBV = renderer.m_CascadedShadows.GetConstantsCBV();
-            auto* localShadowCBV = renderer.m_LocalShadows.GetConstantsCBV();
-            auto* cascadeAtlas = renderer.m_CascadedShadows.GetSampledAtlas();
-            auto* localAtlas = renderer.m_LocalShadows.GetSampledAtlas();
+            auto* cascadeCBV = i.CascadeCBV;
+            auto* localShadowCBV = i.LocalShadowCBV;
+            auto* cascadeAtlas = i.CascadeAtlas;
+            auto* localAtlas = i.LocalShadowAtlas;
             if (!cascadeCBV || !localShadowCBV || !cascadeAtlas || !localAtlas ||
-                !pool.UpdateTexture(renderer.m_FogInjectTextureSet, 0, 0, cascadeAtlas->GetSRV()) ||
-                !pool.UpdateTexture(renderer.m_FogInjectTextureSet, 1, 0, localAtlas->GetSRV()) ||
-                !ops.BindDescriptor(0, renderer.m_FogInjectTextureSet, nri::BindPoint::COMPUTE)) {
+                !pool.UpdateTexture(m_FogInjectTextureSet, 0, 0, cascadeAtlas->GetSRV()) ||
+                !pool.UpdateTexture(m_FogInjectTextureSet, 1, 0, localAtlas->GetSRV()) ||
+                !ops.BindDescriptor(0, m_FogInjectTextureSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             commands.SetRootDescriptor(2, cascadeCBV, 0, nri::BindPoint::COMPUTE);
             commands.SetRootDescriptor(3, localShadowCBV, 0, nri::BindPoint::COMPUTE);
         }
-        if (!ops.BindDescriptor(injectShadows ? 1 : 0, renderer.m_FogInjectStorageSet, nri::BindPoint::COMPUTE)) {
+        if (!ops.BindDescriptor(injectShadows ? 1 : 0, m_FogInjectStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
@@ -154,18 +551,19 @@ namespace Axle::Passes {
         if (i.HistoryWrite) {
             // Seed frames bind the already-defined current volume in place of unread history.
             const auto* previous = i.HistoryRead ? i.HistoryRead : scattering;
-            if (!ops.BeginPass("FogReproject") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
-                !pool.UpdateTexture(renderer.m_FogReprojectTextureSet, 0, 0, scattering->GetSRV()) ||
-                !pool.UpdateTexture(renderer.m_FogReprojectTextureSet, 1, 0, previous->GetSRV()) ||
-                !pool.UpdateStorageTexture(renderer.m_FogReprojectStorageSet, 0, 0, i.HistoryWrite->GetUAV())) {
+            if (!HasReprojectionSupport() ||
+                !ops.BeginPass("FogReproject") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
+                !pool.UpdateTexture(m_FogReprojectTextureSet, 0, 0, scattering->GetSRV()) ||
+                !pool.UpdateTexture(m_FogReprojectTextureSet, 1, 0, previous->GetSRV()) ||
+                !pool.UpdateStorageTexture(m_FogReprojectStorageSet, 0, 0, i.HistoryWrite->GetUAV())) {
                 return false;
             }
-            commands.SetPipeline(renderer.m_FogReprojectPipeline);
-            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_FogReprojectPipelineLayout);
+            commands.SetPipeline(m_ReprojectPipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ReprojectPipelineLayout);
             commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             pool.Bind(commands.GetNative());
-            if (!ops.BindDescriptor(0, renderer.m_FogReprojectTextureSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, renderer.m_FogReprojectStorageSet, nri::BindPoint::COMPUTE)) {
+            if (!ops.BindDescriptor(0, m_FogReprojectTextureSet, nri::BindPoint::COMPUTE) ||
+                !ops.BindDescriptor(1, m_FogReprojectStorageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             commands.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
@@ -174,34 +572,29 @@ namespace Axle::Passes {
         }
 
         if (!ops.BeginPass("FogIntegrate") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateTexture(renderer.m_FogIntegrateTextureSet, 0, 0, resolved->GetSRV()) ||
-            !pool.UpdateStorageTexture(renderer.m_FogIntegrateStorageSet, 0, 0, integrated->GetUAV())) {
+            !pool.UpdateTexture(m_FogIntegrateTextureSet, 0, 0, resolved->GetSRV()) ||
+            !pool.UpdateStorageTexture(m_FogIntegrateStorageSet, 0, 0, integrated->GetUAV())) {
             return false;
         }
-        commands.SetPipeline(renderer.m_FogIntegratePipeline);
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_FogIntegratePipelineLayout);
+        commands.SetPipeline(m_IntegratePipeline);
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_IntegratePipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
         pool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_FogIntegrateTextureSet, nri::BindPoint::COMPUTE) ||
-            !ops.BindDescriptor(1, renderer.m_FogIntegrateStorageSet, nri::BindPoint::COMPUTE)) {
+        if (!ops.BindDescriptor(0, m_FogIntegrateTextureSet, nri::BindPoint::COMPUTE) ||
+            !ops.BindDescriptor(1, m_FogIntegrateStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((gridW + 7u) / 8u, (gridH + 7u) / 8u, 1u);
         ++i.DispatchCount;
 
         if (!ops.BeginPass("FogApply") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateTexture(renderer.m_FogApplyDescriptorSet, 0, 0, color->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_FogApplyDescriptorSet, 1, 0, depth->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_FogApplyDescriptorSet, 2, 0, integrated->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_FogApplyDescriptorSet, 3, 0, resolved->GetSRV())) {
+            !pool.UpdateTexture(m_FogApplyDescriptorSet, 0, 0, color->GetSRV()) ||
+            !pool.UpdateTexture(m_FogApplyDescriptorSet, 1, 0, depth->GetSRV()) ||
+            !pool.UpdateTexture(m_FogApplyDescriptorSet, 2, 0, integrated->GetSRV()) ||
+            !pool.UpdateTexture(m_FogApplyDescriptorSet, 3, 0, resolved->GetSRV())) {
             return false;
         }
-        nri::Pipeline* applyPipeline = renderer.m_FogApplyPipelineHDR;
-        if (i.SceneTargetFormat == nri::Format::RGBA8_UNORM && renderer.m_FogApplyPipelineSDR) {
-            applyPipeline = renderer.m_FogApplyPipelineSDR;
-        } else if (i.SceneTargetFormat != nri::Format::RGBA16_SFLOAT || !applyPipeline) {
-            applyPipeline = renderer.GetOrCreateFogApplyPipeline(i.SceneTargetFormat);
-        }
+        nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
         if (!applyPipeline) return false;
 
         nri::AttachmentDesc attachment{};
@@ -216,10 +609,13 @@ namespace Axle::Passes {
         commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f });
         commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height) });
         commands.SetPipeline(applyPipeline);
-        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, renderer.m_FogApplyPipelineLayout);
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
         pool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_FogApplyDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+        if (!ops.BindDescriptor(0, m_FogApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            ops.EndRendering();
+            return false;
+        }
         commands.Draw(3, 1, 0, 0);
         ops.EndRendering();
         return commands.IsRecording();

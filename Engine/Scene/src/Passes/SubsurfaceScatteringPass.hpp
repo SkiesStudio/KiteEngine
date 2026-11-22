@@ -1,42 +1,115 @@
 #pragma once
 
 #include "PassRecordOps.hpp"
+#include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHISampler.hpp>
+#include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <glm/mat4x4.hpp>
 #include <memory>
+#include <optional>
 
 namespace Axle {
-    class RHISceneRenderer;
     class RenderWorld;
     struct SceneRenderSettings;
 }
 
 namespace Axle::Passes {
     struct SubsurfaceResources {
-        RenderGraph::Resource SceneColor, Input, SceneDepth, Depth, SceneNormal;
-        RenderGraph::Resource Diffuse, Control, Crisp, Temp;
+        RenderGraph::Resource SceneColor, Input, SceneDepth, Depth, SceneNormal, Diffuse, Control, Crisp, Temp;
     };
 
     struct SubsurfaceRecordInputs {
         const SceneRenderSettings& Settings;
         const std::shared_ptr<RHI::RHIViewTargets>& Targets;
         const glm::mat4& ProjectionZO;
-        nri::Texture* SceneTarget;
-        nri::Texture* SceneDepthTarget;
-        nri::Descriptor* SceneTargetRTV;
-        nri::Pipeline* CompositePipeline;
-        uint32_t Width, Height;
+        nri::Texture* SceneTarget = nullptr;
+        nri::Texture* SceneDepthTarget = nullptr;
+        nri::Descriptor* SceneTargetRTV = nullptr;
+        nri::Pipeline* CompositePipeline = nullptr;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        RHI::RHITexture* OpaqueColor = nullptr;
+        RHI::RHITexture* OpaqueDepth = nullptr;
+        RHI::RHITexture* OpaqueNormal = nullptr;
     };
 
-    class SubsurfaceScatteringPass final {
+    struct SubsurfaceFrameBinding {
+        bool Enabled = false;
+        SubsurfaceResources Resources;
+        const SceneRenderSettings* Settings = nullptr;
+        std::shared_ptr<RHI::RHIViewTargets> Targets;
+        glm::mat4 ProjectionZO{1.0f};
+        nri::Texture* SceneTarget = nullptr;
+        nri::Texture* SceneDepthTarget = nullptr;
+        nri::Descriptor* SceneTargetRTV = nullptr;
+        nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        RHI::RHITexture* OpaqueColor = nullptr;
+        RHI::RHITexture* OpaqueDepth = nullptr;
+        RHI::RHITexture* OpaqueNormal = nullptr;
+    };
+
+    class SubsurfaceScatteringPass final : public IRenderPass {
     public:
+        SubsurfaceScatteringPass() = default;
+        ~SubsurfaceScatteringPass() override { Shutdown(); }
+
+        SubsurfaceScatteringPass(const SubsurfaceScatteringPass&) = delete;
+        SubsurfaceScatteringPass& operator=(const SubsurfaceScatteringPass&) = delete;
+
+        bool Init(const RHI::RHIDevice& device);
+        void Shutdown();
+
+        bool IsInitialized() const {
+            return m_Initialized && m_PipelineLayout.IsValid() && m_BlurHPipeline != nullptr &&
+                   m_VertexShader.IsValid() && m_BlurHPixelShader.IsValid() && m_BlurVPixelShader.IsValid() &&
+                   m_DescriptorPool.IsValid() && m_BlurHDescriptorSet != nullptr && m_BlurVDescriptorSet != nullptr;
+        }
+        nri::Pipeline* GetOrCreateCompositePipeline(nri::Format colorFormat);
+
+        const char* GetName() const override { return "SubsurfaceScatteringPass"; }
+        void SetFrameInputs(const SubsurfaceFrameBinding& binding) { m_Frame = binding; }
+        RenderPassResult Configure(const RenderPassContext& context) override;
+        void Declare(RenderGraph& graph) override;
+        RenderPassResult Prepare(const RenderPassContext& context) override;
+        RenderPassResult Record(const RenderPassContext& context) override;
+        void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
         static bool SceneRequiresSubsurfacePass(const RenderWorld& world,
                                                 const SceneRenderSettings& settings,
                                                 uint8_t sampleCount);
         static void Declare(RenderGraph& graph, const SubsurfaceResources& resources);
-        static bool Record(RHISceneRenderer& renderer,
-                           const SubsurfaceRecordInputs& inputs,
-                           const PassRecordOps& ops);
+        bool Record(RHI::RHICommandBuffer& commands,
+                    const SubsurfaceRecordInputs& inputs,
+                    const PassRecordOps& ops);
+
+    private:
+        bool CompileShaders(const RHI::RHIDevice& device);
+        bool CreatePipelineLayout();
+        bool CreatePipelines();
+        nri::Pipeline* CreatePipelineForShader(const RHI::RHIShaderBytecode& pixelShader, nri::Format colorFormat);
+
+        RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_BlurHPipeline;
+        RHI::RHIShaderBytecode m_VertexShader;
+        RHI::RHIShaderBytecode m_BlurHPixelShader;
+        RHI::RHIShaderBytecode m_BlurVPixelShader;
+        RHI::RHISampler m_LinearSampler;
+        RHI::RHISampler m_PointSampler;
+        RHI::RHIDescriptorPool m_DescriptorPool;
+        nri::DescriptorSet* m_BlurHDescriptorSet = nullptr;
+        nri::DescriptorSet* m_BlurVDescriptorSet = nullptr;
+        bool m_Initialized = false;
+
+        std::optional<SubsurfaceFrameBinding> m_Frame;
+        StandalonePassOpState m_StandaloneOps;
     };
 }

@@ -1,37 +1,44 @@
 #pragma once
 
 #include "PassRecordOps.hpp"
+#include "PassShaderUtils.hpp"
 #include <Axle/DDGIShaderConstants.hpp>
-#include <Axle/GIService.hpp>
-#include <Axle/LightingService.hpp>
-#include <Axle/RenderContracts.hpp>
 #include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHISampler.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHITexture.hpp>
 #include <Axle/RHI/RHITransform.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Axle/ScenePassConstants.hpp>
 #include <array>
 #include <cstdint>
-#include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace Axle {
-    class RHISceneRenderer;
+    class RenderWorld;
     class ViewContext;
-    struct RHISkyboxConstants;
     struct DDGIHistoryFrame;
+    struct GIFrame;
     namespace RHI {
         class RHIMeshView;
         class RHITexture;
+        class RHIViewTargets;
     }
 }
 
 namespace Axle::Passes {
-
     struct DDGICaptureDraw {
         const RHI::RHIMeshView* Mesh = nullptr;
-        std::array<float, 32> PushConstants{}; // Matches sizeof(RHIObjectPushConstants) == 128 bytes
         nri::Descriptor* MaterialCBV = nullptr;
         nri::DescriptorSet* MaterialSet = nullptr;
+        std::array<float, 32> PushConstants{};
     };
 
     struct DDGICaptureFaceTarget {
@@ -59,20 +66,98 @@ namespace Axle::Passes {
         uint32_t CaptureHeight = 0;
         float CaptureNear = 0.05f;
         float CaptureFar = 100.0f;
-        float ProbeMaxDistance = 4.0f;
+        float ProbeMaxDistance = 0.0f;
         RHI::RHIDDGIAtlasExtent AtlasExtent{};
         DDGIContract::DDGIShaderConstants Constants{};
         RHI::RHIBuffer* CaptureConstantsCB = nullptr;
-        std::vector<DDGICaptureFaceTarget> Faces;
         std::vector<DDGICaptureDraw> Draws;
+        std::vector<DDGICaptureFaceTarget> Faces;
     };
 
-    class DDGIPass final {
-    public:
-        static bool EnsureScratchTargets(RHISceneRenderer& renderer);
+    struct DDGIGraphBindingInputs {
+        RHI::RHITexture* IrradianceAtlas = nullptr;
+        RHI::RHITexture* DistanceAtlas = nullptr;
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::DescriptorSet* ForwardOcclusionSet = nullptr;
+        nri::DescriptorSet* CaptureOcclusionSet = nullptr;
+        nri::DescriptorSet* ForwardFogFallbackSet = nullptr;
+        nri::Descriptor* DisabledFogCBV = nullptr;
+        nri::DescriptorSet* DefaultMaterialSet = nullptr;
+        nri::Descriptor* LightCBV = nullptr;
+        nri::Descriptor* CascadeShadowCBV = nullptr;
+        nri::Descriptor* LocalShadowCBV = nullptr;
+        nri::Descriptor* ReflectionProbeCBV = nullptr;
+        std::span<nri::Descriptor* const> ActiveProbePrefilterSRVs{};
+        bool HasSkybox = false;
+        nri::DescriptorSet* SkyboxDescriptorSet = nullptr;
+    };
 
-        static bool BuildPlan(
-            RHISceneRenderer& renderer,
+    struct DDGICaptureRecordInputs {
+        nri::Pipeline* CapturePipeline = nullptr;
+        nri::Pipeline* SkyboxPipeline = nullptr;
+        const RHI::RHIPipelineLayout* ForwardPipelineLayout = nullptr;
+        const RHI::RHIPipelineLayout* SkyboxPipelineLayout = nullptr;
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::Descriptor* LightCBV = nullptr;
+        nri::Descriptor* CascadeShadowCBV = nullptr;
+        nri::Descriptor* LocalShadowCBV = nullptr;
+        nri::Descriptor* ReflectionProbeCBV = nullptr;
+        nri::Descriptor* DisabledFogCBV = nullptr;
+        nri::DescriptorSet* CaptureOcclusionSet = nullptr;
+        nri::DescriptorSet* ForwardFogFallbackSet = nullptr;
+        nri::DescriptorSet* SkyboxDescriptorSet = nullptr;
+    };
+
+    struct DDGIFrameBinding {
+        bool Enabled = false;
+        const DDGIPlan* Plan = nullptr;
+        RenderGraph::Resource CaptureColor{};
+        RenderGraph::Resource CaptureDepth{};
+        RenderGraph::Resource IrradAtlas{};
+        RenderGraph::Resource DistAtlas{};
+        RenderGraph::Resource ShadowAtlas{};
+        RenderGraph::Resource LocalShadowAtlas{};
+        bool HasCascadeAtlas = false;
+        bool HasLocalAtlas = false;
+        DDGIGraphBindingInputs GraphBindings{};
+        DDGICaptureRecordInputs CaptureInputs{};
+        uint32_t* DrawCount = nullptr;
+        uint32_t* DispatchCount = nullptr;
+    };
+
+    class DDGIPass final : public IRenderPass {
+    public:
+        DDGIPass() = default;
+        ~DDGIPass() override { Shutdown(); }
+
+        DDGIPass(const DDGIPass&) = delete;
+        DDGIPass& operator=(const DDGIPass&) = delete;
+
+        bool Init(const RHI::RHIDevice& device);
+        void Shutdown();
+
+        bool IsInitialized() const {
+            return m_Initialized && m_PipelineLayout.IsValid() &&
+                   m_SeedPipeline != nullptr && m_IrradiancePipeline != nullptr && m_DistancePipeline != nullptr &&
+                   m_ConstantBuffer.IsValid() && m_DisabledConstantBuffer.IsValid();
+        }
+        bool EnsureScratchTargets();
+
+        const RHI::RHITexture& GetCaptureColor() const { return m_CaptureColor; }
+        const RHI::RHITexture& GetCaptureDepth() const { return m_CaptureDepth; }
+        RHI::RHIBuffer& GetConstantBuffer() { return m_ConstantBuffer; }
+        const RHI::RHIBuffer& GetConstantBuffer() const { return m_ConstantBuffer; }
+        const RHI::RHIBuffer& GetDisabledConstantBuffer() const { return m_DisabledConstantBuffer; }
+
+        const char* GetName() const override { return "DDGIPass"; }
+        void SetFrameInputs(const DDGIFrameBinding& binding) { m_Frame = binding; }
+        RenderPassResult Configure(const RenderPassContext& context) override;
+        void Declare(RenderGraph& graph) override;
+        RenderPassResult Prepare(const RenderPassContext& context) override;
+        RenderPassResult Record(const RenderPassContext& context) override;
+        void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        bool BuildPlan(
             ViewContext& viewCtx,
             const RenderWorld& world,
             const DDGIHistoryFrame& previous,
@@ -97,28 +182,48 @@ namespace Axle::Passes {
             bool hasCascadeAtlas,
             bool hasLocalAtlas);
 
-        static bool PrepareGraphBindings(
-            RHISceneRenderer& renderer,
+        bool PrepareGraphBindings(
             RenderGraph& graph,
             const DDGIPlan& plan,
-            RHI::RHITexture* irradAtlas,
-            RHI::RHITexture* distAtlas,
-            nri::DescriptorSet* captureOcclusionSet,
-            bool hasSkybox);
+            const DDGIGraphBindingInputs& inputs);
 
-        static bool RecordCapture(
-            RHISceneRenderer& renderer,
+        bool RecordCapture(
+            RHI::RHICommandBuffer& commands,
             const DDGIPlan& plan,
+            const DDGICaptureRecordInputs& inputs,
             const PassRecordOps& ops,
-            nri::Pipeline* skyboxPipeline,
-            nri::DescriptorSet* captureOcclusionSet,
             uint32_t& outDrawCount);
 
-        static bool RecordSeedAndUpdate(
-            RHISceneRenderer& renderer,
+        bool RecordSeedAndUpdate(
+            RHI::RHICommandBuffer& commands,
             const DDGIPlan& plan,
             const PassRecordOps& ops,
             uint32_t& outDispatchCount);
-    };
 
-} // namespace Axle::Passes
+    private:
+        bool CompileShaders(const RHI::RHIDevice& device);
+        bool CreatePipelineLayout();
+        bool CreatePipelines();
+        bool EnsureDescriptorSets(nri::Descriptor* irradUAV, nri::Descriptor* distUAV);
+
+        RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_SeedPipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_IrradiancePipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_DistancePipeline;
+        RHI::RHITexture m_CaptureColor;
+        RHI::RHITexture m_CaptureDepth;
+        RHI::RHIBuffer m_ConstantBuffer;
+        RHI::RHIBuffer m_DisabledConstantBuffer;
+        RHI::RHIShaderBytecode m_SeedShader;
+        RHI::RHIShaderBytecode m_UpdateIrradianceShader;
+        RHI::RHIShaderBytecode m_UpdateDistanceShader;
+        RHI::RHISampler m_Sampler;
+        RHI::RHIDescriptorPool m_DescriptorPool;
+        nri::DescriptorSet* m_TextureSet = nullptr;
+        nri::DescriptorSet* m_StorageSet = nullptr;
+        bool m_Initialized = false;
+
+        std::optional<DDGIFrameBinding> m_Frame;
+        StandalonePassOpState m_StandaloneOps;
+    };
+}

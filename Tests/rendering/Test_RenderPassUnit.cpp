@@ -4,6 +4,10 @@
 #include "../../Engine/Scene/src/Passes/PlanarReflectionPass.hpp"
 #include "../../Engine/Scene/src/Passes/ReflectionCapturePass.hpp"
 #include "../../Engine/Scene/src/Passes/ScreenSpaceReflectionPass.hpp"
+#include "../../Engine/Scene/src/Passes/SubsurfaceScatteringPass.hpp"
+#include "../../Engine/Scene/src/Passes/FroxelFogPass.hpp"
+#include "../../Engine/Scene/src/Passes/DDGIPass.hpp"
+#include "../../Engine/Scene/src/Passes/PostProcessPass.hpp"
 #include <Axle/RenderPass.hpp>
 #include <algorithm>
 #include <fstream>
@@ -193,8 +197,55 @@ bool RunRenderPassUnitTests() {
             headerText.find("friend class Passes::GTAOPass;") == std::string::npos &&
             headerText.find("friend class Passes::ScreenSpaceReflectionPass;") == std::string::npos &&
             headerText.find("friend class Passes::PlanarReflectionPass;") == std::string::npos &&
-            headerText.find("friend class Passes::ReflectionCapturePass;") == std::string::npos,
-            "U11-B1: RHISceneRenderer declares zero friend-class grants for Group-1 passes");
+            headerText.find("friend class Passes::ReflectionCapturePass;") == std::string::npos &&
+            headerText.find("friend class Passes::SubsurfaceScatteringPass;") == std::string::npos &&
+            headerText.find("friend class Passes::FroxelFogPass;") == std::string::npos &&
+            headerText.find("friend class Passes::DDGIPass;") == std::string::npos &&
+            headerText.find("friend class Passes::PostProcessPass;") == std::string::npos &&
+            headerText.find("friend class ") == std::string::npos,
+            "U11-B2: RHISceneRenderer declares zero friend-class grants for passes");
+#endif
+    }
+
+    // U11-B2: Group-2 stateful pass contracts & removal of per-frame TAA pool re-initialization.
+    static_assert(std::is_base_of_v<IRenderPass, Passes::SubsurfaceScatteringPass>,
+                  "SubsurfaceScatteringPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::FroxelFogPass>,
+                  "FroxelFogPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::DDGIPass>,
+                  "DDGIPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::PostProcessPass>,
+                  "PostProcessPass implements IRenderPass");
+    {
+        RenderPassScheduler group2Scheduler;
+        RenderGraph group2Graph;
+        RenderPassContext group2Ctx;
+        group2Ctx.Graph = &group2Graph;
+        group2Ctx.Capabilities = {true, true, true, false, false};
+        auto* sssPtr = new Passes::SubsurfaceScatteringPass();
+        auto* fogPtr = new Passes::FroxelFogPass();
+        auto* ddgiPtr = new Passes::DDGIPass();
+        auto* postPtr = new Passes::PostProcessPass();
+        RENDER_CHECK(!sssPtr->IsInitialized() && !fogPtr->IsInitialized() &&
+                     !ddgiPtr->IsInitialized() && !postPtr->IsInitialized(),
+                     "Group-2 passes report uninitialized prior to Init()");
+        group2Scheduler.Add(std::unique_ptr<IRenderPass>(sssPtr));
+        group2Scheduler.Add(std::unique_ptr<IRenderPass>(fogPtr));
+        group2Scheduler.Add(std::unique_ptr<IRenderPass>(ddgiPtr));
+        group2Scheduler.Add(std::unique_ptr<IRenderPass>(postPtr));
+        const RenderPassResult uninitRes = group2Scheduler.Execute(group2Ctx);
+        RENDER_CHECK(!uninitRes && uninitRes.Status == RenderPassStatus::Failed,
+                     "U11-B2: Uninitialized Group-2 pass fails cleanly inside scheduler");
+
+#ifdef AXLE_SCENE_RENDERER_HEADER_PATH
+        const std::filesystem::path passesSrcPath =
+            std::filesystem::path(AXLE_SCENE_RENDERER_HEADER_PATH)
+                .parent_path().parent_path().parent_path() / "src" / "RHISceneRendererPasses.cpp";
+        std::ifstream passesIn(passesSrcPath);
+        RENDER_CHECK(passesIn.is_open(), "U11-B2 locates RHISceneRendererPasses.cpp for static audit");
+        std::string passesText((std::istreambuf_iterator<char>(passesIn)), std::istreambuf_iterator<char>());
+        RENDER_CHECK(passesText.find("m_TAADescriptorPool.Init") == std::string::npos,
+                     "U11-B2 removes per-frame m_TAADescriptorPool.Init re-initialization");
 #endif
     }
 

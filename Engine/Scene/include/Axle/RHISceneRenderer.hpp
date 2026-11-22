@@ -126,10 +126,6 @@ namespace Axle {
     };
 
     class RHISceneRenderer {
-        friend class Passes::FroxelFogPass;
-        friend class Passes::PostProcessPass;
-        friend class Passes::DDGIPass;
-        friend class Passes::SubsurfaceScatteringPass;
     public:
         RHISceneRenderer();
         ~RHISceneRenderer();
@@ -239,9 +235,9 @@ namespace Axle {
         nri::DescriptorSet* GetDefaultDescriptorSet() const { return m_DefaultDescriptorSet; }
         nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const { return m_ForwardFogFallbackDescriptorSet; }
         const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
-        const RHI::RHIBuffer& GetDisabledDDGIConstantBuffer() const { return m_DisabledDDGIConstantBuffer; }
-        const RHI::RHITexture& GetDDGICaptureColor() const { return m_DDGICaptureColor; }
-        const RHI::RHITexture& GetDDGICaptureDepth() const { return m_DDGICaptureDepth; }
+        const RHI::RHIBuffer& GetDisabledDDGIConstantBuffer() const;
+        const RHI::RHITexture& GetDDGICaptureColor() const;
+        const RHI::RHITexture& GetDDGICaptureDepth() const;
         RHI::RHIMultiLightBuffer& GetLightBuffer() { return m_LightBuffer; }
         const RHI::RHIMultiLightBuffer& GetLightBuffer() const { return m_LightBuffer; }
 
@@ -368,11 +364,11 @@ namespace Axle {
                                const RHIToneMappingConstants& constants, RHI::RHIBuffer* frameConstants = nullptr,
                                nri::Descriptor* exposureSRV = nullptr);
 
-        nri::Pipeline* GetToneMappingPipeline() const { return m_ToneMappingPipelineSDR; }
-        nri::Pipeline* GetHDRToneMappingPipeline() const { return m_ToneMappingPipelineHDR; }
+        nri::Pipeline* GetToneMappingPipeline() const;
+        nri::Pipeline* GetHDRToneMappingPipeline() const;
         nri::Pipeline* GetOrCreateToneMappingPipeline(nri::Format colorFormat);
-        RHI::RHIPipelineLayout& GetToneMappingPipelineLayout() { return m_ToneMappingPipelineLayout; }
-        RHI::RHIBuffer& GetToneMappingConstantBuffer() { return m_ToneMappingConstantBuffer; }
+        RHI::RHIPipelineLayout& GetToneMappingPipelineLayout();
+        RHI::RHIBuffer& GetToneMappingConstantBuffer();
         RHI::RHITexture* GetIntermediateHDRTarget() const { return GetActiveTarget(RHI::RHIViewTarget::HDR); }
 
         // Fast Approximate Anti-Aliasing (FXAA 3.11 Quality) Post-Processing Pass
@@ -395,11 +391,11 @@ namespace Axle {
                         const RHIFXAAConstants& constants,
                         nri::Descriptor* depthSRV = nullptr, RHI::RHIBuffer* frameConstants = nullptr);
 
-        nri::Pipeline* GetFXAAPipeline() const { return m_FXAAPipelineSDR; }
-        nri::Pipeline* GetHDRFXAAPipeline() const { return m_FXAAPipelineHDR; }
+        nri::Pipeline* GetFXAAPipeline() const;
+        nri::Pipeline* GetHDRFXAAPipeline() const;
         nri::Pipeline* GetOrCreateFXAAPipeline(nri::Format colorFormat);
-        RHI::RHIPipelineLayout& GetFXAAPipelineLayout() { return m_FXAAPipelineLayout; }
-        RHI::RHIBuffer& GetFXAAConstantBuffer() { return m_FXAAConstantBuffer; }
+        RHI::RHIPipelineLayout& GetFXAAPipelineLayout();
+        RHI::RHIBuffer& GetFXAAConstantBuffer();
 
         // Hardware MSAA & Intermediate AA targets
         RHI::RHITexture* GetMSAAColorTarget() const { return GetActiveTarget(RHI::RHIViewTarget::MSAAColor); }
@@ -413,28 +409,12 @@ namespace Axle {
         RHI::RHITexture* GetSubsurfaceControlTarget() const { return GetActiveTarget(RHI::RHIViewTarget::SubsurfaceControl); }
         RHI::RHITexture* GetSubsurfaceTempTarget() const { return GetActiveTarget(RHI::RHIViewTarget::SubsurfaceTemp); }
 
-        // Screen-Space Separable Subsurface Scattering (M15-U9-04, U9-05)
-        bool CompileSSSShaders(RHI::RHIDevice& device);
-        bool CreateSSSPipelineLayout(RHI::RHIDevice& device);
-        bool CreateSSSPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateSSSPipeline(const RHI::RHIShaderBytecode& pixelShader, nri::Format colorFormat);
         RHI::RHITexture* GetHiZTarget(uint32_t level) const {
             auto targets = m_ActiveViewTargets.lock(); return targets ? targets->GetHiZ(level) : nullptr;
         }
         RHI::RHITexture* GetHistoryTarget(size_t slot) const { return GetActiveTarget(slot ? RHI::RHIViewTarget::History1 : RHI::RHIViewTarget::History0); }
         uint8_t GetCurrentMSAASamples() const { return m_CurrentMSAASamples; }
 
-        // Physically Based Pyramid / Kawase Bloom Pass
-        bool CompileBloomShaders(RHI::RHIDevice& device);
-        bool CreateBloomPipelineLayout(RHI::RHIDevice& device);
-        bool CreateBloomPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateBloomApplyPipeline(nri::Format colorFormat);
-        bool CompileAutoExposureShaders(RHI::RHIDevice& device);
-        bool CreateAutoExposurePipelineLayout(RHI::RHIDevice& device);
-        bool CreateAutoExposurePipeline(RHI::RHIDevice& device);
-        bool CompileDDGIShaders(RHI::RHIDevice& device);
-        bool CreateDDGIPipelineLayout(RHI::RHIDevice& device);
-        bool CreateDDGIPipeline(RHI::RHIDevice& device);
         nri::Pipeline* GetOrCreateDDGICapturePipeline();
 
         // Screen-Space Motion Vectors Pass (M15-U8-C)
@@ -443,12 +423,6 @@ namespace Axle {
         bool CreateVelocityPipeline(RHI::RHIDevice& device);
         nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat, Axle::CullMode cull, bool reverseWinding);
         nri::Pipeline* GetOrCreateReactiveMeshPipeline(nri::Format depthFormat, Axle::CullMode cull, bool reverseWinding);
-
-        // Temporal Anti-Aliasing (TAA) Pass
-        bool CompileTAAShaders(RHI::RHIDevice& device);
-        bool CreateTAAPipelineLayout(RHI::RHIDevice& device);
-        bool CreateTAAPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateTAAPipeline(nri::Format colorFormat);
 
         // GPU Instanced Particle VFX Renderer
         RHIParticleRenderer* GetParticleRenderer() const { return m_ParticleRenderer.get(); }
@@ -555,14 +529,6 @@ namespace Axle {
         bool CreateSkyboxPipelineLayout(RHI::RHIDevice& device);
         bool CreateSkyboxPipeline(RHI::RHIDevice& device);
 
-        bool CompileToneMappingShaders(RHI::RHIDevice& device);
-        bool CreateToneMappingPipelineLayout(RHI::RHIDevice& device);
-        bool CreateToneMappingPipeline(RHI::RHIDevice& device);
-
-        bool CompileFXAAShaders(RHI::RHIDevice& device);
-        bool CreateFXAAPipelineLayout(RHI::RHIDevice& device);
-        bool CreateFXAAPipeline(RHI::RHIDevice& device);
-
         bool SynchronizePlanarCaptureCacheState(const RenderWorld& world);
         bool PublishPlanarScratchCopy(RHI::RHITexture& srcColor, RHI::RHITexture& dstColor, std::string* outDiagnostic);
         void SchedulePlanarReflectionCaptures(
@@ -570,11 +536,6 @@ namespace Axle {
             const PerspectiveCamera& mainCamera,
             const SceneRenderSettings& requestedSettings,
             RHI::RHIViewTargets* viewTargets);
-
-        bool CompileFogShaders(RHI::RHIDevice& device);
-        bool CreateFogPipelineLayout(RHI::RHIDevice& device);
-        bool CreateFogPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateFogApplyPipeline(nri::Format colorFormat);
 
         bool CompileCubemapPrefilterShaders(RHI::RHIDevice& device);
         bool CreateCubemapPrefilterPipelineLayout(RHI::RHIDevice& device);
@@ -698,46 +659,16 @@ namespace Axle {
         RHI::RHIShaderBytecode m_SkyboxPixelShader;
         SkyboxComponent m_SkyboxParams;
 
-        // Tone Mapping Post-Processing Resources
-        RHI::RHIPipelineLayout m_ToneMappingPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_ToneMappingPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_ToneMappingPipelineHDR;
-        RHI::RHIBuffer m_ToneMappingConstantBuffer;
-        RHI::RHIShaderBytecode m_ToneMappingVertexShader;
-        RHI::RHIShaderBytecode m_ToneMappingPixelShader;
-        RHI::RHISampler m_ToneMappingSampler;
-        RHI::RHIDescriptorPool m_ToneMappingDescriptorPool;
-        nri::DescriptorSet* m_ToneMappingDescriptorSet = nullptr;
-
-        // Fast Approximate Anti-Aliasing (FXAA) Resources
-        RHI::RHIPipelineLayout m_FXAAPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_FXAAPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_FXAAPipelineHDR;
-        RHI::RHIBuffer m_FXAAConstantBuffer;
-        RHI::RHIShaderBytecode m_FXAAVertexShader;
-        RHI::RHIShaderBytecode m_FXAAPixelShader;
-        RHI::RHISampler m_FXAASampler;
-        RHI::RHIDescriptorPool m_FXAADescriptorPool;
-        nri::DescriptorSet* m_FXAADescriptorSet = nullptr;
-
-        // Stateful Secondary Render Passes (M15-U11-B1 Group 1)
+        // Stateful Secondary Render Passes (M15-U11-B1 Group 1 & M15-U11-B2 Group 2)
         std::unique_ptr<Passes::GTAOPass> m_GTAOPass;
         std::unique_ptr<Passes::HiZGenerationPass> m_HiZPass;
         std::unique_ptr<Passes::ScreenSpaceReflectionPass> m_SSRPass;
         std::unique_ptr<Passes::PlanarReflectionPass> m_PlanarReflectionPass;
         std::unique_ptr<Passes::ReflectionCapturePass> m_ReflectionCapturePass;
-
-        // Screen-Space Separable Subsurface Scattering Resources
-        RHI::RHIPipelineLayout m_SSSPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_SSSBlurHPipeline;
-        RHI::RHIShaderBytecode m_SSSVertexShader;
-        RHI::RHIShaderBytecode m_SSSBlurHPixelShader;
-        RHI::RHIShaderBytecode m_SSSBlurVPixelShader;
-        RHI::RHISampler m_SSSLinearSampler;
-        RHI::RHISampler m_SSSPointSampler;
-        RHI::RHIDescriptorPool m_SSSDescriptorPool;
-        nri::DescriptorSet* m_SSSBlurHDescriptorSet = nullptr;
-        nri::DescriptorSet* m_SSSBlurVDescriptorSet = nullptr;
+        std::unique_ptr<Passes::SubsurfaceScatteringPass> m_SubsurfaceScatteringPass;
+        std::unique_ptr<Passes::FroxelFogPass> m_FroxelFogPass;
+        std::unique_ptr<Passes::DDGIPass> m_DDGIPass;
+        std::unique_ptr<Passes::PostProcessPass> m_PostProcessPass;
 
         // Reflection Probes Resources (pass-local SSR state moved to ScreenSpaceReflectionPass)
         std::unordered_map<std::string, std::unique_ptr<RHIEnvironment>> m_ReflectionProbeEnvironments;
@@ -914,91 +845,12 @@ namespace Axle {
         uint64_t m_NextPlanarGenerationID = 1;
 
         // Volumetric Fog & Atmospheric Media Resources (3D Froxel U6-B / U6-C)
-        bool EnsureFogDescriptorSets();
-        RHI::RHIPipelineLayout m_FogInjectPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_FogInjectPipeline;
-        RHI::RHIPipelineLayout m_FogReprojectPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_FogReprojectPipeline;
-        RHI::RHIPipelineLayout m_FogIntegratePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_FogIntegratePipeline;
-        RHI::RHIPipelineLayout m_FogApplyPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_FogApplyPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_FogApplyPipelineHDR;
-        RHI::RHIShaderBytecode m_FogInjectShader;
-        RHI::RHIShaderBytecode m_FogReprojectShader;
-        RHI::RHIShaderBytecode m_FogIntegrateShader;
-        RHI::RHIShaderBytecode m_FogApplyVertexShader;
-        RHI::RHIShaderBytecode m_FogApplyPixelShader;
-        RHI::RHISampler m_FogSampler;
-        RHI::RHISampler m_FogShadowSampler;
-        RHI::RHIDescriptorPool m_FogDescriptorPool;
-        nri::DescriptorSet* m_FogInjectTextureSet = nullptr;
-        nri::DescriptorSet* m_FogInjectStorageSet = nullptr;
-        nri::DescriptorSet* m_FogReprojectTextureSet = nullptr;
-        nri::DescriptorSet* m_FogReprojectStorageSet = nullptr;
-        nri::DescriptorSet* m_FogIntegrateTextureSet = nullptr;
-        nri::DescriptorSet* m_FogIntegrateStorageSet = nullptr;
-        nri::DescriptorSet* m_FogApplyDescriptorSet = nullptr;
         std::vector<nri::DescriptorSet*> m_ForwardFogSets;
         nri::DescriptorSet* m_ForwardFogFallbackDescriptorSet = nullptr;
         RHI::RHIBuffer m_DisabledFogConstantBuffer;
 
-        // Physically Based Bloom Resources
-        RHI::RHIPipelineLayout m_BloomComputePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_BloomComputePipeline;
-        RHI::RHIPipelineLayout m_BloomApplyPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_BloomUpsamplePipelineHDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_BloomApplyPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_BloomApplyPipelineHDR;
-        RHI::RHIBuffer m_BloomConstantBuffer;
-        RHI::RHIShaderBytecode m_BloomComputeShader;
-        RHI::RHIShaderBytecode m_BloomApplyVertexShader;
-        RHI::RHIShaderBytecode m_BloomUpsamplePixelShader;
-        RHI::RHIShaderBytecode m_BloomApplyPixelShader;
-        RHI::RHISampler m_BloomSampler;
-        RHI::RHIDescriptorPool m_BloomDescriptorPool;
-        nri::DescriptorSet* m_BloomComputeTextureSet = nullptr;
-        nri::DescriptorSet* m_BloomComputeStorageSet = nullptr;
-        std::array<nri::DescriptorSet*, 11> m_BloomComputeTextureSets{};
-        std::array<nri::DescriptorSet*, 11> m_BloomComputeStorageSets{};
-        std::array<nri::DescriptorSet*, 5> m_BloomUpsampleDescriptorSets{};
-        nri::DescriptorSet* m_BloomApplyDescriptorSet = nullptr;
-
-        // Histogram-based auto exposure resources
-        RHI::RHIPipelineLayout m_AutoExposureHistPipelineLayout;
-        RHI::RHIPipelineLayout m_AutoExposurePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_AutoExposureClearPipeline;
-        RHI::RHIResourceRef<nri::Pipeline> m_AutoExposureHistogramPipeline;
-        RHI::RHIResourceRef<nri::Pipeline> m_AutoExposurePipeline;
-        RHI::RHIBuffer m_AutoExposureConstantBuffer;
-        RHI::RHITexture m_AutoExposureHistogram;
-        RHI::RHIShaderBytecode m_AutoExposureClearShader;
-        RHI::RHIShaderBytecode m_AutoExposureHistogramShader;
-        RHI::RHIShaderBytecode m_AutoExposureComputeShader;
-        RHI::RHISampler m_AutoExposureSampler;
-        RHI::RHIDescriptorPool m_AutoExposureDescriptorPool;
-        nri::DescriptorSet* m_AutoExposureHistTextureSet = nullptr;
-        nri::DescriptorSet* m_AutoExposureHistStorageSet = nullptr;
-        nri::DescriptorSet* m_AutoExposureTextureSet = nullptr;
-        nri::DescriptorSet* m_AutoExposureStorageSet = nullptr;
-
-        // Bounded DDGI irradiance + distance moment capture and compute update resources (M15 U7)
-        RHI::RHIPipelineLayout m_DDGIPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_DDGISeedPipeline;
-        RHI::RHIResourceRef<nri::Pipeline> m_DDGIIrradiancePipeline;
-        RHI::RHIResourceRef<nri::Pipeline> m_DDGIDistancePipeline;
+        // Bounded DDGI forward capture pipeline & occlusion binding
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
-        RHI::RHITexture m_DDGICaptureColor;
-        RHI::RHITexture m_DDGICaptureDepth;
-        RHI::RHIBuffer m_DDGIConstantBuffer;
-        RHI::RHIBuffer m_DisabledDDGIConstantBuffer;
-        RHI::RHIShaderBytecode m_DDGISeedShader;
-        RHI::RHIShaderBytecode m_DDGIUpdateIrradianceShader;
-        RHI::RHIShaderBytecode m_DDGIUpdateDistanceShader;
-        RHI::RHISampler m_DDGISampler;
-        RHI::RHIDescriptorPool m_DDGIDescriptorPool;
-        nri::DescriptorSet* m_DDGITextureSet = nullptr;
-        nri::DescriptorSet* m_DDGIStorageSet = nullptr;
         nri::DescriptorSet* m_DDGICaptureOcclusionSet = nullptr;
 
         // Motion Vectors (Velocity) Pass Resources
@@ -1012,19 +864,7 @@ namespace Axle {
         RHI::RHIShaderBytecode m_ReactiveMeshPixelShader;
         RHI::RHIBuffer m_DefaultVelocityMaterialBuffer;
         RHI::RHIBuffer m_DefaultReactiveMaterialBuffer;
-        nri::Texture* m_TAADepthSource = nullptr;
 
-        // Temporal Anti-Aliasing (TAA) Resources
-        RHI::RHIPipelineLayout m_TAAPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_TAAPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_TAAPipelineHDR;
-        RHI::RHIBuffer m_TAAConstantBuffer;
-        RHI::RHIShaderBytecode m_TAAVertexShader;
-        RHI::RHIShaderBytecode m_TAAPixelShader;
-        RHI::RHISampler m_TAALinearSampler;
-        RHI::RHISampler m_TAAPointSampler;
-        RHI::RHIDescriptorPool m_TAADescriptorPool;
-        nri::DescriptorSet* m_TAADescriptorSet = nullptr;
         static constexpr uint32_t MaxGPUTimestampQueries = 128;
         struct GPUTimestampSlot {
             nri::QueryPool* Pool = nullptr;

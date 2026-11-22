@@ -6,6 +6,9 @@
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/PlanarReflectionPass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
+#include "Passes/FroxelFogPass.hpp"
+#include "Passes/DDGIPass.hpp"
+#include "Passes/PostProcessPass.hpp"
 #include "Passes/PassShaderUtils.hpp"
 #include <Axle/Path.hpp>
 #include <Axle/RenderGraph.hpp>
@@ -90,7 +93,11 @@ namespace Axle {
         return Passes::FindSceneShaderPath(shaderFileName);
     }
 
-    RHISceneRenderer::RHISceneRenderer() = default;
+    RHISceneRenderer::RHISceneRenderer()
+        : m_SubsurfaceScatteringPass(std::make_unique<Passes::SubsurfaceScatteringPass>()),
+          m_FroxelFogPass(std::make_unique<Passes::FroxelFogPass>()),
+          m_DDGIPass(std::make_unique<Passes::DDGIPass>()),
+          m_PostProcessPass(std::make_unique<Passes::PostProcessPass>()) {}
 
     RHISceneRenderer::~RHISceneRenderer() {
         Shutdown();
@@ -262,15 +269,6 @@ namespace Axle {
             const RHIVolumetricFogConstants disabledFog{};
             if (!m_DisabledFogConstantBuffer.UpdateData(&disabledFog, sizeof(disabledFog))) return false;
         }
-        if (!m_DisabledDDGIConstantBuffer.Init(RHIBufferDesc::Constant(
-                sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DisabledDDGIConstantsBuffer"))) {
-            return false;
-        }
-        {
-            const RHIDDGIConstants disabledDDGI{};
-            if (!m_DisabledDDGIConstantBuffer.UpdateData(&disabledDDGI, sizeof(disabledDDGI))) return false;
-        }
-
         RHIDescriptorPoolDesc customPool;
         customPool.MaxDescriptorSets=4096; customPool.MaxConstantBuffers=16384;
         customPool.MaxTextures=16384; customPool.MaxSamplers=1024;
@@ -303,60 +301,6 @@ namespace Axle {
         m_SkyboxDescriptorSet=m_DescriptorPool.AllocateDescriptorSet(m_SkyboxPipelineLayout,0);
         if (!m_SkyboxDescriptorSet || !m_DescriptorPool.UpdateTexture(m_SkyboxDescriptorSet,0,0,RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV())) return false;
         if (!m_SkyboxConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHISkyboxConstants), RHIMemoryLocation::HostUpload, "SkyboxConstantsBuffer"))) return false;
-
-        // Initialize Film-Grade Tone Mapping Post-Processing Pipeline & Resources
-        if (!CompileToneMappingShaders(device) || !CreateToneMappingPipelineLayout(device)) return false;
-        {
-            if (!CreateToneMappingPipeline(device)) {
-                AXLE_CORE_WARN("RHISceneRenderer: Failed to create Tone Mapping graphics pipeline!");
-                return false;
-            }
-        }
-
-        if (!m_ToneMappingSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Bilinear Clamp Sampler for Tone Mapping.");
-            return false;
-        }
-
-        if (!m_ToneMappingDescriptorPool.Init(RHIDescriptorPoolDesc::Tier2Bindless(64, 16))) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Tone Mapping Descriptor Pool!");
-            return false;
-        } else if (m_ToneMappingPipelineLayout.IsValid()) {
-            m_ToneMappingDescriptorSet = m_ToneMappingDescriptorPool.AllocateDescriptorSet(m_ToneMappingPipelineLayout, 0);
-            if (!m_ToneMappingDescriptorSet) return false;
-            if (m_ToneMappingSampler.IsValid()) {
-                if (!m_ToneMappingDescriptorPool.UpdateSampler(m_ToneMappingDescriptorSet, 1, 0, m_ToneMappingSampler.GetNative())) return false;
-            }
-        }
-
-        if (!m_ToneMappingConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIToneMappingConstants), RHIMemoryLocation::HostUpload, "ToneMappingConstantsBuffer"))) return false;
-
-        // Initialize Fast Approximate Anti-Aliasing (FXAA 3.11 Quality) Pipeline & Resources
-        if (!CompileFXAAShaders(device) || !CreateFXAAPipelineLayout(device)) return false;
-        {
-            if (!CreateFXAAPipeline(device)) {
-                AXLE_CORE_WARN("RHISceneRenderer: Failed to create FXAA graphics pipeline!");
-                return false;
-            }
-        }
-
-        if (!m_FXAASampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Bilinear Clamp Sampler for FXAA.");
-            return false;
-        }
-
-        if (!m_FXAADescriptorPool.Init(RHIDescriptorPoolDesc::Tier2Bindless(64, 16))) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize FXAA Descriptor Pool!");
-            return false;
-        } else if (m_FXAAPipelineLayout.IsValid()) {
-            m_FXAADescriptorSet = m_FXAADescriptorPool.AllocateDescriptorSet(m_FXAAPipelineLayout, 0);
-            if (!m_FXAADescriptorSet) return false;
-            if (m_FXAASampler.IsValid()) {
-                if (!m_FXAADescriptorPool.UpdateSampler(m_FXAADescriptorSet, 2, 0, m_FXAASampler.GetNative())) return false;
-            }
-        }
-
-        if (!m_FXAAConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIFXAAConstants), RHIMemoryLocation::HostUpload, "FXAAConstantsBuffer"))) return false;
 
         // Initialize Ground Truth Ambient Occlusion (GTAO) & Contact Shadows Pass
         m_GTAOPass = std::make_unique<Passes::GTAOPass>();
@@ -414,97 +358,20 @@ namespace Axle {
             }
         }
 
-        // Initialize Volumetric Fog & Atmospheric Participating Media Resources
-        if (m_CascadedShadows.IsSupported() && m_LocalShadows.IsSupported()) {
-            ScopedRHIOperation operation("FogShadowSampler");
-            if (!m_FogShadowSampler.Init(RHISamplerDesc::ShadowPCF())) {
-                AXLE_CORE_WARN("RHISceneRenderer: Froxel fog shadow sampling is unavailable");
-            }
-        }
-        if (!CompileFogShaders(device) || !CreateFogPipelineLayout(device) || !CreateFogPipeline(device) ||
-            !m_FogSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
+        // Initialize Stateful Group-2 Secondary & Post-Processing Passes (U11-B2)
+        if (!m_PostProcessPass) m_PostProcessPass = std::make_unique<Passes::PostProcessPass>();
+        if (!m_PostProcessPass->Init(device)) return false;
+
+        if (!m_FroxelFogPass) m_FroxelFogPass = std::make_unique<Passes::FroxelFogPass>();
+        if (!m_FroxelFogPass->Init(device)) {
             AXLE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
         }
 
+        if (!m_DDGIPass) m_DDGIPass = std::make_unique<Passes::DDGIPass>();
+        if (!m_DDGIPass->Init(device)) return false;
 
-        // Initialize Physically Based Pyramid / Kawase Bloom Resources
-        if (!CompileBloomShaders(device) || !CreateBloomPipelineLayout(device) || !CreateBloomPipeline(device)) return false;
-
-        if (!m_BloomSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Linear Clamp Sampler for Bloom.");
-            return false;
-        }
-
-        RHIDescriptorPoolDesc bloomPoolDesc;
-        bloomPoolDesc.MaxDescriptorSets = 40;
-        bloomPoolDesc.MaxTextures = 64;
-        bloomPoolDesc.MaxSamplers = 32;
-        bloomPoolDesc.MaxStorageTextures = 16;
-        bloomPoolDesc.MaxConstantBuffers = 16;
-        if (!m_BloomDescriptorPool.Init(bloomPoolDesc)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Bloom Descriptor Pool!");
-            return false;
-        } else {
-            m_BloomComputeTextureSet = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 0);
-            m_BloomComputeStorageSet = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 1);
-            m_BloomApplyDescriptorSet = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomApplyPipelineLayout, 0);
-            if (!m_BloomComputeTextureSet || !m_BloomComputeStorageSet || !m_BloomApplyDescriptorSet) return false;
-            for (size_t i = 0; i < m_BloomComputeTextureSets.size(); ++i) {
-                m_BloomComputeTextureSets[i] = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 0);
-                m_BloomComputeStorageSets[i] = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 1);
-                if (!m_BloomComputeTextureSets[i] || !m_BloomComputeStorageSets[i]) return false;
-            }
-            for (size_t i = 0; i < m_BloomUpsampleDescriptorSets.size(); ++i) {
-                m_BloomUpsampleDescriptorSets[i] = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomApplyPipelineLayout, 0);
-                if (!m_BloomUpsampleDescriptorSets[i]) return false;
-            }
-            if (m_BloomSampler.IsValid()) {
-                if (!m_BloomDescriptorPool.UpdateSampler(m_BloomComputeTextureSet, 1, 0, m_BloomSampler.GetNative()) ||
-                    !m_BloomDescriptorPool.UpdateSampler(m_BloomApplyDescriptorSet, 2, 0, m_BloomSampler.GetNative())) return false;
-                for (auto* set : m_BloomComputeTextureSets)
-                    if (!m_BloomDescriptorPool.UpdateSampler(set, 1, 0, m_BloomSampler.GetNative())) return false;
-                for (auto* set : m_BloomUpsampleDescriptorSets)
-                    if (!m_BloomDescriptorPool.UpdateSampler(set, 2, 0, m_BloomSampler.GetNative())) return false;
-            }
-        }
-
-        if (!m_BloomConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIBloomConstants), RHIMemoryLocation::HostUpload, "BloomConstantsBuffer"))) return false;
-
-        // Initialize histogram-based auto exposure. The 256-bin R32_UINT histogram
-        // captures every viewport pixel; the reduced 1x1 target feeds ToneMapping.
-        if (!CompileAutoExposureShaders(device) || !CreateAutoExposurePipelineLayout(device) || !CreateAutoExposurePipeline(device)) return false;
-        if (!m_AutoExposureSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) return false;
-        if (!m_AutoExposureHistogram.Init(RHITextureDesc::StorageTexture2D(
-                AutoExposureContract::HistogramBinCount, 1, RHITextureFormat::R32_UINT, "AutoExposureHistogram"))) {
-            return false;
-        }
-        RHIDescriptorPoolDesc exposurePoolDesc;
-        exposurePoolDesc.MaxDescriptorSets = 16;
-        exposurePoolDesc.MaxTextures = 16;
-        exposurePoolDesc.MaxSamplers = 8;
-        exposurePoolDesc.MaxStorageTextures = 16;
-        exposurePoolDesc.MaxConstantBuffers = 8;
-        if (!m_AutoExposureDescriptorPool.Init(exposurePoolDesc)) return false;
-        m_AutoExposureHistTextureSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposureHistPipelineLayout, 0);
-        m_AutoExposureHistStorageSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposureHistPipelineLayout, 1);
-        m_AutoExposureTextureSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposurePipelineLayout, 0);
-        m_AutoExposureStorageSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposurePipelineLayout, 1);
-        if (!m_AutoExposureHistTextureSet || !m_AutoExposureHistStorageSet ||
-            !m_AutoExposureTextureSet || !m_AutoExposureStorageSet) return false;
-        if (!m_AutoExposureDescriptorPool.UpdateSampler(m_AutoExposureHistTextureSet, 1, 0, m_AutoExposureSampler.GetNative())) return false;
-        if (!m_AutoExposureConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIExposureConstants), RHIMemoryLocation::HostUpload, "AutoExposureConstantsBuffer"))) return false;
-
-        if (!CompileDDGIShaders(device) || !CreateDDGIPipelineLayout(device) || !CreateDDGIPipeline(device)) return false;
-        if (!m_DDGISampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) return false;
-        RHIDescriptorPoolDesc ddgiPoolDesc;
-        ddgiPoolDesc.MaxDescriptorSets = 8; ddgiPoolDesc.MaxTextures = 16; ddgiPoolDesc.MaxSamplers = 8;
-        ddgiPoolDesc.MaxStorageTextures = 8; ddgiPoolDesc.MaxConstantBuffers = 8;
-        if (!m_DDGIDescriptorPool.Init(ddgiPoolDesc)) return false;
-        m_DDGITextureSet = m_DDGIDescriptorPool.AllocateDescriptorSet(m_DDGIPipelineLayout, 0);
-        m_DDGIStorageSet = m_DDGIDescriptorPool.AllocateDescriptorSet(m_DDGIPipelineLayout, 1);
-        if (!m_DDGITextureSet || !m_DDGIStorageSet) return false;
-        if (!m_DDGIDescriptorPool.UpdateSampler(m_DDGITextureSet, 1, 0, m_DDGISampler.GetNative())) return false;
-        if (!m_DDGIConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DDGIConstantsBuffer"))) return false;
+        if (!m_SubsurfaceScatteringPass) m_SubsurfaceScatteringPass = std::make_unique<Passes::SubsurfaceScatteringPass>();
+        if (!m_SubsurfaceScatteringPass->Init(device)) return false;
 
         // Initialize Screen-Space Motion Vectors & Reactive Mask Resources
         if (!CompileVelocityShaders(device) || !CreateVelocityPipelineLayout(device) || !CreateVelocityPipeline(device)) return false;
@@ -517,64 +384,6 @@ namespace Axle {
             RHIMaterialConstants defaultReactMat{};
             defaultReactMat.Reserved[3] = glm::vec4(0.85f, 0.5f, 2.0f, 1.0f);
             if (!m_DefaultReactiveMaterialBuffer.UpdateData(&defaultReactMat, sizeof(defaultReactMat))) return false;
-        }
-
-        // Initialize Temporal Anti-Aliasing (TAA) Resources
-        if (!CompileTAAShaders(device) || !CreateTAAPipelineLayout(device) || !CreateTAAPipeline(device)) return false;
-
-        if (!m_TAALinearSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
-            !m_TAAPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize samplers for TAA.");
-            return false;
-        }
-
-        RHIDescriptorPoolDesc taaPoolDesc;
-        taaPoolDesc.DebugName = "TemporalDescriptors";
-        taaPoolDesc.MaxDescriptorSets = 16;
-        taaPoolDesc.MaxTextures = 64;
-        taaPoolDesc.MaxSamplers = 16;
-        taaPoolDesc.MaxConstantBuffers = 16;
-        if (!m_TAADescriptorPool.Init(taaPoolDesc)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize TAA Descriptor Pool!");
-            return false;
-        } else {
-            m_TAADescriptorSet = m_TAADescriptorPool.AllocateDescriptorSet(m_TAAPipelineLayout, 0);
-            if (!m_TAADescriptorSet) return false;
-            if (m_TAALinearSampler.IsValid() && m_TAAPointSampler.IsValid()) {
-                if (!m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 7, 0, m_TAALinearSampler.GetNative()) ||
-                    !m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 8, 0, m_TAAPointSampler.GetNative())) return false;
-            }
-        }
-
-        if (!m_TAAConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHITAAConstants), RHIMemoryLocation::HostUpload, "TAAConstantsBuffer"))) return false;
-
-        // Initialize Screen-Space Separable Subsurface Scattering Resources (M15-U9-04, U9-05)
-        if (!CompileSSSShaders(device) || !CreateSSSPipelineLayout(device) || !CreateSSSPipeline(device)) return false;
-        if (!m_SSSLinearSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
-            !m_SSSPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize samplers for SSS.");
-            return false;
-        }
-        {
-            RHIDescriptorPoolDesc sssPoolDesc;
-            sssPoolDesc.DebugName = "SSSDescriptors";
-            sssPoolDesc.MaxDescriptorSets = 8;
-            sssPoolDesc.MaxTextures = 32;
-            sssPoolDesc.MaxSamplers = 16;
-            sssPoolDesc.MaxConstantBuffers = 8;
-            if (!m_SSSDescriptorPool.Init(sssPoolDesc)) {
-                AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize SSS Descriptor Pool!");
-                return false;
-            }
-            m_SSSBlurHDescriptorSet = m_SSSDescriptorPool.AllocateDescriptorSet(m_SSSPipelineLayout, 0);
-            m_SSSBlurVDescriptorSet = m_SSSDescriptorPool.AllocateDescriptorSet(m_SSSPipelineLayout, 0);
-            if (!m_SSSBlurHDescriptorSet || !m_SSSBlurVDescriptorSet) return false;
-            if (!m_SSSDescriptorPool.UpdateSampler(m_SSSBlurHDescriptorSet, 6, 0, m_SSSLinearSampler.GetNative()) ||
-                !m_SSSDescriptorPool.UpdateSampler(m_SSSBlurHDescriptorSet, 7, 0, m_SSSPointSampler.GetNative()) ||
-                !m_SSSDescriptorPool.UpdateSampler(m_SSSBlurVDescriptorSet, 6, 0, m_SSSLinearSampler.GetNative()) ||
-                !m_SSSDescriptorPool.UpdateSampler(m_SSSBlurVDescriptorSet, 7, 0, m_SSSPointSampler.GetNative())) {
-                return false;
-            }
         }
 
         // Initialize GPU Instanced Particle VFX Renderer
@@ -630,13 +439,9 @@ namespace Axle {
             m_ParticleRenderer.reset();
         }
 
-        m_FXAAPipelineSDR = nullptr;
-        m_FXAAPipelineHDR = nullptr;
-        m_FXAAPipelineLayout.Shutdown();
-        m_FXAAConstantBuffer.Shutdown();
-        m_FXAADescriptorSet = nullptr;
-        m_FXAADescriptorPool.Shutdown();
-        m_FXAASampler.Shutdown();
+        if (m_PostProcessPass) {
+            m_PostProcessPass->Shutdown();
+        }
         m_IntermediateFXAATarget = nullptr;
 
         if (m_GTAOPass) {
@@ -713,113 +518,33 @@ namespace Axle {
         m_CaptureDownsampleComputeShader = {};
         m_CapturePrefilterComputeShader = {};
 
-        m_FogInjectPipeline = nullptr;
-        m_FogReprojectPipeline = nullptr;
-        m_FogIntegratePipeline = nullptr;
-        m_FogApplyPipelineSDR = nullptr;
-        m_FogApplyPipelineHDR = nullptr;
-        m_FogInjectPipelineLayout.Shutdown();
-        m_FogReprojectPipelineLayout.Shutdown();
-        m_FogIntegratePipelineLayout.Shutdown();
-        m_FogApplyPipelineLayout.Shutdown();
-        m_FogInjectShader = {};
-        m_FogReprojectShader = {};
-        m_FogIntegrateShader = {};
-        m_FogApplyVertexShader = {};
-        m_FogApplyPixelShader = {};
-        m_FogInjectTextureSet = nullptr;
-        m_FogInjectStorageSet = nullptr;
-        m_FogReprojectTextureSet = nullptr;
-        m_FogReprojectStorageSet = nullptr;
-        m_FogIntegrateTextureSet = nullptr;
-        m_FogIntegrateStorageSet = nullptr;
-        m_FogApplyDescriptorSet = nullptr;
+        if (m_FroxelFogPass) {
+            m_FroxelFogPass->Shutdown();
+        }
         m_ForwardFogSets.clear();
         m_ForwardFogFallbackDescriptorSet = nullptr;
         m_DisabledFogConstantBuffer.Shutdown();
-        m_DisabledDDGIConstantBuffer.Shutdown();
-        m_FogDescriptorPool.Shutdown();
-        m_FogShadowSampler.Shutdown();
-        m_FogSampler.Shutdown();
 
-        m_BloomComputePipeline = nullptr;
-        m_BloomUpsamplePipelineHDR = nullptr;
-        m_BloomApplyPipelineSDR = nullptr;
-        m_BloomApplyPipelineHDR = nullptr;
-        m_BloomComputePipelineLayout.Shutdown();
-        m_BloomApplyPipelineLayout.Shutdown();
-        m_BloomConstantBuffer.Shutdown();
-        m_BloomComputeTextureSet = nullptr;
-        m_BloomComputeStorageSet = nullptr;
-        m_BloomUpsampleDescriptorSets.fill(nullptr);
-        m_BloomApplyDescriptorSet = nullptr;
-        m_BloomDescriptorPool.Shutdown();
-        m_BloomSampler.Shutdown();
-
-        m_AutoExposureClearPipeline = nullptr;
-        m_AutoExposureHistogramPipeline = nullptr;
-        m_AutoExposurePipeline = nullptr;
-        m_AutoExposureHistPipelineLayout.Shutdown();
-        m_AutoExposurePipelineLayout.Shutdown();
-        m_AutoExposureConstantBuffer.Shutdown();
-        m_AutoExposureHistogram.Shutdown();
-        m_AutoExposureHistTextureSet = nullptr;
-        m_AutoExposureHistStorageSet = nullptr;
-        m_AutoExposureTextureSet = nullptr;
-        m_AutoExposureStorageSet = nullptr;
-        m_AutoExposureDescriptorPool.Shutdown();
-        m_AutoExposureSampler.Shutdown();
-
-        m_DDGISeedPipeline = nullptr;
-        m_DDGIIrradiancePipeline = nullptr;
-        m_DDGIDistancePipeline = nullptr;
+        if (m_DDGIPass) {
+            m_DDGIPass->Shutdown();
+        }
         m_DDGICapturePipeline = nullptr;
-        m_DDGICaptureColor.Shutdown();
-        m_DDGICaptureDepth.Shutdown();
+        m_DDGICaptureOcclusionSet = nullptr;
         m_DDGICaptureDraws.clear();
-        m_DDGIPipelineLayout.Shutdown();
-        m_DDGIConstantBuffer.Shutdown();
-        m_DDGITextureSet = nullptr;
-        m_DDGIStorageSet = nullptr;
-        m_DDGIDescriptorPool.Shutdown();
-        m_DDGISampler.Shutdown();
 
         m_VelocityBgPipeline = nullptr;
         m_VelocityBgPipelineLayout.Shutdown();
         m_VelocityMeshPipelineLayout.Shutdown();
         m_DefaultVelocityMaterialBuffer.Shutdown();
         m_DefaultReactiveMaterialBuffer.Shutdown();
-        m_TAADepthSource = nullptr;
 
-        m_TAAPipelineSDR = nullptr;
-        m_TAAPipelineHDR = nullptr;
-        m_TAAPipelineLayout.Shutdown();
-        m_TAAConstantBuffer.Shutdown();
-        m_TAADescriptorSet = nullptr;
-        m_TAADescriptorPool.Shutdown();
-        m_TAALinearSampler.Shutdown();
-        m_TAAPointSampler.Shutdown();
-        m_SSSBlurHPipeline = nullptr;
-        m_SSSPipelineLayout.Shutdown();
-        m_SSSBlurHDescriptorSet = nullptr;
-        m_SSSBlurVDescriptorSet = nullptr;
-        m_SSSDescriptorPool.Shutdown();
-        m_SSSLinearSampler.Shutdown();
-        m_SSSPointSampler.Shutdown();
-        m_SSSVertexShader = {};
-        m_SSSBlurHPixelShader = {};
-        m_SSSBlurVPixelShader = {};
+        if (m_SubsurfaceScatteringPass) {
+            m_SubsurfaceScatteringPass->Shutdown();
+        }
         m_MSAAColorTarget = nullptr;
         m_MSAADepthTarget = nullptr;
         m_CurrentMSAASamples = 1;
 
-        m_ToneMappingPipelineSDR = nullptr;
-        m_ToneMappingPipelineHDR = nullptr;
-        m_ToneMappingPipelineLayout.Shutdown();
-        m_ToneMappingConstantBuffer.Shutdown();
-        m_ToneMappingDescriptorSet = nullptr;
-        m_ToneMappingDescriptorPool.Shutdown();
-        m_ToneMappingSampler.Shutdown();
         m_IntermediateHDRTarget = nullptr;
         m_ActiveViewTargets.reset();
         for (auto& implicit : m_ImplicitViews) implicit = {};
@@ -1416,256 +1141,6 @@ namespace Axle {
         return m_SkyboxPipeline != nullptr && m_SkyboxPipelineHDR != nullptr;
     }
 
-    bool RHISceneRenderer::CompileToneMappingShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized()) {
-            compiler.Init();
-        }
-
-        std::string shaderSource;
-        auto shaderPath = FindShaderPath("ToneMapping.hlsl");
-
-        if (!shaderPath.empty() && std::filesystem::exists(shaderPath)) {
-            std::ifstream file(shaderPath);
-            if (file.is_open()) {
-                std::stringstream ss;
-                ss << file.rdbuf();
-                shaderSource = ss.str();
-            }
-        }
-
-        if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to locate ToneMapping.hlsl!");
-            return false;
-        }
-
-        RHIShaderCompileDesc vsDesc;
-        vsDesc.Source = shaderSource;
-        vsDesc.SourcePath = PathToUtf8(shaderPath);
-        vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = RHIShaderStage::Vertex;
-        vsDesc.HLSLVersion = "2021";
-        vsDesc.ShaderModel = "6_0";
-        vsDesc.Format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-        vsDesc.Optimization = true;
-
-        auto vsRes = compiler.Compile(vsDesc);
-        if (!vsRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile ToneMapping VS: {0}", vsRes.ErrorMessage);
-            return false;
-        }
-        m_ToneMappingVertexShader = vsRes.Bytecode;
-
-        RHIShaderCompileDesc psDesc = vsDesc;
-        psDesc.EntryPoint = "PSMain";
-        psDesc.Stage = RHIShaderStage::Fragment;
-
-        auto psRes = compiler.Compile(psDesc);
-        if (!psRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile ToneMapping PS: {0}", psRes.ErrorMessage);
-            return false;
-        }
-        m_ToneMappingPixelShader = psRes.Bytecode;
-
-        return true;
-    }
-
-    bool RHISceneRenderer::CreateToneMappingPipelineLayout(RHIDevice& device) {
-        // Root Descriptor [0] b0, space 0: 256-byte ToneMappingConstants
-        nri::RootDescriptorDesc rootDesc = {};
-        rootDesc.registerIndex = 0;
-        rootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        rootDesc.shaderStages = nri::StageBits::ALL;
-
-        // Descriptor Set (space 1):
-        // Range 0: t0 (HDR Texture), t1 (adapted exposure)
-        // Range 1: s0 (Linear/Bilinear Sampler)
-        nri::DescriptorRangeDesc ranges[2] = {};
-        ranges[0].baseRegisterIndex = 0;
-        ranges[0].descriptorNum = 2;
-        ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        ranges[1].baseRegisterIndex = 0;
-        ranges[1].descriptorNum = 1;
-        ranges[1].descriptorType = nri::DescriptorType::SAMPLER;
-        ranges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorSetDesc descSet = {};
-        descSet.registerSpace = 1;
-        descSet.ranges = ranges;
-        descSet.rangeNum = 2;
-
-        nri::PipelineLayoutDesc layoutDesc = {};
-        layoutDesc.rootRegisterSpace = 0;
-        layoutDesc.rootDescriptors = &rootDesc;
-        layoutDesc.rootDescriptorNum = 1;
-        layoutDesc.descriptorSets = &descSet;
-        layoutDesc.descriptorSetNum = 1;
-        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
-        return m_ToneMappingPipelineLayout.Init(layoutDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateToneMappingPipeline(nri::Format colorFormat) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_ToneMappingPipelineLayout;
-        gfxDesc.Shaders = { m_ToneMappingVertexShader, m_ToneMappingPixelShader };
-
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = false;
-
-        gfxDesc.DepthStencil.DepthTestEnable = false;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachmentFormats = { colorFormat };
-
-        // Empty vertex input layout (full-screen triangle generated via SV_VertexID)
-        gfxDesc.VertexInput = RHIVertexInputDesc{};
-
-        auto& cache = RHIPipelineCache::Get();
-        return cache.GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    bool RHISceneRenderer::CreateToneMappingPipeline(RHIDevice& device) {
-        m_ToneMappingPipelineSDR = GetOrCreateToneMappingPipeline(nri::Format::RGBA8_UNORM);
-        m_ToneMappingPipelineHDR = GetOrCreateToneMappingPipeline(nri::Format::RGBA16_SFLOAT);
-        return m_ToneMappingPipelineSDR != nullptr && m_ToneMappingPipelineHDR != nullptr;
-    }
-
-    bool RHISceneRenderer::CompileFXAAShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized()) {
-            compiler.Init();
-        }
-
-        std::string shaderSource;
-        auto shaderPath = FindShaderPath("FXAA.hlsl");
-
-        if (!shaderPath.empty() && std::filesystem::exists(shaderPath)) {
-            std::ifstream file(shaderPath);
-            if (file.is_open()) {
-                std::stringstream ss;
-                ss << file.rdbuf();
-                shaderSource = ss.str();
-            }
-        }
-
-        if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to locate FXAA.hlsl!");
-            return false;
-        }
-
-        RHIShaderCompileDesc vsDesc;
-        vsDesc.Source = shaderSource;
-        vsDesc.SourcePath = PathToUtf8(shaderPath);
-        vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = RHIShaderStage::Vertex;
-        vsDesc.HLSLVersion = "2021";
-        vsDesc.ShaderModel = "6_0";
-        vsDesc.Format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-        vsDesc.Optimization = true;
-
-        auto vsRes = compiler.Compile(vsDesc);
-        if (!vsRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile FXAA VS: {0}", vsRes.ErrorMessage);
-            return false;
-        }
-        m_FXAAVertexShader = vsRes.Bytecode;
-
-        RHIShaderCompileDesc psDesc = vsDesc;
-        psDesc.EntryPoint = "PSMain";
-        psDesc.Stage = RHIShaderStage::Fragment;
-
-        auto psRes = compiler.Compile(psDesc);
-        if (!psRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile FXAA PS: {0}", psRes.ErrorMessage);
-            return false;
-        }
-        m_FXAAPixelShader = psRes.Bytecode;
-
-        return true;
-    }
-
-    bool RHISceneRenderer::CreateFXAAPipelineLayout(RHIDevice& device) {
-        // Root Descriptor [0] b0, space 0: 256-byte RHIFXAAConstants
-        nri::RootDescriptorDesc rootDesc = {};
-        rootDesc.registerIndex = 0;
-        rootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        rootDesc.shaderStages = nri::StageBits::ALL;
-
-        // Descriptor Set (space 1):
-        // Range 0: t0 (Input Texture)
-        // Range 1: t1 (Scene depth for GTAO; white fallback for FXAA)
-        // Range 2: s0 (Linear Sampler)
-        nri::DescriptorRangeDesc ranges[3] = {};
-        ranges[0].baseRegisterIndex = 0;
-        ranges[0].descriptorNum = 1;
-        ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        ranges[1].baseRegisterIndex = 1;
-        ranges[1].descriptorNum = 1;
-        ranges[1].descriptorType = nri::DescriptorType::TEXTURE;
-        ranges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        ranges[2].baseRegisterIndex = 0;
-        ranges[2].descriptorNum = 1;
-        ranges[2].descriptorType = nri::DescriptorType::SAMPLER;
-        ranges[2].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[2].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorSetDesc descSet = {};
-        descSet.registerSpace = 1;
-        descSet.ranges = ranges;
-        descSet.rangeNum = 3;
-
-        nri::PipelineLayoutDesc layoutDesc = {};
-        layoutDesc.rootRegisterSpace = 0;
-        layoutDesc.rootDescriptors = &rootDesc;
-        layoutDesc.rootDescriptorNum = 1;
-        layoutDesc.descriptorSets = &descSet;
-        layoutDesc.descriptorSetNum = 1;
-        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
-        return m_FXAAPipelineLayout.Init(layoutDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateFXAAPipeline(nri::Format colorFormat) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_FXAAPipelineLayout;
-        gfxDesc.Shaders = { m_FXAAVertexShader, m_FXAAPixelShader };
-
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = false;
-
-        gfxDesc.DepthStencil.DepthTestEnable = false;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachmentFormats = { colorFormat };
-
-        // Empty vertex input layout (full-screen triangle generated via SV_VertexID)
-        gfxDesc.VertexInput = RHIVertexInputDesc{};
-
-        auto& cache = RHIPipelineCache::Get();
-        return cache.GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    bool RHISceneRenderer::CreateFXAAPipeline(RHIDevice& device) {
-        m_FXAAPipelineSDR = GetOrCreateFXAAPipeline(nri::Format::RGBA8_UNORM);
-        m_FXAAPipelineHDR = GetOrCreateFXAAPipeline(nri::Format::RGBA16_SFLOAT);
-        return m_FXAAPipelineSDR != nullptr && m_FXAAPipelineHDR != nullptr;
-    }
-
     bool RHISceneRenderer::CompileCubemapPrefilterShaders(RHIDevice& device) {
         auto shaderPath = FindShaderPath("CubemapPrefilter.hlsl");
         if (shaderPath.empty()) return false;
@@ -1927,681 +1402,6 @@ namespace Axle {
         return static_cast<bool>(m_CaptureLastCompletion);
     }
 
-    bool RHISceneRenderer::CompileFogShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        auto shaderPath = FindShaderPath("VolumetricFog.hlsl");
-        if (shaderPath.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to locate VolumetricFog.hlsl!");
-            return false;
-        }
-
-        std::string shaderSource;
-        std::ifstream file(shaderPath);
-        if (file.is_open()) {
-            std::stringstream ss; ss << file.rdbuf(); shaderSource = ss.str();
-        }
-        if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to read VolumetricFog.hlsl!");
-            return false;
-        }
-
-        RHIShaderFormat format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-        auto compileEntry = [&](const char* entryPoint, RHIShaderStage stage, RHI::RHIShaderBytecode& outBytecode) -> bool {
-            RHIShaderCompileDesc desc;
-            desc.Source = shaderSource;
-            desc.SourcePath = PathToUtf8(shaderPath);
-            desc.EntryPoint = entryPoint;
-            desc.Stage = stage;
-            desc.HLSLVersion = "2021";
-            desc.ShaderModel = "6_0";
-            desc.Format = format;
-            desc.Optimization = true;
-            if (!m_FogShadowSampler.IsValid())
-                desc.Macros.push_back({"AXLE_FOG_SHADOWS_DISABLED", "1"});
-            auto res = compiler.Compile(desc);
-            if (!res.Success) {
-                AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile VolumetricFog {0}: {1}", entryPoint, res.ErrorMessage);
-                return false;
-            }
-            outBytecode = res.Bytecode;
-            return true;
-        };
-
-        if (!compileEntry("CSInjectMedia", RHIShaderStage::Compute, m_FogInjectShader) ||
-            !compileEntry("CSIntegrate", RHIShaderStage::Compute, m_FogIntegrateShader) ||
-            !compileEntry("VSMain", RHIShaderStage::Vertex, m_FogApplyVertexShader) ||
-            !compileEntry("PSMain", RHIShaderStage::Fragment, m_FogApplyPixelShader)) return false;
-        compileEntry("CSReproject", RHIShaderStage::Compute, m_FogReprojectShader);
-        return true;
-    }
-
-    bool RHISceneRenderer::CreateFogPipelineLayout(RHIDevice& device) {
-        auto makeRange = [](uint32_t baseRegister, nri::DescriptorType type, nri::StageBits stages) {
-            nri::DescriptorRangeDesc range = {};
-            range.baseRegisterIndex = baseRegister;
-            range.descriptorNum = 1;
-            range.descriptorType = type;
-            range.shaderStages = stages;
-            range.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-            return range;
-        };
-
-        // Shared root descriptor b0, space 0.
-        nri::RootDescriptorDesc compRootDesc = {};
-        compRootDesc.registerIndex = 0;
-        compRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        compRootDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
-
-        // 1. Inject Media Layout:
-        // Root Descriptors (space 0): b0 (FogConstants), b2 (MultiLightBuffer), b4 (CascadeReceiver), b5 (LocalShadowReceiver)
-        auto makeRootCBV = [](uint32_t registerIndex) {
-            nri::RootDescriptorDesc desc = {};
-            desc.registerIndex = registerIndex;
-            desc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-            desc.shaderStages = nri::StageBits::COMPUTE_SHADER;
-            return desc;
-        };
-        nri::RootDescriptorDesc injectRoots[] = {
-            makeRootCBV(0),
-            makeRootCBV(ConstantBufferContract::LightConstantsRegister),
-            makeRootCBV(4),
-            makeRootCBV(5),
-        };
-        // Set 0 (space 1): t4 (CascadeDepth), t5 (LocalShadowDepth), s1 (ShadowSampler)
-        nri::DescriptorRangeDesc injectTexRanges[] = {
-            makeRange(4, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
-            makeRange(5, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
-            makeRange(1, nri::DescriptorType::SAMPLER, nri::StageBits::COMPUTE_SHADER),
-        };
-        // Set 1 (space 2): u0 (FroxelScattering UAV)
-        nri::DescriptorRangeDesc injectStorageRange = makeRange(0, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER);
-        nri::DescriptorSetDesc injectDescSets[2] = {};
-        injectDescSets[0].registerSpace = 1;
-        injectDescSets[0].ranges = injectTexRanges;
-        injectDescSets[0].rangeNum = std::size(injectTexRanges);
-        injectDescSets[1].registerSpace = 2;
-        injectDescSets[1].ranges = &injectStorageRange;
-        injectDescSets[1].rangeNum = 1;
-
-        nri::PipelineLayoutDesc injectLayoutDesc = {};
-        const bool injectShadows = m_FogShadowSampler.IsValid();
-        injectLayoutDesc.rootRegisterSpace = 0;
-        injectLayoutDesc.rootDescriptors = injectRoots;
-        injectLayoutDesc.rootDescriptorNum = injectShadows ? std::size(injectRoots) : 2;
-        injectLayoutDesc.descriptorSets = injectShadows ? injectDescSets : &injectDescSets[1];
-        injectLayoutDesc.descriptorSetNum = injectShadows ? std::size(injectDescSets) : 1;
-        injectLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        if (!m_FogInjectPipelineLayout.Init(injectLayoutDesc)) return false;
-
-        // 2. Integrate Layout:
-        // Set 0 (space 1): t2 (FroxelScattering SRV)
-        // Set 1 (space 2): u0 (FroxelIntegrated UAV)
-        nri::DescriptorRangeDesc integrateTexRange = makeRange(2, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER);
-        nri::DescriptorRangeDesc integrateStorageRange = makeRange(0, nri::DescriptorType::STORAGE_TEXTURE, nri::StageBits::COMPUTE_SHADER);
-        nri::DescriptorSetDesc integrateDescSets[2] = {};
-        integrateDescSets[0].registerSpace = 1;
-        integrateDescSets[0].ranges = &integrateTexRange;
-        integrateDescSets[0].rangeNum = 1;
-        integrateDescSets[1].registerSpace = 2;
-        integrateDescSets[1].ranges = &integrateStorageRange;
-        integrateDescSets[1].rangeNum = 1;
-
-        nri::PipelineLayoutDesc integrateLayoutDesc = {};
-        integrateLayoutDesc.rootRegisterSpace = 0;
-        integrateLayoutDesc.rootDescriptors = &compRootDesc;
-        integrateLayoutDesc.rootDescriptorNum = 1;
-        integrateLayoutDesc.descriptorSets = integrateDescSets;
-        integrateLayoutDesc.descriptorSetNum = 2;
-        integrateLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        if (!m_FogIntegratePipelineLayout.Init(integrateLayoutDesc)) return false;
-
-        // Reproject: current scattering and previous history (space 1), next history (space 2).
-        nri::DescriptorRangeDesc reprojectTexRanges[] = {
-            integrateTexRange,
-            makeRange(3, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER),
-            makeRange(0, nri::DescriptorType::SAMPLER, nri::StageBits::COMPUTE_SHADER),
-        };
-        nri::DescriptorSetDesc reprojectSets[] = {integrateDescSets[0], integrateDescSets[1]};
-        reprojectSets[0].ranges = reprojectTexRanges;
-        reprojectSets[0].rangeNum = std::size(reprojectTexRanges);
-        auto reprojectLayout = integrateLayoutDesc;
-        reprojectLayout.descriptorSets = reprojectSets;
-        if (m_FogReprojectShader.IsValid()) {
-            ScopedRHIOperation operation("FogReprojectLayout");
-            m_FogReprojectPipelineLayout.Init(reprojectLayout);
-        }
-
-        // 3. Apply Pipeline Layout:
-        // Root descriptor b0, space 0.
-        nri::RootDescriptorDesc applyRootDesc = {};
-        applyRootDesc.registerIndex = 0;
-        applyRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        applyRootDesc.shaderStages = nri::StageBits::ALL;
-
-        // Set 0 (space 1):
-        // Range 0: t0 (Scene Color)
-        // Range 1: t1 (Scene Depth)
-        // Range 2: t2 (Froxel Integrated 3D Volume)
-        // Range 3: t3 (Froxel Scattering 3D Volume)
-        // Range 4: s0 (Linear Sampler)
-        nri::DescriptorRangeDesc applyRanges[] = {
-            makeRange(0, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
-            makeRange(1, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
-            makeRange(2, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
-            makeRange(3, nri::DescriptorType::TEXTURE, nri::StageBits::FRAGMENT_SHADER),
-            makeRange(0, nri::DescriptorType::SAMPLER, nri::StageBits::FRAGMENT_SHADER),
-        };
-
-        nri::DescriptorSetDesc applyDescSet = {};
-        applyDescSet.registerSpace = 1;
-        applyDescSet.ranges = applyRanges;
-        applyDescSet.rangeNum = std::size(applyRanges);
-
-        nri::PipelineLayoutDesc applyLayoutDesc = {};
-        applyLayoutDesc.rootRegisterSpace = 0;
-        applyLayoutDesc.rootDescriptors = &applyRootDesc;
-        applyLayoutDesc.rootDescriptorNum = 1;
-        applyLayoutDesc.descriptorSets = &applyDescSet;
-        applyLayoutDesc.descriptorSetNum = 1;
-        applyLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
-        return m_FogApplyPipelineLayout.Init(applyLayoutDesc);
-    }
-
-    bool RHISceneRenderer::EnsureFogDescriptorSets() {
-        if (!m_FogSampler.IsValid()) {
-            return false;
-        }
-        const bool injectShadows = m_FogShadowSampler.IsValid();
-        auto& resources = RHIDevice::Get().GetResources();
-        const bool hasAllSets = (!injectShadows || m_FogInjectTextureSet) && m_FogInjectStorageSet &&
-                                (!m_FogReprojectPipeline || (m_FogReprojectTextureSet && m_FogReprojectStorageSet)) &&
-                                m_FogIntegrateTextureSet && m_FogIntegrateStorageSet && m_FogApplyDescriptorSet;
-        if (hasAllSets && m_FogDescriptorPool.IsValid()) {
-            bool anyInUse = false;
-            for (nri::DescriptorSet* set : { m_FogInjectTextureSet, m_FogInjectStorageSet,
-                                             m_FogReprojectTextureSet, m_FogReprojectStorageSet,
-                                             m_FogIntegrateTextureSet, m_FogIntegrateStorageSet, m_FogApplyDescriptorSet }) {
-                if (!set) continue;
-                auto lease = resources.AcquireNative(set);
-                if (!lease.IsLive() || resources.IsInUse(lease)) {
-                    anyInUse = true;
-                    break;
-                }
-            }
-            if (!anyInUse) {
-                return true;
-            }
-        }
-
-        RHIDescriptorPoolDesc fogPoolDesc;
-        fogPoolDesc.DebugName = "FogDescriptorPool";
-        fogPoolDesc.MaxDescriptorSets = 16;
-        fogPoolDesc.MaxTextures = 64;
-        fogPoolDesc.MaxSamplers = 16;
-        fogPoolDesc.MaxStorageTextures = 16;
-        fogPoolDesc.MaxConstantBuffers = 16;
-        RHIDescriptorPool candidate;
-        if (!candidate.Init(fogPoolDesc)) return false;
-        auto* injectTexture = injectShadows ? candidate.AllocateDescriptorSet(m_FogInjectPipelineLayout, 0) : nullptr;
-        auto* injectStorage = candidate.AllocateDescriptorSet(m_FogInjectPipelineLayout, injectShadows ? 1 : 0);
-        auto* integrateInput = candidate.AllocateDescriptorSet(m_FogIntegratePipelineLayout, 0);
-        auto* integrateOutput = candidate.AllocateDescriptorSet(m_FogIntegratePipelineLayout, 1);
-        auto* apply = candidate.AllocateDescriptorSet(m_FogApplyPipelineLayout, 0);
-        if (!injectStorage || !integrateInput || !integrateOutput || !apply ||
-            (injectShadows && (!injectTexture ||
-                !candidate.UpdateSampler(injectTexture, 2, 0, m_FogShadowSampler.GetNative()))) ||
-            !candidate.UpdateSampler(apply, 4, 0, m_FogSampler.GetNative())) {
-            return false;
-        }
-        nri::DescriptorSet* reprojectInput = nullptr;
-        nri::DescriptorSet* reprojectOutput = nullptr;
-        if (m_FogReprojectPipeline) {
-            reprojectInput = candidate.AllocateDescriptorSet(m_FogReprojectPipelineLayout, 0);
-            reprojectOutput = candidate.AllocateDescriptorSet(m_FogReprojectPipelineLayout, 1);
-            if (!reprojectInput || !reprojectOutput ||
-                !candidate.UpdateSampler(reprojectInput, 2, 0, m_FogSampler.GetNative())) {
-                reprojectInput = nullptr;
-                reprojectOutput = nullptr;
-            }
-        }
-        m_FogDescriptorPool = std::move(candidate);
-        m_FogInjectTextureSet = injectTexture;
-        m_FogInjectStorageSet = injectStorage;
-        m_FogReprojectTextureSet = reprojectInput;
-        m_FogReprojectStorageSet = reprojectOutput;
-        m_FogIntegrateTextureSet = integrateInput;
-        m_FogIntegrateStorageSet = integrateOutput;
-        m_FogApplyDescriptorSet = apply;
-        return true;
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateFogApplyPipeline(nri::Format colorFormat) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_FogApplyPipelineLayout;
-        gfxDesc.Shaders = { m_FogApplyVertexShader, m_FogApplyPixelShader };
-
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = false;
-
-        gfxDesc.DepthStencil.DepthTestEnable = false;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachmentFormats = { colorFormat };
-        gfxDesc.VertexInput = RHIVertexInputDesc{};
-
-        auto& cache = RHIPipelineCache::Get();
-        return cache.GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    bool RHISceneRenderer::CreateFogPipeline(RHIDevice& device) {
-        auto& cache = RHIPipelineCache::Get();
-
-        RHIComputePipelineDesc injectDesc;
-        injectDesc.Layout = &m_FogInjectPipelineLayout;
-        injectDesc.ComputeShader = m_FogInjectShader;
-        m_FogInjectPipeline = cache.GetOrCreateComputePipeline(injectDesc);
-
-        if (m_FogReprojectPipelineLayout.IsValid()) {
-            RHIComputePipelineDesc reprojectDesc;
-            reprojectDesc.Layout = &m_FogReprojectPipelineLayout;
-            reprojectDesc.ComputeShader = m_FogReprojectShader;
-            m_FogReprojectPipeline = cache.GetOrCreateComputePipeline(reprojectDesc);
-        }
-
-        RHIComputePipelineDesc integrateDesc;
-        integrateDesc.Layout = &m_FogIntegratePipelineLayout;
-        integrateDesc.ComputeShader = m_FogIntegrateShader;
-        m_FogIntegratePipeline = cache.GetOrCreateComputePipeline(integrateDesc);
-
-        m_FogApplyPipelineSDR = GetOrCreateFogApplyPipeline(nri::Format::RGBA8_UNORM);
-        m_FogApplyPipelineHDR = GetOrCreateFogApplyPipeline(nri::Format::RGBA16_SFLOAT);
-
-        return m_FogInjectPipeline != nullptr &&
-               m_FogIntegratePipeline != nullptr &&
-               m_FogApplyPipelineSDR != nullptr &&
-               m_FogApplyPipelineHDR != nullptr;
-    }
-
-    bool RHISceneRenderer::CompileBloomShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        auto shaderPath = FindShaderPath("Bloom.hlsl");
-        if (shaderPath.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to locate Bloom.hlsl!");
-            return false;
-        }
-
-        std::string shaderSource;
-        std::ifstream file(shaderPath);
-        if (file.is_open()) {
-            std::stringstream ss; ss << file.rdbuf(); shaderSource = ss.str();
-        }
-        if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to read Bloom.hlsl!");
-            return false;
-        }
-
-        RHIShaderFormat format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-
-        RHIShaderCompileDesc csDesc;
-        csDesc.SourcePath = shaderPath.string();
-        csDesc.Source = shaderSource;
-        csDesc.EntryPoint = "CSMain";
-        csDesc.Stage = RHIShaderStage::Compute;
-        csDesc.HLSLVersion = "2021";
-        csDesc.ShaderModel = "6_0";
-        csDesc.Format = format;
-        csDesc.Optimization = true;
-        auto csRes = compiler.Compile(csDesc);
-        if (!csRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile Bloom CS: {0}", csRes.ErrorMessage);
-            return false;
-        }
-        m_BloomComputeShader = csRes.Bytecode;
-
-        RHIShaderCompileDesc vsDesc = csDesc;
-        vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = RHIShaderStage::Vertex;
-        auto vsRes = compiler.Compile(vsDesc);
-        if (!vsRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile Bloom VS: {0}", vsRes.ErrorMessage);
-            return false;
-        }
-        m_BloomApplyVertexShader = vsRes.Bytecode;
-
-        RHIShaderCompileDesc upsampleDesc = csDesc;
-        upsampleDesc.EntryPoint = "PSUpsample";
-        upsampleDesc.Stage = RHIShaderStage::Fragment;
-        auto upsampleRes = compiler.Compile(upsampleDesc);
-        if (!upsampleRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile Bloom Upsample PS: {0}", upsampleRes.ErrorMessage);
-            return false;
-        }
-        m_BloomUpsamplePixelShader = upsampleRes.Bytecode;
-
-        RHIShaderCompileDesc psDesc = csDesc;
-        psDesc.EntryPoint = "PSApply";
-        psDesc.Stage = RHIShaderStage::Fragment;
-        auto psRes = compiler.Compile(psDesc);
-        if (!psRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile Bloom PS: {0}", psRes.ErrorMessage);
-            return false;
-        }
-        m_BloomApplyPixelShader = psRes.Bytecode;
-
-        return true;
-    }
-
-    bool RHISceneRenderer::CreateBloomPipelineLayout(RHIDevice& device) {
-        nri::RootDescriptorDesc compRootDesc = {};
-        compRootDesc.registerIndex = 0;
-        compRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        compRootDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
-
-        nri::DescriptorRangeDesc compTexRanges[2] = {};
-        compTexRanges[0].baseRegisterIndex = 0;
-        compTexRanges[0].descriptorNum = 1;
-        compTexRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        compTexRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
-        compTexRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        compTexRanges[1].baseRegisterIndex = 0;
-        compTexRanges[1].descriptorNum = 1;
-        compTexRanges[1].descriptorType = nri::DescriptorType::SAMPLER;
-        compTexRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
-        compTexRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorRangeDesc compStorageRanges[1] = {};
-        compStorageRanges[0].baseRegisterIndex = 0;
-        compStorageRanges[0].descriptorNum = 1;
-        compStorageRanges[0].descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
-        compStorageRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
-        compStorageRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorSetDesc compDescSets[2] = {};
-        compDescSets[0].registerSpace = 1;
-        compDescSets[0].ranges = compTexRanges;
-        compDescSets[0].rangeNum = 2;
-
-        compDescSets[1].registerSpace = 2;
-        compDescSets[1].ranges = compStorageRanges;
-        compDescSets[1].rangeNum = 1;
-
-        nri::PipelineLayoutDesc compLayoutDesc = {};
-        compLayoutDesc.rootRegisterSpace = 0;
-        compLayoutDesc.rootDescriptors = &compRootDesc;
-        compLayoutDesc.rootDescriptorNum = 1;
-        compLayoutDesc.descriptorSets = compDescSets;
-        compLayoutDesc.descriptorSetNum = 2;
-        compLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
-
-        if (!m_BloomComputePipelineLayout.Init(compLayoutDesc)) return false;
-
-        nri::RootDescriptorDesc applyRootDesc = {};
-        applyRootDesc.registerIndex = 0;
-        applyRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        applyRootDesc.shaderStages = nri::StageBits::ALL;
-
-        nri::DescriptorRangeDesc applyRanges[3] = {};
-        applyRanges[0].baseRegisterIndex = 0;
-        applyRanges[0].descriptorNum = 1;
-        applyRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        applyRanges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        applyRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        applyRanges[1].baseRegisterIndex = 1;
-        applyRanges[1].descriptorNum = 1;
-        applyRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
-        applyRanges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        applyRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        applyRanges[2].baseRegisterIndex = 0;
-        applyRanges[2].descriptorNum = 1;
-        applyRanges[2].descriptorType = nri::DescriptorType::SAMPLER;
-        applyRanges[2].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        applyRanges[2].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorSetDesc applyDescSet = {};
-        applyDescSet.registerSpace = 1;
-        applyDescSet.ranges = applyRanges;
-        applyDescSet.rangeNum = 3;
-
-        nri::PipelineLayoutDesc applyLayoutDesc = {};
-        applyLayoutDesc.rootRegisterSpace = 0;
-        applyLayoutDesc.rootDescriptors = &applyRootDesc;
-        applyLayoutDesc.rootDescriptorNum = 1;
-        applyLayoutDesc.descriptorSets = &applyDescSet;
-        applyLayoutDesc.descriptorSetNum = 1;
-        applyLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
-        return m_BloomApplyPipelineLayout.Init(applyLayoutDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateBloomApplyPipeline(nri::Format colorFormat) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_BloomApplyPipelineLayout;
-        gfxDesc.Shaders = { m_BloomApplyVertexShader, m_BloomApplyPixelShader };
-
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = false;
-
-        gfxDesc.DepthStencil.DepthTestEnable = false;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachmentFormats = { colorFormat };
-        gfxDesc.VertexInput = RHIVertexInputDesc{};
-
-        auto& cache = RHIPipelineCache::Get();
-        return cache.GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    bool RHISceneRenderer::CreateBloomPipeline(RHIDevice& device) {
-        auto& cache = RHIPipelineCache::Get();
-        RHIComputePipelineDesc compDesc;
-        compDesc.Layout = &m_BloomComputePipelineLayout;
-        compDesc.ComputeShader = m_BloomComputeShader;
-        m_BloomComputePipeline = cache.GetOrCreateComputePipeline(compDesc);
-
-        auto createUpsample = [&](nri::Format colorFormat) -> nri::Pipeline* {
-            RHIGraphicsPipelineDesc gfxDesc;
-            gfxDesc.Layout = &m_BloomApplyPipelineLayout;
-            gfxDesc.Shaders = { m_BloomApplyVertexShader, m_BloomUpsamplePixelShader };
-            gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-            gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-            gfxDesc.Rasterizer.FrontCounterClockwise = false;
-            gfxDesc.DepthStencil.DepthTestEnable = false;
-            gfxDesc.DepthStencil.DepthWriteEnable = false;
-            gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-            RHIBlendAttachmentDesc additiveOneOne;
-            additiveOneOne.BlendEnabled = true;
-            additiveOneOne.SrcColor = nri::BlendFactor::ONE;
-            additiveOneOne.DstColor = nri::BlendFactor::ONE;
-            additiveOneOne.ColorOp = nri::BlendOp::ADD;
-            additiveOneOne.SrcAlpha = nri::BlendFactor::ONE;
-            additiveOneOne.DstAlpha = nri::BlendFactor::ONE;
-            additiveOneOne.AlphaOp = nri::BlendOp::ADD;
-            gfxDesc.ColorAttachments = { additiveOneOne };
-            gfxDesc.ColorAttachmentFormats = { colorFormat };
-            gfxDesc.VertexInput = RHIVertexInputDesc{};
-            return cache.GetOrCreateGraphicsPipeline(gfxDesc);
-        };
-
-        m_BloomUpsamplePipelineHDR = createUpsample(nri::Format::RGBA16_SFLOAT);
-        m_BloomApplyPipelineSDR = GetOrCreateBloomApplyPipeline(nri::Format::RGBA8_UNORM);
-        m_BloomApplyPipelineHDR = GetOrCreateBloomApplyPipeline(nri::Format::RGBA16_SFLOAT);
-
-        return m_BloomComputePipeline != nullptr &&
-               m_BloomUpsamplePipelineHDR != nullptr &&
-               m_BloomApplyPipelineSDR != nullptr && m_BloomApplyPipelineHDR != nullptr;
-    }
-
-    bool RHISceneRenderer::CompileAutoExposureShaders(RHIDevice& device) {
-        auto shaderPath = FindShaderPath("AutoExposure.hlsl");
-        if (shaderPath.empty()) return false;
-        std::ifstream file(shaderPath);
-        std::stringstream sourceStream; sourceStream << file.rdbuf();
-        const auto source = sourceStream.str();
-        if (source.empty()) return false;
-        const RHIShaderFormat format = device.GetCapabilities().ActiveBackend == RHIType::Vulkan
-            ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-        auto compileEntry = [&](const char* entry, RHIShaderBytecode& outBytecode) -> bool {
-            RHIShaderCompileDesc desc;
-            desc.SourcePath = shaderPath.string();
-            desc.Source = source;
-            desc.EntryPoint = entry;
-            desc.Stage = RHIShaderStage::Compute;
-            desc.HLSLVersion = "2021";
-            desc.ShaderModel = "6_0";
-            desc.Format = format;
-            desc.Optimization = true;
-            const auto result = RHIShaderCompiler::Get().Compile(desc);
-            if (!result.Success) {
-                AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile AutoExposure CS '{0}': {1}", entry, result.ErrorMessage);
-                return false;
-            }
-            outBytecode = result.Bytecode;
-            return true;
-        };
-        return compileEntry("CSClearHistogram", m_AutoExposureClearShader) &&
-               compileEntry("CSBuildHistogram", m_AutoExposureHistogramShader) &&
-               compileEntry("CSReduceExposure", m_AutoExposureComputeShader);
-    }
-
-    bool RHISceneRenderer::CreateAutoExposurePipelineLayout(RHIDevice& device) {
-        nri::RootDescriptorDesc root = {};
-        root.registerIndex = 0;
-        root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        root.shaderStages = nri::StageBits::COMPUTE_SHADER;
-
-        // Clear / Build Histogram Layout: space1 (t0 HDRTexture, s0 LinearSampler), space2 (u1 HistogramUAV)
-        nri::DescriptorRangeDesc histTexRanges[2] = {};
-        histTexRanges[0].baseRegisterIndex = 0; histTexRanges[0].descriptorNum = 1;
-        histTexRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        histTexRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
-        histTexRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        histTexRanges[1].baseRegisterIndex = 0; histTexRanges[1].descriptorNum = 1;
-        histTexRanges[1].descriptorType = nri::DescriptorType::SAMPLER;
-        histTexRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
-        histTexRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        nri::DescriptorRangeDesc histStorage = {};
-        histStorage.baseRegisterIndex = 1; histStorage.descriptorNum = 1;
-        histStorage.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
-        histStorage.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        histStorage.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        nri::DescriptorSetDesc histSets[2] = {};
-        histSets[0].registerSpace = 1; histSets[0].ranges = histTexRanges; histSets[0].rangeNum = 2;
-        histSets[1].registerSpace = 2; histSets[1].ranges = &histStorage; histSets[1].rangeNum = 1;
-        nri::PipelineLayoutDesc histLayout = {};
-        histLayout.rootRegisterSpace = 0; histLayout.rootDescriptors = &root; histLayout.rootDescriptorNum = 1;
-        histLayout.descriptorSets = histSets; histLayout.descriptorSetNum = 2;
-        histLayout.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        if (!m_AutoExposureHistPipelineLayout.Init(histLayout)) return false;
-
-        // Global Reduction Layout: space1 (t1 HistogramSRV), space2 (u0 ExposureOutput UAV)
-        nri::DescriptorRangeDesc reduceTexRange = {};
-        reduceTexRange.baseRegisterIndex = 1; reduceTexRange.descriptorNum = 1;
-        reduceTexRange.descriptorType = nri::DescriptorType::TEXTURE;
-        reduceTexRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        reduceTexRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        nri::DescriptorRangeDesc reduceStorage = {};
-        reduceStorage.baseRegisterIndex = 0; reduceStorage.descriptorNum = 1;
-        reduceStorage.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
-        reduceStorage.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        reduceStorage.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        nri::DescriptorSetDesc reduceSets[2] = {};
-        reduceSets[0].registerSpace = 1; reduceSets[0].ranges = &reduceTexRange; reduceSets[0].rangeNum = 1;
-        reduceSets[1].registerSpace = 2; reduceSets[1].ranges = &reduceStorage; reduceSets[1].rangeNum = 1;
-        nri::PipelineLayoutDesc reduceLayout = {};
-        reduceLayout.rootRegisterSpace = 0; reduceLayout.rootDescriptors = &root; reduceLayout.rootDescriptorNum = 1;
-        reduceLayout.descriptorSets = reduceSets; reduceLayout.descriptorSetNum = 2;
-        reduceLayout.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        return m_AutoExposurePipelineLayout.Init(reduceLayout);
-    }
-
-    bool RHISceneRenderer::CreateAutoExposurePipeline(RHIDevice& device) {
-        auto createCS = [](const RHIPipelineLayout& layout, const RHIShaderBytecode& shader) {
-            RHIComputePipelineDesc desc;
-            desc.Layout = &layout;
-            desc.ComputeShader = shader;
-            return RHIPipelineCache::Get().GetOrCreateComputePipeline(desc);
-        };
-        m_AutoExposureClearPipeline = createCS(m_AutoExposureHistPipelineLayout, m_AutoExposureClearShader);
-        m_AutoExposureHistogramPipeline = createCS(m_AutoExposureHistPipelineLayout, m_AutoExposureHistogramShader);
-        m_AutoExposurePipeline = createCS(m_AutoExposurePipelineLayout, m_AutoExposureComputeShader);
-        return m_AutoExposureClearPipeline != nullptr &&
-               m_AutoExposureHistogramPipeline != nullptr &&
-               m_AutoExposurePipeline != nullptr;
-    }
-
-    bool RHISceneRenderer::CompileDDGIShaders(RHIDevice& device) {
-        auto shaderPath = FindShaderPath("DDGI.hlsl");
-        if (shaderPath.empty()) return false;
-        std::ifstream file(shaderPath);
-        if (!file.is_open()) return false;
-        std::stringstream stream;
-        stream << file.rdbuf();
-        const std::string source = stream.str();
-        const RHIShaderFormat format = device.GetCapabilities().ActiveBackend == RHIType::Vulkan
-            ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-        auto compileEntry = [&](const char* entry, RHIShaderBytecode& outBytecode) -> bool {
-            RHIShaderCompileDesc desc;
-            desc.SourcePath = shaderPath.string();
-            desc.Source = source;
-            desc.EntryPoint = entry;
-            desc.Stage = RHIShaderStage::Compute;
-            desc.HLSLVersion = "2021";
-            desc.ShaderModel = "6_0";
-            desc.Format = format;
-            desc.Optimization = true;
-            const auto result = RHIShaderCompiler::Get().Compile(desc);
-            if (!result.Success) {
-                AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile DDGI CS '{0}': {1}", entry, result.ErrorMessage);
-                return false;
-            }
-            outBytecode = result.Bytecode;
-            return true;
-        };
-        return compileEntry("CSSeedClear", m_DDGISeedShader) &&
-               compileEntry("CSUpdateIrradiance", m_DDGIUpdateIrradianceShader) &&
-               compileEntry("CSUpdateDistanceMoments", m_DDGIUpdateDistanceShader);
-    }
-
-    bool RHISceneRenderer::CreateDDGIPipelineLayout(RHIDevice& device) {
-        nri::RootDescriptorDesc root = {};
-        root.registerIndex = 0; root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER; root.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        nri::DescriptorRangeDesc ranges[2] = {};
-        ranges[0].baseRegisterIndex = 0; ranges[0].descriptorNum = 2; ranges[0].descriptorType = nri::DescriptorType::TEXTURE; ranges[0].shaderStages = nri::StageBits::COMPUTE_SHADER; ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        ranges[1].baseRegisterIndex = 0; ranges[1].descriptorNum = 1; ranges[1].descriptorType = nri::DescriptorType::SAMPLER; ranges[1].shaderStages = nri::StageBits::COMPUTE_SHADER; ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        nri::DescriptorRangeDesc storage = {};
-        storage.baseRegisterIndex = 0; storage.descriptorNum = 2; storage.descriptorType = nri::DescriptorType::STORAGE_TEXTURE; storage.shaderStages = nri::StageBits::COMPUTE_SHADER; storage.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        nri::DescriptorSetDesc sets[2] = {};
-        sets[0].registerSpace = 1; sets[0].ranges = ranges; sets[0].rangeNum = 2;
-        sets[1].registerSpace = 2; sets[1].ranges = &storage; sets[1].rangeNum = 1;
-        nri::PipelineLayoutDesc layout = {}; layout.rootRegisterSpace = 0; layout.rootDescriptors = &root; layout.rootDescriptorNum = 1; layout.descriptorSets = sets; layout.descriptorSetNum = 2; layout.shaderStages = nri::StageBits::COMPUTE_SHADER;
-        return m_DDGIPipelineLayout.Init(layout);
-    }
-
-    bool RHISceneRenderer::CreateDDGIPipeline(RHIDevice& device) {
-        auto createCS = [&](const RHIShaderBytecode& shader) {
-            RHIComputePipelineDesc desc;
-            desc.Layout = &m_DDGIPipelineLayout;
-            desc.ComputeShader = shader;
-            return RHIPipelineCache::Get().GetOrCreateComputePipeline(desc);
-        };
-        m_DDGISeedPipeline = createCS(m_DDGISeedShader);
-        m_DDGIIrradiancePipeline = createCS(m_DDGIUpdateIrradianceShader);
-        m_DDGIDistancePipeline = createCS(m_DDGIUpdateDistanceShader);
-        return m_DDGISeedPipeline != nullptr &&
-               m_DDGIIrradiancePipeline != nullptr &&
-               m_DDGIDistancePipeline != nullptr;
-    }
-
     bool RHISceneRenderer::CompileVelocityShaders(RHIDevice& device) {
         auto& compiler = RHIShaderCompiler::Get();
         auto shaderPath = FindShaderPath("Velocity.hlsl");
@@ -2764,248 +1564,6 @@ namespace Axle {
         gfxDesc.SampleCount = 1;
         gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalVertexInputDesc();
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    bool RHISceneRenderer::CompileTAAShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        auto shaderPath = FindShaderPath("TAA.hlsl");
-        if (shaderPath.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to locate TAA.hlsl!");
-            return false;
-        }
-
-        std::string shaderSource;
-        std::ifstream file(shaderPath);
-        if (file.is_open()) {
-            std::stringstream ss; ss << file.rdbuf(); shaderSource = ss.str();
-        }
-        if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to read TAA.hlsl!");
-            return false;
-        }
-
-        RHIShaderFormat format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-
-        RHIShaderCompileDesc vsDesc;
-        vsDesc.SourcePath = shaderPath.string();
-        vsDesc.Source = shaderSource;
-        vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = RHIShaderStage::Vertex;
-        vsDesc.HLSLVersion = "2021";
-        vsDesc.ShaderModel = "6_0";
-        vsDesc.Format = format;
-        vsDesc.Optimization = true;
-        auto vsRes = compiler.Compile(vsDesc);
-        if (!vsRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile TAA VS: {0}", vsRes.ErrorMessage);
-            return false;
-        }
-        m_TAAVertexShader = vsRes.Bytecode;
-
-        RHIShaderCompileDesc psDesc = vsDesc;
-        psDesc.EntryPoint = "PSMain";
-        psDesc.Stage = RHIShaderStage::Fragment;
-        auto psRes = compiler.Compile(psDesc);
-        if (!psRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile TAA PS: {0}", psRes.ErrorMessage);
-            return false;
-        }
-        m_TAAPixelShader = psRes.Bytecode;
-
-        return true;
-    }
-
-    bool RHISceneRenderer::CreateTAAPipelineLayout(RHIDevice& device) {
-        nri::RootDescriptorDesc rootDesc = {};
-        rootDesc.registerIndex = 0;
-        rootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        rootDesc.shaderStages = nri::StageBits::ALL;
-
-        nri::DescriptorRangeDesc ranges[9] = {};
-        for (uint32_t t = 0; t < 7; ++t) {
-            ranges[t].baseRegisterIndex = t;
-            ranges[t].descriptorNum = 1;
-            ranges[t].descriptorType = nri::DescriptorType::TEXTURE;
-            ranges[t].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-            ranges[t].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        }
-
-        ranges[7].baseRegisterIndex = 0;
-        ranges[7].descriptorNum = 1;
-        ranges[7].descriptorType = nri::DescriptorType::SAMPLER;
-        ranges[7].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[7].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        ranges[8].baseRegisterIndex = 1;
-        ranges[8].descriptorNum = 1;
-        ranges[8].descriptorType = nri::DescriptorType::SAMPLER;
-        ranges[8].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[8].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorSetDesc descSet = {};
-        descSet.registerSpace = 1;
-        descSet.ranges = ranges;
-        descSet.rangeNum = 9;
-
-        nri::PipelineLayoutDesc layoutDesc = {};
-        layoutDesc.rootRegisterSpace = 0;
-        layoutDesc.rootDescriptors = &rootDesc;
-        layoutDesc.rootDescriptorNum = 1;
-        layoutDesc.descriptorSets = &descSet;
-        layoutDesc.descriptorSetNum = 1;
-        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
-        return m_TAAPipelineLayout.Init(layoutDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateTAAPipeline(nri::Format colorFormat) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_TAAPipelineLayout;
-        gfxDesc.Shaders = { m_TAAVertexShader, m_TAAPixelShader };
-
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = false;
-
-        gfxDesc.DepthStencil.DepthTestEnable = false;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachmentFormats = { colorFormat };
-        gfxDesc.VertexInput = RHIVertexInputDesc{};
-
-        auto& cache = RHIPipelineCache::Get();
-        return cache.GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    bool RHISceneRenderer::CreateTAAPipeline(RHIDevice& device) {
-        m_TAAPipelineSDR = GetOrCreateTAAPipeline(nri::Format::RGBA8_UNORM);
-        m_TAAPipelineHDR = GetOrCreateTAAPipeline(nri::Format::RGBA16_SFLOAT);
-        return m_TAAPipelineSDR != nullptr && m_TAAPipelineHDR != nullptr;
-    }
-
-    bool RHISceneRenderer::CompileSSSShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        auto shaderPath = FindShaderPath("SSS.hlsl");
-        if (shaderPath.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to locate SSS.hlsl!");
-            return false;
-        }
-
-        std::string shaderSource;
-        std::ifstream file(shaderPath);
-        if (file.is_open()) {
-            std::stringstream ss; ss << file.rdbuf(); shaderSource = ss.str();
-        }
-        if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to read SSS.hlsl!");
-            return false;
-        }
-
-        RHIShaderFormat format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-
-        RHIShaderCompileDesc vsDesc;
-        vsDesc.SourcePath = shaderPath.string();
-        vsDesc.Source = shaderSource;
-        vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = RHIShaderStage::Vertex;
-        vsDesc.HLSLVersion = "2021";
-        vsDesc.ShaderModel = "6_0";
-        vsDesc.Format = format;
-        vsDesc.Optimization = true;
-        auto vsRes = compiler.Compile(vsDesc);
-        if (!vsRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile SSS VS: {0}", vsRes.ErrorMessage);
-            return false;
-        }
-        m_SSSVertexShader = vsRes.Bytecode;
-
-        RHIShaderCompileDesc hDesc = vsDesc;
-        hDesc.EntryPoint = "PSBlurH";
-        hDesc.Stage = RHIShaderStage::Fragment;
-        auto hRes = compiler.Compile(hDesc);
-        if (!hRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile SSS BlurH PS: {0}", hRes.ErrorMessage);
-            return false;
-        }
-        m_SSSBlurHPixelShader = hRes.Bytecode;
-
-        RHIShaderCompileDesc vDesc = vsDesc;
-        vDesc.EntryPoint = "PSBlurVComposite";
-        vDesc.Stage = RHIShaderStage::Fragment;
-        auto vRes = compiler.Compile(vDesc);
-        if (!vRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile SSS BlurV PS: {0}", vRes.ErrorMessage);
-            return false;
-        }
-        m_SSSBlurVPixelShader = vRes.Bytecode;
-        return true;
-    }
-
-    bool RHISceneRenderer::CreateSSSPipelineLayout(RHIDevice& device) {
-        nri::RootDescriptorDesc rootDesc = {};
-        rootDesc.registerIndex = 0;
-        rootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        rootDesc.shaderStages = nri::StageBits::ALL;
-
-        nri::DescriptorRangeDesc ranges[8] = {};
-        for (uint32_t t = 0; t < 6; ++t) {
-            ranges[t].baseRegisterIndex = t;
-            ranges[t].descriptorNum = 1;
-            ranges[t].descriptorType = nri::DescriptorType::TEXTURE;
-            ranges[t].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-            ranges[t].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-        }
-
-        ranges[6].baseRegisterIndex = 0;
-        ranges[6].descriptorNum = 1;
-        ranges[6].descriptorType = nri::DescriptorType::SAMPLER;
-        ranges[6].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[6].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        ranges[7].baseRegisterIndex = 1;
-        ranges[7].descriptorNum = 1;
-        ranges[7].descriptorType = nri::DescriptorType::SAMPLER;
-        ranges[7].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[7].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorSetDesc descSet = {};
-        descSet.registerSpace = 1;
-        descSet.ranges = ranges;
-        descSet.rangeNum = 8;
-
-        nri::PipelineLayoutDesc layoutDesc = {};
-        layoutDesc.rootRegisterSpace = 0;
-        layoutDesc.rootDescriptors = &rootDesc;
-        layoutDesc.rootDescriptorNum = 1;
-        layoutDesc.descriptorSets = &descSet;
-        layoutDesc.descriptorSetNum = 1;
-        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
-        return m_SSSPipelineLayout.Init(layoutDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateSSSPipeline(
-        const RHI::RHIShaderBytecode& pixelShader, nri::Format colorFormat) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_SSSPipelineLayout;
-        gfxDesc.Shaders = { m_SSSVertexShader, pixelShader };
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = false;
-        gfxDesc.DepthStencil.DepthTestEnable = false;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachmentFormats = { colorFormat };
-        gfxDesc.VertexInput = RHIVertexInputDesc{};
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    bool RHISceneRenderer::CreateSSSPipeline(RHIDevice&) {
-        m_SSSBlurHPipeline = GetOrCreateSSSPipeline(m_SSSBlurHPixelShader, nri::Format::RGBA16_SFLOAT);
-        return m_SSSBlurHPipeline != nullptr;
     }
 
     void RHISceneRenderer::SetRenderTargetFormat(RHI::RHITextureFormat colorFormat, RHI::RHITextureFormat depthFormat) {
@@ -6583,6 +5141,58 @@ namespace Axle {
         });
     }
 
+    const RHI::RHIBuffer& RHISceneRenderer::GetDisabledDDGIConstantBuffer() const {
+        return m_DDGIPass->GetDisabledConstantBuffer();
+    }
+
+    const RHI::RHITexture& RHISceneRenderer::GetDDGICaptureColor() const {
+        return m_DDGIPass->GetCaptureColor();
+    }
+
+    const RHI::RHITexture& RHISceneRenderer::GetDDGICaptureDepth() const {
+        return m_DDGIPass->GetCaptureDepth();
+    }
+
+    nri::Pipeline* RHISceneRenderer::GetToneMappingPipeline() const {
+        return m_PostProcessPass ? m_PostProcessPass->GetToneMappingPipeline() : nullptr;
+    }
+
+    nri::Pipeline* RHISceneRenderer::GetHDRToneMappingPipeline() const {
+        return m_PostProcessPass ? m_PostProcessPass->GetHDRToneMappingPipeline() : nullptr;
+    }
+
+    nri::Pipeline* RHISceneRenderer::GetOrCreateToneMappingPipeline(nri::Format colorFormat) {
+        return m_PostProcessPass ? m_PostProcessPass->GetOrCreateToneMappingPipeline(colorFormat) : nullptr;
+    }
+
+    RHI::RHIPipelineLayout& RHISceneRenderer::GetToneMappingPipelineLayout() {
+        return m_PostProcessPass->GetToneMappingPipelineLayout();
+    }
+
+    RHI::RHIBuffer& RHISceneRenderer::GetToneMappingConstantBuffer() {
+        return m_PostProcessPass->GetToneMappingConstantBuffer();
+    }
+
+    nri::Pipeline* RHISceneRenderer::GetFXAAPipeline() const {
+        return m_PostProcessPass ? m_PostProcessPass->GetFXAAPipeline() : nullptr;
+    }
+
+    nri::Pipeline* RHISceneRenderer::GetHDRFXAAPipeline() const {
+        return m_PostProcessPass ? m_PostProcessPass->GetHDRFXAAPipeline() : nullptr;
+    }
+
+    nri::Pipeline* RHISceneRenderer::GetOrCreateFXAAPipeline(nri::Format colorFormat) {
+        return m_PostProcessPass ? m_PostProcessPass->GetOrCreateFXAAPipeline(colorFormat) : nullptr;
+    }
+
+    RHI::RHIPipelineLayout& RHISceneRenderer::GetFXAAPipelineLayout() {
+        return m_PostProcessPass->GetFXAAPipelineLayout();
+    }
+
+    RHI::RHIBuffer& RHISceneRenderer::GetFXAAConstantBuffer() {
+        return m_PostProcessPass->GetFXAAConstantBuffer();
+    }
+
     bool RHISceneRenderer::RenderToneMapping(RHI::RHICommandBuffer& cmd,
                                             RHI::RHITexture* inputHDR,
                                             RHI::RHITexture* outputTarget,
@@ -6620,71 +5230,11 @@ namespace Axle {
                                             const RHIToneMappingConstants& constants, RHI::RHIBuffer* frameConstants,
                                             nri::Descriptor* exposureSRV)
     {
-        if (!m_Initialized || !inputHDR_SRV || !outputTarget || !outputRTV || width == 0 || height == 0) return false;
-
-        auto& constantBuffer = frameConstants ? *frameConstants : m_ToneMappingConstantBuffer;
-        // 1. Update 256-byte Tone Mapping Constants
-        if (!constantBuffer.UpdateData(&constants, sizeof(RHIToneMappingConstants)) ||
-            !m_ToneMappingDescriptorPool.IsValid() || !m_ToneMappingDescriptorSet) return false;
-
-        // 2. Bind HDR Texture SRV & Sampler in Space 1
-        if (m_ToneMappingDescriptorPool.IsValid() && m_ToneMappingDescriptorSet) {
-            if (!m_ToneMappingDescriptorPool.UpdateTexture(m_ToneMappingDescriptorSet, 0, 0, inputHDR_SRV) ||
-                !m_ToneMappingDescriptorPool.UpdateTexture(m_ToneMappingDescriptorSet, 0, 1, exposureSRV ? exposureSRV : inputHDR_SRV)) return false;
-            if (m_ToneMappingSampler.IsValid()) {
-                if (!m_ToneMappingDescriptorPool.UpdateSampler(m_ToneMappingDescriptorSet, 1, 0, m_ToneMappingSampler.GetNative())) return false;
-            }
+        if (!m_Initialized || !m_PostProcessPass) return false;
+        if (!m_PostProcessPass->RenderToneMapping(cmd, inputHDR_SRV, outputTarget, outputRTV,
+                width, height, outFormat, constants, frameConstants, exposureSRV)) {
+            return false;
         }
-
-        nri::Pipeline* activePipeline = (outFormat == nri::Format::RGBA16_SFLOAT && m_ToneMappingPipelineHDR)
-                                            ? m_ToneMappingPipelineHDR
-                                            : (outFormat == nri::Format::RGBA8_UNORM && m_ToneMappingPipelineSDR)
-                                                  ? m_ToneMappingPipelineSDR
-                                                  : GetOrCreateToneMappingPipeline(outFormat);
-        if (!activePipeline) return false;
-
-        // 3. Transition Output Texture for Color Rendering
-        cmd.TransitionTexture(outputTarget, RHIResourceLayout::ShaderResource, RHIResourceLayout::ColorAttachment);
-
-        // 4. Begin Rendering Pass
-        nri::AttachmentDesc colorAttachment = {};
-        colorAttachment.descriptor = outputRTV;
-        colorAttachment.loadOp = nri::LoadOp::CLEAR;
-        colorAttachment.storeOp = nri::StoreOp::STORE;
-
-        nri::RenderingDesc renderingDesc = {};
-        renderingDesc.colors = &colorAttachment;
-        renderingDesc.colorNum = 1;
-
-        cmd.BeginRendering(renderingDesc);
-
-        nri::Viewport vp = { 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
-        cmd.SetViewport(vp);
-
-        nri::Rect scissor = { 0, 0, static_cast<nri::Dim_t>(width), static_cast<nri::Dim_t>(height) };
-        cmd.SetScissor(scissor);
-
-        cmd.SetPipeline(activePipeline);
-        cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ToneMappingPipelineLayout);
-
-        if (constantBuffer.IsValid() && constantBuffer.GetCBV()) {
-            cmd.SetRootDescriptor(0, constantBuffer.GetCBV());
-        }
-
-        if (m_ToneMappingDescriptorPool.IsValid() && m_ToneMappingDescriptorSet) {
-            m_ToneMappingDescriptorPool.Bind(cmd.GetNative());
-            RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, m_ToneMappingDescriptorSet);
-        }
-
-        // Draw full-screen triangle via SV_VertexID
-        cmd.Draw(3, 1, 0, 0);
-
-        cmd.EndRendering();
-
-        // Transition back to ShaderResource for presentation
-        if (!m_Device->GetResources().HasAccessValidator(cmd.GetNative()))
-            cmd.TransitionTexture(outputTarget, RHIResourceLayout::ColorAttachment, RHIResourceLayout::ShaderResource);
-
         m_LastDrawCallCount++;
         return true;
     }
@@ -6732,71 +5282,11 @@ namespace Axle {
                                       const RHIFXAAConstants& constants,
                                       nri::Descriptor* depthSRV, RHI::RHIBuffer* frameConstants)
     {
-        if (!m_Initialized || !inputSRV || !outputTarget || !outputRTV || width == 0 || height == 0) return false;
-
-        auto& constantBuffer = frameConstants ? *frameConstants : m_FXAAConstantBuffer;
-        // 1. Update 256-byte FXAA Constants
-        if (!constantBuffer.UpdateData(&constants, sizeof(RHIFXAAConstants)) ||
-            !m_FXAADescriptorPool.IsValid() || !m_FXAADescriptorSet) return false;
-
-        // 2. Bind Texture SRV & Sampler in Space 1
-        if (m_FXAADescriptorPool.IsValid() && m_FXAADescriptorSet) {
-            if (!m_FXAADescriptorPool.UpdateTexture(m_FXAADescriptorSet, 0, 0, inputSRV) ||
-                !m_FXAADescriptorPool.UpdateTexture(m_FXAADescriptorSet, 1, 0,
-                    depthSRV ? depthSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV())) return false;
-            if (m_FXAASampler.IsValid() &&
-                !m_FXAADescriptorPool.UpdateSampler(m_FXAADescriptorSet, 2, 0, m_FXAASampler.GetNative())) return false;
+        if (!m_Initialized || !m_PostProcessPass) return false;
+        if (!m_PostProcessPass->RenderFXAA(cmd, inputSRV, outputTarget, outputRTV,
+                width, height, outFormat, constants, depthSRV, frameConstants)) {
+            return false;
         }
-
-        nri::Pipeline* activePipeline = (outFormat == nri::Format::RGBA16_SFLOAT && m_FXAAPipelineHDR)
-                                            ? m_FXAAPipelineHDR
-                                            : (outFormat == nri::Format::RGBA8_UNORM && m_FXAAPipelineSDR)
-                                                  ? m_FXAAPipelineSDR
-                                                  : GetOrCreateFXAAPipeline(outFormat);
-        if (!activePipeline) return false;
-
-        // 3. Transition Output Texture for Color Rendering
-        cmd.TransitionTexture(outputTarget, RHIResourceLayout::ShaderResource, RHIResourceLayout::ColorAttachment);
-
-        // 4. Begin Rendering Pass
-        nri::AttachmentDesc colorAttachment = {};
-        colorAttachment.descriptor = outputRTV;
-        colorAttachment.loadOp = nri::LoadOp::CLEAR;
-        colorAttachment.storeOp = nri::StoreOp::STORE;
-
-        nri::RenderingDesc renderingDesc = {};
-        renderingDesc.colors = &colorAttachment;
-        renderingDesc.colorNum = 1;
-
-        cmd.BeginRendering(renderingDesc);
-
-        nri::Viewport vp = { 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
-        cmd.SetViewport(vp);
-
-        nri::Rect scissor = { 0, 0, static_cast<nri::Dim_t>(width), static_cast<nri::Dim_t>(height) };
-        cmd.SetScissor(scissor);
-
-        cmd.SetPipeline(activePipeline);
-        cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_FXAAPipelineLayout);
-
-        if (constantBuffer.IsValid() && constantBuffer.GetCBV()) {
-            cmd.SetRootDescriptor(0, constantBuffer.GetCBV());
-        }
-
-        if (m_FXAADescriptorPool.IsValid() && m_FXAADescriptorSet) {
-            m_FXAADescriptorPool.Bind(cmd.GetNative());
-            RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, m_FXAADescriptorSet);
-        }
-
-        // Draw full-screen triangle via SV_VertexID
-        cmd.Draw(3, 1, 0, 0);
-
-        cmd.EndRendering();
-
-        // Transition back to ShaderResource for presentation
-        if (!m_Device->GetResources().HasAccessValidator(cmd.GetNative()))
-            cmd.TransitionTexture(outputTarget, RHIResourceLayout::ColorAttachment, RHIResourceLayout::ShaderResource);
-
         m_LastDrawCallCount++;
         return true;
     }

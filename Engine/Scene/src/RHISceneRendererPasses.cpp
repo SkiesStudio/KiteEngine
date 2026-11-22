@@ -206,10 +206,10 @@ namespace Axle {
         const bool useReflectionMRTAtSetup = useSSR || usePlanarResolve;
         const bool wantsSSS = !captureActive && !planarActive &&
             Passes::SubsurfaceScatteringPass::SceneRequiresSubsurfacePass(world, settings, activeSampleCount);
-        auto* sssCompositePipeline = wantsSSS && m_SSSBlurHPipeline
-            ? GetOrCreateSSSPipeline(m_SSSBlurVPixelShader, sceneTargetFormat) : nullptr;
+        auto* sssCompositePipeline = wantsSSS && m_SubsurfaceScatteringPass && m_SubsurfaceScatteringPass->IsInitialized()
+            ? m_SubsurfaceScatteringPass->GetOrCreateCompositePipeline(sceneTargetFormat) : nullptr;
         bool useSSS = wantsSSS && sceneDepthTexture && sceneDepthDSV &&
-            m_SSSPipelineLayout.IsValid() && m_SSSBlurHPipeline && sssCompositePipeline &&
+            sssCompositePipeline != nullptr &&
             m_SSSPixelShader.IsValid() && m_ReflectionSSSPixelShader.IsValid() &&
             m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
             m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
@@ -255,8 +255,7 @@ namespace Axle {
         }
 
         const bool useBloom = settings.EnableBloom && activeSampleCount == 1 &&
-            m_BloomComputePipeline && m_BloomUpsamplePipelineHDR &&
-            m_BloomApplyPipelineHDR && m_BloomApplyPipelineSDR &&
+            m_PostProcessPass && m_PostProcessPass->IsBloomReady() &&
             m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() && m_OpaqueSceneColor->GetSRV();
         const auto bloomInput = useBloom ? graph.Import("BloomInput", m_OpaqueSceneColor->GetNative()) : output;
         std::array<Graph::Resource, 6> bloomResources{};
@@ -268,8 +267,7 @@ namespace Axle {
             }
         }
         const bool useAutoExposure = settings.EnableAutoExposure && activeSampleCount == 1 &&
-            m_AutoExposureClearPipeline && m_AutoExposureHistogramPipeline && m_AutoExposurePipeline &&
-            m_AutoExposureHistogram.IsValid() && m_AutoExposureHistogram.GetUAV() && m_AutoExposureHistogram.GetSRV() &&
+            m_PostProcessPass && m_PostProcessPass->IsAutoExposureReady() &&
             (useToneMap ? (m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid())
                         : (m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid())) &&
             viewTargets->GetExposure() && viewTargets->GetExposure()->IsValid() &&
@@ -280,11 +278,11 @@ namespace Axle {
         auto* ddgiDistTex = viewTargets ? viewTargets->GetDDGIDistance() : nullptr;
         nri::Pipeline* ddgiCapturePipeline = giFrame.UpdateScheduled ? GetOrCreateDDGICapturePipeline() : nullptr;
         bool useDDGI = giFrame.UpdateScheduled && activeSampleCount == 1 && !captureActive && !planarActive &&
-            m_DDGISeedPipeline && m_DDGIIrradiancePipeline && m_DDGIDistancePipeline && ddgiCapturePipeline &&
+            m_DDGIPass && m_DDGIPass->IsInitialized() && ddgiCapturePipeline &&
             sceneDepthTexture && sceneDepthDSV && world.DDGIProbeGrid &&
             ddgiIrradTex && ddgiIrradTex->IsValid() && ddgiIrradTex->GetUAV() && ddgiIrradTex->GetSRV() &&
             ddgiDistTex && ddgiDistTex->IsValid() && ddgiDistTex->GetUAV() && ddgiDistTex->GetSRV() &&
-            Passes::DDGIPass::EnsureScratchTargets(*this);
+            m_DDGIPass->EnsureScratchTargets();
         if (giFrame.UpdateScheduled && !useDDGI) {
             m_LastGIFrame.UpdateScheduled = false;
             m_LastGIFrame.IrradianceAvailable = false;
@@ -304,14 +302,16 @@ namespace Axle {
                 prevDDGI = {};
         }
         const bool ddgiResetSeed = useDDGI && !prevDDGI.Valid;
-        const auto ddgiCaptureColorRes = useDDGI ? graph.Import("DDGICaptureColor", m_DDGICaptureColor.GetNative()) : output;
-        const auto ddgiCaptureDepthRes = useDDGI ? graph.Import("DDGICaptureDepth", m_DDGICaptureDepth.GetNative()) : sceneDepth;
+        const auto ddgiCaptureColorRes = useDDGI ? graph.Import("DDGICaptureColor", m_DDGIPass->GetCaptureColor().GetNative()) : output;
+        const auto ddgiCaptureDepthRes = useDDGI ? graph.Import("DDGICaptureDepth", m_DDGIPass->GetCaptureDepth().GetNative()) : sceneDepth;
         const auto ddgiOutput = useDDGI ? graph.Import("DDGIOutput", ddgiIrradTex->GetNative(), !ddgiResetSeed) : output;
         const auto ddgiDistanceOutput = useDDGI ? graph.Import("DDGIDistanceOutput", ddgiDistTex->GetNative(), !ddgiResetSeed) : output;
-        nri::Descriptor* activeForwardDDGICBV = useDDGI ? m_DDGIConstantBuffer.GetCBV() : m_DisabledDDGIConstantBuffer.GetCBV();
+        nri::Descriptor* activeForwardDDGICBV = useDDGI
+            ? m_DDGIPass->GetConstantBuffer().GetCBV()
+            : m_DDGIPass->GetDisabledConstantBuffer().GetCBV();
         Passes::DDGIPlan ddgiPlan;
         const auto exposureInput = useAutoExposure ? graph.Import("ExposureInput", useToneMap ? m_IntermediateHDRTarget->GetNative() : m_OpaqueSceneColor->GetNative()) : output;
-        const auto exposureHistogram = useAutoExposure ? graph.Import("ExposureHistogram", m_AutoExposureHistogram.GetNative()) : output;
+        const auto exposureHistogram = useAutoExposure ? graph.Import("ExposureHistogram", m_PostProcessPass->GetAutoExposureHistogram().GetNative()) : output;
         const auto exposureOutput = useAutoExposure ? graph.Import("ExposureOutput", viewTargets->GetExposure()->GetNative(), !resetAutoExposure) : output;
 
         RHITexture* velocityTex = viewTargets ? viewTargets->GetVelocity() : nullptr;
@@ -341,11 +341,11 @@ namespace Axle {
         const bool useTAA = settings.EnableTAA && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
             m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
             m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
-            m_TAAPipelineSDR && history0 && history0->IsValid() && history1 && history1->IsValid() &&
+            m_PostProcessPass && m_PostProcessPass->IsTAAReady() &&
+            history0 && history0->IsValid() && history1 && history1->IsValid() &&
             historyDepth && historyDepth->IsValid() && historyDepth->GetSRV();
         if (settings.EnableTAA && !useTAA)
             viewCtx.Diagnostics().AddFallback("taa_disabled: single-sample depth and temporal targets required");
-        m_TAADepthSource = sceneDepthTexture;
         auto temporalSelection = viewCtx.Temporal().Begin(useTAA ? 2 : 0, { jitterX, jitterY });
         historyRead = (temporalSelection.ReadSlot == 0) ? history0 : history1;
         historyWrite = (temporalSelection.WriteSlot == 0) ? history0 : history1;
@@ -375,15 +375,14 @@ namespace Axle {
             froxelScatteringTex->GetUAV() != nullptr && froxelScatteringTex->GetSRV() != nullptr &&
             froxelIntegratedTex && froxelIntegratedTex->IsValid() &&
             froxelIntegratedTex->GetUAV() != nullptr && froxelIntegratedTex->GetSRV() != nullptr;
-        const bool fogPipelinesReady = m_FogInjectPipeline != nullptr && m_FogIntegratePipeline != nullptr &&
-            m_FogApplyPipelineLayout.IsValid() && m_FogApplyPipelineSDR != nullptr && m_FogApplyPipelineHDR != nullptr &&
-            m_FogSampler.IsValid() && m_LightBuffer.IsValid() && m_LightBuffer.GetCBV() != nullptr;
-        const bool injectFogShadows = m_FogShadowSampler.IsValid();
+        const bool fogPipelinesReady = m_FroxelFogPass && m_FroxelFogPass->IsInitialized() &&
+            m_LightBuffer.IsValid() && m_LightBuffer.GetCBV() != nullptr;
+        const bool injectFogShadows = m_FroxelFogPass && m_FroxelFogPass->SupportsShadowInjection();
         const bool useFog = settings.EnableVolumetricFog && froxelMedia.Valid && activeSampleCount == 1 &&
             sceneDepthTexture && sceneDepthDSV &&
             m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
             m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
-            froxelTargetsReady && fogPipelinesReady && EnsureFogDescriptorSets();
+            froxelTargetsReady && fogPipelinesReady && m_FroxelFogPass->EnsureDescriptorSets();
         if (settings.EnableVolumetricFog) {
             if (!froxelMedia.Valid && !froxelMedia.Diagnostic.empty()) {
                 viewCtx.Diagnostics().AddFallback(froxelMedia.Diagnostic);
@@ -411,7 +410,7 @@ namespace Axle {
             };
             auto* history0 = viewTargets->GetFroxelHistory(0);
             auto* history1 = viewTargets->GetFroxelHistory(1);
-            if (m_FogReprojectTextureSet && m_FogReprojectStorageSet && ready(history0) && ready(history1))
+            if (m_FroxelFogPass && m_FroxelFogPass->HasReprojectionSupport() && ready(history0) && ready(history1))
                 fogReprojectUniform = viewCtx.PreparePassUniform("FogReproject", sizeof(RHIVolumetricFogConstants));
             if (fogReprojectUniform) {
                 const auto mediumKey = HashFroxelMedium(froxelMedia, camera.GetProjectionMatrixZO());
@@ -1390,8 +1389,15 @@ namespace Axle {
                 [&](uint32_t index, nri::DescriptorSet* set, nri::BindPoint bindPoint) {
                     return bindDescriptorSet(index, set, bindPoint);
                 }, beginRendering, endRendering};
-            if (!Passes::DDGIPass::RecordCapture(*this, ddgiPlan, ddgiOps, ddgiSkyboxPipeline, m_DDGICaptureOcclusionSet, m_LastDrawCallCount) ||
-                !Passes::DDGIPass::RecordSeedAndUpdate(*this, ddgiPlan, ddgiOps, dispatchCount)) {
+            const Passes::DDGICaptureRecordInputs capInputs{
+                ddgiCapturePipeline, ddgiSkyboxPipeline,
+                &m_PipelineLayout, &m_SkyboxPipelineLayout, &m_DescriptorPool,
+                m_LightBuffer.GetCBV(), m_CascadedShadows.GetConstantsCBV(),
+                m_LocalShadows.GetConstantsCBV(), m_ReflectionProbeBuffer.GetCBV(),
+                m_DisabledFogConstantBuffer.GetCBV(),
+                m_DDGICaptureOcclusionSet, m_ForwardFogFallbackDescriptorSet, m_SkyboxDescriptorSet};
+            if (!m_DDGIPass->RecordCapture(Commands(), ddgiPlan, capInputs, ddgiOps, m_LastDrawCallCount) ||
+                !m_DDGIPass->RecordSeedAndUpdate(Commands(), ddgiPlan, ddgiOps, dispatchCount)) {
                 return fail();
             }
             return {};
@@ -1439,11 +1445,25 @@ namespace Axle {
             const bool hasSkyDraw = computeSkyboxState(
                 camera, false, true, false, false, nri::Format::RGBA16_SFLOAT, nri::Format::D32_SFLOAT, 1,
                 skyboxBase, ddgiSkyboxPipeline);
-            if (!Passes::DDGIPass::BuildPlan(*this, viewCtx, world, prevDDGI, ddgiHash, giFrame, sceneConstants,
+            std::array<nri::Descriptor*, MaxActiveReflectionProbes> activeProbeSRVs{};
+            for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
+                const auto& probeTex = m_ActiveReflectionProbePrefilters[slot];
+                if (probeTex && probeTex->IsValid() && !IsCaptureFeedbackTexture(*probeTex)) {
+                    activeProbeSRVs[slot] = probeTex->GetSRV();
+                }
+            }
+            const Passes::DDGIGraphBindingInputs graphBindings{
+                ddgiIrradTex, ddgiDistTex, &m_DescriptorPool,
+                m_ForwardOcclusionDescriptorSet, m_DDGICaptureOcclusionSet,
+                m_ForwardFogFallbackDescriptorSet, m_DisabledFogConstantBuffer.GetCBV(),
+                m_DefaultDescriptorSet, m_LightBuffer.GetCBV(),
+                m_CascadedShadows.GetConstantsCBV(), m_LocalShadows.GetConstantsCBV(),
+                m_ReflectionProbeBuffer.GetCBV(), activeProbeSRVs,
+                hasSkyDraw, m_SkyboxDescriptorSet};
+            if (!m_DDGIPass->BuildPlan(viewCtx, world, prevDDGI, ddgiHash, giFrame, sceneConstants,
                     hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, viewTargets.get(), std::move(ddgiDraws), ddgiPlan) ||
                 ddgiPlan.ResetSeed != ddgiResetSeed ||
-                !Passes::DDGIPass::PrepareGraphBindings(*this, graph, ddgiPlan, ddgiIrradTex, ddgiDistTex,
-                    m_DDGICaptureOcclusionSet, ddgiPlan.HasSkyboxDraw)) {
+                !m_DDGIPass->PrepareGraphBindings(graph, ddgiPlan, graphBindings)) {
                 return fail();
             }
             if (ddgiPlan.ResetSeed && !uniform("DDGISeed", sizeof(RHIDDGIConstants))) return fail();
@@ -1808,9 +1828,10 @@ namespace Axle {
                 [&](uint32_t index, nri::DescriptorSet* set, nri::BindPoint bindPoint) {
                     return bindDescriptorSet(index, set, bindPoint);
                 }, beginRendering, endRendering};
-            if (!Passes::SubsurfaceScatteringPass::Record(*this,
+            if (!m_SubsurfaceScatteringPass->Record(Commands(),
                 {settings, viewTargets, projZO, sceneTargetTexture, sceneDepthTexture,
-                 sceneTargetRTV, sssCompositePipeline, width, height}, ops)) {
+                 sceneTargetRTV, sssCompositePipeline, width, height,
+                 m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal}, ops)) {
                 return fail();
             }
             return {};
@@ -1945,11 +1966,17 @@ namespace Axle {
                 const bool reuseFog = fogHistoryRead && viewCtx.GetFroxelHistory().Valid;
                 auto fogPassConstants = activeFogConstants;
                 if (!reuseFog) fogPassConstants.TemporalParams.x = 0.0f;
-                if (!Passes::FroxelFogPass::Record(*this,
-                    {fogPassConstants, viewTargets.get(),
+                if (!m_FroxelFogPass->Record(Commands(),
+                    {fogPassConstants, viewTargets,
                      reuseFog ? fogHistoryRead : nullptr, fogHistoryWrite,
                      sceneTargetTexture, sceneDepthTexture, sceneTargetRTV, sceneTargetFormat,
-                     width, height, dispatchCount}, ops))
+                     width, height, dispatchCount,
+                     m_OpaqueSceneColor, m_OpaqueSceneDepth,
+                     m_LightBuffer.GetCBV(),
+                     m_CascadedShadows.GetConstantsCBV(),
+                     m_LocalShadows.GetConstantsCBV(),
+                     m_CascadedShadows.GetSampledAtlas(),
+                     m_LocalShadows.GetSampledAtlas()}, ops))
                     return fail();
             }
 
@@ -2276,13 +2303,16 @@ namespace Axle {
                 [&](uint32_t index, nri::DescriptorSet* set, nri::BindPoint bindPoint) {
                     return bindDescriptorSet(index, set, bindPoint);
                 }, beginRendering, endRendering};
-            if (!Passes::PostProcessPass::Record(*this,
-                {settings, viewTargets, temporalSelection, viewProjZO, unjitteredViewProjZO, sceneTargetTexture,
-                 sceneTargetRTV, colorTarget, colorRTV, sceneTargetFormat, width, height,
+            if (!m_PostProcessPass->Record(Commands(),
+                {settings, viewTargets, temporalSelection, viewProjZO, unjitteredViewProjZO,
+                 viewCtx.Temporal().GetPreviousUnjitteredViewProjection(),
+                 sceneTargetTexture, sceneTargetRTV, colorTarget, colorRTV,
+                 sceneTargetFormat, m_CurrentColorFormat, width, height,
                  jitterX, jitterY, view.DeltaTime, resetAutoExposure,
                  useBloom, useAutoExposure, useTAA, useVelocity, useReactive, useToneMap, useFXAA && !useTAA,
                  historyRead, historyWrite, velocityTex, reactiveTex, historyDepth, motionPreviousDepth,
-                 &m_AutoExposureHistogram, dispatchCount}, postOps)) return fail();
+                 m_OpaqueSceneColor, m_OpaqueSceneDepth, m_IntermediateHDRTarget, m_IntermediateFXAATarget,
+                 sceneDepthTexture, dispatchCount, m_LastDrawCallCount}, postOps)) return fail();
 
             return {};
         }, [&](RenderGraph& graph) {
@@ -2303,21 +2333,23 @@ namespace Axle {
                  !uniform("AutoExposureHistogram",sizeof(RHIExposureConstants)) ||
                  !uniform("AutoExposure",sizeof(RHIExposureConstants)))) return fail();
             if (useTAA) {
-                // A fresh frame arena bounds memory and removes the preceding
-                // frame's history dependencies before declaring current slots.
-                if (!m_TAADescriptorPool.Init(m_TAADescriptorPool.GetDesc())) return fail();
-                m_TAADescriptorSet = m_TAADescriptorPool.AllocateDescriptorSet(m_TAAPipelineLayout, 0);
+                nri::Descriptor* taaCurrentSRV = (useToneMap && m_IntermediateHDRTarget) ? m_IntermediateHDRTarget->GetSRV() : m_OpaqueSceneColor->GetSRV();
+                nri::Descriptor* taaDepthSRV = m_OpaqueSceneDepth->GetSRV();
                 nri::Descriptor* taaVelSRV = (useVelocity && velocityTex && velocityTex->IsValid())
                     ? velocityTex->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
                 nri::Descriptor* taaReactSRV = (useReactive && reactiveTex && reactiveTex->IsValid())
                     ? reactiveTex->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-                if (!m_TAADescriptorSet || !taaVelSRV || !taaReactSRV ||
-                    !m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 7, 0, m_TAALinearSampler.GetNative()) ||
-                    !m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 8, 0, m_TAAPointSampler.GetNative()) ||
+                nri::Descriptor* taaMotionPrevSRV = useVelocity ? motionPreviousDepth->GetSRV() : taaDepthSRV;
+                auto* taaSet = (taaCurrentSRV && taaDepthSRV && taaVelSRV && taaReactSRV && taaMotionPrevSRV &&
+                    m_PostProcessPass->PrepareTAADescriptors(
+                        taaCurrentSRV, taaDepthSRV, historyRead->GetSRV(),
+                        taaVelSRV, taaReactSRV, historyDepth->GetSRV(), taaMotionPrevSRV))
+                    ? m_PostProcessPass->GetTAADescriptorSet() : nullptr;
+                if (!taaSet ||
                     !uniform("TAAResolve",sizeof(RHITAAConstants)) ||
-                    !graph.DeclareRead("TAAResolve",m_TAADescriptorSet) ||
-                    !graph.DeclareRead("TAAResolve",(useToneMap && m_IntermediateHDRTarget) ? m_IntermediateHDRTarget->GetSRV() : m_OpaqueSceneColor->GetSRV()) ||
-                    !graph.DeclareRead("TAAResolve",m_OpaqueSceneDepth->GetSRV()) ||
+                    !graph.DeclareRead("TAAResolve", taaSet) ||
+                    !graph.DeclareRead("TAAResolve", taaCurrentSRV) ||
+                    !graph.DeclareRead("TAAResolve", taaDepthSRV) ||
                     !graph.DeclareRead("TAAResolve",historyRead->GetSRV()) ||
                     !graph.DeclareRead("TAAResolve",historyDepth->GetSRV()) ||
                     (useVelocity && !graph.DeclareRead("TAAResolve",motionPreviousDepth->GetSRV())) ||

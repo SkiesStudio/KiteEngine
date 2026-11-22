@@ -1,16 +1,27 @@
 #pragma once
 
 #include "PassRecordOps.hpp"
+#include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
+#include <Axle/ScenePassConstants.hpp>
+#include <Axle/SceneRenderSettings.hpp>
 #include <Axle/TemporalService.hpp>
+#include <Axle/ViewContext.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHISampler.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHITexture.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <array>
+#include <glm/mat4x4.hpp>
 #include <memory>
-
-namespace Axle {
-    class RHISceneRenderer;
-    struct SceneRenderSettings;
-}
+#include <optional>
+#include <vector>
 
 namespace Axle::Passes {
     struct PostProcessResources {
@@ -29,30 +40,235 @@ namespace Axle::Passes {
         const TemporalHistorySelection& TemporalSelection;
         const glm::mat4& ViewProjectionZO;
         const glm::mat4& UnjitteredViewProjectionZO;
-        nri::Texture* SceneTarget;
-        nri::Descriptor* SceneTargetRTV;
-        nri::Texture* ColorTarget;
-        nri::Descriptor* ColorRTV;
-        nri::Format SceneTargetFormat;
-        uint32_t Width, Height;
-        float JitterX, JitterY;
-        float DeltaTime;
-        bool ResetAutoExposure;
-        bool UseBloom, UseAutoExposure, UseTAA, UseVelocity, UseReactive, UseToneMap, UseFXAA;
-        RHI::RHITexture* HistoryRead;
-        RHI::RHITexture* HistoryWrite;
-        RHI::RHITexture* VelocityTexture;
-        RHI::RHITexture* ReactiveTexture;
-        RHI::RHITexture* HistoryDepth;
-        RHI::RHITexture* MotionPreviousDepth;
-        RHI::RHITexture* ExposureHistogram;
+        const glm::mat4& PreviousUnjitteredViewProjectionZO;
+        nri::Texture* SceneTarget = nullptr;
+        nri::Descriptor* SceneTargetRTV = nullptr;
+        nri::Texture* ColorTarget = nullptr;
+        nri::Descriptor* ColorRTV = nullptr;
+        nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
+        nri::Format ColorOutputFormat = nri::Format::RGBA8_UNORM;
+        uint32_t Width = 0, Height = 0;
+        float JitterX = 0.0f, JitterY = 0.0f, DeltaTime = 0.0f;
+        bool ResetAutoExposure = false;
+        bool UseBloom = false, UseAutoExposure = false, UseTAA = false, UseVelocity = false, UseReactive = false;
+        bool UseToneMap = false, UseFXAA = false;
+        RHI::RHITexture* HistoryRead = nullptr, *HistoryWrite = nullptr;
+        RHI::RHITexture* VelocityTexture = nullptr, *ReactiveTexture = nullptr;
+        RHI::RHITexture* HistoryDepth = nullptr, *MotionPreviousDepth = nullptr;
+        RHI::RHITexture* OpaqueColor = nullptr, *OpaqueDepth = nullptr;
+        RHI::RHITexture* IntermediateHDRTarget = nullptr, *IntermediateFXAATarget = nullptr;
+        nri::Texture* TAADepthTarget = nullptr;
         uint32_t& DispatchCount;
+        uint32_t& DrawCallCount;
     };
 
-    class PostProcessPass final {
+    struct PostProcessFrameBinding {
+        PostProcessResources Resources;
+        const SceneRenderSettings* Settings = nullptr;
+        std::shared_ptr<RHI::RHIViewTargets> Targets;
+        TemporalHistorySelection TemporalSelection{};
+        glm::mat4 ViewProjectionZO{1.0f};
+        glm::mat4 UnjitteredViewProjectionZO{1.0f};
+        glm::mat4 PreviousUnjitteredViewProjectionZO{1.0f};
+        nri::Texture* SceneTarget = nullptr;
+        nri::Descriptor* SceneTargetRTV = nullptr;
+        nri::Texture* ColorTarget = nullptr;
+        nri::Descriptor* ColorRTV = nullptr;
+        nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
+        nri::Format ColorOutputFormat = nri::Format::RGBA8_UNORM;
+        uint32_t Width = 0, Height = 0;
+        float JitterX = 0.0f, JitterY = 0.0f, DeltaTime = 0.0f;
+        bool ResetAutoExposure = false;
+        bool UseBloom = false, UseAutoExposure = false, UseTAA = false, UseVelocity = false, UseReactive = false;
+        bool UseToneMap = false, UseFXAA = false;
+        RHI::RHITexture* HistoryRead = nullptr, *HistoryWrite = nullptr;
+        RHI::RHITexture* VelocityTexture = nullptr, *ReactiveTexture = nullptr;
+        RHI::RHITexture* HistoryDepth = nullptr, *MotionPreviousDepth = nullptr;
+        RHI::RHITexture* OpaqueColor = nullptr, *OpaqueDepth = nullptr;
+        RHI::RHITexture* IntermediateHDRTarget = nullptr, *IntermediateFXAATarget = nullptr;
+        nri::Texture* TAADepthTarget = nullptr;
+        uint32_t* DispatchCount = nullptr;
+        uint32_t* DrawCallCount = nullptr;
+    };
+
+    class PostProcessPass final : public IRenderPass {
     public:
+        PostProcessPass() = default;
+        ~PostProcessPass() override { Shutdown(); }
+
+        PostProcessPass(const PostProcessPass&) = delete;
+        PostProcessPass& operator=(const PostProcessPass&) = delete;
+
+        bool Init(const RHI::RHIDevice& device);
+        void Shutdown();
+
+        bool IsInitialized() const {
+            return m_Initialized && IsToneMappingReady() && IsFXAAReady();
+        }
+        bool IsAutoExposureReady() const {
+            return m_AutoExposureClearPipeline != nullptr && m_AutoExposureHistogramPipeline != nullptr &&
+                   m_AutoExposurePipeline != nullptr && m_AutoExposureHistogram.IsValid() &&
+                   m_AutoExposureHistogram.GetUAV() != nullptr && m_AutoExposureHistogram.GetSRV() != nullptr;
+        }
+        bool IsBloomReady() const {
+            return m_BloomComputePipeline != nullptr && m_BloomUpsamplePipelineHDR != nullptr &&
+                   m_BloomApplyPipelineHDR != nullptr && m_BloomApplyPipelineSDR != nullptr &&
+                   m_BloomDescriptorPool.IsValid();
+        }
+        bool IsTAAReady() const {
+            return m_TAAPipelineLayout.IsValid() && m_TAAPipelineSDR != nullptr && m_TAAPipelineHDR != nullptr &&
+                   m_TAALinearSampler.IsValid() && m_TAAPointSampler.IsValid();
+        }
+        bool IsToneMappingReady() const {
+            return m_ToneMappingPipelineLayout.IsValid() && m_ToneMappingPipelineSDR != nullptr &&
+                   m_ToneMappingPipelineHDR != nullptr && m_ToneMappingDescriptorPool.IsValid() &&
+                   m_ToneMappingDescriptorSet != nullptr && m_ToneMappingConstantBuffer.IsValid();
+        }
+        bool IsFXAAReady() const {
+            return m_FXAAPipelineLayout.IsValid() && m_FXAAPipelineSDR != nullptr &&
+                   m_FXAAPipelineHDR != nullptr && m_FXAADescriptorPool.IsValid() &&
+                   m_FXAADescriptorSet != nullptr && m_FXAAConstantBuffer.IsValid();
+        }
+
+        RHI::RHITexture& GetAutoExposureHistogram() { return m_AutoExposureHistogram; }
+        const RHI::RHITexture& GetAutoExposureHistogram() const { return m_AutoExposureHistogram; }
+
+        bool PrepareTAADescriptorSet();
+        bool PrepareTAADescriptors(nri::Descriptor* currentSRV,
+                                   nri::Descriptor* depthSRV,
+                                   nri::Descriptor* historyReadSRV,
+                                   nri::Descriptor* velocitySRV,
+                                   nri::Descriptor* reactiveSRV,
+                                   nri::Descriptor* historyDepthSRV,
+                                   nri::Descriptor* motionPrevDepthSRV);
+        nri::DescriptorSet* GetTAADescriptorSet() const { return m_TAADescriptorSet; }
+
+        nri::Pipeline* GetOrCreateBloomApplyPipeline(nri::Format colorFormat);
+        nri::Pipeline* GetOrCreateTAAPipeline(nri::Format colorFormat);
+        nri::Pipeline* GetOrCreateToneMappingPipeline(nri::Format colorFormat);
+        nri::Pipeline* GetOrCreateFXAAPipeline(nri::Format colorFormat);
+
+        nri::Pipeline* GetToneMappingPipeline() const { return m_ToneMappingPipelineSDR; }
+        nri::Pipeline* GetHDRToneMappingPipeline() const { return m_ToneMappingPipelineHDR; }
+        RHI::RHIPipelineLayout& GetToneMappingPipelineLayout() { return m_ToneMappingPipelineLayout; }
+        RHI::RHIBuffer& GetToneMappingConstantBuffer() { return m_ToneMappingConstantBuffer; }
+
+        nri::Pipeline* GetFXAAPipeline() const { return m_FXAAPipelineSDR; }
+        nri::Pipeline* GetHDRFXAAPipeline() const { return m_FXAAPipelineHDR; }
+        RHI::RHIPipelineLayout& GetFXAAPipelineLayout() { return m_FXAAPipelineLayout; }
+        RHI::RHIBuffer& GetFXAAConstantBuffer() { return m_FXAAConstantBuffer; }
+
+        bool RenderToneMapping(RHI::RHICommandBuffer& cmd,
+                               nri::Descriptor* inputHDR_SRV,
+                               nri::Texture* outputTarget,
+                               nri::Descriptor* outputRTV,
+                               uint32_t width, uint32_t height,
+                               nri::Format outFormat,
+                               const RHIToneMappingConstants& constants,
+                               RHI::RHIBuffer* frameConstants = nullptr,
+                               nri::Descriptor* exposureSRV = nullptr);
+        bool RenderFXAA(RHI::RHICommandBuffer& cmd,
+                        nri::Descriptor* inputSRV,
+                        nri::Texture* outputTarget,
+                        nri::Descriptor* outputRTV,
+                        uint32_t width, uint32_t height,
+                        nri::Format outFormat,
+                        const RHIFXAAConstants& constants,
+                        nri::Descriptor* depthSRV = nullptr,
+                        RHI::RHIBuffer* frameConstants = nullptr);
+
+        const char* GetName() const override { return "PostProcessPass"; }
+        void SetFrameInputs(const PostProcessFrameBinding& binding) { m_Frame = binding; }
+        RenderPassResult Configure(const RenderPassContext& context) override;
+        void Declare(RenderGraph& graph) override;
+        RenderPassResult Prepare(const RenderPassContext& context) override;
+        RenderPassResult Record(const RenderPassContext& context) override;
+        void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
         static void Declare(RenderGraph& graph, const PostProcessResources& resources);
-        static bool Record(RHISceneRenderer& renderer, const PostProcessRecordInputs& inputs,
-                           const PassRecordOps& ops);
+        bool Record(RHI::RHICommandBuffer& commands,
+                    const PostProcessRecordInputs& inputs,
+                    const PassRecordOps& ops);
+
+    private:
+        bool InitToneMapping(const RHI::RHIDevice& device);
+        bool InitFXAA(const RHI::RHIDevice& device);
+        bool InitBloom(const RHI::RHIDevice& device);
+        bool InitAutoExposure(const RHI::RHIDevice& device);
+        bool InitTAA(const RHI::RHIDevice& device);
+
+        // Tone Mapping
+        RHI::RHIPipelineLayout m_ToneMappingPipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_ToneMappingPipelineSDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_ToneMappingPipelineHDR;
+        RHI::RHIBuffer m_ToneMappingConstantBuffer;
+        RHI::RHIShaderBytecode m_ToneMappingVertexShader;
+        RHI::RHIShaderBytecode m_ToneMappingPixelShader;
+        RHI::RHISampler m_ToneMappingSampler;
+        RHI::RHIDescriptorPool m_ToneMappingDescriptorPool;
+        nri::DescriptorSet* m_ToneMappingDescriptorSet = nullptr;
+
+        // FXAA
+        RHI::RHIPipelineLayout m_FXAAPipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_FXAAPipelineSDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_FXAAPipelineHDR;
+        RHI::RHIBuffer m_FXAAConstantBuffer;
+        RHI::RHIShaderBytecode m_FXAAVertexShader;
+        RHI::RHIShaderBytecode m_FXAAPixelShader;
+        RHI::RHISampler m_FXAASampler;
+        RHI::RHIDescriptorPool m_FXAADescriptorPool;
+        nri::DescriptorSet* m_FXAADescriptorSet = nullptr;
+
+        // Bloom
+        RHI::RHIPipelineLayout m_BloomComputePipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_BloomComputePipeline;
+        RHI::RHIPipelineLayout m_BloomApplyPipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_BloomUpsamplePipelineHDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_BloomApplyPipelineSDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_BloomApplyPipelineHDR;
+        RHI::RHIShaderBytecode m_BloomComputeShader;
+        RHI::RHIShaderBytecode m_BloomApplyVertexShader;
+        RHI::RHIShaderBytecode m_BloomUpsamplePixelShader;
+        RHI::RHIShaderBytecode m_BloomApplyPixelShader;
+        RHI::RHISampler m_BloomSampler;
+        RHI::RHIDescriptorPool m_BloomDescriptorPool;
+        nri::DescriptorSet* m_BloomComputeTextureSet = nullptr;
+        nri::DescriptorSet* m_BloomComputeStorageSet = nullptr;
+        std::array<nri::DescriptorSet*, 11> m_BloomComputeTextureSets{};
+        std::array<nri::DescriptorSet*, 11> m_BloomComputeStorageSets{};
+        std::array<nri::DescriptorSet*, 5> m_BloomUpsampleDescriptorSets{};
+        nri::DescriptorSet* m_BloomApplyDescriptorSet = nullptr;
+
+        // Auto Exposure
+        RHI::RHIPipelineLayout m_AutoExposureHistPipelineLayout;
+        RHI::RHIPipelineLayout m_AutoExposurePipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_AutoExposureClearPipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_AutoExposureHistogramPipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_AutoExposurePipeline;
+        RHI::RHITexture m_AutoExposureHistogram;
+        RHI::RHIShaderBytecode m_AutoExposureClearShader;
+        RHI::RHIShaderBytecode m_AutoExposureHistogramShader;
+        RHI::RHIShaderBytecode m_AutoExposureComputeShader;
+        RHI::RHISampler m_AutoExposureSampler;
+        RHI::RHIDescriptorPool m_AutoExposureDescriptorPool;
+        nri::DescriptorSet* m_AutoExposureHistTextureSet = nullptr;
+        nri::DescriptorSet* m_AutoExposureHistStorageSet = nullptr;
+        nri::DescriptorSet* m_AutoExposureTextureSet = nullptr;
+        nri::DescriptorSet* m_AutoExposureStorageSet = nullptr;
+
+        // TAA
+        RHI::RHIPipelineLayout m_TAAPipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_TAAPipelineSDR;
+        RHI::RHIResourceRef<nri::Pipeline> m_TAAPipelineHDR;
+        RHI::RHIShaderBytecode m_TAAVertexShader;
+        RHI::RHIShaderBytecode m_TAAPixelShader;
+        RHI::RHISampler m_TAALinearSampler;
+        RHI::RHISampler m_TAAPointSampler;
+        RHI::RHIDescriptorPool m_TAADescriptorPool;
+        nri::DescriptorSet* m_TAADescriptorSet = nullptr;
+
+        bool m_Initialized = false;
+        std::optional<PostProcessFrameBinding> m_Frame;
+        StandalonePassOpState m_StandaloneOps;
     };
 }

@@ -4,6 +4,10 @@
 #include "../../Engine/Scene/src/Passes/PlanarReflectionPass.hpp"
 #include "../../Engine/Scene/src/Passes/ReflectionCapturePass.hpp"
 #include "../../Engine/Scene/src/Passes/ScreenSpaceReflectionPass.hpp"
+#include "../../Engine/Scene/src/Passes/SubsurfaceScatteringPass.hpp"
+#include "../../Engine/Scene/src/Passes/FroxelFogPass.hpp"
+#include "../../Engine/Scene/src/Passes/DDGIPass.hpp"
+#include "../../Engine/Scene/src/Passes/PostProcessPass.hpp"
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
@@ -290,6 +294,247 @@ bool RunU11B1Group1PassLifecycleTests(RHIDevice& device) {
 
     CHECK(device.WaitIdle() && GetRHIValidationErrorCount() == 0);
     std::cout << "PASS U11-B1 Group-1 stateful pass init/shutdown/reinit, resize & scheduler execution\n";
+    return true;
+}
+
+bool RunU11B2Group2PassLifecycleTests(RHIDevice& device) {
+    // 1. Stateful init -> shutdown -> idempotent shutdown -> clean re-init for all Group-2 passes.
+    {
+        Passes::SubsurfaceScatteringPass sss;
+        Passes::FroxelFogPass fog;
+        Passes::DDGIPass ddgi;
+        Passes::PostProcessPass post;
+
+        CHECK(!sss.IsInitialized() && !fog.IsInitialized() &&
+              !ddgi.IsInitialized() && !post.IsInitialized());
+        CHECK(sss.Init(device) && sss.IsInitialized());
+        CHECK(fog.Init(device) && fog.IsInitialized());
+        CHECK(ddgi.Init(device) && ddgi.IsInitialized());
+        CHECK(post.Init(device) && post.IsInitialized());
+
+        // Steady-state descriptor set checks allocate lazily and reuse without forcing pool rebuilds.
+        CHECK(post.GetTAADescriptorSet() == nullptr);
+        CHECK(post.PrepareTAADescriptorSet());
+        nri::DescriptorSet* initialTaaSet = post.GetTAADescriptorSet();
+        CHECK(initialTaaSet != nullptr);
+        CHECK(post.PrepareTAADescriptorSet() && post.GetTAADescriptorSet() == initialTaaSet);
+        CHECK(fog.EnsureDescriptorSets() && fog.EnsureDescriptorSets());
+        CHECK(ddgi.EnsureScratchTargets());
+
+        sss.Shutdown(); fog.Shutdown(); ddgi.Shutdown(); post.Shutdown();
+        sss.Shutdown(); fog.Shutdown(); ddgi.Shutdown(); post.Shutdown();
+        CHECK(!sss.IsInitialized() && !fog.IsInitialized() &&
+              !ddgi.IsInitialized() && !post.IsInitialized());
+
+        CHECK(sss.Init(device) && sss.IsInitialized());
+        CHECK(fog.Init(device) && fog.IsInitialized());
+        CHECK(ddgi.Init(device) && ddgi.IsInitialized());
+        CHECK(post.Init(device) && post.IsInitialized());
+        sss.Shutdown(); fog.Shutdown(); ddgi.Shutdown(); post.Shutdown();
+    }
+
+    // 2. Execute PostProcessPass standalone scheduler across resize + multi-frame TAA without pool recreation.
+    {
+        ViewContext viewCtx;
+        CHECK(viewCtx.Init());
+        auto targets = std::make_shared<RHIViewTargets>();
+        Passes::PostProcessPass postPass;
+        CHECK(postPass.Init(device));
+        nri::DescriptorSet* stableTaaSet = nullptr;
+
+        const std::array<uint32_t, 3> widths = { 128u, 192u, 128u };
+        const std::array<uint32_t, 3> heights = { 128u, 160u, 128u };
+        for (size_t i = 0; i < widths.size(); ++i) {
+            const uint32_t w = widths[i];
+            const uint32_t h = heights[i];
+            RHITexture outColor, opaqueColor, opaqueDepth, sceneDepthTex, hdrTex, hist0, hist1, histDepth;
+            auto makeColor = [&](RHITexture& tex, RHITextureFormat fmt, const char* name) {
+                RHITextureDesc d = RHITextureDesc::RenderTarget2D(w, h, fmt, name);
+                d.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::ShaderResource |
+                          RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                return tex.Init(d);
+            };
+            auto makeDepth = [&](RHITexture& tex, const char* name) {
+                RHITextureDesc d = RHITextureDesc::DepthStencil2D(w, h, RHITextureFormat::D32_FLOAT, name);
+                d.Usage = RHITextureUsage::DepthStencil | RHITextureUsage::ShaderResource |
+                          RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                return tex.Init(d);
+            };
+            CHECK(makeColor(outColor, RHITextureFormat::RGBA8_UNORM, "U11B2Out"));
+            CHECK(makeColor(opaqueColor, RHITextureFormat::RGBA16_FLOAT, "U11B2OpaqueColor"));
+            CHECK(makeColor(hdrTex, RHITextureFormat::RGBA16_FLOAT, "U11B2HDR"));
+            CHECK(makeColor(hist0, RHITextureFormat::RGBA16_FLOAT, "U11B2Hist0"));
+            CHECK(makeColor(hist1, RHITextureFormat::RGBA16_FLOAT, "U11B2Hist1"));
+            CHECK(makeDepth(opaqueDepth, "U11B2OpaqueDepth"));
+            CHECK(makeDepth(sceneDepthTex, "U11B2SceneDepth"));
+            CHECK(makeDepth(histDepth, "U11B2HistDepth"));
+
+            ViewContextInput vcIn;
+            vcIn.Width = w;
+            vcIn.Height = h;
+            vcIn.Targets = targets;
+            viewCtx.Observe(vcIn, device.GetEpoch());
+            CHECK(viewCtx.BeginFrame());
+            RHICommandBuffer* cmd = viewCtx.Commands();
+            CHECK(cmd != nullptr && cmd->IsRecording());
+
+            RenderGraph graph;
+            const auto outRes = graph.Import("Output", outColor.GetNative());
+            const auto hdrRes = graph.Import("HDR", hdrTex.GetNative());
+            const auto sceneDepthRes = graph.Import("SceneDepth", sceneDepthTex.GetNative());
+            const auto opaqueDepthRes = graph.Import("TAADepth", opaqueDepth.GetNative());
+            const auto histReadRes = graph.Import("HistRead", hist0.GetNative());
+            const auto histWriteRes = graph.Import("HistWrite", hist1.GetNative());
+            const auto histDepthRes = graph.Import("HistDepth", histDepth.GetNative());
+            const auto opColorRes = graph.Import("OpColor", opaqueColor.GetNative());
+
+            class ClearInputsPass final : public IRenderPass {
+            public:
+                RenderGraph::Resource Hdr, SceneDepth, OpColor, OpDepth, HistR, HistD;
+                RHITexture* ColorTex = nullptr;
+                RHITexture* SceneDepthTex = nullptr;
+                RHITexture* OpColorTex = nullptr;
+                RHITexture* OpDepthTex = nullptr;
+                RHITexture* HistRTex = nullptr;
+                RHITexture* HistDTex = nullptr;
+                const char* GetName() const override { return "ClearPostInputs"; }
+                RenderPassResult Configure(const RenderPassContext&) override { return {}; }
+                void Declare(RenderGraph& g) override {
+                    using Layout = RHIResourceLayout;
+                    using Access = RenderGraph::Access;
+                    using Load = RenderGraph::Load;
+                    g.AddPass("ClearPostInputs", {
+                        {Hdr, Layout::ColorAttachment, Access::Write, Load::Clear},
+                        {OpColor, Layout::ColorAttachment, Access::Write, Load::Clear},
+                        {HistR, Layout::ColorAttachment, Access::Write, Load::Clear},
+                        {SceneDepth, Layout::DepthStencilWrite, Access::Write, Load::Clear},
+                        {OpDepth, Layout::DepthStencilWrite, Access::Write, Load::Clear},
+                        {HistD, Layout::DepthStencilWrite, Access::Write, Load::Clear}});
+                }
+                RenderPassResult Prepare(const RenderPassContext&) override { return {}; }
+                RenderPassResult Record(const RenderPassContext& c) override {
+                    if (!c.Graph || !c.Commands || !c.Graph->BeginPass("ClearPostInputs", *c.Commands)) {
+                        return RenderPassResult::Failed("clear fail");
+                    }
+                    for (auto* t : {ColorTex, OpColorTex, HistRTex}) {
+                        nri::AttachmentDesc att{};
+                        att.descriptor = t->GetRTV();
+                        att.loadOp = nri::LoadOp::CLEAR;
+                        att.storeOp = nri::StoreOp::STORE;
+                        nri::RenderingDesc rd{};
+                        rd.colors = &att;
+                        rd.colorNum = 1;
+                        c.Commands->BeginRendering(rd);
+                        c.Commands->EndRendering();
+                    }
+                    for (auto* t : {SceneDepthTex, OpDepthTex, HistDTex}) {
+                        nri::AttachmentDesc datt{};
+                        datt.descriptor = t->GetDSV();
+                        datt.loadOp = nri::LoadOp::CLEAR;
+                        datt.storeOp = nri::StoreOp::STORE;
+                        datt.clearValue.depthStencil.depth = 1.0f;
+                        nri::RenderingDesc rd{};
+                        rd.depth = datt;
+                        c.Commands->BeginRendering(rd);
+                        c.Commands->EndRendering();
+                    }
+                    return {};
+                }
+                void Finalize(const RenderPassContext&, const RenderPassResult&) override {}
+            };
+
+            class ForwardingPass final : public IRenderPass {
+            public:
+                IRenderPass* Target = nullptr;
+                const char* GetName() const override { return Target->GetName(); }
+                RenderPassResult Configure(const RenderPassContext& c) override { return Target->Configure(c); }
+                void Declare(RenderGraph& g) override { Target->Declare(g); }
+                RenderPassResult Prepare(const RenderPassContext& c) override { return Target->Prepare(c); }
+                RenderPassResult Record(const RenderPassContext& c) override { return Target->Record(c); }
+                void Finalize(const RenderPassContext& c, const RenderPassResult& r) override { Target->Finalize(c, r); }
+            };
+
+            auto prepPass = std::make_unique<ClearInputsPass>();
+            prepPass->Hdr = hdrRes; prepPass->SceneDepth = sceneDepthRes;
+            prepPass->OpColor = opColorRes; prepPass->OpDepth = opaqueDepthRes;
+            prepPass->HistR = histReadRes; prepPass->HistD = histDepthRes;
+            prepPass->ColorTex = &hdrTex; prepPass->OpColorTex = &opaqueColor; prepPass->HistRTex = &hist0;
+            prepPass->SceneDepthTex = &sceneDepthTex; prepPass->OpDepthTex = &opaqueDepth; prepPass->HistDTex = &histDepth;
+
+            SceneRenderSettings settings{};
+            settings.EnableToneMapping = true;
+            settings.EnableTAA = true;
+            settings.EnableFXAA = false;
+            settings.EnableBloom = false;
+            settings.EnableAutoExposure = false;
+            TemporalHistorySelection temporal{};
+            temporal.HistoryValid = (i > 0);
+            uint32_t dispatchCount = 0;
+            uint32_t drawCount = 0;
+
+            Passes::PostProcessFrameBinding binding;
+            binding.Resources = {
+                hdrRes, sceneDepthRes, outRes, hdrRes, outRes,
+                {}, {}, {}, {},
+                opColorRes, opaqueDepthRes, {}, {}, histReadRes, histWriteRes, histDepthRes, {},
+                {}, false, false, true, false, false, true, false, false};
+            binding.Settings = &settings;
+            binding.Targets = targets;
+            binding.TemporalSelection = temporal;
+            binding.ViewProjectionZO = glm::mat4(1.0f);
+            binding.UnjitteredViewProjectionZO = glm::mat4(1.0f);
+            binding.PreviousUnjitteredViewProjectionZO = glm::mat4(1.0f);
+            binding.SceneTarget = hdrTex.GetNative();
+            binding.SceneTargetRTV = hdrTex.GetRTV();
+            binding.ColorTarget = outColor.GetNative();
+            binding.ColorRTV = outColor.GetRTV();
+            binding.SceneTargetFormat = nri::Format::RGBA16_SFLOAT;
+            binding.ColorOutputFormat = nri::Format::RGBA8_UNORM;
+            binding.Width = w;
+            binding.Height = h;
+            binding.UseTAA = true;
+            binding.UseToneMap = true;
+            binding.HistoryRead = &hist0;
+            binding.HistoryWrite = &hist1;
+            binding.HistoryDepth = &histDepth;
+            binding.OpaqueColor = &opaqueColor;
+            binding.OpaqueDepth = &opaqueDepth;
+            binding.IntermediateHDRTarget = &hdrTex;
+            binding.TAADepthTarget = sceneDepthTex.GetNative();
+            binding.DispatchCount = &dispatchCount;
+            binding.DrawCallCount = &drawCount;
+            postPass.SetFrameInputs(std::move(binding));
+
+            auto adapter = std::make_unique<ForwardingPass>();
+            adapter->Target = &postPass;
+
+            RenderPassScheduler scheduler;
+            scheduler.Add(std::move(prepPass));
+            scheduler.Add(std::move(adapter));
+            RenderPassContext ctx;
+            ctx.View = &viewCtx;
+            ctx.Graph = &graph;
+            ctx.Commands = cmd;
+            ctx.Capabilities = {true, true, true, false, false};
+            const auto res = scheduler.Execute(ctx, true);
+            CHECK(static_cast<bool>(res) && drawCount >= 1u);
+            if (i == 0) {
+                stableTaaSet = postPass.GetTAADescriptorSet();
+                CHECK(stableTaaSet != nullptr);
+            } else {
+                CHECK(postPass.GetTAADescriptorSet() == stableTaaSet);
+            }
+            graph.EndRecording();
+            CHECK(viewCtx.EndFrameAndSubmit());
+            CHECK(device.WaitForCompletion(viewCtx.GetCompletion()));
+            CHECK(device.WaitIdle());
+        }
+        postPass.Shutdown();
+        viewCtx.Shutdown();
+    }
+
+    CHECK(device.WaitIdle() && GetRHIValidationErrorCount() == 0);
+    std::cout << "PASS U11-B2 Group-2 stateful pass init/shutdown/reinit & persistent TAA execution\n";
     return true;
 }
 
@@ -968,16 +1213,39 @@ bool Native(RHIType backend) {
         std::cout << "PASS target generation reset for same-wrapper and implicit replacement\n";
     }
     {
-        bool reached=false;
-        ScopedRHIFault fault([&](std::string_view op)->std::optional<nri::Result> {
-            if (op=="CreateDescriptorPool" && ScopedRHIOperation::Resource()=="TemporalDescriptors") {
-                reached=true; return nri::Result::OUT_OF_MEMORY;
-            }
-            return {};
-        });
-        CHECK(render().empty() && reached && passNames().empty());
+        // U11-B2: Steady-state TAA frames must reuse persistent descriptor sets without recreating TemporalDescriptors.
+        bool steadyRecreated = false;
+        {
+            ScopedRHIFault steadyProbe([&](std::string_view op)->std::optional<nri::Result> {
+                if (op == "CreateDescriptorPool" && ScopedRHIOperation::Resource() == "TemporalDescriptors") {
+                    steadyRecreated = true;
+                }
+                return {};
+            });
+            CHECK(!render().empty() && !steadyRecreated);
+        }
+
+        // Lazy TemporalDescriptors creation failure on a fresh renderer remains retryable.
+        RHISceneRenderer taaFaultRenderer;
+        CHECK(taaFaultRenderer.Init(device, false));
+        bool reached = false;
+        {
+            ScopedRHIFault fault([&](std::string_view op)->std::optional<nri::Result> {
+                if (op == "CreateDescriptorPool" && ScopedRHIOperation::Resource() == "TemporalDescriptors") {
+                    reached = true;
+                    return nri::Result::OUT_OF_MEMORY;
+                }
+                return {};
+            });
+            taaFaultRenderer.RenderWorldView(world, camera, &color, &depth, settings);
+        }
+        CHECK(!taaFaultRenderer.WasLastRenderSuccessful() && reached &&
+              taaFaultRenderer.GetDiagnostics().GetFrame().Passes.empty());
+        taaFaultRenderer.RenderWorldView(world, camera, &color, &depth, settings);
+        CHECK(taaFaultRenderer.WasLastRenderSuccessful());
+        taaFaultRenderer.Shutdown();
     }
-    CHECK(!render().empty()); // Checked arena replacement failure remains retryable.
+    CHECK(!render().empty());
     settings.EnableTAA = false;
     settings.EnableToneMapping = false;
 
@@ -1206,6 +1474,7 @@ bool Native(RHIType backend) {
     CHECK(RunM15HiZTests(renderer, Output));
     CHECK(RunM15ReflectionCaptureTests(renderer, Output));
     CHECK(RunU11B1Group1PassLifecycleTests(device));
+    CHECK(RunU11B2Group2PassLifecycleTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;
