@@ -77,6 +77,9 @@ add_library(AxleScene STATIC
     src/Passes/PostProcessPass.cpp
     src/Passes/ReflectionCapturePass.cpp
     src/Passes/DDGIPass.cpp
+    src/Passes/ShadowPass.cpp
+    src/Passes/SceneDrawListBuilder.cpp
+    src/Passes/GeometrySurfacePass.cpp
     src/RHILocalShadows.cpp
     src/RHIShadowDepthAtlas.cpp
     src/RHICascadedShadows.cpp

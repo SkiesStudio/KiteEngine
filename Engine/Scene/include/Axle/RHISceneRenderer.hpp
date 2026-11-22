@@ -59,6 +59,9 @@ namespace Axle {
         class ReflectionCapturePass;
         class DDGIPass;
         class SubsurfaceScatteringPass;
+        class ShadowPass;
+        class SceneDrawListBuilder;
+        class GeometrySurfacePass;
     }
 
     namespace ReflectionCaptureContract {
@@ -214,8 +217,8 @@ namespace Axle {
         RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
         nri::Pipeline* GetPipeline() const { return m_Pipeline; }
         nri::Pipeline* GetHDRPipeline() const { return m_PipelineHDR; }
-        const RHICascadedShadows& GetCascadedShadows() const { return m_CascadedShadows; }
-        RHICascadedShadows& GetCascadedShadows() { return m_CascadedShadows; }
+        const RHICascadedShadows& GetCascadedShadows() const;
+        RHICascadedShadows& GetCascadedShadows();
         const RHI::RHIBuffer& GetReflectionProbeBuffer() const { return m_ReflectionProbeBuffer; }
         const RHI::RHITexture& GetAreaLightLTC() const { return m_AreaLightLTC; }
         bool WasLastRenderSuccessful() const { return m_LastRenderSucceeded; }
@@ -226,7 +229,7 @@ namespace Axle {
         bool WasLastPlanarCaptureSuccessful() const { return m_PlanarRenderSucceeded; }
         RHI::RHICompletionToken GetLastPlanarCaptureCompletion() const { return m_PlanarLastCompletion; }
         const PlanarReflectionCaptureResult& GetLastPlanarCaptureResult() const { return m_PlanarViewCache->LastResult; }
-        const auto& GetMaterialDiagnostics() const { return m_MaterialDiagnostics; }
+        const std::unordered_map<uint32_t, std::string>& GetMaterialDiagnostics() const;
         // Apply reflected CPU schema/status on the scene owner after extraction
         // and rendering. Entity IDs are checked against the snapshot's UUIDs.
         void PublishMaterialFeedback(Scene& scene, const RenderWorld& world) const;
@@ -260,7 +263,7 @@ namespace Axle {
                         const std::shared_ptr<RHI::RHITexture>& brdfLUT);
         void SetUseIBL(bool useIBL) { m_UseIBL = useIBL; m_IBLAllowed=useIBL; }
         bool IsIBLEnabled() const { return m_IBLAllowed && (m_UseIBL || bool(m_Environment.Ready())); }
-        RHILocalShadows& GetLocalShadows() {return m_LocalShadows;}
+        RHILocalShadows& GetLocalShadows();
         RHIEnvironment& GetEnvironment() { return m_Environment; }
         const RHIEnvironment& GetEnvironment() const { return m_Environment; }
         std::shared_ptr<RHI::RHITexture> GetIrradianceMap() const { return m_IrradianceMap; }
@@ -417,13 +420,6 @@ namespace Axle {
 
         nri::Pipeline* GetOrCreateDDGICapturePipeline();
 
-        // Screen-Space Motion Vectors Pass (M15-U8-C)
-        bool CompileVelocityShaders(RHI::RHIDevice& device);
-        bool CreateVelocityPipelineLayout(RHI::RHIDevice& device);
-        bool CreateVelocityPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat, Axle::CullMode cull, bool reverseWinding);
-        nri::Pipeline* GetOrCreateReactiveMeshPipeline(nri::Format depthFormat, Axle::CullMode cull, bool reverseWinding);
-
         // GPU Instanced Particle VFX Renderer
         RHIParticleRenderer* GetParticleRenderer() const { return m_ParticleRenderer.get(); }
 
@@ -444,29 +440,8 @@ namespace Axle {
         const ReflectionFrame& GetReflectionFrame() const { return m_LastReflectionFrame; }
         const GIFrame& GetGIFrame() const { return m_LastGIFrame; }
 
-        struct CustomPipelineKey {
-            uint64_t GenerationID = 0;
-            nri::Format ColorFormat = nri::Format::RGBA8_UNORM;
-            nri::Format DepthFormat = nri::Format::D32_SFLOAT;
-            uint8_t SampleCount = 1;
-            Axle::SurfaceType SurfaceType = Axle::SurfaceType::Opaque;
-            Axle::CullMode CullMode = Axle::CullMode::None;
-            bool DepthWrite = true;
-            bool operator==(const CustomPipelineKey& other) const = default;
-        };
-
-        struct CustomPipelineKeyHash {
-            size_t operator()(const CustomPipelineKey& k) const noexcept {
-                size_t h = std::hash<uint64_t>{}(k.GenerationID);
-                h ^= std::hash<uint32_t>{}(static_cast<uint32_t>(k.ColorFormat)) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint32_t>{}(static_cast<uint32_t>(k.DepthFormat)) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint8_t>{}(k.SampleCount) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint8_t>{}(static_cast<uint8_t>(k.SurfaceType)) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<uint8_t>{}(static_cast<uint8_t>(k.CullMode)) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                h ^= std::hash<bool>{}(k.DepthWrite) + 0x9e3779b9 + (h << 6) + (h >> 2);
-                return h;
-            }
-        };
+        using CustomPipelineKey = Axle::CustomPipelineKey;
+        using CustomPipelineKeyHash = Axle::CustomPipelineKeyHash;
 
     private:
         friend struct CaptureViewStateGuard;
@@ -521,9 +496,6 @@ namespace Axle {
         bool RecordFramePasses(const FramePassInputs& inputs);
         bool CreatePipelineLayout(RHI::RHIDevice& device);
         bool CreateGraphicsPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateSurfaceNormalPipeline(nri::Format colorFormat, nri::Format depthFormat,
-                                                       bool preLighting = false, CullMode cull = CullMode::None,
-                                                       bool reverseWinding = false);
 
         bool CompileSkyboxShaders(RHI::RHIDevice& device);
         bool CreateSkyboxPipelineLayout(RHI::RHIDevice& device);
@@ -574,7 +546,6 @@ namespace Axle {
         RHI::RHIPipelineLayout m_PipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
-        RHI::RHIShaderBytecode m_SurfaceNormalPixelShader;
 
         nri::Format m_CurrentColorFormat = nri::Format::RGBA8_UNORM;
         nri::Format m_CurrentDepthFormat = nri::Format::D32_SFLOAT;
@@ -584,38 +555,7 @@ namespace Axle {
         nri::DescriptorSet* m_DefaultDescriptorSet = nullptr;
         nri::DescriptorSet* m_ForwardOcclusionDescriptorSet = nullptr;
         RHI::RHITexture m_AreaLightLTC;
-        struct MaterialDrawResources {
-            RHI::RHIBuffer Constants;
-            nri::DescriptorSet* Set = nullptr;
-            std::array<std::shared_ptr<const RHI::RHITexture>, static_cast<size_t>(RHI::RHITextureSlot::Count)> Textures;
-            bool IsReactive = false;
-        };
-        // Render() waits for queue completion before reusing these resources.
-        std::vector<std::unique_ptr<MaterialDrawResources>> m_MaterialDraws;
-        std::vector<std::unique_ptr<MaterialDrawResources>> m_DDGICaptureDraws;
-        struct CustomDrawResources {
-            std::vector<RHI::RHIBuffer> ConstantBuffers;
-            std::vector<nri::DescriptorSet*> Sets;
-            std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
-            std::shared_ptr<const CustomReadyGeneration> Generation;
-        };
-        std::vector<std::unique_ptr<CustomDrawResources>> m_CustomDraws;
         CustomProgramCache m_CustomProgramCache;
-
-        RHI::RHIDescriptorPool m_CustomDescriptorPool;
-        RHI::RHISampler m_CustomSampler;
-        RHI::RHISampler m_CustomShadowSampler;
-        std::map<ShaderSamplerPolicy,RHI::RHISampler> m_CustomPolicySamplers;
-
-        nri::Pipeline* GetOrCreateCustomPipeline(
-            const CustomReadyGeneration& generation,
-            nri::Format colorFormat,
-            nri::Format depthFormat,
-            uint8_t sampleCount,
-            Axle::SurfaceType surfaceType,
-            Axle::CullMode cullMode,
-            bool depthWrite, bool reflectionTerms = false,
-            bool reverseWinding = false, bool sssTerms = false);
 
         MaterialTextureCache m_MaterialTextures;
         RHI::RHITexture* m_OpaqueSceneColor = nullptr;
@@ -635,9 +575,7 @@ namespace Axle {
         std::shared_ptr<RHI::RHITexture> ActivePrefilter() const;
         std::shared_ptr<RHI::RHITexture> ActiveBRDF() const;
 
-        RHILocalShadows m_LocalShadows;
         RHI::RHIResourceHandle m_BoundLocalAtlas;
-        RHICascadedShadows m_CascadedShadows;
         RHI::RHIResourceHandle m_BoundCascadeAtlas;
         RHI::RHIBuffer m_SceneConstantBuffer;
         RHI::RHIMultiLightBuffer m_LightBuffer;
@@ -669,6 +607,9 @@ namespace Axle {
         std::unique_ptr<Passes::FroxelFogPass> m_FroxelFogPass;
         std::unique_ptr<Passes::DDGIPass> m_DDGIPass;
         std::unique_ptr<Passes::PostProcessPass> m_PostProcessPass;
+        std::unique_ptr<Passes::ShadowPass> m_ShadowPass;
+        std::unique_ptr<Passes::SceneDrawListBuilder> m_DrawListBuilder;
+        std::unique_ptr<Passes::GeometrySurfacePass> m_GeometrySurfacePass;
 
         // Reflection Probes Resources (pass-local SSR state moved to ScreenSpaceReflectionPass)
         std::unordered_map<std::string, std::unique_ptr<RHIEnvironment>> m_ReflectionProbeEnvironments;
@@ -853,18 +794,6 @@ namespace Axle {
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
         nri::DescriptorSet* m_DDGICaptureOcclusionSet = nullptr;
 
-        // Motion Vectors (Velocity) Pass Resources
-        RHI::RHIPipelineLayout m_VelocityBgPipelineLayout;
-        RHI::RHIPipelineLayout m_VelocityMeshPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_VelocityBgPipeline;
-        RHI::RHIShaderBytecode m_VelocityBgVertexShader;
-        RHI::RHIShaderBytecode m_VelocityBgPixelShader;
-        RHI::RHIShaderBytecode m_VelocityMeshVertexShader;
-        RHI::RHIShaderBytecode m_VelocityMeshPixelShader;
-        RHI::RHIShaderBytecode m_ReactiveMeshPixelShader;
-        RHI::RHIBuffer m_DefaultVelocityMaterialBuffer;
-        RHI::RHIBuffer m_DefaultReactiveMaterialBuffer;
-
         static constexpr uint32_t MaxGPUTimestampQueries = 128;
         struct GPUTimestampSlot {
             nri::QueryPool* Pool = nullptr;
@@ -935,12 +864,6 @@ namespace Axle {
         RHI::RHICompletionToken m_CaptureLastCompletion;
         bool m_PlanarRenderSucceeded = false;
         RHI::RHICompletionToken m_PlanarLastCompletion;
-        std::unordered_map<uint32_t, std::string> m_MaterialDiagnostics;
-        struct MaterialFeedback {
-            std::vector<ShaderPropertyInstance> Properties;
-            uint64_t Generation = 0;
-        };
-        std::unordered_map<uint32_t, MaterialFeedback> m_MaterialFeedback;
 
         uint32_t m_LastDrawCallCount = 0;
         uint32_t m_LastRenderedEntityCount = 0;

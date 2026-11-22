@@ -8,6 +8,9 @@
 #include "Passes/ReflectionCapturePass.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
+#include "Passes/ShadowPass.hpp"
+#include "Passes/SceneDrawListBuilder.hpp"
+#include "Passes/GeometrySurfacePass.hpp"
 #include <Axle/Path.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -27,7 +30,6 @@ namespace Axle {
     using namespace RHI;
     static_assert(MaxLightingPointLights==MAX_POINT_LIGHTS && MaxLightingSpotLights==MAX_SPOT_LIGHTS);
     static_assert(MaxLightingRectLights==sizeof(RHIMultiLightBufferData{}.RectLights)/sizeof(RHIGPURectLight));
-    static constexpr uint32_t ForwardTextureCount = static_cast<uint32_t>(RHITextureSlot::Count) + 7;
 
     static uint64_t HashFroxelMedium(const FroxelFogContract::FroxelMediaState& media,
                                      const glm::mat4& projection) {
@@ -51,28 +53,6 @@ namespace Axle {
                 mix(projection[column][row]);
         return key;
     }
-
-    struct DrawItem {
-        std::shared_ptr<const RHIMeshView> Mesh;
-        UUID StableUUID = 0;
-        RHIObjectPushConstants PushConsts;
-        Axle::SurfaceType SurfaceType = Axle::SurfaceType::Opaque;
-        Axle::CullMode CullMode = Axle::CullMode::None;
-        bool DepthWrite = true;
-        float DistanceSq = 0.0f;
-        int RenderQueue = 2000;
-        uint64_t BaseSurfaceGeneration = 0;
-        float SubsurfaceObjectKey = 0.0f;
-        ResolvedSurface Surface;
-        uint32_t DrawResourceIndex = 0;
-        nri::Pipeline* PreparedPipeline = nullptr;
-        RHIResourceLease PipelineLease;
-        bool UseCustomShader = false;
-        std::shared_ptr<const CustomReadyGeneration> CustomGeneration;
-        PackedMaterialResultData PackedConstants;
-        std::vector<TextureRequest> TextureRequests;
-        entt::entity DiagnosticEntity = entt::null;
-    };
 
     bool RHISceneRenderer::RecordFramePasses(const FramePassInputs& inputs) {
         const auto& [
@@ -221,7 +201,8 @@ namespace Axle {
         if (wantsSSS && !useSSS) {
             viewCtx.Diagnostics().AddFallback("sss_targets_unavailable: single-sample depth, normal, and subsurface targets required");
         }
-        bool useSurfaceNormal = (useGTAO || useReflectionMRTAtSetup || useSSS) && m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid();
+        const bool geometrySurfaceReady = m_GeometrySurfacePass && m_GeometrySurfacePass->IsInitialized();
+        bool useSurfaceNormal = (useGTAO || useReflectionMRTAtSetup || useSSS) && m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady;
         const char* normalPassName = useGTAO ? "SurfaceNormalPrepass" : "SurfaceNormal";
         const auto ssrInput = useReflectionMRTAtSetup ? graph.Import("SSRInput", m_OpaqueSceneColor->GetNative()) : output;
         const auto ssrDepth = (needHiZ || usePlanarResolve) ? graph.Import("SSRDepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
@@ -318,8 +299,7 @@ namespace Axle {
         RHITexture* motionPreviousDepth = viewTargets ? viewTargets->Get(RHIViewTarget::MotionPreviousDepth) : nullptr;
         const bool useVelocity = (settings.EnableTAA || (viewTargets && viewTargets->GetDesc().EnableVelocity)) &&
             activeSampleCount == 1 && !captureActive && !planarActive && sceneDepthTexture && sceneDepthDSV &&
-            m_VelocityBgPipeline && m_VelocityMeshVertexShader.IsValid() && m_VelocityMeshPixelShader.IsValid() &&
-            m_DefaultVelocityMaterialBuffer.IsValid() &&
+            geometrySurfaceReady &&
             velocityTex && velocityTex->IsValid() && velocityTex->GetRTV() && velocityTex->GetSRV() &&
             motionPreviousDepth && motionPreviousDepth->IsValid() &&
             motionPreviousDepth->GetRTV() && motionPreviousDepth->GetSRV();
@@ -328,8 +308,7 @@ namespace Axle {
         RHITexture* reactiveTex = viewTargets ? viewTargets->GetReactive() : nullptr;
         const bool useReactive = (settings.EnableTAA || (viewTargets && viewTargets->GetDesc().EnableReactive)) &&
             activeSampleCount == 1 && !captureActive && !planarActive && sceneDepthTexture && sceneDepthDSV &&
-            m_VelocityMeshVertexShader.IsValid() && m_ReactiveMeshPixelShader.IsValid() &&
-            m_DefaultVelocityMaterialBuffer.IsValid() && m_DefaultReactiveMaterialBuffer.IsValid() &&
+            geometrySurfaceReady &&
             reactiveTex && reactiveTex->IsValid() && reactiveTex->GetRTV() && reactiveTex->GetSRV();
         const auto reactiveTarget = useReactive ? graph.Import("Reactive", reactiveTex->GetNative()) : output;
 
@@ -533,8 +512,12 @@ namespace Axle {
             if (renderingActive) Commands().EndRendering();
             renderingActive = false;
         };
-        std::vector<DrawItem> opaqueQueue;
-        std::vector<DrawItem> transparentQueue;
+        Passes::SceneDrawList drawList;
+        const Passes::PassRecordOps frameOps{
+            beginPass, passUniform,
+            [&](uint32_t index, nri::DescriptorSet* set, nri::BindPoint bindPoint) {
+                return bindDescriptorSet(index, set, bindPoint);
+            }, beginRendering, endRendering};
         auto computeSkyboxState = [&](const PerspectiveCamera& skyCam, bool applyJitter, bool linearHdrOutput,
                                       bool reflectionMRT, bool sssMRT, nri::Format targetColorFormat, nri::Format targetDepthFormat,
                                       uint8_t targetSamples, RHISkyboxConstants& outConstants,
@@ -634,267 +617,101 @@ namespace Axle {
         return true;
         };
 
-        auto populateBuiltinMaterialResource = [&](ResolvedSurface& surface, MaterialDrawResources& resource, bool refractionReady,
-                                                   const RHIObjectPushConstants* cutoutParams = nullptr,
-                                                   float subsurfaceObjectKey = 0.0f) -> bool {
-            RHIMaterialConstants materialData = surface.ToMaterialConstants();
-            const float emissiveStrength =
-                glm::max(surface.EmissionColor.r, std::max(surface.EmissionColor.g, surface.EmissionColor.b)) *
-                surface.EmissionIntensity;
-            if (cutoutParams) {
-                materialData.Reserved[2] = glm::vec4(cutoutParams->MaterialExtra.x, cutoutParams->MaterialExtra.y, emissiveStrength, 0.0f);
-                materialData.Reserved[3] = glm::vec4(cutoutParams->ColorPrimary.a, cutoutParams->MaterialExtra.z,
-                                                     cutoutParams->MaterialExtra.w, cutoutParams->Params.x);
-            } else {
-                materialData.Reserved[2] = glm::vec4(0.0f, 0.0f, emissiveStrength, 0.0f);
-                materialData.Reserved[3] = glm::vec4(surface.BaseColor.a, surface.AlphaCutoff,
-                                                     static_cast<float>(surface.Surface), 1.0f);
+        auto makeFeedbackFilter = [&]() {
+            Passes::CaptureFeedbackFilter filter;
+            if (m_PlanarSession.Active && m_PlanarSession.TargetColor) {
+                filter.PlanarTargetColor = m_PlanarSession.TargetColor->GetNative();
             }
-            materialData.Reserved[2].w = subsurfaceObjectKey;
-            resource.IsReactive = (surface.Surface == SurfaceType::Transparent ||
-                                   surface.Surface == SurfaceType::Additive ||
-                                   emissiveStrength > 1.0f);
-            std::vector<nri::Descriptor*> srvs(ForwardTextureCount);
-            for (uint32_t slot = 0; slot < static_cast<uint32_t>(RHITextureSlot::Count); ++slot) {
-                std::shared_ptr<const RHITexture> texture;
-                if (materialData.Flags.x & (1u << slot)) {
-                    const auto& binding = surface.Textures[slot];
-                    texture = binding.Native;
-                    if (!texture) {
-                        std::string diagnostic;
-                        texture = m_MaterialTextures.Get(binding.Path, slot == 0 || slot == 5, &diagnostic);
-                        if (!diagnostic.empty()) { surface.Fallback = true; surface.Diagnostic = std::move(diagnostic); }
-                    }
-                }
-                if (texture && IsCaptureFeedbackTexture(*texture)) texture.reset();
-                if (!texture) {
-                    materialData.Flags.x &= ~(1u << slot);
-                    texture = RHIMaterial::GetFallbackTexture(static_cast<RHITextureSlot>(slot));
-                }
-                if (!texture || !texture->GetSRV()) return false;
-                resource.Textures[slot] = texture;
-                surface.Textures[slot].Native = texture;
-                srvs[slot < 6 ? slot : slot + 3] = texture->GetSRV();
+            if (m_CaptureSession.Active && m_CaptureSession.CandidateCubemap) {
+                filter.CaptureCandidateCubemap = m_CaptureSession.CandidateCubemap->GetNative();
             }
-            srvs[6] = ActiveIrradiance()->GetSRV();
-            srvs[7] = ActivePrefilter()->GetSRV();
-            srvs[8] = ActiveBRDF()->GetSRV();
-            srvs[13] = refractionReady ? m_OpaqueSceneColor->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-            srvs[14] = refractionReady ? m_OpaqueSceneDepth->GetSRV() : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
-            srvs[15] = m_CascadedShadows.GetSRV();
-            srvs[16] = m_LocalShadows.GetSRV();
-            materialData.RefractionFrame = glm::vec4(width, height, refractionReady ? 1.0f : 0.0f, 0.0f);
-            if (!FinalizeSurfaceTextureBindings(surface, resource.Textures, materialData.Flags.x)) return false;
-            if (!m_DescriptorPool.UpdateTextureRange(resource.Set, 0, 0, srvs)) return false;
-            if (!resource.Constants.UpdateData(&materialData, sizeof(materialData))) return false;
-            return true;
+            if (m_CaptureSession.Active) {
+                filter.DynamicCaptureTextures = m_DynamicCaptureTextures;
+            }
+            return filter;
         };
-        size_t materialDrawIndex = 0, customDrawIndex = 0;
+        auto makeBuiltinBindCtx = [&]() {
+            Passes::BuiltinMaterialBindContext ctx;
+            ctx.MaterialTextures = &m_MaterialTextures;
+            ctx.FeedbackFilter = makeFeedbackFilter();
+            ctx.ForwardDescriptorPool = &m_DescriptorPool;
+            ctx.IrradianceSRV = ActiveIrradiance() ? ActiveIrradiance()->GetSRV() : nullptr;
+            ctx.PrefilterSRV = ActivePrefilter() ? ActivePrefilter()->GetSRV() : nullptr;
+            ctx.BrdfLUTSRV = ActiveBRDF() ? ActiveBRDF()->GetSRV() : nullptr;
+            ctx.OpaqueSceneColor = m_OpaqueSceneColor;
+            ctx.OpaqueSceneDepth = m_OpaqueSceneDepth;
+            ctx.CascadeShadowSRV = m_ShadowPass->GetCascadedShadows().GetSRV();
+            ctx.LocalShadowSRV = m_ShadowPass->GetLocalShadows().GetSRV();
+            ctx.Width = width;
+            ctx.Height = height;
+            return ctx;
+        };
+        auto makePrepareCtx = [&]() {
+            Passes::SceneDrawPrepareContext ctx;
+            ctx.Device = m_Device;
+            ctx.MaterialTextures = &m_MaterialTextures;
+            ctx.FeedbackFilter = makeFeedbackFilter();
+            ctx.ForwardPipelineLayout = &m_PipelineLayout;
+            ctx.ForwardDescriptorPool = &m_DescriptorPool;
+            ctx.DefaultPipelineSDR = m_Pipeline;
+            ctx.DefaultPipelineHDR = m_PipelineHDR;
+            ctx.CreateBuiltinPipeline = [this](nri::Format colorFmt, nri::Format depthFmt, uint8_t samples,
+                                               SurfaceType surface, CullMode cull, bool depthWrite,
+                                               bool reflectionMRT, bool reverseWind, bool sssMRT) {
+                return GetOrCreatePipeline(colorFmt, depthFmt, samples, surface, cull, depthWrite,
+                                           reflectionMRT, reverseWind, sssMRT);
+            };
+            ctx.SceneTargetFormat = sceneTargetFormat;
+            ctx.DepthFormat = m_CurrentDepthFormat;
+            ctx.SampleCount = activeSampleCount;
+            ctx.UseSSR = useSSR;
+            ctx.UsePlanarResolve = usePlanarResolve;
+            ctx.UseSSS = useSSS;
+            ctx.UseFog = useFog;
+            ctx.UseGTAO = useGTAO;
+            ctx.UseDDGI = useDDGI;
+            ctx.ReverseWinding = reverseWinding;
+            ctx.OpaqueSceneColor = m_OpaqueSceneColor;
+            ctx.OpaqueSceneDepth = m_OpaqueSceneDepth;
+            ctx.LightCBV = m_LightBuffer.GetCBV();
+            ctx.CascadeShadowCBV = m_ShadowPass->GetCascadedShadows().GetConstantsCBV();
+            ctx.LocalShadowCBV = m_ShadowPass->GetLocalShadows().GetConstantsCBV();
+            ctx.ReflectionProbeCBV = m_ReflectionProbeBuffer.GetCBV();
+            ctx.ActiveForwardDDGICBV = activeForwardDDGICBV;
+            ctx.DisabledFogCBV = m_DisabledFogConstantBuffer.GetCBV();
+            ctx.TransparentFogCBV = transparentFogCBV;
+            ctx.AdditiveFogCBV = additiveFogCBV;
+            ctx.FroxelIntegratedSRV = froxelIntegratedTex ? froxelIntegratedTex->GetSRV() : nullptr;
+            ctx.FroxelResolvedSRV = resolvedFogMediaTex ? resolvedFogMediaTex->GetSRV() : nullptr;
+            ctx.GTAOResolvedSRV = (useGTAO && viewTargets->GetGTAOResolved()) ? viewTargets->GetGTAOResolved()->GetSRV() : nullptr;
+            ctx.AreaLightLTC = m_AreaLightLTC.IsValid() ? &m_AreaLightLTC : nullptr;
+            ctx.DDGIIrradianceSRV = (useDDGI && ddgiIrradTex) ? ddgiIrradTex->GetSRV() : nullptr;
+            ctx.DDGIDistanceSRV = (useDDGI && ddgiDistTex) ? ddgiDistTex->GetSRV() : nullptr;
+            ctx.ActiveReflectionProbePrefilters = m_ActiveReflectionProbePrefilters;
+            ctx.IrradianceSRV = ActiveIrradiance() ? ActiveIrradiance()->GetSRV() : nullptr;
+            ctx.PrefilterSRV = ActivePrefilter() ? ActivePrefilter()->GetSRV() : nullptr;
+            ctx.BrdfLUTSRV = ActiveBRDF() ? ActiveBRDF()->GetSRV() : nullptr;
+            ctx.CascadeShadowSRV = m_ShadowPass->GetCascadedShadows().GetSRV();
+            ctx.LocalShadowSRV = m_ShadowPass->GetLocalShadows().GetSRV();
+            ctx.Width = width;
+            ctx.Height = height;
+            return ctx;
+        };
         bool drawFailed = false;
-        auto declareMesh = [&](std::string_view pass, const RHIMeshView& mesh) {
-            auto& resources = m_Device->GetResources();
-            return graph.DeclareBuffer(pass, resources.Acquire(mesh.GetVertexHandle()), RHIAccess::VertexBuffer) &&
-                graph.DeclareBuffer(pass, resources.Acquire(mesh.GetIndexHandle()), RHIAccess::IndexBuffer);
-        };
-        // Resolve resources and freeze descriptor inputs before graph compilation.
-        auto PrepareDrawItem = [&](DrawItem& item, std::string_view pass, bool refractionReady) {
-            if (!declareMesh(pass, *item.Mesh)) { drawFailed = true; return; }
-            if (item.UseCustomShader && item.CustomGeneration) {
-                auto prepareCustom = [&]() -> bool {
-                        const auto& generation=*item.CustomGeneration;
-                        const bool transparent = pass == "Transparent";
-                        const bool supportsFog = std::any_of(generation.Reflection.ConstantBuffers.begin(),
-                            generation.Reflection.ConstantBuffers.end(), [](const auto& buffer) {
-                                return buffer.Name == "VolumetricFogConstants" && IsMaterialSurfaceEngineBuffer(buffer);
-                            });
-                        if (useFog && transparent && !supportsFog)
-                            viewCtx.Diagnostics().AddFallback("froxel_custom_transparency_unsupported: custom shader has no fog surface contract");
-                        const bool reflectionMRT = useSSR || usePlanarResolve;
-                        const bool sssMRT = useSSS && item.SurfaceType < SurfaceType::Transparent;
-                        auto* pipeline=GetOrCreateCustomPipeline(generation,sceneTargetFormat,m_CurrentDepthFormat,activeSampleCount,item.SurfaceType,item.CullMode,item.DepthWrite,reflectionMRT && item.SurfaceType < SurfaceType::Transparent,reverseWinding,sssMRT);
-                        if (!pipeline || !generation.PipelineLayout || !generation.PipelineLayout->IsValid()) return false;
-                        if (customDrawIndex==m_CustomDraws.size()) m_CustomDraws.push_back(std::make_unique<CustomDrawResources>());
-                        item.DrawResourceIndex = static_cast<uint32_t>(customDrawIndex);
-                        auto& resource=*m_CustomDraws[customDrawIndex++];
-                        resource.Generation=item.CustomGeneration;
-                        resource.Textures.clear(); resource.Sets.clear();
-                        const auto& buffers=item.PackedConstants.Buffers;
-                        resource.ConstantBuffers.resize(buffers.size());
-                        for(size_t i=0;i<buffers.size();++i) {
-                            const auto size=(buffers[i].Bytes.size()+255u)&~size_t(255u);
-                            auto& buffer=resource.ConstantBuffers[i];
-                            if ((!buffer.IsValid() || buffer.GetDesc().Size<size) &&
-                                !buffer.Init(RHIBufferDesc::Constant(size,RHIMemoryLocation::HostUpload,"CustomMaterialBuffer"))) return false;
-                            if (!buffer.UpdateData(buffers[i].Bytes.data(),buffers[i].Bytes.size())) return false;
-                        }
-                        for(const auto& request:item.TextureRequests) {
-                            std::shared_ptr<const RHITexture> texture = request.Native;
-                            if (!texture) {
-                                std::string diagnostic;
-                                texture=m_MaterialTextures.Get(request.ResolvedPath,request.Role==TextureRole::Color,&diagnostic);
-                                if (!diagnostic.empty()) { item.Surface.Fallback=true; item.Surface.Diagnostic=std::move(diagnostic); }
-                            }
-                            if (texture && IsCaptureFeedbackTexture(*texture)) {
-                                texture = texture->GetDesc().IsCubeMap ? RHIMaterial::GetDefaultPrefilterCubemap() : RHIMaterial::GetDefaultBlackTexture();
-                                viewCtx.Diagnostics().AddFallback("capture_feedback_suppressed: dynamic cubemap material input");
-                            }
-                            if (!texture) texture=request.Role==TextureRole::TangentNormal?RHIMaterial::GetDefaultFlatNormalTexture():RHIMaterial::GetDefaultWhiteTexture();
-                            if (!texture || !texture->GetSRV()) return false;
-                            resource.Textures.push_back(std::move(texture));
-                        }
-                        for(size_t setIndex=0;setIndex<generation.LayoutDescription.DescriptorSets.size();++setIndex) {
-                            auto* set=m_CustomDescriptorPool.AllocateDescriptorSet(*generation.PipelineLayout,static_cast<uint32_t>(setIndex));
-                            if (!set) return false;
-                            resource.Sets.push_back(set);
-                            const auto& description=generation.LayoutDescription.DescriptorSets[setIndex];
-                            for(size_t rangeIndex=0;rangeIndex<description.Ranges.size();++rangeIndex) {
-                                const auto& range=description.Ranges[rangeIndex];
-                                nri::Descriptor* descriptor=nullptr;
-                                ShaderAddress address{description.RegisterSpace,range.baseRegisterIndex};
-                                if (range.descriptorType==nri::DescriptorType::CONSTANT_BUFFER) {
-                                    for(size_t i=0;i<buffers.size();++i) if(buffers[i].Address==address) descriptor=resource.ConstantBuffers[i].GetCBV();
-                                    // Reserved lighting contract descriptors are
-                                    // renderer-owned and are not packed as graph
-                                    // material buffers.
-                                    if (!descriptor && address == ShaderAddress{3,0}) descriptor=m_LightBuffer.GetCBV();
-                                    if (!descriptor && address == ShaderAddress{0,4}) descriptor=m_CascadedShadows.GetConstantsCBV();
-                                    if (!descriptor && address == ShaderAddress{0,5}) descriptor=m_LocalShadows.GetConstantsCBV();
-                                    if (!descriptor && address == ShaderAddress{0,6}) descriptor=m_ReflectionProbeBuffer.GetCBV();
-                                    if (!descriptor && address == ShaderAddress{0,8}) descriptor=activeForwardDDGICBV;
-                                    if (!descriptor && supportsFog && address == ShaderAddress{0,7}) {
-                                        descriptor = !transparent ? m_DisabledFogConstantBuffer.GetCBV()
-                                            : item.SurfaceType == SurfaceType::Additive ? additiveFogCBV : transparentFogCBV;
-                                    }
-                                } else if(range.descriptorType==nri::DescriptorType::TEXTURE) {
-                                    for(size_t i=0;i<item.TextureRequests.size();++i) if(item.TextureRequests[i].Address==address) descriptor=resource.Textures[i]->GetSRV();
-                                    if (!descriptor && supportsFog && address.RegisterSpace == 5 && address.RegisterIndex < 2) {
-                                        if (transparent && useFog) {
-                                            descriptor = address.RegisterIndex == 0
-                                                ? froxelIntegratedTex->GetSRV() : resolvedFogMediaTex->GetSRV();
-                                        } else {
-                                            const auto emptyFog = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
-                                            descriptor = emptyFog ? emptyFog->GetSRV() : nullptr;
-                                        }
-                                    }
-                                    if (!descriptor && address.RegisterSpace == 4) {
-                                        if (address.RegisterIndex == 0) descriptor=useGTAO?viewTargets->GetGTAOResolved()->GetSRV():RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
-                                        else if (address.RegisterIndex == 1) descriptor=useGTAO?m_OpaqueSceneDepth->GetSRV():RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
-                                        else if (address.RegisterIndex == 6) descriptor=m_AreaLightLTC.GetSRV();
-                                        else if (address.RegisterIndex == 7) descriptor=useDDGI?ddgiIrradTex->GetSRV():RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
-                                        else if (address.RegisterIndex == 8) descriptor=useDDGI?ddgiDistTex->GetSRV():RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
-                                        else if (address.RegisterIndex >= 2 && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
-                                            const uint32_t probeIdx = address.RegisterIndex - 2u;
-                                            const auto& probeTex = m_ActiveReflectionProbePrefilters[probeIdx];
-                                            auto resolvedProbe = (probeTex && probeTex->IsValid() && !IsCaptureFeedbackTexture(*probeTex))
-                                                ? probeTex : RHIMaterial::GetDefaultPrefilterCubemap();
-                                            descriptor = resolvedProbe ? resolvedProbe->GetSRV() : nullptr;
-                                        }
-                                    }
-                                    if (!descriptor && address.RegisterSpace == 2) {
-                                        if (address.RegisterIndex == 0) descriptor=ActiveIrradiance()->GetSRV();
-                                        else if (address.RegisterIndex == 1) descriptor=ActivePrefilter()->GetSRV();
-                                        else if (address.RegisterIndex == 2) descriptor=ActiveBRDF()->GetSRV();
-                                        else if (address.RegisterIndex == 3) descriptor=m_CascadedShadows.GetSRV();
-                                        else if (address.RegisterIndex == 4) descriptor=m_LocalShadows.GetSRV();
-                                    }
-                                } else if(range.descriptorType==nri::DescriptorType::SAMPLER) {
-                                    descriptor=m_CustomSampler.GetNative();
-                                    if (address.RegisterSpace == 2 && address.RegisterIndex == 1)
-                                        descriptor=m_CustomShadowSampler.GetNative();
-                                    if (address.RegisterSpace == 2 && address.RegisterIndex == 0)
-                                        descriptor=m_CustomPolicySamplers.at(ShaderSamplerPolicy::LinearClamp).GetNative();
-                                    for (const auto& sampler:generation.BindingPlan.Samplers) if(sampler.Address==address && sampler.Policy!=ShaderSamplerPolicy::Default) {
-                                        const auto found=m_CustomPolicySamplers.find(sampler.Policy);
-                                        if(found==m_CustomPolicySamplers.end())return false;
-                                        descriptor=found->second.GetNative();
-                                    }
-                                }
-                                if (!descriptor || range.descriptorNum!=1) return false;
-                                if (!m_CustomDescriptorPool.UpdateTexture(set,static_cast<uint32_t>(rangeIndex),0,descriptor)) return false;
-                            }
-                        }
-                    if (!FinalizeSurfaceTextureBindings(item.Surface, resource.Textures, item.Surface.TextureFlags)) return false;
-                    item.PreparedPipeline = pipeline;
-                    item.PipelineLease = m_Device->GetResources().AcquireNative(pipeline);
-                    for (const auto& buffer : resource.ConstantBuffers)
-                        if (!graph.DeclareRead(pass, buffer.GetCBV())) return false;
-                    for (auto* set : resource.Sets) if (!graph.DeclareRead(pass, set)) return false;
-                    return item.PipelineLease.IsLive();
-                };
-                if (prepareCustom()) return;
-                if (!graph.GetError().empty()) { drawFailed = true; return; }
-                    item.UseCustomShader = false;
-                    item.Surface.Valid = true;
-                    item.Surface.Fallback = true;
-                    item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
-                    item.Surface.ShaderGeneration = 0;
-                    item.Surface.UnsupportedFeatures = 0;
-                    item.Surface.Generation = item.BaseSurfaceGeneration;
-                    item.Surface.Diagnostic = "CUSTOM_DRAW_FALLBACK: pipeline/resource preparation failed; using built-in material";
-                    const auto entity = static_cast<uint32_t>(item.DiagnosticEntity);
-                    m_MaterialDiagnostics[entity] = item.Surface.Diagnostic;
-                    if (auto feedback = m_MaterialFeedback.find(entity); feedback != m_MaterialFeedback.end()) feedback->second.Generation = 0;
-                }
-                const bool reflectionMRT = useSSR || usePlanarResolve;
-                const bool sssMRT = useSSS && item.SurfaceType < SurfaceType::Transparent;
-                nri::Pipeline* needed = (!reverseWinding && !reflectionMRT && !sssMRT && sceneTargetFormat == nri::Format::RGBA16_SFLOAT && item.SurfaceType == Axle::SurfaceType::Opaque && item.CullMode == Axle::CullMode::None && item.DepthWrite && activeSampleCount == 1 && m_PipelineHDR)
-                    ? m_PipelineHDR
-                    : (!reverseWinding && !reflectionMRT && !sssMRT && sceneTargetFormat == nri::Format::RGBA8_UNORM && item.SurfaceType == Axle::SurfaceType::Opaque && item.CullMode == Axle::CullMode::None && item.DepthWrite && activeSampleCount == 1 && m_Pipeline)
-                        ? m_Pipeline
-                        : GetOrCreatePipeline(sceneTargetFormat, m_CurrentDepthFormat, activeSampleCount, item.SurfaceType, item.CullMode, item.DepthWrite,reflectionMRT && item.SurfaceType < SurfaceType::Transparent,reverseWinding,sssMRT);
-
-                if (!needed) { drawFailed = true; return; }
-                if (materialDrawIndex == m_MaterialDraws.size()) {
-                    auto resource = std::make_unique<MaterialDrawResources>();
-                    if (!resource->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "MaterialConstants"))) { drawFailed = true; return; }
-                    resource->Set = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
-                    if (!resource->Set) {
-                        AXLE_CORE_ERROR("Material descriptor capacity exhausted; view rejected.");
-                        drawFailed = true; return;
-                    }
-                    m_MaterialDraws.push_back(std::move(resource));
-                }
-                item.DrawResourceIndex = static_cast<uint32_t>(materialDrawIndex);
-                auto& resource = *m_MaterialDraws[materialDrawIndex++];
-                if (!populateBuiltinMaterialResource(item.Surface, resource, refractionReady, &item.PushConsts, item.SubsurfaceObjectKey)) { drawFailed = true; return; }
-                item.PreparedPipeline = needed;
-                item.PipelineLease = m_Device->GetResources().AcquireNative(needed);
-                if (!item.PipelineLease.IsLive() || !graph.DeclareRead(pass, resource.Constants.GetCBV()) ||
-                    !graph.DeclareRead(pass, resource.Set)) drawFailed = true;
-        };
-        auto RenderDrawItem = [&](const DrawItem& item) {
-            if (item.UseCustomShader) {
-                const auto& generation = *item.CustomGeneration;
-                const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
-                Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
-                m_CustomDescriptorPool.Bind(Commands().GetNative());
-                for (size_t i=0; i<resource.Sets.size(); ++i)
-                    if (!bindDescriptorSet(static_cast<uint32_t>(i), resource.Sets[i])) { drawFailed = true; return; }
-                Commands().SetPipeline(item.PreparedPipeline);
-                item.Mesh->Bind(Commands()); item.Mesh->Draw(Commands());
-                Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-                m_DescriptorPool.Bind(Commands().GetNative());
-                Commands().SetRootDescriptor(0, m_SceneConstantBuffer.GetCBV());
-                Commands().SetRootDescriptor(1, m_LightBuffer.GetCBV());
-                Commands().SetRootDescriptor(3, m_CascadedShadows.GetConstantsCBV());
-                Commands().SetRootDescriptor(4, m_LocalShadows.GetConstantsCBV());
-                Commands().SetRootDescriptor(5, m_ReflectionProbeBuffer.GetCBV());
-                Commands().SetRootDescriptor(6, activeForwardFogCBV);
-                Commands().SetRootDescriptor(7, activeForwardDDGICBV);
-            } else {
-                const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
-                Commands().SetPipeline(item.PreparedPipeline);
-                Commands().SetRootDescriptor(2, resource.Constants.GetCBV());
-                if (!bindDescriptorSet(0, resource.Set) ||
-                    !bindDescriptorSet(1, m_ForwardOcclusionDescriptorSet) ||
-                    !bindDescriptorSet(2, activeForwardFogSet)) { drawFailed = true; return; }
-                Commands().SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
-                m_LastStreamedTransformBytes += sizeof(item.PushConsts);
-                item.Mesh->Bind(Commands()); item.Mesh->Draw(Commands());
+        auto renderDrawItem = [&](const Passes::DrawItem& item) {
+            const Passes::ForwardDrawBindState state{
+                &m_PipelineLayout, &m_DescriptorPool,
+                m_SceneConstantBuffer.GetCBV(), m_LightBuffer.GetCBV(),
+                m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
+                m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
+                m_ReflectionProbeBuffer.GetCBV(),
+                activeForwardFogCBV, activeForwardDDGICBV,
+                m_ForwardOcclusionDescriptorSet, activeForwardFogSet};
+            if (!m_DrawListBuilder->RenderDrawItem(Commands(), item, state, frameOps,
+                                                   m_LastDrawCallCount, m_LastRenderedEntityCount,
+                                                   m_LastStreamedTransformBytes)) {
+                drawFailed = true;
             }
-            if (!Commands().IsRecording()) { drawFailed = true; return; }
-            m_LastDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
-            ++m_LastRenderedEntityCount;
         };
 
         // All adapters borrow this frame's inputs. Registration order is shared
@@ -923,43 +740,30 @@ namespace Axle {
                 }));
         };
         addPass("LightingAndShadows", [&](const RenderPassContext&) -> RenderPassResult {
-            if (m_CascadedShadows.IsActive() &&
-                (!beginPass("CascadedShadows") || !m_CascadedShadows.Record(Commands())))
-                return RenderPassResult::Failed("CascadedShadows: recording failed" +
-                    (m_CascadedShadows.GetDiagnostic().empty() ? std::string{} : " (" + m_CascadedShadows.GetDiagnostic() + ")"));
-            m_LastDrawCallCount += m_CascadedShadows.GetDrawCount();
-            if (m_LocalShadows.NeedsRender() &&
-                (!beginPass("LocalShadows") || !m_LocalShadows.Record(Commands())))
-                return RenderPassResult::Failed("LocalShadows: recording failed" +
-                    (m_LocalShadows.GetDiagnostic().empty() ? std::string{} : " (" + m_LocalShadows.GetDiagnostic() + ")"));
-            m_LastDrawCallCount += m_LocalShadows.GetDrawCount();
+            std::string shadowDiag;
+            if (!m_ShadowPass->Record(Commands(), frameOps, m_LastDrawCallCount, &shadowDiag)) {
+                return RenderPassResult::Failed(shadowDiag);
+            }
             return RenderPassResult{};
         }, [&](RenderGraph& graph) {
-            shadowAtlas = m_CascadedShadows.GetSampledAtlas();
-            localAtlas = m_LocalShadows.GetSampledAtlas();
-            shadows = graph.Import("CascadeAtlas", shadowAtlas ? shadowAtlas->GetNative() : nullptr, !m_CascadedShadows.IsActive());
-            localShadows = graph.Import("LocalShadowAtlas", localAtlas ? localAtlas->GetNative() : nullptr, !m_LocalShadows.NeedsRender());
-            if (m_CascadedShadows.IsActive()) {
-                graph.AddPass("CascadedShadows", {{shadows,Layout::DepthStencilWrite,Access::Write,Load::Clear}});
-                m_CascadedShadows.DeclareInputs(graph,"CascadedShadows");
-            }
-            if (m_LocalShadows.NeedsRender()) {
-                graph.AddPass("LocalShadows", {{localShadows,Layout::DepthStencilWrite,Access::Write,Load::Clear}});
-                m_LocalShadows.DeclareInputs(graph,"LocalShadows");
-            }
+            const auto shadowResources = m_ShadowPass->DeclareShadowAtlases(graph);
+            shadowAtlas = shadowResources.SampledCascadeAtlas;
+            localAtlas = shadowResources.SampledLocalAtlas;
+            shadows = shadowResources.CascadeAtlas;
+            localShadows = shadowResources.LocalShadowAtlas;
         }, [&](const RenderPassContext&) -> RenderPassResult {
             const ShadowPublication shadowPublication{
-                m_CascadedShadows.IsActive(), m_LocalShadows.IsActive(),
+                m_ShadowPass->GetCascadedShadows().IsActive(), m_ShadowPass->GetLocalShadows().IsActive(),
                 shadowAtlas ? shadowAtlas->GetHandle() : RHIResourceHandle{},
                 localAtlas ? localAtlas->GetHandle() : RHIResourceHandle{}};
             lightingFrame = m_LightingService.BuildFrame(world, settings, shadowPublication);
             m_LastLightingFrame=lightingFrame;
             if (lightingFrame.Status == LightingFrameStatus::Fallback && !lightingFrame.Diagnostic.empty())
                 viewCtx.Diagnostics().AddFallback(lightingFrame.Diagnostic);
-            const auto localIdentity=m_Device->GetResources().AcquireNative(m_LocalShadows.GetSRV()).GetHandle();
+            auto* localShadowSRV = m_ShadowPass->GetLocalShadows().GetSRV();
+            const auto localIdentity=m_Device->GetResources().AcquireNative(localShadowSRV).GetHandle();
             if(localIdentity!=m_BoundLocalAtlas) {
-                if(!m_DescriptorPool.UpdateTexture(m_DefaultDescriptorSet,0,16,m_LocalShadows.GetSRV()))return RenderPassResult::Failed("lighting/environment preparation failed");
-                for(auto& draw:m_MaterialDraws)if(!m_DescriptorPool.UpdateTexture(draw->Set,0,16,m_LocalShadows.GetSRV()))return RenderPassResult::Failed("lighting/environment preparation failed");
+                if(!m_DrawListBuilder->UpdateAllMaterialTexture(m_DescriptorPool, m_DefaultDescriptorSet, 0, 16, localShadowSRV))return RenderPassResult::Failed("lighting/environment preparation failed");
                 m_BoundLocalAtlas=localIdentity;
             }
             if (!m_Environment.Prepare(world.Skybox)) return RenderPassResult::Failed("lighting/environment preparation failed");
@@ -973,19 +777,17 @@ namespace Axle {
             std::vector<nri::Descriptor*> descriptors;
             for(size_t i=0;i<3;++i){if(!ibl[i]||!ibl[i]->GetSRV())return RenderPassResult::Failed("lighting/environment preparation failed");identities[i]=ibl[i]->GetHandle();descriptors.push_back(ibl[i]->GetSRV());}
             if(identities!=m_BoundIBL) {
-                if(!m_DescriptorPool.UpdateTextureRange(m_DefaultDescriptorSet,0,6,descriptors))return RenderPassResult::Failed("lighting/environment preparation failed");
-                for(auto& draw:m_MaterialDraws)if(!m_DescriptorPool.UpdateTextureRange(draw->Set,0,6,descriptors))return RenderPassResult::Failed("lighting/environment preparation failed");
+                if(!m_DrawListBuilder->UpdateAllMaterialTextures(m_DescriptorPool, m_DefaultDescriptorSet, 0, 6, descriptors))return RenderPassResult::Failed("lighting/environment preparation failed");
                 m_BoundIBL=identities;
             }
             const auto skyTexture=m_Environment.Ready()?m_Environment.Ready()->Radiance:RHIMaterial::GetDefaultIrradianceCubemap();
             if(!skyTexture||!m_DescriptorPool.UpdateTexture(m_SkyboxDescriptorSet,0,0,skyTexture->GetSRV()))return RenderPassResult::Failed("lighting/environment preparation failed");
-            const auto shadowIdentity=m_Device->GetResources().AcquireNative(m_CascadedShadows.GetSRV()).GetHandle();
+            auto* cascadeShadowSRV = m_ShadowPass->GetCascadedShadows().GetSRV();
+            const auto shadowIdentity=m_Device->GetResources().AcquireNative(cascadeShadowSRV).GetHandle();
             if (shadowIdentity!=m_BoundCascadeAtlas) {
                 // Every cached set owns its last texture dependency. Refresh unused
                 // sets too, so a removed mesh cannot retain a retired Ultra atlas.
-                if (!m_DescriptorPool.UpdateTexture(m_DefaultDescriptorSet,0,15,m_CascadedShadows.GetSRV())) return RenderPassResult::Failed("lighting/environment preparation failed");
-                for (auto& draw:m_MaterialDraws)
-                    if (!m_DescriptorPool.UpdateTexture(draw->Set,0,15,m_CascadedShadows.GetSRV())) return RenderPassResult::Failed("lighting/environment preparation failed");
+                if (!m_DrawListBuilder->UpdateAllMaterialTexture(m_DescriptorPool, m_DefaultDescriptorSet, 0, 15, cascadeShadowSRV)) return RenderPassResult::Failed("lighting/environment preparation failed");
                 m_BoundCascadeAtlas=shadowIdentity;
             }
             sceneConstants.ViewProjection = viewProjZO;
@@ -1125,10 +927,9 @@ namespace Axle {
                 ? RenderPassResult::Fallback(m_LastReflectionFrame.Diagnostic) : RenderPassResult{};
         }, [&](const RenderPassContext&) -> RenderPassResult {
             reflectionPublication=PrepareReflectionProbe(reflectionFrame, world);
-            if (!m_CascadedShadows.Prepare(world, camera, settings, m_MaterialTextures))
-                return RenderPassResult::Failed(m_CascadedShadows.GetDiagnostic());
-            if (!m_LocalShadows.Prepare(world, camera, settings, m_MaterialTextures))
-                return RenderPassResult::Failed(m_LocalShadows.GetDiagnostic());
+            std::string shadowDiag;
+            if (!m_ShadowPass->PrepareShadowMaps(world, camera, settings, m_MaterialTextures, &shadowDiag))
+                return RenderPassResult::Failed(shadowDiag);
             return {};
         });
 
@@ -1136,102 +937,22 @@ namespace Axle {
             addPass("SurfaceNormals", [&](const RenderPassContext&) -> RenderPassResult {
                 if (!useSurfaceNormal)
                     return RenderPassResult{};
-                if (!beginPass(normalPassName))
-                    return RenderPassResult::Failed("SurfaceNormal: graph begin failed");
-                auto* normalPipeline = GetOrCreateSurfaceNormalPipeline(
-                    RHI::ToNRIFormat(m_OpaqueSceneNormal->GetFormat()), m_CurrentDepthFormat, useGTAO, CullMode::None, reverseWinding);
-                if (!normalPipeline)
-                    return RenderPassResult::Failed("SurfaceNormal: pipeline creation failed");
-
-                nri::AttachmentDesc normalAttachment = {};
-                normalAttachment.descriptor = m_OpaqueSceneNormal->GetRTV();
-                normalAttachment.loadOp = nri::LoadOp::CLEAR;
-                normalAttachment.storeOp = nri::StoreOp::STORE;
-                normalAttachment.clearValue.color.f = { 0.0f, 0.0f, 0.0f, 0.0f };
-
-                nri::AttachmentDesc normalDepthAttachment = depthAttachment;
-                normalDepthAttachment.descriptor = useGTAO ? m_OpaqueSceneDepth->GetDSV() : sceneDepthDSV;
-                normalDepthAttachment.loadOp = useGTAO ? nri::LoadOp::CLEAR : nri::LoadOp::LOAD;
-                normalDepthAttachment.storeOp = nri::StoreOp::STORE;
-                nri::RenderingDesc normalRenderingDesc = {};
-                normalRenderingDesc.colors = &normalAttachment;
-                normalRenderingDesc.colorNum = 1;
-                if (sceneDepthDSV) normalRenderingDesc.depth = normalDepthAttachment;
-                beginRendering(normalRenderingDesc);
-                Commands().SetViewport(vp);
-                Commands().SetScissor(scissor);
-                Commands().SetPipeline(normalPipeline);
-                Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-                Commands().SetRootDescriptor(0, m_SceneConstantBuffer.GetCBV());
-                if (m_DescriptorPool.IsValid()) {
-                    m_DescriptorPool.Bind(Commands().GetNative());
-                }
-                for (const auto& item : opaqueQueue) {
-                    if (!item.DepthWrite) continue;
-                    if (item.UseCustomShader && (!item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
-                        viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
-                        continue;
-                    }
-                    if (item.UseCustomShader && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
-                        item.SurfaceType == Axle::SurfaceType::Opaque && item.DepthWrite &&
-                        item.DrawResourceIndex < m_CustomDraws.size()) {
-                        const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
-                        auto* customNormalPipeline = CreateCustomMaterialPipeline(
-                            *item.CustomGeneration, RHI::ToNRIFormat(m_OpaqueSceneNormal->GetFormat()),
-                            m_CurrentDepthFormat, activeSampleCount, item.SurfaceType, item.CullMode,
-                            useGTAO && item.DepthWrite, true, false, reverseWinding);
-                        if (!customNormalPipeline) {
-                            endRendering();
-                            return RenderPassResult::Failed("SurfaceNormal: custom graph normal pipeline creation failed");
-                        }
-                        Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, *item.CustomGeneration->PipelineLayout);
-                        m_CustomDescriptorPool.Bind(Commands().GetNative());
-                        for (size_t i = 0; i < resource.Sets.size(); ++i)
-                            if (item.CustomGeneration->LayoutDescription.DescriptorSets[i].RegisterSpace != 4 &&
-                                !bindDescriptorSet(static_cast<uint32_t>(i), resource.Sets[i])) {
-                                endRendering();
-                                return RenderPassResult::Failed("SurfaceNormal: custom descriptor binding failed");
-                            }
-                        Commands().SetPipeline(customNormalPipeline);
-                        item.Mesh->Bind(Commands());
-                        item.Mesh->Draw(Commands());
-                        m_LastDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
-                        Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
-                        m_DescriptorPool.Bind(Commands().GetNative());
-                        Commands().SetRootDescriptor(0, m_SceneConstantBuffer.GetCBV());
-                        continue;
-                    } else if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                        const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
-                        auto* itemNormalPipeline = GetOrCreateSurfaceNormalPipeline(
-                            RHI::ToNRIFormat(m_OpaqueSceneNormal->GetFormat()), m_CurrentDepthFormat, useGTAO, item.CullMode, reverseWinding);
-                        if (!itemNormalPipeline) { endRendering(); return fail(); }
-                        Commands().SetPipeline(itemNormalPipeline);
-                        Commands().SetRootDescriptor(2, resource.Constants.GetCBV());
-                        if (!bindDescriptorSet(0, resource.Set)) {
-                            endRendering();
-                            return RenderPassResult::Failed("SurfaceNormal: descriptor binding failed");
-                        }
-                    } else if (m_DefaultDescriptorSet) {
-                        if (!bindDescriptorSet(0, m_DefaultDescriptorSet)) {
-                            endRendering();
-                            return RenderPassResult::Failed("SurfaceNormal: descriptor binding failed");
-                        }
-                    }
-                    Commands().SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
-                    item.Mesh->Bind(Commands());
-                    item.Mesh->Draw(Commands());
-                    m_LastDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
-                }
-                endRendering();
+                const Passes::SurfaceNormalRecordInputs normalInputs{
+                    &drawList, m_DrawListBuilder.get(),
+                    m_OpaqueSceneNormal, m_OpaqueSceneDepth, sceneDepthDSV,
+                    m_CurrentDepthFormat, activeSampleCount, width, height,
+                    useGTAO, reverseWinding, normalPassName,
+                    &m_DescriptorPool, m_DefaultDescriptorSet, m_SceneConstantBuffer.GetCBV(),
+                    m_LastDrawCallCount};
+                if (!m_GeometrySurfacePass->RecordSurfaceNormal(Commands(), viewCtx, normalInputs, frameOps))
+                    return RenderPassResult::Failed("SurfaceNormal: recording failed");
                 return RenderPassResult{};
             }, [&](RenderGraph& graph) {
                 if (useSurfaceNormal) {
-                    graph.AddPass(normalPassName, {
-                        {useGTAO ? gtaoDepth : sceneDepth, Layout::DepthStencilWrite, Access::Write, useGTAO ? Load::Clear : Load::Load},
-                        {sceneNormal, Layout::ColorAttachment, Access::Write, Load::Clear}});
+                    Passes::GeometrySurfacePass::DeclareSurfaceNormal(
+                        graph, normalPassName, useGTAO ? gtaoDepth : sceneDepth, sceneNormal, useGTAO);
                 }
             });
-
         };
         if (useGTAO) registerSurfaceNormal();
 
@@ -1260,110 +981,17 @@ namespace Axle {
         auto buildAndPrepareSceneQueues = [&]() -> RenderPassResult {
             if (sceneQueuesPrepared) return sceneQueuesResult;
             sceneQueuesPrepared = true;
-            std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> customFingerprints;
-            const glm::vec3 camPos = camera.GetPosition();
-            uint32_t nextSubsurfaceKey = 0;
-            for (const auto& meshInst : world.Meshes) {
-                const auto entityID = static_cast<entt::entity>(meshInst.EntityID);
-                auto mesh = meshInst.NativeView;
-                if (mesh && mesh->IsValid()) {
-                    glm::mat4 worldMat = meshInst.WorldTransform;
-                    DrawItem item;
-                    item.DiagnosticEntity = entityID;
-                    if (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
-                        item.SubsurfaceObjectKey = static_cast<float>(++nextSubsurfaceKey);
-                    item.StableUUID = meshInst.StableUUID;
-                    item.Mesh = mesh;
-                    item.PushConsts.Model = worldMat;
-                    item.Surface = MaterialResolver::Resolve(meshInst.Material);
-                    item.BaseSurfaceGeneration = item.Surface.Generation;
-                    if (!item.Surface.Valid) {
-                        m_MaterialDiagnostics[meshInst.EntityID] = item.Surface.Diagnostic;
-                        viewCtx.Diagnostics().AddMaterial(meshInst.EntityID, item.Surface);
-                        return sceneQueuesResult = RenderPassResult::Failed(item.Surface.Diagnostic);
-                    }
-                    const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
-                    item.DistanceSq = glm::dot(diff, diff);
-                    if (meshInst.Material.RHIMaterialAsset) {
-                        auto mat = meshInst.Material;
-                        auto diagnostic = [&](std::string message) { m_MaterialDiagnostics[meshInst.EntityID] = std::move(message); };
-                        diagnostic("");
-                        if (mat.UseCustomShader) {
-                            CustomProgramKey key;
-                            key.ShaderPath = mat.CustomShaderPath.empty() ? "" : PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mat.CustomShaderPath)).lexically_normal());
-                            key.Backend = m_Device->GetBackend();
-                            auto [fingerprint, inserted] = customFingerprints.try_emplace(key);
-                            if (inserted && !key.ShaderPath.empty()) fingerprint->second = m_CustomProgramCache.ComputeFingerprint(key);
-                            auto fp = fingerprint->second;
-                            auto selected = m_CustomProgramCache.SelectProgram(true, key.ShaderPath, key, fp);
-                            if (const auto* entry = m_CustomProgramCache.FindEntry(key)) fingerprint->second = entry->LastAttemptFingerprint;
-                            diagnostic(selected.Diagnostic);
-                            if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
-                                const auto& plan = selected.Generation->BindingPlan;
-                                mat.CustomProperties = SynchronizeCustomProperties(plan.PropertySchema, mat.CustomProperties);
-                                m_MaterialFeedback[meshInst.EntityID] = {mat.CustomProperties, selected.Generation->GenerationID};
-                                EngineMaterialValues engine;
-                                engine.Model = worldMat; engine.ViewProjection = sceneConstants.ViewProjection;
-                                engine.View = sceneConstants.View; engine.Projection = sceneConstants.Projection;
-                                engine.CameraPosition = sceneConstants.CameraPosition;
-                                engine.SunDirection = sceneConstants.SunDirection; engine.SunColor = sceneConstants.SunColor;
-                                engine.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
-                                auto resolved = ResolveShaderSurface(item.Surface, SurfaceEvaluation::CustomShader,
-                                    selected.Generation->GenerationID, plan, engine, mat.CustomProperties);
-                                if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
-                                    if (surface->Surface.Fallback) {
-                                        const auto unsupported = surface->Surface.UnsupportedFeatures;
-                                        const auto message = surface->Surface.Diagnostic;
-                                        item.Surface.Fallback = true;
-                                        item.Surface.UnsupportedFeatures = unsupported;
-                                        item.Surface.Diagnostic = message;
-                                        item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
-                                        item.Surface.ShaderGeneration = 0;
-                                        item.CustomGeneration.reset();
-                                        item.UseCustomShader = false;
-                                        diagnostic(item.Surface.Diagnostic);
-                                        m_MaterialFeedback[meshInst.EntityID].Generation = 0;
-                                    } else {
-                                        item.Surface = std::move(surface->Surface);
-                                        item.PackedConstants = std::move(surface->Constants);
-                                        item.TextureRequests = std::move(surface->Textures);
-                                        item.CustomGeneration = selected.Generation;
-                                        item.UseCustomShader = true;
-                                        if (!item.Surface.Diagnostic.empty()) diagnostic(item.Surface.Diagnostic);
-                                    }
-                                } else {
-                                    const auto& error = std::get<MaterialBindingError>(resolved);
-                                    diagnostic(error.Code + ": " + error.Message);
-                                    m_MaterialFeedback[meshInst.EntityID].Generation = 0;
-                                }
-                            }
-                        }
-                    } else if (meshInst.Material.UseCustomShader) {
-                        m_MaterialDiagnostics[meshInst.EntityID] = "CUSTOM_SURFACE_INPUT_MISSING: native material input unavailable; using procedural adapter";
-                    }
-                    if (const auto diagnostic = m_MaterialDiagnostics.find(meshInst.EntityID); diagnostic != m_MaterialDiagnostics.end())
-                        item.Surface.Diagnostic = diagnostic->second;
-                    if (!item.Surface.Diagnostic.empty()) item.Surface.Fallback = true;
-                    {
-                        item.Surface.ApplyToPushConstants(item.PushConsts);
-                        item.PushConsts.Model = worldMat;
-                        item.SurfaceType = item.Surface.Surface;
-                        item.CullMode = item.Surface.Cull;
-                        item.DepthWrite = item.Surface.DepthWrite;
-                        item.RenderQueue = item.Surface.RenderQueue;
-                    }
-                    if (item.SurfaceType == Axle::SurfaceType::Transparent || item.SurfaceType == Axle::SurfaceType::Additive) {
-                        transparentQueue.push_back(std::move(item));
-                    } else {
-                        opaqueQueue.push_back(std::move(item));
-                    }
-                }
+            std::string buildDiag;
+            if (!m_DrawListBuilder->BuildQueues(world, camera, sceneConstants, useSSS,
+                                                m_CustomProgramCache, *m_Device, viewCtx,
+                                                drawList, &buildDiag)) {
+                return sceneQueuesResult = RenderPassResult::Failed(buildDiag);
             }
             if (useFog) {
                 auto* fogUniform = viewCtx.PreparePassUniform("TransparentFog", sizeof(activeFogConstants));
                 if (!fogUniform || !fogUniform->UpdateData(&activeFogConstants, sizeof(activeFogConstants))) return sceneQueuesResult = fail();
                 transparentFogCBV = fogUniform->GetCBV();
-                if (std::any_of(transparentQueue.begin(), transparentQueue.end(), [](const auto& item) {
+                if (std::any_of(drawList.TransparentQueue.begin(), drawList.TransparentQueue.end(), [](const auto& item) {
                         return item.UseCustomShader && item.SurfaceType == SurfaceType::Additive;
                     })) {
                     auto additiveFog = activeFogConstants;
@@ -1373,11 +1001,14 @@ namespace Axle {
                     additiveFogCBV = additiveUniform->GetCBV();
                 }
             }
-            for (auto& item : opaqueQueue) PrepareDrawItem(item, "OpaqueAndSky", false);
-            if (allowCaptureTransparent) {
-                for (auto& item : transparentQueue) PrepareDrawItem(item, "Transparent", copyRefraction);
+            const auto prepareCtx = makePrepareCtx();
+            std::string prepError;
+            if (!m_DrawListBuilder->PrepareQueueResources(graph, "OpaqueAndSky", drawList.OpaqueQueue, false, prepareCtx, viewCtx, &prepError) ||
+                (allowCaptureTransparent &&
+                 !m_DrawListBuilder->PrepareQueueResources(graph, "Transparent", drawList.TransparentQueue, copyRefraction, prepareCtx, viewCtx, &prepError))) {
+                return sceneQueuesResult = RenderPassResult::Failed(
+                    "material input preparation failed: " + (graph.GetError().empty() ? prepError : graph.GetError()));
             }
-            if (drawFailed) return sceneQueuesResult = RenderPassResult::Failed("material input preparation failed: " + graph.GetError());
             return sceneQueuesResult = {};
         };
 
@@ -1392,8 +1023,8 @@ namespace Axle {
             const Passes::DDGICaptureRecordInputs capInputs{
                 ddgiCapturePipeline, ddgiSkyboxPipeline,
                 &m_PipelineLayout, &m_SkyboxPipelineLayout, &m_DescriptorPool,
-                m_LightBuffer.GetCBV(), m_CascadedShadows.GetConstantsCBV(),
-                m_LocalShadows.GetConstantsCBV(), m_ReflectionProbeBuffer.GetCBV(),
+                m_LightBuffer.GetCBV(), m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
+                m_ShadowPass->GetLocalShadows().GetConstantsCBV(), m_ReflectionProbeBuffer.GetCBV(),
                 m_DisabledFogConstantBuffer.GetCBV(),
                 m_DDGICaptureOcclusionSet, m_ForwardFogFallbackDescriptorSet, m_SkyboxDescriptorSet};
             if (!m_DDGIPass->RecordCapture(Commands(), ddgiPlan, capInputs, ddgiOps, m_LastDrawCallCount) ||
@@ -1413,33 +1044,10 @@ namespace Axle {
             if (!useDDGI) return {};
             if (auto res = buildAndPrepareSceneQueues(); !res) return res;
             std::vector<Passes::DDGICaptureDraw> ddgiDraws;
-            ddgiDraws.reserve(opaqueQueue.size());
-            size_t captureCustomDrawIdx = 0;
-            for (auto& item : opaqueQueue) {
-                Passes::DDGICaptureDraw draw{};
-                draw.Mesh = item.Mesh.get();
-                std::memcpy(draw.PushConstants.data(), &item.PushConsts, sizeof(RHIObjectPushConstants));
-                if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                    const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
-                    draw.MaterialCBV = res.Constants.GetCBV();
-                    draw.MaterialSet = res.Set;
-                } else {
-                    if (captureCustomDrawIdx == m_DDGICaptureDraws.size()) {
-                        auto res = std::make_unique<MaterialDrawResources>();
-                        if (!res->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "DDGICaptureMaterial")) ||
-                            !(res->Set = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0))) {
-                            return RenderPassResult::Failed("DDGICapture material allocation failed");
-                        }
-                        m_DDGICaptureDraws.push_back(std::move(res));
-                    }
-                    auto& capRes = *m_DDGICaptureDraws[captureCustomDrawIdx++];
-                    if (!populateBuiltinMaterialResource(item.Surface, capRes, false)) {
-                        return RenderPassResult::Failed("DDGICapture material binding preparation failed");
-                    }
-                    draw.MaterialCBV = capRes.Constants.GetCBV();
-                    draw.MaterialSet = capRes.Set;
-                }
-                ddgiDraws.push_back(draw);
+            std::string ddgiDrawError;
+            if (!m_DrawListBuilder->BuildDDGICaptureDraws(drawList.OpaqueQueue, makeBuiltinBindCtx(),
+                                                          m_PipelineLayout, m_DescriptorPool, ddgiDraws, &ddgiDrawError)) {
+                return RenderPassResult::Failed(ddgiDrawError);
             }
             RHISkyboxConstants skyboxBase{};
             const bool hasSkyDraw = computeSkyboxState(
@@ -1457,7 +1065,7 @@ namespace Axle {
                 m_ForwardOcclusionDescriptorSet, m_DDGICaptureOcclusionSet,
                 m_ForwardFogFallbackDescriptorSet, m_DisabledFogConstantBuffer.GetCBV(),
                 m_DefaultDescriptorSet, m_LightBuffer.GetCBV(),
-                m_CascadedShadows.GetConstantsCBV(), m_LocalShadows.GetConstantsCBV(),
+                m_ShadowPass->GetCascadedShadows().GetConstantsCBV(), m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
                 m_ReflectionProbeBuffer.GetCBV(), activeProbeSRVs,
                 hasSkyDraw, m_SkyboxDescriptorSet};
             if (!m_DDGIPass->BuildPlan(viewCtx, world, prevDDGI, ddgiHash, giFrame, sceneConstants,
@@ -1527,8 +1135,8 @@ namespace Axle {
                 Commands().SetRootDescriptor(1, m_LightBuffer.GetCBV());
             }
 
-            Commands().SetRootDescriptor(3,m_CascadedShadows.GetConstantsCBV());
-            Commands().SetRootDescriptor(4,m_LocalShadows.GetConstantsCBV());
+            Commands().SetRootDescriptor(3,m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
+            Commands().SetRootDescriptor(4,m_ShadowPass->GetLocalShadows().GetConstantsCBV());
             Commands().SetRootDescriptor(5,m_ReflectionProbeBuffer.GetCBV());
             activeForwardFogCBV = m_DisabledFogConstantBuffer.GetCBV();
             activeForwardFogSet = m_ForwardFogFallbackDescriptorSet;
@@ -1544,12 +1152,12 @@ namespace Axle {
                 }
             }
 
-            std::sort(opaqueQueue.begin(), opaqueQueue.end(), [](const DrawItem& a, const DrawItem& b) {
+            std::sort(drawList.OpaqueQueue.begin(), drawList.OpaqueQueue.end(), [](const Passes::DrawItem& a, const Passes::DrawItem& b) {
                 return a.RenderQueue < b.RenderQueue;
             });
             // 4a. Render Opaque & Cutout Queue
-            for (auto& item : opaqueQueue) {
-                RenderDrawItem(item);
+            for (auto& item : drawList.OpaqueQueue) {
+                renderDrawItem(item);
                 if (drawFailed) { endRendering(); return fail(); }
             }
 
@@ -1580,7 +1188,7 @@ namespace Axle {
             auto declareForwardPass = [&](const char* pass) {
                 if (!graph.DeclareRead(pass, m_ForwardOcclusionDescriptorSet)) return false;
                 for (auto* cbv : {m_SceneConstantBuffer.GetCBV(), m_LightBuffer.GetCBV(),
-                    m_CascadedShadows.GetConstantsCBV(), m_LocalShadows.GetConstantsCBV(),
+                    m_ShadowPass->GetCascadedShadows().GetConstantsCBV(), m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
                     m_ReflectionProbeBuffer.GetCBV(), activeForwardDDGICBV})
                     if (!graph.DeclareRead(pass,cbv)) return false;
                 for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
@@ -1596,7 +1204,7 @@ namespace Axle {
                 !graph.DeclareRead("OpaqueAndSky", m_DisabledFogConstantBuffer.GetCBV())) return fail();
             if (allowCaptureTransparent && !declareForwardPass("Transparent")) return fail();
             if (allowCaptureTransparent) {
-                if (useFog && !transparentQueue.empty()) {
+                if (useFog && !drawList.TransparentQueue.empty()) {
                     auto& resources = m_Device->GetResources();
                     nri::DescriptorSet* chosenSet = nullptr;
                     for (auto* candidate : m_ForwardFogSets) {
@@ -1626,64 +1234,20 @@ namespace Axle {
             if (settings.EnableSkybox && m_SkyboxPipeline && lighting.Environment &&
                 (!graph.DeclareRead("OpaqueAndSky",m_SkyboxDescriptorSet) ||
                  !graph.DeclareRead("OpaqueAndSky",m_SkyboxConstantBuffer.GetCBV()))) return fail();
-            if (useSurfaceNormal) {
-                if (!graph.DeclareRead(normalPassName,m_DefaultDescriptorSet) ||
-                    !graph.DeclareRead(normalPassName,m_SceneConstantBuffer.GetCBV())) return fail();
-                for (const auto& item : opaqueQueue) {
-                    if (!declareMesh(normalPassName,*item.Mesh)) return fail();
-                    // Material Graphs currently expose an opaque surface output only:
-                    // do not pretend their companion normal pass provides alpha
-                    // cutout/transparent coverage until the graph schema carries
-                    // an explicit alpha output.
-                    if (item.UseCustomShader && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
-                        item.SurfaceType == Axle::SurfaceType::Opaque && item.DepthWrite &&
-                        item.DrawResourceIndex < m_CustomDraws.size()) {
-                        const auto& res = *m_CustomDraws[item.DrawResourceIndex];
-                        for (const auto& buffer : res.ConstantBuffers)
-                            if (!graph.DeclareRead(normalPassName, buffer.GetCBV())) return fail();
-                        for (size_t setIndex = 0; setIndex < res.Sets.size(); ++setIndex)
-                            if (item.CustomGeneration->LayoutDescription.DescriptorSets[setIndex].RegisterSpace != 4 &&
-                                !graph.DeclareRead(normalPassName, res.Sets[setIndex])) return fail();
-                    } else if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                        const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
-                        if (!graph.DeclareRead(normalPassName, res.Constants.GetCBV()) ||
-                            !graph.DeclareRead(normalPassName, res.Set)) return fail();
-                    }
-                }
+            if (useSurfaceNormal &&
+                !m_GeometrySurfacePass->PrepareSurfaceNormal(graph, *m_Device, normalPassName, drawList, *m_DrawListBuilder,
+                                                             m_DefaultDescriptorSet, m_SceneConstantBuffer.GetCBV())) {
+                return fail();
             }
             return {};
         }, [&](const RenderPassContext&) -> RenderPassResult {
             // Configure runs before graph declaration. A raw custom shader may
             // not export the terms needed for a correct reflection/SSS replacement.
-            if (useSSR || usePlanarResolve || useSSS) for (const auto& mesh : world.Meshes) {
-                if (!mesh.Material.UseCustomShader) continue;
-                const auto& native = mesh.Material.RHIMaterialAsset;
-                if (native && native->GetDesc().SurfaceType >= SurfaceType::Transparent) continue;
-                CustomProgramKey key;
-                key.ShaderPath = mesh.Material.CustomShaderPath.empty() ? "" :
-                    PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
-                key.Backend = m_Device->GetBackend();
-                const auto selected = m_CustomProgramCache.SelectProgram(true, key.ShaderPath, key,
-                    m_CustomProgramCache.ComputeFingerprint(key));
-                if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
-                    if (!selected.Generation->HasReflectionTerms) {
-                        if (useSSR) {
-                            useSSR = false;
-                            viewCtx.Diagnostics().AddFallback("ssr_unavailable: custom shader does not export reflection terms");
-                        }
-                        if (usePlanarResolve) {
-                            usePlanarResolve = false;
-                            viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: custom shader does not export reflection terms");
-                        }
-                    }
-                    if (useSSS && !selected.Generation->HasSSSTerms) {
-                        useSSS = false;
-                        viewCtx.Diagnostics().AddFallback("sss_unavailable: custom shader does not export subsurface terms");
-                    }
-                    useSurfaceNormal = (useGTAO || useSSR || usePlanarResolve || useSSS) && m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid();
-                    if (!useSSR && !usePlanarResolve && !useSSS) break;
-                }
-            }
+            m_DrawListBuilder->FilterCustomCapabilities(
+                world, m_CustomProgramCache, *m_Device,
+                useSSR, usePlanarResolve, useSSS, useSurfaceNormal,
+                m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady,
+                viewCtx);
             return {};
         });
 
@@ -1691,132 +1255,26 @@ namespace Axle {
 
         addPass("MotionVectors", [&](const RenderPassContext&) -> RenderPassResult {
             if (!useVelocity) return {};
-            if (!beginPass("MotionVectors")) return fail();
-
-            RHIVelocitySceneConstants velScene{};
-            velScene.CurrJitteredVP = viewProjZO;
-            velScene.CurrUnjitteredVP = unjitteredViewProjZO;
-            velScene.PrevUnjitteredVP = temporalSelection.HistoryValid
-                ? viewCtx.Temporal().GetPreviousUnjitteredViewProjection()
-                : unjitteredViewProjZO;
-            velScene.InvCurrUnjitteredVP = glm::inverse(unjitteredViewProjZO);
-            velScene.VelocityParams = glm::vec4(
-                temporalSelection.HistoryValid ? 1.0f : 0.0f,
-                static_cast<float>(width),
-                static_cast<float>(height),
-                0.0f);
-            if (!passUniform().UpdateData(&velScene, sizeof(velScene))) return fail();
-
-            nri::AttachmentDesc velBgColorAttachment = {};
-            velBgColorAttachment.descriptor = velocityTex->GetRTV();
-            velBgColorAttachment.loadOp = nri::LoadOp::CLEAR;
-            velBgColorAttachment.storeOp = nri::StoreOp::STORE;
-            velBgColorAttachment.clearValue.color.f = { 0.0f, 0.0f, 0.0f, 0.0f };
-
-            nri::AttachmentDesc velBgAttachments[2]{velBgColorAttachment, velBgColorAttachment};
-            velBgAttachments[1].descriptor = motionPreviousDepth->GetRTV();
-            velBgAttachments[1].clearValue.color.f = {1.0f, 0.0f, 0.0f, 0.0f};
-            nri::RenderingDesc velBgRendering = {};
-            velBgRendering.colors = velBgAttachments;
-            velBgRendering.colorNum = 2;
-
-            // 1. Background / skybox camera-motion pass across entire target (no depth attachment bound)
-            beginRendering(velBgRendering);
-            Commands().SetViewport(vp);
-            Commands().SetScissor(scissor);
-            Commands().SetPipeline(m_VelocityBgPipeline);
-            Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VelocityBgPipelineLayout);
-            Commands().SetRootDescriptor(0, passUniform().GetCBV());
-            Commands().Draw(3, 1, 0, 0);
-            ++m_LastDrawCallCount;
-            endRendering();
-
-            // 2. Per-object depth-tested velocity draws using per-view cached PrevWorldTransform
-            bool anyMesh = false;
-            for (const auto& item : opaqueQueue) {
-                if (item.DepthWrite && item.Mesh && item.Mesh->IsValid()) {
-                    anyMesh = true;
-                    break;
-                }
-            }
-            if (anyMesh) {
-                nri::AttachmentDesc velMeshAttachments[2]{velBgAttachments[0], velBgAttachments[1]};
-                for (auto& attachment : velMeshAttachments) attachment.loadOp = nri::LoadOp::LOAD;
-
-                nri::AttachmentDesc velDepthAttachment = {};
-                velDepthAttachment.descriptor = sceneDepthDSV;
-                velDepthAttachment.loadOp = nri::LoadOp::LOAD;
-                velDepthAttachment.storeOp = nri::StoreOp::STORE;
-
-                nri::RenderingDesc velMeshRendering = {};
-                velMeshRendering.colors = velMeshAttachments;
-                velMeshRendering.colorNum = 2;
-                velMeshRendering.depth = velDepthAttachment;
-
-                beginRendering(velMeshRendering);
-                Commands().SetViewport(vp);
-                Commands().SetScissor(scissor);
-                Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VelocityMeshPipelineLayout);
-                Commands().SetRootDescriptor(0, passUniform().GetCBV());
-                if (m_DescriptorPool.IsValid()) {
-                    m_DescriptorPool.Bind(Commands().GetNative());
-                }
-                for (const auto& item : opaqueQueue) {
-                    if (!item.DepthWrite || !item.Mesh || !item.Mesh->IsValid()) continue;
-                    auto* meshPipeline = GetOrCreateVelocityMeshPipeline(m_CurrentDepthFormat, item.CullMode, reverseWinding);
-                    if (!meshPipeline) { endRendering(); return fail(); }
-                    Commands().SetPipeline(meshPipeline);
-
-                    if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                        const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
-                        Commands().SetRootDescriptor(1, res.Constants.GetCBV());
-                        if (!bindDescriptorSet(0, res.Set)) { endRendering(); return fail(); }
-                    } else {
-                        Commands().SetRootDescriptor(1, m_DefaultVelocityMaterialBuffer.GetCBV());
-                        if (m_DefaultDescriptorSet && !bindDescriptorSet(0, m_DefaultDescriptorSet)) { endRendering(); return fail(); }
-                    }
-
-                    RHIVelocityObjectConstants objConsts{};
-                    objConsts.CurrModel = item.PushConsts.Model;
-                    if (temporalSelection.HistoryValid) {
-                        objConsts.PrevModel = viewCtx.FindPreviousObjectTransform(
-                            static_cast<uint32_t>(item.DiagnosticEntity), item.StableUUID)
-                            .value_or(glm::mat4(0.0f));
-                    } else {
-                        objConsts.PrevModel = glm::mat4(0.0f);
-                    }
-                    Commands().SetRootConstants(0, &objConsts, sizeof(objConsts));
-                    item.Mesh->Bind(Commands());
-                    item.Mesh->Draw(Commands());
-                    m_LastDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
-                }
-                endRendering();
-            }
+            const Passes::MotionVectorsRecordInputs velInputs{
+                &drawList, m_DrawListBuilder.get(),
+                velocityTex, motionPreviousDepth, sceneDepthDSV,
+                m_CurrentDepthFormat, width, height, reverseWinding,
+                viewProjZO, unjitteredViewProjZO, temporalSelection,
+                &m_DescriptorPool, m_DefaultDescriptorSet, m_LastDrawCallCount};
+            if (!m_GeometrySurfacePass->RecordMotionVectors(Commands(), viewCtx, velInputs, frameOps)) return fail();
             return {};
         }, [&](RenderGraph& graph) {
             if (useVelocity) {
-                graph.AddPass("MotionVectors", {
-                    {sceneDepth, Layout::DepthStencilWrite, Access::Write, Load::Load},
-                    {velocityTarget, Layout::ColorAttachment, Access::Write, Load::Clear},
-                    {motionDepth, Layout::ColorAttachment, Access::Write, Load::Clear}});
+                Passes::GeometrySurfacePass::DeclareMotionVectors(graph, sceneDepth, velocityTarget, motionDepth);
             }
         }, [&](const RenderPassContext&) -> RenderPassResult {
             if (auto res = buildAndPrepareSceneQueues(); !res) return res;
             if (!useVelocity) return {};
-            if (!uniform("MotionVectors", sizeof(RHIVelocitySceneConstants))) return fail();
-            if (m_DefaultDescriptorSet &&
-                (!graph.DeclareRead("MotionVectors", m_DefaultDescriptorSet) ||
-                 !graph.DeclareRead("MotionVectors", m_DefaultVelocityMaterialBuffer.GetCBV()))) {
+            RHIBuffer* velUniform = nullptr;
+            if (!m_GeometrySurfacePass->PrepareMotionVectors(graph, *m_Device, viewCtx, drawList, *m_DrawListBuilder,
+                                                             m_DefaultDescriptorSet, velUniform) ||
+                !passUniforms.emplace("MotionVectors", velUniform).second) {
                 return fail();
-            }
-            for (const auto& item : opaqueQueue) {
-                if (!item.DepthWrite || !item.Mesh || !item.Mesh->IsValid()) continue;
-                if (!declareMesh("MotionVectors", *item.Mesh)) return fail();
-                if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                    const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
-                    if (!graph.DeclareRead("MotionVectors", res.Constants.GetCBV()) ||
-                        !graph.DeclareRead("MotionVectors", res.Set)) return fail();
-                }
             }
             return {};
         });
@@ -1932,28 +1390,8 @@ namespace Axle {
 
         // 7.7. Volumetric fog and atmospheric media composite opaque + sky before transparent/particle depth interaction.
         auto observeMaterialGeneration = [&] {
-            std::vector<std::pair<uint32_t, uint64_t>> identities;
-            auto collect = [&](const auto& queue) {
-                for (const auto& item : queue) {
-                    const auto entity = static_cast<uint32_t>(item.DiagnosticEntity);
-                    identities.emplace_back(entity, item.Surface.Generation);
-                    viewCtx.Diagnostics().AddMaterial(entity, item.Surface);
-                    if (item.Surface.Fallback) {
-                        viewCtx.Diagnostics().AddFallback(item.Surface.Diagnostic);
-                        m_MaterialDiagnostics[entity] = item.Surface.Diagnostic;
-                    }
-                }
-            };
-            collect(opaqueQueue);
-            if (allowCaptureTransparent) collect(transparentQueue);
-            std::sort(identities.begin(), identities.end());
-            uint64_t materialGeneration = 1469598103934665603ull;
-            for (const auto& [entity, generation] : identities) {
-                materialGeneration ^= entity; materialGeneration *= 1099511628211ull;
-                materialGeneration ^= generation; materialGeneration *= 1099511628211ull;
-            }
-            if (viewCtx.ObserveMaterialGeneration(materialGeneration))
-                temporalSelection = viewCtx.Temporal().Begin(useTAA ? 2 : 0, {jitterX, jitterY});
+            m_DrawListBuilder->ObserveMaterialGeneration(
+                drawList, allowCaptureTransparent, viewCtx, useTAA, jitterX, jitterY, temporalSelection);
         };
         addPass("FroxelFogPass", [&](const RenderPassContext&) -> RenderPassResult {
             observeMaterialGeneration();
@@ -1973,10 +1411,10 @@ namespace Axle {
                      width, height, dispatchCount,
                      m_OpaqueSceneColor, m_OpaqueSceneDepth,
                      m_LightBuffer.GetCBV(),
-                     m_CascadedShadows.GetConstantsCBV(),
-                     m_LocalShadows.GetConstantsCBV(),
-                     m_CascadedShadows.GetSampledAtlas(),
-                     m_LocalShadows.GetSampledAtlas()}, ops))
+                     m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
+                     m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
+                     m_ShadowPass->GetCascadedShadows().GetSampledAtlas(),
+                     m_ShadowPass->GetLocalShadows().GetSampledAtlas()}, ops))
                     return fail();
             }
 
@@ -1995,8 +1433,8 @@ namespace Axle {
                 !graph.DeclareRead("FogInject", m_LightBuffer.GetCBV()))) return fail();
             if (fogReprojectUniform && !declareUniform("FogReproject", fogReprojectUniform)) return fail();
             if (useFog && injectFogShadows &&
-                (!graph.DeclareRead("FogInject", m_CascadedShadows.GetConstantsCBV()) ||
-                 !graph.DeclareRead("FogInject", m_LocalShadows.GetConstantsCBV()))) return fail();
+                (!graph.DeclareRead("FogInject", m_ShadowPass->GetCascadedShadows().GetConstantsCBV()) ||
+                 !graph.DeclareRead("FogInject", m_ShadowPass->GetLocalShadows().GetConstantsCBV()))) return fail();
             return {};
         });
 
@@ -2008,7 +1446,7 @@ namespace Axle {
                 Commands().CopyTexture(*m_OpaqueSceneDepth->GetNative(), nullptr, *sceneDepthTexture, nullptr);
             }
             if (!beginPass("Transparent")) return fail();
-            if (useFog && !transparentQueue.empty()) {
+            if (useFog && !drawList.TransparentQueue.empty()) {
                 activeForwardFogCBV = transparentFogCBV;
                 activeForwardFogSet = transparentFogSet;
             } else {
@@ -2027,19 +1465,19 @@ namespace Axle {
             m_DescriptorPool.Bind(Commands().GetNative());
             Commands().SetRootDescriptor(0,m_SceneConstantBuffer.GetCBV());
             Commands().SetRootDescriptor(1,m_LightBuffer.GetCBV());
-            Commands().SetRootDescriptor(3,m_CascadedShadows.GetConstantsCBV());
-            Commands().SetRootDescriptor(4,m_LocalShadows.GetConstantsCBV());
+            Commands().SetRootDescriptor(3,m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
+            Commands().SetRootDescriptor(4,m_ShadowPass->GetLocalShadows().GetConstantsCBV());
             Commands().SetRootDescriptor(5,m_ReflectionProbeBuffer.GetCBV());
             Commands().SetRootDescriptor(6,activeForwardFogCBV);
             Commands().SetRootDescriptor(7,activeForwardDDGICBV);
 
             // 4b. Render Transparent & Additive Queue (Sorted Back-to-Front)
-            if (!transparentQueue.empty()) {
-                std::sort(transparentQueue.begin(), transparentQueue.end(), [](const DrawItem& a, const DrawItem& b) {
+            if (!drawList.TransparentQueue.empty()) {
+                std::sort(drawList.TransparentQueue.begin(), drawList.TransparentQueue.end(), [](const Passes::DrawItem& a, const Passes::DrawItem& b) {
                     return a.RenderQueue == b.RenderQueue ? a.DistanceSq > b.DistanceSq : a.RenderQueue < b.RenderQueue;
                 });
-                for (auto& item : transparentQueue) {
-                    RenderDrawItem(item);
+                for (auto& item : drawList.TransparentQueue) {
+                    renderDrawItem(item);
                     if (drawFailed) { endRendering(); return fail(); }
                 }
             }
@@ -2193,106 +1631,24 @@ namespace Axle {
 
         if (useReactive) {
         addPass("ReactiveMask", [&](const RenderPassContext&) -> RenderPassResult {
-            if (!beginPass("ReactiveMask")) return fail();
-
-            RHIVelocitySceneConstants velScene{};
-            velScene.CurrJitteredVP = viewProjZO;
-            velScene.CurrUnjitteredVP = unjitteredViewProjZO;
-            velScene.PrevUnjitteredVP = unjitteredViewProjZO;
-            velScene.InvCurrUnjitteredVP = glm::inverse(unjitteredViewProjZO);
-            velScene.VelocityParams = glm::vec4(1.0f, static_cast<float>(width), static_cast<float>(height), 0.0f);
-            if (!passUniform().UpdateData(&velScene, sizeof(velScene))) return fail();
-
-            nri::AttachmentDesc reactColorAttachment = {};
-            reactColorAttachment.descriptor = reactiveTex->GetRTV();
-            reactColorAttachment.loadOp = nri::LoadOp::CLEAR;
-            reactColorAttachment.storeOp = nri::StoreOp::STORE;
-            reactColorAttachment.clearValue.color.f = { 0.0f, 0.0f, 0.0f, 0.0f };
-
-            nri::AttachmentDesc reactDepthAttachment = {};
-            reactDepthAttachment.descriptor = sceneDepthDSV;
-            reactDepthAttachment.loadOp = nri::LoadOp::LOAD;
-            reactDepthAttachment.storeOp = nri::StoreOp::STORE;
-
-            nri::RenderingDesc reactRendering = {};
-            reactRendering.colors = &reactColorAttachment;
-            reactRendering.colorNum = 1;
-            reactRendering.depth = reactDepthAttachment;
-
-            beginRendering(reactRendering);
-            nri::Viewport vp = { 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f };
-            Commands().SetViewport(vp);
-            nri::Rect scissor = { 0, 0, static_cast<nri::Dim_t>(width), static_cast<nri::Dim_t>(height) };
-            Commands().SetScissor(scissor);
-            Commands().SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VelocityMeshPipelineLayout);
-            Commands().SetRootDescriptor(0, passUniform().GetCBV());
-            if (m_DescriptorPool.IsValid()) {
-                m_DescriptorPool.Bind(Commands().GetNative());
-            }
-
-            auto drawReactiveItem = [&](const DrawItem& item, bool defaultToTransparent) -> bool {
-                if (!item.Mesh || !item.Mesh->IsValid()) return true;
-                auto* meshPipeline = GetOrCreateReactiveMeshPipeline(m_CurrentDepthFormat, item.CullMode, reverseWinding);
-                if (!meshPipeline) return false;
-                Commands().SetPipeline(meshPipeline);
-                if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                    const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
-                    Commands().SetRootDescriptor(1, res.Constants.GetCBV());
-                    if (!bindDescriptorSet(0, res.Set)) return false;
-                } else {
-                    Commands().SetRootDescriptor(1, defaultToTransparent ? m_DefaultReactiveMaterialBuffer.GetCBV() : m_DefaultVelocityMaterialBuffer.GetCBV());
-                    if (m_DefaultDescriptorSet && !bindDescriptorSet(0, m_DefaultDescriptorSet)) return false;
-                }
-                RHIVelocityObjectConstants objConsts{};
-                objConsts.CurrModel = item.PushConsts.Model;
-                objConsts.PrevModel = item.PushConsts.Model;
-                Commands().SetRootConstants(0, &objConsts, sizeof(objConsts));
-                item.Mesh->Bind(Commands());
-                item.Mesh->Draw(Commands());
-                m_LastDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
-                return true;
-            };
-
-            for (const auto& item : opaqueQueue) {
-                if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size() &&
-                    m_MaterialDraws[item.DrawResourceIndex]->IsReactive) {
-                    if (!drawReactiveItem(item, false)) { endRendering(); return fail(); }
-                }
-            }
-            for (const auto& item : transparentQueue) {
-                if (!drawReactiveItem(item, true)) { endRendering(); return fail(); }
-            }
-            if (settings.EnableParticles && m_ParticleRenderer && !preparedParticles.empty()) {
-                if (!m_ParticleRenderer->RenderPreparedReactive(Commands(), m_CurrentDepthFormat, activeSampleCount)) {
-                    endRendering();
-                    return fail();
-                }
-            }
-            endRendering();
+            const Passes::ReactiveMaskRecordInputs reactInputs{
+                &drawList, m_DrawListBuilder.get(),
+                reactiveTex, sceneDepthDSV, m_CurrentDepthFormat,
+                activeSampleCount, width, height, reverseWinding,
+                settings.EnableParticles, !preparedParticles.empty(), m_ParticleRenderer.get(),
+                viewProjZO, unjitteredViewProjZO,
+                &m_DescriptorPool, m_DefaultDescriptorSet, m_LastDrawCallCount};
+            if (!m_GeometrySurfacePass->RecordReactiveMask(Commands(), reactInputs, frameOps)) return fail();
             return {};
         }, [&](RenderGraph& graph) {
-            graph.AddPass("ReactiveMask", {
-                {sceneDepth, Layout::DepthStencilWrite, Access::Write, Load::Load},
-                {reactiveTarget, Layout::ColorAttachment, Access::Write, Load::Clear}});
+            Passes::GeometrySurfacePass::DeclareReactiveMask(graph, sceneDepth, reactiveTarget);
         }, [&](const RenderPassContext&) -> RenderPassResult {
-            if (!uniform("ReactiveMask", sizeof(RHIVelocitySceneConstants))) return fail();
-            auto declareReactiveQueue = [&](const std::vector<DrawItem>& q, bool onlyReactiveFlagged) {
-                for (const auto& item : q) {
-                    if (!item.Mesh || !item.Mesh->IsValid()) continue;
-                    if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                        const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
-                        if (onlyReactiveFlagged && !res.IsReactive) continue;
-                        if (!graph.DeclareRead("ReactiveMask", res.Constants.GetCBV()) ||
-                            !graph.DeclareRead("ReactiveMask", res.Set)) return false;
-                    } else if (!onlyReactiveFlagged) {
-                        if (!graph.DeclareRead("ReactiveMask", m_DefaultReactiveMaterialBuffer.GetCBV()) ||
-                            (m_DefaultDescriptorSet && !graph.DeclareRead("ReactiveMask", m_DefaultDescriptorSet))) return false;
-                    }
-                    if (!declareMesh("ReactiveMask", *item.Mesh)) return false;
-                }
-                return true;
-            };
-            if (!declareReactiveQueue(opaqueQueue, true) || !declareReactiveQueue(transparentQueue, false)) return fail();
+            RHIBuffer* reactUniform = nullptr;
+            if (!m_GeometrySurfacePass->PrepareReactiveMask(graph, *m_Device, viewCtx, drawList, *m_DrawListBuilder,
+                                                            m_DefaultDescriptorSet, reactUniform) ||
+                !passUniforms.emplace("ReactiveMask", reactUniform).second) {
+                return fail();
+            }
             return {};
         });
         }
@@ -2536,7 +1892,7 @@ namespace Axle {
                 viewCtx.InvalidateExposureHistory();
             }
         }
-        m_LocalShadows.OnSubmitted();
+        m_ShadowPass->OnSubmitted();
         if (m_PlanarSession.Active) {
             m_PlanarLastCompletion = viewCtx.GetCompletion();
             m_PlanarRenderSucceeded = static_cast<bool>(m_PlanarLastCompletion);

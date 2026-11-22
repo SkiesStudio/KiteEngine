@@ -60,6 +60,30 @@ namespace Axle {
         std::shared_ptr<int> LifetimeTracker;
     };
 
+    struct CustomPipelineKey {
+        uint64_t GenerationID = 0;
+        nri::Format ColorFormat = nri::Format::RGBA8_UNORM;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint8_t SampleCount = 1;
+        Axle::SurfaceType SurfaceType = Axle::SurfaceType::Opaque;
+        Axle::CullMode CullMode = Axle::CullMode::None;
+        bool DepthWrite = true;
+        bool operator==(const CustomPipelineKey& other) const = default;
+    };
+
+    struct CustomPipelineKeyHash {
+        size_t operator()(const CustomPipelineKey& k) const noexcept {
+            size_t h = std::hash<uint64_t>{}(k.GenerationID);
+            h ^= std::hash<uint32_t>{}(static_cast<uint32_t>(k.ColorFormat)) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<uint32_t>{}(static_cast<uint32_t>(k.DepthFormat)) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<uint8_t>{}(k.SampleCount) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<uint8_t>{}(static_cast<uint8_t>(k.SurfaceType)) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<uint8_t>{}(static_cast<uint8_t>(k.CullMode)) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            h ^= std::hash<bool>{}(k.DepthWrite) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t samples,
         SurfaceType surface, CullMode cull, bool depthWrite, bool normalPass = false, bool reflectionTerms = false,
@@ -104,12 +128,16 @@ namespace Axle {
         static std::string ComputeFingerprint(const std::filesystem::path& shaderPath,
             const std::vector<std::filesystem::path>& dependencies = {});
         std::string ComputeFingerprint(const CustomProgramKey& key) const;
+        static CustomProgramKey MakeProgramKey(const std::string& rawShaderPath, RHI::RHIType backend);
 
         // Refresh cache entry for the key
         ProgramEntry& RefreshEntry(const CustomProgramKey& key, const std::string& fingerprint);
 
         // Program selection decision according to guide matrix
         SelectedProgram SelectProgram(bool useCustomShader, const std::string& shaderPath, const CustomProgramKey& key, const std::string& fingerprint = "");
+        SelectedProgram SelectDrawProgram(const std::string& rawShaderPath, RHI::RHIType backend,
+            std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash>& frameFingerprints,
+            CustomProgramKey* outKey = nullptr);
 
         const ProgramEntry* FindEntry(const CustomProgramKey& key) const;
 

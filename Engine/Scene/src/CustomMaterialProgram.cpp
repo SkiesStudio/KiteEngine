@@ -235,6 +235,37 @@ namespace Axle {
         return m_FingerprintCache.at(key).Fingerprint;
     }
 
+    CustomProgramKey CustomProgramCache::MakeProgramKey(const std::string& rawShaderPath, RHI::RHIType backend) {
+        CustomProgramKey key;
+        key.ShaderPath = rawShaderPath.empty()
+            ? std::string{}
+            : PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(rawShaderPath)).lexically_normal());
+        key.Backend = backend;
+        return key;
+    }
+
+    SelectedProgram CustomProgramCache::SelectDrawProgram(
+        const std::string& rawShaderPath,
+        RHI::RHIType backend,
+        std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash>& frameFingerprints,
+        CustomProgramKey* outKey)
+    {
+        CustomProgramKey key = MakeProgramKey(rawShaderPath, backend);
+        auto [fingerprintIt, inserted] = frameFingerprints.try_emplace(key);
+        if (inserted && !key.ShaderPath.empty()) {
+            fingerprintIt->second = ComputeFingerprint(key);
+        }
+        const std::string fp = fingerprintIt->second;
+        SelectedProgram selected = SelectProgram(true, key.ShaderPath, key, fp);
+        if (const auto* updatedEntry = FindEntry(key)) {
+            fingerprintIt->second = updatedEntry->LastAttemptFingerprint;
+        }
+        if (outKey) {
+            *outKey = std::move(key);
+        }
+        return selected;
+    }
+
     ProgramEntry& CustomProgramCache::RefreshEntry(const CustomProgramKey& key, const std::string& fingerprint) {
         auto& entry = m_Entries[key];
 
@@ -398,7 +429,8 @@ namespace Axle {
         }
 
         RHI::RHIShaderCompileResult normalResult;
-        const bool hasNormalPass = std::regex_search(vsDesc.Source, std::regex(R"(\bPSNormalMain\s*\()"));
+        static const std::regex normalMainRegex(R"(\bPSNormalMain\s*\()");
+        const bool hasNormalPass = std::regex_search(vsDesc.Source, normalMainRegex);
         if (hasNormalPass) {
             auto normalDesc = psDesc;
             normalDesc.EntryPoint = "PSNormalMain";
@@ -408,8 +440,8 @@ namespace Axle {
                 return result;
             }
         }
-        const bool hasReflectionTerms = key.EntryPointPS == "PSMain" && std::regex_search(vsDesc.Source,
-            std::regex(R"(ReflectionSurfaceOutput\s+PSReflectionMain\s*\()"));
+        static const std::regex reflectionMainRegex(R"(ReflectionSurfaceOutput\s+PSReflectionMain\s*\()");
+        const bool hasReflectionTerms = key.EntryPointPS == "PSMain" && std::regex_search(vsDesc.Source, reflectionMainRegex);
         RHI::RHIShaderCompileResult reflectionResult;
         if (hasReflectionTerms) {
             auto reflectionDesc = psDesc;
@@ -420,10 +452,12 @@ namespace Axle {
                 return result;
             }
         }
+        static const std::regex sssMainRegex(R"(SubsurfaceSurfaceOutput\s+PSSSSMain\s*\()");
+        static const std::regex reflectionSSSMainRegex(R"(ReflectionSubsurfaceSurfaceOutput\s+PSReflectionSSSMain\s*\()");
         const bool hasSSSTerms = key.EntryPointPS == "PSMain" &&
             vsDesc.Source.find("u_SubsurfaceObjectKey") != std::string::npos &&
-            std::regex_search(vsDesc.Source, std::regex(R"(SubsurfaceSurfaceOutput\s+PSSSSMain\s*\()")) &&
-            (!hasReflectionTerms || std::regex_search(vsDesc.Source, std::regex(R"(ReflectionSubsurfaceSurfaceOutput\s+PSReflectionSSSMain\s*\()")));
+            std::regex_search(vsDesc.Source, sssMainRegex) &&
+            (!hasReflectionTerms || std::regex_search(vsDesc.Source, reflectionSSSMainRegex));
         RHI::RHIShaderCompileResult sssResult;
         RHI::RHIShaderCompileResult reflectionSSSResult;
         if (hasSSSTerms) {
@@ -474,8 +508,9 @@ namespace Axle {
             return result;
         }
         auto builtPlan = std::get<MaterialBindingPlan>(planResult);
+        static const std::regex evalMaterialRegex(R"(MaterialSurface\s+AxleEvaluateMaterial\s*\()");
         const bool isMaterialSurfaceContract = hasNormalPass && hasReflectionTerms &&
-            std::regex_search(annotatedSource + "\n" + vsDesc.Source, std::regex(R"(MaterialSurface\s+AxleEvaluateMaterial\s*\()"));
+            std::regex_search(annotatedSource + "\n" + vsDesc.Source, evalMaterialRegex);
         if (isMaterialSurfaceContract) {
             builtPlan.SupportedFeatures = static_cast<uint32_t>(SurfaceFeature::Clearcoat) |
                                           static_cast<uint32_t>(SurfaceFeature::Sheen) |

@@ -9,6 +9,9 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/PostProcessPass.hpp"
+#include "Passes/ShadowPass.hpp"
+#include "Passes/SceneDrawListBuilder.hpp"
+#include "Passes/GeometrySurfacePass.hpp"
 #include "Passes/PassShaderUtils.hpp"
 #include <Axle/Path.hpp>
 #include <Axle/RenderGraph.hpp>
@@ -97,10 +100,29 @@ namespace Axle {
         : m_SubsurfaceScatteringPass(std::make_unique<Passes::SubsurfaceScatteringPass>()),
           m_FroxelFogPass(std::make_unique<Passes::FroxelFogPass>()),
           m_DDGIPass(std::make_unique<Passes::DDGIPass>()),
-          m_PostProcessPass(std::make_unique<Passes::PostProcessPass>()) {}
+          m_PostProcessPass(std::make_unique<Passes::PostProcessPass>()),
+          m_ShadowPass(std::make_unique<Passes::ShadowPass>()),
+          m_DrawListBuilder(std::make_unique<Passes::SceneDrawListBuilder>()),
+          m_GeometrySurfacePass(std::make_unique<Passes::GeometrySurfacePass>()) {}
 
     RHISceneRenderer::~RHISceneRenderer() {
         Shutdown();
+    }
+
+    const RHICascadedShadows& RHISceneRenderer::GetCascadedShadows() const {
+        return m_ShadowPass->GetCascadedShadows();
+    }
+
+    RHICascadedShadows& RHISceneRenderer::GetCascadedShadows() {
+        return m_ShadowPass->GetCascadedShadows();
+    }
+
+    RHILocalShadows& RHISceneRenderer::GetLocalShadows() {
+        return m_ShadowPass->GetLocalShadows();
+    }
+
+    const std::unordered_map<uint32_t, std::string>& RHISceneRenderer::GetMaterialDiagnostics() const {
+        return m_DrawListBuilder->GetMaterialDiagnostics();
     }
 
     bool RHISceneRenderer::Init(RHIDevice& device, bool enablePhysicsDebug) {
@@ -115,8 +137,11 @@ namespace Axle {
         // Initialize mesh registry
         if (!RHIMeshRegistry::Get().Init()) return false;
 
+        if (!m_ShadowPass) m_ShadowPass = std::make_unique<Passes::ShadowPass>();
+        if (!m_DrawListBuilder) m_DrawListBuilder = std::make_unique<Passes::SceneDrawListBuilder>();
+        if (!m_GeometrySurfacePass) m_GeometrySurfacePass = std::make_unique<Passes::GeometrySurfacePass>();
         if (!m_ViewContext.Init() || !m_CaptureViewContext.Init() || !m_PlanarViewContext.Init() ||
-            !m_CascadedShadows.Init() || !m_LocalShadows.Init()) return false;
+            !m_ShadowPass->Init(device)) return false;
 
         if (device.GetCapabilities().TimestampFrequencyHz && device.GetNRICore().CreateQueryPool) {
             nri::QueryPoolDesc timestampDesc{};
@@ -204,8 +229,8 @@ namespace Axle {
                     }
                     defaultSRVs.push_back(blackTex->GetSRV());
                     defaultSRVs.push_back(whiteTex->GetSRV());
-                    defaultSRVs.push_back(m_CascadedShadows.GetSRV());
-                    defaultSRVs.push_back(m_LocalShadows.GetSRV());
+                    defaultSRVs.push_back(m_ShadowPass->GetCascadedShadows().GetSRV());
+                    defaultSRVs.push_back(m_ShadowPass->GetLocalShadows().GetSRV());
                     if (!m_DescriptorPool.UpdateTextureRange(m_DefaultDescriptorSet, 0, 0, defaultSRVs)) return false;
                 }
             }
@@ -269,13 +294,7 @@ namespace Axle {
             const RHIVolumetricFogConstants disabledFog{};
             if (!m_DisabledFogConstantBuffer.UpdateData(&disabledFog, sizeof(disabledFog))) return false;
         }
-        RHIDescriptorPoolDesc customPool;
-        customPool.MaxDescriptorSets=4096; customPool.MaxConstantBuffers=16384;
-        customPool.MaxTextures=16384; customPool.MaxSamplers=1024;
-        if (!m_CustomDescriptorPool.Init(customPool) || !m_CustomSampler.Init(RHISamplerDesc::Anisotropic16x()) ||
-            !m_CustomShadowSampler.Init(RHISamplerDesc::ShadowPCF())) return false;
-        for(auto policy:{ShaderSamplerPolicy::LinearRepeat,ShaderSamplerPolicy::LinearClamp,ShaderSamplerPolicy::PointRepeat,ShaderSamplerPolicy::PointClamp})
-            if(!m_CustomPolicySamplers[policy].Init(*MaterialSamplerDescription(policy)))return false;
+        if (!m_DrawListBuilder->Init(device)) return false;
 
         // Create Graphics Pipeline
         if (!CreateGraphicsPipeline(device)) {
@@ -373,18 +392,8 @@ namespace Axle {
         if (!m_SubsurfaceScatteringPass) m_SubsurfaceScatteringPass = std::make_unique<Passes::SubsurfaceScatteringPass>();
         if (!m_SubsurfaceScatteringPass->Init(device)) return false;
 
-        // Initialize Screen-Space Motion Vectors & Reactive Mask Resources
-        if (!CompileVelocityShaders(device) || !CreateVelocityPipelineLayout(device) || !CreateVelocityPipeline(device)) return false;
-        if (!m_DefaultVelocityMaterialBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "VelocityDefaultMaterial"))) return false;
-        if (!m_DefaultReactiveMaterialBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "ReactiveDefaultMaterial"))) return false;
-        {
-            RHIMaterialConstants defaultVelMat{};
-            defaultVelMat.Reserved[3] = glm::vec4(1.0f, 0.5f, 0.0f, 1.0f);
-            if (!m_DefaultVelocityMaterialBuffer.UpdateData(&defaultVelMat, sizeof(defaultVelMat))) return false;
-            RHIMaterialConstants defaultReactMat{};
-            defaultReactMat.Reserved[3] = glm::vec4(0.85f, 0.5f, 2.0f, 1.0f);
-            if (!m_DefaultReactiveMaterialBuffer.UpdateData(&defaultReactMat, sizeof(defaultReactMat))) return false;
-        }
+        // Initialize Geometry Surface Pass (SurfaceNormals, MotionVectors, ReactiveMask) (U11-B3)
+        if (!m_GeometrySurfacePass->Init(device, m_PipelineLayout, m_VertexShader)) return false;
 
         // Initialize GPU Instanced Particle VFX Renderer
         m_ParticleRenderer = std::make_unique<RHIParticleRenderer>();
@@ -530,13 +539,10 @@ namespace Axle {
         }
         m_DDGICapturePipeline = nullptr;
         m_DDGICaptureOcclusionSet = nullptr;
-        m_DDGICaptureDraws.clear();
 
-        m_VelocityBgPipeline = nullptr;
-        m_VelocityBgPipelineLayout.Shutdown();
-        m_VelocityMeshPipelineLayout.Shutdown();
-        m_DefaultVelocityMaterialBuffer.Shutdown();
-        m_DefaultReactiveMaterialBuffer.Shutdown();
+        if (m_GeometrySurfacePass) {
+            m_GeometrySurfacePass->Shutdown();
+        }
 
         if (m_SubsurfaceScatteringPass) {
             m_SubsurfaceScatteringPass->Shutdown();
@@ -551,7 +557,6 @@ namespace Axle {
 
         m_Pipeline = nullptr;
         m_PipelineHDR = nullptr;
-        m_SurfaceNormalPixelShader = {};
         m_ReflectionPixelShader = {};
         m_SSSPixelShader = {};
         m_ReflectionSSSPixelShader = {};
@@ -561,8 +566,10 @@ namespace Axle {
         m_SkyboxConstantBuffer.Shutdown();
 
         m_BoundCascadeAtlas={};
-        m_CascadedShadows.Shutdown();
-        m_LocalShadows.Shutdown();m_BoundLocalAtlas={};
+        if (m_ShadowPass) {
+            m_ShadowPass->Shutdown();
+        }
+        m_BoundLocalAtlas={};
         m_Environment.Clear();m_BoundIBL={};m_PreparedManualIBL=false;m_SkyboxDescriptorSet=nullptr;
         m_ReflectionProbeEnvironments.clear();
         m_ActiveReflectionProbePrefilter.reset();
@@ -575,12 +582,9 @@ namespace Axle {
         m_LightBuffer.Shutdown();
         m_SceneConstantBuffer.Shutdown();
 
-        m_MaterialDraws.clear();
-        m_CustomDraws.clear();
-        m_CustomDescriptorPool.Shutdown();
-        m_CustomSampler.Shutdown();
-        m_CustomShadowSampler.Shutdown();
-        m_CustomPolicySamplers.clear();
+        if (m_DrawListBuilder) {
+            m_DrawListBuilder->Shutdown();
+        }
         m_CustomProgramCache.Clear();
         m_OpaqueSceneColor = nullptr;
         m_OpaqueSceneDepth = nullptr;
@@ -713,32 +717,6 @@ namespace Axle {
             return false;
         }
         m_DDGICapturePixelShader = ddgiCaptureRes.Bytecode;
-
-        auto normalShaderPath = FindShaderPath("SurfaceNormal.hlsl");
-        if (normalShaderPath.empty() || !std::filesystem::exists(normalShaderPath)) {
-            AXLE_CORE_ERROR("RHISceneRenderer: SurfaceNormal.hlsl was not found");
-            return false;
-        }
-        RHIShaderCompileDesc normalDesc;
-        normalDesc.SourcePath = PathToUtf8(normalShaderPath);
-        normalDesc.EntryPoint = "PSMain";
-        normalDesc.Stage = RHIShaderStage::Fragment;
-        normalDesc.HLSLVersion = "2021";
-        normalDesc.ShaderModel = "6_0";
-        normalDesc.Format = format;
-        normalDesc.Optimization = true;
-        {
-            std::ifstream file(normalShaderPath);
-            std::stringstream source;
-            source << file.rdbuf();
-            normalDesc.Source = source.str();
-        }
-        auto normalRes = compiler.Compile(normalDesc);
-        if (!normalRes.Success) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Surface normal PS compile failed: {0}", normalRes.ErrorMessage);
-            return false;
-        }
-        m_SurfaceNormalPixelShader = normalRes.Bytecode;
 
         return true;
     }
@@ -968,33 +946,6 @@ namespace Axle {
 
         auto& cache = RHIPipelineCache::Get();
         return cache.GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateSurfaceNormalPipeline(nri::Format colorFormat, nri::Format depthFormat,
-                                                                    bool preLighting, CullMode cull, bool reverseWinding) {
-        if (!m_SurfaceNormalPixelShader.IsValid() || !m_VertexShader.IsValid()) return nullptr;
-
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_PipelineLayout;
-        gfxDesc.Shaders = { m_VertexShader, m_SurfaceNormalPixelShader };
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = cull == CullMode::Back ? nri::CullMode::BACK : cull == CullMode::Front ? nri::CullMode::FRONT : nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
-        gfxDesc.DepthStencil.DepthTestEnable = true;
-        gfxDesc.DepthStencil.DepthWriteEnable = preLighting;
-        gfxDesc.DepthStencil.DepthCompareOp = preLighting ? nri::CompareOp::LESS : nri::CompareOp::EQUAL;
-        gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachmentFormats = { colorFormat };
-        gfxDesc.SampleCount = 1;
-        gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalVertexInputDesc();
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateCustomPipeline(const CustomReadyGeneration& generation,
-        nri::Format colorFormat, nri::Format depthFormat, uint8_t samples,
-        SurfaceType surface, CullMode cull, bool depthWrite, bool reflectionTerms, bool reverseWinding, bool sssTerms) {
-        return CreateCustomMaterialPipeline(generation,colorFormat,depthFormat,samples,surface,cull,depthWrite,false,reflectionTerms,reverseWinding,sssTerms);
     }
 
     bool RHISceneRenderer::CreateGraphicsPipeline(RHIDevice& device) {
@@ -1400,170 +1351,6 @@ namespace Axle {
         }
         m_CaptureLastCompletion = m_Device->GetLastSubmittedToken();
         return static_cast<bool>(m_CaptureLastCompletion);
-    }
-
-    bool RHISceneRenderer::CompileVelocityShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        auto shaderPath = FindShaderPath("Velocity.hlsl");
-        if (shaderPath.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to locate Velocity.hlsl!");
-            return false;
-        }
-        std::ifstream file(shaderPath);
-        std::stringstream ss;
-        ss << file.rdbuf();
-        const auto source = ss.str();
-        if (source.empty()) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Failed to read Velocity.hlsl!");
-            return false;
-        }
-        const RHIShaderFormat format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan)
-            ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
-        auto compileEntry = [&](const char* entry, RHIShaderStage stage, RHI::RHIShaderBytecode& outBytecode) -> bool {
-            RHIShaderCompileDesc desc;
-            desc.SourcePath = shaderPath.string();
-            desc.Source = source;
-            desc.EntryPoint = entry;
-            desc.Stage = stage;
-            desc.HLSLVersion = "2021";
-            desc.ShaderModel = "6_0";
-            desc.Format = format;
-            desc.Optimization = true;
-            const auto res = compiler.Compile(desc);
-            if (!res.Success) {
-                AXLE_CORE_ERROR("RHISceneRenderer: Failed to compile Velocity '{0}': {1}", entry, res.ErrorMessage);
-                return false;
-            }
-            outBytecode = res.Bytecode;
-            return true;
-        };
-        return compileEntry("VSBackground", RHIShaderStage::Vertex, m_VelocityBgVertexShader) &&
-               compileEntry("PSBackground", RHIShaderStage::Fragment, m_VelocityBgPixelShader) &&
-               compileEntry("VSMesh", RHIShaderStage::Vertex, m_VelocityMeshVertexShader) &&
-               compileEntry("PSMesh", RHIShaderStage::Fragment, m_VelocityMeshPixelShader) &&
-               compileEntry("PSReactive", RHIShaderStage::Fragment, m_ReactiveMeshPixelShader);
-    }
-
-    bool RHISceneRenderer::CreateVelocityPipelineLayout(RHIDevice& device) {
-        nri::RootDescriptorDesc bgRoot = {};
-        bgRoot.registerIndex = 1;
-        bgRoot.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        bgRoot.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-
-        nri::PipelineLayoutDesc bgLayoutDesc = {};
-        bgLayoutDesc.rootRegisterSpace = 0;
-        bgLayoutDesc.rootDescriptors = &bgRoot;
-        bgLayoutDesc.rootDescriptorNum = 1;
-        bgLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-        if (!m_VelocityBgPipelineLayout.Init(bgLayoutDesc)) return false;
-
-        nri::RootConstantDesc meshRootConst = {};
-        meshRootConst.registerIndex = 0;
-        meshRootConst.size = sizeof(RHIVelocityObjectConstants);
-        meshRootConst.shaderStages = nri::StageBits::VERTEX_SHADER;
-
-        nri::RootDescriptorDesc meshRootCBVs[2] = {};
-        meshRootCBVs[0].registerIndex = 1;
-        meshRootCBVs[0].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        meshRootCBVs[0].shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-        meshRootCBVs[1].registerIndex = 3;
-        meshRootCBVs[1].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
-        meshRootCBVs[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-
-        nri::RootSamplerDesc meshSampler = {};
-        meshSampler.registerIndex = 0;
-        meshSampler.desc = RHISamplerDesc::Anisotropic16x().ToNRIDesc();
-        meshSampler.shaderStages = nri::StageBits::FRAGMENT_SHADER;
-
-        nri::DescriptorRangeDesc meshRange = {};
-        meshRange.baseRegisterIndex = 0;
-        meshRange.descriptorNum = ForwardTextureCount;
-        meshRange.descriptorType = nri::DescriptorType::TEXTURE;
-        meshRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        meshRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
-
-        nri::DescriptorSetDesc meshSet = {};
-        meshSet.registerSpace = 1;
-        meshSet.ranges = &meshRange;
-        meshSet.rangeNum = 1;
-
-        nri::PipelineLayoutDesc meshLayoutDesc = {};
-        meshLayoutDesc.rootRegisterSpace = 0;
-        meshLayoutDesc.rootConstants = &meshRootConst;
-        meshLayoutDesc.rootConstantNum = 1;
-        meshLayoutDesc.rootDescriptors = meshRootCBVs;
-        meshLayoutDesc.rootDescriptorNum = 2;
-        meshLayoutDesc.rootSamplers = &meshSampler;
-        meshLayoutDesc.rootSamplerNum = 1;
-        meshLayoutDesc.descriptorSets = &meshSet;
-        meshLayoutDesc.descriptorSetNum = 1;
-        meshLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-        return m_VelocityMeshPipelineLayout.Init(meshLayoutDesc);
-    }
-
-    bool RHISceneRenderer::CreateVelocityPipeline(RHIDevice& device) {
-        RHIGraphicsPipelineDesc bgDesc;
-        bgDesc.Layout = &m_VelocityBgPipelineLayout;
-        bgDesc.Shaders = { m_VelocityBgVertexShader, m_VelocityBgPixelShader };
-        bgDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        bgDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        bgDesc.Rasterizer.FrontCounterClockwise = false;
-        bgDesc.DepthStencil.DepthTestEnable = false;
-        bgDesc.DepthStencil.DepthWriteEnable = false;
-        bgDesc.DepthStencil.DepthCompareOp = nri::CompareOp::ALWAYS;
-        bgDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        bgDesc.ColorAttachments.push_back(RHIBlendAttachmentDesc::Opaque());
-        bgDesc.ColorAttachmentFormats = { nri::Format::RG16_SFLOAT, nri::Format::R32_SFLOAT };
-        bgDesc.VertexInput = RHIVertexInputDesc{};
-        m_VelocityBgPipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(bgDesc);
-        return m_VelocityBgPipeline != nullptr &&
-               GetOrCreateVelocityMeshPipeline(nri::Format::D32_SFLOAT, Axle::CullMode::None, false) != nullptr &&
-               GetOrCreateReactiveMeshPipeline(nri::Format::D32_SFLOAT, Axle::CullMode::None, false) != nullptr;
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateVelocityMeshPipeline(nri::Format depthFormat, Axle::CullMode cull, bool reverseWinding) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_VelocityMeshPipelineLayout;
-        gfxDesc.Shaders = { m_VelocityMeshVertexShader, m_VelocityMeshPixelShader };
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = cull == CullMode::Back ? nri::CullMode::BACK : (cull == CullMode::Front ? nri::CullMode::FRONT : nri::CullMode::NONE);
-        gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
-        gfxDesc.DepthStencil.DepthTestEnable = true;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::EQUAL;
-        gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
-        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
-        gfxDesc.ColorAttachments.push_back(RHIBlendAttachmentDesc::Opaque());
-        gfxDesc.ColorAttachmentFormats = { nri::Format::RG16_SFLOAT, nri::Format::R32_SFLOAT };
-        gfxDesc.SampleCount = 1;
-        gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalVertexInputDesc();
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
-    }
-
-    nri::Pipeline* RHISceneRenderer::GetOrCreateReactiveMeshPipeline(nri::Format depthFormat, Axle::CullMode cull, bool reverseWinding) {
-        RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_VelocityMeshPipelineLayout;
-        gfxDesc.Shaders = { m_VelocityMeshVertexShader, m_ReactiveMeshPixelShader };
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = cull == CullMode::Back ? nri::CullMode::BACK : (cull == CullMode::Front ? nri::CullMode::FRONT : nri::CullMode::NONE);
-        gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
-        gfxDesc.DepthStencil.DepthTestEnable = true;
-        gfxDesc.DepthStencil.DepthWriteEnable = false;
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS_EQUAL;
-        gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
-        RHIBlendAttachmentDesc maxBlend{};
-        maxBlend.BlendEnabled = true;
-        maxBlend.SrcColor = nri::BlendFactor::ONE;
-        maxBlend.DstColor = nri::BlendFactor::ONE;
-        maxBlend.ColorOp = nri::BlendOp::MAX;
-        maxBlend.SrcAlpha = nri::BlendFactor::ONE;
-        maxBlend.DstAlpha = nri::BlendFactor::ONE;
-        maxBlend.AlphaOp = nri::BlendOp::MAX;
-        gfxDesc.ColorAttachments = { maxBlend };
-        gfxDesc.ColorAttachmentFormats = { nri::Format::R8_UNORM };
-        gfxDesc.SampleCount = 1;
-        gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalVertexInputDesc();
-        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
     void RHISceneRenderer::SetRenderTargetFormat(RHI::RHITextureFormat colorFormat, RHI::RHITextureFormat depthFormat) {
@@ -2785,7 +2572,7 @@ namespace Axle {
         std::array<bool, MaxActiveReflectionProbes> SavedProbeStaleFlags;
         uint32_t SavedActiveProbeCount;
         std::unordered_map<uint32_t, std::string> SavedMaterialDiagnostics;
-        std::unordered_map<uint32_t, RHISceneRenderer::MaterialFeedback> SavedMaterialFeedback;
+        std::unordered_map<uint32_t, Passes::MaterialFeedbackRecord> SavedMaterialFeedback;
         uint32_t SavedDrawCalls;
         uint32_t SavedEntityCount;
         uint64_t SavedStreamedBytes;
@@ -2820,8 +2607,8 @@ namespace Axle {
             , SavedProbeDescs(r.m_ActiveReflectionProbes)
             , SavedProbeStaleFlags(r.m_ActiveReflectionProbeStale)
             , SavedActiveProbeCount(r.m_ActiveReflectionProbeCount)
-            , SavedMaterialDiagnostics(r.m_MaterialDiagnostics)
-            , SavedMaterialFeedback(r.m_MaterialFeedback)
+            , SavedMaterialDiagnostics(r.m_DrawListBuilder->GetMaterialDiagnostics())
+            , SavedMaterialFeedback(r.m_DrawListBuilder->GetMaterialFeedback())
             , SavedDrawCalls(r.m_LastDrawCallCount)
             , SavedEntityCount(r.m_LastRenderedEntityCount)
             , SavedStreamedBytes(r.m_LastStreamedTransformBytes)
@@ -2857,8 +2644,8 @@ namespace Axle {
             Renderer.m_ActiveReflectionProbes = SavedProbeDescs;
             Renderer.m_ActiveReflectionProbeStale = SavedProbeStaleFlags;
             Renderer.m_ActiveReflectionProbeCount = SavedActiveProbeCount;
-            Renderer.m_MaterialDiagnostics = SavedMaterialDiagnostics;
-            Renderer.m_MaterialFeedback = SavedMaterialFeedback;
+            Renderer.m_DrawListBuilder->MaterialDiagnostics() = SavedMaterialDiagnostics;
+            Renderer.m_DrawListBuilder->MaterialFeedback() = SavedMaterialFeedback;
             Renderer.m_LastDrawCallCount = SavedDrawCalls;
             Renderer.m_LastRenderedEntityCount = SavedEntityCount;
             Renderer.m_LastStreamedTransformBytes = SavedStreamedBytes;
@@ -4808,22 +4595,8 @@ namespace Axle {
     }
 
     void RHISceneRenderer::PublishMaterialFeedback(Scene& scene, const RenderWorld& world) const {
-        if (!scene.CanMutate()) return;
-        auto& registry = scene.GetRegistry();
-        for (const auto& [id, diagnostic] : m_MaterialDiagnostics) {
-            const auto found = world.FindStableUUID(id);
-            const auto entity = static_cast<entt::entity>(id);
-            if (!found || !registry.valid(entity) || !registry.all_of<IDComponent>(entity) || registry.get<IDComponent>(entity).ID != *found) continue;
-            if (auto* material = registry.try_get<MaterialComponent>(entity)) {
-                material->CustomShaderDiagnostic = diagnostic;
-                material->CustomShaderGeneration = 0;
-                if (material->MaterialAsset) material->MaterialAsset->SetCustomShaderDiagnostic(diagnostic);
-                if (const auto feedback = m_MaterialFeedback.find(id); feedback != m_MaterialFeedback.end()) {
-                    material->CustomProperties = feedback->second.Properties;
-                    material->CustomShaderGeneration = feedback->second.Generation;
-                    if (material->MaterialAsset) material->MaterialAsset->SetCustomProperties(feedback->second.Properties);
-                }
-            }
+        if (m_DrawListBuilder) {
+            m_DrawListBuilder->PublishMaterialFeedback(scene, world);
         }
     }
 
@@ -4929,7 +4702,7 @@ namespace Axle {
         const auto* fog = world.VolumetricFog ? &*world.VolumetricFog : nullptr;
         SceneRenderSettings settings = ViewTargetContract::ResolveEffectiveSettings(
             backendPolicy.ResolveSettings(requestedSettings), isSubCapture, depthTarget != nullptr, fog);
-        m_MaterialDiagnostics.clear(); m_MaterialFeedback.clear();
+        m_DrawListBuilder->BeginView(true);
 
         bool useMSAA = (settings.MSAASamples > 1);
         uint8_t activeSampleCount = useMSAA ? settings.MSAASamples : 1;
@@ -5069,7 +4842,7 @@ namespace Axle {
             }
         }
         m_LastDrawCallCount = 0;
-        if (m_CustomDescriptorPool.GetAllocatedSetCount()) m_CustomDescriptorPool.Reset();
+        m_DrawListBuilder->ResetCustomDescriptorPool();
         m_LastRenderedEntityCount = 0;
         m_LastStreamedTransformBytes = 0;
 

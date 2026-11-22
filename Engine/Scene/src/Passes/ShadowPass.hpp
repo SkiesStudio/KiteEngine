@@ -1,0 +1,79 @@
+#pragma once
+
+#include "PassRecordOps.hpp"
+#include <Axle/MaterialTextureCache.hpp>
+#include <Axle/PerspectiveCamera.hpp>
+#include <Axle/RHICascadedShadows.hpp>
+#include <Axle/RHILocalShadows.hpp>
+#include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
+#include <Axle/RenderWorld.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHITexture.hpp>
+#include <Axle/SceneRenderSettings.hpp>
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace Axle::Passes {
+    struct ShadowResources {
+        RenderGraph::Resource CascadeAtlas{};
+        RenderGraph::Resource LocalShadowAtlas{};
+        RHI::RHITexture* SampledCascadeAtlas = nullptr;
+        RHI::RHITexture* SampledLocalAtlas = nullptr;
+    };
+
+    struct ShadowFrameBinding {
+        MaterialTextureCache* Textures = nullptr;
+        uint32_t* DrawCallCount = nullptr;
+    };
+
+    class ShadowPass final : public IRenderPass {
+    public:
+        ShadowPass() = default;
+        ~ShadowPass() override { Shutdown(); }
+
+        ShadowPass(const ShadowPass&) = delete;
+        ShadowPass& operator=(const ShadowPass&) = delete;
+
+        bool Init(const RHI::RHIDevice& device);
+        void Shutdown();
+
+        bool IsInitialized() const { return m_Initialized; }
+
+        RHICascadedShadows& GetCascadedShadows() { return m_CascadedShadows; }
+        const RHICascadedShadows& GetCascadedShadows() const { return m_CascadedShadows; }
+        RHILocalShadows& GetLocalShadows() { return m_LocalShadows; }
+        const RHILocalShadows& GetLocalShadows() const { return m_LocalShadows; }
+
+        void SetFrameInputs(const ShadowFrameBinding& binding) { m_Frame = binding; }
+        const ShadowResources& GetFrameResources() const { return m_FrameResources; }
+
+        const char* GetName() const override { return "ShadowPass"; }
+        RenderPassResult Configure(const RenderPassContext& context) override;
+        void Declare(RenderGraph& graph) override;
+        RenderPassResult Prepare(const RenderPassContext& context) override;
+        RenderPassResult Record(const RenderPassContext& context) override;
+        void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        bool PrepareShadowMaps(const RenderWorld& world,
+                               const PerspectiveCamera& camera,
+                               const SceneRenderSettings& settings,
+                               MaterialTextureCache& textures,
+                               std::string* outDiagnostic = nullptr);
+        ShadowResources DeclareShadowAtlases(RenderGraph& graph);
+        bool Record(RHI::RHICommandBuffer& commands,
+                    const PassRecordOps& ops,
+                    uint32_t& ioDrawCallCount,
+                    std::string* outDiagnostic = nullptr);
+        void OnSubmitted();
+
+    private:
+        RHICascadedShadows m_CascadedShadows;
+        RHILocalShadows m_LocalShadows;
+        ShadowResources m_FrameResources{};
+        std::optional<ShadowFrameBinding> m_Frame;
+        bool m_Initialized = false;
+    };
+}

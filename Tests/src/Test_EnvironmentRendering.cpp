@@ -8,7 +8,11 @@
 #include "../../Engine/Scene/src/Passes/FroxelFogPass.hpp"
 #include "../../Engine/Scene/src/Passes/DDGIPass.hpp"
 #include "../../Engine/Scene/src/Passes/PostProcessPass.hpp"
+#include "../../Engine/Scene/src/Passes/ShadowPass.hpp"
+#include "../../Engine/Scene/src/Passes/SceneDrawListBuilder.hpp"
+#include "../../Engine/Scene/src/Passes/GeometrySurfacePass.hpp"
 #include <Axle/MaterialSurfaceShader.hpp>
+#include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
@@ -535,6 +539,218 @@ bool RunU11B2Group2PassLifecycleTests(RHIDevice& device) {
 
     CHECK(device.WaitIdle() && GetRHIValidationErrorCount() == 0);
     std::cout << "PASS U11-B2 Group-2 stateful pass init/shutdown/reinit & persistent TAA execution\n";
+    return true;
+}
+
+bool RunU11B3CorePassLifecycleTests(RHIDevice& device) {
+    // 1. Stateful init -> shutdown -> idempotent shutdown -> clean re-init for U11-B3 extracted owners.
+    RHIPipelineLayout minimalForwardLayout;
+    {
+        nri::RootConstantDesc rc{};
+        rc.registerIndex = 0;
+        rc.size = sizeof(RHI::RHIObjectPushConstants);
+        rc.shaderStages = nri::StageBits::ALL;
+        nri::PipelineLayoutDesc layoutDesc{};
+        layoutDesc.rootRegisterSpace = 0;
+        layoutDesc.rootConstants = &rc;
+        layoutDesc.rootConstantNum = 1;
+        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        CHECK(minimalForwardLayout.Init(layoutDesc));
+    }
+    RHIShaderBytecode minimalVS;
+    {
+        auto& compiler = RHIShaderCompiler::Get();
+        if (!compiler.IsInitialized()) CHECK(compiler.Init());
+        RHIShaderCompileDesc vsDesc{};
+        vsDesc.Source = R"(
+            struct VSIn {
+                float3 Pos : POSITION;
+                float3 Normal : NORMAL;
+                float2 UV : TEXCOORD0;
+                float4 Tangent : TANGENT;
+            };
+            float4 VSMain(VSIn input) : SV_Position { return float4(input.Pos, 1.0); }
+        )";
+        vsDesc.SourcePath = "U11B3TestVS.hlsl";
+        vsDesc.EntryPoint = "VSMain";
+        vsDesc.Stage = RHIShaderStage::Vertex;
+        vsDesc.HLSLVersion = "2021";
+        vsDesc.ShaderModel = "6_0";
+        vsDesc.Format = device.GetBackend() == RHIType::Vulkan ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
+        const auto compiled = compiler.Compile(vsDesc);
+        CHECK(compiled.Success);
+        minimalVS = compiled.Bytecode;
+    }
+
+    {
+        Passes::ShadowPass shadowPass;
+        Passes::SceneDrawListBuilder builder;
+        Passes::GeometrySurfacePass geoPass;
+
+        CHECK(!shadowPass.IsInitialized() && !builder.IsInitialized() && !geoPass.IsInitialized());
+        CHECK(shadowPass.Init(device) && shadowPass.IsInitialized());
+        CHECK(builder.Init(device) && builder.IsInitialized());
+        CHECK(geoPass.Init(device, minimalForwardLayout, minimalVS) && geoPass.IsInitialized());
+
+        shadowPass.Shutdown();
+        shadowPass.Shutdown();
+        builder.Shutdown();
+        builder.Shutdown();
+        geoPass.Shutdown();
+        geoPass.Shutdown();
+        CHECK(!shadowPass.IsInitialized() && !builder.IsInitialized() && !geoPass.IsInitialized());
+
+        CHECK(shadowPass.Init(device) && shadowPass.IsInitialized());
+        CHECK(builder.Init(device) && builder.IsInitialized());
+        CHECK(geoPass.Init(device, minimalForwardLayout, minimalVS) && geoPass.IsInitialized());
+        shadowPass.Shutdown();
+        builder.Shutdown();
+        geoPass.Shutdown();
+    }
+
+    // 2. Execute ShadowPass and GeometrySurfacePass (MotionVectors) standalone in RenderPassScheduler across resize.
+    {
+        ViewContext viewCtx;
+        CHECK(viewCtx.Init());
+        Passes::ShadowPass shadowPass;
+        Passes::SceneDrawListBuilder builder;
+        Passes::GeometrySurfacePass geoPass;
+        CHECK(shadowPass.Init(device) && builder.Init(device) && geoPass.Init(device, minimalForwardLayout, minimalVS));
+
+        Passes::SceneDrawList emptyDrawList;
+        RenderWorld emptyWorld;
+        PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 100.0f);
+        SceneRenderSettings settings{};
+        MaterialTextureCache textures;
+
+        class ForwardingCorePass final : public IRenderPass {
+        public:
+            IRenderPass* Target = nullptr;
+            const char* GetName() const override { return Target->GetName(); }
+            RenderPassResult Configure(const RenderPassContext& c) override { return Target->Configure(c); }
+            void Declare(RenderGraph& g) override { Target->Declare(g); }
+            RenderPassResult Prepare(const RenderPassContext& c) override { return Target->Prepare(c); }
+            RenderPassResult Record(const RenderPassContext& c) override { return Target->Record(c); }
+            void Finalize(const RenderPassContext& c, const RenderPassResult& r) override { Target->Finalize(c, r); }
+        };
+
+        class ClearDepthPass final : public IRenderPass {
+        public:
+            RenderGraph::Resource Depth{};
+            nri::Descriptor* DepthDSV = nullptr;
+            const char* GetName() const override { return "ClearDepthPrep"; }
+            RenderPassResult Configure(const RenderPassContext&) override { return {}; }
+            void Declare(RenderGraph& g) override {
+                g.AddPass("ClearDepthPrep", {{Depth, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, RenderGraph::Load::Clear}});
+            }
+            RenderPassResult Prepare(const RenderPassContext&) override { return {}; }
+            RenderPassResult Record(const RenderPassContext& c) override {
+                if (!c.Graph->BeginPass("ClearDepthPrep", *c.Commands)) return RenderPassResult::Failed("begin failed");
+                nri::AttachmentDesc d{};
+                d.descriptor = DepthDSV;
+                d.loadOp = nri::LoadOp::CLEAR;
+                d.storeOp = nri::StoreOp::STORE;
+                d.clearValue.depthStencil.depth = 1.0f;
+                nri::RenderingDesc r{};
+                r.depth = d;
+                c.Commands->BeginRendering(r);
+                c.Commands->EndRendering();
+                return {};
+            }
+            void Finalize(const RenderPassContext&, const RenderPassResult&) override {}
+        };
+
+        const std::array<uint32_t, 2> widths = { 128u, 192u };
+        const std::array<uint32_t, 2> heights = { 128u, 160u };
+        for (size_t i = 0; i < widths.size(); ++i) {
+            const uint32_t w = widths[i];
+            const uint32_t h = heights[i];
+            RHITexture depthTex, velTex, prevDepthTex;
+            auto dDesc = RHITextureDesc::DepthStencil2D(w, h, RHITextureFormat::D32_FLOAT, "U11B3Depth");
+            dDesc.Usage = RHITextureUsage::DepthStencil | RHITextureUsage::ShaderResource;
+            CHECK(depthTex.Init(dDesc));
+            auto vDesc = RHITextureDesc::RenderTarget2D(w, h, RHITextureFormat::RG16_FLOAT, "U11B3Velocity");
+            vDesc.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::ShaderResource;
+            CHECK(velTex.Init(vDesc));
+            auto pDesc = RHITextureDesc::RenderTarget2D(w, h, RHITextureFormat::R32_FLOAT, "U11B3PrevDepth");
+            pDesc.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::ShaderResource;
+            CHECK(prevDepthTex.Init(pDesc));
+
+            ViewContextInput vcIn{};
+            vcIn.Width = w;
+            vcIn.Height = h;
+            viewCtx.Observe(vcIn, device.GetEpoch());
+            CHECK(viewCtx.BeginFrame());
+            RHICommandBuffer* cmd = viewCtx.Commands();
+            CHECK(cmd != nullptr && cmd->IsRecording());
+
+            RenderGraph graph;
+            const auto depthRes = graph.Import("SceneDepth", depthTex.GetNative());
+            const auto velRes = graph.Import("Velocity", velTex.GetNative());
+            const auto prevDepthRes = graph.Import("MotionPreviousDepth", prevDepthTex.GetNative());
+
+            uint32_t drawCalls = 0;
+            shadowPass.SetFrameInputs({&textures, &drawCalls});
+
+            Passes::GeometrySurfaceFrameBinding geoBind;
+            geoBind.Mode = Passes::GeometrySurfaceMode::MotionVectors;
+            geoBind.Enabled = true;
+            geoBind.SceneDepth = depthRes;
+            geoBind.Velocity = velRes;
+            geoBind.MotionPreviousDepth = prevDepthRes;
+            geoBind.DrawList = &emptyDrawList;
+            geoBind.Builder = &builder;
+            geoBind.VelocityTexture = &velTex;
+            geoBind.MotionPreviousDepthTexture = &prevDepthTex;
+            geoBind.SceneDepthDSV = depthTex.GetDSV();
+            geoBind.DepthFormat = nri::Format::D32_SFLOAT;
+            geoBind.Width = w;
+            geoBind.Height = h;
+            geoBind.ViewProjectionZO = cam.GetProjectionMatrixZO() * cam.GetViewMatrix();
+            geoBind.UnjitteredViewProjectionZO = geoBind.ViewProjectionZO;
+            geoBind.TemporalSelection = {};
+            geoBind.DrawCallCount = &drawCalls;
+            geoPass.SetFrameInputs(geoBind);
+
+            auto depthPrep = std::make_unique<ClearDepthPass>();
+            depthPrep->Depth = depthRes;
+            depthPrep->DepthDSV = depthTex.GetDSV();
+            auto sFwd = std::make_unique<ForwardingCorePass>();
+            sFwd->Target = &shadowPass;
+            auto gFwd = std::make_unique<ForwardingCorePass>();
+            gFwd->Target = &geoPass;
+
+            RenderPassScheduler scheduler;
+            scheduler.Add(std::move(depthPrep));
+            scheduler.Add(std::move(sFwd));
+            scheduler.Add(std::move(gFwd));
+
+            RenderPassContext ctx{};
+            ctx.World = &emptyWorld;
+            ctx.Camera = &cam;
+            ctx.Settings = &settings;
+            ctx.View = &viewCtx;
+            ctx.Graph = &graph;
+            ctx.Commands = cmd;
+            ctx.Capabilities = {true, true, true, false, false};
+            const auto res = scheduler.Execute(ctx, true);
+            CHECK(static_cast<bool>(res) && drawCalls >= 1u);
+            graph.EndRecording();
+            CHECK(viewCtx.EndFrameAndSubmit());
+            CHECK(device.WaitForCompletion(viewCtx.GetCompletion()));
+            shadowPass.OnSubmitted();
+            CHECK(device.WaitIdle());
+        }
+
+        shadowPass.Shutdown();
+        builder.Shutdown();
+        geoPass.Shutdown();
+        viewCtx.Shutdown();
+    }
+
+    minimalForwardLayout.Shutdown();
+    CHECK(device.WaitIdle() && GetRHIValidationErrorCount() == 0);
+    std::cout << "PASS U11-B3 core ShadowPass, SceneDrawListBuilder & GeometrySurfacePass lifecycle & execution\n";
     return true;
 }
 
@@ -1475,6 +1691,7 @@ bool Native(RHIType backend) {
     CHECK(RunM15ReflectionCaptureTests(renderer, Output));
     CHECK(RunU11B1Group1PassLifecycleTests(device));
     CHECK(RunU11B2Group2PassLifecycleTests(device));
+    CHECK(RunU11B3CorePassLifecycleTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;

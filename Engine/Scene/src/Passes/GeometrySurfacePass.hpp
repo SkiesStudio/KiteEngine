@@ -1,0 +1,237 @@
+#pragma once
+
+#include "PassRecordOps.hpp"
+#include "PassShaderUtils.hpp"
+#include "SceneDrawListBuilder.hpp"
+#include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
+#include <Axle/RHIParticleRenderer.hpp>
+#include <Axle/TemporalService.hpp>
+#include <Axle/ViewContext.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHITexture.hpp>
+#include <glm/mat4x4.hpp>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace Axle::Passes {
+    enum class GeometrySurfaceMode : uint8_t {
+        SurfaceNormals = 0,
+        MotionVectors,
+        ReactiveMask
+    };
+
+    struct SurfaceNormalRecordInputs {
+        const SceneDrawList* DrawList = nullptr;
+        const SceneDrawListBuilder* Builder = nullptr;
+        const RHI::RHITexture* OpaqueSceneNormal = nullptr;
+        const RHI::RHITexture* OpaqueSceneDepth = nullptr;
+        nri::Descriptor* SceneDepthDSV = nullptr;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint8_t SampleCount = 1;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool UseGTAO = false;
+        bool ReverseWinding = false;
+        const char* PassName = "SurfaceNormal";
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::DescriptorSet* DefaultDescriptorSet = nullptr;
+        nri::Descriptor* SceneConstantCBV = nullptr;
+        uint32_t& DrawCallCount;
+    };
+
+    struct MotionVectorsRecordInputs {
+        const SceneDrawList* DrawList = nullptr;
+        const SceneDrawListBuilder* Builder = nullptr;
+        const RHI::RHITexture* VelocityTexture = nullptr;
+        const RHI::RHITexture* MotionPreviousDepth = nullptr;
+        nri::Descriptor* SceneDepthDSV = nullptr;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool ReverseWinding = false;
+        const glm::mat4& ViewProjectionZO;
+        const glm::mat4& UnjitteredViewProjectionZO;
+        const TemporalHistorySelection& TemporalSelection;
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::DescriptorSet* DefaultDescriptorSet = nullptr;
+        uint32_t& DrawCallCount;
+    };
+
+    struct ReactiveMaskRecordInputs {
+        const SceneDrawList* DrawList = nullptr;
+        const SceneDrawListBuilder* Builder = nullptr;
+        const RHI::RHITexture* ReactiveTexture = nullptr;
+        nri::Descriptor* SceneDepthDSV = nullptr;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint8_t SampleCount = 1;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool ReverseWinding = false;
+        bool RenderParticles = false;
+        bool HasPreparedParticles = false;
+        RHIParticleRenderer* ParticleRenderer = nullptr;
+        const glm::mat4& ViewProjectionZO;
+        const glm::mat4& UnjitteredViewProjectionZO;
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::DescriptorSet* DefaultDescriptorSet = nullptr;
+        uint32_t& DrawCallCount;
+    };
+
+    struct GeometrySurfaceFrameBinding {
+        GeometrySurfaceMode Mode = GeometrySurfaceMode::SurfaceNormals;
+        bool Enabled = false;
+        const char* SurfaceNormalPassName = "SurfaceNormal";
+        RenderGraph::Resource SceneDepth{};
+        RenderGraph::Resource TargetDepth{};
+        RenderGraph::Resource SurfaceNormal{};
+        RenderGraph::Resource Velocity{};
+        RenderGraph::Resource MotionPreviousDepth{};
+        RenderGraph::Resource Reactive{};
+        bool ClearDepth = false;
+        const SceneDrawList* DrawList = nullptr;
+        const SceneDrawListBuilder* Builder = nullptr;
+        const RHI::RHITexture* OpaqueSceneNormal = nullptr;
+        const RHI::RHITexture* OpaqueSceneDepth = nullptr;
+        const RHI::RHITexture* VelocityTexture = nullptr;
+        const RHI::RHITexture* MotionPreviousDepthTexture = nullptr;
+        const RHI::RHITexture* ReactiveTexture = nullptr;
+        nri::Descriptor* SceneDepthDSV = nullptr;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint8_t SampleCount = 1;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool UseGTAO = false;
+        bool ReverseWinding = false;
+        bool RenderParticles = false;
+        bool HasPreparedParticles = false;
+        RHIParticleRenderer* ParticleRenderer = nullptr;
+        glm::mat4 ViewProjectionZO{ 1.0f };
+        glm::mat4 UnjitteredViewProjectionZO{ 1.0f };
+        TemporalHistorySelection TemporalSelection{};
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::DescriptorSet* DefaultDescriptorSet = nullptr;
+        nri::Descriptor* SceneConstantCBV = nullptr;
+        uint32_t* DrawCallCount = nullptr;
+    };
+
+    class GeometrySurfacePass final : public IRenderPass {
+    public:
+        GeometrySurfacePass() = default;
+        ~GeometrySurfacePass() override { Shutdown(); }
+
+        GeometrySurfacePass(const GeometrySurfacePass&) = delete;
+        GeometrySurfacePass& operator=(const GeometrySurfacePass&) = delete;
+
+        bool Init(const RHI::RHIDevice& device,
+                  const RHI::RHIPipelineLayout& forwardPipelineLayout,
+                  const RHI::RHIShaderBytecode& forwardVertexShader);
+        void Shutdown();
+
+        bool IsInitialized() const {
+            return m_Initialized && m_SurfaceNormalPixelShader.IsValid() &&
+                   m_VelocityBgPipeline != nullptr &&
+                   m_VelocityBgPipelineLayout.IsValid() &&
+                   m_VelocityMeshPipelineLayout.IsValid() &&
+                   m_DefaultVelocityMaterialBuffer.IsValid() &&
+                   m_DefaultReactiveMaterialBuffer.IsValid();
+        }
+
+        const char* GetName() const override { return "GeometrySurfacePass"; }
+        void SetFrameInputs(const GeometrySurfaceFrameBinding& binding) { m_Frame = binding; }
+
+        RenderPassResult Configure(const RenderPassContext& context) override;
+        void Declare(RenderGraph& graph) override;
+        RenderPassResult Prepare(const RenderPassContext& context) override;
+        RenderPassResult Record(const RenderPassContext& context) override;
+        void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        nri::Pipeline* GetOrCreateSurfaceNormalPipeline(nri::Format colorFormat, nri::Format depthFormat,
+                                                        bool preLighting = false, CullMode cull = CullMode::None,
+                                                        bool reverseWinding = false);
+        nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding);
+        nri::Pipeline* GetOrCreateReactiveMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding);
+
+        static void DeclareSurfaceNormal(RenderGraph& graph,
+                                         const char* passName,
+                                         RenderGraph::Resource depthRes,
+                                         RenderGraph::Resource normalRes,
+                                         bool clearDepth);
+        bool PrepareSurfaceNormal(RenderGraph& graph,
+                                  const RHI::RHIDevice& device,
+                                  const char* passName,
+                                  const SceneDrawList& drawList,
+                                  const SceneDrawListBuilder& builder,
+                                  nri::DescriptorSet* defaultDescriptorSet,
+                                  nri::Descriptor* sceneConstantCBV) const;
+        bool RecordSurfaceNormal(RHI::RHICommandBuffer& commands,
+                                 ViewContext& viewCtx,
+                                 const SurfaceNormalRecordInputs& inputs,
+                                 const PassRecordOps& ops);
+
+        static void DeclareMotionVectors(RenderGraph& graph,
+                                         RenderGraph::Resource sceneDepth,
+                                         RenderGraph::Resource velocityTarget,
+                                         RenderGraph::Resource motionPreviousDepth);
+        bool PrepareMotionVectors(RenderGraph& graph,
+                                  const RHI::RHIDevice& device,
+                                  ViewContext& viewCtx,
+                                  const SceneDrawList& drawList,
+                                  const SceneDrawListBuilder& builder,
+                                  nri::DescriptorSet* defaultDescriptorSet,
+                                  RHI::RHIBuffer*& outPassUniform) const;
+        bool RecordMotionVectors(RHI::RHICommandBuffer& commands,
+                                 const ViewContext& viewCtx,
+                                 const MotionVectorsRecordInputs& inputs,
+                                 const PassRecordOps& ops);
+
+        static void DeclareReactiveMask(RenderGraph& graph,
+                                        RenderGraph::Resource sceneDepth,
+                                        RenderGraph::Resource reactiveTarget);
+        bool PrepareReactiveMask(RenderGraph& graph,
+                                 const RHI::RHIDevice& device,
+                                 ViewContext& viewCtx,
+                                 const SceneDrawList& drawList,
+                                 const SceneDrawListBuilder& builder,
+                                 nri::DescriptorSet* defaultDescriptorSet,
+                                 RHI::RHIBuffer*& outPassUniform) const;
+        bool RecordReactiveMask(RHI::RHICommandBuffer& commands,
+                                const ReactiveMaskRecordInputs& inputs,
+                                const PassRecordOps& ops);
+
+        RHI::RHIBuffer& GetDefaultVelocityMaterialBuffer() { return m_DefaultVelocityMaterialBuffer; }
+        RHI::RHIBuffer& GetDefaultReactiveMaterialBuffer() { return m_DefaultReactiveMaterialBuffer; }
+
+    private:
+        bool CompileShaders(const RHI::RHIDevice& device);
+        bool CreateVelocityPipelineLayout();
+        bool CreateVelocityPipeline();
+
+        const RHI::RHIPipelineLayout* m_ForwardPipelineLayout = nullptr;
+        const RHI::RHIShaderBytecode* m_ForwardVertexShader = nullptr;
+
+        RHI::RHIShaderBytecode m_SurfaceNormalPixelShader;
+        RHI::RHIPipelineLayout m_VelocityBgPipelineLayout;
+        RHI::RHIPipelineLayout m_VelocityMeshPipelineLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_VelocityBgPipeline;
+        RHI::RHIShaderBytecode m_VelocityBgVertexShader;
+        RHI::RHIShaderBytecode m_VelocityBgPixelShader;
+        RHI::RHIShaderBytecode m_VelocityMeshVertexShader;
+        RHI::RHIShaderBytecode m_VelocityMeshPixelShader;
+        RHI::RHIShaderBytecode m_ReactiveMeshPixelShader;
+        RHI::RHIBuffer m_DefaultVelocityMaterialBuffer;
+        RHI::RHIBuffer m_DefaultReactiveMaterialBuffer;
+
+        bool m_Initialized = false;
+        std::optional<GeometrySurfaceFrameBinding> m_Frame;
+        StandalonePassOpState m_StandaloneOps;
+    };
+}

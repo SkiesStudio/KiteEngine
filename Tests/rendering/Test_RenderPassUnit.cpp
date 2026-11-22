@@ -8,6 +8,11 @@
 #include "../../Engine/Scene/src/Passes/FroxelFogPass.hpp"
 #include "../../Engine/Scene/src/Passes/DDGIPass.hpp"
 #include "../../Engine/Scene/src/Passes/PostProcessPass.hpp"
+#include "../../Engine/Scene/src/Passes/ShadowPass.hpp"
+#include "../../Engine/Scene/src/Passes/SceneDrawListBuilder.hpp"
+#include "../../Engine/Scene/src/Passes/GeometrySurfacePass.hpp"
+#include <Axle/CustomMaterialProgram.hpp>
+#include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RenderPass.hpp>
 #include <algorithm>
 #include <fstream>
@@ -246,6 +251,75 @@ bool RunRenderPassUnitTests() {
         std::string passesText((std::istreambuf_iterator<char>(passesIn)), std::istreambuf_iterator<char>());
         RENDER_CHECK(passesText.find("m_TAADescriptorPool.Init") == std::string::npos,
                      "U11-B2 removes per-frame m_TAADescriptorPool.Init re-initialization");
+#endif
+    }
+
+    // U11-B3: Core pass extraction (ShadowPass, SceneDrawListBuilder, GeometrySurfacePass, CustomProgramCache helpers).
+    static_assert(std::is_base_of_v<IRenderPass, Passes::ShadowPass>, "ShadowPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::GeometrySurfacePass>, "GeometrySurfacePass implements IRenderPass");
+    {
+        const CustomProgramKey k1 = CustomProgramCache::MakeProgramKey("Shaders/Materials/Sample.hlsl", RHI::RHIType::Vulkan);
+        const CustomProgramKey k2 = CustomProgramCache::MakeProgramKey("Shaders\\Materials\\Sample.hlsl", RHI::RHIType::Vulkan);
+        RENDER_CHECK(!k1.ShaderPath.empty() && k1.Backend == RHI::RHIType::Vulkan && k1 == k2,
+                     "U11-B3: CustomProgramCache::MakeProgramKey normalizes shader paths identically");
+
+        CustomProgramCache cache;
+        std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> frameFingerprints;
+        CustomProgramKey outKey;
+        const SelectedProgram emptySel = cache.SelectDrawProgram("", RHI::RHIType::Direct3D12, frameFingerprints, &outKey);
+        RENDER_CHECK(emptySel.Kind == ProgramSelectionKind::BuiltIn && cache.GetFingerprintScanCountForDiagnostics() == 0,
+                     "U11-B3: SelectDrawProgram returns BuiltIn for empty path without fingerprint scans");
+
+        const RHISceneRenderer::CustomPipelineKey aliasKey{42ull, nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT, 1, SurfaceType::Opaque, CullMode::None, true};
+        std::unordered_map<RHISceneRenderer::CustomPipelineKey, int, RHISceneRenderer::CustomPipelineKeyHash> keyMap;
+        keyMap.emplace(aliasKey, 1);
+        RENDER_CHECK(keyMap.at(aliasKey) == 1, "U11-B3: RHISceneRenderer::CustomPipelineKey compatibility alias works");
+
+        Passes::SceneDrawListBuilder builder;
+        RENDER_CHECK(!builder.IsInitialized(), "U11-B3: SceneDrawListBuilder starts uninitialized");
+
+        RenderPassScheduler coreScheduler;
+        RenderGraph coreGraph;
+        RenderPassContext coreCtx;
+        coreCtx.Graph = &coreGraph;
+        coreCtx.Capabilities = {true, true, true, false, false};
+        auto shadowPass = std::make_unique<Passes::ShadowPass>();
+        auto geoPass = std::make_unique<Passes::GeometrySurfacePass>();
+        RENDER_CHECK(!shadowPass->IsInitialized() && !geoPass->IsInitialized(),
+                     "U11-B3: ShadowPass and GeometrySurfacePass start uninitialized");
+        coreScheduler.Add(std::move(shadowPass));
+        coreScheduler.Add(std::move(geoPass));
+        const RenderPassResult coreUninit = coreScheduler.Execute(coreCtx);
+        RENDER_CHECK(!coreUninit && coreUninit.Status == RenderPassStatus::Failed,
+                     "U11-B3: Uninitialized ShadowPass / GeometrySurfacePass fail Configure cleanly");
+
+#ifdef AXLE_SCENE_RENDERER_HEADER_PATH
+        const std::filesystem::path headerPath(AXLE_SCENE_RENDERER_HEADER_PATH);
+        std::ifstream headerIn(headerPath);
+        std::string headerText((std::istreambuf_iterator<char>(headerIn)), std::istreambuf_iterator<char>());
+        RENDER_CHECK(
+            headerText.find("m_CascadedShadows;") == std::string::npos &&
+            headerText.find("m_LocalShadows;") == std::string::npos &&
+            headerText.find("m_MaterialDraws;") == std::string::npos &&
+            headerText.find("m_CustomDraws;") == std::string::npos &&
+            headerText.find("m_VelocityBgPipeline;") == std::string::npos &&
+            headerText.find("m_SurfaceNormalPixelShader;") == std::string::npos &&
+            headerText.find("m_ShadowPass;") != std::string::npos &&
+            headerText.find("m_DrawListBuilder;") != std::string::npos &&
+            headerText.find("m_GeometrySurfacePass;") != std::string::npos,
+            "U11-B3: RHISceneRenderer delegates shadow/draw-list/geometry state to extracted owners");
+
+        const std::filesystem::path passesSrcDir = headerPath.parent_path().parent_path().parent_path() / "src";
+        const std::filesystem::path passesCppPath = passesSrcDir / "RHISceneRendererPasses.cpp";
+        std::ifstream passesCppIn(passesCppPath);
+        std::string passesCppText((std::istreambuf_iterator<char>(passesCppIn)), std::istreambuf_iterator<char>());
+        RENDER_CHECK(
+            passesCppText.find("struct DrawItem") == std::string::npos &&
+            passesCppText.find("m_ShadowPass->DeclareShadowAtlases") != std::string::npos &&
+            passesCppText.find("m_DrawListBuilder->BuildQueues") != std::string::npos &&
+            passesCppText.find("m_GeometrySurfacePass->RecordMotionVectors") != std::string::npos &&
+            passesCppText.find("m_GeometrySurfacePass->RecordReactiveMask") != std::string::npos,
+            "U11-B3: RHISceneRendererPasses.cpp delegates shadow, draw-list, and geometry surface passes");
 #endif
     }
 

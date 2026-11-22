@@ -1,0 +1,299 @@
+#pragma once
+
+#include "DDGIPass.hpp"
+#include "PassRecordOps.hpp"
+#include <Axle/CustomMaterialProgram.hpp>
+#include <Axle/DDGIShaderConstants.hpp>
+#include <Axle/FroxelShaderConstants.hpp>
+#include <Axle/MaterialTextureCache.hpp>
+#include <Axle/PerspectiveCamera.hpp>
+#include <Axle/ReflectionService.hpp>
+#include <Axle/RenderGraph.hpp>
+#include <Axle/RenderWorld.hpp>
+#include <Axle/ResolvedSurface.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIMaterial.hpp>
+#include <Axle/RHI/RHIMesh.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHISampler.hpp>
+#include <Axle/RHI/RHITexture.hpp>
+#include <Axle/RHI/RHITransform.hpp>
+#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/SceneRenderSettings.hpp>
+#include <Axle/ShaderPropertyReflection.hpp>
+#include <Axle/ViewContext.hpp>
+#include <entt/entity/entity.hpp>
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace Axle::Passes {
+    struct CaptureFeedbackFilter {
+        const nri::Texture* PlanarTargetColor = nullptr;
+        const nri::Texture* CaptureCandidateCubemap = nullptr;
+        std::span<const RHI::RHIResourceHandle> DynamicCaptureTextures{};
+
+        bool IsFeedbackTexture(const RHI::RHITexture& texture) const {
+            if (PlanarTargetColor && PlanarTargetColor == texture.GetNative()) return true;
+            if (CaptureCandidateCubemap && CaptureCandidateCubemap == texture.GetNative()) return true;
+            const auto handle = texture.GetHandle();
+            for (const auto& candidate : DynamicCaptureTextures) {
+                if (handle == candidate) return true;
+            }
+            return false;
+        }
+    };
+
+    struct DrawItem {
+        std::shared_ptr<const RHI::RHIMeshView> Mesh;
+        UUID StableUUID = 0;
+        RHI::RHIObjectPushConstants PushConsts;
+        Axle::SurfaceType SurfaceType = Axle::SurfaceType::Opaque;
+        Axle::CullMode CullMode = Axle::CullMode::None;
+        bool DepthWrite = true;
+        float DistanceSq = 0.0f;
+        int RenderQueue = 2000;
+        uint64_t BaseSurfaceGeneration = 0;
+        float SubsurfaceObjectKey = 0.0f;
+        ResolvedSurface Surface;
+        uint32_t DrawResourceIndex = 0;
+        nri::Pipeline* PreparedPipeline = nullptr;
+        RHI::RHIResourceLease PipelineLease;
+        bool UseCustomShader = false;
+        std::shared_ptr<const CustomReadyGeneration> CustomGeneration;
+        PackedMaterialResultData PackedConstants;
+        std::vector<TextureRequest> TextureRequests;
+        entt::entity DiagnosticEntity = entt::null;
+    };
+
+    struct MaterialDrawResources {
+        RHI::RHIBuffer Constants;
+        nri::DescriptorSet* Set = nullptr;
+        std::array<std::shared_ptr<const RHI::RHITexture>, static_cast<size_t>(RHI::RHITextureSlot::Count)> Textures;
+        bool IsReactive = false;
+    };
+
+    struct CustomDrawResources {
+        std::vector<RHI::RHIBuffer> ConstantBuffers;
+        std::vector<nri::DescriptorSet*> Sets;
+        std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
+        std::shared_ptr<const CustomReadyGeneration> Generation;
+    };
+
+    struct MaterialFeedbackRecord {
+        std::vector<ShaderPropertyInstance> Properties;
+        uint64_t Generation = 0;
+    };
+
+    struct SceneDrawList {
+        std::vector<DrawItem> OpaqueQueue;
+        std::vector<DrawItem> TransparentQueue;
+    };
+
+    struct BuiltinMaterialBindContext {
+        MaterialTextureCache* MaterialTextures = nullptr;
+        CaptureFeedbackFilter FeedbackFilter{};
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::Descriptor* IrradianceSRV = nullptr;
+        nri::Descriptor* PrefilterSRV = nullptr;
+        nri::Descriptor* BrdfLUTSRV = nullptr;
+        RHI::RHITexture* OpaqueSceneColor = nullptr;
+        RHI::RHITexture* OpaqueSceneDepth = nullptr;
+        nri::Descriptor* CascadeShadowSRV = nullptr;
+        nri::Descriptor* LocalShadowSRV = nullptr;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+    };
+
+    struct SceneDrawPrepareContext {
+        const RHI::RHIDevice* Device = nullptr;
+        MaterialTextureCache* MaterialTextures = nullptr;
+        CaptureFeedbackFilter FeedbackFilter{};
+        const RHI::RHIPipelineLayout* ForwardPipelineLayout = nullptr;
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::Pipeline* DefaultPipelineSDR = nullptr;
+        nri::Pipeline* DefaultPipelineHDR = nullptr;
+        std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool)> CreateBuiltinPipeline;
+        nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        uint8_t SampleCount = 1;
+        bool UseSSR = false;
+        bool UsePlanarResolve = false;
+        bool UseSSS = false;
+        bool UseFog = false;
+        bool UseGTAO = false;
+        bool UseDDGI = false;
+        bool ReverseWinding = false;
+        RHI::RHITexture* OpaqueSceneColor = nullptr;
+        RHI::RHITexture* OpaqueSceneDepth = nullptr;
+        nri::Descriptor* LightCBV = nullptr;
+        nri::Descriptor* CascadeShadowCBV = nullptr;
+        nri::Descriptor* LocalShadowCBV = nullptr;
+        nri::Descriptor* ReflectionProbeCBV = nullptr;
+        nri::Descriptor* ActiveForwardDDGICBV = nullptr;
+        nri::Descriptor* DisabledFogCBV = nullptr;
+        nri::Descriptor* TransparentFogCBV = nullptr;
+        nri::Descriptor* AdditiveFogCBV = nullptr;
+        nri::Descriptor* FroxelIntegratedSRV = nullptr;
+        nri::Descriptor* FroxelResolvedSRV = nullptr;
+        nri::Descriptor* GTAOResolvedSRV = nullptr;
+        RHI::RHITexture* AreaLightLTC = nullptr;
+        nri::Descriptor* DDGIIrradianceSRV = nullptr;
+        nri::Descriptor* DDGIDistanceSRV = nullptr;
+        std::span<const std::shared_ptr<RHI::RHITexture>> ActiveReflectionProbePrefilters{};
+        nri::Descriptor* IrradianceSRV = nullptr;
+        nri::Descriptor* PrefilterSRV = nullptr;
+        nri::Descriptor* BrdfLUTSRV = nullptr;
+        nri::Descriptor* CascadeShadowSRV = nullptr;
+        nri::Descriptor* LocalShadowSRV = nullptr;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+    };
+
+    struct ForwardDrawBindState {
+        const RHI::RHIPipelineLayout* ForwardPipelineLayout = nullptr;
+        RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
+        nri::Descriptor* SceneCBV = nullptr;
+        nri::Descriptor* LightCBV = nullptr;
+        nri::Descriptor* CascadeShadowCBV = nullptr;
+        nri::Descriptor* LocalShadowCBV = nullptr;
+        nri::Descriptor* ReflectionProbeCBV = nullptr;
+        nri::Descriptor* ActiveForwardFogCBV = nullptr;
+        nri::Descriptor* ActiveForwardDDGICBV = nullptr;
+        nri::DescriptorSet* ForwardOcclusionSet = nullptr;
+        nri::DescriptorSet* ActiveForwardFogSet = nullptr;
+    };
+
+    class SceneDrawListBuilder {
+    public:
+        SceneDrawListBuilder() = default;
+        ~SceneDrawListBuilder() { Shutdown(); }
+
+        SceneDrawListBuilder(const SceneDrawListBuilder&) = delete;
+        SceneDrawListBuilder& operator=(const SceneDrawListBuilder&) = delete;
+
+        bool Init(const RHI::RHIDevice& device);
+        void Shutdown();
+        bool IsInitialized() const { return m_Initialized; }
+
+        void BeginView(bool clearDiagnosticsAndFeedback = true);
+        void ResetCustomDescriptorPool();
+
+        static bool DeclareMesh(RenderGraph& graph, const RHI::RHIDevice& device, std::string_view pass, const RHI::RHIMeshView& mesh);
+
+        void FilterCustomCapabilities(const RenderWorld& world,
+                                      CustomProgramCache& cache,
+                                      const RHI::RHIDevice& device,
+                                      bool& ioUseSSR,
+                                      bool& ioUsePlanarResolve,
+                                      bool& ioUseSSS,
+                                      bool& ioUseSurfaceNormal,
+                                      bool hasValidNormalTarget,
+                                      ViewContext& viewCtx) const;
+
+        bool BuildQueues(const RenderWorld& world,
+                         const PerspectiveCamera& camera,
+                         const RHI::RHISceneConstants& sceneConstants,
+                         bool useSSS,
+                         CustomProgramCache& cache,
+                         const RHI::RHIDevice& device,
+                         ViewContext& viewCtx,
+                         SceneDrawList& outList,
+                         std::string* outFailureDiagnostic);
+
+        bool PopulateBuiltinMaterialResource(ResolvedSurface& surface,
+                                             MaterialDrawResources& resource,
+                                             bool refractionReady,
+                                             const BuiltinMaterialBindContext& ctx,
+                                             const RHI::RHIObjectPushConstants* cutoutParams = nullptr,
+                                             float subsurfaceObjectKey = 0.0f) const;
+
+        bool PrepareQueueResources(RenderGraph& graph,
+                                   std::string_view passName,
+                                   std::vector<DrawItem>& queue,
+                                   bool refractionReady,
+                                   const SceneDrawPrepareContext& ctx,
+                                   ViewContext& viewCtx,
+                                   std::string* outError);
+
+        bool BuildDDGICaptureDraws(std::span<DrawItem> opaqueQueue,
+                                   const BuiltinMaterialBindContext& ctx,
+                                   const RHI::RHIPipelineLayout& forwardLayout,
+                                   RHI::RHIDescriptorPool& forwardPool,
+                                   std::vector<DDGICaptureDraw>& outDraws,
+                                   std::string* outError);
+
+        bool RenderDrawItem(RHI::RHICommandBuffer& commands,
+                            const DrawItem& item,
+                            const ForwardDrawBindState& state,
+                            const PassRecordOps& ops,
+                            uint32_t& ioDrawCallCount,
+                            uint32_t& ioRenderedEntityCount,
+                            uint64_t& ioStreamedTransformBytes) const;
+
+        bool UpdateAllMaterialTextures(RHI::RHIDescriptorPool& forwardPool,
+                                       nri::DescriptorSet* defaultSet,
+                                       uint32_t rangeIndex,
+                                       uint32_t baseSlot,
+                                       const std::vector<nri::Descriptor*>& descriptors) const;
+
+        bool UpdateAllMaterialTexture(RHI::RHIDescriptorPool& forwardPool,
+                                      nri::DescriptorSet* defaultSet,
+                                      uint32_t rangeIndex,
+                                      uint32_t slot,
+                                      nri::Descriptor* srv) const;
+
+        void ObserveMaterialGeneration(const SceneDrawList& list,
+                                       bool includeTransparent,
+                                       ViewContext& viewCtx,
+                                       bool useTAA,
+                                       float jitterX,
+                                       float jitterY,
+                                       TemporalHistorySelection& ioTemporalSelection);
+
+        void PublishMaterialFeedback(Scene& scene, const RenderWorld& world) const;
+
+        nri::DescriptorSet* GetMaterialSet(const DrawItem& item) const;
+        const MaterialDrawResources* GetMaterialDraw(size_t index) const {
+            return index < m_MaterialDraws.size() ? m_MaterialDraws[index].get() : nullptr;
+        }
+        const CustomDrawResources* GetCustomDraw(size_t index) const {
+            return index < m_CustomDraws.size() ? m_CustomDraws[index].get() : nullptr;
+        }
+        size_t GetMaterialDrawCount() const { return m_MaterialDraws.size(); }
+        size_t GetCustomDrawCount() const { return m_CustomDraws.size(); }
+        RHI::RHIDescriptorPool& GetCustomDescriptorPool() { return m_CustomDescriptorPool; }
+
+        std::unordered_map<uint32_t, std::string>& MaterialDiagnostics() { return m_MaterialDiagnostics; }
+        const std::unordered_map<uint32_t, std::string>& GetMaterialDiagnostics() const { return m_MaterialDiagnostics; }
+        std::unordered_map<uint32_t, MaterialFeedbackRecord>& MaterialFeedback() { return m_MaterialFeedback; }
+        const std::unordered_map<uint32_t, MaterialFeedbackRecord>& GetMaterialFeedback() const { return m_MaterialFeedback; }
+
+    private:
+        std::vector<std::unique_ptr<MaterialDrawResources>> m_MaterialDraws;
+        std::vector<std::unique_ptr<MaterialDrawResources>> m_DDGICaptureDraws;
+        std::vector<std::unique_ptr<CustomDrawResources>> m_CustomDraws;
+        RHI::RHIDescriptorPool m_CustomDescriptorPool;
+        RHI::RHISampler m_CustomSampler;
+        RHI::RHISampler m_CustomShadowSampler;
+        std::map<ShaderSamplerPolicy, RHI::RHISampler> m_CustomPolicySamplers;
+
+        std::unordered_map<uint32_t, std::string> m_MaterialDiagnostics;
+        std::unordered_map<uint32_t, MaterialFeedbackRecord> m_MaterialFeedback;
+
+        size_t m_MaterialDrawCursor = 0;
+        size_t m_CustomDrawCursor = 0;
+        bool m_Initialized = false;
+    };
+}
