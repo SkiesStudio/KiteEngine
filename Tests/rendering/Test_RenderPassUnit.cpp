@@ -1,7 +1,15 @@
 #include "RenderTestCommon.hpp"
+#include "../../Engine/Scene/src/Passes/GTAOPass.hpp"
+#include "../../Engine/Scene/src/Passes/HiZGenerationPass.hpp"
+#include "../../Engine/Scene/src/Passes/PlanarReflectionPass.hpp"
+#include "../../Engine/Scene/src/Passes/ReflectionCapturePass.hpp"
+#include "../../Engine/Scene/src/Passes/ScreenSpaceReflectionPass.hpp"
 #include <Axle/RenderPass.hpp>
 #include <algorithm>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
+#include <type_traits>
 
 namespace {
     class TracedPass final : public Axle::IRenderPass {
@@ -150,6 +158,46 @@ bool RunRenderPassUnitTests() {
     scheduler.Add(std::make_unique<CallbackRenderPass>("MissingGraph"));
     RENDER_CHECK(!scheduler.Execute(context) && scheduler.Size() == 0 &&
         scheduler.GetDiagnostic() == "missing render graph", "missing graph rejects and clears frame schedule");
+
+    // U11-B1: Stateful Group-1 passes conform to IRenderPass, reject uninitialized execution safely,
+    // and retain zero friend-class coupling inside RHISceneRenderer.hpp.
+    static_assert(std::is_base_of_v<IRenderPass, Passes::HiZGenerationPass>, "HiZGenerationPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::GTAOPass>, "GTAOPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::ScreenSpaceReflectionPass>, "ScreenSpaceReflectionPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::PlanarReflectionPass>, "PlanarReflectionPass implements IRenderPass");
+    static_assert(std::is_base_of_v<IRenderPass, Passes::ReflectionCapturePass>, "ReflectionCapturePass implements IRenderPass");
+    {
+        RenderPassScheduler group1Scheduler;
+        RenderGraph group1Graph;
+        RenderPassContext group1Ctx;
+        group1Ctx.Graph = &group1Graph;
+        group1Ctx.Capabilities = {true, true, true, false, false};
+        group1Scheduler.Add(std::make_unique<Passes::HiZGenerationPass>());
+        group1Scheduler.Add(std::make_unique<Passes::GTAOPass>());
+        group1Scheduler.Add(std::make_unique<Passes::ScreenSpaceReflectionPass>());
+        group1Scheduler.Add(std::make_unique<Passes::PlanarReflectionPass>());
+        group1Scheduler.Add(std::make_unique<Passes::ReflectionCapturePass>());
+        const auto uninitResult = group1Scheduler.Execute(group1Ctx);
+        RENDER_CHECK(!uninitResult && group1Scheduler.Size() == 0 &&
+            group1Scheduler.GetDiagnostic().find("not initialized") != std::string::npos,
+            "U11-B1: uninitialized stateful Group-1 passes fail Configure cleanly before graph/record");
+
+#ifdef AXLE_SCENE_RENDERER_HEADER_PATH
+        std::ifstream rendererHeader(AXLE_SCENE_RENDERER_HEADER_PATH);
+        std::stringstream rendererHeaderBuf;
+        rendererHeaderBuf << rendererHeader.rdbuf();
+        const std::string headerText = rendererHeaderBuf.str();
+        RENDER_CHECK(!headerText.empty(), "RHISceneRenderer.hpp readable for U11-B1 friend audit");
+        RENDER_CHECK(
+            headerText.find("friend class Passes::HiZGenerationPass;") == std::string::npos &&
+            headerText.find("friend class Passes::GTAOPass;") == std::string::npos &&
+            headerText.find("friend class Passes::ScreenSpaceReflectionPass;") == std::string::npos &&
+            headerText.find("friend class Passes::PlanarReflectionPass;") == std::string::npos &&
+            headerText.find("friend class Passes::ReflectionCapturePass;") == std::string::npos,
+            "U11-B1: RHISceneRenderer declares zero friend-class grants for Group-1 passes");
+#endif
+    }
+
     std::cout << "  [RenderPass] Pass lifecycle and orchestration tests passed.\n";
     return true;
 }

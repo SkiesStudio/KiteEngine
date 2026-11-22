@@ -1222,8 +1222,8 @@ bool RunM15ReflectionCaptureContractUnitTests() {
                      planarPassSrc.find("PlanarRelease") != std::string::npos &&
                      planarPassSrc.find("GetOrCreatePlanarApplyPipeline") != std::string::npos,
             "M15-U5-46.4: PlanarReflectionPass declares explicit copy/resolve/release DAG edges");
-        RENDER_CHECK(scenePassesSrc.find("PlanarReflectionPass::Declare") != std::string::npos &&
-                     scenePassesSrc.find("PlanarReflectionPass::Record") != std::string::npos &&
+        RENDER_CHECK(scenePassesSrc.find("m_PlanarReflectionPass->Declare") != std::string::npos &&
+                     scenePassesSrc.find("m_PlanarReflectionPass->Record") != std::string::npos &&
                      renderContractsSrc.find("EnablePlanarReflections") != std::string::npos &&
                      renderServiceSrc.find("ViewTargetContract::BuildViewTargetDesc") != std::string::npos,
             "M15-U5-46.4 / 46.5 / U10-03.5: RHISceneRendererPasses, RenderContracts, and RenderService wire PlanarReflectionPass and target policy parity");

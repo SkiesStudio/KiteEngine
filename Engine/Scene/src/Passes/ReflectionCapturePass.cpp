@@ -1,8 +1,9 @@
 #include "ReflectionCapturePass.hpp"
-#include "../RHISceneRendererPasses.hpp"
+#include <Axle/RHI/RHITransform.hpp>
 #include <algorithm>
 
 namespace Axle::Passes {
+    using namespace RHI;
 
     bool ReflectionCaptureTargets::IsValid() const {
         return Resolution > 0 &&
@@ -66,7 +67,148 @@ namespace Axle::Passes {
         Resolution = 0;
     }
 
-    void ReflectionCapturePass::DeclareOrientAndCopy(RenderGraph& graph, const ReflectionCaptureResources& r) {
+    bool ReflectionCapturePass::Init(RHIDevice& device) {
+        Shutdown();
+        if (!CompileShaders(device) || !CreatePipelineLayout() || !CreatePipeline()) {
+            Shutdown();
+            return false;
+        }
+        RHIDescriptorPoolDesc capturePoolDesc;
+        capturePoolDesc.MaxDescriptorSets = 4;
+        capturePoolDesc.MaxTextures = 4;
+        capturePoolDesc.MaxStorageTextures = 4;
+        capturePoolDesc.MaxConstantBuffers = 4;
+        if (!m_OrientationDescriptorPool.Init(capturePoolDesc)) {
+            Shutdown();
+            return false;
+        }
+        m_OrientationTextureSet = m_OrientationDescriptorPool.AllocateDescriptorSet(m_OrientationPipelineLayout, 0);
+        m_OrientationStorageSet = m_OrientationDescriptorPool.AllocateDescriptorSet(m_OrientationPipelineLayout, 1);
+        if (!m_OrientationTextureSet || !m_OrientationStorageSet) {
+            Shutdown();
+            return false;
+        }
+        m_Initialized = true;
+        return true;
+    }
+
+    void ReflectionCapturePass::Shutdown() {
+        m_Frame.reset();
+        m_StandaloneOps.Reset();
+        m_OrientationPipeline = nullptr;
+        m_OrientationPipelineLayout.Shutdown();
+        m_OrientationTextureSet = nullptr;
+        m_OrientationStorageSet = nullptr;
+        m_OrientationDescriptorPool.Shutdown();
+        m_OrientationComputeShader = {};
+        m_Initialized = false;
+    }
+
+    bool ReflectionCapturePass::CompileShaders(const RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string source;
+        if (!LoadSceneShaderSource("CubemapCapture.hlsl", shaderPath, source, "ReflectionCapturePass")) return false;
+        return CompileSceneShaderEntry(device, source, shaderPath, "OrientFaceCS", RHIShaderStage::Compute,
+            m_OrientationComputeShader, "ReflectionCapturePass CS");
+    }
+
+    bool ReflectionCapturePass::CreatePipelineLayout() {
+        nri::RootDescriptorDesc root{};
+        root.registerIndex = 0;
+        root.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        root.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+        nri::DescriptorRangeDesc textureRange{};
+        textureRange.baseRegisterIndex = 0;
+        textureRange.descriptorNum = 1;
+        textureRange.descriptorType = nri::DescriptorType::TEXTURE;
+        textureRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        textureRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorRangeDesc storageRange{};
+        storageRange.baseRegisterIndex = 0;
+        storageRange.descriptorNum = 1;
+        storageRange.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        storageRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        storageRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc sets[2]{};
+        sets[0].registerSpace = 1;
+        sets[0].ranges = &textureRange;
+        sets[0].rangeNum = 1;
+        sets[1].registerSpace = 2;
+        sets[1].ranges = &storageRange;
+        sets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc layout{};
+        layout.rootRegisterSpace = 0;
+        layout.rootDescriptors = &root;
+        layout.rootDescriptorNum = 1;
+        layout.descriptorSets = sets;
+        layout.descriptorSetNum = 2;
+        layout.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        return m_OrientationPipelineLayout.Init(layout);
+    }
+
+    bool ReflectionCapturePass::CreatePipeline() {
+        RHIComputePipelineDesc desc;
+        desc.Layout = &m_OrientationPipelineLayout;
+        desc.ComputeShader = m_OrientationComputeShader;
+        m_OrientationPipeline = RHIPipelineCache::Get().GetOrCreateComputePipeline(desc);
+        return m_OrientationPipeline != nullptr;
+    }
+
+    RenderPassResult ReflectionCapturePass::Configure(const RenderPassContext& context) {
+        if (!IsInitialized()) {
+            return RenderPassResult::Failed("ReflectionCapturePass: GPU resources not initialized");
+        }
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return {RenderPassStatus::Disabled, "ReflectionCapturePass: disabled"};
+        }
+        if (m_Frame->FlipHorizontal && (!context.Capabilities.Compute || !context.Capabilities.StorageTextures)) {
+            return RenderPassResult::Failed("ReflectionCapturePass: compute/storage capability unavailable");
+        }
+        return {};
+    }
+
+    void ReflectionCapturePass::Declare(RenderGraph& graph) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) return;
+        DeclareOrientAndCopy(graph, m_Frame->Resources);
+    }
+
+    RenderPassResult ReflectionCapturePass::Prepare(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return RenderPassResult::Failed("ReflectionCapturePass: missing frame binding");
+        }
+        m_StandaloneOps.Reset();
+        if (m_Frame->FlipHorizontal &&
+            !PrepareStandaloneUniform(context, m_StandaloneOps, "CaptureOrient", sizeof(RHICubemapCaptureConstants))) {
+            return RenderPassResult::Failed("ReflectionCapturePass: failed to prepare uniform");
+        }
+        return {};
+    }
+
+    RenderPassResult ReflectionCapturePass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !m_Frame.has_value()) {
+            return RenderPassResult::Failed("ReflectionCapturePass: missing frame inputs");
+        }
+        uint32_t localDispatch = 0;
+        uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
+        const ReflectionCaptureInputs inputs{
+            m_Frame->SourceFace, m_Frame->OrientedFace, m_Frame->Cubemap,
+            m_Frame->FaceIndex, m_Frame->Resolution, m_Frame->FlipHorizontal, dispatchRef};
+        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
+        return RecordOrientAndCopy(*context.Commands, inputs, ops)
+            ? RenderPassResult{}
+            : RenderPassResult::Failed("ReflectionCapturePass: recording failed");
+    }
+
+    void ReflectionCapturePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_StandaloneOps.Reset();
+        m_Frame.reset();
+    }
+
+    void ReflectionCapturePass::DeclareOrientAndCopy(RenderGraph& graph, const ReflectionCaptureResources& r) const {
         using Layout = RHI::RHIResourceLayout;
         using Access = RenderGraph::Access;
         if (r.FlipHorizontal) {
@@ -83,7 +225,7 @@ namespace Axle::Passes {
         }
     }
 
-    bool ReflectionCapturePass::RecordOrientAndCopy(RHISceneRenderer& renderer,
+    bool ReflectionCapturePass::RecordOrientAndCopy(RHICommandBuffer& commands,
                                                     const ReflectionCaptureInputs& i,
                                                     const PassRecordOps& ops) {
         if (!i.SourceFace || !i.SourceFace->IsValid() ||
@@ -92,14 +234,10 @@ namespace Axle::Passes {
             return false;
         }
 
-        auto& commands = renderer.Commands();
         RHI::RHITexture* copySource = i.SourceFace;
 
         if (i.FlipHorizontal) {
-            if (!i.OrientedFace || !i.OrientedFace->IsValid() ||
-                !renderer.m_CaptureOrientationPipeline ||
-                !renderer.m_CaptureOrientationTextureSet ||
-                !renderer.m_CaptureOrientationStorageSet) {
+            if (!IsInitialized() || !i.OrientedFace || !i.OrientedFace->IsValid()) {
                 return false;
             }
             if (!ops.BeginPass("CaptureOrient")) {
@@ -112,18 +250,17 @@ namespace Axle::Passes {
                 return false;
             }
 
-            auto& pool = renderer.m_CaptureOrientationDescriptorPool;
-            if (!pool.UpdateTexture(renderer.m_CaptureOrientationTextureSet, 0, 0, i.SourceFace->GetSRV()) ||
-                !pool.UpdateStorageTexture(renderer.m_CaptureOrientationStorageSet, 0, 0, i.OrientedFace->GetUAV())) {
+            if (!m_OrientationDescriptorPool.UpdateTexture(m_OrientationTextureSet, 0, 0, i.SourceFace->GetSRV()) ||
+                !m_OrientationDescriptorPool.UpdateStorageTexture(m_OrientationStorageSet, 0, 0, i.OrientedFace->GetUAV())) {
                 return false;
             }
 
-            commands.SetPipeline(renderer.m_CaptureOrientationPipeline);
-            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_CaptureOrientationPipelineLayout);
+            commands.SetPipeline(m_OrientationPipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_OrientationPipelineLayout);
             commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            pool.Bind(commands.GetNative());
-            if (!ops.BindDescriptor(0, renderer.m_CaptureOrientationTextureSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, renderer.m_CaptureOrientationStorageSet, nri::BindPoint::COMPUTE)) {
+            m_OrientationDescriptorPool.Bind(commands.GetNative());
+            if (!ops.BindDescriptor(0, m_OrientationTextureSet, nri::BindPoint::COMPUTE) ||
+                !ops.BindDescriptor(1, m_OrientationStorageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             const uint32_t groups = (i.Resolution + 7u) / 8u;

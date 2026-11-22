@@ -472,8 +472,9 @@ namespace Axle::RenderTests {
 
         e1.GetComponent<TransformComponent>().Translation = {7.0f, 0.0f, 0.0f};
         const auto movedSnap = ExtractRenderWorld(scene);
-        RENDER_CHECK(movedSnap.SceneRevision > idle3.SceneRevision &&
-                     glm::distance(glm::vec3(movedSnap.Meshes[0].WorldTransform[3]), glm::vec3(7.0f, 0.0f, 0.0f)) < 1e-4f,
+        const auto* movedE1 = findByEntity(movedSnap, e1);
+        RENDER_CHECK(movedSnap.SceneRevision > idle3.SceneRevision && movedE1 &&
+                     glm::distance(glm::vec3(movedE1->WorldTransform[3]), glm::vec3(7.0f, 0.0f, 0.0f)) < 1e-4f,
             "U11-A4: transforming entity bumps effective world.SceneRevision immediately");
         return true;
     }

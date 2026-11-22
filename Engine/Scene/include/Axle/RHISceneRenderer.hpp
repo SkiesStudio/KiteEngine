@@ -11,6 +11,7 @@
 #include <Axle/Types.hpp>
 #include <Axle/FroxelShaderConstants.hpp>
 #include <Axle/DDGIShaderConstants.hpp>
+#include <Axle/ScenePassConstants.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/SceneRenderer.hpp>
 #include <Axle/RenderWorld.hpp>
@@ -74,186 +75,6 @@ namespace Axle {
     class RHIPhysicsDebugRenderer;
     class RHIObjectPicker;
 
-    // 256-byte CBV aligned constants for Atmospheric Skybox pass
-    struct RHISkyboxConstants {
-        glm::mat4 InvViewProjection;   // 64 bytes
-        glm::vec4 CameraPosition;      // 16 bytes
-        glm::vec4 SunDirection;        // 16 bytes (xyz = normalized dir, w = solar elevation)
-        glm::vec4 SunColor;            // 16 bytes (rgb = sun color * intensity, w = day factor)
-        glm::vec4 ZenithColor;         // 16 bytes (rgb = zenith color, w = sunset factor)
-        glm::vec4 HorizonColor;        // 16 bytes (rgb = horizon color, w = turbidity)
-        glm::vec4 GroundColor;         // 16 bytes (rgb = ground color, w = exposure)
-        glm::vec4 Params;              // 16 bytes (x = SunSize, y = SunGlow, z = ToneMappingMode, w = Gamma)
-        glm::vec4 Reserved[5];         // 80 bytes padding -> Total: 256 bytes
-    };
-
-    // 256-byte CBV aligned constants for Tone Mapping post-processing pass
-    struct alignas(256) RHIToneMappingConstants {
-        glm::vec4 Params{ 1.0f, 2.2f, 0.0f, 4.0f };       // x: Exposure, y: Gamma, z: ToneMappingMode, w: WhitePoint
-        glm::vec4 ColorGrading{ 1.0f, 1.0f, 0.0f, 0.0f }; // x: Contrast, y: Saturation, z: VignetteIntensity, w: Reserved
-        glm::vec4 Reserved[14]{};                         // 224 bytes padding -> Total: 256 bytes
-    };
-    static_assert(sizeof(RHIToneMappingConstants) == 256, "RHIToneMappingConstants must be 256 bytes aligned!");
-
-    // 512-byte CBV aligned constants for GTAO & Contact Shadows pass
-    struct alignas(256) RHIGTAOConstants {
-        glm::mat4 InvProjection{ 1.0f };                                          // 64 bytes
-        glm::mat4 View{ 1.0f };                                                   // 64 bytes
-        glm::mat4 Projection{ 1.0f };                                             // 64 bytes
-        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // 16 bytes: (width, height, 1/w, 1/h)
-        glm::vec4 GTAOParams{ 8.0f, 1.0f, 0.0025f, 2.0f };                        // 16 bytes: (radius px, strength, depth bias, power)
-        glm::vec4 SunDirView{ 0.0f, 0.0f, 0.0f, 0.0f };                           // 16 bytes: (xyz: view-space dir, w: enabled)
-        glm::vec4 ContactParams{ 16.0f, 16.0f, 1.0f, 0.05f };                     // 16 bytes: (max dist px, steps, strength, thickness)
-        glm::vec4 Reserved[16]{};                                                 // 256 bytes padding -> Total: 512 bytes
-    };
-    static_assert(sizeof(RHIGTAOConstants) == 512, "RHIGTAOConstants must be 512 bytes aligned!");
-
-    // 256-byte CBV aligned constants for SSR & Reflection Probes pass
-    struct alignas(256) RHISSRConstants {
-        glm::mat4 View{ 1.0f };                                    // 64 bytes
-        glm::mat4 InvView{ 1.0f };                                 // 64 bytes
-        glm::mat4 Projection{ 1.0f };                              // 64 bytes
-        glm::mat4 InvProjection{ 1.0f };                           // 64 bytes
-        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // 16 bytes
-        glm::vec4 SSRParams{ 50.0f, 32.0f, 1.0f, 0.5f };           // 16 bytes: (max dist, steps, strength, thickness)
-        glm::vec4 ProbeBoxMin{ -10.0f, -10.0f, -10.0f, 1.0f };     // 16 bytes: (xyz: min, w: ParallaxCorrected)
-        glm::vec4 ProbeBoxMax{ 10.0f, 10.0f, 10.0f, 1.0f };        // 16 bytes: (xyz: max, w: Intensity)
-        glm::vec4 ProbePosition{ 0.0f, 0.0f, 0.0f, 0.0f };         // 16 bytes: (xyz: center, w: HasProbe)
-        glm::vec4 SSRExtra{ 7.0f, 32.0f, 0.0f, 0.0f };             // 16 bytes: (x: maxHiZMip, y: maxConeRadiusPx, zw: reserved)
-        glm::vec4 Padding[10]{};                                   // 160 bytes -> 512 bytes total
-    };
-    static_assert(sizeof(RHISSRConstants) == 512, "RHISSRConstants must be 512 bytes aligned!");
-
-    struct alignas(16) RHIGPUReflectionProbe {
-        glm::vec4 PositionAndShape{ 0.0f };
-        glm::vec4 HalfExtentsAndRadius{ 5.0f, 5.0f, 5.0f, 10.0f };
-        glm::vec4 Params{ 1.0f, 1.0f, 1.0f, 0.0f };
-        glm::vec4 AxisX{ 1.0f, 0.0f, 0.0f, 0.0f };
-        glm::vec4 AxisY{ 0.0f, 1.0f, 0.0f, 0.0f };
-        glm::vec4 AxisZ{ 0.0f, 0.0f, 1.0f, 0.0f };
-        glm::vec4 PrefilterInfo{ 0.0f };
-    };
-    static_assert(sizeof(RHIGPUReflectionProbe) == 112, "RHIGPUReflectionProbe must be 112 bytes!");
-
-    struct alignas(256) RHIReflectionProbeBufferData {
-        glm::uvec4 Header{ 0u, 0u, 0u, 0u };
-        glm::vec4 Params{ 0.0f, 1.0f, 0.0f, 0.0f };
-        glm::vec4 SkyAmbient{ 0.0f };
-        glm::vec4 Reserved{ 0.0f };
-        RHIGPUReflectionProbe Probes[MaxActiveReflectionProbes]{};
-    };
-    static_assert(sizeof(RHIReflectionProbeBufferData) == 512, "RHIReflectionProbeBufferData must be 512 bytes aligned!");
-
-    // 256-byte CBV aligned constants for Planar Reflection unified resolve pass
-    struct alignas(256) RHIPlanarReflectionConstants {
-        glm::mat4 View{ 1.0f };                                        // 64 bytes
-        glm::mat4 InvView{ 1.0f };                                     // 64 bytes
-        glm::mat4 InvProjection{ 1.0f };                               // 64 bytes
-        glm::mat4 ReflectedViewProj{ 1.0f };                           // 64 bytes
-        glm::vec4 PlaneWorld{ 0.0f, 1.0f, 0.0f, 0.0f };                // 16 bytes
-        glm::vec4 PlaneOriginExtent{ 0.0f, 0.0f, 0.0f, 5.0f };         // 16 bytes
-        glm::vec4 PlaneTangentExtent{ 1.0f, 0.0f, 0.0f, 5.0f };        // 16 bytes
-        glm::vec4 PlaneBitangentFade{ 0.0f, 0.0f, 1.0f, 0.15f };       // 16 bytes
-        glm::vec4 PlanarParams{ 1.0f, 0.45f, 0.02f, 1.0f };            // 16 bytes
-        glm::vec4 PlanarScreenSize{ 1280.0f, 720.0f, 640.0f, 360.0f }; // 16 bytes
-        glm::vec4 Padding[10]{};                                       // 160 bytes -> 512 bytes total
-    };
-    static_assert(sizeof(RHIPlanarReflectionConstants) == 512, "RHIPlanarReflectionConstants must be 512 bytes aligned!");
-
-    // 256-byte CBV aligned constants for Screen-Space Separable Subsurface Scattering
-    struct alignas(256) RHISSSConstants {
-        glm::mat4 InvProjection{ 1.0f };
-        glm::vec4 ScreenSize{ 1280.0f, 720.0f, 1.0f / 1280.0f, 1.0f / 720.0f };
-        glm::vec4 DirectionAndProj{ 1.0f, 0.0f, 1.0f, 0.035f };
-        glm::vec4 SSSParams{ 0.06f, 0.25f, 0.65f, 1.0f };
-        glm::vec4 Reserved[9]{};
-    };
-    static_assert(sizeof(RHISSSConstants) == 256, "RHISSSConstants must be 256 bytes aligned!");
-
-    // 256-byte CBV aligned constants for one Hi-Z depth reduction level.
-    struct alignas(256) RHIHiZConstants {
-        glm::vec4 SourceSize{ 1.0f, 1.0f, 1.0f, 1.0f }; // source width/height and inverse size
-        glm::vec4 DestinationSize{ 1.0f, 1.0f, 1.0f, 1.0f }; // destination width/height and inverse size
-        glm::vec4 Params{ 0.0f, 0.0f, 0.0f, 0.0f }; // x: source is hardware depth, y: mip level
-        glm::vec4 Reserved[13]{};
-    };
-    static_assert(sizeof(RHIHiZConstants) == 256, "RHIHiZConstants must be 256 bytes aligned!");
-
-    // 256-byte CBV aligned constants for 3D Froxel Volumetric Fog pass
-    using RHIVolumetricFogConstants = FroxelFogContract::FroxelShaderConstants;
-    static_assert(sizeof(RHIVolumetricFogConstants) == 512);
-
-    // 256-byte CBV aligned constants for FXAA 3.11 post-processing pass
-    struct alignas(256) RHIFXAAConstants {
-        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // (width, height, 1/w, 1/h)
-        glm::vec4 FXAAParams{ 0.75f, 0.166f, 0.0833f, 0.0f };                     // (subpixQuality, edgeThreshold, edgeThresholdMin, reserved)
-        glm::vec4 Reserved[14]{};                                                 // 224 bytes padding -> Total: 256 bytes
-    };
-    static_assert(sizeof(RHIFXAAConstants) == 256, "RHIFXAAConstants must be 256 bytes aligned!");
-
-    // 256-byte CBV aligned constants for Bloom Kawase downsample/upsample pass
-    struct alignas(256) RHIBloomConstants {
-        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // (dstWidth, dstHeight, 1/dstW, 1/dstH)
-        glm::vec4 BloomParams{ 1.0f, 0.8f, 0.5f, 0.0f };                           // (threshold, intensity, knee, mode)
-        glm::vec4 BloomTint{ 1.0f, 1.0f, 1.0f, 1.5f };                             // (rgb: tint, w: tent radius)
-        glm::vec4 SourceSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // (srcWidth, srcHeight, 1/srcW, 1/srcH)
-        glm::vec4 Reserved[12]{};                                                  // 192 bytes padding -> Total: 256 bytes
-    };
-    static_assert(sizeof(RHIBloomConstants) == 256, "RHIBloomConstants must be 256 bytes aligned!");
-
-    struct alignas(256) RHIExposureConstants {
-        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f };
-        glm::vec4 ExposureParams{ -10.0f, 10.0f, 3.0f, 1.0f / 60.0f };
-        glm::vec4 ExposureLimits{ 0.1f, 10.0f, 0.18f, 0.0f };
-        glm::vec4 ExposureFallback{ 1.0f, 0.0f, 0.0f, 0.0f };
-        glm::vec4 Reserved[12]{};
-    };
-    static_assert(sizeof(RHIExposureConstants) == 256, "RHIExposureConstants must be 256 bytes aligned!");
-
-    using RHIDDGIConstants = DDGIContract::DDGIShaderConstants;
-    static_assert(sizeof(RHIDDGIConstants) == 256);
-
-    // 256-byte CBV aligned constants for TAA pass
-    struct alignas(256) RHITAAConstants {
-        glm::mat4 InvViewProj{ 1.0f };                                            // 64 bytes
-        glm::mat4 PrevViewProj{ 1.0f };                                           // 64 bytes
-        glm::vec4 ScreenSize{ 1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f }; // 16 bytes
-        glm::vec4 TAAParams{ 0.0f, 0.0f, 0.88f, 0.96f };                          // 16 bytes (jitterX, jitterY, feedbackMin, feedbackMax)
-        glm::vec4 Reserved[6]{};                                                  // 96 bytes padding -> Total: 256 bytes
-    };
-    static_assert(sizeof(RHITAAConstants) == 256, "RHITAAConstants must be 256 bytes aligned!");
-
-    struct alignas(256) RHIVelocitySceneConstants {
-        glm::mat4 CurrJitteredVP{ 1.0f };
-        glm::mat4 CurrUnjitteredVP{ 1.0f };
-        glm::mat4 PrevUnjitteredVP{ 1.0f };
-        glm::mat4 InvCurrUnjitteredVP{ 1.0f };
-        glm::vec4 VelocityParams{ 0.0f, 1.0f, 1.0f, 0.0f }; // x: historyValid, y: width, z: height
-        glm::vec4 Reserved[15]{};
-    };
-    static_assert(sizeof(RHIVelocitySceneConstants) == 512, "RHIVelocitySceneConstants must be 512 bytes aligned!");
-
-    struct alignas(16) RHIVelocityObjectConstants {
-        glm::mat4 CurrModel{ 1.0f };
-        glm::mat4 PrevModel{ 1.0f };
-    };
-    static_assert(sizeof(RHIVelocityObjectConstants) == 128, "RHIVelocityObjectConstants must be 128 bytes aligned!");
-
-    // 256-byte CBV aligned constants for dynamic reflection cubemap orientation pass
-    struct alignas(256) RHICubemapCaptureConstants {
-        glm::uvec4 Params{ 128u, 1u, 0u, 0u }; // x: Resolution, y: FlipHorizontal (1/0), z: FaceIndex, w: Reserved
-        glm::vec4 Reserved[15]{};
-    };
-    static_assert(sizeof(RHICubemapCaptureConstants) == 256, "RHICubemapCaptureConstants must be 256 bytes aligned!");
-
-    // 256-byte CBV aligned constants for dynamic reflection cubemap downsample / GGX prefilter pass
-    struct alignas(256) RHICubemapPrefilterConstants {
-        glm::uvec4 Dims{ 128u, 128u, 0u, 5u }; // x: DstSize, y: SrcBaseSize, z: MipIndex, w: MipCount
-        glm::vec4 Params{ 0.0f, 64.0f, 0.0f, 0.0f }; // x: Roughness, y: SampleCount, z/w: Reserved
-        glm::vec4 Reserved[14]{};
-    };
-    static_assert(sizeof(RHICubemapPrefilterConstants) == 256, "RHICubemapPrefilterConstants must be 256 bytes aligned!");
-
     struct DynamicReflectionProbeGeneration {
         std::string ProbeKey;
         uint64_t EntityID = 0;
@@ -305,13 +126,8 @@ namespace Axle {
     };
 
     class RHISceneRenderer {
-        friend class Passes::GTAOPass;
-        friend class Passes::HiZGenerationPass;
-        friend class Passes::ScreenSpaceReflectionPass;
-        friend class Passes::PlanarReflectionPass;
         friend class Passes::FroxelFogPass;
         friend class Passes::PostProcessPass;
-        friend class Passes::ReflectionCapturePass;
         friend class Passes::DDGIPass;
         friend class Passes::SubsurfaceScatteringPass;
     public:
@@ -474,6 +290,7 @@ namespace Axle {
         void InvalidateDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
         void InvalidateDynamicReflectionProbe(const RenderReflectionProbe& probe, const std::string& reason = "manual_invalidation");
         std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const std::string& probeKey) const;
+        std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0) const;
         std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const RenderReflectionProbe& probe) const;
         std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const std::string& probeKey) const;
         std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
@@ -746,20 +563,6 @@ namespace Axle {
         bool CreateFXAAPipelineLayout(RHI::RHIDevice& device);
         bool CreateFXAAPipeline(RHI::RHIDevice& device);
 
-        bool CompileGTAOShaders(RHI::RHIDevice& device);
-        bool CreateGTAOPipelineLayout(RHI::RHIDevice& device);
-        bool CreateGTAOPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateGTAOApplyPipeline(nri::Format colorFormat);
-
-        bool CompileSSRShaders(RHI::RHIDevice& device);
-        bool CreateSSRPipelineLayout(RHI::RHIDevice& device);
-        bool CreateSSRPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateSSRApplyPipeline(nri::Format colorFormat);
-
-        bool CompilePlanarShaders(RHI::RHIDevice& device);
-        bool CreatePlanarPipelineLayout(RHI::RHIDevice& device);
-        bool CreatePlanarPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreatePlanarApplyPipeline(nri::Format colorFormat, bool copyOnly = false);
         bool SynchronizePlanarCaptureCacheState(const RenderWorld& world);
         bool PublishPlanarScratchCopy(RHI::RHITexture& srcColor, RHI::RHITexture& dstColor, std::string* outDiagnostic);
         void SchedulePlanarReflectionCaptures(
@@ -768,19 +571,10 @@ namespace Axle {
             const SceneRenderSettings& requestedSettings,
             RHI::RHIViewTargets* viewTargets);
 
-        bool CompileHiZShaders(RHI::RHIDevice& device);
-        bool CreateHiZPipelineLayout(RHI::RHIDevice& device);
-        bool CreateHiZPipeline(RHI::RHIDevice& device);
-        nri::Pipeline* GetOrCreateHiZVisualizePipeline(nri::Format colorFormat);
-
         bool CompileFogShaders(RHI::RHIDevice& device);
         bool CreateFogPipelineLayout(RHI::RHIDevice& device);
         bool CreateFogPipeline(RHI::RHIDevice& device);
         nri::Pipeline* GetOrCreateFogApplyPipeline(nri::Format colorFormat);
-
-        bool CompileCubemapCaptureShaders(RHI::RHIDevice& device);
-        bool CreateCubemapCapturePipelineLayout(RHI::RHIDevice& device);
-        bool CreateCubemapCapturePipeline(RHI::RHIDevice& device);
 
         bool CompileCubemapPrefilterShaders(RHI::RHIDevice& device);
         bool CreateCubemapPrefilterPipelineLayout(RHI::RHIDevice& device);
@@ -926,26 +720,12 @@ namespace Axle {
         RHI::RHIDescriptorPool m_FXAADescriptorPool;
         nri::DescriptorSet* m_FXAADescriptorSet = nullptr;
 
-        // Ground Truth Ambient Occlusion (GTAO) & Contact Shadows Resources
-        RHI::RHIPipelineLayout m_GTAOComputePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_GTAOComputePipeline;
-        RHI::RHIPipelineLayout m_GTAOUpsamplePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_GTAOUpsamplePipeline;
-        RHI::RHIPipelineLayout m_GTAOApplyPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_GTAOApplyPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_GTAOApplyPipelineHDR;
-        RHI::RHIBuffer m_GTAOConstantBuffer;
-        RHI::RHIShaderBytecode m_GTAOComputeShader;
-        RHI::RHIShaderBytecode m_GTAOUpsampleShader;
-        RHI::RHIShaderBytecode m_GTAOApplyVertexShader;
-        RHI::RHIShaderBytecode m_GTAOApplyPixelShader;
-        RHI::RHISampler m_GTAOSampler;
-        RHI::RHIDescriptorPool m_GTAODescriptorPool;
-        nri::DescriptorSet* m_GTAOComputeTextureSet = nullptr;
-        nri::DescriptorSet* m_GTAOComputeStorageSet = nullptr;
-        nri::DescriptorSet* m_GTAOUpsampleTextureSet = nullptr;
-        nri::DescriptorSet* m_GTAOUpsampleStorageSet = nullptr;
-        nri::DescriptorSet* m_GTAOApplyDescriptorSet = nullptr;
+        // Stateful Secondary Render Passes (M15-U11-B1 Group 1)
+        std::unique_ptr<Passes::GTAOPass> m_GTAOPass;
+        std::unique_ptr<Passes::HiZGenerationPass> m_HiZPass;
+        std::unique_ptr<Passes::ScreenSpaceReflectionPass> m_SSRPass;
+        std::unique_ptr<Passes::PlanarReflectionPass> m_PlanarReflectionPass;
+        std::unique_ptr<Passes::ReflectionCapturePass> m_ReflectionCapturePass;
 
         // Screen-Space Separable Subsurface Scattering Resources
         RHI::RHIPipelineLayout m_SSSPipelineLayout;
@@ -959,26 +739,7 @@ namespace Axle {
         nri::DescriptorSet* m_SSSBlurHDescriptorSet = nullptr;
         nri::DescriptorSet* m_SSSBlurVDescriptorSet = nullptr;
 
-        // Screen-Space Reflections (SSR) & Reflection Probes Resources
-        RHI::RHIPipelineLayout m_SSRComputePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_SSRComputePipeline;
-        RHI::RHIPipelineLayout m_SSRDownsamplePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_SSRDownsamplePipeline;
-        RHI::RHIPipelineLayout m_SSRApplyPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_SSRApplyPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_SSRApplyPipelineHDR;
-        RHI::RHIBuffer m_SSRConstantBuffer;
-        RHI::RHIShaderBytecode m_SSRComputeShader;
-        RHI::RHIShaderBytecode m_SSRDownsampleShader;
-        RHI::RHIShaderBytecode m_SSRApplyVertexShader;
-        RHI::RHIShaderBytecode m_SSRApplyPixelShader;
-        RHI::RHISampler m_SSRSampler;
-        RHI::RHIDescriptorPool m_SSRDescriptorPool;
-        nri::DescriptorSet* m_SSRComputeTextureSet = nullptr;
-        nri::DescriptorSet* m_SSRComputeStorageSet = nullptr;
-        std::array<nri::DescriptorSet*, 4> m_SSRDownsampleTextureSets{};
-        std::array<nri::DescriptorSet*, 4> m_SSRDownsampleStorageSets{};
-        nri::DescriptorSet* m_SSRApplyDescriptorSet = nullptr;
+        // Reflection Probes Resources (pass-local SSR state moved to ScreenSpaceReflectionPass)
         std::unordered_map<std::string, std::unique_ptr<RHIEnvironment>> m_ReflectionProbeEnvironments;
         std::shared_ptr<RHI::RHITexture> m_ActiveReflectionProbePrefilter;
         RenderReflectionProbe m_ActiveReflectionProbe{};
@@ -989,30 +750,7 @@ namespace Axle {
         uint32_t m_ActiveReflectionProbeCount = 0;
         RHI::RHIBuffer m_ReflectionProbeBuffer;
 
-        // Hi-Z depth pyramid resources. The view target owns dynamically sized
-        // reduction levels; this renderer owns the compute/visualize pipelines and sets.
-        RHI::RHIPipelineLayout m_HiZPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_HiZPipeline;
-        RHI::RHIPipelineLayout m_HiZVisualizePipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_HiZVisualizePipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_HiZVisualizePipelineHDR;
-        RHI::RHIBuffer m_HiZConstantBuffer;
-        RHI::RHIShaderBytecode m_HiZComputeShader;
-        RHI::RHIShaderBytecode m_HiZVisualizeVertexShader;
-        RHI::RHIShaderBytecode m_HiZVisualizePixelShader;
-        RHI::RHISampler m_HiZSampler;
-        RHI::RHIDescriptorPool m_HiZDescriptorPool;
-        std::array<nri::DescriptorSet*, RHI::RHIViewTargets::MaxHiZLevels> m_HiZTextureSets{};
-        std::array<nri::DescriptorSet*, RHI::RHIViewTargets::MaxHiZLevels> m_HiZStorageSets{};
-        nri::DescriptorSet* m_HiZVisualizeTextureSet = nullptr;
-
-        // Dynamic six-face reflection cubemap orientation & session resources
-        RHI::RHIPipelineLayout m_CaptureOrientationPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_CaptureOrientationPipeline;
-        RHI::RHIShaderBytecode m_CaptureOrientationComputeShader;
-        RHI::RHIDescriptorPool m_CaptureOrientationDescriptorPool;
-        nri::DescriptorSet* m_CaptureOrientationTextureSet = nullptr;
-        nri::DescriptorSet* m_CaptureOrientationStorageSet = nullptr;
+        // Dynamic six-face reflection cubemap capture session target resources
         std::unique_ptr<Passes::ReflectionCaptureTargets> m_CaptureTargets;
 
         // Dynamic reflection cubemap downsample & GGX roughness prefilter resources (M15-U5-C)
@@ -1128,16 +866,7 @@ namespace Axle {
         bool m_CaptureInProgress = false;
         std::vector<RHI::RHIResourceHandle> m_DynamicCaptureTextures;
 
-        // Planar Reflection Resolve & Transactional Capture Cache Resources (M15-U5-46)
-        RHI::RHIPipelineLayout m_PlanarApplyPipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_PlanarApplyPipelineSDR;
-        RHI::RHIResourceRef<nri::Pipeline> m_PlanarApplyPipelineHDR;
-        RHI::RHIShaderBytecode m_PlanarApplyVertexShader;
-        RHI::RHIShaderBytecode m_PlanarApplyPixelShader;
-        RHI::RHIShaderBytecode m_PlanarCopyPixelShader;
-        RHI::RHISampler m_PlanarSampler;
-        RHI::RHIDescriptorPool m_PlanarDescriptorPool;
-        nri::DescriptorSet* m_PlanarApplyDescriptorSet = nullptr;
+        // Planar Reflection Cache Structures (pass-local resolve state moved to PlanarReflectionPass, M15-U5-46)
 
         struct PublishedPlanarEntry {
             std::string ReflectorKey;

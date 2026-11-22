@@ -167,7 +167,7 @@ bool RunM15OcclusionContractUnitTests() {
         const auto compute = passesSource.find("addPass(\"GTAOPreLighting\"");
         const auto color = passesSource.find("addPass(\"OpaqueAndSky\"");
         RENDER_CHECK(prepass != std::string::npos && compute != std::string::npos && color != std::string::npos &&
-                     prepass < compute && compute < color && passesSource.find("GTAOPass::RecordPreLighting(*this") != std::string::npos,
+                     prepass < compute && compute < color && passesSource.find("m_GTAOPass->RecordPreLighting(") != std::string::npos,
             "M15-U4-03.1: production graph runs depth/normal prepass and GTAO compute before forward color");
         RENDER_CHECK(fwdSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
                      matSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&

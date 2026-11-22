@@ -1,18 +1,320 @@
 #include "ScreenSpaceReflectionPass.hpp"
-#include "HiZGenerationPass.hpp"
-#include "../RHISceneRendererPasses.hpp"
+#include <Axle/PerspectiveCamera.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/SceneRenderSettings.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
+#include <Axle/RHI/RHITransform.hpp>
 #include <algorithm>
 
 namespace Axle::Passes {
-    void ScreenSpaceReflectionPass::Declare(RenderGraph& graph, const ScreenSpaceReflectionResources& r) {
+    using namespace RHI;
+
+    bool ScreenSpaceReflectionPass::Init(RHIDevice& device) {
+        Shutdown();
+        if (!CompileShaders(device) || !CreatePipelineLayouts() || !CreatePipelines()) {
+            Shutdown();
+            return false;
+        }
+        if (!m_Sampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge))) {
+            AXLE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Trilinear Clamp Sampler.");
+            Shutdown();
+            return false;
+        }
+        RHIDescriptorPoolDesc ssrPoolDesc;
+        ssrPoolDesc.MaxDescriptorSets = 28;
+        ssrPoolDesc.MaxTextures = 80;
+        ssrPoolDesc.MaxSamplers = 24;
+        ssrPoolDesc.MaxStorageTextures = 24;
+        ssrPoolDesc.MaxConstantBuffers = 16;
+        if (!m_DescriptorPool.Init(ssrPoolDesc)) {
+            AXLE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Descriptor Pool.");
+            Shutdown();
+            return false;
+        }
+        m_ComputeTextureSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 0);
+        m_ComputeStorageSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 1);
+        m_ApplyDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
+        if (!m_ComputeTextureSet || !m_ComputeStorageSet || !m_ApplyDescriptorSet) {
+            Shutdown();
+            return false;
+        }
+        for (uint32_t level = 0; level < m_DownsampleTextureSets.size(); ++level) {
+            m_DownsampleTextureSets[level] = m_DescriptorPool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 0);
+            m_DownsampleStorageSets[level] = m_DescriptorPool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 1);
+            if (!m_DownsampleTextureSets[level] || !m_DownsampleStorageSets[level] ||
+                !m_DescriptorPool.UpdateSampler(m_DownsampleTextureSets[level], 1, 0, m_Sampler.GetNative())) {
+                Shutdown();
+                return false;
+            }
+        }
+        if (!m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 3, 0, m_Sampler.GetNative()) ||
+            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 9, 0, m_Sampler.GetNative())) {
+            Shutdown();
+            return false;
+        }
+        m_Initialized = true;
+        return true;
+    }
+
+    void ScreenSpaceReflectionPass::Shutdown() {
+        m_Frame.reset();
+        m_StandaloneOps.Reset();
+        m_ComputePipeline = nullptr;
+        m_DownsamplePipeline = nullptr;
+        m_ApplyPipelineSDR = nullptr;
+        m_ApplyPipelineHDR = nullptr;
+        m_ComputePipelineLayout.Shutdown();
+        m_DownsamplePipelineLayout.Shutdown();
+        m_ApplyPipelineLayout.Shutdown();
+        m_ComputeTextureSet = nullptr;
+        m_ComputeStorageSet = nullptr;
+        m_DownsampleTextureSets.fill(nullptr);
+        m_DownsampleStorageSets.fill(nullptr);
+        m_ApplyDescriptorSet = nullptr;
+        m_DescriptorPool.Shutdown();
+        m_Sampler.Shutdown();
+        m_ComputeShader = {};
+        m_DownsampleShader = {};
+        m_ApplyVertexShader = {};
+        m_ApplyPixelShader = {};
+        m_Initialized = false;
+    }
+
+    bool ScreenSpaceReflectionPass::CompileShaders(const RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string shaderSource;
+        if (!LoadSceneShaderSource("SSR.hlsl", shaderPath, shaderSource, "ScreenSpaceReflectionPass")) return false;
+        return CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSMain", RHIShaderStage::Compute,
+                   m_ComputeShader, "SSRPass CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "DownsampleColorCS", RHIShaderStage::Compute,
+                   m_DownsampleShader, "SSRPass Downsample CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex,
+                   m_ApplyVertexShader, "SSRPass VS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment,
+                   m_ApplyPixelShader, "SSRPass PS");
+    }
+
+    bool ScreenSpaceReflectionPass::CreatePipelineLayouts() {
+        nri::RootDescriptorDesc compRootDesc{};
+        compRootDesc.registerIndex = 0;
+        compRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        compRootDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+        nri::DescriptorRangeDesc compTexRanges[4]{};
+        compTexRanges[0].baseRegisterIndex = 0;
+        compTexRanges[0].descriptorNum = 8;
+        compTexRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        compTexRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compTexRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        compTexRanges[1].baseRegisterIndex = 8;
+        compTexRanges[1].descriptorNum = 1;
+        compTexRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
+        compTexRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compTexRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        compTexRanges[2].baseRegisterIndex = 9;
+        compTexRanges[2].descriptorNum = 1;
+        compTexRanges[2].descriptorType = nri::DescriptorType::TEXTURE;
+        compTexRanges[2].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compTexRanges[2].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        compTexRanges[3].baseRegisterIndex = 0;
+        compTexRanges[3].descriptorNum = 1;
+        compTexRanges[3].descriptorType = nri::DescriptorType::SAMPLER;
+        compTexRanges[3].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compTexRanges[3].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorRangeDesc compStorageRanges[1]{};
+        compStorageRanges[0].baseRegisterIndex = 0;
+        compStorageRanges[0].descriptorNum = 1;
+        compStorageRanges[0].descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        compStorageRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compStorageRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc compDescSets[2]{};
+        compDescSets[0].registerSpace = 1;
+        compDescSets[0].ranges = compTexRanges;
+        compDescSets[0].rangeNum = 4;
+        compDescSets[1].registerSpace = 2;
+        compDescSets[1].ranges = compStorageRanges;
+        compDescSets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc compLayoutDesc{};
+        compLayoutDesc.rootRegisterSpace = 0;
+        compLayoutDesc.rootDescriptors = &compRootDesc;
+        compLayoutDesc.rootDescriptorNum = 1;
+        compLayoutDesc.descriptorSets = compDescSets;
+        compLayoutDesc.descriptorSetNum = 2;
+        compLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        if (!m_ComputePipelineLayout.Init(compLayoutDesc)) return false;
+
+        nri::DescriptorRangeDesc dsTexRanges[2]{};
+        dsTexRanges[0].baseRegisterIndex = 0;
+        dsTexRanges[0].descriptorNum = 1;
+        dsTexRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        dsTexRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        dsTexRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        dsTexRanges[1].baseRegisterIndex = 0;
+        dsTexRanges[1].descriptorNum = 1;
+        dsTexRanges[1].descriptorType = nri::DescriptorType::SAMPLER;
+        dsTexRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        dsTexRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorRangeDesc dsStorageRange{};
+        dsStorageRange.baseRegisterIndex = 0;
+        dsStorageRange.descriptorNum = 1;
+        dsStorageRange.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        dsStorageRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        dsStorageRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc dsSets[2]{};
+        dsSets[0].registerSpace = 1;
+        dsSets[0].ranges = dsTexRanges;
+        dsSets[0].rangeNum = 2;
+        dsSets[1].registerSpace = 2;
+        dsSets[1].ranges = &dsStorageRange;
+        dsSets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc dsLayoutDesc{};
+        dsLayoutDesc.rootRegisterSpace = 0;
+        dsLayoutDesc.rootDescriptors = &compRootDesc;
+        dsLayoutDesc.rootDescriptorNum = 1;
+        dsLayoutDesc.descriptorSets = dsSets;
+        dsLayoutDesc.descriptorSetNum = 2;
+        dsLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        if (!m_DownsamplePipelineLayout.Init(dsLayoutDesc)) return false;
+
+        // Forward reflection resolve inputs: Depth, SSR hit, SceneColor, EnvSpec, Resp, SSRColor0..3, Sampler.
+        nri::RootDescriptorDesc applyRootDesc{};
+        applyRootDesc.registerIndex = 0;
+        applyRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        applyRootDesc.shaderStages = nri::StageBits::ALL;
+        nri::DescriptorRangeDesc applyRanges[10]{};
+        for (uint32_t i = 0; i < 10; ++i) {
+            applyRanges[i].baseRegisterIndex = i < 9 ? i : 0;
+            applyRanges[i].descriptorNum = 1;
+            applyRanges[i].descriptorType = i < 9 ? nri::DescriptorType::TEXTURE : nri::DescriptorType::SAMPLER;
+            applyRanges[i].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        }
+
+        nri::DescriptorSetDesc applyDescSet{};
+        applyDescSet.registerSpace = 1;
+        applyDescSet.ranges = applyRanges;
+        applyDescSet.rangeNum = 10;
+
+        nri::PipelineLayoutDesc applyLayoutDesc{};
+        applyLayoutDesc.rootRegisterSpace = 0;
+        applyLayoutDesc.rootDescriptors = &applyRootDesc;
+        applyLayoutDesc.rootDescriptorNum = 1;
+        applyLayoutDesc.descriptorSets = &applyDescSet;
+        applyLayoutDesc.descriptorSetNum = 1;
+        applyLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        return m_ApplyPipelineLayout.Init(applyLayoutDesc);
+    }
+
+    nri::Pipeline* ScreenSpaceReflectionPass::GetOrCreateApplyPipeline(nri::Format colorFormat) {
+        if (colorFormat == nri::Format::RGBA8_UNORM && m_ApplyPipelineSDR) return m_ApplyPipelineSDR;
+        if (colorFormat == nri::Format::RGBA16_SFLOAT && m_ApplyPipelineHDR) return m_ApplyPipelineHDR;
+        if (!m_ApplyPipelineLayout.IsValid() || !m_ApplyVertexShader.IsValid() || !m_ApplyPixelShader.IsValid()) {
+            return nullptr;
+        }
+        auto gfxDesc = BuildFullscreenGraphicsPipelineDesc(
+            &m_ApplyPipelineLayout, m_ApplyVertexShader, m_ApplyPixelShader, colorFormat);
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
+    bool ScreenSpaceReflectionPass::CreatePipelines() {
+        auto& cache = RHIPipelineCache::Get();
+        RHIComputePipelineDesc compDesc;
+        compDesc.Layout = &m_ComputePipelineLayout;
+        compDesc.ComputeShader = m_ComputeShader;
+        m_ComputePipeline = cache.GetOrCreateComputePipeline(compDesc);
+
+        RHIComputePipelineDesc dsDesc;
+        dsDesc.Layout = &m_DownsamplePipelineLayout;
+        dsDesc.ComputeShader = m_DownsampleShader;
+        m_DownsamplePipeline = cache.GetOrCreateComputePipeline(dsDesc);
+
+        m_ApplyPipelineSDR = GetOrCreateApplyPipeline(nri::Format::RGBA8_UNORM);
+        m_ApplyPipelineHDR = GetOrCreateApplyPipeline(nri::Format::RGBA16_SFLOAT);
+        return m_ComputePipeline != nullptr && m_DownsamplePipeline != nullptr &&
+               m_ApplyPipelineSDR != nullptr && m_ApplyPipelineHDR != nullptr;
+    }
+
+    RenderPassResult ScreenSpaceReflectionPass::Configure(const RenderPassContext& context) {
+        if (!IsInitialized()) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: GPU resources not initialized");
+        }
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return {RenderPassStatus::Disabled, "ScreenSpaceReflectionPass: disabled"};
+        }
+        if (!context.Capabilities.Compute || !context.Capabilities.StorageTextures ||
+            !m_Frame->HiZPass || !m_Frame->HiZPass->IsInitialized()) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: compute/storage/HiZ dependency unavailable");
+        }
+        return {};
+    }
+
+    void ScreenSpaceReflectionPass::Declare(RenderGraph& graph) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) return;
+        Declare(graph, m_Frame->Resources);
+    }
+
+    RenderPassResult ScreenSpaceReflectionPass::Prepare(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: missing frame binding");
+        }
+        m_StandaloneOps.Reset();
+        if (!GetOrCreateApplyPipeline(m_Frame->SceneTargetFormat) ||
+            !PrepareStandaloneUniform(context, m_StandaloneOps, "SSRCompute", sizeof(RHISSRConstants)) ||
+            !PrepareStandaloneUniform(context, m_StandaloneOps, "SSRApply", sizeof(RHISSRConstants))) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare core uniforms");
+        }
+        for (uint32_t i = 0; i < m_Frame->Resources.HiZ.size(); ++i) {
+            if (!PrepareStandaloneUniform(context, m_StandaloneOps, "HiZ" + std::to_string(i), sizeof(RHIHiZConstants))) {
+                return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare HiZ uniform");
+            }
+        }
+        for (uint32_t i = 0; i < m_Frame->Resources.SSRColors.size(); ++i) {
+            if (!PrepareStandaloneUniform(context, m_StandaloneOps, "SSRColor" + std::to_string(i), sizeof(RHIHiZConstants))) {
+                return RenderPassResult::Failed("ScreenSpaceReflectionPass: failed to prepare SSRColor uniform");
+            }
+        }
+        return {};
+    }
+
+    RenderPassResult ScreenSpaceReflectionPass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !m_Frame.has_value() || !m_Frame->Camera || !m_Frame->Settings) {
+            return RenderPassResult::Failed("ScreenSpaceReflectionPass: missing frame inputs");
+        }
+        uint32_t localDispatch = 0;
+        uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
+        const ScreenSpaceReflectionRecordInputs inputs{
+            *m_Frame->Camera, *m_Frame->Settings, m_Frame->Targets, m_Frame->ProjectionZO,
+            m_Frame->SceneTarget, m_Frame->SceneDepthTarget, m_Frame->SceneTargetRTV,
+            m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height, dispatchRef,
+            m_Frame->HiZPass, m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal,
+            m_Frame->StorageTarget,
+            m_Frame->ActiveReflectionProbe.has_value() ? &(*m_Frame->ActiveReflectionProbe) : nullptr};
+        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
+        return Record(*context.Commands, inputs, ops)
+            ? RenderPassResult{}
+            : RenderPassResult::Failed("ScreenSpaceReflectionPass: recording failed");
+    }
+
+    void ScreenSpaceReflectionPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_StandaloneOps.Reset();
+        m_Frame.reset();
+    }
+
+    void ScreenSpaceReflectionPass::Declare(RenderGraph& graph, const ScreenSpaceReflectionResources& r) const {
         using Layout = RHI::RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
         graph.AddPass("SSRCopy", {{r.SceneColor, Layout::CopySource}, {r.Input, Layout::CopyDest, Access::Write},
             {r.SceneDepth, Layout::CopySource}, {r.Depth, Layout::CopyDest, Access::Write}});
-        HiZGenerationPass::Declare(graph, {r.Depth, r.HiZ});
+        HiZGenerationPass::DeclareHierarchy(graph, {r.Depth, r.HiZ});
         for (uint32_t level = 0; level < r.SSRColors.size(); ++level) {
             graph.AddPass("SSRColor" + std::to_string(level), {
                 {level == 0 ? r.Input : r.SSRColors[level - 1], Layout::ShaderResource},
@@ -35,24 +337,24 @@ namespace Axle::Passes {
         graph.AddPass("SSRApply", std::move(applyUses));
     }
 
-    bool ScreenSpaceReflectionPass::Record(RHISceneRenderer& renderer,
+    bool ScreenSpaceReflectionPass::Record(RHICommandBuffer& commands,
                                            const ScreenSpaceReflectionRecordInputs& i,
                                            const PassRecordOps& ops) {
-        auto& commands = renderer.Commands();
-        auto* color = renderer.m_OpaqueSceneColor;
-        auto* depth = renderer.m_OpaqueSceneDepth;
-        auto* storage = renderer.m_ScreenStorageTarget;
-        if (!color || !depth || !storage || !color->IsValid() || !depth->IsValid() ||
-            !storage->IsValid() || !i.SceneTarget || !i.SceneDepthTarget || !i.SceneTargetRTV ||
-            !i.Targets || !renderer.m_SSRDownsamplePipeline) return false;
+        auto* color = i.OpaqueColor;
+        auto* depth = i.OpaqueDepth;
+        auto* storage = i.StorageTarget;
+        if (!IsInitialized() || !i.HiZPass || !color || !depth || !storage ||
+            !color->IsValid() || !depth->IsValid() || !storage->IsValid() ||
+            !i.SceneTarget || !i.SceneDepthTarget || !i.SceneTargetRTV || !i.Targets) {
+            return false;
+        }
 
         if (!ops.BeginPass("SSRCopy")) return false;
         commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
-        if (!HiZGenerationPass::Record(renderer, i.Targets, ops, i.DispatchCount)) return false;
+        if (!i.HiZPass->Record(commands, {depth, i.Targets, i.DispatchCount}, ops)) return false;
 
-        auto& pool = renderer.m_SSRDescriptorPool;
-        for (uint32_t level = 0; level < renderer.m_SSRDownsampleTextureSets.size(); ++level) {
+        for (uint32_t level = 0; level < m_DownsampleTextureSets.size(); ++level) {
             if (!ops.BeginPass("SSRColor" + std::to_string(level))) return false;
             auto* source = level == 0 ? color : i.Targets->GetSSRColor(level - 1);
             auto* destination = i.Targets->GetSSRColor(level);
@@ -68,18 +370,22 @@ namespace Axle::Passes {
                 1.0f / static_cast<float>(destination->GetHeight()));
             dsConstants.Params = glm::vec4(static_cast<float>(level), 0.0f, 0.0f, 0.0f);
             if (!ops.Uniform().UpdateData(&dsConstants, sizeof(dsConstants))) return false;
-            auto* texSet = renderer.m_SSRDownsampleTextureSets[level];
-            auto* stSet = renderer.m_SSRDownsampleStorageSets[level];
+            auto* texSet = m_DownsampleTextureSets[level];
+            auto* stSet = m_DownsampleStorageSets[level];
             if (!texSet || !stSet ||
-                !pool.UpdateTexture(texSet, 0, 0, source->GetSRV()) ||
-                !pool.UpdateSampler(texSet, 1, 0, renderer.m_SSRSampler.GetNative()) ||
-                !pool.UpdateStorageTexture(stSet, 0, 0, destination->GetUAV())) return false;
-            commands.SetPipeline(renderer.m_SSRDownsamplePipeline);
-            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_SSRDownsamplePipelineLayout);
+                !m_DescriptorPool.UpdateTexture(texSet, 0, 0, source->GetSRV()) ||
+                !m_DescriptorPool.UpdateSampler(texSet, 1, 0, m_Sampler.GetNative()) ||
+                !m_DescriptorPool.UpdateStorageTexture(stSet, 0, 0, destination->GetUAV())) {
+                return false;
+            }
+            commands.SetPipeline(m_DownsamplePipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_DownsamplePipelineLayout);
             commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            pool.Bind(commands.GetNative());
+            m_DescriptorPool.Bind(commands.GetNative());
             if (!ops.BindDescriptor(0, texSet, nri::BindPoint::COMPUTE) ||
-                !ops.BindDescriptor(1, stSet, nri::BindPoint::COMPUTE)) return false;
+                !ops.BindDescriptor(1, stSet, nri::BindPoint::COMPUTE)) {
+                return false;
+            }
             commands.Dispatch((destination->GetWidth() + 7) / 8, (destination->GetHeight() + 7) / 8, 1);
             ++i.DispatchCount;
         }
@@ -99,8 +405,8 @@ namespace Axle::Passes {
         const uint32_t maxUsefulHiZMip = std::max(1u, std::min(i.Targets->GetHiZUsefulLevelCount(), 8u)) - 1u;
         constants.SSRExtra = glm::vec4(static_cast<float>(maxUsefulHiZMip),
             SSRRaymarchContract::MaxConeRadiusPixels, 0.0f, 0.0f);
-        if (renderer.m_HasActiveReflectionProbe) {
-            const auto& probe = renderer.m_ActiveReflectionProbe;
+        if (i.ActiveReflectionProbe) {
+            const auto& probe = *i.ActiveReflectionProbe;
             constants.ProbeBoxMin = glm::vec4(probe.Position - probe.BoxExtents * 0.5f,
                 probe.ParallaxCorrected ? 1.0f : 0.0f);
             constants.ProbeBoxMax = glm::vec4(probe.Position + probe.BoxExtents * 0.5f, probe.Intensity);
@@ -115,20 +421,26 @@ namespace Axle::Passes {
         for (uint32_t level = 0; level < 8; ++level) {
             auto* hiz = i.Targets->GetHiZ(level);
             if (!hiz || !hiz->IsValid() ||
-                !pool.UpdateTexture(renderer.m_SSRComputeTextureSet, 0, level, hiz->GetSRV())) return false;
+                !m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 0, level, hiz->GetSRV())) {
+                return false;
+            }
         }
-        nri::Descriptor* normalSRV = renderer.m_OpaqueSceneNormal && renderer.m_OpaqueSceneNormal->IsValid()
-            ? renderer.m_OpaqueSceneNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-        if (!pool.UpdateTexture(renderer.m_SSRComputeTextureSet, 1, 0, normalSRV) ||
-            !pool.UpdateTexture(renderer.m_SSRComputeTextureSet, 2, 0, color->GetSRV()) ||
-            !pool.UpdateSampler(renderer.m_SSRComputeTextureSet, 3, 0, renderer.m_SSRSampler.GetNative()) ||
-            !pool.UpdateStorageTexture(renderer.m_SSRComputeStorageSet, 0, 0, storage->GetUAV())) return false;
-        commands.SetPipeline(renderer.m_SSRComputePipeline);
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_SSRComputePipelineLayout);
+        nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid()
+            ? i.OpaqueNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+        if (!m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 1, 0, normalSRV) ||
+            !m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 2, 0, color->GetSRV()) ||
+            !m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 3, 0, m_Sampler.GetNative()) ||
+            !m_DescriptorPool.UpdateStorageTexture(m_ComputeStorageSet, 0, 0, storage->GetUAV())) {
+            return false;
+        }
+        commands.SetPipeline(m_ComputePipeline);
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputePipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        pool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_SSRComputeTextureSet, nri::BindPoint::COMPUTE) ||
-            !ops.BindDescriptor(1, renderer.m_SSRComputeStorageSet, nri::BindPoint::COMPUTE)) return false;
+        m_DescriptorPool.Bind(commands.GetNative());
+        if (!ops.BindDescriptor(0, m_ComputeTextureSet, nri::BindPoint::COMPUTE) ||
+            !ops.BindDescriptor(1, m_ComputeStorageSet, nri::BindPoint::COMPUTE)) {
+            return false;
+        }
         commands.Dispatch((i.Width + 7) / 8, (i.Height + 7) / 8, 1);
         ++i.DispatchCount;
 
@@ -136,19 +448,22 @@ namespace Axle::Passes {
         auto* response = i.Targets->Get(RHI::RHIViewTarget::ReflectionResponse);
         if (!environment || !response) return false;
         if (!ops.BeginPass("SSRApply") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateTexture(renderer.m_SSRApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_SSRApplyDescriptorSet, 1, 0, storage->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_SSRApplyDescriptorSet, 2, 0, color->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_SSRApplyDescriptorSet, 3, 0, environment->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_SSRApplyDescriptorSet, 4, 0, response->GetSRV())) return false;
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 1, 0, storage->GetSRV()) ||
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 2, 0, color->GetSRV()) ||
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 3, 0, environment->GetSRV()) ||
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 4, 0, response->GetSRV())) {
+            return false;
+        }
         for (uint32_t level = 0; level < SSRRaymarchContract::ColorPyramidLevels; ++level) {
             auto* ssrColor = i.Targets->GetSSRColor(level);
             if (!ssrColor || !ssrColor->IsValid() ||
-                !pool.UpdateTexture(renderer.m_SSRApplyDescriptorSet, 5 + level, 0, ssrColor->GetSRV())) return false;
+                !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 5 + level, 0, ssrColor->GetSRV())) {
+                return false;
+            }
         }
-        if (!pool.UpdateSampler(renderer.m_SSRApplyDescriptorSet, 9, 0, renderer.m_SSRSampler.GetNative())) return false;
-        nri::Pipeline* applyPipeline = i.SceneTargetFormat == nri::Format::RGBA16_SFLOAT && renderer.m_SSRApplyPipelineHDR
-            ? renderer.m_SSRApplyPipelineHDR : renderer.m_SSRApplyPipelineSDR;
+        if (!m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 9, 0, m_Sampler.GetNative())) return false;
+        nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
         if (!applyPipeline) return false;
         nri::AttachmentDesc attachment{};
         attachment.descriptor = i.SceneTargetRTV;
@@ -162,10 +477,13 @@ namespace Axle::Passes {
         commands.SetViewport({0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f});
         commands.SetScissor({0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height)});
         commands.SetPipeline(applyPipeline);
-        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, renderer.m_SSRApplyPipelineLayout);
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-        pool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_SSRApplyDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+        m_DescriptorPool.Bind(commands.GetNative());
+        if (!ops.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            ops.EndRendering();
+            return false;
+        }
         commands.Draw(3, 1, 0, 0);
         ops.EndRendering();
         return commands.IsRecording();

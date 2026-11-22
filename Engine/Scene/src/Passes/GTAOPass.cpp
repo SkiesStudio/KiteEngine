@@ -1,10 +1,15 @@
 #include "GTAOPass.hpp"
-#include "../RHISceneRendererPasses.hpp"
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Axle/PerspectiveCamera.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/RenderWorld.hpp>
+#include <Axle/SceneRenderSettings.hpp>
+#include <Axle/RHI/RHIMaterial.hpp>
+#include <Axle/RHI/RHITransform.hpp>
 #include <algorithm>
 
 namespace Axle::Passes {
+    using namespace RHI;
+
     namespace {
         RHIGTAOConstants BuildConstants(const GTAORecordInputs& i) {
             RHIGTAOConstants constants{};
@@ -40,7 +45,284 @@ namespace Axle::Passes {
         }
     }
 
-    void GTAOPass::DeclarePreLighting(RenderGraph& graph, const GTAOResources& r) {
+    bool GTAOPass::Init(RHIDevice& device) {
+        Shutdown();
+        if (!CompileShaders(device) || !CreatePipelineLayouts() || !CreatePipelines()) {
+            Shutdown();
+            return false;
+        }
+        if (!m_Sampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
+            AXLE_CORE_WARN("GTAOPass: Failed to initialize Linear Clamp Sampler.");
+            Shutdown();
+            return false;
+        }
+        RHIDescriptorPoolDesc gtaoPoolDesc;
+        gtaoPoolDesc.MaxDescriptorSets = 16;
+        gtaoPoolDesc.MaxTextures = 64;
+        gtaoPoolDesc.MaxSamplers = 16;
+        gtaoPoolDesc.MaxStorageTextures = 16;
+        gtaoPoolDesc.MaxConstantBuffers = 16;
+        if (!m_DescriptorPool.Init(gtaoPoolDesc)) {
+            AXLE_CORE_WARN("GTAOPass: Failed to initialize Descriptor Pool.");
+            Shutdown();
+            return false;
+        }
+        m_ComputeTextureSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 0);
+        m_ComputeStorageSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 1);
+        m_UpsampleTextureSet = m_DescriptorPool.AllocateDescriptorSet(m_UpsamplePipelineLayout, 0);
+        m_UpsampleStorageSet = m_DescriptorPool.AllocateDescriptorSet(m_UpsamplePipelineLayout, 1);
+        m_ApplyDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
+        if (!m_ComputeTextureSet || !m_ComputeStorageSet ||
+            !m_UpsampleTextureSet || !m_UpsampleStorageSet || !m_ApplyDescriptorSet) {
+            Shutdown();
+            return false;
+        }
+        if (!m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 2, 0, m_Sampler.GetNative()) ||
+            !m_DescriptorPool.UpdateSampler(m_UpsampleTextureSet, 3, 0, m_Sampler.GetNative()) ||
+            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 3, 0, m_Sampler.GetNative())) {
+            Shutdown();
+            return false;
+        }
+        m_Initialized = true;
+        return true;
+    }
+
+    void GTAOPass::Shutdown() {
+        m_Frame.reset();
+        m_StandaloneOps.Reset();
+        m_ComputePipeline = nullptr;
+        m_UpsamplePipeline = nullptr;
+        m_ApplyPipelineSDR = nullptr;
+        m_ApplyPipelineHDR = nullptr;
+        m_ComputePipelineLayout.Shutdown();
+        m_UpsamplePipelineLayout.Shutdown();
+        m_ApplyPipelineLayout.Shutdown();
+        m_ComputeTextureSet = nullptr;
+        m_ComputeStorageSet = nullptr;
+        m_UpsampleTextureSet = nullptr;
+        m_UpsampleStorageSet = nullptr;
+        m_ApplyDescriptorSet = nullptr;
+        m_DescriptorPool.Shutdown();
+        m_Sampler.Shutdown();
+        m_ComputeShader = {};
+        m_UpsampleShader = {};
+        m_ApplyVertexShader = {};
+        m_ApplyPixelShader = {};
+        m_Initialized = false;
+    }
+
+    bool GTAOPass::CompileShaders(const RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string shaderSource;
+        if (!LoadSceneShaderSource("GTAO.hlsl", shaderPath, shaderSource, "GTAOPass")) return false;
+        return CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSMain", RHIShaderStage::Compute,
+                   m_ComputeShader, "GTAOPass CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "CSUpsample", RHIShaderStage::Compute,
+                   m_UpsampleShader, "GTAOPass Upsample CS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex,
+                   m_ApplyVertexShader, "GTAOPass VS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment,
+                   m_ApplyPixelShader, "GTAOPass PS");
+    }
+
+    bool GTAOPass::CreatePipelineLayouts() {
+        nri::RootDescriptorDesc compRootDesc{};
+        compRootDesc.registerIndex = 0;
+        compRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        compRootDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+        nri::DescriptorRangeDesc compTexRanges[3]{};
+        compTexRanges[0].baseRegisterIndex = 0;
+        compTexRanges[0].descriptorNum = 1;
+        compTexRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        compTexRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compTexRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        compTexRanges[1].baseRegisterIndex = 1;
+        compTexRanges[1].descriptorNum = 1;
+        compTexRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
+        compTexRanges[1].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compTexRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        compTexRanges[2].baseRegisterIndex = 0;
+        compTexRanges[2].descriptorNum = 1;
+        compTexRanges[2].descriptorType = nri::DescriptorType::SAMPLER;
+        compTexRanges[2].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compTexRanges[2].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorRangeDesc compStorageRanges[1]{};
+        compStorageRanges[0].baseRegisterIndex = 0;
+        compStorageRanges[0].descriptorNum = 1;
+        compStorageRanges[0].descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+        compStorageRanges[0].shaderStages = nri::StageBits::COMPUTE_SHADER;
+        compStorageRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc compDescSets[2]{};
+        compDescSets[0].registerSpace = 1;
+        compDescSets[0].ranges = compTexRanges;
+        compDescSets[0].rangeNum = 3;
+        compDescSets[1].registerSpace = 2;
+        compDescSets[1].ranges = compStorageRanges;
+        compDescSets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc compLayoutDesc{};
+        compLayoutDesc.rootRegisterSpace = 0;
+        compLayoutDesc.rootDescriptors = &compRootDesc;
+        compLayoutDesc.rootDescriptorNum = 1;
+        compLayoutDesc.descriptorSets = compDescSets;
+        compLayoutDesc.descriptorSetNum = 2;
+        compLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        if (!m_ComputePipelineLayout.Init(compLayoutDesc)) return false;
+
+        nri::DescriptorRangeDesc upsampleTexRanges[4]{};
+        for (uint32_t idx = 0; idx < 4; ++idx) {
+            upsampleTexRanges[idx].baseRegisterIndex = idx < 3 ? idx : 0;
+            upsampleTexRanges[idx].descriptorNum = 1;
+            upsampleTexRanges[idx].descriptorType = idx < 3 ? nri::DescriptorType::TEXTURE : nri::DescriptorType::SAMPLER;
+            upsampleTexRanges[idx].shaderStages = nri::StageBits::COMPUTE_SHADER;
+            upsampleTexRanges[idx].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        }
+        nri::DescriptorSetDesc upsampleDescSets[2]{};
+        upsampleDescSets[0].registerSpace = 1;
+        upsampleDescSets[0].ranges = upsampleTexRanges;
+        upsampleDescSets[0].rangeNum = 4;
+        upsampleDescSets[1].registerSpace = 2;
+        upsampleDescSets[1].ranges = compStorageRanges;
+        upsampleDescSets[1].rangeNum = 1;
+
+        nri::PipelineLayoutDesc upsampleLayoutDesc{};
+        upsampleLayoutDesc.rootRegisterSpace = 0;
+        upsampleLayoutDesc.rootDescriptors = &compRootDesc;
+        upsampleLayoutDesc.rootDescriptorNum = 1;
+        upsampleLayoutDesc.descriptorSets = upsampleDescSets;
+        upsampleLayoutDesc.descriptorSetNum = 2;
+        upsampleLayoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+        if (!m_UpsamplePipelineLayout.Init(upsampleLayoutDesc)) return false;
+
+        nri::RootDescriptorDesc applyRootDesc{};
+        applyRootDesc.registerIndex = 0;
+        applyRootDesc.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        applyRootDesc.shaderStages = nri::StageBits::ALL;
+
+        nri::DescriptorRangeDesc applyRanges[4]{};
+        for (uint32_t idx = 0; idx < 4; ++idx) {
+            applyRanges[idx].baseRegisterIndex = idx < 3 ? idx : 0;
+            applyRanges[idx].descriptorNum = 1;
+            applyRanges[idx].descriptorType = idx < 3 ? nri::DescriptorType::TEXTURE : nri::DescriptorType::SAMPLER;
+            applyRanges[idx].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+            applyRanges[idx].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        }
+
+        nri::DescriptorSetDesc applyDescSet{};
+        applyDescSet.registerSpace = 1;
+        applyDescSet.ranges = applyRanges;
+        applyDescSet.rangeNum = 4;
+
+        nri::PipelineLayoutDesc applyLayoutDesc{};
+        applyLayoutDesc.rootRegisterSpace = 0;
+        applyLayoutDesc.rootDescriptors = &applyRootDesc;
+        applyLayoutDesc.rootDescriptorNum = 1;
+        applyLayoutDesc.descriptorSets = &applyDescSet;
+        applyLayoutDesc.descriptorSetNum = 1;
+        applyLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        return m_ApplyPipelineLayout.Init(applyLayoutDesc);
+    }
+
+    nri::Pipeline* GTAOPass::GetOrCreateApplyPipeline(nri::Format colorFormat) {
+        if (colorFormat == nri::Format::RGBA8_UNORM && m_ApplyPipelineSDR) return m_ApplyPipelineSDR;
+        if (colorFormat == nri::Format::RGBA16_SFLOAT && m_ApplyPipelineHDR) return m_ApplyPipelineHDR;
+        if (!m_ApplyPipelineLayout.IsValid() || !m_ApplyVertexShader.IsValid() || !m_ApplyPixelShader.IsValid()) {
+            return nullptr;
+        }
+        auto gfxDesc = BuildFullscreenGraphicsPipelineDesc(
+            &m_ApplyPipelineLayout, m_ApplyVertexShader, m_ApplyPixelShader, colorFormat);
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
+    bool GTAOPass::CreatePipelines() {
+        auto& cache = RHIPipelineCache::Get();
+        RHIComputePipelineDesc compDesc;
+        compDesc.Layout = &m_ComputePipelineLayout;
+        compDesc.ComputeShader = m_ComputeShader;
+        m_ComputePipeline = cache.GetOrCreateComputePipeline(compDesc);
+
+        RHIComputePipelineDesc upsampleDesc;
+        upsampleDesc.Layout = &m_UpsamplePipelineLayout;
+        upsampleDesc.ComputeShader = m_UpsampleShader;
+        m_UpsamplePipeline = cache.GetOrCreateComputePipeline(upsampleDesc);
+
+        m_ApplyPipelineSDR = GetOrCreateApplyPipeline(nri::Format::RGBA8_UNORM);
+        m_ApplyPipelineHDR = GetOrCreateApplyPipeline(nri::Format::RGBA16_SFLOAT);
+        return m_ComputePipeline != nullptr && m_UpsamplePipeline != nullptr &&
+               m_ApplyPipelineSDR != nullptr && m_ApplyPipelineHDR != nullptr;
+    }
+
+    RenderPassResult GTAOPass::Configure(const RenderPassContext& context) {
+        if (!IsInitialized()) {
+            return RenderPassResult::Failed("GTAOPass: GPU resources not initialized");
+        }
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return {RenderPassStatus::Disabled, "GTAOPass: disabled"};
+        }
+        if (!context.Capabilities.Compute || !context.Capabilities.StorageTextures) {
+            return RenderPassResult::Failed("GTAOPass: compute/storage capability unavailable");
+        }
+        return {};
+    }
+
+    void GTAOPass::Declare(RenderGraph& graph) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) return;
+        if (m_Frame->PreLightingOnly) DeclarePreLighting(graph, m_Frame->Resources);
+        else Declare(graph, m_Frame->Resources);
+    }
+
+    RenderPassResult GTAOPass::Prepare(const RenderPassContext& context) {
+        if (!m_Frame.has_value() || !m_Frame->Enabled) {
+            return RenderPassResult::Failed("GTAOPass: missing frame binding");
+        }
+        m_StandaloneOps.Reset();
+        if (!PrepareStandaloneUniform(context, m_StandaloneOps, "GTAOCompute", sizeof(RHIGTAOConstants))) {
+            return RenderPassResult::Failed("GTAOPass: failed to prepare compute uniform");
+        }
+        if (m_Frame->PreLightingOnly) {
+            if (!PrepareStandaloneUniform(context, m_StandaloneOps, "GTAOUpsample", sizeof(RHIGTAOConstants))) {
+                return RenderPassResult::Failed("GTAOPass: failed to prepare upsample uniform");
+            }
+        } else {
+            if (!GetOrCreateApplyPipeline(m_Frame->SceneTargetFormat) ||
+                !PrepareStandaloneUniform(context, m_StandaloneOps, "GTAOApply", sizeof(RHIGTAOConstants))) {
+                return RenderPassResult::Failed("GTAOPass: failed to prepare apply uniform");
+            }
+        }
+        return {};
+    }
+
+    RenderPassResult GTAOPass::Record(const RenderPassContext& context) {
+        if (!context.Commands || !m_Frame.has_value() || !m_Frame->World ||
+            !m_Frame->Camera || !m_Frame->Settings) {
+            return RenderPassResult::Failed("GTAOPass: missing frame inputs");
+        }
+        uint32_t localDispatch = 0;
+        uint32_t& dispatchRef = m_Frame->DispatchCount ? *m_Frame->DispatchCount : localDispatch;
+        const GTAORecordInputs inputs{
+            *m_Frame->World, *m_Frame->Camera, *m_Frame->Settings, m_Frame->Targets,
+            m_Frame->ProjectionZO, m_Frame->SceneTarget, m_Frame->SceneDepthTarget,
+            m_Frame->SceneTargetRTV, m_Frame->SceneTargetFormat,
+            m_Frame->Width, m_Frame->Height, dispatchRef,
+            m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal};
+        const PassRecordOps ops = MakeStandalonePassOps(context, m_StandaloneOps);
+        const bool ok = m_Frame->PreLightingOnly
+            ? RecordPreLighting(*context.Commands, inputs, ops)
+            : Record(*context.Commands, inputs, ops);
+        return ok ? RenderPassResult{} : RenderPassResult::Failed("GTAOPass: recording failed");
+    }
+
+    void GTAOPass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_StandaloneOps.Reset();
+        m_Frame.reset();
+    }
+
+    void GTAOPass::DeclarePreLighting(RenderGraph& graph, const GTAOResources& r) const {
         graph.AddPass("GTAOCompute", {
             {r.Depth, RHI::RHIResourceLayout::ShaderResource}, {r.SceneNormal, RHI::RHIResourceLayout::ShaderResource},
             {r.Storage, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write}});
@@ -50,12 +332,13 @@ namespace Axle::Passes {
             {r.ResolvedStorage, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write}});
     }
 
-    bool GTAOPass::RecordPreLighting(RHISceneRenderer& renderer, const GTAORecordInputs& i,
+    bool GTAOPass::RecordPreLighting(RHICommandBuffer& commands,
+                                     const GTAORecordInputs& i,
                                      const PassRecordOps& ops) {
-        return RecordCompute(renderer, i, ops) && RecordUpsample(renderer, i, ops);
+        return RecordCompute(commands, i, ops) && RecordUpsample(commands, i, ops);
     }
 
-    void GTAOPass::Declare(RenderGraph& graph, const GTAOResources& r) {
+    void GTAOPass::Declare(RenderGraph& graph, const GTAOResources& r) const {
         using Layout = RHI::RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
@@ -70,21 +353,24 @@ namespace Axle::Passes {
             {r.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}});
     }
 
-    bool GTAOPass::Record(RHISceneRenderer& renderer, const GTAORecordInputs& i,
+    bool GTAOPass::Record(RHICommandBuffer& commands,
+                          const GTAORecordInputs& i,
                           const PassRecordOps& ops) {
-        auto& commands = renderer.Commands();
-        auto* color = renderer.m_OpaqueSceneColor;
-        auto* depth = renderer.m_OpaqueSceneDepth;
-        auto* target = i.Targets->GetGTAO();
-        if (!color || !depth || !target || !color->IsValid() || !depth->IsValid() || !target->IsValid()) return false;
+        auto* color = i.OpaqueColor;
+        auto* depth = i.OpaqueDepth;
+        auto* target = i.Targets ? i.Targets->GetGTAO() : nullptr;
+        if (!IsInitialized() || !color || !depth || !target || !color->IsValid() || !depth->IsValid() ||
+            !target->IsValid() || !i.SceneTarget || !i.SceneDepthTarget || !i.SceneTargetRTV ||
+            i.Width == 0 || i.Height == 0) {
+            return false;
+        }
 
         if (!ops.BeginPass("GTAOCopy")) return false;
         commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
 
-        if (!RecordCompute(renderer, i, ops)) return false;
+        if (!RecordCompute(commands, i, ops)) return false;
         auto constants = BuildConstants(i);
-        auto& pool = renderer.m_GTAODescriptorPool;
 
         // Reconstruction uses full-resolution scene texels and queries AO
         // dimensions separately. This bounded post-composite remains available
@@ -95,12 +381,13 @@ namespace Axle::Passes {
             1.0f / static_cast<float>(fullWidth), 1.0f / static_cast<float>(fullHeight));
 
         if (!ops.BeginPass("GTAOApply") || !ops.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateTexture(renderer.m_GTAOApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_GTAOApplyDescriptorSet, 1, 0, target->GetSRV()) ||
-            !pool.UpdateTexture(renderer.m_GTAOApplyDescriptorSet, 2, 0, color->GetSRV()) ||
-            !pool.UpdateSampler(renderer.m_GTAOApplyDescriptorSet, 3, 0, renderer.m_GTAOSampler.GetNative())) return false;
-        nri::Pipeline* applyPipeline = i.SceneTargetFormat == nri::Format::RGBA16_SFLOAT && renderer.m_GTAOApplyPipelineHDR
-            ? renderer.m_GTAOApplyPipelineHDR : renderer.m_GTAOApplyPipelineSDR;
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 1, 0, target->GetSRV()) ||
+            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 2, 0, color->GetSRV()) ||
+            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 3, 0, m_Sampler.GetNative())) {
+            return false;
+        }
+        nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
         if (!applyPipeline) return false;
         nri::AttachmentDesc attachment{};
         attachment.descriptor = i.SceneTargetRTV;
@@ -114,55 +401,61 @@ namespace Axle::Passes {
         commands.SetViewport({0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f});
         commands.SetScissor({0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height)});
         commands.SetPipeline(applyPipeline);
-        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, renderer.m_GTAOApplyPipelineLayout);
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-        pool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_GTAOApplyDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+        m_DescriptorPool.Bind(commands.GetNative());
+        if (!ops.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            ops.EndRendering();
+            return false;
+        }
         commands.Draw(3, 1, 0, 0);
         ops.EndRendering();
         return commands.IsRecording();
     }
 
-    bool GTAOPass::RecordCompute(RHISceneRenderer& renderer, const GTAORecordInputs& i,
+    bool GTAOPass::RecordCompute(RHICommandBuffer& commands,
+                                 const GTAORecordInputs& i,
                                  const PassRecordOps& ops) {
-        auto& commands = renderer.Commands();
-        auto* depth = renderer.m_OpaqueSceneDepth;
-        auto* target = i.Targets->GetGTAO();
-        if (!depth || !target || !depth->IsValid() || !target->IsValid()) return false;
+        auto* depth = i.OpaqueDepth;
+        auto* target = i.Targets ? i.Targets->GetGTAO() : nullptr;
+        if (!IsInitialized() || !depth || !target || !depth->IsValid() || !target->IsValid()) return false;
         if (!ops.BeginPass("GTAOCompute")) return false;
         auto constants = BuildConstants(i);
         const uint32_t gtaoWidth = target->GetWidth();
         const uint32_t gtaoHeight = target->GetHeight();
         if (!ops.Uniform().UpdateData(&constants, sizeof(constants))) return false;
 
-        auto& pool = renderer.m_GTAODescriptorPool;
-        if (!pool.UpdateTexture(renderer.m_GTAOComputeTextureSet, 0, 0, depth->GetSRV())) return false;
-        nri::Descriptor* normalSRV = renderer.m_OpaqueSceneNormal && renderer.m_OpaqueSceneNormal->IsValid()
-            ? renderer.m_OpaqueSceneNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-        if (!pool.UpdateTexture(renderer.m_GTAOComputeTextureSet, 1, 0, normalSRV) ||
-            !pool.UpdateSampler(renderer.m_GTAOComputeTextureSet, 2, 0, renderer.m_GTAOSampler.GetNative()) ||
-            !pool.UpdateStorageTexture(renderer.m_GTAOComputeStorageSet, 0, 0, target->GetUAV())) return false;
-        commands.SetPipeline(renderer.m_GTAOComputePipeline);
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_GTAOComputePipelineLayout);
+        if (!m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 0, 0, depth->GetSRV())) return false;
+        nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid()
+            ? i.OpaqueNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+        if (!m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 1, 0, normalSRV) ||
+            !m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 2, 0, m_Sampler.GetNative()) ||
+            !m_DescriptorPool.UpdateStorageTexture(m_ComputeStorageSet, 0, 0, target->GetUAV())) {
+            return false;
+        }
+        commands.SetPipeline(m_ComputePipeline);
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputePipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        pool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_GTAOComputeTextureSet, nri::BindPoint::COMPUTE) ||
-            !ops.BindDescriptor(1, renderer.m_GTAOComputeStorageSet, nri::BindPoint::COMPUTE)) return false;
+        m_DescriptorPool.Bind(commands.GetNative());
+        if (!ops.BindDescriptor(0, m_ComputeTextureSet, nri::BindPoint::COMPUTE) ||
+            !ops.BindDescriptor(1, m_ComputeStorageSet, nri::BindPoint::COMPUTE)) {
+            return false;
+        }
         commands.Dispatch((gtaoWidth + 7) / 8, (gtaoHeight + 7) / 8, 1);
         ++i.DispatchCount;
 
         return commands.IsRecording();
     }
 
-    bool GTAOPass::RecordUpsample(RHISceneRenderer& renderer, const GTAORecordInputs& i,
+    bool GTAOPass::RecordUpsample(RHICommandBuffer& commands,
+                                  const GTAORecordInputs& i,
                                   const PassRecordOps& ops) {
-        auto& commands = renderer.Commands();
-        auto* depth = renderer.m_OpaqueSceneDepth;
-        auto* halfTarget = i.Targets->GetGTAO();
-        auto* resolvedTarget = i.Targets->GetGTAOResolved();
-        if (!depth || !halfTarget || !resolvedTarget ||
+        auto* depth = i.OpaqueDepth;
+        auto* halfTarget = i.Targets ? i.Targets->GetGTAO() : nullptr;
+        auto* resolvedTarget = i.Targets ? i.Targets->GetGTAOResolved() : nullptr;
+        if (!IsInitialized() || !depth || !halfTarget || !resolvedTarget ||
             !depth->IsValid() || !halfTarget->IsValid() || !resolvedTarget->IsValid() ||
-            !renderer.m_GTAOUpsamplePipeline) {
+            !m_UpsamplePipeline) {
             return false;
         }
         if (!ops.BeginPass("GTAOUpsample")) return false;
@@ -173,20 +466,23 @@ namespace Axle::Passes {
             1.0f / static_cast<float>(fullWidth), 1.0f / static_cast<float>(fullHeight));
         if (!ops.Uniform().UpdateData(&constants, sizeof(constants))) return false;
 
-        auto& pool = renderer.m_GTAODescriptorPool;
-        if (!pool.UpdateTexture(renderer.m_GTAOUpsampleTextureSet, 0, 0, depth->GetSRV())) return false;
-        nri::Descriptor* normalSRV = renderer.m_OpaqueSceneNormal && renderer.m_OpaqueSceneNormal->IsValid()
-            ? renderer.m_OpaqueSceneNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-        if (!pool.UpdateTexture(renderer.m_GTAOUpsampleTextureSet, 1, 0, normalSRV) ||
-            !pool.UpdateTexture(renderer.m_GTAOUpsampleTextureSet, 2, 0, halfTarget->GetSRV()) ||
-            !pool.UpdateSampler(renderer.m_GTAOUpsampleTextureSet, 3, 0, renderer.m_GTAOSampler.GetNative()) ||
-            !pool.UpdateStorageTexture(renderer.m_GTAOUpsampleStorageSet, 0, 0, resolvedTarget->GetUAV())) return false;
-        commands.SetPipeline(renderer.m_GTAOUpsamplePipeline);
-        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, renderer.m_GTAOUpsamplePipelineLayout);
+        if (!m_DescriptorPool.UpdateTexture(m_UpsampleTextureSet, 0, 0, depth->GetSRV())) return false;
+        nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid()
+            ? i.OpaqueNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+        if (!m_DescriptorPool.UpdateTexture(m_UpsampleTextureSet, 1, 0, normalSRV) ||
+            !m_DescriptorPool.UpdateTexture(m_UpsampleTextureSet, 2, 0, halfTarget->GetSRV()) ||
+            !m_DescriptorPool.UpdateSampler(m_UpsampleTextureSet, 3, 0, m_Sampler.GetNative()) ||
+            !m_DescriptorPool.UpdateStorageTexture(m_UpsampleStorageSet, 0, 0, resolvedTarget->GetUAV())) {
+            return false;
+        }
+        commands.SetPipeline(m_UpsamplePipeline);
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_UpsamplePipelineLayout);
         commands.SetRootDescriptor(0, ops.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        pool.Bind(commands.GetNative());
-        if (!ops.BindDescriptor(0, renderer.m_GTAOUpsampleTextureSet, nri::BindPoint::COMPUTE) ||
-            !ops.BindDescriptor(1, renderer.m_GTAOUpsampleStorageSet, nri::BindPoint::COMPUTE)) return false;
+        m_DescriptorPool.Bind(commands.GetNative());
+        if (!ops.BindDescriptor(0, m_UpsampleTextureSet, nri::BindPoint::COMPUTE) ||
+            !ops.BindDescriptor(1, m_UpsampleStorageSet, nri::BindPoint::COMPUTE)) {
+            return false;
+        }
         commands.Dispatch((fullWidth + 7) / 8, (fullHeight + 7) / 8, 1);
         ++i.DispatchCount;
 

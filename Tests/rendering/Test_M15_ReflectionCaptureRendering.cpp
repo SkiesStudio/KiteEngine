@@ -3960,6 +3960,7 @@ bool RunM15ReflectionCaptureTests(RHISceneRenderer& renderer, const std::filesys
             liveSettings.EnableSkybox = false;
             liveSettings.EnablePlanarReflections = true;
             liveSettings.EnableShadows = false;
+            RENDER_CHECK(retentionTargets->Configure(retDesc), "U11-A4: restore canonical view targets for liveSettings");
 
             auto renderLiveFrame = [&](bool& ok) {
                 liveScene.UpdateWorldTransforms();

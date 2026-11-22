@@ -150,7 +150,7 @@ namespace Axle {
         const bool useGTAO = (settings.EnableGTAO || settings.EnableContactShadows) && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
             m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() && m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
-            m_GTAOComputePipeline && m_GTAOUpsamplePipeline &&
+            m_GTAOPass && m_GTAOPass->IsInitialized() &&
             viewTargets->GetGTAO() && viewTargets->GetGTAO()->IsValid() && viewTargets->GetGTAO()->GetUAV() != nullptr &&
             viewTargets->GetGTAOResolved() && viewTargets->GetGTAOResolved()->IsValid() && viewTargets->GetGTAOResolved()->GetUAV() != nullptr;
         const auto gtaoDepth = useGTAO ? graph.Import("GTAODepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
@@ -159,7 +159,7 @@ namespace Axle {
 
         const uint32_t hiZLevelCount = viewTargets->GetHiZLevelCount();
         bool useSSR = settings.EnableSSR && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
-            m_SSRComputePipeline && m_SSRDownsamplePipeline && m_HiZPipeline &&
+            m_SSRPass && m_SSRPass->IsInitialized() && m_HiZPass && m_HiZPass->IsInitialized() &&
             m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
             m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
             m_ScreenStorageTarget && m_ScreenStorageTarget->IsValid() && m_ScreenStorageTarget->GetUAV() != nullptr &&
@@ -175,11 +175,10 @@ namespace Axle {
             }
         }
         const bool useHiZVisual = settings.HiZVisualizationLevel >= 0 && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
-            m_HiZPipeline &&
-            (sceneTargetFormat == nri::Format::RGBA16_SFLOAT ? m_HiZVisualizePipelineHDR != nullptr : m_HiZVisualizePipelineSDR != nullptr) &&
+            m_HiZPass && m_HiZPass->IsInitialized() &&
+            m_HiZPass->IsVisualizeReady(sceneTargetFormat) &&
             m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() && hiZLevelCount > 0;
         const bool needHiZ = useSSR || useHiZVisual;
-        nri::Pipeline* hiZVisualPipeline = nullptr;
         const uint32_t visLevel = useHiZVisual
             ? std::clamp<uint32_t>(static_cast<uint32_t>(settings.HiZVisualizationLevel), 0u, hiZLevelCount - 1u)
             : 0u;
@@ -192,8 +191,7 @@ namespace Axle {
             ? viewTargets->GetPlanarColor() : nullptr;
         bool usePlanarResolve = settings.EnablePlanarReflections && !captureActive && !planarActive &&
             activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
-            m_PlanarApplyPipelineLayout.IsValid() &&
-            m_PlanarApplyVertexShader.IsValid() && m_PlanarApplyPixelShader.IsValid() &&
+            m_PlanarReflectionPass && m_PlanarReflectionPass->IsInitialized() &&
             m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
             m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
@@ -1244,12 +1242,13 @@ namespace Axle {
                 [&](uint32_t index, nri::DescriptorSet* set, nri::BindPoint bindPoint) {
                     return bindDescriptorSet(index, set, bindPoint);
                 }, beginRendering, endRendering};
-            if (!Passes::GTAOPass::RecordPreLighting(*this,
+            if (!m_GTAOPass->RecordPreLighting(Commands(),
                 {world, camera, settings, viewTargets, projZO, sceneTargetTexture,
-                 sceneDepthTexture, sceneTargetRTV, sceneTargetFormat, width, height, dispatchCount}, ops)) return fail();
+                 sceneDepthTexture, sceneTargetRTV, sceneTargetFormat, width, height, dispatchCount,
+                 m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal}, ops)) return fail();
             return {};
         }, [&](RenderGraph& graph) {
-            if (useGTAO) Passes::GTAOPass::DeclarePreLighting(graph,
+            if (useGTAO) m_GTAOPass->DeclarePreLighting(graph,
                 {sceneColor, output, sceneDepth, gtaoDepth, sceneNormal, gtaoStorage, gtaoResolvedStorage});
         }, [&](const RenderPassContext&) -> RenderPassResult {
             if (useGTAO && (!uniform("GTAOCompute", sizeof(RHIGTAOConstants)) ||
@@ -1837,33 +1836,36 @@ namespace Axle {
                     return bindDescriptorSet(index, set, bindPoint);
                 }, beginRendering, endRendering};
             if (useSSR) {
-                if (!Passes::ScreenSpaceReflectionPass::Record(*this,
+                if (!m_SSRPass->Record(Commands(),
                     {camera, settings, viewTargets, projZO, sceneTargetTexture, sceneDepthTexture,
-                     sceneTargetRTV, sceneTargetFormat, width, height, dispatchCount}, ops))
+                     sceneTargetRTV, sceneTargetFormat, width, height, dispatchCount,
+                     m_HiZPass.get(), m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal,
+                     m_ScreenStorageTarget,
+                     m_HasActiveReflectionProbe ? &m_ActiveReflectionProbe : nullptr}, ops))
                     return fail();
             } else if (useHiZVisual) {
                 if (!beginPass("HiZCopy")) return fail();
                 Commands().CopyTexture(*m_OpaqueSceneDepth->GetNative(), nullptr, *sceneDepthTexture, nullptr);
-                if (!Passes::HiZGenerationPass::Record(*this, viewTargets, ops, dispatchCount)) return fail();
+                if (!m_HiZPass->Record(Commands(), {m_OpaqueSceneDepth, viewTargets, dispatchCount}, ops)) return fail();
             }
-            if (useHiZVisual && !Passes::HiZGenerationPass::RecordVisualization(
-                *this, {viewTargets, sceneTargetRTV, hiZVisualPipeline, width, height, visLevel}, ops)) {
+            if (useHiZVisual && !m_HiZPass->RecordVisualization(
+                Commands(), {viewTargets, sceneTargetRTV, sceneTargetFormat, width, height, visLevel}, ops)) {
                 return fail();
             }
 
             return {};
         }, [&](RenderGraph& graph) {
             if (useSSR) {
-                Passes::ScreenSpaceReflectionPass::Declare(graph, {sceneColor, ssrInput, sceneDepth,
+                m_SSRPass->Declare(graph, {sceneColor, ssrInput, sceneDepth,
                     ssrDepth, sceneNormal, ssrStorage, hizResources, ssrColorResources,
                     reflectionEnvironment, reflectionResponse});
             } else if (useHiZVisual) {
                 graph.AddPass("HiZCopy", {
                     {sceneDepth, Layout::CopySource}, {ssrDepth, Layout::CopyDest, Access::Write}});
-                Passes::HiZGenerationPass::Declare(graph, {ssrDepth, hizResources});
+                m_HiZPass->Declare(graph, {ssrDepth, hizResources});
             }
             if (useHiZVisual) {
-                Passes::HiZGenerationPass::DeclareVisualization(graph, {hizResources[visLevel], sceneColor});
+                m_HiZPass->DeclareVisualization(graph, {hizResources[visLevel], sceneColor});
             }
         }, [&](const RenderPassContext&) -> RenderPassResult {
             if (useSSR) {
@@ -1874,8 +1876,7 @@ namespace Axle {
                 for (uint32_t i=0; i<hizResources.size(); ++i) if (!uniform("HiZ"+std::to_string(i),sizeof(RHIHiZConstants))) return fail();
             }
             if (useHiZVisual) {
-                hiZVisualPipeline = GetOrCreateHiZVisualizePipeline(sceneTargetFormat);
-                if (!hiZVisualPipeline || !uniform("HiZVisualize", sizeof(RHIHiZConstants))) return fail();
+                if (!m_HiZPass->GetOrCreateVisualizePipeline(sceneTargetFormat) || !uniform("HiZVisualize", sizeof(RHIHiZConstants))) return fail();
             }
             return {};
         });
@@ -1887,17 +1888,18 @@ namespace Axle {
                 [&](uint32_t index, nri::DescriptorSet* set, nri::BindPoint bindPoint) {
                     return bindDescriptorSet(index, set, bindPoint);
                 }, beginRendering, endRendering};
-            if (!Passes::PlanarReflectionPass::Record(*this,
+            if (!m_PlanarReflectionPass->Record(Commands(),
                 {camera, settings, m_PlanarViewCache->Resolve.Reflector,
                  m_PlanarViewCache->Resolve.ReflectedViewProj, projZO, viewTargets,
                  sceneTargetTexture, sceneDepthTexture, sceneTargetRTV, sceneTargetFormat,
-                 width, height, !useSSR, !useSSR && !useHiZVisual}, ops)) {
+                 width, height, !useSSR, !useSSR && !useHiZVisual,
+                 m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal, m_LastDrawCallCount}, ops)) {
                 return fail();
             }
             return {};
         }, [&](RenderGraph& graph) {
             if (usePlanarResolve) {
-                Passes::PlanarReflectionPass::Declare(graph, {
+                m_PlanarReflectionPass->Declare(graph, {
                     sceneColor, ssrInput, sceneDepth, ssrDepth,
                     sceneNormal, reflectionEnvironment, reflectionResponse, planarColorResource,
                     !useSSR, !useSSR && !useHiZVisual});
@@ -2389,8 +2391,8 @@ namespace Axle {
                     [&](uint32_t index, nri::DescriptorSet* set, nri::BindPoint bindPoint) {
                         return bindDescriptorSet(index, set, bindPoint);
                     }, beginRendering, endRendering};
-                if (!Passes::ReflectionCapturePass::RecordOrientAndCopy(
-                        *this,
+                if (!m_ReflectionCapturePass->RecordOrientAndCopy(
+                        Commands(),
                         {m_CaptureSession.SourceFace,
                          m_CaptureSession.OrientedFace,
                          m_CaptureSession.CandidateCubemap.get(),
@@ -2403,7 +2405,7 @@ namespace Axle {
                 }
                 return {};
             }, [&](RenderGraph& graph) {
-                Passes::ReflectionCapturePass::DeclareOrientAndCopy(
+                m_ReflectionCapturePass->DeclareOrientAndCopy(
                     graph, {sceneColor, captureOriented, captureCubemap, m_CaptureSession.FlipHorizontal});
             }, [&](const RenderPassContext&) -> RenderPassResult {
                 if (m_CaptureSession.FlipHorizontal && !uniform("CaptureOrient", sizeof(RHICubemapCaptureConstants))) {

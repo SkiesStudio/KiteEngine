@@ -561,6 +561,7 @@ target_compile_definitions(AxleRenderUnitTests PRIVATE
       AXLE_GTAO_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/GTAOPass.cpp"
       AXLE_RHI_VIEW_TARGETS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/RHI/src/RHIViewTargets.cpp"
       AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/UI/src/RHIViewportDescriptor.cpp"
+      AXLE_SCENE_RENDERER_HEADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/include/Axle/RHISceneRenderer.hpp"
       AXLE_SCENE_RENDERER_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/RHISceneRenderer.cpp"
       AXLE_VOLUMETRIC_FOG_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VolumetricFog.hlsl"
       AXLE_FROXEL_FOG_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/FroxelFogPass.cpp"

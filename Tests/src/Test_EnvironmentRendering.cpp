@@ -1,4 +1,9 @@
 #include <Axle/RHISceneRenderer.hpp>
+#include "../../Engine/Scene/src/Passes/GTAOPass.hpp"
+#include "../../Engine/Scene/src/Passes/HiZGenerationPass.hpp"
+#include "../../Engine/Scene/src/Passes/PlanarReflectionPass.hpp"
+#include "../../Engine/Scene/src/Passes/ReflectionCapturePass.hpp"
+#include "../../Engine/Scene/src/Passes/ScreenSpaceReflectionPass.hpp"
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
@@ -152,6 +157,142 @@ uint8_t Display(float radiance) {
     const auto mapped=std::clamp((radiance*(2.51f*radiance+.03f))/(radiance*(2.43f*radiance+.59f)+.14f),0.f,1.f);
     return static_cast<uint8_t>(std::lround(std::pow(mapped,1.f/2.2f)*255));
 }
+
+bool RunU11B1Group1PassLifecycleTests(RHIDevice& device) {
+    // 1. Stateful init -> shutdown -> idempotent shutdown -> clean re-init for all Group-1 passes.
+    {
+        Passes::HiZGenerationPass hiz;
+        Passes::GTAOPass gtao;
+        Passes::ScreenSpaceReflectionPass ssr;
+        Passes::PlanarReflectionPass planar;
+        Passes::ReflectionCapturePass capture;
+
+        CHECK(!hiz.IsInitialized() && !gtao.IsInitialized() && !ssr.IsInitialized() &&
+              !planar.IsInitialized() && !capture.IsInitialized());
+        CHECK(hiz.Init(device) && hiz.IsInitialized());
+        CHECK(gtao.Init(device) && gtao.IsInitialized());
+        CHECK(ssr.Init(device) && ssr.IsInitialized());
+        CHECK(planar.Init(device) && planar.IsInitialized());
+        CHECK(capture.Init(device) && capture.IsInitialized());
+
+        // Shutdown must be idempotent and allow immediate re-initialization without descriptor/pipeline leaks.
+        hiz.Shutdown(); gtao.Shutdown(); ssr.Shutdown(); planar.Shutdown(); capture.Shutdown();
+        hiz.Shutdown(); gtao.Shutdown(); ssr.Shutdown(); planar.Shutdown(); capture.Shutdown();
+        CHECK(!hiz.IsInitialized() && !gtao.IsInitialized() && !ssr.IsInitialized() &&
+              !planar.IsInitialized() && !capture.IsInitialized());
+
+        CHECK(hiz.Init(device) && hiz.IsInitialized());
+        CHECK(gtao.Init(device) && gtao.IsInitialized());
+        CHECK(ssr.Init(device) && ssr.IsInitialized());
+        CHECK(planar.Init(device) && planar.IsInitialized());
+        CHECK(capture.Init(device) && capture.IsInitialized());
+        hiz.Shutdown(); gtao.Shutdown(); ssr.Shutdown(); planar.Shutdown(); capture.Shutdown();
+    }
+
+    // 2. Drive HiZGenerationPass via IRenderPass + RenderPassScheduler across RHIViewTargets resize cycles.
+    {
+        ViewContext viewCtx;
+        CHECK(viewCtx.Init());
+        auto targets = std::make_shared<RHIViewTargets>();
+        const std::array<uint32_t, 3> widths = { 128u, 192u, 128u };
+        const std::array<uint32_t, 3> heights = { 128u, 160u, 128u };
+
+        for (size_t i = 0; i < widths.size(); ++i) {
+            const uint32_t w = widths[i];
+            const uint32_t h = heights[i];
+            RHITexture depthTex;
+            RHITextureDesc depthDesc = RHITextureDesc::DepthStencil2D(w, h, RHITextureFormat::D32_FLOAT, "U11B1Depth");
+            depthDesc.Usage = RHITextureUsage::DepthStencil | RHITextureUsage::ShaderResource;
+            CHECK(depthTex.Init(depthDesc));
+
+            RHIViewTargetDesc vtDesc{};
+            vtDesc.Width = w;
+            vtDesc.Height = h;
+            vtDesc.ColorFormat = RHITextureFormat::RGBA8_UNORM;
+            vtDesc.DepthFormat = RHITextureFormat::D32_FLOAT;
+            vtDesc.EnableDepth = true;
+            vtDesc.EnableHiZ = true;
+            vtDesc.Samples = 1;
+            CHECK(targets->Configure(vtDesc, nullptr, &depthTex));
+
+            ViewContextInput vcIn;
+            vcIn.Width = w;
+            vcIn.Height = h;
+            vcIn.Targets = targets;
+            viewCtx.Observe(vcIn, device.GetEpoch());
+            CHECK(viewCtx.BeginFrame());
+            auto* cmd = viewCtx.Commands();
+            CHECK(cmd && cmd->IsRecording());
+
+            RenderGraph graph;
+            const auto depthRes = graph.Import("HiZSrcDepth", depthTex.GetNative());
+            std::vector<RenderGraph::Resource> hizLevels;
+            hizLevels.reserve(targets->GetHiZLevelCount());
+            for (uint32_t lv = 0; lv < targets->GetHiZLevelCount(); ++lv) {
+                hizLevels.push_back(graph.Import("HiZ" + std::to_string(lv), targets->GetHiZ(lv)->GetNative()));
+            }
+
+            auto prepPass = std::make_unique<CallbackRenderPass>(
+                "DepthPrep",
+                CallbackRenderPass::Callback{},
+                [&](const RenderPassContext& ctx) -> RenderPassResult {
+                    if (!ctx.Graph->BeginPass("DepthPrep", *ctx.Commands)) return RenderPassResult::Failed("begin fail");
+                    nri::AttachmentDesc d{};
+                    d.descriptor = depthTex.GetDSV();
+                    d.loadOp = nri::LoadOp::CLEAR;
+                    d.storeOp = nri::StoreOp::STORE;
+                    d.clearValue.depthStencil.depth = 1.0f;
+                    nri::RenderingDesc r{};
+                    r.depth = d;
+                    ctx.Commands->BeginRendering(r);
+                    ctx.Commands->EndRendering();
+                    return {};
+                },
+                [&](RenderGraph& g) {
+                    g.AddPass("DepthPrep", {{depthRes, RHIResourceLayout::DepthStencilWrite,
+                        RenderGraph::Access::Write, RenderGraph::Load::Clear}});
+                });
+
+            auto hizPass = std::make_unique<Passes::HiZGenerationPass>();
+            CHECK(hizPass->Init(device));
+            uint32_t dispatchCount = 0;
+            Passes::HiZFrameBinding hizBind;
+            hizBind.EnableGeneration = true;
+            hizBind.Resources = { depthRes, std::move(hizLevels) };
+            hizBind.DepthSource = &depthTex;
+            hizBind.Targets = targets;
+            hizBind.DispatchCount = &dispatchCount;
+            hizPass->SetFrameInputs(std::move(hizBind));
+
+            RenderPassScheduler scheduler;
+            scheduler.Add(std::move(prepPass));
+            scheduler.Add(std::move(hizPass));
+            RenderPassContext ctx;
+            ctx.View = &viewCtx;
+            ctx.Graph = &graph;
+            ctx.Commands = cmd;
+            ctx.Capabilities = {true, true, true, false, false};
+            const auto res = scheduler.Execute(ctx, true);
+            CHECK(static_cast<bool>(res) && dispatchCount == targets->GetHiZLevelCount());
+            graph.EndRecording();
+            CHECK(viewCtx.EndFrameAndSubmit());
+            CHECK(device.WaitForCompletion(viewCtx.GetCompletion()));
+        }
+
+        Passes::ReflectionCaptureTargets capTargets;
+        CHECK(capTargets.Configure(64) && capTargets.IsValid());
+        CHECK(capTargets.Configure(128) && capTargets.Resolution == 128 && capTargets.IsValid());
+        CHECK(capTargets.Configure(64) && capTargets.Resolution == 64 && capTargets.IsValid());
+        capTargets.Reset();
+        CHECK(!capTargets.IsValid());
+        viewCtx.Shutdown();
+    }
+
+    CHECK(device.WaitIdle() && GetRHIValidationErrorCount() == 0);
+    std::cout << "PASS U11-B1 Group-1 stateful pass init/shutdown/reinit, resize & scheduler execution\n";
+    return true;
+}
+
 bool OpenGL() {
     WindowProps props;props.Width=props.Height=128;props.Maximized=false;props.GraphicsBackend=GraphicsAPI::OpenGL;
     Window window(props);CHECK(RenderCommand::Init(reinterpret_cast<GLProcAddressFn>(glfwGetProcAddress)));
@@ -1064,6 +1205,7 @@ bool Native(RHIType backend) {
     CHECK(RunM15OcclusionSurfaceTests(renderer, Output));
     CHECK(RunM15HiZTests(renderer, Output));
     CHECK(RunM15ReflectionCaptureTests(renderer, Output));
+    CHECK(RunU11B1Group1PassLifecycleTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;
