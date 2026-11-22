@@ -15,17 +15,24 @@ namespace Axle::Passes {
 
     bool SceneDrawListBuilder::Init(const RHIDevice&) {
         Shutdown();
-        RHIDescriptorPoolDesc customPool;
-        customPool.MaxDescriptorSets = 4096;
-        customPool.MaxConstantBuffers = 16384;
-        customPool.MaxTextures = 16384;
-        customPool.MaxSamplers = 1024;
-        if (!m_CustomDescriptorPool.Init(customPool) ||
+        RHIDescriptorRingDesc customRing;
+        customRing.PoolDesc.MaxDescriptorSets = 4096;
+        customRing.PoolDesc.MaxConstantBuffers = 16384;
+        customRing.PoolDesc.MaxTextures = 16384;
+        customRing.PoolDesc.MaxSamplers = 1024;
+        customRing.MinSlots = 3;
+        customRing.MaxSlots = 8;
+        customRing.LinearResetOnAcquire = true;
+        customRing.DebugName = "CustomMaterialDescriptorRing";
+        if (!m_CustomDescriptorRing.Init(customRing) ||
             !m_CustomSampler.Init(RHISamplerDesc::Anisotropic16x()) ||
             !m_CustomShadowSampler.Init(RHISamplerDesc::ShadowPCF())) {
             Shutdown();
             return false;
         }
+        m_CustomDrawSlots.resize(m_CustomDescriptorRing.GetSlotCount());
+        m_ForwardArenas.resize(1);
+        m_ActiveForwardArena = 0;
         for (const auto policy : {
                  ShaderSamplerPolicy::LinearRepeat,
                  ShaderSamplerPolicy::LinearClamp,
@@ -41,10 +48,10 @@ namespace Axle::Passes {
     }
 
     void SceneDrawListBuilder::Shutdown() {
-        m_MaterialDraws.clear();
-        m_DDGICaptureDraws.clear();
-        m_CustomDraws.clear();
-        m_CustomDescriptorPool.Shutdown();
+        m_ForwardArenas.clear();
+        m_ActiveForwardArena = 0;
+        m_CustomDrawSlots.clear();
+        m_CustomDescriptorRing.Shutdown();
         m_CustomSampler.Shutdown();
         m_CustomShadowSampler.Shutdown();
         m_CustomPolicySamplers.clear();
@@ -53,6 +60,50 @@ namespace Axle::Passes {
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
         m_Initialized = false;
+    }
+
+    std::vector<std::unique_ptr<MaterialDrawResources>>& SceneDrawListBuilder::ActiveMaterialDraws() {
+        if (m_ForwardArenas.empty()) m_ForwardArenas.resize(1);
+        if (m_ActiveForwardArena >= m_ForwardArenas.size()) m_ActiveForwardArena = 0;
+        return m_ForwardArenas[m_ActiveForwardArena].MaterialDraws;
+    }
+
+    const std::vector<std::unique_ptr<MaterialDrawResources>>& SceneDrawListBuilder::ActiveMaterialDraws() const {
+        static const std::vector<std::unique_ptr<MaterialDrawResources>> s_Empty;
+        if (m_ForwardArenas.empty() || m_ActiveForwardArena >= m_ForwardArenas.size()) return s_Empty;
+        return m_ForwardArenas[m_ActiveForwardArena].MaterialDraws;
+    }
+
+    std::vector<std::unique_ptr<MaterialDrawResources>>& SceneDrawListBuilder::ActiveDDGICaptureDraws() {
+        if (m_ForwardArenas.empty()) m_ForwardArenas.resize(1);
+        if (m_ActiveForwardArena >= m_ForwardArenas.size()) m_ActiveForwardArena = 0;
+        return m_ForwardArenas[m_ActiveForwardArena].DDGICaptureDraws;
+    }
+
+    const std::vector<std::unique_ptr<MaterialDrawResources>>& SceneDrawListBuilder::ActiveDDGICaptureDraws() const {
+        static const std::vector<std::unique_ptr<MaterialDrawResources>> s_Empty;
+        if (m_ForwardArenas.empty() || m_ActiveForwardArena >= m_ForwardArenas.size()) return s_Empty;
+        return m_ForwardArenas[m_ActiveForwardArena].DDGICaptureDraws;
+    }
+
+    std::vector<std::unique_ptr<CustomDrawResources>>& SceneDrawListBuilder::ActiveCustomDraws() {
+        const size_t slot = m_CustomDescriptorRing.GetActiveSlotIndex();
+        if (slot >= m_CustomDrawSlots.size()) m_CustomDrawSlots.resize(slot + 1u);
+        return m_CustomDrawSlots[slot];
+    }
+
+    const std::vector<std::unique_ptr<CustomDrawResources>>& SceneDrawListBuilder::ActiveCustomDraws() const {
+        static const std::vector<std::unique_ptr<CustomDrawResources>> s_Empty;
+        const size_t slot = m_CustomDescriptorRing.GetActiveSlotIndex();
+        return slot < m_CustomDrawSlots.size() ? m_CustomDrawSlots[slot] : s_Empty;
+    }
+
+    void SceneDrawListBuilder::SelectForwardSlot(size_t slotIndex, size_t minSlotCount) {
+        if (m_ForwardArenas.size() < std::max(minSlotCount, slotIndex + 1u)) {
+            m_ForwardArenas.resize(std::max(minSlotCount, slotIndex + 1u));
+        }
+        m_ActiveForwardArena = slotIndex;
+        m_MaterialDrawCursor = 0;
     }
 
     void SceneDrawListBuilder::BeginView(bool clearDiagnosticsAndFeedback) {
@@ -64,10 +115,19 @@ namespace Axle::Passes {
         }
     }
 
-    void SceneDrawListBuilder::ResetCustomDescriptorPool() {
-        if (m_CustomDescriptorPool.GetAllocatedSetCount()) {
-            m_CustomDescriptorPool.Reset();
+    bool SceneDrawListBuilder::ResetCustomDescriptorPool() {
+        m_CustomDrawCursor = 0;
+        if (!m_CustomDescriptorRing.EnsureIdleSlot(true)) {
+            return false;
         }
+        if (m_CustomDrawSlots.size() < m_CustomDescriptorRing.GetSlotCount()) {
+            m_CustomDrawSlots.resize(m_CustomDescriptorRing.GetSlotCount());
+        }
+        return true;
+    }
+
+    void SceneDrawListBuilder::StampCompletion(RHI::RHICompletionToken token) {
+        m_CustomDescriptorRing.StampAllActiveInUse(token);
     }
 
     bool SceneDrawListBuilder::DeclareMesh(RenderGraph& graph, const RHIDevice& device, std::string_view pass, const RHIMeshView& mesh) {
@@ -649,11 +709,14 @@ namespace Axle::Passes {
                         ctx.ReverseWinding, sssMRT);
                     if (!pipeline || !generation.PipelineLayout || !generation.PipelineLayout->IsValid()) return false;
 
-                    if (m_CustomDrawCursor == m_CustomDraws.size()) {
-                        m_CustomDraws.push_back(std::make_unique<CustomDrawResources>());
+                    auto& customDraws = ActiveCustomDraws();
+                    if (m_CustomDrawCursor == customDraws.size()) {
+                        customDraws.push_back(std::make_unique<CustomDrawResources>());
                     }
                     item.DrawResourceIndex = static_cast<uint32_t>(m_CustomDrawCursor);
-                    auto& resource = *m_CustomDraws[m_CustomDrawCursor++];
+                    auto& resource = *customDraws[m_CustomDrawCursor++];
+                    auto* customPool = m_CustomDescriptorRing.GetActivePool();
+                    if (!customPool || !customPool->IsValid()) return false;
                     resource.Generation = item.CustomGeneration;
                     resource.Textures.clear();
                     resource.Sets.clear();
@@ -675,7 +738,7 @@ namespace Axle::Passes {
                     }
 
                     for (size_t setIndex = 0; setIndex < generation.LayoutDescription.DescriptorSets.size(); ++setIndex) {
-                        auto* set = m_CustomDescriptorPool.AllocateDescriptorSet(*generation.PipelineLayout, static_cast<uint32_t>(setIndex));
+                        auto* set = customPool->AllocateDescriptorSet(*generation.PipelineLayout, static_cast<uint32_t>(setIndex));
                         if (!set) return false;
                         resource.Sets.push_back(set);
                         const auto& description = generation.LayoutDescription.DescriptorSets[setIndex];
@@ -748,7 +811,7 @@ namespace Axle::Passes {
                                 }
                             }
                             if (!descriptor || range.descriptorNum != 1) return false;
-                            if (!m_CustomDescriptorPool.UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor)) return false;
+                            if (!customPool->UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor)) return false;
                         }
                     }
                     item.PreparedPipeline = pipeline;
@@ -824,7 +887,8 @@ namespace Axle::Passes {
                 continue;
             }
 
-            if (m_MaterialDrawCursor == m_MaterialDraws.size()) {
+            auto& materialDraws = ActiveMaterialDraws();
+            if (m_MaterialDrawCursor == materialDraws.size()) {
                 auto resource = std::make_unique<MaterialDrawResources>();
                 if (!resource->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "MaterialConstants"))) {
                     if (outError) *outError = "material constant buffer init failed";
@@ -836,10 +900,10 @@ namespace Axle::Passes {
                     if (outError) *outError = "material descriptor capacity exhausted";
                     return false;
                 }
-                m_MaterialDraws.push_back(std::move(resource));
+                materialDraws.push_back(std::move(resource));
             }
             item.DrawResourceIndex = static_cast<uint32_t>(m_MaterialDrawCursor);
-            auto& resource = *m_MaterialDraws[m_MaterialDrawCursor++];
+            auto& resource = *materialDraws[m_MaterialDrawCursor++];
             if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey)) {
                 if (outError) *outError = "built-in material descriptor update failed";
                 return false;
@@ -894,27 +958,29 @@ namespace Axle::Passes {
         outDraws.clear();
         outDraws.reserve(opaqueQueue.size() + culledOpaqueQueue.size());
         size_t captureCustomDrawIdx = 0;
+        const auto& materialDraws = ActiveMaterialDraws();
+        auto& ddgiCaptureDraws = ActiveDDGICaptureDraws();
         auto appendDraws = [&](std::span<DrawItem> source, bool allowPreparedMaterial) -> bool {
             for (auto& item : source) {
                 if (!item.Mesh || !item.Mesh->IsValid()) continue;
                 DDGICaptureDraw draw{};
                 draw.Mesh = item.Mesh.get();
                 std::memcpy(draw.PushConstants.data(), &item.PushConsts, sizeof(RHIObjectPushConstants));
-                if (allowPreparedMaterial && !item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                    const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
+                if (allowPreparedMaterial && !item.UseCustomShader && item.DrawResourceIndex < materialDraws.size()) {
+                    const auto& res = *materialDraws[item.DrawResourceIndex];
                     draw.MaterialCBV = res.Constants.GetCBV();
                     draw.MaterialSet = res.Set;
                 } else {
-                    if (captureCustomDrawIdx == m_DDGICaptureDraws.size()) {
+                    if (captureCustomDrawIdx == ddgiCaptureDraws.size()) {
                         auto res = std::make_unique<MaterialDrawResources>();
                         if (!res->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "DDGICaptureMaterial")) ||
                             !(res->Set = forwardPool.AllocateDescriptorSet(forwardLayout, 0))) {
                             if (outError) *outError = "DDGICapture material allocation failed";
                             return false;
                         }
-                        m_DDGICaptureDraws.push_back(std::move(res));
+                        ddgiCaptureDraws.push_back(std::move(res));
                     }
-                    auto& capRes = *m_DDGICaptureDraws[captureCustomDrawIdx++];
+                    auto& capRes = *ddgiCaptureDraws[captureCustomDrawIdx++];
                     if (!PopulateBuiltinMaterialResource(item.Surface, capRes, false, ctx)) {
                         if (outError) *outError = "DDGICapture material binding preparation failed";
                         return false;
@@ -938,9 +1004,9 @@ namespace Axle::Passes {
                                               uint64_t& ioStreamedTransformBytes) const {
         if (item.UseCustomShader) {
             const auto& generation = *item.CustomGeneration;
-            const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
+            const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
-            const_cast<RHIDescriptorPool&>(m_CustomDescriptorPool).Bind(commands.GetNative());
+            const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
             for (size_t i = 0; i < resource.Sets.size(); ++i) {
                 if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
             }
@@ -961,7 +1027,7 @@ namespace Axle::Passes {
                 commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
             }
         } else {
-            const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
+            const auto& resource = *ActiveMaterialDraws()[item.DrawResourceIndex];
             commands.SetPipeline(item.PreparedPipeline);
             commands.SetRootDescriptor(2, resource.Constants.GetCBV());
             if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS) ||
@@ -1005,7 +1071,7 @@ namespace Axle::Passes {
                 }
                 tracker.OcclusionAndFogBound = true;
             }
-            const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
+            const auto& resource = *ActiveMaterialDraws()[item.DrawResourceIndex];
             if (tracker.Pipeline != item.PreparedPipeline) {
                 commands.SetPipeline(item.PreparedPipeline);
                 tracker.Pipeline = item.PreparedPipeline;
@@ -1040,9 +1106,9 @@ namespace Axle::Passes {
 
         auto drawCustomItem = [&](const DrawItem& item) -> bool {
             const auto& generation = *item.CustomGeneration;
-            const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
+            const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
-            const_cast<RHIDescriptorPool&>(m_CustomDescriptorPool).Bind(commands.GetNative());
+            const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
             for (size_t i = 0; i < resource.Sets.size(); ++i) {
                 if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
             }
@@ -1100,9 +1166,9 @@ namespace Axle::Passes {
         for (const auto& item : list.TransparentQueue) {
             if (item.UseCustomShader) {
                 const auto& generation = *item.CustomGeneration;
-                const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
+                const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
-                const_cast<RHIDescriptorPool&>(m_CustomDescriptorPool).Bind(commands.GetNative());
+                const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
                 for (size_t i = 0; i < resource.Sets.size(); ++i) {
                     if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
                 }
@@ -1131,7 +1197,7 @@ namespace Axle::Passes {
                 }
                 tracker.OcclusionAndFogBound = true;
             }
-            const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
+            const auto& resource = *ActiveMaterialDraws()[item.DrawResourceIndex];
             if (tracker.Pipeline != item.PreparedPipeline) {
                 commands.SetPipeline(item.PreparedPipeline);
                 tracker.Pipeline = item.PreparedPipeline;
@@ -1168,7 +1234,7 @@ namespace Axle::Passes {
                                                          uint32_t baseSlot,
                                                          const std::vector<nri::Descriptor*>& descriptors) const {
         if (defaultSet && !forwardPool.UpdateTextureRange(defaultSet, rangeIndex, baseSlot, descriptors)) return false;
-        for (const auto& draw : m_MaterialDraws) {
+        for (const auto& draw : ActiveMaterialDraws()) {
             if (!forwardPool.UpdateTextureRange(draw->Set, rangeIndex, baseSlot, descriptors)) return false;
         }
         return true;
@@ -1180,7 +1246,7 @@ namespace Axle::Passes {
                                                         uint32_t slot,
                                                         nri::Descriptor* srv) const {
         if (defaultSet && !forwardPool.UpdateTexture(defaultSet, rangeIndex, slot, srv)) return false;
-        for (const auto& draw : m_MaterialDraws) {
+        for (const auto& draw : ActiveMaterialDraws()) {
             if (!forwardPool.UpdateTexture(draw->Set, rangeIndex, slot, srv)) return false;
         }
         return true;
@@ -1254,8 +1320,9 @@ namespace Axle::Passes {
     }
 
     nri::DescriptorSet* SceneDrawListBuilder::GetMaterialSet(const DrawItem& item) const {
-        if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-            return m_MaterialDraws[item.DrawResourceIndex]->Set;
+        const auto& materialDraws = ActiveMaterialDraws();
+        if (!item.UseCustomShader && item.DrawResourceIndex < materialDraws.size()) {
+            return materialDraws[item.DrawResourceIndex]->Set;
         }
         return nullptr;
     }

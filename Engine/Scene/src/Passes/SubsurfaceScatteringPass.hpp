@@ -5,6 +5,7 @@
 #include <Axle/RenderPass.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -70,8 +71,11 @@ namespace Axle::Passes {
         bool IsInitialized() const {
             return m_Initialized && m_PipelineLayout.IsValid() && m_BlurHPipeline != nullptr &&
                    m_VertexShader.IsValid() && m_BlurHPixelShader.IsValid() && m_BlurVPixelShader.IsValid() &&
-                   m_DescriptorPool.IsValid() && m_BlurHDescriptorSet != nullptr && m_BlurVDescriptorSet != nullptr;
+                   m_DescriptorRing.IsValid() &&
+                   m_DescriptorRing.GetActiveSet(0) != nullptr &&
+                   m_DescriptorRing.GetActiveSet(1) != nullptr;
         }
+        void StampCompletion(RHI::RHICompletionToken token) { m_DescriptorRing.StampAllActiveInUse(token); }
         nri::Pipeline* GetOrCreateCompositePipeline(nri::Format colorFormat);
 
         const char* GetName() const override { return "SubsurfaceScatteringPass"; }
@@ -103,9 +107,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_BlurVPixelShader;
         RHI::RHISampler m_LinearSampler;
         RHI::RHISampler m_PointSampler;
-        RHI::RHIDescriptorPool m_DescriptorPool;
-        nri::DescriptorSet* m_BlurHDescriptorSet = nullptr;
-        nri::DescriptorSet* m_BlurVDescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_DescriptorRing;
         bool m_Initialized = false;
 
         std::optional<SubsurfaceFrameBinding> m_Frame;

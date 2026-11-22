@@ -405,7 +405,7 @@ bool RunM15DDGIContractUnitTests() {
                      assembled.find("#include \"DDGICommon.hlsli\"") == std::string::npos &&
                      assembled.find("DDGISampleVolumeIrradiance") != std::string::npos &&
                      ddgiPassSrc.find("CaptureConstantsCB") != std::string::npos &&
-                     forwardPassSrc.find("m_DDGICaptureOcclusionSet") != std::string::npos &&
+                     forwardPassSrc.find("DDGICaptureOcclusionSet") != std::string::npos &&
                      frameStateSrc.find("LastGIFrame->SamplingEnabled = true") != std::string::npos,
             "M15-U7-06 / 07.2: ForwardPBR, MaterialSurface, and render passes wire DDGI volume irradiance, capture multi-bounce, and SamplingEnabled");
 

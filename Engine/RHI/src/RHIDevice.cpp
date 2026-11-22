@@ -563,6 +563,7 @@ namespace Axle::RHI {
         m_IdleValue = signal.value;
         if (!WaitForFence(m_IdleFence, m_IdleValue, timeoutMilliseconds)) return false;
         m_UnresolvedWork = false;
+        m_CompletedValue = m_SubmittedValue;
         m_PendingSubmissions.clear();
         m_AmbiguousSubmissions.clear();
         while (!m_DeferredCleanup.empty()) {
@@ -628,9 +629,32 @@ namespace Axle::RHI {
         return true;
     }
 
+    uint64_t RHIDevice::PollCompletedSubmissions() {
+        if (m_SubmissionFence && m_NRI.Core.GetFenceValue && IsNativeReady()) {
+            const uint64_t value = m_NRI.Core.GetFenceValue(*m_SubmissionFence);
+            if (value > m_CompletedValue) {
+                m_CompletedValue = value;
+            }
+        }
+        const uint64_t epoch = GetEpoch();
+        std::erase_if(m_PendingSubmissions, [&](const PendingSubmission& pending) {
+            return pending.Token.Epoch != epoch || pending.Token.Value <= m_CompletedValue;
+        });
+        return m_CompletedValue;
+    }
+
+    bool RHIDevice::IsCompleted(RHICompletionToken token) {
+        if (!token) return true;
+        if (token.Epoch != GetEpoch()) return true;
+        if (token.Value <= m_CompletedValue) return true;
+        PollCompletedSubmissions();
+        return token.Value <= m_CompletedValue;
+    }
+
     bool RHIDevice::WaitForCompletion(RHICompletionToken token, uint32_t timeoutMilliseconds) {
         if (!token || token.Epoch != GetEpoch() || token.Value > m_SubmittedValue || !m_SubmissionFence) return false;
         if (!WaitForFence(m_SubmissionFence, token.Value, timeoutMilliseconds)) return false;
+        if (token.Value > m_CompletedValue) m_CompletedValue = token.Value;
         // Keep conservative whole-queue reuse until P41-08 accounts for every arena.
         return WaitIdle(timeoutMilliseconds);
     }
@@ -692,6 +716,7 @@ namespace Axle::RHI {
             }
         }
         m_UnresolvedWork = false;
+        m_CompletedValue = m_SubmittedValue;
         m_PendingSubmissions.clear();
         m_AmbiguousSubmissions.clear();
         while (!m_DeferredCleanup.empty()) {
@@ -710,6 +735,7 @@ namespace Axle::RHI {
         if (m_IdleFence) { m_NRI.Core.DestroyFence(m_IdleFence); m_IdleFence = nullptr; }
         if (m_SubmissionFence) { m_NRI.Core.DestroyFence(m_SubmissionFence); m_SubmissionFence = nullptr; }
         m_SubmittedValue = 0;
+        m_CompletedValue = 0;
         m_IdleValue = 0;
         m_Resources.CloseAfterDrain();
         m_Device = nullptr;

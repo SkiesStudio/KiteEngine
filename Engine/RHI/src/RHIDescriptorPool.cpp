@@ -210,7 +210,26 @@ namespace Axle::RHI {
         return UpdateSamplerRange(set, rangeIndex, slot, descs);
     }
 
+    bool RHIDescriptorPool::IsInUse() const {
+        if (!IsValid()) return false;
+        const auto& resources = RHIDevice::Get().GetResources();
+        if (resources.IsInUse(m_Lease)) return true;
+        return std::any_of(m_Sets.begin(), m_Sets.end(), [&](const RHIResourceLease& setLease) {
+            return resources.IsInUse(setLease);
+        });
+    }
+
     void RHIDescriptorPool::Reset() {
+        auto& rhiDevice = RHIDevice::Get();
+        rhiDevice.PollCompletedSubmissions();
+        if (IsValid() && !IsInUse() && rhiDevice.GetNRICore().ResetDescriptorPool) {
+            // Arena is completely idle across all recorded/submitted frames; reset
+            // the native pool in-place instead of reallocating a descriptor heap.
+            m_Sets.clear();
+            m_AllocatedSets = 0;
+            rhiDevice.GetNRICore().ResetDescriptorPool(*m_Pool);
+            return;
+        }
         // Replacing the arena preserves old descriptor-set generations and their
         // layout/dependency ownership for clients retaining leases.
         if (IsValid()) Init(m_Desc);

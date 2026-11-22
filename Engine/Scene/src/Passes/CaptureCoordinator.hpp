@@ -6,6 +6,7 @@
 #include <Axle/ReflectionService.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -319,11 +320,8 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_CaptureDownsampleComputeShader;
         RHI::RHIShaderBytecode m_CapturePrefilterComputeShader;
         RHI::RHISampler m_CapturePrefilterSampler;
-        RHI::RHIDescriptorPool m_CapturePrefilterDescriptorPool;
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CaptureDownsampleTextureSets{};
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CaptureDownsampleStorageSets{};
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CapturePrefilterTextureSets{};
-        std::array<nri::DescriptorSet*, MaxCapturePrefilterMips> m_CapturePrefilterStorageSets{};
+        RHI::RHIDescriptorRing m_CapturePrefilterRing;
+        RHI::RHIDescriptorRing m_PlanarCopyRing;
         std::array<RHI::RHIBuffer, MaxCapturePrefilterMips * 2> m_CapturePrefilterConstantBuffers;
 
         CaptureSessionState m_CaptureSession{};

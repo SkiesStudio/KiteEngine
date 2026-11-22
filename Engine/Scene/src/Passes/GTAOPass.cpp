@@ -56,30 +56,28 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc gtaoPoolDesc;
-        gtaoPoolDesc.MaxDescriptorSets = 16;
-        gtaoPoolDesc.MaxTextures = 64;
-        gtaoPoolDesc.MaxSamplers = 16;
-        gtaoPoolDesc.MaxStorageTextures = 16;
-        gtaoPoolDesc.MaxConstantBuffers = 16;
-        if (!m_DescriptorPool.Init(gtaoPoolDesc)) {
-            AXLE_CORE_WARN("GTAOPass: Failed to initialize Descriptor Pool.");
-            Shutdown();
-            return false;
-        }
-        m_ComputeTextureSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 0);
-        m_ComputeStorageSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 1);
-        m_UpsampleTextureSet = m_DescriptorPool.AllocateDescriptorSet(m_UpsamplePipelineLayout, 0);
-        m_UpsampleStorageSet = m_DescriptorPool.AllocateDescriptorSet(m_UpsamplePipelineLayout, 1);
-        m_ApplyDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
-        if (!m_ComputeTextureSet || !m_ComputeStorageSet ||
-            !m_UpsampleTextureSet || !m_UpsampleStorageSet || !m_ApplyDescriptorSet) {
-            Shutdown();
-            return false;
-        }
-        if (!m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 2, 0, m_Sampler.GetNative()) ||
-            !m_DescriptorPool.UpdateSampler(m_UpsampleTextureSet, 3, 0, m_Sampler.GetNative()) ||
-            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 3, 0, m_Sampler.GetNative())) {
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets = 16;
+        ringDesc.PoolDesc.MaxTextures = 64;
+        ringDesc.PoolDesc.MaxSamplers = 16;
+        ringDesc.PoolDesc.MaxStorageTextures = 16;
+        ringDesc.PoolDesc.MaxConstantBuffers = 16;
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        ringDesc.DebugName = "GTAODescriptorRing";
+        if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                sets.resize(5, nullptr);
+                sets[0] = pool.AllocateDescriptorSet(m_ComputePipelineLayout, 0);
+                sets[1] = pool.AllocateDescriptorSet(m_ComputePipelineLayout, 1);
+                sets[2] = pool.AllocateDescriptorSet(m_UpsamplePipelineLayout, 0);
+                sets[3] = pool.AllocateDescriptorSet(m_UpsamplePipelineLayout, 1);
+                sets[4] = pool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
+                if (!sets[0] || !sets[1] || !sets[2] || !sets[3] || !sets[4]) return false;
+                return pool.UpdateSampler(sets[0], 2, 0, m_Sampler.GetNative()) &&
+                       pool.UpdateSampler(sets[2], 3, 0, m_Sampler.GetNative()) &&
+                       pool.UpdateSampler(sets[4], 3, 0, m_Sampler.GetNative());
+            })) {
+            AXLE_CORE_WARN("GTAOPass: Failed to initialize Descriptor Ring.");
             Shutdown();
             return false;
         }
@@ -97,12 +95,7 @@ namespace Axle::Passes {
         m_ComputePipelineLayout.Shutdown();
         m_UpsamplePipelineLayout.Shutdown();
         m_ApplyPipelineLayout.Shutdown();
-        m_ComputeTextureSet = nullptr;
-        m_ComputeStorageSet = nullptr;
-        m_UpsampleTextureSet = nullptr;
-        m_UpsampleStorageSet = nullptr;
-        m_ApplyDescriptorSet = nullptr;
-        m_DescriptorPool.Shutdown();
+        m_DescriptorRing.Shutdown();
         m_Sampler.Shutdown();
         m_ComputeShader = {};
         m_UpsampleShader = {};
@@ -381,11 +374,16 @@ namespace Axle::Passes {
         constants.ScreenSize = glm::vec4(static_cast<float>(fullWidth), static_cast<float>(fullHeight),
             1.0f / static_cast<float>(fullWidth), 1.0f / static_cast<float>(fullHeight));
 
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto* applySet = m_DescriptorRing.GetActiveSet(4);
+        if (!pool || !applySet) return false;
+
         if (!recorder.BeginPass("GTAOApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 1, 0, target->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 2, 0, color->GetSRV()) ||
-            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 3, 0, m_Sampler.GetNative())) {
+            !pool->UpdateTexture(applySet, 0, 0, depth->GetSRV()) ||
+            !pool->UpdateTexture(applySet, 1, 0, target->GetSRV()) ||
+            !pool->UpdateTexture(applySet, 2, 0, color->GetSRV()) ||
+            !pool->UpdateSampler(applySet, 3, 0, m_Sampler.GetNative())) {
             return false;
         }
         nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
@@ -404,8 +402,8 @@ namespace Axle::Passes {
         commands.SetPipeline(applyPipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-        m_DescriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, applySet, nri::BindPoint::GRAPHICS)) {
             recorder.EndRendering();
             return false;
         }
@@ -420,26 +418,31 @@ namespace Axle::Passes {
         auto* depth = i.OpaqueDepth;
         auto* target = i.Targets ? i.Targets->GetGTAO() : nullptr;
         if (!IsInitialized() || !depth || !target || !depth->IsValid() || !target->IsValid()) return false;
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto* computeTextureSet = m_DescriptorRing.GetActiveSet(0);
+        auto* computeStorageSet = m_DescriptorRing.GetActiveSet(1);
+        if (!pool || !computeTextureSet || !computeStorageSet) return false;
         if (!recorder.BeginPass("GTAOCompute")) return false;
         auto constants = BuildConstants(i);
         const uint32_t gtaoWidth = target->GetWidth();
         const uint32_t gtaoHeight = target->GetHeight();
         if (!recorder.Uniform().UpdateData(&constants, sizeof(constants))) return false;
 
-        if (!m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 0, 0, depth->GetSRV())) return false;
+        if (!pool->UpdateTexture(computeTextureSet, 0, 0, depth->GetSRV())) return false;
         nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid()
             ? i.OpaqueNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-        if (!m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 1, 0, normalSRV) ||
-            !m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 2, 0, m_Sampler.GetNative()) ||
-            !m_DescriptorPool.UpdateStorageTexture(m_ComputeStorageSet, 0, 0, target->GetUAV())) {
+        if (!pool->UpdateTexture(computeTextureSet, 1, 0, normalSRV) ||
+            !pool->UpdateSampler(computeTextureSet, 2, 0, m_Sampler.GetNative()) ||
+            !pool->UpdateStorageTexture(computeStorageSet, 0, 0, target->GetUAV())) {
             return false;
         }
         commands.SetPipeline(m_ComputePipeline);
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputePipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        m_DescriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_ComputeTextureSet, nri::BindPoint::COMPUTE) ||
-            !recorder.BindDescriptor(1, m_ComputeStorageSet, nri::BindPoint::COMPUTE)) {
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, computeTextureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, computeStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((gtaoWidth + 7) / 8, (gtaoHeight + 7) / 8, 1);
@@ -459,6 +462,11 @@ namespace Axle::Passes {
             !m_UpsamplePipeline) {
             return false;
         }
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto* upsampleTextureSet = m_DescriptorRing.GetActiveSet(2);
+        auto* upsampleStorageSet = m_DescriptorRing.GetActiveSet(3);
+        if (!pool || !upsampleTextureSet || !upsampleStorageSet) return false;
         if (!recorder.BeginPass("GTAOUpsample")) return false;
         auto constants = BuildConstants(i);
         const uint32_t fullWidth = resolvedTarget->GetWidth();
@@ -467,21 +475,21 @@ namespace Axle::Passes {
             1.0f / static_cast<float>(fullWidth), 1.0f / static_cast<float>(fullHeight));
         if (!recorder.Uniform().UpdateData(&constants, sizeof(constants))) return false;
 
-        if (!m_DescriptorPool.UpdateTexture(m_UpsampleTextureSet, 0, 0, depth->GetSRV())) return false;
+        if (!pool->UpdateTexture(upsampleTextureSet, 0, 0, depth->GetSRV())) return false;
         nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid()
             ? i.OpaqueNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-        if (!m_DescriptorPool.UpdateTexture(m_UpsampleTextureSet, 1, 0, normalSRV) ||
-            !m_DescriptorPool.UpdateTexture(m_UpsampleTextureSet, 2, 0, halfTarget->GetSRV()) ||
-            !m_DescriptorPool.UpdateSampler(m_UpsampleTextureSet, 3, 0, m_Sampler.GetNative()) ||
-            !m_DescriptorPool.UpdateStorageTexture(m_UpsampleStorageSet, 0, 0, resolvedTarget->GetUAV())) {
+        if (!pool->UpdateTexture(upsampleTextureSet, 1, 0, normalSRV) ||
+            !pool->UpdateTexture(upsampleTextureSet, 2, 0, halfTarget->GetSRV()) ||
+            !pool->UpdateSampler(upsampleTextureSet, 3, 0, m_Sampler.GetNative()) ||
+            !pool->UpdateStorageTexture(upsampleStorageSet, 0, 0, resolvedTarget->GetUAV())) {
             return false;
         }
         commands.SetPipeline(m_UpsamplePipeline);
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_UpsamplePipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        m_DescriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_UpsampleTextureSet, nri::BindPoint::COMPUTE) ||
-            !recorder.BindDescriptor(1, m_UpsampleStorageSet, nri::BindPoint::COMPUTE)) {
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, upsampleTextureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, upsampleStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((fullWidth + 7) / 8, (fullHeight + 7) / 8, 1);

@@ -8,6 +8,7 @@
 #include <Axle/ViewContext.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -94,9 +95,10 @@ namespace Axle::Passes {
         }
         bool SupportsShadowInjection() const { return m_FogShadowSampler.IsValid(); }
         bool HasReprojectionSupport() const {
-            return m_ReprojectPipeline != nullptr && m_FogReprojectTextureSet != nullptr && m_FogReprojectStorageSet != nullptr;
+            return m_ReprojectPipeline != nullptr;
         }
         bool EnsureDescriptorSets();
+        void StampCompletion(RHI::RHICompletionToken token) { m_FogDescriptorRing.StampAllActiveInUse(token); }
         nri::Pipeline* GetOrCreateApplyPipeline(nri::Format colorFormat);
 
         const char* GetName() const override { return "FroxelFogPass"; }
@@ -143,14 +145,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_ApplyPixelShader;
         RHI::RHISampler m_FogSampler;
         RHI::RHISampler m_FogShadowSampler;
-        RHI::RHIDescriptorPool m_FogDescriptorPool;
-        nri::DescriptorSet* m_FogInjectTextureSet = nullptr;
-        nri::DescriptorSet* m_FogInjectStorageSet = nullptr;
-        nri::DescriptorSet* m_FogReprojectTextureSet = nullptr;
-        nri::DescriptorSet* m_FogReprojectStorageSet = nullptr;
-        nri::DescriptorSet* m_FogIntegrateTextureSet = nullptr;
-        nri::DescriptorSet* m_FogIntegrateStorageSet = nullptr;
-        nri::DescriptorSet* m_FogApplyDescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_FogDescriptorRing;
         bool m_Initialized = false;
 
         std::optional<FroxelFogFrameBinding> m_Frame;

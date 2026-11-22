@@ -20,18 +20,20 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc planarPoolDesc;
-        planarPoolDesc.MaxDescriptorSets = 4;
-        planarPoolDesc.MaxTextures = 16;
-        planarPoolDesc.MaxSamplers = 4;
-        if (!m_DescriptorPool.Init(planarPoolDesc)) {
-            AXLE_CORE_WARN("PlanarReflectionPass: Failed to initialize Descriptor Pool.");
-            Shutdown();
-            return false;
-        }
-        m_ApplyDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
-        if (!m_ApplyDescriptorSet ||
-            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 6, 0, m_Sampler.GetNative())) {
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets = 4;
+        ringDesc.PoolDesc.MaxTextures = 16;
+        ringDesc.PoolDesc.MaxSamplers = 4;
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        ringDesc.DebugName = "PlanarDescriptorRing";
+        if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                auto* set = pool.AllocateDescriptorSet(m_PipelineLayout, 0);
+                if (!set || !pool.UpdateSampler(set, 6, 0, m_Sampler.GetNative())) return false;
+                sets.push_back(set);
+                return true;
+            })) {
+            AXLE_CORE_WARN("PlanarReflectionPass: Failed to initialize Descriptor Ring.");
             Shutdown();
             return false;
         }
@@ -48,8 +50,7 @@ namespace Axle::Passes {
         m_VertexShader = {};
         m_ApplyPixelShader = {};
         m_CopyPixelShader = {};
-        m_ApplyDescriptorSet = nullptr;
-        m_DescriptorPool.Shutdown();
+        m_DescriptorRing.Shutdown();
         m_Sampler.Shutdown();
         m_Initialized = false;
     }
@@ -275,6 +276,15 @@ namespace Axle::Passes {
             static_cast<float>(planarColor->GetWidth()),
             static_cast<float>(planarColor->GetHeight()));
 
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) {
+            return false;
+        }
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto* applySet = m_DescriptorRing.GetActiveSet(0);
+        if (!pool || !applySet) {
+            return false;
+        }
+
         if (!recorder.BeginPass("PlanarResolve")) {
             return false;
         }
@@ -282,13 +292,13 @@ namespace Axle::Passes {
             return false;
         }
 
-        if (!m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 1, 0, normal->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 2, 0, color->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 3, 0, envSpec->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 4, 0, response->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 5, 0, planarColor->GetSRV()) ||
-            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 6, 0, m_Sampler.GetNative())) {
+        if (!pool->UpdateTexture(applySet, 0, 0, depth->GetSRV()) ||
+            !pool->UpdateTexture(applySet, 1, 0, normal->GetSRV()) ||
+            !pool->UpdateTexture(applySet, 2, 0, color->GetSRV()) ||
+            !pool->UpdateTexture(applySet, 3, 0, envSpec->GetSRV()) ||
+            !pool->UpdateTexture(applySet, 4, 0, response->GetSRV()) ||
+            !pool->UpdateTexture(applySet, 5, 0, planarColor->GetSRV()) ||
+            !pool->UpdateSampler(applySet, 6, 0, m_Sampler.GetNative())) {
             return false;
         }
 
@@ -307,8 +317,8 @@ namespace Axle::Passes {
         commands.SetPipeline(applyPipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-        m_DescriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, applySet, nri::BindPoint::GRAPHICS)) {
             recorder.EndRendering();
             return false;
         }
@@ -330,7 +340,7 @@ namespace Axle::Passes {
         poolDesc.MaxDescriptorSets = 1;
         poolDesc.MaxTextures = 6;
         poolDesc.MaxSamplers = 1;
-        if (!IsInitialized() || !pipeline || !copyPool.Init(poolDesc) ||
+        if (!IsInitialized() || !pipeline || (!copyPool.IsValid() && !copyPool.Init(poolDesc)) ||
             !copyConstants.Init(RHIBufferDesc::Constant(sizeof(RHIPlanarReflectionConstants), RHIMemoryLocation::HostUpload))) {
             outDiagnostic = "PLANAR_RESAMPLE_SETUP_FAILED";
             return false;

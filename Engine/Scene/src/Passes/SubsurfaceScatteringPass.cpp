@@ -40,28 +40,27 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc sssPoolDesc;
-        sssPoolDesc.DebugName = "SSSDescriptors";
-        sssPoolDesc.MaxDescriptorSets = 8;
-        sssPoolDesc.MaxTextures = 32;
-        sssPoolDesc.MaxSamplers = 16;
-        sssPoolDesc.MaxStorageTextures = 8;
-        sssPoolDesc.MaxConstantBuffers = 8;
-        if (!m_DescriptorPool.Init(sssPoolDesc)) {
-            AXLE_CORE_WARN("SubsurfaceScatteringPass: Failed to initialize Descriptor Pool.");
-            Shutdown();
-            return false;
-        }
-        m_BlurHDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
-        m_BlurVDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
-        if (!m_BlurHDescriptorSet || !m_BlurVDescriptorSet) {
-            Shutdown();
-            return false;
-        }
-        if (!m_DescriptorPool.UpdateSampler(m_BlurHDescriptorSet, 6, 0, m_LinearSampler.GetNative()) ||
-            !m_DescriptorPool.UpdateSampler(m_BlurHDescriptorSet, 7, 0, m_PointSampler.GetNative()) ||
-            !m_DescriptorPool.UpdateSampler(m_BlurVDescriptorSet, 6, 0, m_LinearSampler.GetNative()) ||
-            !m_DescriptorPool.UpdateSampler(m_BlurVDescriptorSet, 7, 0, m_PointSampler.GetNative())) {
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.DebugName = "SSSDescriptorRing";
+        ringDesc.PoolDesc.MaxDescriptorSets = 8;
+        ringDesc.PoolDesc.MaxTextures = 32;
+        ringDesc.PoolDesc.MaxSamplers = 16;
+        ringDesc.PoolDesc.MaxStorageTextures = 8;
+        ringDesc.PoolDesc.MaxConstantBuffers = 8;
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        ringDesc.DebugName = "SSSDescriptorRing";
+        if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                sets.resize(2, nullptr);
+                sets[0] = pool.AllocateDescriptorSet(m_PipelineLayout, 0);
+                sets[1] = pool.AllocateDescriptorSet(m_PipelineLayout, 0);
+                if (!sets[0] || !sets[1]) return false;
+                return pool.UpdateSampler(sets[0], 6, 0, m_LinearSampler.GetNative()) &&
+                       pool.UpdateSampler(sets[0], 7, 0, m_PointSampler.GetNative()) &&
+                       pool.UpdateSampler(sets[1], 6, 0, m_LinearSampler.GetNative()) &&
+                       pool.UpdateSampler(sets[1], 7, 0, m_PointSampler.GetNative());
+            })) {
+            AXLE_CORE_WARN("SubsurfaceScatteringPass: Failed to initialize Descriptor Ring.");
             Shutdown();
             return false;
         }
@@ -74,9 +73,7 @@ namespace Axle::Passes {
         m_Recorder.Reset();
         m_BlurHPipeline = nullptr;
         m_PipelineLayout.Shutdown();
-        m_BlurHDescriptorSet = nullptr;
-        m_BlurVDescriptorSet = nullptr;
-        m_DescriptorPool.Shutdown();
+        m_DescriptorRing.Shutdown();
         m_LinearSampler.Shutdown();
         m_PointSampler.Shutdown();
         m_VertexShader = {};
@@ -268,7 +265,12 @@ namespace Axle::Passes {
         commands.CopyTexture(*sceneColorCopy->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depthCopy->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
 
-        auto& pool = m_DescriptorPool;
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        auto* poolPtr = m_DescriptorRing.GetActivePool();
+        auto* blurHSet = m_DescriptorRing.GetActiveSet(0);
+        auto* blurVSet = m_DescriptorRing.GetActiveSet(1);
+        if (!poolPtr || !blurHSet || !blurVSet) return false;
+        auto& pool = *poolPtr;
         const nri::Viewport vp{0.0f, 0.0f, static_cast<float>(i.Width), static_cast<float>(i.Height), 0.0f, 1.0f};
         const nri::Rect scissor{0, 0, static_cast<nri::Dim_t>(i.Width), static_cast<nri::Dim_t>(i.Height)};
 
@@ -277,14 +279,14 @@ namespace Axle::Passes {
             if (!recorder.BeginPass("SSSBlurH")) return false;
             const auto hConstants = BuildSSSConstants(i, 1.0f, 0.0f);
             if (!recorder.Uniform().UpdateData(&hConstants, sizeof(hConstants)) ||
-                !pool.UpdateTexture(m_BlurHDescriptorSet, 0, 0, sssDiffuse->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurHDescriptorSet, 1, 0, depthCopy->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurHDescriptorSet, 2, 0, normalTex->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurHDescriptorSet, 3, 0, sssControl->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurHDescriptorSet, 4, 0, sceneColorCopy->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurHDescriptorSet, 5, 0, sssCrisp->GetSRV()) ||
-                !pool.UpdateSampler(m_BlurHDescriptorSet, 6, 0, m_LinearSampler.GetNative()) ||
-                !pool.UpdateSampler(m_BlurHDescriptorSet, 7, 0, m_PointSampler.GetNative())) {
+                !pool.UpdateTexture(blurHSet, 0, 0, sssDiffuse->GetSRV()) ||
+                !pool.UpdateTexture(blurHSet, 1, 0, depthCopy->GetSRV()) ||
+                !pool.UpdateTexture(blurHSet, 2, 0, normalTex->GetSRV()) ||
+                !pool.UpdateTexture(blurHSet, 3, 0, sssControl->GetSRV()) ||
+                !pool.UpdateTexture(blurHSet, 4, 0, sceneColorCopy->GetSRV()) ||
+                !pool.UpdateTexture(blurHSet, 5, 0, sssCrisp->GetSRV()) ||
+                !pool.UpdateSampler(blurHSet, 6, 0, m_LinearSampler.GetNative()) ||
+                !pool.UpdateSampler(blurHSet, 7, 0, m_PointSampler.GetNative())) {
                 return false;
             }
             nri::AttachmentDesc att{};
@@ -302,7 +304,7 @@ namespace Axle::Passes {
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
             commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
             pool.Bind(commands.GetNative());
-            if (!recorder.BindDescriptor(0, m_BlurHDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            if (!recorder.BindDescriptor(0, blurHSet, nri::BindPoint::GRAPHICS)) {
                 recorder.EndRendering();
                 return false;
             }
@@ -315,14 +317,14 @@ namespace Axle::Passes {
             if (!recorder.BeginPass("SSSBlurV")) return false;
             const auto vConstants = BuildSSSConstants(i, 0.0f, 1.0f);
             if (!recorder.Uniform().UpdateData(&vConstants, sizeof(vConstants)) ||
-                !pool.UpdateTexture(m_BlurVDescriptorSet, 0, 0, sssTemp->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurVDescriptorSet, 1, 0, depthCopy->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurVDescriptorSet, 2, 0, normalTex->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurVDescriptorSet, 3, 0, sssControl->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurVDescriptorSet, 4, 0, sceneColorCopy->GetSRV()) ||
-                !pool.UpdateTexture(m_BlurVDescriptorSet, 5, 0, sssCrisp->GetSRV()) ||
-                !pool.UpdateSampler(m_BlurVDescriptorSet, 6, 0, m_LinearSampler.GetNative()) ||
-                !pool.UpdateSampler(m_BlurVDescriptorSet, 7, 0, m_PointSampler.GetNative())) {
+                !pool.UpdateTexture(blurVSet, 0, 0, sssTemp->GetSRV()) ||
+                !pool.UpdateTexture(blurVSet, 1, 0, depthCopy->GetSRV()) ||
+                !pool.UpdateTexture(blurVSet, 2, 0, normalTex->GetSRV()) ||
+                !pool.UpdateTexture(blurVSet, 3, 0, sssControl->GetSRV()) ||
+                !pool.UpdateTexture(blurVSet, 4, 0, sceneColorCopy->GetSRV()) ||
+                !pool.UpdateTexture(blurVSet, 5, 0, sssCrisp->GetSRV()) ||
+                !pool.UpdateSampler(blurVSet, 6, 0, m_LinearSampler.GetNative()) ||
+                !pool.UpdateSampler(blurVSet, 7, 0, m_PointSampler.GetNative())) {
                 return false;
             }
             nri::AttachmentDesc att{};
@@ -340,7 +342,7 @@ namespace Axle::Passes {
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
             commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
             pool.Bind(commands.GetNative());
-            if (!recorder.BindDescriptor(0, m_BlurVDescriptorSet, nri::BindPoint::GRAPHICS)) {
+            if (!recorder.BindDescriptor(0, blurVSet, nri::BindPoint::GRAPHICS)) {
                 recorder.EndRendering();
                 return false;
             }

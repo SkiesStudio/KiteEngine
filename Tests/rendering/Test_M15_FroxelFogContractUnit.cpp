@@ -619,7 +619,7 @@ bool RunM15FroxelFogContractUnitTests() {
                      fogShaderSrc.find("AccumulateRectLights") != std::string::npos &&
                      fogPassSrc.find("r.UseCascadeAtlas") != std::string::npos &&
                      fogPassSrc.find("r.UseLocalShadowAtlas") != std::string::npos &&
-                     fogPassSrc.find("m_FogInjectTextureSet") != std::string::npos &&
+                     fogPassSrc.find("injectTextureSet") != std::string::npos &&
                      fogPassSrc.find("DeclareRead(\"FogInject\", m_Frame->LightCBV)") != std::string::npos &&
                      fogPassSrc.find("DeclareRead(\"FogInject\", m_Frame->CascadeCBV)") != std::string::npos &&
                      fogPassSrc.find("DeclareRead(\"FogInject\", m_Frame->LocalShadowCBV)") != std::string::npos &&

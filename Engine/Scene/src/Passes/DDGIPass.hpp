@@ -7,6 +7,7 @@
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -202,6 +203,7 @@ namespace Axle::Passes {
             const DDGIPlan& plan,
             PassRecorder& recorder,
             uint32_t& outDispatchCount);
+        void StampCompletion(RHI::RHICompletionToken token) { m_DescriptorRing.StampAllActiveInUse(token); }
 
     private:
         bool CompileShaders(const RHI::RHIDevice& device);
@@ -221,9 +223,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_UpdateIrradianceShader;
         RHI::RHIShaderBytecode m_UpdateDistanceShader;
         RHI::RHISampler m_Sampler;
-        RHI::RHIDescriptorPool m_DescriptorPool;
-        nri::DescriptorSet* m_TextureSet = nullptr;
-        nri::DescriptorSet* m_StorageSet = nullptr;
+        RHI::RHIDescriptorRing m_DescriptorRing;
         bool m_Initialized = false;
 
         std::optional<DDGIFrameBinding> m_Frame;

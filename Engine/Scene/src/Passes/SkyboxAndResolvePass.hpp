@@ -230,6 +230,13 @@ namespace Axle::Passes {
         ExportStagePass& ExportStage() { return m_ExportStage; }
 
     private:
+        struct SkyboxPoolEntry {
+            RHI::RHIResourceHandle PoolHandle{};
+            nri::DescriptorSet* Set = nullptr;
+            RHI::RHIResourceHandle BoundEnvironmentSRV{};
+        };
+
+        nri::DescriptorSet* ResolveSkyboxSet(RHI::RHIDescriptorPool& pool);
         bool CompileSkyboxShaders(RHI::RHIDevice& device);
         bool CreateSkyboxPipelineLayout();
         bool CreateSkyboxPipeline();
@@ -239,6 +246,7 @@ namespace Axle::Passes {
         RHI::RHIResourceRef<nri::Pipeline> m_SkyboxPipelineHDR;
         RHI::RHIBuffer m_SkyboxConstantBuffer;
         nri::DescriptorSet* m_SkyboxDescriptorSet = nullptr;
+        std::vector<SkyboxPoolEntry> m_SkyboxPoolSets;
         RHI::RHIShaderBytecode m_SkyboxVertexShader;
         RHI::RHIShaderBytecode m_SkyboxPixelShader;
         SkyboxComponent m_SkyboxParams;

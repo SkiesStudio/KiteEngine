@@ -26,9 +26,9 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        m_SkyboxDescriptorSet = sharedDescriptorPool.AllocateDescriptorSet(m_SkyboxPipelineLayout, 0);
+        m_SkyboxDescriptorSet = ResolveSkyboxSet(sharedDescriptorPool);
         if (!m_SkyboxDescriptorSet ||
-            !sharedDescriptorPool.UpdateTexture(m_SkyboxDescriptorSet, 0, 0, RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV())) {
+            !UpdateEnvironmentTexture(sharedDescriptorPool, RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV())) {
             Shutdown();
             return false;
         }
@@ -50,6 +50,7 @@ namespace Axle::Passes {
         m_SkyboxPipelineLayout.Shutdown();
         m_SkyboxConstantBuffer.Shutdown();
         m_SkyboxDescriptorSet = nullptr;
+        m_SkyboxPoolSets.clear();
         m_SkyboxVertexShader = {};
         m_SkyboxPixelShader = {};
         m_Initialized = false;
@@ -159,9 +160,49 @@ namespace Axle::Passes {
         return m_SkyboxPipeline != nullptr && m_SkyboxPipelineHDR != nullptr;
     }
 
+    nri::DescriptorSet* SkyboxAndResolvePass::ResolveSkyboxSet(RHIDescriptorPool& pool) {
+        if (!pool.IsValid() || !m_SkyboxPipelineLayout.IsValid()) return nullptr;
+        const RHIResourceHandle poolHandle = pool.AcquireLease().GetHandle();
+        for (auto& entry : m_SkyboxPoolSets) {
+            if (entry.PoolHandle == poolHandle && entry.Set != nullptr) {
+                m_SkyboxDescriptorSet = entry.Set;
+                return entry.Set;
+            }
+        }
+        nri::DescriptorSet* allocated = pool.AllocateDescriptorSet(m_SkyboxPipelineLayout, 0);
+        if (!allocated) return nullptr;
+        if (!pool.UpdateTexture(allocated, 0, 0, RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV())) {
+            return nullptr;
+        }
+        SkyboxPoolEntry entry{};
+        entry.PoolHandle = poolHandle;
+        entry.Set = allocated;
+        entry.BoundEnvironmentSRV = RHIDevice::Get().GetResources().AcquireNative(
+            RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV()).GetHandle();
+        m_SkyboxPoolSets.push_back(entry);
+        m_SkyboxDescriptorSet = allocated;
+        return allocated;
+    }
+
     bool SkyboxAndResolvePass::UpdateEnvironmentTexture(RHIDescriptorPool& pool, nri::Descriptor* srv) {
-        if (!m_SkyboxDescriptorSet || !srv) return false;
-        return pool.UpdateTexture(m_SkyboxDescriptorSet, 0, 0, srv);
+        if (!srv) return false;
+        nri::DescriptorSet* targetSet = ResolveSkyboxSet(pool);
+        if (!targetSet) return false;
+        const RHIResourceHandle poolHandle = pool.AcquireLease().GetHandle();
+        const RHIResourceHandle srvHandle = RHIDevice::Get().GetResources().AcquireNative(srv).GetHandle();
+        for (auto& entry : m_SkyboxPoolSets) {
+            if (entry.PoolHandle == poolHandle) {
+                if (entry.BoundEnvironmentSRV == srvHandle) {
+                    return true;
+                }
+                if (!pool.UpdateTexture(targetSet, 0, 0, srv)) {
+                    return false;
+                }
+                entry.BoundEnvironmentSRV = srvHandle;
+                return true;
+            }
+        }
+        return pool.UpdateTexture(targetSet, 0, 0, srv);
     }
 
     bool SkyboxAndResolvePass::ComputeSkyboxState(
@@ -292,8 +333,10 @@ namespace Axle::Passes {
         if (m_SkyboxConstantBuffer.IsValid() && m_SkyboxConstantBuffer.GetCBV()) {
             commands.SetRootDescriptor(0, m_SkyboxConstantBuffer.GetCBV());
         }
+        nri::DescriptorSet* activeSet = ResolveSkyboxSet(descriptorPool);
+        if (!activeSet) return false;
         descriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_SkyboxDescriptorSet)) return false;
+        if (!recorder.BindDescriptor(0, activeSet)) return false;
         commands.Draw(3, 1, 0, 0);
         ++ioDrawCallCount;
         return commands.IsRecording();

@@ -10,6 +10,7 @@
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -114,7 +115,7 @@ namespace Axle::Passes {
         bool IsBloomReady() const {
             return m_BloomComputePipeline != nullptr && m_BloomUpsamplePipelineHDR != nullptr &&
                    m_BloomApplyPipelineHDR != nullptr && m_BloomApplyPipelineSDR != nullptr &&
-                   m_BloomDescriptorPool.IsValid();
+                   m_BloomDescriptorRing.IsValid();
         }
         bool IsTAAReady() const {
             return m_TAAPipelineLayout.IsValid() && m_TAAPipelineSDR != nullptr && m_TAAPipelineHDR != nullptr &&
@@ -122,13 +123,20 @@ namespace Axle::Passes {
         }
         bool IsToneMappingReady() const {
             return m_ToneMappingPipelineLayout.IsValid() && m_ToneMappingPipelineSDR != nullptr &&
-                   m_ToneMappingPipelineHDR != nullptr && m_ToneMappingDescriptorPool.IsValid() &&
-                   m_ToneMappingDescriptorSet != nullptr && m_ToneMappingConstantBuffer.IsValid();
+                   m_ToneMappingPipelineHDR != nullptr && m_ToneMappingDescriptorRing.IsValid() &&
+                   m_ToneMappingDescriptorRing.GetActiveSet(0) != nullptr && m_ToneMappingConstantBuffer.IsValid();
         }
         bool IsFXAAReady() const {
             return m_FXAAPipelineLayout.IsValid() && m_FXAAPipelineSDR != nullptr &&
-                   m_FXAAPipelineHDR != nullptr && m_FXAADescriptorPool.IsValid() &&
-                   m_FXAADescriptorSet != nullptr && m_FXAAConstantBuffer.IsValid();
+                   m_FXAAPipelineHDR != nullptr && m_FXAADescriptorRing.IsValid() &&
+                   m_FXAADescriptorRing.GetActiveSet(0) != nullptr && m_FXAAConstantBuffer.IsValid();
+        }
+        void StampCompletion(RHI::RHICompletionToken token) {
+            m_ToneMappingDescriptorRing.StampAllActiveInUse(token);
+            m_FXAADescriptorRing.StampAllActiveInUse(token);
+            m_BloomDescriptorRing.StampAllActiveInUse(token);
+            m_AutoExposureDescriptorRing.StampAllActiveInUse(token);
+            m_TAADescriptorRing.StampAllActiveInUse(token);
         }
 
         RHI::RHITexture& GetAutoExposureHistogram() { return m_AutoExposureHistogram; }
@@ -142,7 +150,7 @@ namespace Axle::Passes {
                                    nri::Descriptor* reactiveSRV,
                                    nri::Descriptor* historyDepthSRV,
                                    nri::Descriptor* motionPrevDepthSRV);
-        nri::DescriptorSet* GetTAADescriptorSet() const { return m_TAADescriptorSet; }
+        nri::DescriptorSet* GetTAADescriptorSet() const { return m_TAADescriptorRing.GetActiveSet(0); }
 
         nri::Pipeline* GetOrCreateBloomApplyPipeline(nri::Format colorFormat);
         nri::Pipeline* GetOrCreateTAAPipeline(nri::Format colorFormat);
@@ -206,8 +214,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_ToneMappingVertexShader;
         RHI::RHIShaderBytecode m_ToneMappingPixelShader;
         RHI::RHISampler m_ToneMappingSampler;
-        RHI::RHIDescriptorPool m_ToneMappingDescriptorPool;
-        nri::DescriptorSet* m_ToneMappingDescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_ToneMappingDescriptorRing;
 
         // FXAA
         RHI::RHIPipelineLayout m_FXAAPipelineLayout;
@@ -217,8 +224,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_FXAAVertexShader;
         RHI::RHIShaderBytecode m_FXAAPixelShader;
         RHI::RHISampler m_FXAASampler;
-        RHI::RHIDescriptorPool m_FXAADescriptorPool;
-        nri::DescriptorSet* m_FXAADescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_FXAADescriptorRing;
 
         // Bloom
         RHI::RHIPipelineLayout m_BloomComputePipelineLayout;
@@ -232,13 +238,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_BloomUpsamplePixelShader;
         RHI::RHIShaderBytecode m_BloomApplyPixelShader;
         RHI::RHISampler m_BloomSampler;
-        RHI::RHIDescriptorPool m_BloomDescriptorPool;
-        nri::DescriptorSet* m_BloomComputeTextureSet = nullptr;
-        nri::DescriptorSet* m_BloomComputeStorageSet = nullptr;
-        std::array<nri::DescriptorSet*, 11> m_BloomComputeTextureSets{};
-        std::array<nri::DescriptorSet*, 11> m_BloomComputeStorageSets{};
-        std::array<nri::DescriptorSet*, 5> m_BloomUpsampleDescriptorSets{};
-        nri::DescriptorSet* m_BloomApplyDescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_BloomDescriptorRing;
 
         // Auto Exposure
         RHI::RHIPipelineLayout m_AutoExposureHistPipelineLayout;
@@ -251,11 +251,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_AutoExposureHistogramShader;
         RHI::RHIShaderBytecode m_AutoExposureComputeShader;
         RHI::RHISampler m_AutoExposureSampler;
-        RHI::RHIDescriptorPool m_AutoExposureDescriptorPool;
-        nri::DescriptorSet* m_AutoExposureHistTextureSet = nullptr;
-        nri::DescriptorSet* m_AutoExposureHistStorageSet = nullptr;
-        nri::DescriptorSet* m_AutoExposureTextureSet = nullptr;
-        nri::DescriptorSet* m_AutoExposureStorageSet = nullptr;
+        RHI::RHIDescriptorRing m_AutoExposureDescriptorRing;
 
         // TAA
         RHI::RHIPipelineLayout m_TAAPipelineLayout;
@@ -265,8 +261,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_TAAPixelShader;
         RHI::RHISampler m_TAALinearSampler;
         RHI::RHISampler m_TAAPointSampler;
-        RHI::RHIDescriptorPool m_TAADescriptorPool;
-        nri::DescriptorSet* m_TAADescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_TAADescriptorRing;
 
         bool m_Initialized = false;
         std::optional<PostProcessFrameBinding> m_Frame;

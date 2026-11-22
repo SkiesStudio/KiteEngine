@@ -14,27 +14,29 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc hizPoolDesc;
-        hizPoolDesc.MaxDescriptorSets = 36;
-        hizPoolDesc.MaxTextures = 36;
-        hizPoolDesc.MaxSamplers = 36;
-        hizPoolDesc.MaxStorageTextures = 36;
-        hizPoolDesc.MaxConstantBuffers = 36;
-        if (!m_DescriptorPool.Init(hizPoolDesc)) {
-            Shutdown();
-            return false;
-        }
-        for (size_t level = 0; level < m_TextureSets.size(); ++level) {
-            m_TextureSets[level] = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
-            m_StorageSets[level] = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
-            if (!m_TextureSets[level] || !m_StorageSets[level] ||
-                !m_DescriptorPool.UpdateSampler(m_TextureSets[level], 1, 0, m_Sampler.GetNative())) {
-                Shutdown();
-                return false;
-            }
-        }
-        m_VisualizeTextureSet = m_DescriptorPool.AllocateDescriptorSet(m_VisualizePipelineLayout, 0);
-        if (!m_VisualizeTextureSet) {
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets = 36;
+        ringDesc.PoolDesc.MaxTextures = 36;
+        ringDesc.PoolDesc.MaxSamplers = 36;
+        ringDesc.PoolDesc.MaxStorageTextures = 36;
+        ringDesc.PoolDesc.MaxConstantBuffers = 36;
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        ringDesc.DebugName = "HiZDescriptorRing";
+        if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                const size_t levelCount = RHIViewTargets::MaxHiZLevels;
+                sets.assign(levelCount * 2u + 1u, nullptr);
+                for (size_t level = 0; level < levelCount; ++level) {
+                    sets[level] = pool.AllocateDescriptorSet(m_PipelineLayout, 0);
+                    sets[levelCount + level] = pool.AllocateDescriptorSet(m_PipelineLayout, 1);
+                    if (!sets[level] || !sets[levelCount + level] ||
+                        !pool.UpdateSampler(sets[level], 1, 0, m_Sampler.GetNative())) {
+                        return false;
+                    }
+                }
+                sets[levelCount * 2u] = pool.AllocateDescriptorSet(m_VisualizePipelineLayout, 0);
+                return sets[levelCount * 2u] != nullptr;
+            })) {
             Shutdown();
             return false;
         }
@@ -50,10 +52,7 @@ namespace Axle::Passes {
         m_VisualizePipelineHDR = nullptr;
         m_PipelineLayout.Shutdown();
         m_VisualizePipelineLayout.Shutdown();
-        m_TextureSets.fill(nullptr);
-        m_StorageSets.fill(nullptr);
-        m_VisualizeTextureSet = nullptr;
-        m_DescriptorPool.Shutdown();
+        m_DescriptorRing.Shutdown();
         m_Sampler.Shutdown();
         m_ComputeShader = {};
         m_VisualizeVertexShader = {};
@@ -256,9 +255,14 @@ namespace Axle::Passes {
                                    PassRecorder& recorder) {
         const uint32_t levelCount = i.Targets ? i.Targets->GetHiZLevelCount() : 0;
         if (!IsInitialized() || !i.DepthSource || !i.DepthSource->IsValid() ||
-            levelCount == 0 || levelCount > m_TextureSets.size()) {
+            levelCount == 0 || levelCount > RHIViewTargets::MaxHiZLevels) {
             return false;
         }
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto& sets = m_DescriptorRing.GetActiveSets();
+        constexpr size_t nLevels = RHIViewTargets::MaxHiZLevels;
+        if (!pool || sets.size() < nLevels * 2u + 1u) return false;
         for (uint32_t level = 0; level < levelCount; ++level) {
             if (!recorder.BeginPass("HiZ" + std::to_string(level))) return false;
             auto* source = level == 0 ? i.DepthSource : i.Targets->GetHiZ(level - 1);
@@ -276,18 +280,18 @@ namespace Axle::Passes {
             constants.Params.x = level == 0 ? 1.0f : 0.0f;
             constants.Params.y = static_cast<float>(level);
             if (!recorder.Uniform().UpdateData(&constants, sizeof(constants))) return false;
-            auto* textureSet = m_TextureSets[level];
-            auto* storageSet = m_StorageSets[level];
+            auto* textureSet = sets[level];
+            auto* storageSet = sets[nLevels + level];
             if (!textureSet || !storageSet ||
-                !m_DescriptorPool.UpdateTexture(textureSet, 0, 0, source->GetSRV()) ||
-                !m_DescriptorPool.UpdateSampler(textureSet, 1, 0, m_Sampler.GetNative()) ||
-                !m_DescriptorPool.UpdateStorageTexture(storageSet, 0, 0, destination->GetUAV())) {
+                !pool->UpdateTexture(textureSet, 0, 0, source->GetSRV()) ||
+                !pool->UpdateSampler(textureSet, 1, 0, m_Sampler.GetNative()) ||
+                !pool->UpdateStorageTexture(storageSet, 0, 0, destination->GetUAV())) {
                 return false;
             }
             commands.SetPipeline(m_Pipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
             commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_DescriptorPool.Bind(commands.GetNative());
+            pool->Bind(commands.GetNative());
             if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
                 !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
                 return false;
@@ -309,8 +313,11 @@ namespace Axle::Passes {
                                                 const HiZVisualizationInputs& i,
                                                 PassRecorder& recorder) {
         auto* hiz = i.Targets ? i.Targets->GetHiZ(i.Level) : nullptr;
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto* visualizeTextureSet = m_DescriptorRing.GetActiveSet(RHIViewTargets::MaxHiZLevels * 2u);
         if (!m_Initialized || !hiz || !hiz->IsValid() || !i.SceneTargetRTV ||
-            i.Width == 0 || i.Height == 0 || !m_VisualizeTextureSet) {
+            i.Width == 0 || i.Height == 0 || !pool || !visualizeTextureSet) {
             return false;
         }
         nri::Pipeline* pipeline = GetOrCreateVisualizePipeline(i.SceneTargetFormat);
@@ -323,7 +330,7 @@ namespace Axle::Passes {
             1.0f / static_cast<float>(i.Width), 1.0f / static_cast<float>(i.Height));
         constants.Params = glm::vec4(0.0f, static_cast<float>(i.Level), 1.0f, 0.0f);
         if (!recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !m_DescriptorPool.UpdateTexture(m_VisualizeTextureSet, 0, 0, hiz->GetSRV())) {
+            !pool->UpdateTexture(visualizeTextureSet, 0, 0, hiz->GetSRV())) {
             return false;
         }
         nri::AttachmentDesc attachment{};
@@ -340,8 +347,8 @@ namespace Axle::Passes {
         commands.SetPipeline(pipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VisualizePipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-        m_DescriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_VisualizeTextureSet, nri::BindPoint::GRAPHICS)) {
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, visualizeTextureSet, nri::BindPoint::GRAPHICS)) {
             recorder.EndRendering();
             return false;
         }

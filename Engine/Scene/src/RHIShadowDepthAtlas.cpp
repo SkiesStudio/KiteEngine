@@ -50,8 +50,15 @@ using namespace RHI;
         layout.rootDescriptors=roots;layout.rootDescriptorNum=2;layout.descriptorSets=&set;layout.descriptorSetNum=1;
         layout.rootSamplers=&sampler;layout.rootSamplerNum=1;layout.shaderStages=nri::StageBits::VERTEX_SHADER|nri::StageBits::FRAGMENT_SHADER;
         if (!m_Layout.Init(layout)) return false;
-        RHIDescriptorPoolDesc pool;pool.MaxDescriptorSets=4096;pool.MaxTextures=4096;pool.MaxSamplers=0;
-        if (!m_Pool.Init(pool)) return false;
+        RHI::RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets=4096;
+        ringDesc.PoolDesc.MaxTextures=4096;
+        ringDesc.PoolDesc.MaxSamplers=0;
+        ringDesc.MinSlots=2;
+        ringDesc.MaxSlots=4;
+        ringDesc.DebugName="ShadowAtlasDescriptorRing";
+        if (!m_PoolRing.Init(ringDesc)) return false;
+        m_SlotSets.resize(m_PoolRing.GetSlotCount());
         for (int c=0;c<3;++c) {
             RHIGraphicsPipelineDesc pipeline;pipeline.Layout=&m_Layout;pipeline.Shaders={vs.Bytecode,ps.Bytecode};
             pipeline.VertexInput=VertexLayoutContract::GetCanonicalVertexInputDesc();
@@ -66,7 +73,7 @@ using namespace RHI;
         return true;
     }
     void RHIShadowDepthAtlas::Shutdown() {
-        m_Draws.clear();m_Atlas.reset();m_DisabledAtlas.reset();m_Pool.Shutdown();m_Layout.Shutdown();
+        m_Draws.clear();m_SlotSets.clear();m_Atlas.reset();m_DisabledAtlas.reset();m_PoolRing.Shutdown();m_Layout.Shutdown();
         for (auto& camera:m_Cameras) camera.Shutdown();
         for (auto& pipeline:m_Pipelines) pipeline=nullptr;
         m_Views.clear();m_LastKey.clear();m_PendingKey.clear();m_Supported=false;m_Diagnostic.clear();m_DrawCount=0;m_CasterCount=0;m_NeedsRender=false;
@@ -77,12 +84,25 @@ using namespace RHI;
         const auto fallback=RHIMaterial::GetDefaultWhiteTexture();
         return fallback?fallback->GetSRV():nullptr;
     }
+    void RHIShadowDepthAtlas::OnSubmitted() {
+        if (m_NeedsRender) m_LastKey=m_PendingKey;
+        m_PoolRing.StampActiveCompletion(RHI::RHIDevice::Get().GetLastSubmittedToken());
+    }
     bool RHIShadowDepthAtlas::ReleaseUnusedOwners() {
+        auto* pool=m_PoolRing.GetActivePool();
+        const size_t slot=m_PoolRing.GetActiveSlotIndex();
+        const auto white=RHIMaterial::GetDefaultWhiteTexture();
+        const auto whiteHandle=white?RHI::RHIDevice::Get().GetResources().AcquireNative(white->GetSRV()).GetHandle():RHI::RHIResourceHandle{};
         for (size_t i=m_CasterCount;i<m_Draws.size();++i) {
             auto& draw=m_Draws[i];draw.Mesh.reset();
             if (draw.Albedo) {
-                auto white=RHIMaterial::GetDefaultWhiteTexture();
-                if (draw.Set && (!white || !m_Pool.UpdateTexture(draw.Set,0,0,white->GetSRV()))) return false;
+                if (pool && slot<m_SlotSets.size() && i<m_SlotSets[slot].size() && m_SlotSets[slot][i].Set) {
+                    if (!white || !white->GetSRV()) return false;
+                    if (m_SlotSets[slot][i].BoundAlbedoSRV != whiteHandle) {
+                        if (!pool->UpdateTexture(m_SlotSets[slot][i].Set,0,0,white->GetSRV())) return false;
+                        m_SlotSets[slot][i].BoundAlbedoSRV=whiteHandle;
+                    }
+                }
                 draw.Albedo.reset();
             }
         }
@@ -92,6 +112,8 @@ using namespace RHI;
         const std::vector<ShadowDepthView>& views,uint32_t size,bool cullCasters,bool cache) {
         m_DrawCount=0;m_CasterCount=0;m_Diagnostic.clear();m_Views=views;m_NeedsRender=false;
         for(auto& visible:m_Visible)visible.clear();
+        if(!m_PoolRing.EnsureIdleSlot(false)){m_Diagnostic="SHADOW_DESCRIPTORS: failed to acquire idle descriptor slot";return false;}
+        if(m_SlotSets.size()<m_PoolRing.GetSlotCount())m_SlotSets.resize(m_PoolRing.GetSlotCount());
         if(views.size()>16||size>8192){m_Diagnostic="SHADOW_VIEWS: invalid atlas/view budget";return false;}
         if(!IsActive()||!m_Supported){m_Views.clear();return ReleaseUnusedOwners();}
         if(!m_Atlas||!m_Atlas->IsValid()||m_Atlas->GetWidth()!=size) {
@@ -150,10 +172,22 @@ using namespace RHI;
             if (!draw.Albedo || !draw.Albedo->GetSRV() ||
                 (!draw.Material.IsValid() && !draw.Material.Init(RHIBufferDesc::Constant(sizeof(constants),RHIMemoryLocation::HostUpload,"CascadeMaterial")))) return false;
             if (!draw.Material.UpdateData(&constants,sizeof(constants))) return false;
-            if (!draw.Set) draw.Set=m_Pool.AllocateDescriptorSet(m_Layout,0);
-            if (!draw.Set || !m_Pool.UpdateTexture(draw.Set,0,0,draw.Albedo->GetSRV())) return false;
+            const size_t drawSlotIndex = m_CasterCount - 1u;
+            const size_t activePoolSlot = m_PoolRing.GetActiveSlotIndex();
+            auto* activePool = m_PoolRing.GetActivePool();
+            if (!activePool || activePoolSlot >= m_SlotSets.size()) return false;
+            auto& slotDraws = m_SlotSets[activePoolSlot];
+            if (slotDraws.size() <= drawSlotIndex) slotDraws.resize(drawSlotIndex + 1u);
+            auto& slotDraw = slotDraws[drawSlotIndex];
+            if (!slotDraw.Set) slotDraw.Set = activePool->AllocateDescriptorSet(m_Layout,0);
+            const auto albedoHandle = RHIDevice::Get().GetResources().AcquireNative(draw.Albedo->GetSRV()).GetHandle();
+            if (!slotDraw.Set) return false;
+            if (slotDraw.BoundAlbedoSRV != albedoHandle) {
+                if (!activePool->UpdateTexture(slotDraw.Set,0,0,draw.Albedo->GetSRV())) return false;
+                slotDraw.BoundAlbedoSRV = albedoHandle;
+            }
             draw.Pipeline=m_Pipelines[cull==CullMode::Back?1:cull==CullMode::Front?2:0];
-            const size_t drawIndex=m_CasterCount-1;
+            const size_t drawIndex=drawSlotIndex;
             for(size_t v=0;v<m_Views.size();++v)if(visible[v])m_Visible[v].push_back(drawIndex);
             append(draw.Object);append(constants);append(cull);append(draw.Mesh->GetVertexHandle());append(draw.Mesh->GetIndexHandle());
             // Cutout textures may be written in place without a generation change.
@@ -166,11 +200,15 @@ using namespace RHI;
     }
     bool RHIShadowDepthAtlas::DeclareInputs(RenderGraph& graph, std::string_view pass) const {
         auto& resources = RHI::RHIDevice::Get().GetResources();
+        const size_t activePoolSlot = m_PoolRing.GetActiveSlotIndex();
+        if (activePoolSlot >= m_SlotSets.size()) return false;
+        const auto& slotDraws = m_SlotSets[activePoolSlot];
         for (size_t i=0; i<m_Views.size(); ++i)
             if (!graph.DeclareRead(pass, m_Cameras[i].GetCBV())) return false;
         for (size_t i=0; i<m_CasterCount; ++i) {
             const auto& draw=m_Draws[i];
-            if (!graph.DeclareRead(pass, draw.Material.GetCBV()) || !graph.DeclareRead(pass, draw.Set) ||
+            nri::DescriptorSet* drawSet = i < slotDraws.size() ? slotDraws[i].Set : nullptr;
+            if (!graph.DeclareRead(pass, draw.Material.GetCBV()) || !graph.DeclareRead(pass, drawSet) ||
                 !graph.DeclareBuffer(pass, resources.Acquire(draw.Mesh->GetVertexHandle()), RHI::RHIAccess::VertexBuffer) ||
                 !graph.DeclareBuffer(pass, resources.Acquire(draw.Mesh->GetIndexHandle()), RHI::RHIAccess::IndexBuffer)) return false;
         }
@@ -178,12 +216,16 @@ using namespace RHI;
     }
     bool RHIShadowDepthAtlas::Record(RHICommandBuffer& commands) {
         if(!NeedsRender())return true;
+        auto* activePool = m_PoolRing.GetActivePool();
+        const size_t activePoolSlot = m_PoolRing.GetActiveSlotIndex();
+        if (!activePool || activePoolSlot >= m_SlotSets.size()) return false;
+        const auto& slotDraws = m_SlotSets[activePoolSlot];
         nri::RenderingDesc rendering{};rendering.depth.descriptor=m_Atlas->GetDSV();
         rendering.depth.loadOp=nri::LoadOp::CLEAR;rendering.depth.storeOp=nri::StoreOp::STORE;
         rendering.depth.clearValue.depthStencil.depth=1;
         for(size_t i=0;i<m_CasterCount;++i)commands.TransitionTexture(m_Draws[i].Albedo->GetNative(),RHIResourceLayout::Undefined,RHIResourceLayout::ShaderResource);
         commands.BeginRendering(rendering);
-        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS,m_Layout);m_Pool.Bind(commands.GetNative());
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS,m_Layout);activePool->Bind(commands.GetNative());
         for(size_t v=0;v<m_Views.size();++v) {
             const auto& view=m_Views[v];
             commands.SetViewport({float(view.X),float(view.Y),float(view.Size),float(view.Size),0,1});
@@ -191,7 +233,8 @@ using namespace RHI;
             commands.SetRootDescriptor(0,m_Cameras[v].GetCBV());
             for(auto i:m_Visible[v]) {
                 const auto& draw=m_Draws[i];commands.SetPipeline(draw.Pipeline);commands.SetRootDescriptor(1,draw.Material.GetCBV());
-                RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),0,draw.Set);
+                nri::DescriptorSet* drawSet = i < slotDraws.size() ? slotDraws[i].Set : nullptr;
+                RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),0,drawSet);
                 commands.SetRootConstants(0,&draw.Object,sizeof(draw.Object));draw.Mesh->Bind(commands);draw.Mesh->Draw(commands);
                 m_DrawCount+=static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
             }

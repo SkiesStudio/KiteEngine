@@ -32,8 +32,7 @@ namespace Axle::Passes {
         m_ToneMappingPipelineHDR = nullptr;
         m_ToneMappingPipelineLayout.Shutdown();
         m_ToneMappingConstantBuffer.Shutdown();
-        m_ToneMappingDescriptorSet = nullptr;
-        m_ToneMappingDescriptorPool.Shutdown();
+        m_ToneMappingDescriptorRing.Shutdown();
         m_ToneMappingSampler.Shutdown();
         m_ToneMappingVertexShader = {};
         m_ToneMappingPixelShader = {};
@@ -42,8 +41,7 @@ namespace Axle::Passes {
         m_FXAAPipelineHDR = nullptr;
         m_FXAAPipelineLayout.Shutdown();
         m_FXAAConstantBuffer.Shutdown();
-        m_FXAADescriptorSet = nullptr;
-        m_FXAADescriptorPool.Shutdown();
+        m_FXAADescriptorRing.Shutdown();
         m_FXAASampler.Shutdown();
         m_FXAAVertexShader = {};
         m_FXAAPixelShader = {};
@@ -54,13 +52,7 @@ namespace Axle::Passes {
         m_BloomApplyPipelineHDR = nullptr;
         m_BloomComputePipelineLayout.Shutdown();
         m_BloomApplyPipelineLayout.Shutdown();
-        m_BloomComputeTextureSet = nullptr;
-        m_BloomComputeStorageSet = nullptr;
-        m_BloomComputeTextureSets.fill(nullptr);
-        m_BloomComputeStorageSets.fill(nullptr);
-        m_BloomUpsampleDescriptorSets.fill(nullptr);
-        m_BloomApplyDescriptorSet = nullptr;
-        m_BloomDescriptorPool.Shutdown();
+        m_BloomDescriptorRing.Shutdown();
         m_BloomSampler.Shutdown();
         m_BloomComputeShader = {};
         m_BloomApplyVertexShader = {};
@@ -73,11 +65,7 @@ namespace Axle::Passes {
         m_AutoExposureHistPipelineLayout.Shutdown();
         m_AutoExposurePipelineLayout.Shutdown();
         m_AutoExposureHistogram.Shutdown();
-        m_AutoExposureHistTextureSet = nullptr;
-        m_AutoExposureHistStorageSet = nullptr;
-        m_AutoExposureTextureSet = nullptr;
-        m_AutoExposureStorageSet = nullptr;
-        m_AutoExposureDescriptorPool.Shutdown();
+        m_AutoExposureDescriptorRing.Shutdown();
         m_AutoExposureSampler.Shutdown();
         m_AutoExposureClearShader = {};
         m_AutoExposureHistogramShader = {};
@@ -86,8 +74,7 @@ namespace Axle::Passes {
         m_TAAPipelineSDR = nullptr;
         m_TAAPipelineHDR = nullptr;
         m_TAAPipelineLayout.Shutdown();
-        m_TAADescriptorSet = nullptr;
-        m_TAADescriptorPool.Shutdown();
+        m_TAADescriptorRing.Shutdown();
         m_TAALinearSampler.Shutdown();
         m_TAAPointSampler.Shutdown();
         m_TAAVertexShader = {};
@@ -146,13 +133,18 @@ namespace Axle::Passes {
             AXLE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Clamp Sampler.");
             return false;
         }
-        if (!m_ToneMappingDescriptorPool.Init(RHIDescriptorPoolDesc::Tier2Bindless(64, 16))) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Descriptor Pool.");
-            return false;
-        }
-        m_ToneMappingDescriptorSet = m_ToneMappingDescriptorPool.AllocateDescriptorSet(m_ToneMappingPipelineLayout, 0);
-        if (!m_ToneMappingDescriptorSet ||
-            !m_ToneMappingDescriptorPool.UpdateSampler(m_ToneMappingDescriptorSet, 1, 0, m_ToneMappingSampler.GetNative())) {
+        RHIDescriptorRingDesc toneRingDesc{};
+        toneRingDesc.PoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(64, 16);
+        toneRingDesc.MinSlots = 3;
+        toneRingDesc.MaxSlots = 8;
+        toneRingDesc.DebugName = "ToneMappingDescriptorRing";
+        if (!m_ToneMappingDescriptorRing.Init(toneRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                auto* set = pool.AllocateDescriptorSet(m_ToneMappingPipelineLayout, 0);
+                if (!set || !pool.UpdateSampler(set, 1, 0, m_ToneMappingSampler.GetNative())) return false;
+                sets.push_back(set);
+                return true;
+            })) {
+            AXLE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Descriptor Ring.");
             return false;
         }
         return m_ToneMappingConstantBuffer.Init(
@@ -214,13 +206,18 @@ namespace Axle::Passes {
             AXLE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Bilinear Clamp Sampler.");
             return false;
         }
-        if (!m_FXAADescriptorPool.Init(RHIDescriptorPoolDesc::Tier2Bindless(64, 16))) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Descriptor Pool.");
-            return false;
-        }
-        m_FXAADescriptorSet = m_FXAADescriptorPool.AllocateDescriptorSet(m_FXAAPipelineLayout, 0);
-        if (!m_FXAADescriptorSet ||
-            !m_FXAADescriptorPool.UpdateSampler(m_FXAADescriptorSet, 2, 0, m_FXAASampler.GetNative())) {
+        RHIDescriptorRingDesc fxaaRingDesc{};
+        fxaaRingDesc.PoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(64, 16);
+        fxaaRingDesc.MinSlots = 3;
+        fxaaRingDesc.MaxSlots = 8;
+        fxaaRingDesc.DebugName = "FXAADescriptorRing";
+        if (!m_FXAADescriptorRing.Init(fxaaRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                auto* set = pool.AllocateDescriptorSet(m_FXAAPipelineLayout, 0);
+                if (!set || !pool.UpdateSampler(set, 2, 0, m_FXAASampler.GetNative())) return false;
+                sets.push_back(set);
+                return true;
+            })) {
+            AXLE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Descriptor Ring.");
             return false;
         }
         return m_FXAAConstantBuffer.Init(
@@ -348,38 +345,38 @@ namespace Axle::Passes {
             AXLE_CORE_WARN("PostProcessPass: Failed to initialize Bloom Clamp Sampler.");
             return false;
         }
-        RHIDescriptorPoolDesc bloomPoolDesc;
-        bloomPoolDesc.MaxDescriptorSets = 40;
-        bloomPoolDesc.MaxTextures = 64;
-        bloomPoolDesc.MaxSamplers = 32;
-        bloomPoolDesc.MaxStorageTextures = 16;
-        bloomPoolDesc.MaxConstantBuffers = 16;
-        if (!m_BloomDescriptorPool.Init(bloomPoolDesc)) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize Bloom Descriptor Pool.");
+        RHIDescriptorRingDesc bloomRingDesc{};
+        bloomRingDesc.PoolDesc.MaxDescriptorSets = 40;
+        bloomRingDesc.PoolDesc.MaxTextures = 64;
+        bloomRingDesc.PoolDesc.MaxSamplers = 32;
+        bloomRingDesc.PoolDesc.MaxStorageTextures = 16;
+        bloomRingDesc.PoolDesc.MaxConstantBuffers = 16;
+        bloomRingDesc.MinSlots = 3;
+        bloomRingDesc.MaxSlots = 8;
+        bloomRingDesc.DebugName = "BloomDescriptorRing";
+        if (!m_BloomDescriptorRing.Init(bloomRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                // [0] apply, [1..11] computeTex, [12..22] computeStorage, [23..27] upsample
+                sets.assign(28, nullptr);
+                sets[0] = pool.AllocateDescriptorSet(m_BloomApplyPipelineLayout, 0);
+                if (!sets[0] || !pool.UpdateSampler(sets[0], 2, 0, m_BloomSampler.GetNative())) return false;
+                for (size_t idx = 0; idx < 11u; ++idx) {
+                    sets[1 + idx] = pool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 0);
+                    sets[12 + idx] = pool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 1);
+                    if (!sets[1 + idx] || !sets[12 + idx] ||
+                        !pool.UpdateSampler(sets[1 + idx], 1, 0, m_BloomSampler.GetNative())) {
+                        return false;
+                    }
+                }
+                for (size_t idx = 0; idx < 5u; ++idx) {
+                    sets[23 + idx] = pool.AllocateDescriptorSet(m_BloomApplyPipelineLayout, 0);
+                    if (!sets[23 + idx] || !pool.UpdateSampler(sets[23 + idx], 2, 0, m_BloomSampler.GetNative())) {
+                        return false;
+                    }
+                }
+                return true;
+            })) {
+            AXLE_CORE_WARN("PostProcessPass: Failed to initialize Bloom Descriptor Ring.");
             return false;
-        }
-        m_BloomComputeTextureSet = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 0);
-        m_BloomComputeStorageSet = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 1);
-        m_BloomApplyDescriptorSet = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomApplyPipelineLayout, 0);
-        if (!m_BloomComputeTextureSet || !m_BloomComputeStorageSet || !m_BloomApplyDescriptorSet) return false;
-        for (size_t idx = 0; idx < m_BloomComputeTextureSets.size(); ++idx) {
-            m_BloomComputeTextureSets[idx] = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 0);
-            m_BloomComputeStorageSets[idx] = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomComputePipelineLayout, 1);
-            if (!m_BloomComputeTextureSets[idx] || !m_BloomComputeStorageSets[idx]) return false;
-        }
-        for (size_t idx = 0; idx < m_BloomUpsampleDescriptorSets.size(); ++idx) {
-            m_BloomUpsampleDescriptorSets[idx] = m_BloomDescriptorPool.AllocateDescriptorSet(m_BloomApplyPipelineLayout, 0);
-            if (!m_BloomUpsampleDescriptorSets[idx]) return false;
-        }
-        if (!m_BloomDescriptorPool.UpdateSampler(m_BloomComputeTextureSet, 1, 0, m_BloomSampler.GetNative()) ||
-            !m_BloomDescriptorPool.UpdateSampler(m_BloomApplyDescriptorSet, 2, 0, m_BloomSampler.GetNative())) {
-            return false;
-        }
-        for (auto* set : m_BloomComputeTextureSets) {
-            if (!m_BloomDescriptorPool.UpdateSampler(set, 1, 0, m_BloomSampler.GetNative())) return false;
-        }
-        for (auto* set : m_BloomUpsampleDescriptorSets) {
-            if (!m_BloomDescriptorPool.UpdateSampler(set, 2, 0, m_BloomSampler.GetNative())) return false;
         }
         return true;
     }
@@ -460,22 +457,24 @@ namespace Axle::Passes {
                 AutoExposureContract::HistogramBinCount, 1, RHITextureFormat::R32_UINT, "AutoExposureHistogram"))) {
             return false;
         }
-        RHIDescriptorPoolDesc exposurePoolDesc;
-        exposurePoolDesc.MaxDescriptorSets = 16;
-        exposurePoolDesc.MaxTextures = 16;
-        exposurePoolDesc.MaxSamplers = 8;
-        exposurePoolDesc.MaxStorageTextures = 16;
-        exposurePoolDesc.MaxConstantBuffers = 8;
-        if (!m_AutoExposureDescriptorPool.Init(exposurePoolDesc)) return false;
-        m_AutoExposureHistTextureSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposureHistPipelineLayout, 0);
-        m_AutoExposureHistStorageSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposureHistPipelineLayout, 1);
-        m_AutoExposureTextureSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposurePipelineLayout, 0);
-        m_AutoExposureStorageSet = m_AutoExposureDescriptorPool.AllocateDescriptorSet(m_AutoExposurePipelineLayout, 1);
-        if (!m_AutoExposureHistTextureSet || !m_AutoExposureHistStorageSet ||
-            !m_AutoExposureTextureSet || !m_AutoExposureStorageSet) {
-            return false;
-        }
-        return m_AutoExposureDescriptorPool.UpdateSampler(m_AutoExposureHistTextureSet, 1, 0, m_AutoExposureSampler.GetNative());
+        RHIDescriptorRingDesc exposureRingDesc{};
+        exposureRingDesc.PoolDesc.MaxDescriptorSets = 16;
+        exposureRingDesc.PoolDesc.MaxTextures = 16;
+        exposureRingDesc.PoolDesc.MaxSamplers = 8;
+        exposureRingDesc.PoolDesc.MaxStorageTextures = 16;
+        exposureRingDesc.PoolDesc.MaxConstantBuffers = 8;
+        exposureRingDesc.MinSlots = 3;
+        exposureRingDesc.MaxSlots = 8;
+        exposureRingDesc.DebugName = "AutoExposureDescriptorRing";
+        return m_AutoExposureDescriptorRing.Init(exposureRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+            sets.resize(4, nullptr);
+            sets[0] = pool.AllocateDescriptorSet(m_AutoExposureHistPipelineLayout, 0);
+            sets[1] = pool.AllocateDescriptorSet(m_AutoExposureHistPipelineLayout, 1);
+            sets[2] = pool.AllocateDescriptorSet(m_AutoExposurePipelineLayout, 0);
+            sets[3] = pool.AllocateDescriptorSet(m_AutoExposurePipelineLayout, 1);
+            if (!sets[0] || !sets[1] || !sets[2] || !sets[3]) return false;
+            return pool.UpdateSampler(sets[0], 1, 0, m_AutoExposureSampler.GetNative());
+        });
     }
 
     bool PostProcessPass::InitTAA(const RHIDevice& device) {
@@ -543,37 +542,32 @@ namespace Axle::Passes {
         if (!m_TAAPipelineLayout.IsValid() || !m_TAALinearSampler.IsValid() || !m_TAAPointSampler.IsValid()) {
             return false;
         }
-        auto& resources = RHIDevice::Get().GetResources();
-        if (m_TAADescriptorPool.IsValid() && m_TAADescriptorSet) {
-            auto lease = resources.AcquireNative(m_TAADescriptorSet);
-            if (lease.IsLive() && !resources.IsInUse(lease)) {
-                return true;
+        if (!m_TAADescriptorRing.IsValid()) {
+            RHIDescriptorRingDesc taaRingDesc{};
+            taaRingDesc.PoolDesc.DebugName = "TemporalDescriptors";
+            taaRingDesc.PoolDesc.MaxDescriptorSets = 16;
+            taaRingDesc.PoolDesc.MaxTextures = 64;
+            taaRingDesc.PoolDesc.MaxSamplers = 16;
+            taaRingDesc.PoolDesc.MaxStorageTextures = 8;
+            taaRingDesc.PoolDesc.MaxConstantBuffers = 16;
+            taaRingDesc.MinSlots = 3;
+            taaRingDesc.MaxSlots = 8;
+            taaRingDesc.DebugName = "TemporalDescriptorRing";
+            if (!m_TAADescriptorRing.Init(taaRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                    auto* set = pool.AllocateDescriptorSet(m_TAAPipelineLayout, 0);
+                    if (!set ||
+                        !pool.UpdateSampler(set, 7, 0, m_TAALinearSampler.GetNative()) ||
+                        !pool.UpdateSampler(set, 8, 0, m_TAAPointSampler.GetNative())) {
+                        return false;
+                    }
+                    sets.push_back(set);
+                    return true;
+                })) {
+                AXLE_CORE_WARN("PostProcessPass: Failed to initialize TAA Descriptor Ring.");
+                return false;
             }
         }
-
-        RHIDescriptorPoolDesc taaPoolDesc;
-        taaPoolDesc.DebugName = "TemporalDescriptors";
-        taaPoolDesc.MaxDescriptorSets = 16;
-        taaPoolDesc.MaxTextures = 64;
-        taaPoolDesc.MaxSamplers = 16;
-        taaPoolDesc.MaxStorageTextures = 8;
-        taaPoolDesc.MaxConstantBuffers = 16;
-
-        RHIDescriptorPool candidate;
-        if (!candidate.Init(taaPoolDesc)) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize TAA Descriptor Pool.");
-            return false;
-        }
-        auto* set = candidate.AllocateDescriptorSet(m_TAAPipelineLayout, 0);
-        if (!set ||
-            !candidate.UpdateSampler(set, 7, 0, m_TAALinearSampler.GetNative()) ||
-            !candidate.UpdateSampler(set, 8, 0, m_TAAPointSampler.GetNative())) {
-            candidate.Shutdown();
-            return false;
-        }
-        m_TAADescriptorPool = std::move(candidate);
-        m_TAADescriptorSet = set;
-        return true;
+        return m_TAADescriptorRing.EnsureIdleSlot(false);
     }
 
     bool PostProcessPass::PrepareTAADescriptors(nri::Descriptor* currentSRV,
@@ -583,18 +577,21 @@ namespace Axle::Passes {
                                                 nri::Descriptor* reactiveSRV,
                                                 nri::Descriptor* historyDepthSRV,
                                                 nri::Descriptor* motionPrevDepthSRV) {
-        if (!PrepareTAADescriptorSet() || !m_TAADescriptorSet) {
+        if (!PrepareTAADescriptorSet()) {
             return false;
         }
-        return m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 0, 0, currentSRV) &&
-               m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 1, 0, depthSRV) &&
-               m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 2, 0, historyReadSRV) &&
-               m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 3, 0, velocitySRV) &&
-               m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 4, 0, reactiveSRV) &&
-               m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 5, 0, historyDepthSRV) &&
-               m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 6, 0, motionPrevDepthSRV) &&
-               m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 7, 0, m_TAALinearSampler.GetNative()) &&
-               m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 8, 0, m_TAAPointSampler.GetNative());
+        auto* pool = m_TAADescriptorRing.GetActivePool();
+        auto* taaSet = m_TAADescriptorRing.GetActiveSet(0);
+        if (!pool || !taaSet) return false;
+        return pool->UpdateTexture(taaSet, 0, 0, currentSRV) &&
+               pool->UpdateTexture(taaSet, 1, 0, depthSRV) &&
+               pool->UpdateTexture(taaSet, 2, 0, historyReadSRV) &&
+               pool->UpdateTexture(taaSet, 3, 0, velocitySRV) &&
+               pool->UpdateTexture(taaSet, 4, 0, reactiveSRV) &&
+               pool->UpdateTexture(taaSet, 5, 0, historyDepthSRV) &&
+               pool->UpdateTexture(taaSet, 6, 0, motionPrevDepthSRV) &&
+               pool->UpdateSampler(taaSet, 7, 0, m_TAALinearSampler.GetNative()) &&
+               pool->UpdateSampler(taaSet, 8, 0, m_TAAPointSampler.GetNative());
     }
 
     nri::Pipeline* PostProcessPass::GetOrCreateBloomApplyPipeline(nri::Format colorFormat) {
@@ -654,15 +651,20 @@ namespace Axle::Passes {
 
         auto& constantBuffer = frameConstants ? *frameConstants : m_ToneMappingConstantBuffer;
         if (!constantBuffer.UpdateData(&constants, sizeof(RHIToneMappingConstants)) ||
-            !m_ToneMappingDescriptorPool.IsValid() || !m_ToneMappingDescriptorSet) {
+            !m_ToneMappingDescriptorRing.EnsureIdleSlot(false)) {
             return false;
         }
-        if (!m_ToneMappingDescriptorPool.UpdateTexture(m_ToneMappingDescriptorSet, 0, 0, inputHDR_SRV) ||
-            !m_ToneMappingDescriptorPool.UpdateTexture(m_ToneMappingDescriptorSet, 0, 1, exposureSRV ? exposureSRV : inputHDR_SRV)) {
+        auto* tonePool = m_ToneMappingDescriptorRing.GetActivePool();
+        auto* toneSet = m_ToneMappingDescriptorRing.GetActiveSet(0);
+        if (!tonePool || !tonePool->IsValid() || !toneSet) {
+            return false;
+        }
+        if (!tonePool->UpdateTexture(toneSet, 0, 0, inputHDR_SRV) ||
+            !tonePool->UpdateTexture(toneSet, 0, 1, exposureSRV ? exposureSRV : inputHDR_SRV)) {
             return false;
         }
         if (m_ToneMappingSampler.IsValid() &&
-            !m_ToneMappingDescriptorPool.UpdateSampler(m_ToneMappingDescriptorSet, 1, 0, m_ToneMappingSampler.GetNative())) {
+            !tonePool->UpdateSampler(toneSet, 1, 0, m_ToneMappingSampler.GetNative())) {
             return false;
         }
 
@@ -687,8 +689,8 @@ namespace Axle::Passes {
         if (constantBuffer.IsValid() && constantBuffer.GetCBV()) {
             cmd.SetRootDescriptor(0, constantBuffer.GetCBV());
         }
-        m_ToneMappingDescriptorPool.Bind(cmd.GetNative());
-        RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, m_ToneMappingDescriptorSet);
+        tonePool->Bind(cmd.GetNative());
+        RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, toneSet);
         cmd.Draw(3, 1, 0, 0);
         cmd.EndRendering();
 
@@ -711,16 +713,21 @@ namespace Axle::Passes {
 
         auto& constantBuffer = frameConstants ? *frameConstants : m_FXAAConstantBuffer;
         if (!constantBuffer.UpdateData(&constants, sizeof(RHIFXAAConstants)) ||
-            !m_FXAADescriptorPool.IsValid() || !m_FXAADescriptorSet) {
+            !m_FXAADescriptorRing.EnsureIdleSlot(false)) {
             return false;
         }
-        if (!m_FXAADescriptorPool.UpdateTexture(m_FXAADescriptorSet, 0, 0, inputSRV) ||
-            !m_FXAADescriptorPool.UpdateTexture(m_FXAADescriptorSet, 1, 0,
+        auto* fxaaPool = m_FXAADescriptorRing.GetActivePool();
+        auto* fxaaSet = m_FXAADescriptorRing.GetActiveSet(0);
+        if (!fxaaPool || !fxaaPool->IsValid() || !fxaaSet) {
+            return false;
+        }
+        if (!fxaaPool->UpdateTexture(fxaaSet, 0, 0, inputSRV) ||
+            !fxaaPool->UpdateTexture(fxaaSet, 1, 0,
                 depthSRV ? depthSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV())) {
             return false;
         }
         if (m_FXAASampler.IsValid() &&
-            !m_FXAADescriptorPool.UpdateSampler(m_FXAADescriptorSet, 2, 0, m_FXAASampler.GetNative())) {
+            !fxaaPool->UpdateSampler(fxaaSet, 2, 0, m_FXAASampler.GetNative())) {
             return false;
         }
 
@@ -745,8 +752,8 @@ namespace Axle::Passes {
         if (constantBuffer.IsValid() && constantBuffer.GetCBV()) {
             cmd.SetRootDescriptor(0, constantBuffer.GetCBV());
         }
-        m_FXAADescriptorPool.Bind(cmd.GetNative());
-        RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, m_FXAADescriptorSet);
+        fxaaPool->Bind(cmd.GetNative());
+        RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, fxaaSet);
         cmd.Draw(3, 1, 0, 0);
         cmd.EndRendering();
 
@@ -814,7 +821,9 @@ namespace Axle::Passes {
                 return RenderPassResult::Failed("PostProcessPass: failed to prepare TAA descriptor/uniform");
             }
             if (context.Graph) {
-                if (!context.Graph->DeclareRead("TAAResolve", m_TAADescriptorSet) ||
+                auto* taaSet = GetTAADescriptorSet();
+                if (!taaSet ||
+                    !context.Graph->DeclareRead("TAAResolve", taaSet) ||
                     !context.Graph->DeclareRead("TAAResolve", currentTex->GetSRV()) ||
                     !context.Graph->DeclareRead("TAAResolve", f.OpaqueDepth->GetSRV()) ||
                     !context.Graph->DeclareRead("TAAResolve", f.HistoryRead->GetSRV()) ||
@@ -994,6 +1003,13 @@ namespace Axle::Passes {
         // 7b. Histogram-based eye adaptation runs on clean linear HDR BEFORE Bloom/UI
         if (useAutoExposure) {
             if (!IsAutoExposureReady()) return false;
+            if (!m_AutoExposureDescriptorRing.EnsureIdleSlot(false)) return false;
+            auto* aePool = m_AutoExposureDescriptorRing.GetActivePool();
+            auto* aeHistTexSet = m_AutoExposureDescriptorRing.GetActiveSet(0);
+            auto* aeHistStorSet = m_AutoExposureDescriptorRing.GetActiveSet(1);
+            auto* aeTexSet = m_AutoExposureDescriptorRing.GetActiveSet(2);
+            auto* aeStorSet = m_AutoExposureDescriptorRing.GetActiveSet(3);
+            if (!aePool || !aeHistTexSet || !aeHistStorSet || !aeTexSet || !aeStorSet) return false;
             if (!useToneMap) {
                 if (!i.OpaqueColor || !beginPass("AutoExposureCopy")) return false;
                 commands.CopyTexture(*i.OpaqueColor->GetNative(), nullptr, *sceneTargetTexture, nullptr);
@@ -1025,17 +1041,17 @@ namespace Axle::Passes {
 
             if (!beginPass("AutoExposureHistogramClear")) return false;
             if (!passUniform().UpdateData(&exposureConstants, sizeof(RHIExposureConstants))) return false;
-            if (!m_AutoExposureDescriptorPool.UpdateTexture(m_AutoExposureHistTextureSet, 0, 0, exposureSource->GetSRV()) ||
-                !m_AutoExposureDescriptorPool.UpdateSampler(m_AutoExposureHistTextureSet, 1, 0, m_AutoExposureSampler.GetNative()) ||
-                !m_AutoExposureDescriptorPool.UpdateStorageTexture(m_AutoExposureHistStorageSet, 0, 0, exposureHistogram->GetUAV())) {
+            if (!aePool->UpdateTexture(aeHistTexSet, 0, 0, exposureSource->GetSRV()) ||
+                !aePool->UpdateSampler(aeHistTexSet, 1, 0, m_AutoExposureSampler.GetNative()) ||
+                !aePool->UpdateStorageTexture(aeHistStorSet, 0, 0, exposureHistogram->GetUAV())) {
                 return false;
             }
             commands.SetPipeline(m_AutoExposureClearPipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_AutoExposureHistPipelineLayout);
             commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_AutoExposureDescriptorPool.Bind(commands.GetNative());
-            if (!bindDescriptorSet(0, m_AutoExposureHistTextureSet, nri::BindPoint::COMPUTE) ||
-                !bindDescriptorSet(1, m_AutoExposureHistStorageSet, nri::BindPoint::COMPUTE)) return false;
+            aePool->Bind(commands.GetNative());
+            if (!bindDescriptorSet(0, aeHistTexSet, nri::BindPoint::COMPUTE) ||
+                !bindDescriptorSet(1, aeHistStorSet, nri::BindPoint::COMPUTE)) return false;
             commands.Dispatch(1, 1, 1); ++dispatchCount;
 
             if (!beginPass("AutoExposureHistogram")) return false;
@@ -1043,28 +1059,32 @@ namespace Axle::Passes {
             commands.SetPipeline(m_AutoExposureHistogramPipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_AutoExposureHistPipelineLayout);
             commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_AutoExposureDescriptorPool.Bind(commands.GetNative());
-            if (!bindDescriptorSet(0, m_AutoExposureHistTextureSet, nri::BindPoint::COMPUTE) ||
-                !bindDescriptorSet(1, m_AutoExposureHistStorageSet, nri::BindPoint::COMPUTE)) return false;
+            aePool->Bind(commands.GetNative());
+            if (!bindDescriptorSet(0, aeHistTexSet, nri::BindPoint::COMPUTE) ||
+                !bindDescriptorSet(1, aeHistStorSet, nri::BindPoint::COMPUTE)) return false;
             commands.Dispatch((exposureWidth + 15u) / 16u, (exposureHeight + 15u) / 16u, 1u); ++dispatchCount;
 
             if (!beginPass("AutoExposure")) return false;
             if (!passUniform().UpdateData(&exposureConstants, sizeof(RHIExposureConstants))) return false;
-            if (!m_AutoExposureDescriptorPool.UpdateTexture(m_AutoExposureTextureSet, 0, 0, exposureHistogram->GetSRV()) ||
-                !m_AutoExposureDescriptorPool.UpdateStorageTexture(m_AutoExposureStorageSet, 0, 0, exposureTarget->GetUAV())) {
+            if (!aePool->UpdateTexture(aeTexSet, 0, 0, exposureHistogram->GetSRV()) ||
+                !aePool->UpdateStorageTexture(aeStorSet, 0, 0, exposureTarget->GetUAV())) {
                 return false;
             }
             commands.SetPipeline(m_AutoExposurePipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_AutoExposurePipelineLayout);
             commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_AutoExposureDescriptorPool.Bind(commands.GetNative());
-            if (!bindDescriptorSet(0, m_AutoExposureTextureSet, nri::BindPoint::COMPUTE) ||
-                !bindDescriptorSet(1, m_AutoExposureStorageSet, nri::BindPoint::COMPUTE)) return false;
+            aePool->Bind(commands.GetNative());
+            if (!bindDescriptorSet(0, aeTexSet, nri::BindPoint::COMPUTE) ||
+                !bindDescriptorSet(1, aeStorSet, nri::BindPoint::COMPUTE)) return false;
             commands.Dispatch(1, 1, 1); ++dispatchCount;
         }
 
         if (useBloom && i.OpaqueColor && i.OpaqueColor->IsValid()) {
-            if (!IsBloomReady()) return false;
+            if (!IsBloomReady() || !m_BloomDescriptorRing.EnsureIdleSlot(false)) return false;
+            auto* bloomPool = m_BloomDescriptorRing.GetActivePool();
+            auto& bloomSets = m_BloomDescriptorRing.GetActiveSets();
+            if (!bloomPool || bloomSets.size() < 28u) return false;
+            auto* bloomApplySet = bloomSets[0];
             if (!beginPass("BloomCopy")) return false;
             commands.CopyTexture(*i.OpaqueColor->GetNative(), nullptr, *sceneTargetTexture, nullptr);
             uint32_t bloomPassIndex = 0;
@@ -1100,22 +1120,22 @@ namespace Axle::Passes {
                     AXLE_CORE_ERROR("Bloom pass {0}: constant update failed", passName);
                     return false;
                 }
-                if (bloomPassIndex >= m_BloomComputeTextureSets.size()) return false;
-                auto* textureSet = m_BloomComputeTextureSets[bloomPassIndex];
-                auto* storageSet = m_BloomComputeStorageSets[bloomPassIndex++];
-                if (!m_BloomDescriptorPool.UpdateTexture(textureSet, 0, 0, source->GetSRV()) ||
-                    !m_BloomDescriptorPool.UpdateStorageTexture(storageSet, 0, 0, destination->GetUAV())) {
+                if (bloomPassIndex >= 11u) return false;
+                auto* textureSet = bloomSets[1u + bloomPassIndex];
+                auto* storageSet = bloomSets[12u + bloomPassIndex++];
+                if (!bloomPool->UpdateTexture(textureSet, 0, 0, source->GetSRV()) ||
+                    !bloomPool->UpdateStorageTexture(storageSet, 0, 0, destination->GetUAV())) {
                     AXLE_CORE_ERROR("Bloom pass {0}: descriptor update failed", passName);
                     return false;
                 }
                 if (m_BloomSampler.IsValid() &&
-                    !m_BloomDescriptorPool.UpdateSampler(textureSet, 1, 0, m_BloomSampler.GetNative())) {
+                    !bloomPool->UpdateSampler(textureSet, 1, 0, m_BloomSampler.GetNative())) {
                     return false;
                 }
                 commands.SetPipeline(m_BloomComputePipeline);
                 commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_BloomComputePipelineLayout);
                 commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-                m_BloomDescriptorPool.Bind(commands.GetNative());
+                bloomPool->Bind(commands.GetNative());
                 if (!bindDescriptorSet(0, textureSet, nri::BindPoint::COMPUTE) ||
                     !bindDescriptorSet(1, storageSet, nri::BindPoint::COMPUTE)) {
                     return false;
@@ -1138,12 +1158,12 @@ namespace Axle::Passes {
                     destination->GetWidth(), destination->GetHeight(),
                     2.0f);
                 if (!passUniform().UpdateData(&upConstants, sizeof(RHIBloomConstants))) return false;
-                if (lvl >= m_BloomUpsampleDescriptorSets.size()) return false;
-                auto* upsampleSet = m_BloomUpsampleDescriptorSets[lvl];
-                if (!m_BloomDescriptorPool.UpdateTexture(upsampleSet, 0, 0, source->GetSRV()) ||
-                    !m_BloomDescriptorPool.UpdateTexture(upsampleSet, 1, 0, source->GetSRV())) return false;
+                if (lvl >= 5u) return false;
+                auto* upsampleSet = bloomSets[23u + lvl];
+                if (!bloomPool->UpdateTexture(upsampleSet, 0, 0, source->GetSRV()) ||
+                    !bloomPool->UpdateTexture(upsampleSet, 1, 0, source->GetSRV())) return false;
                 if (m_BloomSampler.IsValid() &&
-                    !m_BloomDescriptorPool.UpdateSampler(upsampleSet, 2, 0, m_BloomSampler.GetNative())) return false;
+                    !bloomPool->UpdateSampler(upsampleSet, 2, 0, m_BloomSampler.GetNative())) return false;
                 nri::Pipeline* upsamplePipeline = m_BloomUpsamplePipelineHDR;
                 if (!upsamplePipeline) return false;
 
@@ -1163,7 +1183,7 @@ namespace Axle::Passes {
                 commands.SetPipeline(upsamplePipeline);
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_BloomApplyPipelineLayout);
                 commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-                m_BloomDescriptorPool.Bind(commands.GetNative());
+                bloomPool->Bind(commands.GetNative());
                 if (!bindDescriptorSet(0, upsampleSet)) {
                     endRendering();
                     return false;
@@ -1178,10 +1198,10 @@ namespace Axle::Passes {
             const RHIBloomConstants applyConstants = makeBloomConstants(
                 bloom0->GetWidth(), bloom0->GetHeight(), width, height, 3.0f);
             if (!passUniform().UpdateData(&applyConstants, sizeof(applyConstants))) return false;
-            if (!m_BloomDescriptorPool.UpdateTexture(m_BloomApplyDescriptorSet, 0, 0, bloom0->GetSRV())) return false;
-            if (!m_BloomDescriptorPool.UpdateTexture(m_BloomApplyDescriptorSet, 1, 0, i.OpaqueColor->GetSRV())) return false;
+            if (!bloomPool->UpdateTexture(bloomApplySet, 0, 0, bloom0->GetSRV())) return false;
+            if (!bloomPool->UpdateTexture(bloomApplySet, 1, 0, i.OpaqueColor->GetSRV())) return false;
             if (m_BloomSampler.IsValid() &&
-                !m_BloomDescriptorPool.UpdateSampler(m_BloomApplyDescriptorSet, 2, 0, m_BloomSampler.GetNative())) {
+                !bloomPool->UpdateSampler(bloomApplySet, 2, 0, m_BloomSampler.GetNative())) {
                 return false;
             }
 
@@ -1203,8 +1223,8 @@ namespace Axle::Passes {
             commands.SetPipeline(bloomPipeline);
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_BloomApplyPipelineLayout);
             commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-            m_BloomDescriptorPool.Bind(commands.GetNative());
-            if (!bindDescriptorSet(0, m_BloomApplyDescriptorSet)) {
+            bloomPool->Bind(commands.GetNative());
+            if (!bindDescriptorSet(0, bloomApplySet)) {
                 endRendering();
                 return false;
             }
@@ -1214,7 +1234,11 @@ namespace Axle::Passes {
 
         // 7d. Temporal Anti-Aliasing (TAA) Pass
         if (useTAA && historyRead && historyWrite) {
-            if (!IsTAAReady() || !i.OpaqueColor || !i.OpaqueDepth || !i.TAADepthTarget || !m_TAADescriptorSet) return false;
+            if (!IsTAAReady() || !i.OpaqueColor || !i.OpaqueDepth || !i.TAADepthTarget) return false;
+            if (!PrepareTAADescriptorSet()) return false;
+            auto* taaPool = m_TAADescriptorRing.GetActivePool();
+            auto* taaSet = m_TAADescriptorRing.GetActiveSet(0);
+            if (!taaPool || !taaSet) return false;
             if (!useToneMap) {
                 if (!beginPass("TAASourceCopy")) return false;
                 commands.CopyTexture(*i.OpaqueColor->GetNative(), nullptr, *sceneTargetTexture, nullptr);
@@ -1250,18 +1274,18 @@ namespace Axle::Passes {
             nri::Descriptor* reactiveSRV = hasReactiveSRV
                 ? i.ReactiveTexture->GetSRV()
                 : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-            if (!m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 0, 0, currentSRV) ||
-                !m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 1, 0, depthSRV) ||
-                !m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 2, 0, historyRead->GetSRV()) ||
-                !m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 3, 0, velocitySRV) ||
-                !m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 4, 0, reactiveSRV) ||
-                !m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 5, 0, i.HistoryDepth->GetSRV()) ||
-                !m_TAADescriptorPool.UpdateTexture(m_TAADescriptorSet, 6, 0,
+            if (!taaPool->UpdateTexture(taaSet, 0, 0, currentSRV) ||
+                !taaPool->UpdateTexture(taaSet, 1, 0, depthSRV) ||
+                !taaPool->UpdateTexture(taaSet, 2, 0, historyRead->GetSRV()) ||
+                !taaPool->UpdateTexture(taaSet, 3, 0, velocitySRV) ||
+                !taaPool->UpdateTexture(taaSet, 4, 0, reactiveSRV) ||
+                !taaPool->UpdateTexture(taaSet, 5, 0, i.HistoryDepth->GetSRV()) ||
+                !taaPool->UpdateTexture(taaSet, 6, 0,
                     hasVelocitySRV ? i.MotionPreviousDepth->GetSRV() : depthSRV)) {
                 return false;
             }
-            if (!m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 7, 0, m_TAALinearSampler.GetNative()) ||
-                !m_TAADescriptorPool.UpdateSampler(m_TAADescriptorSet, 8, 0, m_TAAPointSampler.GetNative())) {
+            if (!taaPool->UpdateSampler(taaSet, 7, 0, m_TAALinearSampler.GetNative()) ||
+                !taaPool->UpdateSampler(taaSet, 8, 0, m_TAAPointSampler.GetNative())) {
                 return false;
             }
 
@@ -1283,8 +1307,8 @@ namespace Axle::Passes {
             commands.SetPipeline(taaPipeline);
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_TAAPipelineLayout);
             commands.SetRootDescriptor(0, passUniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-            m_TAADescriptorPool.Bind(commands.GetNative());
-            if (!bindDescriptorSet(0, m_TAADescriptorSet)) {
+            taaPool->Bind(commands.GetNative());
+            if (!bindDescriptorSet(0, taaSet)) {
                 endRendering();
                 return false;
             }

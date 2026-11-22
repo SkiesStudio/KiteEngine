@@ -7,6 +7,7 @@
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -94,9 +95,10 @@ namespace Axle::Passes {
         bool IsInitialized() const {
             return m_Initialized && m_PipelineLayout.IsValid() &&
                    m_VertexShader.IsValid() && m_ApplyPixelShader.IsValid() &&
-                   m_DescriptorPool.IsValid() && m_ApplyDescriptorSet != nullptr &&
+                   m_DescriptorRing.IsValid() && m_DescriptorRing.GetActiveSet(0) != nullptr &&
                    m_Sampler.IsValid();
         }
+        void StampCompletion(RHI::RHICompletionToken token) { m_DescriptorRing.StampAllActiveInUse(token); }
         nri::Pipeline* GetOrCreatePlanarApplyPipeline(nri::Format colorFormat, bool copyOnly = false);
 
         const char* GetName() const override { return "PlanarReflectionPass"; }
@@ -130,8 +132,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_ApplyPixelShader;
         RHI::RHIShaderBytecode m_CopyPixelShader;
         RHI::RHISampler m_Sampler;
-        RHI::RHIDescriptorPool m_DescriptorPool;
-        nri::DescriptorSet* m_ApplyDescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_DescriptorRing;
         bool m_Initialized = false;
 
         std::optional<PlanarReflectionFrameBinding> m_Frame;

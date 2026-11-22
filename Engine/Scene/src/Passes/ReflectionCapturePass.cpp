@@ -73,18 +73,20 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc capturePoolDesc;
-        capturePoolDesc.MaxDescriptorSets = 4;
-        capturePoolDesc.MaxTextures = 4;
-        capturePoolDesc.MaxStorageTextures = 4;
-        capturePoolDesc.MaxConstantBuffers = 4;
-        if (!m_OrientationDescriptorPool.Init(capturePoolDesc)) {
-            Shutdown();
-            return false;
-        }
-        m_OrientationTextureSet = m_OrientationDescriptorPool.AllocateDescriptorSet(m_OrientationPipelineLayout, 0);
-        m_OrientationStorageSet = m_OrientationDescriptorPool.AllocateDescriptorSet(m_OrientationPipelineLayout, 1);
-        if (!m_OrientationTextureSet || !m_OrientationStorageSet) {
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets = 4;
+        ringDesc.PoolDesc.MaxTextures = 4;
+        ringDesc.PoolDesc.MaxStorageTextures = 4;
+        ringDesc.PoolDesc.MaxConstantBuffers = 4;
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        ringDesc.DebugName = "ReflectionCaptureRing";
+        if (!m_OrientationDescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                sets.resize(2, nullptr);
+                sets[0] = pool.AllocateDescriptorSet(m_OrientationPipelineLayout, 0);
+                sets[1] = pool.AllocateDescriptorSet(m_OrientationPipelineLayout, 1);
+                return sets[0] != nullptr && sets[1] != nullptr;
+            })) {
             Shutdown();
             return false;
         }
@@ -97,9 +99,7 @@ namespace Axle::Passes {
         m_Recorder.Reset();
         m_OrientationPipeline = nullptr;
         m_OrientationPipelineLayout.Shutdown();
-        m_OrientationTextureSet = nullptr;
-        m_OrientationStorageSet = nullptr;
-        m_OrientationDescriptorPool.Shutdown();
+        m_OrientationDescriptorRing.Shutdown();
         m_OrientationComputeShader = {};
         m_Initialized = false;
     }
@@ -250,17 +250,24 @@ namespace Axle::Passes {
                 return false;
             }
 
-            if (!m_OrientationDescriptorPool.UpdateTexture(m_OrientationTextureSet, 0, 0, i.SourceFace->GetSRV()) ||
-                !m_OrientationDescriptorPool.UpdateStorageTexture(m_OrientationStorageSet, 0, 0, i.OrientedFace->GetUAV())) {
+            if (!m_OrientationDescriptorRing.EnsureIdleSlot(false)) {
+                return false;
+            }
+            auto* pool = m_OrientationDescriptorRing.GetActivePool();
+            auto* textureSet = m_OrientationDescriptorRing.GetActiveSet(0);
+            auto* storageSet = m_OrientationDescriptorRing.GetActiveSet(1);
+            if (!pool || !textureSet || !storageSet ||
+                !pool->UpdateTexture(textureSet, 0, 0, i.SourceFace->GetSRV()) ||
+                !pool->UpdateStorageTexture(storageSet, 0, 0, i.OrientedFace->GetUAV())) {
                 return false;
             }
 
             commands.SetPipeline(m_OrientationPipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_OrientationPipelineLayout);
             commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_OrientationDescriptorPool.Bind(commands.GetNative());
-            if (!recorder.BindDescriptor(0, m_OrientationTextureSet, nri::BindPoint::COMPUTE) ||
-                !recorder.BindDescriptor(1, m_OrientationStorageSet, nri::BindPoint::COMPUTE)) {
+            pool->Bind(commands.GetNative());
+            if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
+                !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             const uint32_t groups = (i.Resolution + 7u) / 8u;

@@ -2,6 +2,7 @@
 #include <Axle/ImageTextureCache.hpp>
 #include <Axle/Shader.hpp>
 #include <Axle/Window.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIFrameContext.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -23,7 +24,7 @@ namespace Axle {
         RHISampler Sampler;
         RHIShaderBytecode VS, PS;
         RHIBuffer Vertices, Indices;
-        RHIDescriptorPool Descriptors;
+        RHIDescriptorRing DescriptorRing;
         std::vector<std::shared_ptr<RHITexture>> Images;
         std::unique_ptr<Shader> GLShader;
         GLuint VAO=0, VBO=0, IBO=0;
@@ -85,16 +86,31 @@ namespace Axle {
             auto cleanup=std::unique_ptr<Storage,std::function<void(Storage*)>>(&state,[&](auto*){if(!submitted)state.Frame.Abandon();});
             if (!state.Vertices.Init(RHIBufferDesc::Vertex(vertices.size()*sizeof(CanvasVertex),RHIMemoryLocation::HostUpload,"Canvas vertices"),vertices.data()) ||
                 !state.Indices.Init(RHIBufferDesc::Index(indices.size()*4,RHIMemoryLocation::HostUpload,"Canvas indices"),indices.data())) return {};
-            RHIDescriptorPoolDesc pool; pool.MaxDescriptorSets=static_cast<uint32_t>(quads); pool.MaxTextures=static_cast<uint32_t>(quads); pool.MaxSamplers=0;
-            if (!state.Descriptors.Init(pool)) return {};
+            const uint32_t minQuadCapacity = std::max<uint32_t>(256u, static_cast<uint32_t>(quads));
+            if (!state.DescriptorRing.IsValid()) {
+                RHIDescriptorRingDesc ringDesc{};
+                ringDesc.PoolDesc.MaxDescriptorSets = minQuadCapacity;
+                ringDesc.PoolDesc.MaxTextures = minQuadCapacity;
+                ringDesc.PoolDesc.MaxSamplers = 0;
+                ringDesc.MinSlots = 3;
+                ringDesc.MaxSlots = 8;
+                ringDesc.LinearResetOnAcquire = true;
+                ringDesc.DebugName = "CanvasDescriptorRing";
+                if (!state.DescriptorRing.Init(ringDesc)) return {};
+            } else if (!state.DescriptorRing.EnsureActiveCapacity(minQuadCapacity, minQuadCapacity)) {
+                return {};
+            }
+            if (!state.DescriptorRing.EnsureIdleSlot(false)) return {};
+            auto* descriptorPool = state.DescriptorRing.GetActivePool();
+            if (!descriptorPool || !descriptorPool->IsValid()) return {};
             state.Images.clear(); state.Images.push_back(RHIMaterial::GetDefaultWhiteTexture());
             for (const auto& source:canvas.Images) { auto image=ImageTextureCache::GetNative(source); if(!image)return {}; state.Images.push_back(std::move(image)); }
             std::vector<nri::DescriptorSet*> sets;
             for(size_t q=0;q<quads;++q) {
                 const auto index=vertices[q*4].TextureIndex;
                 if(index>=state.Images.size() || !state.Images[index])return {};
-                auto* set=state.Descriptors.AllocateDescriptorSet(state.Layout,0);
-                if(!set || !state.Descriptors.UpdateTextureRange(set,0,0,{state.Images[index]->GetSRV()}))return {};
+                auto* set=descriptorPool->AllocateDescriptorSet(state.Layout,0);
+                if(!set || !descriptorPool->UpdateTextureRange(set,0,0,{state.Images[index]->GetSRV()}))return {};
                 sets.push_back(set);
             }
             auto& commands=*state.Frame.GetCommands();
@@ -114,7 +130,7 @@ namespace Axle {
                 {"TEXINDEX",0,8,72,nri::Format::R32_UINT,0},{"PRIMTYPE",0,9,76,nri::Format::R32_UINT,0}};
             auto* native=RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(pipeline); if(!native)return {};
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS,state.Layout); commands.SetPipeline(native);
-            state.Descriptors.Bind(commands.GetNative()); commands.SetRootDescriptor(0,uniform.Descriptor);
+            descriptorPool->Bind(commands.GetNative()); commands.SetRootDescriptor(0,uniform.Descriptor);
             commands.SetVertexBuffer(0,state.Vertices,0,sizeof(CanvasVertex)); commands.SetIndexBuffer(state.Indices,0,nri::IndexType::UINT32);
             nri::AttachmentDesc color{}; color.descriptor=target->GetRTV(); color.loadOp=nri::LoadOp::LOAD; color.storeOp=nri::StoreOp::STORE;
             nri::RenderingDesc rendering{}; rendering.colors=&color; rendering.colorNum=1;
@@ -128,6 +144,7 @@ namespace Axle {
             }
             commands.EndRendering(); commands.TransitionTexture(target->GetNative(),RHIResourceLayout::ColorAttachment,RHIResourceLayout::ShaderResource);
             if(!state.Frame.End() || !state.Frame.Submit())return {};
+            state.DescriptorRing.StampActiveCompletion(state.Frame.GetCompletion());
             submitted=true; return {true,draws};
         }
         if (!Window::HasActiveContext() || target) return {};

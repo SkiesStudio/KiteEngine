@@ -27,20 +27,22 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc ddgiPoolDesc;
-        ddgiPoolDesc.MaxDescriptorSets = 8;
-        ddgiPoolDesc.MaxTextures = 16;
-        ddgiPoolDesc.MaxSamplers = 8;
-        ddgiPoolDesc.MaxStorageTextures = 8;
-        ddgiPoolDesc.MaxConstantBuffers = 8;
-        if (!m_DescriptorPool.Init(ddgiPoolDesc)) {
-            Shutdown();
-            return false;
-        }
-        m_TextureSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
-        m_StorageSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
-        if (!m_TextureSet || !m_StorageSet ||
-            !m_DescriptorPool.UpdateSampler(m_TextureSet, 1, 0, m_Sampler.GetNative())) {
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets = 8;
+        ringDesc.PoolDesc.MaxTextures = 16;
+        ringDesc.PoolDesc.MaxSamplers = 8;
+        ringDesc.PoolDesc.MaxStorageTextures = 8;
+        ringDesc.PoolDesc.MaxConstantBuffers = 8;
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        ringDesc.DebugName = "DDGIDescriptorRing";
+        if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                sets.resize(2, nullptr);
+                sets[0] = pool.AllocateDescriptorSet(m_PipelineLayout, 0);
+                sets[1] = pool.AllocateDescriptorSet(m_PipelineLayout, 1);
+                if (!sets[0] || !sets[1]) return false;
+                return pool.UpdateSampler(sets[0], 1, 0, m_Sampler.GetNative());
+            })) {
             Shutdown();
             return false;
         }
@@ -70,9 +72,7 @@ namespace Axle::Passes {
         m_PipelineLayout.Shutdown();
         m_ConstantBuffer.Shutdown();
         m_DisabledConstantBuffer.Shutdown();
-        m_TextureSet = nullptr;
-        m_StorageSet = nullptr;
-        m_DescriptorPool.Shutdown();
+        m_DescriptorRing.Shutdown();
         m_Sampler.Shutdown();
         m_SeedShader = {};
         m_UpdateIrradianceShader = {};
@@ -188,44 +188,21 @@ namespace Axle::Passes {
             !irradUAV || !distUAV) {
             return false;
         }
-        auto& resources = RHIDevice::Get().GetResources();
-        bool needRebuild = !m_DescriptorPool.IsValid() || !m_TextureSet || !m_StorageSet;
-        if (!needRebuild) {
-            for (nri::DescriptorSet* set : {m_TextureSet, m_StorageSet}) {
-                auto lease = resources.AcquireNative(set);
-                if (!lease.IsLive() || resources.IsInUse(lease)) {
-                    needRebuild = true;
-                    break;
-                }
-            }
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) {
+            return false;
         }
-        if (needRebuild) {
-            RHIDescriptorPoolDesc ddgiPoolDesc;
-            ddgiPoolDesc.MaxDescriptorSets = 8;
-            ddgiPoolDesc.MaxTextures = 16;
-            ddgiPoolDesc.MaxSamplers = 8;
-            ddgiPoolDesc.MaxStorageTextures = 8;
-            ddgiPoolDesc.MaxConstantBuffers = 8;
-            RHIDescriptorPool candidate;
-            if (!candidate.Init(ddgiPoolDesc)) {
-                return false;
-            }
-            auto* texSet = candidate.AllocateDescriptorSet(m_PipelineLayout, 0);
-            auto* storSet = candidate.AllocateDescriptorSet(m_PipelineLayout, 1);
-            if (!texSet || !storSet) {
-                candidate.Shutdown();
-                return false;
-            }
-            m_DescriptorPool = std::move(candidate);
-            m_TextureSet = texSet;
-            m_StorageSet = storSet;
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto* textureSet = m_DescriptorRing.GetActiveSet(0);
+        auto* storageSet = m_DescriptorRing.GetActiveSet(1);
+        if (!pool || !textureSet || !storageSet) {
+            return false;
         }
 
-        return m_DescriptorPool.UpdateTexture(m_TextureSet, 0, 0, m_CaptureColor.GetSRV()) &&
-               m_DescriptorPool.UpdateTexture(m_TextureSet, 0, 1, m_CaptureDepth.GetSRV()) &&
-               m_DescriptorPool.UpdateSampler(m_TextureSet, 1, 0, m_Sampler.GetNative()) &&
-               m_DescriptorPool.UpdateStorageTexture(m_StorageSet, 0, 0, irradUAV) &&
-               m_DescriptorPool.UpdateStorageTexture(m_StorageSet, 0, 1, distUAV);
+        return pool->UpdateTexture(textureSet, 0, 0, m_CaptureColor.GetSRV()) &&
+               pool->UpdateTexture(textureSet, 0, 1, m_CaptureDepth.GetSRV()) &&
+               pool->UpdateSampler(textureSet, 1, 0, m_Sampler.GetNative()) &&
+               pool->UpdateStorageTexture(storageSet, 0, 0, irradUAV) &&
+               pool->UpdateStorageTexture(storageSet, 0, 1, distUAV);
     }
 
     RenderPassResult DDGIPass::Configure(const RenderPassContext& context) {
@@ -620,11 +597,16 @@ namespace Axle::Passes {
             return false;
         }
 
-        // Only declare SRV descriptor set reads via DeclareRead; UAV storage sets use ShaderResourceStorage in Declare()
-        if (plan.ResetSeed && !graph.DeclareRead("DDGISeed", m_TextureSet)) {
+        auto* textureSet = m_DescriptorRing.GetActiveSet(0);
+        if (!textureSet) {
             return false;
         }
-        return graph.DeclareRead("DDGIUpdate", m_TextureSet);
+
+        // Only declare SRV descriptor set reads via DeclareRead; UAV storage sets use ShaderResourceStorage in Declare()
+        if (plan.ResetSeed && !graph.DeclareRead("DDGISeed", textureSet)) {
+            return false;
+        }
+        return graph.DeclareRead("DDGIUpdate", textureSet);
     }
 
     bool DDGIPass::RecordCapture(
@@ -758,10 +740,13 @@ namespace Axle::Passes {
         if (!plan.Active) {
             return true;
         }
-        if (!IsInitialized() || !m_TextureSet || !m_StorageSet) {
+        auto* poolPtr = m_DescriptorRing.GetActivePool();
+        auto* textureSet = m_DescriptorRing.GetActiveSet(0);
+        auto* storageSet = m_DescriptorRing.GetActiveSet(1);
+        if (!IsInitialized() || !poolPtr || !textureSet || !storageSet) {
             return false;
         }
-        auto& pool = m_DescriptorPool;
+        auto& pool = *poolPtr;
 
         if (plan.ResetSeed) {
             if (!recorder.BeginPass("DDGISeed") ||
@@ -772,8 +757,8 @@ namespace Axle::Passes {
             cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
             cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             pool.Bind(cmd.GetNative());
-            if (!recorder.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
-                !recorder.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
+            if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
+                !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             cmd.Dispatch((plan.AtlasExtent.DistanceWidth + 7u) / 8u,
@@ -788,8 +773,8 @@ namespace Axle::Passes {
         cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
         cmd.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
         pool.Bind(cmd.GetNative());
-        if (!recorder.BindDescriptor(0, m_TextureSet, nri::BindPoint::COMPUTE) ||
-            !recorder.BindDescriptor(1, m_StorageSet, nri::BindPoint::COMPUTE)) {
+        if (!recorder.BindDescriptor(0, textureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, storageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
 

@@ -198,7 +198,7 @@ namespace Axle {
         bool CreatePipelineLayout(RHI::RHIDevice& device);
         bool CreatePipelines(RHI::RHIDevice& device);
         bool CreateBuffers(RHI::RHIDevice& device);
-        ParticleDrawResources *AcquireDrawResources(uint32_t instanceCount);
+        ParticleDrawResources *AcquireDrawResources(uint32_t instanceCount, size_t* outIndex = nullptr);
 
     private:
         RHI::RHIDevice* m_Device = nullptr;

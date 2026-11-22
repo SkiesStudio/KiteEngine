@@ -57,6 +57,9 @@ namespace Axle::RHI {
         nri::Result UploadData(const nri::TextureUploadDesc* textures, uint32_t textureNum,
                         const nri::BufferUploadDesc* buffers, uint32_t bufferNum);
         bool WaitForCompletion(RHICompletionToken token, uint32_t timeoutMilliseconds = 2000);
+        uint64_t PollCompletedSubmissions();
+        bool IsCompleted(RHICompletionToken token);
+        uint64_t GetCompletedSubmissionValue() const { return m_CompletedValue; }
         RHICompletionToken GetLastSubmittedToken() const { return {GetEpoch(), m_SubmittedValue}; }
         bool ObserveResult(nri::Result result, std::string_view operation, std::string_view resource = {}, bool timedOut = false);
         RHIStateSnapshot GetStateSnapshot() const;
@@ -133,6 +136,7 @@ namespace Axle::RHI {
         struct PendingSubmission { RHICompletionToken Token; RHIRecordingLease Uses; };
         nri::Fence* m_SubmissionFence = nullptr;
         uint64_t m_SubmittedValue = 0;
+        uint64_t m_CompletedValue = 0;
         std::vector<PendingSubmission> m_PendingSubmissions;
         std::vector<RHIRecordingLease> m_AmbiguousSubmissions;
     };

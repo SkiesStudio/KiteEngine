@@ -14,6 +14,7 @@
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
@@ -216,7 +217,9 @@ namespace Axle::Passes {
         bool IsInitialized() const { return m_Initialized; }
 
         void BeginView(bool clearDiagnosticsAndFeedback = true);
-        void ResetCustomDescriptorPool();
+        void SelectForwardSlot(size_t slotIndex, size_t minSlotCount);
+        bool ResetCustomDescriptorPool();
+        void StampCompletion(RHI::RHICompletionToken token);
 
         static bool DeclareMesh(RenderGraph& graph, const RHI::RHIDevice& device, std::string_view pass, const RHI::RHIMeshView& mesh);
 
@@ -322,14 +325,16 @@ namespace Axle::Passes {
 
         nri::DescriptorSet* GetMaterialSet(const DrawItem& item) const;
         const MaterialDrawResources* GetMaterialDraw(size_t index) const {
-            return index < m_MaterialDraws.size() ? m_MaterialDraws[index].get() : nullptr;
+            const auto& draws = ActiveMaterialDraws();
+            return index < draws.size() ? draws[index].get() : nullptr;
         }
         const CustomDrawResources* GetCustomDraw(size_t index) const {
-            return index < m_CustomDraws.size() ? m_CustomDraws[index].get() : nullptr;
+            const auto& customDraws = ActiveCustomDraws();
+            return index < customDraws.size() ? customDraws[index].get() : nullptr;
         }
-        size_t GetMaterialDrawCount() const { return m_MaterialDraws.size(); }
-        size_t GetCustomDrawCount() const { return m_CustomDraws.size(); }
-        RHI::RHIDescriptorPool& GetCustomDescriptorPool() { return m_CustomDescriptorPool; }
+        size_t GetMaterialDrawCount() const { return ActiveMaterialDraws().size(); }
+        size_t GetCustomDrawCount() const { return ActiveCustomDraws().size(); }
+        RHI::RHIDescriptorPool& GetCustomDescriptorPool() { return *m_CustomDescriptorRing.GetActivePool(); }
 
         std::unordered_map<uint32_t, std::string>& MaterialDiagnostics() { return m_MaterialDiagnostics; }
         const std::unordered_map<uint32_t, std::string>& GetMaterialDiagnostics() const { return m_MaterialDiagnostics; }
@@ -337,10 +342,22 @@ namespace Axle::Passes {
         const std::unordered_map<uint32_t, MaterialFeedbackRecord>& GetMaterialFeedback() const { return m_MaterialFeedback; }
 
     private:
-        std::vector<std::unique_ptr<MaterialDrawResources>> m_MaterialDraws;
-        std::vector<std::unique_ptr<MaterialDrawResources>> m_DDGICaptureDraws;
-        std::vector<std::unique_ptr<CustomDrawResources>> m_CustomDraws;
-        RHI::RHIDescriptorPool m_CustomDescriptorPool;
+        struct ForwardMaterialArena {
+            std::vector<std::unique_ptr<MaterialDrawResources>> MaterialDraws;
+            std::vector<std::unique_ptr<MaterialDrawResources>> DDGICaptureDraws;
+        };
+
+        std::vector<std::unique_ptr<MaterialDrawResources>>& ActiveMaterialDraws();
+        const std::vector<std::unique_ptr<MaterialDrawResources>>& ActiveMaterialDraws() const;
+        std::vector<std::unique_ptr<MaterialDrawResources>>& ActiveDDGICaptureDraws();
+        const std::vector<std::unique_ptr<MaterialDrawResources>>& ActiveDDGICaptureDraws() const;
+        std::vector<std::unique_ptr<CustomDrawResources>>& ActiveCustomDraws();
+        const std::vector<std::unique_ptr<CustomDrawResources>>& ActiveCustomDraws() const;
+
+        std::vector<ForwardMaterialArena> m_ForwardArenas;
+        size_t m_ActiveForwardArena = 0;
+        std::vector<std::vector<std::unique_ptr<CustomDrawResources>>> m_CustomDrawSlots;
+        RHI::RHIDescriptorRing m_CustomDescriptorRing;
         RHI::RHISampler m_CustomSampler;
         RHI::RHISampler m_CustomShadowSampler;
         std::map<ShaderSamplerPolicy, RHI::RHISampler> m_CustomPolicySamplers;

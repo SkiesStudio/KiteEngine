@@ -44,19 +44,12 @@ namespace Axle::Passes {
         m_ReprojectPipelineLayout.Shutdown();
         m_IntegratePipelineLayout.Shutdown();
         m_ApplyPipelineLayout.Shutdown();
+        m_FogDescriptorRing.Shutdown();
         m_InjectShader = {};
         m_ReprojectShader = {};
         m_IntegrateShader = {};
         m_ApplyVertexShader = {};
         m_ApplyPixelShader = {};
-        m_FogInjectTextureSet = nullptr;
-        m_FogInjectStorageSet = nullptr;
-        m_FogReprojectTextureSet = nullptr;
-        m_FogReprojectStorageSet = nullptr;
-        m_FogIntegrateTextureSet = nullptr;
-        m_FogIntegrateStorageSet = nullptr;
-        m_FogApplyDescriptorSet = nullptr;
-        m_FogDescriptorPool.Shutdown();
         m_FogShadowSampler.Shutdown();
         m_FogSampler.Shutdown();
         m_Initialized = false;
@@ -262,74 +255,46 @@ namespace Axle::Passes {
     }
 
     bool FroxelFogPass::EnsureDescriptorSets() {
-        if (!m_FogSampler.IsValid()) {
-            return false;
-        }
         const bool injectShadows = m_FogShadowSampler.IsValid();
-        auto& resources = RHIDevice::Get().GetResources();
-        const bool hasAllSets = (!injectShadows || m_FogInjectTextureSet) && m_FogInjectStorageSet &&
-                                (!m_ReprojectPipeline || (m_FogReprojectTextureSet && m_FogReprojectStorageSet)) &&
-                                m_FogIntegrateTextureSet && m_FogIntegrateStorageSet && m_FogApplyDescriptorSet;
-        if (hasAllSets && m_FogDescriptorPool.IsValid()) {
-            bool anyInUse = false;
-            for (nri::DescriptorSet* set : { m_FogInjectTextureSet, m_FogInjectStorageSet,
-                                             m_FogReprojectTextureSet, m_FogReprojectStorageSet,
-                                             m_FogIntegrateTextureSet, m_FogIntegrateStorageSet, m_FogApplyDescriptorSet }) {
-                if (!set) continue;
-                auto lease = resources.AcquireNative(set);
-                if (!lease.IsLive() || resources.IsInUse(lease)) {
-                    anyInUse = true;
-                    break;
-                }
-            }
-            if (!anyInUse) {
-                return true;
-            }
-        }
-
-        RHIDescriptorPoolDesc fogPoolDesc;
-        fogPoolDesc.DebugName = "FogDescriptorPool";
-        fogPoolDesc.MaxDescriptorSets = 16;
-        fogPoolDesc.MaxTextures = 64;
-        fogPoolDesc.MaxSamplers = 16;
-        fogPoolDesc.MaxStorageTextures = 16;
-        fogPoolDesc.MaxConstantBuffers = 16;
-        RHIDescriptorPool candidate;
-        if (!candidate.Init(fogPoolDesc)) return false;
-
-        auto* injectTexture = injectShadows ? candidate.AllocateDescriptorSet(m_InjectPipelineLayout, 0) : nullptr;
-        auto* injectStorage = candidate.AllocateDescriptorSet(m_InjectPipelineLayout, injectShadows ? 1 : 0);
-        auto* integrateInput = candidate.AllocateDescriptorSet(m_IntegratePipelineLayout, 0);
-        auto* integrateOutput = candidate.AllocateDescriptorSet(m_IntegratePipelineLayout, 1);
-        auto* apply = candidate.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
-        if (!injectStorage || !integrateInput || !integrateOutput || !apply ||
-            (injectShadows && (!injectTexture ||
-                !candidate.UpdateSampler(injectTexture, 2, 0, m_FogShadowSampler.GetNative()))) ||
-            !candidate.UpdateSampler(apply, 4, 0, m_FogSampler.GetNative())) {
-            candidate.Shutdown();
+        if (!m_InjectPipelineLayout.IsValid() || !m_IntegratePipelineLayout.IsValid() ||
+            !m_ApplyPipelineLayout.IsValid() || !m_FogSampler.IsValid()) {
             return false;
         }
-        nri::DescriptorSet* reprojectInput = nullptr;
-        nri::DescriptorSet* reprojectOutput = nullptr;
-        if (m_ReprojectPipeline) {
-            reprojectInput = candidate.AllocateDescriptorSet(m_ReprojectPipelineLayout, 0);
-            reprojectOutput = candidate.AllocateDescriptorSet(m_ReprojectPipelineLayout, 1);
-            if (!reprojectInput || !reprojectOutput ||
-                !candidate.UpdateSampler(reprojectInput, 2, 0, m_FogSampler.GetNative())) {
-                reprojectInput = nullptr;
-                reprojectOutput = nullptr;
-            }
+        if (!m_FogDescriptorRing.IsValid()) {
+            RHIDescriptorRingDesc ringDesc{};
+            ringDesc.PoolDesc.DebugName = "FogDescriptorPool";
+            ringDesc.PoolDesc.MaxDescriptorSets = 16;
+            ringDesc.PoolDesc.MaxTextures = 64;
+            ringDesc.PoolDesc.MaxSamplers = 16;
+            ringDesc.PoolDesc.MaxStorageTextures = 16;
+            ringDesc.PoolDesc.MaxConstantBuffers = 16;
+            ringDesc.MinSlots = 3;
+            ringDesc.MaxSlots = 8;
+            ringDesc.DebugName = "FogDescriptorRing";
+            return m_FogDescriptorRing.Init(ringDesc, [this, injectShadows](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                sets.assign(7, nullptr);
+                sets[0] = injectShadows ? pool.AllocateDescriptorSet(m_InjectPipelineLayout, 0) : nullptr;
+                sets[1] = pool.AllocateDescriptorSet(m_InjectPipelineLayout, injectShadows ? 1 : 0);
+                sets[4] = pool.AllocateDescriptorSet(m_IntegratePipelineLayout, 0);
+                sets[5] = pool.AllocateDescriptorSet(m_IntegratePipelineLayout, 1);
+                sets[6] = pool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
+                if (!sets[1] || !sets[4] || !sets[5] || !sets[6] ||
+                    (injectShadows && (!sets[0] || !pool.UpdateSampler(sets[0], 2, 0, m_FogShadowSampler.GetNative()))) ||
+                    !pool.UpdateSampler(sets[6], 4, 0, m_FogSampler.GetNative())) {
+                    return false;
+                }
+                if (m_ReprojectPipeline) {
+                    sets[2] = pool.AllocateDescriptorSet(m_ReprojectPipelineLayout, 0);
+                    sets[3] = pool.AllocateDescriptorSet(m_ReprojectPipelineLayout, 1);
+                    if (!sets[2] || !sets[3] || !pool.UpdateSampler(sets[2], 2, 0, m_FogSampler.GetNative())) {
+                        sets[2] = nullptr;
+                        sets[3] = nullptr;
+                    }
+                }
+                return true;
+            });
         }
-
-        m_FogDescriptorPool = std::move(candidate);
-        m_FogInjectTextureSet = injectTexture;
-        m_FogInjectStorageSet = injectStorage;
-        m_FogReprojectTextureSet = reprojectInput;
-        m_FogReprojectStorageSet = reprojectOutput;
-        m_FogIntegrateTextureSet = integrateInput;
-        m_FogIntegrateStorageSet = integrateOutput;
-        m_FogApplyDescriptorSet = apply;
-        return true;
+        return m_FogDescriptorRing.EnsureIdleSlot(false);
     }
 
     RenderPassResult FroxelFogPass::Configure(const RenderPassContext& context) {
@@ -539,14 +504,25 @@ namespace Axle::Passes {
         commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
 
-        auto& pool = m_FogDescriptorPool;
+        if (!EnsureDescriptorSets()) return false;
+        auto* poolPtr = m_FogDescriptorRing.GetActivePool();
+        auto& sets = m_FogDescriptorRing.GetActiveSets();
+        if (!poolPtr || sets.size() < 7u) return false;
+        auto& pool = *poolPtr;
+        auto* injectTextureSet = sets[0];
+        auto* injectStorageSet = sets[1];
+        auto* reprojectTextureSet = sets[2];
+        auto* reprojectStorageSet = sets[3];
+        auto* integrateTextureSet = sets[4];
+        auto* integrateStorageSet = sets[5];
+        auto* applyDescriptorSet = sets[6];
         nri::Descriptor* lightCBV = i.LightCBV;
-        if (!lightCBV || !m_FogInjectStorageSet) {
+        if (!lightCBV || !injectStorageSet) {
             return false;
         }
 
         if (!recorder.BeginPass("FogInject") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateStorageTexture(m_FogInjectStorageSet, 0, 0, scattering->GetUAV())) {
+            !pool.UpdateStorageTexture(injectStorageSet, 0, 0, scattering->GetUAV())) {
             return false;
         }
         commands.SetPipeline(m_InjectPipeline);
@@ -560,16 +536,16 @@ namespace Axle::Passes {
             auto* localShadowCBV = i.LocalShadowCBV;
             auto* cascadeAtlas = i.CascadeAtlas;
             auto* localAtlas = i.LocalShadowAtlas;
-            if (!cascadeCBV || !localShadowCBV || !cascadeAtlas || !localAtlas ||
-                !pool.UpdateTexture(m_FogInjectTextureSet, 0, 0, cascadeAtlas->GetSRV()) ||
-                !pool.UpdateTexture(m_FogInjectTextureSet, 1, 0, localAtlas->GetSRV()) ||
-                !recorder.BindDescriptor(0, m_FogInjectTextureSet, nri::BindPoint::COMPUTE)) {
+            if (!cascadeCBV || !localShadowCBV || !cascadeAtlas || !localAtlas || !injectTextureSet ||
+                !pool.UpdateTexture(injectTextureSet, 0, 0, cascadeAtlas->GetSRV()) ||
+                !pool.UpdateTexture(injectTextureSet, 1, 0, localAtlas->GetSRV()) ||
+                !recorder.BindDescriptor(0, injectTextureSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             commands.SetRootDescriptor(2, cascadeCBV, 0, nri::BindPoint::COMPUTE);
             commands.SetRootDescriptor(3, localShadowCBV, 0, nri::BindPoint::COMPUTE);
         }
-        if (!recorder.BindDescriptor(injectShadows ? 1 : 0, m_FogInjectStorageSet, nri::BindPoint::COMPUTE)) {
+        if (!recorder.BindDescriptor(injectShadows ? 1 : 0, injectStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
@@ -579,19 +555,19 @@ namespace Axle::Passes {
         if (i.HistoryWrite) {
             // Seed frames bind the already-defined current volume in place of unread history.
             const auto* previous = i.HistoryRead ? i.HistoryRead : scattering;
-            if (!HasReprojectionSupport() ||
+            if (!HasReprojectionSupport() || !reprojectTextureSet || !reprojectStorageSet ||
                 !recorder.BeginPass("FogReproject") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-                !pool.UpdateTexture(m_FogReprojectTextureSet, 0, 0, scattering->GetSRV()) ||
-                !pool.UpdateTexture(m_FogReprojectTextureSet, 1, 0, previous->GetSRV()) ||
-                !pool.UpdateStorageTexture(m_FogReprojectStorageSet, 0, 0, i.HistoryWrite->GetUAV())) {
+                !pool.UpdateTexture(reprojectTextureSet, 0, 0, scattering->GetSRV()) ||
+                !pool.UpdateTexture(reprojectTextureSet, 1, 0, previous->GetSRV()) ||
+                !pool.UpdateStorageTexture(reprojectStorageSet, 0, 0, i.HistoryWrite->GetUAV())) {
                 return false;
             }
             commands.SetPipeline(m_ReprojectPipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ReprojectPipelineLayout);
             commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
             pool.Bind(commands.GetNative());
-            if (!recorder.BindDescriptor(0, m_FogReprojectTextureSet, nri::BindPoint::COMPUTE) ||
-                !recorder.BindDescriptor(1, m_FogReprojectStorageSet, nri::BindPoint::COMPUTE)) {
+            if (!recorder.BindDescriptor(0, reprojectTextureSet, nri::BindPoint::COMPUTE) ||
+                !recorder.BindDescriptor(1, reprojectStorageSet, nri::BindPoint::COMPUTE)) {
                 return false;
             }
             commands.Dispatch((gridW + 3u) / 4u, (gridH + 3u) / 4u, (gridD + 3u) / 4u);
@@ -600,26 +576,26 @@ namespace Axle::Passes {
         }
 
         if (!recorder.BeginPass("FogIntegrate") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateTexture(m_FogIntegrateTextureSet, 0, 0, resolved->GetSRV()) ||
-            !pool.UpdateStorageTexture(m_FogIntegrateStorageSet, 0, 0, integrated->GetUAV())) {
+            !pool.UpdateTexture(integrateTextureSet, 0, 0, resolved->GetSRV()) ||
+            !pool.UpdateStorageTexture(integrateStorageSet, 0, 0, integrated->GetUAV())) {
             return false;
         }
         commands.SetPipeline(m_IntegratePipeline);
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_IntegratePipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
         pool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_FogIntegrateTextureSet, nri::BindPoint::COMPUTE) ||
-            !recorder.BindDescriptor(1, m_FogIntegrateStorageSet, nri::BindPoint::COMPUTE)) {
+        if (!recorder.BindDescriptor(0, integrateTextureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, integrateStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((gridW + 7u) / 8u, (gridH + 7u) / 8u, 1u);
         ++i.DispatchCount;
 
         if (!recorder.BeginPass("FogApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !pool.UpdateTexture(m_FogApplyDescriptorSet, 0, 0, color->GetSRV()) ||
-            !pool.UpdateTexture(m_FogApplyDescriptorSet, 1, 0, depth->GetSRV()) ||
-            !pool.UpdateTexture(m_FogApplyDescriptorSet, 2, 0, integrated->GetSRV()) ||
-            !pool.UpdateTexture(m_FogApplyDescriptorSet, 3, 0, resolved->GetSRV())) {
+            !pool.UpdateTexture(applyDescriptorSet, 0, 0, color->GetSRV()) ||
+            !pool.UpdateTexture(applyDescriptorSet, 1, 0, depth->GetSRV()) ||
+            !pool.UpdateTexture(applyDescriptorSet, 2, 0, integrated->GetSRV()) ||
+            !pool.UpdateTexture(applyDescriptorSet, 3, 0, resolved->GetSRV())) {
             return false;
         }
         nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
@@ -640,7 +616,7 @@ namespace Axle::Passes {
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
         pool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_FogApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+        if (!recorder.BindDescriptor(0, applyDescriptorSet, nri::BindPoint::GRAPHICS)) {
             recorder.EndRendering();
             return false;
         }

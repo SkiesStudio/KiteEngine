@@ -67,105 +67,21 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-
-        constexpr uint32_t materialSets = 4096 + 16;
-        auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(materialSets * kForwardTextureCount + 16u, materialSets);
-        materialPoolDesc.MaxSamplers = 0;
-        if (!m_DescriptorPool.Init(materialPoolDesc)) {
+        if (!InitForwardAreaLightLTC(device, m_AreaLightLTC)) {
             Shutdown();
             return false;
         }
 
-        m_DefaultDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
-        if (!m_DefaultDescriptorSet) {
-            Shutdown();
-            return false;
-        }
-
-        auto whiteTex = RHIMaterial::GetDefaultWhiteTexture();
-        auto normalTex = RHIMaterial::GetDefaultFlatNormalTexture();
-        auto roughTex = RHIMaterial::GetDefaultRoughnessTexture();
-        auto blackTex = RHIMaterial::GetDefaultBlackTexture();
-        auto irradianceTex = envCoordinator.GetIrradianceMap() ? envCoordinator.GetIrradianceMap() : RHIMaterial::GetDefaultIrradianceCubemap();
-        auto prefilterTex = envCoordinator.GetPrefilterMap() ? envCoordinator.GetPrefilterMap() : RHIMaterial::GetDefaultPrefilterCubemap();
-        auto brdfLUTTex = envCoordinator.GetBRDFLUT() ? envCoordinator.GetBRDFLUT() : RHIMaterial::GetDefaultBRDFLUT();
-        if (!whiteTex || !normalTex || !roughTex || !blackTex || !irradianceTex || !prefilterTex || !brdfLUTTex) {
-            Shutdown();
-            return false;
-        }
-
-        std::vector<nri::Descriptor*> defaultSRVs = {
-            whiteTex->GetSRV(),
-            normalTex->GetSRV(),
-            roughTex->GetSRV(),
-            blackTex->GetSRV(),
-            whiteTex->GetSRV(),
-            blackTex->GetSRV(),
-            irradianceTex->GetSRV(),
-            prefilterTex->GetSRV(),
-            brdfLUTTex->GetSRV()
-        };
-        for (uint32_t slot = 6; slot < static_cast<uint32_t>(RHITextureSlot::Count); ++slot) {
-            auto fallback = RHIMaterial::GetFallbackTexture(static_cast<RHITextureSlot>(slot));
-            if (!fallback || !fallback->IsValid()) {
+        m_Slots.resize(kMinForwardSlots);
+        for (size_t idx = 0; idx < m_Slots.size(); ++idx) {
+            if (!InitFrameSlot(m_Slots[idx], idx)) {
                 Shutdown();
                 return false;
             }
-            defaultSRVs.push_back(fallback->GetSRV());
         }
-        defaultSRVs.push_back(blackTex->GetSRV());
-        defaultSRVs.push_back(whiteTex->GetSRV());
-        defaultSRVs.push_back(shadowPass.GetCascadedShadows().GetSRV());
-        defaultSRVs.push_back(shadowPass.GetLocalShadows().GetSRV());
-        if (!m_DescriptorPool.UpdateTextureRange(m_DefaultDescriptorSet, 0, 0, defaultSRVs)) {
-            Shutdown();
-            return false;
-        }
+        m_ActiveSlot = 0;
+        m_InFrame = false;
 
-        m_ForwardOcclusionDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
-        m_DDGICaptureOcclusionSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
-        auto defaultProbePrefilter = RHIMaterial::GetDefaultPrefilterCubemap();
-        if (!m_ForwardOcclusionDescriptorSet || !m_DDGICaptureOcclusionSet ||
-            !defaultProbePrefilter || !InitForwardAreaLightLTC(device, m_AreaLightLTC) ||
-            !m_DescriptorPool.UpdateTexture(m_ForwardOcclusionDescriptorSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
-            !m_DescriptorPool.UpdateTextureRange(m_ForwardOcclusionDescriptorSet, 0, 0,
-                {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
-            !m_DescriptorPool.UpdateTextureRange(m_ForwardOcclusionDescriptorSet, 1, 0,
-                {defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV(),
-                 defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
-            !m_DescriptorPool.UpdateTextureRange(m_ForwardOcclusionDescriptorSet, 3, 0,
-                {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
-            !m_DescriptorPool.UpdateTexture(m_DDGICaptureOcclusionSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
-            !m_DescriptorPool.UpdateTextureRange(m_DDGICaptureOcclusionSet, 0, 0,
-                {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
-            !m_DescriptorPool.UpdateTextureRange(m_DDGICaptureOcclusionSet, 1, 0,
-                {defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV(),
-                 defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
-            !m_DescriptorPool.UpdateTextureRange(m_DDGICaptureOcclusionSet, 3, 0,
-                {whiteTex->GetSRV(), whiteTex->GetSRV()})) {
-            Shutdown();
-            return false;
-        }
-
-        m_ForwardFogFallbackDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
-        auto emptyFroxel = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
-        if (!m_ForwardFogFallbackDescriptorSet || !emptyFroxel || !emptyFroxel->GetSRV() ||
-            !m_DescriptorPool.UpdateTexture(m_ForwardFogFallbackDescriptorSet, 0, 0, emptyFroxel->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ForwardFogFallbackDescriptorSet, 1, 0, emptyFroxel->GetSRV())) {
-            Shutdown();
-            return false;
-        }
-        m_ForwardFogSets.clear();
-        for (int slot = 0; slot < 4; ++slot) {
-            auto* set = m_DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
-            if (!set ||
-                !m_DescriptorPool.UpdateTexture(set, 0, 0, emptyFroxel->GetSRV()) ||
-                !m_DescriptorPool.UpdateTexture(set, 1, 0, emptyFroxel->GetSRV())) {
-                Shutdown();
-                return false;
-            }
-            m_ForwardFogSets.push_back(set);
-        }
         if (!m_DisabledFogConstantBuffer.Init(RHIBufferDesc::Constant(
                 sizeof(RHIVolumetricFogConstants), RHIMemoryLocation::HostUpload, "DisabledFogConstantsBuffer"))) {
             Shutdown();
@@ -203,17 +119,203 @@ namespace Axle::Passes {
         return true;
     }
 
+    bool ForwardOpaquePass::InitFrameSlot(ForwardFrameSlot& slot, size_t slotIndex) {
+        if (!m_Device || !m_ShadowPass || !m_Environment || !m_PipelineLayout.IsValid() || !m_AreaLightLTC.IsValid()) {
+            return false;
+        }
+        constexpr uint32_t materialSets = 4096 + 16;
+        auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(materialSets * kForwardTextureCount + 16u, materialSets);
+        materialPoolDesc.MaxSamplers = 0;
+        materialPoolDesc.DebugName = "ForwardDescriptorPool_Slot" + std::to_string(slotIndex);
+        if (!slot.DescriptorPool.Init(materialPoolDesc)) {
+            return false;
+        }
+
+        slot.DefaultDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 0);
+        if (!slot.DefaultDescriptorSet) {
+            return false;
+        }
+
+        auto whiteTex = RHIMaterial::GetDefaultWhiteTexture();
+        auto normalTex = RHIMaterial::GetDefaultFlatNormalTexture();
+        auto roughTex = RHIMaterial::GetDefaultRoughnessTexture();
+        auto blackTex = RHIMaterial::GetDefaultBlackTexture();
+        auto irradianceTex = m_Environment->GetIrradianceMap() ? m_Environment->GetIrradianceMap() : RHIMaterial::GetDefaultIrradianceCubemap();
+        auto prefilterTex = m_Environment->GetPrefilterMap() ? m_Environment->GetPrefilterMap() : RHIMaterial::GetDefaultPrefilterCubemap();
+        auto brdfLUTTex = m_Environment->GetBRDFLUT() ? m_Environment->GetBRDFLUT() : RHIMaterial::GetDefaultBRDFLUT();
+        if (!whiteTex || !normalTex || !roughTex || !blackTex || !irradianceTex || !prefilterTex || !brdfLUTTex) {
+            return false;
+        }
+
+        std::vector<nri::Descriptor*> defaultSRVs = {
+            whiteTex->GetSRV(),
+            normalTex->GetSRV(),
+            roughTex->GetSRV(),
+            blackTex->GetSRV(),
+            whiteTex->GetSRV(),
+            blackTex->GetSRV(),
+            irradianceTex->GetSRV(),
+            prefilterTex->GetSRV(),
+            brdfLUTTex->GetSRV()
+        };
+        for (uint32_t texSlot = 6; texSlot < static_cast<uint32_t>(RHITextureSlot::Count); ++texSlot) {
+            auto fallback = RHIMaterial::GetFallbackTexture(static_cast<RHITextureSlot>(texSlot));
+            if (!fallback || !fallback->IsValid()) {
+                return false;
+            }
+            defaultSRVs.push_back(fallback->GetSRV());
+        }
+        defaultSRVs.push_back(blackTex->GetSRV());
+        defaultSRVs.push_back(whiteTex->GetSRV());
+        defaultSRVs.push_back(m_ShadowPass->GetCascadedShadows().GetSRV());
+        defaultSRVs.push_back(m_ShadowPass->GetLocalShadows().GetSRV());
+        if (!slot.DescriptorPool.UpdateTextureRange(slot.DefaultDescriptorSet, 0, 0, defaultSRVs)) {
+            return false;
+        }
+
+        slot.ForwardOcclusionDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
+        slot.DDGICaptureOcclusionSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
+        auto defaultProbePrefilter = RHIMaterial::GetDefaultPrefilterCubemap();
+        if (!slot.ForwardOcclusionDescriptorSet || !slot.DDGICaptureOcclusionSet ||
+            !defaultProbePrefilter ||
+            !slot.DescriptorPool.UpdateTexture(slot.ForwardOcclusionDescriptorSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 0,
+                {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 1, 0,
+                {defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV(),
+                 defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 3, 0,
+                {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTexture(slot.DDGICaptureOcclusionSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 0,
+                {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 1, 0,
+                {defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV(),
+                 defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 3, 0,
+                {whiteTex->GetSRV(), whiteTex->GetSRV()})) {
+            return false;
+        }
+
+        slot.ForwardFogFallbackDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
+        auto emptyFroxel = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
+        if (!slot.ForwardFogFallbackDescriptorSet || !emptyFroxel || !emptyFroxel->GetSRV() ||
+            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 0, 0, emptyFroxel->GetSRV()) ||
+            !slot.DescriptorPool.UpdateTexture(slot.ForwardFogFallbackDescriptorSet, 1, 0, emptyFroxel->GetSRV())) {
+            return false;
+        }
+        slot.ForwardFogSets.clear();
+        for (int i = 0; i < 4; ++i) {
+            auto* set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2);
+            if (!set ||
+                !slot.DescriptorPool.UpdateTexture(set, 0, 0, emptyFroxel->GetSRV()) ||
+                !slot.DescriptorPool.UpdateTexture(set, 1, 0, emptyFroxel->GetSRV())) {
+                return false;
+            }
+            slot.ForwardFogSets.push_back(set);
+        }
+        slot.BoundLocalAtlas = {};
+        slot.BoundCascadeAtlas = {};
+        slot.BoundIBL = {};
+        slot.LastUsedToken = {};
+        return true;
+    }
+
+    bool ForwardOpaquePass::IsSlotBusy(RHIDevice& device, const ForwardFrameSlot& slot) {
+        if (!slot.DescriptorPool.IsValid()) return true;
+        if (slot.LastUsedToken && !device.IsCompleted(slot.LastUsedToken)) return true;
+        return slot.DescriptorPool.IsInUse();
+    }
+
+    bool ForwardOpaquePass::EnsureActiveSlotReady(bool advanceEvenIfCurrentIdle) {
+        if (m_Slots.empty()) return false;
+        auto& device = RHIDevice::Get();
+        device.PollCompletedSubmissions();
+
+        if (!advanceEvenIfCurrentIdle && m_ActiveSlot < m_Slots.size() &&
+            !IsSlotBusy(device, m_Slots[m_ActiveSlot])) {
+            if (m_DrawListBuilder) {
+                m_DrawListBuilder->SelectForwardSlot(m_ActiveSlot, m_Slots.size());
+            }
+            return true;
+        }
+
+        const size_t count = m_Slots.size();
+        for (size_t offset = 1; offset <= count; ++offset) {
+            const size_t idx = (m_ActiveSlot + offset) % count;
+            if (!IsSlotBusy(device, m_Slots[idx])) {
+                m_ActiveSlot = idx;
+                if (m_DrawListBuilder) {
+                    m_DrawListBuilder->SelectForwardSlot(m_ActiveSlot, m_Slots.size());
+                }
+                return true;
+            }
+        }
+
+        if (m_Slots.size() < kMaxForwardSlots) {
+            ForwardFrameSlot extraSlot{};
+            if (InitFrameSlot(extraSlot, m_Slots.size())) {
+                m_Slots.push_back(std::move(extraSlot));
+                m_ActiveSlot = m_Slots.size() - 1u;
+                if (m_DrawListBuilder) {
+                    m_DrawListBuilder->SelectForwardSlot(m_ActiveSlot, m_Slots.size());
+                }
+                return true;
+            }
+        }
+
+        size_t oldestIdx = m_Slots.size();
+        uint64_t oldestValue = UINT64_MAX;
+        const uint64_t epoch = device.GetEpoch();
+        for (size_t i = 0; i < m_Slots.size(); ++i) {
+            const auto& token = m_Slots[i].LastUsedToken;
+            if (token && token.Epoch == epoch && !device.IsCompleted(token) && token.Value < oldestValue) {
+                oldestValue = token.Value;
+                oldestIdx = i;
+            }
+        }
+        if (oldestIdx < m_Slots.size() &&
+            device.WaitForCompletion(m_Slots[oldestIdx].LastUsedToken) &&
+            !IsSlotBusy(device, m_Slots[oldestIdx])) {
+            m_ActiveSlot = oldestIdx;
+            if (m_DrawListBuilder) {
+                m_DrawListBuilder->SelectForwardSlot(m_ActiveSlot, m_Slots.size());
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    bool ForwardOpaquePass::BeginFrame() {
+        if (!EnsureActiveSlotReady(true)) {
+            return false;
+        }
+        m_InFrame = true;
+        return true;
+    }
+
+    void ForwardOpaquePass::MarkFrameSubmitted(RHICompletionToken token) {
+        if (m_ActiveSlot < m_Slots.size() && token) {
+            m_Slots[m_ActiveSlot].LastUsedToken = token;
+        }
+        m_InFrame = false;
+    }
+
+    void ForwardOpaquePass::InvalidateBoundIBL() {
+        for (auto& slot : m_Slots) {
+            slot.BoundIBL = {};
+        }
+    }
+
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
         m_Frame.reset();
         m_Recorder.Reset();
 
-        m_ForwardFogSets.clear();
-        m_ForwardFogFallbackDescriptorSet = nullptr;
         m_DisabledFogConstantBuffer.Shutdown();
 
         m_DDGICapturePipeline = nullptr;
-        m_DDGICaptureOcclusionSet = nullptr;
         m_Pipeline = nullptr;
         m_PipelineHDR = nullptr;
         m_VertexShader = {};
@@ -223,15 +325,25 @@ namespace Axle::Passes {
         m_ReflectionSSSPixelShader = {};
         m_DDGICapturePixelShader = {};
 
-        m_BoundLocalAtlas = {};
-        m_BoundCascadeAtlas = {};
         m_DefaultInstanceBuffer.Shutdown();
         m_LightBuffer.Shutdown();
         m_SceneConstantBuffer.Shutdown();
-        m_DefaultDescriptorSet = nullptr;
-        m_ForwardOcclusionDescriptorSet = nullptr;
+        for (auto& slot : m_Slots) {
+            slot.ForwardFogSets.clear();
+            slot.ForwardFogFallbackDescriptorSet = nullptr;
+            slot.DDGICaptureOcclusionSet = nullptr;
+            slot.DefaultDescriptorSet = nullptr;
+            slot.ForwardOcclusionDescriptorSet = nullptr;
+            slot.BoundLocalAtlas = {};
+            slot.BoundCascadeAtlas = {};
+            slot.BoundIBL = {};
+            slot.LastUsedToken = {};
+            slot.DescriptorPool.Shutdown();
+        }
+        m_Slots.clear();
+        m_ActiveSlot = 0;
+        m_InFrame = false;
         m_AreaLightLTC.Shutdown();
-        m_DescriptorPool.Shutdown();
         m_AnisoSampler.Shutdown();
         m_PipelineLayout.Shutdown();
 
@@ -519,13 +631,17 @@ namespace Axle::Passes {
             viewCtx.Diagnostics().AddFallback(fs.Lighting.Diagnostic);
         }
 
+        if (!m_Owner->m_InFrame && !m_Owner->EnsureActiveSlotReady(false)) {
+            return RenderPassResult::Failed("LightingAndShadows: failed to acquire idle forward descriptor slot");
+        }
+        auto& activeSlot = m_Owner->m_Slots[m_Owner->m_ActiveSlot];
         auto* localShadowSRV = shadowPass.GetLocalShadows().GetSRV();
         const auto localIdentity = device->GetResources().AcquireNative(localShadowSRV).GetHandle();
-        if (localIdentity != m_Owner->m_BoundLocalAtlas) {
-            if (!builder.UpdateAllMaterialTexture(m_Owner->m_DescriptorPool, m_Owner->m_DefaultDescriptorSet, 0, 16, localShadowSRV)) {
+        if (localIdentity != activeSlot.BoundLocalAtlas) {
+            if (!builder.UpdateAllMaterialTexture(activeSlot.DescriptorPool, activeSlot.DefaultDescriptorSet, 0, 16, localShadowSRV)) {
                 return RenderPassResult::Failed("lighting/environment preparation failed");
             }
-            m_Owner->m_BoundLocalAtlas = localIdentity;
+            activeSlot.BoundLocalAtlas = localIdentity;
         }
         if (!env.GetEnvironment().Prepare(world.Skybox)) {
             return RenderPassResult::Failed("lighting/environment preparation failed");
@@ -551,27 +667,28 @@ namespace Axle::Passes {
             identities[i] = ibl[i]->GetHandle();
             descriptors.push_back(ibl[i]->GetSRV());
         }
-        if (identities != env.BoundIBL()) {
-            if (!builder.UpdateAllMaterialTextures(m_Owner->m_DescriptorPool, m_Owner->m_DefaultDescriptorSet, 0, 6, descriptors)) {
+        if (identities != activeSlot.BoundIBL) {
+            if (!builder.UpdateAllMaterialTextures(activeSlot.DescriptorPool, activeSlot.DefaultDescriptorSet, 0, 6, descriptors)) {
                 return RenderPassResult::Failed("lighting/environment preparation failed");
             }
+            activeSlot.BoundIBL = identities;
             env.BoundIBL() = identities;
         }
 
         const auto skyTexture = env.GetEnvironment().Ready()
             ? env.GetEnvironment().Ready()->Radiance
             : RHIMaterial::GetDefaultIrradianceCubemap();
-        if (!skyTexture || !skybox.UpdateEnvironmentTexture(m_Owner->m_DescriptorPool, skyTexture->GetSRV())) {
+        if (!skyTexture || !skybox.UpdateEnvironmentTexture(activeSlot.DescriptorPool, skyTexture->GetSRV())) {
             return RenderPassResult::Failed("lighting/environment preparation failed");
         }
 
         auto* cascadeShadowSRV = shadowPass.GetCascadedShadows().GetSRV();
         const auto shadowIdentity = device->GetResources().AcquireNative(cascadeShadowSRV).GetHandle();
-        if (shadowIdentity != m_Owner->m_BoundCascadeAtlas) {
-            if (!builder.UpdateAllMaterialTexture(m_Owner->m_DescriptorPool, m_Owner->m_DefaultDescriptorSet, 0, 15, cascadeShadowSRV)) {
+        if (shadowIdentity != activeSlot.BoundCascadeAtlas) {
+            if (!builder.UpdateAllMaterialTexture(activeSlot.DescriptorPool, activeSlot.DefaultDescriptorSet, 0, 15, cascadeShadowSRV)) {
                 return RenderPassResult::Failed("lighting/environment preparation failed");
             }
-            m_Owner->m_BoundCascadeAtlas = shadowIdentity;
+            activeSlot.BoundCascadeAtlas = shadowIdentity;
         }
 
         fs.SceneConstants.ViewProjection = fs.SceneConstants.ViewProjection;
@@ -602,14 +719,14 @@ namespace Axle::Passes {
             }
         }
         const auto viewTargets = fs.ViewTargets;
-        if (!m_Owner->m_DescriptorPool.UpdateTextureRange(m_Owner->m_ForwardOcclusionDescriptorSet, 0, 0,
+        if (!activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 0, 0,
                 {fs.UseGTAO ? viewTargets->GetGTAOResolved()->GetSRV() : neutral->GetSRV(),
                  fs.UseGTAO ? fs.OpaqueSceneDepth->GetSRV() : neutral->GetSRV()}) ||
-            !m_Owner->m_DescriptorPool.UpdateTextureRange(m_Owner->m_ForwardOcclusionDescriptorSet, 1, 0, probeSRVs) ||
-            !m_Owner->m_DescriptorPool.UpdateTextureRange(m_Owner->m_ForwardOcclusionDescriptorSet, 3, 0,
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 1, 0, probeSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 3, 0,
                 {neutral->GetSRV(), neutral->GetSRV()}) ||
-            !m_Owner->m_DescriptorPool.UpdateTextureRange(m_Owner->m_DDGICaptureOcclusionSet, 1, 0, probeSRVs) ||
-            !m_Owner->m_DescriptorPool.UpdateTextureRange(m_Owner->m_DDGICaptureOcclusionSet, 3, 0,
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 1, 0, probeSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 3, 0,
                 {neutral->GetSRV(), neutral->GetSRV()})) {
             return RenderPassResult::Failed("LightingAndShadows: occlusion/probe descriptor update failed");
         }
@@ -795,12 +912,13 @@ namespace Axle::Passes {
                 : fs.QueuesPrepareError);
         }
         auto& graph = *context.Graph;
+        auto& activeSlot = m_Slots[m_ActiveSlot];
         if (!fs.DeclareForwardPassReads(graph, "OpaqueAndSky") ||
             !m_DrawListBuilder->DeclareOpaqueBatches(graph, "OpaqueAndSky", fs.DrawList) ||
             !graph.DeclareRead("OpaqueAndSky", m_DefaultInstanceBuffer.GetCBV()) ||
-            !graph.DeclareRead("OpaqueAndSky", m_ForwardFogFallbackDescriptorSet) ||
+            !graph.DeclareRead("OpaqueAndSky", activeSlot.ForwardFogFallbackDescriptorSet) ||
             !graph.DeclareRead("OpaqueAndSky", m_DisabledFogConstantBuffer.GetCBV()) ||
-            !graph.DeclareRead("OpaqueAndSky", m_DefaultDescriptorSet)) {
+            !graph.DeclareRead("OpaqueAndSky", activeSlot.DefaultDescriptorSet)) {
             return RenderPassResult::Failed("OpaqueAndSky: forward resource declaration failed");
         }
         if (context.Settings->EnableSkybox && m_SkyboxPass->GetSkyboxPipeline() && fs.Lighting.Scene.Environment &&
@@ -897,9 +1015,10 @@ namespace Axle::Passes {
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
         commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
 
-        if (m_DescriptorPool.IsValid()) {
-            m_DescriptorPool.Bind(commands.GetNative());
-            if (m_DefaultDescriptorSet && !m_Recorder.BindDescriptor(0, m_DefaultDescriptorSet)) {
+        auto& activeSlot = m_Slots[m_ActiveSlot];
+        if (activeSlot.DescriptorPool.IsValid()) {
+            activeSlot.DescriptorPool.Bind(commands.GetNative());
+            if (activeSlot.DefaultDescriptorSet && !m_Recorder.BindDescriptor(0, activeSlot.DefaultDescriptorSet)) {
                 m_Recorder.EndRendering();
                 return RenderPassResult::Failed("OpaqueAndSky: default descriptor set bind failed");
             }
@@ -907,7 +1026,7 @@ namespace Axle::Passes {
 
         const ForwardDrawBindState drawBindState{
             &m_PipelineLayout,
-            &m_DescriptorPool,
+            &activeSlot.DescriptorPool,
             m_SceneConstantBuffer.GetCBV(),
             m_LightBuffer.GetCBV(),
             m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
@@ -916,8 +1035,8 @@ namespace Axle::Passes {
             m_DisabledFogConstantBuffer.GetCBV(),
             fs.ActiveForwardDDGICBV,
             m_DefaultInstanceBuffer.GetCBV(),
-            m_ForwardOcclusionDescriptorSet,
-            m_ForwardFogFallbackDescriptorSet};
+            activeSlot.ForwardOcclusionDescriptorSet,
+            activeSlot.ForwardFogFallbackDescriptorSet};
 
         uint32_t localDraws = 0, localEntities = 0;
         uint64_t localBytes = 0;
@@ -933,7 +1052,7 @@ namespace Axle::Passes {
 
         const bool linearHdrOutput = context.Settings->EnableToneMapping || fs.CaptureLinearHdr;
         if (!m_SkyboxPass->RecordSkybox(
-                commands, m_DescriptorPool, m_Recorder,
+                commands, activeSlot.DescriptorPool, m_Recorder,
                 *context.World, *context.Camera, *context.Settings,
                 fs.Lighting.Scene, *m_Environment, fs.SceneConstants.CameraPosition,
                 fs.JitterX, fs.JitterY, linearHdrOutput, reflectionMRT, sssMRT,
@@ -950,5 +1069,6 @@ namespace Axle::Passes {
         m_Recorder.EndRendering();
         m_Recorder.Reset();
         m_Frame.reset();
+        m_InFrame = false;
     }
 }

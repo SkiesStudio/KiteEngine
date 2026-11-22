@@ -50,6 +50,7 @@ namespace Axle::RHI {
         void Shutdown();
 
         bool IsValid() const { return m_Pool && m_Lease.IsLive(); }
+        bool IsInUse() const;
         nri::DescriptorPool* GetNative() const { return IsValid() ? m_Pool : nullptr; }
         RHIResourceLease AcquireLease() const { return m_Lease; }
         const RHIDescriptorPoolDesc& GetDesc() const { return m_Desc; }

@@ -5,6 +5,7 @@
 #include <Axle/RenderPass.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHIShader.hpp>
@@ -70,8 +71,11 @@ namespace Axle::Passes {
 
         bool IsInitialized() const {
             return m_Initialized && m_OrientationPipeline != nullptr &&
-                   m_OrientationTextureSet != nullptr && m_OrientationStorageSet != nullptr;
+                   m_OrientationDescriptorRing.IsValid() &&
+                   m_OrientationDescriptorRing.GetActiveSet(0) != nullptr &&
+                   m_OrientationDescriptorRing.GetActiveSet(1) != nullptr;
         }
+        void StampCompletion(RHI::RHICompletionToken token) { m_OrientationDescriptorRing.StampAllActiveInUse(token); }
 
         const char* GetName() const override { return "ReflectionCapturePass"; }
         void SetFrameInputs(ReflectionCaptureFrameBinding binding) { m_Frame = std::move(binding); }
@@ -94,9 +98,7 @@ namespace Axle::Passes {
         RHI::RHIPipelineLayout m_OrientationPipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_OrientationPipeline;
         RHI::RHIShaderBytecode m_OrientationComputeShader;
-        RHI::RHIDescriptorPool m_OrientationDescriptorPool;
-        nri::DescriptorSet* m_OrientationTextureSet = nullptr;
-        nri::DescriptorSet* m_OrientationStorageSet = nullptr;
+        RHI::RHIDescriptorRing m_OrientationDescriptorRing;
         bool m_Initialized = false;
 
         std::optional<ReflectionCaptureFrameBinding> m_Frame;

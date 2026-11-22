@@ -9,6 +9,7 @@
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHILight.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
@@ -110,8 +111,13 @@ namespace Axle::Passes {
 
         bool IsInitialized() const {
             return m_Initialized && m_Pipeline != nullptr && m_PipelineHDR != nullptr &&
-                   m_PipelineLayout.IsValid() && m_DescriptorPool.IsValid();
+                   m_PipelineLayout.IsValid() && m_ActiveSlot < m_Slots.size() &&
+                   m_Slots[m_ActiveSlot].DescriptorPool.IsValid();
         }
+        bool BeginFrame();
+        void MarkFrameSubmitted(RHI::RHICompletionToken token);
+        bool EnsureActiveSlotReady(bool advanceEvenIfCurrentIdle = false);
+        void InvalidateBoundIBL();
 
         LightingAndShadowsStagePass& LightingAndShadowsStage() { return m_LightingStage; }
 
@@ -153,12 +159,12 @@ namespace Axle::Passes {
             return m_SSSPixelShader.IsValid() && m_ReflectionSSSPixelShader.IsValid();
         }
         RHI::RHISampler& GetSampler() { return m_AnisoSampler; }
-        RHI::RHIDescriptorPool& GetDescriptorPool() { return m_DescriptorPool; }
-        nri::DescriptorSet* GetDefaultDescriptorSet() const { return m_DefaultDescriptorSet; }
-        nri::DescriptorSet* GetForwardOcclusionDescriptorSet() const { return m_ForwardOcclusionDescriptorSet; }
-        nri::DescriptorSet* GetDDGICaptureOcclusionSet() const { return m_DDGICaptureOcclusionSet; }
-        nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const { return m_ForwardFogFallbackDescriptorSet; }
-        std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_ForwardFogSets; }
+        RHI::RHIDescriptorPool& GetDescriptorPool() { return m_Slots[m_ActiveSlot].DescriptorPool; }
+        nri::DescriptorSet* GetDefaultDescriptorSet() const { return m_Slots[m_ActiveSlot].DefaultDescriptorSet; }
+        nri::DescriptorSet* GetForwardOcclusionDescriptorSet() const { return m_Slots[m_ActiveSlot].ForwardOcclusionDescriptorSet; }
+        nri::DescriptorSet* GetDDGICaptureOcclusionSet() const { return m_Slots[m_ActiveSlot].DDGICaptureOcclusionSet; }
+        nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].ForwardFogFallbackDescriptorSet; }
+        std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_Slots[m_ActiveSlot].ForwardFogSets; }
         const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
         RHI::RHIBuffer& GetDisabledFogConstantBuffer() { return m_DisabledFogConstantBuffer; }
         const RHI::RHIBuffer& GetDefaultInstanceBuffer() const { return m_DefaultInstanceBuffer; }
@@ -171,11 +177,28 @@ namespace Axle::Passes {
         const RHI::RHITexture& GetAreaLightLTC() const { return m_AreaLightLTC; }
 
         void InvalidateBoundAtlases() {
-            m_BoundLocalAtlas = {};
-            m_BoundCascadeAtlas = {};
+            for (auto& slot : m_Slots) {
+                slot.BoundLocalAtlas = {};
+                slot.BoundCascadeAtlas = {};
+            }
         }
 
     private:
+        struct ForwardFrameSlot {
+            RHI::RHIDescriptorPool DescriptorPool;
+            nri::DescriptorSet* DefaultDescriptorSet = nullptr;
+            nri::DescriptorSet* ForwardOcclusionDescriptorSet = nullptr;
+            nri::DescriptorSet* DDGICaptureOcclusionSet = nullptr;
+            nri::DescriptorSet* ForwardFogFallbackDescriptorSet = nullptr;
+            std::vector<nri::DescriptorSet*> ForwardFogSets;
+            RHI::RHIResourceHandle BoundLocalAtlas{};
+            RHI::RHIResourceHandle BoundCascadeAtlas{};
+            std::array<RHI::RHIResourceHandle, 3> BoundIBL{};
+            RHI::RHICompletionToken LastUsedToken{};
+        };
+
+        bool InitFrameSlot(ForwardFrameSlot& slot, size_t slotIndex);
+        static bool IsSlotBusy(RHI::RHIDevice& device, const ForwardFrameSlot& slot);
         bool CompileShaders(RHI::RHIDevice& device);
         bool CreatePipelineLayout();
         bool CreateGraphicsPipeline();
@@ -191,12 +214,11 @@ namespace Axle::Passes {
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
         RHI::RHISampler m_AnisoSampler;
-        RHI::RHIDescriptorPool m_DescriptorPool;
-        nri::DescriptorSet* m_DefaultDescriptorSet = nullptr;
-        nri::DescriptorSet* m_ForwardOcclusionDescriptorSet = nullptr;
-        nri::DescriptorSet* m_DDGICaptureOcclusionSet = nullptr;
-        nri::DescriptorSet* m_ForwardFogFallbackDescriptorSet = nullptr;
-        std::vector<nri::DescriptorSet*> m_ForwardFogSets;
+        static constexpr size_t kMinForwardSlots = 3;
+        static constexpr size_t kMaxForwardSlots = 8;
+        std::vector<ForwardFrameSlot> m_Slots;
+        size_t m_ActiveSlot = 0;
+        bool m_InFrame = false;
         RHI::RHIBuffer m_DisabledFogConstantBuffer;
         RHI::RHITexture m_AreaLightLTC;
         RHI::RHIShaderBytecode m_VertexShader;
@@ -208,8 +230,6 @@ namespace Axle::Passes {
         RHI::RHIBuffer m_SceneConstantBuffer;
         RHI::RHIMultiLightBuffer m_LightBuffer;
         RHI::RHIBuffer m_DefaultInstanceBuffer;
-        RHI::RHIResourceHandle m_BoundLocalAtlas;
-        RHI::RHIResourceHandle m_BoundCascadeAtlas;
 
         bool m_Initialized = false;
         std::optional<ForwardOpaqueBinding> m_Frame;

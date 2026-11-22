@@ -3,7 +3,9 @@
 #include <Axle/RHI/RHITexture.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHIParallelRecording.hpp>
 #include <cmath>
 #include <cstring>
@@ -134,6 +136,137 @@ static bool Native(RHIType backend) {
         RENDER_CHECK(bytes && bytes[0] == 255 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 255, "actual resolved GPU pixels");
         float value = 0; std::memcpy(&value, bytes + data.slicePitch, sizeof(value));
         RENDER_CHECK(std::abs(value - 0.25f) < 0.00001f, "actual copied GPU depth"); readback.Unmap();
+    }
+    {
+        auto texADesc = RHITextureDesc::RenderTarget2D(4, 4);
+        texADesc.DebugName = "U11C1_TexA";
+        auto texBDesc = RHITextureDesc::RenderTarget2D(4, 4);
+        texBDesc.DebugName = "U11C1_TexB";
+        RHITexture texA, texB;
+        RENDER_CHECK(texA.Init(texADesc) &&
+            texB.Init(texBDesc) &&
+            texA.GetSRV() && texB.GetSRV(),
+            "U11-C1: sample SRV textures ready for descriptor ring native test");
+        {
+            RHICommandBuffer initCmd;
+            RENDER_CHECK(initCmd.Init() && initCmd.Begin(), "U11-C1: init clear cmd");
+            nri::AttachmentDesc clearColor{};
+            clearColor.loadOp = nri::LoadOp::CLEAR;
+            clearColor.storeOp = nri::StoreOp::STORE;
+            clearColor.clearValue.color.f = {0.25f, 0.5f, 0.75f, 1.0f};
+            nri::RenderingDesc initRender{};
+            initRender.colors = &clearColor;
+            initRender.colorNum = 1;
+            clearColor.descriptor = texA.GetRTV();
+            initCmd.BeginRendering(initRender);
+            initCmd.EndRendering();
+            clearColor.descriptor = texB.GetRTV();
+            clearColor.clearValue.color.f = {0.75f, 0.5f, 0.25f, 1.0f};
+            initCmd.BeginRendering(initRender);
+            initCmd.EndRendering();
+            initCmd.TransitionTexture(texA.GetNative(), RHIResourceLayout::ColorAttachment, RHIResourceLayout::ShaderResource);
+            initCmd.TransitionTexture(texB.GetNative(), RHIResourceLayout::ColorAttachment, RHIResourceLayout::ShaderResource);
+            RENDER_CHECK(initCmd.End() && initCmd.Submit() && device.WaitIdle(),
+                "U11-C1: clear and transition sample SRV textures");
+        }
+
+        nri::DescriptorRangeDesc ringRange{};
+        ringRange.baseRegisterIndex = 0;
+        ringRange.descriptorNum = 1;
+        ringRange.descriptorType = nri::DescriptorType::TEXTURE;
+        ringRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        nri::DescriptorSetDesc ringSetDesc{};
+        ringSetDesc.registerSpace = 1;
+        ringSetDesc.ranges = &ringRange;
+        ringSetDesc.rangeNum = 1;
+        nri::PipelineLayoutDesc ringLayoutDesc{};
+        ringLayoutDesc.descriptorSets = &ringSetDesc;
+        ringLayoutDesc.descriptorSetNum = 1;
+        ringLayoutDesc.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        RHIPipelineLayout ringLayout;
+        RENDER_CHECK(ringLayout.Init(ringLayoutDesc), "U11-C1: descriptor ring test layout");
+
+        RHIDescriptorRing ring;
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets = 4;
+        ringDesc.PoolDesc.MaxTextures = 4;
+        ringDesc.PoolDesc.MaxSamplers = 0;
+        ringDesc.MinSlots = 2;
+        ringDesc.MaxSlots = 4;
+        ringDesc.DebugName = "U11C1StateTestRing";
+        RENDER_CHECK(ring.Init(ringDesc, [&](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+            auto* set = pool.AllocateDescriptorSet(ringLayout, 0);
+            if (!set) return false;
+            sets.push_back(set);
+            return pool.UpdateTexture(set, 0, 0, texA.GetSRV());
+        }) && ring.GetSlotCount() >= 2, "U11-C1: initialize N >= 2 descriptor ring slots");
+
+        RHICommandBuffer cmdA, cmdB;
+        RENDER_CHECK(cmdA.Init() && cmdA.Begin() && cmdB.Init() && cmdB.Begin(),
+            "U11-C1: overlapping unsubmitted command buffers");
+
+        auto* poolA = ring.GetActivePool();
+        auto* setA = ring.GetActiveSet(0);
+        RENDER_CHECK(poolA && setA && poolA->UpdateTexture(setA, 0, 0, texA.GetSRV()),
+            "U11-C1: populate slot A while idle");
+        cmdA.SetPipelineLayout(nri::BindPoint::GRAPHICS, ringLayout);
+        poolA->Bind(cmdA.GetNative());
+        RHIDescriptorPool::BindDescriptorSet(cmdA.GetNative(), 0, setA);
+        RENDER_CHECK(poolA->IsInUse() && !poolA->UpdateTexture(setA, 0, 0, texB.GetSRV()),
+            "U11-C1: in-recording descriptor set rejects in-place mutation");
+
+        RENDER_CHECK(ring.EnsureIdleSlot(true) && ring.GetActivePool() && ring.GetActivePool() != poolA,
+            "U11-C1: ring advances to distinct idle slot while slot A is bound");
+        auto* poolB = ring.GetActivePool();
+        auto* setB = ring.GetActiveSet(0);
+        RENDER_CHECK(poolB && setB && poolB->GetNative() != poolA->GetNative() && !poolB->IsInUse() &&
+            poolB->UpdateTexture(setB, 0, 0, texB.GetSRV()),
+            "U11-C1: distinct slot B updates cleanly without touching slot A");
+        cmdB.SetPipelineLayout(nri::BindPoint::GRAPHICS, ringLayout);
+        poolB->Bind(cmdB.GetNative());
+        RHIDescriptorPool::BindDescriptorSet(cmdB.GetNative(), 0, setB);
+
+        RHICompletionToken tokenA{}, tokenB{};
+        const nri::CommandBuffer* nativeCmdA = cmdA.GetNative();
+        const nri::CommandBuffer* nativeCmdB = cmdB.GetNative();
+        nri::QueueSubmitDesc submitA{};
+        submitA.commandBuffers = &nativeCmdA;
+        submitA.commandBufferNum = 1;
+        nri::QueueSubmitDesc submitB{};
+        submitB.commandBuffers = &nativeCmdB;
+        submitB.commandBufferNum = 1;
+        RENDER_CHECK(cmdA.End() && device.Submit(submitA, nullptr, &tokenA),
+            "U11-C1: submit slot A with token");
+        ring.StampAllActiveInUse(tokenA);
+        RENDER_CHECK(cmdB.End() && device.Submit(submitB, nullptr, &tokenB),
+            "U11-C1: submit overlapping slot B with token");
+        ring.StampAllActiveInUse(tokenB);
+        RENDER_CHECK(device.WaitForCompletion(tokenA) && device.WaitForCompletion(tokenB),
+            "U11-C1: drain both ring submissions");
+        device.PollCompletedSubmissions();
+        RENDER_CHECK(device.IsCompleted(tokenA) && device.IsCompleted(tokenB) && !poolA->IsInUse() && !poolB->IsInUse(),
+            "U11-C1: completed submissions release descriptor pool use pins");
+
+        RHIDescriptorPool reusablePool;
+        RHIDescriptorPoolDesc resetDesc{};
+        resetDesc.MaxDescriptorSets = 4;
+        resetDesc.MaxTextures = 4;
+        resetDesc.MaxSamplers = 0;
+        resetDesc.DebugName = "U11C1InPlaceResetPool";
+        RENDER_CHECK(reusablePool.Init(resetDesc), "U11-C1: init in-place reset pool");
+        auto* nativeBefore = reusablePool.GetNative();
+        auto* set0 = reusablePool.AllocateDescriptorSet(ringLayout, 0);
+        RENDER_CHECK(set0 && !reusablePool.IsInUse(), "U11-C1: allocated set idle before bind");
+        reusablePool.Reset();
+        RENDER_CHECK(reusablePool.IsValid() && reusablePool.GetNative() == nativeBefore &&
+            reusablePool.GetAllocatedSetCount() == 0 &&
+            reusablePool.AllocateDescriptorSet(ringLayout, 0) != nullptr,
+            "U11-C1: idle Reset() reuses native descriptor pool via ResetDescriptorPool without reallocation");
+        reusablePool.Shutdown();
+        ring.Shutdown();
+        ringLayout.Shutdown();
+        texA.Shutdown();
+        texB.Shutdown();
     }
     RHITexture pending; RENDER_CHECK(pending.Init(RHITextureDesc::RenderTarget2D(8, 8)), "failed submit target");
     RHICommandBuffer first, stale;

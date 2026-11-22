@@ -769,6 +769,18 @@ namespace Axle {
             AXLE_CORE_ERROR("View command finalization or submit failed");
             return false;
         }
+        const auto frameCompletion = viewCtx.GetCompletion();
+        m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
+        m_DrawListBuilder->StampCompletion(frameCompletion);
+        if (m_HiZPass) m_HiZPass->StampCompletion(frameCompletion);
+        if (m_GTAOPass) m_GTAOPass->StampCompletion(frameCompletion);
+        if (m_SSRPass) m_SSRPass->StampCompletion(frameCompletion);
+        if (m_PlanarReflectionPass) m_PlanarReflectionPass->StampCompletion(frameCompletion);
+        if (m_ReflectionCapturePass) m_ReflectionCapturePass->StampCompletion(frameCompletion);
+        if (m_SubsurfaceScatteringPass) m_SubsurfaceScatteringPass->StampCompletion(frameCompletion);
+        if (m_FroxelFogPass) m_FroxelFogPass->StampCompletion(frameCompletion);
+        if (m_DDGIPass) m_DDGIPass->StampCompletion(frameCompletion);
+        if (m_PostProcessPass) m_PostProcessPass->StampCompletion(frameCompletion);
 
         viewCtx.CommitFroxelHistory(nextFog);
         if (fs.DDGIPlanData.Active) {

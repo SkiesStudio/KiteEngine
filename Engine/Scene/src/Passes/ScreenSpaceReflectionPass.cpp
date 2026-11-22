@@ -21,35 +21,33 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc ssrPoolDesc;
-        ssrPoolDesc.MaxDescriptorSets = 28;
-        ssrPoolDesc.MaxTextures = 80;
-        ssrPoolDesc.MaxSamplers = 24;
-        ssrPoolDesc.MaxStorageTextures = 24;
-        ssrPoolDesc.MaxConstantBuffers = 16;
-        if (!m_DescriptorPool.Init(ssrPoolDesc)) {
-            AXLE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Descriptor Pool.");
-            Shutdown();
-            return false;
-        }
-        m_ComputeTextureSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 0);
-        m_ComputeStorageSet = m_DescriptorPool.AllocateDescriptorSet(m_ComputePipelineLayout, 1);
-        m_ApplyDescriptorSet = m_DescriptorPool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
-        if (!m_ComputeTextureSet || !m_ComputeStorageSet || !m_ApplyDescriptorSet) {
-            Shutdown();
-            return false;
-        }
-        for (uint32_t level = 0; level < m_DownsampleTextureSets.size(); ++level) {
-            m_DownsampleTextureSets[level] = m_DescriptorPool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 0);
-            m_DownsampleStorageSets[level] = m_DescriptorPool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 1);
-            if (!m_DownsampleTextureSets[level] || !m_DownsampleStorageSets[level] ||
-                !m_DescriptorPool.UpdateSampler(m_DownsampleTextureSets[level], 1, 0, m_Sampler.GetNative())) {
-                Shutdown();
-                return false;
-            }
-        }
-        if (!m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 3, 0, m_Sampler.GetNative()) ||
-            !m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 9, 0, m_Sampler.GetNative())) {
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc.MaxDescriptorSets = 28;
+        ringDesc.PoolDesc.MaxTextures = 80;
+        ringDesc.PoolDesc.MaxSamplers = 24;
+        ringDesc.PoolDesc.MaxStorageTextures = 24;
+        ringDesc.PoolDesc.MaxConstantBuffers = 16;
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        ringDesc.DebugName = "SSRDescriptorRing";
+        if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                sets.resize(11, nullptr);
+                sets[0] = pool.AllocateDescriptorSet(m_ComputePipelineLayout, 0);
+                sets[1] = pool.AllocateDescriptorSet(m_ComputePipelineLayout, 1);
+                sets[2] = pool.AllocateDescriptorSet(m_ApplyPipelineLayout, 0);
+                if (!sets[0] || !sets[1] || !sets[2]) return false;
+                for (uint32_t level = 0; level < 4; ++level) {
+                    sets[3 + level] = pool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 0);
+                    sets[7 + level] = pool.AllocateDescriptorSet(m_DownsamplePipelineLayout, 1);
+                    if (!sets[3 + level] || !sets[7 + level] ||
+                        !pool.UpdateSampler(sets[3 + level], 1, 0, m_Sampler.GetNative())) {
+                        return false;
+                    }
+                }
+                return pool.UpdateSampler(sets[0], 3, 0, m_Sampler.GetNative()) &&
+                       pool.UpdateSampler(sets[2], 9, 0, m_Sampler.GetNative());
+            })) {
+            AXLE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Descriptor Ring.");
             Shutdown();
             return false;
         }
@@ -67,12 +65,7 @@ namespace Axle::Passes {
         m_ComputePipelineLayout.Shutdown();
         m_DownsamplePipelineLayout.Shutdown();
         m_ApplyPipelineLayout.Shutdown();
-        m_ComputeTextureSet = nullptr;
-        m_ComputeStorageSet = nullptr;
-        m_DownsampleTextureSets.fill(nullptr);
-        m_DownsampleStorageSets.fill(nullptr);
-        m_ApplyDescriptorSet = nullptr;
-        m_DescriptorPool.Shutdown();
+        m_DescriptorRing.Shutdown();
         m_Sampler.Shutdown();
         m_ComputeShader = {};
         m_DownsampleShader = {};
@@ -406,7 +399,15 @@ namespace Axle::Passes {
         commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
         if (!i.HiZPass->Record(commands, {depth, i.Targets, i.DispatchCount}, recorder)) return false;
 
-        for (uint32_t level = 0; level < m_DownsampleTextureSets.size(); ++level) {
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto& sets = m_DescriptorRing.GetActiveSets();
+        if (!pool || sets.size() < 11u) return false;
+        auto* computeTextureSet = sets[0];
+        auto* computeStorageSet = sets[1];
+        auto* applyDescriptorSet = sets[2];
+
+        for (uint32_t level = 0; level < 4u; ++level) {
             if (!recorder.BeginPass("SSRColor" + std::to_string(level))) return false;
             auto* source = level == 0 ? color : i.Targets->GetSSRColor(level - 1);
             auto* destination = i.Targets->GetSSRColor(level);
@@ -422,18 +423,18 @@ namespace Axle::Passes {
                 1.0f / static_cast<float>(destination->GetHeight()));
             dsConstants.Params = glm::vec4(static_cast<float>(level), 0.0f, 0.0f, 0.0f);
             if (!recorder.Uniform().UpdateData(&dsConstants, sizeof(dsConstants))) return false;
-            auto* texSet = m_DownsampleTextureSets[level];
-            auto* stSet = m_DownsampleStorageSets[level];
+            auto* texSet = sets[3 + level];
+            auto* stSet = sets[7 + level];
             if (!texSet || !stSet ||
-                !m_DescriptorPool.UpdateTexture(texSet, 0, 0, source->GetSRV()) ||
-                !m_DescriptorPool.UpdateSampler(texSet, 1, 0, m_Sampler.GetNative()) ||
-                !m_DescriptorPool.UpdateStorageTexture(stSet, 0, 0, destination->GetUAV())) {
+                !pool->UpdateTexture(texSet, 0, 0, source->GetSRV()) ||
+                !pool->UpdateSampler(texSet, 1, 0, m_Sampler.GetNative()) ||
+                !pool->UpdateStorageTexture(stSet, 0, 0, destination->GetUAV())) {
                 return false;
             }
             commands.SetPipeline(m_DownsamplePipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_DownsamplePipelineLayout);
             commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_DescriptorPool.Bind(commands.GetNative());
+            pool->Bind(commands.GetNative());
             if (!recorder.BindDescriptor(0, texSet, nri::BindPoint::COMPUTE) ||
                 !recorder.BindDescriptor(1, stSet, nri::BindPoint::COMPUTE)) {
                 return false;
@@ -473,24 +474,24 @@ namespace Axle::Passes {
         for (uint32_t level = 0; level < 8; ++level) {
             auto* hiz = i.Targets->GetHiZ(level);
             if (!hiz || !hiz->IsValid() ||
-                !m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 0, level, hiz->GetSRV())) {
+                !pool->UpdateTexture(computeTextureSet, 0, level, hiz->GetSRV())) {
                 return false;
             }
         }
         nri::Descriptor* normalSRV = i.OpaqueNormal && i.OpaqueNormal->IsValid()
             ? i.OpaqueNormal->GetSRV() : RHI::RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-        if (!m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 1, 0, normalSRV) ||
-            !m_DescriptorPool.UpdateTexture(m_ComputeTextureSet, 2, 0, color->GetSRV()) ||
-            !m_DescriptorPool.UpdateSampler(m_ComputeTextureSet, 3, 0, m_Sampler.GetNative()) ||
-            !m_DescriptorPool.UpdateStorageTexture(m_ComputeStorageSet, 0, 0, storage->GetUAV())) {
+        if (!pool->UpdateTexture(computeTextureSet, 1, 0, normalSRV) ||
+            !pool->UpdateTexture(computeTextureSet, 2, 0, color->GetSRV()) ||
+            !pool->UpdateSampler(computeTextureSet, 3, 0, m_Sampler.GetNative()) ||
+            !pool->UpdateStorageTexture(computeStorageSet, 0, 0, storage->GetUAV())) {
             return false;
         }
         commands.SetPipeline(m_ComputePipeline);
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputePipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::COMPUTE);
-        m_DescriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_ComputeTextureSet, nri::BindPoint::COMPUTE) ||
-            !recorder.BindDescriptor(1, m_ComputeStorageSet, nri::BindPoint::COMPUTE)) {
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, computeTextureSet, nri::BindPoint::COMPUTE) ||
+            !recorder.BindDescriptor(1, computeStorageSet, nri::BindPoint::COMPUTE)) {
             return false;
         }
         commands.Dispatch((i.Width + 7) / 8, (i.Height + 7) / 8, 1);
@@ -500,21 +501,21 @@ namespace Axle::Passes {
         auto* response = i.Targets->Get(RHI::RHIViewTarget::ReflectionResponse);
         if (!environment || !response) return false;
         if (!recorder.BeginPass("SSRApply") || !recorder.Uniform().UpdateData(&constants, sizeof(constants)) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 0, 0, depth->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 1, 0, storage->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 2, 0, color->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 3, 0, environment->GetSRV()) ||
-            !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 4, 0, response->GetSRV())) {
+            !pool->UpdateTexture(applyDescriptorSet, 0, 0, depth->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 1, 0, storage->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 2, 0, color->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 3, 0, environment->GetSRV()) ||
+            !pool->UpdateTexture(applyDescriptorSet, 4, 0, response->GetSRV())) {
             return false;
         }
         for (uint32_t level = 0; level < SSRRaymarchContract::ColorPyramidLevels; ++level) {
             auto* ssrColor = i.Targets->GetSSRColor(level);
             if (!ssrColor || !ssrColor->IsValid() ||
-                !m_DescriptorPool.UpdateTexture(m_ApplyDescriptorSet, 5 + level, 0, ssrColor->GetSRV())) {
+                !pool->UpdateTexture(applyDescriptorSet, 5 + level, 0, ssrColor->GetSRV())) {
                 return false;
             }
         }
-        if (!m_DescriptorPool.UpdateSampler(m_ApplyDescriptorSet, 9, 0, m_Sampler.GetNative())) return false;
+        if (!pool->UpdateSampler(applyDescriptorSet, 9, 0, m_Sampler.GetNative())) return false;
         nri::Pipeline* applyPipeline = GetOrCreateApplyPipeline(i.SceneTargetFormat);
         if (!applyPipeline) return false;
         nri::AttachmentDesc attachment{};
@@ -531,8 +532,8 @@ namespace Axle::Passes {
         commands.SetPipeline(applyPipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ApplyPipelineLayout);
         commands.SetRootDescriptor(0, recorder.Uniform().GetCBV(), 0, nri::BindPoint::GRAPHICS);
-        m_DescriptorPool.Bind(commands.GetNative());
-        if (!recorder.BindDescriptor(0, m_ApplyDescriptorSet, nri::BindPoint::GRAPHICS)) {
+        pool->Bind(commands.GetNative());
+        if (!recorder.BindDescriptor(0, applyDescriptorSet, nri::BindPoint::GRAPHICS)) {
             recorder.EndRendering();
             return false;
         }

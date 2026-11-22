@@ -87,16 +87,26 @@ namespace Axle {
         m_Initialized = false;
     }
 
-    ParticleDrawResources *RHIParticleRenderer::AcquireDrawResources(uint32_t instanceCount) {
+    ParticleDrawResources *RHIParticleRenderer::AcquireDrawResources(uint32_t instanceCount, size_t* outIndex) {
         if (instanceCount == 0 || instanceCount > MAX_PARTICLES_PER_BATCH) return nullptr;
+
+        auto& device = RHI::RHIDevice::Get();
+        device.PollCompletedSubmissions();
+        const auto& resources = device.GetResources();
 
         // Emitters grow continuously. Reserve geometrically instead of recreating a
         // committed allocation for every new particle during the first seconds of playback.
         uint32_t capacity = 256;
         while (capacity < instanceCount) capacity = std::min(capacity * 2, MAX_PARTICLES_PER_BATCH);
         const uint64_t bytes = static_cast<uint64_t>(capacity) * sizeof(ParticleInstanceVertex);
-        if (m_DrawResourceCursor < m_DrawResources.size()) {
-            auto *resource = m_DrawResources[m_DrawResourceCursor].get();
+        while (m_DrawResourceCursor < m_DrawResources.size()) {
+            const size_t idx = m_DrawResourceCursor++;
+            auto *resource = m_DrawResources[idx].get();
+            if (!resource || resource->Pool.IsInUse() ||
+                resources.IsInUse(resource->Constants.AcquireLease()) ||
+                resources.IsInUse(resource->Instances.AcquireLease())) {
+                continue;
+            }
             if (!resource->Instances.IsValid() ||
                 resource->Instances.GetSize() < static_cast<uint64_t>(instanceCount) * sizeof(ParticleInstanceVertex)) {
                 RHI::RHIBuffer replacement;
@@ -106,7 +116,7 @@ namespace Axle {
                 // Keep the previous valid buffer on failure, so the next frame can retry.
                 resource->Instances = std::move(replacement);
             }
-            ++m_DrawResourceCursor;
+            if (outIndex) *outIndex = idx;
             return resource;
         }
 
@@ -125,7 +135,9 @@ namespace Axle {
         if (!res->Set) return nullptr;
         if (!res->Pool.UpdateSampler(res->Set, 5, 0, m_LinearSampler.GetNative())) return nullptr;
         m_DrawResources.push_back(std::move(res));
+        const size_t newIndex = m_DrawResources.size() - 1;
         m_DrawResourceCursor = m_DrawResources.size();
+        if (outIndex) *outIndex = newIndex;
         return m_DrawResources.back().get();
     }
 
@@ -589,8 +601,8 @@ namespace Axle {
         ParticleRenderPlanner::BuildDrawPackets(pool, config, cam, emitterWorldPos, emitterWorldRot, packets, MAX_PARTICLES_PER_BATCH, emitterWorldScale);
 
         for (const auto& packet : packets) {
-            const size_t drawResourceIndex = m_DrawResourceCursor;
-            ParticleDrawResources *drawRes = AcquireDrawResources(packet.InstanceCount);
+            size_t drawResourceIndex = 0;
+            ParticleDrawResources *drawRes = AcquireDrawResources(packet.InstanceCount, &drawResourceIndex);
             if (!drawRes) return false;
 
             // 1. Upload to GPU Instance Buffer

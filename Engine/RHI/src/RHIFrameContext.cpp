@@ -1,5 +1,6 @@
 #include <Axle/RHI/RHIFrameContext.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <cstring>
 #include <limits>
@@ -7,7 +8,7 @@
 namespace Axle::RHI {
     struct RHIFrameContext::Storage {
         RHICommandBuffer Commands;
-        RHIDescriptorPool Descriptors;
+        RHIDescriptorRing Descriptors;
         RHIBuffer Uniform, Upload;
         unsigned char* UniformData = nullptr;
         unsigned char* UploadData = nullptr;
@@ -44,7 +45,13 @@ namespace Axle::RHI {
         const auto& desc = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice());
         if (uniformBytes > desc.memory.constantBufferMaxRange) return false;
         candidate->UniformAlignment = desc.memoryAlignment.constantBufferOffset;
-        if (!candidate->Commands.Init() || !candidate->Descriptors.Init() ||
+        RHIDescriptorRingDesc ringDesc{};
+        ringDesc.PoolDesc = RHIDescriptorPoolDesc{};
+        ringDesc.MinSlots = 2;
+        ringDesc.MaxSlots = 4;
+        ringDesc.LinearResetOnAcquire = true;
+        ringDesc.DebugName = "FrameDescriptorRing";
+        if (!candidate->Commands.Init() || !candidate->Descriptors.Init(ringDesc) ||
             !candidate->Uniform.Init(RHIBufferDesc::Constant(uniformBytes, RHIMemoryLocation::HostUpload, "Frame uniforms"))) return false;
         RHIBufferDesc upload; upload.Size = uploadBytes; upload.MemoryLocation = RHIMemoryLocation::HostUpload;
         upload.DebugName = "Frame uploads";
@@ -59,18 +66,14 @@ namespace Axle::RHI {
         if (!frame.Commands.Reset()) return false; // Conservative whole-queue drain remains intentional.
         frame.UniformViews.clear();
         device.GetResources().CollectAfterDrain();
-        if (frame.Descriptors.IsValid()) {
-            if (frame.Descriptors.GetAllocatedSetCount()) frame.Descriptors.Reset();
-        } else {
-            RHIDescriptorPool descriptors;
-            if (!descriptors.Init(frame.Descriptors.GetDesc())) return false;
-            frame.Descriptors = std::move(descriptors);
-        }
+        if (!frame.Descriptors.EnsureIdleSlot(true)) return false;
+        auto* activeDescriptors = frame.Descriptors.GetActivePool();
+        if (!activeDescriptors || !activeDescriptors->IsValid()) return false;
         if (!device.GetResources().SetBufferState(frame.Uniform.AcquireLease(), {nri::AccessBits::HOST_WRITE, nri::StageBits::HOST}) ||
             !device.GetResources().SetBufferState(frame.Upload.AcquireLease(), {nri::AccessBits::HOST_WRITE, nri::StageBits::HOST})) return false;
         frame.UniformData = static_cast<unsigned char*>(frame.Uniform.Map());
         frame.UploadData = static_cast<unsigned char*>(frame.Upload.Map());
-        if (!frame.UniformData || !frame.UploadData || !frame.Commands.Begin(frame.Descriptors.GetNative())) {
+        if (!frame.UniformData || !frame.UploadData || !frame.Commands.Begin(activeDescriptors->GetNative())) {
             frame.Unmap(); return false;
         }
         frame.UniformUsed = frame.UploadUsed = 0;
@@ -116,7 +119,9 @@ namespace Axle::RHI {
         if (!m_Storage || !m_Storage->Sealed || !token || token.Epoch != device.GetEpoch() ||
             token != device.GetLastSubmittedToken() || token.Value <= m_Storage->SubmissionFloor.Value ||
             m_Storage->Commands.IsExecutable()) return false;
-        m_Storage->Completion = token; m_Storage->Sealed = false; return true;
+        m_Storage->Completion = token; m_Storage->Sealed = false;
+        m_Storage->Descriptors.StampActiveCompletion(token);
+        return true;
     }
     bool RHIFrameContext::Abandon() {
         if (!m_Storage) return true;
@@ -128,6 +133,6 @@ namespace Axle::RHI {
         frame.Active = frame.Sealed = false; return true;
     }
     RHICommandBuffer* RHIFrameContext::GetCommands() { return m_Storage ? &m_Storage->Commands : nullptr; }
-    RHIDescriptorPool* RHIFrameContext::GetDescriptors() { return m_Storage ? &m_Storage->Descriptors : nullptr; }
+    RHIDescriptorPool* RHIFrameContext::GetDescriptors() { return m_Storage ? m_Storage->Descriptors.GetActivePool() : nullptr; }
     RHICompletionToken RHIFrameContext::GetCompletion() const { return m_Storage ? m_Storage->Completion : RHICompletionToken{}; }
 }

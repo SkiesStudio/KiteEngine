@@ -470,31 +470,45 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        RHIDescriptorPoolDesc prefilterPoolDesc;
-        prefilterPoolDesc.MaxDescriptorSets = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
-        prefilterPoolDesc.MaxTextures = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
-        prefilterPoolDesc.MaxSamplers = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
-        prefilterPoolDesc.MaxStorageTextures = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
-        prefilterPoolDesc.MaxConstantBuffers = 0;
-        if (!m_CapturePrefilterDescriptorPool.Init(prefilterPoolDesc)) {
+        RHIDescriptorRingDesc prefilterRingDesc{};
+        prefilterRingDesc.PoolDesc.MaxDescriptorSets = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterRingDesc.PoolDesc.MaxTextures = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterRingDesc.PoolDesc.MaxSamplers = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterRingDesc.PoolDesc.MaxStorageTextures = ReflectionCaptureContract::MaxPrefilterMipCount * 4u;
+        prefilterRingDesc.PoolDesc.MaxConstantBuffers = 0;
+        prefilterRingDesc.MinSlots = 3;
+        prefilterRingDesc.MaxSlots = 8;
+        prefilterRingDesc.DebugName = "CapturePrefilterRing";
+        if (!m_CapturePrefilterRing.Init(prefilterRingDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
+                sets.resize(ReflectionCaptureContract::MaxPrefilterMipCount * 4u, nullptr);
+                for (uint32_t mip = 0; mip < ReflectionCaptureContract::MaxPrefilterMipCount; ++mip) {
+                    const size_t base = static_cast<size_t>(mip) * 4u;
+                    sets[base + 0u] = pool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 0);
+                    sets[base + 1u] = pool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 1);
+                    sets[base + 2u] = pool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 0);
+                    sets[base + 3u] = pool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 1);
+                    if (!sets[base + 0u] || !sets[base + 1u] || !sets[base + 2u] || !sets[base + 3u] ||
+                        !pool.UpdateSampler(sets[base + 0u], 1, 0, m_CapturePrefilterSampler.GetNative()) ||
+                        !pool.UpdateSampler(sets[base + 2u], 1, 0, m_CapturePrefilterSampler.GetNative())) {
+                        return false;
+                    }
+                }
+                return true;
+            })) {
             Shutdown();
             return false;
         }
-        for (uint32_t mip = 0; mip < ReflectionCaptureContract::MaxPrefilterMipCount; ++mip) {
-            m_CaptureDownsampleTextureSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 0);
-            m_CaptureDownsampleStorageSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 1);
-            m_CapturePrefilterTextureSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 0);
-            m_CapturePrefilterStorageSets[mip] = m_CapturePrefilterDescriptorPool.AllocateDescriptorSet(m_CapturePrefilterPipelineLayout, 1);
-            if (!m_CaptureDownsampleTextureSets[mip] || !m_CaptureDownsampleStorageSets[mip] ||
-                !m_CapturePrefilterTextureSets[mip] || !m_CapturePrefilterStorageSets[mip]) {
-                Shutdown();
-                return false;
-            }
-            if (!m_CapturePrefilterDescriptorPool.UpdateSampler(m_CaptureDownsampleTextureSets[mip], 1, 0, m_CapturePrefilterSampler.GetNative()) ||
-                !m_CapturePrefilterDescriptorPool.UpdateSampler(m_CapturePrefilterTextureSets[mip], 1, 0, m_CapturePrefilterSampler.GetNative())) {
-                Shutdown();
-                return false;
-            }
+        RHIDescriptorRingDesc planarCopyRingDesc{};
+        planarCopyRingDesc.PoolDesc.MaxDescriptorSets = 1;
+        planarCopyRingDesc.PoolDesc.MaxTextures = 6;
+        planarCopyRingDesc.PoolDesc.MaxSamplers = 1;
+        planarCopyRingDesc.MinSlots = 3;
+        planarCopyRingDesc.MaxSlots = 6;
+        planarCopyRingDesc.LinearResetOnAcquire = true;
+        planarCopyRingDesc.DebugName = "PlanarCopyDescriptorRing";
+        if (!m_PlanarCopyRing.Init(planarCopyRingDesc)) {
+            Shutdown();
+            return false;
         }
         for (size_t i = 0; i < m_CapturePrefilterConstantBuffers.size(); ++i) {
             if (!m_CapturePrefilterConstantBuffers[i].Init(
@@ -545,11 +559,8 @@ namespace Axle::Passes {
         m_CaptureDownsamplePipeline = nullptr;
         m_CapturePrefilterPipeline = nullptr;
         m_CapturePrefilterPipelineLayout.Shutdown();
-        m_CaptureDownsampleTextureSets.fill(nullptr);
-        m_CaptureDownsampleStorageSets.fill(nullptr);
-        m_CapturePrefilterTextureSets.fill(nullptr);
-        m_CapturePrefilterStorageSets.fill(nullptr);
-        m_CapturePrefilterDescriptorPool.Shutdown();
+        m_CapturePrefilterRing.Shutdown();
+        m_PlanarCopyRing.Shutdown();
         m_CapturePrefilterSampler.Shutdown();
         for (auto& cb : m_CapturePrefilterConstantBuffers) {
             cb.Shutdown();
@@ -665,6 +676,17 @@ namespace Axle::Passes {
             return false;
         }
 
+        if (!m_CapturePrefilterRing.EnsureIdleSlot(false)) {
+            if (outDiagnostic) *outDiagnostic = "failed to acquire idle capture prefilter descriptor slot";
+            return false;
+        }
+        auto* prefilterPool = m_CapturePrefilterRing.GetActivePool();
+        auto& prefilterSets = m_CapturePrefilterRing.GetActiveSets();
+        if (!prefilterPool || prefilterSets.size() < ReflectionCaptureContract::MaxPrefilterMipCount * 4u) {
+            if (outDiagnostic) *outDiagnostic = "prefilter descriptor ring slot unavailable";
+            return false;
+        }
+
         RHICommandBuffer commands;
         if (!commands.Init(m_Device->GetGraphicsQueue()) || !commands.Begin()) {
             if (outDiagnostic) *outDiagnostic = "failed to begin cubemap prefilter command buffer";
@@ -675,14 +697,14 @@ namespace Axle::Passes {
         commands.KeepAlive(prefilteredCubemap.AcquireLease());
         commands.KeepAlive(m_CapturePrefilterPipelineLayout.AcquireLease());
         commands.KeepAlive(m_CapturePrefilterSampler.AcquireLease());
-        commands.KeepAlive(m_CapturePrefilterDescriptorPool.AcquireLease());
+        commands.KeepAlive(prefilterPool->AcquireLease());
 
         for (uint32_t mip = 1u; mip < mipCount; ++mip) {
             const uint32_t dstSize = std::max(1u, resolution >> mip);
             nri::Descriptor* srcMipSRV = rawCubemap.GetMipSRV(mip - 1u);
             nri::Descriptor* dstMipUAV = rawCubemap.GetMipUAV(mip);
-            auto* texSet = m_CaptureDownsampleTextureSets[mip];
-            auto* storageSet = m_CaptureDownsampleStorageSets[mip];
+            auto* texSet = prefilterSets[static_cast<size_t>(mip) * 4u + 0u];
+            auto* storageSet = prefilterSets[static_cast<size_t>(mip) * 4u + 1u];
             auto& cb = m_CapturePrefilterConstantBuffers[mip];
             if (!srcMipSRV || !dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
                 if (outDiagnostic) *outDiagnostic = "missing downsample per-mip views or descriptor set";
@@ -693,8 +715,8 @@ namespace Axle::Passes {
             constants.Dims = glm::uvec4(dstSize, resolution, mip, mipCount);
             constants.Params = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
             if (!cb.UpdateData(&constants, sizeof(constants)) ||
-                !m_CapturePrefilterDescriptorPool.UpdateTexture(texSet, 0, 0, srcMipSRV) ||
-                !m_CapturePrefilterDescriptorPool.UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
+                !prefilterPool->UpdateTexture(texSet, 0, 0, srcMipSRV) ||
+                !prefilterPool->UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
                 if (outDiagnostic) *outDiagnostic = "failed to update downsample descriptor or constants";
                 return false;
             }
@@ -714,7 +736,7 @@ namespace Axle::Passes {
             commands.SetPipeline(m_CaptureDownsamplePipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
             commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_CapturePrefilterDescriptorPool.Bind(commands.GetNative());
+            prefilterPool->Bind(commands.GetNative());
             RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
             RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
             const uint32_t groups = (dstSize + 7u) / 8u;
@@ -758,8 +780,8 @@ namespace Axle::Passes {
             const uint32_t dstSize = std::max(1u, resolution >> mip);
             const float roughness = ReflectionCaptureContract::ComputePrefilterRoughness(mip, mipCount);
             nri::Descriptor* dstMipUAV = prefilteredCubemap.GetMipUAV(mip);
-            auto* texSet = m_CapturePrefilterTextureSets[mip];
-            auto* storageSet = m_CapturePrefilterStorageSets[mip];
+            auto* texSet = prefilterSets[static_cast<size_t>(mip) * 4u + 2u];
+            auto* storageSet = prefilterSets[static_cast<size_t>(mip) * 4u + 3u];
             auto& cb = m_CapturePrefilterConstantBuffers[ReflectionCaptureContract::MaxPrefilterMipCount + mip];
             if (!dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
                 if (outDiagnostic) *outDiagnostic = "missing prefilter per-mip UAV or descriptor set";
@@ -774,8 +796,8 @@ namespace Axle::Passes {
                 0.0f,
                 0.0f);
             if (!cb.UpdateData(&constants, sizeof(constants)) ||
-                !m_CapturePrefilterDescriptorPool.UpdateTexture(texSet, 0, 0, rawCubeSRV) ||
-                !m_CapturePrefilterDescriptorPool.UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
+                !prefilterPool->UpdateTexture(texSet, 0, 0, rawCubeSRV) ||
+                !prefilterPool->UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
                 if (outDiagnostic) *outDiagnostic = "failed to update prefilter descriptor or constants";
                 return false;
             }
@@ -784,7 +806,7 @@ namespace Axle::Passes {
             commands.SetPipeline(m_CapturePrefilterPipeline);
             commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
             commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
-            m_CapturePrefilterDescriptorPool.Bind(commands.GetNative());
+            prefilterPool->Bind(commands.GetNative());
             RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
             RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
             const uint32_t groups = (dstSize + 7u) / 8u;
@@ -812,6 +834,7 @@ namespace Axle::Passes {
             return false;
         }
         m_CaptureLastCompletion = m_Device->GetLastSubmittedToken();
+        m_CapturePrefilterRing.StampActiveCompletion(m_CaptureLastCompletion);
         return static_cast<bool>(m_CaptureLastCompletion);
     }
 
@@ -2932,19 +2955,24 @@ namespace Axle::Passes {
         if (!candidate.Init(desc)) return fail("PLANAR_PUBLISH_ALLOC_FAILED");
         RHICommandBuffer cmd;
         if (!cmd.Init() || !cmd.Begin()) return fail("PLANAR_PUBLISH_COPY_FAILED");
-        RHIDescriptorPool copyPool;
         RHIBuffer copyConstants;
         if (srcColor.GetWidth() == candidate.GetWidth() && srcColor.GetHeight() == candidate.GetHeight()) {
             cmd.CopyTexture(*candidate.GetNative(), nullptr, *srcColor.GetNative(), nullptr);
             cmd.TransitionTexture(candidate.GetNative(), RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
         } else {
+            if (!m_PlanarCopyRing.EnsureIdleSlot(true) || !m_PlanarCopyRing.GetActivePool()) {
+                return fail("PLANAR_RESAMPLE_SETUP_FAILED");
+            }
             std::string resampleDiag;
             if (!m_PlanarReflectionPass ||
-                !m_PlanarReflectionPass->RecordScratchResample(cmd, srcColor, candidate, copyPool, copyConstants, resampleDiag)) {
+                !m_PlanarReflectionPass->RecordScratchResample(cmd, srcColor, candidate, *m_PlanarCopyRing.GetActivePool(), copyConstants, resampleDiag)) {
                 return fail(resampleDiag.empty() ? "PLANAR_RESAMPLE_SETUP_FAILED" : resampleDiag.c_str());
             }
         }
-        if (!cmd.End() || !cmd.Submit() || !m_Device->WaitIdle())
+        if (!cmd.End() || !cmd.Submit())
+            return fail("PLANAR_PUBLISH_COPY_SUBMIT_FAILED");
+        m_PlanarCopyRing.StampAllActiveInUse(m_Device->GetLastSubmittedToken());
+        if (!m_Device->WaitIdle())
             return fail("PLANAR_PUBLISH_COPY_SUBMIT_FAILED");
         if (ScopedRHIFault::Invoke("PlanarPublishAfterSubmit", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
             return fail("PLANAR_PUBLISH_AFTER_SUBMIT_FAILED");

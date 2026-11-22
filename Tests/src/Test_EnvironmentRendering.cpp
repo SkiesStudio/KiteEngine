@@ -1409,6 +1409,114 @@ bool OpenGL() {
     authored.EnvironmentLighting=false;SceneRenderBridge::RenderGeometryPass(scene,camera,*renderer.GetShader());CHECK(uniform("u_UseIBL")==0);
     CHECK(glGetError()==GL_NO_ERROR);std::cout<<"PASS OpenGL background-only and explicit IBL pixels, snapshot and ECS bridge gates\n";return true;
 }
+
+bool RunU11C1DescriptorRingTests(RHIDevice& device) {
+    RHISceneRenderer ringRenderer;
+    CHECK(ringRenderer.Init(device, false));
+    struct Cleanup { RHISceneRenderer& R; ~Cleanup() { R.Shutdown(); } } cleanup{ringRenderer};
+
+    auto colorMain = RHITextureDesc::RenderTarget2D(64, 64);
+    auto depthMain = RHITextureDesc::DepthStencil2D(64, 64);
+    RHITexture mainColor, mainDepth, previewColor, previewDepth, thumbColor, thumbDepth;
+    CHECK(mainColor.Init(colorMain) && mainDepth.Init(depthMain) &&
+          previewColor.Init(colorMain) && previewDepth.Init(depthMain) &&
+          thumbColor.Init(colorMain) && thumbDepth.Init(depthMain));
+
+    RenderWorld world;
+    world.Skybox.Authored = true;
+    world.Skybox.Enabled = true;
+    world.Skybox.Type = 0;
+    world.Skybox.EnvironmentLighting = true;
+
+    RenderDirectionalLight sun;
+    sun.Direction = glm::normalize(glm::vec3(0.4f, -0.8f, 0.3f));
+    sun.Color = glm::vec3(1.0f, 0.95f, 0.88f);
+    sun.Intensity = 3.0f;
+    world.DirectionalLight = sun;
+
+    RenderVolumetricFog fog;
+    fog.Enabled = true;
+    fog.Density = 0.02f;
+    fog.Color = glm::vec3(0.8f, 0.85f, 0.95f);
+    fog.MaxDistance = 40.0f;
+    world.VolumetricFog = fog;
+
+    auto sphereMesh = RHIMesh::CreateSphere(0.75f, 16, 12);
+    CHECK(sphereMesh && sphereMesh->IsValid());
+    auto opaqueMat = std::make_shared<RHIMaterial>();
+    opaqueMat->GetDesc().BaseColor = glm::vec4(0.8f, 0.4f, 0.2f, 1.0f);
+    opaqueMat->GetDesc().Roughness = 0.35f;
+    auto transMat = std::make_shared<RHIMaterial>();
+    transMat->SetSurfaceType(SurfaceType::Transparent);
+    transMat->GetDesc().BaseColor = glm::vec4(0.2f, 0.6f, 0.9f, 0.5f);
+
+    for (int idx = 0; idx < 3; ++idx) {
+        RenderMeshInstance inst;
+        inst.EntityID = static_cast<uint64_t>(idx + 1);
+        inst.StableUUID = static_cast<uint64_t>(idx + 101);
+        inst.NativeView = sphereMesh->CaptureView();
+        inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3((idx - 1) * 1.5f, 0.0f, 0.0f));
+        inst.Material.RHIMaterialAsset = (idx == 2) ? transMat : opaqueMat;
+        world.Meshes.push_back(std::move(inst));
+    }
+
+    PerspectiveCamera camera(55.0f, 1.0f, 0.1f, 80.0f);
+    camera.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.6f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                         glm::vec3(0.0f, 0.6f, 5.0f));
+
+    SceneRenderSettings settings;
+    settings.EnableSkybox = true;
+    settings.EnableShadows = true;
+    settings.EnableGTAO = true;
+    settings.EnableSSR = true;
+    settings.EnableVolumetricFog = true;
+    settings.EnableBloom = true;
+    settings.EnableAutoExposure = true;
+    settings.EnableTAA = true;
+    settings.EnableToneMapping = true;
+
+    const auto renderView = [&](RHITexture& col, RHITexture& dep, RenderViewKind kind, float phase) -> bool {
+        world.DirectionalLight->Direction = glm::normalize(glm::vec3(std::cos(phase), -0.7f, std::sin(phase)));
+        if (world.VolumetricFog) world.VolumetricFog->Density = 0.015f + 0.005f * std::abs(std::sin(phase));
+        ringRenderer.RenderWorldView(world, camera, &col, &dep, settings, nullptr, nullptr, false, kind, 1.0f / 60.0f);
+        return ringRenderer.WasLastRenderSuccessful();
+    };
+
+    // Warm up Main, AssetPreview, and Thumbnail views + 3-slot rings across all passes.
+    for (int warm = 0; warm < 4; ++warm) {
+        const float phase = static_cast<float>(warm) * 0.25f;
+        CHECK(renderView(mainColor, mainDepth, RenderViewKind::Main, phase));
+        CHECK(renderView(previewColor, previewDepth, RenderViewKind::AssetPreview, phase + 0.1f));
+        CHECK(renderView(thumbColor, thumbDepth, RenderViewKind::Thumbnail, phase + 0.2f));
+    }
+    CHECK(device.WaitIdle());
+
+    uint32_t steadyPoolCreations = 0;
+    {
+        ScopedRHIFault observePools([&](std::string_view operation) -> std::optional<nri::Result> {
+            if (operation == "CreateDescriptorPool") ++steadyPoolCreations;
+            return {};
+        });
+        for (int cycle = 0; cycle < 6; ++cycle) {
+            const float phase = 1.0f + static_cast<float>(cycle) * 0.35f;
+            if (cycle == 3) {
+                ringRenderer.SetIBLMaps(RHIMaterial::GetDefaultIrradianceCubemap(),
+                                        RHIMaterial::GetDefaultPrefilterCubemap(),
+                                        RHIMaterial::GetDefaultBRDFLUT());
+            }
+            CHECK(renderView(mainColor, mainDepth, RenderViewKind::Main, phase));
+            CHECK(renderView(previewColor, previewDepth, RenderViewKind::AssetPreview, phase + 0.15f));
+            CHECK(renderView(thumbColor, thumbDepth, RenderViewKind::Thumbnail, phase + 0.30f));
+        }
+    }
+    CHECK(device.WaitIdle());
+    CHECK(steadyPoolCreations == 0);
+    CHECK(GetRHIValidationErrorCount() == 0);
+    std::cout << "  [U11-C1] Descriptor ring interleaved Main+Preview+Thumbnail 6 cycles PASS "
+              << "(steadyPoolCreations=" << steadyPoolCreations << ")\n";
+    return true;
+}
+
 bool Native(RHIType backend) {
     JobSystem::Init(1);
     struct Jobs { ~Jobs(){ScriptHotReloadManager::Get().Shutdown();JobSystem::Shutdown();} } jobs;
@@ -2318,6 +2426,7 @@ bool Native(RHIType backend) {
     CHECK(RunU11B3CorePassLifecycleTests(device));
     CHECK(RunU11B4CorePassLifecycleTests(device));
     CHECK(RunU11B5CullingSortingInstancingTests(device));
+    CHECK(RunU11C1DescriptorRingTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;

@@ -1,4 +1,5 @@
 #include <Axle/RHI/RHIPresentationContext.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIFrameContext.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
@@ -17,7 +18,8 @@ namespace Axle::RHI {
         std::vector<nri::Descriptor*> Views;
         std::vector<RHIResourceLease> ViewLeases;
         RHIPipelineLayout ImageLayout;
-        RHIDescriptorPool ImagePool;
+        RHIDescriptorRing ImagePoolRing;
+        RHIDescriptorPool* ActiveImagePool = nullptr;
         RHIShaderBytecode ImageVS, ImagePS;
         nri::Pipeline* ImagePipeline = nullptr;
         RHIResourceLease ImagePipelineOwner;
@@ -57,7 +59,20 @@ namespace Axle::RHI {
                 ImagePipelineOwner=device.GetResources().AcquireNative(ImagePipeline);
             }
             // New descriptors retain both source and native view through submission.
-            if(!ImagePool.Init())return false;
+            if (!ImagePoolRing.IsValid()) {
+                RHIDescriptorRingDesc ringDesc{};
+                ringDesc.PoolDesc.MaxDescriptorSets = 8;
+                ringDesc.PoolDesc.MaxTextures = 8;
+                ringDesc.PoolDesc.MaxSamplers = 0;
+                ringDesc.MinSlots = 4;
+                ringDesc.MaxSlots = 8;
+                ringDesc.LinearResetOnAcquire = true;
+                ringDesc.DebugName = "PresentImageRing";
+                if (!ImagePoolRing.Init(ringDesc)) return false;
+            }
+            if (!ImagePoolRing.EnsureIdleSlot(true)) return false;
+            auto* pool = ImagePoolRing.GetActivePool();
+            if (!pool || !pool->IsValid()) return false;
             nri::TextureViewDesc view{};view.texture=source;view.type=nri::TextureView::TEXTURE;
             view.format=device.GetNRICore().GetTextureDesc(*source).format;view.mipNum=view.layerNum=1;
             nri::Descriptor* descriptor=nullptr;auto core=device.GetNRICore();
@@ -65,8 +80,9 @@ namespace Axle::RHI {
             auto lease=device.GetResources().PublishTextureSRV("Present source view",descriptor,owner,
                 [core,descriptor]{core.DestroyDescriptor(descriptor);});
             if (!lease.IsLive()) { core.DestroyDescriptor(descriptor); return false; }
-            auto* set=ImagePool.AllocateDescriptorSet(ImageLayout,0);
-            if(!lease || !set || !ImagePool.UpdateTextureRange(set,0,0,{descriptor}) || !commands.KeepAlive(lease))return false;
+            auto* set=pool->AllocateDescriptorSet(ImageLayout,0);
+            if(!lease || !set || !pool->UpdateTextureRange(set,0,0,{descriptor}) || !commands.KeepAlive(lease))return false;
+            ActiveImagePool = pool;
             ImageSet=set;
             if (transitionFromUndefined) commands.TransitionTexture(source,RHIResourceLayout::Undefined,RHIResourceLayout::ShaderResource);
             return true;
@@ -190,7 +206,8 @@ namespace Axle::RHI {
             commands.BeginRendering(capRendering);
             if (blitSource) {
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, state.ImageLayout); commands.SetPipeline(state.ImagePipeline);
-                state.ImagePool.Bind(commands.GetNative()); RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, state.ImageSet);
+                if (state.ActiveImagePool) state.ActiveImagePool->Bind(commands.GetNative());
+                RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, state.ImageSet);
                 commands.SetViewport({0, 0, float(width), float(height), 0, 1});
                 commands.SetScissor({0, 0, static_cast<uint16_t>(width), static_cast<uint16_t>(height)});
                 commands.Draw(3);
@@ -216,7 +233,8 @@ namespace Axle::RHI {
             nri::RenderingDesc rendering{}; rendering.colors = &color; rendering.colorNum = 1;
             commands.BeginRendering(rendering);
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, state.ImageLayout); commands.SetPipeline(state.ImagePipeline);
-            state.ImagePool.Bind(commands.GetNative()); RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, state.ImageSet);
+            if (state.ActiveImagePool) state.ActiveImagePool->Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, state.ImageSet);
             commands.SetViewport({0, 0, float(state.SwapChain.GetWidth()), float(state.SwapChain.GetHeight()), 0, 1});
             commands.SetScissor({0, 0, static_cast<uint16_t>(state.SwapChain.GetWidth()), static_cast<uint16_t>(state.SwapChain.GetHeight())});
             commands.Draw(3);
@@ -233,7 +251,8 @@ namespace Axle::RHI {
             commands.BeginRendering(rendering);
             if (blitSource) {
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS,state.ImageLayout);commands.SetPipeline(state.ImagePipeline);
-                state.ImagePool.Bind(commands.GetNative());RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),0,state.ImageSet);
+                if (state.ActiveImagePool) state.ActiveImagePool->Bind(commands.GetNative());
+                RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),0,state.ImageSet);
                 commands.SetViewport({0,0,float(state.SwapChain.GetWidth()),float(state.SwapChain.GetHeight()),0,1});
                 commands.SetScissor({0,0,static_cast<uint16_t>(state.SwapChain.GetWidth()),static_cast<uint16_t>(state.SwapChain.GetHeight())});
                 commands.Draw(3);
@@ -249,6 +268,7 @@ namespace Axle::RHI {
         const auto completion = device.GetLastSubmittedToken();
         if (completion != before) {
             if (!frame.AdoptSubmission(completion)) return RHIPresentOutcome::Failed;
+            state.ImagePoolRing.StampAllActiveInUse(completion);
             state.Slot = (state.Slot + 1) % static_cast<uint32_t>(state.Frames.size());
         }
         if (captureCallback) {

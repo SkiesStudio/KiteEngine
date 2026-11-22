@@ -7,6 +7,7 @@
 #include <Axle/RenderWorld.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -96,6 +97,7 @@ namespace Axle::Passes {
 
         const char* GetName() const override { return "ScreenSpaceReflectionPass"; }
         void SetFrameInputs(ScreenSpaceReflectionFrameBinding binding) { m_Frame = std::move(binding); }
+        void StampCompletion(RHI::RHICompletionToken token) { m_DescriptorRing.StampAllActiveInUse(token); }
         RenderPassResult Configure(const RenderPassContext& context) override;
         void Declare(RenderGraph& graph) override;
         RenderPassResult Prepare(const RenderPassContext& context) override;
@@ -124,12 +126,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_ApplyVertexShader;
         RHI::RHIShaderBytecode m_ApplyPixelShader;
         RHI::RHISampler m_Sampler;
-        RHI::RHIDescriptorPool m_DescriptorPool;
-        nri::DescriptorSet* m_ComputeTextureSet = nullptr;
-        nri::DescriptorSet* m_ComputeStorageSet = nullptr;
-        std::array<nri::DescriptorSet*, 4> m_DownsampleTextureSets{};
-        std::array<nri::DescriptorSet*, 4> m_DownsampleStorageSets{};
-        nri::DescriptorSet* m_ApplyDescriptorSet = nullptr;
+        RHI::RHIDescriptorRing m_DescriptorRing;
         bool m_Initialized = false;
 
         std::optional<ScreenSpaceReflectionFrameBinding> m_Frame;

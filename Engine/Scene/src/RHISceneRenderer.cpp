@@ -507,15 +507,18 @@ namespace Axle {
                                       const std::shared_ptr<RHITexture>& prefilter,
                                       const std::shared_ptr<RHITexture>& brdfLUT) {
         m_EnvironmentCoordinator->SetIBLMaps(irradiance, prefilter, brdfLUT);
-        auto& pool = m_ForwardOpaquePass->GetDescriptorPool();
-        auto* defaultSet = m_ForwardOpaquePass->GetDefaultDescriptorSet();
-        if (irradiance && prefilter && brdfLUT && defaultSet && pool.IsValid()) {
-            std::vector<nri::Descriptor*> descriptors = {
-                irradiance->GetSRV(),
-                prefilter->GetSRV(),
-                brdfLUT->GetSRV()
-            };
-            m_DrawListBuilder->UpdateAllMaterialTextures(pool, defaultSet, 0, 6, descriptors);
+        m_ForwardOpaquePass->InvalidateBoundIBL();
+        if (m_ForwardOpaquePass->EnsureActiveSlotReady(false)) {
+            auto& pool = m_ForwardOpaquePass->GetDescriptorPool();
+            auto* defaultSet = m_ForwardOpaquePass->GetDefaultDescriptorSet();
+            if (irradiance && prefilter && brdfLUT && defaultSet && pool.IsValid() && !pool.IsInUse()) {
+                std::vector<nri::Descriptor*> descriptors = {
+                    irradiance->GetSRV(),
+                    prefilter->GetSRV(),
+                    brdfLUT->GetSRV()
+                };
+                m_DrawListBuilder->UpdateAllMaterialTextures(pool, defaultSet, 0, 6, descriptors);
+            }
         }
     }
 
@@ -1149,7 +1152,10 @@ namespace Axle {
             }
         }
         m_LastDrawCallCount = 0;
-        m_DrawListBuilder->ResetCustomDescriptorPool();
+        if (!m_ForwardOpaquePass->BeginFrame() || !m_DrawListBuilder->ResetCustomDescriptorPool()) {
+            viewCtx.AbandonFrame();
+            return;
+        }
         m_LastRenderedEntityCount = 0;
         m_LastStreamedTransformBytes = 0;
 

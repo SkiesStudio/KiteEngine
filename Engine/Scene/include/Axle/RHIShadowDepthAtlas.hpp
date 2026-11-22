@@ -5,6 +5,7 @@
 #include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHITransform.hpp>
 namespace Axle {
     // Shared depth caster implementation for cascades and local projections.
@@ -17,7 +18,7 @@ namespace Axle {
                      uint32_t atlasSize,bool cull=false,bool cache=false);
         bool Record(RHI::RHICommandBuffer&);
         bool DeclareInputs(RenderGraph&, std::string_view pass) const;
-        void OnSubmitted(){if(m_NeedsRender)m_LastKey=m_PendingKey;}
+        void OnSubmitted();
         bool IsSupported() const {return m_Supported;}
         bool IsActive() const {return !m_Views.empty();}
         bool NeedsRender() const {return IsActive()&&m_NeedsRender;}
@@ -33,12 +34,16 @@ namespace Axle {
             RHI::RHIObjectPushConstants Object;
             RHI::RHIBuffer Material;
             std::shared_ptr<const RHI::RHITexture> Albedo;
-            nri::DescriptorSet* Set=nullptr;
             RHI::RHIResourceRef<nri::Pipeline> Pipeline;
+        };
+        struct SlotDrawSet {
+            nri::DescriptorSet* Set=nullptr;
+            RHI::RHIResourceHandle BoundAlbedoSRV{};
         };
         std::unique_ptr<RHI::RHITexture> m_Atlas,m_DisabledAtlas;
         RHI::RHIPipelineLayout m_Layout;
-        RHI::RHIDescriptorPool m_Pool;
+        RHI::RHIDescriptorRing m_PoolRing;
+        std::vector<std::vector<SlotDrawSet>> m_SlotSets;
         std::array<RHI::RHIResourceRef<nri::Pipeline>,3> m_Pipelines;
         std::array<RHI::RHIBuffer,16> m_Cameras;
         std::vector<ShadowDepthView> m_Views;
