@@ -94,7 +94,13 @@ size_t Count(const std::string& source, const std::string& token) {
 bool RunM15BRDFReferenceUnitTests() {
     std::cout << "  [M15BRDFReference] Running independent GGX and F0 checks...\n";
     std::ifstream shader(AXLE_FORWARD_PBR_SHADER_PATH);
-    const std::string source{std::istreambuf_iterator<char>(shader), std::istreambuf_iterator<char>()};
+    std::string source{std::istreambuf_iterator<char>(shader), std::istreambuf_iterator<char>()};
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+    if (source.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+        std::ifstream lightingCommonShader(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        source.append(std::istreambuf_iterator<char>(lightingCommonShader), std::istreambuf_iterator<char>());
+    }
+#endif
     RENDER_CHECK(!source.empty(), "ForwardPBR shader source is available");
 
     // U1-02.1: normalization includes the anisotropic path used by the shader.

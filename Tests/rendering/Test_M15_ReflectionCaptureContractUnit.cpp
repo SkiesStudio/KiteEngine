@@ -705,8 +705,13 @@ bool RunM15ReflectionCaptureContractUnitTests() {
                      commonShader.find("u_ReflectionProbeCube3") != std::string::npos,
             "M15-U5-27.1..29: ReflectionProbeCommon.hlsli provides shared C1 influence, per-probe parallax, and 4-slot blend");
 
-        const std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-        const std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+        std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        if (forwardShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) forwardShader += "\n" + lightingCommon;
+        if (surfaceShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) surfaceShader += "\n" + lightingCommon;
+#endif
         RENDER_CHECK(!forwardShader.empty() && !surfaceShader.empty() &&
                      forwardShader.find("#include \"ReflectionProbeCommon.hlsli\"") != std::string::npos &&
                      forwardShader.find("EvaluateMultiProbeBlendHLSL") != std::string::npos &&
@@ -746,8 +751,13 @@ bool RunM15ReflectionCaptureContractUnitTests() {
 
         const std::string commonShader = ReadText(AXLE_REFLECTION_PROBE_COMMON_SHADER_PATH);
         const std::string ssrShader = ReadText(AXLE_SSR_SHADER_PATH);
-        const std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-        const std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+        std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        if (forwardShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) forwardShader += "\n" + lightingCommon;
+        if (surfaceShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) surfaceShader += "\n" + lightingCommon;
+#endif
         RENDER_CHECK(!commonShader.empty() && !ssrShader.empty() && !forwardShader.empty() && !surfaceShader.empty() &&
                      commonShader.find("MakeMaterialReflectionSurfaceOutput") != std::string::npos &&
                      ssrShader.find("DownsampleColorCS") != std::string::npos &&
@@ -956,8 +966,13 @@ bool RunM15ReflectionCaptureContractUnitTests() {
 
         // Shader contract source verification (M15-U5-40..42)
         const std::string pbrCommon = ReadText(AXLE_PBR_COMMON_SHADER_PATH);
-        const std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-        const std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+        std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        if (forwardShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) forwardShader += "\n" + lightingCommon;
+        if (surfaceShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) surfaceShader += "\n" + lightingCommon;
+#endif
         RENDER_CHECK(!pbrCommon.empty() && !forwardShader.empty() && !surfaceShader.empty() &&
                      pbrCommon.find("EvaluateLTCAreaLightTerms") != std::string::npos &&
                      pbrCommon.find("LTC_ClipPolygonZ0") != std::string::npos &&

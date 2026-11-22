@@ -74,7 +74,12 @@ std::string ReadText(const char* path) {
 bool RunM15DirectLightEdgeReferenceUnitTests() {
     std::cout << "  [M15DirectLightEdgeReference] Running zero/behind-surface finite cases...\n";
 
-    const std::string shader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+    std::string shader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+    if (shader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+        shader += "\n" + ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+    }
+#endif
     RENDER_CHECK(!shader.empty(), "ForwardPBR shader source is available");
     RENDER_CHECK(shader.find("if (dot(N, V) < 0.0)") != std::string::npos &&
                  shader.find("float NdotV = max(dot(N, V), 0.001);") != std::string::npos,

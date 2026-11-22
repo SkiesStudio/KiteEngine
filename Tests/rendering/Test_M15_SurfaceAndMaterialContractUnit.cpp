@@ -192,6 +192,15 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
         std::stringstream ss;
         ss << file.rdbuf();
         std::string source = ss.str();
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        if (source.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+            std::ifstream commonFile(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+            if (commonFile.is_open()) {
+                std::stringstream ssCommon; ssCommon << commonFile.rdbuf();
+                source += "\n" + ssCommon.str();
+            }
+        }
+#endif
 
         RENDER_CHECK(source.find("DIRECT_LUX_TO_RADIANCE") != std::string::npos,
             "M15-U3-17.6: MaterialSurface.hlsl unifies direct sunlight scaling with DIRECT_LUX_TO_RADIANCE");
@@ -556,6 +565,17 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
         RENDER_CHECK(fwdFile.is_open(), "ForwardPBR.hlsl is accessible");
         std::stringstream ssFwd; ssFwd << fwdFile.rdbuf();
         std::string fwdSource = ssFwd.str();
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        {
+            std::ifstream commonFile(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+            if (commonFile.is_open()) {
+                std::stringstream ssCommon; ssCommon << commonFile.rdbuf();
+                const std::string commonSrc = ssCommon.str();
+                if (matSource.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) matSource += "\n" + commonSrc;
+                if (fwdSource.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) fwdSource += "\n" + commonSrc;
+            }
+        }
+#endif
 
         // 23.1: Compare Lights
         RENDER_CHECK(matSource.find("DIRECT_LUX_TO_RADIANCE = 0.000035") != std::string::npos &&

@@ -31,6 +31,16 @@ namespace {
         ss << file.rdbuf();
         return ss.str();
     }
+
+    std::string LoadForwardPBRWithCommon() {
+        std::string src = LoadTextFile(AXLE_FORWARD_PBR_SHADER_PATH);
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        if (src.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+            src += "\n" + LoadTextFile(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        }
+#endif
+        return src;
+    }
 }
 
 bool RunM15AdvancedMaterialContractUnitTests() {
@@ -65,7 +75,7 @@ bool RunM15AdvancedMaterialContractUnitTests() {
             "ResolvedSurface::ToMaterialConstants matches RHIMaterial Sheen clamping parity");
 
         const std::string pbrCommon = LoadTextFile(AXLE_PBR_COMMON_SHADER_PATH);
-        const std::string forwardPBR = LoadTextFile(AXLE_FORWARD_PBR_SHADER_PATH);
+        const std::string forwardPBR = LoadForwardPBRWithCommon();
         RENDER_CHECK(!pbrCommon.empty() && !forwardPBR.empty() &&
                      pbrCommon.find("EvaluateCharlieDirectionalAlbedo") != std::string::npos &&
                      pbrCommon.find("ApplyCharlieSheenDirect") != std::string::npos &&
@@ -100,7 +110,7 @@ bool RunM15AdvancedMaterialContractUnitTests() {
             "Clear dispersive glass retains Cauchy dispersion without spurious absorption");
 
         const std::string pbrCommon = LoadTextFile(AXLE_PBR_COMMON_SHADER_PATH);
-        const std::string forwardPBR = LoadTextFile(AXLE_FORWARD_PBR_SHADER_PATH);
+        const std::string forwardPBR = LoadForwardPBRWithCommon();
         const std::string policyDoc = LoadTextFile(AXLE_REFRACTION_POLICY_DOC_PATH);
         RENDER_CHECK(pbrCommon.find("EvaluateBeerLambertTransmittance") != std::string::npos &&
                      pbrCommon.find("EvaluateCauchyIORs") != std::string::npos &&

@@ -364,7 +364,13 @@ bool RunM15DDGIContractUnitTests() {
         const std::string ddgiShader = ReadText(AXLE_DDGI_SHADER_PATH);
         const std::string ddgiCommon = ReadText(AXLE_DDGI_COMMON_SHADER_PATH);
         const std::string ddgiPassSrc = ReadText(AXLE_DDGI_PASS_SOURCE_PATH);
-        const std::string forwardSrc = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+        std::string forwardSrc = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string surfaceLightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        if (forwardSrc.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+            forwardSrc += "\n" + surfaceLightingCommon;
+        }
+#endif
         RENDER_CHECK(!ddgiShader.empty() && !ddgiCommon.empty() && !ddgiPassSrc.empty() && !forwardSrc.empty() &&
                      ddgiShader.find("u_Scene") == std::string::npos &&
                      ddgiShader.find("CSSeedClear") != std::string::npos &&
@@ -378,7 +384,12 @@ bool RunM15DDGIContractUnitTests() {
             "M15-U7-03..05: DDGI retires camera u_Scene copy in favor of world-space DDGICapture + octahedral irradiance & Chebyshev distance kernels");
 
         // U7-C: Verify ForwardPBR, MaterialSurface, MaterialSurfaceShader, DDGIPass, and RHISceneRendererPasses diffuse GI wiring
-        const std::string materialSurfaceSrc = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        std::string materialSurfaceSrc = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        if (materialSurfaceSrc.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+            materialSurfaceSrc += "\n" + surfaceLightingCommon;
+        }
+#endif
         const std::string scenePassesSrc = ReadText(AXLE_SCENE_PASSES_SOURCE_PATH);
         const std::string assembled = AssembleMaterialSurfaceShader("", "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; return s; }");
         RENDER_CHECK(!materialSurfaceSrc.empty() && !scenePassesSrc.empty() &&

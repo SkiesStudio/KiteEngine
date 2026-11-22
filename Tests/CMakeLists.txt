@@ -540,6 +540,7 @@ target_include_directories(AxleRenderUnitTests PRIVATE rendering src)
 # M15-U1-01.1 & M15-U1-01.4: inspect canonical shader sources for lighting & exposure contracts.
 target_compile_definitions(AxleRenderUnitTests PRIVATE
     AXLE_FORWARD_PBR_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ForwardPBR.hlsl"
+    AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SurfaceLightingCommon.hlsli"
     AXLE_SURFACE_NORMAL_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SurfaceNormal.hlsl"
     AXLE_MATERIAL_SURFACE_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/MaterialSurface.hlsl"
     AXLE_TONEMAPPING_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ToneMapping.hlsl"

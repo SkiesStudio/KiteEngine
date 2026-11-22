@@ -541,7 +541,13 @@ bool RunLightingServiceUnitTests() {
         "invalid and negative authored intensities fall back to dark finite lights");
 
     std::ifstream forwardShader(AXLE_FORWARD_PBR_SHADER_PATH);
-    const std::string forwardSource{std::istreambuf_iterator<char>(forwardShader), std::istreambuf_iterator<char>()};
+    std::string forwardSource{std::istreambuf_iterator<char>(forwardShader), std::istreambuf_iterator<char>()};
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+    if (forwardSource.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+        std::ifstream lightingCommonShader(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        forwardSource.append(std::istreambuf_iterator<char>(lightingCommonShader), std::istreambuf_iterator<char>());
+    }
+#endif
     RENDER_CHECK(!forwardSource.empty(), "ForwardPBR.hlsl is readable for the frozen-unit contract");
     RENDER_CHECK(forwardSource.find("static const float DIRECT_LUX_TO_RADIANCE = 0.000035;")!=std::string::npos &&
                  forwardSource.find("static const float LOCAL_INTENSITY_SCALE = 0.05;")!=std::string::npos,

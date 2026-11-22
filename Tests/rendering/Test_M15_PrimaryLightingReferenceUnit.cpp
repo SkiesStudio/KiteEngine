@@ -112,7 +112,13 @@ bool RunM15PrimaryLightingReferenceUnitTests() {
         "invalid local shadow resolution disables point/spot shadows with a diagnostic");
 
     std::ifstream forward(AXLE_FORWARD_PBR_SHADER_PATH);
-    const std::string forwardSource{std::istreambuf_iterator<char>(forward), std::istreambuf_iterator<char>()};
+    std::string forwardSource{std::istreambuf_iterator<char>(forward), std::istreambuf_iterator<char>()};
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+    if (forwardSource.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
+        std::ifstream lightingCommon(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        forwardSource.append(std::istreambuf_iterator<char>(lightingCommon), std::istreambuf_iterator<char>());
+    }
+#endif
     std::ifstream localShader(AXLE_LOCAL_SHADOW_SHADER_PATH);
     const std::string localSource{std::istreambuf_iterator<char>(localShader), std::istreambuf_iterator<char>()};
     RENDER_CHECK(forwardSource.find("SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth)") != std::string::npos &&

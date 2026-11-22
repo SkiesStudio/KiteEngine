@@ -131,13 +131,24 @@ bool RunM15OcclusionContractUnitTests() {
         RENDER_CHECK(wrongCompositeAt0 == glm::vec3(0.0f) && correctContractAt0 == (emissiveMat.DirectDiffuse + emissiveMat.DirectSpecular + emissiveMat.Emissive),
             "M15-U4-03.1: pre-lighting contract rejects whole-scene multiplication and preserves direct/emissive light at AO=0");
 
-        // Inspect ForwardPBR.hlsl and MaterialSurface.hlsl shader sources
-        const std::string fwdSource = ReadShaderSource(AXLE_FORWARD_PBR_SHADER_PATH);
-        const std::string matSource = ReadShaderSource(AXLE_MATERIAL_SURFACE_SHADER_PATH);
-        RENDER_CHECK(!fwdSource.empty() && !matSource.empty(),
-            "M15-U4-03.1: shader sources for ForwardPBR and MaterialSurface loaded successfully");
+        // Inspect ForwardPBR.hlsl and MaterialSurface.hlsl shader sources (both unified onto SurfaceLightingCommon.hlsli)
+        const std::string fwdRaw = ReadShaderSource(AXLE_FORWARD_PBR_SHADER_PATH);
+        const std::string matRaw = ReadShaderSource(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        std::string fwdSource = fwdRaw;
+        std::string matSource = matRaw;
+#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommonSource = ReadShaderSource(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        if (fwdRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) fwdSource += "\n" + lightingCommonSource;
+        if (matRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) matSource += "\n" + lightingCommonSource;
+#endif
+        RENDER_CHECK(!fwdRaw.empty() && !matRaw.empty() &&
+                     fwdRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos &&
+                     matRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos &&
+                     fwdRaw.find("AxleEvaluateSurfaceLighting(") != std::string::npos &&
+                     matRaw.find("AxleEvaluateSurfaceLighting(") != std::string::npos,
+            "M15-U4-03.1 / M15-U11-01.3: ForwardPBR and MaterialSurface share SurfaceLightingCommon.hlsli lighting kernel");
 
-        // Verify ForwardPBR.hlsl restricts AO to ambient (separated diffuse multi-bounce and specular occlusion)
+        // Verify shared lighting kernel restricts AO to ambient (separated diffuse multi-bounce and specular occlusion)
         RENDER_CHECK(fwdSource.find("diffuseAO") != std::string::npos &&
                      fwdSource.find("specAO") != std::string::npos &&
                      fwdSource.find("ComputeMultiBounceAO(ao") != std::string::npos &&
@@ -146,10 +157,10 @@ bool RunM15OcclusionContractUnitTests() {
         RENDER_CHECK(fwdSource.find("float3 color = ambient + Lo + emissive;") != std::string::npos,
             "M15-U4-03.1: ForwardPBR adds direct light (Lo) and emissive unscaled by ao");
 
-        // Verify MaterialSurface.hlsl restricts AO to ambient
+        // Verify MaterialSurface uses the same shared AO isolation path via SurfaceLightingCommon.hlsli
         RENDER_CHECK(matSource.find("saturate(surface.AO)") != std::string::npos,
             "M15-U4-03.1: MaterialSurface scales ambient term by surface.AO");
-        RENDER_CHECK(matSource.find("float3 color = direct + ambient * screenVisibility.x + max(surface.Emission, float3(0,0,0));") != std::string::npos,
+        RENDER_CHECK(matSource.find("float3 color = ambient + Lo + emissive;") != std::string::npos,
             "M15-U4-03.1: MaterialSurface adds direct and emission unscaled by AO");
         const auto passesSource = ReadShaderSource(AXLE_SCENE_PASSES_SOURCE_PATH);
         const auto prepass = passesSource.find("if (useGTAO) registerSurfaceNormal();");
@@ -159,9 +170,10 @@ bool RunM15OcclusionContractUnitTests() {
                      prepass < compute && compute < color && passesSource.find("GTAOPass::RecordPreLighting(*this") != std::string::npos,
             "M15-U4-03.1: production graph runs depth/normal prepass and GTAO compute before forward color");
         RENDER_CHECK(fwdSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
-                     matSource.find("AxleForwardVisibility(input.Position.xyz") != std::string::npos &&
+                     matSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
                      fwdSource.find("AxleDirectionalVisibility(SunShadowVisibility(") != std::string::npos &&
-                     matSource.find("AxleDirectionalVisibility(AxleSunShadowVisibility(") != std::string::npos,
+                     matSource.find("AxleDirectionalVisibility(SunShadowVisibility(") != std::string::npos &&
+                     matSource.find("AxleSunShadowVisibility(") != std::string::npos,
             "M15-U4-A/B: built-in and graph forward shaders consume visibility in their separated lighting terms");
     }
 

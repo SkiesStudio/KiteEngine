@@ -8,53 +8,6 @@
 // Standardized HLSL 2021 Codebase for AxleEngine Multi-Backend 3D Viewport Renderer
 // =============================================================================
 
-// HLSL 2021 Template Utilities
-template<typename T>
-T ClampZeroOne(T value) {
-    return clamp(value, T(0.0), T(1.0));
-}
-
-// -----------------------------------------------------------------------------
-// Physical Unit Conversion (M15-U1-01.1: Frozen)
-// -----------------------------------------------------------------------------
-// Directional light illuminance (Lux) to scene radiance scale.
-// Display-referred calibration: direct sunlight (PhysicalIlluminance::DirectSunlight
-// = 100,000 Lux) on a white Lambertian surface yields ~1.0 scene-linear radiance
-// after the 1/PI diffuse normalization (100000 * 0.000035 / PI ~= 1.11), i.e. a
-// near-white surface before tonemapping. This is an engine calibration constant,
-// NOT a photometric-to-radiometric conversion; Lux is not converted to W/m^2 here.
-// Frozen: any change requires M15 review, reference image update and test adjustment.
-// Mirrored by the frozen-unit test in Test_LightingServicesUnit.cpp.
-static const float DIRECT_LUX_TO_RADIANCE = 0.000035;
-
-// Local light (point/spot/rect) intensity scale. Windowed inverse-square attenuation
-// is applied first, then this factor produces scene-linear radiance. Historical
-// calibration value with no recorded derivation; frozen as-is by M15-U1-01.1.
-// Must be revised together with DIRECT_LUX_TO_RADIANCE to keep directional/local
-// perceptual parity.
-static const float LOCAL_INTENSITY_SCALE = 0.05;
-
-// -----------------------------------------------------------------------------
-// Solar Angular Radius Policy (M15-U1-01.2: Frozen)
-// -----------------------------------------------------------------------------
-// Physical angular radius of the solar disk (0.53 degree diameter = 0.00462512 rad).
-// Authored bounds are clamped to [0.0, 0.25] radians on CPU and GPU.
-// Convolving the GGX roughness with this finite radius prevents zero-roughness
-// specular singularities and broadens the solar highlight physically.
-static const float SUN_DEFAULT_ANGULAR_RADIUS = 0.00462512;
-static const float SUN_MAX_ANGULAR_RADIUS = 0.25;
-
-// -----------------------------------------------------------------------------
-// BRDF Normalization Contract (M15-U1-01.3: Frozen)
-// -----------------------------------------------------------------------------
-// 1. Diffuse Normalization: Lambertian BRDF f_diffuse = albedo / PI (or albedo * INV_PI).
-//    Hemispherical integral of cos(theta) dOmega is PI, ensuring 100% reflectance for white albedo.
-// 2. Specular Denominator: Cook-Torrance microfacet normalization denominator 4 * (N.V) * (N.L).
-// 3. Energy Conservation: kD = (1 - kS) * (1 - metallic) with kS = FresnelSchlick.
-//    Metals (metallic=1) have zero diffuse (kD = 0); dielectrics partition energy such that kD + kS = 1.
-static const float BRDF_DIFFUSE_NORMALIZATION = 0.31830988618379067154; // 1.0 / PI
-static const float BRDF_SPECULAR_DENOMINATOR_SCALE = 4.0;
-
 // -----------------------------------------------------------------------------
 // Root Constants / Push Constants (Register b0, Space 0)
 // Size: EXACTLY 128 bytes (32 DWORDs) - Guaranteed hardware limit across Vulkan & D3D12
@@ -196,38 +149,6 @@ cbuffer CascadeReceiver : register(b4,space0) {
 };
 Texture2D<float> u_CascadeDepth : register(t15,space1);
 SamplerComparisonState u_ShadowSampler : register(s2,space0);
-float CascadeVisibility(uint cascade,float3 world,float3 normal,float3 sun) {
-    float ndl=saturate(dot(normal,sun));
-    float3 offset=normal*u_CascadeBias.z*(1-ndl);
-    float4 clipPosition=mul(u_CascadeMatrices[cascade],float4(world+offset,1));
-    float3 clip=clipPosition.xyz/clipPosition.w;
-    if (any(abs(clip.xy)>1) || clip.z<0 || clip.z>1) return 1;
-    float2 local=clip.xy*float2(.5,-.5)+.5;
-    float2 tile=float2(cascade%2,cascade/2)*.5;
-    float2 uv=tile+local*.5;
-    float halfTexel=u_CascadeAtlas.y*.5;
-    float reference=clip.z-u_CascadeBias.x-u_CascadeBias.y*(1-ndl);
-    float visibility=0;
-    [unroll] for(int y=-2;y<=2;++y) [unroll] for(int x=-2;x<=2;++x) {
-        float2 tap=clamp(uv+float2(x,y)*u_CascadeAtlas.y*u_CascadeBias.w,tile+halfTexel,tile+.5-halfTexel);
-        visibility+=u_CascadeDepth.SampleCmpLevelZero(u_ShadowSampler,tap,reference);
-    }
-    return visibility/25;
-}
-float SunShadowVisibility(float3 world,float3 normal,float3 sun,float depth) {
-    uint count=(uint)u_CascadeAtlas.x;
-    if(count==0) return 1;
-    if(depth<u_CascadeAtlas.w || depth>u_CascadeSplits[count-1]) return 1;
-    uint cascade=0;
-    [unroll] for(uint c=0;c<3;++c) if(c+1<count && depth>u_CascadeSplits[c]) cascade=c+1;
-    float value=CascadeVisibility(cascade,world,normal,sun);
-    // Blend the final 10% of a split, and fade out at max shadow distance.
-    float start=cascade==0?u_CascadeAtlas.w:u_CascadeSplits[cascade-1];
-    float end=u_CascadeSplits[cascade];
-    float blend=saturate((depth-lerp(start,end,.9))/max((end-start)*.1,1e-6));
-    if(blend>0) value=lerp(value,cascade+1<count?CascadeVisibility(cascade+1,world,normal,sun):1,blend);
-    return value;
-}
 #include "LocalShadows.hlsli"
 SamplerState u_EnvironmentSampler : register(s3,space0);
 SamplerState u_ScreenSampler : register(s1, space0);
@@ -338,12 +259,6 @@ float4 FilterRefractedRay(RefractionFootprint footprint, RefractionSampling samp
     return float4(color / weight, center.a);
 }
 
-float3 RotateEnvironmentDirection(float3 direction) {
-    float angle=u_LightReserved[0].w;
-    float s=sin(angle), c=cos(angle);
-    return float3(c*direction.x-s*direction.z,direction.y,s*direction.x+c*direction.z);
-}
-
 // -----------------------------------------------------------------------------
 // Vertex Input Layout (Matches 64-byte RHIVertex3D)
 // -----------------------------------------------------------------------------
@@ -392,106 +307,12 @@ PSInput VSMain(VSInput input) {
 }
 
 // =============================================================================
-// PHYSICALLY BASED RENDERING (PBR) BRDF FUNCTIONS
+// PHYSICALLY BASED RENDERING (PBR) SHARED LIGHTING KERNEL
 // =============================================================================
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
-
-// GLSL-compatible modulo utility: mod(x, y) = x - y * floor(x / y)
-// Ensures 100% exact parity with OpenGL across positive and negative coordinate axes.
-float glsl_mod(float x, float y) {
-    return x - y * floor(x / y);
-}
-
-float2 AnisotropicAxes(float roughness, float anisotropy) {
-    float aspect = sqrt(1.0 - 0.9 * abs(clamp(anisotropy, -1.0, 1.0)));
-    float a = max(roughness * roughness, 0.001);
-    return anisotropy >= 0 ? float2(a / aspect, a * aspect) : float2(a * aspect, a / aspect);
-}
-float MaterialDistribution(float3 N, float3 H, float3 T, float3 B, float roughness, float anisotropy) {
-    float2 axes = AnisotropicAxes(roughness,anisotropy);
-    float3 v = float3(dot(T,H) / axes.x, dot(B,H) / axes.y, dot(N,H));
-    float d = dot(v, v);
-    return 1.0 / max(PI * axes.x * axes.y * d * d, 1e-8);
-}
-float AnisotropicLambda(float3 N, float3 W, float3 T, float3 B, float2 axes) {
-    float nw = max(abs(dot(N, W)), 0.001);
-    float2 projected = float2(dot(T,W), dot(B,W)) * axes;
-    return 0.5 * (sqrt(1.0 + dot(projected,projected) / (nw*nw)) - 1.0);
-}
-float MaterialGeometry(float3 N, float3 V, float3 L, float3 T, float3 B, float roughness, float anisotropy) {
-    float2 axes = AnisotropicAxes(roughness,anisotropy);
-    return 1.0 / (1.0 + AnisotropicLambda(N,V,T,B,axes) + AnisotropicLambda(N,L,T,B,axes));
-}
-// The fitted LTC is isotropic. Preserve authored anisotropic material response with
-// the existing representative-point approximation until an anisotropic LTC fit is available.
-float3 EvaluateAnisotropicAreaSpecular(RectLightData light, float3 P, float3 N, float3 V,
-    float3 T, float3 B, float roughness, float anisotropy, float3 F0, float diffuseFormFactor) {
-    float3 D = normalize(light.DirectionAndHeight.xyz);
-    float3 U = normalize(light.UpAndRange.xyz);
-    float3 R = normalize(cross(D, U));
-    U = cross(R, D);
-    float3 center = light.PositionAndWidth.xyz;
-    float3 samplePosition = center;
-    float denominator = dot(reflect(-V, N), D);
-    if (abs(denominator) > 1e-5) {
-        float distance = dot(center - P, D) / denominator;
-        if (distance > 0.0) samplePosition = P + reflect(-V, N) * distance;
-    }
-    float2 halfSize = max(float2(light.PositionAndWidth.w, abs(light.DirectionAndHeight.w)) * 0.5, 0.005);
-    float2 local = float2(dot(samplePosition - center, R), dot(samplePosition - center, U));
-    if (light.DirectionAndHeight.w < 0.0) {
-        float radius = length(local / halfSize);
-        if (radius > 1.0) local /= radius;
-    } else {
-        local = clamp(local, -halfSize, halfSize);
-    }
-    samplePosition = center + R * local.x + U * local.y;
-    float3 toPoint = samplePosition - P;
-    float pointLength = length(toPoint);
-    if (pointLength < 1e-5) return 0.0;
-    float3 L = toPoint / pointLength;
-    float nl = saturate(dot(N, L));
-    float nv = max(dot(N, V), 0.001);
-    float3 H = normalize(V + L);
-    float3 brdf = MaterialDistribution(N, H, T, B, roughness, anisotropy) *
-        MaterialGeometry(N, V, L, T, B, roughness, anisotropy) *
-        FresnelSchlick(saturate(dot(V, H)), F0) / max(4.0 * nv * nl, 0.001);
-    float centerLength = length(center - P);
-    float centerNl = centerLength > 1e-5 ? saturate(dot(N, (center - P) / centerLength)) : 1.0;
-    float solidAngle = min(2.0 * PI, PI * diffuseFormFactor / max(centerNl, 0.05));
-    return brdf * nl * solidAngle;
-}
-
-float3 ApplyClearcoat(float3 baseLighting, float3 N, float3 V, float3 L, float nl, float coatStrength, float coatRoughness) {
-    float coat = saturate(coatStrength) * u_MaterialSurface.z;
-    float r = clamp(coatRoughness, 0.04, 1.0);
-    float3 H = normalize(V+L);
-    float f = 0.04 + 0.96 * pow(1.0-saturate(dot(V,H)), 5.0);
-    float nv = max(dot(N,V), 0.001);
-    float coatBRDF = DistributionGGX(N,H,r) * GeometrySmith(N,V,L,r) * f / max(4.0*nv*max(nl,0.001),0.0001);
-    return baseLighting * (1.0-coat*f) * (1.0-coat*f) + coat * coatBRDF * nl;
-}
-
-void ApplyClearcoatSplit(
-    inout float3 diffLighting,
-    inout float3 specLighting,
-    float3 N,
-    float3 V,
-    float3 L,
-    float nl,
-    float coatStrength,
-    float coatRoughness) {
-    float coat = saturate(coatStrength) * u_MaterialSurface.z;
-    float r = clamp(coatRoughness, 0.04, 1.0);
-    float3 H = normalize(V + L);
-    float f = 0.04 + 0.96 * pow(1.0 - saturate(dot(V, H)), 5.0);
-    float nv = max(dot(N, V), 0.001);
-    float coatBRDF = DistributionGGX(N, H, r) * GeometrySmith(N, V, L, r) * f / max(4.0 * nv * max(nl, 0.001), 0.0001);
-    float atten = (1.0 - coat * f) * (1.0 - coat * f);
-    diffLighting *= atten;
-    specLighting = specLighting * atten + coat * coatBRDF * nl;
-}
+#define AXLE_FOG_SAMPLER u_ScreenSampler
+#include "SurfaceLightingCommon.hlsli"
 
 // =============================================================================
 // PIXEL SHADER ENTRY POINT
@@ -504,50 +325,18 @@ float3 DecodeMaterialNormal(float2 rg,float strength) {
     return normalize(n);
 }
 
-struct ForwardSurfaceEval {
-    float4 Color;
-    float3 Environment;
-    float3 Response;
-    float Roughness;
-    float ReflectionEnabled;
-    float3 DiffuseSSS;
-    float4 ControlSSS;
-    float3 CrispSpecularAndEmissive;
-};
-
-ForwardSurfaceEval MakeForwardSurfaceEval(
-    float4 color,
-    float3 environment,
-    float3 response,
-    float roughness,
-    float reflectionEnabled,
-    float3 diffuseSSS,
-    float4 controlSSS,
-    float3 crispSpecularAndEmissive) {
-    ForwardSurfaceEval result;
-    result.Color = color;
-    result.Environment = environment;
-    result.Response = response;
-    result.Roughness = roughness;
-    result.ReflectionEnabled = reflectionEnabled;
-    result.DiffuseSSS = diffuseSSS;
-    result.ControlSSS = controlSSS;
-    result.CrispSpecularAndEmissive = crispSpecularAndEmissive;
-    return result;
-}
-
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = false) {
     // 1. Unpack Shading Controls from Object Push Constants
     float tileScale = max(0.01, u_Params.x);
     int shadingMode = (int)u_Params.y;
     float roughness = clamp(u_Params.z, 0.04, 1.0);
     float metallic  = clamp(u_Params.w, 0.0, 1.0);
-    
+
     // 2. BaseColor / Albedo & Material Property Evaluation
     float4 albedo = u_ColorPrimary;
     float ao = 1.0;
     float3 emissive = float3(0.0, 0.0, 0.0);
-    
+
     if (shadingMode == 0) {
         // Mode 0: Procedural World XZ Caro / Checkerboard Pattern (Matches OpenGL Floor)
         float2 coord = input.WorldPos.xz * tileScale;
@@ -582,13 +371,13 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + u_UVOffset);
         float4 albedoSample = (HasMaterialMap(0) ? u_AlbedoMap.Sample(u_Sampler, uv) : float4(1, 1, 1, 1));
         albedo = albedoSample * u_ColorPrimary;
-        
+
         roughness = (HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).r : 1.0) * roughness;
         roughness = clamp(roughness, 0.04, 1.0);
-        
+
         metallic = (HasMaterialMap(3) ? u_MetallicMap.Sample(u_Sampler, uv).r : 1.0) * metallic;
         metallic = clamp(metallic, 0.0, 1.0);
-        
+
         ao = (HasMaterialMap(4) ? u_AOMap.Sample(u_Sampler, uv).r : 1.0);
         float3 emissiveSample = (HasMaterialMap(5) ? u_EmissiveMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1));
         emissive = emissiveSample * u_ColorSecondary.rgb * max(0.0, u_ColorSecondary.w);
@@ -597,17 +386,17 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + u_UVOffset);
         float4 albedoSample = (HasMaterialMap(0) ? u_AlbedoMap.Sample(u_Sampler, uv) : float4(1, 1, 1, 1));
         albedo = albedoSample * u_ColorPrimary;
-        
+
         // Sample Packed ORM from slot t2 (u_RoughnessMap)
         float3 orm = HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1);
         ao = orm.r;
         roughness = clamp(orm.g * roughness, 0.04, 1.0);
         metallic = clamp(orm.b * metallic, 0.0, 1.0);
-        
+
         float3 emissiveSample = (HasMaterialMap(5) ? u_EmissiveMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1));
         emissive = emissiveSample * u_ColorSecondary.rgb * max(0.0, u_ColorSecondary.w);
     }
-    
+
     float4 coatAnisotropy=u_CoatAnisotropy;
     if (HasMaterialMap(6)) {
         float2 coatUV=input.TexCoord*u_MaterialUV.xy+u_MaterialUV.zw;
@@ -623,7 +412,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     if (surfaceType == 1 && albedo.a < alphaCutoff) {
         discard;
     }
-    
+
     // 3. Normal Vector & Tangent Space Perturbation
     float3 N = normalize(input.NormalWS);
     if ((HasMaterialMap(1)||HasMaterialMap(8)) && abs(input.TangentWS.w)>0.1) {
@@ -653,7 +442,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         N = -N;
     }
     float NdotV = max(dot(N, V), 0.001);
-    
+
     float3 tangent = input.TangentWS.xyz - N * dot(N, input.TangentWS.xyz);
     if (dot(tangent, tangent) < 1e-8) tangent = cross(abs(N.y) < 0.99 ? float3(0,1,0) : float3(1,0,0), N);
     tangent = normalize(tangent);
@@ -676,383 +465,54 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     bitangent = bitangent * cs - tangent * sn;
     tangent = rotatedT;
 
-    // 5. Base Reflectivity F0 (Dielectric = 0.04, Metal = Albedo)
-    float3 F0 = float3(0.04, 0.04, 0.04);
-    F0 = lerp(F0, albedo.rgb, metallic);
+    // 5. Populate shared MaterialSurface and forward lighting context directly (no runtime graph synthesis).
+    MaterialSurface surface = (MaterialSurface)0;
+    surface.BaseColor = albedo.rgb;
+    surface.Metallic = metallic;
+    surface.Roughness = roughness;
+    surface.Normal = N;
+    surface.Emission = emissive;
+    surface.AO = ao;
+    surface.Clearcoat = coatAnisotropy.x;
+    surface.ClearcoatRoughness = coatAnisotropy.y;
+    surface.Anisotropy = coatAnisotropy.z;
+    surface.AnisotropyRotation = coatAnisotropy.w;
+    surface.SheenColor = u_Sheen.rgb;
+    surface.SheenRoughness = u_Sheen.w;
+    surface.SubsurfaceColor = u_Subsurface.rgb;
+    surface.SubsurfaceRadius = u_Subsurface.w;
 
-    // M14-U1.1: Kulla-Conty/Filament GGX energy compensation.
-    // The existing DFG LUT stores the Fresnel split terms A and B. Their sum
-    // is the directional single-scatter GGX energy r for this view and
-    // roughness. Scaling the single-scatter lobe by
-    //     1 + F0 * (1/r - 1)
-    // restores the energy lost to subsequent microfacet bounces while
-    // preserving the existing LUT, descriptor layout, and fallback paths.
-    // Keep a finite floor for grazing/high-roughness samples and malformed
-    // fallback LUTs; the final HDR clamp remains the last safety boundary.
-    float2 ggxDFG = u_BRDFLUT.SampleLevel(u_EnvironmentSampler, float2(NdotV, roughness), 0.0).rg;
-    float ggxSingleScatterEnergy = ggxDFG.x + ggxDFG.y;
-    // The resident neutral fallback LUT has r=1. A missing/corrupt bake must
-    // also stay neutral instead of magnifying every direct and indirect lobe.
-    if (!isfinite(ggxSingleScatterEnergy) || ggxSingleScatterEnergy <= 0.0)
-        ggxSingleScatterEnergy = 1.0;
-    ggxSingleScatterEnergy = clamp(ggxSingleScatterEnergy, 0.05, 1.0);
-    float3 ggxEnergyCompensation = min(1.0 + F0 * (1.0 / ggxSingleScatterEnergy - 1.0), 8.0);
-    
-    // Direct Radiance Accumulation (split into diffuse + crisp specular for SSS)
-    float2 screenVisibility = surfaceType < 2 ? AxleForwardVisibility(input.PositionCS.xyz, u_Projection, u_LightReserved[1].yz) : float2(1.0, 1.0);
-    ao *= screenVisibility.x;
-    float3 diffLo = float3(0.0, 0.0, 0.0);
-    float3 specLo = float3(0.0, 0.0, 0.0);
-    const bool hasSSS = (surfaceType < 2 && u_Subsurface.w > 0.001);
-    const float sssGain = hasSSS ? min(u_Subsurface.w, 1.0) * 0.25 : 0.0;
-
-    // 6. Primary Directional Sun Light (Physical Illuminance in Lux)
-    bool hasMultiLightSun = (u_LightCounts.z > 0);
-    float3 sunDir = hasMultiLightSun ? normalize(u_SunLight.DirectionAndIlluminance.xyz) 
-                                     : (length(u_SunDirection.xyz) > 0.01 ? normalize(u_SunDirection.xyz) : normalize(float3(0.45, 0.85, 0.25)));
-
-    float sunIntensity = hasMultiLightSun ? max(u_SunLight.DirectionAndIlluminance.w,0.0) * DIRECT_LUX_TO_RADIANCE : max(u_SunDirection.w,0.0);
-    float3 sunColor = hasMultiLightSun ? u_SunLight.ColorAndAmbient.rgb : u_SunColor.rgb;
-    float shadowDepth = ddgiCapture ? dot(u_DDGICaptureShadowDepth, float4(input.WorldPos, 1.0))
-                                    : -mul(u_View, float4(input.WorldPos, 1.0)).z;
-    float3 sunRadiance = sunColor * sunIntensity *
-        AxleDirectionalVisibility(SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth), screenVisibility.y);
-
-    float NdotL_Sun = max(dot(N, sunDir), 0.0);
-    // Photographic Studio Softbox Diffuse Wrap (Area Light Approximation)
-    // Smooths the terminator so white dielectric materials form silky, continuous gradients without harsh dark crescent smudges
-    float sunWrap = 0.0;
-    float NdotL_Sun_Diff = saturate((dot(N, sunDir) + sunWrap) / ((1.0 + sunWrap) * (1.0 + sunWrap)));
-
-    if (hasSSS)
-        diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, sunDir, metallic, u_Subsurface.rgb, sssGain) * sunRadiance;
-    if (NdotL_Sun > 0.0 || NdotL_Sun_Diff > 0.0) {
-        float3 H = normalize(V + sunDir);
-        // Convolve the microfacet lobe with the finite solar disk. The default
-        // radius is the measured 0.53 degree solar diameter; wider authored
-        // radii soften the highlight while remaining energy bounded.
-        float sunAngularRadius = hasMultiLightSun ? clamp(u_SunLight.ShadowParams.z, 0.0, SUN_MAX_ANGULAR_RADIUS) : SUN_DEFAULT_ANGULAR_RADIUS;
-        float sunConvolvedRoughness = sqrt(saturate(roughness * roughness + sunAngularRadius * sunAngularRadius));
-        float  NDF = MaterialDistribution(N, H, tangent, bitangent, sunConvolvedRoughness, coatAnisotropy.z);
-        float  G   = MaterialGeometry(N, V, sunDir, tangent, bitangent, sunConvolvedRoughness, coatAnisotropy.z);
-        float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
-
-        float3 numerator   = NDF * G * F;
-        float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL_Sun, 0.001) + 0.0001;
-        float3 specular    = numerator / denominator * u_MaterialSurface.z * ggxEnergyCompensation;
-
-        float3 kS = F;
-        float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-        float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
-
-        float3 sunDiff = diffuse * NdotL_Sun_Diff;
-        float3 sunSpec = specular * NdotL_Sun;
-        ApplyClearcoatSplit(sunDiff, sunSpec, N, V, sunDir, NdotL_Sun, coatAnisotropy.x, coatAnisotropy.y);
-        ApplyCharlieSheenDirectSplit(sunDiff, sunSpec, N, H, NdotL_Sun, NdotV, u_Sheen.rgb, u_Sheen.w, u_MaterialSurface.z);
-        diffLo += sunDiff * sunRadiance;
-        specLo += sunSpec * sunRadiance;
-    }
-
-    // 7. Local lights and additional directional lights (up to 16 combined)
-    uint numPointLights = min(u_LightCounts.x, 16u);
-    for (uint p = 0; p < numPointLights; ++p) {
-        PointLightData pLight = u_PointLights[p];
-        float3 L;
-        float3 radiance;
-        if (pLight.Params.z > 0.5) {
-            L = normalize(pLight.PositionAndRadius.xyz);
-            radiance = pLight.ColorAndIntensity.rgb * pLight.ColorAndIntensity.w;
-        } else {
-            float radius = pLight.PositionAndRadius.w;
-            if (radius <= 0.0) continue;
-            float3 lightVec = pLight.PositionAndRadius.xyz - input.WorldPos;
-            float dist = length(lightVec);
-            if (dist >= radius || dist <= 0.0001) continue;
-            L = lightVec / dist;
-
-            // Smooth windowed inverse-square attenuation.
-            float minRadius = max(0.0025, pLight.Params.y);
-            float distSq = max(dist * dist, minRadius);
-            float ratio = dist / radius;
-            float ratio4 = ratio * ratio * ratio * ratio;
-            float window = ClampZeroOne(1.0 - ratio4);
-            float attenuation = (window * window) / distSq;
-            float falloffExp = pLight.Params.x;
-            if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
-                attenuation = pow(max(attenuation, 0.0), falloffExp);
-            }
-            radiance = pLight.ColorAndIntensity.rgb * (pLight.ColorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) * PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L);
-        }
-        float NdotL = max(dot(N, L), 0.0);
-        float pWrap = 0.0;
-        float NdotL_Diff = saturate((dot(N, L) + pWrap) / ((1.0 + pWrap) * (1.0 + pWrap)));
-        if (hasSSS)
-            diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, u_Subsurface.rgb, sssGain) * radiance;
-        if (NdotL <= 0.0 && NdotL_Diff <= 0.0) continue;
-
-        float3 H = normalize(V + L);
-        float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, coatAnisotropy.z);
-        float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, coatAnisotropy.z);
-        float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
-
-        float3 numerator   = NDF * G * F;
-        float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
-        float3 specular    = numerator / denominator * u_MaterialSurface.z * ggxEnergyCompensation;
-
-        float3 kS = F;
-        float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-        float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
-
-        float3 pointDiff = diffuse * NdotL_Diff;
-        float3 pointSpec = specular * NdotL;
-        ApplyClearcoatSplit(pointDiff, pointSpec, N, V, L, NdotL, coatAnisotropy.x, coatAnisotropy.y);
-        ApplyCharlieSheenDirectSplit(pointDiff, pointSpec, N, H, NdotL, NdotV, u_Sheen.rgb, u_Sheen.w, u_MaterialSurface.z);
-        diffLo += pointDiff * radiance;
-        specLo += pointSpec * radiance;
-    }
-
-    // 8. Spot Lights (up to 16 with inner/outer cone cutoff angles)
-    uint numSpotLights = min(u_LightCounts.y, 16u);
-    for (uint s = 0; s < numSpotLights; ++s) {
-        SpotLightData sLight = u_SpotLights[s];
-        float range = sLight.PositionAndRange.w;
-        if (range <= 0.0) continue;
-
-        float3 lightVec = sLight.PositionAndRange.xyz - input.WorldPos;
-        float dist = length(lightVec);
-        if (dist >= range || dist <= 0.0001) continue;
-
-        float3 L = lightVec / dist;
-        float NdotL = max(dot(N, L), 0.0);
-
-        // Direction cone angle evaluation
-        float3 spotDir = normalize(sLight.DirectionAndIntensity.xyz);
-        float cosTheta = dot(-L, spotDir);
-        float cosInner = sLight.ColorAndInnerAngle.w;
-        float cosOuter = sLight.AngleParams.x;
-
-        if (cosTheta <= cosOuter) continue; // Outside outer cone cutoff
-
-        // Smooth quadratic cutoff between inner and outer angles
-        float spotAtten = ClampZeroOne((cosTheta - cosOuter) / max(0.0001, cosInner - cosOuter));
-        spotAtten = spotAtten * spotAtten;
-
-        // Smooth windowed distance attenuation
-        float distSq = max(dist * dist, 0.0025);
-        float ratio = dist / range;
-        float ratio4 = ratio * ratio * ratio * ratio;
-        float window = ClampZeroOne(1.0 - ratio4);
-        float distAtten = (1.0 / distSq) * (window * window);
-
-        float totalAtten = distAtten * spotAtten;
-        float3 radiance = sLight.ColorAndInnerAngle.rgb * (sLight.DirectionAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) * LocalShadowVisibility(u_LocalShadowViews[4+s/4][s%4],input.WorldPos,N,L);
-        if (hasSSS)
-            diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, u_Subsurface.rgb, sssGain) * radiance;
-        if (NdotL <= 0.0) continue;
-
-        float3 H = normalize(V + L);
-        float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, coatAnisotropy.z);
-        float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, coatAnisotropy.z);
-        float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
-
-        float3 numerator   = NDF * G * F;
-        float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
-        float3 specular    = numerator / denominator * u_MaterialSurface.z * ggxEnergyCompensation;
-
-        float3 kS = F;
-        float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-        float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
-
-        float3 spotDiff = diffuse * NdotL;
-        float3 spotSpec = specular * NdotL;
-        ApplyClearcoatSplit(spotDiff, spotSpec, N, V, L, NdotL, coatAnisotropy.x, coatAnisotropy.y);
-        ApplyCharlieSheenDirectSplit(spotDiff, spotSpec, N, H, NdotL, NdotV, u_Sheen.rgb, u_Sheen.w, u_MaterialSurface.z);
-        diffLo += spotDiff * radiance;
-        specLo += spotSpec * radiance;
-    }
-
-    // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular, M15-U5-40..45)
-    uint numRectLights = min((uint)u_LightReserved[1].x, 2u);
-    for (uint r = 0; r < numRectLights; ++r) {
-        RectLightData rLight = u_RectLights[r];
-        LTCAreaLightResult ltc = EvaluateLTCAreaLightTerms(
-            rLight.PositionAndWidth,
-            rLight.DirectionAndHeight,
-            rLight.UpAndRange,
-            rLight.ColorAndIntensity,
-            input.WorldPos,
-            N,
-            V,
-            albedo.rgb,
-            metallic,
-            roughness,
-            F0,
-            LOCAL_INTENSITY_SCALE);
-        if (ltc.RangeAttenuation <= 0.0) continue;
-
-        float3 diffContrib = ltc.DiffuseLighting;
-        float3 areaSpecular = ltc.SpecularLighting;
-        if (abs(coatAnisotropy.z) > 0.00001) {
-            float3 anisotropicSpecular = EvaluateAnisotropicAreaSpecular(rLight, input.WorldPos, N, V,
-                tangent, bitangent, roughness, coatAnisotropy.z, F0, ltc.DiffuseFormFactor);
-            float anisotropyBlend = smoothstep(0.0, 0.1, abs(coatAnisotropy.z));
-            areaSpecular = lerp(areaSpecular, anisotropicSpecular, anisotropyBlend * anisotropyBlend);
-        }
-        float3 areaDiff = diffContrib;
-        float3 areaSpec = areaSpecular * u_MaterialSurface.z * ggxEnergyCompensation;
-        float coat = saturate(coatAnisotropy.x) * u_MaterialSurface.z;
-        if (coat > 0.0) {
-            LTCAreaLightResult coatLTC = EvaluateLTCAreaLightTerms(
-                rLight.PositionAndWidth, rLight.DirectionAndHeight, rLight.UpAndRange, rLight.ColorAndIntensity,
-                input.WorldPos, N, V, 1.0, 1.0, clamp(coatAnisotropy.y, 0.04, 1.0), 0.04, LOCAL_INTENSITY_SCALE);
-            float3 attenuation = 1.0 - coat * coatLTC.SpecularAlbedo;
-            float3 atten2 = attenuation * attenuation;
-            areaDiff *= atten2;
-            areaSpec = areaSpec * atten2 + coat * coatLTC.SpecularLighting;
-        }
-        ApplyCharlieSheenAreaSplit(
-            areaDiff,
-            areaSpec,
-            rLight.PositionAndWidth,
-            rLight.DirectionAndHeight,
-            rLight.UpAndRange,
-            input.WorldPos,
-            N,
-            V,
-            ltc.DiffuseFormFactor,
-            u_Sheen.rgb,
-            u_Sheen.w,
-            u_MaterialSurface.z);
-        diffLo += areaDiff * ltc.Radiance;
-        specLo += areaSpec * ltc.Radiance;
-        if (hasSSS) {
-            diffLo += ltc.DiffuseFormFactor * u_Subsurface.rgb * sssGain * (1.0 - metallic) * ltc.Radiance;
-        }
-    }
-
-    // 9. Ambient Lighting: Image-Based Lighting (IBL), Multi-Probe Parallax & Sky Fallback
-    float3 ambientF = FresnelSchlickRoughness(NdotV, F0, roughness);
-    float3 ambientKD = (float3(1.0, 1.0, 1.0) - ambientF) * (1.0 - metallic);
-    float3 diffuseAmbient = float3(0.0, 0.0, 0.0);
-    float3 specularAmbient = float3(0.0, 0.0, 0.0);
-    float3 reflectionEnvironment = 0.0;
-    float3 reflectionResponse = 0.0;
-
-    bool hasSplitSumIBL = (u_LightCounts.w == 1u);
-    uint envWidth = 0, envHeight = 0, envLevels = 1;
-    if (hasSplitSumIBL) {
-        u_PrefilterMap.GetDimensions(0, envWidth, envHeight, envLevels);
-    }
-    float MAX_REFLECTION_LOD = max(0.0, float(envLevels) - 1.0);
-    float3 R = reflect(-V, N);
-    float2 envBRDF = u_BRDFLUT.Sample(u_EnvironmentSampler, float2(max(NdotV, 0.0), roughness)).rg;
-    float envIntensity = max(u_LightReserved[0].y, 0.0);
-    float3 diffuseAO = ComputeMultiBounceAO(ao, albedo.rgb, saturate(u_LightReserved[1].w));
-    float specAO = ComputeSpecularOcclusion(NdotV, ao, roughness);
-    float4 ddgiSample = DDGISampleVolumeIrradiance(u_DDGIIrradiance, u_DDGIDistance, u_EnvironmentSampler, input.WorldPos, N, V);
-    float3 ddgiDiffuse = ddgiSample.rgb * albedo.rgb * ambientKD;
-
-    if (hasSplitSumIBL) {
-        // Image-Based Lighting (IBL) via Split-Sum Approximation + Multi-Probe Blend
-        // A. Diffuse Irradiance: Cosine-weighted hemispherical integration (replaced smoothly by world-space DDGI when enabled)
-        float3 irradiance = u_IrradianceMap.Sample(u_EnvironmentSampler, RotateEnvironmentDirection(N)).rgb;
-        diffuseAmbient = lerp(irradiance * albedo.rgb * ambientKD * envIntensity, ddgiDiffuse, ddgiSample.a);
-
-        // B. Specular Radiance: Pre-filtered local probes (scaled by probe Intensity) -> sky fallback (scaled by envIntensity)
-        float3 skyPrefilter = u_PrefilterMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(R), roughness * MAX_REFLECTION_LOD).rgb * envIntensity;
-        MultiProbeBlendResult envBlend = EvaluateMultiProbeBlendHLSL(input.WorldPos, R, roughness, u_EnvironmentSampler, skyPrefilter);
-        float3 prefilteredColor = envBlend.BlendedEnvColor;
-
-        // C. Split-sum BRDF integration 2D LUT: scale (rg.x) and bias (rg.y) for Fresnel reflection
-        specularAmbient = prefilteredColor * (ambientF * envBRDF.x + envBRDF.y) * ggxEnergyCompensation;
-
-        float coatF = saturate(coatAnisotropy.x) * (0.04 + 0.96 * pow(1.0-NdotV, 5.0));
-        float coatRough = clamp(coatAnisotropy.y, 0.04, 1.0);
-        float coatSpecAO = coatAnisotropy.x > 0.0 ? ComputeSpecularOcclusion(NdotV, ao, coatRough) : specAO;
-        float3 skyCoatEnv = u_PrefilterMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(R), coatRough * MAX_REFLECTION_LOD).rgb * envIntensity;
-        float3 coatEnvironment = EvaluateMultiProbeBlendHLSL(input.WorldPos, R, coatRough, u_EnvironmentSampler, skyCoatEnv).BlendedEnvColor;
-        diffuseAmbient *= (1.0-coatF) * (1.0-coatF);
-        specularAmbient = (specularAmbient * (1.0-coatF) * (1.0-coatF) * specAO + coatEnvironment * coatF * coatSpecAO) * u_MaterialSurface.w;
-        reflectionEnvironment = specularAmbient;
-        reflectionResponse = ((ambientF * envBRDF.x + envBRDF.y) * ggxEnergyCompensation *
-            (1.0-coatF) * (1.0-coatF) * specAO + coatF * coatSpecAO) * u_MaterialSurface.w;
-    } else {
-        // Shared analytical environment approximation with seamless local-probe split-sum blend:
-        // local probes carry their own authored Intensity even when world sky/ambient is zero.
-        float3 ambientColor = u_SunLight.AmbientColor.rgb;
-        diffuseAmbient = lerp(ambientColor * albedo.rgb * ambientKD * envIntensity, ddgiDiffuse, ddgiSample.a);
-        float3 analyticalSpec = ambientColor * ambientF * (1.0 - roughness * 0.5) * u_MaterialSurface.w * ggxEnergyCompensation * (1.0 - saturate(u_LightReserved[0].z)) * envIntensity;
-        MultiProbeBlendResult envBlend = EvaluateMultiProbeBlendHLSL(input.WorldPos, R, roughness, u_EnvironmentSampler, float3(0.0, 0.0, 0.0));
-        float3 probeSpec = envBlend.ProbeColor * (ambientF * envBRDF.x + envBRDF.y) * ggxEnergyCompensation * u_MaterialSurface.w;
-        specularAmbient = lerp(analyticalSpec, probeSpec, envBlend.ProbeCoverage) * specAO;
-        // True split-sum BRDF reflectance drives dynamic SSR hits even in unlit dark rooms without sky IBL.
-        reflectionResponse = (ambientF * envBRDF.x + envBRDF.y) * ggxEnergyCompensation * u_MaterialSurface.w * specAO;
-        if (coatAnisotropy.x > 0.0 && envBlend.ProbeCoverage > 0.0) {
-            float coatF = saturate(coatAnisotropy.x) * (0.04 + 0.96 * pow(1.0 - NdotV, 5.0));
-            float coatRough = clamp(coatAnisotropy.y, 0.04, 1.0);
-            float coatSpecAO = ComputeSpecularOcclusion(NdotV, ao, coatRough);
-            float3 coatProbeEnv = EvaluateMultiProbeBlendHLSL(input.WorldPos, R, coatRough, u_EnvironmentSampler, float3(0.0, 0.0, 0.0)).ProbeColor;
-            float coatBlend = coatF * envBlend.ProbeCoverage;
-            diffuseAmbient *= (1.0 - coatBlend) * (1.0 - coatBlend);
-            specularAmbient = specularAmbient * (1.0 - coatBlend) * (1.0 - coatBlend) + coatProbeEnv * coatBlend * u_MaterialSurface.w * coatSpecAO;
-            reflectionResponse = reflectionResponse * (1.0 - coatBlend) * (1.0 - coatBlend) + coatBlend * u_MaterialSurface.w * coatSpecAO;
-        }
-        reflectionEnvironment = specularAmbient;
-    }
-    diffuseAmbient *= diffuseAO;
-
-    if (u_Sheen.w >= 0.0) {
-        float sheenRough = clamp(u_Sheen.w, 0.04, 1.0);
-        float3 sheenSky = (hasSplitSumIBL ? u_PrefilterMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(R), sheenRough * MAX_REFLECTION_LOD).rgb : u_SunLight.AmbientColor.rgb) * envIntensity;
-        float3 sheenEnv = EvaluateMultiProbeBlendHLSL(input.WorldPos, R, sheenRough, u_EnvironmentSampler, sheenSky).BlendedEnvColor;
-        ApplyCharlieSheenIBLSplit(diffuseAmbient, specularAmbient, reflectionEnvironment, reflectionResponse, sheenEnv, NdotV, ao, u_Sheen.rgb, u_Sheen.w, u_MaterialSurface.w);
-    }
-    if (hasSSS) {
-        float3 sssEnv = (hasSplitSumIBL ? u_IrradianceMap.Sample(u_EnvironmentSampler, RotateEnvironmentDirection(N)).rgb : u_SunLight.AmbientColor.rgb);
-        float3 sssAmbient = sssEnv * albedo.rgb * u_Subsurface.rgb * sssGain * 0.5 * (1.0 - metallic);
-        diffuseAmbient += sssAmbient * max(u_LightReserved[0].y, 0.0) * diffuseAO;
-    }
-
-    // 10. Total Radiance Accumulation (Linear HDR Radiance)
-    float3 ambient = diffuseAmbient + specularAmbient;
-    float3 Lo = diffLo + specLo;
-    float3 diffuseTotal = clamp(diffuseAmbient + diffLo, 0.0, 65000.0);
-    float3 crispSpecEmissive = clamp(specularAmbient + specLo + emissive, 0.0, 65000.0);
-    float3 color = ambient + Lo + emissive;
-    float4 controlSSS = hasSSS ? float4(saturate(u_Subsurface.rgb), clamp(u_Subsurface.w, 0.01, 16.0)) : float4(0.0, 0.0, 0.0, 0.0);
-    // Preserve finite radiance when an intense, narrow lobe is stored in FP16.
-    color = clamp(color, 0.0, 65000.0);
-
-    float4 fogSample = float4(0.0, 0.0, 0.0, 1.0);
     float viewDepth = -mul(u_View, float4(input.WorldPos, 1.0)).z;
-    if ((surfaceType == 2 || surfaceType == 3) && u_FogParams.x > 0.0) {
-        float2 fogUV = input.PositionCS.xy * u_FogScreenSize.zw;
-        fogSample = ForwardFogAt(fogUV, viewDepth);
-    }
     const bool hasRefractionBackground = (surfaceType == 2 && u_Refraction.w > 0.5 && u_RefractionFrame.z > 0.5);
-    if (!hasRefractionBackground) {
-        if (surfaceType == 2) {
-            color = clamp(color * fogSample.a + fogSample.rgb, 0.0, 65000.0);
-        } else if (surfaceType == 3) {
-            color = clamp(color * fogSample.a, 0.0, 65000.0);
+
+    AxleSurfaceLightingInput lightInput;
+    lightInput.WorldPos = input.WorldPos;
+    lightInput.PositionCS = input.PositionCS;
+    lightInput.Normal = N;
+    lightInput.ViewDir = V;
+    lightInput.Tangent = tangent;
+    lightInput.Bitangent = bitangent;
+    lightInput.SpecularToggle = u_MaterialSurface.z;
+    lightInput.EnvToggle = u_MaterialSurface.w;
+    lightInput.ShadowDepth = ddgiCapture ? dot(u_DDGICaptureShadowDepth, float4(input.WorldPos, 1.0)) : viewDepth;
+    lightInput.FogViewDepth = viewDepth;
+    lightInput.Alpha = albedo.a;
+    lightInput.SubsurfaceObjectKey = u_MaterialReserved[2].w;
+    lightInput.IsOpaqueSurface = (surfaceType < 2);
+    lightInput.IsTransparent = (surfaceType == 2);
+    lightInput.IsAdditive = (surfaceType == 3);
+    lightInput.ApplyForwardFog = (surfaceType == 2 || surfaceType == 3);
+    lightInput.HasRefractionBackdrop = hasRefractionBackground;
+    lightInput.LegacyLuxThreshold = false;
+
+    ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
+
+    if (hasRefractionBackground) {
+        float3 color = eval.Color.rgb;
+        float4 fogSample = float4(0.0, 0.0, 0.0, 1.0);
+        if (u_FogParams.x > 0.0) {
+            fogSample = ForwardFogAt(input.PositionCS.xy * u_FogScreenSize.zw, viewDepth);
         }
-    }
-    
-    // 11. Tone Mapping & Color Polish (ACES Filmic Operator & Gamma Correction)
-    // If u_CameraPosition.w > 0.0 (HDR Post-Processing Mode): Output pure linear HDR radiance
-    // If u_CameraPosition.w <= 0.0 (Legacy SDR Fallback): Apply ACES Filmic & 2.2 Gamma
-    if (u_CameraPosition.w <= 0.0) {
-        // ACES Filmic (Narkowicz fit)
-        const float a = 2.51;
-        const float b = 0.03;
-        const float c = 2.43;
-        const float d = 0.59;
-        const float e = 0.14;
-        color = saturate((color * (a * color + b)) / (color * (c * color + d) + e));
-        color = pow(color, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-    }
-    
-    if (surfaceType == 2 && u_Refraction.w > 0.5 && u_RefractionFrame.z > 0.5) {
         float2 screenUV = input.PositionCS.xy / u_RefractionFrame.xy;
         float thickness = clamp(u_Refraction.z, 0.0, 100.0);
         float4 startClip = mul(u_ViewProjection, float4(input.WorldPos, 1.0));
@@ -1100,9 +560,10 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         }
         if (u_FogParams.x > 0.0) {
             color = clamp(color * fogSample.a + fogSample.rgb, 0.0, 65000.0);
+            eval.Color.rgb = color;
         }
     }
-    return MakeForwardSurfaceEval(float4(color, albedo.a), reflectionEnvironment, reflectionResponse, roughness, u_MaterialSurface.w, hasSSS ? diffuseTotal : 0.0, controlSSS, crispSpecEmissive);
+    return eval;
 }
 
 float4 PSMain(PSInput input) : SV_Target0 { return EvaluateForwardSurface(input).Color; }
