@@ -363,6 +363,7 @@ namespace Axle {
         m_LastDrawCallCount = 0;
         m_LastRenderedEntityCount = 0;
         m_LastStreamedTransformBytes = 0;
+        m_LastDrawBatchStats = {};
         m_Device = nullptr;
         m_Initialized = false;
     }
@@ -443,6 +444,10 @@ namespace Axle {
 
     const RHIBuffer& RHISceneRenderer::GetDisabledDDGIConstantBuffer() const {
         return m_DDGIPass->GetDisabledConstantBuffer();
+    }
+
+    const RHIBuffer& RHISceneRenderer::GetDefaultInstanceBuffer() const {
+        return m_ForwardOpaquePass->GetDefaultInstanceBuffer();
     }
 
     const RHITexture& RHISceneRenderer::GetDDGICaptureColor() const {

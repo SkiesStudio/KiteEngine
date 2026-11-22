@@ -188,4 +188,15 @@ namespace Axle {
     };
     static_assert(sizeof(RHICubemapPrefilterConstants) == 256, "RHICubemapPrefilterConstants must be 256 bytes aligned!");
 
+    inline constexpr uint32_t MaxInstancedBatchCount = 64;
+
+    // 256-byte CBV aligned batch transform buffer for built-in ForwardPBR / SurfaceNormal hardware instancing (b9).
+    struct alignas(256) RHIBatchInstanceConstants {
+        glm::mat4 Models[MaxInstancedBatchCount]{};
+        glm::uvec4 BatchInfo{ 0u, 0u, 0u, 0u }; // x: InstanceCount (0 = single-draw u_Model, >0 = u_InstanceModels[SV_InstanceID])
+        glm::vec4 Padding[15]{};
+    };
+    static_assert(sizeof(RHIBatchInstanceConstants) == 4352 && (sizeof(RHIBatchInstanceConstants) % 256) == 0,
+                  "RHIBatchInstanceConstants must be 4352 bytes (256-byte CBV aligned)!");
+
 } // namespace Axle

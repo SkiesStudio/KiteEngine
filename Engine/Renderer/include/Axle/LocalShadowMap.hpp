@@ -21,6 +21,8 @@ namespace Axle {
     // RH + zero-to-one projections, shared by native and GL shadow receivers.
     bool BuildLocalShadowFrame(const RenderWorld&,const glm::vec3& camera,
         const SceneRenderSettings&,LocalShadowFrame&,bool includePoints=true);
+    bool FrustumIntersectsBounds(const glm::mat4& viewProjectionZO,const glm::mat4& model,
+        const glm::vec3& minimum,const glm::vec3& maximum);
     bool ShadowIntersects(const glm::mat4& light,const glm::mat4& model,
         const glm::vec3& minimum,const glm::vec3& maximum);
 }

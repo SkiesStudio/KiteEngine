@@ -185,9 +185,18 @@ namespace Axle::Passes {
         }
         if (!m_SceneConstantBuffer.Init(RHIBufferDesc::Constant(
                 sizeof(RHISceneConstants), RHIMemoryLocation::HostUpload, "SceneConstantsBuffer")) ||
-            !m_LightBuffer.Init(device)) {
+            !m_LightBuffer.Init(device) ||
+            !m_DefaultInstanceBuffer.Init(RHIBufferDesc::Constant(
+                sizeof(RHIBatchInstanceConstants), RHIMemoryLocation::HostUpload, "DefaultBatchInstanceConstants"))) {
             Shutdown();
             return false;
+        }
+        {
+            const RHIBatchInstanceConstants defaultInstances{};
+            if (!m_DefaultInstanceBuffer.UpdateData(&defaultInstances, sizeof(defaultInstances))) {
+                Shutdown();
+                return false;
+            }
         }
 
         m_Initialized = true;
@@ -216,6 +225,7 @@ namespace Axle::Passes {
 
         m_BoundLocalAtlas = {};
         m_BoundCascadeAtlas = {};
+        m_DefaultInstanceBuffer.Shutdown();
         m_LightBuffer.Shutdown();
         m_SceneConstantBuffer.Shutdown();
         m_DefaultDescriptorSet = nullptr;
@@ -263,7 +273,7 @@ namespace Axle::Passes {
         rootConst.size = sizeof(RHIObjectPushConstants);
         rootConst.shaderStages = nri::StageBits::ALL;
 
-        nri::RootDescriptorDesc rootDescs[8]{};
+        nri::RootDescriptorDesc rootDescs[9]{};
         rootDescs[0].registerIndex = ConstantBufferContract::FrameConstantsRegister;
         rootDescs[0].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
         rootDescs[0].shaderStages = nri::StageBits::ALL;
@@ -288,6 +298,9 @@ namespace Axle::Passes {
         rootDescs[7].registerIndex = 8;
         rootDescs[7].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
         rootDescs[7].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        rootDescs[8].registerIndex = 9;
+        rootDescs[8].descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+        rootDescs[8].shaderStages = nri::StageBits::VERTEX_SHADER;
 
         nri::DescriptorRangeDesc ranges[2]{};
         ranges[0].baseRegisterIndex = 0;
@@ -355,7 +368,7 @@ namespace Axle::Passes {
         layoutDesc.rootConstants = &rootConst;
         layoutDesc.rootConstantNum = 1;
         layoutDesc.rootDescriptors = rootDescs;
-        layoutDesc.rootDescriptorNum = 8;
+        layoutDesc.rootDescriptorNum = 9;
         layoutDesc.rootSamplers = samplers;
         layoutDesc.rootSamplerNum = 4;
         layoutDesc.descriptorSets = descriptorSets;
@@ -783,6 +796,8 @@ namespace Axle::Passes {
         }
         auto& graph = *context.Graph;
         if (!fs.DeclareForwardPassReads(graph, "OpaqueAndSky") ||
+            !m_DrawListBuilder->DeclareOpaqueBatches(graph, "OpaqueAndSky", fs.DrawList) ||
+            !graph.DeclareRead("OpaqueAndSky", m_DefaultInstanceBuffer.GetCBV()) ||
             !graph.DeclareRead("OpaqueAndSky", m_ForwardFogFallbackDescriptorSet) ||
             !graph.DeclareRead("OpaqueAndSky", m_DisabledFogConstantBuffer.GetCBV()) ||
             !graph.DeclareRead("OpaqueAndSky", m_DefaultDescriptorSet)) {
@@ -880,6 +895,7 @@ namespace Axle::Passes {
         commands.SetRootDescriptor(5, m_Environment->GetReflectionProbeBuffer().GetCBV());
         commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
+        commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
 
         if (m_DescriptorPool.IsValid()) {
             m_DescriptorPool.Bind(commands.GetNative());
@@ -888,9 +904,6 @@ namespace Axle::Passes {
                 return RenderPassResult::Failed("OpaqueAndSky: default descriptor set bind failed");
             }
         }
-
-        std::sort(fs.DrawList.OpaqueQueue.begin(), fs.DrawList.OpaqueQueue.end(),
-            [](const DrawItem& a, const DrawItem& b) { return a.RenderQueue < b.RenderQueue; });
 
         const ForwardDrawBindState drawBindState{
             &m_PipelineLayout,
@@ -902,6 +915,7 @@ namespace Axle::Passes {
             m_Environment->GetReflectionProbeBuffer().GetCBV(),
             m_DisabledFogConstantBuffer.GetCBV(),
             fs.ActiveForwardDDGICBV,
+            m_DefaultInstanceBuffer.GetCBV(),
             m_ForwardOcclusionDescriptorSet,
             m_ForwardFogFallbackDescriptorSet};
 
@@ -911,12 +925,10 @@ namespace Axle::Passes {
         uint32_t& entityRef = fs.RenderedEntityCount ? *fs.RenderedEntityCount : localEntities;
         uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
 
-        for (const auto& item : fs.DrawList.OpaqueQueue) {
-            if (!m_DrawListBuilder->RenderDrawItem(commands, item, drawBindState, m_Recorder,
-                                                   drawRef, entityRef, byteRef)) {
-                m_Recorder.EndRendering();
-                return RenderPassResult::Failed("OpaqueAndSky: opaque draw recording failed");
-            }
+        if (!m_DrawListBuilder->RenderOpaqueBatches(commands, fs.DrawList, drawBindState, m_Recorder,
+                                                    drawRef, entityRef, byteRef)) {
+            m_Recorder.EndRendering();
+            return RenderPassResult::Failed("OpaqueAndSky: opaque draw recording failed");
         }
 
         const bool linearHdrOutput = context.Settings->EnableToneMapping || fs.CaptureLinearHdr;

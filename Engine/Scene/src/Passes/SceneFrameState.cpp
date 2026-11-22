@@ -87,7 +87,7 @@ namespace Axle::Passes {
         QueuesPrepareSucceeded = false;
 
         std::string buildDiag;
-        if (!DrawListBuilder->BuildQueues(*World, *Camera, SceneConstants, UseSSS,
+        if (!DrawListBuilder->BuildQueues(*World, *Camera, SceneConstants, UseSSS, UseDDGI,
                                           *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag)) {
             QueuesPrepareError = buildDiag;
             return false;
@@ -114,10 +114,24 @@ namespace Axle::Passes {
         }
         const auto prepareCtx = BuildDrawPrepareContext();
         std::string prepError;
-        if (!DrawListBuilder->PrepareQueueResources(graph, "OpaqueAndSky", DrawList.OpaqueQueue, false, prepareCtx, *ViewCtx, &prepError) ||
-            (AllowCaptureTransparent &&
-             !DrawListBuilder->PrepareQueueResources(graph, "Transparent", DrawList.TransparentQueue, CopyRefraction, prepareCtx, *ViewCtx, &prepError))) {
+        if (!DrawListBuilder->PrepareQueueResources(graph, "OpaqueAndSky", DrawList.OpaqueQueue, false, prepareCtx, *ViewCtx, &prepError)) {
             QueuesPrepareError = "material input preparation failed: " + (graph.GetError().empty() ? prepError : graph.GetError());
+            return false;
+        }
+        SceneDrawListBuilder::SortOpaqueQueue(DrawList);
+        if (!DrawListBuilder->PrepareOpaqueBatches(*ViewCtx, DrawList)) {
+            QueuesPrepareError = "instance batch preparation failed";
+            return false;
+        }
+        if (AllowCaptureTransparent) {
+            if (!DrawListBuilder->PrepareQueueResources(graph, "Transparent", DrawList.TransparentQueue, CopyRefraction, prepareCtx, *ViewCtx, &prepError)) {
+                QueuesPrepareError = "material input preparation failed: " + (graph.GetError().empty() ? prepError : graph.GetError());
+                return false;
+            }
+            SceneDrawListBuilder::SortTransparentQueue(DrawList);
+        }
+        if (!DrawListBuilder->FinalizeCulledMaterialRecords(DrawList, AllowCaptureTransparent, prepareCtx, *ViewCtx)) {
+            QueuesPrepareError = "culled material input finalization failed";
             return false;
         }
         QueuesPrepareSucceeded = true;
@@ -150,9 +164,9 @@ namespace Axle::Passes {
                                       DDGIGraphBindingInputs& outGraphBindings) {
         std::vector<DDGICaptureDraw> ddgiDraws;
         std::string ddgiDrawError;
-        if (!DrawListBuilder->BuildDDGICaptureDraws(DrawList.OpaqueQueue, BuildBuiltinBindContext(),
-                                                    ForwardPass->GetPipelineLayout(), ForwardPass->GetDescriptorPool(),
-                                                    ddgiDraws, &ddgiDrawError)) {
+        if (!DrawListBuilder->BuildDDGICaptureDraws(DrawList.OpaqueQueue, DrawList.DDGIOpaqueCulledQueue,
+                                                    BuildBuiltinBindContext(), ForwardPass->GetPipelineLayout(),
+                                                    ForwardPass->GetDescriptorPool(), ddgiDraws, &ddgiDrawError)) {
             return false;
         }
         RHISkyboxConstants skyboxBase{};
@@ -193,7 +207,8 @@ namespace Axle::Passes {
             EnvCoordinator->GetReflectionProbeBuffer().GetCBV(),
             activeProbeSRVs,
             hasSkyDraw,
-            SkyboxPass->GetSkyboxDescriptorSet()};
+            SkyboxPass->GetSkyboxDescriptorSet(),
+            ForwardPass->GetDefaultInstanceBuffer().GetCBV()};
 
         if (!ddgiPass.BuildPlan(*ViewCtx, *World, filteredPrev, DDGIHash, CurrentGIFrame, SceneConstants,
                                 hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, ViewTargets.get(),
@@ -216,7 +231,8 @@ namespace Axle::Passes {
             ForwardPass->GetDisabledFogConstantBuffer().GetCBV(),
             ForwardPass->GetDDGICaptureOcclusionSet(),
             ForwardPass->GetForwardFogFallbackDescriptorSet(),
-            SkyboxPass->GetSkyboxDescriptorSet()};
+            SkyboxPass->GetSkyboxDescriptorSet(),
+            ForwardPass->GetDefaultInstanceBuffer().GetCBV()};
 
         if (LastGIFrame) {
             LastGIFrame->IrradianceAvailable = true;

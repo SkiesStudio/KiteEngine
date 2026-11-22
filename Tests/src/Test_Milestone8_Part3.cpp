@@ -392,12 +392,17 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
     uint32_t drawCalls = sceneRenderer.GetDrawCallCount();
     uint32_t renderedEntities = sceneRenderer.GetRenderedEntityCount();
     uint64_t streamedBytes = sceneRenderer.GetStreamedTransformBytes();
+    const auto batchStats = sceneRenderer.GetLastDrawBatchStats();
 
     std::cout << "  -> Frame 1 Metrics: " << drawCalls << " Draw Calls, " << renderedEntities
-              << " Rendered Entities, " << streamedBytes << " Streamed Transform Bytes." << std::endl;
+              << " Rendered Entities (" << batchStats.CulledOpaqueCount << " culled, "
+              << batchStats.OpaqueInstancedDrawsSaved << " instanced draws saved), "
+              << streamedBytes << " Streamed Transform Bytes." << std::endl;
 
-    assert(renderedEntities >= 11);
-    assert(drawCalls >= 11);
+    assert(renderedEntities + batchStats.CulledOpaqueCount >= 11);
+    assert(renderedEntities >= 10);
+    assert(drawCalls >= 7);
+    assert(batchStats.OpaqueInstancedDrawsSaved >= 3);
     assert(streamedBytes >= renderedEntities * sizeof(Axle::RHI::RHIObjectPushConstants));
 
     // Render consecutive frames (Frames 2-5) to verify high-frequency push constant streaming without stalls

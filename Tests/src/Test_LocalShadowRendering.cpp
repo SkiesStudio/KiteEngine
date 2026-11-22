@@ -172,10 +172,23 @@ bool Native(RHIType backend) {
     size_t left=0,right=0;for(size_t i=0;i<seamOff.size();i+=4)if(int(seamOff[i])+seamOff[i+1]+seamOff[i+2]>int(seamOn[i])+seamOn[i+1]+seamOn[i+2]+30){if((i/4)%128<64)++left;else ++right;}
     std::cout<<"point seam darkened left="<<left<<" right="<<right<<"\n";CHECK(left>10&&right>10);
     CHECK(PPM("point-seam-off.ppm",seamOff)&&PPM("point-seam-on.ppm",seamOn));
-    // The default/sky sets plus 4096 material sets must fit the forward pool
-    // after adding the seventeenth texture binding. Keep raster work clipped.
-    settings.EnableShadows=false;world.Meshes.assign(4096,floor);
+    // Offscreen instances at vec3(10000) are frustum-culled by main-camera culling, while
+    // default/sky sets plus 4096 distinct material sets fit the forward pool after adding the
+    // seventeenth texture binding (sub-pixel in-frustum bounds keep raster work minimal).
+    settings.EnableShadows=false;
+    world.Meshes.assign(4096,floor);
     for(auto& instance:world.Meshes)instance.WorldTransform=glm::translate(glm::mat4(1),glm::vec3(10000));
+    CHECK(!render().empty()&&renderer.GetRenderedEntityCount()==0&&renderer.GetLastDrawBatchStats().CulledOpaqueCount==4096);
+    const glm::mat4 tinyInFrustum=glm::translate(glm::mat4(1),diagonal*4.0f)*glm::scale(glm::mat4(1),glm::vec3(1e-4f));
+    std::vector<std::shared_ptr<RHIMaterial>> distinctMaterials;distinctMaterials.reserve(4096);
+    for(size_t idx=0;idx<4096;++idx) {
+        auto mDesc=desc;mDesc.Roughness=0.05f+0.9f*(static_cast<float>(idx)/4095.0f);
+        auto distinctMat=std::make_shared<RHIMaterial>(mDesc);
+        distinctMaterials.push_back(distinctMat);
+        world.Meshes[idx].EntityID=static_cast<uint32_t>(1000+idx);
+        world.Meshes[idx].WorldTransform=tinyInFrustum;
+        world.Meshes[idx].Material.RHIMaterialAsset=distinctMat;
+    }
     CHECK(!render().empty()&&renderer.GetRenderedEntityCount()==4096);
     {
         // Recording alone must never publish cached contents. Exercise the

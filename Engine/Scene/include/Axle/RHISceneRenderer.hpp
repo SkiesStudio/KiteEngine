@@ -199,6 +199,15 @@ namespace Axle {
         // Performance & Telemetry metrics
         uint32_t GetDrawCallCount() const { return m_LastDrawCallCount; }
         uint32_t GetRenderedEntityCount() const { return m_LastRenderedEntityCount; }
+        struct DrawBatchStats {
+            uint32_t TotalOpaqueCandidates = 0;
+            uint32_t CulledOpaqueCount = 0;
+            uint32_t TotalTransparentCandidates = 0;
+            uint32_t CulledTransparentCount = 0;
+            uint32_t OpaqueBatchCount = 0;
+            uint32_t OpaqueInstancedDrawsSaved = 0;
+        };
+        const DrawBatchStats& GetLastDrawBatchStats() const { return m_LastDrawBatchStats; }
         struct GPUTimingPass {
             std::string Name;
             double Milliseconds = 0.0;
@@ -241,6 +250,7 @@ namespace Axle {
         nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const;
         const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const;
         const RHI::RHIBuffer& GetDisabledDDGIConstantBuffer() const;
+        const RHI::RHIBuffer& GetDefaultInstanceBuffer() const;
         const RHI::RHITexture& GetDDGICaptureColor() const;
         const RHI::RHITexture& GetDDGICaptureDepth() const;
         RHI::RHIMultiLightBuffer& GetLightBuffer();
@@ -568,6 +578,7 @@ namespace Axle {
         uint32_t m_LastDrawCallCount = 0;
         uint32_t m_LastRenderedEntityCount = 0;
         uint64_t m_LastStreamedTransformBytes = 0;
+        DrawBatchStats m_LastDrawBatchStats{};
 
         bool m_Initialized = false;
     };

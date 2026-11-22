@@ -45,6 +45,7 @@ namespace Axle::Passes {
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::DescriptorSet* DefaultDescriptorSet = nullptr;
         nri::Descriptor* SceneConstantCBV = nullptr;
+        nri::Descriptor* DefaultInstanceCBV = nullptr;
         uint32_t& DrawCallCount;
     };
 
@@ -120,6 +121,7 @@ namespace Axle::Passes {
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::DescriptorSet* DefaultDescriptorSet = nullptr;
         nri::Descriptor* SceneConstantCBV = nullptr;
+        nri::Descriptor* DefaultInstanceCBV = nullptr;
         uint32_t* DrawCallCount = nullptr;
         SceneFrameState* FrameState = nullptr;
     };
@@ -203,7 +205,8 @@ namespace Axle::Passes {
                                   const SceneDrawList& drawList,
                                   const SceneDrawListBuilder& builder,
                                   nri::DescriptorSet* defaultDescriptorSet,
-                                  nri::Descriptor* sceneConstantCBV) const;
+                                  nri::Descriptor* sceneConstantCBV,
+                                  nri::Descriptor* defaultInstanceCBV) const;
         bool RecordSurfaceNormal(RHI::RHICommandBuffer& commands,
                                  ViewContext& viewCtx,
                                  const SurfaceNormalRecordInputs& inputs,

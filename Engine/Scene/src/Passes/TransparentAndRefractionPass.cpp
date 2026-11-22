@@ -106,6 +106,9 @@ namespace Axle::Passes {
                 return RenderPassResult::Failed("Transparent: fallback fog declaration failed");
             }
         }
+        if (!graph.DeclareRead("Transparent", b.ForwardPass->GetDefaultInstanceBuffer().GetCBV())) {
+            return RenderPassResult::Failed("Transparent: default instance buffer declaration failed");
+        }
         return {};
     }
 
@@ -166,12 +169,10 @@ namespace Axle::Passes {
         commands.SetRootDescriptor(5, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV());
         commands.SetRootDescriptor(6, activeFogCBV);
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
+        commands.SetRootDescriptor(8, b.ForwardPass->GetDefaultInstanceBuffer().GetCBV());
 
         if (!fs.DrawList.TransparentQueue.empty()) {
-            std::sort(fs.DrawList.TransparentQueue.begin(), fs.DrawList.TransparentQueue.end(),
-                [](const DrawItem& a, const DrawItem& rhs) {
-                    return a.RenderQueue == rhs.RenderQueue ? a.DistanceSq > rhs.DistanceSq : a.RenderQueue < rhs.RenderQueue;
-                });
+            SceneDrawListBuilder::SortTransparentQueue(fs.DrawList);
             const ForwardDrawBindState drawBindState{
                 &b.ForwardPass->GetPipelineLayout(),
                 &b.ForwardPass->GetDescriptorPool(),
@@ -182,6 +183,7 @@ namespace Axle::Passes {
                 fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV(),
                 activeFogCBV,
                 fs.ActiveForwardDDGICBV,
+                b.ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
                 b.ForwardPass->GetForwardOcclusionDescriptorSet(),
                 activeFogSet};
 
@@ -191,12 +193,10 @@ namespace Axle::Passes {
             uint32_t& entityRef = fs.RenderedEntityCount ? *fs.RenderedEntityCount : localEntities;
             uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
 
-            for (const auto& item : fs.DrawList.TransparentQueue) {
-                if (!b.DrawListBuilder->RenderDrawItem(commands, item, drawBindState, m_Recorder,
-                                                       drawRef, entityRef, byteRef)) {
-                    m_Recorder.EndRendering();
-                    return RenderPassResult::Failed("Transparent: draw recording failed");
-                }
+            if (!b.DrawListBuilder->RenderTransparentQueue(commands, fs.DrawList, drawBindState, m_Recorder,
+                                                           drawRef, entityRef, byteRef)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("Transparent: draw recording failed");
             }
         }
 

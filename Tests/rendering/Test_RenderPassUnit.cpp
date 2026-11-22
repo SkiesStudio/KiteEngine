@@ -17,6 +17,8 @@
 #include "../../Engine/Scene/src/Passes/TransparentAndRefractionPass.hpp"
 #include "../../Engine/Scene/src/Passes/SkyboxAndResolvePass.hpp"
 #include <Axle/CustomMaterialProgram.hpp>
+#include <Axle/LocalShadowMap.hpp>
+#include <Axle/PerspectiveCamera.hpp>
 #include <filesystem>
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RenderPass.hpp>
@@ -432,6 +434,75 @@ bool RunRenderPassUnitTests() {
                      !captureCoordinator.IsAnySessionActive(),
                      "U11-B4: Uninitialized RHISceneRenderer capture stats and CaptureCoordinator session state are valid");
         (void)envCoordinator;
+    }
+
+    // U11-B5: Main-view frustum culling bounds & opaque/transparent queue sorting contracts.
+    {
+        static_assert(sizeof(RHIBatchInstanceConstants) == 4352 && (sizeof(RHIBatchInstanceConstants) % 256) == 0,
+                      "U11-B5 batch instance constant buffer must remain 256-byte aligned");
+
+        PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 50.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 5.0f));
+        const glm::mat4 vp = cam.GetViewProjectionMatrixZO();
+        const glm::vec3 bMin(-0.5f), bMax(0.5f);
+        RENDER_CHECK(FrustumIntersectsBounds(vp, glm::mat4(1.0f), bMin, bMax),
+                     "U11-B5: In-frustum box intersects view frustum");
+        RENDER_CHECK(!FrustumIntersectsBounds(vp, glm::translate(glm::mat4(1.0f), glm::vec3(20.0f, 0.0f, 0.0f)), bMin, bMax),
+                     "U11-B5: Off-screen right box is frustum-culled");
+        RENDER_CHECK(!FrustumIntersectsBounds(vp, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 20.0f)), bMin, bMax),
+                     "U11-B5: Box behind camera is frustum-culled");
+        RENDER_CHECK(!FrustumIntersectsBounds(vp, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -60.0f)), bMin, bMax),
+                     "U11-B5: Box beyond far plane is frustum-culled");
+        RENDER_CHECK(FrustumIntersectsBounds(vp, glm::translate(glm::mat4(1.0f), glm::vec3(200.0f, 0.0f, 0.0f)),
+                                             glm::vec3(1.0f), glm::vec3(-1.0f)),
+                     "U11-B5: Empty/inverted bounds stay conservative rather than falsely culled");
+
+        Passes::SceneDrawList sortList;
+        auto* psoA = reinterpret_cast<nri::Pipeline*>(0x1000);
+        auto* psoB = reinterpret_cast<nri::Pipeline*>(0x2000);
+        auto pushOpaque = [&](uint32_t id, int rq, nri::Pipeline* pso, uint32_t resIdx, float distSq) {
+            Passes::DrawItem item;
+            item.DiagnosticEntity = static_cast<entt::entity>(id);
+            item.RenderQueue = rq;
+            item.PreparedPipeline = pso;
+            item.DrawResourceIndex = resIdx;
+            item.DistanceSq = distSq;
+            sortList.OpaqueQueue.push_back(std::move(item));
+        };
+        pushOpaque(1, 2000, psoB, 1, 4.0f);
+        pushOpaque(2, 2000, psoA, 2, 1.0f);
+        pushOpaque(3, 2000, psoA, 0, 9.0f);
+        pushOpaque(4, 2000, psoA, 0, 2.0f);
+        pushOpaque(5, 2450, psoA, 0, 1.0f);
+        Passes::SceneDrawListBuilder::SortOpaqueQueue(sortList);
+        RENDER_CHECK(sortList.OpaqueQueue.size() == 5 &&
+                     static_cast<uint32_t>(sortList.OpaqueQueue[0].DiagnosticEntity) == 4 &&
+                     static_cast<uint32_t>(sortList.OpaqueQueue[1].DiagnosticEntity) == 3 &&
+                     static_cast<uint32_t>(sortList.OpaqueQueue[2].DiagnosticEntity) == 2 &&
+                     static_cast<uint32_t>(sortList.OpaqueQueue[3].DiagnosticEntity) == 1 &&
+                     static_cast<uint32_t>(sortList.OpaqueQueue[4].DiagnosticEntity) == 5,
+                     "U11-B5: SortOpaqueQueue groups by RenderQueue -> PSO -> Material -> Front-to-back distance");
+
+        auto pushTrans = [&](uint32_t id, int rq, nri::Pipeline* pso, float distSq) {
+            Passes::DrawItem item;
+            item.DiagnosticEntity = static_cast<entt::entity>(id);
+            item.RenderQueue = rq;
+            item.PreparedPipeline = pso;
+            item.DistanceSq = distSq;
+            sortList.TransparentQueue.push_back(std::move(item));
+        };
+        pushTrans(10, 3000, psoA, 2.0f);
+        pushTrans(11, 3000, psoB, 10.0f);
+        pushTrans(12, 3000, psoA, 6.0f);
+        pushTrans(13, 3100, psoA, 100.0f);
+        Passes::SceneDrawListBuilder::SortTransparentQueue(sortList);
+        RENDER_CHECK(sortList.TransparentQueue.size() == 4 &&
+                     static_cast<uint32_t>(sortList.TransparentQueue[0].DiagnosticEntity) == 11 &&
+                     static_cast<uint32_t>(sortList.TransparentQueue[1].DiagnosticEntity) == 12 &&
+                     static_cast<uint32_t>(sortList.TransparentQueue[2].DiagnosticEntity) == 10 &&
+                     static_cast<uint32_t>(sortList.TransparentQueue[3].DiagnosticEntity) == 13,
+                     "U11-B5: SortTransparentQueue preserves strict RenderQueue asc + back-to-front ordering");
     }
 
     std::cout << "  [RenderPass] Pass lifecycle and orchestration tests passed.\n";

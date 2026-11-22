@@ -63,6 +63,11 @@ cbuffer MaterialConstants : register(b3, space0) {
 };
 bool HasMaterialMap(uint slot) { return (u_MaterialFlags.x & (1u << slot)) != 0; }
 
+cbuffer BatchInstanceConstants : register(b9, space0) {
+    float4x4 u_InstanceModels[64];
+    uint4    u_BatchInfo; // x = instanceCount (0 = single-draw u_Model, >0 = instanced transform lookup)
+};
+
 // -----------------------------------------------------------------------------
 // Scene Uniform Buffer (Register b1, Space 0)
 // Size: 256 bytes (Hardware 256-byte CBV alignment)
@@ -286,19 +291,22 @@ struct PSInput {
 // =============================================================================
 // VERTEX SHADER ENTRY POINT
 // =============================================================================
-PSInput VSMain(VSInput input) {
+PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
     PSInput output;
-    float4 worldPos    = mul(u_Model, float4(input.Position, 1.0));
+    const float4x4 modelMatrix = (u_BatchInfo.x > 0u && instanceID < u_BatchInfo.x)
+        ? u_InstanceModels[instanceID]
+        : u_Model;
+    float4 worldPos    = mul(modelMatrix, float4(input.Position, 1.0));
     output.PositionCS  = mul(u_ViewProjection, worldPos);
     output.WorldPos    = worldPos.xyz;
     // Cofactors implement inverse-transpose without requiring a second matrix.
-    float3 a=mul((float3x3)u_Model,float3(1,0,0));
-    float3 b=mul((float3x3)u_Model,float3(0,1,0));
-    float3 c=mul((float3x3)u_Model,float3(0,0,1));
+    float3 a=mul((float3x3)modelMatrix,float3(1,0,0));
+    float3 b=mul((float3x3)modelMatrix,float3(0,1,0));
+    float3 c=mul((float3x3)modelMatrix,float3(0,0,1));
     float handedness=dot(a,cross(b,c))<0.0?-1.0:1.0;
     float3 transformedNormal=(cross(b,c)*input.Normal.x+cross(c,a)*input.Normal.y+cross(a,b)*input.Normal.z)*handedness;
     output.NormalWS=dot(transformedNormal,transformedNormal)>1e-12?normalize(transformedNormal):float3(0,1,0);
-    float3 transformedTangent=mul((float3x3)u_Model,input.Tangent.xyz);
+    float3 transformedTangent=mul((float3x3)modelMatrix,input.Tangent.xyz);
     output.TangentWS=float4(transformedTangent,input.Tangent.w*handedness);
     output.TexCoord    = input.TexCoord;
     output.VertexColor = input.Color;

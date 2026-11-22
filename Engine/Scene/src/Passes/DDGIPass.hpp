@@ -90,6 +90,7 @@ namespace Axle::Passes {
         std::span<nri::Descriptor* const> ActiveProbePrefilterSRVs{};
         bool HasSkybox = false;
         nri::DescriptorSet* SkyboxDescriptorSet = nullptr;
+        nri::Descriptor* DefaultInstanceCBV = nullptr;
     };
 
     struct DDGICaptureRecordInputs {
@@ -106,6 +107,7 @@ namespace Axle::Passes {
         nri::DescriptorSet* CaptureOcclusionSet = nullptr;
         nri::DescriptorSet* ForwardFogFallbackSet = nullptr;
         nri::DescriptorSet* SkyboxDescriptorSet = nullptr;
+        nri::Descriptor* DefaultInstanceCBV = nullptr;
     };
 
     struct DDGIFrameBinding {

@@ -67,10 +67,16 @@ bool BuildLocalShadowFrame(const RenderWorld& world,const glm::vec3& camera,cons
     }
     output=std::move(frame);return true;
 }
-bool ShadowIntersects(const glm::mat4& light,const glm::mat4& model,const glm::vec3& minimum,const glm::vec3& maximum) {
+bool FrustumIntersectsBounds(const glm::mat4& viewProjectionZO,const glm::mat4& model,const glm::vec3& minimum,const glm::vec3& maximum) {
+    if(!std::isfinite(minimum.x)||!std::isfinite(minimum.y)||!std::isfinite(minimum.z)||
+       !std::isfinite(maximum.x)||!std::isfinite(maximum.y)||!std::isfinite(maximum.z)||
+       minimum.x>maximum.x||minimum.y>maximum.y||minimum.z>maximum.z) {
+        return true; // Conservative for empty, inverted, or non-finite bounds.
+    }
+    const glm::mat4 clipM=viewProjectionZO*model;
     std::array<glm::vec4,8> clips;
     for(uint32_t i=0;i<8;++i) {
-        clips[i]=light*model*glm::vec4(i&1?maximum.x:minimum.x,i&2?maximum.y:minimum.y,i&4?maximum.z:minimum.z,1);
+        clips[i]=clipM*glm::vec4(i&1?maximum.x:minimum.x,i&2?maximum.y:minimum.y,i&4?maximum.z:minimum.z,1);
         for(int c=0;c<4;++c)if(!std::isfinite(clips[i][c]))return true; // Conservative for unknown/deformed bounds.
     }
     for(int plane=0;plane<6;++plane) {
@@ -80,5 +86,8 @@ bool ShadowIntersects(const glm::mat4& light,const glm::mat4& model,const glm::v
         if(outside)return false;
     }
     return true;
+}
+bool ShadowIntersects(const glm::mat4& light,const glm::mat4& model,const glm::vec3& minimum,const glm::vec3& maximum) {
+    return FrustumIntersectsBounds(light,model,minimum,maximum);
 }
 }

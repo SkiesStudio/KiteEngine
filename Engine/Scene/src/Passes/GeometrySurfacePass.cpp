@@ -255,10 +255,12 @@ namespace Axle::Passes {
                                                    const SceneDrawList& drawList,
                                                    const SceneDrawListBuilder& builder,
                                                    nri::DescriptorSet* defaultDescriptorSet,
-                                                   nri::Descriptor* sceneConstantCBV) const {
+                                                   nri::Descriptor* sceneConstantCBV,
+                                                   nri::Descriptor* defaultInstanceCBV) const {
         if (!defaultDescriptorSet || !sceneConstantCBV ||
             !graph.DeclareRead(passName, defaultDescriptorSet) ||
-            !graph.DeclareRead(passName, sceneConstantCBV)) {
+            !graph.DeclareRead(passName, sceneConstantCBV) ||
+            (defaultInstanceCBV && !graph.DeclareRead(passName, defaultInstanceCBV))) {
             return false;
         }
         for (const auto& item : drawList.OpaqueQueue) {
@@ -285,7 +287,7 @@ namespace Axle::Passes {
                 }
             }
         }
-        return true;
+        return SceneDrawListBuilder::DeclareOpaqueBatches(graph, passName, drawList);
     }
 
     bool GeometrySurfacePass::RecordSurfaceNormal(RHICommandBuffer& commands,
@@ -329,35 +331,41 @@ namespace Axle::Passes {
         commands.SetPipeline(normalPipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *m_ForwardPipelineLayout);
         commands.SetRootDescriptor(0, i.SceneConstantCBV);
+        if (i.DefaultInstanceCBV) {
+            commands.SetRootDescriptor(8, i.DefaultInstanceCBV);
+        }
         if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
             i.ForwardDescriptorPool->Bind(commands.GetNative());
         }
 
+        const nri::Format normalFormat = ToNRIFormat(i.OpaqueSceneNormal->GetFormat());
         auto& mutableCustomPool = const_cast<SceneDrawListBuilder*>(i.Builder)->GetCustomDescriptorPool();
-        for (const auto& item : i.DrawList->OpaqueQueue) {
-            if (!item.DepthWrite || !item.Mesh || !item.Mesh->IsValid()) continue;
+        nri::Pipeline* boundPipeline = normalPipeline;
+        nri::Descriptor* boundMatCBV = nullptr;
+        nri::DescriptorSet* boundMatSet = nullptr;
+        nri::Descriptor* boundInstanceCBV = i.DefaultInstanceCBV;
+        const RHIMeshView* boundMesh = nullptr;
+
+        auto drawSingleItem = [&](const DrawItem& item) -> bool {
+            if (!item.DepthWrite || !item.Mesh || !item.Mesh->IsValid()) return true;
             if (item.UseCustomShader && (!item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
                 viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
-                continue;
+                return true;
             }
             if (item.UseCustomShader && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
                 item.SurfaceType == SurfaceType::Opaque && item.DepthWrite) {
                 const auto* customRes = i.Builder->GetCustomDraw(item.DrawResourceIndex);
-                if (!customRes) continue;
+                if (!customRes) return true;
                 auto* customNormalPipeline = CreateCustomMaterialPipeline(
-                    *item.CustomGeneration, ToNRIFormat(i.OpaqueSceneNormal->GetFormat()),
+                    *item.CustomGeneration, normalFormat,
                     i.DepthFormat, i.SampleCount, item.SurfaceType, item.CullMode,
                     i.UseGTAO && item.DepthWrite, true, false, i.ReverseWinding);
-                if (!customNormalPipeline) {
-                    recorder.EndRendering();
-                    return false;
-                }
+                if (!customNormalPipeline) return false;
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *item.CustomGeneration->PipelineLayout);
                 mutableCustomPool.Bind(commands.GetNative());
                 for (size_t setIndex = 0; setIndex < customRes->Sets.size(); ++setIndex) {
                     if (item.CustomGeneration->LayoutDescription.DescriptorSets[setIndex].RegisterSpace != 4 &&
                         !recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customRes->Sets[setIndex], nri::BindPoint::GRAPHICS)) {
-                        recorder.EndRendering();
                         return false;
                     }
                 }
@@ -367,39 +375,116 @@ namespace Axle::Passes {
                 i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
 
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *m_ForwardPipelineLayout);
-                if (i.ForwardDescriptorPool) i.ForwardDescriptorPool->Bind(commands.GetNative());
+                if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
+                    i.ForwardDescriptorPool->Bind(commands.GetNative());
+                }
                 commands.SetRootDescriptor(0, i.SceneConstantCBV);
-                continue;
-            } else if (!item.UseCustomShader) {
+                if (i.DefaultInstanceCBV) {
+                    commands.SetRootDescriptor(8, i.DefaultInstanceCBV);
+                }
+                boundPipeline = nullptr;
+                boundMatCBV = nullptr;
+                boundMatSet = nullptr;
+                boundInstanceCBV = i.DefaultInstanceCBV;
+                boundMesh = nullptr;
+                return true;
+            }
+            if (!item.UseCustomShader) {
                 if (const auto* matRes = i.Builder->GetMaterialDraw(item.DrawResourceIndex)) {
                     auto* itemNormalPipeline = GetOrCreateSurfaceNormalPipeline(
-                        ToNRIFormat(i.OpaqueSceneNormal->GetFormat()), i.DepthFormat, i.UseGTAO, item.CullMode, i.ReverseWinding);
-                    if (!itemNormalPipeline) {
-                        recorder.EndRendering();
-                        return false;
+                        normalFormat, i.DepthFormat, i.UseGTAO, item.CullMode, i.ReverseWinding);
+                    if (!itemNormalPipeline) return false;
+                    if (boundPipeline != itemNormalPipeline) {
+                        commands.SetPipeline(itemNormalPipeline);
+                        boundPipeline = itemNormalPipeline;
                     }
+                    if (boundMatCBV != matRes->Constants.GetCBV()) {
+                        commands.SetRootDescriptor(2, matRes->Constants.GetCBV());
+                        boundMatCBV = matRes->Constants.GetCBV();
+                    }
+                    if (boundMatSet != matRes->Set) {
+                        if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) return false;
+                        boundMatSet = matRes->Set;
+                    }
+                } else if (i.DefaultDescriptorSet && boundMatSet != i.DefaultDescriptorSet) {
+                    if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+                    boundMatSet = i.DefaultDescriptorSet;
+                }
+            } else if (i.DefaultDescriptorSet && boundMatSet != i.DefaultDescriptorSet) {
+                if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+                boundMatSet = i.DefaultDescriptorSet;
+            }
+            if (boundInstanceCBV != i.DefaultInstanceCBV && i.DefaultInstanceCBV) {
+                commands.SetRootDescriptor(8, i.DefaultInstanceCBV);
+                boundInstanceCBV = i.DefaultInstanceCBV;
+            }
+            commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
+            if (boundMesh != item.Mesh.get()) {
+                item.Mesh->Bind(commands);
+                boundMesh = item.Mesh.get();
+            }
+            item.Mesh->Draw(commands);
+            i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+            return true;
+        };
+
+        if (!i.DrawList->OpaqueBatches.empty()) {
+            for (const auto& batch : i.DrawList->OpaqueBatches) {
+                if (batch.Count == 0) continue;
+                const auto& first = i.DrawList->OpaqueQueue[batch.StartIndex];
+                if (batch.Count == 1 || first.UseCustomShader || !batch.InstanceCB) {
+                    for (uint32_t offset = 0; offset < batch.Count; ++offset) {
+                        if (!drawSingleItem(i.DrawList->OpaqueQueue[batch.StartIndex + offset])) {
+                            recorder.EndRendering();
+                            return false;
+                        }
+                    }
+                    continue;
+                }
+                if (!first.DepthWrite || !first.Mesh || !first.Mesh->IsValid()) continue;
+                auto* itemNormalPipeline = GetOrCreateSurfaceNormalPipeline(
+                    normalFormat, i.DepthFormat, i.UseGTAO, first.CullMode, i.ReverseWinding);
+                if (!itemNormalPipeline) {
+                    recorder.EndRendering();
+                    return false;
+                }
+                if (boundPipeline != itemNormalPipeline) {
                     commands.SetPipeline(itemNormalPipeline);
-                    commands.SetRootDescriptor(2, matRes->Constants.GetCBV());
-                    if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
-                        recorder.EndRendering();
-                        return false;
+                    boundPipeline = itemNormalPipeline;
+                }
+                if (const auto* matRes = i.Builder->GetMaterialDraw(first.DrawResourceIndex)) {
+                    if (boundMatCBV != matRes->Constants.GetCBV()) {
+                        commands.SetRootDescriptor(2, matRes->Constants.GetCBV());
+                        boundMatCBV = matRes->Constants.GetCBV();
                     }
-                } else if (i.DefaultDescriptorSet) {
-                    if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                        recorder.EndRendering();
-                        return false;
+                    if (boundMatSet != matRes->Set) {
+                        if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
+                            recorder.EndRendering();
+                            return false;
+                        }
+                        boundMatSet = matRes->Set;
                     }
                 }
-            } else if (i.DefaultDescriptorSet) {
-                if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                nri::Descriptor* batchCBV = batch.InstanceCB->GetCBV();
+                if (boundInstanceCBV != batchCBV) {
+                    commands.SetRootDescriptor(8, batchCBV);
+                    boundInstanceCBV = batchCBV;
+                }
+                commands.SetRootConstants(0, &first.PushConsts, sizeof(first.PushConsts));
+                if (boundMesh != first.Mesh.get()) {
+                    first.Mesh->Bind(commands);
+                    boundMesh = first.Mesh.get();
+                }
+                first.Mesh->Draw(commands, batch.Count);
+                i.DrawCallCount += static_cast<uint32_t>(first.Mesh->GetSubmeshCount());
+            }
+        } else {
+            for (const auto& item : i.DrawList->OpaqueQueue) {
+                if (!drawSingleItem(item)) {
                     recorder.EndRendering();
                     return false;
                 }
             }
-            commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
-            item.Mesh->Bind(commands);
-            item.Mesh->Draw(commands);
-            i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
         }
         recorder.EndRendering();
         return true;
@@ -522,6 +607,10 @@ namespace Axle::Passes {
             if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
                 i.ForwardDescriptorPool->Bind(commands.GetNative());
             }
+            nri::Pipeline* boundPipeline = nullptr;
+            nri::Descriptor* boundMatCBV = nullptr;
+            nri::DescriptorSet* boundMatSet = nullptr;
+            const RHIMeshView* boundMesh = nullptr;
             for (const auto& item : i.DrawList->OpaqueQueue) {
                 if (!item.DepthWrite || !item.Mesh || !item.Mesh->IsValid()) continue;
                 auto* meshPipeline = GetOrCreateVelocityMeshPipeline(i.DepthFormat, item.CullMode, i.ReverseWinding);
@@ -529,19 +618,34 @@ namespace Axle::Passes {
                     recorder.EndRendering();
                     return false;
                 }
-                commands.SetPipeline(meshPipeline);
+                if (boundPipeline != meshPipeline) {
+                    commands.SetPipeline(meshPipeline);
+                    boundPipeline = meshPipeline;
+                }
                 const MaterialDrawResources* matRes = item.UseCustomShader ? nullptr : i.Builder->GetMaterialDraw(item.DrawResourceIndex);
                 if (matRes) {
-                    commands.SetRootDescriptor(1, matRes->Constants.GetCBV());
-                    if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
-                        recorder.EndRendering();
-                        return false;
+                    if (boundMatCBV != matRes->Constants.GetCBV()) {
+                        commands.SetRootDescriptor(1, matRes->Constants.GetCBV());
+                        boundMatCBV = matRes->Constants.GetCBV();
+                    }
+                    if (boundMatSet != matRes->Set) {
+                        if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) {
+                            recorder.EndRendering();
+                            return false;
+                        }
+                        boundMatSet = matRes->Set;
                     }
                 } else {
-                    commands.SetRootDescriptor(1, m_DefaultVelocityMaterialBuffer.GetCBV());
-                    if (i.DefaultDescriptorSet && !recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
-                        recorder.EndRendering();
-                        return false;
+                    if (boundMatCBV != m_DefaultVelocityMaterialBuffer.GetCBV()) {
+                        commands.SetRootDescriptor(1, m_DefaultVelocityMaterialBuffer.GetCBV());
+                        boundMatCBV = m_DefaultVelocityMaterialBuffer.GetCBV();
+                    }
+                    if (i.DefaultDescriptorSet && boundMatSet != i.DefaultDescriptorSet) {
+                        if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) {
+                            recorder.EndRendering();
+                            return false;
+                        }
+                        boundMatSet = i.DefaultDescriptorSet;
                     }
                 }
                 RHIVelocityObjectConstants objConsts{};
@@ -554,7 +658,10 @@ namespace Axle::Passes {
                     objConsts.PrevModel = glm::mat4(0.0f);
                 }
                 commands.SetRootConstants(0, &objConsts, sizeof(objConsts));
-                item.Mesh->Bind(commands);
+                if (boundMesh != item.Mesh.get()) {
+                    item.Mesh->Bind(commands);
+                    boundMesh = item.Mesh.get();
+                }
                 item.Mesh->Draw(commands);
                 i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
@@ -652,24 +759,47 @@ namespace Axle::Passes {
             i.ForwardDescriptorPool->Bind(commands.GetNative());
         }
 
+        nri::Pipeline* boundPipeline = nullptr;
+        nri::Descriptor* boundMatCBV = nullptr;
+        nri::DescriptorSet* boundMatSet = nullptr;
+        const RHIMeshView* boundMesh = nullptr;
         auto drawReactiveItem = [&](const DrawItem& item, bool defaultToTransparent) -> bool {
             if (!item.Mesh || !item.Mesh->IsValid()) return true;
             auto* meshPipeline = GetOrCreateReactiveMeshPipeline(i.DepthFormat, item.CullMode, i.ReverseWinding);
             if (!meshPipeline) return false;
-            commands.SetPipeline(meshPipeline);
+            if (boundPipeline != meshPipeline) {
+                commands.SetPipeline(meshPipeline);
+                boundPipeline = meshPipeline;
+            }
             const MaterialDrawResources* matRes = item.UseCustomShader ? nullptr : i.Builder->GetMaterialDraw(item.DrawResourceIndex);
             if (matRes) {
-                commands.SetRootDescriptor(1, matRes->Constants.GetCBV());
-                if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) return false;
+                if (boundMatCBV != matRes->Constants.GetCBV()) {
+                    commands.SetRootDescriptor(1, matRes->Constants.GetCBV());
+                    boundMatCBV = matRes->Constants.GetCBV();
+                }
+                if (boundMatSet != matRes->Set) {
+                    if (!recorder.BindDescriptor(0, matRes->Set, nri::BindPoint::GRAPHICS)) return false;
+                    boundMatSet = matRes->Set;
+                }
             } else {
-                commands.SetRootDescriptor(1, defaultToTransparent ? m_DefaultReactiveMaterialBuffer.GetCBV() : m_DefaultVelocityMaterialBuffer.GetCBV());
-                if (i.DefaultDescriptorSet && !recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+                nri::Descriptor* fallbackCBV = defaultToTransparent ? m_DefaultReactiveMaterialBuffer.GetCBV() : m_DefaultVelocityMaterialBuffer.GetCBV();
+                if (boundMatCBV != fallbackCBV) {
+                    commands.SetRootDescriptor(1, fallbackCBV);
+                    boundMatCBV = fallbackCBV;
+                }
+                if (i.DefaultDescriptorSet && boundMatSet != i.DefaultDescriptorSet) {
+                    if (!recorder.BindDescriptor(0, i.DefaultDescriptorSet, nri::BindPoint::GRAPHICS)) return false;
+                    boundMatSet = i.DefaultDescriptorSet;
+                }
             }
             RHIVelocityObjectConstants objConsts{};
             objConsts.CurrModel = item.PushConsts.Model;
             objConsts.PrevModel = item.PushConsts.Model;
             commands.SetRootConstants(0, &objConsts, sizeof(objConsts));
-            item.Mesh->Bind(commands);
+            if (boundMesh != item.Mesh.get()) {
+                item.Mesh->Bind(commands);
+                boundMesh = item.Mesh.get();
+            }
             item.Mesh->Draw(commands);
             i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             return true;
@@ -754,7 +884,8 @@ namespace Axle::Passes {
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
                 return PrepareSurfaceNormal(*context.Graph, device, f.SurfaceNormalPassName,
-                                            *f.DrawList, *f.Builder, f.DefaultDescriptorSet, f.SceneConstantCBV)
+                                            *f.DrawList, *f.Builder, f.DefaultDescriptorSet,
+                                            f.SceneConstantCBV, f.DefaultInstanceCBV)
                     ? RenderPassResult{}
                     : RenderPassResult::Failed("GeometrySurfacePass: SurfaceNormal prepare failed");
             case GeometrySurfaceMode::MotionVectors: {
@@ -803,7 +934,8 @@ namespace Axle::Passes {
                     { f.DrawList, f.Builder, f.OpaqueSceneNormal, f.OpaqueSceneDepth,
                       f.SceneDepthDSV, f.DepthFormat, f.SampleCount, f.Width, f.Height,
                       f.UseGTAO, f.ReverseWinding, f.SurfaceNormalPassName,
-                      f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SceneConstantCBV, drawRef },
+                      f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SceneConstantCBV,
+                      f.DefaultInstanceCBV, drawRef },
                     recorder);
                 break;
             case GeometrySurfaceMode::MotionVectors:

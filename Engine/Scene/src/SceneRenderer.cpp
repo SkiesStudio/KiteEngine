@@ -1,4 +1,6 @@
 #include <Axle/SceneRenderer.hpp>
+#include <Axle/LocalShadowMap.hpp>
+#include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/RenderCommand.hpp>
@@ -304,8 +306,14 @@ namespace Axle {
         }
 
         std::vector<const RenderMeshInstance*> opaque, transparent;
+        const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
         for(const auto& mesh:world.Meshes) {
             if(!mesh.GLMesh)continue;
+            if(mesh.NativeView && mesh.NativeView->IsValid() &&
+               !FrustumIntersectsBounds(frustumVP, mesh.WorldTransform,
+                                        mesh.NativeView->GetBoundingMin(), mesh.NativeView->GetBoundingMax())) {
+                continue;
+            }
             const auto material=mesh.Material.MaterialAsset;
             const auto surface=material?material->GetSurfaceType():SurfaceType::Opaque;
             (surface==SurfaceType::Transparent||surface==SurfaceType::Additive?transparent:opaque).push_back(&mesh);

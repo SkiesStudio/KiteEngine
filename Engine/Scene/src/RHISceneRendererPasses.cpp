@@ -318,8 +318,9 @@ namespace Axle {
         if (useDDGI) {
             ddgiHash = DDGIContract::ComputeStateHash(world, settings);
             prevDDGI = viewCtx.GetDDGIHistory();
-            if (prevDDGI.StateHash != ddgiHash || prevDDGI.ProbeCount != giFrame.ProbeCount)
+            if (prevDDGI.StateHash != ddgiHash || prevDDGI.ProbeCount != giFrame.ProbeCount) {
                 prevDDGI = {};
+            }
         }
         const bool ddgiResetSeed = useDDGI && !prevDDGI.Valid;
         const auto ddgiCaptureColorRes = useDDGI ? graph.Import("DDGICaptureColor", m_DDGIPass->GetCaptureColor().GetNative()) : output;
@@ -541,7 +542,8 @@ namespace Axle {
             useGTAO, reverseWinding, false, false, nullptr,
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
-            m_ForwardOpaquePass->GetSceneConstantBuffer().GetCBV(), &m_LastDrawCallCount, &fs
+            m_ForwardOpaquePass->GetSceneConstantBuffer().GetCBV(),
+            m_ForwardOpaquePass->GetDefaultInstanceBuffer().GetCBV(), &m_LastDrawCallCount, &fs
         });
 
         m_GTAOPass->SetFrameInputs({
@@ -578,7 +580,7 @@ namespace Axle {
             false, reverseWinding, false, false, nullptr,
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
-            nullptr, &m_LastDrawCallCount, &fs
+            nullptr, nullptr, &m_LastDrawCallCount, &fs
         });
 
         m_SubsurfaceScatteringPass->SetFrameInputs({
@@ -665,7 +667,7 @@ namespace Axle {
             false, reverseWinding, settings.EnableParticles, false, m_ParticleRenderer.get(),
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
-            nullptr, &m_LastDrawCallCount, &fs
+            nullptr, nullptr, &m_LastDrawCallCount, &fs
         });
 
         m_PostProcessPass->SetFrameInputs({
@@ -806,6 +808,13 @@ namespace Axle {
             }
         }
         m_ShadowPass->OnSubmitted();
+        m_LastDrawBatchStats = {
+            fs.DrawList.Stats.TotalOpaqueCandidates,
+            fs.DrawList.Stats.CulledOpaqueCount,
+            fs.DrawList.Stats.TotalTransparentCandidates,
+            fs.DrawList.Stats.CulledTransparentCount,
+            fs.DrawList.Stats.OpaqueBatchCount,
+            fs.DrawList.Stats.OpaqueInstancedDrawsSaved};
 
         if (m_CaptureCoordinator->GetPlanarSession().Active) {
             m_CaptureCoordinator->GetPlanarLastCompletion() = viewCtx.GetCompletion();

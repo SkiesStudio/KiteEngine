@@ -1,10 +1,13 @@
 #include "SceneDrawListBuilder.hpp"
 #include <Axle/Components.hpp>
 #include <Axle/Entity.hpp>
+#include <Axle/LocalShadowMap.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/ShaderSurface.hpp>
 #include <algorithm>
+#include <bit>
+#include <cstring>
 
 namespace Axle::Passes {
     using namespace RHI;
@@ -110,10 +113,214 @@ namespace Axle::Passes {
         }
     }
 
+    namespace {
+        struct MaterialDedupeKey {
+            uint64_t Generation = 0;
+            uint32_t TextureFlags = 0;
+            bool RefractionReady = false;
+            float SubsurfaceObjectKey = 0.0f;
+            glm::vec4 MaterialExtra{0.0f};
+            float ColorPrimaryAlpha = 1.0f;
+            float ParamsX = 1.0f;
+            std::array<uint64_t, static_cast<size_t>(RHITextureSlot::Count)> TextureHandles{};
+            std::array<std::string, static_cast<size_t>(RHITextureSlot::Count)> TexturePaths{};
+
+            bool operator==(const MaterialDedupeKey& o) const {
+                return Generation == o.Generation &&
+                       TextureFlags == o.TextureFlags &&
+                       RefractionReady == o.RefractionReady &&
+                       SubsurfaceObjectKey == o.SubsurfaceObjectKey &&
+                       std::memcmp(&MaterialExtra, &o.MaterialExtra, sizeof(MaterialExtra)) == 0 &&
+                       std::memcmp(&ColorPrimaryAlpha, &o.ColorPrimaryAlpha, sizeof(float)) == 0 &&
+                       std::memcmp(&ParamsX, &o.ParamsX, sizeof(float)) == 0 &&
+                       TextureHandles == o.TextureHandles &&
+                       TexturePaths == o.TexturePaths;
+            }
+        };
+
+        struct MaterialDedupeKeyHash {
+            size_t operator()(const MaterialDedupeKey& k) const {
+                uint64_t h = 1469598103934665603ull;
+                const auto mix = [&](uint64_t v) {
+                    h = (h ^ v) * 1099511628211ull;
+                };
+                mix(k.Generation);
+                mix(k.TextureFlags);
+                mix(k.RefractionReady ? 1ull : 0ull);
+                mix(std::bit_cast<uint32_t>(k.SubsurfaceObjectKey));
+                mix(std::bit_cast<uint32_t>(k.MaterialExtra.x));
+                mix(std::bit_cast<uint32_t>(k.MaterialExtra.y));
+                mix(std::bit_cast<uint32_t>(k.MaterialExtra.z));
+                mix(std::bit_cast<uint32_t>(k.MaterialExtra.w));
+                mix(std::bit_cast<uint32_t>(k.ColorPrimaryAlpha));
+                mix(std::bit_cast<uint32_t>(k.ParamsX));
+                for (const uint64_t handle : k.TextureHandles) mix(handle);
+                for (const auto& p : k.TexturePaths) {
+                    mix(std::hash<std::string>{}(p));
+                }
+                return static_cast<size_t>(h);
+            }
+        };
+
+        struct CachedBuiltinSlot {
+            uint32_t DrawResourceIndex = 0;
+            bool Fallback = false;
+            std::string Diagnostic;
+            std::array<std::shared_ptr<const RHITexture>, static_cast<size_t>(RHITextureSlot::Count)> Textures;
+            uint32_t FinalTextureFlags = 0;
+            uint64_t FinalizedGeneration = 0;
+        };
+
+        /// Resolves built-in PBR texture slots and finalizes surface generation identically for visible and culled items.
+        bool ResolveBuiltinTextureBindings(ResolvedSurface& surface,
+                                           MaterialTextureCache* materialTextures,
+                                           const CaptureFeedbackFilter& feedbackFilter,
+                                           std::array<std::shared_ptr<const RHITexture>, static_cast<size_t>(RHITextureSlot::Count)>& outTextures,
+                                           uint32_t& outEffectiveFlags) {
+            outEffectiveFlags = surface.TextureFlags;
+            for (uint32_t slot = 0; slot < static_cast<uint32_t>(RHITextureSlot::Count); ++slot) {
+                std::shared_ptr<const RHITexture> texture;
+                if (outEffectiveFlags & (1u << slot)) {
+                    const auto& binding = surface.Textures[slot];
+                    texture = binding.Native;
+                    if (!texture && materialTextures) {
+                        std::string diagnostic;
+                        texture = materialTextures->Get(binding.Path, slot == 0 || slot == 5, &diagnostic);
+                        if (!diagnostic.empty()) {
+                            surface.Fallback = true;
+                            surface.Diagnostic = std::move(diagnostic);
+                        }
+                    }
+                }
+                if (texture && feedbackFilter.IsFeedbackTexture(*texture)) texture.reset();
+                if (!texture) {
+                    outEffectiveFlags &= ~(1u << slot);
+                    texture = RHIMaterial::GetFallbackTexture(static_cast<RHITextureSlot>(slot));
+                }
+                if (!texture || !texture->GetSRV()) return false;
+                outTextures[slot] = std::move(texture);
+                surface.Textures[slot].Native = outTextures[slot];
+            }
+            return FinalizeSurfaceTextureBindings(surface, outTextures, outEffectiveFlags);
+        }
+
+        /// Resolves custom-shader texture requests and finalizes surface generation identically for visible and culled items.
+        bool ResolveCustomTextureRequests(ResolvedSurface& surface,
+                                          std::span<const TextureRequest> requests,
+                                          MaterialTextureCache* materialTextures,
+                                          const CaptureFeedbackFilter& feedbackFilter,
+                                          ViewContext& viewCtx,
+                                          std::vector<std::shared_ptr<const RHITexture>>& outTextures) {
+            outTextures.clear();
+            outTextures.reserve(requests.size());
+            for (const auto& request : requests) {
+                std::shared_ptr<const RHITexture> texture = request.Native;
+                if (!texture && materialTextures) {
+                    std::string diagnostic;
+                    texture = materialTextures->Get(request.ResolvedPath, request.Role == TextureRole::Color, &diagnostic);
+                    if (!diagnostic.empty()) {
+                        surface.Fallback = true;
+                        surface.Diagnostic = std::move(diagnostic);
+                    }
+                }
+                if (texture && feedbackFilter.IsFeedbackTexture(*texture)) {
+                    texture = texture->GetDesc().IsCubeMap
+                        ? RHIMaterial::GetDefaultPrefilterCubemap()
+                        : RHIMaterial::GetDefaultBlackTexture();
+                    viewCtx.Diagnostics().AddFallback("capture_feedback_suppressed: dynamic cubemap material input");
+                }
+                if (!texture) {
+                    texture = request.Role == TextureRole::TangentNormal
+                        ? RHIMaterial::GetDefaultFlatNormalTexture()
+                        : RHIMaterial::GetDefaultWhiteTexture();
+                }
+                if (!texture || !texture->GetSRV()) return false;
+                outTextures.push_back(std::move(texture));
+            }
+            return FinalizeSurfaceTextureBindings(surface, outTextures, surface.TextureFlags);
+        }
+
+        MaterialDedupeKey MakeMaterialDedupeKey(const DrawItem& item, bool refractionReady) {
+            MaterialDedupeKey key;
+            key.Generation = item.Surface.Generation;
+            key.TextureFlags = item.Surface.TextureFlags;
+            key.RefractionReady = refractionReady;
+            key.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
+            key.MaterialExtra = item.PushConsts.MaterialExtra;
+            key.ColorPrimaryAlpha = item.PushConsts.ColorPrimary.a;
+            key.ParamsX = item.PushConsts.Params.x;
+            for (size_t s = 0; s < key.TextureHandles.size(); ++s) {
+                const auto& binding = item.Surface.Textures[s];
+                if ((item.Surface.TextureFlags & (1u << s)) != 0u) {
+                    if (binding.Native) {
+                        const auto h = binding.Native->GetHandle();
+                        key.TextureHandles[s] = (static_cast<uint64_t>(h.Slot) << 32) | h.Generation;
+                    }
+                    key.TexturePaths[s] = binding.Path;
+                }
+            }
+            return key;
+        }
+
+        bool CanShareInstanceBatch(const DrawItem& a, const DrawItem& b, uint32_t currentCount) {
+            if (currentCount >= MaxInstancedBatchCount) return false;
+            if (a.UseCustomShader || b.UseCustomShader) return false;
+            if (!a.PreparedPipeline || a.PreparedPipeline != b.PreparedPipeline) return false;
+            if (a.DrawResourceIndex != b.DrawResourceIndex) return false;
+            if (a.RenderQueue != b.RenderQueue || a.SurfaceType != b.SurfaceType ||
+                a.CullMode != b.CullMode || a.DepthWrite != b.DepthWrite) {
+                return false;
+            }
+            if (a.SubsurfaceObjectKey != 0.0f || b.SubsurfaceObjectKey != 0.0f) return false;
+            if (!a.Mesh || !b.Mesh ||
+                a.Mesh->GetVertexHandle() != b.Mesh->GetVertexHandle() ||
+                a.Mesh->GetIndexHandle() != b.Mesh->GetIndexHandle()) {
+                return false;
+            }
+            return std::memcmp(&a.PushConsts.ColorPrimary, &b.PushConsts.ColorPrimary, sizeof(glm::vec4)) == 0 &&
+                   std::memcmp(&a.PushConsts.ColorSecondary, &b.PushConsts.ColorSecondary, sizeof(glm::vec4)) == 0 &&
+                   std::memcmp(&a.PushConsts.Params, &b.PushConsts.Params, sizeof(glm::vec4)) == 0 &&
+                   std::memcmp(&a.PushConsts.MaterialExtra, &b.PushConsts.MaterialExtra, sizeof(glm::vec4)) == 0;
+        }
+
+        struct ForwardBindTracker {
+            const RHIPipelineLayout* Layout = nullptr;
+            nri::Pipeline* Pipeline = nullptr;
+            nri::Descriptor* MaterialCBV = nullptr;
+            nri::DescriptorSet* MaterialSet = nullptr;
+            nri::Descriptor* InstanceCBV = nullptr;
+            const RHIMeshView* Mesh = nullptr;
+            bool OcclusionAndFogBound = false;
+
+            void BindForwardLayoutAndGlobals(RHICommandBuffer& commands, const ForwardDrawBindState& state) {
+                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *state.ForwardPipelineLayout);
+                state.ForwardDescriptorPool->Bind(commands.GetNative());
+                commands.SetRootDescriptor(0, state.SceneCBV);
+                commands.SetRootDescriptor(1, state.LightCBV);
+                commands.SetRootDescriptor(3, state.CascadeShadowCBV);
+                commands.SetRootDescriptor(4, state.LocalShadowCBV);
+                commands.SetRootDescriptor(5, state.ReflectionProbeCBV);
+                commands.SetRootDescriptor(6, state.ActiveForwardFogCBV);
+                commands.SetRootDescriptor(7, state.ActiveForwardDDGICBV);
+                if (state.DefaultInstanceCBV) {
+                    commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
+                }
+                Layout = state.ForwardPipelineLayout;
+                Pipeline = nullptr;
+                MaterialCBV = nullptr;
+                MaterialSet = nullptr;
+                InstanceCBV = state.DefaultInstanceCBV;
+                Mesh = nullptr;
+                OcclusionAndFogBound = false;
+            }
+        };
+    } // namespace
+
     bool SceneDrawListBuilder::BuildQueues(const RenderWorld& world,
                                            const PerspectiveCamera& camera,
                                            const RHISceneConstants& sceneConstants,
                                            bool useSSS,
+                                           bool retainCulledForDDGI,
                                            CustomProgramCache& cache,
                                            const RHIDevice& device,
                                            ViewContext& viewCtx,
@@ -121,11 +328,16 @@ namespace Axle::Passes {
                                            std::string* outFailureDiagnostic) {
         outList.OpaqueQueue.clear();
         outList.TransparentQueue.clear();
+        outList.DDGIOpaqueCulledQueue.clear();
+        outList.CulledMaterialRecords.clear();
+        outList.OpaqueBatches.clear();
+        outList.Stats = {};
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
 
         std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> customFingerprints;
         const glm::vec3 camPos = camera.GetPosition();
+        const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
         uint32_t nextSubsurfaceKey = 0;
 
         for (const auto& meshInst : world.Meshes) {
@@ -219,10 +431,112 @@ namespace Axle::Passes {
             item.DepthWrite = item.Surface.DepthWrite;
             item.RenderQueue = item.Surface.RenderQueue;
 
-            if (item.SurfaceType == Axle::SurfaceType::Transparent || item.SurfaceType == Axle::SurfaceType::Additive) {
+            const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
+                                        item.SurfaceType == Axle::SurfaceType::Additive);
+            if (isTransparent) {
+                ++outList.Stats.TotalTransparentCandidates;
+            } else {
+                ++outList.Stats.TotalOpaqueCandidates;
+            }
+
+            if (!FrustumIntersectsBounds(frustumVP, worldMat, mesh->GetBoundingMin(), mesh->GetBoundingMax())) {
+                if (isTransparent) {
+                    ++outList.Stats.CulledTransparentCount;
+                } else {
+                    ++outList.Stats.CulledOpaqueCount;
+                }
+                if (!isTransparent && retainCulledForDDGI) {
+                    outList.CulledMaterialRecords.push_back({entityID, false, item.UseCustomShader, item.Surface, item.TextureRequests});
+                    outList.DDGIOpaqueCulledQueue.push_back(std::move(item));
+                } else {
+                    outList.CulledMaterialRecords.push_back({entityID, isTransparent, item.UseCustomShader, std::move(item.Surface), std::move(item.TextureRequests)});
+                }
+                continue;
+            }
+
+            if (isTransparent) {
                 outList.TransparentQueue.push_back(std::move(item));
             } else {
                 outList.OpaqueQueue.push_back(std::move(item));
+            }
+        }
+        return true;
+    }
+
+    void SceneDrawListBuilder::SortOpaqueQueue(SceneDrawList& list) {
+        std::sort(list.OpaqueQueue.begin(), list.OpaqueQueue.end(), [](const DrawItem& a, const DrawItem& b) {
+            if (a.RenderQueue != b.RenderQueue) return a.RenderQueue < b.RenderQueue;
+            if (a.UseCustomShader != b.UseCustomShader) return !a.UseCustomShader;
+            if (a.PreparedPipeline != b.PreparedPipeline) {
+                return reinterpret_cast<uintptr_t>(a.PreparedPipeline) < reinterpret_cast<uintptr_t>(b.PreparedPipeline);
+            }
+            if (a.UseCustomShader) {
+                const uint64_t aGen = a.CustomGeneration ? a.CustomGeneration->GenerationID : 0ull;
+                const uint64_t bGen = b.CustomGeneration ? b.CustomGeneration->GenerationID : 0ull;
+                if (aGen != bGen) return aGen < bGen;
+            }
+            if (a.DrawResourceIndex != b.DrawResourceIndex) return a.DrawResourceIndex < b.DrawResourceIndex;
+            const auto aVert = a.Mesh ? a.Mesh->GetVertexHandle().Slot : UINT32_MAX;
+            const auto bVert = b.Mesh ? b.Mesh->GetVertexHandle().Slot : UINT32_MAX;
+            if (aVert != bVert) return aVert < bVert;
+            const auto aIdx = a.Mesh ? a.Mesh->GetIndexHandle().Slot : UINT32_MAX;
+            const auto bIdx = b.Mesh ? b.Mesh->GetIndexHandle().Slot : UINT32_MAX;
+            if (aIdx != bIdx) return aIdx < bIdx;
+            if (a.DistanceSq != b.DistanceSq) return a.DistanceSq < b.DistanceSq;
+            return static_cast<uint32_t>(a.DiagnosticEntity) < static_cast<uint32_t>(b.DiagnosticEntity);
+        });
+    }
+
+    void SceneDrawListBuilder::SortTransparentQueue(SceneDrawList& list) {
+        std::sort(list.TransparentQueue.begin(), list.TransparentQueue.end(), [](const DrawItem& a, const DrawItem& b) {
+            if (a.RenderQueue != b.RenderQueue) return a.RenderQueue < b.RenderQueue;
+            if (a.DistanceSq != b.DistanceSq) return a.DistanceSq > b.DistanceSq;
+            if (a.UseCustomShader != b.UseCustomShader) return !a.UseCustomShader;
+            if (a.PreparedPipeline != b.PreparedPipeline) {
+                return reinterpret_cast<uintptr_t>(a.PreparedPipeline) < reinterpret_cast<uintptr_t>(b.PreparedPipeline);
+            }
+            if (a.DrawResourceIndex != b.DrawResourceIndex) return a.DrawResourceIndex < b.DrawResourceIndex;
+            return static_cast<uint32_t>(a.DiagnosticEntity) < static_cast<uint32_t>(b.DiagnosticEntity);
+        });
+    }
+
+    bool SceneDrawListBuilder::PrepareOpaqueBatches(ViewContext& viewCtx, SceneDrawList& list) {
+        list.OpaqueBatches.clear();
+        list.Stats.OpaqueBatchCount = 0;
+        list.Stats.OpaqueInstancedDrawsSaved = 0;
+        const size_t total = list.OpaqueQueue.size();
+        size_t i = 0;
+        uint32_t batchBufferSlot = 0;
+        while (i < total) {
+            const auto& first = list.OpaqueQueue[i];
+            size_t end = i + 1;
+            while (end < total && CanShareInstanceBatch(first, list.OpaqueQueue[end], static_cast<uint32_t>(end - i))) {
+                ++end;
+            }
+            const uint32_t count = static_cast<uint32_t>(end - i);
+            RHIBuffer* instanceCB = nullptr;
+            if (count > 1) {
+                instanceCB = viewCtx.PreparePassUniform("InstanceBatch_" + std::to_string(batchBufferSlot++), sizeof(RHIBatchInstanceConstants));
+                if (!instanceCB) return false;
+                RHIBatchInstanceConstants data{};
+                data.BatchInfo.x = count;
+                for (uint32_t inst = 0; inst < count; ++inst) {
+                    data.Models[inst] = list.OpaqueQueue[i + inst].PushConsts.Model;
+                }
+                if (!instanceCB->UpdateData(&data, sizeof(data))) return false;
+                list.Stats.OpaqueInstancedDrawsSaved += (count - 1u);
+            }
+            list.OpaqueBatches.push_back({static_cast<uint32_t>(i), count, instanceCB});
+            i = end;
+        }
+        list.Stats.OpaqueBatchCount = static_cast<uint32_t>(list.OpaqueBatches.size());
+        return true;
+    }
+
+    bool SceneDrawListBuilder::DeclareOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list) {
+        for (const auto& batch : list.OpaqueBatches) {
+            if (batch.InstanceCB && !graph.DeclareRead(passName, batch.InstanceCB->GetCBV())) {
+                return false;
             }
         }
         return true;
@@ -258,26 +572,13 @@ namespace Axle::Passes {
                                emissiveStrength > 1.0f);
 
         std::vector<nri::Descriptor*> srvs(kForwardTextureCount);
+        uint32_t effectiveFlags = materialData.Flags.x;
+        if (!ResolveBuiltinTextureBindings(surface, ctx.MaterialTextures, ctx.FeedbackFilter, resource.Textures, effectiveFlags)) {
+            return false;
+        }
+        materialData.Flags.x = effectiveFlags;
         for (uint32_t slot = 0; slot < static_cast<uint32_t>(RHITextureSlot::Count); ++slot) {
-            std::shared_ptr<const RHITexture> texture;
-            if (materialData.Flags.x & (1u << slot)) {
-                const auto& binding = surface.Textures[slot];
-                texture = binding.Native;
-                if (!texture) {
-                    std::string diagnostic;
-                    texture = ctx.MaterialTextures->Get(binding.Path, slot == 0 || slot == 5, &diagnostic);
-                    if (!diagnostic.empty()) { surface.Fallback = true; surface.Diagnostic = std::move(diagnostic); }
-                }
-            }
-            if (texture && ctx.FeedbackFilter.IsFeedbackTexture(*texture)) texture.reset();
-            if (!texture) {
-                materialData.Flags.x &= ~(1u << slot);
-                texture = RHIMaterial::GetFallbackTexture(static_cast<RHITextureSlot>(slot));
-            }
-            if (!texture || !texture->GetSRV()) return false;
-            resource.Textures[slot] = texture;
-            surface.Textures[slot].Native = texture;
-            srvs[slot < 6 ? slot : slot + 3] = texture->GetSRV();
+            srvs[slot < 6 ? slot : slot + 3] = resource.Textures[slot]->GetSRV();
         }
         srvs[6] = ctx.IrradianceSRV;
         srvs[7] = ctx.PrefilterSRV;
@@ -288,7 +589,6 @@ namespace Axle::Passes {
         srvs[16] = ctx.LocalShadowSRV;
         materialData.RefractionFrame = glm::vec4(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
                                                  refractionReady ? 1.0f : 0.0f, 0.0f);
-        if (!FinalizeSurfaceTextureBindings(surface, resource.Textures, materialData.Flags.x)) return false;
         if (!ctx.ForwardDescriptorPool->UpdateTextureRange(resource.Set, 0, 0, srvs)) return false;
         if (!resource.Constants.UpdateData(&materialData, sizeof(materialData))) return false;
         return true;
@@ -322,6 +622,7 @@ namespace Axle::Passes {
 
         const bool reflectionMRT = ctx.UseSSR || ctx.UsePlanarResolve;
         const bool transparent = (passName == "Transparent");
+        std::unordered_map<MaterialDedupeKey, CachedBuiltinSlot, MaterialDedupeKeyHash> builtinCache;
 
         for (auto& item : queue) {
             if (!DeclareMesh(graph, *ctx.Device, passName, *item.Mesh)) {
@@ -368,26 +669,9 @@ namespace Axle::Passes {
                         }
                         if (!buffer.UpdateData(buffers[i].Bytes.data(), buffers[i].Bytes.size())) return false;
                     }
-                    for (const auto& request : item.TextureRequests) {
-                        std::shared_ptr<const RHITexture> texture = request.Native;
-                        if (!texture) {
-                            std::string diagnostic;
-                            texture = ctx.MaterialTextures->Get(request.ResolvedPath, request.Role == TextureRole::Color, &diagnostic);
-                            if (!diagnostic.empty()) { item.Surface.Fallback = true; item.Surface.Diagnostic = std::move(diagnostic); }
-                        }
-                        if (texture && ctx.FeedbackFilter.IsFeedbackTexture(*texture)) {
-                            texture = texture->GetDesc().IsCubeMap
-                                ? RHIMaterial::GetDefaultPrefilterCubemap()
-                                : RHIMaterial::GetDefaultBlackTexture();
-                            viewCtx.Diagnostics().AddFallback("capture_feedback_suppressed: dynamic cubemap material input");
-                        }
-                        if (!texture) {
-                            texture = request.Role == TextureRole::TangentNormal
-                                ? RHIMaterial::GetDefaultFlatNormalTexture()
-                                : RHIMaterial::GetDefaultWhiteTexture();
-                        }
-                        if (!texture || !texture->GetSRV()) return false;
-                        resource.Textures.push_back(std::move(texture));
+                    if (!ResolveCustomTextureRequests(item.Surface, item.TextureRequests, ctx.MaterialTextures,
+                                                      ctx.FeedbackFilter, viewCtx, resource.Textures)) {
+                        return false;
                     }
 
                     for (size_t setIndex = 0; setIndex < generation.LayoutDescription.DescriptorSets.size(); ++setIndex) {
@@ -467,7 +751,6 @@ namespace Axle::Passes {
                             if (!m_CustomDescriptorPool.UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor)) return false;
                         }
                     }
-                    if (!FinalizeSurfaceTextureBindings(item.Surface, resource.Textures, item.Surface.TextureFlags)) return false;
                     item.PreparedPipeline = pipeline;
                     item.PipelineLease = ctx.Device->GetResources().AcquireNative(pipeline);
                     for (const auto& buffer : resource.ConstantBuffers) {
@@ -520,6 +803,27 @@ namespace Axle::Passes {
                 if (outError) *outError = "built-in pipeline creation failed";
                 return false;
             }
+            const MaterialDedupeKey dedupeKey = MakeMaterialDedupeKey(item, refractionReady);
+            if (const auto cached = builtinCache.find(dedupeKey); cached != builtinCache.end()) {
+                item.DrawResourceIndex = cached->second.DrawResourceIndex;
+                for (size_t slot = 0; slot < cached->second.Textures.size(); ++slot) {
+                    item.Surface.Textures[slot].Native = cached->second.Textures[slot];
+                }
+                item.Surface.TextureFlags = cached->second.FinalTextureFlags;
+                item.Surface.Generation = cached->second.FinalizedGeneration;
+                if (cached->second.Fallback && item.Surface.Diagnostic.empty()) {
+                    item.Surface.Fallback = true;
+                    item.Surface.Diagnostic = cached->second.Diagnostic;
+                }
+                item.PreparedPipeline = needed;
+                item.PipelineLease = ctx.Device->GetResources().AcquireNative(needed);
+                if (!item.PipelineLease.IsLive()) {
+                    if (outError) *outError = "pipeline lease expired";
+                    return false;
+                }
+                continue;
+            }
+
             if (m_MaterialDrawCursor == m_MaterialDraws.size()) {
                 auto resource = std::make_unique<MaterialDrawResources>();
                 if (!resource->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "MaterialConstants"))) {
@@ -548,48 +852,81 @@ namespace Axle::Passes {
                 if (outError) *outError = graph.GetError();
                 return false;
             }
+            builtinCache.emplace(dedupeKey, CachedBuiltinSlot{
+                item.DrawResourceIndex, item.Surface.Fallback, item.Surface.Diagnostic,
+                resource.Textures, item.Surface.TextureFlags, item.Surface.Generation});
+        }
+        return true;
+    }
+
+    bool SceneDrawListBuilder::FinalizeCulledMaterialRecords(SceneDrawList& list,
+                                                           bool includeTransparent,
+                                                           const SceneDrawPrepareContext& ctx,
+                                                           ViewContext& viewCtx) const {
+        if (!ctx.MaterialTextures) return false;
+        std::array<std::shared_ptr<const RHITexture>, static_cast<size_t>(RHITextureSlot::Count)> builtinTextures;
+        std::vector<std::shared_ptr<const RHITexture>> customTextures;
+        for (auto& culled : list.CulledMaterialRecords) {
+            if (culled.Transparent && !includeTransparent) continue;
+            if (culled.UseCustomShader) {
+                if (!ResolveCustomTextureRequests(culled.Surface, culled.TextureRequests, ctx.MaterialTextures,
+                                                  ctx.FeedbackFilter, viewCtx, customTextures)) {
+                    return false;
+                }
+            } else {
+                uint32_t effectiveFlags = culled.Surface.TextureFlags;
+                if (!ResolveBuiltinTextureBindings(culled.Surface, ctx.MaterialTextures, ctx.FeedbackFilter,
+                                                   builtinTextures, effectiveFlags)) {
+                    return false;
+                }
+            }
         }
         return true;
     }
 
     bool SceneDrawListBuilder::BuildDDGICaptureDraws(std::span<DrawItem> opaqueQueue,
+                                                     std::span<DrawItem> culledOpaqueQueue,
                                                      const BuiltinMaterialBindContext& ctx,
                                                      const RHIPipelineLayout& forwardLayout,
                                                      RHIDescriptorPool& forwardPool,
                                                      std::vector<DDGICaptureDraw>& outDraws,
                                                      std::string* outError) {
         outDraws.clear();
-        outDraws.reserve(opaqueQueue.size());
+        outDraws.reserve(opaqueQueue.size() + culledOpaqueQueue.size());
         size_t captureCustomDrawIdx = 0;
-        for (auto& item : opaqueQueue) {
-            DDGICaptureDraw draw{};
-            draw.Mesh = item.Mesh.get();
-            std::memcpy(draw.PushConstants.data(), &item.PushConsts, sizeof(RHIObjectPushConstants));
-            if (!item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
-                const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
-                draw.MaterialCBV = res.Constants.GetCBV();
-                draw.MaterialSet = res.Set;
-            } else {
-                if (captureCustomDrawIdx == m_DDGICaptureDraws.size()) {
-                    auto res = std::make_unique<MaterialDrawResources>();
-                    if (!res->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "DDGICaptureMaterial")) ||
-                        !(res->Set = forwardPool.AllocateDescriptorSet(forwardLayout, 0))) {
-                        if (outError) *outError = "DDGICapture material allocation failed";
+        auto appendDraws = [&](std::span<DrawItem> source, bool allowPreparedMaterial) -> bool {
+            for (auto& item : source) {
+                if (!item.Mesh || !item.Mesh->IsValid()) continue;
+                DDGICaptureDraw draw{};
+                draw.Mesh = item.Mesh.get();
+                std::memcpy(draw.PushConstants.data(), &item.PushConsts, sizeof(RHIObjectPushConstants));
+                if (allowPreparedMaterial && !item.UseCustomShader && item.DrawResourceIndex < m_MaterialDraws.size()) {
+                    const auto& res = *m_MaterialDraws[item.DrawResourceIndex];
+                    draw.MaterialCBV = res.Constants.GetCBV();
+                    draw.MaterialSet = res.Set;
+                } else {
+                    if (captureCustomDrawIdx == m_DDGICaptureDraws.size()) {
+                        auto res = std::make_unique<MaterialDrawResources>();
+                        if (!res->Constants.Init(RHIBufferDesc::Constant(sizeof(RHIMaterialConstants), RHIMemoryLocation::HostUpload, "DDGICaptureMaterial")) ||
+                            !(res->Set = forwardPool.AllocateDescriptorSet(forwardLayout, 0))) {
+                            if (outError) *outError = "DDGICapture material allocation failed";
+                            return false;
+                        }
+                        m_DDGICaptureDraws.push_back(std::move(res));
+                    }
+                    auto& capRes = *m_DDGICaptureDraws[captureCustomDrawIdx++];
+                    if (!PopulateBuiltinMaterialResource(item.Surface, capRes, false, ctx)) {
+                        if (outError) *outError = "DDGICapture material binding preparation failed";
                         return false;
                     }
-                    m_DDGICaptureDraws.push_back(std::move(res));
+                    draw.MaterialCBV = capRes.Constants.GetCBV();
+                    draw.MaterialSet = capRes.Set;
                 }
-                auto& capRes = *m_DDGICaptureDraws[captureCustomDrawIdx++];
-                if (!PopulateBuiltinMaterialResource(item.Surface, capRes, false, ctx)) {
-                    if (outError) *outError = "DDGICapture material binding preparation failed";
-                    return false;
-                }
-                draw.MaterialCBV = capRes.Constants.GetCBV();
-                draw.MaterialSet = capRes.Set;
+                outDraws.push_back(draw);
             }
-            outDraws.push_back(draw);
-        }
-        return true;
+            return true;
+        };
+        return appendDraws(opaqueQueue, true) && appendDraws(culledOpaqueQueue, false);
     }
 
     bool SceneDrawListBuilder::RenderDrawItem(RHICommandBuffer& commands,
@@ -620,6 +957,9 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(5, state.ReflectionProbeCBV);
             commands.SetRootDescriptor(6, state.ActiveForwardFogCBV);
             commands.SetRootDescriptor(7, state.ActiveForwardDDGICBV);
+            if (state.DefaultInstanceCBV) {
+                commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
+            }
         } else {
             const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
             commands.SetPipeline(item.PreparedPipeline);
@@ -629,6 +969,9 @@ namespace Axle::Passes {
                 !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
                 return false;
             }
+            if (state.DefaultInstanceCBV) {
+                commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
+            }
             commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
             ioStreamedTransformBytes += sizeof(item.PushConsts);
             item.Mesh->Bind(commands);
@@ -637,6 +980,185 @@ namespace Axle::Passes {
         if (!commands.IsRecording()) return false;
         ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
         ++ioRenderedEntityCount;
+        return true;
+    }
+
+    bool SceneDrawListBuilder::RenderOpaqueBatches(RHICommandBuffer& commands,
+                                                   const SceneDrawList& list,
+                                                   const ForwardDrawBindState& state,
+                                                   PassRecorder& recorder,
+                                                   uint32_t& ioDrawCallCount,
+                                                   uint32_t& ioRenderedEntityCount,
+                                                   uint64_t& ioStreamedTransformBytes) const {
+        ForwardBindTracker tracker;
+        tracker.Layout = state.ForwardPipelineLayout;
+        tracker.InstanceCBV = state.DefaultInstanceCBV;
+
+        auto drawBuiltinItemOrBatch = [&](const DrawItem& item, uint32_t instanceCount, RHIBuffer* instanceCB) -> bool {
+            if (tracker.Layout != state.ForwardPipelineLayout) {
+                tracker.BindForwardLayoutAndGlobals(commands, state);
+            }
+            if (!tracker.OcclusionAndFogBound) {
+                if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
+                    !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
+                    return false;
+                }
+                tracker.OcclusionAndFogBound = true;
+            }
+            const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
+            if (tracker.Pipeline != item.PreparedPipeline) {
+                commands.SetPipeline(item.PreparedPipeline);
+                tracker.Pipeline = item.PreparedPipeline;
+            }
+            if (tracker.MaterialCBV != resource.Constants.GetCBV()) {
+                commands.SetRootDescriptor(2, resource.Constants.GetCBV());
+                tracker.MaterialCBV = resource.Constants.GetCBV();
+            }
+            if (tracker.MaterialSet != resource.Set) {
+                if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS)) return false;
+                tracker.MaterialSet = resource.Set;
+            }
+            nri::Descriptor* desiredInstanceCBV = instanceCB ? instanceCB->GetCBV() : state.DefaultInstanceCBV;
+            if (tracker.InstanceCBV != desiredInstanceCBV && desiredInstanceCBV) {
+                commands.SetRootDescriptor(8, desiredInstanceCBV);
+                tracker.InstanceCBV = desiredInstanceCBV;
+            }
+            commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
+            ioStreamedTransformBytes += instanceCB
+                ? (sizeof(item.PushConsts) + sizeof(RHIBatchInstanceConstants))
+                : sizeof(item.PushConsts);
+            if (tracker.Mesh != item.Mesh.get()) {
+                item.Mesh->Bind(commands);
+                tracker.Mesh = item.Mesh.get();
+            }
+            item.Mesh->Draw(commands, instanceCount);
+            if (!commands.IsRecording()) return false;
+            ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+            ioRenderedEntityCount += instanceCount;
+            return true;
+        };
+
+        auto drawCustomItem = [&](const DrawItem& item) -> bool {
+            const auto& generation = *item.CustomGeneration;
+            const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
+            const_cast<RHIDescriptorPool&>(m_CustomDescriptorPool).Bind(commands.GetNative());
+            for (size_t i = 0; i < resource.Sets.size(); ++i) {
+                if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
+            }
+            commands.SetPipeline(item.PreparedPipeline);
+            item.Mesh->Bind(commands);
+            item.Mesh->Draw(commands);
+            if (!commands.IsRecording()) return false;
+            ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+            ++ioRenderedEntityCount;
+            tracker.Layout = generation.PipelineLayout.get();
+            tracker.Pipeline = nullptr;
+            tracker.MaterialCBV = nullptr;
+            tracker.MaterialSet = nullptr;
+            tracker.InstanceCBV = nullptr;
+            tracker.Mesh = nullptr;
+            tracker.OcclusionAndFogBound = false;
+            return true;
+        };
+
+        if (!list.OpaqueBatches.empty()) {
+            for (const auto& batch : list.OpaqueBatches) {
+                if (batch.Count == 0) continue;
+                const auto& first = list.OpaqueQueue[batch.StartIndex];
+                if (first.UseCustomShader) {
+                    for (uint32_t offset = 0; offset < batch.Count; ++offset) {
+                        if (!drawCustomItem(list.OpaqueQueue[batch.StartIndex + offset])) return false;
+                    }
+                    continue;
+                }
+                if (!drawBuiltinItemOrBatch(first, batch.Count, batch.InstanceCB)) return false;
+            }
+        } else {
+            for (const auto& item : list.OpaqueQueue) {
+                if (item.UseCustomShader) {
+                    if (!drawCustomItem(item)) return false;
+                } else {
+                    if (!drawBuiltinItemOrBatch(item, 1u, nullptr)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool SceneDrawListBuilder::RenderTransparentQueue(RHICommandBuffer& commands,
+                                                      const SceneDrawList& list,
+                                                      const ForwardDrawBindState& state,
+                                                      PassRecorder& recorder,
+                                                      uint32_t& ioDrawCallCount,
+                                                      uint32_t& ioRenderedEntityCount,
+                                                      uint64_t& ioStreamedTransformBytes) const {
+        ForwardBindTracker tracker;
+        tracker.Layout = state.ForwardPipelineLayout;
+        tracker.InstanceCBV = state.DefaultInstanceCBV;
+
+        for (const auto& item : list.TransparentQueue) {
+            if (item.UseCustomShader) {
+                const auto& generation = *item.CustomGeneration;
+                const auto& resource = *m_CustomDraws[item.DrawResourceIndex];
+                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
+                const_cast<RHIDescriptorPool&>(m_CustomDescriptorPool).Bind(commands.GetNative());
+                for (size_t i = 0; i < resource.Sets.size(); ++i) {
+                    if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
+                }
+                commands.SetPipeline(item.PreparedPipeline);
+                item.Mesh->Bind(commands);
+                item.Mesh->Draw(commands);
+                if (!commands.IsRecording()) return false;
+                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                ++ioRenderedEntityCount;
+                tracker.Layout = generation.PipelineLayout.get();
+                tracker.Pipeline = nullptr;
+                tracker.MaterialCBV = nullptr;
+                tracker.MaterialSet = nullptr;
+                tracker.InstanceCBV = nullptr;
+                tracker.Mesh = nullptr;
+                tracker.OcclusionAndFogBound = false;
+                continue;
+            }
+            if (tracker.Layout != state.ForwardPipelineLayout) {
+                tracker.BindForwardLayoutAndGlobals(commands, state);
+            }
+            if (!tracker.OcclusionAndFogBound) {
+                if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
+                    !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
+                    return false;
+                }
+                tracker.OcclusionAndFogBound = true;
+            }
+            const auto& resource = *m_MaterialDraws[item.DrawResourceIndex];
+            if (tracker.Pipeline != item.PreparedPipeline) {
+                commands.SetPipeline(item.PreparedPipeline);
+                tracker.Pipeline = item.PreparedPipeline;
+            }
+            if (tracker.MaterialCBV != resource.Constants.GetCBV()) {
+                commands.SetRootDescriptor(2, resource.Constants.GetCBV());
+                tracker.MaterialCBV = resource.Constants.GetCBV();
+            }
+            if (tracker.MaterialSet != resource.Set) {
+                if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS)) return false;
+                tracker.MaterialSet = resource.Set;
+            }
+            if (tracker.InstanceCBV != state.DefaultInstanceCBV && state.DefaultInstanceCBV) {
+                commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
+                tracker.InstanceCBV = state.DefaultInstanceCBV;
+            }
+            commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
+            ioStreamedTransformBytes += sizeof(item.PushConsts);
+            if (tracker.Mesh != item.Mesh.get()) {
+                item.Mesh->Bind(commands);
+                tracker.Mesh = item.Mesh.get();
+            }
+            item.Mesh->Draw(commands);
+            if (!commands.IsRecording()) return false;
+            ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+            ++ioRenderedEntityCount;
+        }
         return true;
     }
 
@@ -685,6 +1207,16 @@ namespace Axle::Passes {
         };
         collect(list.OpaqueQueue);
         if (includeTransparent) collect(list.TransparentQueue);
+        for (const auto& culled : list.CulledMaterialRecords) {
+            if (culled.Transparent && !includeTransparent) continue;
+            const auto entity = static_cast<uint32_t>(culled.DiagnosticEntity);
+            identities.emplace_back(entity, culled.Surface.Generation);
+            viewCtx.Diagnostics().AddMaterial(entity, culled.Surface);
+            if (culled.Surface.Fallback) {
+                viewCtx.Diagnostics().AddFallback(culled.Surface.Diagnostic);
+                m_MaterialDiagnostics[entity] = culled.Surface.Diagnostic;
+            }
+        }
         std::sort(identities.begin(), identities.end());
         uint64_t materialGeneration = 1469598103934665603ull;
         for (const auto& [entity, generation] : identities) {

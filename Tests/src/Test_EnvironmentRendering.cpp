@@ -944,6 +944,440 @@ bool RunU11B3CorePassLifecycleTests(RHIDevice& device) {
     return true;
 }
 
+bool RunU11B5CullingSortingInstancingTests(RHIDevice& device) {
+    RHITexture color;
+    RHITexture depth;
+    CHECK(color.Init(RHITextureDesc::RenderTarget2D(128, 128, RHITextureFormat::RGBA8_UNORM, "U11B5Color")));
+    CHECK(depth.Init(RHITextureDesc::DepthStencil2D(128, 128, RHITextureFormat::D32_FLOAT, "U11B5Depth")));
+
+    auto ReadPixels = [&](RHITexture& tex) {
+        const auto align = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
+        const uint32_t rowPitch = (128u * 4u + align.uploadBufferTextureRow - 1u) / align.uploadBufferTextureRow * align.uploadBufferTextureRow;
+        const uint32_t totalBytes = (rowPitch * 128u + align.uploadBufferTextureSlice - 1u) / align.uploadBufferTextureSlice * align.uploadBufferTextureSlice;
+        RHIBuffer staging;
+        RHICommandBuffer cmd;
+        RHIBufferDesc rbDesc{};
+        rbDesc.Size = totalBytes;
+        rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "U11B5Read";
+        if (!staging.Init(rbDesc) ||
+            !cmd.Init() || !cmd.Begin()) {
+            return std::vector<uint8_t>{};
+        }
+        nri::TextureDataLayoutDesc layout{};
+        layout.rowPitch = rowPitch;
+        layout.slicePitch = totalBytes;
+        nri::TextureRegionDesc region{};
+        region.width = 128;
+        region.height = 128;
+        region.depth = 1;
+        region.planes = nri::PlaneBits::ALL;
+        cmd.ReadbackTextureToBuffer(*staging.GetNative(), layout, *tex.GetNative(), region);
+        cmd.TransitionTexture(tex.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+        if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return std::vector<uint8_t>{};
+        std::vector<uint8_t> out(128u * 128u * 4u);
+        if (const auto* mapped = static_cast<const uint8_t*>(staging.Map())) {
+            for (uint32_t y = 0; y < 128u; ++y) {
+                std::memcpy(out.data() + y * 128u * 4u, mapped + y * rowPitch, 128u * 4u);
+            }
+            staging.Unmap();
+        }
+        return out;
+    };
+
+    RHISceneRenderer u11Renderer;
+    CHECK(u11Renderer.Init(device, false));
+
+    auto plane = RHIMesh::CreatePlane(12.0f, 12.0f, 1, 1);
+    auto cube = RHIMesh::CreateCube(1.0f);
+    auto casterCube = RHIMesh::CreateCube(3.0f);
+    CHECK(plane && cube && casterCube);
+
+    RHIMaterialDesc matDesc{};
+    matDesc.CullMode = CullMode::None;
+    matDesc.BaseColor = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+    matDesc.Roughness = 0.7f;
+    auto matA = std::make_shared<RHIMaterial>(matDesc);
+
+    // 1. Main-view frustum culling, exact pixel parity, and off-screen shadow caster retention.
+    {
+        RenderWorld world;
+        RenderMeshInstance floor{};
+        floor.EntityID = 1;
+        floor.StableUUID = 1001;
+        floor.NativeView = plane->CaptureView();
+        floor.Material.RHIMaterialAsset = matA;
+        floor.CastsShadows = false;
+
+        RenderMeshInstance centerCube = floor;
+        centerCube.EntityID = 2;
+        centerCube.StableUUID = 1002;
+        centerCube.NativeView = cube->CaptureView();
+        centerCube.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+        world.Meshes = {floor, centerCube};
+
+        RenderDirectionalLight sun{};
+        sun.Direction = glm::normalize(glm::vec3(0.0f, 0.55f, 0.835f));
+        sun.Intensity = 4.0f;
+        sun.AmbientIntensity = 0.2f;
+        sun.ShadowQuality = 0;
+        sun.MaxShadowDistance = 40.0f;
+        world.DirectionalLight = sun;
+
+        PerspectiveCamera cam(45.0f, 1.0f, 0.5f, 30.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 3.0f, 6.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 3.0f, 6.0f));
+        SceneRenderSettings settings{};
+        settings.EnableSkybox = false;
+        settings.EnableParticles = false;
+        settings.EnableShadows = true;
+        settings.EnableToneMapping = false;
+        settings.EnableStudioLightLobes = false;
+
+        u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful());
+        const auto basePixels = ReadPixels(color);
+        CHECK(u11Renderer.GetLastDrawBatchStats().CulledOpaqueCount == 0 &&
+              u11Renderer.GetRenderedEntityCount() == 2);
+
+        const glm::vec3 offscreenPositions[] = {
+            {40.0f, 0.0f, 0.0f},
+            {-40.0f, 0.0f, 0.0f},
+            {0.0f, 0.0f, 25.0f},
+            {0.0f, 0.0f, -60.0f}
+        };
+        for (uint32_t i = 0; i < 4; ++i) {
+            RenderMeshInstance off = centerCube;
+            off.EntityID = 10u + i;
+            off.StableUUID = 1010ull + i;
+            off.CastsShadows = false;
+            off.WorldTransform = glm::translate(glm::mat4(1.0f), offscreenPositions[i]);
+            world.Meshes.push_back(off);
+        }
+        auto transDesc = matDesc;
+        transDesc.SurfaceType = SurfaceType::Transparent;
+        transDesc.BaseColor = glm::vec4(0.2f, 0.8f, 0.2f, 0.5f);
+        auto transMat = std::make_shared<RHIMaterial>(transDesc);
+        for (uint32_t i = 0; i < 2; ++i) {
+            RenderMeshInstance offT = centerCube;
+            offT.EntityID = 20u + i;
+            offT.StableUUID = 1020ull + i;
+            offT.Material.RHIMaterialAsset = transMat;
+            offT.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(i == 0 ? 35.0f : -35.0f, 0.0f, 0.0f));
+            world.Meshes.push_back(offT);
+        }
+
+        u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful());
+        const auto culledStats = u11Renderer.GetLastDrawBatchStats();
+        CHECK(culledStats.TotalOpaqueCandidates == 6 && culledStats.CulledOpaqueCount == 4 &&
+              culledStats.TotalTransparentCandidates == 2 && culledStats.CulledTransparentCount == 2 &&
+              u11Renderer.GetRenderedEntityCount() == 2);
+        CHECK(ReadPixels(color) == basePixels);
+
+        RenderMeshInstance offscreenCaster = floor;
+        offscreenCaster.EntityID = 30;
+        offscreenCaster.StableUUID = 1030;
+        offscreenCaster.NativeView = casterCube->CaptureView();
+        offscreenCaster.CastsShadows = true;
+        offscreenCaster.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 4.5f, 8.2f));
+        world.Meshes.push_back(offscreenCaster);
+
+        u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful());
+        const auto withCaster = ReadPixels(color);
+        CHECK(u11Renderer.GetLastDrawBatchStats().CulledOpaqueCount == 5 && u11Renderer.GetRenderedEntityCount() == 2);
+        size_t darkened = 0;
+        for (size_t idx = 0; idx + 3 < basePixels.size(); idx += 4) {
+            const int baseSum = int(basePixels[idx]) + basePixels[idx + 1] + basePixels[idx + 2];
+            const int castSum = int(withCaster[idx]) + withCaster[idx + 1] + withCaster[idx + 2];
+            if (baseSum > castSum + 15) ++darkened;
+        }
+        CHECK(darkened > 10);
+    }
+
+    // 2. Off-screen DDGI emissive bounce emitter stays active even when frustum-culled from main view.
+    {
+        auto emitterDesc = matDesc;
+        emitterDesc.EmissiveColor = glm::vec3(0.0f, 1.0f, 0.0f);
+        emitterDesc.EmissiveIntensity = 0.0f;
+        auto emitterMat = std::make_shared<RHIMaterial>(emitterDesc);
+
+        RenderWorld world;
+        RenderMeshInstance floor{};
+        floor.EntityID = 40;
+        floor.StableUUID = 1040;
+        floor.NativeView = plane->CaptureView();
+        floor.Material.RHIMaterialAsset = matA;
+        floor.CastsShadows = false;
+
+        RenderMeshInstance backEmitter{};
+        backEmitter.EntityID = 41;
+        backEmitter.StableUUID = 1041;
+        backEmitter.NativeView = casterCube->CaptureView();
+        backEmitter.Material.RHIMaterialAsset = emitterMat;
+        backEmitter.CastsShadows = false;
+        backEmitter.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.0f, 11.0f)) *
+                                     glm::scale(glm::mat4(1.0f), glm::vec3(4.0f, 3.0f, 1.0f));
+        world.Meshes = {floor, backEmitter};
+
+        RenderDDGIProbeGrid grid{};
+        grid.Enabled = true;
+        grid.GridDimensions = {3, 2, 3};
+        grid.GridSpacing = {2.0f, 2.0f, 2.0f};
+        grid.GridOrigin = {-2.0f, 0.5f, -2.0f};
+        grid.MaxProbesPerFrame = 18;
+        grid.RaysPerProbe = 64;
+        grid.EnergyMultiplier = 3.0f;
+        world.DDGIProbeGrid = grid;
+
+        PerspectiveCamera cam(45.0f, 1.0f, 0.5f, 30.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 3.0f, 6.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 3.0f, 6.0f));
+        SceneRenderSettings settings{};
+        settings.EnableSkybox = false;
+        settings.EnableShadows = false;
+        settings.EnableParticles = false;
+        settings.EnableToneMapping = false;
+        settings.EnableStudioLightLobes = false;
+        settings.EnableDDGI = true;
+
+        for (int f = 0; f < 2; ++f) {
+            u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+            CHECK(u11Renderer.WasLastRenderSuccessful());
+        }
+        const auto ddgiDark = ReadPixels(color);
+        emitterMat->SetEmissiveIntensity(25.0f);
+        for (int f = 0; f < 2; ++f) {
+            u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+            CHECK(u11Renderer.WasLastRenderSuccessful());
+        }
+        const auto ddgiLit = ReadPixels(color);
+        CHECK(u11Renderer.GetLastDrawBatchStats().CulledOpaqueCount >= 1);
+        uint64_t darkG = 0, litG = 0;
+        for (size_t idx = 1; idx < ddgiDark.size(); idx += 4) {
+            darkG += ddgiDark[idx];
+            litG += ddgiLit[idx];
+        }
+        CHECK(litG > darkG + 100);
+    }
+
+    // 3. Hardware instancing draw reduction, SurfaceNormal prepass batching, 64-instance cap split & pixel parity.
+    {
+        RenderWorld world;
+        RenderDirectionalLight sun{};
+        sun.Direction = glm::normalize(glm::vec3(0.3f, 0.6f, 0.75f));
+        sun.Intensity = 3.5f;
+        sun.AmbientIntensity = 0.25f;
+        world.DirectionalLight = sun;
+
+        const float xs[4] = {-2.25f, -0.75f, 0.75f, 2.25f};
+        const float ys[3] = {-1.25f, 0.0f, 1.25f};
+        for (uint32_t r = 0; r < 3; ++r) {
+            for (uint32_t c = 0; c < 4; ++c) {
+                const uint32_t id = 100u + r * 4u + c;
+                RenderMeshInstance inst{};
+                inst.EntityID = id;
+                inst.StableUUID = 2000ull + id;
+                inst.NativeView = cube->CaptureView();
+                inst.Material.RHIMaterialAsset = matA;
+                inst.CastsShadows = false;
+                inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(xs[c], ys[r], 0.0f));
+                world.Meshes.push_back(inst);
+            }
+        }
+
+        PerspectiveCamera cam(55.0f, 1.0f, 0.1f, 50.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 8.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 8.0f));
+        SceneRenderSettings settings{};
+        settings.EnableSkybox = false;
+        settings.EnableShadows = false;
+        settings.EnableParticles = false;
+        settings.EnableToneMapping = false;
+        settings.EnableStudioLightLobes = false;
+
+        u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful());
+        const auto instStats = u11Renderer.GetLastDrawBatchStats();
+        CHECK(u11Renderer.GetRenderedEntityCount() == 12 &&
+              u11Renderer.GetDrawCallCount() == 1 &&
+              instStats.OpaqueBatchCount == 1 &&
+              instStats.OpaqueInstancedDrawsSaved == 11);
+        const auto instPixels = ReadPixels(color);
+
+        settings.EnableGTAO = true;
+        u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful() &&
+              u11Renderer.GetRenderedEntityCount() == 12 &&
+              u11Renderer.GetDrawCallCount() <= 2);
+        settings.EnableGTAO = false;
+
+        std::vector<std::shared_ptr<RHIMaterial>> uniqueMats;
+        for (size_t i = 0; i < 12; ++i) {
+            auto d = matDesc;
+            d.Roughness = 0.7f + static_cast<float>(i) * 0.0001f;
+            uniqueMats.push_back(std::make_shared<RHIMaterial>(d));
+            world.Meshes[i].Material.RHIMaterialAsset = uniqueMats.back();
+        }
+        u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful() &&
+              u11Renderer.GetRenderedEntityCount() == 12 &&
+              u11Renderer.GetDrawCallCount() == 12 &&
+              u11Renderer.GetLastDrawBatchStats().OpaqueInstancedDrawsSaved == 0);
+        const auto unbatchedPixels = ReadPixels(color);
+        int maxDiff = 0;
+        for (size_t i = 0; i < instPixels.size(); ++i) {
+            maxDiff = std::max(maxDiff, std::abs(int(instPixels[i]) - int(unbatchedPixels[i])));
+        }
+        CHECK(maxDiff <= 1);
+
+        // MaxInstancedBatchCount = 64 boundary test: 70 identical cubes split cleanly into 64 + 6 = 2 batches.
+        world.Meshes.clear();
+        for (uint32_t i = 0; i < 70; ++i) {
+            const float gx = -2.25f + static_cast<float>(i % 10u) * 0.5f;
+            const float gy = -1.5f + static_cast<float>(i / 10u) * 0.5f;
+            RenderMeshInstance inst{};
+            inst.EntityID = 300u + i;
+            inst.StableUUID = 3000ull + i;
+            inst.NativeView = cube->CaptureView();
+            inst.Material.RHIMaterialAsset = matA;
+            inst.CastsShadows = false;
+            inst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(gx, gy, 0.0f)) *
+                                  glm::scale(glm::mat4(1.0f), glm::vec3(0.25f));
+            world.Meshes.push_back(inst);
+        }
+        u11Renderer.RenderWorldView(world, cam, &color, &depth, settings);
+        const auto batch70Stats = u11Renderer.GetLastDrawBatchStats();
+        CHECK(u11Renderer.WasLastRenderSuccessful() &&
+              u11Renderer.GetRenderedEntityCount() == 70 &&
+              u11Renderer.GetDrawCallCount() == 2 &&
+              batch70Stats.OpaqueBatchCount == 2 &&
+              batch70Stats.OpaqueInstancedDrawsSaved == 68);
+    }
+
+    // 4. Camera-pan MaterialGeneration and TAA FrameIndex remain invariant across frustum culling changes.
+    {
+        RHISceneRenderer taaRenderer;
+        CHECK(taaRenderer.Init(device, false));
+
+        RenderWorld world;
+        RenderMeshInstance m0{};
+        m0.EntityID = 500;
+        m0.StableUUID = 5000;
+        m0.NativeView = cube->CaptureView();
+        m0.Material.RHIMaterialAsset = matA;
+        RenderMeshInstance m1 = m0;
+        m1.EntityID = 501;
+        m1.StableUUID = 5001;
+        m1.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(20.0f, 0.0f, 0.0f));
+        world.Meshes = {m0, m1};
+
+        PerspectiveCamera cam(45.0f, 1.0f, 0.1f, 80.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 8.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 8.0f));
+        SceneRenderSettings settings{};
+        settings.EnableSkybox = false;
+        settings.EnableShadows = false;
+        settings.EnableParticles = false;
+        settings.EnableToneMapping = false;
+        settings.EnableTAA = true;
+
+        taaRenderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(taaRenderer.WasLastRenderSuccessful() && taaRenderer.GetLastDrawBatchStats().CulledOpaqueCount == 1);
+        const uint64_t matGen0 = taaRenderer.GetDiagnostics().GetFrame().MaterialGeneration;
+        CHECK(taaRenderer.GetDiagnostics().GetFrame().FrameIndex == 0);
+
+        cam.SetProjection(95.0f, 1.0f, 0.1f, 80.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(10.0f, 0.0f, 20.0f), glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(10.0f, 0.0f, 20.0f));
+        taaRenderer.RenderWorldView(world, cam, &color, &depth, settings);
+        CHECK(taaRenderer.WasLastRenderSuccessful() && taaRenderer.GetLastDrawBatchStats().CulledOpaqueCount == 0);
+        CHECK(taaRenderer.GetDiagnostics().GetFrame().MaterialGeneration == matGen0 &&
+              taaRenderer.GetDiagnostics().GetFrame().FrameIndex == 1);
+        taaRenderer.Shutdown();
+    }
+
+    // 5. Transparent sorting preserves strict back-to-front blending across different PSOs and input orders.
+    {
+        auto quad = RHIMesh::CreatePlane(4.0f, 4.0f, 1, 1);
+        CHECK(quad);
+
+        RHIMaterialDesc farDesc = matDesc;
+        farDesc.ShadingModel = RHIShadingModel::SolidColor;
+        farDesc.SurfaceType = SurfaceType::Transparent;
+        farDesc.DepthWrite = false;
+        farDesc.CullMode = CullMode::None;
+        farDesc.BaseColor = glm::vec4(0.95f, 0.02f, 0.02f, 0.7f);
+        auto farRedMat = std::make_shared<RHIMaterial>(farDesc);
+
+        RHIMaterialDesc nearDesc = farDesc;
+        nearDesc.CullMode = CullMode::Back;
+        nearDesc.BaseColor = glm::vec4(0.02f, 0.02f, 0.95f, 0.75f);
+        auto nearBlueMat = std::make_shared<RHIMaterial>(nearDesc);
+
+        const glm::mat4 rotX90 = glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+        RenderMeshInstance farQuad{};
+        farQuad.EntityID = 600;
+        farQuad.StableUUID = 6000;
+        farQuad.NativeView = quad->CaptureView();
+        farQuad.Material.RHIMaterialAsset = farRedMat;
+        farQuad.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.5f)) * rotX90;
+
+        RenderMeshInstance nearQuad = farQuad;
+        nearQuad.EntityID = 601;
+        nearQuad.StableUUID = 6001;
+        nearQuad.Material.RHIMaterialAsset = nearBlueMat;
+        nearQuad.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.5f)) * rotX90;
+
+        RenderWorld worldA;
+        worldA.Meshes = {nearQuad, farQuad};
+        RenderDirectionalLight sun{};
+        sun.Direction = glm::normalize(glm::vec3(0.0f, 0.0f, 1.0f));
+        sun.Intensity = 0.35f;
+        sun.AmbientIntensity = 0.2f;
+        worldA.DirectionalLight = sun;
+
+        RenderWorld worldB = worldA;
+        worldB.Meshes = {farQuad, nearQuad};
+
+        PerspectiveCamera cam(45.0f, 1.0f, 0.1f, 20.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 5.0f));
+        SceneRenderSettings settings{};
+        settings.EnableSkybox = false;
+        settings.EnableShadows = false;
+        settings.EnableParticles = false;
+        settings.EnableToneMapping = false;
+        settings.EnableStudioLightLobes = false;
+
+        u11Renderer.RenderWorldView(worldA, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful());
+        const auto transStats = u11Renderer.GetLastDrawBatchStats();
+        const auto pixelsA = ReadPixels(color);
+        u11Renderer.RenderWorldView(worldB, cam, &color, &depth, settings);
+        CHECK(u11Renderer.WasLastRenderSuccessful());
+        const auto pixelsB = ReadPixels(color);
+        CHECK(pixelsA == pixelsB);
+        const size_t center = (64u * 128u + 64u) * 4u;
+        if (!(pixelsA[center + 2] > pixelsA[center + 0] + 20)) {
+            std::cerr << "[U11-B5 Transparent] centerRGBA=("
+                      << int(pixelsA[center + 0]) << "," << int(pixelsA[center + 1]) << ","
+                      << int(pixelsA[center + 2]) << "," << int(pixelsA[center + 3]) << ") "
+                      << "candidates=" << transStats.TotalTransparentCandidates
+                      << " culled=" << transStats.CulledTransparentCount
+                      << " rendered=" << u11Renderer.GetRenderedEntityCount()
+                      << " draws=" << u11Renderer.GetDrawCallCount() << "\n";
+        }
+        CHECK(pixelsA[center + 2] > pixelsA[center + 0] + 20);
+    }
+
+    u11Renderer.Shutdown();
+    CHECK(device.WaitIdle() && GetRHIValidationErrorCount() == 0);
+    std::cout << "PASS U11-B5 frustum culling, sorting, instanced batching, DDGI/shadow retention, history invariance & transparent order\n";
+    return true;
+}
+
 bool OpenGL() {
     WindowProps props;props.Width=props.Height=128;props.Maximized=false;props.GraphicsBackend=GraphicsAPI::OpenGL;
     Window window(props);CHECK(RenderCommand::Init(reinterpret_cast<GLProcAddressFn>(glfwGetProcAddress)));
@@ -1883,6 +2317,7 @@ bool Native(RHIType backend) {
     CHECK(RunU11B2Group2PassLifecycleTests(device));
     CHECK(RunU11B3CorePassLifecycleTests(device));
     CHECK(RunU11B4CorePassLifecycleTests(device));
+    CHECK(RunU11B5CullingSortingInstancingTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;

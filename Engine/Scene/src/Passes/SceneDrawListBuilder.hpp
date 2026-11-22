@@ -96,9 +96,36 @@ namespace Axle::Passes {
         uint64_t Generation = 0;
     };
 
+    struct CulledMaterialRecord {
+        entt::entity DiagnosticEntity = entt::null;
+        bool Transparent = false;
+        bool UseCustomShader = false;
+        ResolvedSurface Surface;
+        std::vector<TextureRequest> TextureRequests;
+    };
+
+    struct OpaqueBatch {
+        uint32_t StartIndex = 0;
+        uint32_t Count = 0;
+        RHI::RHIBuffer* InstanceCB = nullptr; // Non-null when Count > 1 (b9 hardware instancing)
+    };
+
+    struct DrawBatchTelemetry {
+        uint32_t TotalOpaqueCandidates = 0;
+        uint32_t CulledOpaqueCount = 0;
+        uint32_t TotalTransparentCandidates = 0;
+        uint32_t CulledTransparentCount = 0;
+        uint32_t OpaqueBatchCount = 0;
+        uint32_t OpaqueInstancedDrawsSaved = 0;
+    };
+
     struct SceneDrawList {
         std::vector<DrawItem> OpaqueQueue;
         std::vector<DrawItem> TransparentQueue;
+        std::vector<DrawItem> DDGIOpaqueCulledQueue;
+        std::vector<CulledMaterialRecord> CulledMaterialRecords;
+        std::vector<OpaqueBatch> OpaqueBatches;
+        DrawBatchTelemetry Stats{};
     };
 
     struct BuiltinMaterialBindContext {
@@ -171,6 +198,7 @@ namespace Axle::Passes {
         nri::Descriptor* ReflectionProbeCBV = nullptr;
         nri::Descriptor* ActiveForwardFogCBV = nullptr;
         nri::Descriptor* ActiveForwardDDGICBV = nullptr;
+        nri::Descriptor* DefaultInstanceCBV = nullptr;
         nri::DescriptorSet* ForwardOcclusionSet = nullptr;
         nri::DescriptorSet* ActiveForwardFogSet = nullptr;
     };
@@ -206,11 +234,17 @@ namespace Axle::Passes {
                          const PerspectiveCamera& camera,
                          const RHI::RHISceneConstants& sceneConstants,
                          bool useSSS,
+                         bool retainCulledForDDGI,
                          CustomProgramCache& cache,
                          const RHI::RHIDevice& device,
                          ViewContext& viewCtx,
                          SceneDrawList& outList,
                          std::string* outFailureDiagnostic);
+
+        static void SortOpaqueQueue(SceneDrawList& list);
+        static void SortTransparentQueue(SceneDrawList& list);
+        static bool PrepareOpaqueBatches(ViewContext& viewCtx, SceneDrawList& list);
+        static bool DeclareOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list);
 
         bool PopulateBuiltinMaterialResource(ResolvedSurface& surface,
                                              MaterialDrawResources& resource,
@@ -227,7 +261,13 @@ namespace Axle::Passes {
                                    ViewContext& viewCtx,
                                    std::string* outError);
 
+        bool FinalizeCulledMaterialRecords(SceneDrawList& list,
+                                           bool includeTransparent,
+                                           const SceneDrawPrepareContext& ctx,
+                                           ViewContext& viewCtx) const;
+
         bool BuildDDGICaptureDraws(std::span<DrawItem> opaqueQueue,
+                                   std::span<DrawItem> culledOpaqueQueue,
                                    const BuiltinMaterialBindContext& ctx,
                                    const RHI::RHIPipelineLayout& forwardLayout,
                                    RHI::RHIDescriptorPool& forwardPool,
@@ -241,6 +281,22 @@ namespace Axle::Passes {
                             uint32_t& ioDrawCallCount,
                             uint32_t& ioRenderedEntityCount,
                             uint64_t& ioStreamedTransformBytes) const;
+
+        bool RenderOpaqueBatches(RHI::RHICommandBuffer& commands,
+                                 const SceneDrawList& list,
+                                 const ForwardDrawBindState& state,
+                                 PassRecorder& recorder,
+                                 uint32_t& ioDrawCallCount,
+                                 uint32_t& ioRenderedEntityCount,
+                                 uint64_t& ioStreamedTransformBytes) const;
+
+        bool RenderTransparentQueue(RHI::RHICommandBuffer& commands,
+                                    const SceneDrawList& list,
+                                    const ForwardDrawBindState& state,
+                                    PassRecorder& recorder,
+                                    uint32_t& ioDrawCallCount,
+                                    uint32_t& ioRenderedEntityCount,
+                                    uint64_t& ioStreamedTransformBytes) const;
 
         bool UpdateAllMaterialTextures(RHI::RHIDescriptorPool& forwardPool,
                                        nri::DescriptorSet* defaultSet,

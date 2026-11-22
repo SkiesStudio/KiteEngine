@@ -577,7 +577,8 @@ namespace Axle::Passes {
             !graph.DeclareRead("DDGICapture", b.CaptureOcclusionSet) ||
             !graph.DeclareRead("DDGICapture", b.ForwardFogFallbackSet) ||
             !graph.DeclareRead("DDGICapture", b.DisabledFogCBV) ||
-            !graph.DeclareRead("DDGICapture", b.DefaultMaterialSet)) {
+            !graph.DeclareRead("DDGICapture", b.DefaultMaterialSet) ||
+            (b.DefaultInstanceCBV && !graph.DeclareRead("DDGICapture", b.DefaultInstanceCBV))) {
             return false;
         }
         for (auto* cbv : {b.LightCBV, b.CascadeShadowCBV, b.LocalShadowCBV, b.ReflectionProbeCBV}) {
@@ -674,6 +675,9 @@ namespace Axle::Passes {
             cmd.SetRootDescriptor(5, inputs.ReflectionProbeCBV);
             cmd.SetRootDescriptor(6, inputs.DisabledFogCBV);
             cmd.SetRootDescriptor(7, plan.CaptureConstantsCB->GetCBV());
+            if (inputs.DefaultInstanceCBV) {
+                cmd.SetRootDescriptor(8, inputs.DefaultInstanceCBV);
+            }
             inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
             if (!recorder.BindDescriptor(1, inputs.CaptureOcclusionSet, nri::BindPoint::GRAPHICS) ||
                 !recorder.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS)) {
@@ -681,6 +685,9 @@ namespace Axle::Passes {
                 return false;
             }
 
+            nri::Descriptor* boundMaterialCBV = nullptr;
+            nri::DescriptorSet* boundMaterialSet = nullptr;
+            const RHIMeshView* boundMesh = nullptr;
             for (const auto& face : plan.Faces) {
                 cmd.SetViewport({ static_cast<float>(face.TileX) * faceResF,
                                   static_cast<float>(face.TileY) * faceResF,
@@ -691,13 +698,22 @@ namespace Axle::Passes {
                 cmd.SetRootDescriptor(0, face.SceneCB->GetCBV());
 
                 for (const auto& draw : plan.Draws) {
-                    cmd.SetRootDescriptor(2, draw.MaterialCBV);
-                    if (!recorder.BindDescriptor(0, draw.MaterialSet, nri::BindPoint::GRAPHICS)) {
-                        recorder.EndRendering();
-                        return false;
+                    if (draw.MaterialCBV != boundMaterialCBV) {
+                        cmd.SetRootDescriptor(2, draw.MaterialCBV);
+                        boundMaterialCBV = draw.MaterialCBV;
+                    }
+                    if (draw.MaterialSet != boundMaterialSet) {
+                        if (!recorder.BindDescriptor(0, draw.MaterialSet, nri::BindPoint::GRAPHICS)) {
+                            recorder.EndRendering();
+                            return false;
+                        }
+                        boundMaterialSet = draw.MaterialSet;
                     }
                     cmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
-                    draw.Mesh->Bind(cmd);
+                    if (draw.Mesh != boundMesh) {
+                        draw.Mesh->Bind(cmd);
+                        boundMesh = draw.Mesh;
+                    }
                     draw.Mesh->Draw(cmd);
                     outDrawCount += static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
                 }

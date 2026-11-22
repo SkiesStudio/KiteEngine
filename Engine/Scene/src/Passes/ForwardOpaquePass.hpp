@@ -161,6 +161,8 @@ namespace Axle::Passes {
         std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_ForwardFogSets; }
         const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
         RHI::RHIBuffer& GetDisabledFogConstantBuffer() { return m_DisabledFogConstantBuffer; }
+        const RHI::RHIBuffer& GetDefaultInstanceBuffer() const { return m_DefaultInstanceBuffer; }
+        RHI::RHIBuffer& GetDefaultInstanceBuffer() { return m_DefaultInstanceBuffer; }
         RHI::RHIBuffer& GetSceneConstantBuffer() { return m_SceneConstantBuffer; }
         const RHI::RHIBuffer& GetSceneConstantBuffer() const { return m_SceneConstantBuffer; }
         RHI::RHIMultiLightBuffer& GetLightBuffer() { return m_LightBuffer; }
@@ -205,6 +207,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_DDGICapturePixelShader;
         RHI::RHIBuffer m_SceneConstantBuffer;
         RHI::RHIMultiLightBuffer m_LightBuffer;
+        RHI::RHIBuffer m_DefaultInstanceBuffer;
         RHI::RHIResourceHandle m_BoundLocalAtlas;
         RHI::RHIResourceHandle m_BoundCascadeAtlas;
 
