@@ -54,9 +54,10 @@ namespace Axle::RHI {
         outSlot.Sets.clear();
         outSlot.Pool.Shutdown();
         outSlot.LastUsedToken = {};
+        outSlot.NeedsCompletionStamp = false;
 
         RHIDescriptorPoolDesc slotDesc = baseDesc;
-        if (slotDesc.DebugName.empty()) {
+        if (slotDesc.DebugName.empty() || slotDesc.DebugName == "RHIDescriptorPool") {
             slotDesc.DebugName = m_Desc.DebugName + "_Slot" + std::to_string(slotIndex);
         }
         if (!outSlot.Pool.Init(slotDesc)) {
@@ -94,7 +95,11 @@ namespace Axle::RHI {
             if (m_Desc.LinearResetOnAcquire && active.Pool.GetAllocatedSetCount() > 0) {
                 active.Pool.Reset();
             }
-            return active.Pool.IsValid();
+            if (!active.Pool.IsValid()) {
+                return false;
+            }
+            active.NeedsCompletionStamp = true;
+            return true;
         }
 
         const size_t count = m_Slots.size();
@@ -106,6 +111,7 @@ namespace Axle::RHI {
                 }
                 if (m_Slots[idx].Pool.IsValid()) {
                     m_ActiveSlot = idx;
+                    m_Slots[idx].NeedsCompletionStamp = true;
                     return true;
                 }
             }
@@ -114,6 +120,7 @@ namespace Axle::RHI {
         if (m_Slots.size() < m_Desc.MaxSlots) {
             Slot growthSlot;
             if (InitSlot(m_Slots.size(), m_Desc.PoolDesc, growthSlot)) {
+                growthSlot.NeedsCompletionStamp = true;
                 m_Slots.push_back(std::move(growthSlot));
                 m_ActiveSlot = m_Slots.size() - 1;
                 return true;
@@ -139,6 +146,7 @@ namespace Axle::RHI {
             }
             if (m_Slots[oldestIdx].Pool.IsValid()) {
                 m_ActiveSlot = oldestIdx;
+                m_Slots[oldestIdx].NeedsCompletionStamp = true;
                 return true;
             }
         }
@@ -159,7 +167,11 @@ namespace Axle::RHI {
         grown.MaxDescriptorSets = std::max(grown.MaxDescriptorSets, minSets);
         grown.MaxTextures = std::max(grown.MaxTextures, minTextures);
         m_Desc.PoolDesc = grown;
-        return InitSlot(m_ActiveSlot, grown, active);
+        if (!InitSlot(m_ActiveSlot, grown, active)) {
+            return false;
+        }
+        active.NeedsCompletionStamp = true;
+        return true;
     }
 
     RHIDescriptorPool* RHIDescriptorRing::GetActivePool() {
@@ -199,8 +211,17 @@ namespace Axle::RHI {
     }
 
     void RHIDescriptorRing::StampActiveCompletion(RHICompletionToken token) {
-        if (m_Initialized && m_ActiveSlot < m_Slots.size() && token) {
-            m_Slots[m_ActiveSlot].LastUsedToken = token;
+        if (!m_Initialized || m_ActiveSlot >= m_Slots.size() || !token) {
+            return;
+        }
+        auto& device = RHIDevice::Get();
+        auto& slot = m_Slots[m_ActiveSlot];
+        const bool alreadyPending = slot.LastUsedToken &&
+            slot.LastUsedToken.Epoch == token.Epoch &&
+            !device.IsCompleted(slot.LastUsedToken);
+        if (slot.NeedsCompletionStamp || !alreadyPending) {
+            slot.LastUsedToken = token;
+            slot.NeedsCompletionStamp = false;
         }
     }
 
@@ -208,13 +229,15 @@ namespace Axle::RHI {
         if (!m_Initialized || !token) {
             return;
         }
+        auto& device = RHIDevice::Get();
         for (size_t i = 0; i < m_Slots.size(); ++i) {
-            if (i == m_ActiveSlot || m_Slots[i].Pool.IsInUse()) {
-                if (!m_Slots[i].LastUsedToken ||
-                    m_Slots[i].LastUsedToken.Epoch != token.Epoch ||
-                    m_Slots[i].LastUsedToken.Value < token.Value) {
-                    m_Slots[i].LastUsedToken = token;
-                }
+            auto& slot = m_Slots[i];
+            const bool alreadyPending = slot.LastUsedToken &&
+                slot.LastUsedToken.Epoch == token.Epoch &&
+                !device.IsCompleted(slot.LastUsedToken);
+            if (slot.NeedsCompletionStamp || (!alreadyPending && slot.Pool.IsInUse())) {
+                slot.LastUsedToken = token;
+                slot.NeedsCompletionStamp = false;
             }
         }
     }

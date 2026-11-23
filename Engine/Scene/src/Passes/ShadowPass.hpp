@@ -67,7 +67,7 @@ namespace Axle::Passes {
                     PassRecorder& recorder,
                     uint32_t& ioDrawCallCount,
                     std::string* outDiagnostic = nullptr);
-        void OnSubmitted();
+        void OnSubmitted(RHI::RHICompletionToken token = RHI::RHIDevice::Get().GetLastSubmittedToken());
 
     private:
         RHICascadedShadows m_CascadedShadows;

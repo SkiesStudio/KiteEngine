@@ -46,19 +46,27 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        if (!m_ConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DDGIConstantsBuffer")) ||
+        RHIBufferRingDesc constRingDesc{};
+        constRingDesc.BufferDesc = RHIBufferDesc::Constant(
+            sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DDGIConstantsBuffer");
+        constRingDesc.MinSlots = 3;
+        constRingDesc.MaxSlots = 8;
+        const RHIDDGIConstants disabledConstants{};
+        if (!m_ConstantRing.Init(constRingDesc, &disabledConstants) ||
             !m_DisabledConstantBuffer.Init(RHIBufferDesc::Constant(sizeof(RHIDDGIConstants), RHIMemoryLocation::HostUpload, "DisabledDDGIConstantsBuffer"))) {
             Shutdown();
             return false;
         }
-        const RHIDDGIConstants disabledConstants{};
-        if (!m_ConstantBuffer.UpdateData(&disabledConstants, sizeof(disabledConstants)) ||
-            !m_DisabledConstantBuffer.UpdateData(&disabledConstants, sizeof(disabledConstants))) {
+        if (!m_DisabledConstantBuffer.UpdateData(&disabledConstants, sizeof(disabledConstants))) {
             Shutdown();
             return false;
         }
         m_Initialized = true;
         return true;
+    }
+
+    bool DDGIPass::BeginFrame() {
+        return m_Initialized && m_ConstantRing.AcquireIdle() != nullptr;
     }
 
     void DDGIPass::Shutdown() {
@@ -70,7 +78,7 @@ namespace Axle::Passes {
         m_CaptureColor.Shutdown();
         m_CaptureDepth.Shutdown();
         m_PipelineLayout.Shutdown();
-        m_ConstantBuffer.Shutdown();
+        m_ConstantRing.Shutdown();
         m_DisabledConstantBuffer.Shutdown();
         m_DescriptorRing.Shutdown();
         m_Sampler.Shutdown();
@@ -536,7 +544,8 @@ namespace Axle::Passes {
             return false;
         }
 
-        if (!m_ConstantBuffer.UpdateData(&plan.Constants, sizeof(plan.Constants))) {
+        auto* activeCB = m_ConstantRing.GetActiveBuffer();
+        if (!activeCB || !activeCB->UpdateData(&plan.Constants, sizeof(plan.Constants))) {
             return false;
         }
         if (!b.CaptureOcclusionSet || !b.ForwardOcclusionSet ||

@@ -158,7 +158,7 @@ namespace Axle {
             return false;
         }
 
-        if (!m_ViewContext.Init() || !m_CaptureViewContext.Init() || !m_PlanarViewContext.Init() ||
+        if (!m_ViewContext.Init() || !m_CaptureViewContext.Init(65536u, 1048576u, 6u) || !m_PlanarViewContext.Init() ||
             !m_ShadowPass->Init(device)) {
             Shutdown();
             return false;
@@ -508,7 +508,7 @@ namespace Axle {
                                       const std::shared_ptr<RHITexture>& brdfLUT) {
         m_EnvironmentCoordinator->SetIBLMaps(irradiance, prefilter, brdfLUT);
         m_ForwardOpaquePass->InvalidateBoundIBL();
-        if (m_ForwardOpaquePass->EnsureActiveSlotReady(false)) {
+        if (m_ForwardOpaquePass->IsInitialized()) {
             auto& pool = m_ForwardOpaquePass->GetDescriptorPool();
             auto* defaultSet = m_ForwardOpaquePass->GetDefaultDescriptorSet();
             if (irradiance && prefilter && brdfLUT && defaultSet && pool.IsValid() && !pool.IsInUse()) {
@@ -766,6 +766,7 @@ namespace Axle {
 
     void RHISceneRenderer::ConsumeReadyGPUTimestamps() {
         if (!m_Device) return;
+        m_Device->PollCompletedSubmissions();
         GPUTimingFrame newest;
         bool hasNewResult = false;
         for (auto& slot : m_GPUTimestampSlots) {
@@ -958,13 +959,6 @@ namespace Axle {
         const size_t viewIndex = static_cast<size_t>(viewKind);
         if (viewIndex > SecondaryViewCount) return;
 
-        auto waitAndClear = [&](RHICompletionToken& token) -> bool {
-            if (!token) return true;
-            const bool ok = !m_Device || token.Epoch != m_Device->GetEpoch() || m_Device->WaitForCompletion(token);
-            token = {};
-            return ok;
-        };
-
         auto& planarSession = m_CaptureCoordinator->GetPlanarSession();
         auto& captureSession = m_CaptureCoordinator->GetCaptureSession();
         if (planarSession.Active) {
@@ -978,18 +972,10 @@ namespace Axle {
             m_LastRenderSucceeded = false;
             m_LastCompletion = {};
             auto* nextContext = viewIndex == 0 ? &m_ViewContext : &m_SecondaryViewContexts[viewIndex - 1];
-            if (nextContext != m_ProductViewContext && m_LastProductViewCompletion && m_Device &&
-                !m_Device->WaitForCompletion(m_LastProductViewCompletion)) {
-                return;
-            }
             m_ProductViewContext = nextContext;
             if (!m_ProductViewContext->Init()) return;
             if (viewIndex != 0) {
                 cacheScope.SelectSecondaryView(viewIndex, static_cast<bool>(EffectiveReflectionCaptureSource(world)));
-            }
-            if (!waitAndClear(m_CaptureCoordinator->GetCaptureLastCompletion()) ||
-                !waitAndClear(m_CaptureCoordinator->GetPlanarLastCompletion())) {
-                return;
             }
         }
 
@@ -1152,7 +1138,9 @@ namespace Axle {
             }
         }
         m_LastDrawCallCount = 0;
-        if (!m_ForwardOpaquePass->BeginFrame() || !m_DrawListBuilder->ResetCustomDescriptorPool()) {
+        if (!m_EnvironmentCoordinator->BeginFrame() || !m_ForwardOpaquePass->BeginFrame() ||
+            !m_SkyboxAndResolvePass->BeginFrame() || !m_DDGIPass->BeginFrame() ||
+            !m_DrawListBuilder->ResetCustomDescriptorPool()) {
             viewCtx.AbandonFrame();
             return;
         }

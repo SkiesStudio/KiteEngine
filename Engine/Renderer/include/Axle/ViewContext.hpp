@@ -2,6 +2,7 @@
 
 #include <Axle/RHI/RHIFrameContext.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/ViewRequest.hpp>
 #include <Axle/TemporalService.hpp>
@@ -116,7 +117,7 @@ namespace Axle {
         ViewContext(ViewContext&&) noexcept = delete;
         ViewContext& operator=(ViewContext&&) noexcept = delete;
 
-        bool Init(uint32_t uniformBytes = 65536, uint32_t uploadBytes = 1048576);
+        bool Init(uint32_t uniformBytes = 65536, uint32_t uploadBytes = 1048576, uint32_t framesInFlight = 3);
         void Shutdown();
         bool IsInitialized() const { return m_Initialized; }
 
@@ -188,7 +189,7 @@ namespace Axle {
         ViewContextInput m_Input;
         ViewResetReason m_ResetReasons = ViewResetReason::None;
         RHI::RHIFrameContext m_Frame;
-        std::unordered_map<std::string, RHI::RHIBuffer> m_PassUniforms;
+        std::unordered_map<std::string, RHI::RHIBufferRing> m_PassUniforms;
         TemporalService m_Temporal;
         struct FroxelHistoryEntry {
             FroxelHistoryFrame Frame;

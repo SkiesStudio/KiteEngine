@@ -32,20 +32,25 @@ namespace Axle {
         struct Draw {
             std::shared_ptr<const RHI::RHIMeshView> Mesh;
             RHI::RHIObjectPushConstants Object;
-            RHI::RHIBuffer Material;
             std::shared_ptr<const RHI::RHITexture> Albedo;
             RHI::RHIResourceRef<nri::Pipeline> Pipeline;
         };
         struct SlotDrawSet {
             nri::DescriptorSet* Set=nullptr;
             RHI::RHIResourceHandle BoundAlbedoSRV{};
+            RHI::RHIBuffer Material;
         };
+        struct PoolSlotData {
+            std::vector<SlotDrawSet> Draws;
+            std::array<RHI::RHIBuffer, 16> Cameras;
+            bool CamerasInitialized = false;
+        };
+        static bool EnsureSlotCameras(PoolSlotData& slot);
         std::unique_ptr<RHI::RHITexture> m_Atlas,m_DisabledAtlas;
         RHI::RHIPipelineLayout m_Layout;
         RHI::RHIDescriptorRing m_PoolRing;
-        std::vector<std::vector<SlotDrawSet>> m_SlotSets;
+        std::vector<PoolSlotData> m_SlotSets;
         std::array<RHI::RHIResourceRef<nri::Pipeline>,3> m_Pipelines;
-        std::array<RHI::RHIBuffer,16> m_Cameras;
         std::vector<ShadowDepthView> m_Views;
         std::array<std::vector<size_t>,16> m_Visible;
         std::vector<Draw> m_Draws;

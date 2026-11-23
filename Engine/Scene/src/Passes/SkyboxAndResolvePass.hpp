@@ -9,6 +9,7 @@
 #include <Axle/ScenePassConstants.hpp>
 #include <Axle/SceneRenderSettings.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
@@ -167,8 +168,10 @@ namespace Axle::Passes {
 
         bool Init(RHI::RHIDevice& device, RHI::RHIDescriptorPool& sharedDescriptorPool);
         void Shutdown();
+        bool BeginFrame();
+        void StampCompletion(RHI::RHICompletionToken token) { m_SkyboxConstantRing.StampAllActiveInUse(token); }
         bool IsInitialized() const {
-            return m_Initialized && m_SkyboxPipeline != nullptr && m_SkyboxConstantBuffer.IsValid();
+            return m_Initialized && m_SkyboxPipeline != nullptr && m_SkyboxConstantRing.IsValid();
         }
 
         void SetSkyboxParameters(const SkyboxComponent& skybox) { m_SkyboxParams = skybox; }
@@ -178,7 +181,7 @@ namespace Axle::Passes {
         nri::Pipeline* GetSkyboxPipeline() const { return m_SkyboxPipeline; }
         nri::Pipeline* GetHDRSkyboxPipeline() const { return m_SkyboxPipelineHDR; }
         RHI::RHIPipelineLayout& GetSkyboxPipelineLayout() { return m_SkyboxPipelineLayout; }
-        RHI::RHIBuffer& GetSkyboxConstantBuffer() { return m_SkyboxConstantBuffer; }
+        RHI::RHIBuffer& GetSkyboxConstantBuffer() { return m_SkyboxConstantRing.GetActiveRef(); }
         nri::DescriptorSet* GetSkyboxDescriptorSet() const { return m_SkyboxDescriptorSet; }
 
         nri::Pipeline* GetOrCreateSkyboxPipeline(nri::Format colorFormat,
@@ -244,7 +247,7 @@ namespace Axle::Passes {
         RHI::RHIPipelineLayout m_SkyboxPipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_SkyboxPipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_SkyboxPipelineHDR;
-        RHI::RHIBuffer m_SkyboxConstantBuffer;
+        RHI::RHIBufferRing m_SkyboxConstantRing;
         nri::DescriptorSet* m_SkyboxDescriptorSet = nullptr;
         std::vector<SkyboxPoolEntry> m_SkyboxPoolSets;
         RHI::RHIShaderBytecode m_SkyboxVertexShader;

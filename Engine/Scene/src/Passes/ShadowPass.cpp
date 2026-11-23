@@ -143,7 +143,8 @@ namespace Axle::Passes {
         m_FrameResources = {};
     }
 
-    void ShadowPass::OnSubmitted() {
-        m_LocalShadows.OnSubmitted();
+    void ShadowPass::OnSubmitted(RHI::RHICompletionToken token) {
+        m_CascadedShadows.OnSubmitted(token);
+        m_LocalShadows.OnSubmitted(token);
     }
 }

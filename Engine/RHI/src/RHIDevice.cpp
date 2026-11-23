@@ -558,6 +558,7 @@ namespace Axle::RHI {
         nri::FenceSubmitDesc signal{};
         signal.fence = m_IdleFence; signal.value = m_IdleValue + 1; signal.stages = nri::StageBits::ALL;
         nri::QueueSubmitDesc submit{}; submit.signalFences = &signal; submit.signalFenceNum = 1;
+        ++m_QueueDrainCount;
         const auto result = ScopedRHIFault::Invoke("QueueDrain", [&] { return m_NRI.Core.QueueSubmit(*m_GraphicsQueue, submit); });
         if (result != nri::Result::SUCCESS) return false;
         m_IdleValue = signal.value;
@@ -632,7 +633,7 @@ namespace Axle::RHI {
     uint64_t RHIDevice::PollCompletedSubmissions() {
         if (m_SubmissionFence && m_NRI.Core.GetFenceValue && IsNativeReady()) {
             const uint64_t value = m_NRI.Core.GetFenceValue(*m_SubmissionFence);
-            if (value > m_CompletedValue) {
+            if (value != UINT64_MAX && value > m_CompletedValue) {
                 m_CompletedValue = value;
             }
         }
@@ -640,6 +641,9 @@ namespace Axle::RHI {
         std::erase_if(m_PendingSubmissions, [&](const PendingSubmission& pending) {
             return pending.Token.Epoch != epoch || pending.Token.Value <= m_CompletedValue;
         });
+        if (IsNativeReady() && m_Resources.IsOwnerThread()) {
+            m_Resources.CollectAfterDrain();
+        }
         return m_CompletedValue;
     }
 
@@ -655,8 +659,8 @@ namespace Axle::RHI {
         if (!token || token.Epoch != GetEpoch() || token.Value > m_SubmittedValue || !m_SubmissionFence) return false;
         if (!WaitForFence(m_SubmissionFence, token.Value, timeoutMilliseconds)) return false;
         if (token.Value > m_CompletedValue) m_CompletedValue = token.Value;
-        // Keep conservative whole-queue reuse until P41-08 accounts for every arena.
-        return WaitIdle(timeoutMilliseconds);
+        PollCompletedSubmissions();
+        return true;
     }
 
     nri::Result RHIDevice::UploadData(const nri::TextureUploadDesc* textures, uint32_t textureNum,
@@ -737,6 +741,7 @@ namespace Axle::RHI {
         m_SubmittedValue = 0;
         m_CompletedValue = 0;
         m_IdleValue = 0;
+        m_QueueDrainCount = 0;
         m_Resources.CloseAfterDrain();
         m_Device = nullptr;
 

@@ -71,6 +71,37 @@ static bool Native(RHIType backend) {
             "GPU confirms a refused wrap did not overwrite either constant range"); readbacks[0].Unmap();
         RENDER_CHECK(streamer.EndFrame() && streamer.StreamConstant(b) == 0, "checked frame retirement permits safe ring wrap");
     }
+    {
+        RHIFrameContext overlapped;
+        RENDER_CHECK(overlapped.Init(1024, 64, 3) && overlapped.GetSlotCount() == 3,
+            "U11-C2: multi-slot RHIFrameContext initializes 3 overlapping frame slots");
+        const uint64_t drainsBefore = device.GetQueueDrainCount();
+        bool anyQueueDrainFault = false;
+        std::array<RHICompletionToken, 4> tokens{};
+        {
+            ScopedRHIFault noDrain([&](std::string_view operation) -> std::optional<nri::Result> {
+                if (operation == "QueueDrain") { anyQueueDrainFault = true; return nri::Result::FAILURE; }
+                return {};
+            });
+            for (uint32_t i = 0; i < 4; ++i) {
+                RENDER_CHECK(overlapped.Begin(), "U11-C2: Begin rotates multi-slot frame without external WaitIdle");
+                RENDER_CHECK(overlapped.GetActiveSlotIndex() == (i % 3u), "U11-C2: frame slots rotate round-robin");
+                const uint32_t payload = 100u + i;
+                const auto range = overlapped.WriteUniform(&payload, sizeof(payload));
+                RENDER_CHECK(range.Offset == 0 && range.Size == sizeof(payload), "U11-C2: per-slot uniform writes start cleanly at slot base");
+                RENDER_CHECK(overlapped.End() && overlapped.Submit(), "U11-C2: overlapping multi-slot submit succeeds");
+                tokens[i] = overlapped.GetCompletion();
+                RENDER_CHECK(static_cast<bool>(tokens[i]), "U11-C2: overlapping submission issues distinct completion token");
+                if (i > 0) {
+                    RENDER_CHECK(tokens[i].Value > tokens[i - 1].Value, "U11-C2: completion tokens advance monotonically");
+                }
+            }
+            RENDER_CHECK(device.WaitForCompletion(tokens.back()),
+                "U11-C2: WaitForCompletion synchronizes on submission fence without QueueDrain");
+        }
+        RENDER_CHECK(!anyQueueDrainFault && device.GetQueueDrainCount() == drainsBefore,
+            "U11-C2: multi-slot frame overlap incurs zero WaitIdle QueueDrains across fence-gated reuse");
+    }
     auto& frame = frames[0];
     RENDER_CHECK(frame.Begin(), "abandoned frame");
     auto old = frame.GetCommands()->GetNative();

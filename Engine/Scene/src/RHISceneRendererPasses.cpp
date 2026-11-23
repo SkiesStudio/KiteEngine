@@ -770,8 +770,11 @@ namespace Axle {
             return false;
         }
         const auto frameCompletion = viewCtx.GetCompletion();
+        m_EnvironmentCoordinator->StampCompletion(frameCompletion);
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
+        m_SkyboxAndResolvePass->StampCompletion(frameCompletion);
         m_DrawListBuilder->StampCompletion(frameCompletion);
+        if (m_PhysicsDebugRenderer) m_PhysicsDebugRenderer->StampCompletion(frameCompletion);
         if (m_HiZPass) m_HiZPass->StampCompletion(frameCompletion);
         if (m_GTAOPass) m_GTAOPass->StampCompletion(frameCompletion);
         if (m_SSRPass) m_SSRPass->StampCompletion(frameCompletion);
@@ -819,7 +822,7 @@ namespace Axle {
                 viewCtx.InvalidateExposureHistory();
             }
         }
-        m_ShadowPass->OnSubmitted();
+        m_ShadowPass->OnSubmitted(frameCompletion);
         m_LastDrawBatchStats = {
             fs.DrawList.Stats.TotalOpaqueCandidates,
             fs.DrawList.Stats.CulledOpaqueCount,

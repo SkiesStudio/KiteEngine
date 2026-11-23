@@ -641,14 +641,14 @@ namespace Axle::RHI {
         return rhiDevice.Submit(submitDesc, queue);
     }
 
-    bool RHICommandBuffer::Reset() {
+    bool RHICommandBuffer::Reset(bool waitForIdle) {
         if (!IsValid() || !m_CommandAllocator) return false;
         auto& rhiDevice = RHIDevice::Get();
         if (rhiDevice.GetResources().HasAccessValidator(m_CommandBuffer)) return false;
         if (!rhiDevice.CanSubmit()) return false;
 
         const auto& core = rhiDevice.GetNRICore();
-        if (!rhiDevice.WaitIdle()) return false;
+        if (waitForIdle && !rhiDevice.WaitIdle()) return false;
         if (m_NeedsRecreation) {
             const bool initialized = m_OwnsAllocator ? Init() : Init(m_CommandAllocator);
             if (!initialized) return false;

@@ -3283,31 +3283,47 @@ bool RunM15ReflectionCaptureTests(RHISceneRenderer& renderer, const std::filesys
                      renderer.GetDynamicReflectionProbe(p)->GenerationID > overridden.PublishedGenerationID,
             "U5D-R4 an automatic probe replaces a one-off policy override with the default capture policy");
 
-        // Leave a main submission outstanding: capture must synchronize it before
-        // touching its shared buffers, including when that first wait fails.
+        // Leave a main submission outstanding: U11-C2 ringed buffers allow capture and
+        // subsequent main rendering to overlap without WaitFence or QueueDrain stalls.
         renderer.RenderWorldView(w, camera, &c, &d, s);
         RENDER_CHECK(renderer.WasLastRenderSuccessful(), "U5D-R5 main render without caller wait");
-        const auto beforeWaitFailure = renderer.GetDynamicReflectionProbe(p)->GenerationID;
+        const auto beforeOverlap = renderer.GetDynamicReflectionProbe(p)->GenerationID;
         ++w.SceneRevision;
-        bool failedWait = false;
-        bool allocatedBeforeWait = false;
+        bool waitInvoked = false;
+        bool drainInvoked = false;
         {
-            ScopedRHIFault fault([&](std::string_view op) -> std::optional<nri::Result> {
-                if (op == "CreateTexture" && !failedWait) allocatedBeforeWait = true;
-                if (op == "WaitFence" && !failedWait) {
-                    failedWait = true;
+            ScopedRHIFault noStall([&](std::string_view op) -> std::optional<nri::Result> {
+                if (op == "WaitFence") { waitInvoked = true; return nri::Result::FAILURE; }
+                if (op == "QueueDrain") { drainInvoked = true; return nri::Result::FAILURE; }
+                return {};
+            });
+            renderer.RenderWorldView(w, camera, &c, &d, s);
+            RENDER_CHECK(renderer.WasLastRenderSuccessful(),
+                "U5D-R5 recapture + main render complete while overlapping prior main submission");
+        }
+        RENDER_CHECK(!waitInvoked && !drainInvoked &&
+                     renderer.GetDynamicReflectionCaptureCacheStats().LastScheduledFaces == 6 &&
+                     renderer.GetDynamicReflectionProbe(p)->GenerationID > beforeOverlap,
+            "U5D-R5 overlapping capture + main render execute without WaitFence or QueueDrain stalls");
+
+        const auto afterOverlap = renderer.GetDynamicReflectionProbe(p)->GenerationID;
+        bool injectedWaitFailure = false;
+        {
+            ScopedRHIFault failOnce([&](std::string_view op) -> std::optional<nri::Result> {
+                if (op == "WaitFence" && !injectedWaitFailure) {
+                    injectedWaitFailure = true;
                     return nri::Result::FAILURE;
                 }
                 return {};
             });
-            RENDER_CHECK(draw(), "U5D-R5 main rendering recovers after a single capture synchronization failure");
+            RENDER_CHECK(!device.WaitForCompletion(renderer.GetLastCompletion()) && injectedWaitFailure,
+                "U5D-R5 single explicit completion wait failure is reported cleanly");
         }
-        RENDER_CHECK(failedWait && !allocatedBeforeWait &&
-                     renderer.GetDynamicReflectionCaptureCacheStats().LastScheduledFaces == 0 &&
-                     renderer.GetDynamicReflectionProbe(p)->GenerationID == beforeWaitFailure,
-            "U5D-R5 failed prior-main synchronization defers capture before any allocation or publication");
-        RENDER_CHECK(draw() && renderer.GetDynamicReflectionProbe(p)->GenerationID > beforeWaitFailure,
-            "U5D-R5 deferred capture retries on the next render after synchronization recovers");
+        ++w.SceneRevision;
+        RENDER_CHECK(device.GetState() == RHIDeviceState::Ready &&
+                     draw() &&
+                     renderer.GetDynamicReflectionProbe(p)->GenerationID > afterOverlap,
+            "U5D-R5 main rendering and dynamic capture recover cleanly after a single WaitFence failure");
     }
 
     RENDER_CHECK(RunM15MultiProbeBlendTests(renderer, output),

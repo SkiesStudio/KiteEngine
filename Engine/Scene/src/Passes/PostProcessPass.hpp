@@ -8,6 +8,7 @@
 #include <Axle/TemporalService.hpp>
 #include <Axle/ViewContext.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDescriptorRing.hpp>
@@ -124,12 +125,12 @@ namespace Axle::Passes {
         bool IsToneMappingReady() const {
             return m_ToneMappingPipelineLayout.IsValid() && m_ToneMappingPipelineSDR != nullptr &&
                    m_ToneMappingPipelineHDR != nullptr && m_ToneMappingDescriptorRing.IsValid() &&
-                   m_ToneMappingDescriptorRing.GetActiveSet(0) != nullptr && m_ToneMappingConstantBuffer.IsValid();
+                   m_ToneMappingDescriptorRing.GetActiveSet(0) != nullptr && m_ToneMappingConstantRing.IsValid();
         }
         bool IsFXAAReady() const {
             return m_FXAAPipelineLayout.IsValid() && m_FXAAPipelineSDR != nullptr &&
                    m_FXAAPipelineHDR != nullptr && m_FXAADescriptorRing.IsValid() &&
-                   m_FXAADescriptorRing.GetActiveSet(0) != nullptr && m_FXAAConstantBuffer.IsValid();
+                   m_FXAADescriptorRing.GetActiveSet(0) != nullptr && m_FXAAConstantRing.IsValid();
         }
         void StampCompletion(RHI::RHICompletionToken token) {
             m_ToneMappingDescriptorRing.StampAllActiveInUse(token);
@@ -137,6 +138,8 @@ namespace Axle::Passes {
             m_BloomDescriptorRing.StampAllActiveInUse(token);
             m_AutoExposureDescriptorRing.StampAllActiveInUse(token);
             m_TAADescriptorRing.StampAllActiveInUse(token);
+            m_ToneMappingConstantRing.StampAllActiveInUse(token);
+            m_FXAAConstantRing.StampAllActiveInUse(token);
         }
 
         RHI::RHITexture& GetAutoExposureHistogram() { return m_AutoExposureHistogram; }
@@ -160,12 +163,12 @@ namespace Axle::Passes {
         nri::Pipeline* GetToneMappingPipeline() const { return m_ToneMappingPipelineSDR; }
         nri::Pipeline* GetHDRToneMappingPipeline() const { return m_ToneMappingPipelineHDR; }
         RHI::RHIPipelineLayout& GetToneMappingPipelineLayout() { return m_ToneMappingPipelineLayout; }
-        RHI::RHIBuffer& GetToneMappingConstantBuffer() { return m_ToneMappingConstantBuffer; }
+        RHI::RHIBuffer& GetToneMappingConstantBuffer() { return m_ToneMappingConstantRing.GetActiveRef(); }
 
         nri::Pipeline* GetFXAAPipeline() const { return m_FXAAPipelineSDR; }
         nri::Pipeline* GetHDRFXAAPipeline() const { return m_FXAAPipelineHDR; }
         RHI::RHIPipelineLayout& GetFXAAPipelineLayout() { return m_FXAAPipelineLayout; }
-        RHI::RHIBuffer& GetFXAAConstantBuffer() { return m_FXAAConstantBuffer; }
+        RHI::RHIBuffer& GetFXAAConstantBuffer() { return m_FXAAConstantRing.GetActiveRef(); }
 
         bool RenderToneMapping(RHI::RHICommandBuffer& cmd,
                                nri::Descriptor* inputHDR_SRV,
@@ -210,7 +213,7 @@ namespace Axle::Passes {
         RHI::RHIPipelineLayout m_ToneMappingPipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_ToneMappingPipelineSDR;
         RHI::RHIResourceRef<nri::Pipeline> m_ToneMappingPipelineHDR;
-        RHI::RHIBuffer m_ToneMappingConstantBuffer;
+        RHI::RHIBufferRing m_ToneMappingConstantRing;
         RHI::RHIShaderBytecode m_ToneMappingVertexShader;
         RHI::RHIShaderBytecode m_ToneMappingPixelShader;
         RHI::RHISampler m_ToneMappingSampler;
@@ -220,7 +223,7 @@ namespace Axle::Passes {
         RHI::RHIPipelineLayout m_FXAAPipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_FXAAPipelineSDR;
         RHI::RHIResourceRef<nri::Pipeline> m_FXAAPipelineHDR;
-        RHI::RHIBuffer m_FXAAConstantBuffer;
+        RHI::RHIBufferRing m_FXAAConstantRing;
         RHI::RHIShaderBytecode m_FXAAVertexShader;
         RHI::RHIShaderBytecode m_FXAAPixelShader;
         RHI::RHISampler m_FXAASampler;

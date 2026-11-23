@@ -32,13 +32,21 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        if (!m_SkyboxConstantBuffer.Init(RHIBufferDesc::Constant(
-                sizeof(RHISkyboxConstants), RHIMemoryLocation::HostUpload, "SkyboxConstantsBuffer"))) {
+        RHIBufferRingDesc ringDesc{};
+        ringDesc.BufferDesc = RHIBufferDesc::Constant(
+            sizeof(RHISkyboxConstants), RHIMemoryLocation::HostUpload, "SkyboxConstantsBuffer");
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
+        if (!m_SkyboxConstantRing.Init(ringDesc)) {
             Shutdown();
             return false;
         }
         m_Initialized = true;
         return true;
+    }
+
+    bool SkyboxAndResolvePass::BeginFrame() {
+        return m_Initialized && m_SkyboxConstantRing.AcquireIdle() != nullptr;
     }
 
     void SkyboxAndResolvePass::Shutdown() {
@@ -48,7 +56,7 @@ namespace Axle::Passes {
         m_SkyboxPipeline = nullptr;
         m_SkyboxPipelineHDR = nullptr;
         m_SkyboxPipelineLayout.Shutdown();
-        m_SkyboxConstantBuffer.Shutdown();
+        m_SkyboxConstantRing.Shutdown();
         m_SkyboxDescriptorSet = nullptr;
         m_SkyboxPoolSets.clear();
         m_SkyboxVertexShader = {};
@@ -324,14 +332,15 @@ namespace Axle::Passes {
             return true;
         }
         skyboxConstants.CameraPosition = cameraPosition;
-        if (!m_SkyboxConstantBuffer.UpdateData(&skyboxConstants, sizeof(RHISkyboxConstants)) ||
+        auto* skyboxCB = m_SkyboxConstantRing.GetActiveBuffer();
+        if (!skyboxCB || !skyboxCB->UpdateData(&skyboxConstants, sizeof(RHISkyboxConstants)) ||
             !activeSkyboxPipeline) {
             return false;
         }
         commands.SetPipeline(activeSkyboxPipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_SkyboxPipelineLayout);
-        if (m_SkyboxConstantBuffer.IsValid() && m_SkyboxConstantBuffer.GetCBV()) {
-            commands.SetRootDescriptor(0, m_SkyboxConstantBuffer.GetCBV());
+        if (skyboxCB->IsValid() && skyboxCB->GetCBV()) {
+            commands.SetRootDescriptor(0, skyboxCB->GetCBV());
         }
         nri::DescriptorSet* activeSet = ResolveSkyboxSet(descriptorPool);
         if (!activeSet) return false;
@@ -433,7 +442,8 @@ namespace Axle::Passes {
             }
         }
         if (!b.DeferPhysicsDebugOverlay && b.HasPhysicsDebug && b.PhysicsDebugRenderer) {
-            if (!context.Graph->DeclareRead("ParticlesAndPhysics", b.PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
+            if (!b.PhysicsDebugRenderer->PrepareFrameSlot() ||
+                !context.Graph->DeclareRead("ParticlesAndPhysics", b.PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
                 !context.Graph->DeclareBuffer("ParticlesAndPhysics", b.PhysicsDebugRenderer->GetVertexBuffer().AcquireLease(), RHIAccess::VertexBuffer)) {
                 return RenderPassResult::Failed("ParticlesAndPhysics: physics debug buffer declaration failed");
             }
@@ -587,7 +597,8 @@ namespace Axle::Passes {
             return RenderPassResult::Failed("PhysicsDebugOverlay: missing inputs");
         }
         m_Recorder.Reset(&context);
-        if (!context.Graph->DeclareRead("PhysicsDebugOverlay", m_Binding->PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
+        if (!m_Binding->PhysicsDebugRenderer->PrepareFrameSlot() ||
+            !context.Graph->DeclareRead("PhysicsDebugOverlay", m_Binding->PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
             !context.Graph->DeclareBuffer("PhysicsDebugOverlay",
                                           m_Binding->PhysicsDebugRenderer->GetVertexBuffer().AcquireLease(),
                                           RHIAccess::VertexBuffer)) {

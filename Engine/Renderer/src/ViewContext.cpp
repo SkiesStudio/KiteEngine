@@ -82,9 +82,9 @@ namespace Axle {
 
     ViewContext::~ViewContext() { Shutdown(); }
 
-    bool ViewContext::Init(uint32_t uniformBytes, uint32_t uploadBytes) {
+    bool ViewContext::Init(uint32_t uniformBytes, uint32_t uploadBytes, uint32_t framesInFlight) {
         if (m_Initialized) return true;
-        if (!m_Frame.Init(uniformBytes, uploadBytes)) return false;
+        if (!m_Frame.Init(uniformBytes, uploadBytes, std::max(1u, framesInFlight))) return false;
         m_Initialized = true;
         m_FrameActive = false;
         m_FrameIndex = 0;
@@ -367,15 +367,18 @@ namespace Axle {
 
     RHI::RHIBuffer* ViewContext::PreparePassUniform(const std::string& passName, uint64_t bytes) {
         if (!m_FrameActive || !bytes) return nullptr;
-        auto& buffer = m_PassUniforms[passName];
-        // BeginFrame waits for this view's last submission. An independent
-        // recording can still pin the old generation and must retain its bytes.
-        if (!buffer.IsValid() || buffer.GetSize() < bytes ||
-            RHI::RHIDevice::Get().GetResources().IsInUse(buffer.AcquireLease())) {
-            const auto desc = RHI::RHIBufferDesc::Constant(bytes, RHI::RHIMemoryLocation::HostUpload, passName + "Constants");
-            if (!buffer.Init(desc)) return nullptr;
+        auto& ring = m_PassUniforms[passName];
+        if (!ring.IsValid()) {
+            RHI::RHIBufferRingDesc desc{};
+            desc.BufferDesc = RHI::RHIBufferDesc::Constant(bytes, RHI::RHIMemoryLocation::HostUpload, passName + "Constants");
+            desc.MinSlots = std::max(2u, m_Frame.GetSlotCount());
+            desc.MaxSlots = 8u;
+            if (!ring.Init(desc)) {
+                m_PassUniforms.erase(passName);
+                return nullptr;
+            }
         }
-        return &buffer;
+        return ring.AcquireIdle(bytes);
     }
 
     bool ViewContext::EndFrameAndSubmit() {
@@ -387,6 +390,11 @@ namespace Axle {
             m_TemporalObjectCaches.erase(m_TargetIdentity);
             m_Input.Targets.reset();
             return false;
+        }
+        const auto completion = m_Frame.GetCompletion();
+        for (auto& [name, ring] : m_PassUniforms) {
+            (void)name;
+            ring.StampAllActiveInUse(completion);
         }
         m_FrameActive = false;
         ++m_FrameIndex;

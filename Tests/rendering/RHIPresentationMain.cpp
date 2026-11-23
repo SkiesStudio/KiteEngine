@@ -66,6 +66,22 @@ static bool Native(RHIType backend) {
         RENDER_CHECK(present.RenderFrame(224, 144, false) == RHIPresentOutcome::RebuildRequired, "accepted submit retains completion after out-of-date present");
     }
     RENDER_CHECK(present.RenderFrame(224, 144, false) == RHIPresentOutcome::Presented, "present recovery rebuilds behind completion");
+    {
+        const uint64_t drainsBefore = device.GetQueueDrainCount();
+        bool anyQueueDrainFault = false;
+        {
+            ScopedRHIFault noDrain([&](std::string_view operation) -> std::optional<nri::Result> {
+                if (operation == "QueueDrain") { anyQueueDrainFault = true; return nri::Result::FAILURE; }
+                return {};
+            });
+            for (int frameIdx = 0; frameIdx < 6; ++frameIdx) {
+                RENDER_CHECK(present.RenderFrame(224, 144, false) == RHIPresentOutcome::Presented,
+                    "U11-C2: consecutive steady presentation frames succeed without swapchain drain");
+            }
+        }
+        RENDER_CHECK(!anyQueueDrainFault && device.GetQueueDrainCount() == drainsBefore,
+            "U11-C2: steady RHIPresentationContext frames incur zero WaitIdle QueueDrains");
+    }
     const auto completed = present.GetPresentCount();
     present.RequestNextFrameCapture([&](uint32_t, uint32_t, const std::vector<uint8_t>&) { ++captures; });
     {

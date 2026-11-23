@@ -123,7 +123,7 @@ namespace Axle::RHI {
                                 nri::Fence* signalFence = nullptr, uint64_t signalValue = 0);
 
         // Reset underlying command allocator for frame-to-frame recycling
-        bool Reset();
+        bool Reset(bool waitForIdle = true);
 
         bool IsValid() const { return m_CommandBuffer && m_Lease.IsLive(); }
         bool IsRecording() const { return IsValid() && m_IsRecording && RHIDevice::Get().GetResources().IsRecording(m_CommandBuffer); }

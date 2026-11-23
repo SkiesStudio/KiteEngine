@@ -57,6 +57,7 @@ namespace Axle::RHI {
             RHIDescriptorPool Pool;
             std::vector<nri::DescriptorSet*> Sets;
             RHICompletionToken LastUsedToken{};
+            bool NeedsCompletionStamp = false;
         };
 
         bool InitSlot(size_t slotIndex, const RHIDescriptorPoolDesc& poolDesc, Slot& outSlot);

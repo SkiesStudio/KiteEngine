@@ -5,6 +5,7 @@
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDescriptorRing.hpp>
@@ -139,18 +140,19 @@ namespace Axle::Passes {
 
         bool Init(const RHI::RHIDevice& device);
         void Shutdown();
+        bool BeginFrame();
 
         bool IsInitialized() const {
             return m_Initialized && m_PipelineLayout.IsValid() &&
                    m_SeedPipeline != nullptr && m_IrradiancePipeline != nullptr && m_DistancePipeline != nullptr &&
-                   m_ConstantBuffer.IsValid() && m_DisabledConstantBuffer.IsValid();
+                   m_ConstantRing.IsValid() && m_DisabledConstantBuffer.IsValid();
         }
         bool EnsureScratchTargets();
 
         const RHI::RHITexture& GetCaptureColor() const { return m_CaptureColor; }
         const RHI::RHITexture& GetCaptureDepth() const { return m_CaptureDepth; }
-        RHI::RHIBuffer& GetConstantBuffer() { return m_ConstantBuffer; }
-        const RHI::RHIBuffer& GetConstantBuffer() const { return m_ConstantBuffer; }
+        RHI::RHIBuffer& GetConstantBuffer() { return m_ConstantRing.GetActiveRef(); }
+        const RHI::RHIBuffer& GetConstantBuffer() const { return m_ConstantRing.GetActiveRef(); }
         const RHI::RHIBuffer& GetDisabledConstantBuffer() const { return m_DisabledConstantBuffer; }
 
         const char* GetName() const override { return "DDGIPass"; }
@@ -203,7 +205,10 @@ namespace Axle::Passes {
             const DDGIPlan& plan,
             PassRecorder& recorder,
             uint32_t& outDispatchCount);
-        void StampCompletion(RHI::RHICompletionToken token) { m_DescriptorRing.StampAllActiveInUse(token); }
+        void StampCompletion(RHI::RHICompletionToken token) {
+            m_DescriptorRing.StampAllActiveInUse(token);
+            m_ConstantRing.StampAllActiveInUse(token);
+        }
 
     private:
         bool CompileShaders(const RHI::RHIDevice& device);
@@ -217,7 +222,7 @@ namespace Axle::Passes {
         RHI::RHIResourceRef<nri::Pipeline> m_DistancePipeline;
         RHI::RHITexture m_CaptureColor;
         RHI::RHITexture m_CaptureDepth;
-        RHI::RHIBuffer m_ConstantBuffer;
+        RHI::RHIBufferRing m_ConstantRing;
         RHI::RHIBuffer m_DisabledConstantBuffer;
         RHI::RHIShaderBytecode m_SeedShader;
         RHI::RHIShaderBytecode m_UpdateIrradianceShader;

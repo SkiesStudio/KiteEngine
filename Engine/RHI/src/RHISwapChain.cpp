@@ -223,9 +223,14 @@ namespace Axle::RHI {
         if (!device.CanSubmit()) return false;
         m_FrameInFlightIndex = static_cast<uint32_t>(m_FrameCount % m_Desc.FramesInFlight);
         auto& frame = m_Frames[m_FrameInFlightIndex];
-        if (!device.WaitForFence(m_FrameFence, frame.FenceValue) || !device.WaitIdle()) return false;
+        if (!device.WaitForFence(m_FrameFence, frame.FenceValue)) return false;
+        device.PollCompletedSubmissions();
         if (frame.CommandAllocator) core.ResetCommandAllocator(*frame.CommandAllocator);
         const uint32_t acquireIndex = static_cast<uint32_t>(m_FrameCount % m_ActualTextureCount);
+        if (m_Textures[acquireIndex].LastSubmittedFenceValue > 0 &&
+            !device.WaitForFence(m_FrameFence, m_Textures[acquireIndex].LastSubmittedFenceValue)) {
+            return false;
+        }
         const auto result = ScopedRHIFault::Invoke("AcquireNextTexture", [&] {
             return sc.AcquireNextTexture(*m_SwapChain, *m_Textures[acquireIndex].AcquireSemaphore, m_CurrentTextureIndex);
         });
@@ -296,6 +301,7 @@ namespace Axle::RHI {
         const bool submitted = device.Submit(submitDesc, queue, nullptr, device.GetResources().Pin(m_Lease));
         m_Acquired = false;
         if (!submitted) return false;
+        m_Textures[acquireIndex].LastSubmittedFenceValue = signalValue;
         m_Frames[m_FrameInFlightIndex].FenceValue = signalValue;
         m_FrameCount = signalValue;
         // Presentation cannot undo an accepted submission or its completion value.

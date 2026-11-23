@@ -62,6 +62,12 @@ namespace Axle {
 
         bool IsInitialized() const { return m_Initialized; }
         bool IsValid() const { return m_Initialized; }
+        bool PrepareFrameSlot();
+        void StampCompletion(RHI::RHICompletionToken token) {
+            if (token && m_ActiveBufferSlot < m_BufferSlots.size()) {
+                m_BufferSlots[m_ActiveBufferSlot].LastUsedToken = token;
+            }
+        }
 
         // Frame Batching Lifecycle
         void Begin(const glm::vec3& cameraPos,
@@ -104,15 +110,23 @@ namespace Axle {
         uint32_t GetFlushedVertexCount() const { return m_FlushedVertexCount; }
 
         RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
-        RHI::RHIBuffer& GetConstantBuffer() { return m_ConstantBuffer; }
-        RHI::RHIBuffer& GetVertexBuffer() { return m_VertexBuffer; }
+        RHI::RHIBuffer& GetConstantBuffer() { return m_BufferSlots[m_ActiveBufferSlot].ConstantBuffer; }
+        RHI::RHIBuffer& GetVertexBuffer() { return m_BufferSlots[m_ActiveBufferSlot].VertexBuffer; }
 
     private:
         bool CompileShaders(RHI::RHIDevice& device);
         bool CreatePipelineLayout(RHI::RHIDevice& device);
         bool CreateBuffers(RHI::RHIDevice& device);
+        bool EnsureSlotBuffers(size_t slotIndex);
 
     private:
+        struct FrameBufferSlot {
+            RHI::RHIBuffer ConstantBuffer;
+            RHI::RHIBuffer VertexBuffer;
+            RHI::RHICompletionToken LastUsedToken{};
+        };
+        static constexpr size_t kMaxFrameBufferSlots = 8;
+
         RHI::RHIDevice* m_Device = nullptr;
         bool m_Initialized = false;
         bool m_InBatch = false;
@@ -127,9 +141,9 @@ namespace Axle {
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR_Depth;
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR_NoDepth;
 
-        // GPU Buffers
-        RHI::RHIBuffer m_ConstantBuffer;
-        RHI::RHIBuffer m_VertexBuffer;
+        // GPU Buffers (slot 0 eager, additional slots allocated on demand when overlapping frames pin prior slots)
+        std::vector<FrameBufferSlot> m_BufferSlots;
+        size_t m_ActiveBufferSlot = 0;
 
         // Active Batch State
         RHIPhysicsDebugConstants m_ActiveConstants{};

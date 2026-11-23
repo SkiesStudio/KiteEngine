@@ -60,6 +60,7 @@ namespace Axle::RHI {
         uint64_t PollCompletedSubmissions();
         bool IsCompleted(RHICompletionToken token);
         uint64_t GetCompletedSubmissionValue() const { return m_CompletedValue; }
+        uint64_t GetQueueDrainCount() const { return m_QueueDrainCount; }
         RHICompletionToken GetLastSubmittedToken() const { return {GetEpoch(), m_SubmittedValue}; }
         bool ObserveResult(nri::Result result, std::string_view operation, std::string_view resource = {}, bool timedOut = false);
         RHIStateSnapshot GetStateSnapshot() const;
@@ -137,6 +138,7 @@ namespace Axle::RHI {
         nri::Fence* m_SubmissionFence = nullptr;
         uint64_t m_SubmittedValue = 0;
         uint64_t m_CompletedValue = 0;
+        uint64_t m_QueueDrainCount = 0;
         std::vector<PendingSubmission> m_PendingSubmissions;
         std::vector<RHIRecordingLease> m_AmbiguousSubmissions;
     };

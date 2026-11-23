@@ -31,7 +31,7 @@ namespace Axle::Passes {
         m_ToneMappingPipelineSDR = nullptr;
         m_ToneMappingPipelineHDR = nullptr;
         m_ToneMappingPipelineLayout.Shutdown();
-        m_ToneMappingConstantBuffer.Shutdown();
+        m_ToneMappingConstantRing.Shutdown();
         m_ToneMappingDescriptorRing.Shutdown();
         m_ToneMappingSampler.Shutdown();
         m_ToneMappingVertexShader = {};
@@ -40,7 +40,7 @@ namespace Axle::Passes {
         m_FXAAPipelineSDR = nullptr;
         m_FXAAPipelineHDR = nullptr;
         m_FXAAPipelineLayout.Shutdown();
-        m_FXAAConstantBuffer.Shutdown();
+        m_FXAAConstantRing.Shutdown();
         m_FXAADescriptorRing.Shutdown();
         m_FXAASampler.Shutdown();
         m_FXAAVertexShader = {};
@@ -147,8 +147,12 @@ namespace Axle::Passes {
             AXLE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Descriptor Ring.");
             return false;
         }
-        return m_ToneMappingConstantBuffer.Init(
-            RHIBufferDesc::Constant(sizeof(RHIToneMappingConstants), RHIMemoryLocation::HostUpload, "ToneMappingConstantsBuffer"));
+        RHIBufferRingDesc toneCBDesc{};
+        toneCBDesc.BufferDesc = RHIBufferDesc::Constant(
+            sizeof(RHIToneMappingConstants), RHIMemoryLocation::HostUpload, "ToneMappingConstantsBuffer");
+        toneCBDesc.MinSlots = 3;
+        toneCBDesc.MaxSlots = 8;
+        return m_ToneMappingConstantRing.Init(toneCBDesc);
     }
 
     bool PostProcessPass::InitFXAA(const RHIDevice& device) {
@@ -220,8 +224,12 @@ namespace Axle::Passes {
             AXLE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Descriptor Ring.");
             return false;
         }
-        return m_FXAAConstantBuffer.Init(
-            RHIBufferDesc::Constant(sizeof(RHIFXAAConstants), RHIMemoryLocation::HostUpload, "FXAAConstantsBuffer"));
+        RHIBufferRingDesc fxaaCBDesc{};
+        fxaaCBDesc.BufferDesc = RHIBufferDesc::Constant(
+            sizeof(RHIFXAAConstants), RHIMemoryLocation::HostUpload, "FXAAConstantsBuffer");
+        fxaaCBDesc.MinSlots = 3;
+        fxaaCBDesc.MaxSlots = 8;
+        return m_FXAAConstantRing.Init(fxaaCBDesc);
     }
 
     bool PostProcessPass::InitBloom(const RHIDevice& device) {
@@ -649,8 +657,8 @@ namespace Axle::Passes {
                                             nri::Descriptor* exposureSRV) {
         if (!IsInitialized() || !inputHDR_SRV || !outputTarget || !outputRTV || width == 0 || height == 0) return false;
 
-        auto& constantBuffer = frameConstants ? *frameConstants : m_ToneMappingConstantBuffer;
-        if (!constantBuffer.UpdateData(&constants, sizeof(RHIToneMappingConstants)) ||
+        auto* constantBuffer = frameConstants ? frameConstants : m_ToneMappingConstantRing.AcquireIdle();
+        if (!constantBuffer || !constantBuffer->UpdateData(&constants, sizeof(RHIToneMappingConstants)) ||
             !m_ToneMappingDescriptorRing.EnsureIdleSlot(false)) {
             return false;
         }
@@ -686,8 +694,8 @@ namespace Axle::Passes {
         cmd.SetScissor({0, 0, static_cast<nri::Dim_t>(width), static_cast<nri::Dim_t>(height)});
         cmd.SetPipeline(activePipeline);
         cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_ToneMappingPipelineLayout);
-        if (constantBuffer.IsValid() && constantBuffer.GetCBV()) {
-            cmd.SetRootDescriptor(0, constantBuffer.GetCBV());
+        if (constantBuffer->IsValid() && constantBuffer->GetCBV()) {
+            cmd.SetRootDescriptor(0, constantBuffer->GetCBV());
         }
         tonePool->Bind(cmd.GetNative());
         RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, toneSet);
@@ -711,8 +719,8 @@ namespace Axle::Passes {
                                      RHIBuffer* frameConstants) {
         if (!IsInitialized() || !inputSRV || !outputTarget || !outputRTV || width == 0 || height == 0) return false;
 
-        auto& constantBuffer = frameConstants ? *frameConstants : m_FXAAConstantBuffer;
-        if (!constantBuffer.UpdateData(&constants, sizeof(RHIFXAAConstants)) ||
+        auto* constantBuffer = frameConstants ? frameConstants : m_FXAAConstantRing.AcquireIdle();
+        if (!constantBuffer || !constantBuffer->UpdateData(&constants, sizeof(RHIFXAAConstants)) ||
             !m_FXAADescriptorRing.EnsureIdleSlot(false)) {
             return false;
         }
@@ -749,8 +757,8 @@ namespace Axle::Passes {
         cmd.SetScissor({0, 0, static_cast<nri::Dim_t>(width), static_cast<nri::Dim_t>(height)});
         cmd.SetPipeline(activePipeline);
         cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_FXAAPipelineLayout);
-        if (constantBuffer.IsValid() && constantBuffer.GetCBV()) {
-            cmd.SetRootDescriptor(0, constantBuffer.GetCBV());
+        if (constantBuffer->IsValid() && constantBuffer->GetCBV()) {
+            cmd.SetRootDescriptor(0, constantBuffer->GetCBV());
         }
         fxaaPool->Bind(cmd.GetNative());
         RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, fxaaSet);

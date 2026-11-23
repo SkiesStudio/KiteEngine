@@ -13,12 +13,17 @@ namespace Axle::Passes {
 
     bool EnvironmentCoordinator::Init() {
         Shutdown();
-        if (!m_ReflectionProbeBuffer.Init(RHIBufferDesc::Constant(
-                sizeof(RHIReflectionProbeBufferData), RHIMemoryLocation::HostUpload, "ReflectionProbeConstantsBuffer"))) {
-            return false;
-        }
+        RHI::RHIBufferRingDesc ringDesc{};
+        ringDesc.BufferDesc = RHIBufferDesc::Constant(
+            sizeof(RHIReflectionProbeBufferData), RHIMemoryLocation::HostUpload, "ReflectionProbeConstantsBuffer");
+        ringDesc.MinSlots = 3;
+        ringDesc.MaxSlots = 8;
         const RHIReflectionProbeBufferData emptyProbes{};
-        return m_ReflectionProbeBuffer.UpdateData(&emptyProbes, sizeof(emptyProbes));
+        return m_ReflectionProbeRing.Init(ringDesc, &emptyProbes);
+    }
+
+    bool EnvironmentCoordinator::BeginFrame() {
+        return m_ReflectionProbeRing.AcquireIdle() != nullptr;
     }
 
     void EnvironmentCoordinator::Shutdown() {
@@ -27,7 +32,7 @@ namespace Axle::Passes {
         m_PreparedManualIBL = false;
         m_ReflectionProbeEnvironments.clear();
         ClearActiveProbes();
-        m_ReflectionProbeBuffer.Shutdown();
+        m_ReflectionProbeRing.Shutdown();
         m_IrradianceMap.reset();
         m_PrefilterMap.reset();
         m_BRDFLUT.reset();

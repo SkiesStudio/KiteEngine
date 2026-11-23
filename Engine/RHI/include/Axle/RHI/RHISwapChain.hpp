@@ -21,6 +21,7 @@ namespace Axle::RHI {
         nri::Texture* Texture = nullptr;
         nri::Fence* AcquireSemaphore = nullptr;
         nri::Fence* ReleaseSemaphore = nullptr;
+        uint64_t LastSubmittedFenceValue = 0;
     };
 
     struct FrameInFlight {

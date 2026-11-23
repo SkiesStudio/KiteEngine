@@ -6,6 +6,7 @@
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/MaterialTextureCache.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHITransform.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
@@ -31,13 +32,20 @@ namespace Axle {
         void Shutdown();
         bool Prepare(const RenderWorld&, const PerspectiveCamera&, const SceneRenderSettings&, MaterialTextureCache&);
         bool Record(RHI::RHICommandBuffer&);
+        void OnSubmitted(RHI::RHICompletionToken token = RHI::RHIDevice::Get().GetLastSubmittedToken()) {
+            m_Depth.OnSubmitted();
+            m_ReceiverRing.StampAllActiveInUse(token);
+        }
         bool DeclareInputs(RenderGraph& graph, std::string_view pass) const { return m_Depth.DeclareInputs(graph, pass); }
         bool IsSupported() const { return m_Supported; }
         bool IsActive() const { return m_CPU.GetFrame().Valid && m_Constants.Atlas.x>0; }
         RHI::RHITexture* GetAtlas() { return m_Depth.GetAtlas(); }
         RHI::RHITexture* GetSampledAtlas() { return m_Depth.GetSampledAtlas(); }
         nri::Descriptor* GetSRV() const;
-        nri::Descriptor* GetConstantsCBV() const { return m_Receiver.GetCBV(); }
+        nri::Descriptor* GetConstantsCBV() const {
+            const auto* buf = m_ReceiverRing.GetActiveBuffer();
+            return buf ? buf->GetCBV() : nullptr;
+        }
         const RHICascadeConstants& GetConstants() const { return m_Constants; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         uint32_t GetDrawCount() const { return m_Depth.GetDrawCount(); }
@@ -45,7 +53,7 @@ namespace Axle {
         CascadedShadowMap m_CPU;
         RHICascadeConstants m_Constants;
         RHIShadowDepthAtlas m_Depth;
-        RHI::RHIBuffer m_Receiver;
+        RHI::RHIBufferRing m_ReceiverRing;
         std::string m_Diagnostic;
         bool m_Supported=false;
     };

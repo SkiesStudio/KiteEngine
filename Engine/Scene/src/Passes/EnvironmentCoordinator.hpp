@@ -4,6 +4,7 @@
 #include <Axle/RenderWorld.hpp>
 #include <Axle/RHIEnvironment.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/ScenePassConstants.hpp>
 #include <Axle/RHI/RHITexture.hpp>
@@ -82,8 +83,11 @@ namespace Axle::Passes {
                                                      const RenderWorld& world,
                                                      const std::optional<RenderWorld::SceneIdentity>& captureSource);
 
-        RHI::RHIBuffer& GetReflectionProbeBuffer() { return m_ReflectionProbeBuffer; }
-        const RHI::RHIBuffer& GetReflectionProbeBuffer() const { return m_ReflectionProbeBuffer; }
+        bool BeginFrame();
+        void StampCompletion(RHI::RHICompletionToken token) { m_ReflectionProbeRing.StampAllActiveInUse(token); }
+
+        RHI::RHIBuffer& GetReflectionProbeBuffer() { return m_ReflectionProbeRing.GetActiveRef(); }
+        const RHI::RHIBuffer& GetReflectionProbeBuffer() const { return m_ReflectionProbeRing.GetActiveRef(); }
 
         bool HasActiveReflectionProbe() const { return m_HasActiveReflectionProbe; }
         const RenderReflectionProbe& GetActiveReflectionProbe() const { return m_ActiveReflectionProbe; }
@@ -119,6 +123,6 @@ namespace Axle::Passes {
         std::array<RenderReflectionProbe, MaxActiveReflectionProbes> m_ActiveReflectionProbes{};
         std::array<bool, MaxActiveReflectionProbes> m_ActiveReflectionProbeStale{};
         uint32_t m_ActiveReflectionProbeCount = 0;
-        RHI::RHIBuffer m_ReflectionProbeBuffer;
+        RHI::RHIBufferRing m_ReflectionProbeRing;
     };
 }

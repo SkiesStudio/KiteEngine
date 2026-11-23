@@ -1,4 +1,5 @@
 #include "FroxelFogPass.hpp"
+#include "ForwardOpaquePass.hpp"
 #include "SceneFrameState.hpp"
 #include <Axle/RenderContracts.hpp>
 #include <Axle/ScenePassConstants.hpp>
@@ -341,6 +342,15 @@ namespace Axle::Passes {
             return RenderPassResult::Failed("FroxelFogPass: failed to prepare reprojection uniform");
         }
         if (context.Graph) {
+            if (m_Frame->FrameState) {
+                if (m_Frame->FrameState->ForwardPass) {
+                    m_Frame->LightCBV = m_Frame->FrameState->ForwardPass->GetLightBuffer().GetCBV();
+                }
+                if (m_Frame->FrameState->ShadowsPass) {
+                    m_Frame->CascadeCBV = m_Frame->FrameState->ShadowsPass->GetCascadedShadows().GetConstantsCBV();
+                    m_Frame->LocalShadowCBV = m_Frame->FrameState->ShadowsPass->GetLocalShadows().GetConstantsCBV();
+                }
+            }
             if (!m_Frame->LightCBV || !context.Graph->DeclareRead("FogInject", m_Frame->LightCBV)) {
                 return RenderPassResult::Failed("FroxelFogPass: missing light constants");
             }

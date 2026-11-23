@@ -21,6 +21,7 @@ add_library(AxleRHI STATIC
     src/RHISampler.cpp
     src/RHIDescriptorPool.cpp
     src/RHIDescriptorRing.cpp
+    src/RHIBufferRing.cpp
     src/RHIBindless.cpp
     src/RHILight.cpp
     src/RHIParallelRecording.cpp

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <algorithm>
+#include <limits>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace Axle {
@@ -71,8 +72,13 @@ namespace Axle {
     void RHIPhysicsDebugRenderer::Shutdown() {
         if (!m_Initialized) return;
 
-        m_VertexBuffer.Shutdown();
-        m_ConstantBuffer.Shutdown();
+        for (auto& slot : m_BufferSlots) {
+            slot.VertexBuffer.Shutdown();
+            slot.ConstantBuffer.Shutdown();
+            slot.LastUsedToken = {};
+        }
+        m_BufferSlots.clear();
+        m_ActiveBufferSlot = 0;
         m_PipelineLayout.Shutdown();
 
         m_VertexShader = {};
@@ -167,19 +173,74 @@ namespace Axle {
         return m_PipelineLayout.Init(layoutDesc);
     }
 
+    bool RHIPhysicsDebugRenderer::EnsureSlotBuffers(size_t slotIndex) {
+        if (slotIndex >= m_BufferSlots.size()) {
+            m_BufferSlots.resize(slotIndex + 1);
+        }
+        auto& slot = m_BufferSlots[slotIndex];
+        if (!slot.ConstantBuffer.IsValid()) {
+            if (!slot.ConstantBuffer.Init(RHI::RHIBufferDesc::Constant(
+                    sizeof(RHIPhysicsDebugConstants), RHI::RHIMemoryLocation::HostUpload, "PhysicsDebug_CBV"))) {
+                return false;
+            }
+        }
+        if (!slot.VertexBuffer.IsValid()) {
+            uint64_t vbSize = sizeof(RHIDebugLineVertex) * MAX_VERTICES_PER_BATCH;
+            if (!slot.VertexBuffer.Init(RHI::RHIBufferDesc::Vertex(
+                    vbSize, RHI::RHIMemoryLocation::HostUpload, "PhysicsDebug_LineVB"))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool RHIPhysicsDebugRenderer::CreateBuffers(RHI::RHIDevice& device) {
         (void)device;
-        // 256-byte CBV for ViewProjection and DepthBiasParams
-        if (!m_ConstantBuffer.Init(RHI::RHIBufferDesc::Constant(sizeof(RHIPhysicsDebugConstants), RHI::RHIMemoryLocation::HostUpload, "PhysicsDebug_CBV"))) {
+        m_BufferSlots.clear();
+        m_ActiveBufferSlot = 0;
+        return EnsureSlotBuffers(0);
+    }
+
+    bool RHIPhysicsDebugRenderer::PrepareFrameSlot() {
+        if (!m_Initialized || !m_Device) return false;
+        m_Device->PollCompletedSubmissions();
+        const auto& resources = m_Device->GetResources();
+        auto isSlotBusy = [&](const FrameBufferSlot& slot) -> bool {
+            if (!slot.ConstantBuffer.IsValid() || !slot.VertexBuffer.IsValid()) return true;
+            if (slot.LastUsedToken && !m_Device->IsCompleted(slot.LastUsedToken)) return true;
+            return resources.IsInUse(slot.ConstantBuffer.AcquireLease()) ||
+                   resources.IsInUse(slot.VertexBuffer.AcquireLease());
+        };
+        for (size_t step = 0; step < m_BufferSlots.size(); ++step) {
+            const size_t idx = (m_ActiveBufferSlot + step) % m_BufferSlots.size();
+            if (!isSlotBusy(m_BufferSlots[idx])) {
+                m_ActiveBufferSlot = idx;
+                return true;
+            }
+        }
+        if (m_BufferSlots.size() < kMaxFrameBufferSlots) {
+            const size_t newIdx = m_BufferSlots.size();
+            if (EnsureSlotBuffers(newIdx)) {
+                m_ActiveBufferSlot = newIdx;
+                return true;
+            }
+        }
+        size_t oldestIdx = 0;
+        uint64_t oldestVal = std::numeric_limits<uint64_t>::max();
+        for (size_t i = 0; i < m_BufferSlots.size(); ++i) {
+            const uint64_t v = m_BufferSlots[i].LastUsedToken ? m_BufferSlots[i].LastUsedToken.Value : 0;
+            if (v < oldestVal) {
+                oldestVal = v;
+                oldestIdx = i;
+            }
+        }
+        if (m_BufferSlots[oldestIdx].LastUsedToken &&
+            !m_Device->WaitForCompletion(m_BufferSlots[oldestIdx].LastUsedToken)) {
             return false;
         }
-
-        // Dynamic Line Vertex Buffer (28 bytes * 100,000 vertices = 2,800,000 bytes)
-        uint64_t vbSize = sizeof(RHIDebugLineVertex) * MAX_VERTICES_PER_BATCH;
-        if (!m_VertexBuffer.Init(RHI::RHIBufferDesc::Vertex(vbSize, RHI::RHIMemoryLocation::HostUpload, "PhysicsDebug_LineVB"))) {
-            return false;
-        }
-
+        m_Device->PollCompletedSubmissions();
+        if (isSlotBusy(m_BufferSlots[oldestIdx])) return false;
+        m_ActiveBufferSlot = oldestIdx;
         return true;
     }
 
@@ -258,21 +319,29 @@ namespace Axle {
         verticesToRender = (verticesToRender / 2) * 2;
         if (verticesToRender == 0) return true;
 
+        if (m_ActiveBufferSlot >= m_BufferSlots.size() && !PrepareFrameSlot()) return false;
+        auto& activeSlot = m_BufferSlots[m_ActiveBufferSlot];
+        if (m_Device && (m_Device->GetResources().IsInUse(activeSlot.ConstantBuffer.AcquireLease()) ||
+                         m_Device->GetResources().IsInUse(activeSlot.VertexBuffer.AcquireLease()))) {
+            if (!PrepareFrameSlot()) return false;
+        }
+        auto& slot = m_BufferSlots[m_ActiveBufferSlot];
+
         // 1. Upload Constant Buffer
-        void* cbData = m_ConstantBuffer.Map(0, sizeof(RHIPhysicsDebugConstants));
+        void* cbData = slot.ConstantBuffer.Map(0, sizeof(RHIPhysicsDebugConstants));
         if (!cbData) return false;
         {
             std::memcpy(cbData, &m_ActiveConstants, sizeof(RHIPhysicsDebugConstants));
-            m_ConstantBuffer.Unmap();
+            slot.ConstantBuffer.Unmap();
         }
 
         // 2. Upload Dynamic Vertex Buffer
         uint64_t uploadBytes = verticesToRender * sizeof(RHIDebugLineVertex);
-        void* vbData = m_VertexBuffer.Map(0, uploadBytes);
+        void* vbData = slot.VertexBuffer.Map(0, uploadBytes);
         if (!vbData) return false;
         {
             std::memcpy(vbData, m_LineVertices.data(), uploadBytes);
-            m_VertexBuffer.Unmap();
+            slot.VertexBuffer.Unmap();
         }
 
         // 3. Pipeline State Binding
@@ -283,11 +352,11 @@ namespace Axle {
         cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
 
         // 4. Bind Root CBV at Slot 0
-        nri::Descriptor* cbv = m_ConstantBuffer.GetCBV();
+        nri::Descriptor* cbv = slot.ConstantBuffer.GetCBV();
         cmd.SetRootDescriptor(0, cbv, 0, nri::BindPoint::GRAPHICS);
 
         // 5. Bind Vertex Buffer
-        cmd.SetVertexBuffer(0, m_VertexBuffer.GetNative(), 0, sizeof(RHIDebugLineVertex));
+        cmd.SetVertexBuffer(0, slot.VertexBuffer.GetNative(), 0, sizeof(RHIDebugLineVertex));
 
         // 6. Draw Line List
         cmd.Draw(verticesToRender, 1, 0, 0);

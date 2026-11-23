@@ -1410,6 +1410,209 @@ bool OpenGL() {
     CHECK(glGetError()==GL_NO_ERROR);std::cout<<"PASS OpenGL background-only and explicit IBL pixels, snapshot and ECS bridge gates\n";return true;
 }
 
+bool RunU11C2OverlappingFramesTests(RHIDevice& device) {
+    RHISceneRenderer overlapRenderer;
+    CHECK(overlapRenderer.Init(device, true));
+    struct Cleanup { RHISceneRenderer& R; ~Cleanup() { R.Shutdown(); } } cleanup{overlapRenderer};
+
+    RHITexture mainColor, mainDepth, previewColor, previewDepth;
+    CHECK(mainColor.Init(RHITextureDesc::RenderTarget2D(128, 128)) &&
+          mainDepth.Init(RHITextureDesc::DepthStencil2D(128, 128)) &&
+          previewColor.Init(RHITextureDesc::RenderTarget2D(96, 96)) &&
+          previewDepth.Init(RHITextureDesc::DepthStencil2D(96, 96)));
+
+    RenderWorld mainWorld;
+    mainWorld.SceneInstanceID = 777111ULL;
+    mainWorld.SceneLifetimeEpoch = 1ULL;
+    mainWorld.Skybox.Authored = true;
+    mainWorld.Skybox.Enabled = true;
+    mainWorld.Skybox.Type = 0;
+    mainWorld.Skybox.EnvironmentLighting = true;
+
+    RenderDirectionalLight sun;
+    sun.Direction = glm::normalize(glm::vec3(0.4f, -0.8f, 0.3f));
+    sun.Color = glm::vec3(1.0f, 0.95f, 0.88f);
+    sun.Intensity = 3.0f;
+    sun.CastsShadows = true;
+    mainWorld.DirectionalLight = sun;
+
+    RenderPointLight point;
+    point.EntityID = 10u;
+    point.Position = glm::vec3(0.0f, 2.0f, 1.5f);
+    point.Color = glm::vec3(0.95f, 0.8f, 0.6f);
+    point.Intensity = 6.0f;
+    point.Radius = 12.0f;
+    point.Shadows.CastShadows = true;
+    mainWorld.PointLights.push_back(point);
+
+    RenderPlanarReflector reflector;
+    reflector.EntityID = 20ULL;
+    reflector.StableUUID = 2002ULL;
+    reflector.Enabled = true;
+    reflector.Position = glm::vec3(0.0f, -1.0f, 0.0f);
+    reflector.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+    reflector.HalfExtents = glm::vec2(4.0f, 4.0f);
+    reflector.ResolutionScale = 0.5f;
+    reflector.CaptureMode = PlanarReflectionCaptureMode::Automatic;
+    reflector.CaptureShadows = true;
+    reflector.CaptureSkybox = true;
+    mainWorld.PlanarReflectors.push_back(reflector);
+
+    RenderReflectionProbe probe;
+    probe.EntityID = 30ULL;
+    probe.StableUUID = 3003ULL;
+    probe.Position = glm::vec3(0.0f, 1.0f, 0.0f);
+    probe.BoxExtents = glm::vec3(20.0f, 20.0f, 20.0f);
+    probe.DynamicCapture = true;
+    probe.CaptureResolution = 32u;
+    probe.CaptureShadows = false;
+    probe.CaptureMode = ReflectionProbeCaptureMode::Manual;
+    mainWorld.ReflectionProbes.push_back(probe);
+
+    RenderVolumetricFog fog;
+    fog.Enabled = true;
+    fog.Density = 0.02f;
+    fog.Color = glm::vec3(0.8f, 0.85f, 0.95f);
+    fog.MaxDistance = 40.0f;
+    mainWorld.VolumetricFog = fog;
+
+    auto sphereMesh = RHIMesh::CreateSphere(0.75f, 16, 12);
+    auto floorMesh = RHIMesh::CreateCube();
+    CHECK(sphereMesh && sphereMesh->IsValid() && floorMesh && floorMesh->IsValid());
+    auto opaqueMat = std::make_shared<RHIMaterial>();
+    opaqueMat->GetDesc().BaseColor = glm::vec4(0.8f, 0.45f, 0.25f, 1.0f);
+    opaqueMat->GetDesc().Roughness = 0.25f;
+    {
+        RenderMeshInstance sphere;
+        sphere.EntityID = 1u;
+        sphere.StableUUID = 101ULL;
+        sphere.NativeView = sphereMesh->CaptureView();
+        sphere.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.25f, 0.0f));
+        sphere.Material.RHIMaterialAsset = opaqueMat;
+        mainWorld.Meshes.push_back(sphere);
+
+        RenderMeshInstance floorInst;
+        floorInst.EntityID = 2u;
+        floorInst.StableUUID = 102ULL;
+        floorInst.NativeView = floorMesh->CaptureView();
+        floorInst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.5f, 0.0f)) *
+                                   glm::scale(glm::mat4(1.0f), glm::vec3(6.0f, 0.5f, 6.0f));
+        floorInst.Material.RHIMaterialAsset = opaqueMat;
+        mainWorld.Meshes.push_back(floorInst);
+    }
+    mainWorld.DebugLines.push_back(RenderDebugLine{
+        nullptr, glm::vec3(-1.0f, 0.5f, 0.0f), glm::vec3(1.0f, 0.5f, 0.0f), glm::vec4(0.2f, 0.9f, 1.0f, 1.0f)
+    });
+
+    RenderWorld previewWorld;
+    previewWorld.SceneInstanceID = 888222ULL;
+    previewWorld.SceneLifetimeEpoch = 1ULL;
+    previewWorld.Skybox = mainWorld.Skybox;
+    previewWorld.DirectionalLight = sun;
+    previewWorld.Meshes.push_back(mainWorld.Meshes[0]);
+
+    SceneRenderSettings mainSettings;
+    mainSettings.EnableShadows = true;
+    mainSettings.EnablePlanarReflections = true;
+    mainSettings.EnableVolumetricFog = true;
+    mainSettings.EnableToneMapping = true;
+    mainSettings.EnableFXAA = true;
+    mainSettings.ShowPhysicsDebug = true;
+    mainSettings.ReflectionCaptureMaxProbesPerFrame = 1;
+    mainSettings.ReflectionCaptureMaxFacesPerFrame = 6;
+
+    SceneRenderSettings previewSettings;
+    previewSettings.EnableShadows = true;
+    previewSettings.EnablePlanarReflections = false;
+    previewSettings.EnableVolumetricFog = false;
+    previewSettings.EnableToneMapping = true;
+    previewSettings.EnableFXAA = false;
+
+    PerspectiveCamera mainCam(45.0f, 1.0f, 0.1f, 100.0f);
+    mainCam.SetPosition(glm::vec3(0.0f, 1.5f, 4.5f));
+    mainCam.SetRotation(glm::vec3(-10.0f, 0.0f, 0.0f));
+    PerspectiveCamera previewCam(45.0f, 1.0f, 0.1f, 100.0f);
+    previewCam.SetPosition(glm::vec3(0.0f, 0.8f, 3.0f));
+    previewCam.SetRotation(glm::vec3(-8.0f, 20.0f, 0.0f));
+
+    overlapRenderer.RequestDynamicReflectionCapture(probe.EntityID, probe.StableUUID);
+    for (int warm = 0; warm < 2; ++warm) {
+        overlapRenderer.RenderWorldView(
+            mainWorld, mainCam, &mainColor, &mainDepth, mainSettings, nullptr, {},
+            warm == 0, RenderViewKind::Main, 1.0f / 60.0f);
+        CHECK(overlapRenderer.WasLastRenderSuccessful());
+        overlapRenderer.RenderWorldView(
+            previewWorld, previewCam, &previewColor, &previewDepth, previewSettings, nullptr, {},
+            warm == 0, RenderViewKind::AssetPreview, 1.0f / 60.0f);
+        CHECK(overlapRenderer.WasLastRenderSuccessful());
+    }
+    CHECK(device.WaitForCompletion(device.GetLastSubmittedToken()));
+
+    const uint64_t drainsBefore = device.GetQueueDrainCount();
+    bool anyQueueDrainFault = false;
+    RHICompletionToken prevToken = device.GetLastSubmittedToken();
+    {
+        ScopedRHIFault noDrain([&](std::string_view operation) -> std::optional<nri::Result> {
+            if (operation == "QueueDrain") {
+                anyQueueDrainFault = true;
+                return nri::Result::FAILURE;
+            }
+            return {};
+        });
+        for (int frame = 0; frame < 6; ++frame) {
+            const float yaw = static_cast<float>(frame) * 3.5f;
+            mainCam.SetRotation(glm::vec3(-10.0f, yaw, 0.0f));
+            mainWorld.DirectionalLight->Direction = glm::normalize(
+                glm::vec3(0.35f + 0.03f * static_cast<float>(frame), -0.8f, 0.3f));
+            mainWorld.DebugLines[0].To = glm::vec3(1.0f, 0.5f + 0.05f * static_cast<float>(frame), 0.0f);
+
+            overlapRenderer.RenderWorldView(
+                mainWorld, mainCam, &mainColor, &mainDepth, mainSettings, nullptr, {},
+                false, RenderViewKind::Main, 1.0f / 60.0f);
+            CHECK(overlapRenderer.WasLastRenderSuccessful());
+            const RHICompletionToken mainToken = device.GetLastSubmittedToken();
+            CHECK(mainToken && mainToken.Value > prevToken.Value);
+            prevToken = mainToken;
+
+            previewCam.SetRotation(glm::vec3(-8.0f, 20.0f + yaw, 0.0f));
+            overlapRenderer.RenderWorldView(
+                previewWorld, previewCam, &previewColor, &previewDepth, previewSettings, nullptr, {},
+                false, RenderViewKind::AssetPreview, 1.0f / 60.0f);
+            CHECK(overlapRenderer.WasLastRenderSuccessful());
+            const RHICompletionToken previewToken = device.GetLastSubmittedToken();
+            CHECK(previewToken && previewToken.Value > prevToken.Value);
+            prevToken = previewToken;
+
+            mainCam.SetRotation(glm::vec3(-10.0f, yaw + 1.5f, 0.0f));
+            overlapRenderer.RenderWorldView(
+                mainWorld, mainCam, &mainColor, &mainDepth, mainSettings, nullptr, {},
+                false, RenderViewKind::Main, 1.0f / 60.0f);
+            CHECK(overlapRenderer.WasLastRenderSuccessful());
+            const RHICompletionToken mainToken2 = device.GetLastSubmittedToken();
+            CHECK(mainToken2 && mainToken2.Value > prevToken.Value);
+            prevToken = mainToken2;
+        }
+        CHECK(device.WaitForCompletion(prevToken));
+        // One extra Main frame after waiting ensures the GPU timestamp ring resolves at least one completed slot.
+        overlapRenderer.RenderWorldView(
+            mainWorld, mainCam, &mainColor, &mainDepth, mainSettings, nullptr, {},
+            false, RenderViewKind::Main, 1.0f / 60.0f);
+        CHECK(overlapRenderer.WasLastRenderSuccessful());
+        CHECK(device.WaitForCompletion(device.GetLastSubmittedToken()));
+    }
+    CHECK(!anyQueueDrainFault && device.GetQueueDrainCount() == drainsBefore);
+    bool validTimestamps = true;
+    if (device.GetCapabilities().SupportsTimestampQueries) {
+        const auto& timing = overlapRenderer.GetLastGPUTimingFrame();
+        validTimestamps = (timing.Validity == DiagnosticValidity::Valid && !timing.Passes.empty());
+        CHECK(validTimestamps);
+    }
+    CHECK(GetRHIValidationErrorCount() == 0);
+    std::cout << "[U11-C2] overlappingFrames=6 interleavedViews=19 steadyQueueDrains=0 validTimestamps="
+              << (validTimestamps ? 1 : 0) << "\n";
+    return true;
+}
+
 bool RunU11C1DescriptorRingTests(RHIDevice& device) {
     RHISceneRenderer ringRenderer;
     CHECK(ringRenderer.Init(device, false));
@@ -1482,34 +1685,79 @@ bool RunU11C1DescriptorRingTests(RHIDevice& device) {
         return ringRenderer.WasLastRenderSuccessful();
     };
 
-    // Warm up Main, AssetPreview, and Thumbnail views + 3-slot rings across all passes.
+    constexpr size_t kMaxConcurrentViews = 3;
+    std::vector<RHICompletionToken> inFlight;
+    const auto paceConcurrentViews = [&]() -> bool {
+        while (inFlight.size() >= kMaxConcurrentViews) {
+            if (!device.WaitForCompletion(inFlight.front())) return false;
+            inFlight.erase(inFlight.begin());
+        }
+        return true;
+    };
+    const auto renderPacedView = [&](RHITexture& col, RHITexture& dep, RenderViewKind kind, float phase) -> bool {
+        if (!paceConcurrentViews()) return false;
+        if (!renderView(col, dep, kind, phase)) return false;
+        if (const auto tok = device.GetLastSubmittedToken()) {
+            inFlight.push_back(tok);
+        }
+        return true;
+    };
+
+    // Warm up Main, AssetPreview, and Thumbnail views across all 3-slot rings.
     for (int warm = 0; warm < 4; ++warm) {
         const float phase = static_cast<float>(warm) * 0.25f;
-        CHECK(renderView(mainColor, mainDepth, RenderViewKind::Main, phase));
-        CHECK(renderView(previewColor, previewDepth, RenderViewKind::AssetPreview, phase + 0.1f));
-        CHECK(renderView(thumbColor, thumbDepth, RenderViewKind::Thumbnail, phase + 0.2f));
+        CHECK(renderPacedView(mainColor, mainDepth, RenderViewKind::Main, phase));
+        CHECK(renderPacedView(previewColor, previewDepth, RenderViewKind::AssetPreview, phase + 0.1f));
+        CHECK(renderPacedView(thumbColor, thumbDepth, RenderViewKind::Thumbnail, phase + 0.2f));
     }
-    CHECK(device.WaitIdle());
+    while (!inFlight.empty()) {
+        CHECK(device.WaitForCompletion(inFlight.front()));
+        inFlight.erase(inFlight.begin());
+    }
 
     uint32_t steadyPoolCreations = 0;
+    std::vector<std::string> createdPoolLog;
+    const uint64_t drainsBefore = device.GetQueueDrainCount();
     {
+        int currentCycle = -1;
+        int currentView = -1;
         ScopedRHIFault observePools([&](std::string_view operation) -> std::optional<nri::Result> {
-            if (operation == "CreateDescriptorPool") ++steadyPoolCreations;
+            if (operation == "CreateDescriptorPool") {
+                ++steadyPoolCreations;
+                createdPoolLog.push_back(
+                    "cycle=" + std::to_string(currentCycle) +
+                    " view=" + std::to_string(currentView) +
+                    " resource=" + std::string(ScopedRHIOperation::Resource()));
+            }
             return {};
         });
         for (int cycle = 0; cycle < 6; ++cycle) {
+            currentCycle = cycle;
             const float phase = 1.0f + static_cast<float>(cycle) * 0.35f;
             if (cycle == 3) {
+                currentView = -2;
                 ringRenderer.SetIBLMaps(RHIMaterial::GetDefaultIrradianceCubemap(),
                                         RHIMaterial::GetDefaultPrefilterCubemap(),
                                         RHIMaterial::GetDefaultBRDFLUT());
             }
-            CHECK(renderView(mainColor, mainDepth, RenderViewKind::Main, phase));
-            CHECK(renderView(previewColor, previewDepth, RenderViewKind::AssetPreview, phase + 0.15f));
-            CHECK(renderView(thumbColor, thumbDepth, RenderViewKind::Thumbnail, phase + 0.30f));
+            currentView = 0;
+            CHECK(renderPacedView(mainColor, mainDepth, RenderViewKind::Main, phase));
+            currentView = 1;
+            CHECK(renderPacedView(previewColor, previewDepth, RenderViewKind::AssetPreview, phase + 0.15f));
+            currentView = 2;
+            CHECK(renderPacedView(thumbColor, thumbDepth, RenderViewKind::Thumbnail, phase + 0.30f));
         }
     }
-    CHECK(device.WaitIdle());
+    while (!inFlight.empty()) {
+        CHECK(device.WaitForCompletion(inFlight.front()));
+        inFlight.erase(inFlight.begin());
+    }
+    if (!createdPoolLog.empty()) {
+        for (const auto& entry : createdPoolLog) {
+            std::cerr << "  [U11-C1] unexpected CreateDescriptorPool: " << entry << "\n";
+        }
+    }
+    CHECK(device.GetQueueDrainCount() == drainsBefore);
     CHECK(steadyPoolCreations == 0);
     CHECK(GetRHIValidationErrorCount() == 0);
     std::cout << "  [U11-C1] Descriptor ring interleaved Main+Preview+Thumbnail 6 cycles PASS "
@@ -2427,6 +2675,7 @@ bool Native(RHIType backend) {
     CHECK(RunU11B4CorePassLifecycleTests(device));
     CHECK(RunU11B5CullingSortingInstancingTests(device));
     CHECK(RunU11C1DescriptorRingTests(device));
+    CHECK(RunU11C2OverlappingFramesTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;

@@ -17,6 +17,7 @@
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHITexture.hpp>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <vector>
 
@@ -112,7 +113,9 @@ namespace Axle::Passes {
         bool IsInitialized() const {
             return m_Initialized && m_Pipeline != nullptr && m_PipelineHDR != nullptr &&
                    m_PipelineLayout.IsValid() && m_ActiveSlot < m_Slots.size() &&
-                   m_Slots[m_ActiveSlot].DescriptorPool.IsValid();
+                   m_Slots[m_ActiveSlot].DescriptorPool.IsValid() &&
+                   m_Slots[m_ActiveSlot].SceneConstantBuffer.IsValid() &&
+                   m_Slots[m_ActiveSlot].LightBuffer.IsValid();
         }
         bool BeginFrame();
         void MarkFrameSubmitted(RHI::RHICompletionToken token);
@@ -169,10 +172,10 @@ namespace Axle::Passes {
         RHI::RHIBuffer& GetDisabledFogConstantBuffer() { return m_DisabledFogConstantBuffer; }
         const RHI::RHIBuffer& GetDefaultInstanceBuffer() const { return m_DefaultInstanceBuffer; }
         RHI::RHIBuffer& GetDefaultInstanceBuffer() { return m_DefaultInstanceBuffer; }
-        RHI::RHIBuffer& GetSceneConstantBuffer() { return m_SceneConstantBuffer; }
-        const RHI::RHIBuffer& GetSceneConstantBuffer() const { return m_SceneConstantBuffer; }
-        RHI::RHIMultiLightBuffer& GetLightBuffer() { return m_LightBuffer; }
-        const RHI::RHIMultiLightBuffer& GetLightBuffer() const { return m_LightBuffer; }
+        RHI::RHIBuffer& GetSceneConstantBuffer() { return m_Slots[m_ActiveSlot].SceneConstantBuffer; }
+        const RHI::RHIBuffer& GetSceneConstantBuffer() const { return m_Slots[m_ActiveSlot].SceneConstantBuffer; }
+        RHI::RHIMultiLightBuffer& GetLightBuffer() { return m_Slots[m_ActiveSlot].LightBuffer; }
+        const RHI::RHIMultiLightBuffer& GetLightBuffer() const { return m_Slots[m_ActiveSlot].LightBuffer; }
         RHI::RHITexture& GetAreaLightLTC() { return m_AreaLightLTC; }
         const RHI::RHITexture& GetAreaLightLTC() const { return m_AreaLightLTC; }
 
@@ -186,6 +189,8 @@ namespace Axle::Passes {
     private:
         struct ForwardFrameSlot {
             RHI::RHIDescriptorPool DescriptorPool;
+            RHI::RHIBuffer SceneConstantBuffer;
+            RHI::RHIMultiLightBuffer LightBuffer;
             nri::DescriptorSet* DefaultDescriptorSet = nullptr;
             nri::DescriptorSet* ForwardOcclusionDescriptorSet = nullptr;
             nri::DescriptorSet* DDGICaptureOcclusionSet = nullptr;
@@ -216,7 +221,7 @@ namespace Axle::Passes {
         RHI::RHISampler m_AnisoSampler;
         static constexpr size_t kMinForwardSlots = 3;
         static constexpr size_t kMaxForwardSlots = 8;
-        std::vector<ForwardFrameSlot> m_Slots;
+        std::deque<ForwardFrameSlot> m_Slots;
         size_t m_ActiveSlot = 0;
         bool m_InFrame = false;
         RHI::RHIBuffer m_DisabledFogConstantBuffer;
@@ -227,8 +232,6 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_SSSPixelShader;
         RHI::RHIShaderBytecode m_ReflectionSSSPixelShader;
         RHI::RHIShaderBytecode m_DDGICapturePixelShader;
-        RHI::RHIBuffer m_SceneConstantBuffer;
-        RHI::RHIMultiLightBuffer m_LightBuffer;
         RHI::RHIBuffer m_DefaultInstanceBuffer;
 
         bool m_Initialized = false;

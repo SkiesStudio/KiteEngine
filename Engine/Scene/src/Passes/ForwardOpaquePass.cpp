@@ -99,10 +99,7 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
-        if (!m_SceneConstantBuffer.Init(RHIBufferDesc::Constant(
-                sizeof(RHISceneConstants), RHIMemoryLocation::HostUpload, "SceneConstantsBuffer")) ||
-            !m_LightBuffer.Init(device) ||
-            !m_DefaultInstanceBuffer.Init(RHIBufferDesc::Constant(
+        if (!m_DefaultInstanceBuffer.Init(RHIBufferDesc::Constant(
                 sizeof(RHIBatchInstanceConstants), RHIMemoryLocation::HostUpload, "DefaultBatchInstanceConstants"))) {
             Shutdown();
             return false;
@@ -128,6 +125,11 @@ namespace Axle::Passes {
         materialPoolDesc.MaxSamplers = 0;
         materialPoolDesc.DebugName = "ForwardDescriptorPool_Slot" + std::to_string(slotIndex);
         if (!slot.DescriptorPool.Init(materialPoolDesc)) {
+            return false;
+        }
+        if (!slot.SceneConstantBuffer.Init(RHIBufferDesc::Constant(
+                sizeof(RHISceneConstants), RHIMemoryLocation::HostUpload, "SceneConstantsBuffer")) ||
+            !slot.LightBuffer.Init(*m_Device)) {
             return false;
         }
 
@@ -253,15 +255,16 @@ namespace Axle::Passes {
         }
 
         if (m_Slots.size() < kMaxForwardSlots) {
-            ForwardFrameSlot extraSlot{};
-            if (InitFrameSlot(extraSlot, m_Slots.size())) {
-                m_Slots.push_back(std::move(extraSlot));
-                m_ActiveSlot = m_Slots.size() - 1u;
+            const size_t newIndex = m_Slots.size();
+            m_Slots.emplace_back();
+            if (InitFrameSlot(m_Slots.back(), newIndex)) {
+                m_ActiveSlot = newIndex;
                 if (m_DrawListBuilder) {
                     m_DrawListBuilder->SelectForwardSlot(m_ActiveSlot, m_Slots.size());
                 }
                 return true;
             }
+            m_Slots.pop_back();
         }
 
         size_t oldestIdx = m_Slots.size();
@@ -326,8 +329,6 @@ namespace Axle::Passes {
         m_DDGICapturePixelShader = {};
 
         m_DefaultInstanceBuffer.Shutdown();
-        m_LightBuffer.Shutdown();
-        m_SceneConstantBuffer.Shutdown();
         for (auto& slot : m_Slots) {
             slot.ForwardFogSets.clear();
             slot.ForwardFogFallbackDescriptorSet = nullptr;
@@ -338,6 +339,8 @@ namespace Axle::Passes {
             slot.BoundCascadeAtlas = {};
             slot.BoundIBL = {};
             slot.LastUsedToken = {};
+            slot.LightBuffer.Shutdown();
+            slot.SceneConstantBuffer.Shutdown();
             slot.DescriptorPool.Shutdown();
         }
         m_Slots.clear();
@@ -780,7 +783,7 @@ namespace Axle::Passes {
             ? glm::radians(world.Skybox.EnvironmentRotation) : 0.0f;
         lightData.LightCounts.w = useIBL ? 1u : 0u;
 
-        if (!m_Owner->m_LightBuffer.Update(lightData)) {
+        if (!m_Owner->GetLightBuffer().Update(lightData)) {
             return RenderPassResult::Failed("light uniform update failed");
         }
 
@@ -822,8 +825,8 @@ namespace Axle::Passes {
         fs.SceneConstants.SunColor = sun.ColorAndAmbient;
         fs.SceneConstants.AmbientLight = glm::vec4(sun.AmbientColor.r, sun.AmbientColor.g, sun.AmbientColor.b, sun.ColorAndAmbient.w);
 
-        if (!m_Owner->m_SceneConstantBuffer.IsValid() ||
-            !m_Owner->m_SceneConstantBuffer.UpdateData(&fs.SceneConstants, sizeof(RHISceneConstants))) {
+        if (!m_Owner->GetSceneConstantBuffer().IsValid() ||
+            !m_Owner->GetSceneConstantBuffer().UpdateData(&fs.SceneConstants, sizeof(RHISceneConstants))) {
             return RenderPassResult::Failed("scene uniform update failed");
         }
 
@@ -1002,11 +1005,12 @@ namespace Axle::Passes {
         if (!reflectionMRT && !sssMRT) commands.SetPipeline(f.ActivePipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
 
-        if (m_SceneConstantBuffer.IsValid() && m_SceneConstantBuffer.GetCBV()) {
-            commands.SetRootDescriptor(0, m_SceneConstantBuffer.GetCBV());
+        auto& activeSlot = m_Slots[m_ActiveSlot];
+        if (activeSlot.SceneConstantBuffer.IsValid() && activeSlot.SceneConstantBuffer.GetCBV()) {
+            commands.SetRootDescriptor(0, activeSlot.SceneConstantBuffer.GetCBV());
         }
-        if (m_LightBuffer.IsValid() && m_LightBuffer.GetCBV()) {
-            commands.SetRootDescriptor(1, m_LightBuffer.GetCBV());
+        if (activeSlot.LightBuffer.IsValid() && activeSlot.LightBuffer.GetCBV()) {
+            commands.SetRootDescriptor(1, activeSlot.LightBuffer.GetCBV());
         }
         commands.SetRootDescriptor(3, m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
         commands.SetRootDescriptor(4, m_ShadowPass->GetLocalShadows().GetConstantsCBV());
@@ -1015,7 +1019,6 @@ namespace Axle::Passes {
         commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
         commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
 
-        auto& activeSlot = m_Slots[m_ActiveSlot];
         if (activeSlot.DescriptorPool.IsValid()) {
             activeSlot.DescriptorPool.Bind(commands.GetNative());
             if (activeSlot.DefaultDescriptorSet && !m_Recorder.BindDescriptor(0, activeSlot.DefaultDescriptorSet)) {
@@ -1027,8 +1030,8 @@ namespace Axle::Passes {
         const ForwardDrawBindState drawBindState{
             &m_PipelineLayout,
             &activeSlot.DescriptorPool,
-            m_SceneConstantBuffer.GetCBV(),
-            m_LightBuffer.GetCBV(),
+            activeSlot.SceneConstantBuffer.GetCBV(),
+            activeSlot.LightBuffer.GetCBV(),
             m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
             m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
             m_Environment->GetReflectionProbeBuffer().GetCBV(),

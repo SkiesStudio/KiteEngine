@@ -273,6 +273,48 @@ static bool Service(RHIType backend) {
                 "M15-U10-06.2: unsupported MSAA sample count sanitizes safely with explicit diagnostic and recovery");
 
             {
+                auto steadyMain = request;
+                steadyMain.CameraCut = false;
+                ApplyRenderQualityPreset(steadyMain.Settings, RenderQualityPreset::Medium);
+                auto steadyPreview = request;
+                steadyPreview.Kind = RenderViewKind::AssetPreview;
+                steadyPreview.CameraCut = false;
+                steadyPreview.ViewTargets = std::make_shared<RHIViewTargets>();
+                RHIViewTargetDesc previewDesc{};
+                previewDesc.Width = steadyPreview.Width;
+                previewDesc.Height = steadyPreview.Height;
+                RENDER_CHECK(steadyPreview.ViewTargets->Configure(previewDesc), "U11-C2: steady preview targets configure");
+                Scene previewScene;
+                RENDER_CHECK(service.RenderView(world, steadyMain).Success &&
+                             service.RenderView(previewScene, steadyPreview).Success,
+                    "U11-C2: warm up main and preview views before steady QueueDrain check");
+
+                const uint64_t drainsBefore = device.GetQueueDrainCount();
+                bool anyQueueDrainFault = false;
+                RHICompletionToken prevToken = device.GetLastSubmittedToken();
+                {
+                    ScopedRHIFault noDrain([&](std::string_view operation) -> std::optional<nri::Result> {
+                        if (operation == "QueueDrain") { anyQueueDrainFault = true; return nri::Result::FAILURE; }
+                        return {};
+                    });
+                    for (int i = 0; i < 4; ++i) {
+                        const auto mainRes = service.RenderView(world, steadyMain);
+                        RENDER_CHECK(mainRes.Success && mainRes.CompletionToken &&
+                                     mainRes.CompletionToken.Value > prevToken.Value,
+                            "U11-C2: steady main RenderView submits cleanly without QueueDrain");
+                        prevToken = mainRes.CompletionToken;
+                        const auto previewRes = service.RenderView(previewScene, steadyPreview);
+                        RENDER_CHECK(previewRes.Success && previewRes.CompletionToken &&
+                                     previewRes.CompletionToken.Value > prevToken.Value,
+                            "U11-C2: interleaved AssetPreview RenderView submits cleanly without QueueDrain");
+                        prevToken = previewRes.CompletionToken;
+                    }
+                }
+                RENDER_CHECK(!anyQueueDrainFault && device.GetQueueDrainCount() == drainsBefore,
+                    "U11-C2: interleaved Main <-> AssetPreview service frames execute with QueueDrain == 0");
+            }
+
+            {
                 ScopedRHIFault fault([](std::string_view operation)->std::optional<nri::Result>{
                     if (operation == "QueueSubmit") return nri::Result::FAILURE; return {};
                 });

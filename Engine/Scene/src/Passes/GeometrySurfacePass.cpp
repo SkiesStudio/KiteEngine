@@ -1,4 +1,5 @@
 #include "GeometrySurfacePass.hpp"
+#include "ForwardOpaquePass.hpp"
 #include "SceneFrameState.hpp"
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderContracts.hpp>
@@ -868,6 +869,13 @@ namespace Axle::Passes {
             return RenderPassResult::Failed("GeometrySurfacePass: missing frame inputs");
         }
         auto& f = *binding;
+        if (f.FrameState && f.FrameState->ForwardPass) {
+            f.ForwardDescriptorPool = &f.FrameState->ForwardPass->GetDescriptorPool();
+            f.DefaultDescriptorSet = f.FrameState->ForwardPass->GetDefaultDescriptorSet();
+            if (f.Mode == GeometrySurfaceMode::SurfaceNormals) {
+                f.SceneConstantCBV = f.FrameState->ForwardPass->GetSceneConstantBuffer().GetCBV();
+            }
+        }
         if (f.FrameState && !f.FrameState->PrepareSceneQueues(*context.Graph)) {
             return RenderPassResult::Failed(f.FrameState->QueuesPrepareError.empty()
                 ? "GeometrySurfacePass: scene queue preparation failed"

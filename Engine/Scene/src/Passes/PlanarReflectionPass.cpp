@@ -341,7 +341,7 @@ namespace Axle::Passes {
         poolDesc.MaxTextures = 6;
         poolDesc.MaxSamplers = 1;
         if (!IsInitialized() || !pipeline || (!copyPool.IsValid() && !copyPool.Init(poolDesc)) ||
-            !copyConstants.Init(RHIBufferDesc::Constant(sizeof(RHIPlanarReflectionConstants), RHIMemoryLocation::HostUpload))) {
+            (!copyConstants.IsValid() && !copyConstants.Init(RHIBufferDesc::Constant(sizeof(RHIPlanarReflectionConstants), RHIMemoryLocation::HostUpload)))) {
             outDiagnostic = "PLANAR_RESAMPLE_SETUP_FAILED";
             return false;
         }

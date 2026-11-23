@@ -506,19 +506,41 @@ namespace Axle::Passes {
         planarCopyRingDesc.MaxSlots = 6;
         planarCopyRingDesc.LinearResetOnAcquire = true;
         planarCopyRingDesc.DebugName = "PlanarCopyDescriptorRing";
-        if (!m_PlanarCopyRing.Init(planarCopyRingDesc)) {
+        RHIBufferRingDesc planarCopyCBDesc{};
+        planarCopyCBDesc.BufferDesc = RHIBufferDesc::Constant(
+            sizeof(RHIPlanarReflectionConstants), RHIMemoryLocation::HostUpload, "PlanarCopyConstants");
+        planarCopyCBDesc.MinSlots = 3;
+        planarCopyCBDesc.MaxSlots = 6;
+        if (!m_PlanarCopyRing.Init(planarCopyRingDesc) ||
+            !m_PlanarCopyConstantRing.Init(planarCopyCBDesc)) {
             Shutdown();
             return false;
         }
-        for (size_t i = 0; i < m_CapturePrefilterConstantBuffers.size(); ++i) {
-            if (!m_CapturePrefilterConstantBuffers[i].Init(
-                    RHIBufferDesc::Constant(sizeof(RHICubemapPrefilterConstants), RHIMemoryLocation::HostUpload,
-                                            "CubemapPrefilterConstants_" + std::to_string(i)))) {
+        m_CapturePrefilterConstantSlots.resize(m_CapturePrefilterRing.GetSlotCount());
+        for (size_t s = 0; s < m_CapturePrefilterConstantSlots.size(); ++s) {
+            if (!EnsureCapturePrefilterSlotBuffers(s)) {
                 Shutdown();
                 return false;
             }
         }
         m_Initialized = true;
+        return true;
+    }
+
+    bool CaptureCoordinator::EnsureCapturePrefilterSlotBuffers(size_t slotIndex) {
+        if (slotIndex >= m_CapturePrefilterConstantSlots.size()) {
+            m_CapturePrefilterConstantSlots.resize(slotIndex + 1u);
+        }
+        auto& buffers = m_CapturePrefilterConstantSlots[slotIndex];
+        for (size_t i = 0; i < buffers.size(); ++i) {
+            if (buffers[i].IsValid()) continue;
+            if (!buffers[i].Init(RHIBufferDesc::Constant(
+                    sizeof(RHICubemapPrefilterConstants),
+                    RHIMemoryLocation::HostUpload,
+                    "CubemapPrefilterConstants_" + std::to_string(slotIndex) + "_" + std::to_string(i)))) {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -528,8 +550,14 @@ namespace Axle::Passes {
         m_PlanarRenderSucceeded = false;
         m_PlanarSession = {};
         m_PlanarScratchViewTargets.reset();
-        m_PlanarPublishScratchColor.Shutdown();
-        m_PlanarPublishScratchDepth.Shutdown();
+        for (auto& slot : m_PlanarScratchSlots) {
+            WaitForDeviceToken(slot.LastCompletion);
+            slot.Color.Shutdown();
+            slot.Depth.Shutdown();
+            slot.LastCompletion = {};
+        }
+        m_ActivePlanarScratchSlot = 0;
+        m_PlanarCopyConstantRing.Shutdown();
         m_PlanarViewCache = m_MainPlanarCache.get();
         if (m_MainPlanarCache) *m_MainPlanarCache = {};
         for (auto& cache : m_SecondaryPlanarCaches) {
@@ -562,9 +590,7 @@ namespace Axle::Passes {
         m_CapturePrefilterRing.Shutdown();
         m_PlanarCopyRing.Shutdown();
         m_CapturePrefilterSampler.Shutdown();
-        for (auto& cb : m_CapturePrefilterConstantBuffers) {
-            cb.Shutdown();
-        }
+        m_CapturePrefilterConstantSlots.clear();
         m_CaptureDownsampleComputeShader = {};
         m_CapturePrefilterComputeShader = {};
         m_Initialized = false;
@@ -680,6 +706,12 @@ namespace Axle::Passes {
             if (outDiagnostic) *outDiagnostic = "failed to acquire idle capture prefilter descriptor slot";
             return false;
         }
+        const size_t prefilterSlotIdx = m_CapturePrefilterRing.GetActiveSlotIndex();
+        if (!EnsureCapturePrefilterSlotBuffers(prefilterSlotIdx)) {
+            if (outDiagnostic) *outDiagnostic = "failed to allocate capture prefilter constant buffers";
+            return false;
+        }
+        auto& slotConstants = m_CapturePrefilterConstantSlots[prefilterSlotIdx];
         auto* prefilterPool = m_CapturePrefilterRing.GetActivePool();
         auto& prefilterSets = m_CapturePrefilterRing.GetActiveSets();
         if (!prefilterPool || prefilterSets.size() < ReflectionCaptureContract::MaxPrefilterMipCount * 4u) {
@@ -705,7 +737,7 @@ namespace Axle::Passes {
             nri::Descriptor* dstMipUAV = rawCubemap.GetMipUAV(mip);
             auto* texSet = prefilterSets[static_cast<size_t>(mip) * 4u + 0u];
             auto* storageSet = prefilterSets[static_cast<size_t>(mip) * 4u + 1u];
-            auto& cb = m_CapturePrefilterConstantBuffers[mip];
+            auto& cb = slotConstants[mip];
             if (!srcMipSRV || !dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
                 if (outDiagnostic) *outDiagnostic = "missing downsample per-mip views or descriptor set";
                 return false;
@@ -742,8 +774,9 @@ namespace Axle::Passes {
             const uint32_t groups = (dstSize + 7u) / 8u;
             commands.Dispatch(groups, groups, ReflectionCaptureContract::FaceCount);
 
-            RHITextureBarrier toSRV(rawCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
-            toSRV.AfterStage = RHIPipelineStage::ComputeShader;
+            RHITextureBarrier toSRV(rawCubemap.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
+            toSRV.BeforeStage = RHIPipelineStage::ComputeShader;
+            toSRV.AfterStage = RHIPipelineStage::ComputeShader | RHIPipelineStage::FragmentShader;
             toSRV.MipOffset = static_cast<uint16_t>(mip);
             toSRV.MipNum = 1u;
             toSRV.LayerOffset = 0u;
@@ -782,7 +815,7 @@ namespace Axle::Passes {
             nri::Descriptor* dstMipUAV = prefilteredCubemap.GetMipUAV(mip);
             auto* texSet = prefilterSets[static_cast<size_t>(mip) * 4u + 2u];
             auto* storageSet = prefilterSets[static_cast<size_t>(mip) * 4u + 3u];
-            auto& cb = m_CapturePrefilterConstantBuffers[ReflectionCaptureContract::MaxPrefilterMipCount + mip];
+            auto& cb = slotConstants[ReflectionCaptureContract::MaxPrefilterMipCount + mip];
             if (!dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
                 if (outDiagnostic) *outDiagnostic = "missing prefilter per-mip UAV or descriptor set";
                 return false;
@@ -818,7 +851,9 @@ namespace Axle::Passes {
         }
 
         {
-            RHITextureBarrier prefilterRead(prefilteredCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+            RHITextureBarrier prefilterRead(prefilteredCubemap.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
+            prefilterRead.BeforeStage = RHIPipelineStage::ComputeShader;
+            prefilterRead.AfterStage = RHIPipelineStage::FragmentShader | RHIPipelineStage::ComputeShader;
             prefilterRead.MipOffset = 0u;
             prefilterRead.MipNum = static_cast<uint16_t>(mipCount);
             prefilterRead.LayerOffset = 0u;
@@ -1067,8 +1102,13 @@ namespace Axle::Passes {
     void CaptureCoordinator::ClearPlanarReflectionCaptures() {
         WaitForDeviceToken(m_PlanarLastCompletion);
         m_PlanarLastCompletion = {};
-        m_PlanarPublishScratchColor.Shutdown();
-        m_PlanarPublishScratchDepth.Shutdown();
+        for (auto& slot : m_PlanarScratchSlots) {
+            WaitForDeviceToken(slot.LastCompletion);
+            slot.Color.Shutdown();
+            slot.Depth.Shutdown();
+            slot.LastCompletion = {};
+        }
+        m_ActivePlanarScratchSlot = 0;
         m_PlanarViewCache->Published.clear();
         m_PlanarViewCache->Statuses.clear();
         m_PlanarViewCache->ManualRequests.clear();
@@ -1863,10 +1903,10 @@ namespace Axle::Passes {
 
     bool CaptureCoordinator::SynchronizeDynamicCaptureCacheState(const RenderWorld& world) {
         const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
-        if (m_CaptureLastCompletion) {
-            if (m_Device && currentEpoch != 0 && m_CaptureLastCompletion.Epoch == currentEpoch) {
-                if (!m_Device->WaitForCompletion(m_CaptureLastCompletion)) return false;
-            }
+        if (m_Device) m_Device->PollCompletedSubmissions();
+        if (m_CaptureLastCompletion &&
+            (!m_Device || m_CaptureLastCompletion.Epoch != currentEpoch ||
+             m_Device->IsCompleted(m_CaptureLastCompletion))) {
             m_CaptureLastCompletion = {};
         }
 
@@ -2227,9 +2267,7 @@ namespace Axle::Passes {
         struct CaptureGuard { bool& Active; ~CaptureGuard() { Active = false; } } captureGuard{m_CaptureInProgress};
 
         const std::string probeKey = ResolveDynamicProbeKey(probe);
-        auto priorMainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
-        if ((priorMainCompletion && m_Device && priorMainCompletion.Epoch == m_Device->GetEpoch() &&
-             !WaitForDeviceToken(priorMainCompletion)) || !SynchronizeDynamicCaptureCacheState(world)) {
+        if (!SynchronizeDynamicCaptureCacheState(world)) {
             return RecordDynamicCaptureFailure(probeKey, probe, 0,
                 "DYNAMIC_PROBE_COMPLETION: prior work did not complete", 0, false);
         }
@@ -2260,11 +2298,6 @@ namespace Axle::Passes {
         std::string budgetReason;
         if (!EnforceDynamicCaptureCacheBudget(probeKey, estimatedCacheBytes, effectiveBudget, &budgetReason)) {
             return failCapture("DYNAMIC_PROBE_BUDGET: " + budgetReason);
-        }
-
-        RHICompletionToken pendingMainCompletion = m_HostRefs.LastCompletion ? *m_HostRefs.LastCompletion : RHICompletionToken{};
-        if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion)) {
-            return failCapture("DYNAMIC_PROBE_COMPLETION: prior work did not complete");
         }
 
         if (!m_CaptureTargets || !m_CaptureTargets->Configure(policy.Resolution)) {
@@ -2299,17 +2332,10 @@ namespace Axle::Passes {
         CaptureViewStateGuard viewStateGuard(*this);
 
         for (uint32_t face = 0; face < ReflectionCaptureContract::FaceCount; ++face) {
-            if (face > 0 && !WaitForDeviceToken(m_CaptureLastCompletion)) {
-                return failCapture("DYNAMIC_PROBE_COMPLETION: prior face did not complete", face);
-            }
             std::string faceDiag;
             if (!CaptureSingleProbeFace(filteredWorld, probe, policy, captureSettings, candidateRawCubemap, face, &faceDiag)) {
                 return failCapture(faceDiag, face);
             }
-        }
-
-        if (!WaitForDeviceToken(m_CaptureLastCompletion)) {
-            return failCapture("DYNAMIC_PROBE_COMPLETION: final face capture did not complete", ReflectionCaptureContract::FaceCount);
         }
 
         std::string prefilterDiag;
@@ -2340,11 +2366,6 @@ namespace Axle::Passes {
         m_DynamicViewCache->LastScheduledFaces = 0;
         m_DynamicViewCache->BudgetBytes = requestedSettings.ReflectionCaptureCacheBudgetBytes;
 
-        auto mainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
-        if (mainCompletion && m_Device && mainCompletion.Epoch == m_Device->GetEpoch() &&
-            !WaitForDeviceToken(mainCompletion)) {
-            return;
-        }
         if (!SynchronizeDynamicCaptureCacheState(world)) return;
 
         std::unordered_set<std::string> liveKeys;
@@ -2581,11 +2602,6 @@ namespace Axle::Passes {
                     continue;
                 }
 
-                RHICompletionToken pendingMainCompletion = m_HostRefs.LastCompletion ? *m_HostRefs.LastCompletion : RHICompletionToken{};
-                if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion)) {
-                    failScheduled("DYNAMIC_PROBE_COMPLETION: prior work did not complete", 0);
-                    continue;
-                }
                 if (!m_CaptureTargets || !m_CaptureTargets->Configure(policy.Resolution)) {
                     failScheduled("DYNAMIC_PROBE_ALLOCATION: scratch face target allocation failed", 0);
                     continue;
@@ -2631,11 +2647,6 @@ namespace Axle::Passes {
                 m_DynamicViewCache->Pending.emplace(probeKey, std::move(newJob));
             } else {
                 const uint32_t priorFaces = m_DynamicViewCache->Pending[probeKey]->CompletedFaces;
-                RHICompletionToken pendingMainCompletion = m_HostRefs.LastCompletion ? *m_HostRefs.LastCompletion : RHICompletionToken{};
-                if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion)) {
-                    failScheduled("DYNAMIC_PROBE_COMPLETION: prior work did not complete", priorFaces);
-                    continue;
-                }
                 if (!m_CaptureTargets || !m_CaptureTargets->Configure(m_DynamicViewCache->Pending[probeKey]->Policy.Resolution)) {
                     failScheduled("DYNAMIC_PROBE_ALLOCATION: scratch face target allocation failed", priorFaces);
                     continue;
@@ -2645,11 +2656,6 @@ namespace Axle::Passes {
             PendingCaptureJob& job = *m_DynamicViewCache->Pending.at(probeKey);
             bool aborted = false;
             for (uint32_t i = 0; i < step.FacesToRun && job.CompletedFaces < ReflectionCaptureContract::FaceCount; ++i) {
-                if (i > 0 && !WaitForDeviceToken(m_CaptureLastCompletion)) {
-                    failScheduled("DYNAMIC_PROBE_COMPLETION: prior face did not complete", job.CompletedFaces);
-                    aborted = true;
-                    break;
-                }
                 std::string faceDiag;
                 if (!CaptureSingleProbeFace(
                         job.FilteredWorld, job.Probe, job.Policy, job.CaptureSettings,
@@ -2662,11 +2668,6 @@ namespace Axle::Passes {
                 ++m_DynamicViewCache->LastScheduledFaces;
             }
             if (aborted) continue;
-
-            if (!WaitForDeviceToken(m_CaptureLastCompletion)) {
-                failScheduled("DYNAMIC_PROBE_COMPLETION: captured faces did not complete", job.CompletedFaces);
-                continue;
-            }
 
             ++m_DynamicViewCache->LastScheduledProbes;
             if (job.CompletedFaces < ReflectionCaptureContract::FaceCount) {
@@ -2708,6 +2709,26 @@ namespace Axle::Passes {
         RHITexture* targetDepth,
         const SceneRenderSettings& settings,
         const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride) {
+        return CapturePlanarReflectionInternal(
+            world,
+            mainCamera,
+            reflector,
+            targetColor,
+            targetDepth,
+            settings,
+            policyOverride,
+            true);
+    }
+
+    PlanarReflectionCaptureResult CaptureCoordinator::CapturePlanarReflectionInternal(
+        const RenderWorld& world,
+        const PerspectiveCamera& mainCamera,
+        const RenderPlanarReflector& reflector,
+        RHITexture* targetColor,
+        RHITexture* targetDepth,
+        const SceneRenderSettings& settings,
+        const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride,
+        bool waitForCompletion) {
         PlanarReflectionCaptureResult result{};
         result.ReflectorEntityID = reflector.EntityID;
         result.ReflectorUUID = reflector.StableUUID;
@@ -2762,12 +2783,6 @@ namespace Axle::Passes {
             PlanarReflectionContract::BuildMirroredCamera(mainCamera, surface, policy);
         if (!mirrored.Valid) {
             return failCapture(mirrored.Diagnostic.empty() ? "PLANAR_CAMERA_INVALID" : mirrored.Diagnostic);
-        }
-
-        RHICompletionToken pendingMainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
-        if (!WaitForDeviceToken(pendingMainCompletion) || !WaitForDeviceToken(m_CaptureLastCompletion) ||
-            !WaitForDeviceToken(m_PlanarLastCompletion)) {
-            return failCapture("PLANAR_COMPLETION_FAILED: prior submission synchronization failed");
         }
 
         const uint32_t targetW = targetColor->GetWidth();
@@ -2847,7 +2862,8 @@ namespace Axle::Passes {
             m_PlanarScratchViewTargets);
 
         m_PlanarSession = {};
-        if (!m_PlanarRenderSucceeded || !m_PlanarLastCompletion || !WaitForDeviceToken(m_PlanarLastCompletion)) {
+        if (!m_PlanarRenderSucceeded || !m_PlanarLastCompletion ||
+            (waitForCompletion && !WaitForDeviceToken(m_PlanarLastCompletion))) {
             return failCapture("PLANAR_CAPTURE_RENDER_FAILED: planar scene render or completion failed");
         }
 
@@ -2888,11 +2904,14 @@ namespace Axle::Passes {
 
     bool CaptureCoordinator::SynchronizePlanarCaptureCacheState(const RenderWorld& world) {
         const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0;
+        if (m_Device) {
+            m_Device->PollCompletedSubmissions();
+        }
         if (m_PlanarLastCompletion) {
-            if (m_Device && currentEpoch != 0 && m_PlanarLastCompletion.Epoch == currentEpoch) {
-                if (!m_Device->WaitForCompletion(m_PlanarLastCompletion)) return false;
+            if (!m_Device || currentEpoch == 0 || m_PlanarLastCompletion.Epoch != currentEpoch ||
+                m_Device->IsCompleted(m_PlanarLastCompletion)) {
+                m_PlanarLastCompletion = {};
             }
-            m_PlanarLastCompletion = {};
         }
 
         const bool sceneReplaced =
@@ -2915,6 +2934,11 @@ namespace Axle::Passes {
             if (sceneReplaced || entrySceneMismatch) {
                 evictions.emplace_back(key, "PLANAR_EVICTED: retired scene replaced");
             }
+        }
+        if ((sceneReplaced || !evictions.empty()) && m_PlanarLastCompletion && m_Device &&
+            currentEpoch != 0 && m_PlanarLastCompletion.Epoch == currentEpoch) {
+            if (!m_Device->WaitForCompletion(m_PlanarLastCompletion)) return false;
+            m_PlanarLastCompletion = {};
         }
         for (const auto& [key, reason] : evictions) {
             m_PlanarViewCache->Published.erase(key);
@@ -2949,13 +2973,14 @@ namespace Axle::Passes {
         if (ScopedRHIFault::Invoke("PlanarPublishCopy", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
             return fail("PLANAR_PUBLISH_COPY_FAULT: publication blocked");
 
+        m_Device->PollCompletedSubmissions();
         RHITexture candidate;
         auto desc = RHITextureDesc::RenderTarget2D(dstColor.GetWidth(), dstColor.GetHeight(),
             dstColor.GetFormat(), "PlanarPublicationCandidate");
         if (!candidate.Init(desc)) return fail("PLANAR_PUBLISH_ALLOC_FAILED");
         RHICommandBuffer cmd;
         if (!cmd.Init() || !cmd.Begin()) return fail("PLANAR_PUBLISH_COPY_FAILED");
-        RHIBuffer copyConstants;
+        RHIBuffer* copyConstants = nullptr;
         if (srcColor.GetWidth() == candidate.GetWidth() && srcColor.GetHeight() == candidate.GetHeight()) {
             cmd.CopyTexture(*candidate.GetNative(), nullptr, *srcColor.GetNative(), nullptr);
             cmd.TransitionTexture(candidate.GetNative(), RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
@@ -2963,17 +2988,26 @@ namespace Axle::Passes {
             if (!m_PlanarCopyRing.EnsureIdleSlot(true) || !m_PlanarCopyRing.GetActivePool()) {
                 return fail("PLANAR_RESAMPLE_SETUP_FAILED");
             }
+            copyConstants = m_PlanarCopyConstantRing.AcquireIdle(sizeof(RHIPlanarReflectionConstants));
+            if (!copyConstants) {
+                return fail("PLANAR_RESAMPLE_SETUP_FAILED");
+            }
             std::string resampleDiag;
             if (!m_PlanarReflectionPass ||
-                !m_PlanarReflectionPass->RecordScratchResample(cmd, srcColor, candidate, *m_PlanarCopyRing.GetActivePool(), copyConstants, resampleDiag)) {
+                !m_PlanarReflectionPass->RecordScratchResample(cmd, srcColor, candidate, *m_PlanarCopyRing.GetActivePool(), *copyConstants, resampleDiag)) {
                 return fail(resampleDiag.empty() ? "PLANAR_RESAMPLE_SETUP_FAILED" : resampleDiag.c_str());
             }
+            cmd.KeepAlive(copyConstants->AcquireLease());
         }
         if (!cmd.End() || !cmd.Submit())
             return fail("PLANAR_PUBLISH_COPY_SUBMIT_FAILED");
-        m_PlanarCopyRing.StampAllActiveInUse(m_Device->GetLastSubmittedToken());
-        if (!m_Device->WaitIdle())
-            return fail("PLANAR_PUBLISH_COPY_SUBMIT_FAILED");
+        const RHICompletionToken publishToken = m_Device->GetLastSubmittedToken();
+        m_PlanarLastCompletion = publishToken;
+        m_PlanarCopyRing.StampAllActiveInUse(publishToken);
+        m_PlanarCopyConstantRing.StampAllActiveInUse(publishToken);
+        if (m_ActivePlanarScratchSlot < m_PlanarScratchSlots.size()) {
+            m_PlanarScratchSlots[m_ActivePlanarScratchSlot].LastCompletion = publishToken;
+        }
         if (ScopedRHIFault::Invoke("PlanarPublishAfterSubmit", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS)
             return fail("PLANAR_PUBLISH_AFTER_SUBMIT_FAILED");
         const auto retiredHandle = dstColor.GetHandle();
@@ -2991,6 +3025,72 @@ namespace Axle::Passes {
         return true;
     }
 
+    bool CaptureCoordinator::AcquirePlanarScratchSlot(
+        uint32_t targetW,
+        uint32_t targetH,
+        RHI::RHITextureFormat colorFormat,
+        RHI::RHITextureFormat depthFormat,
+        std::string* outDiagnostic) {
+        auto fail = [&](const std::string& reason) {
+            if (outDiagnostic) *outDiagnostic = reason;
+            return false;
+        };
+        if (!m_Device) return fail("PLANAR_SCRATCH_ALLOC_FAILED: device missing");
+        const uint64_t currentEpoch = m_Device->GetEpoch();
+        m_Device->PollCompletedSubmissions();
+
+        size_t chosen = m_PlanarScratchSlots.size();
+        size_t oldestBusy = 0;
+        uint64_t oldestValue = UINT64_MAX;
+        for (size_t i = 0; i < m_PlanarScratchSlots.size(); ++i) {
+            const auto& slot = m_PlanarScratchSlots[i];
+            const bool idle = !slot.LastCompletion ||
+                              slot.LastCompletion.Epoch != currentEpoch ||
+                              m_Device->IsCompleted(slot.LastCompletion);
+            if (idle) {
+                chosen = i;
+                break;
+            }
+            if (slot.LastCompletion.Value < oldestValue) {
+                oldestValue = slot.LastCompletion.Value;
+                oldestBusy = i;
+            }
+        }
+        if (chosen >= m_PlanarScratchSlots.size()) {
+            chosen = oldestBusy;
+            if (!WaitForDeviceToken(m_PlanarScratchSlots[chosen].LastCompletion)) {
+                return fail("PLANAR_COMPLETION_FAILED: prior planar scratch slot synchronization failed");
+            }
+        }
+
+        auto& slot = m_PlanarScratchSlots[chosen];
+        if (!slot.Color.IsValid() ||
+            slot.Color.GetHandle().Epoch != currentEpoch ||
+            slot.Color.GetWidth() != targetW ||
+            slot.Color.GetHeight() != targetH ||
+            slot.Color.GetFormat() != colorFormat) {
+            RHITextureDesc scratchColorDesc = RHITextureDesc::RenderTarget2D(
+                targetW, targetH, colorFormat, "PlanarPublishScratchColor");
+            if (!slot.Color.Init(scratchColorDesc)) {
+                return fail("PLANAR_SCRATCH_ALLOC_FAILED: unable to allocate planar scratch color target");
+            }
+        }
+        if (!slot.Depth.IsValid() ||
+            slot.Depth.GetHandle().Epoch != currentEpoch ||
+            slot.Depth.GetWidth() != targetW ||
+            slot.Depth.GetHeight() != targetH ||
+            slot.Depth.GetFormat() != depthFormat) {
+            RHITextureDesc scratchDepthDesc = RHITextureDesc::DepthStencil2D(
+                targetW, targetH, depthFormat, "PlanarPublishScratchDepth");
+            if (!slot.Depth.Init(scratchDepthDesc)) {
+                return fail("PLANAR_SCRATCH_DEPTH_ALLOC_FAILED: unable to allocate planar scratch depth target");
+            }
+        }
+        slot.LastCompletion = {};
+        m_ActivePlanarScratchSlot = chosen;
+        return true;
+    }
+
     void CaptureCoordinator::SchedulePlanarReflectionCaptures(
         const RenderWorld& world,
         const PerspectiveCamera& mainCamera,
@@ -2999,10 +3099,6 @@ namespace Axle::Passes {
         m_PlanarViewCache->Resolve = {};
         const bool rendererInitialized = m_HostRefs.Initialized && *m_HostRefs.Initialized;
         if (!rendererInitialized || !m_Device || !m_Device->CanSubmit()) {
-            return;
-        }
-        auto mainCompletion = m_HostRefs.LastProductViewCompletion ? *m_HostRefs.LastProductViewCompletion : RHICompletionToken{};
-        if (mainCompletion && mainCompletion.Epoch == m_Device->GetEpoch() && !WaitForDeviceToken(mainCompletion)) {
             return;
         }
         if (!SynchronizePlanarCaptureCacheState(world)) {
@@ -3174,46 +3270,30 @@ namespace Axle::Passes {
             return;
         }
 
-        if (!m_PlanarPublishScratchColor.IsValid() ||
-            m_PlanarPublishScratchColor.GetHandle().Epoch != currentEpoch ||
-            m_PlanarPublishScratchColor.GetWidth() != targetW ||
-            m_PlanarPublishScratchColor.GetHeight() != targetH ||
-            m_PlanarPublishScratchColor.GetFormat() != dstColor->GetFormat()) {
-            RHITextureDesc scratchColorDesc = RHITextureDesc::RenderTarget2D(
-                targetW, targetH, dstColor->GetFormat(), "PlanarPublishScratchColor");
-            if (!m_PlanarPublishScratchColor.Init(scratchColorDesc)) {
-                failScheduled("PLANAR_SCRATCH_ALLOC_FAILED: unable to allocate planar scratch color target");
-                return;
-            }
+        std::string scratchDiag;
+        if (!AcquirePlanarScratchSlot(targetW, targetH, dstColor->GetFormat(), dstDepth->GetFormat(), &scratchDiag)) {
+            failScheduled(scratchDiag);
+            return;
         }
-        if (!m_PlanarPublishScratchDepth.IsValid() ||
-            m_PlanarPublishScratchDepth.GetHandle().Epoch != currentEpoch ||
-            m_PlanarPublishScratchDepth.GetWidth() != targetW ||
-            m_PlanarPublishScratchDepth.GetHeight() != targetH ||
-            m_PlanarPublishScratchDepth.GetFormat() != dstDepth->GetFormat()) {
-            RHITextureDesc scratchDepthDesc = RHITextureDesc::DepthStencil2D(
-                targetW, targetH, dstDepth->GetFormat(), "PlanarPublishScratchDepth");
-            if (!m_PlanarPublishScratchDepth.Init(scratchDepthDesc)) {
-                failScheduled("PLANAR_SCRATCH_DEPTH_ALLOC_FAILED: unable to allocate planar scratch depth target");
-                return;
-            }
-        }
+        auto& scratchSlot = m_PlanarScratchSlots[m_ActivePlanarScratchSlot];
 
-        const PlanarReflectionCaptureResult capRes = CapturePlanarReflection(
+        const PlanarReflectionCaptureResult capRes = CapturePlanarReflectionInternal(
             world,
             mainCamera,
             *primaryReflector,
-            &m_PlanarPublishScratchColor,
-            &m_PlanarPublishScratchDepth,
+            &scratchSlot.Color,
+            &scratchSlot.Depth,
             requestedSettings,
-            &policy);
+            &policy,
+            false);
+        scratchSlot.LastCompletion = m_PlanarLastCompletion;
         if (!capRes.Success) {
             failScheduled(capRes.Diagnostic.empty() ? "PLANAR_CAPTURE_FAILED" : capRes.Diagnostic);
             return;
         }
 
         std::string copyDiag;
-        if (!PublishPlanarScratchCopy(m_PlanarPublishScratchColor, *dstColor, &copyDiag)) {
+        if (!PublishPlanarScratchCopy(scratchSlot.Color, *dstColor, &copyDiag)) {
             failScheduled(copyDiag);
             return;
         }

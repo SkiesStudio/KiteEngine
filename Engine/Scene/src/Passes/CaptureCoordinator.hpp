@@ -5,6 +5,7 @@
 #include <Axle/RenderWorld.hpp>
 #include <Axle/ReflectionService.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDescriptorRing.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
@@ -296,6 +297,21 @@ namespace Axle::Passes {
                                     std::string* outDiagnostic);
 
         bool SynchronizePlanarCaptureCacheState(const RenderWorld& world);
+        bool EnsureCapturePrefilterSlotBuffers(size_t slotIndex);
+        PlanarReflectionCaptureResult CapturePlanarReflectionInternal(
+            const RenderWorld& world,
+            const PerspectiveCamera& mainCamera,
+            const RenderPlanarReflector& reflector,
+            RHI::RHITexture* targetColor,
+            RHI::RHITexture* targetDepth,
+            const SceneRenderSettings& settings,
+            const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride,
+            bool waitForCompletion);
+        bool AcquirePlanarScratchSlot(uint32_t targetW,
+                                      uint32_t targetH,
+                                      RHI::RHITextureFormat colorFormat,
+                                      RHI::RHITextureFormat depthFormat,
+                                      std::string* outDiagnostic);
         bool PublishPlanarScratchCopy(RHI::RHITexture& srcColor, RHI::RHITexture& dstColor, std::string* outDiagnostic);
 
         RHISceneRenderer* m_Renderer = nullptr;
@@ -311,6 +327,7 @@ namespace Axle::Passes {
 
         static constexpr uint32_t MaxCapturePrefilterMips = 5u;
         static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Thumbnail);
+        static constexpr size_t kPlanarScratchSlots = 3u;
         CaptureHostFrameRefs m_HostRefs{};
         bool m_Initialized = false;
         std::unique_ptr<ReflectionCaptureTargets> m_CaptureTargets;
@@ -322,7 +339,8 @@ namespace Axle::Passes {
         RHI::RHISampler m_CapturePrefilterSampler;
         RHI::RHIDescriptorRing m_CapturePrefilterRing;
         RHI::RHIDescriptorRing m_PlanarCopyRing;
-        std::array<RHI::RHIBuffer, MaxCapturePrefilterMips * 2> m_CapturePrefilterConstantBuffers;
+        RHI::RHIBufferRing m_PlanarCopyConstantRing;
+        std::vector<std::array<RHI::RHIBuffer, MaxCapturePrefilterMips * 2>> m_CapturePrefilterConstantSlots;
 
         CaptureSessionState m_CaptureSession{};
         PlanarCaptureSessionState m_PlanarSession{};
@@ -341,8 +359,13 @@ namespace Axle::Passes {
         std::array<std::unique_ptr<PlanarCaptureViewCache>, SecondaryViewCount> m_SecondaryPlanarCaches;
         PlanarCaptureViewCache* m_PlanarViewCache = nullptr;
 
-        RHI::RHITexture m_PlanarPublishScratchColor;
-        RHI::RHITexture m_PlanarPublishScratchDepth;
+        struct PlanarScratchSlot {
+            RHI::RHITexture Color;
+            RHI::RHITexture Depth;
+            RHI::RHICompletionToken LastCompletion{};
+        };
+        std::array<PlanarScratchSlot, kPlanarScratchSlots> m_PlanarScratchSlots;
+        size_t m_ActivePlanarScratchSlot = 0;
         uint64_t m_NextPlanarGenerationID = 1;
         uint64_t m_NextDynamicCaptureGenerationID = 1;
         uint64_t m_CaptureLRUClock = 0;
