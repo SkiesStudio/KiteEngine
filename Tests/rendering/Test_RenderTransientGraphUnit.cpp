@@ -310,13 +310,64 @@ namespace Axle::RenderTests {
             }
             return true;
         }
+        bool TestExtendedClassPlanning() {
+            auto hdrDesc = RHI::RHITextureDesc::RenderTarget2D(64, 64, RHI::RHITextureFormat::RGBA16_FLOAT);
+            hdrDesc.Usage = hdrDesc.Usage | RHI::RHITextureUsage::Storage | RHI::RHITextureUsage::ShaderResource;
+            Graph::ResourceDesc hdrA;
+            hdrA.Name = "hdrA"; hdrA.Type = Graph::Kind::TransientTexture; hdrA.Description = hdrDesc;
+            hdrA.Memory = {64ull * 64ull * 8ull, 64, 64, 1, false}; hdrA.AllowAlias = true;
+            auto hdrB = hdrA; hdrB.Name = "hdrB";
+
+            auto depthDesc = RHI::RHITextureDesc::DepthStencil2D(64, 64, RHI::RHITextureFormat::D32_FLOAT);
+            depthDesc.Usage = depthDesc.Usage | RHI::RHITextureUsage::ShaderResource;
+            Graph::ResourceDesc depthA;
+            depthA.Name = "depthA"; depthA.Type = Graph::Kind::TransientTexture; depthA.Description = depthDesc;
+            depthA.Memory = {64ull * 64ull * 4ull, 64, 64, 2, false}; depthA.AllowAlias = true;
+            auto depthB = depthA; depthB.Name = "depthB";
+
+            Graph::ResourceDesc sbufA = Buffer("sbufA", 256, 64); sbufA.AllowAlias = true;
+            Graph::ResourceDesc sbufB = Buffer("sbufB", 256, 64); sbufB.AllowAlias = true;
+
+            Graph g;
+            const auto h0 = g.AddResource(hdrA);
+            const auto h1 = g.AddResource(hdrB);
+            const auto d0 = g.AddResource(depthA);
+            const auto d1 = g.AddResource(depthB);
+            const auto b0 = g.AddResource(sbufA);
+            const auto b1 = g.AddResource(sbufB);
+            g.AddPass({"write0", {{h0, Usage::ColorAttachment, Access::Write, Graph::Load::Clear},
+                {d0, Usage::DepthAttachment, Access::Write, Graph::Load::Clear},
+                {b0, Usage::Storage, Access::Write}}});
+            g.AddPass({"read0", {{h0, Usage::ShaderResource}, {d0, Usage::DepthAttachment, Access::Read},
+                {b0, Usage::ShaderResource}}, {0}});
+            g.AddPass({"write1", {{h1, Usage::Storage, Access::Write},
+                {d1, Usage::DepthAttachment, Access::Write, Graph::Load::Clear},
+                {b1, Usage::Storage, Access::Write}}, {1}});
+            g.AddPass({"read1", {{h1, Usage::ShaderResource}, {d1, Usage::ShaderResource},
+                {b1, Usage::ShaderResource}}, {2}});
+
+            Graph::Plan plan;
+            std::string error;
+            RENDER_CHECK(g.Compile(plan, {true}, &error) && error.empty(),
+                "HDR, depth and storage buffer aliasing plans compile cleanly");
+            RENDER_CHECK(plan.BlockCount == 3 && plan.AliasEvents.size() == 3 &&
+                plan.Allocations[0].Block == plan.Allocations[1].Block &&
+                plan.Allocations[2].Block == plan.Allocations[3].Block &&
+                plan.Allocations[4].Block == plan.Allocations[5].Block &&
+                plan.Allocations[0].Block != plan.Allocations[2].Block &&
+                plan.Allocations[0].Block != plan.Allocations[4].Block &&
+                plan.PlannedPeakBytes < plan.UnaliasedAllocationBytes,
+                "equal HDR/depth/storage classes pack independently and reduce peak bytes by half");
+            return true;
+        }
     }
 
     bool RunRenderTransientGraphUnitTests() {
         std::cout << "  [TransientGraph] Running C11-05.1 CPU planner contracts...\n";
         if (!TestPlansAndLifetimes() || !TestHazards() || !TestInvalidGraphs() ||
-            !TestRequirementsAndArithmetic() || !TestIntervalPacking() || !TestGeneratedGraphs()) return false;
-        std::cout << "  [TransientGraph] All planner contracts and 120 generated graphs passed.\n";
+            !TestRequirementsAndArithmetic() || !TestIntervalPacking() || !TestGeneratedGraphs() ||
+            !TestExtendedClassPlanning()) return false;
+        std::cout << "  [TransientGraph] All planner contracts, extended HDR/storage/depth packing, and 120 generated graphs passed.\n";
         return true;
     }
 }

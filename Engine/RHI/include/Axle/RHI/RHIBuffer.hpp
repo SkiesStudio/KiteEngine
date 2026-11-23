@@ -164,6 +164,8 @@ namespace Axle::RHI {
         nri::Buffer* GetNative() const { return IsValid() ? m_Buffer : nullptr; }
         nri::Memory* GetNativeMemory() const { return IsValid() ? m_Memory : nullptr; }
         nri::Descriptor* GetCBV() const { return IsValid() ? m_CBV : nullptr; }
+        nri::Descriptor* GetSRV() const { return IsValid() ? m_SRV : nullptr; }
+        nri::Descriptor* GetUAV() const { return IsValid() ? m_UAV : nullptr; }
         operator nri::Buffer*() const { return GetNative(); }
 
     private:
@@ -177,6 +179,8 @@ namespace Axle::RHI {
         nri::Buffer* m_Buffer = nullptr;
         nri::Memory* m_Memory = nullptr;
         nri::Descriptor* m_CBV = nullptr;
+        nri::Descriptor* m_SRV = nullptr;
+        nri::Descriptor* m_UAV = nullptr;
         bool m_OwnsMemory = false;
         void* m_MappedData = nullptr;
         uint64_t m_MappedOffset = 0;

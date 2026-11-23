@@ -2,10 +2,43 @@
 #include <Axle/RenderTransientGraph.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHITransientResources.hpp>
+#include <Axle/RHI/RHIViewTargets.hpp>
 #include <functional>
 #include <memory>
 
 namespace Axle {
+    class RenderTransientFrame;
+
+    // Owner-thread cache of compiled transient graph plans and ring-slotted
+    // placed allocations keyed by RHIViewTargetDesc generation and graph structure.
+    class RenderTransientCache {
+    public:
+        struct CacheStats {
+            uint64_t PlanCompiles = 0;
+            uint64_t PlanCacheHits = 0;
+            uint64_t AllocationCreates = 0;
+            uint64_t AllocationCacheHits = 0;
+            uint32_t EntryCount = 0;
+            uint32_t SlotCount = 0;
+            uint64_t DeviceEpoch = 0;
+        };
+
+        RenderTransientCache();
+        ~RenderTransientCache();
+        RenderTransientCache(const RenderTransientCache&) = delete;
+        RenderTransientCache& operator=(const RenderTransientCache&) = delete;
+        RenderTransientCache(RenderTransientCache&&) noexcept;
+        RenderTransientCache& operator=(RenderTransientCache&&) noexcept;
+
+        void Clear();
+        CacheStats GetStats() const;
+
+    private:
+        friend class RenderTransientFrame;
+        struct Impl;
+        std::unique_ptr<Impl> m_Impl;
+    };
+
     // Owns one pending transaction and the last successfully submitted generation.
     // The device's submission pins independently keep resources alive until GPU
     // completion, including after replacement or destruction of this wrapper.
@@ -15,6 +48,7 @@ namespace Axle {
         enum class State { Empty, Prepared, Recording, Ready, Failed, Poisoned, Submitted };
         struct Diagnostics {
             bool Valid = false, UsesPlacedMemory = false, UsesAliasing = false;
+            bool FromPlanCache = false, FromAllocationCache = false;
             State Lifecycle = State::Empty;
             AllocationMode RequestedMode = AllocationMode::Committed;
             uint64_t DeviceEpoch = 0, Generation = 0, LastPublishedGeneration = 0;
@@ -34,6 +68,13 @@ namespace Axle {
         RenderTransientFrame& operator=(const RenderTransientFrame&) = delete;
         bool Prepare(const RenderTransientGraph::Plan& declarations, const std::vector<Import>& imports = {},
                      AllocationMode mode = AllocationMode::Committed);
+        bool PrepareCached(RenderTransientCache& cache,
+                           const RHI::RHIViewTargetDesc& targetDesc,
+                           uint64_t targetGeneration,
+                           const RenderTransientGraph::Plan& declarations,
+                           const std::vector<Import>& imports = {},
+                           AllocationMode mode = AllocationMode::AliasingIfValidated,
+                           uint64_t graphSignature = 0);
         bool Record(RenderTransientGraph::PassId pass, const Recorder& recorder);
         bool Submit();
         bool Abandon();
@@ -55,6 +96,13 @@ namespace Axle {
         std::string m_Error;
         uint64_t m_Generation = 0;
         RHI::RHICompletionToken m_Completion;
+        bool PrepareInternal(const RenderTransientGraph::Plan& declarations,
+                             const std::vector<Import>& imports,
+                             AllocationMode mode,
+                             RenderTransientCache* cache,
+                             const RHI::RHIViewTargetDesc* targetDesc,
+                             uint64_t targetGeneration,
+                             uint64_t graphSignature);
         bool Fail(std::string error);
     };
 }

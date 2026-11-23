@@ -95,6 +95,10 @@ namespace Axle::RHI {
         // Conservative alias activation: previous whole resource must be in
         // copy-read state; next is unused; neither is inside rendering.
         bool CanAliasAfterCopySource(const void* commands, const RHIResourceLease& previous, const RHIResourceLease& next) const;
+        // Generalized alias activation for transient HDR/storage/depth/buffer blocks:
+        // previous must have recorded work in commands, next must remain uninitialized/unused
+        // in Undefined/None state, and neither may run inside active rendering.
+        bool CanAliasAfterUse(const void* commands, const RHIResourceLease& previous, const RHIResourceLease& next) const;
         bool SetRendering(const void* commands, bool rendering);
         bool IsExecutable(const void* commands) const;
         bool RecordUse(const void* commands, const RHIResourceLease& resource);

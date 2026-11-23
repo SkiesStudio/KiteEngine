@@ -289,6 +289,345 @@ static bool GraphAliasParity(bool failSubmit) {
     return true;
 }
 
+static bool ExtendedAliasAndCacheParity() {
+    auto& device = RHIDevice::Get();
+    const auto align = [](uint32_t n, uint32_t a) { return (n + a - 1) / a * a; };
+    const auto alignments = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
+    nri::TextureDataLayoutDesc hdrLayout{};
+    hdrLayout.rowPitch = align(8 * 8, alignments.uploadBufferTextureRow);
+    hdrLayout.slicePitch = align(hdrLayout.rowPitch * 8, alignments.uploadBufferTextureSlice);
+    nri::TextureDataLayoutDesc depthLayout{};
+    depthLayout.rowPitch = align(8 * 4, alignments.uploadBufferTextureRow);
+    depthLayout.slicePitch = align(depthLayout.rowPitch * 8, alignments.uploadBufferTextureSlice);
+
+    RHIBuffer hdrReadback, depthReadback, storageUpload, storageReadback;
+    RHIBufferDesc rbDesc; rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+    rbDesc.Size = hdrLayout.slicePitch * 2;
+    RENDER_CHECK(hdrReadback.Init(rbDesc), "extended alias HDR readback buffer");
+    rbDesc.Size = depthLayout.slicePitch * 2;
+    RENDER_CHECK(depthReadback.Init(rbDesc), "extended alias depth readback buffer");
+    std::array<uint32_t, 128> pattern{};
+    for (uint32_t i = 0; i < pattern.size(); ++i) pattern[i] = 0x55AA0000u + i * 29u;
+    RENDER_CHECK(storageUpload.Init(RHIBufferDesc::Vertex(sizeof(pattern), RHIMemoryLocation::HostUpload), pattern.data()),
+                 "extended alias storage upload buffer");
+    rbDesc.Size = sizeof(pattern);
+    RENDER_CHECK(storageReadback.Init(rbDesc), "extended alias storage readback buffer");
+
+    // 1. Verify UAV descriptor exposure on structured RHIBuffer + Storage RHITexture
+    {
+        auto storageTexDesc = RHITextureDesc::RenderTarget2D(8, 8, RHITextureFormat::RGBA16_FLOAT);
+        storageTexDesc.Usage = storageTexDesc.Usage | RHITextureUsage::Storage | RHITextureUsage::CopySource;
+        RHITexture storageTex;
+        RHIBuffer rwBuf;
+        RENDER_CHECK(storageTex.Init(storageTexDesc) && rwBuf.Init(RHIBufferDesc::Structured(64, 4, true)),
+                     "storage texture and RW structured buffer creation");
+        const auto texView = MakeTransientView(storageTex);
+        const auto bufView = MakeTransientView(rwBuf);
+        RENDER_CHECK(texView.UAV != nullptr && ValidateTransientView(texView) &&
+                     bufView.UAV != nullptr && bufView.SRV != nullptr && ValidateTransientView(bufView),
+                     "RHITransientView exposes validated UAV bindings for textures and storage buffers");
+    }
+
+    auto hdrDesc = RHITextureDesc::RenderTarget2D(8, 8, RHITextureFormat::RGBA16_FLOAT);
+    hdrDesc.Usage = hdrDesc.Usage | RHITextureUsage::Storage | RHITextureUsage::CopySource;
+    auto depthDesc = RHITextureDesc::DepthStencil2D(8, 8, RHITextureFormat::D32_FLOAT);
+    depthDesc.Usage = depthDesc.Usage | RHITextureUsage::CopySource;
+    const auto sbufDesc = RHIBufferDesc::Structured(64, 4, true);
+
+    Graph g;
+    auto addTransient = [&](const char* name, const RHITransientDesc& desc, uint64_t minBytes) {
+        Graph::ResourceDesc r; r.Name = name; r.AllowAlias = true;
+        r.Type = std::holds_alternative<RHITextureDesc>(desc) ? Graph::Kind::TransientTexture : Graph::Kind::TransientBuffer;
+        r.Description = desc; r.Memory = {minBytes, 1};
+        return g.AddResource(std::move(r));
+    };
+    const auto h0 = addTransient("hdr0", hdrDesc, 512);
+    const auto h1 = addTransient("hdr1", hdrDesc, 512);
+    const auto d0 = addTransient("depth0", depthDesc, 256);
+    const auto d1 = addTransient("depth1", depthDesc, 256);
+    const auto b0 = addTransient("sbuf0", sbufDesc, 256);
+    const auto b1 = addTransient("sbuf1", sbufDesc, 256);
+
+    auto addImport = [&](const char* name, const RHITransientView& view, bool defined,
+                         std::vector<RenderTransientFrame::Import>& outImports) {
+        Graph::ResourceDesc r; r.Name = name; r.Description = view.Description;
+        r.ContentsDefined = defined;
+        const auto id = g.AddResource(std::move(r));
+        outImports.push_back({id, view});
+        return id;
+    };
+    std::vector<RenderTransientFrame::Import> imports;
+    const auto impHdrOut = addImport("hdrOut", MakeTransientView(hdrReadback), false, imports);
+    const auto impDepthOut = addImport("depthOut", MakeTransientView(depthReadback), false, imports);
+    const auto impBufIn = addImport("bufIn", MakeTransientView(storageUpload), true, imports);
+    const auto impBufOut = addImport("bufOut", MakeTransientView(storageReadback), false, imports);
+
+    using U = Graph::Usage; using A = Graph::Access;
+    // Pass 0 writes first occupants; Pass 1 transitions hdr0/depth0/sbuf0 -> CopySource & reads/exports;
+    // Pass 2 initializes second occupants on shared blocks; Pass 3 exports second occupants.
+    g.AddPass({"write_first", {{h0, U::ColorAttachment, A::Write, Graph::Load::Clear},
+                               {d0, U::DepthAttachment, A::Write, Graph::Load::Clear},
+                               {b0, U::CopyDest, A::Write},
+                               {impBufIn, U::CopySource}}});
+    g.AddPass({"export_first", {{h0, U::CopySource}, {d0, U::CopySource}, {b0, U::CopySource},
+                                {impHdrOut, U::CopyDest, A::Write},
+                                {impDepthOut, U::CopyDest, A::Write},
+                                {impBufOut, U::CopyDest, A::Write}}, {0}});
+    g.AddPass({"write_second", {{h1, U::ColorAttachment, A::Write, Graph::Load::Clear},
+                                {d1, U::DepthAttachment, A::Write, Graph::Load::Clear},
+                                {b1, U::CopyDest, A::Write},
+                                {impBufIn, U::CopySource}}, {1}});
+    g.AddPass({"export_second", {{h1, U::CopySource}, {d1, U::CopySource}, {b1, U::CopySource},
+                                 {impHdrOut, U::CopyDest, A::Write},
+                                 {impDepthOut, U::CopyDest, A::Write},
+                                 {impBufOut, U::CopyDest, A::Write}}, {2}});
+
+    Graph::Plan plan;
+    RENDER_CHECK(g.Compile(plan), "extended HDR/depth/storage graph compiles cleanly");
+
+    auto recordExtended = [&](RenderTransientFrame& frame) -> bool {
+        if (!frame.Record(0, [&](RHICommandBuffer& cmd) {
+            if (!frame.Get(h0)->UAV || !frame.Get(b0)->UAV) return false;
+            nri::AttachmentDesc c{}; c.descriptor = frame.Get(h0)->RTV;
+            c.loadOp = nri::LoadOp::CLEAR; c.storeOp = nri::StoreOp::STORE;
+            c.clearValue.color.f = {1.5f, 0.25f, 2.75f, 1.0f};
+            nri::AttachmentDesc d{}; d.descriptor = frame.Get(d0)->DSV;
+            d.loadOp = nri::LoadOp::CLEAR; d.storeOp = nri::StoreOp::STORE;
+            d.clearValue.depthStencil.depth = 0.25f;
+            nri::RenderingDesc r{}; r.colors = &c; r.colorNum = 1; r.depth = d;
+            cmd.BeginRendering(r); cmd.EndRendering();
+            cmd.CopyBuffer(*frame.Get(b0)->Buffer, 0, *frame.Get(impBufIn)->Buffer, 0, 256);
+            return true;
+        })) return false;
+        if (!frame.Record(1, [&](RHICommandBuffer& cmd) {
+            nri::TextureRegionDesc reg{}; reg.width = reg.height = 8; reg.depth = 1;
+            cmd.ReadbackTextureToBuffer(*frame.Get(impHdrOut)->Buffer, hdrLayout, *frame.Get(h0)->Texture, reg);
+            reg.planes = nri::PlaneBits::DEPTH;
+            cmd.ReadbackTextureToBuffer(*frame.Get(impDepthOut)->Buffer, depthLayout, *frame.Get(d0)->Texture, reg);
+            cmd.CopyBuffer(*frame.Get(impBufOut)->Buffer, 0, *frame.Get(b0)->Buffer, 0, 256);
+            return true;
+        })) return false;
+        if (!frame.Record(2, [&](RHICommandBuffer& cmd) {
+            if (!frame.Get(h1)->UAV || !frame.Get(b1)->UAV) return false;
+            nri::AttachmentDesc c{}; c.descriptor = frame.Get(h1)->RTV;
+            c.loadOp = nri::LoadOp::CLEAR; c.storeOp = nri::StoreOp::STORE;
+            c.clearValue.color.f = {0.5f, 3.25f, 0.125f, 1.0f};
+            nri::AttachmentDesc d{}; d.descriptor = frame.Get(d1)->DSV;
+            d.loadOp = nri::LoadOp::CLEAR; d.storeOp = nri::StoreOp::STORE;
+            d.clearValue.depthStencil.depth = 0.75f;
+            nri::RenderingDesc r{}; r.colors = &c; r.colorNum = 1; r.depth = d;
+            cmd.BeginRendering(r); cmd.EndRendering();
+            cmd.CopyBuffer(*frame.Get(b1)->Buffer, 0, *frame.Get(impBufIn)->Buffer, 256, 256);
+            return true;
+        })) return false;
+        if (!frame.Record(3, [&](RHICommandBuffer& cmd) {
+            nri::TextureRegionDesc reg{}; reg.width = reg.height = 8; reg.depth = 1;
+            auto hOut = hdrLayout; hOut.offset = hdrLayout.slicePitch;
+            cmd.ReadbackTextureToBuffer(*frame.Get(impHdrOut)->Buffer, hOut, *frame.Get(h1)->Texture, reg);
+            reg.planes = nri::PlaneBits::DEPTH;
+            auto dOut = depthLayout; dOut.offset = depthLayout.slicePitch;
+            cmd.ReadbackTextureToBuffer(*frame.Get(impDepthOut)->Buffer, dOut, *frame.Get(d1)->Texture, reg);
+            cmd.CopyBuffer(*frame.Get(impBufOut)->Buffer, 256, *frame.Get(b1)->Buffer, 0, 256);
+            return true;
+        })) return false;
+        return frame.GetDiagnostics().Lifecycle == RenderTransientFrame::State::Ready;
+    };
+
+    auto captureReadback = [&](std::vector<uint8_t>& outHdr, std::vector<uint8_t>& outDepth, std::vector<uint32_t>& outWords) -> bool {
+        outHdr.clear(); outDepth.clear(); outWords.clear();
+        const auto* hPtr = static_cast<const uint8_t*>(hdrReadback.Map());
+        if (!hPtr) return false;
+        for (uint32_t i = 0; i < 2; ++i)
+            for (uint32_t y = 0; y < 8; ++y)
+                outHdr.insert(outHdr.end(), hPtr + i * hdrLayout.slicePitch + y * hdrLayout.rowPitch,
+                              hPtr + i * hdrLayout.slicePitch + y * hdrLayout.rowPitch + 8 * 8);
+        hdrReadback.Unmap();
+        const auto* dPtr = static_cast<const uint8_t*>(depthReadback.Map());
+        if (!dPtr) return false;
+        for (uint32_t i = 0; i < 2; ++i)
+            for (uint32_t y = 0; y < 8; ++y)
+                outDepth.insert(outDepth.end(), dPtr + i * depthLayout.slicePitch + y * depthLayout.rowPitch,
+                                dPtr + i * depthLayout.slicePitch + y * depthLayout.rowPitch + 8 * 4);
+        depthReadback.Unmap();
+        for (uint32_t i = 0; i < 2; ++i) {
+            const float expectedDepth = i ? 0.75f : 0.25f;
+            for (uint32_t texel = 0; texel < 64; ++texel) {
+                float actualDepth = 0.0f;
+                std::memcpy(&actualDepth, outDepth.data() + (i * 64 + texel) * 4, 4);
+                if (actualDepth != expectedDepth) return false;
+            }
+        }
+        const auto* wPtr = static_cast<const uint32_t*>(storageReadback.Map());
+        if (!wPtr || std::memcmp(wPtr, pattern.data(), sizeof(pattern)) != 0) return false;
+        outWords.assign(wPtr, wPtr + pattern.size());
+        storageReadback.Unmap();
+        return true;
+    };
+
+    using Mode = RenderTransientFrame::AllocationMode;
+    RenderTransientFrame refFrame;
+    RENDER_CHECK(refFrame.Prepare(plan, imports, Mode::Committed) && recordExtended(refFrame) &&
+                 refFrame.Submit() && device.WaitForCompletion(refFrame.GetCompletion()),
+                 "committed reference HDR/depth/storage transient frame");
+    const uint64_t refBytes = refFrame.GetDiagnostics().AllocatedBackingBytes;
+    std::vector<uint8_t> refHdr, refDepth;
+    std::vector<uint32_t> refWords;
+    RENDER_CHECK(captureReadback(refHdr, refDepth, refWords), "committed HDR/depth/storage readback parity");
+
+    // 2. Aliased frame on validated device reduces backing memory by 2x with exact parity
+    RenderTransientCache cache;
+    RHIViewTargetDesc desc1{}; desc1.Width = 1280; desc1.Height = 720; desc1.HDR = true; desc1.EnableBloom = true;
+    RenderTransientFrame cachedFrame;
+    RENDER_CHECK(cachedFrame.PrepareCached(cache, desc1, 1, plan, imports, Mode::AliasingIfValidated),
+                 "cold cached HDR/depth/storage transient frame prepares");
+    const auto d0Info = cachedFrame.GetDiagnostics();
+    RENDER_CHECK(d0Info.UsesPlacedMemory && d0Info.UsesAliasing && d0Info.BlockCount == 3 &&
+                 d0Info.AliasEventCount == 3 && d0Info.AllocatedBackingBytes * 2 == refBytes &&
+                 !d0Info.FromPlanCache && !d0Info.FromAllocationCache,
+                 "cold cached frame uses 3 aliased blocks (50% memory reduction) and records cache miss");
+    RENDER_CHECK(recordExtended(cachedFrame) && cachedFrame.Submit() && device.WaitForCompletion(cachedFrame.GetCompletion()),
+                 "cold cached aliased HDR/depth/storage execution");
+    std::vector<uint8_t> aliasedHdr, aliasedDepth;
+    std::vector<uint32_t> aliasedWords;
+    RENDER_CHECK(captureReadback(aliasedHdr, aliasedDepth, aliasedWords) &&
+                 aliasedHdr == refHdr && aliasedDepth == refDepth && aliasedWords == refWords,
+                 "aliased HDR/depth/storage readbacks match committed reference bit-for-bit");
+
+    // 3. Steady cached frames reuse compiled plan & placed allocations with 0 native resource creations & 0 QueueDrains
+    const uint64_t drainsBefore = device.GetQueueDrainCount();
+    bool unexpectedNativeWork = false;
+    {
+        ScopedRHIFault noNativeAlloc([&](std::string_view op) -> std::optional<nri::Result> {
+            if (op == "CreateTexture" || op == "CreateBuffer" || op == "AllocateTransientMemory" ||
+                op == "CreateCommandBuffer" || op == "QueueDrain") {
+                unexpectedNativeWork = true;
+                return nri::Result::FAILURE;
+            }
+            return {};
+        });
+        for (int s = 0; s < 4; ++s) {
+            RENDER_CHECK(cachedFrame.PrepareCached(cache, desc1, 1, plan, imports, Mode::AliasingIfValidated),
+                         "steady cached prepare hits without native allocations");
+            const auto info = cachedFrame.GetDiagnostics();
+            RENDER_CHECK(info.FromPlanCache && info.FromAllocationCache && info.UsesAliasing &&
+                         info.AllocatedBackingBytes == d0Info.AllocatedBackingBytes,
+                         "steady frame reports plan cache hit + allocation cache hit");
+            RENDER_CHECK(recordExtended(cachedFrame) && cachedFrame.Submit() &&
+                         device.WaitForCompletion(cachedFrame.GetCompletion()),
+                         "steady cached frame executes and completes cleanly");
+        }
+    }
+    RENDER_CHECK(!unexpectedNativeWork && device.GetQueueDrainCount() == drainsBefore,
+                 "steady cached frames perform zero texture/buffer/memory/cmd creations and zero QueueDrains");
+    auto stats = cache.GetStats();
+    RENDER_CHECK(stats.PlanCompiles == 1 && stats.PlanCacheHits == 4 &&
+                 stats.AllocationCreates == 1 && stats.AllocationCacheHits == 4 &&
+                 stats.EntryCount == 1 && stats.SlotCount == 1,
+                 "cache stats verify single compile + single allocation across 5 steady frames");
+
+    // 4. Overlapping 3-frame-in-flight submissions expand ring safely then hit cache with zero allocations
+    std::array<RenderTransientFrame, 3> overlapFrames;
+    for (uint32_t f = 0; f < 3; ++f) {
+        RENDER_CHECK(overlapFrames[f].PrepareCached(cache, desc1, 1, plan, imports, Mode::AliasingIfValidated) &&
+                     recordExtended(overlapFrames[f]) && overlapFrames[f].Submit(),
+                     "overlapping cached submissions acquire distinct ring slots cleanly");
+    }
+    for (uint32_t f = 0; f < 3; ++f) {
+        RENDER_CHECK(device.WaitForCompletion(overlapFrames[f].GetCompletion()), "wait overlapping slot completions");
+    }
+    stats = cache.GetStats();
+    RENDER_CHECK(stats.PlanCompiles == 1 && stats.PlanCacheHits == 7 && stats.SlotCount <= 3,
+                 "overlapping cached frames reuse plan and cap allocation ring slots");
+    unexpectedNativeWork = false;
+    {
+        ScopedRHIFault steadyRing([&](std::string_view op) -> std::optional<nri::Result> {
+            if (op == "CreateTexture" || op == "CreateBuffer" || op == "AllocateTransientMemory" ||
+                op == "CreateCommandBuffer" || op == "QueueDrain") {
+                unexpectedNativeWork = true;
+                return nri::Result::FAILURE;
+            }
+            return {};
+        });
+        RENDER_CHECK(cachedFrame.PrepareCached(cache, desc1, 1, plan, imports, Mode::AliasingIfValidated) &&
+                     recordExtended(cachedFrame) && cachedFrame.Submit() &&
+                     device.WaitForCompletion(cachedFrame.GetCompletion()),
+                     "post-overlap steady frame reuses warmed ring slot with zero allocations");
+    }
+    RENDER_CHECK(!unexpectedNativeWork, "warmed multi-frame ring performs zero steady native allocations");
+
+    // 5. Resize / TargetGeneration bump misses and caches new generation cleanly, then fault-rollback stays safe
+    auto desc2 = desc1; desc2.Width = 1281; desc2.Height = 721;
+    RENDER_CHECK(cachedFrame.PrepareCached(cache, desc2, 2, plan, imports, Mode::AliasingIfValidated) &&
+                 !cachedFrame.GetDiagnostics().FromPlanCache && recordExtended(cachedFrame) &&
+                 cachedFrame.Submit() && device.WaitForCompletion(cachedFrame.GetCompletion()),
+                 "target resize / generation bump cleanly compiles and caches new entry");
+    RENDER_CHECK(cachedFrame.PrepareCached(cache, desc2, 2, plan, imports, Mode::AliasingIfValidated) &&
+                 cachedFrame.GetDiagnostics().FromPlanCache && cachedFrame.GetDiagnostics().FromAllocationCache &&
+                 recordExtended(cachedFrame) && cachedFrame.Submit() &&
+                 device.WaitForCompletion(cachedFrame.GetCompletion()),
+                 "second frame at resized generation hits plan + allocation cache");
+
+    {
+        auto desc3 = desc2; desc3.EnableSubsurface = true;
+        ScopedRHIFault allocFail([](std::string_view op) -> std::optional<nri::Result> {
+            if (op == "AllocateTransientMemory") return nri::Result::OUT_OF_MEMORY;
+            return {};
+        });
+        const auto pubBefore = cachedFrame.GetPublishedGeneration();
+        const auto countBefore = cache.GetStats().EntryCount;
+        RENDER_CHECK(!cachedFrame.PrepareCached(cache, desc3, 3, plan, imports, Mode::AliasingIfValidated) &&
+                     cachedFrame.GetPublishedGeneration() == pubBefore && cache.GetStats().EntryCount == countBefore,
+                     "faulted cached preparation leaves published generation and cache entries intact");
+    }
+
+    // 6. Test HDR + Storage + Depth without CopySource final usage (e.g. Color -> ShaderResource / Depth -> DepthRead)
+    {
+        Graph noCopy;
+        auto addR = [&](const char* name, const RHITransientDesc& desc) {
+            Graph::ResourceDesc r; r.Name = name; r.AllowAlias = true;
+            r.Type = std::holds_alternative<RHITextureDesc>(desc) ? Graph::Kind::TransientTexture : Graph::Kind::TransientBuffer;
+            r.Description = desc; r.Memory = {512, 1};
+            return noCopy.AddResource(std::move(r));
+        };
+        const auto cA = addR("cA", hdrDesc);
+        const auto cB = addR("cB", hdrDesc);
+        auto extHdrOut = MakeTransientView(hdrReadback);
+        Graph::ResourceDesc outR; outR.Name = "hdrOut"; outR.Description = extHdrOut.Description; outR.ContentsDefined = false;
+        const auto ncOut = noCopy.AddResource(std::move(outR));
+        noCopy.AddPass({"writeA", {{cA, U::ColorAttachment, A::Write, Graph::Load::Clear}}});
+        noCopy.AddPass({"readA", {{cA, U::ShaderResource}}, {0}});
+        noCopy.AddPass({"writeB", {{cB, U::ColorAttachment, A::Write, Graph::Load::Clear}}, {1}});
+        noCopy.AddPass({"readB", {{cB, U::CopySource}, {ncOut, U::CopyDest, A::Write}}, {2}});
+        Graph::Plan noCopyPlan;
+        RENDER_CHECK(noCopy.Compile(noCopyPlan), "ShaderResource-ended HDR transient graph compiles");
+        RenderTransientFrame f;
+        RENDER_CHECK(f.Prepare(noCopyPlan, {{ncOut, extHdrOut}}, Mode::AliasingIfValidated) &&
+                     f.GetDiagnostics().UsesAliasing && f.GetDiagnostics().AliasEventCount == 1,
+                     "ShaderResource-ended HDR texture aliases cleanly onto next ColorAttachment clear");
+        RENDER_CHECK(f.Record(0, [&](RHICommandBuffer& cmd) {
+            nri::AttachmentDesc c{}; c.descriptor = f.Get(cA)->RTV;
+            c.loadOp = nri::LoadOp::CLEAR; c.storeOp = nri::StoreOp::STORE;
+            nri::RenderingDesc r{}; r.colors = &c; r.colorNum = 1;
+            cmd.BeginRendering(r); cmd.EndRendering(); return true;
+        }) && f.Record(1, [&](RHICommandBuffer&) { return true; }) &&
+            f.Record(2, [&](RHICommandBuffer& cmd) {
+                nri::AttachmentDesc c{}; c.descriptor = f.Get(cB)->RTV;
+                c.loadOp = nri::LoadOp::CLEAR; c.storeOp = nri::StoreOp::STORE;
+                c.clearValue.color.f = {0.5f, 3.25f, 0.125f, 1.0f};
+                nri::RenderingDesc r{}; r.colors = &c; r.colorNum = 1;
+                cmd.BeginRendering(r); cmd.EndRendering(); return true;
+            }) && f.Record(3, [&](RHICommandBuffer& cmd) {
+                nri::TextureRegionDesc reg{}; reg.width = reg.height = 8; reg.depth = 1;
+                cmd.ReadbackTextureToBuffer(*f.Get(ncOut)->Buffer, hdrLayout, *f.Get(cB)->Texture, reg);
+                return true;
+            }) && f.Submit() && device.WaitForCompletion(f.GetCompletion()),
+            "ShaderResource-ended aliased HDR execution succeeds without validation errors");
+    }
+
+    cache.Clear();
+    return device.WaitIdle();
+}
+
 static bool Native(RHIType backend, bool failSubmit, bool placed, bool alias) {
     const auto allocation = placed ? RenderTransientFrame::AllocationMode::PlacedUnaliased : RenderTransientFrame::AllocationMode::Committed;
     auto& device = RHIDevice::Get();
@@ -296,7 +635,10 @@ static bool Native(RHIType backend, bool failSubmit, bool placed, bool alias) {
     init.EnableNRIValidation = true; init.EnableValidation = RHIDevice::IsGraphicsAPIValidationAvailable(backend);
     std::cout << "Validation: NRI=on; native API=" << (init.EnableValidation ? "on" : "NOT AVAILABLE") << '\n';
     RENDER_CHECK(device.Init(init) && !device.IsSoftwareAdapter(), "physical transient fixture and validation");
-    if (alias) { const bool ok = GraphAliasParity(failSubmit); return device.WaitIdle() && device.Shutdown() && ok; }
+    if (alias) {
+        const bool ok = GraphAliasParity(failSubmit) && (failSubmit || ExtendedAliasAndCacheParity());
+        return device.WaitIdle() && device.Shutdown() && ok;
+    }
     if (placed) RENDER_CHECK(PlacementOwnership(), "placed resource ownership and rollback proof");
     Fixture fixture; RENDER_CHECK(fixture.Init(), "native graph fixture");
     RenderTransientFrame frame;

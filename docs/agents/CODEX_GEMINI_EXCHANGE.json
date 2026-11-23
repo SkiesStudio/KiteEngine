@@ -11,7 +11,7 @@
     "user_instruction": "commit luôn đi và lần lượt triển khai M15 U11 theo Plan giúp tôi nhé",
     "user_scope": "M15-U11 (S11.1..S11.5) sequential 15-checkpoint implementation (U11-A1..U11-D2 + U11-E Stage 1 A/B scorecard, parity, visuals & soak), stopping cleanly at U11-E Stage 2 for frozen-source independent Codex review, separate-context recheck and M15 closure.",
     "active_batch": "U11-D (S11.4)",
-    "active_checkpoint": "U11-D1 (M15-U11-04.1)",
+    "active_checkpoint": "U11-D2 (M15-U11-04.2-04.3)",
     "plan_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/ARCHITECTURE.md",
     "prior_u10_status": "M15-U10 remains open in_review at a9aae1ae / 2d0e713a (7/21 strict 4/255 parity pairs and final lifecycle/soak/performance reconciliation remain open in deferred_tasks and docs/reviews/M15_U10_CODEX_REVIEW.md; user explicitly released sequential M15-U11 implementation while keeping U10 acceptance open)."

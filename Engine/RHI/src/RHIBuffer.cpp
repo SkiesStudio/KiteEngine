@@ -90,6 +90,8 @@ namespace Axle::RHI {
             m_Buffer = std::exchange(other.m_Buffer, nullptr);
             m_Memory = std::exchange(other.m_Memory, nullptr);
             m_CBV = std::exchange(other.m_CBV, nullptr);
+            m_SRV = std::exchange(other.m_SRV, nullptr);
+            m_UAV = std::exchange(other.m_UAV, nullptr);
             m_OwnsMemory = std::exchange(other.m_OwnsMemory, false);
             m_MappedData = std::exchange(other.m_MappedData, nullptr);
             m_MappedOffset = std::exchange(other.m_MappedOffset, 0);
@@ -113,6 +115,26 @@ namespace Axle::RHI {
             view.buffer = m_Buffer; view.type = nri::BufferView::CONSTANT_BUFFER; view.size = m_Desc.Size;
             const auto result = ScopedRHIFault::Invoke("CreateBufferCBV", [&] { return core.CreateBufferView(view, m_CBV); });
             if (result != nri::Result::SUCCESS || !m_CBV) return false;
+        }
+        if (m_Desc.StructureStride > 0 || m_Desc.ByteAddress) {
+            if ((m_Desc.Usage & RHIBufferUsage::ShaderResource) != RHIBufferUsage::None) {
+                nri::BufferViewDesc view{};
+                view.buffer = m_Buffer;
+                view.type = m_Desc.StructureStride ? nri::BufferView::STRUCTURED_BUFFER : nri::BufferView::BYTE_ADDRESS_BUFFER;
+                view.size = m_Desc.Size;
+                view.structureStride = m_Desc.StructureStride;
+                const auto result = ScopedRHIFault::Invoke("CreateBufferSRV", [&] { return core.CreateBufferView(view, m_SRV); });
+                if (result != nri::Result::SUCCESS || !m_SRV) return false;
+            }
+            if ((m_Desc.Usage & RHIBufferUsage::ShaderResourceStorage) != RHIBufferUsage::None) {
+                nri::BufferViewDesc view{};
+                view.buffer = m_Buffer;
+                view.type = m_Desc.StructureStride ? nri::BufferView::STORAGE_STRUCTURED_BUFFER : nri::BufferView::STORAGE_BYTE_ADDRESS_BUFFER;
+                view.size = m_Desc.Size;
+                view.structureStride = m_Desc.StructureStride;
+                const auto result = ScopedRHIFault::Invoke("CreateBufferUAV", [&] { return core.CreateBufferView(view, m_UAV); });
+                if (result != nri::Result::SUCCESS || !m_UAV) return false;
+            }
         }
         if (!m_Desc.DebugName.empty()) core.SetDebugName(m_Buffer, m_Desc.DebugName.c_str());
         return true;
@@ -196,13 +218,16 @@ namespace Axle::RHI {
     bool RHIBuffer::Publish(std::vector<RHIResourceLease> dependencies) {
         auto& device = RHIDevice::Get();
         const auto core = device.GetNRICore();
-        auto cbv = m_CBV; auto buffer = m_Buffer; auto memory = m_OwnsMemory ? m_Memory : nullptr;
+        auto cbv = m_CBV; auto srv = m_SRV; auto uav = m_UAV;
+        auto buffer = m_Buffer; auto memory = m_OwnsMemory ? m_Memory : nullptr;
         m_Mapping = std::make_shared<bool>(false);
         auto mapping = m_Mapping;
-        m_Lease = device.GetResources().Publish(RHIResourceKind::Buffer, m_Desc.DebugName, {buffer, cbv},
-            [core, cbv, buffer, memory, mapping] {
+        m_Lease = device.GetResources().Publish(RHIResourceKind::Buffer, m_Desc.DebugName, {buffer, cbv, srv, uav},
+            [core, cbv, srv, uav, buffer, memory, mapping] {
                 if (*mapping) core.UnmapBuffer(*buffer);
                 if (cbv) core.DestroyDescriptor(cbv);
+                if (srv) core.DestroyDescriptor(srv);
+                if (uav) core.DestroyDescriptor(uav);
                 core.DestroyBuffer(buffer);
                 if (memory) core.FreeMemory(memory);
             }, std::move(dependencies));
@@ -211,6 +236,8 @@ namespace Axle::RHI {
         if (!m_Lease.IsLive() || !device.GetResources().DefineBufferState(m_Lease,
             {host, host == nri::AccessBits::NONE ? nri::StageBits::NONE : nri::StageBits::HOST})) return false;
         device.GetResources().DefineViewAccess(cbv, nri::AccessBits::CONSTANT_BUFFER);
+        device.GetResources().DefineViewAccess(srv, nri::AccessBits::SHADER_RESOURCE);
+        device.GetResources().DefineViewAccess(uav, nri::AccessBits::SHADER_RESOURCE_STORAGE);
         return true;
     }
 
@@ -220,14 +247,17 @@ namespace Axle::RHI {
         else if (device.IsNativeReady()) {
             Unmap();
             const auto core = device.GetNRICore();
-            auto cbv = m_CBV; auto buffer = m_Buffer; auto memory = m_OwnsMemory ? m_Memory : nullptr;
-            device.ReleaseNative([core, cbv, buffer, memory] {
+            auto cbv = m_CBV; auto srv = m_SRV; auto uav = m_UAV;
+            auto buffer = m_Buffer; auto memory = m_OwnsMemory ? m_Memory : nullptr;
+            device.ReleaseNative([core, cbv, srv, uav, buffer, memory] {
                 if (cbv) core.DestroyDescriptor(cbv);
+                if (srv) core.DestroyDescriptor(srv);
+                if (uav) core.DestroyDescriptor(uav);
                 if (buffer) core.DestroyBuffer(buffer);
                 if (memory) core.FreeMemory(memory);
             });
         }
-        m_CBV = nullptr; m_Buffer = nullptr; m_Memory = nullptr;
+        m_CBV = nullptr; m_SRV = nullptr; m_UAV = nullptr; m_Buffer = nullptr; m_Memory = nullptr;
         m_OwnsMemory = false; m_MappedData = nullptr;
         m_Mapping.reset();
         m_MappedOffset = m_MappedSize = 0;

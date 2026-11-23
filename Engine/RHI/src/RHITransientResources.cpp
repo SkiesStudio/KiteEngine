@@ -5,11 +5,11 @@
 namespace Axle::RHI {
     RHITransientView MakeTransientView(const RHITexture& texture) {
         return {texture.GetDesc(), texture.AcquireLease(), texture.GetNative(), nullptr,
-            texture.GetSRV(), texture.GetRTV(), texture.GetDSV(), nullptr};
+            texture.GetSRV(), texture.GetRTV(), texture.GetDSV(), nullptr, texture.GetUAV()};
     }
     RHITransientView MakeTransientView(const RHIBuffer& buffer) {
         return {buffer.GetDesc(), buffer.AcquireLease(), nullptr, buffer.GetNative(),
-            nullptr, nullptr, nullptr, buffer.GetCBV()};
+            buffer.GetSRV(), nullptr, nullptr, buffer.GetCBV(), buffer.GetUAV()};
     }
     bool SameTransientDescription(const RHITransientDesc& a, const RHITransientDesc& b) {
         if (a.index() != b.index()) return false;
@@ -31,7 +31,7 @@ namespace Axle::RHI {
         const auto handle = view.Lease.GetHandle();
         const void* native = view.Texture ? static_cast<const void*>(view.Texture) : view.Buffer;
         if (device.GetResources().AcquireNative(native).GetHandle() != handle) return false;
-        for (auto* descriptor : {view.SRV, view.RTV, view.DSV, view.CBV})
+        for (auto* descriptor : {view.SRV, view.RTV, view.DSV, view.CBV, view.UAV})
             if (descriptor && device.GetResources().AcquireNative(descriptor).GetHandle() != handle) return false;
         if (view.Texture) {
             const auto& requested = std::get<RHITextureDesc>(view.Description);
@@ -183,6 +183,45 @@ namespace Axle::RHI {
             commands.PipelineBarrier(barriers);
             return commands.IsRecording() ? nri::Result::SUCCESS : nri::Result::FAILURE;
         }) == nri::Result::SUCCESS;
+    }
+    bool RHITransientResources::RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next,
+                                            RHIAccess previousAccess, RHIAccess nextAccess) {
+        auto& device = RHIDevice::Get();
+        const auto* before = Get(previous); const auto* after = Get(next);
+        if (!before || !after || previous == next || !commands.IsRecording() ||
+            !device.CanSubmit() || !device.GetCapabilities().HasResourceAliasingFeature ||
+            (device.GetBackend() != RHIType::Vulkan &&
+                !(device.GetBackend() == RHIType::Direct3D12 && device.GetCapabilities().IsEnhancedBarriersSupported)) ||
+            m_Storage->BlockIds.size() != m_Storage->Entries.size() ||
+            m_Storage->BlockIds[previous] != m_Storage->BlockIds[next] ||
+            previousAccess == RHIAccess::None || nextAccess == RHIAccess::None ||
+            !device.GetResources().CanAliasAfterUse(commands.GetNative(), before->Lease, after->Lease) ||
+            !commands.KeepAlive(before->Lease) || !commands.KeepAlive(after->Lease)) return false;
+        RHIBarrierGroup barriers;
+        // Synchronizes prior occupant access on shared placed backing before initializing next occupant.
+        barriers.AddGlobal(previousAccess, nextAccess, RHIPipelineStage::AllCommands, RHIPipelineStage::AllCommands);
+        return ScopedRHIFault::Invoke("TransientAliasBarrier", [&] {
+            commands.PipelineBarrier(barriers);
+            return commands.IsRecording() ? nri::Result::SUCCESS : nri::Result::FAILURE;
+        }) == nri::Result::SUCCESS;
+    }
+    bool RHITransientResources::ResetTrackedStates() {
+        auto& device = RHIDevice::Get();
+        if (!device.IsOwnerThread() || !m_Storage || m_Storage->Epoch != device.GetEpoch()) return false;
+        auto& resources = device.GetResources();
+        for (const auto& entry : m_Storage->Entries) {
+            if (!entry.View.IsLive() || resources.IsInUse(entry.View.Lease)) return false;
+        }
+        for (const auto& entry : m_Storage->Entries) {
+            if (entry.View.Texture) {
+                if (!resources.SetTextureState(entry.View.Lease,
+                    {nri::AccessBits::NONE, nri::Layout::UNDEFINED, nri::StageBits::NONE},
+                    0, nri::REMAINING, 0, nri::REMAINING, nri::PlaneBits::ALL)) return false;
+            } else if (entry.View.Buffer) {
+                if (!resources.SetBufferState(entry.View.Lease, {nri::AccessBits::NONE, nri::StageBits::NONE})) return false;
+            }
+        }
+        return true;
     }
     const RHITransientView* RHITransientResources::Get(uint32_t index) const {
         auto& device = RHIDevice::Get();

@@ -263,6 +263,27 @@ namespace Axle::RHI {
                 return s.layout == nri::Layout::UNDEFINED && s.access == nri::AccessBits::NONE;
             });
     }
+    bool RHIResourceService::CanAliasAfterUse(const void* commands, const RHIResourceLease& previous, const RHIResourceLease& next) const {
+        if (!IsOwnerThread() || !IsRecording(commands) || !previous.IsLive() || !next.IsLive() ||
+            previous.GetHandle().Epoch != GetEpoch() || next.GetHandle().Epoch != GetEpoch() || previous.GetHandle() == next.GetHandle()) return false;
+        const auto command = AcquireNative(commands);
+        if (command.m_Generation->InRendering) return false;
+        const auto foundBefore = command.m_Generation->PendingStates.find(previous.m_Generation.get());
+        if (foundBefore == command.m_Generation->PendingStates.end()) return false;
+        const auto& before = foundBefore->second.State;
+        const auto foundAfter = command.m_Generation->PendingStates.find(next.m_Generation.get());
+        if (foundAfter != command.m_Generation->PendingStates.end()) return false;
+        const auto& after = next.m_Generation->State;
+        if (!before.Defined || !after.Defined || before.Texture != after.Texture) return false;
+        if (!before.Texture) return before.Buffer.access != nri::AccessBits::NONE && after.Buffer.access == nri::AccessBits::NONE;
+        return !before.Textures.empty() && !after.Textures.empty() &&
+            std::all_of(before.Textures.begin(), before.Textures.end(), [](const auto& s) {
+                return s.layout != nri::Layout::UNDEFINED || s.access != nri::AccessBits::NONE;
+            }) &&
+            std::all_of(after.Textures.begin(), after.Textures.end(), [](const auto& s) {
+                return s.layout == nri::Layout::UNDEFINED && s.access == nri::AccessBits::NONE;
+            });
+    }
     bool RHIResourceService::IsExecutable(const void* commands) const {
         auto lease = AcquireNative(commands);
         return lease.IsLive() && lease.m_Generation->Kind == RHIResourceKind::Commands &&

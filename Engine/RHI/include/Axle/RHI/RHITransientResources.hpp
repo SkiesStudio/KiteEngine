@@ -30,6 +30,7 @@ namespace Axle::RHI {
         nri::Descriptor* RTV = nullptr;
         nri::Descriptor* DSV = nullptr;
         nri::Descriptor* CBV = nullptr;
+        nri::Descriptor* UAV = nullptr;
         bool IsLive() const { return Lease.IsLive(); }
     };
     RHITransientView MakeTransientView(const RHITexture& texture);
@@ -54,6 +55,9 @@ namespace Axle::RHI {
         // and native requirements, no dedicated allocations, and device support.
         bool InitPlaced(const std::vector<RHITransientDesc>& descriptions, const std::vector<uint32_t>& blocks = {});
         bool RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next, RHIAccess nextAccess);
+        bool RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next,
+                         RHIAccess previousAccess, RHIAccess nextAccess);
+        bool ResetTrackedStates();
         // Explicit startup/diagnostic probe, never an automatic per-frame wait.
         // Only a successful real copy/clear/readback parity and memory reduction
         // probe enables the device capability for the conservative resource class.

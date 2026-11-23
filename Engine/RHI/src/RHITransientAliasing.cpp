@@ -1,6 +1,8 @@
 #include <Axle/RHI/RHITransientResources.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
 #include <array>
 #include <cstring>
 
@@ -8,65 +10,224 @@ namespace Axle::RHI {
     namespace {
         struct ProbeOutput {
             std::vector<uint8_t> Pixels;
+            std::vector<uint8_t> HdrStorageBytes;
+            std::vector<uint8_t> DepthBytes;
             std::vector<uint32_t> Words;
+            std::vector<uint32_t> StorageWords;
             uint64_t Bytes = 0;
         };
+
+        bool CopyLinearImage(const RHIBuffer& readback, RHIBuffer& mappedBuffer, uint64_t baseOffset,
+                             uint32_t rowBytes, uint32_t width, uint32_t height,
+                             uint32_t rowPitch, uint32_t slicePitch, std::vector<uint8_t>& outBytes) {
+            const auto* mapped = static_cast<const uint8_t*>(mappedBuffer.Map());
+            if (!mapped) return false;
+            outBytes.reserve(outBytes.size() + static_cast<size_t>(rowBytes) * height * 2);
+            for (uint32_t i = 0; i < 2; ++i) {
+                for (uint32_t y = 0; y < height; ++y) {
+                    const auto* src = mapped + baseOffset + i * slicePitch + y * rowPitch;
+                    outBytes.insert(outBytes.end(), src, src + rowBytes);
+                }
+            }
+            mappedBuffer.Unmap();
+            return true;
+        }
+
         bool RunProbe(bool alias, ProbeOutput& output) {
             auto& device = RHIDevice::Get();
+            const auto hdrSupport = device.GetTextureFormatSupport(ToNRIFormat(RHITextureFormat::RGBA16_FLOAT));
+            const auto depthSupport = device.GetTextureFormatSupport(ToNRIFormat(RHITextureFormat::D32_FLOAT));
+            const nri::FormatSupportBits hdrRequired = nri::FormatSupportBits::TEXTURE |
+                nri::FormatSupportBits::COLOR_ATTACHMENT | nri::FormatSupportBits::STORAGE_TEXTURE;
+            const nri::FormatSupportBits depthRequired = nri::FormatSupportBits::TEXTURE |
+                nri::FormatSupportBits::DEPTH_STENCIL_ATTACHMENT;
+            if ((static_cast<uint32_t>(hdrSupport) & static_cast<uint32_t>(hdrRequired)) != static_cast<uint32_t>(hdrRequired) ||
+                (static_cast<uint32_t>(depthSupport) & static_cast<uint32_t>(depthRequired)) != static_cast<uint32_t>(depthRequired)) {
+                return false;
+            }
+
             auto image = RHITextureDesc::RenderTarget2D(8, 8);
             image.Usage = image.Usage | RHITextureUsage::CopySource;
             const auto buffer = RHIBufferDesc::Vertex(256);
+            auto hdrStorage = RHITextureDesc::RenderTarget2D(8, 8, RHITextureFormat::RGBA16_FLOAT);
+            hdrStorage.Usage = hdrStorage.Usage | RHITextureUsage::Storage | RHITextureUsage::CopySource;
+            auto depthTex = RHITextureDesc::DepthStencil2D(8, 8, RHITextureFormat::D32_FLOAT);
+            depthTex.Usage = depthTex.Usage | RHITextureUsage::CopySource;
+            const auto storageBuf = RHIBufferDesc::Structured(64, 4, true);
+
+            const std::vector<RHITransientDesc> descs{
+                image, image,
+                buffer, buffer,
+                hdrStorage, hdrStorage,
+                depthTex, depthTex,
+                storageBuf, storageBuf
+            };
+            const std::vector<uint32_t> blocks{0, 0, 1, 1, 2, 2, 3, 3, 4, 4};
             RHITransientResources resources;
-            if (!resources.InitPlaced({image, image, buffer, buffer}, alias ? std::vector<uint32_t>{0, 0, 1, 1} : std::vector<uint32_t>{})) return false;
+            if (!resources.InitPlaced(descs, alias ? blocks : std::vector<uint32_t>{})) return false;
+            for (uint32_t idx : {4u, 5u, 8u, 9u}) {
+                const auto* v = resources.Get(idx);
+                if (!v || !v->UAV || !ValidateTransientView(*v)) return false;
+            }
             output.Bytes = resources.GetAllocatedBytes();
+
             std::array<uint32_t, 128> pattern{};
             for (uint32_t i = 0; i < pattern.size(); ++i) pattern[i] = 0x12340000 + i * 17;
-            RHIBuffer upload, imageReadback, bufferReadback;
+            RHIBuffer upload, rgbaReadback, hdrReadback, depthReadback, bufferReadback, storageReadback;
             if (!upload.Init(RHIBufferDesc::Vertex(sizeof(pattern), RHIMemoryLocation::HostUpload), pattern.data())) return false;
             const auto alignments = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
             auto align = [](uint32_t n, uint32_t a) { return (n + a - 1) / a * a; };
-            nri::TextureDataLayoutDesc layout{};
-            layout.rowPitch = align(32, alignments.uploadBufferTextureRow);
-            layout.slicePitch = align(layout.rowPitch * 8, alignments.uploadBufferTextureSlice);
-            RHIBufferDesc readback; readback.MemoryLocation = RHIMemoryLocation::HostReadback;
-            readback.Size = layout.slicePitch * 2;
-            if (!imageReadback.Init(readback)) return false;
-            readback.Size = sizeof(pattern);
-            if (!bufferReadback.Init(readback)) return false;
+
+            nri::TextureDataLayoutDesc layoutRGBA{};
+            layoutRGBA.rowPitch = align(8 * 4, alignments.uploadBufferTextureRow);
+            layoutRGBA.slicePitch = align(layoutRGBA.rowPitch * 8, alignments.uploadBufferTextureSlice);
+            nri::TextureDataLayoutDesc layoutHDR{};
+            layoutHDR.rowPitch = align(8 * 8, alignments.uploadBufferTextureRow);
+            layoutHDR.slicePitch = align(layoutHDR.rowPitch * 8, alignments.uploadBufferTextureSlice);
+            nri::TextureDataLayoutDesc layoutDepth{};
+            layoutDepth.rowPitch = align(8 * 4, alignments.uploadBufferTextureRow);
+            layoutDepth.slicePitch = align(layoutDepth.rowPitch * 8, alignments.uploadBufferTextureSlice);
+
+            RHIBufferDesc rbDesc; rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+            rbDesc.Size = layoutRGBA.slicePitch * 2;
+            if (!rgbaReadback.Init(rbDesc)) return false;
+            rbDesc.Size = layoutHDR.slicePitch * 2;
+            if (!hdrReadback.Init(rbDesc)) return false;
+            rbDesc.Size = layoutDepth.slicePitch * 2;
+            if (!depthReadback.Init(rbDesc)) return false;
+            rbDesc.Size = sizeof(pattern);
+            if (!bufferReadback.Init(rbDesc) || !storageReadback.Init(rbDesc)) return false;
+
+            // Minimal descriptor pool + compute layout for real CmdClearStorage UAV validation.
+            nri::DescriptorRangeDesc storageRange{};
+            storageRange.baseRegisterIndex = 0;
+            storageRange.descriptorNum = 1;
+            storageRange.descriptorType = nri::DescriptorType::STORAGE_TEXTURE;
+            storageRange.shaderStages = nri::StageBits::COMPUTE_SHADER;
+            nri::DescriptorSetDesc setDesc{};
+            setDesc.ranges = &storageRange;
+            setDesc.rangeNum = 1;
+            nri::PipelineLayoutDesc layoutDesc{};
+            layoutDesc.descriptorSets = &setDesc;
+            layoutDesc.descriptorSetNum = 1;
+            layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+            RHIPipelineLayout computeLayout;
+            RHIDescriptorPool descriptorPool;
+            if (!computeLayout.Init(layoutDesc) || !descriptorPool.Init(RHIDescriptorPoolDesc{})) return false;
+            std::array<nri::DescriptorSet*, 2> uavSets{
+                descriptorPool.AllocateDescriptorSet(computeLayout, 0),
+                descriptorPool.AllocateDescriptorSet(computeLayout, 0)
+            };
+            if (!uavSets[0] || !uavSets[1]) return false;
+            if (!descriptorPool.UpdateStorageTexture(uavSets[0], 0, 0, resources.Get(4)->UAV) ||
+                !descriptorPool.UpdateStorageTexture(uavSets[1], 0, 0, resources.Get(5)->UAV)) {
+                return false;
+            }
+
             RHICommandBuffer commands;
-            if (!commands.Init() || !commands.Begin()) return false;
-            // The guard must reject activation before any previous copy-read use.
-            if (alias && resources.RecordAlias(commands, 0, 1, RHIAccess::ColorAttachment)) return false;
+            if (!commands.Init() || !commands.Begin(descriptorPool.GetNative())) return false;
+            // The guard must reject activation before any previous use.
+            if (alias && (resources.RecordAlias(commands, 0, 1, RHIAccess::ColorAttachment) ||
+                          resources.RecordAlias(commands, 4, 5, RHIAccess::ShaderResourceStorage, RHIAccess::ShaderResourceStorage) ||
+                          resources.RecordAlias(commands, 6, 7, RHIAccess::DepthStencilAttachment, RHIAccess::DepthStencilAttachment))) {
+                return false;
+            }
+            if (!commands.KeepAlive(computeLayout.AcquireLease()) || !commands.KeepAlive(descriptorPool.AcquireLease())) return false;
+
+            const auto& core = device.GetNRICore();
             for (uint32_t i = 0; i < 2; ++i) {
                 if (i && alias) {
                     if (!resources.RecordAlias(commands, 0, 1, RHIAccess::ColorAttachment) ||
-                        !resources.RecordAlias(commands, 2, 3, RHIAccess::CopyDest)) return false;
+                        !resources.RecordAlias(commands, 2, 3, RHIAccess::CopyDest) ||
+                        !resources.RecordAlias(commands, 4, 5, RHIAccess::CopySource, RHIAccess::ShaderResourceStorage) ||
+                        !resources.RecordAlias(commands, 6, 7, RHIAccess::CopySource, RHIAccess::DepthStencilAttachment) ||
+                        !resources.RecordAlias(commands, 8, 9, RHIAccess::CopySource, RHIAccess::CopyDest)) {
+                        return false;
+                    }
                 }
                 const auto* texture = resources.Get(i);
+                commands.TransitionTexture(texture->Texture, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
                 nri::AttachmentDesc color{}; color.descriptor = texture->RTV;
                 color.loadOp = nri::LoadOp::CLEAR; color.storeOp = nri::StoreOp::STORE;
                 color.clearValue.color.f = i ? nri::Color32f{0, 1, 0, 1} : nri::Color32f{1, 0, 0, 1};
                 nri::RenderingDesc rendering{}; rendering.colors = &color; rendering.colorNum = 1;
                 commands.BeginRendering(rendering); commands.EndRendering();
+                commands.TransitionTexture(texture->Texture, RHIResourceLayout::ColorAttachment, RHIResourceLayout::CopySource);
                 nri::TextureRegionDesc region{}; region.width = region.height = 8; region.depth = 1;
-                auto destination = layout; destination.offset = i * layout.slicePitch;
-                commands.ReadbackTextureToBuffer(*imageReadback.GetNative(), destination, *texture->Texture, region);
+                auto dstRGBA = layoutRGBA; dstRGBA.offset = i * layoutRGBA.slicePitch;
+                commands.ReadbackTextureToBuffer(*rgbaReadback.GetNative(), dstRGBA, *texture->Texture, region);
+
+                commands.TransitionBuffer(resources.Get(i + 2)->Buffer, RHIAccess::None, RHIAccess::CopyDest);
                 commands.CopyBuffer(*resources.Get(i + 2)->Buffer, 0, *upload.GetNative(), i * 256, 256);
+                commands.TransitionBuffer(resources.Get(i + 2)->Buffer, RHIAccess::CopyDest, RHIAccess::CopySource);
                 commands.CopyBuffer(*bufferReadback.GetNative(), i * 256, *resources.Get(i + 2)->Buffer, 0, 256);
+
+                // HDR RGBA16_FLOAT + Storage UAV clear & readback parity
+                const auto* hdrTex = resources.Get(4 + i);
+                if (!commands.KeepAlive(hdrTex->Lease)) return false;
+                RHIBarrierGroup hdrToUav;
+                hdrToUav.AddTexture(RHITextureBarrier{hdrTex->Texture, RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage,
+                    RHIAccess::None, RHIAccess::ShaderResourceStorage, RHIPipelineStage::None, RHIPipelineStage::AllCommands});
+                commands.PipelineBarrier(hdrToUav);
+                commands.SetPipelineLayout(nri::BindPoint::COMPUTE, computeLayout);
+                // BindDescriptorSet records lease ownership without forcing ShaderResource layout on a Storage UAV.
+                descriptorPool.BindDescriptorSet(commands.GetNative(), 0, uavSets[i], nri::BindPoint::COMPUTE);
+                nri::ClearStorageDesc clearUav{};
+                clearUav.descriptor = hdrTex->UAV;
+                clearUav.value.f = i ? nri::Color32f{0.5f, 3.25f, 0.125f, 1.0f} : nri::Color32f{1.5f, 0.25f, 2.75f, 1.0f};
+                core.CmdClearStorage(*commands.GetNative(), clearUav);
+                RHIBarrierGroup hdrToCopy;
+                hdrToCopy.AddTexture(RHITextureBarrier{hdrTex->Texture, RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::CopySource,
+                    RHIAccess::ShaderResourceStorage, RHIAccess::CopySource, RHIPipelineStage::AllCommands, RHIPipelineStage::Copy});
+                commands.PipelineBarrier(hdrToCopy);
+                auto dstHDR = layoutHDR; dstHDR.offset = i * layoutHDR.slicePitch;
+                commands.ReadbackTextureToBuffer(*hdrReadback.GetNative(), dstHDR, *hdrTex->Texture, region);
+
+                // Depth D32_FLOAT attachment clear & readback parity
+                const auto* dTex = resources.Get(6 + i);
+                commands.TransitionTexture(dTex->Texture, RHIResourceLayout::Undefined, RHIResourceLayout::DepthStencilWrite);
+                nri::AttachmentDesc depthAttach{}; depthAttach.descriptor = dTex->DSV;
+                depthAttach.loadOp = nri::LoadOp::CLEAR; depthAttach.storeOp = nri::StoreOp::STORE;
+                depthAttach.clearValue.depthStencil.depth = i ? 0.75f : 0.25f;
+                nri::RenderingDesc depthRender{}; depthRender.depth = depthAttach;
+                commands.BeginRendering(depthRender); commands.EndRendering();
+                commands.TransitionTexture(dTex->Texture, RHIResourceLayout::DepthStencilWrite, RHIResourceLayout::CopySource);
+                nri::TextureRegionDesc depthRegion = region; depthRegion.planes = nri::PlaneBits::DEPTH;
+                auto dstDepth = layoutDepth; dstDepth.offset = i * layoutDepth.slicePitch;
+                commands.ReadbackTextureToBuffer(*depthReadback.GetNative(), dstDepth, *dTex->Texture, depthRegion);
+
+                // Structured storage buffer copy/readback parity
+                commands.TransitionBuffer(resources.Get(8 + i)->Buffer, RHIAccess::None, RHIAccess::CopyDest);
+                commands.CopyBuffer(*resources.Get(8 + i)->Buffer, 0, *upload.GetNative(), i * 256, 256);
+                commands.TransitionBuffer(resources.Get(8 + i)->Buffer, RHIAccess::CopyDest, RHIAccess::CopySource);
+                commands.CopyBuffer(*storageReadback.GetNative(), i * 256, *resources.Get(8 + i)->Buffer, 0, 256);
             }
             if (!commands.End() || !commands.Submit() || !device.WaitForCompletion(device.GetLastSubmittedToken())) return false;
-            const auto* pixels = static_cast<const uint8_t*>(imageReadback.Map());
-            if (!pixels) return false;
+            if (!CopyLinearImage(rgbaReadback, rgbaReadback, 0, 8 * 4, 8, 8, layoutRGBA.rowPitch, layoutRGBA.slicePitch, output.Pixels)) return false;
             for (uint32_t i = 0; i < 2; ++i) for (uint32_t y = 0; y < 8; ++y) for (uint32_t x = 0; x < 8; ++x) {
-                const auto* p = pixels + i * layout.slicePitch + y * layout.rowPitch + x * 4;
+                const auto* p = output.Pixels.data() + ((i * 64 + y * 8 + x) * 4);
                 if (p[0] != (i ? 0 : 255) || p[1] != (i ? 255 : 0) || p[2] || p[3] != 255) return false;
-                output.Pixels.insert(output.Pixels.end(), p, p + 4);
             }
-            imageReadback.Unmap();
+            if (!CopyLinearImage(hdrReadback, hdrReadback, 0, 8 * 8, 8, 8, layoutHDR.rowPitch, layoutHDR.slicePitch, output.HdrStorageBytes)) return false;
+            if (!CopyLinearImage(depthReadback, depthReadback, 0, 8 * 4, 8, 8, layoutDepth.rowPitch, layoutDepth.slicePitch, output.DepthBytes)) return false;
+            // Verify actual cleared depth values match 0.25f and 0.75f exactly
+            for (uint32_t i = 0; i < 2; ++i) {
+                const float expectedDepth = i ? 0.75f : 0.25f;
+                for (uint32_t texel = 0; texel < 64; ++texel) {
+                    float d = 0.0f;
+                    std::memcpy(&d, output.DepthBytes.data() + (i * 64 + texel) * 4, 4);
+                    if (d != expectedDepth) return false;
+                }
+            }
             const auto* words = static_cast<const uint32_t*>(bufferReadback.Map());
             if (!words || std::memcmp(words, pattern.data(), sizeof(pattern)) != 0) return false;
             output.Words.assign(words, words + pattern.size());
-            bufferReadback.Unmap(); return true;
+            bufferReadback.Unmap();
+            const auto* storageWords = static_cast<const uint32_t*>(storageReadback.Map());
+            if (!storageWords || std::memcmp(storageWords, pattern.data(), sizeof(pattern)) != 0) return false;
+            output.StorageWords.assign(storageWords, storageWords + pattern.size());
+            storageReadback.Unmap();
+            return true;
         }
     }
     RHITransientAliasingProbe RHITransientResources::ProbeAliasing() {
@@ -84,13 +245,18 @@ namespace Axle::RHI {
         const auto validationErrors = GetRHIValidationErrorCount();
         if (validationErrors) { result.Diagnostic = "Aliasing probe rejected existing validation errors"; return result; }
         ProbeOutput reference, aliased;
-        if (!RunProbe(false, reference) || !device.WaitIdle() || !RunProbe(true, aliased) || !device.WaitIdle() || reference.Pixels != aliased.Pixels ||
-            reference.Words != aliased.Words || aliased.Bytes >= reference.Bytes || GetRHIValidationErrorCount() != validationErrors) {
+        if (!RunProbe(false, reference) || !device.WaitIdle() || !RunProbe(true, aliased) || !device.WaitIdle() ||
+            reference.Pixels != aliased.Pixels ||
+            reference.HdrStorageBytes != aliased.HdrStorageBytes ||
+            reference.DepthBytes != aliased.DepthBytes ||
+            reference.Words != aliased.Words ||
+            reference.StorageWords != aliased.StorageWords ||
+            aliased.Bytes >= reference.Bytes || GetRHIValidationErrorCount() != validationErrors) {
             result.Diagnostic = "Aliasing native parity/retirement/validation probe failed; keep unaliased allocation";
             return result;
         }
         result.Supported = true; result.UnaliasedBytes = reference.Bytes; result.AliasedBytes = aliased.Bytes;
-        result.Diagnostic = "Validated identical RGBA8 color and device-buffer copy/clear aliasing; other classes remain gated";
+        result.Diagnostic = "Validated RGBA8, HDR RGBA16_FLOAT, storage UAV, D32_FLOAT depth and device/storage buffer aliasing; other classes remain gated";
         device.m_Capabilities.SupportsPlacedResources = true;
         device.m_Capabilities.SupportsTransientResourceAliasing = true;
         return result;
