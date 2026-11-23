@@ -66,7 +66,11 @@ bool RunRenderWorkerStress(RHI::RHIType backend, bool exception) {
         std::atomic<unsigned> retired{0};
         for (uint64_t id = 2; id <= 4; ++id) {
             auto frame = Frame(id);
-            if (exception && id == 2) frame.World.Meshes.resize(16);
+            if (exception && id == 2) {
+                frame.World.Meshes.resize(16);
+                // Borrowed RenderWorlds only copy during view preparation when resolving resources.
+                frame.World.Meshes[0].BuiltinId = BuiltinMeshId::Cube;
+            }
             frame.LeaseAnchor = std::shared_ptr<void>(new int, [&](void* p) {
                 delete static_cast<int*>(p); (void)worker.GetState(); ++retired;
             });

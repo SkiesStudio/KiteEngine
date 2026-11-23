@@ -18,13 +18,18 @@
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIPresentationContext.hpp>
+#include <Axle/RHI/RHITexture.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
+#include <Axle/MaterialSurfaceShader.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -916,6 +921,261 @@ namespace {
             }
         }
 
+        // M15-U11-03.3: Overlapping multi-view + capture interleaving + live material/shader hot-reload + odd resize/0x0
+        auto runU11C3OverlapAndCaptureBlock = [&](const char* epochTag) -> bool {
+            const auto tempDir = std::filesystem::path("build/agent-runs/u11-c3") /
+                                 (std::string(RHITypeToString(backend)) + "-" + epochTag);
+            std::error_code dirEc;
+            std::filesystem::remove_all(tempDir, dirEc);
+            std::filesystem::create_directories(tempDir, dirEc);
+            struct TempDirCleanup {
+                std::filesystem::path Path;
+                ~TempDirCleanup() {
+                    std::error_code ec;
+                    std::filesystem::remove_all(Path, ec);
+                }
+            } cleanup{tempDir};
+
+            const auto shaderPath = tempDir / "u11c3_reload.hlsl";
+            auto writeSurfaceShaderVersion = [&](int version) -> bool {
+                const char* rLit = version == 1 ? "0.85" : (version == 2 ? "0.25" : "0.18");
+                const char* gLit = version == 1 ? "0.35" : (version == 2 ? "0.82" : "0.45");
+                const char* bLit = version == 1 ? "0.20" : (version == 2 ? "0.32" : "0.90");
+                const std::string extraPad(static_cast<size_t>(version) * 19u, 'x');
+                const std::string decls = R"(
+cbuffer MaterialParameters : register(b2, space0) {
+    // [Default(1)]
+    float U11C3Pulse;
+};
+)";
+                const std::string fn = std::string(R"(
+MaterialSurface AxleEvaluateMaterial(float2 uv) {
+    // U11-C3 shader rev )") + std::to_string(version) + " " + extraPad + R"(
+    MaterialSurface surface = (MaterialSurface)0;
+    surface.BaseColor = float3()" + rLit + ", " + gLit + ", " + bLit + R"() * saturate(U11C3Pulse);
+    surface.Roughness = )" + (version == 2 ? "0.22" : "0.55") + R"(;
+    surface.Metallic = )" + (version == 3 ? "0.65" : "0.10") + R"(;
+    surface.Normal = float3(0, 0, 1);
+    surface.AO = 1;
+    surface.Emissive = float3(0.08, 0.05, 0.03) * float(U11C3Pulse);
+    return surface;
+}
+)";
+                const std::string assembled = AssembleMaterialSurfaceShader(decls, fn);
+                return FileSystem::WriteTextFileAtomically(shaderPath, assembled);
+            };
+            RENDER_CHECK(writeSurfaceShaderVersion(1), "Write U11-C3 custom shader v1");
+
+            auto mutableWorld = ExtractRenderWorld(static_cast<const Scene&>(*workload.ScenePtr));
+            PopulateNativeMeshes(mutableWorld);
+            RENDER_CHECK(!mutableWorld.ReflectionProbes.empty() && !mutableWorld.PlanarReflectors.empty() &&
+                             mutableWorld.Meshes.size() >= 2,
+                         "U11-C3 workload contains reflection probe, planar reflector, and meshes");
+
+            const uint64_t probeEntity = mutableWorld.ReflectionProbes.front().EntityID;
+            const UUID probeUUID = mutableWorld.ReflectionProbes.front().StableUUID;
+            const uint64_t planarEntity = mutableWorld.PlanarReflectors.front().EntityID;
+            const UUID planarUUID = mutableWorld.PlanarReflectors.front().StableUUID;
+
+            auto makeSolidTexture = [&](const std::array<uint8_t, 4>& rgba, const char* debugName) -> std::shared_ptr<RHITexture> {
+                auto tex = std::make_shared<RHITexture>();
+                auto desc = RHITextureDesc::RenderTarget2D(1, 1, RHITextureFormat::RGBA8_UNORM, debugName);
+                desc.Usage = RHITextureUsage::ShaderResource;
+                if (!tex->Init(desc)) return {};
+                nri::TextureSubresourceUploadDesc sub{};
+                sub.slices = rgba.data();
+                sub.sliceNum = 1;
+                sub.rowPitch = 4;
+                sub.slicePitch = 4;
+                nri::TextureUploadDesc upload{};
+                upload.texture = tex->GetNative();
+                upload.subresources = &sub;
+                upload.planes = nri::PlaneBits::COLOR;
+                upload.after = {nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::FRAGMENT_SHADER};
+                if (device.UploadData(&upload, 1, nullptr, 0) != nri::Result::SUCCESS) return {};
+                return tex;
+            };
+
+            auto texV1 = makeSolidTexture({210, 80, 60, 255}, "U11C3_TexV1");
+            auto texV2 = makeSolidTexture({70, 200, 95, 255}, "U11C3_TexV2");
+            auto texV3 = makeSolidTexture({65, 110, 230, 255}, "U11C3_TexV3");
+            RENDER_CHECK(texV1 && texV2 && texV3, "Create U11-C3 hot-swap native albedo textures");
+
+            auto liveMat = std::make_shared<RHIMaterial>("U11C3LiveMaterial");
+            liveMat->SetBaseColor({0.9f, 0.5f, 0.35f, 1.0f});
+            liveMat->SetRoughness(0.55f);
+            liveMat->SetMetallic(0.15f);
+            liveMat->SetAlbedoTexture(texV1);
+
+            auto& liveMesh = mutableWorld.Meshes[1];
+            liveMesh.Material.RHIMaterialAsset = liveMat;
+            liveMesh.Material.UseAlbedoMap = true;
+            liveMesh.Material.ContentRevision = 1;
+
+            auto& heroMesh = mutableWorld.Meshes.back();
+            ShaderPropertyInstance pulseProp;
+            pulseProp.Desc.Name = "U11C3Pulse";
+            pulseProp.FloatVal = 1.0f;
+            heroMesh.Material.UseCustomShader = true;
+            heroMesh.Material.CustomShaderPath = shaderPath.generic_string();
+            heroMesh.Material.CustomProperties = {pulseProp};
+
+            const auto overlapSettings = MakePresetSettings("High");
+            SceneRenderSettings dummyEff{};
+            auto targetsPreview = BuildConfiguredTargets(640, 480, overlapSettings, mutableWorld, dummyEff);
+            auto targetsThumb = BuildConfiguredTargets(256, 256, overlapSettings, mutableWorld, dummyEff);
+            RENDER_CHECK(targetsPreview && targetsThumb, "U11-C3 preview and thumbnail targets initialized");
+
+            auto renderOverlapView = [&](RenderViewKind kind, uint32_t w, uint32_t h,
+                                         const std::shared_ptr<RHIViewTargets>& vt, bool cut, const char* viewName,
+                                         int iter, RHICompletionToken& outToken) -> bool {
+                PerspectiveCamera cam = workload.Camera;
+                cam.SetPerspective(50.0f, static_cast<float>(w) / static_cast<float>(h), 0.1f, 250.0f);
+                const float angle = 0.25f * static_cast<float>(iter);
+                const glm::vec3 eye = cut
+                    ? glm::vec3(9.5f * std::sin(angle), 5.0f, 9.5f * std::cos(angle))
+                    : glm::vec3(2.2f * std::sin(angle), 4.5f, 13.5f);
+                cam.SetViewMatrix(glm::lookAt(eye, glm::vec3{0.0f, 1.5f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f}), eye);
+
+                ViewRequest req{};
+                req.Kind = kind;
+                req.Width = w;
+                req.Height = h;
+                req.Camera = cam;
+                req.Settings = overlapSettings;
+                req.ViewTargets = vt;
+                req.CameraCut = cut;
+                req.Name = viewName;
+                const auto res = service.RenderView(mutableWorld, req);
+                RENDER_CHECK(res.Success && res.CompletionToken, "U11-C3 overlapping view renders cleanly");
+                outToken = res.CompletionToken;
+                return true;
+            };
+
+            // Warmup frame settles swapchain dimensions and initial pipelines before noDrain gate
+            {
+                RHICompletionToken warmToken{};
+                RENDER_CHECK(renderOverlapView(RenderViewKind::Main, 1280, 720, nullptr, true, "U11C3WarmMain", 0, warmToken),
+                             "U11-C3 warmup main render");
+                auto* mainColor = service.GetDefaultMainColorTarget();
+                RENDER_CHECK(mainColor && presenter.RenderFrame(1280, 720, false, {}, {}, mainColor->GetNative()) == RHIPresentOutcome::Presented,
+                             "U11-C3 warmup swapchain present");
+                RENDER_CHECK(renderOverlapView(RenderViewKind::AssetPreview, 640, 480, targetsPreview, true, "U11C3WarmPreview", 0, warmToken),
+                             "U11-C3 warmup preview render");
+                RENDER_CHECK(renderOverlapView(RenderViewKind::Thumbnail, 256, 256, targetsThumb, true, "U11C3WarmThumb", 0, warmToken),
+                             "U11-C3 warmup thumb render");
+                RENDER_CHECK(device.WaitIdle(), "U11-C3 warmup settle");
+            }
+
+            const uint64_t drainsBefore = device.GetQueueDrainCount();
+            bool observedQueueDrain = false;
+            RHICompletionToken prevToken = device.GetLastSubmittedToken();
+            {
+                ScopedRHIFault noDrain([&](std::string_view op) -> std::optional<nri::Result> {
+                    if (op == "QueueDrain") {
+                        observedQueueDrain = true;
+                        return nri::Result::FAILURE;
+                    }
+                    return {};
+                });
+
+                for (int iter = 0; iter < 8; ++iter) {
+                    if (iter % 2 == 0) {
+                        service.InvalidateDynamicReflectionProbe(probeEntity, probeUUID, "u11c3_overlap");
+                        service.RequestDynamicReflectionCapture(probeEntity, probeUUID);
+                        service.InvalidatePlanarReflection(planarEntity, planarUUID, "u11c3_overlap");
+                        service.RequestPlanarReflectionCapture(planarEntity, planarUUID);
+                    }
+                    if (iter == 2) {
+                        RENDER_CHECK(writeSurfaceShaderVersion(2), "Hot-reload U11-C3 custom shader v2 mid-flight");
+                        liveMat->SetBaseColor({0.3f, 0.85f, 0.45f, 1.0f});
+                        liveMat->SetRoughness(0.32f);
+                        liveMat->SetAlbedoTexture(texV2);
+                        texV1.reset();
+                        liveMesh.Material.ContentRevision++;
+                        heroMesh.Material.CustomProperties[0].FloatVal = 1.35f;
+                    } else if (iter == 5) {
+                        RENDER_CHECK(writeSurfaceShaderVersion(3), "Hot-reload U11-C3 custom shader v3 mid-flight");
+                        liveMat->SetBaseColor({0.35f, 0.45f, 0.95f, 1.0f});
+                        liveMat->SetMetallic(0.65f);
+                        liveMat->SetAlbedoTexture(texV3);
+                        texV2.reset();
+                        liveMesh.Material.ContentRevision++;
+                        heroMesh.Material.CustomProperties[0].FloatVal = 0.78f;
+                    }
+
+                    const float tilt = 0.12f * static_cast<float>(iter);
+                    heroMesh.WorldTransform = glm::rotate(
+                        glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.7f, 0.0f)),
+                        tilt, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(1.15f));
+
+                    RHICompletionToken tok{};
+                    const bool cut = (iter % 3 == 1);
+                    RENDER_CHECK(renderOverlapView(RenderViewKind::Main, 1280, 720, nullptr, cut, "U11C3OverlapMain", iter, tok),
+                                 "U11-C3 overlapping main render");
+                    RENDER_CHECK(tok.Value > prevToken.Value, "U11-C3 main submission token advances");
+                    prevToken = tok;
+
+                    auto* mainColor = service.GetDefaultMainColorTarget();
+                    RENDER_CHECK(mainColor && presenter.RenderFrame(1280, 720, false, {}, {}, mainColor->GetNative()) == RHIPresentOutcome::Presented,
+                                 "U11-C3 overlapping swapchain present succeeds without QueueDrain");
+
+                    RENDER_CHECK(renderOverlapView(RenderViewKind::AssetPreview, 640, 480, targetsPreview, cut, "U11C3OverlapPreview", iter, tok),
+                                 "U11-C3 overlapping preview render");
+                    RENDER_CHECK(tok.Value > prevToken.Value, "U11-C3 preview submission token advances");
+                    prevToken = tok;
+
+                    RENDER_CHECK(renderOverlapView(RenderViewKind::Thumbnail, 256, 256, targetsThumb, cut, "U11C3OverlapThumb", iter, tok),
+                                 "U11-C3 overlapping thumbnail render");
+                    RENDER_CHECK(tok.Value > prevToken.Value, "U11-C3 thumbnail submission token advances");
+                    prevToken = tok;
+                }
+            }
+            RENDER_CHECK(!observedQueueDrain && device.GetQueueDrainCount() == drainsBefore,
+                         "Zero QueueDrain stalls across U11-C3 overlap, captures, and mid-flight material/shader reloads");
+            RENDER_CHECK(device.WaitIdle(), "WaitIdle after U11-C3 steady overlap loop");
+            RENDER_CHECK(VerifyNonBlackOutput(service.GetDefaultMainColorTarget()),
+                         "U11-C3 overlap main color output valid after completion");
+            RENDER_CHECK(service.GetDynamicReflectionProbeStatus(probeEntity, probeUUID).has_value() &&
+                             service.GetPlanarReflectionStatus(planarEntity, planarUUID).has_value(),
+                         "U11-C3 dynamic reflection probe and planar reflector statuses reported cleanly");
+
+            // Odd resize / 0x0 minimize / capture interleaving check
+            struct U11C3Step { uint32_t W; uint32_t H; };
+            const U11C3Step steps[] = {
+                {1281, 721},
+                {0, 0},
+                {1601, 901},
+                {0, 0},
+                {1280, 720}
+            };
+            for (const auto& s : steps) {
+                if (s.W == 0 || s.H == 0) {
+                    RENDER_CHECK(presenter.RenderFrame(0, 0, false, {}, {}, nullptr) == RHIPresentOutcome::Skipped,
+                                 "U11-C3 minimized 0x0 present returns Skipped");
+                    continue;
+                }
+                service.InvalidateDynamicReflectionProbe(probeEntity, probeUUID, "u11c3_resize");
+                service.InvalidatePlanarReflection(planarEntity, planarUUID, "u11c3_resize");
+                RHICompletionToken resizeTok{};
+                RENDER_CHECK(renderOverlapView(RenderViewKind::Main, s.W, s.H, nullptr, true, "U11C3ResizeMain", 7, resizeTok),
+                             "U11-C3 odd/restored resize main view renders cleanly");
+                auto* mainColor = service.GetDefaultMainColorTarget();
+                RENDER_CHECK(mainColor && presenter.RenderFrame(s.W, s.H, false, {}, {}, mainColor->GetNative()) == RHIPresentOutcome::Presented,
+                             "U11-C3 odd/restored resize swapchain present succeeds");
+            }
+            RENDER_CHECK(device.WaitIdle(), "WaitIdle after U11-C3 resize/0x0 interleaving");
+            RENDER_CHECK(VerifyNonBlackOutput(service.GetDefaultMainColorTarget()),
+                         "U11-C3 restored main target valid after odd resize / 0x0 transitions");
+            RENDER_CHECK(GetRHIValidationErrorCount() == 0, "Zero RHI validation errors in U11-C3 block");
+            std::cout << "[PASS] M15-U11-03.3 (" << epochTag
+                      << ") overlap + capture interleaving + live material/shader hot-reload + odd/0x0 resize (steadyQueueDrains=0)\n";
+            return true;
+        };
+
+        RENDER_CHECK(runU11C3OverlapAndCaptureBlock("epoch1"),
+                     "U11-C3 Epoch 1 validation & overlap block succeeds");
+
         // Full Device Shutdown & Epoch-2 Reinitialization
         const uint64_t epoch1 = device.GetEpoch();
         RENDER_CHECK(presenter.Shutdown(), "Presenter shutdown succeeds before device reinit");
@@ -949,6 +1209,8 @@ namespace {
         }
         RENDER_CHECK(VerifyNonBlackOutput(service.GetDefaultMainColorTarget()),
                      "Epoch 2 color output contains finite rendered pixels");
+        RENDER_CHECK(runU11C3OverlapAndCaptureBlock("epoch2"),
+                     "U11-C3 Epoch 2 validation & overlap block succeeds");
 
         presenter.Shutdown();
         service.Shutdown();

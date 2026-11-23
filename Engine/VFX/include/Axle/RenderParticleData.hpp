@@ -14,6 +14,7 @@ namespace Axle {
         EmitterResources Resources;
         EffectiveParticleRenderSettings Material;
         bool MaterialResolved = false;
+        bool GLTexturesResolved = false;
         std::shared_ptr<Texture2D> Texture, Normal;
         glm::vec3 Position{0}, Scale{1};
         glm::quat Rotation{1,0,0,0};

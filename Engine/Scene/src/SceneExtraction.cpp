@@ -399,6 +399,7 @@ namespace Axle {
                 else if(!material.TexturePath.empty())batch->Texture=load(material.TexturePath,true);
                 if(!material.UseNormalMap)batch->Normal.reset();
                 else if(!material.NormalMapPath.empty())batch->Normal=load(material.NormalMapPath,false);
+                batch->GLTexturesResolved=true;
             }
             immutable=std::move(batch);
         }
@@ -840,7 +841,17 @@ namespace Axle {
             }
         }
         for (const auto& particle : world.Particles) {
-            if (particle && !particle->MaterialResolved) return true;
+            if (!particle) continue;
+            if (!particle->MaterialResolved) return true;
+            if (forOpenGL && !particle->GLTexturesResolved) return true;
+            if (particle->Config.BlendMode != particle->Material.BlendMode ||
+                particle->Config.LightingEnabled != particle->Material.LightingEnabled ||
+                particle->Config.WrapLighting != particle->Material.WrapLighting ||
+                particle->Config.ScatteringFactor != particle->Material.ScatteringFactor ||
+                particle->Config.NormalMapStrength != particle->Material.NormalMapStrength ||
+                particle->Config.Collision.WorldRaycast != nullptr) {
+                return true;
+            }
         }
         return false;
     }
