@@ -226,3 +226,36 @@ guides link here rather than maintaining competing current assignments. Preserve
 history; archive older exchanges only when they grow unwieldy, retaining reply
 IDs and a link. Separate worktrees/checkouts require normal Git transfer of the
 exchange changes before the other agent can read them.
+
+## Execution Watchdog (Mandatory 120s/Step Inactivity Limit)
+
+User requirement (2026-11-23): to prevent builds, GPU suites, Editor captures,
+soak runs, or long multi-step verification pipelines from silently hanging,
+**every CLI execution step must be guarded by a 120-second per-step inactivity
+watchdog** (`scripts/run_with_watchdog.py`).
+
+- **Inactivity rule (not a short fixed wall-clock cap):** a step may run longer
+  than 120s overall when it is making real forward progress and emitting log
+  output (for example multi-shader DXIL/SPIR-V compilation or parallel C++ builds),
+  because every emitted log chunk resets the 120s timer. If **no new stdout/stderr
+  output arrives for 120 seconds** within a step, the watchdog **terminates the
+  entire child process tree immediately** (`taskkill /F /T /PID` on Windows,
+  `SIGKILL` process group on POSIX) and exits `124`.
+- **Per-step reset & immediate abort:** in multi-step runs (`--steps-file` or
+  chained build -> test -> benchmark steps), each step starts with a fresh 120s
+  inactivity timer; if any step times out (`124`) or fails non-zero, remaining
+  steps are aborted immediately instead of cascading or hanging.
+- **Standard invocation:**
+  ```powershell
+  # Single step (120s inactivity timeout)
+  python scripts/run_with_watchdog.py --inactivity-timeout 120 --name build_debug -- cmake --build build --target ALL_BUILD --config Debug --parallel 16
+
+  # Multi-step JSON pipeline (each step gets 120s inactivity limit)
+  python scripts/run_with_watchdog.py --inactivity-timeout 120 --steps-file path/to/steps.json --log-dir build/agent-runs/watchdog-logs --report build/agent-runs/watchdog-report.json
+  ```
+- **When a step triggers `[WATCHDOG TIMEOUT]`:** inspect the dumped tail log lines
+  (and `--log-file`/`--log-dir`), fix the underlying hang or split overly silent
+  operations so progress is logged/flushed, and never increase/disable the
+  watchdog limit to hide a hang. For silent release/compute runs that produce no
+  intermediate logs for >120s legitimately, add explicit periodic heartbeat/progress
+  logging inside the test or harness rather than bypassing the 120s limit.

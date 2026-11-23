@@ -228,6 +228,7 @@ To ensure no auxiliary route regresses during refactoring, verify applicable che
 - **Views & sub-captures:** `Main`, `AssetPreview` (`Studio` and `MatchScene`), `Thumbnail`, 6-face `ReflectionCapture`, `PlanarCapture`, and opt-in `DDGICapture` (no cross-view history/cache pollution or sub-capture `WaitIdle` stalls).
 - **Material & shader variants:** Built-in `ForwardPBR` vs `MaterialGraph` (`PSMain`, `PSReflectionMain`, `PSSSSMain`, `PSReflectionSSSMain`, `PSNormalMain`), opaque vs cutout vs transparent/refractive, plus live shader/material hot-reload.
 - **Backends & edge policies:** Physical `D3D12` and `Vulkan 1.3` (`--no-fallback --rhi-validation`), `OpenGL` compatibility fallback diagnostics, `MSAA 1x` vs `4x` (single-sample diagnostics), odd extents and `0x0` minimize, and `DeviceEpoch` shutdown/reinit.
+- **Execution Watchdog (mandatory):** Execute every build, test, capture, benchmark, and soak step via `python scripts/run_with_watchdog.py --inactivity-timeout 120 ...` (immediately terminating any child process tree that emits no new log output for 120s with exit `124` and tail logs).
 
 **Editor visual policy (user steering 2026-11-17):** During automated batch delivery, Editor visual gates stayed open for a consolidated capture session. Mark an Editor visual gate PASS after inspecting the required Debug and Release Editor screenshots. The [independent U4–U6 follow-up](../../reviews/M15_U4_U6_CODEX_FOLLOWUP.md) records current evidence.
 

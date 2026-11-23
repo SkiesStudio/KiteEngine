@@ -21,17 +21,19 @@ Two in-engine readback paths capture real GPU frames inside the normal process w
 
 ## 2. Launching `AxleEditor` with a Plan
 
-Run from the **repository root** (`d:\WorkSpace\AxleEngine`) so relative asset/shader paths resolve cleanly:
+Run from the **repository root** (`d:\WorkSpace\AxleEngine`) under the mandatory **120s/step inactivity watchdog** (`scripts/run_with_watchdog.py`) so relative asset/shader paths resolve cleanly and any hung GPU/window capture aborts immediately:
 
 ```powershell
-# Debug Direct3D 12 (strict, GPU validation enabled)
-build/Editor/Debug/AxleEditor.exe `
+# Debug Direct3D 12 (strict, GPU validation enabled, 120s inactivity watchdog)
+python scripts/run_with_watchdog.py --inactivity-timeout 120 --name editor_capture_dx12 -- `
+  build/Editor/Debug/AxleEditor.exe `
   --project=Tests/Fixtures/M15/M15_RoughnessSweep.axleproj `
   --rhi=dx12 --no-fallback --rhi-validation `
   --capture-plan=build/agent-runs/my_capture/plan.txt
 
-# Release Vulkan (strict, GPU validation enabled)
-build/Editor/Release/AxleEditor.exe `
+# Release Vulkan (strict, GPU validation enabled, 120s inactivity watchdog)
+python scripts/run_with_watchdog.py --inactivity-timeout 120 --name editor_capture_vk -- `
+  build/Editor/Release/AxleEditor.exe `
   --project=Tests/Fixtures/M15/M15_RoughnessSweep.axleproj `
   --rhi=vulkan --no-fallback --rhi-validation `
   --capture-plan=build/agent-runs/my_capture/plan.txt

@@ -13,6 +13,10 @@ Before working, read [the shared protocol](docs/agents/WORKING_PROTOCOL.md) and
 - Make coherent local commits for completed authorized work; do not push unless asked.
 - Domain guides under `docs/design` are technical references. Their old embedded
   prompts do not release a task or authorize finishing an entire phase.
+- Wrap build, test, capture, benchmark, and soak steps with
+  `python scripts/run_with_watchdog.py --inactivity-timeout 120 ...` (120s/step
+  inactivity watchdog; kills stalled process trees immediately and dumps tail
+  logs) per [the shared protocol](docs/agents/WORKING_PROTOCOL.md).
 
 See [the agent documentation index](docs/agents/README.md) for current and historical
 documents. This file is a short pointer; keep shared working rules in the protocol.

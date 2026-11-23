@@ -882,6 +882,8 @@ add_test(NAME ArchitectureForbiddenEdgeFixture COMMAND "${Python3_EXECUTABLE}"
     --fixture "${CMAKE_SOURCE_DIR}/Tests/Fixtures/ArchitectureViolationFixture" --expect-violation)
 add_test(NAME BaselineToolRegressions COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/scripts/test_baseline_tools.py")
+add_test(NAME WatchdogRunnerRegressions COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/scripts/test_run_with_watchdog.py")
 add_test(NAME AcceptanceEvidenceRegressions COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_SOURCE_DIR}/scripts/test_architecture_acceptance.py")
 add_test(NAME M14P0BaselineManifest COMMAND "${Python3_EXECUTABLE}"

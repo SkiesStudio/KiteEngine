@@ -20,6 +20,10 @@ If this client has not loaded this file automatically, read it explicitly.
 5. Preserve unrelated changes and working files. Use explicit staging, coherent
    local commits and actual CPU checks. No push unless requested. Unavailable
    compiler/GPU/UI verification is NOT RUN; do not reuse another agent's results.
+6. Wrap multi-second build, test, capture, benchmark, and soak steps with
+   `python scripts/run_with_watchdog.py --inactivity-timeout 120 ...` (120s/step
+   inactivity watchdog that kills silent/stalled process trees immediately) per
+   [the shared protocol](docs/agents/WORKING_PROTOCOL.md).
 
 Start at [docs/agents/README.md](docs/agents/README.md) for documentation navigation.
 This is a shared-files workflow: no background agent, network relay, or automatic
