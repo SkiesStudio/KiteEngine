@@ -2070,6 +2070,27 @@ namespace {
         m_HasMatchedSceneLights = true;
     }
 
+    namespace {
+        bool DocumentRequestsSubsurface(const MaterialGraphDocument& doc) {
+            if (doc.SurfaceType == "Transparent" || doc.SurfaceType == "Additive") return false;
+            for (const auto& node : doc.Nodes) {
+                if (node.Type != "PBRMasterOutput") continue;
+                for (const auto& conn : doc.Connections) {
+                    if (conn.To.NodeID == node.ID && conn.To.Pin == "SubsurfaceRadius") {
+                        return true;
+                    }
+                }
+                for (const auto& inp : node.Inputs) {
+                    if (inp.Name != "SubsurfaceRadius") continue;
+                    if (inp.Default && !inp.Default->Components.empty() && inp.Default->Components[0] > 0.0f) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
     SceneRenderSettings MaterialGraphStudioPanel::BuildEffectivePreviewSettings(bool wantsSSS) const {
         SceneRenderSettings settings = (m_MatchSceneRenderPolicy && m_HasSceneRenderSettings)
             ? m_SceneRenderSettings
@@ -2078,6 +2099,9 @@ namespace {
         if (!m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings) {
             settings.EnableToneMapping = true;
             settings.EnableFXAA = true;
+        }
+        if (wantsSSS) {
+            settings.EnableSubsurfaceScattering = true;
         }
 
         settings.ShowPhysicsDebug = false;
@@ -2303,9 +2327,16 @@ namespace {
             : 1.0f;
         const PerspectiveCamera camera = BuildPreviewCamera(aspect);
 
+        const bool graphWantsSSS = DocumentRequestsSubsurface(m_Session.Document());
         SceneRenderSettings settings = BuildEffectivePreviewSettings(false);
-        const uint32_t probeSamples = (!m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings) ? 1u : settings.MSAASamples;
-        const bool wantsSSS = Axle::SceneRequiresSubsurfacePass(*m_PreviewScene, settings, probeSamples);
+        if (graphWantsSSS) settings.EnableSubsurfaceScattering = true;
+        const uint32_t probeSamples = (graphWantsSSS || !m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings)
+            ? 1u
+            : settings.MSAASamples;
+        const bool wantsSSS = graphWantsSSS ||
+            (m_MatchSceneRenderPolicy && m_HasSceneRenderSettings && !settings.EnableSubsurfaceScattering
+                ? false
+                : Axle::SceneRequiresSubsurfacePass(*m_PreviewScene, settings, probeSamples));
         settings = BuildEffectivePreviewSettings(wantsSSS);
         m_LastEffectivePreviewSettings = settings;
 

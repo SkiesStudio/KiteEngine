@@ -690,6 +690,21 @@ namespace {
         panel.SetPreviewBackdropOverride(std::nullopt);
         CHECK(!panel.IsPreviewBackdropActive());
 
+        // Authoring SubsurfaceRadius > 0 auto-enables Preview EnableSubsurfaceScattering & single-sample MSAA.
+        SceneRenderSettings policySettings;
+        policySettings.MSAASamples = 4;
+        policySettings.EnableSubsurfaceScattering = false;
+        panel.SetSceneRenderSettings(policySettings);
+        panel.SetMatchSceneRenderPolicy(true);
+        (void)panel.RenderPreviewToTarget();
+        CHECK(!panel.GetEffectivePreviewRenderSettings().EnableSubsurfaceScattering);
+        CHECK(panel.GetEffectivePreviewRenderSettings().MSAASamples == 4);
+        CHECK(panel.Session().SetPinDefault(1, "SubsurfaceRadius", MaterialValue{MaterialValueType::Float, {4.5f}}));
+        (void)panel.RenderPreviewToTarget();
+        CHECK(panel.GetEffectivePreviewRenderSettings().EnableSubsurfaceScattering);
+        CHECK(panel.GetEffectivePreviewRenderSettings().MSAASamples == 1);
+        panel.SetMatchSceneRenderPolicy(false);
+
         // Custom mesh load (write a valid tiny obj file in workspace).
         const auto customMesh = workspace / "preview_tri.obj";
         {

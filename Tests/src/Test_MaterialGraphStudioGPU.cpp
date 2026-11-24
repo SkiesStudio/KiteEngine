@@ -472,6 +472,78 @@ namespace {
         return stream.good();
     }
 
+    float HalfToFloat(uint16_t h) {
+        const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+        uint32_t exp = (h >> 10) & 0x1Fu;
+        uint32_t mant = h & 0x03FFu;
+        uint32_t bits = sign;
+        if (exp == 0) {
+            if (mant != 0) {
+                exp = 127u - 14u;
+                while ((mant & 0x0400u) == 0u) { mant <<= 1; --exp; }
+                mant &= 0x03FFu;
+                bits |= (exp << 23) | (mant << 13);
+            }
+        } else if (exp == 31u) {
+            bits |= 0x7F800000u | (mant << 13);
+        } else {
+            bits |= ((exp + (127u - 15u)) << 23) | (mant << 13);
+        }
+        float out = 0.0f;
+        std::memcpy(&out, &bits, sizeof(out));
+        return out;
+    }
+
+    std::vector<float> ReadTextureRGBA16F(RHITexture* tex, uint32_t width, uint32_t height) {
+        if (!tex || !tex->IsValid() || !width || !height) return {};
+        auto& device = RHIDevice::Get();
+        RHIBuffer readback;
+        RHIBufferDesc rbDesc;
+        rbDesc.Size = static_cast<size_t>(width) * height * 8u;
+        rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        if (!readback.Init(rbDesc)) return {};
+        RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Begin()) return {};
+        cmd.TransitionTexture(tex->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+        nri::TextureDataLayoutDesc layout{};
+        layout.rowPitch = width * 8u;
+        layout.slicePitch = width * height * 8u;
+        nri::TextureRegionDesc region{};
+        region.width = width;
+        region.height = height;
+        region.depth = 1;
+        cmd.ReadbackTextureToBuffer(*readback.GetNative(), layout, *tex->GetNative(), region);
+        cmd.TransitionTexture(tex->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+        if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return {};
+        const void* ptr = readback.Map();
+        if (!ptr) return {};
+        std::vector<uint16_t> halfs(static_cast<size_t>(width) * height * 4u);
+        std::memcpy(halfs.data(), ptr, halfs.size() * sizeof(uint16_t));
+        readback.Unmap();
+        std::vector<float> floats(halfs.size());
+        for (size_t i = 0; i < halfs.size(); ++i) floats[i] = HalfToFloat(halfs[i]);
+        return floats;
+    }
+
+    bool FloatImagesMatch(const std::vector<float>& a, const std::vector<float>& b,
+                          float maxDiff = 0.02f, double maxMeanDiff = 0.002) {
+        if (a.size() != b.size() || a.empty()) return false;
+        double total = 0.0;
+        float maxObs = 0.0f;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return false;
+            const float d = std::abs(a[i] - b[i]);
+            total += static_cast<double>(d);
+            if (d > maxObs) maxObs = d;
+        }
+        const double meanDiff = total / static_cast<double>(a.size());
+        if (maxObs > maxDiff || meanDiff > maxMeanDiff) {
+            std::cerr << "Float parity mismatch maxDiff=" << maxObs << " meanDiff=" << meanDiff << "\n";
+            return false;
+        }
+        return true;
+    }
+
     double MeanAbsDiff(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
         if (a.size() != b.size() || a.empty()) return 0.0;
         uint64_t total = 0;
@@ -707,11 +779,324 @@ namespace {
         return GetRHIValidationErrorCount() == 0;
     }
 
+    bool RunMatD2SheenAndSSSParity(RHIType backend, const std::filesystem::path& workspace) {
+        ImGuiHeadlessContext ui;
+        CHECK(InitStrictDevice(backend));
+        RHIMeshRegistry::Get().Init();
+        CHECK(RenderService::Get().Init());
+        ScopedGpuRuntimeShutdown runtimeGuard;
+
+        constexpr uint32_t W = 128, H = 128;
+        const auto sheenPath = workspace / "materials" / "M_VelvetSheenD2.axleasset";
+        const auto sssPath = workspace / "materials" / "M_SubsurfaceD2.axleasset";
+        std::filesystem::create_directories(sheenPath.parent_path());
+
+        std::string relSheenPath, relSSSPath;
+        CHECK(FileSystem::MakeAssetReference(sheenPath, relSheenPath));
+        CHECK(FileSystem::MakeAssetReference(sssPath, relSSSPath));
+
+        auto buildStudioScene = [&]() {
+            auto scene = std::make_shared<Scene>();
+            Entity ent = scene->CreateEntity("ParitySphere");
+            ent.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
+            ent.GetComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
+            ent.AddComponent<MaterialComponent>();
+
+            Entity fillLight = scene->CreateEntity("ParityFillLight");
+            auto& flc = fillLight.AddComponent<DirectionalLightComponent>();
+            flc.Azimuth = 0.0f;
+            flc.Elevation = -90.0f;
+            flc.Color = glm::vec3(0.7f);
+            flc.Intensity = 1.0f;
+            flc.AmbientIntensity = 0.65f;
+            flc.CastShadows = false;
+
+            Entity keyLight = scene->CreateEntity("ParityKeyLight");
+            auto& dlc = keyLight.AddComponent<DirectionalLightComponent>();
+            dlc.Azimuth = 45.0f;
+            dlc.Elevation = 35.264f;
+            dlc.Color = glm::vec3(1.0f);
+            dlc.Intensity = 1.0f;
+            dlc.AmbientIntensity = 0.65f;
+            dlc.CastShadows = false;
+            return std::pair{scene, ent};
+        };
+
+        auto syncEntityTransform = [](Entity ent, const glm::mat4& obj) {
+            auto& tc = ent.GetComponent<TransformComponent>();
+            tc.Translation = glm::vec3(obj[3]);
+            const glm::vec3 sx(glm::length(glm::vec3(obj[0])),
+                               glm::length(glm::vec3(obj[1])),
+                               glm::length(glm::vec3(obj[2])));
+            tc.Scale = sx;
+            const glm::mat3 rot(glm::vec3(obj[0]) / sx.x, glm::vec3(obj[1]) / sx.y, glm::vec3(obj[2]) / sx.z);
+            tc.Rotation = glm::normalize(glm::quat_cast(rot));
+        };
+
+        auto renderSceneWithSettings = [&](Scene& scene, const PerspectiveCamera& cam,
+                                           const SceneRenderSettings& settings, const char* name,
+                                           std::vector<float>* outReflResp = nullptr,
+                                           std::vector<float>* outSSSDiff = nullptr) -> std::vector<uint8_t> {
+            ViewRequest req;
+            req.Kind = RenderViewKind::Main;
+            req.Width = W;
+            req.Height = H;
+            req.Camera = cam;
+            req.CameraCut = true;
+            req.Settings = settings;
+            req.Name = name;
+            std::shared_ptr<RHIViewTargets> explicitTargets;
+            RHITexture* readTex = nullptr;
+            if (outReflResp || outSSSDiff) {
+                RHIViewTargetDesc td;
+                td.Width = W;
+                td.Height = H;
+                td.Samples = std::max<uint8_t>(1u, settings.MSAASamples);
+                td.EnableDepth = true;
+                td.OwnPrimary = true;
+                td.HDR = settings.EnableToneMapping || settings.EnableSSR || settings.EnableSubsurfaceScattering;
+                td.FXAA = settings.EnableFXAA;
+                td.EnableNormal = settings.EnableSSR || settings.EnableSubsurfaceScattering;
+                td.EnableReflectionTerms = settings.EnableSSR;
+                td.EnableScreenStorage = settings.EnableSSR;
+                td.EnableHiZ = settings.EnableSSR;
+                td.EnableSubsurface = settings.EnableSubsurfaceScattering;
+                explicitTargets = std::make_shared<RHIViewTargets>();
+                if (!explicitTargets->Configure(td, nullptr, nullptr, RHI::FroxelHistoryPolicy::AllowStaticFog)) {
+                    std::cerr << name << " target configure failed\n";
+                    return {};
+                }
+                req.ViewTargets = explicitTargets;
+                req.ColorTarget = explicitTargets->Get(RHIViewTarget::Color);
+                req.DepthTarget = explicitTargets->Get(RHIViewTarget::Depth);
+                readTex = req.ColorTarget;
+            }
+            const auto res = RenderService::Get().RenderView(scene, req);
+            if (!res.Success) {
+                std::cerr << name << " failed: " << res.ErrorMessage << "\n";
+                return std::vector<uint8_t>{};
+            }
+            if (!readTex) readTex = RenderService::Get().GetDefaultMainColorTarget();
+            if (outReflResp && explicitTargets && explicitTargets->Get(RHIViewTarget::ReflectionResponse)) {
+                *outReflResp = ReadTextureRGBA16F(explicitTargets->Get(RHIViewTarget::ReflectionResponse), W, H);
+            }
+            if (outSSSDiff && explicitTargets && explicitTargets->GetSubsurfaceDiffuse()) {
+                *outSSSDiff = ReadTextureRGBA16F(explicitTargets->GetSubsurfaceDiffuse(), W, H);
+            }
+            return ReadTextureRGBA8(readTex, W, H);
+        };
+
+        {
+            MaterialGraphStudioPanel panel;
+            panel.UseActiveDeviceTarget();
+            panel.SetAutoCompile(false);
+            panel.SetPreviewSize(W, H);
+            panel.SetPreviewMeshType(PreviewMeshType::Sphere);
+            panel.SetPreviewEnvironmentMode(PreviewEnvironmentMode::Studio);
+
+            // 1) Sheen parity (Studio Preview vs Scene Forward PSMain & PSReflectionMain vs M15 U9 built-in Sheen)
+            auto sheenDoc = MaterialGraph::Create("VelvetSheenD2");
+            sheenDoc.CullMode = "Back";
+            CHECK(MaterialGraph::Save(sheenPath, sheenDoc));
+            std::string openErr;
+            CHECK(panel.OpenDocument(sheenPath, &openErr));
+
+            CHECK(panel.Session().SetNodeSignature(1, 1)); // Sheen, SSS & Optical (13 pins)
+            const uint64_t sheenAlbedo = panel.Session().AddNode("Constant", {180.0f, 100.0f});
+            CHECK(panel.Session().SetNodeProperty(sheenAlbedo, "value", MaterialValue{MaterialValueType::Float3, {0.08f, 0.03f, 0.03f}}));
+            CHECK(panel.Session().ConnectPins({sheenAlbedo, "value"}, {1, "BaseColor"}));
+            CHECK(panel.Session().SetPinDefault(1, "Roughness", MaterialValue{MaterialValueType::Float, {0.85f}}));
+            CHECK(panel.Session().SetPinDefault(1, "Metallic", MaterialValue{MaterialValueType::Float, {0.0f}}));
+            CHECK(panel.Session().SetPinDefault(1, "SheenColor", MaterialValue{MaterialValueType::Float3, {1.0f, 0.85f, 0.70f}}));
+            CHECK(panel.Session().SetPinDefault(1, "SheenRoughness", MaterialValue{MaterialValueType::Float, {0.30f}}));
+            CHECK(panel.SaveDocument());
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.Diagnostics().empty());
+            CHECK(panel.ActivePreviewGeneration() != nullptr);
+            CHECK(panel.RenderPreviewToTarget());
+            const auto previewSheen = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+
+            auto [graphScene, graphEnt] = buildStudioScene();
+            syncEntityTransform(graphEnt, panel.GetPreviewObjectTransform());
+            auto& graphMat = graphEnt.GetComponent<MaterialComponent>();
+            graphMat.SetMaterialGraphAsset(UUID(sheenDoc.Identity), relSheenPath);
+            graphMat.CullMode = CullMode::Back;
+
+            auto [refScene, refEnt] = buildStudioScene();
+            syncEntityTransform(refEnt, panel.GetPreviewObjectTransform());
+            auto& refMat = refEnt.GetComponent<MaterialComponent>();
+            refMat.AlbedoColor = glm::vec4(0.08f, 0.03f, 0.03f, 1.0f);
+            refMat.Roughness = 0.85f;
+            refMat.Metallic = 0.0f;
+            refMat.SheenEnabled = true;
+            refMat.SheenColor = glm::vec3(1.0f, 0.85f, 0.70f);
+            refMat.SheenRoughness = 0.30f;
+            refMat.CullMode = CullMode::Back;
+
+            const PerspectiveCamera cam = panel.BuildPreviewCamera(1.0f);
+            const SceneRenderSettings previewSettings = panel.GetEffectivePreviewRenderSettings();
+            CHECK(PixelsMatchWithinTolerance(previewSheen,
+                renderSceneWithSettings(*graphScene, cam, previewSettings, "D2_GraphSheenPreviewParity")));
+
+            // Forward PSMain (no SSS, no SSR) parity
+            SceneRenderSettings fwdSettings = previewSettings;
+            fwdSettings.EnableSubsurfaceScattering = false;
+            fwdSettings.EnableSSR = false;
+            fwdSettings.MSAASamples = 1;
+            const auto graphSheenFwd = renderSceneWithSettings(*graphScene, cam, fwdSettings, "D2_GraphSheenFwd");
+            const auto refSheenFwd = renderSceneWithSettings(*refScene, cam, fwdSettings, "D2_RefSheenFwd");
+            CHECK(PixelsMatchWithinTolerance(graphSheenFwd, refSheenFwd));
+
+            // Reflection MRT PSReflectionMain (EnableSSR = true, EnableSubsurfaceScattering = false) parity
+            SceneRenderSettings reflSettings = fwdSettings;
+            reflSettings.EnableSSR = true;
+            std::vector<float> graphReflResp, refReflResp;
+            const auto graphSheenRefl = renderSceneWithSettings(*graphScene, cam, reflSettings, "D2_GraphSheenRefl", &graphReflResp, nullptr);
+            const auto refSheenRefl = renderSceneWithSettings(*refScene, cam, reflSettings, "D2_RefSheenRefl", &refReflResp, nullptr);
+            CHECK(PixelsMatchWithinTolerance(graphSheenRefl, refSheenRefl));
+            CHECK(!graphReflResp.empty() && FloatImagesMatch(graphReflResp, refReflResp));
+
+            // Sweep SheenRoughness -> 0.85 alters grazing rim vs 0.08
+            CHECK(panel.Session().SetPinDefault(1, "SheenRoughness", MaterialValue{MaterialValueType::Float, {0.08f}}));
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.RenderPreviewToTarget());
+            const auto sheenTight = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+            CHECK(panel.Session().SetPinDefault(1, "SheenRoughness", MaterialValue{MaterialValueType::Float, {0.85f}}));
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.RenderPreviewToTarget());
+            const auto sheenWide = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+            CHECK(MeanAbsDiff(sheenTight, sheenWide) > 0.15);
+
+            // 2) SSS authoring: Preview EnableSubsurfaceScattering opt-in when SubsurfaceRadius > 0
+            //    + Forward PSMain vs PSSSSMain vs PSReflectionSSSMain parity vs built-in M15 U9 SSS
+            auto sssDoc = MaterialGraph::Create("SubsurfaceD2");
+            sssDoc.CullMode = "Back";
+            CHECK(MaterialGraph::Save(sssPath, sssDoc));
+            CHECK(panel.OpenDocument(sssPath, &openErr));
+
+            SceneRenderSettings scenePolicyOff;
+            scenePolicyOff.EnableToneMapping = true;
+            scenePolicyOff.EnableFXAA = true;
+            scenePolicyOff.MSAASamples = 4;
+            scenePolicyOff.EnableSubsurfaceScattering = false;
+            panel.SetSceneRenderSettings(scenePolicyOff);
+            panel.SetMatchSceneRenderPolicy(true);
+
+            // Without SubsurfaceRadius > 0, MatchScene keeps SSS disabled & MSAA=4
+            CHECK(panel.Session().SetNodeSignature(1, 1));
+            const uint64_t skinAlbedo = panel.Session().AddNode("Constant", {180.0f, 100.0f});
+            CHECK(panel.Session().SetNodeProperty(skinAlbedo, "value", MaterialValue{MaterialValueType::Float3, {0.65f, 0.62f, 0.60f}}));
+            CHECK(panel.Session().ConnectPins({skinAlbedo, "value"}, {1, "BaseColor"}));
+            CHECK(panel.Session().SetPinDefault(1, "Roughness", MaterialValue{MaterialValueType::Float, {0.35f}}));
+            CHECK(panel.Session().SetPinDefault(1, "SubsurfaceColor", MaterialValue{MaterialValueType::Float3, {1.0f, 0.25f, 0.05f}}));
+            CHECK(panel.Session().SetPinDefault(1, "SubsurfaceRadius", MaterialValue{MaterialValueType::Float, {0.0f}}));
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.RenderPreviewToTarget());
+            CHECK(!panel.GetEffectivePreviewRenderSettings().EnableSubsurfaceScattering);
+            CHECK(panel.GetEffectivePreviewRenderSettings().MSAASamples == 4);
+            const auto previewSSSZero = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+
+            // Setting SubsurfaceRadius > 0 automatically opts Preview into EnableSubsurfaceScattering=true & MSAASamples=1
+            CHECK(panel.Session().SetPinDefault(1, "SubsurfaceRadius", MaterialValue{MaterialValueType::Float, {6.0f}}));
+            CHECK(panel.SaveDocument());
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.Diagnostics().empty());
+            CHECK(panel.RenderPreviewToTarget());
+            CHECK(panel.GetEffectivePreviewRenderSettings().EnableSubsurfaceScattering);
+            CHECK(panel.GetEffectivePreviewRenderSettings().MSAASamples == 1);
+            const auto previewSSSOn = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+            CHECK(MeanAbsDiff(previewSSSZero, previewSSSOn) > 0.2);
+
+            // Match Studio mode cleanly for Preview vs Scene PSSSSMain parity
+            panel.SetMatchSceneRenderPolicy(false);
+            CHECK(panel.RenderPreviewToTarget());
+            const auto studioPreviewSSS = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+            const SceneRenderSettings studioSSSSettings = panel.GetEffectivePreviewRenderSettings();
+            CHECK(studioSSSSettings.EnableSubsurfaceScattering && studioSSSSettings.MSAASamples == 1);
+
+            // Side-lit key light creates a prominent shadow terminator to verify wrapped SSS & Separable blur
+            auto setSideLight = [](Scene& s) {
+                auto view = s.GetRegistry().view<DirectionalLightComponent>();
+                for (auto e : view) {
+                    auto& l = view.get<DirectionalLightComponent>(e);
+                    if (l.Elevation > 0.0f) {
+                        l.Azimuth = 85.0f;
+                        l.Elevation = 5.0f;
+                        l.Intensity = 3.5f;
+                        l.AmbientIntensity = 0.02f;
+                    } else {
+                        l.Intensity = 0.0f;
+                        l.AmbientIntensity = 0.02f;
+                    }
+                }
+            };
+
+            graphMat.SetMaterialGraphAsset(UUID(sssDoc.Identity), relSSSPath);
+            graphMat.CullMode = CullMode::Back;
+            const auto scenePreviewParitySSS = renderSceneWithSettings(*graphScene, cam, studioSSSSettings, "D2_SceneSSSStudio");
+            CHECK(PixelsMatchWithinTolerance(studioPreviewSSS, scenePreviewParitySSS));
+
+            setSideLight(*graphScene);
+            setSideLight(*refScene);
+            refMat = MaterialComponent{};
+            refMat.AlbedoColor = glm::vec4(0.65f, 0.62f, 0.60f, 1.0f);
+            refMat.Roughness = 0.35f;
+            refMat.Metallic = 0.0f;
+            refMat.SubsurfaceEnabled = true;
+            refMat.SubsurfaceColor = glm::vec3(1.0f, 0.25f, 0.05f);
+            refMat.SubsurfaceRadius = 6.0f;
+            refMat.CullMode = CullMode::Back;
+
+            // Forward wrapped SSS (PSMain: EnableSubsurfaceScattering=false)
+            SceneRenderSettings sssFwdSettings = fwdSettings;
+            const auto graphSSSFwd = renderSceneWithSettings(*graphScene, cam, sssFwdSettings, "D2_GraphSSSFwd");
+            const auto refSSSFwd = renderSceneWithSettings(*refScene, cam, sssFwdSettings, "D2_RefSSSFwd");
+            CHECK(PixelsMatchWithinTolerance(graphSSSFwd, refSSSFwd));
+
+            // Separable SSS (PSSSSMain: EnableSubsurfaceScattering=true, EnableSSR=false)
+            SceneRenderSettings sssPassSettings = fwdSettings;
+            sssPassSettings.EnableSubsurfaceScattering = true;
+            std::vector<float> graphSSSDiffBuf, refSSSDiffBuf;
+            const auto graphSSSMain = renderSceneWithSettings(*graphScene, cam, sssPassSettings, "D2_GraphPSSSSMain", nullptr, &graphSSSDiffBuf);
+            const auto refSSSMain = renderSceneWithSettings(*refScene, cam, sssPassSettings, "D2_RefPSSSSMain", nullptr, &refSSSDiffBuf);
+            CHECK(PixelsMatchWithinTolerance(graphSSSMain, refSSSMain));
+            CHECK(!graphSSSDiffBuf.empty() && FloatImagesMatch(graphSSSDiffBuf, refSSSDiffBuf));
+            CHECK(MeanAbsDiff(graphSSSFwd, graphSSSMain) > 0.1);
+
+            // Combined Reflection + SSS (PSReflectionSSSMain: EnableSubsurfaceScattering=true, EnableSSR=true)
+            SceneRenderSettings reflSSSSettings = sssPassSettings;
+            reflSSSSettings.EnableSSR = true;
+            std::vector<float> graphReflSSSEnv, refReflSSSEnv, graphReflSSSDiff, refReflSSSDiff;
+            const auto graphReflSSS = renderSceneWithSettings(
+                *graphScene, cam, reflSSSSettings, "D2_GraphReflSSS", &graphReflSSSEnv, &graphReflSSSDiff);
+            const auto refReflSSS = renderSceneWithSettings(
+                *refScene, cam, reflSSSSettings, "D2_RefReflSSS", &refReflSSSEnv, &refReflSSSDiff);
+            CHECK(PixelsMatchWithinTolerance(graphReflSSS, refReflSSS));
+            CHECK(!graphReflSSSEnv.empty() && FloatImagesMatch(graphReflSSSEnv, refReflSSSEnv));
+            CHECK(!graphReflSSSDiff.empty() && FloatImagesMatch(graphReflSSSDiff, refReflSSSDiff));
+
+            panel.Shutdown();
+        }
+
+        runtimeGuard.Active = false;
+        RenderService::Get().Shutdown();
+        RHIMeshRegistry::Get().Shutdown();
+        RHIPipelineCache::Get().Clear();
+        RHIMaterial::ReleaseDefaultTextures();
+        CHECK(RHIDevice::Get().Shutdown());
+        return GetRHIValidationErrorCount() == 0;
+    }
+
 }
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "Usage: AxleMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2|mat-d1]\n";
+        std::cerr << "Usage: AxleMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2|mat-d1|mat-d2]\n";
         return 2;
     }
     Axle::Tests::InitializeWorkspace();
@@ -742,6 +1127,10 @@ int main(int argc, char** argv) {
         if (ok && (mode == "all" || mode == "mat-d1")) {
             ok = RunMatD1ClearcoatAnisotropyParity(backend, workspace);
             std::cout << (ok ? "PASS " : "FAIL ") << "MAT-D1 GPU Clearcoat & Anisotropy parity (" << backendArg << ")\n";
+        }
+        if (ok && (mode == "all" || mode == "mat-d2")) {
+            ok = RunMatD2SheenAndSSSParity(backend, workspace);
+            std::cout << (ok ? "PASS " : "FAIL ") << "MAT-D2 GPU Sheen & SSS parity (" << backendArg << ")\n";
         }
     } catch (const std::exception& ex) {
         std::cerr << "FAIL exception: " << ex.what() << "\n";
