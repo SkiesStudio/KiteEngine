@@ -11,10 +11,18 @@
 #define AXLE_FOG_SAMPLER u_EnvironmentSampler
 #endif
 
-// HLSL 2021 Template Utilities
-template<typename T>
-T ClampZeroOne(T value) {
-    return clamp(value, T(0.0), T(1.0));
+// Clamp utilities compatible across DXC HLSL and Slang
+float ClampZeroOne(float value) {
+    return clamp(value, 0.0, 1.0);
+}
+float2 ClampZeroOne(float2 value) {
+    return clamp(value, float2(0.0, 0.0), float2(1.0, 1.0));
+}
+float3 ClampZeroOne(float3 value) {
+    return clamp(value, float3(0.0, 0.0, 0.0), float3(1.0, 1.0, 1.0));
+}
+float4 ClampZeroOne(float4 value) {
+    return clamp(value, float4(0.0, 0.0, 0.0, 0.0), float4(1.0, 1.0, 1.0, 1.0));
 }
 
 // GLSL-compatible modulo utility: mod(x, y) = x - y * floor(x / y)

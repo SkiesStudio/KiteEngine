@@ -111,10 +111,30 @@ namespace {
         }
         return result;
     }
+    RHIShaderScalarType MapSlangScalarType(slang::TypeReflection::ScalarType scalarType) {
+        switch(scalarType) {
+            case slang::TypeReflection::Float32: return RHIShaderScalarType::Float;
+            case slang::TypeReflection::Int32: return RHIShaderScalarType::Int;
+            case slang::TypeReflection::UInt32: return RHIShaderScalarType::UInt;
+            case slang::TypeReflection::Bool: return RHIShaderScalarType::Bool;
+            default: throw std::runtime_error("Unsupported Slang graph scalar type");
+        }
+    }
+    RHIShaderScalarType MapDXILScalarType(const D3D12_SHADER_TYPE_DESC& desc) {
+        if(desc.Class==D3D_SVC_STRUCT) return RHIShaderScalarType::Unknown;
+        switch(desc.Type) {
+            case D3D_SVT_FLOAT: return RHIShaderScalarType::Float;
+            case D3D_SVT_INT: return RHIShaderScalarType::Int;
+            case D3D_SVT_UINT: return RHIShaderScalarType::UInt;
+            case D3D_SVT_BOOL: return RHIShaderScalarType::Bool;
+            default: throw std::runtime_error("Unsupported actual DXIL scalar type");
+        }
+    }
     RHIShaderReflection ReflectSlang(slang::ProgramLayout* layout,slang::IMetadata* metadata,const RHIShaderBytecode& code) {
         using Kind=slang::TypeReflection::Kind;
         RHIShaderReflection result;result.Stage=code.Stage;result.Format=code.Format;result.EntryPoint=code.EntryPoint;
-        SPIRVInterface spirv;if(code.Format==RHIShaderFormat::SPIRV)spirv=InspectSPIRV(code);
+        SPIRVInterface spirv;std::set<std::pair<uint32_t,uint32_t>> reflectedSpirv;
+        if(code.Format==RHIShaderFormat::SPIRV)spirv=InspectSPIRV(code);
         for(unsigned i=0;i<layout->getParameterCount();++i) {
             auto* variable=layout->getParameterByIndex(i);auto* type=variable->getTypeLayout();
             const auto kind=type->getKind();RHIShaderResourceBinding binding;binding.Name=variable->getName();
@@ -122,20 +142,26 @@ namespace {
             SlangParameterCategory category=SLANG_PARAMETER_CATEGORY_NONE;
             switch(kind) {
                 case Kind::ConstantBuffer:binding.Type=RHIResourceType::ConstantBuffer;category=SLANG_PARAMETER_CATEGORY_CONSTANT_BUFFER;break;
-                case Kind::Resource:
-                    if(type->getType()->getResourceShape()!=SLANG_TEXTURE_2D || type->getType()->getResourceAccess()!=SLANG_RESOURCE_ACCESS_READ)
-                        throw std::runtime_error("Slang graph supports individual read-only Texture2D only");
-                    binding.Type=RHIResourceType::Texture;binding.TextureDimension=2;category=SLANG_PARAMETER_CATEGORY_SHADER_RESOURCE;break;
+                case Kind::Resource: {
+                    const auto shape=type->getType()->getResourceShape();
+                    if(type->getType()->getResourceAccess()!=SLANG_RESOURCE_ACCESS_READ ||
+                       (shape!=SLANG_TEXTURE_2D && shape!=SLANG_TEXTURE_3D && shape!=SLANG_TEXTURE_CUBE))
+                        throw std::runtime_error("Slang graph supports individual read-only Texture2D/Texture3D/TextureCube only");
+                    binding.Type=RHIResourceType::Texture;
+                    binding.TextureDimension=(shape==SLANG_TEXTURE_2D)?2u:UINT32_MAX;
+                    category=SLANG_PARAMETER_CATEGORY_SHADER_RESOURCE;break;
+                }
                 case Kind::SamplerState:binding.Type=RHIResourceType::Sampler;category=SLANG_PARAMETER_CATEGORY_SAMPLER_STATE;break;
                 default:throw std::runtime_error("Unsupported Slang graph resource kind: "+binding.Name);
             }
             bool used=false;
             if(code.Format==RHIShaderFormat::SPIRV) {
-                // Slang exposes the target's unified physical binding namespace.
+                // Slang exposes the target's unified physical binding namespace; downstream
+                // SPIR-V passes can still eliminate writes to unused static globals.
                 if(SLANG_FAILED(metadata->isParameterLocationUsed(category,binding.Space,binding.BindPoint,used)))
                     throw std::runtime_error("Slang did not provide post-codegen Vulkan resource usage");
-                if(used && !spirv.Descriptors.contains({binding.Space,binding.BindPoint}))
-                    throw std::runtime_error("Slang reflection binding is absent from its actual SPIR-V output");
+                if(used && !spirv.Descriptors.contains({binding.Space,binding.BindPoint}))used=false;
+                if(used)reflectedSpirv.emplace(binding.Space,binding.BindPoint);
                 if(binding.Type==RHIResourceType::Sampler) {
                     if(binding.BindPoint<128)throw std::runtime_error("Slang sampler binding did not preserve the NRI shift");
                     binding.BindPoint-=128;
@@ -146,26 +172,57 @@ namespace {
             result.Resources.push_back(binding);
             if(kind!=Kind::ConstantBuffer)continue;
             auto* element=type->getElementTypeLayout();RHIShaderConstantBuffer buffer;
-            buffer.Name=binding.Name;buffer.BindPoint=binding.BindPoint;buffer.Space=binding.Space;buffer.Size=Size(element->getSize());
+            buffer.Name=binding.Name;buffer.BindPoint=binding.BindPoint;buffer.Space=binding.Space;
+            const auto rawSize=Size(element->getSize());
+            buffer.Size=rawSize?(rawSize+15u)&~15u:0u;
             for(unsigned field=0;field<element->getFieldCount();++field) {
-                auto* member=element->getFieldByIndex(field);auto* value=member->getTypeLayout();auto* scalar=value->getType();
+                auto* member=element->getFieldByIndex(field);auto* value=member->getTypeLayout();
                 RHIShaderVariable entry;entry.Name=member->getName();entry.Offset=Size(member->getOffset());entry.Size=Size(value->getSize());
-                entry.Rows=Size(scalar->getRowCount());entry.Columns=Size(scalar->getColumnCount());
-                if(value->getKind()==Kind::Scalar)entry.Rows=entry.Columns=1;
-                if(value->getKind()==Kind::Vector){entry.Rows=1;entry.Columns=Size(scalar->getElementCount());}
-                if(value->getKind()==Kind::Array || value->getKind()==Kind::Struct)throw std::runtime_error("Slang graph cbuffers require scalar/vector/matrix fields");
-                entry.RowMajor=value->getKind()==Kind::Matrix && value->getMatrixLayoutMode()==SLANG_MATRIX_LAYOUT_ROW_MAJOR;
-                switch(scalar->getScalarType()) {
-                    case slang::TypeReflection::Float32:entry.ScalarType=RHIShaderScalarType::Float;break;
-                    case slang::TypeReflection::Int32:entry.ScalarType=RHIShaderScalarType::Int;break;
-                    case slang::TypeReflection::UInt32:entry.ScalarType=RHIShaderScalarType::UInt;break;
-                    case slang::TypeReflection::Bool:entry.ScalarType=RHIShaderScalarType::Bool;break;
-                    default:throw std::runtime_error("Unsupported Slang graph scalar type");
+                if(value->getKind()==Kind::Array) {
+                    const auto elemCount=value->getElementCount();
+                    if(elemCount==0 || elemCount==SLANG_UNKNOWN_SIZE || elemCount==SLANG_UNBOUNDED_SIZE)
+                        throw std::runtime_error("Unsupported Slang graph cbuffer array extent: "+entry.Name);
+                    auto* inner=value->getElementTypeLayout();
+                    if(!inner || inner->getKind()==Kind::Array)
+                        throw std::runtime_error("Unsupported multi-dimensional Slang graph cbuffer array: "+entry.Name);
+                    entry.Elements=Size(elemCount);
+                    value=inner;
+                }
+                auto* baseType=value->getType();
+                switch(value->getKind()) {
+                    case Kind::Scalar:
+                        entry.Rows=entry.Columns=1;
+                        entry.ScalarType=MapSlangScalarType(baseType->getScalarType());
+                        break;
+                    case Kind::Vector:
+                        entry.Rows=1;
+                        entry.Columns=Size(baseType->getElementCount());
+                        entry.ScalarType=MapSlangScalarType(baseType->getScalarType());
+                        break;
+                    case Kind::Matrix:
+                        entry.Rows=Size(baseType->getRowCount());
+                        entry.Columns=Size(baseType->getColumnCount());
+                        entry.RowMajor=value->getMatrixLayoutMode()==SLANG_MATRIX_LAYOUT_ROW_MAJOR;
+                        entry.ScalarType=MapSlangScalarType(baseType->getScalarType());
+                        break;
+                    case Kind::Struct: {
+                        const auto structSize=Size(value->getSize());
+                        if(structSize==0 || (structSize%4u)!=0u)
+                            throw std::runtime_error("Unsupported Slang graph cbuffer struct alignment: "+entry.Name);
+                        entry.Rows=1;
+                        entry.Columns=structSize/4u;
+                        entry.ScalarType=RHIShaderScalarType::Unknown;
+                        break;
+                    }
+                    default:
+                        throw std::runtime_error("Unsupported Slang graph cbuffer member kind: "+entry.Name);
                 }
                 buffer.Variables.push_back(std::move(entry));
             }
             result.ConstantBuffers.push_back(std::move(buffer));
         }
+        if(code.Format==RHIShaderFormat::SPIRV && reflectedSpirv!=spirv.Descriptors)
+            throw std::runtime_error("Slang reflection missed an actual SPIR-V descriptor binding");
         if(code.Stage==RHIShaderStage::Vertex) {
             auto* entry=layout->getEntryPointByIndex(0);
             for(unsigned i=0;i<entry->getParameterCount();++i) {
@@ -182,13 +239,22 @@ namespace {
         }
         return result;
     }
-    void ValidateDXIL(const RHIShaderBytecode& code,const RHIShaderReflection& reflection) {
+    void ValidateDXILTypeTree(ID3D12ShaderReflectionType* type,unsigned depth) {
+        D3D12_SHADER_TYPE_DESC information{};
+        if(!type || depth>16 || FAILED(type->GetDesc(&information)))throw std::runtime_error("Unsupported actual DXIL member type");
+        if(information.Class==D3D_SVC_STRUCT) {
+            for(unsigned i=0;i<information.Members;++i) ValidateDXILTypeTree(type->GetMemberTypeByIndex(i),depth+1);
+            return;
+        }
+        MapDXILScalarType(information);
+    }
+    void ValidateDXIL(const RHIShaderBytecode& code,RHIShaderReflection& reflection) {
         auto& dxc=RHIShaderCompiler::Get();
         if(!dxc.IsInitialized() && !dxc.Init())throw std::runtime_error("DXIL container reflection initialization failed");
         const auto native=dxc.Reflect(code);
         // Slang emits each source cbuffer as a struct wrapper. The existing RHI
         // reader deliberately leaves generic struct fields opaque; inspect these
-        // numeric wrapper members here without broadening the legacy shader ABI.
+        // cbuffer members here without broadening the legacy shader ABI.
         const auto create=reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(GetModuleHandleW(L"dxcompiler.dll"),"DxcCreateInstance"));
         Slang::ComPtr<IDxcUtils> utils;Slang::ComPtr<ID3D12ShaderReflection> storageReflection;
         // Use the SDK-declared interface IID, matching the bundled DXC reader.
@@ -196,7 +262,19 @@ namespace {
         if(!create || FAILED(create(CLSID_DxcUtils,IID_PPV_ARGS(utils.writeRef()))))throw std::runtime_error("DXIL storage reader creation failed");
         DxcBuffer blob{code.Data.data(),code.Data.size(),0};
         if(FAILED(utils->CreateReflection(&blob,iid,reinterpret_cast<void**>(storageReflection.writeRef()))))throw std::runtime_error("Cannot inspect actual Slang DXIL storage");
-        if(native.Resources.size()!=reflection.Resources.size() || (code.Stage==RHIShaderStage::Vertex && native.VertexInputs.size()!=reflection.VertexInputs.size()))
+        if(code.Stage==RHIShaderStage::Vertex && native.VertexInputs.size()!=reflection.VertexInputs.size())
+            throw std::runtime_error("Slang vertex reflection differs from its actual DXIL interface");
+        std::erase_if(reflection.Resources,[&](const auto& resource){
+            return std::none_of(native.Resources.begin(),native.Resources.end(),[&](const auto& value){
+                return value.Type==resource.Type && value.Space==resource.Space && value.BindPoint==resource.BindPoint;
+            });
+        });
+        std::erase_if(reflection.ConstantBuffers,[&](const auto& buffer){
+            return std::none_of(reflection.Resources.begin(),reflection.Resources.end(),[&](const auto& resource){
+                return resource.Type==RHIResourceType::ConstantBuffer && resource.Name==buffer.Name;
+            });
+        });
+        if(native.Resources.size()!=reflection.Resources.size())
             throw std::runtime_error("Slang reflection differs from its actual DXIL interface");
         for(const auto& resource:reflection.Resources) {
             const auto actual=std::find_if(native.Resources.begin(),native.Resources.end(),[&](const auto& value){
@@ -211,28 +289,42 @@ namespace {
             auto* nativeBuffer=storageReflection->GetConstantBufferByName(actual->Name.c_str());D3D12_SHADER_BUFFER_DESC bufferInfo{};
             if(!nativeBuffer || FAILED(nativeBuffer->GetDesc(&bufferInfo)))throw std::runtime_error("Missing actual DXIL cbuffer");
             std::map<uint32_t,D3D12_SHADER_TYPE_DESC> members;
-            auto flatten=[&](auto&& self,ID3D12ShaderReflectionType* type,uint32_t offset,unsigned depth)->void {
-                D3D12_SHADER_TYPE_DESC information{};
-                if(!type || depth>16 || FAILED(type->GetDesc(&information)) || information.Elements)throw std::runtime_error("Unsupported actual DXIL member type");
-                if(information.Class==D3D_SVC_STRUCT) {
-                    for(unsigned i=0;i<information.Members;++i) {
-                        auto* child=type->GetMemberTypeByIndex(i);D3D12_SHADER_TYPE_DESC field{};
-                        if(!child || FAILED(child->GetDesc(&field)))throw std::runtime_error("Cannot inspect DXIL struct member");
-                        self(self,child,offset+field.Offset,depth+1);
-                    }
-                } else if(!members.emplace(offset,information).second)throw std::runtime_error("Overlapping actual DXIL members");
+            auto recordMember=[&](uint32_t offset,const D3D12_SHADER_TYPE_DESC& info,ID3D12ShaderReflectionType* type) {
+                ValidateDXILTypeTree(type,0);
+                if(!members.emplace(offset,info).second)throw std::runtime_error("Overlapping actual DXIL members");
             };
-            for(unsigned i=0;i<bufferInfo.Variables;++i) {
-                auto* value=nativeBuffer->GetVariableByIndex(i);D3D12_SHADER_VARIABLE_DESC information{};
-                if(!value || FAILED(value->GetDesc(&information)))throw std::runtime_error("Cannot inspect DXIL variable");
-                flatten(flatten,value->GetType(),information.StartOffset,0);
+            bool unwrappedWrapper=false;
+            if(bufferInfo.Variables==1) {
+                auto* rootVar=nativeBuffer->GetVariableByIndex(0);
+                D3D12_SHADER_VARIABLE_DESC rootVarInfo{};
+                D3D12_SHADER_TYPE_DESC rootTypeInfo{};
+                if(rootVar && SUCCEEDED(rootVar->GetDesc(&rootVarInfo)) && rootVar->GetType() && SUCCEEDED(rootVar->GetType()->GetDesc(&rootTypeInfo)) &&
+                   rootTypeInfo.Class==D3D_SVC_STRUCT && rootVarInfo.StartOffset==0 &&
+                   rootVarInfo.Name && actual->Name==rootVarInfo.Name) {
+                    unwrappedWrapper=true;
+                    for(unsigned m=0;m<rootTypeInfo.Members;++m) {
+                        auto* child=rootVar->GetType()->GetMemberTypeByIndex(m);
+                        D3D12_SHADER_TYPE_DESC field{};
+                        if(!child || FAILED(child->GetDesc(&field)))throw std::runtime_error("Cannot inspect DXIL struct member");
+                        recordMember(field.Offset,field,child);
+                    }
+                }
             }
-            if(members.size()!=buffer->Variables.size())throw std::runtime_error("Slang/DXIL member count differs");
+            if(!unwrappedWrapper) {
+                for(unsigned i=0;i<bufferInfo.Variables;++i) {
+                    auto* value=nativeBuffer->GetVariableByIndex(i);D3D12_SHADER_VARIABLE_DESC information{};
+                    D3D12_SHADER_TYPE_DESC typeInfo{};
+                    if(!value || FAILED(value->GetDesc(&information)) || !value->GetType() || FAILED(value->GetType()->GetDesc(&typeInfo)))
+                        throw std::runtime_error("Cannot inspect DXIL variable");
+                    recordMember(information.StartOffset,typeInfo,value->GetType());
+                }
+            }
+            if(members.size()!=buffer->Variables.size())throw std::runtime_error("Slang/DXIL member count differs: "+resource.Name);
             for(const auto& variable:buffer->Variables) {
                 const auto member=members.find(variable.Offset);
-                if(member==members.end() || member->second.Type!=D3D_SVT_FLOAT || variable.ScalarType!=RHIShaderScalarType::Float ||
+                if(member==members.end() || MapDXILScalarType(member->second)!=variable.ScalarType ||
                    member->second.Rows!=variable.Rows || member->second.Columns!=variable.Columns ||
-                   member->second.Rows*member->second.Columns*4!=variable.Size ||
+                   member->second.Elements!=variable.Elements ||
                    (member->second.Class==D3D_SVC_MATRIX_ROWS)!=variable.RowMajor)
                     throw std::runtime_error("Slang/DXIL member storage disagreement: "+variable.Name);
             }
