@@ -1,4 +1,5 @@
 #include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
 #include <algorithm>
@@ -675,6 +676,141 @@ namespace {
         CHECK(Key(edited) != ir.SemanticKey);
         return true;
     }
+
+    bool SessionHistoryAndPersistence() {
+        MaterialGraphSession session;
+        CHECK(!session.IsDirty());
+        CHECK(!session.CanSave());
+        CHECK(!session.CanUndo() && !session.CanRedo());
+        CHECK(session.WorkingRevision() == 0 && session.SavedRevision() == 0);
+        CHECK(session.Document().Nodes.size() == 1 && session.Document().Nodes[0].Type == "PBRMasterOutput");
+
+        const auto initialSemantic = Key(session.Document());
+
+        // Polymorphic Add + Constant + ParameterRef + connection adaptation.
+        CHECK(session.AddParameter("Tint", MaterialValue{MaterialValueType::Float3, {0.2f, 0.4f, 0.8f}}));
+        const uint64_t tintID = session.AddNode("ParameterRef", {100.0f, 50.0f}, std::nullopt, {},
+                                                {{"parameter", std::string("Tint"), {}}});
+        CHECK(tintID != 0);
+        const uint64_t addID = session.AddNode("Add", {300.0f, 50.0f});
+        CHECK(addID != 0);
+        CHECK(session.ConnectPins({tintID, "value"}, {addID, "a"}));
+        CHECK(session.ConnectPins({addID, "result"}, {1, "BaseColor"}));
+
+        const auto* adaptedAdd = session.FindNode(addID);
+        CHECK(adaptedAdd && adaptedAdd->Outputs[0].Type == MaterialValueType::Float3);
+        const auto postWireSemantic = Key(session.Document());
+        CHECK(postWireSemantic != initialSemantic);
+
+        // Drag coalescing: multiple position updates collapse into one undo step and preserve SemanticKey.
+        const auto undoBeforeDrag = session.History().UndoCount();
+        const auto revBeforeDrag = session.WorkingRevision();
+        session.BeginDrag("Move Chain");
+        CHECK(session.SetNodePosition(tintID, {120.0f, 80.0f}));
+        CHECK(session.SetNodePosition(addID, {340.0f, 80.0f}));
+        CHECK(session.SetNodePosition(tintID, {160.0f, 110.0f}));
+        CHECK(session.History().UndoCount() == undoBeforeDrag);
+        CHECK(session.CommitDrag());
+        CHECK(session.History().UndoCount() == undoBeforeDrag + 1);
+        CHECK(session.WorkingRevision() > revBeforeDrag);
+        CHECK(Key(session.Document()) == postWireSemantic);
+
+        // Cancelled drag reverts position cleanly with no undo entry.
+        session.BeginDrag("Cancelled Move");
+        CHECK(session.SetNodePosition(tintID, {999.0f, 999.0f}));
+        CHECK(session.CancelTransaction());
+        CHECK(session.FindNode(tintID)->EditorPosition[0] == 160.0f);
+        CHECK(session.History().UndoCount() == undoBeforeDrag + 1);
+
+        // Cycle, incompatible type, and deleting surface output fail cleanly without mutating working state.
+        MaterialGraphDiagnostic diag;
+        const auto revBeforeInvalid = session.WorkingRevision();
+        const auto historyBeforeInvalid = session.History().UndoCount();
+        CHECK(!session.ConnectPins({addID, "result"}, {addID, "b"}, true, &diag) && diag.Code == "MG_CYCLE");
+        const uint64_t uvID = session.AddNode("InputUV", {100.0f, 200.0f});
+        CHECK(uvID != 0);
+        CHECK(!session.ConnectPins({uvID, "uv"}, {1, "Roughness"}, true, &diag) && !diag.Code.empty());
+        const uint64_t masterID = 1;
+        CHECK(!session.RemoveNodes(std::span{&masterID, 1}, &diag) && diag.Code == "MG_OUTPUT");
+        CHECK(session.WorkingRevision() == revBeforeInvalid + 1); // only uvID AddNode succeeded
+
+        // Undo drags back, redo restores, then branching clears stale redo.
+        CHECK(session.Undo()); // removes InputUV
+        CHECK(session.WorkingRevision() == revBeforeInvalid);
+        CHECK(!session.FindNode(uvID));
+        CHECK(session.Undo()); // undoes entire coalesced drag in one step
+        CHECK(session.FindNode(tintID)->EditorPosition[0] == 100.0f);
+        CHECK(session.Redo());
+        CHECK(session.FindNode(tintID)->EditorPosition[0] == 160.0f);
+        CHECK(session.SetPinDefault(addID, "b", MaterialValue{MaterialValueType::Float, {0.25f}}));
+        CHECK(!session.CanRedo());
+
+        // First SaveAs preserves freshly allocated document Identity and writes atomic # AxleFileIdentity.
+        const auto fileA = Workspace / "SessionGraphA.axleasset";
+        const uint64_t identityA = session.Document().Identity;
+        CHECK(session.SaveAs(fileA, &diag));
+        CHECK(!session.IsDirty() && session.CanSave());
+        CHECK(session.Document().Identity == identityA);
+        uint64_t diskIdentityA = 0;
+        CHECK(FileSystem::ReadFileIdentity(fileA, diskIdentityA) && diskIdentityA == identityA);
+        CHECK(MaterialGraphSession::InspectMaterialAssetFile(fileA) == MaterialAssetFormat::Graph);
+
+        // Flat Material asset inspection without calling Renderer/Material::Load.
+        const auto flatFile = Workspace / "FlatMat.axleasset";
+        CHECK(FileSystem::WriteTextFileAtomically(flatFile, "Material {\n    name: \"Flat\"\n    roughness: 0.5\n}\n"));
+        CHECK(MaterialGraphSession::InspectMaterialAssetFile(flatFile) == MaterialAssetFormat::Flat);
+        CHECK(MaterialGraphSession::InspectMaterialAssetSource("Mesh {\n}\n") == MaterialAssetFormat::Unknown);
+
+        // Undo after Save -> branching at same history depth must report dirty.
+        const auto savedPinDefault = session.FindNode(addID)->Inputs[1].Default->Components[0];
+        CHECK(session.Undo());
+        CHECK(session.IsDirty());
+        CHECK(session.SetPinDefault(addID, "b", MaterialValue{MaterialValueType::Float, {0.75f}}));
+        CHECK(session.IsDirty());
+        CHECK(!session.CanRedo());
+        CHECK(session.DiscardChanges());
+        CHECK(!session.IsDirty());
+        CHECK(session.FindNode(addID)->Inputs[1].Default->Components[0] == savedPinDefault);
+
+        // Atomic Save failure on locked / directory target preserves file and dirty flag.
+        CHECK(session.RenameParameter("Tint", "AlbedoTint"));
+        CHECK(session.IsDirty());
+        const auto dirTarget = Workspace / "LockedDir.axleasset";
+        std::filesystem::create_directories(dirTarget);
+        CHECK(!session.SaveAs(dirTarget, &diag) && diag.Code == "MG_IO");
+        CHECK(session.IsDirty() && session.FilePath() == fileA);
+#ifdef _WIN32
+        const std::string originalA = FileSystem::ReadTextFile(fileA);
+        HANDLE lock = CreateFileW(fileA.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        CHECK(lock != INVALID_HANDLE_VALUE);
+        const bool lockedSave = session.Save(&diag);
+        CloseHandle(lock);
+        CHECK(!lockedSave && session.IsDirty() && FileSystem::ReadTextFile(fileA) == originalA);
+#endif
+        CHECK(session.Save(&diag) && !session.IsDirty());
+
+        // SaveAs to a new file path rotates # AxleFileIdentity UUID and keeps undo/save consistent.
+        const auto fileB = Workspace / "SessionGraphB.axleasset";
+        CHECK(session.SaveAs(fileB, &diag));
+        const uint64_t identityB = session.Document().Identity;
+        CHECK(identityB != 0 && identityB != identityA);
+        uint64_t diskIdentityB = 0;
+        CHECK(FileSystem::ReadFileIdentity(fileB, diskIdentityB) && diskIdentityB == identityB);
+        CHECK(!session.IsDirty());
+        CHECK(session.SetNodePosition(tintID, {220.0f, 140.0f}));
+        CHECK(session.IsDirty());
+        CHECK(session.Undo());
+        CHECK(session.Document().Identity == identityB);
+        CHECK(session.Save(&diag)); // Must preserve identityB without conflict
+
+        // Reopen fileB cleanly in a fresh session.
+        MaterialGraphSession reopened;
+        CHECK(reopened.OpenDocument(fileB, &diag));
+        CHECK(!reopened.IsDirty() && reopened.Document().Identity == identityB);
+        CHECK(reopened.FindParameter("AlbedoTint") && !reopened.FindParameter("Tint"));
+        return true;
+    }
 }
 
 int main(int argc,char** argv) {
@@ -691,7 +827,8 @@ int main(int argc,char** argv) {
         {"canonical IR",CanonicalIR},{"numeric precision and locale",NumericRoundTrips},
         {"registered node extension",RegisteredNodeExtension},{"invalid node definitions",RegistryRejectsInvalidDefinitions},
         {"identity-safe persistence rollback",PersistenceAndRollback},{"packaged native load",PackagedLoad},
-        {"expanded authoring nodes",ExpandedAuthoringNodes}};
+        {"expanded authoring nodes",ExpandedAuthoringNodes},
+        {"session history and atomic persistence",SessionHistoryAndPersistence}};
     unsigned failures=0;
     for(const auto& [name,run]:cases) {
         try {if(run()) std::cout<<"PASS "<<name<<"\n";else {++failures;std::cerr<<"FAIL "<<name<<"\n";}}

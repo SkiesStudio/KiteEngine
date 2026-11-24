@@ -1,6 +1,7 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
 #include <Axle/MaterialGraphProgram.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/FileSystem.hpp>
@@ -219,6 +220,22 @@ namespace {
             MaterialGraphDiagnostic constErr;
             CHECK(!MaterialGraphProgram::Compile(badConst,RHIShaderFormat::DXIL,preserved,&constErr));
             CHECK(constErr.Code=="MG_PROPERTY"&&constErr.NodeID==3&&preserved.HLSL=="preserved");
+
+            // Layout-only drag transactions via MaterialGraphSession preserve ShaderKey & LayoutKey,
+            // while changing a Constant value updates ShaderKey.
+            MaterialGraphSession session;
+            CHECK(session.LoadDocument(expanded));
+            CompiledMaterialGraphProgram baselineProg, draggedProg, editedProg;
+            CHECK(Compile(session.Document(), RHIShaderFormat::DXIL, baselineProg));
+            session.BeginDrag("Move nodes");
+            CHECK(session.SetNodePosition(3, {420.0f, 180.0f}));
+            CHECK(session.SetNodePosition(4, {420.0f, 320.0f}));
+            CHECK(session.CommitDrag());
+            CHECK(Compile(session.Document(), RHIShaderFormat::DXIL, draggedProg));
+            CHECK(draggedProg.ShaderKey == baselineProg.ShaderKey && draggedProg.LayoutKey == baselineProg.LayoutKey);
+            CHECK(session.SetNodeProperty(4, "value", MaterialValue{MaterialValueType::Float, {0.42f}}));
+            CHECK(Compile(session.Document(), RHIShaderFormat::DXIL, editedProg));
+            CHECK(editedProg.ShaderKey != baselineProg.ShaderKey);
         }
         std::cout<<"PASS DXIL/SPIR-V compilation, metadata, determinism, hostile names, rollback, sampler rejection, splats, and expanded M16 nodes\n";
         CHECK(!RHIDevice::Get().IsInitialized());return true;
