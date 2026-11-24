@@ -168,6 +168,9 @@ namespace Axle {
                               std::string_view attributeName,
                               MaterialNodePropertyValue value,
                               MaterialGraphDiagnostic* error = nullptr);
+        bool SetNodeSignature(uint64_t nodeID,
+                              size_t signatureIndex,
+                              MaterialGraphDiagnostic* error = nullptr);
 
         bool ConnectPins(const MaterialGraphEndpoint& from,
                          const MaterialGraphEndpoint& to,
@@ -199,6 +202,12 @@ namespace Axle {
                                        const MaterialGraphEndpoint& from,
                                        const MaterialGraphEndpoint& to,
                                        MaterialGraphDiagnostic* error) const;
+        bool TryAdaptNodeForPin(MaterialGraphDocument& candidate,
+                                uint64_t nodeID,
+                                std::string_view pinName,
+                                MaterialValueType requiredType,
+                                MaterialGraphDiagnostic* error) const;
+        void ApplyNodeSignature(MaterialGraphNode& node, const MaterialNodeSignature& sig) const;
         uint64_t AllocateNodeID(const MaterialGraphDocument& document) const;
         bool PathsEquivalent(const std::filesystem::path& a, const std::filesystem::path& b) const;
 

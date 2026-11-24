@@ -456,11 +456,262 @@ namespace {
         return GetRHIValidationErrorCount() == 0;
     }
 
+    bool WriteSolidTGA(const std::filesystem::path& path, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream stream(path, std::ios::binary);
+        if (!stream.is_open()) return false;
+        uint8_t header[18]{};
+        header[2] = 2;
+        header[12] = 2;
+        header[14] = 2;
+        header[16] = 32;
+        header[17] = 0x28;
+        stream.write(reinterpret_cast<const char*>(header), sizeof(header));
+        const uint8_t bgra[4] = {b, g, r, a};
+        for (int i = 0; i < 4; ++i) stream.write(reinterpret_cast<const char*>(bgra), 4);
+        return stream.good();
+    }
+
+    double MeanAbsDiff(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        if (a.size() != b.size() || a.empty()) return 0.0;
+        uint64_t total = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            total += static_cast<uint64_t>(std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
+        }
+        return static_cast<double>(total) / static_cast<double>(a.size());
+    }
+
+    bool RunMatD1ClearcoatAnisotropyParity(RHIType backend, const std::filesystem::path& workspace) {
+        ImGuiHeadlessContext ui;
+        CHECK(InitStrictDevice(backend));
+        RHIMeshRegistry::Get().Init();
+        CHECK(RenderService::Get().Init());
+        ScopedGpuRuntimeShutdown runtimeGuard;
+
+        constexpr uint32_t W = 128, H = 128;
+        const auto coatPath = workspace / "materials" / "M_CoatPaintD1.axleasset";
+        const auto metalPath = workspace / "materials" / "M_BrushedMetalD1.axleasset";
+        const auto ormPath = workspace / "textures" / "brushed_orm_d1.tga";
+        const auto flowPath = workspace / "textures" / "brushed_flow_d1.tga";
+        std::filesystem::create_directories(coatPath.parent_path());
+        CHECK(WriteSolidTGA(ormPath, 217, 56, 255, 255));
+        CHECK(WriteSolidTGA(flowPath, 255, 255, 0, 217));
+
+        std::string relCoatPath, relMetalPath;
+        CHECK(FileSystem::MakeAssetReference(coatPath, relCoatPath));
+        CHECK(FileSystem::MakeAssetReference(metalPath, relMetalPath));
+
+        auto buildScene = [&]() {
+            auto scene = std::make_shared<Scene>();
+            Entity ent = scene->CreateEntity("ParitySphere");
+            ent.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
+            ent.GetComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
+            ent.AddComponent<MaterialComponent>();
+
+            Entity fillLight = scene->CreateEntity("ParityFillLight");
+            auto& flc = fillLight.AddComponent<DirectionalLightComponent>();
+            flc.Azimuth = 0.0f;
+            flc.Elevation = -90.0f;
+            flc.Color = glm::vec3(0.7f);
+            flc.Intensity = 1.0f;
+            flc.AmbientIntensity = 0.65f;
+            flc.CastShadows = false;
+
+            Entity keyLight = scene->CreateEntity("ParityKeyLight");
+            auto& dlc = keyLight.AddComponent<DirectionalLightComponent>();
+            dlc.Azimuth = 45.0f;
+            dlc.Elevation = 35.264f;
+            dlc.Color = glm::vec3(1.0f);
+            dlc.Intensity = 1.0f;
+            dlc.AmbientIntensity = 0.65f;
+            dlc.CastShadows = false;
+            return std::pair{scene, ent};
+        };
+
+        auto syncEntityTransform = [](Entity ent, const glm::mat4& obj) {
+            auto& tc = ent.GetComponent<TransformComponent>();
+            tc.Translation = glm::vec3(obj[3]);
+            const glm::vec3 sx(glm::length(glm::vec3(obj[0])),
+                               glm::length(glm::vec3(obj[1])),
+                               glm::length(glm::vec3(obj[2])));
+            tc.Scale = sx;
+            const glm::mat3 rot(glm::vec3(obj[0]) / sx.x, glm::vec3(obj[1]) / sx.y, glm::vec3(obj[2]) / sx.z);
+            tc.Rotation = glm::normalize(glm::quat_cast(rot));
+        };
+
+        auto renderSceneView = [&](Scene& scene, MaterialGraphStudioPanel& panel, const char* name) {
+            SceneRenderSettings settings = panel.GetEffectivePreviewRenderSettings();
+            ViewRequest req;
+            req.Kind = RenderViewKind::Main;
+            req.Width = W;
+            req.Height = H;
+            req.Camera = panel.BuildPreviewCamera(1.0f);
+            req.CameraCut = true;
+            req.Settings = settings;
+            req.Name = name;
+            const auto res = RenderService::Get().RenderView(scene, req);
+            if (!res.Success) {
+                std::cerr << name << " failed: " << res.ErrorMessage << "\n";
+                return std::vector<uint8_t>{};
+            }
+            return ReadTextureRGBA8(RenderService::Get().GetDefaultMainColorTarget(), W, H);
+        };
+
+        // 1) Fixture A: Coated paint roughness sweep (Clearcoat=1.0, ClearcoatRoughness=0.05 vs 0.55)
+        auto coatDoc = MaterialGraph::Create("CoatPaintD1");
+        coatDoc.CullMode = "Back";
+        CHECK(MaterialGraph::Save(coatPath, coatDoc));
+
+        {
+            MaterialGraphStudioPanel panel;
+            panel.UseActiveDeviceTarget();
+            panel.SetAutoCompile(false);
+            panel.SetPreviewSize(W, H);
+            panel.SetPreviewMeshType(PreviewMeshType::Sphere);
+            panel.SetPreviewEnvironmentMode(PreviewEnvironmentMode::Studio);
+
+            std::string openErr;
+            CHECK(panel.OpenDocument(coatPath, &openErr));
+            // Connect BaseColor/Roughness/Metallic constants and promote PBRMasterOutput via Clearcoat defaults
+            const uint64_t albedoId = panel.Session().AddNode("Constant", {180.0f, 120.0f});
+            CHECK(panel.Session().SetNodeProperty(albedoId, "value", MaterialValue{MaterialValueType::Float3, {0.65f, 0.06f, 0.08f}}));
+            CHECK(panel.Session().ConnectPins({albedoId, "value"}, {1, "BaseColor"}));
+            CHECK(panel.Session().SetPinDefault(1, "Roughness", MaterialValue{MaterialValueType::Float, {0.45f}}));
+            CHECK(panel.Session().SetPinDefault(1, "Metallic", MaterialValue{MaterialValueType::Float, {0.0f}}));
+            CHECK(panel.Session().SetPinDefault(1, "Clearcoat", MaterialValue{MaterialValueType::Float, {1.0f}}));
+            CHECK(panel.Session().SetPinDefault(1, "ClearcoatRoughness", MaterialValue{MaterialValueType::Float, {0.05f}}));
+            CHECK(panel.SaveDocument());
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.Diagnostics().empty());
+            CHECK(panel.ActivePreviewGeneration() != nullptr);
+            CHECK(panel.RenderPreviewToTarget());
+            const auto previewCoatGloss = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+
+            auto [graphScene, graphEnt] = buildScene();
+            syncEntityTransform(graphEnt, panel.GetPreviewObjectTransform());
+            auto& graphMat = graphEnt.GetComponent<MaterialComponent>();
+            graphMat.SetMaterialGraphAsset(UUID(coatDoc.Identity), relCoatPath);
+            graphMat.CullMode = CullMode::Back;
+            const auto sceneGraphCoatGloss = renderSceneView(*graphScene, panel, "D1_GraphCoatGloss");
+            CHECK(PixelsMatchWithinTolerance(previewCoatGloss, sceneGraphCoatGloss));
+
+            auto [refScene, refEnt] = buildScene();
+            syncEntityTransform(refEnt, panel.GetPreviewObjectTransform());
+            auto& refMat = refEnt.GetComponent<MaterialComponent>();
+            refMat.AlbedoColor = glm::vec4(0.65f, 0.06f, 0.08f, 1.0f);
+            refMat.Roughness = 0.45f;
+            refMat.Metallic = 0.0f;
+            refMat.ClearcoatStrength = 1.0f;
+            refMat.ClearcoatRoughness = 0.05f;
+            refMat.CullMode = CullMode::Back;
+            const auto sceneRefCoatGloss = renderSceneView(*refScene, panel, "D1_RefCoatGloss");
+            CHECK(PixelsMatchWithinTolerance(sceneGraphCoatGloss, sceneRefCoatGloss));
+
+            // Sweep ClearcoatRoughness -> 0.55 and confirm both clearcoat roughness response and ForwardPBR parity
+            CHECK(panel.Session().SetPinDefault(1, "ClearcoatRoughness", MaterialValue{MaterialValueType::Float, {0.55f}}));
+            CHECK(panel.SaveDocument());
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.RenderPreviewToTarget());
+            const auto previewCoatRough = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+            CHECK(MeanAbsDiff(previewCoatGloss, previewCoatRough) > 0.2);
+
+            const auto sceneGraphCoatRough = renderSceneView(*graphScene, panel, "D1_GraphCoatRough");
+            CHECK(PixelsMatchWithinTolerance(previewCoatRough, sceneGraphCoatRough));
+            refMat.ClearcoatRoughness = 0.55f;
+            const auto sceneRefCoatRough = renderSceneView(*refScene, panel, "D1_RefCoatRough");
+            CHECK(PixelsMatchWithinTolerance(sceneGraphCoatRough, sceneRefCoatRough));
+
+            // 2) Fixture B: Brushed metal with Packed ORM & Flow/Anisotropy Split + rotation change
+            auto metalDoc = MaterialGraph::Create("BrushedMetalD1");
+            metalDoc.CullMode = "Back";
+            CHECK(MaterialGraph::Save(metalPath, metalDoc));
+            CHECK(panel.OpenDocument(metalPath, &openErr));
+
+            CHECK(panel.Session().SetNodeSignature(1, 2)); // Coat & Anisotropy profile
+            const uint64_t metalAlbedo = panel.Session().AddNode("Constant", {160.0f, 80.0f});
+            CHECK(panel.Session().SetNodeProperty(metalAlbedo, "value", MaterialValue{MaterialValueType::Float3, {0.82f, 0.84f, 0.88f}}));
+            CHECK(panel.Session().ConnectPins({metalAlbedo, "value"}, {1, "BaseColor"}));
+
+            const uint64_t uvNode = panel.Session().AddNode("InputUV", {40.0f, 220.0f});
+            const uint64_t ormSample = panel.Session().AddNode("SampleTexture2D", {180.0f, 180.0f});
+            CHECK(panel.Session().SetNodeProperty(ormSample, "texturePath", std::string("textures/brushed_orm_d1.tga")));
+            CHECK(panel.Session().SetNodeProperty(ormSample, "colorSpace", std::string("Linear")));
+            const uint64_t ormSplit = panel.Session().AddNode("Split", {360.0f, 180.0f});
+            CHECK(panel.Session().ConnectPins({uvNode, "uv"}, {ormSample, "uv"}));
+            CHECK(panel.Session().ConnectPins({ormSample, "rgba"}, {ormSplit, "in"}));
+            CHECK(panel.Session().ConnectPins({ormSplit, "r"}, {1, "AO"}));
+            CHECK(panel.Session().ConnectPins({ormSplit, "g"}, {1, "Roughness"}));
+            CHECK(panel.Session().ConnectPins({ormSplit, "b"}, {1, "Metallic"}));
+
+            const uint64_t flowSample = panel.Session().AddNode("SampleTexture2D", {180.0f, 340.0f});
+            CHECK(panel.Session().SetNodeProperty(flowSample, "texturePath", std::string("textures/brushed_flow_d1.tga")));
+            CHECK(panel.Session().SetNodeProperty(flowSample, "colorSpace", std::string("Linear")));
+            const uint64_t flowSplit = panel.Session().AddNode("Split", {360.0f, 340.0f});
+            CHECK(panel.Session().ConnectPins({uvNode, "uv"}, {flowSample, "uv"}));
+            CHECK(panel.Session().ConnectPins({flowSample, "rgba"}, {flowSplit, "in"}));
+            CHECK(panel.Session().ConnectPins({flowSplit, "a"}, {1, "Anisotropy"}));
+            CHECK(panel.Session().SetPinDefault(1, "AnisotropyRotation", MaterialValue{MaterialValueType::Float, {0.125f}}));
+            CHECK(panel.SaveDocument());
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            if (!panel.Diagnostics().empty()) {
+                for (const auto& d : panel.Diagnostics()) {
+                    std::cerr << "D1 Metal diag [" << d.Stage << "] " << d.Code << ": " << d.Message << "\n";
+                }
+            }
+            CHECK(panel.Diagnostics().empty());
+            CHECK(panel.ActivePreviewGeneration() != nullptr);
+            CHECK(panel.RenderPreviewToTarget());
+            const auto previewMetal45 = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+
+            graphMat.SetMaterialGraphAsset(UUID(metalDoc.Identity), relMetalPath);
+            graphMat.CullMode = CullMode::Back;
+            const auto sceneGraphMetal45 = renderSceneView(*graphScene, panel, "D1_GraphMetal45");
+            CHECK(PixelsMatchWithinTolerance(previewMetal45, sceneGraphMetal45));
+
+            refMat = MaterialComponent{};
+            refMat.AlbedoColor = glm::vec4(0.82f, 0.84f, 0.88f, 1.0f);
+            refMat.TextureMode = TextureMode::PackedORM;
+            refMat.ORMPath = "textures/brushed_orm_d1.tga";
+            refMat.UseORMMap = true;
+            refMat.Roughness = 1.0f;
+            refMat.Metallic = 1.0f;
+            refMat.AOStrength = 1.0f;
+            refMat.AnisotropyStrength = 1.0f;
+            refMat.AnisotropyFlowPath = "textures/brushed_flow_d1.tga";
+            refMat.UseAnisotropyFlowMap = true;
+            refMat.AnisotropyRotation = 0.0f;
+            refMat.CullMode = CullMode::Back;
+            const auto sceneRefMetal45 = renderSceneView(*refScene, panel, "D1_RefMetal45");
+            CHECK(PixelsMatchWithinTolerance(sceneGraphMetal45, sceneRefMetal45));
+
+            // Rotating AnisotropyRotation alters highlight orientation cleanly
+            CHECK(panel.Session().SetPinDefault(1, "AnisotropyRotation", MaterialValue{MaterialValueType::Float, {0.375f}}));
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.RenderPreviewToTarget());
+            const auto previewMetal135 = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+            CHECK(MeanAbsDiff(previewMetal45, previewMetal135) > 0.1);
+
+            panel.Shutdown();
+        }
+
+        runtimeGuard.Active = false;
+        RenderService::Get().Shutdown();
+        RHIMeshRegistry::Get().Shutdown();
+        RHIPipelineCache::Get().Clear();
+        RHIMaterial::ReleaseDefaultTextures();
+        CHECK(RHIDevice::Get().Shutdown());
+        return GetRHIValidationErrorCount() == 0;
+    }
+
 }
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "Usage: AxleMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2]\n";
+        std::cerr << "Usage: AxleMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2|mat-d1]\n";
         return 2;
     }
     Axle::Tests::InitializeWorkspace();
@@ -487,6 +738,10 @@ int main(int argc, char** argv) {
         if (ok && (mode == "all" || mode == "mat-c2")) {
             ok = RunMatC2PreviewParity(backend, workspace);
             std::cout << (ok ? "PASS " : "FAIL ") << "MAT-C2 GPU Studio 3D Preview & Scene parity (" << backendArg << ")\n";
+        }
+        if (ok && (mode == "all" || mode == "mat-d1")) {
+            ok = RunMatD1ClearcoatAnisotropyParity(backend, workspace);
+            std::cout << (ok ? "PASS " : "FAIL ") << "MAT-D1 GPU Clearcoat & Anisotropy parity (" << backendArg << ")\n";
         }
     } catch (const std::exception& ex) {
         std::cerr << "FAIL exception: " << ex.what() << "\n";

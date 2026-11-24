@@ -126,6 +126,7 @@ namespace {
             if (node.ID == ir.OutputNode) {
                 const std::vector<std::string> requiredFields{"BaseColor", "Metallic", "Roughness", "Normal", "Emission", "AO"};
                 const std::vector<std::string> optionalFields{
+                    "Clearcoat", "ClearcoatRoughness", "Anisotropy", "AnisotropyRotation",
                     "SheenColor", "SheenRoughness", "SubsurfaceColor", "SubsurfaceRadius",
                     "AbsorptionColor", "IOR", "Dispersion"
                 };
@@ -154,12 +155,20 @@ namespace {
                         function << "    surface." << field << " = " << expression->second << ";\n";
                     }
                 }
-                if (emission.Surface.contains("SheenColor") || emission.Surface.contains("SheenRoughness") ||
-                    emission.Surface.contains("SubsurfaceColor") || emission.Surface.contains("SubsurfaceRadius") ||
-                    emission.Surface.contains("AbsorptionColor") || emission.Surface.contains("Dispersion")) {
+                if (emission.Surface.contains("SheenColor") || emission.Surface.contains("SheenRoughness")) {
                     function << "    if (surface.SheenRoughness >= 0.0 && any(surface.SheenColor > 0.0)) surface.FeatureFlags |= 1u;\n";
+                }
+                if (emission.Surface.contains("SubsurfaceColor") || emission.Surface.contains("SubsurfaceRadius")) {
                     function << "    if (surface.SubsurfaceRadius > 0.0 && any(surface.SubsurfaceColor > 0.0)) surface.FeatureFlags |= 2u;\n";
+                }
+                if (emission.Surface.contains("AbsorptionColor") || emission.Surface.contains("Dispersion")) {
                     function << "    if (any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0) surface.FeatureFlags |= 4u;\n";
+                }
+                if (emission.Surface.contains("Clearcoat") || emission.Surface.contains("ClearcoatRoughness")) {
+                    function << "    if (surface.Clearcoat > 0.0) surface.FeatureFlags |= 8u;\n";
+                }
+                if (emission.Surface.contains("Anisotropy") || emission.Surface.contains("AnisotropyRotation")) {
+                    function << "    if (abs(surface.Anisotropy) > 0.0) surface.FeatureFlags |= 16u;\n";
                 }
                 // Explicit opaque surface diagnostics when optical transmission/dispersion pins are authored (M15-U9-07.2).
                 auto isNonDefaultPin = [&](std::string_view pinName, float expectedScalar = 0.0f) {

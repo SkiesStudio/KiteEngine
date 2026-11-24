@@ -141,17 +141,47 @@ namespace {
 
     void RegisterSurface(MaterialNodeRegistry& registry) {
         MaterialNodeDefinition surface; surface.Type = "PBRMasterOutput"; surface.Role = MaterialNodeRole::SurfaceOutput;
-        auto normal = Input("Normal", Type::Float3, 0); normal.Default->Components = {0,0,1};
-        auto normalAdv = Input("Normal", Type::Float3, 0); normalAdv.Default->Components = {0,0,1};
+        auto makeCoreInputs = []() {
+            auto normal = Input("Normal", Type::Float3, 0); normal.Default->Components = {0,0,1};
+            return std::vector<MaterialNodePinDefinition>{
+                Input("BaseColor", Type::Float3, 1),
+                Input("Metallic", Type::Float, 0),
+                Input("Roughness", Type::Float, 0.5f),
+                std::move(normal),
+                Input("Emission", Type::Float3, 0),
+                Input("AO", Type::Float, 1)
+            };
+        };
+        auto appendCoatAniso = [](std::vector<MaterialNodePinDefinition>& pins) {
+            pins.push_back(Input("Clearcoat", Type::Float, 0.0f));
+            pins.push_back(Input("ClearcoatRoughness", Type::Float, 0.04f));
+            pins.push_back(Input("Anisotropy", Type::Float, 0.0f));
+            pins.push_back(Input("AnisotropyRotation", Type::Float, 0.0f));
+        };
+        auto appendSheenSSSOptical = [](std::vector<MaterialNodePinDefinition>& pins) {
+            pins.push_back(Input("SheenColor", Type::Float3, 0));
+            pins.push_back(Input("SheenRoughness", Type::Float, -1.0f));
+            pins.push_back(Input("SubsurfaceColor", Type::Float3, 0));
+            pins.push_back(Input("SubsurfaceRadius", Type::Float, 0.0f));
+            pins.push_back(Input("AbsorptionColor", Type::Float3, 0));
+            pins.push_back(Input("IOR", Type::Float, 1.5f));
+            pins.push_back(Input("Dispersion", Type::Float, 0.0f));
+        };
+
+        auto sigCore = makeCoreInputs();
+        auto sigSheenOptical = makeCoreInputs();
+        appendSheenSSSOptical(sigSheenOptical);
+        auto sigCoatAniso = makeCoreInputs();
+        appendCoatAniso(sigCoatAniso);
+        auto sigExtended = makeCoreInputs();
+        appendCoatAniso(sigExtended);
+        appendSheenSSSOptical(sigExtended);
+
         surface.Signatures = {
-            {{Input("BaseColor", Type::Float3, 1), Input("Metallic", Type::Float, 0), Input("Roughness", Type::Float, 0.5f),
-              std::move(normal), Input("Emission", Type::Float3, 0), Input("AO", Type::Float, 1)}, {}},
-            {{Input("BaseColor", Type::Float3, 1), Input("Metallic", Type::Float, 0), Input("Roughness", Type::Float, 0.5f),
-              std::move(normalAdv), Input("Emission", Type::Float3, 0), Input("AO", Type::Float, 1),
-              Input("SheenColor", Type::Float3, 0), Input("SheenRoughness", Type::Float, -1.0f),
-              Input("SubsurfaceColor", Type::Float3, 0), Input("SubsurfaceRadius", Type::Float, 0.0f),
-              Input("AbsorptionColor", Type::Float3, 0), Input("IOR", Type::Float, 1.5f),
-              Input("Dispersion", Type::Float, 0.0f)}, {}}
+            {std::move(sigCore), {}},
+            {std::move(sigSheenOptical), {}},
+            {std::move(sigCoatAniso), {}},
+            {std::move(sigExtended), {}}
         };
         Add(registry, std::move(surface));
     }

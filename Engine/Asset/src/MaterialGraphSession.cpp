@@ -736,6 +736,13 @@ namespace {
         }
         auto* pin = FindNodePin(node->Inputs, pinName);
         if (!pin) {
+            if (!TryAdaptNodeForPin(candidate, nodeID, pinName, value.Type, error)) {
+                return false;
+            }
+            node = FindDocNode(candidate, nodeID);
+            pin = FindNodePin(node->Inputs, pinName);
+        }
+        if (!pin) {
             return Fail(error, "MG_PIN", "Unknown input pin '" + std::string(pinName) + "'", nodeID, std::string(pinName));
         }
         if (pin->Type != value.Type) {
@@ -813,50 +820,72 @@ namespace {
         return ValidateAndCommit(std::move(candidate), "Edit Node Attribute", error);
     }
 
-    bool MaterialGraphSession::TryAdaptNodeForConnection(MaterialGraphDocument& candidate,
-                                                         const MaterialGraphEndpoint& from,
-                                                         const MaterialGraphEndpoint& to,
-                                                         MaterialGraphDiagnostic* error) const {
-        const auto* fromNode = FindDocNode(candidate, from.NodeID);
-        auto* toNode = FindDocNode(candidate, to.NodeID);
-        if (!fromNode || !toNode) {
-            return Fail(error, "MG_ENDPOINT", "Connection endpoint refers to unknown node");
-        }
-        const auto* fromPin = FindNodePin(fromNode->Outputs, from.Pin);
-        if (!fromPin) {
-            return Fail(error, "MG_ENDPOINT", "Unknown source output pin '" + from.Pin + "'", from.NodeID, from.Pin);
-        }
-        const auto* toPin = FindNodePin(toNode->Inputs, to.Pin);
-        if (!toPin) {
-            return Fail(error, "MG_ENDPOINT", "Unknown destination input pin '" + to.Pin + "'", to.NodeID, to.Pin);
-        }
-        if (from.NodeID == to.NodeID) {
-            return Fail(error, "MG_CYCLE", "Cannot connect a node output to itself", to.NodeID, to.Pin);
+    void MaterialGraphSession::ApplyNodeSignature(MaterialGraphNode& node, const MaterialNodeSignature& sig) const {
+        std::vector<MaterialGraphPin> rebuiltInputs;
+        rebuiltInputs.reserve(sig.Inputs.size());
+        for (const auto& sIn : sig.Inputs) {
+            const MaterialValueType newType = *sIn.Type;
+            const auto* oldPin = FindNodePin(node.Inputs, sIn.Name);
+            MaterialValue defVal = oldPin && oldPin->Default
+                ? ConvertValueDefault(*oldPin->Default, newType, sIn.Default)
+                : sIn.Default.value_or(MaterialValue{newType, std::vector<float>(ValueWidth(newType), 0.0f)});
+            rebuiltInputs.push_back({sIn.Name, newType, std::move(defVal), {}});
         }
 
-        const auto* toDef = m_Registry.Find(toNode->Type);
-        if (!toDef || toDef->Signatures.size() <= 1 || toDef->ParameterAttribute.has_value()) {
-            if (!PinTypesCompatible(fromPin->Type, toPin->Type)) {
-                return Fail(error, "MG_TYPE", "Incompatible pin types", to.NodeID, to.Pin);
-            }
-            return true;
+        std::vector<MaterialGraphPin> rebuiltOutputs;
+        rebuiltOutputs.reserve(sig.Outputs.size());
+        for (const auto& sOut : sig.Outputs) {
+            rebuiltOutputs.push_back({sOut.Name, *sOut.Type, std::nullopt, {}});
         }
 
-        // Preserve current node pin types if already valid for all connections including from -> to.
+        node.Inputs = std::move(rebuiltInputs);
+        node.Outputs = std::move(rebuiltOutputs);
+    }
+
+    bool MaterialGraphSession::SetNodeSignature(uint64_t nodeID,
+                                                size_t signatureIndex,
+                                                MaterialGraphDiagnostic* error) {
+        if (error) *error = {};
+        MaterialGraphDocument candidate = m_Working;
+        auto* node = FindDocNode(candidate, nodeID);
+        if (!node) {
+            return Fail(error, "MG_NODE_ID", "Unknown node ID", nodeID);
+        }
+        const auto* def = m_Registry.Find(node->Type);
+        if (!def || signatureIndex >= def->Signatures.size() || def->ParameterAttribute.has_value()) {
+            return Fail(error, "MG_SIGNATURE", "Invalid signature index for node", nodeID);
+        }
+        ApplyNodeSignature(*node, def->Signatures[signatureIndex]);
+        return ValidateAndCommit(std::move(candidate), "Change Node Signature", error);
+    }
+
+    bool MaterialGraphSession::TryAdaptNodeForPin(MaterialGraphDocument& candidate,
+                                                  uint64_t nodeID,
+                                                  std::string_view pinName,
+                                                  MaterialValueType requiredType,
+                                                  MaterialGraphDiagnostic* error) const {
+        auto* node = FindDocNode(candidate, nodeID);
+        if (!node) {
+            return Fail(error, "MG_NODE_ID", "Unknown node ID", nodeID);
+        }
+        const auto* def = m_Registry.Find(node->Type);
+        if (!def || def->Signatures.size() <= 1 || def->ParameterAttribute.has_value()) {
+            return Fail(error, "MG_ENDPOINT", "Unknown destination input pin '" + std::string(pinName) + "'", nodeID, std::string(pinName));
+        }
+
         auto signatureFits = [&](const MaterialNodeSignature& sig) -> int {
             const MaterialNodePinDefinition* targetIn = nullptr;
             for (const auto& sIn : sig.Inputs) {
-                if (sIn.Name == to.Pin) {
+                if (sIn.Name == pinName) {
                     targetIn = &sIn;
                     break;
                 }
             }
-            if (!targetIn || !targetIn->Type || !PinTypesCompatible(fromPin->Type, *targetIn->Type)) {
+            if (!targetIn || !targetIn->Type || !PinTypesCompatible(requiredType, *targetIn->Type)) {
                 return -1;
             }
-            // Verify other incoming edges on toNode stay valid under sig.
             for (const auto& conn : candidate.Connections) {
-                if (conn.To.NodeID == to.NodeID && conn.To.Pin != to.Pin) {
+                if (conn.To.NodeID == nodeID && conn.To.Pin != pinName) {
                     const auto* otherFrom = FindDocNode(candidate, conn.From.NodeID);
                     const auto* otherOut = otherFrom ? FindNodePin(otherFrom->Outputs, conn.From.Pin) : nullptr;
                     const MaterialNodePinDefinition* sigIn = nullptr;
@@ -870,8 +899,7 @@ namespace {
                         return -1;
                     }
                 }
-                // Verify outgoing edges from toNode stay valid under sig.
-                if (conn.From.NodeID == to.NodeID) {
+                if (conn.From.NodeID == nodeID) {
                     const auto* downstream = FindDocNode(candidate, conn.To.NodeID);
                     const auto* downstreamIn = downstream ? FindNodePin(downstream->Inputs, conn.To.Pin) : nullptr;
                     const MaterialNodePinDefinition* sigOut = nullptr;
@@ -886,27 +914,28 @@ namespace {
                     }
                 }
             }
-            // Score: lower score = tighter match (prefer exact match on target pin and preserved pins).
-            int score = (*targetIn->Type == fromPin->Type) ? 0 : 100;
+            int score = (*targetIn->Type == requiredType) ? 0 : 100;
+            for (const auto& existingPin : node->Inputs) {
+                const bool kept = std::any_of(sig.Inputs.begin(), sig.Inputs.end(),
+                    [&](const MaterialNodePinDefinition& s) { return s.Name == existingPin.Name; });
+                if (!kept) score += 50;
+            }
             for (const auto& candidateIn : sig.Inputs) {
-                if (candidateIn.Name == to.Pin) continue;
-                const auto* cur = FindNodePin(toNode->Inputs, candidateIn.Name);
-                if (!cur || !candidateIn.Type || cur->Type != *candidateIn.Type) score += 10;
+                if (candidateIn.Name == pinName) continue;
+                const auto* cur = FindNodePin(node->Inputs, candidateIn.Name);
+                if (!cur) score += 2;
+                else if (!candidateIn.Type || cur->Type != *candidateIn.Type) score += 10;
             }
             for (const auto& candidateOut : sig.Outputs) {
-                const auto* cur = FindNodePin(toNode->Outputs, candidateOut.Name);
+                const auto* cur = FindNodePin(node->Outputs, candidateOut.Name);
                 if (!cur || !candidateOut.Type || cur->Type != *candidateOut.Type) score += 10;
             }
             return score;
         };
 
-        if (PinTypesCompatible(fromPin->Type, toPin->Type)) {
-            return true;
-        }
-
         const MaterialNodeSignature* best = nullptr;
         int bestScore = std::numeric_limits<int>::max();
-        for (const auto& sig : toDef->Signatures) {
+        for (const auto& sig : def->Signatures) {
             const int score = signatureFits(sig);
             if (score >= 0 && score < bestScore) {
                 bestScore = score;
@@ -914,29 +943,34 @@ namespace {
             }
         }
         if (!best) {
-            return Fail(error, "MG_TYPE", "No compatible polymorphic signature for connection", to.NodeID, to.Pin);
+            return Fail(error, "MG_ENDPOINT", "No compatible signature exposing pin '" + std::string(pinName) + "'", nodeID, std::string(pinName));
         }
 
-        std::vector<MaterialGraphPin> rebuiltInputs;
-        rebuiltInputs.reserve(best->Inputs.size());
-        for (const auto& sIn : best->Inputs) {
-            const MaterialValueType newType = *sIn.Type;
-            const auto* oldPin = FindNodePin(toNode->Inputs, sIn.Name);
-            MaterialValue defVal = oldPin && oldPin->Default
-                ? ConvertValueDefault(*oldPin->Default, newType, sIn.Default)
-                : sIn.Default.value_or(MaterialValue{newType, std::vector<float>(ValueWidth(newType), 0.0f)});
-            rebuiltInputs.push_back({sIn.Name, newType, std::move(defVal), {}});
-        }
-
-        std::vector<MaterialGraphPin> rebuiltOutputs;
-        rebuiltOutputs.reserve(best->Outputs.size());
-        for (const auto& sOut : best->Outputs) {
-            rebuiltOutputs.push_back({sOut.Name, *sOut.Type, std::nullopt, {}});
-        }
-
-        toNode->Inputs = std::move(rebuiltInputs);
-        toNode->Outputs = std::move(rebuiltOutputs);
+        ApplyNodeSignature(*node, *best);
         return true;
+    }
+
+    bool MaterialGraphSession::TryAdaptNodeForConnection(MaterialGraphDocument& candidate,
+                                                         const MaterialGraphEndpoint& from,
+                                                         const MaterialGraphEndpoint& to,
+                                                         MaterialGraphDiagnostic* error) const {
+        const auto* fromNode = FindDocNode(candidate, from.NodeID);
+        auto* toNode = FindDocNode(candidate, to.NodeID);
+        if (!fromNode || !toNode) {
+            return Fail(error, "MG_ENDPOINT", "Connection endpoint refers to unknown node");
+        }
+        const auto* fromPin = FindNodePin(fromNode->Outputs, from.Pin);
+        if (!fromPin) {
+            return Fail(error, "MG_ENDPOINT", "Unknown source output pin '" + from.Pin + "'", from.NodeID, from.Pin);
+        }
+        if (from.NodeID == to.NodeID) {
+            return Fail(error, "MG_CYCLE", "Cannot connect a node output to itself", to.NodeID, to.Pin);
+        }
+        const auto* toPin = FindNodePin(toNode->Inputs, to.Pin);
+        if (toPin && PinTypesCompatible(fromPin->Type, toPin->Type)) {
+            return true;
+        }
+        return TryAdaptNodeForPin(candidate, to.NodeID, to.Pin, fromPin->Type, error);
     }
 
     bool MaterialGraphSession::CanConnect(const MaterialGraphEndpoint& from,

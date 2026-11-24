@@ -1,4 +1,5 @@
 #include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphHLSL.hpp>
 #include <Axle/MaterialGraphSession.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
@@ -811,6 +812,45 @@ namespace {
         CHECK(reopened.FindParameter("AlbedoTint") && !reopened.FindParameter("Tint"));
         return true;
     }
+
+    bool CoatAnisotropyAndSignaturePromotion() {
+        MaterialGraphSession session;
+        session.NewDocument("MatD1CoatAniso");
+        CHECK(session.FindNode(1)->Inputs.size() == 6);
+
+        // Auto-promotes 6-pin PBRMasterOutput -> 10-pin Coat & Anisotropy when setting/connecting Clearcoat.
+        const uint64_t coatID = session.AddNode("Constant", {200.0f, 120.0f});
+        CHECK(session.SetNodeProperty(coatID, "value", MaterialValue{MaterialValueType::Float, {0.9f}}));
+        CHECK(session.ConnectPins({coatID, "value"}, {1, "Clearcoat"}));
+        CHECK(session.FindNode(1)->Inputs.size() == 10);
+        CHECK(session.SetPinDefault(1, "ClearcoatRoughness", MaterialValue{MaterialValueType::Float, {0.15f}}));
+        CHECK(session.SetPinDefault(1, "Anisotropy", MaterialValue{MaterialValueType::Float, {0.8f}}));
+        CHECK(session.SetPinDefault(1, "AnisotropyRotation", MaterialValue{MaterialValueType::Float, {0.25f}}));
+
+        // Further auto-promotes 10-pin -> 17-pin Extended signature when SheenColor is set.
+        CHECK(session.SetPinDefault(1, "SheenColor", MaterialValue{MaterialValueType::Float3, {0.4f, 0.2f, 0.8f}}));
+        CHECK(session.FindNode(1)->Inputs.size() == 17);
+        CHECK(session.Undo()); // reverts SheenColor
+        CHECK(session.Undo()); // reverts AnisotropyRotation
+        CHECK(session.FindNode(1)->Inputs.size() == 10);
+
+        MaterialHLSLSource hlsl;
+        MaterialGraphDiagnostic diag;
+        CHECK(MaterialGraphHLSL::Lower(session.Document(), hlsl, &diag));
+        CHECK(hlsl.SurfaceFunction.find("surface.Clearcoat =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.ClearcoatRoughness =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.Anisotropy =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.AnisotropyRotation =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.FeatureFlags |= 8u") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.FeatureFlags |= 16u") != std::string::npos);
+
+        // Explicit SetNodeSignature down to Core fails only if optional Clearcoat wire would break, succeeds after disconnect.
+        CHECK(!session.SetNodeSignature(1, 0, &diag));
+        CHECK(session.DisconnectInput({1, "Clearcoat"}));
+        CHECK(session.SetNodeSignature(1, 0, &diag));
+        CHECK(session.FindNode(1)->Inputs.size() == 6);
+        return true;
+    }
 }
 
 int main(int argc,char** argv) {
@@ -828,7 +868,8 @@ int main(int argc,char** argv) {
         {"registered node extension",RegisteredNodeExtension},{"invalid node definitions",RegistryRejectsInvalidDefinitions},
         {"identity-safe persistence rollback",PersistenceAndRollback},{"packaged native load",PackagedLoad},
         {"expanded authoring nodes",ExpandedAuthoringNodes},
-        {"session history and atomic persistence",SessionHistoryAndPersistence}};
+        {"session history and atomic persistence",SessionHistoryAndPersistence},
+        {"coat anisotropy and signature promotion",CoatAnisotropyAndSignaturePromotion}};
     unsigned failures=0;
     for(const auto& [name,run]:cases) {
         try {if(run()) std::cout<<"PASS "<<name<<"\n";else {++failures;std::cerr<<"FAIL "<<name<<"\n";}}

@@ -1563,6 +1563,37 @@ namespace {
             }
         }
 
+        // SurfaceOutput signature profile switcher (Core vs Clearcoat/Anisotropy vs All)
+        if (def && def->Role == MaterialNodeRole::SurfaceOutput && def->Signatures.size() > 1) {
+            int currentProfile = 0;
+            for (size_t i = 0; i < def->Signatures.size(); ++i) {
+                if (def->Signatures[i].Inputs.size() == node->Inputs.size()) {
+                    currentProfile = static_cast<int>(i);
+                    break;
+                }
+            }
+            auto profileLabel = [](size_t idx, size_t pinCount) -> const char* {
+                if (idx == 0) return "Core PBR (6 pins)";
+                if (idx == 1) return "Sheen, SSS & Optical (13 pins)";
+                if (idx == 2) return "Coat & Anisotropy (10 pins)";
+                if (idx == 3) return "Extended PBR (All 17 pins)";
+                return pinCount > 17 ? "Optical & Translucent (All pins)" : "Custom";
+            };
+            if (ImGui::BeginCombo("Surface Pins", profileLabel(static_cast<size_t>(currentProfile), node->Inputs.size()))) {
+                for (size_t i = 0; i < def->Signatures.size(); ++i) {
+                    const bool selected = (static_cast<int>(i) == currentProfile);
+                    if (ImGui::Selectable(profileLabel(i, def->Signatures[i].Inputs.size()), selected)) {
+                        MaterialGraphDiagnostic diag;
+                        if (!m_Session.SetNodeSignature(nodeID, i, &diag)) {
+                            m_StatusBanner = diag.Message;
+                            m_StatusIsError = true;
+                        }
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+
         // Unconnected Input Defaults
         ImGui::Separator();
         ImGui::TextDisabled("Pin Defaults");
