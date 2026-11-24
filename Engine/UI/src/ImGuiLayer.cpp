@@ -1,4 +1,7 @@
 #include <Axle/ImGuiLayer.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
@@ -46,10 +49,13 @@
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #endif
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <array>
 #include <utility>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include "VulkanWindowBridge.hpp"
 
 namespace Axle {
@@ -176,6 +182,152 @@ namespace Axle {
     ::ImFont* ImGuiLayer::s_BoldFont    = nullptr;
     ::ImFont* ImGuiLayer::s_HeaderFont  = nullptr;
     ::ImFont* ImGuiLayer::s_CodeFont    = nullptr;
+    ::ImFont* ImGuiLayer::s_SmallFont   = nullptr;
+
+    namespace {
+        std::filesystem::path ResolveEditorFontFile(const char* fontFilename) {
+            if (!fontFilename || !*fontFilename) return {};
+
+            const std::filesystem::path relInFonts = std::filesystem::path("Fonts") / fontFilename;
+            if (auto resolved = FileSystem::ResolveAssetPath(relInFonts); !resolved.empty() && std::filesystem::exists(resolved)) {
+                return resolved;
+            }
+
+            std::error_code ec;
+            std::filesystem::path probe = std::filesystem::current_path(ec);
+            for (int depth = 0; depth < 6 && !probe.empty(); ++depth) {
+                const std::filesystem::path direct = probe / "Resources" / relInFonts;
+                if (std::filesystem::exists(direct, ec)) return direct;
+                const std::filesystem::path engineRes = probe / "Engine" / "Resources" / relInFonts;
+                if (std::filesystem::exists(engineRes, ec)) return engineRes;
+                probe = probe.parent_path();
+            }
+            return {};
+        }
+
+        const std::vector<uint8_t>& LoadCachedFontBytes(const std::filesystem::path& path) {
+            static std::unordered_map<std::string, std::vector<uint8_t>> s_FontByteCache;
+            const std::string key = path.empty() ? std::string() : path.generic_string();
+            auto it = s_FontByteCache.find(key);
+            if (it != s_FontByteCache.end()) {
+                return it->second;
+            }
+            std::vector<uint8_t> bytes;
+            if (!path.empty()) {
+                std::ifstream file(path, std::ios::binary | std::ios::ate);
+                if (file) {
+                    const auto endPos = file.tellg();
+                    if (endPos > 0) {
+                        bytes.resize(static_cast<size_t>(endPos));
+                        file.seekg(0, std::ios::beg);
+                        file.read(reinterpret_cast<char*>(bytes.data()), endPos);
+                    }
+                }
+            }
+            return s_FontByteCache.emplace(key, std::move(bytes)).first->second;
+        }
+
+        ::ImFont* AddBaseFontWithSize(ImGuiIO& io, const std::filesystem::path& path, float sizePixels, const ImFontConfig& baseCfg) {
+            if (!path.empty()) {
+                const auto& bytes = LoadCachedFontBytes(path);
+                if (!bytes.empty()) {
+                    ImFontConfig cfg = baseCfg;
+                    cfg.FontDataOwnedByAtlas = false;
+                    cfg.SizePixels = sizePixels;
+                    return io.Fonts->AddFontFromMemoryTTF(const_cast<uint8_t*>(bytes.data()), static_cast<int>(bytes.size()), sizePixels, &cfg);
+                }
+            }
+            ImFontConfig fallbackCfg = baseCfg;
+            fallbackCfg.SizePixels = sizePixels;
+            return io.Fonts->AddFontDefaultVector(&fallbackCfg);
+        }
+
+        void MergeBundledIconFonts(ImGuiIO& io, ::ImFont* targetFont, float textSizePixels) {
+            if (!targetFont) return;
+
+            const float iconSize = std::max(10.0f, textSizePixels * 0.92f);
+            const float verticalNudge = std::round(textSizePixels * 0.11f);
+
+            const auto lucidePath = ResolveEditorFontFile("lucide.ttf");
+            if (!lucidePath.empty()) {
+                const auto& bytes = LoadCachedFontBytes(lucidePath);
+                if (!bytes.empty()) {
+                    ImFontConfig iconCfg;
+                    iconCfg.MergeMode = true;
+                    iconCfg.DstFont = targetFont;
+                    iconCfg.FontDataOwnedByAtlas = false;
+                    iconCfg.SizePixels = iconSize;
+                    iconCfg.PixelSnapH = true;
+                    iconCfg.OversampleH = 2;
+                    iconCfg.OversampleV = 2;
+                    iconCfg.GlyphOffset = ImVec2(0.0f, verticalNudge);
+                    iconCfg.GlyphExcludeRanges = EditorIcons::kLucideExcludeRanges;
+                    io.Fonts->AddFontFromMemoryTTF(const_cast<uint8_t*>(bytes.data()), static_cast<int>(bytes.size()), iconSize, &iconCfg);
+                }
+            }
+
+            const auto codiconPath = ResolveEditorFontFile("codicon.ttf");
+            if (!codiconPath.empty()) {
+                const auto& bytes = LoadCachedFontBytes(codiconPath);
+                if (!bytes.empty()) {
+                    ImFontConfig iconCfg;
+                    iconCfg.MergeMode = true;
+                    iconCfg.DstFont = targetFont;
+                    iconCfg.FontDataOwnedByAtlas = false;
+                    iconCfg.SizePixels = iconSize;
+                    iconCfg.PixelSnapH = true;
+                    iconCfg.OversampleH = 2;
+                    iconCfg.OversampleV = 2;
+                    iconCfg.GlyphOffset = ImVec2(0.0f, verticalNudge);
+                    iconCfg.GlyphExcludeRanges = EditorIcons::kCodiconExcludeRanges;
+                    io.Fonts->AddFontFromMemoryTTF(const_cast<uint8_t*>(bytes.data()), static_cast<int>(bytes.size()), iconSize, &iconCfg);
+                }
+            }
+        }
+    } // namespace
+
+    void ImGuiLayer::LoadEditorFonts(ImGuiIO& io, float dpiScale) {
+        const float scale = (dpiScale > 0.5f) ? dpiScale : 1.0f;
+
+        ImFontConfig fontConfig;
+        fontConfig.OversampleH = 3;
+        fontConfig.OversampleV = 2;
+        fontConfig.PixelSnapH = false;
+
+        std::filesystem::path regularPath = "C:/Windows/Fonts/segoeui.ttf";
+        if (!std::filesystem::exists(regularPath)) {
+            regularPath = ResolveEditorFontFile("Roboto-Medium.ttf");
+        }
+        std::filesystem::path boldPath = "C:/Windows/Fonts/segoeuib.ttf";
+        if (!std::filesystem::exists(boldPath)) {
+            boldPath = regularPath;
+        }
+        std::filesystem::path codePath = "C:/Windows/Fonts/consola.ttf";
+        if (!std::filesystem::exists(codePath)) {
+            codePath = ResolveEditorFontFile("Cousine-Regular.ttf");
+        }
+
+        const float regularSize = 15.5f * scale;
+        const float smallSize   = 13.5f * scale;
+        const float headerSize  = 17.5f * scale;
+        const float codeSize    = 13.5f * scale;
+
+        s_RegularFont = AddBaseFontWithSize(io, regularPath, regularSize, fontConfig);
+        MergeBundledIconFonts(io, s_RegularFont, regularSize);
+        io.FontDefault = s_RegularFont;
+
+        s_BoldFont = AddBaseFontWithSize(io, boldPath, regularSize, fontConfig);
+        MergeBundledIconFonts(io, s_BoldFont, regularSize);
+
+        s_HeaderFont = AddBaseFontWithSize(io, boldPath, headerSize, fontConfig);
+        MergeBundledIconFonts(io, s_HeaderFont, headerSize);
+
+        s_SmallFont = AddBaseFontWithSize(io, regularPath, smallSize, fontConfig);
+        MergeBundledIconFonts(io, s_SmallFont, smallSize);
+
+        s_CodeFont = AddBaseFontWithSize(io, codePath, codeSize, fontConfig);
+        MergeBundledIconFonts(io, s_CodeFont, codeSize);
+    }
 
     static void UpdateWindowSnapping() {
         ImGuiContext* g = ImGui::GetCurrentContext();
@@ -317,64 +469,11 @@ namespace Axle {
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
-        // --- Crisp Typography: High-DPI Vector Fonts (Unity Style Segoe UI) ---
-        ImFontConfig fontConfig;
-        fontConfig.OversampleH = 3;
-        fontConfig.OversampleV = 2;
-        fontConfig.PixelSnapH = false;
-
-        const char* regularFontPath = "C:/Windows/Fonts/segoeui.ttf";
-        const char* boldFontPath    = "C:/Windows/Fonts/segoeuib.ttf";
-        const char* codeFontPath    = "C:/Windows/Fonts/consola.ttf";
-
-        if (std::filesystem::exists(regularFontPath)) {
-            s_RegularFont = io.Fonts->AddFontFromFileTTF(regularFontPath, 15.5f, &fontConfig);
-            io.FontDefault = s_RegularFont;
-        } else {
-            s_RegularFont = io.Fonts->AddFontDefault();
-        }
-
-        if (std::filesystem::exists(boldFontPath)) {
-            s_BoldFont = io.Fonts->AddFontFromFileTTF(boldFontPath, 15.5f, &fontConfig);
-            s_HeaderFont = io.Fonts->AddFontFromFileTTF(boldFontPath, 17.5f, &fontConfig);
-        } else {
-            s_BoldFont = s_RegularFont;
-            s_HeaderFont = s_RegularFont;
-        }
-
-        if (std::filesystem::exists(codeFontPath)) {
-            s_CodeFont = io.Fonts->AddFontFromFileTTF(codeFontPath, 13.5f, &fontConfig);
-        } else {
-            s_CodeFont = s_RegularFont;
-        }
+        // --- Crisp Typography & Bundled Vector Icon Fonts (UE5 Slate Obsidian) ---
+        LoadEditorFonts(io, 1.0f);
 
         SetDarkThemeColors();
-
-        // --- Unity Editor Ergonomic Metrics ---
-        ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding    = 0.0f; // Flat docked panels like Unity
-        style.ChildRounding     = 3.0f;
-        style.FrameRounding     = 3.5f; // Unity input/button rounded edges
-        style.PopupRounding     = 4.0f;
-        style.ScrollbarRounding = 6.0f;
-        style.GrabRounding      = 3.0f;
-        style.TabRounding       = 3.0f;
-
-        style.WindowPadding     = ImVec2(8.0f, 8.0f);
-        style.FramePadding      = ImVec2(7.0f, 4.0f);
-        style.CellPadding       = ImVec2(4.0f, 3.0f);
-        style.ItemSpacing       = ImVec2(6.0f, 4.0f);
-        style.ItemInnerSpacing  = ImVec2(4.0f, 4.0f);
-        style.TouchExtraPadding = ImVec2(0.0f, 0.0f);
-        style.IndentSpacing     = 14.0f;
-        style.ScrollbarSize     = 13.0f;
-        style.GrabMinSize       = 10.0f;
-
-        style.WindowBorderSize  = 1.0f;
-        style.ChildBorderSize   = 1.0f;
-        style.PopupBorderSize   = 1.0f;
-        style.FrameBorderSize   = 1.0f;
-        style.TabBorderSize     = 1.0f;
+        EditorTheme::ApplyObsidianMetrics(ImGui::GetStyle(), 1.0f);
 
         try {
             switch (m_BackendType) {
@@ -1028,83 +1127,7 @@ namespace Axle {
     }
 
     void ImGuiLayer::SetDarkThemeColors() {
-        ImGui::StyleColorsDark();
-
-        auto& colors = ImGui::GetStyle().Colors;
-
-        // Base text & background (Authentic Unity 2022/6 Dark Slate)
-        colors[ImGuiCol_Text]                  = ImVec4(0.83f, 0.83f, 0.83f, 1.0f); // #D4D4D4 (Unity Neutral Text)
-        colors[ImGuiCol_TextDisabled]          = ImVec4(0.48f, 0.48f, 0.48f, 1.0f); // #7A7A7A
-        colors[ImGuiCol_WindowBg]              = ImVec4(0.157f, 0.157f, 0.157f, 1.0f); // #282828 (Unity Signature Slate Panel)
-        colors[ImGuiCol_ChildBg]               = ImVec4(0.137f, 0.137f, 0.137f, 1.0f); // #232323
-        colors[ImGuiCol_PopupBg]               = ImVec4(0.165f, 0.165f, 0.165f, 0.98f); // #2A2A2A
-        colors[ImGuiCol_Border]                = ImVec4(0.118f, 0.118f, 0.118f, 1.0f); // #1E1E1E (Subtle 1px border)
-        colors[ImGuiCol_BorderShadow]          = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-
-        // Frame background (Inputs, checkboxes, combo boxes)
-        colors[ImGuiCol_FrameBg]               = ImVec4(0.137f, 0.137f, 0.137f, 1.0f); // #232323 (slightly sunken)
-        colors[ImGuiCol_FrameBgHovered]        = ImVec4(0.180f, 0.180f, 0.180f, 1.0f); // #2E2E2E
-        colors[ImGuiCol_FrameBgActive]         = ImVec4(0.220f, 0.220f, 0.220f, 1.0f); // #383838
-
-        // Title and Menu Bars
-        colors[ImGuiCol_TitleBg]               = ImVec4(0.125f, 0.125f, 0.125f, 1.0f); // #202020
-        colors[ImGuiCol_TitleBgActive]         = ImVec4(0.157f, 0.157f, 0.157f, 1.0f); // #282828
-        colors[ImGuiCol_TitleBgCollapsed]      = ImVec4(0.125f, 0.125f, 0.125f, 0.75f);
-        colors[ImGuiCol_MenuBarBg]             = ImVec4(0.145f, 0.145f, 0.145f, 1.0f); // #252525 (Unity Main Menu Bar)
-
-        // Scrollbars
-        colors[ImGuiCol_ScrollbarBg]           = ImVec4(0.130f, 0.130f, 0.130f, 0.50f);
-        colors[ImGuiCol_ScrollbarGrab]         = ImVec4(0.280f, 0.280f, 0.280f, 1.0f); // #474747
-        colors[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.360f, 0.360f, 0.360f, 1.0f); // #5C5C5C
-        colors[ImGuiCol_ScrollbarGrabActive]   = ImVec4(0.440f, 0.440f, 0.440f, 1.0f); // #707070
-
-        // Sliders & Checkmarks (Unity Selection Blue #3A79B8)
-        colors[ImGuiCol_CheckMark]             = ImVec4(0.23f, 0.47f, 0.72f, 1.0f); // #3A79B8
-        colors[ImGuiCol_SliderGrab]            = ImVec4(0.35f, 0.35f, 0.35f, 1.0f); // #595959
-        colors[ImGuiCol_SliderGrabActive]      = ImVec4(0.23f, 0.47f, 0.72f, 1.0f); // #3A79B8
-
-        // Buttons (Unity Dark Slate buttons)
-        colors[ImGuiCol_Button]                = ImVec4(0.215f, 0.215f, 0.215f, 1.0f); // #373737
-        colors[ImGuiCol_ButtonHovered]         = ImVec4(0.275f, 0.275f, 0.275f, 1.0f); // #464646
-        colors[ImGuiCol_ButtonActive]          = ImVec4(0.180f, 0.380f, 0.620f, 1.0f); // #2E619E (Unity Active Blue)
-
-        // Headers (CollapsingHeader, TreeNodes)
-        colors[ImGuiCol_Header]                = ImVec4(0.200f, 0.200f, 0.200f, 1.0f); // #333333
-        colors[ImGuiCol_HeaderHovered]         = ImVec4(0.250f, 0.250f, 0.250f, 1.0f); // #404040
-        colors[ImGuiCol_HeaderActive]          = ImVec4(0.180f, 0.380f, 0.620f, 0.85f); // #2E619E
-
-        // Separators
-        colors[ImGuiCol_Separator]             = ImVec4(0.125f, 0.125f, 0.125f, 1.0f); // #202020
-        colors[ImGuiCol_SeparatorHovered]      = ImVec4(0.230f, 0.470f, 0.720f, 0.78f);
-        colors[ImGuiCol_SeparatorActive]       = ImVec4(0.230f, 0.470f, 0.720f, 1.0f);
-
-        // Resize Grips
-        colors[ImGuiCol_ResizeGrip]            = ImVec4(0.20f, 0.20f, 0.20f, 0.50f);
-        colors[ImGuiCol_ResizeGripHovered]     = ImVec4(0.23f, 0.47f, 0.72f, 0.75f);
-        colors[ImGuiCol_ResizeGripActive]      = ImVec4(0.23f, 0.47f, 0.72f, 0.90f);
-
-        // Tabs (Unity Tab bar styling: Active tab blends into WindowBg)
-        colors[ImGuiCol_Tab]                   = ImVec4(0.125f, 0.125f, 0.125f, 1.0f); // #202020 (Dimmed inactive tab)
-        colors[ImGuiCol_TabHovered]            = ImVec4(0.220f, 0.220f, 0.220f, 1.0f); // #383838
-        colors[ImGuiCol_TabActive]             = ImVec4(0.157f, 0.157f, 0.157f, 1.0f); // #282828 (Exact match with WindowBg!)
-        colors[ImGuiCol_TabUnfocused]          = ImVec4(0.110f, 0.110f, 0.110f, 1.0f); // #1C1C1C
-        colors[ImGuiCol_TabUnfocusedActive]   = ImVec4(0.145f, 0.145f, 0.145f, 1.0f); // #252525
-
-        // Docking Preview & Empty space
-        colors[ImGuiCol_DockingPreview]        = ImVec4(0.23f, 0.47f, 0.72f, 0.45f);
-        colors[ImGuiCol_DockingEmptyBg]        = ImVec4(0.12f, 0.12f, 0.12f, 1.0f);
-
-        // Tables & Lists
-        colors[ImGuiCol_TableHeaderBg]         = ImVec4(0.15f, 0.15f, 0.15f, 1.0f);
-        colors[ImGuiCol_TableBorderStrong]     = ImVec4(0.12f, 0.12f, 0.12f, 1.0f);
-        colors[ImGuiCol_TableBorderLight]      = ImVec4(0.14f, 0.14f, 0.14f, 1.0f);
-        colors[ImGuiCol_TableRowBg]            = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-        colors[ImGuiCol_TableRowBgAlt]         = ImVec4(1.0f, 1.0f, 1.0f, 0.015f);
-
-        // Highlight, Drag Drop and Selection
-        colors[ImGuiCol_TextSelectedBg]        = ImVec4(0.18f, 0.38f, 0.62f, 0.50f);
-        colors[ImGuiCol_DragDropTarget]        = ImVec4(0.23f, 0.47f, 0.72f, 0.95f);
-        colors[ImGuiCol_NavHighlight]          = ImVec4(0.23f, 0.47f, 0.72f, 0.80f);
+        EditorTheme::ApplyObsidianColors(ImGui::GetStyle());
     }
 
 }

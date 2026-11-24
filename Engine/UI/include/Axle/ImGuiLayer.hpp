@@ -12,6 +12,7 @@ struct GLFWwindow;
 struct ID3D12DescriptorHeap;
 struct ID3D12GraphicsCommandList;
 struct ImFont;
+struct ImGuiIO;
 
 namespace Axle {
     struct ImGuiDescriptorCallbackState;
@@ -58,11 +59,15 @@ namespace Axle {
 
         void SetDarkThemeColors();
 
-        // Modern typography font accessors (Unity Style)
+        // Modern typography font accessors (UE5 Slate Obsidian)
         static ::ImFont* GetRegularFont() { return s_RegularFont; }
         static ::ImFont* GetBoldFont()    { return s_BoldFont; }
         static ::ImFont* GetHeaderFont()  { return s_HeaderFont; }
         static ::ImFont* GetCodeFont()    { return s_CodeFont; }
+        static ::ImFont* GetSmallFont()   { return s_SmallFont; }
+
+        // Headless/startup font atlas loader (resolves bundled icon & UI fonts cleanly)
+        static void LoadEditorFonts(::ImGuiIO& io, float dpiScale = 1.0f);
 
         ImGuiBackendType GetBackendType() const { return m_BackendType; }
         bool IsInitialized() const { return m_Initialized; }
@@ -87,6 +92,7 @@ namespace Axle {
         static ::ImFont* s_BoldFont;
         static ::ImFont* s_HeaderFont;
         static ::ImFont* s_CodeFont;
+        static ::ImFont* s_SmallFont;
         void InitOpenGL();
         void InitD3D12();
         void InitVulkan();

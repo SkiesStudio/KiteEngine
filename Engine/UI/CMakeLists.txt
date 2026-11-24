@@ -32,6 +32,7 @@ if(NOT AXLE_BUILD_EDITOR)
 endif()
 add_library(AxleUI STATIC
     src/ImGuiLayer.cpp
+    src/EditorTheme.cpp
     src/DebugPanel.cpp
     src/ConsolePanel.cpp
     src/SceneHierarchyPanel.cpp

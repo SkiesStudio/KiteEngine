@@ -1,374 +1,394 @@
 #pragma once
+
 #include <imgui.h>
+#include <Axle/EditorTheme.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
-#include <string>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <string>
 
 namespace Axle::UIIcons {
 
-    // --- Minimalist Vector Icon Drawing Helpers (Unity / Unreal Studio Aesthetic) ---
+    namespace detail {
+        inline std::string ToLowerCopy(const std::string& s) {
+            std::string out = s;
+            std::transform(out.begin(), out.end(), out.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return out;
+        }
+    } // namespace detail
+
+    // =========================================================================
+    // Transport & Gizmo Vector Icons
+    // =========================================================================
 
     inline void DrawTransformIcon(ImDrawList* dl, ImVec2 pos, float size) {
+        if (!dl) return;
         ImVec2 o(pos.x + size * 0.28f, pos.y + size * 0.72f);
-        // X-axis (Red)
-        dl->AddLine(o, ImVec2(o.x + size * 0.58f, o.y), IM_COL32(235, 87, 87, 255), 1.5f);
-        dl->AddCircleFilled(ImVec2(o.x + size * 0.58f, o.y), 1.6f, IM_COL32(235, 87, 87, 255));
-        // Y-axis (Green)
-        dl->AddLine(o, ImVec2(o.x, o.y - size * 0.58f), IM_COL32(46, 204, 113, 255), 1.5f);
-        dl->AddCircleFilled(ImVec2(o.x, o.y - size * 0.58f), 1.6f, IM_COL32(46, 204, 113, 255));
-        // Z-axis (Blue)
-        dl->AddLine(o, ImVec2(o.x + size * 0.38f, o.y - size * 0.38f), IM_COL32(86, 182, 242, 255), 1.5f);
-        dl->AddCircleFilled(ImVec2(o.x + size * 0.38f, o.y - size * 0.38f), 1.6f, IM_COL32(86, 182, 242, 255));
+        float len = size * 0.56f;
+        float t = std::max(1.5f, size * 0.11f);
+        // X axis (Red)
+        dl->AddLine(o, ImVec2(o.x + len, o.y), IM_COL32(235, 76, 76, 255), t);
+        dl->AddTriangleFilled(ImVec2(o.x + len + 2.5f, o.y), ImVec2(o.x + len - 2.0f, o.y - 2.4f), ImVec2(o.x + len - 2.0f, o.y + 2.4f), IM_COL32(235, 76, 76, 255));
+        // Y axis (Green)
+        dl->AddLine(o, ImVec2(o.x, o.y - len), IM_COL32(72, 200, 96, 255), t);
+        dl->AddTriangleFilled(ImVec2(o.x, o.y - len - 2.5f), ImVec2(o.x - 2.4f, o.y - len + 2.0f), ImVec2(o.x + 2.4f, o.y - len + 2.0f), IM_COL32(72, 200, 96, 255));
+        // Z axis (Blue)
+        dl->AddLine(o, ImVec2(o.x - len * 0.36f, o.y + len * 0.32f), IM_COL32(70, 148, 245, 255), t);
+        dl->AddCircleFilled(o, t * 1.15f, IM_COL32(242, 244, 248, 255));
     }
 
-    // --- Unity Standard Transport Controls (Centered Toolbar) ---
     inline void DrawPlayIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(230, 235, 245, 255)) {
-        float h = size * 0.5f;
-        float w = size * 0.44f;
-        ImVec2 p0(center.x - w * 0.5f, center.y - h);
-        ImVec2 p1(center.x + w * 0.65f, center.y);
-        ImVec2 p2(center.x - w * 0.5f, center.y + h);
-        dl->AddTriangleFilled(p0, p1, p2, col);
+        if (!dl) return;
+        float r = size * 0.44f;
+        dl->AddTriangleFilled(
+            ImVec2(center.x - r * 0.55f, center.y - r * 0.90f),
+            ImVec2(center.x - r * 0.55f, center.y + r * 0.90f),
+            ImVec2(center.x + r * 1.00f, center.y), col);
     }
 
     inline void DrawPauseIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(230, 235, 245, 255)) {
-        float h = size * 0.48f;
-        float barW = size * 0.16f;
-        float gap = size * 0.12f;
-        dl->AddRectFilled(ImVec2(center.x - gap - barW, center.y - h), ImVec2(center.x - gap, center.y + h), col, 1.0f);
-        dl->AddRectFilled(ImVec2(center.x + gap, center.y - h), ImVec2(center.x + gap + barW, center.y + h), col, 1.0f);
+        if (!dl) return;
+        float w = std::max(2.0f, size * 0.22f);
+        float h = size * 0.72f;
+        float gap = size * 0.16f;
+        dl->AddRectFilled(ImVec2(center.x - gap - w, center.y - h * 0.5f), ImVec2(center.x - gap, center.y + h * 0.5f), col, 1.2f);
+        dl->AddRectFilled(ImVec2(center.x + gap, center.y - h * 0.5f), ImVec2(center.x + gap + w, center.y + h * 0.5f), col, 1.2f);
     }
 
     inline void DrawStepIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(230, 235, 245, 255)) {
-        float h = size * 0.45f;
-        float w = size * 0.35f;
-        ImVec2 p0(center.x - w, center.y - h);
-        ImVec2 p1(center.x + w * 0.2f, center.y);
-        ImVec2 p2(center.x - w, center.y + h);
-        dl->AddTriangleFilled(p0, p1, p2, col);
-        float barW = size * 0.14f;
-        dl->AddRectFilled(ImVec2(center.x + w * 0.45f, center.y - h), ImVec2(center.x + w * 0.45f + barW, center.y + h), col, 0.8f);
+        if (!dl) return;
+        float r = size * 0.36f;
+        float barW = std::max(2.0f, size * 0.16f);
+        dl->AddTriangleFilled(
+            ImVec2(center.x - r * 1.15f, center.y - r * 0.92f),
+            ImVec2(center.x - r * 1.15f, center.y + r * 0.92f),
+            ImVec2(center.x + r * 0.45f, center.y), col);
+        dl->AddRectFilled(
+            ImVec2(center.x + r * 0.58f, center.y - r * 0.90f),
+            ImVec2(center.x + r * 0.58f + barW, center.y + r * 0.90f), col, 1.0f);
     }
 
     inline void DrawStopIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(230, 235, 245, 255)) {
-        float half = size * 0.38f;
-        dl->AddRectFilled(ImVec2(center.x - half, center.y - half), ImVec2(center.x + half, center.y + half), col, 1.5f);
+        if (!dl) return;
+        float h = size * 0.34f;
+        dl->AddRectFilled(ImVec2(center.x - h, center.y - h), ImVec2(center.x + h, center.y + h), col, 1.8f);
     }
 
-    // --- Unity Standard Transform Tools (Top-Left Segmented Capsule) ---
-    inline void DrawToolSelectIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(220, 225, 235, 255)) {
-        ImVec2 tip(center.x - size * 0.28f, center.y - size * 0.40f);
-        ImVec2 bottom(center.x - size * 0.28f, center.y + size * 0.26f);
-        ImVec2 notch(center.x - size * 0.04f, center.y + size * 0.08f);
-        ImVec2 right(center.x + size * 0.28f, center.y - size * 0.02f);
-
-        // Chevron pointer arrow head (two triangles to avoid concave polygon fan artifacts)
-        dl->AddTriangleFilled(tip, bottom, notch, col);
-        dl->AddTriangleFilled(tip, notch, right, col);
-
-        // Arrow stem extending down-right
-        ImVec2 stemStart(center.x + size * 0.02f, center.y + size * 0.10f);
-        ImVec2 stemEnd(center.x + size * 0.30f, center.y + size * 0.38f);
-        dl->AddLine(stemStart, stemEnd, col, size * 0.16f);
+    inline void DrawToolSelectIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(225, 230, 240, 255)) {
+        if (!dl) return;
+        float r = size * 0.44f;
+        ImVec2 tip(center.x - r * 0.65f, center.y - r * 0.85f);
+        ImVec2 p2(center.x - r * 0.65f, center.y + r * 0.72f);
+        ImVec2 p3(center.x - r * 0.12f, center.y + r * 0.30f);
+        ImVec2 p4(center.x + r * 0.72f, center.y + r * 0.25f);
+        dl->AddTriangleFilled(tip, p2, p3, col);
+        dl->AddTriangleFilled(tip, p3, p4, col);
+        ImVec2 tailStart(center.x - r * 0.10f, center.y + r * 0.25f);
+        ImVec2 tailEnd(center.x + r * 0.32f, center.y + r * 0.92f);
+        dl->AddLine(tailStart, tailEnd, col, std::max(1.6f, size * 0.14f));
     }
 
-    inline void DrawToolMoveIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(220, 225, 235, 255)) {
-        float arm = size * 0.46f;
-        float arr = size * 0.18f;
-
-        // Central cross lines
-        dl->AddLine(ImVec2(center.x - arm, center.y), ImVec2(center.x + arm, center.y), col, 1.5f);
-        dl->AddLine(ImVec2(center.x, center.y - arm), ImVec2(center.x, center.y + arm), col, 1.5f);
-
-        // Central solid anchor dot
-        dl->AddCircleFilled(center, 1.5f, col);
-
-        // 4 Arrowheads (North, South, West, East)
-        dl->AddTriangleFilled(ImVec2(center.x, center.y - arm),
-                              ImVec2(center.x - arr, center.y - arm + arr * 1.2f),
-                              ImVec2(center.x + arr, center.y - arm + arr * 1.2f), col);
-        dl->AddTriangleFilled(ImVec2(center.x, center.y + arm),
-                              ImVec2(center.x - arr, center.y + arm - arr * 1.2f),
-                              ImVec2(center.x + arr, center.y + arm - arr * 1.2f), col);
-        dl->AddTriangleFilled(ImVec2(center.x - arm, center.y),
-                              ImVec2(center.x - arm + arr * 1.2f, center.y - arr),
-                              ImVec2(center.x - arm + arr * 1.2f, center.y + arr), col);
-        dl->AddTriangleFilled(ImVec2(center.x + arm, center.y),
-                              ImVec2(center.x + arm - arr * 1.2f, center.y - arr),
-                              ImVec2(center.x + arm - arr * 1.2f, center.y + arr), col);
+    inline void DrawToolMoveIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(225, 230, 240, 255)) {
+        if (!dl) return;
+        float r = size * 0.44f;
+        float a = size * 0.19f;
+        float t = std::max(1.4f, size * 0.10f);
+        dl->AddLine(ImVec2(center.x - r, center.y), ImVec2(center.x + r, center.y), col, t);
+        dl->AddLine(ImVec2(center.x, center.y - r), ImVec2(center.x, center.y + r), col, t);
+        dl->AddTriangleFilled(ImVec2(center.x, center.y - r - 1.5f), ImVec2(center.x - a, center.y - r + a), ImVec2(center.x + a, center.y - r + a), col);
+        dl->AddTriangleFilled(ImVec2(center.x, center.y + r + 1.5f), ImVec2(center.x - a, center.y + r - a), ImVec2(center.x + a, center.y + r - a), col);
+        dl->AddTriangleFilled(ImVec2(center.x - r - 1.5f, center.y), ImVec2(center.x - r + a, center.y - a), ImVec2(center.x - r + a, center.y + a), col);
+        dl->AddTriangleFilled(ImVec2(center.x + r + 1.5f, center.y), ImVec2(center.x + r - a, center.y - a), ImVec2(center.x + r - a, center.y + a), col);
     }
 
-    inline void DrawToolRotateIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(220, 225, 235, 255)) {
+    inline void DrawToolRotateIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(225, 230, 240, 255)) {
+        if (!dl) return;
+        float r = size * 0.40f;
+        float t = std::max(1.5f, size * 0.12f);
+        dl->PathArcTo(center, r, 0.35f, 5.20f, 18);
+        dl->PathStroke(col, 0, t);
+        ImVec2 tip(center.x + r * std::cos(5.38f), center.y + r * std::sin(5.38f));
+        dl->AddTriangleFilled(
+            ImVec2(tip.x + size * 0.16f, tip.y + size * 0.04f),
+            ImVec2(tip.x - size * 0.14f, tip.y - size * 0.18f),
+            ImVec2(tip.x - size * 0.10f, tip.y + size * 0.14f), col);
+    }
+
+    inline void DrawToolScaleIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(225, 230, 240, 255)) {
+        if (!dl) return;
+        float r = size * 0.40f;
+        float t = std::max(1.3f, size * 0.10f);
+        dl->AddRect(ImVec2(center.x - r, center.y - r * 0.25f), ImVec2(center.x + r * 0.25f, center.y + r), col, 1.0f, 0, t);
+        dl->AddRectFilled(ImVec2(center.x + r * 0.22f, center.y - r), ImVec2(center.x + r, center.y - r * 0.22f), col, 1.0f);
+        dl->AddLine(ImVec2(center.x - r * 0.2f, center.y + r * 0.2f), ImVec2(center.x + r * 0.35f, center.y - r * 0.35f), col, t);
+    }
+
+    inline void DrawToolRectIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(225, 230, 240, 255)) {
+        if (!dl) return;
         float r = size * 0.38f;
-        float stroke = 1.6f;
-        float arrowLen = size * 0.22f;
-        float arrowW = size * 0.16f;
-
-        // Angle -25 deg
-        float tEnd = -0.4363f; // -25 deg in rad
-        float tStart = tEnd - 2.4435f; // -165 deg (140 deg sweep)
-
-        // Arc 1 (Top-right)
-        dl->PathArcTo(center, r, tStart, tEnd, 16);
-        dl->PathStroke(col, 0, stroke);
-
-        // Arrowhead 1 (Tangent at tEnd)
-        ImVec2 e1(center.x + r * cosf(tEnd), center.y + r * sinf(tEnd));
-        ImVec2 tDir(-sinf(tEnd), cosf(tEnd));
-        ImVec2 nDir(cosf(tEnd), sinf(tEnd));
-        ImVec2 tip1(e1.x + tDir.x * arrowLen, e1.y + tDir.y * arrowLen);
-        ImVec2 w1(e1.x + nDir.x * arrowW, e1.y + nDir.y * arrowW);
-        ImVec2 w2(e1.x - nDir.x * arrowW, e1.y - nDir.y * arrowW);
-        dl->AddTriangleFilled(tip1, w1, w2, col);
-
-        // Arc 2 (Bottom-left, 180 deg symmetry)
-        dl->PathArcTo(center, r, tStart + 3.14159f, tEnd + 3.14159f, 16);
-        dl->PathStroke(col, 0, stroke);
-
-        // Arrowhead 2 (Tangent at tEnd + PI)
-        ImVec2 tip2(2.0f * center.x - tip1.x, 2.0f * center.y - tip1.y);
-        ImVec2 w1_2(2.0f * center.x - w1.x, 2.0f * center.y - w1.y);
-        ImVec2 w2_2(2.0f * center.x - w2.x, 2.0f * center.y - w2.y);
-        dl->AddTriangleFilled(tip2, w1_2, w2_2, col);
+        float t = std::max(1.3f, size * 0.10f);
+        float c = size * 0.12f;
+        dl->AddRect(ImVec2(center.x - r, center.y - r), ImVec2(center.x + r, center.y + r), col, 1.0f, 0, t);
+        dl->AddRectFilled(ImVec2(center.x - r - c * 0.5f, center.y - r - c * 0.5f), ImVec2(center.x - r + c * 0.5f, center.y - r + c * 0.5f), col);
+        dl->AddRectFilled(ImVec2(center.x + r - c * 0.5f, center.y - r - c * 0.5f), ImVec2(center.x + r + c * 0.5f, center.y - r + c * 0.5f), col);
+        dl->AddRectFilled(ImVec2(center.x - r - c * 0.5f, center.y + r - c * 0.5f), ImVec2(center.x - r + c * 0.5f, center.y + r + c * 0.5f), col);
+        dl->AddRectFilled(ImVec2(center.x + r - c * 0.5f, center.y + r - c * 0.5f), ImVec2(center.x + r + c * 0.5f, center.y + r + c * 0.5f), col);
     }
 
-    inline void DrawToolScaleIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(220, 225, 235, 255)) {
-        float arm = size * 0.40f;
-        ImVec2 p0(center.x - arm, center.y + arm);
-        ImVec2 p1(center.x + arm, center.y - arm);
-        dl->AddLine(p0, p1, col, 1.5f);
-
-        float b1 = size * 0.14f;
-        dl->AddRectFilled(ImVec2(p0.x - b1, p0.y - b1), ImVec2(p0.x + b1, p0.y + b1), col, 0.5f);
-
-        float b2 = size * 0.22f;
-        dl->AddRectFilled(ImVec2(p1.x - b2, p1.y - b2), ImVec2(p1.x + b2, p1.y + b2), col, 0.8f);
+    inline void DrawGizmoSpaceIcon(ImDrawList* dl, ImVec2 pos, float size, bool isWorld) {
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        if (isWorld) {
+            float r = size * 0.38f;
+            ImU32 col = IM_COL32(110, 195, 245, 240);
+            dl->AddCircle(c, r, col, 16, 1.3f);
+            dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x + r, c.y), col, 1.1f);
+            dl->AddLine(ImVec2(c.x, c.y - r), ImVec2(c.x, c.y + r), col, 1.1f);
+        } else {
+            float d = size * 0.30f;
+            ImU32 col = IM_COL32(235, 185, 85, 245);
+            dl->AddQuad(ImVec2(c.x, c.y - d), ImVec2(c.x + d, c.y), ImVec2(c.x, c.y + d), ImVec2(c.x - d, c.y), col, 1.4f);
+            dl->AddCircleFilled(c, 1.8f, col);
+        }
     }
 
-    inline void DrawToolRectIcon(ImDrawList* dl, ImVec2 center, float size, ImU32 col = IM_COL32(220, 225, 235, 255)) {
-        float half = size * 0.36f;
-        ImVec2 rMin(center.x - half, center.y - half);
-        ImVec2 rMax(center.x + half, center.y + half);
-        dl->AddRect(rMin, rMax, col, 0.5f, 0, 1.3f);
-
-        float h = size * 0.11f;
-        auto drawBox = [&](ImVec2 p) {
-            dl->AddRectFilled(ImVec2(p.x - h, p.y - h), ImVec2(p.x + h, p.y + h), col, 0.5f);
-        };
-        drawBox(rMin);
-        drawBox(ImVec2(rMax.x, rMin.y));
-        drawBox(ImVec2(rMin.x, rMax.y));
-        drawBox(rMax);
+    inline void DrawSnapIcon(ImDrawList* dl, ImVec2 pos, float size, bool active) {
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        float r = size * 0.30f;
+        ImU32 col = active ? IM_COL32(82, 165, 255, 255) : IM_COL32(165, 172, 188, 220);
+        // Horseshoe magnet facing down
+        dl->PathArcTo(ImVec2(c.x, c.y - size * 0.04f), r, 3.14159f, 6.28318f, 12);
+        dl->PathStroke(col, 0, std::max(1.8f, size * 0.14f));
+        float t = std::max(1.8f, size * 0.14f);
+        dl->AddLine(ImVec2(c.x - r, c.y - size * 0.04f), ImVec2(c.x - r, c.y + r * 0.85f), col, t);
+        dl->AddLine(ImVec2(c.x + r, c.y - size * 0.04f), ImVec2(c.x + r, c.y + r * 0.85f), col, t);
+        dl->AddLine(ImVec2(c.x - r, c.y + r * 0.55f), ImVec2(c.x - r, c.y + r * 0.88f), IM_COL32(240, 244, 250, 255), t);
+        dl->AddLine(ImVec2(c.x + r, c.y + r * 0.55f), ImVec2(c.x + r, c.y + r * 0.88f), IM_COL32(240, 244, 250, 255), t);
     }
+
+    inline void DrawEyeIcon(ImDrawList* dl, ImVec2 pos, float size, bool visible) {
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        float rx = size * 0.42f;
+        float ry = size * 0.25f;
+        ImU32 col = visible ? IM_COL32(205, 212, 226, 235) : IM_COL32(105, 112, 128, 175);
+        dl->AddBezierCubic(ImVec2(c.x - rx, c.y), ImVec2(c.x - rx * 0.4f, c.y - ry * 1.4f), ImVec2(c.x + rx * 0.4f, c.y - ry * 1.4f), ImVec2(c.x + rx, c.y), col, 1.3f);
+        dl->AddBezierCubic(ImVec2(c.x - rx, c.y), ImVec2(c.x - rx * 0.4f, c.y + ry * 1.4f), ImVec2(c.x + rx * 0.4f, c.y + ry * 1.4f), ImVec2(c.x + rx, c.y), col, 1.3f);
+        if (visible) {
+            dl->AddCircleFilled(c, size * 0.14f, col);
+        } else {
+            dl->AddLine(ImVec2(c.x - rx * 0.8f, c.y + ry * 1.1f), ImVec2(c.x + rx * 0.8f, c.y - ry * 1.1f), IM_COL32(190, 95, 95, 220), 1.4f);
+        }
+    }
+
+    // =========================================================================
+    // Entity & Component Multi-Color Vector Icons (13-16px crisp silhouettes)
+    // =========================================================================
 
     inline void DrawCameraIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 col = IM_COL32(65, 175, 195, 255);
-        // Camera Body
-        ImVec2 bMin(pos.x + 1.0f, pos.y + size * 0.25f);
-        ImVec2 bMax(pos.x + size * 0.65f, pos.y + size * 0.85f);
-        dl->AddRectFilled(bMin, bMax, col, 1.5f);
-        // Viewfinder
-        dl->AddRectFilled(ImVec2(pos.x + 2.5f, pos.y + size * 0.10f), ImVec2(pos.x + size * 0.45f, bMin.y), col, 1.0f);
-        // Lens Cone
-        ImVec2 p0(bMax.x, pos.y + size * 0.55f);
-        ImVec2 p1(pos.x + size * 0.98f, pos.y + size * 0.25f);
-        ImVec2 p2(pos.x + size * 0.98f, pos.y + size * 0.85f);
-        dl->AddTriangleFilled(p0, p1, p2, col);
-        // Lens circle inside
-        dl->AddCircleFilled(ImVec2((bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f), size * 0.16f, IM_COL32(235, 245, 255, 240));
+        if (!dl) return;
+        float pad = size * 0.12f;
+        ImVec2 bMin(pos.x + pad, pos.y + size * 0.26f);
+        ImVec2 bMax(pos.x + size * 0.70f, pos.y + size * 0.78f);
+        dl->AddRectFilled(bMin, bMax, IM_COL32(72, 162, 248, 255), 2.0f);
+        dl->AddRect(bMin, bMax, IM_COL32(190, 226, 255, 210), 2.0f, 0, 1.0f);
+        dl->AddTriangleFilled(
+            ImVec2(pos.x + size * 0.68f, pos.y + size * 0.52f),
+            ImVec2(pos.x + size - pad, pos.y + size * 0.27f),
+            ImVec2(pos.x + size - pad, pos.y + size * 0.77f),
+            IM_COL32(120, 198, 255, 255));
+        dl->AddCircleFilled(ImVec2(pos.x + size * 0.34f, pos.y + size * 0.52f), size * 0.11f, IM_COL32(25, 42, 65, 220));
     }
 
     inline void DrawLightIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 col = IM_COL32(245, 195, 65, 255);
-        ImVec2 center(pos.x + size * 0.5f, pos.y + size * 0.5f);
-        float r = size * 0.24f;
-        dl->AddCircleFilled(center, r, col);
-
-        // Radiant Beams
-        float d1 = size * 0.32f;
-        float d2 = size * 0.48f;
-        dl->AddLine(ImVec2(center.x, center.y - d1), ImVec2(center.x, center.y - d2), col, 1.3f);
-        dl->AddLine(ImVec2(center.x, center.y + d1), ImVec2(center.x, center.y + d2), col, 1.3f);
-        dl->AddLine(ImVec2(center.x - d1, center.y), ImVec2(center.x - d2, center.y), col, 1.3f);
-        dl->AddLine(ImVec2(center.x + d1, center.y), ImVec2(center.x + d2, center.y), col, 1.3f);
-
-        float diag1 = d1 * 0.707f;
-        float diag2 = d2 * 0.707f;
-        dl->AddLine(ImVec2(center.x + diag1, center.y - diag1), ImVec2(center.x + diag2, center.y - diag2), col, 1.1f);
-        dl->AddLine(ImVec2(center.x - diag1, center.y - diag1), ImVec2(center.x - diag2, center.y - diag2), col, 1.1f);
-        dl->AddLine(ImVec2(center.x + diag1, center.y + diag1), ImVec2(center.x + diag2, center.y + diag2), col, 1.1f);
-        dl->AddLine(ImVec2(center.x - diag1, center.y + diag1), ImVec2(center.x - diag2, center.y + diag2), col, 1.1f);
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        float rCore = size * 0.21f;
+        float rIn = size * 0.31f;
+        float rOut = size * 0.45f;
+        ImU32 rayCol = IM_COL32(250, 212, 82, 245);
+        for (int i = 0; i < 8; ++i) {
+            float ang = i * 0.785398f;
+            dl->AddLine(
+                ImVec2(c.x + std::cos(ang) * rIn, c.y + std::sin(ang) * rIn),
+                ImVec2(c.x + std::cos(ang) * rOut, c.y + std::sin(ang) * rOut),
+                rayCol, 1.4f);
+        }
+        dl->AddCircleFilled(c, rCore, IM_COL32(255, 234, 130, 255));
+        dl->AddCircle(c, rCore, IM_COL32(235, 165, 35, 255), 12, 1.1f);
     }
 
     inline void DrawMeshIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        // Isometric 3D Cube
-        ImVec2 pTop(pos.x + size * 0.5f, pos.y + size * 0.12f);
-        ImVec2 pMid(pos.x + size * 0.5f, pos.y + size * 0.55f);
-        ImVec2 pBot(pos.x + size * 0.5f, pos.y + size * 0.95f);
-        ImVec2 pLeft(pos.x + size * 0.12f, pos.y + size * 0.35f);
-        ImVec2 pRight(pos.x + size * 0.88f, pos.y + size * 0.35f);
-        ImVec2 pLeftB(pos.x + size * 0.12f, pos.y + size * 0.75f);
-        ImVec2 pRightB(pos.x + size * 0.88f, pos.y + size * 0.75f);
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        float rx = size * 0.38f;
+        float ry = size * 0.21f;
+        float h = size * 0.26f;
+        ImVec2 top(c.x, c.y - h - ry * 0.5f);
+        ImVec2 topR(c.x + rx, c.y - ry * 0.5f);
+        ImVec2 mid(c.x, c.y + ry * 0.35f);
+        ImVec2 topL(c.x - rx, c.y - ry * 0.5f);
+        ImVec2 botL(c.x - rx, c.y + h);
+        ImVec2 bot(c.x, c.y + h + ry * 0.65f);
+        ImVec2 botR(c.x + rx, c.y + h);
 
-        // Top Face (Light)
-        dl->AddQuadFilled(pTop, pRight, pMid, pLeft, IM_COL32(170, 225, 145, 255));
-        // Left Face (Mid tone)
-        dl->AddQuadFilled(pLeft, pMid, pBot, pLeftB, IM_COL32(120, 185, 95, 255));
-        // Right Face (Shadow tone)
-        dl->AddQuadFilled(pMid, pRight, pRightB, pBot, IM_COL32(80, 145, 65, 255));
-        // Outlines
-        ImU32 wire = IM_COL32(230, 255, 220, 180);
-        dl->AddLine(pMid, pTop, wire, 1.0f);
-        dl->AddLine(pMid, pBot, wire, 1.0f);
-        dl->AddLine(pMid, pLeft, wire, 1.0f);
-        dl->AddLine(pMid, pRight, wire, 1.0f);
+        dl->AddQuadFilled(top, topR, mid, topL, IM_COL32(118, 224, 246, 255));
+        dl->AddQuadFilled(topL, mid, bot, botL, IM_COL32(62, 178, 212, 255));
+        dl->AddQuadFilled(mid, topR, botR, bot, IM_COL32(42, 136, 174, 255));
+        dl->AddLine(topL, mid, IM_COL32(215, 248, 255, 180), 1.0f);
+        dl->AddLine(mid, topR, IM_COL32(215, 248, 255, 180), 1.0f);
+        dl->AddLine(mid, bot, IM_COL32(215, 248, 255, 180), 1.0f);
     }
 
     inline void DrawAudioIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 col = IM_COL32(185, 120, 235, 255);
-        // Speaker base & cone
-        ImVec2 b0(pos.x + size * 0.12f, pos.y + size * 0.38f);
-        ImVec2 b1(pos.x + size * 0.35f, pos.y + size * 0.62f);
-        dl->AddRectFilled(b0, b1, col, 1.0f);
-
-        ImVec2 p0(b1.x, b0.y);
-        ImVec2 p1(pos.x + size * 0.62f, pos.y + size * 0.15f);
-        ImVec2 p2(pos.x + size * 0.62f, pos.y + size * 0.85f);
-        ImVec2 p3(b1.x, b1.y);
-        dl->AddQuadFilled(p0, p1, p2, p3, col);
-
-        // Sound Waves
-        ImVec2 arcCenter(pos.x + size * 0.55f, pos.y + size * 0.5f);
-        dl->PathArcTo(arcCenter, size * 0.24f, -0.78f, 0.78f);
-        dl->PathStroke(col, 0, 1.4f);
-        dl->PathArcTo(arcCenter, size * 0.40f, -0.78f, 0.78f);
-        dl->PathStroke(col, 0, 1.4f);
+        if (!dl) return;
+        ImU32 col = IM_COL32(170, 118, 248, 255);
+        dl->AddRectFilled(ImVec2(pos.x + size * 0.14f, pos.y + size * 0.36f), ImVec2(pos.x + size * 0.36f, pos.y + size * 0.64f), col, 1.0f);
+        dl->AddTriangleFilled(
+            ImVec2(pos.x + size * 0.32f, pos.y + size * 0.36f),
+            ImVec2(pos.x + size * 0.32f, pos.y + size * 0.64f),
+            ImVec2(pos.x + size * 0.56f, pos.y + size * 0.18f), col);
+        dl->AddTriangleFilled(
+            ImVec2(pos.x + size * 0.32f, pos.y + size * 0.64f),
+            ImVec2(pos.x + size * 0.56f, pos.y + size * 0.82f),
+            ImVec2(pos.x + size * 0.56f, pos.y + size * 0.18f), col);
+        ImVec2 arcCenter(pos.x + size * 0.54f, pos.y + size * 0.50f);
+        dl->PathArcTo(arcCenter, size * 0.22f, -0.78f, 0.78f, 8);
+        dl->PathStroke(IM_COL32(205, 170, 255, 245), 0, 1.3f);
+        dl->PathArcTo(arcCenter, size * 0.36f, -0.82f, 0.82f, 8);
+        dl->PathStroke(IM_COL32(180, 138, 248, 200), 0, 1.2f);
     }
 
     inline void DrawUIIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 col = IM_COL32(75, 165, 245, 255);
-        // Outer Rectangle
-        ImVec2 rMin(pos.x + size * 0.15f, pos.y + size * 0.15f);
-        ImVec2 rMax(pos.x + size * 0.85f, pos.y + size * 0.85f);
-        dl->AddRect(rMin, rMax, col, 1.5f, 0, 1.2f);
-        // 4 Corner Anchor Dots
-        float dR = 1.3f;
-        dl->AddCircleFilled(rMin, dR, col);
-        dl->AddCircleFilled(ImVec2(rMax.x, rMin.y), dR, col);
-        dl->AddCircleFilled(ImVec2(rMin.x, rMax.y), dR, col);
-        dl->AddCircleFilled(rMax, dR, col);
-        // Center Pivot Crosshair
-        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
-        dl->AddLine(ImVec2(c.x - 2.0f, c.y), ImVec2(c.x + 2.0f, c.y), col, 1.0f);
-        dl->AddLine(ImVec2(c.x, c.y - 2.0f), ImVec2(c.x, c.y + 2.0f), col, 1.0f);
+        if (!dl) return;
+        float pad = size * 0.13f;
+        dl->AddRectFilled(ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + size - pad, pos.y + size - pad), IM_COL32(217, 91, 181, 45), 2.0f);
+        dl->AddRect(ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + size - pad, pos.y + size - pad), IM_COL32(230, 118, 198, 255), 2.0f, 0, 1.3f);
+        dl->AddRectFilled(ImVec2(pos.x + pad + 2.0f, pos.y + pad + 2.0f), ImVec2(pos.x + size - pad - 2.0f, pos.y + pad + size * 0.24f), IM_COL32(236, 136, 208, 245), 1.0f);
+        dl->AddRectFilled(ImVec2(pos.x + pad + 2.0f, pos.y + size * 0.52f), ImVec2(pos.x + size * 0.56f, pos.y + size - pad - 2.0f), IM_COL32(205, 110, 178, 200), 1.0f);
     }
 
     inline void DrawVFXIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 col = IM_COL32(245, 175, 45, 255);
-        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
-        // 4-point Diamond Sparkle Star
-        float rOut = size * 0.42f;
-        float rIn  = size * 0.12f;
-        ImVec2 pts[8] = {
-            ImVec2(c.x, c.y - rOut),
-            ImVec2(c.x + rIn, c.y - rIn),
-            ImVec2(c.x + rOut, c.y),
-            ImVec2(c.x + rIn, c.y + rIn),
-            ImVec2(c.x, c.y + rOut),
-            ImVec2(c.x - rIn, c.y + rIn),
-            ImVec2(c.x - rOut, c.y),
-            ImVec2(c.x - rIn, c.y - rIn)
-        };
-        dl->AddPolyline(pts, 8, col, ImDrawFlags_Closed, 1.2f);
-        dl->AddCircleFilled(c, rIn * 0.8f, col);
-        // Embers
-        dl->AddCircleFilled(ImVec2(pos.x + size * 0.20f, pos.y + size * 0.25f), 1.0f, col);
-        dl->AddCircleFilled(ImVec2(pos.x + size * 0.82f, pos.y + size * 0.78f), 1.0f, col);
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.48f, pos.y + size * 0.52f);
+        float r = size * 0.34f;
+        ImU32 flame = IM_COL32(246, 142, 48, 255);
+        dl->AddTriangleFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r * 0.72f, c.y + r * 0.1f), ImVec2(c.x - r * 0.72f, c.y + r * 0.1f), flame);
+        dl->AddTriangleFilled(ImVec2(c.x, c.y + r), ImVec2(c.x - r * 0.72f, c.y - r * 0.1f), ImVec2(c.x + r * 0.72f, c.y - r * 0.1f), flame);
+        dl->AddCircleFilled(c, size * 0.12f, IM_COL32(255, 228, 150, 255));
+        dl->AddCircleFilled(ImVec2(pos.x + size * 0.80f, pos.y + size * 0.24f), size * 0.08f, IM_COL32(255, 195, 92, 240));
     }
 
     inline void DrawPhysicsIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 col = IM_COL32(40, 205, 185, 255);
-        // Dynamic Physics Body (Circle with velocity arrow)
-        ImVec2 c(pos.x + size * 0.45f, pos.y + size * 0.45f);
-        float r = size * 0.32f;
-        dl->AddCircle(c, r, col, 0, 1.3f);
-        dl->AddCircleFilled(c, r * 0.45f, col);
-        // Impulse arrow
-        ImVec2 a0(c.x + r * 0.5f, c.y + r * 0.5f);
-        ImVec2 a1(pos.x + size * 0.90f, pos.y + size * 0.90f);
-        dl->AddLine(a0, a1, col, 1.4f);
+        if (!dl) return;
+        float pad = size * 0.15f;
+        ImVec2 mn(pos.x + pad, pos.y + pad);
+        ImVec2 mx(pos.x + size - pad, pos.y + size - pad);
+        dl->AddRectFilled(mn, mx, IM_COL32(76, 198, 118, 45), 2.5f);
+        dl->AddRect(mn, mx, IM_COL32(84, 214, 128, 255), 2.5f, 0, 1.4f);
+        dl->AddLine(ImVec2(mn.x, (mn.y + mx.y) * 0.5f), ImVec2(mx.x, (mn.y + mx.y) * 0.5f), IM_COL32(84, 214, 128, 175), 1.0f);
+        dl->AddLine(ImVec2((mn.x + mx.x) * 0.5f, mn.y), ImVec2((mn.x + mx.x) * 0.5f, mx.y), IM_COL32(84, 214, 128, 175), 1.0f);
     }
 
     inline void DrawScriptIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 sheetCol = IM_COL32(230, 130, 45, 255);
-        ImVec2 sMin(pos.x + size * 0.20f, pos.y + size * 0.12f);
-        ImVec2 sMax(pos.x + size * 0.80f, pos.y + size * 0.88f);
-        dl->AddRectFilled(sMin, sMax, sheetCol, 1.2f);
-        // Folded Corner
-        dl->AddTriangleFilled(ImVec2(sMax.x - size * 0.25f, sMin.y), sMax, ImVec2(sMax.x, sMin.y + size * 0.25f), IM_COL32(35, 35, 35, 255));
-        // Code lines
-        ImU32 lineCol = IM_COL32(255, 255, 255, 220);
-        float lineX0 = sMin.x + size * 0.12f;
-        float lineX1 = sMax.x - size * 0.12f;
-        dl->AddLine(ImVec2(lineX0, pos.y + size * 0.42f), ImVec2(lineX1 - size * 0.12f, pos.y + size * 0.42f), lineCol, 1.1f);
-        dl->AddLine(ImVec2(lineX0, pos.y + size * 0.58f), ImVec2(lineX1, pos.y + size * 0.58f), lineCol, 1.1f);
-        dl->AddLine(ImVec2(lineX0, pos.y + size * 0.74f), ImVec2(lineX0 + size * 0.30f, pos.y + size * 0.74f), lineCol, 1.1f);
+        if (!dl) return;
+        float pad = size * 0.14f;
+        dl->AddRectFilled(ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + size - pad, pos.y + size - pad), IM_COL32(95, 150, 215, 45), 2.0f);
+        dl->AddRect(ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + size - pad, pos.y + size - pad), IM_COL32(126, 180, 238, 255), 2.0f, 0, 1.2f);
+        dl->AddLine(ImVec2(pos.x + size * 0.28f, pos.y + size * 0.36f), ImVec2(pos.x + size * 0.72f, pos.y + size * 0.36f), IM_COL32(150, 204, 255, 255), 1.3f);
+        dl->AddLine(ImVec2(pos.x + size * 0.28f, pos.y + size * 0.54f), ImVec2(pos.x + size * 0.62f, pos.y + size * 0.54f), IM_COL32(150, 204, 255, 220), 1.3f);
+        dl->AddLine(ImVec2(pos.x + size * 0.28f, pos.y + size * 0.71f), ImVec2(pos.x + size * 0.50f, pos.y + size * 0.71f), IM_COL32(150, 204, 255, 200), 1.3f);
     }
 
     inline void DrawReflectionPlaneIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 frameCol = IM_COL32(85, 200, 235, 255);
-        ImU32 fillCol = IM_COL32(85, 200, 235, 70);
-        ImVec2 pts[4] = {
-            ImVec2(pos.x + size * 0.14f, pos.y + size * 0.62f),
-            ImVec2(pos.x + size * 0.44f, pos.y + size * 0.34f),
-            ImVec2(pos.x + size * 0.88f, pos.y + size * 0.34f),
-            ImVec2(pos.x + size * 0.58f, pos.y + size * 0.62f)
-        };
-        dl->AddQuadFilled(pts[0], pts[1], pts[2], pts[3], fillCol);
-        dl->AddPolyline(pts, 4, frameCol, ImDrawFlags_Closed, 1.3f);
-        ImVec2 rayBase(pos.x + size * 0.51f, pos.y + size * 0.48f);
-        dl->AddLine(rayBase, ImVec2(pos.x + size * 0.51f, pos.y + size * 0.14f), frameCol, 1.2f);
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        float rx = size * 0.38f;
+        float ry = size * 0.24f;
+        dl->AddQuadFilled(
+            ImVec2(c.x, c.y - ry), ImVec2(c.x + rx, c.y),
+            ImVec2(c.x, c.y + ry), ImVec2(c.x - rx, c.y),
+            IM_COL32(90, 215, 245, 195));
+        dl->AddQuad(
+            ImVec2(c.x, c.y - ry), ImVec2(c.x + rx, c.y),
+            ImVec2(c.x, c.y + ry), ImVec2(c.x - rx, c.y),
+            IM_COL32(180, 242, 255, 255), 1.2f);
+        dl->AddCircleFilled(ImVec2(c.x, c.y - size * 0.26f), size * 0.11f, IM_COL32(205, 248, 255, 255));
+    }
+
+    inline void DrawMaterialBallIcon(ImDrawList* dl, ImVec2 pos, float size) {
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        float r = size * 0.38f;
+        dl->AddCircleFilled(c, r, IM_COL32(45, 181, 103, 255));
+        dl->AddCircleFilled(ImVec2(c.x - r * 0.28f, c.y - r * 0.28f), r * 0.36f, IM_COL32(142, 240, 182, 230));
+        dl->AddCircle(c, r, IM_COL32(180, 245, 205, 220), 16, 1.1f);
+    }
+
+    inline void DrawAtmosphereIcon(ImDrawList* dl, ImVec2 pos, float size) {
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.52f);
+        float r = size * 0.34f;
+        dl->AddCircleFilled(c, r * 0.72f, IM_COL32(95, 185, 255, 210));
+        dl->AddCircle(c, r, IM_COL32(150, 215, 255, 245), 16, 1.2f);
+        dl->AddLine(ImVec2(c.x - r * 1.1f, c.y + r * 0.5f), ImVec2(c.x + r * 1.1f, c.y + r * 0.5f), IM_COL32(210, 236, 255, 220), 1.2f);
+    }
+
+    inline void DrawAnimatorIcon(ImDrawList* dl, ImVec2 pos, float size) {
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        float r = size * 0.36f;
+        dl->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y), IM_COL32(228, 174, 62, 255));
+        dl->AddQuad(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y), IM_COL32(255, 224, 150, 255), 1.1f);
     }
 
     inline void DrawDefaultEntityIcon(ImDrawList* dl, ImVec2 pos, float size) {
-        ImU32 col = IM_COL32(165, 175, 185, 240);
-        // Modern Unity GameObject minimalist diamond ring
+        if (!dl) return;
         ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
-        float r = size * 0.38f;
-        ImVec2 pts[4] = {
-            ImVec2(c.x, c.y - r),
-            ImVec2(c.x + r, c.y),
-            ImVec2(c.x, c.y + r),
-            ImVec2(c.x - r, c.y)
-        };
-        dl->AddPolyline(pts, 4, col, ImDrawFlags_Closed, 1.3f);
-        dl->AddCircleFilled(c, 1.2f, col);
+        float rx = size * 0.34f;
+        float ry = size * 0.19f;
+        float h = size * 0.23f;
+        ImVec2 top(c.x, c.y - h - ry * 0.4f);
+        ImVec2 topR(c.x + rx, c.y - ry * 0.4f);
+        ImVec2 mid(c.x, c.y + ry * 0.3f);
+        ImVec2 topL(c.x - rx, c.y - ry * 0.4f);
+        ImVec2 botL(c.x - rx, c.y + h);
+        ImVec2 bot(c.x, c.y + h + ry * 0.55f);
+        ImVec2 botR(c.x + rx, c.y + h);
+
+        dl->AddQuadFilled(top, topR, mid, topL, IM_COL32(170, 180, 198, 255));
+        dl->AddQuadFilled(topL, mid, bot, botL, IM_COL32(128, 138, 156, 255));
+        dl->AddQuadFilled(mid, topR, botR, bot, IM_COL32(98, 106, 122, 255));
     }
 
-    // --- Entity Contextual Icon Resolver (Hierarchy Tree Node) ---
     inline void DrawEntityVectorIcon(ImDrawList* dl, ImVec2 pos, float size, Entity entity) {
-        if (!dl || !entity) {
-            DrawDefaultEntityIcon(dl, pos, size);
-            return;
-        }
+        if (!dl || !entity) return;
 
         if (entity.HasComponent<CameraComponent>()) {
             DrawCameraIcon(dl, pos, size);
-        } else if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<PointLightComponent>() || entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>()) {
+        } else if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<PointLightComponent>() ||
+                   entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>()) {
             DrawLightIcon(dl, pos, size);
-        } else if (entity.HasComponent<PlanarReflectionComponent>()) {
+        } else if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) {
             DrawReflectionPlaneIcon(dl, pos, size);
+        } else if (entity.HasComponent<SkyboxComponent>() || entity.HasComponent<VolumetricFogComponent>() ||
+                   entity.HasComponent<DDGIProbeGridComponent>()) {
+            DrawAtmosphereIcon(dl, pos, size);
         } else if (entity.HasComponent<UICanvasComponent>()) {
             DrawUIIcon(dl, pos, size);
-        } else if (entity.HasComponent<AudioSourceComponent>()) {
+        } else if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) {
             DrawAudioIcon(dl, pos, size);
+        } else if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<CharacterVFXComponent>()) {
+            DrawVFXIcon(dl, pos, size);
+        } else if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) {
+            DrawAnimatorIcon(dl, pos, size);
         } else if (entity.HasComponent<MeshInstance3D>()) {
             DrawMeshIcon(dl, pos, size);
-        } else if (entity.HasComponent<ParticleEmitterComponent>()) {
-            DrawVFXIcon(dl, pos, size);
-        } else if (entity.HasComponent<RigidBodyComponent>()) {
+        } else if (entity.HasComponent<RigidBodyComponent>() || entity.HasComponent<CharacterControllerComponent>()) {
             DrawPhysicsIcon(dl, pos, size);
         } else if (entity.HasComponent<NativeScriptComponent>()) {
             DrawScriptIcon(dl, pos, size);
@@ -377,32 +397,121 @@ namespace Axle::UIIcons {
         }
     }
 
-    // --- Component Contextual Icon Resolver (Inspector Headers) ---
     inline void DrawComponentVectorIcon(ImDrawList* dl, ImVec2 pos, float size, const std::string& name) {
         if (!dl) return;
-
-        if (name == "Transform") {
+        const std::string lower = detail::ToLowerCopy(name);
+        if (lower.find("transform") != std::string::npos && lower.find("rect") == std::string::npos) {
             DrawTransformIcon(dl, pos, size);
-        } else if (name.find("Camera") != std::string::npos) {
+        } else if (lower.find("camera") != std::string::npos) {
             DrawCameraIcon(dl, pos, size);
-        } else if (name.find("Light") != std::string::npos) {
+        } else if (lower.find("light") != std::string::npos) {
             DrawLightIcon(dl, pos, size);
-        } else if (name.find("Planar") != std::string::npos || name.find("Reflection") != std::string::npos) {
+        } else if (lower.find("planar") != std::string::npos || lower.find("reflection") != std::string::npos) {
             DrawReflectionPlaneIcon(dl, pos, size);
-        } else if (name.find("Mesh") != std::string::npos) {
+        } else if (lower.find("sky") != std::string::npos || lower.find("fog") != std::string::npos ||
+                   lower.find("ddgi") != std::string::npos || lower.find("atmosphere") != std::string::npos) {
+            DrawAtmosphereIcon(dl, pos, size);
+        } else if (lower.find("material") != std::string::npos) {
+            DrawMaterialBallIcon(dl, pos, size);
+        } else if (lower.find("anim") != std::string::npos || lower.find("skeletal") != std::string::npos) {
+            DrawAnimatorIcon(dl, pos, size);
+        } else if (lower.find("mesh") != std::string::npos) {
             DrawMeshIcon(dl, pos, size);
-        } else if (name.find("Audio") != std::string::npos) {
+        } else if (lower.find("audio") != std::string::npos) {
             DrawAudioIcon(dl, pos, size);
-        } else if (name.find("UI") != std::string::npos || name.find("Canvas") != std::string::npos || name.find("RectTransform") != std::string::npos) {
+        } else if (lower.find("ui") != std::string::npos || lower.find("canvas") != std::string::npos ||
+                   lower.find("recttransform") != std::string::npos) {
             DrawUIIcon(dl, pos, size);
-        } else if (name.find("Particle") != std::string::npos || name.find("VFX") != std::string::npos) {
+        } else if (lower.find("particle") != std::string::npos || lower.find("vfx") != std::string::npos) {
             DrawVFXIcon(dl, pos, size);
-        } else if (name.find("Physics") != std::string::npos || name.find("Body") != std::string::npos || name.find("Collision") != std::string::npos) {
+        } else if (lower.find("physics") != std::string::npos || lower.find("body") != std::string::npos ||
+                   lower.find("collid") != std::string::npos || lower.find("character") != std::string::npos) {
             DrawPhysicsIcon(dl, pos, size);
-        } else if (name.find("Script") != std::string::npos) {
+        } else if (lower.find("script") != std::string::npos) {
             DrawScriptIcon(dl, pos, size);
         } else {
             DrawDefaultEntityIcon(dl, pos, size);
+        }
+    }
+
+    // =========================================================================
+    // Asset Type & Console Severity Vector Icons
+    // =========================================================================
+
+    inline void DrawFolderVectorIcon(ImDrawList* dl, ImVec2 pos, float size, bool open = false, ImU32 color = IM_COL32(212, 164, 74, 255)) {
+        if (!dl) return;
+        float w = size;
+        float h = size * 0.78f;
+        float topY = pos.y + size * 0.14f;
+        dl->AddRectFilled(ImVec2(pos.x + w * 0.06f, topY), ImVec2(pos.x + w * 0.44f, topY + h * 0.30f), color, 2.0f);
+        dl->AddRectFilled(ImVec2(pos.x + w * 0.06f, topY + h * 0.16f), ImVec2(pos.x + w * 0.94f, topY + h), color, 2.5f);
+        if (open) {
+            dl->AddRectFilled(ImVec2(pos.x + w * 0.10f, topY + h * 0.36f), ImVec2(pos.x + w * 0.90f, topY + h * 0.96f), IM_COL32(236, 192, 102, 255), 2.0f);
+        }
+    }
+
+    inline void DrawAssetTypeVectorIcon(ImDrawList* dl, ImVec2 pos, float size, const std::string& assetTypeOrExt) {
+        if (!dl) return;
+        const std::string k = detail::ToLowerCopy(assetTypeOrExt);
+        if (k.find("folder") != std::string::npos || k == "dir" || k == "directory") {
+            DrawFolderVectorIcon(dl, pos, size, false);
+        } else if (k.find("material") != std::string::npos || k == ".axlemat" || k == "mat") {
+            DrawMaterialBallIcon(dl, pos, size);
+        } else if (k.find("mesh") != std::string::npos || k.find("model") != std::string::npos ||
+                   k == ".obj" || k == ".fbx" || k == ".gltf" || k == ".glb" || k == ".axlemesh") {
+            DrawMeshIcon(dl, pos, size);
+        } else if (k.find("audio") != std::string::npos || k == ".wav" || k == ".ogg" || k == ".mp3") {
+            DrawAudioIcon(dl, pos, size);
+        } else if (k.find("vfx") != std::string::npos || k == ".axlevfx") {
+            DrawVFXIcon(dl, pos, size);
+        } else if (k.find("ui") != std::string::npos || k == ".axleui") {
+            DrawUIIcon(dl, pos, size);
+        } else if (k.find("anim") != std::string::npos || k == ".axleanim") {
+            DrawAnimatorIcon(dl, pos, size);
+        } else if (k.find("scene") != std::string::npos || k == ".axlescene") {
+            DrawAtmosphereIcon(dl, pos, size);
+        } else if (k.find("shader") != std::string::npos || k.find("script") != std::string::npos ||
+                   k == ".hlsl" || k == ".lua" || k == ".cpp" || k == ".hpp" || k == ".json") {
+            DrawScriptIcon(dl, pos, size);
+        } else if (k.find("texture") != std::string::npos || k.find("image") != std::string::npos ||
+                   k == ".png" || k == ".jpg" || k == ".jpeg" || k == ".tga" || k == ".dds" || k == ".hdr") {
+            float pad = size * 0.14f;
+            dl->AddRectFilled(ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + size - pad, pos.y + size - pad), IM_COL32(217, 75, 92, 65), 2.0f);
+            dl->AddRect(ImVec2(pos.x + pad, pos.y + pad), ImVec2(pos.x + size - pad, pos.y + size - pad), IM_COL32(235, 96, 112, 255), 2.0f, 0, 1.3f);
+            dl->AddCircleFilled(ImVec2(pos.x + size * 0.36f, pos.y + size * 0.38f), size * 0.09f, IM_COL32(255, 200, 120, 255));
+            dl->AddTriangleFilled(
+                ImVec2(pos.x + pad + 1.5f, pos.y + size - pad - 1.5f),
+                ImVec2(pos.x + size * 0.48f, pos.y + size * 0.48f),
+                ImVec2(pos.x + size * 0.72f, pos.y + size - pad - 1.5f), IM_COL32(235, 110, 126, 220));
+        } else {
+            DrawDefaultEntityIcon(dl, pos, size);
+        }
+    }
+
+    // severity: 0=Info, 1=Warning, 2=Error
+    inline void DrawLogSeverityIcon(ImDrawList* dl, ImVec2 pos, float size, int severity) {
+        if (!dl) return;
+        ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+        if (severity == 2) {
+            float r = size * 0.40f;
+            dl->AddCircleFilled(c, r, EditorTheme::ToU32(EditorTheme::ErrorRed));
+            float k = r * 0.46f;
+            dl->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), IM_COL32(255, 255, 255, 245), 1.6f);
+            dl->AddLine(ImVec2(c.x + k, c.y - k), ImVec2(c.x - k, c.y + k), IM_COL32(255, 255, 255, 245), 1.6f);
+        } else if (severity == 1) {
+            float r = size * 0.42f;
+            dl->AddTriangleFilled(
+                ImVec2(c.x, c.y - r),
+                ImVec2(c.x + r * 0.95f, c.y + r * 0.85f),
+                ImVec2(c.x - r * 0.95f, c.y + r * 0.85f),
+                EditorTheme::ToU32(EditorTheme::WarningAmber));
+            dl->AddLine(ImVec2(c.x, c.y - r * 0.35f), ImVec2(c.x, c.y + r * 0.25f), IM_COL32(24, 24, 28, 255), 1.7f);
+            dl->AddCircleFilled(ImVec2(c.x, c.y + r * 0.55f), 1.1f, IM_COL32(24, 24, 28, 255));
+        } else {
+            float r = size * 0.40f;
+            dl->AddCircleFilled(c, r, EditorTheme::ToU32(EditorTheme::InfoBlue));
+            dl->AddCircleFilled(ImVec2(c.x, c.y - r * 0.36f), 1.15f, IM_COL32(255, 255, 255, 245));
+            dl->AddLine(ImVec2(c.x, c.y - r * 0.08f), ImVec2(c.x, c.y + r * 0.45f), IM_COL32(255, 255, 255, 245), 1.7f);
         }
     }
 
