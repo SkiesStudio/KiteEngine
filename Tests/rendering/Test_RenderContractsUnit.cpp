@@ -494,6 +494,10 @@ namespace Axle::RenderTests {
         RENDER_CHECK(glDesc.Samples == 1 && !glDesc.EnableGTAO && !glDesc.EnableBloom &&
                      !glDesc.EnableVolumetricFog && !glDesc.EnableDDGI && !glDesc.HDR,
             "M15-U10-03.5: Compatibility policy maps cleanly through BuildViewTargetDesc");
+        RENDER_CHECK(!mainDesc.UseTransientIntermediates && !taaDesc.UseTransientIntermediates &&
+                     !msaaDesc.UseTransientIntermediates && !subNoSSR.UseTransientIntermediates &&
+                     !glDesc.UseTransientIntermediates,
+            "U11-D2: BuildViewTargetDesc safely keeps UseTransientIntermediates disabled without initialized placed-capable RHI device");
 
         // Source-wiring check guaranteeing zero divergence between the 3 builders
 #ifdef AXLE_RENDER_SERVICE_SOURCE_PATH

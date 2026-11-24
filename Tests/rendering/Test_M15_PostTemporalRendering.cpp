@@ -10,6 +10,8 @@
 #include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
+#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <array>
 #include <Axle/SceneRenderSettings.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
@@ -1932,5 +1934,324 @@ bool RunM15PostTemporalTests(RHISceneRenderer& renderer, const std::filesystem::
 
     std::cout << "[M15U8] PASS: Batch A + B + C + D + E (AutoExposure, Bloom, Velocity, TAA 3x3, Transparent/Reactive, Unjittered Overlays, Ghosting & Scorecard) exp30="
               << exp30 << " exp60=" << exp60 << " exp120=" << exp120 << "\n";
+    return true;
+}
+bool RunU11D2TransientIntegrationTests(RHIDevice& device) {
+    RHISceneRenderer transientRenderer;
+    if (!transientRenderer.Init(device, true)) return false;
+    struct Cleanup { RHISceneRenderer& R; ~Cleanup() { R.Shutdown(); } } cleanup{transientRenderer};
+    auto check = [](bool ok, const char* msg) -> bool {
+        if (!ok) std::cerr << "[U11-D2 FAIL] " << msg << "\n";
+        return ok;
+    };
+
+    // MSAA 4x, SubCapture, RenderAuxiliary=false, and OpenGL fallback disable native transient intermediates
+    {
+        ViewTargetContract::ViewTargetPolicyInput baseInput{};
+        baseInput.Width = 512; baseInput.Height = 512;
+        baseInput.EnableDepth = true; baseInput.RenderAuxiliary = true;
+        SceneRenderSettings baseSettings{};
+        baseSettings.EnableToneMapping = true;
+        baseSettings.EnableBloom = true;
+        baseSettings.EnableSSR = true;
+
+        SceneRenderSettings msaaSettings = baseSettings;
+        msaaSettings.MSAASamples = 4u;
+        const auto msaaDesc = ViewTargetContract::BuildViewTargetDesc(msaaSettings, baseInput);
+        if (!check(!msaaDesc.UseTransientIntermediates, "MSAA 4x disables UseTransientIntermediates")) return false;
+
+        ViewTargetContract::ViewTargetPolicyInput subInput = baseInput;
+        subInput.IsSubCapture = true;
+        const auto subDesc = ViewTargetContract::BuildViewTargetDesc(baseSettings, subInput);
+        if (!check(!subDesc.UseTransientIntermediates, "SubCapture disables UseTransientIntermediates")) return false;
+
+        ViewTargetContract::ViewTargetPolicyInput noAuxInput = baseInput;
+        noAuxInput.RenderAuxiliary = false;
+        const auto noAuxDesc = ViewTargetContract::BuildViewTargetDesc(baseSettings, noAuxInput);
+        if (!check(!noAuxDesc.UseTransientIntermediates, "RenderAuxiliary=false disables UseTransientIntermediates")) return false;
+
+        const bool expectNativeTransient =
+            (device.GetBackend() != RHI::RHIType::OpenGL) &&
+            device.GetCapabilities().HasPlacedResourcePrimitives;
+        const auto nativeDesc = ViewTargetContract::BuildViewTargetDesc(baseSettings, baseInput);
+        if (!check(nativeDesc.UseTransientIntermediates == expectNativeTransient,
+                   "Primary single-sample ViewTargetDesc matches backend transient policy")) {
+            return false;
+        }
+    }
+
+    auto sphereMesh = RHIMesh::CreateSphere(0.75f, 16, 12);
+    auto cubeMesh = RHIMesh::CreateCube();
+    if (!check(sphereMesh && sphereMesh->IsValid() && cubeMesh && cubeMesh->IsValid(), "meshes valid")) return false;
+
+    auto sssMat = std::make_shared<RHIMaterial>();
+    sssMat->GetDesc().BaseColor = glm::vec4(0.9f, 0.35f, 0.25f, 1.0f);
+    sssMat->GetDesc().Roughness = 0.45f;
+    sssMat->GetDesc().SubsurfaceEnabled = true;
+    sssMat->GetDesc().SubsurfaceColor = glm::vec3(1.0f, 0.4f, 0.2f);
+    sssMat->GetDesc().SubsurfaceRadius = 1.0f;
+
+    auto floorMat = std::make_shared<RHIMaterial>();
+    floorMat->GetDesc().BaseColor = glm::vec4(0.7f, 0.7f, 0.75f, 1.0f);
+    floorMat->GetDesc().Metallic = 1.0f;
+    floorMat->GetDesc().Roughness = 0.1f;
+
+    auto glassMat = std::make_shared<RHIMaterial>();
+    glassMat->GetDesc().SurfaceType = SurfaceType::Transparent;
+    glassMat->GetDesc().BaseColor = glm::vec4(0.4f, 0.8f, 0.9f, 0.5f);
+    glassMat->GetDesc().RefractionEnabled = true;
+    glassMat->GetDesc().RefractionStrength = 0.25f;
+    glassMat->GetDesc().DepthWrite = false;
+    glassMat->GetDesc().RenderQueue = 3000;
+
+    RenderWorld world;
+    world.SceneInstanceID = 0xD20042ULL;
+    world.SceneLifetimeEpoch = 1ULL;
+    world.Skybox.Authored = world.Skybox.Enabled = world.Skybox.EnvironmentLighting = true;
+    world.Skybox.Type = 0;
+    RenderDirectionalLight sun;
+    sun.Direction = glm::normalize(glm::vec3(0.4f, -0.8f, 0.35f));
+    sun.Color = glm::vec3(1.0f, 0.95f, 0.9f);
+    sun.Intensity = 3.2f;
+    sun.CastsShadows = true;
+    world.DirectionalLight = sun;
+
+    RenderVolumetricFog fog;
+    fog.Enabled = true; fog.Density = 0.03f; fog.Color = glm::vec3(0.8f, 0.88f, 0.98f); fog.MaxDistance = 40.0f;
+    world.VolumetricFog = fog;
+
+    {
+        RenderMeshInstance s;
+        s.EntityID = 1001u; s.StableUUID = 1001ULL;
+        s.NativeView = sphereMesh->CaptureView();
+        s.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.4f, 0.0f));
+        s.Material.RHIMaterialAsset = sssMat;
+        world.Meshes.push_back(s);
+
+        RenderMeshInstance f;
+        f.EntityID = 1002u; f.StableUUID = 1002ULL;
+        f.NativeView = cubeMesh->CaptureView();
+        f.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.25f, 0.0f)) *
+                           glm::scale(glm::mat4(1.0f), glm::vec3(6.0f, 0.5f, 6.0f));
+        f.Material.RHIMaterialAsset = floorMat;
+        world.Meshes.push_back(f);
+    }
+
+    SceneRenderSettings settings{};
+    settings.EnableShadows = true;
+    settings.EnableGTAO = true;
+    settings.EnableContactShadows = true;
+    settings.EnableSSR = true;
+    settings.EnablePlanarReflections = false;
+    settings.EnableSubsurfaceScattering = true;
+    settings.EnableVolumetricFog = true;
+    settings.EnableBloom = true;
+    settings.EnableAutoExposure = true;
+    settings.EnableTAA = true;
+    settings.EnableToneMapping = true;
+    settings.EnableFXAA = false;
+
+    auto configureForExtent = [&](uint32_t w, uint32_t h, const SceneRenderSettings& reqSettings,
+                                  std::shared_ptr<RHIViewTargets>& outTargets,
+                                  uint64_t& outU10CommittedBytes, uint64_t& outU11CommittedBytes) -> bool {
+        const auto policy = RenderBackendPolicy::FromDevice(device.GetCapabilities());
+        const auto resolved = policy.ResolveSettings(reqSettings);
+        const auto* fogPtr = (resolved.EnableVolumetricFog && world.VolumetricFog && world.VolumetricFog->Enabled) ? &*world.VolumetricFog : nullptr;
+        const auto eff = ViewTargetContract::ResolveEffectiveSettings(resolved, false, true, fogPtr);
+        ViewTargetContract::ViewTargetPolicyInput input{};
+        input.Width = w; input.Height = h;
+        input.EnableDepth = true; input.OwnPrimary = true; input.RenderAuxiliary = true;
+        input.IsSubCapture = false;
+        input.WantsSubsurface = eff.EnableSubsurfaceScattering && eff.MSAASamples == 1;
+        input.VolumetricFog = fogPtr;
+
+        const bool expectNative =
+            (device.GetBackend() != RHI::RHIType::OpenGL) &&
+            device.GetCapabilities().HasPlacedResourcePrimitives;
+        auto desc = ViewTargetContract::BuildViewTargetDesc(eff, input);
+        if (!check(desc.UseTransientIntermediates == expectNative,
+                   "ViewTargetDesc UseTransientIntermediates matches backend capability")) return false;
+        outTargets = std::make_shared<RHIViewTargets>();
+        if (!check(outTargets->Configure(desc, nullptr, nullptr, FroxelHistoryPolicy::AllowStaticFog) && outTargets->Validate(),
+                   "ViewTargets configured & validated")) return false;
+
+        // Eligible intermediates MUST be omitted from committed RHIViewTargets when native transient is active
+        if (expectNative &&
+            !check(outTargets->Get(RHIViewTarget::OpaqueColor) == nullptr &&
+                   outTargets->Get(RHIViewTarget::OpaqueDepth) == nullptr &&
+                   outTargets->Get(RHIViewTarget::FXAA) == nullptr &&
+                   outTargets->Get(RHIViewTarget::SubsurfaceTemp) == nullptr &&
+                   outTargets->Get(RHIViewTarget::ScreenStorage) == nullptr &&
+                   outTargets->GetSSRColor(0) == nullptr &&
+                   outTargets->GetBloom(0) == nullptr,
+                   "Eligible intermediates omitted from committed ViewTargets")) return false;
+        if (!check(outTargets->Get(RHIViewTarget::ParticleDepth) != nullptr &&
+                   outTargets->Get(RHIViewTarget::ScreenNormal) != nullptr &&
+                   (desc.HistoryCount == 0u || outTargets->Get(RHIViewTarget::History0) != nullptr),
+                   "Persistent/non-transient ViewTargets preserved")) return false;
+
+        auto measureTargetBytes = [&](const RHIViewTargets& vt) {
+            uint64_t total = 0;
+            for (size_t idx = 0; idx < static_cast<size_t>(RHIViewTarget::Count); ++idx) {
+                const auto* t = vt.Get(static_cast<RHIViewTarget>(idx));
+                if (!t || !t->IsValid()) continue;
+                nri::MemoryDesc mem{};
+                device.GetNRICore().GetTextureMemoryDesc(*t->GetNative(), nri::MemoryLocation::DEVICE, mem);
+                total += mem.size;
+            }
+            return total;
+        };
+        outU11CommittedBytes = measureTargetBytes(*outTargets);
+
+        auto u10Desc = desc;
+        u10Desc.UseTransientIntermediates = false;
+        RHIViewTargets u10Baseline;
+        if (!check(u10Baseline.Configure(u10Desc, nullptr, nullptr, FroxelHistoryPolicy::AllowStaticFog),
+                   "U10 baseline comparison target probe configured")) return false;
+        outU10CommittedBytes = measureTargetBytes(u10Baseline);
+        return true;
+    };
+
+    std::shared_ptr<RHIViewTargets> targets512;
+    uint64_t u10Committed512 = 0, u11Committed512 = 0;
+    if (!configureForExtent(512u, 512u, settings, targets512, u10Committed512, u11Committed512)) return false;
+
+    PerspectiveCamera cam(50.0f, 1.0f, 0.1f, 80.0f);
+    cam.SetPosition(glm::vec3(0.0f, 1.4f, 4.2f));
+    cam.SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
+
+    transientRenderer.RenderWorldView(
+        world, cam, targets512->Get(RHIViewTarget::Color), targets512->Get(RHIViewTarget::Depth),
+        settings, nullptr, targets512, true, RenderViewKind::Main, 1.0f / 60.0f);
+    if (!check(transientRenderer.WasLastRenderSuccessful() && device.WaitForCompletion(transientRenderer.GetLastCompletion()),
+               "Frame 0 transient render succeeded")) return false;
+
+    const bool expectNativeRuntime =
+        (device.GetBackend() != RHI::RHIType::OpenGL) &&
+        device.GetCapabilities().HasPlacedResourcePrimitives;
+    const auto diag = transientRenderer.GetTransientDiagnostics();
+    if (!expectNativeRuntime) {
+        const auto pxFallback = RenderTests::ReadTexture(*targets512->Get(RHIViewTarget::Color));
+        if (!check(!diag.UsesPlacedMemory &&
+                   !pxFallback.empty() &&
+                   std::any_of(pxFallback.begin(), pxFallback.end(), [](uint8_t c) { return c > 10; }) &&
+                   GetRHIValidationErrorCount() == 0,
+                   "OpenGL fallback keeps native transient disabled and renders cleanly")) return false;
+        std::cout << "[U11-D2] PASS OpenGL fallback verified (UseTransientIntermediates=false)\n";
+        return true;
+    }
+    if (!check(diag.Valid && diag.UsesPlacedMemory && diag.UsesAliasing && diag.AliasEventCount >= 5u,
+               "SSS+SSR+Bloom aliases >=5 events on placed transient memory") ||
+        !check(diag.AllocatedBackingBytes > 0u && diag.AllocatedBackingBytes < diag.NativeRequestedBytes,
+               "Aliased backing bytes strictly below native requested total") ||
+        !check(u11Committed512 + diag.AllocatedBackingBytes < u10Committed512,
+               "Committed + transient VRAM strictly below U10 committed baseline") ||
+        !check(transientRenderer.GetLastFullResCopyCount() == 1u,
+               "Full-resolution CopyTexture count reduced to 1 (persistent HistoryDepth copy; 0 intermediate copies)")) return false;
+
+    {
+        const auto& passes = transientRenderer.GetDiagnostics().GetFrame().Passes;
+        auto hasPass = [&](std::string_view name) {
+            return std::any_of(passes.begin(), passes.end(), [&](const auto& p) { return p.Name == name; });
+        };
+        if (!check(hasPass("SSSBlurH") && hasPass("SSRApply") && hasPass("FogApply") &&
+                   hasPass("BloomApply") && hasPass("TAAResolve") && hasPass("ToneMapping"),
+                   "Required M15 passes ran on transient targets") ||
+            !check(!hasPass("SSSCopy") && !hasPass("SSRCopy") && !hasPass("FogCopy") &&
+                   !hasPass("BloomCopy") && !hasPass("AutoExposureCopy") &&
+                   !hasPass("TAASourceCopy") && !hasPass("TAADepthCopy"),
+                   "Redundant CopyTexture passes eliminated")) return false;
+    }
+
+    const auto px512 = RenderTests::ReadTexture(*targets512->Get(RHIViewTarget::Color));
+    if (!check(!px512.empty() && std::any_of(px512.begin(), px512.end(), [](uint8_t c) { return c > 10; }),
+               "Rendered output contains non-black geometry")) return false;
+
+    // Steady-state frames incur zero transient compilations, allocations, or queue drains
+    const auto stats0 = transientRenderer.GetTransientCacheStats();
+    bool unexpectedWork = false;
+    {
+        ScopedRHIFault steadyGuard([&](std::string_view op) -> std::optional<nri::Result> {
+            if (op == "CreateTexture" || op == "AllocateTransientMemory" || op == "QueueDrain") {
+                unexpectedWork = true;
+                return nri::Result::FAILURE;
+            }
+            return {};
+        });
+        for (int f = 0; f < 4; ++f) {
+            transientRenderer.RenderWorldView(
+                world, cam, targets512->Get(RHIViewTarget::Color), targets512->Get(RHIViewTarget::Depth),
+                settings, nullptr, targets512, false, RenderViewKind::Main, 1.0f / 60.0f);
+            if (!check(transientRenderer.WasLastRenderSuccessful() &&
+                       device.WaitForCompletion(transientRenderer.GetLastCompletion()) &&
+                       transientRenderer.GetLastFullResCopyCount() == 1u,
+                       "Steady TAA frame succeeds with only 1 full-res copy (HistoryDepth)")) return false;
+        }
+    }
+    const auto statsSteady = transientRenderer.GetTransientCacheStats();
+    if (!check(!unexpectedWork && statsSteady.PlanCompiles == stats0.PlanCompiles &&
+               statsSteady.AllocationCreates == stats0.AllocationCreates &&
+               statsSteady.PlanCacheHits >= stats0.PlanCacheHits + 4u &&
+               statsSteady.AllocationCacheHits >= stats0.AllocationCacheHits + 4u,
+               "Steady frames hit cache with zero allocations/drains")) return false;
+
+    SceneRenderSettings noTaa = settings;
+    noTaa.EnableTAA = false;
+    noTaa.EnableFXAA = false;
+    transientRenderer.RenderWorldView(
+        world, cam, targets512->Get(RHIViewTarget::Color), targets512->Get(RHIViewTarget::Depth),
+        noTaa, nullptr, targets512, false, RenderViewKind::Main, 1.0f / 60.0f);
+    if (!check(transientRenderer.WasLastRenderSuccessful() &&
+               device.WaitForCompletion(transientRenderer.GetLastCompletion()) &&
+               transientRenderer.GetLastFullResCopyCount() == 0u,
+               "TAA-off HDR+SRVDDepth path reduces full-res copies to 0")) return false;
+
+    // Odd viewports, resize, SDR+FXAA toggle, and Refraction depth-copy toggle + retirement bound check
+    for (const auto ext : std::array<glm::uvec2, 3>{{{1281u, 721u}, {320u, 240u}, {512u, 512u}}}) {
+        std::shared_ptr<RHIViewTargets> extTargets;
+        uint64_t u10B = 0, u11B = 0;
+        if (!configureForExtent(ext.x, ext.y, settings, extTargets, u10B, u11B)) return false;
+        cam.SetPerspective(50.0f, float(ext.x) / float(ext.y), 0.1f, 80.0f);
+        transientRenderer.RenderWorldView(
+            world, cam, extTargets->Get(RHIViewTarget::Color), extTargets->Get(RHIViewTarget::Depth),
+            settings, nullptr, extTargets, true, RenderViewKind::Main, 1.0f / 60.0f);
+        if (!check(transientRenderer.WasLastRenderSuccessful() &&
+                   device.WaitForCompletion(transientRenderer.GetLastCompletion()) &&
+                   transientRenderer.GetTransientDiagnostics().UsesPlacedMemory &&
+                   u11B + transientRenderer.GetTransientDiagnostics().AllocatedBackingBytes < u10B,
+                   "Odd/resized extent renders cleanly with VRAM savings")) return false;
+    }
+
+    SceneRenderSettings sdrFxaa = settings;
+    sdrFxaa.EnableSSR = false;
+    sdrFxaa.EnableVolumetricFog = false;
+    sdrFxaa.EnableToneMapping = false;
+    sdrFxaa.EnableTAA = false;
+    sdrFxaa.EnableFXAA = true;
+    RenderMeshInstance refrInst;
+    refrInst.EntityID = 1003u; refrInst.StableUUID = 1003ULL;
+    refrInst.NativeView = cubeMesh->CaptureView();
+    refrInst.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.2f, 1.4f)) *
+                              glm::scale(glm::mat4(1.0f), glm::vec3(0.7f));
+    refrInst.Material.RHIMaterialAsset = glassMat;
+    world.Meshes.push_back(refrInst);
+
+    std::shared_ptr<RHIViewTargets> fxaaTargets;
+    uint64_t u10Fx = 0, u11Fx = 0;
+    if (!configureForExtent(512u, 512u, sdrFxaa, fxaaTargets, u10Fx, u11Fx)) return false;
+    cam.SetPerspective(50.0f, 1.0f, 0.1f, 80.0f);
+    transientRenderer.RenderWorldView(
+        world, cam, fxaaTargets->Get(RHIViewTarget::Color), fxaaTargets->Get(RHIViewTarget::Depth),
+        sdrFxaa, nullptr, fxaaTargets, true, RenderViewKind::Main, 1.0f / 60.0f);
+    if (!check(transientRenderer.WasLastRenderSuccessful() &&
+               device.WaitForCompletion(transientRenderer.GetLastCompletion()) &&
+               transientRenderer.GetIntermediateFXAATarget() != nullptr &&
+               transientRenderer.GetTransientCacheStats().EntryCount <= 4u &&
+               GetRHIValidationErrorCount() == 0,
+               "SDR+FXAA+Refraction toggle succeeds with bounded cache entries and 0 validation errors")) return false;
+
+    std::cout << "[U11-D2] PASS transient intermediates aliased (aliases=" << diag.AliasEventCount
+              << ", committed+transient=" << (u11Committed512 + diag.AllocatedBackingBytes)
+              << " vs u10=" << u10Committed512 << ", taaFullResCopies=1, noTaaFullResCopies=0, steadyAllocCreates=0)\n";
     return true;
 }

@@ -134,9 +134,41 @@ namespace Axle {
         const auto sceneNormal = m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid()
             ? graph.Import("SceneNormal", m_OpaqueSceneNormal->GetNative()) : output;
         const auto hdr = useToneMap ? graph.Import("HDR", m_IntermediateHDRTarget->GetNative()) : output;
-        const auto fxaa = useFXAA ? graph.Import("FXAA", m_IntermediateFXAATarget->GetNative()) : output;
+
+        const size_t transientViewIdx = static_cast<size_t>(view.Kind);
+        if (!captureLinearHdr && viewTargets && transientViewIdx < m_TransientGenerationByView.size()) {
+            const uint64_t curGen = viewTargets->GetGeneration();
+            const uint64_t prevGen = m_TransientGenerationByView[transientViewIdx];
+            if (prevGen != 0 && prevGen != curGen) {
+                bool sharedElsewhere = false;
+                for (size_t j = 0; j < m_TransientGenerationByView.size(); ++j) {
+                    if (j != transientViewIdx && m_TransientGenerationByView[j] == prevGen) {
+                        sharedElsewhere = true;
+                        break;
+                    }
+                }
+                if (!sharedElsewhere) m_TransientCache.RetireGeneration(prevGen);
+            }
+            m_TransientGenerationByView[transientViewIdx] = curGen;
+        }
+        const bool useTransientIntermediates = viewTargets->GetDesc().UseTransientIntermediates &&
+            !captureActive && !planarActive && activeSampleCount == 1;
+        RHITexture* sceneDepthWrapper = nullptr;
+        if (sceneDepthTexture) {
+            if (auto* vtDepth = viewTargets->Get(RHIViewTarget::Depth);
+                vtDepth && vtDepth->IsValid() && vtDepth->GetNative() == sceneDepthTexture) {
+                sceneDepthWrapper = vtDepth;
+            } else if (m_ExternalDepthTarget && m_ExternalDepthTarget->IsValid() &&
+                       m_ExternalDepthTarget->GetNative() == sceneDepthTexture) {
+                sceneDepthWrapper = m_ExternalDepthTarget;
+            }
+        }
+        const bool sceneDepthHasSRV = sceneDepthWrapper && sceneDepthWrapper->GetSRV() != nullptr;
+        const bool hasCommittedColor = m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid();
+        const bool hasCommittedDepth = m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid();
 
         const bool copyRefraction = allowCaptureTransparent && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture &&
+            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             std::any_of(world.Meshes.begin(), world.Meshes.end(), [](const auto& mesh) {
                 const auto& material = mesh.Material.RHIMaterialAsset;
                 return mesh.NativeView && mesh.NativeView->IsValid() && material &&
@@ -146,29 +178,24 @@ namespace Axle {
             std::any_of(world.Particles.begin(), world.Particles.end(), [](const auto& particle) {
                 return particle && particle->Config.SoftnessDistance > 0.0f;
             }) && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture;
-        const auto opaqueColor = copyRefraction ? graph.Import("OpaqueColor", m_OpaqueSceneColor->GetNative()) : output;
-        const auto opaqueDepth = copyRefraction ? graph.Import("OpaqueDepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
-        const auto particleDepthImage = copyParticleDepth ? graph.Import("ParticleDepth", m_ParticleSceneDepth->GetNative()) : sceneDepth;
 
         const bool useGTAO = (settings.EnableGTAO || settings.EnableContactShadows) && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
-            m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() && m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
+            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             m_GTAOPass && m_GTAOPass->IsInitialized() &&
             viewTargets->GetGTAO() && viewTargets->GetGTAO()->IsValid() && viewTargets->GetGTAO()->GetUAV() != nullptr &&
             viewTargets->GetGTAOResolved() && viewTargets->GetGTAOResolved()->IsValid() && viewTargets->GetGTAOResolved()->GetUAV() != nullptr;
-        const auto gtaoDepth = useGTAO ? graph.Import("GTAODepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
-        const auto gtaoStorage = useGTAO ? graph.Import("GTAOStorage", viewTargets->GetGTAO()->GetNative()) : output;
-        const auto gtaoResolvedStorage = useGTAO ? graph.Import("GTAOResolvedStorage", viewTargets->GetGTAOResolved()->GetNative()) : output;
 
         const uint32_t hiZLevelCount = viewTargets->GetHiZLevelCount();
         bool useSSR = settings.EnableSSR && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
             m_SSRPass && m_SSRPass->IsInitialized() && m_HiZPass && m_HiZPass->IsInitialized() &&
-            m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
-            m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
-            m_ScreenStorageTarget && m_ScreenStorageTarget->IsValid() && m_ScreenStorageTarget->GetUAV() != nullptr &&
+            (useTransientIntermediates
+                ? (viewTargets->GetDesc().EnableScreenStorage && viewTargets->GetDesc().EnableReflectionTerms)
+                : (hasCommittedColor && hasCommittedDepth &&
+                   m_ScreenStorageTarget && m_ScreenStorageTarget->IsValid() && m_ScreenStorageTarget->GetUAV() != nullptr)) &&
             hiZLevelCount >= RHIViewTargets::MinSSRHiZLevels &&
             viewTargets->Get(RHIViewTarget::ReflectionEnvironment) && viewTargets->Get(RHIViewTarget::ReflectionResponse);
-        if (useSSR) {
+        if (useSSR && !useTransientIntermediates) {
             for (uint32_t level = 0; level < SSRRaymarchContract::ColorPyramidLevels; ++level) {
                 auto* ssrColor = viewTargets->GetSSRColor(level);
                 if (!ssrColor || !ssrColor->IsValid()) {
@@ -180,7 +207,7 @@ namespace Axle {
         const bool useHiZVisual = settings.HiZVisualizationLevel >= 0 && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
             m_HiZPass && m_HiZPass->IsInitialized() &&
             m_HiZPass->IsVisualizeReady(sceneTargetFormat) &&
-            m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() && hiZLevelCount > 0;
+            (useTransientIntermediates || hasCommittedDepth) && hiZLevelCount > 0;
         const bool needHiZ = useSSR || useHiZVisual;
         const uint32_t visLevel = useHiZVisual
             ? std::clamp<uint32_t>(static_cast<uint32_t>(settings.HiZVisualizationLevel), 0u, hiZLevelCount - 1u)
@@ -197,8 +224,7 @@ namespace Axle {
         bool usePlanarResolve = settings.EnablePlanarReflections && !captureActive && !planarActive &&
             activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
             m_PlanarReflectionPass && m_PlanarReflectionPass->IsInitialized() &&
-            m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
-            m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
+            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
             viewTargets->Get(RHIViewTarget::ReflectionEnvironment) &&
             viewTargets->Get(RHIViewTarget::ReflectionResponse) &&
@@ -216,13 +242,13 @@ namespace Axle {
         bool useSSS = wantsSSS && sceneDepthTexture && sceneDepthDSV &&
             sssCompositePipeline != nullptr &&
             m_ForwardOpaquePass && m_ForwardOpaquePass->HasValidSSSPixelShaders() &&
-            m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
-            m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
             viewTargets->GetSubsurfaceDiffuse() && viewTargets->GetSubsurfaceDiffuse()->IsValid() &&
             viewTargets->GetSubsurfaceControl() && viewTargets->GetSubsurfaceControl()->IsValid() &&
             viewTargets->GetSubsurfaceCrisp() && viewTargets->GetSubsurfaceCrisp()->IsValid() &&
-            viewTargets->GetSubsurfaceTemp() && viewTargets->GetSubsurfaceTemp()->IsValid();
+            (useTransientIntermediates ||
+             (hasCommittedColor && hasCommittedDepth &&
+              viewTargets->GetSubsurfaceTemp() && viewTargets->GetSubsurfaceTemp()->IsValid()));
         if (wantsSSS && !useSSS) {
             viewCtx.Diagnostics().AddFallback("sss_targets_unavailable: single-sample depth, normal, and subsurface targets required");
         }
@@ -239,26 +265,485 @@ namespace Axle {
         }
         const bool useReflectionMRTAtSetup = useSSR || usePlanarResolve;
         const char* normalPassName = useGTAO ? "SurfaceNormalPrepass" : "SurfaceNormal";
-        const auto ssrInput = useReflectionMRTAtSetup ? graph.Import("SSRInput", m_OpaqueSceneColor->GetNative()) : output;
-        const auto ssrDepth = (needHiZ || usePlanarResolve) ? graph.Import("SSRDepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
+
+        bool useBloom = settings.EnableBloom && activeSampleCount == 1 &&
+            m_PostProcessPass && m_PostProcessPass->IsBloomReady() &&
+            (useTransientIntermediates ? viewTargets->GetDesc().EnableBloom
+                                       : (hasCommittedColor && m_OpaqueSceneColor->GetSRV()));
+        if (useBloom && !useTransientIntermediates) {
+            for (uint32_t level = 0; level < 6u; ++level) {
+                auto* bloom = viewTargets->GetBloom(level);
+                if (!bloom || !bloom->IsValid() || !bloom->GetSRV() || !bloom->GetUAV() || !bloom->GetRTV()) {
+                    useBloom = false;
+                    break;
+                }
+            }
+        }
+        const bool useAutoExposure = settings.EnableAutoExposure && activeSampleCount == 1 &&
+            m_PostProcessPass && m_PostProcessPass->IsAutoExposureReady() &&
+            (useToneMap ? (m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid())
+                        : (useTransientIntermediates || hasCommittedColor)) &&
+            viewTargets->GetExposure() && viewTargets->GetExposure()->IsValid() &&
+            viewTargets->GetExposure()->GetUAV() && viewTargets->GetExposure()->GetSRV();
+        const ExposureHistoryFrame prevExposureHistory = viewCtx.GetExposureHistory();
+        const bool resetAutoExposure = useAutoExposure && (!prevExposureHistory.Valid || !prevExposureHistory.AutoExposureEnabled);
+
+        auto lightingFrame = m_LightingService.BuildFrame(world, settings);
+        const auto froxelMedia = settings.EnableVolumetricFog
+            ? FroxelFogContract::ResolveMediaState(world, settings, lightingFrame)
+            : FroxelFogContract::FroxelMediaState{};
+        auto* froxelScatteringTex = viewTargets ? viewTargets->GetFroxelScattering() : nullptr;
+        auto* froxelIntegratedTex = viewTargets ? viewTargets->GetFroxelIntegrated() : nullptr;
+        const bool froxelTargetsReady = froxelScatteringTex && froxelScatteringTex->IsValid() &&
+            froxelScatteringTex->GetUAV() != nullptr && froxelScatteringTex->GetSRV() != nullptr &&
+            froxelIntegratedTex && froxelIntegratedTex->IsValid() &&
+            froxelIntegratedTex->GetUAV() != nullptr && froxelIntegratedTex->GetSRV() != nullptr;
+        const bool fogPipelinesReady = m_FroxelFogPass && m_FroxelFogPass->IsInitialized() &&
+            m_ForwardOpaquePass->GetLightBuffer().IsValid() && m_ForwardOpaquePass->GetLightBuffer().GetCBV() != nullptr;
+        const bool injectFogShadows = m_FroxelFogPass && m_FroxelFogPass->SupportsShadowInjection();
+        const bool useFog = settings.EnableVolumetricFog && froxelMedia.Valid && activeSampleCount == 1 &&
+            sceneDepthTexture && sceneDepthDSV &&
+            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            froxelTargetsReady && fogPipelinesReady && m_FroxelFogPass->EnsureDescriptorSets();
+
+        RHITexture* history0 = viewTargets ? viewTargets->Get(RHIViewTarget::History0) : nullptr;
+        RHITexture* history1 = viewTargets ? viewTargets->Get(RHIViewTarget::History1) : nullptr;
+        RHITexture* historyDepth = viewTargets ? viewTargets->Get(RHIViewTarget::TAAHistoryDepth) : nullptr;
+        const bool useTAA = settings.EnableTAA && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
+            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            m_PostProcessPass && m_PostProcessPass->IsTAAReady() &&
+            history0 && history0->IsValid() && history1 && history1->IsValid() &&
+            historyDepth && historyDepth->IsValid() && historyDepth->GetSRV();
+
+        const bool anyPostOpaqueDepthConsumer = useSSS || needHiZ || usePlanarResolve || useFog || copyRefraction || useTAA;
+        const bool postOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer && (!sceneDepthHasSRV || copyRefraction);
+        const bool needsTransientOpaqueDepth = useTransientIntermediates && (useGTAO || postOpaqueNeedsOwnDepth);
+        const uint32_t preTransparentSwaps = (useSSS ? 1u : 0u) + (useSSR ? 1u : 0u) + (useFog ? 1u : 0u);
+        const bool needsTransientOpaqueColor = useTransientIntermediates &&
+            (preTransparentSwaps > 0u || usePlanarResolve || copyRefraction || useBloom ||
+             (!useToneMap && (useAutoExposure || useTAA)));
+        const bool needsTransientFXAA = useTransientIntermediates && useFXAA;
+
+        std::array<RHITexture*, 4> ssrColorTargets{};
+        std::array<RHITexture*, 6> bloomTargets{};
+        if (!useTransientIntermediates) {
+            if (!captureLinearHdr) m_SubsurfaceTempTarget = viewTargets->GetSubsurfaceTemp();
+            for (uint32_t level = 0; level < 4u; ++level) ssrColorTargets[level] = viewTargets->GetSSRColor(level);
+            for (uint32_t level = 0; level < 6u; ++level) bloomTargets[level] = viewTargets->GetBloom(level);
+        }
+
+        RenderTransientBorrowScope* activeTransientScope = nullptr;
+        struct TransientBorrowGuard {
+            RenderTransientBorrowScope* Scope = nullptr;
+            bool Submitted = false;
+            ~TransientBorrowGuard() {
+                if (Scope && !Submitted) Scope->Abandon();
+            }
+        } transientGuard{};
+
+        if (useTransientIntermediates) {
+            using TGraph = RenderTransientGraph;
+            using TUsage = TGraph::Usage;
+            using TAccess = TGraph::Access;
+            using TLoad = TGraph::Load;
+
+            TGraph tgraph;
+            const auto sceneColorFmt = FromNRIFormat(sceneTargetFormat);
+            const auto depthFmt = FromNRIFormat(m_CurrentDepthFormat);
+            const auto displayColorFmt = FromNRIFormat(m_CurrentColorFormat);
+            const RHITextureUsage kAliasedHDRUsage =
+                RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment | RHITextureUsage::Storage;
+
+            constexpr TGraph::Resource kInvalidTRes = UINT32_MAX;
+            TGraph::Resource resOpaqueColor = kInvalidTRes;
+            TGraph::Resource resOpaqueDepth = kInvalidTRes;
+            TGraph::Resource resSSSTemp = kInvalidTRes;
+            TGraph::Resource resScreenStorage = kInvalidTRes;
+            TGraph::Resource resFXAA = kInvalidTRes;
+            std::array<TGraph::Resource, 4> resSSRColors{kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes};
+            std::array<TGraph::Resource, 6> resBloomLevels{kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes, kInvalidTRes};
+
+            auto addTransientTex = [&](std::string name, RHITextureDesc desc) {
+                const uint64_t bpp = desc.Format == RHITextureFormat::RGBA16_FLOAT ? 8ull :
+                                     desc.Format == RHITextureFormat::RGBA32_FLOAT ? 16ull : 4ull;
+                const uint64_t estBytes = static_cast<uint64_t>(std::max(desc.Width, 1u)) *
+                                          static_cast<uint64_t>(std::max(desc.Height, 1u)) * bpp;
+                return tgraph.AddResource({ std::move(name), TGraph::Kind::TransientTexture, std::move(desc), {estBytes, 1, 1, 0, false}, false, true });
+            };
+
+            if (needsTransientOpaqueColor) {
+                auto desc = RHITextureDesc::RenderTarget2D(width, height, sceneColorFmt, "Transient_OpaqueColor");
+                desc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment |
+                             RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                resOpaqueColor = addTransientTex("OpaqueColor", std::move(desc));
+            }
+            if (needsTransientOpaqueDepth) {
+                auto desc = RHITextureDesc::DepthStencil2D(width, height, depthFmt, "Transient_OpaqueDepth");
+                desc.Usage = RHITextureUsage::DepthStencil | RHITextureUsage::ShaderResource |
+                             RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                resOpaqueDepth = addTransientTex("OpaqueDepth", std::move(desc));
+            }
+            if (useSSS) {
+                auto desc = RHITextureDesc::RenderTarget2D(width, height, RHITextureFormat::RGBA16_FLOAT, "Transient_SSSTemp");
+                desc.Usage = kAliasedHDRUsage;
+                resSSSTemp = addTransientTex("SubsurfaceTemp", std::move(desc));
+            }
+            if (useSSR) {
+                auto desc = RHITextureDesc::StorageTexture2D(
+                    width, height,
+                    viewTargets->GetDesc().HDR ? RHITextureFormat::RGBA16_FLOAT : displayColorFmt,
+                    "Transient_ScreenStorage");
+                desc.Usage = kAliasedHDRUsage;
+                resScreenStorage = addTransientTex("ScreenStorage", std::move(desc));
+                for (uint32_t level = 0; level < 4u; ++level) {
+                    const uint32_t lw = std::max(1u, width >> (level + 1u));
+                    const uint32_t lh = std::max(1u, height >> (level + 1u));
+                    auto cDesc = RHITextureDesc::StorageTexture2D(lw, lh, RHITextureFormat::RGBA16_FLOAT,
+                        "Transient_SSRColor" + std::to_string(level));
+                    cDesc.Usage = kAliasedHDRUsage;
+                    resSSRColors[level] = addTransientTex("SSRColor" + std::to_string(level), std::move(cDesc));
+                }
+            }
+            if (useBloom) {
+                for (uint32_t level = 0; level < 6u; ++level) {
+                    uint32_t bw = 1u, bh = 1u;
+                    RHIViewTargets::ComputeBloomExtent(width, height, level, bw, bh);
+                    auto bDesc = RHITextureDesc::StorageTexture2D(bw, bh, RHITextureFormat::RGBA16_FLOAT,
+                        "Transient_Bloom" + std::to_string(level));
+                    bDesc.Usage = kAliasedHDRUsage;
+                    resBloomLevels[level] = addTransientTex("Bloom" + std::to_string(level), std::move(bDesc));
+                }
+            }
+            if (needsTransientFXAA) {
+                auto desc = RHITextureDesc::RenderTarget2D(width, height, displayColorFmt, "Transient_FXAA");
+                resFXAA = addTransientTex("FXAA", std::move(desc));
+            }
+
+            TGraph::PassId lastPass = UINT32_MAX;
+            auto addSeqPass = [&](std::string name, std::vector<TGraph::Use> uses) {
+                if (uses.empty()) return;
+                std::vector<TGraph::PassId> deps;
+                if (lastPass != UINT32_MAX) deps.push_back(lastPass);
+                lastPass = tgraph.AddPass({ std::move(name), std::move(uses), std::move(deps) });
+            };
+
+            const bool canPingPongPreTransp = useToneMap || (useFXAA && needsTransientFXAA && !useBloom && !useTAA && !useAutoExposure);
+            const bool forwardWritesOpaqueColor = needsTransientOpaqueColor &&
+                (canPingPongPreTransp ? (preTransparentSwaps % 2u == 1u) : (preTransparentSwaps >= 1u));
+
+            if (useGTAO && resOpaqueDepth != kInvalidTRes) {
+                addSeqPass("PreOpaqueDepthWrite", { { resOpaqueDepth, TUsage::DepthAttachment, TAccess::Write, TLoad::Clear } });
+                addSeqPass("PreOpaqueDepthRead", { { resOpaqueDepth, TUsage::ShaderResource, TAccess::Read } });
+            }
+
+            bool simFXAAWritten = false;
+            {
+                std::vector<TGraph::Use> opqUses;
+                if (useGTAO && resOpaqueDepth != kInvalidTRes) {
+                    opqUses.push_back({ resOpaqueDepth, TUsage::ShaderResource, TAccess::Read });
+                }
+                if (forwardWritesOpaqueColor && resOpaqueColor != kInvalidTRes) {
+                    opqUses.push_back({ resOpaqueColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                } else if (!useToneMap && resFXAA != kInvalidTRes) {
+                    opqUses.push_back({ resFXAA, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                    simFXAAWritten = true;
+                }
+                addSeqPass("Opaque", std::move(opqUses));
+            }
+
+            bool depthPopulatedAfterOpaque = false;
+            auto ensurePostOpaqueDepthReady = [&](const char* tag) {
+                if (resOpaqueDepth == kInvalidTRes || !postOpaqueNeedsOwnDepth || depthPopulatedAfterOpaque) return;
+                depthPopulatedAfterOpaque = true;
+                addSeqPass(std::string(tag) + "_DepthCopy", { { resOpaqueDepth, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+            };
+            auto pushPostOpaqueDepthRead = [&](std::vector<TGraph::Use>& uses) {
+                if (resOpaqueDepth != kInvalidTRes && postOpaqueNeedsOwnDepth) {
+                    uses.push_back({ resOpaqueDepth, TUsage::ShaderResource, TAccess::Read });
+                }
+            };
+
+            bool simInSlotB = forwardWritesOpaqueColor;
+            bool simSSROpaqueInputWasB = false;
+
+            if (useSSS) {
+                ensurePostOpaqueDepthReady("SSS");
+                bool readsOpaque = false;
+                bool writesOpaque = false;
+                if (resOpaqueColor != kInvalidTRes) {
+                    if (simInSlotB) {
+                        readsOpaque = true;
+                    } else if (canPingPongPreTransp) {
+                        writesOpaque = true;
+                    } else {
+                        addSeqPass("SSS_ColorCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                        readsOpaque = true;
+                    }
+                }
+                if (canPingPongPreTransp) simInSlotB = !simInSlotB;
+
+                std::vector<TGraph::Use> blurHUses{ { resSSSTemp, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear } };
+                if (readsOpaque) blurHUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                pushPostOpaqueDepthRead(blurHUses);
+                addSeqPass("SSSBlurH", std::move(blurHUses));
+
+                std::vector<TGraph::Use> blurVUses{ { resSSSTemp, TUsage::ShaderResource, TAccess::Read } };
+                if (writesOpaque) blurVUses.push_back({ resOpaqueColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                else if (readsOpaque) blurVUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                else if (!useToneMap && !simFXAAWritten && resFXAA != kInvalidTRes) {
+                    blurVUses.push_back({ resFXAA, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                    simFXAAWritten = true;
+                }
+                pushPostOpaqueDepthRead(blurVUses);
+                addSeqPass("SSSBlurV", std::move(blurVUses));
+            }
+
+            if (useSSR || useHiZVisual) {
+                ensurePostOpaqueDepthReady("SSR");
+                if (useSSR) {
+                    bool readsOpaque = false;
+                    bool writesOpaque = false;
+                    if (resOpaqueColor != kInvalidTRes) {
+                        if (simInSlotB) {
+                            readsOpaque = true;
+                            simSSROpaqueInputWasB = true;
+                        } else if (canPingPongPreTransp) {
+                            writesOpaque = true;
+                            simSSROpaqueInputWasB = false;
+                        } else {
+                            addSeqPass("SSR_ColorCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                            readsOpaque = true;
+                            simSSROpaqueInputWasB = true;
+                        }
+                    }
+                    if (canPingPongPreTransp) simInSlotB = !simInSlotB;
+
+                    std::vector<TGraph::Use> ssrGenUses;
+                    for (uint32_t level = 0; level < 4u; ++level) {
+                        ssrGenUses.push_back({ resSSRColors[level], TUsage::Storage, TAccess::Write, TLoad::None });
+                    }
+                    if (readsOpaque) ssrGenUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                    addSeqPass("SSRColorPyramid", std::move(ssrGenUses));
+
+                    std::vector<TGraph::Use> ssrCompUses{ { resScreenStorage, TUsage::Storage, TAccess::Write, TLoad::None } };
+                    if (readsOpaque) ssrCompUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                    pushPostOpaqueDepthRead(ssrCompUses);
+                    addSeqPass("SSRCompute", std::move(ssrCompUses));
+
+                    std::vector<TGraph::Use> ssrApplyUses{ { resScreenStorage, TUsage::ShaderResource, TAccess::Read } };
+                    for (uint32_t level = 0; level < 4u; ++level) {
+                        ssrApplyUses.push_back({ resSSRColors[level], TUsage::ShaderResource, TAccess::Read });
+                    }
+                    if (writesOpaque) ssrApplyUses.push_back({ resOpaqueColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                    else if (readsOpaque) ssrApplyUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                    else if (!useToneMap && !simFXAAWritten && resFXAA != kInvalidTRes) {
+                        ssrApplyUses.push_back({ resFXAA, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                        simFXAAWritten = true;
+                    }
+                    pushPostOpaqueDepthRead(ssrApplyUses);
+                    addSeqPass("SSRApply", std::move(ssrApplyUses));
+                } else {
+                    std::vector<TGraph::Use> hizUses;
+                    pushPostOpaqueDepthRead(hizUses);
+                    addSeqPass("HiZVis", std::move(hizUses));
+                }
+            }
+
+            if (usePlanarResolve) {
+                ensurePostOpaqueDepthReady("Planar");
+                std::vector<TGraph::Use> planarUses;
+                if (resOpaqueColor != kInvalidTRes) {
+                    if (useSSR) {
+                        if (simSSROpaqueInputWasB) planarUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                    } else {
+                        addSeqPass("Planar_ColorCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                        planarUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                    }
+                }
+                pushPostOpaqueDepthRead(planarUses);
+                addSeqPass("PlanarResolve", std::move(planarUses));
+            }
+
+            if (useFog) {
+                ensurePostOpaqueDepthReady("Fog");
+                bool readsOpaque = false;
+                bool writesOpaque = false;
+                if (resOpaqueColor != kInvalidTRes) {
+                    if (simInSlotB) {
+                        readsOpaque = true;
+                    } else if (canPingPongPreTransp) {
+                        writesOpaque = true;
+                    } else {
+                        addSeqPass("Fog_ColorCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                        readsOpaque = true;
+                    }
+                }
+                if (canPingPongPreTransp) simInSlotB = !simInSlotB;
+
+                std::vector<TGraph::Use> fogUses;
+                if (writesOpaque) fogUses.push_back({ resOpaqueColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                else if (readsOpaque) fogUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                pushPostOpaqueDepthRead(fogUses);
+                addSeqPass("FogApply", std::move(fogUses));
+            }
+
+            if (copyRefraction) {
+                ensurePostOpaqueDepthReady("Refraction");
+                if (resOpaqueColor != kInvalidTRes) {
+                    addSeqPass("RefractionCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                }
+                std::vector<TGraph::Use> refrUses;
+                if (resOpaqueColor != kInvalidTRes) refrUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                pushPostOpaqueDepthRead(refrUses);
+                addSeqPass("TransparentRefraction", std::move(refrUses));
+            }
+
+            if (useAutoExposure && !useToneMap && !useFXAA && resOpaqueColor != kInvalidTRes) {
+                addSeqPass("AutoExposureCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                addSeqPass("AutoExposureHistogram", { { resOpaqueColor, TUsage::ShaderResource, TAccess::Read } });
+            }
+
+            if (useBloom) {
+                if (!useToneMap && resOpaqueColor != kInvalidTRes) {
+                    addSeqPass("BloomCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                }
+                std::vector<TGraph::Use> bloomDownUses;
+                for (uint32_t level = 0; level < 6u; ++level) {
+                    bloomDownUses.push_back({ resBloomLevels[level], TUsage::Storage, TAccess::Write, TLoad::None });
+                }
+                if (!useToneMap && resOpaqueColor != kInvalidTRes) {
+                    bloomDownUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                }
+                addSeqPass("BloomDown", std::move(bloomDownUses));
+
+                std::vector<TGraph::Use> bloomApplyUses;
+                for (uint32_t level = 0; level < 6u; ++level) {
+                    bloomApplyUses.push_back({ resBloomLevels[level], TUsage::ShaderResource, TAccess::Read });
+                }
+                if (useToneMap && resOpaqueColor != kInvalidTRes) {
+                    bloomApplyUses.push_back({ resOpaqueColor, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                } else if (!useToneMap && resOpaqueColor != kInvalidTRes) {
+                    bloomApplyUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                }
+                addSeqPass("BloomApply", std::move(bloomApplyUses));
+            }
+
+            if (useTAA) {
+                ensurePostOpaqueDepthReady("Post");
+                if (!useToneMap && !useFXAA && resOpaqueColor != kInvalidTRes) {
+                    addSeqPass("TAASourceCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
+                }
+                std::vector<TGraph::Use> taaUses;
+                if ((!useToneMap && !useFXAA && resOpaqueColor != kInvalidTRes) ||
+                    (useToneMap && useBloom && resOpaqueColor != kInvalidTRes)) {
+                    taaUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                }
+                pushPostOpaqueDepthRead(taaUses);
+                addSeqPass("TAAResolve", std::move(taaUses));
+            }
+
+            if (useToneMap) {
+                std::vector<TGraph::Use> toneUses;
+                if (!useTAA && useBloom && resOpaqueColor != kInvalidTRes) {
+                    toneUses.push_back({ resOpaqueColor, TUsage::ShaderResource, TAccess::Read });
+                }
+                if (resFXAA != kInvalidTRes) {
+                    toneUses.push_back({ resFXAA, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear });
+                    simFXAAWritten = true;
+                }
+                addSeqPass("ToneMapping", std::move(toneUses));
+            }
+
+            if (useFXAA && !useTAA && resFXAA != kInvalidTRes) {
+                if (!simFXAAWritten) {
+                    addSeqPass("PreFXAA", { { resFXAA, TUsage::ColorAttachment, TAccess::Write, TLoad::Clear } });
+                }
+                addSeqPass("FXAA", { { resFXAA, TUsage::ShaderResource, TAccess::Read } });
+            }
+
+            const bool anyTransientResource = (resOpaqueColor != kInvalidTRes || resOpaqueDepth != kInvalidTRes ||
+                resSSSTemp != kInvalidTRes || resScreenStorage != kInvalidTRes || resFXAA != kInvalidTRes ||
+                useSSR || useBloom);
+            if (anyTransientResource) {
+                TGraph::Plan transientPlan;
+                std::string transientCompileError;
+                if (!tgraph.Compile(transientPlan, TGraph::Options{true}, &transientCompileError)) {
+                    AXLE_CORE_ERROR("Transient frame graph compile failed: {0}", transientCompileError);
+                    return false;
+                }
+                uint64_t sig = 0x5511d200ull;
+                auto mixFlag = [&](bool b, uint32_t bit) { if (b) sig |= (1ull << bit); };
+                mixFlag(useGTAO, 0); mixFlag(useSSS, 1); mixFlag(useSSR, 2);
+                mixFlag(usePlanarResolve, 3); mixFlag(useFog, 4); mixFlag(copyRefraction, 5);
+                mixFlag(useBloom, 6); mixFlag(useAutoExposure, 7); mixFlag(useTAA, 8);
+                mixFlag(useToneMap, 9); mixFlag(useFXAA, 10); mixFlag(useHiZVisual, 11);
+                mixFlag(postOpaqueNeedsOwnDepth, 12);
+                sig ^= static_cast<uint64_t>(sceneTargetFormat) << 24;
+                sig ^= static_cast<uint64_t>(m_CurrentColorFormat) << 32;
+                sig ^= static_cast<uint64_t>(m_CurrentDepthFormat) << 40;
+
+                if (!m_TransientScope.Prepare(
+                        m_TransientCache, viewTargets->GetDesc(), viewTargets->GetGeneration(),
+                        transientPlan, RenderTransientFrame::AllocationMode::AliasingIfValidated, sig) ||
+                    !m_TransientScope.KeepAliveAll(Commands())) {
+                    AXLE_CORE_ERROR("Transient frame graph preparation failed: {0}", m_TransientScope.GetError());
+                    return false;
+                }
+                activeTransientScope = &m_TransientScope;
+                transientGuard.Scope = activeTransientScope;
+
+                if (resOpaqueColor != kInvalidTRes) m_OpaqueSceneColor = m_TransientScope.GetTexture(resOpaqueColor);
+                if (resOpaqueDepth != kInvalidTRes) m_OpaqueSceneDepth = m_TransientScope.GetTexture(resOpaqueDepth);
+                if (resSSSTemp != kInvalidTRes) m_SubsurfaceTempTarget = m_TransientScope.GetTexture(resSSSTemp);
+                if (resScreenStorage != kInvalidTRes) m_ScreenStorageTarget = m_TransientScope.GetTexture(resScreenStorage);
+                if (resFXAA != kInvalidTRes) m_IntermediateFXAATarget = m_TransientScope.GetTexture(resFXAA);
+                for (uint32_t level = 0; level < 4u; ++level) {
+                    if (resSSRColors[level] != kInvalidTRes) ssrColorTargets[level] = m_TransientScope.GetTexture(resSSRColors[level]);
+                }
+                for (uint32_t level = 0; level < 6u; ++level) {
+                    if (resBloomLevels[level] != kInvalidTRes) bloomTargets[level] = m_TransientScope.GetTexture(resBloomLevels[level]);
+                }
+
+                graph.SetPrePassAliasHook([this](std::string_view,
+                                                 const std::vector<nri::Texture*>& textures,
+                                                 const std::vector<RHIResourceLayout>& layouts,
+                                                 RHICommandBuffer& cmds) {
+                    return m_TransientScope.EmitAliasesForTextures(cmds, textures, layouts);
+                });
+            }
+        }
+
+        // Now resolve live RenderGraph imports and ping-pong routing against the bound targets
+        const auto fxaa = useFXAA && m_IntermediateFXAATarget ? graph.Import("FXAA", m_IntermediateFXAATarget->GetNative()) : output;
+        const bool fxaaIsPrimary = !useMSAA && !useToneMap && useFXAA && m_IntermediateFXAATarget;
+        const auto baseSceneColorRes = fxaaIsPrimary ? fxaa : (useMSAA || !useToneMap ? sceneColor : hdr);
+        nri::Texture* baseSceneTargetTexture = fxaaIsPrimary ? m_IntermediateFXAATarget->GetNative() : sceneTargetTexture;
+        nri::Descriptor* baseSceneTargetRTV = fxaaIsPrimary ? m_IntermediateFXAATarget->GetRTV() : sceneTargetRTV;
+
+        const auto opaqueColor = (m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid())
+            ? graph.Import("OpaqueColor", m_OpaqueSceneColor->GetNative()) : output;
+        const auto opaqueDepth = (m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid())
+            ? graph.Import("OpaqueDepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
+        const auto particleDepthImage = copyParticleDepth ? graph.Import("ParticleDepth", m_ParticleSceneDepth->GetNative()) : sceneDepth;
+        const auto gtaoDepth = useGTAO ? opaqueDepth : sceneDepth;
+        const auto gtaoStorage = useGTAO ? graph.Import("GTAOStorage", viewTargets->GetGTAO()->GetNative()) : output;
+        const auto gtaoResolvedStorage = useGTAO ? graph.Import("GTAOResolvedStorage", viewTargets->GetGTAOResolved()->GetNative()) : output;
         const auto ssrStorage = useSSR ? graph.Import("SSRStorage", m_ScreenStorageTarget->GetNative()) : output;
         const auto reflectionEnvironment = useReflectionMRTAtSetup
             ? graph.Import("ReflectionEnvironment", viewTargets->Get(RHIViewTarget::ReflectionEnvironment)->GetNative()) : output;
         const auto reflectionResponse = useReflectionMRTAtSetup
             ? graph.Import("ReflectionResponse", viewTargets->Get(RHIViewTarget::ReflectionResponse)->GetNative()) : output;
-        const auto sssInput = useSSS ? graph.Import("SSSInput", m_OpaqueSceneColor->GetNative()) : output;
-        const auto sssDepth = useSSS ? graph.Import("SSSDepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
         const auto sssDiffuseRes = useSSS ? graph.Import("SSSDiffuse", viewTargets->GetSubsurfaceDiffuse()->GetNative()) : output;
         const auto sssControlRes = useSSS ? graph.Import("SSSControl", viewTargets->GetSubsurfaceControl()->GetNative()) : output;
         const auto sssCrispRes = useSSS ? graph.Import("SSSCrisp", viewTargets->GetSubsurfaceCrisp()->GetNative()) : output;
-        const auto sssTempRes = useSSS ? graph.Import("SSSTemp", viewTargets->GetSubsurfaceTemp()->GetNative()) : output;
+        const auto sssTempRes = useSSS && m_SubsurfaceTempTarget ? graph.Import("SSSTemp", m_SubsurfaceTempTarget->GetNative()) : output;
         const auto planarColorResource = usePlanarResolve ? graph.Import("PlanarColor", planarColorTex->GetNative(), true) : output;
 
         std::vector<Graph::Resource> ssrColorResources;
         if (useSSR) {
             ssrColorResources.reserve(SSRRaymarchContract::ColorPyramidLevels);
             for (uint32_t level = 0; level < SSRRaymarchContract::ColorPyramidLevels; ++level) {
-                auto* ssrColor = viewTargets->GetSSRColor(level);
+                auto* ssrColor = ssrColorTargets[level];
                 if (!ssrColor || !ssrColor->IsValid()) return false;
                 ssrColorResources.push_back(graph.Import("SSRColor" + std::to_string(level), ssrColor->GetNative()));
             }
@@ -273,26 +758,14 @@ namespace Axle {
             }
         }
 
-        const bool useBloom = settings.EnableBloom && activeSampleCount == 1 &&
-            m_PostProcessPass && m_PostProcessPass->IsBloomReady() &&
-            m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() && m_OpaqueSceneColor->GetSRV();
-        const auto bloomInput = useBloom ? graph.Import("BloomInput", m_OpaqueSceneColor->GetNative()) : output;
         std::array<Graph::Resource, 6> bloomResources{};
         if (useBloom) {
             for (uint32_t level = 0; level < bloomResources.size(); ++level) {
-                auto* bloom = viewTargets->GetBloom(level);
+                auto* bloom = bloomTargets[level];
                 if (!bloom || !bloom->IsValid() || !bloom->GetSRV() || !bloom->GetUAV() || !bloom->GetRTV()) return false;
                 bloomResources[level] = graph.Import("Bloom" + std::to_string(level), bloom->GetNative());
             }
         }
-        const bool useAutoExposure = settings.EnableAutoExposure && activeSampleCount == 1 &&
-            m_PostProcessPass && m_PostProcessPass->IsAutoExposureReady() &&
-            (useToneMap ? (m_IntermediateHDRTarget && m_IntermediateHDRTarget->IsValid())
-                        : (m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid())) &&
-            viewTargets->GetExposure() && viewTargets->GetExposure()->IsValid() &&
-            viewTargets->GetExposure()->GetUAV() && viewTargets->GetExposure()->GetSRV();
-        const ExposureHistoryFrame prevExposureHistory = viewCtx.GetExposureHistory();
-        const bool resetAutoExposure = useAutoExposure && (!prevExposureHistory.Valid || !prevExposureHistory.AutoExposureEnabled);
 
         auto* ddgiIrradTex = viewTargets ? viewTargets->GetDDGI() : nullptr;
         auto* ddgiDistTex = viewTargets ? viewTargets->GetDDGIDistance() : nullptr;
@@ -328,13 +801,6 @@ namespace Axle {
         const auto ddgiOutput = useDDGI ? graph.Import("DDGIOutput", ddgiIrradTex->GetNative(), !ddgiResetSeed) : output;
         const auto ddgiDistanceOutput = useDDGI ? graph.Import("DDGIDistanceOutput", ddgiDistTex->GetNative(), !ddgiResetSeed) : output;
 
-        const auto exposureInput = useAutoExposure
-            ? graph.Import("ExposureInput", useToneMap ? m_IntermediateHDRTarget->GetNative() : m_OpaqueSceneColor->GetNative()) : output;
-        const auto exposureHistogram = useAutoExposure
-            ? graph.Import("ExposureHistogram", m_PostProcessPass->GetAutoExposureHistogram().GetNative()) : output;
-        const auto exposureOutput = useAutoExposure
-            ? graph.Import("ExposureOutput", viewTargets->GetExposure()->GetNative(), !resetAutoExposure) : output;
-
         RHITexture* velocityTex = viewTargets ? viewTargets->GetVelocity() : nullptr;
         RHITexture* motionPreviousDepth = viewTargets ? viewTargets->Get(RHIViewTarget::MotionPreviousDepth) : nullptr;
         const bool useVelocity = (settings.EnableTAA || (viewTargets && viewTargets->GetDesc().EnableVelocity)) &&
@@ -353,44 +819,15 @@ namespace Axle {
             reactiveTex && reactiveTex->IsValid() && reactiveTex->GetRTV() && reactiveTex->GetSRV();
         const auto reactiveTarget = useReactive ? graph.Import("Reactive", reactiveTex->GetNative()) : output;
 
-        RHITexture* history0 = viewTargets ? viewTargets->Get(RHIViewTarget::History0) : nullptr;
-        RHITexture* history1 = viewTargets ? viewTargets->Get(RHIViewTarget::History1) : nullptr;
-        RHITexture* historyDepth = viewTargets ? viewTargets->Get(RHIViewTarget::TAAHistoryDepth) : nullptr;
-        const bool useTAA = settings.EnableTAA && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
-            m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
-            m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
-            m_PostProcessPass && m_PostProcessPass->IsTAAReady() &&
-            history0 && history0->IsValid() && history1 && history1->IsValid() &&
-            historyDepth && historyDepth->IsValid() && historyDepth->GetSRV();
         if (settings.EnableTAA && !useTAA)
             viewCtx.Diagnostics().AddFallback("taa_disabled: single-sample depth and temporal targets required");
         auto temporalSelection = viewCtx.Temporal().Begin(useTAA ? 2 : 0, { jitterX, jitterY });
         RHITexture* historyRead = (temporalSelection.ReadSlot == 0) ? history0 : history1;
         RHITexture* historyWrite = (temporalSelection.WriteSlot == 0) ? history0 : history1;
-        const auto taaColor = useTAA ? graph.Import("TAAColor", m_OpaqueSceneColor->GetNative()) : output;
-        const auto taaDepth = useTAA ? graph.Import("TAADepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
         const auto taaHistoryRead = useTAA ? graph.Import("TAAHistoryRead", historyRead->GetNative(), true) : output;
         const auto taaHistoryWrite = useTAA ? graph.Import("TAAHistoryWrite", historyWrite->GetNative()) : output;
         const auto taaHistoryDepth = useTAA ? graph.Import("TAAHistoryDepth", historyDepth->GetNative(), true) : output;
 
-        auto lightingFrame = m_LightingService.BuildFrame(world, settings);
-        const auto froxelMedia = settings.EnableVolumetricFog
-            ? FroxelFogContract::ResolveMediaState(world, settings, lightingFrame)
-            : FroxelFogContract::FroxelMediaState{};
-        auto* froxelScatteringTex = viewTargets ? viewTargets->GetFroxelScattering() : nullptr;
-        auto* froxelIntegratedTex = viewTargets ? viewTargets->GetFroxelIntegrated() : nullptr;
-        const bool froxelTargetsReady = froxelScatteringTex && froxelScatteringTex->IsValid() &&
-            froxelScatteringTex->GetUAV() != nullptr && froxelScatteringTex->GetSRV() != nullptr &&
-            froxelIntegratedTex && froxelIntegratedTex->IsValid() &&
-            froxelIntegratedTex->GetUAV() != nullptr && froxelIntegratedTex->GetSRV() != nullptr;
-        const bool fogPipelinesReady = m_FroxelFogPass && m_FroxelFogPass->IsInitialized() &&
-            m_ForwardOpaquePass->GetLightBuffer().IsValid() && m_ForwardOpaquePass->GetLightBuffer().GetCBV() != nullptr;
-        const bool injectFogShadows = m_FroxelFogPass && m_FroxelFogPass->SupportsShadowInjection();
-        const bool useFog = settings.EnableVolumetricFog && froxelMedia.Valid && activeSampleCount == 1 &&
-            sceneDepthTexture && sceneDepthDSV &&
-            m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() &&
-            m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid() &&
-            froxelTargetsReady && fogPipelinesReady && m_FroxelFogPass->EnsureDescriptorSets();
         if (settings.EnableVolumetricFog) {
             if (!froxelMedia.Valid && !froxelMedia.Diagnostic.empty()) {
                 viewCtx.Diagnostics().AddFallback(froxelMedia.Diagnostic);
@@ -441,8 +878,6 @@ namespace Axle {
             ? graph.Import("FogHistoryRead", fogHistoryRead->GetNative(), true) : output;
         const auto fogHistoryOutput = fogHistoryWrite
             ? graph.Import("FogHistoryWrite", fogHistoryWrite->GetNative()) : output;
-        const auto fogInput = useFog ? graph.Import("FogInput", m_OpaqueSceneColor->GetNative()) : output;
-        const auto fogDepth = useFog ? graph.Import("FogDepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
         const auto fogScattering = useFog ? graph.Import("FogScattering", froxelScatteringTex->GetNative()) : output;
         const auto fogIntegrated = useFog ? graph.Import("FogIntegrated", froxelIntegratedTex->GetNative()) : output;
         RHITexture* resolvedFogMediaTex = useFog ? (fogHistoryWrite ? fogHistoryWrite : froxelScatteringTex) : nullptr;
@@ -453,6 +888,158 @@ namespace Axle {
                 previousFog, viewCtx.GetFroxelHistory().Valid && fogHistoryRead != nullptr,
                 historyWeight, width, height)
             : RHIVolumetricFogConstants{};
+
+        struct ColorSlot {
+            RHITexture* Tex = nullptr;
+            Graph::Resource Res{};
+            nri::Texture* Native = nullptr;
+            nri::Descriptor* RTV = nullptr;
+        };
+        RHITexture* slotATex = !useMSAA ? (useToneMap ? m_IntermediateHDRTarget : (fxaaIsPrimary ? m_IntermediateFXAATarget : nullptr)) : nullptr;
+        const ColorSlot slotA{slotATex, baseSceneColorRes, baseSceneTargetTexture, baseSceneTargetRTV};
+        const bool hasSlotB = m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid() && m_OpaqueSceneColor->GetRTV() && m_OpaqueSceneColor->GetSRV();
+        const ColorSlot slotB{hasSlotB ? m_OpaqueSceneColor : nullptr,
+                              hasSlotB ? opaqueColor : baseSceneColorRes,
+                              hasSlotB ? m_OpaqueSceneColor->GetNative() : baseSceneTargetTexture,
+                              hasSlotB ? m_OpaqueSceneColor->GetRTV() : baseSceneTargetRTV};
+        const bool canPingPongPreTransp = !useMSAA && hasSlotB && slotA.Tex && slotA.Tex->IsValid() &&
+            slotA.Tex->GetSRV() && slotA.Tex->GetRTV() &&
+            slotA.Tex->GetFormat() == slotB.Tex->GetFormat() &&
+            (useToneMap || (fxaaIsPrimary && !useBloom && !useTAA && !useAutoExposure));
+        const bool forwardStartsInSlotB = !useMSAA && hasSlotB &&
+            (canPingPongPreTransp ? (preTransparentSwaps % 2u == 1u) : (preTransparentSwaps >= 1u));
+
+        ColorSlot curColor = forwardStartsInSlotB ? slotB : slotA;
+        const ColorSlot forwardOutSlot = curColor;
+        auto nextColorPass = [&](ColorSlot& outInput, ColorSlot& outDest, bool& outNeedsColorCopy) {
+            if (curColor.Tex && curColor.Tex->IsValid() && curColor.Tex->GetSRV()) {
+                outInput = curColor;
+                outDest = (canPingPongPreTransp && curColor.Tex == slotA.Tex) ? slotB : slotA;
+                outNeedsColorCopy = false;
+                curColor = outDest;
+            } else {
+                outInput = slotB;
+                outDest = slotA;
+                outNeedsColorCopy = true;
+                curColor = slotA;
+            }
+        };
+
+        bool opaqueDepthCopied = false;
+        auto nextDepthPass = [&](RHITexture*& outDepthTex, Graph::Resource& outDepthRes, bool& outNeedsDepthCopy) {
+            if (!postOpaqueNeedsOwnDepth && sceneDepthHasSRV) {
+                outDepthTex = sceneDepthWrapper;
+                outDepthRes = sceneDepth;
+                outNeedsDepthCopy = false;
+            } else {
+                outDepthTex = m_OpaqueSceneDepth;
+                outDepthRes = opaqueDepth;
+                outNeedsDepthCopy = !opaqueDepthCopied;
+                opaqueDepthCopied = true;
+            }
+        };
+
+        ColorSlot sssInSlot{}, sssOutSlot{};
+        bool sssNeedsColorCopy = false, sssNeedsDepthCopy = false;
+        RHITexture* sssDepthTex = m_OpaqueSceneDepth;
+        Graph::Resource sssDepthRes = opaqueDepth;
+        if (useSSS) {
+            nextColorPass(sssInSlot, sssOutSlot, sssNeedsColorCopy);
+            nextDepthPass(sssDepthTex, sssDepthRes, sssNeedsDepthCopy);
+        }
+
+        ColorSlot ssrInSlot{}, ssrOutSlot{};
+        bool ssrNeedsColorCopy = false, ssrNeedsDepthCopy = false;
+        RHITexture* ssrDepthTex = m_OpaqueSceneDepth;
+        Graph::Resource ssrDepthRes = opaqueDepth;
+        if (useSSR) {
+            nextColorPass(ssrInSlot, ssrOutSlot, ssrNeedsColorCopy);
+            nextDepthPass(ssrDepthTex, ssrDepthRes, ssrNeedsDepthCopy);
+        } else if (useHiZVisual) {
+            ssrOutSlot = curColor;
+            nextDepthPass(ssrDepthTex, ssrDepthRes, ssrNeedsDepthCopy);
+        }
+
+        ColorSlot planarInSlot{}, planarOutSlot = curColor;
+        bool planarNeedsColorCopy = false, planarNeedsDepthCopy = false;
+        RHITexture* planarDepthTex = m_OpaqueSceneDepth;
+        Graph::Resource planarDepthRes = opaqueDepth;
+        if (usePlanarResolve) {
+            planarOutSlot = curColor;
+            if (useSSR) {
+                planarInSlot = ssrInSlot;
+                planarNeedsColorCopy = false;
+            } else {
+                planarInSlot = (curColor.Tex == slotA.Tex) ? slotB : slotA;
+                planarNeedsColorCopy = true;
+            }
+            nextDepthPass(planarDepthTex, planarDepthRes, planarNeedsDepthCopy);
+        }
+
+        ColorSlot fogInSlot{}, fogOutSlot{};
+        bool fogNeedsColorCopy = false, fogNeedsDepthCopy = false;
+        RHITexture* fogDepthTex = m_OpaqueSceneDepth;
+        Graph::Resource fogDepthRes = opaqueDepth;
+        if (useFog) {
+            nextColorPass(fogInSlot, fogOutSlot, fogNeedsColorCopy);
+            nextDepthPass(fogDepthTex, fogDepthRes, fogNeedsDepthCopy);
+        }
+
+        bool refractionNeedsDepthCopy = false;
+        if (copyRefraction) {
+            refractionNeedsDepthCopy = !opaqueDepthCopied;
+            opaqueDepthCopied = true;
+        }
+
+        // PostProcess passes start after Transparent/Particles (MSAA resolves into HDR/FXAA/Output)
+        ColorSlot postCur = useMSAA
+            ? (useToneMap
+                   ? ColorSlot{m_IntermediateHDRTarget, hdr, m_IntermediateHDRTarget->GetNative(), m_IntermediateHDRTarget->GetRTV()}
+                   : (useFXAA && m_IntermediateFXAATarget
+                          ? ColorSlot{m_IntermediateFXAATarget, fxaa, m_IntermediateFXAATarget->GetNative(), m_IntermediateFXAATarget->GetRTV()}
+                          : ColorSlot{nullptr, output, colorTarget, colorRTV}))
+            : slotA;
+        RHITexture* aeInputTex = useAutoExposure
+            ? ((postCur.Tex && postCur.Tex->GetSRV()) ? postCur.Tex : m_OpaqueSceneColor) : nullptr;
+        const Graph::Resource aeInputRes = useAutoExposure
+            ? ((postCur.Tex && postCur.Tex->GetSRV()) ? postCur.Res : opaqueColor) : output;
+        const bool aeNeedsCopy = useAutoExposure && !(postCur.Tex && postCur.Tex->GetSRV());
+
+        const bool canBloomPingPong = useBloom && useToneMap && postCur.Tex && postCur.Tex->GetSRV() &&
+            hasSlotB && slotB.Tex != postCur.Tex;
+        RHITexture* bloomInputTex = useBloom ? (canBloomPingPong ? postCur.Tex : m_OpaqueSceneColor) : nullptr;
+        const Graph::Resource bloomInputRes = useBloom ? (canBloomPingPong ? postCur.Res : opaqueColor) : output;
+        RHITexture* bloomOutputTex = canBloomPingPong ? slotB.Tex : nullptr;
+        const Graph::Resource bloomOutputRes = canBloomPingPong ? slotB.Res : baseSceneColorRes;
+        const bool bloomNeedsCopy = useBloom && !canBloomPingPong;
+        if (canBloomPingPong) postCur = slotB;
+
+        const bool taaNeedsSourceCopy = useTAA && !(postCur.Tex && postCur.Tex->GetSRV());
+        RHITexture* taaInputTex = useTAA ? (!taaNeedsSourceCopy ? postCur.Tex : m_OpaqueSceneColor) : nullptr;
+        const Graph::Resource taaInputRes = useTAA ? (!taaNeedsSourceCopy ? postCur.Res : opaqueColor) : output;
+        RHITexture* taaDepthTex = m_OpaqueSceneDepth;
+        Graph::Resource taaDepthRes = opaqueDepth;
+        bool taaNeedsDepthCopy = false;
+        if (useTAA) nextDepthPass(taaDepthTex, taaDepthRes, taaNeedsDepthCopy);
+        const bool taaCopyColorToScene = !useToneMap;
+        if (useTAA && useToneMap) {
+            postCur = { historyWrite, taaHistoryWrite, historyWrite->GetNative(), historyWrite->GetRTV() };
+        }
+        RHITexture* toneMapInputTex = useToneMap ? postCur.Tex : nullptr;
+        const Graph::Resource toneMapInputRes = useToneMap ? postCur.Res : hdr;
+
+        uint32_t fullResCopyCount = 0;
+        if (useSSS) fullResCopyCount += (sssNeedsColorCopy ? 1u : 0u) + (sssNeedsDepthCopy ? 1u : 0u);
+        if (useSSR) fullResCopyCount += (ssrNeedsColorCopy ? 1u : 0u) + (ssrNeedsDepthCopy ? 1u : 0u);
+        else if (useHiZVisual) fullResCopyCount += (ssrNeedsDepthCopy ? 1u : 0u);
+        if (usePlanarResolve) fullResCopyCount += (planarNeedsColorCopy ? 1u : 0u) + (planarNeedsDepthCopy ? 1u : 0u);
+        if (useFog) fullResCopyCount += (fogNeedsColorCopy ? 1u : 0u) + (fogNeedsDepthCopy ? 1u : 0u);
+        if (copyRefraction) fullResCopyCount += 1u + (refractionNeedsDepthCopy ? 1u : 0u);
+        if (copyParticleDepth) fullResCopyCount += 1u;
+        if (useAutoExposure && aeNeedsCopy) fullResCopyCount += 1u;
+        if (useBloom && bloomNeedsCopy) fullResCopyCount += 1u;
+        if (useTAA) fullResCopyCount += (taaNeedsSourceCopy ? 1u : 0u) + (taaNeedsDepthCopy ? 1u : 0u) + (taaCopyColorToScene ? 1u : 0u) + 1u;
+        if (!captureLinearHdr) m_LastFullResCopyCount = fullResCopyCount;
 
         Passes::SceneFrameState fs;
         fs.Lighting = lightingFrame;
@@ -548,9 +1135,9 @@ namespace Axle {
 
         m_GTAOPass->SetFrameInputs({
             useGTAO, true,
-            {sceneColor, output, sceneDepth, gtaoDepth, sceneNormal, gtaoStorage, gtaoResolvedStorage},
+            {baseSceneColorRes, output, sceneDepth, gtaoDepth, sceneNormal, gtaoStorage, gtaoResolvedStorage},
             &world, &camera, &settings, viewTargets, projZO,
-            sceneTargetTexture, sceneDepthTexture, sceneTargetRTV, sceneTargetFormat,
+            baseSceneTargetTexture, sceneDepthTexture, baseSceneTargetRTV, sceneTargetFormat,
             width, height, &fs.DispatchCount,
             m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal
         });
@@ -563,8 +1150,8 @@ namespace Axle {
         });
 
         m_ForwardOpaquePass->SetFrameInputs({
-            &fs, sceneTargetTexture, sceneTargetRTV, sceneDepthTexture, sceneDepthDSV, activePipeline,
-            sceneColor, sceneDepth, reflectionEnvironment, reflectionResponse,
+            &fs, forwardOutSlot.Native, forwardOutSlot.RTV, sceneDepthTexture, sceneDepthDSV, activePipeline,
+            forwardOutSlot.Res, sceneDepth, reflectionEnvironment, reflectionResponse,
             sssDiffuseRes, sssControlRes, sssCrispRes, ddgiOutput, ddgiDistanceOutput, output,
             sceneTargetFormat, m_CurrentDepthFormat, activeSampleCount, width, height,
             useSSR, usePlanarResolve, useSSS, useDDGI, useSurfaceNormal,
@@ -585,32 +1172,36 @@ namespace Axle {
 
         m_SubsurfaceScatteringPass->SetFrameInputs({
             useSSS,
-            {sceneColor, sssInput, sceneDepth, sssDepth, sceneNormal, sssDiffuseRes, sssControlRes, sssCrispRes, sssTempRes},
-            &settings, viewTargets, projZO, sceneTargetTexture, sceneDepthTexture, sceneTargetRTV,
+            {sssOutSlot.Res, sssInSlot.Res, sceneDepth, sssDepthRes, sceneNormal,
+             sssDiffuseRes, sssControlRes, sssCrispRes, sssTempRes, sssNeedsColorCopy, sssNeedsDepthCopy},
+            &settings, viewTargets, projZO, sssOutSlot.Native, sceneDepthTexture, sssOutSlot.RTV,
             sceneTargetFormat, width, height,
-            m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal
+            sssInSlot.Tex, sssDepthTex, m_OpaqueSceneNormal,
+            sssNeedsColorCopy, sssNeedsDepthCopy, m_SubsurfaceTempTarget
         });
 
         m_SSRPass->SetFrameInputs({
             useSSR, useHiZVisual, visLevel,
-            {sceneColor, ssrInput, sceneDepth, ssrDepth, sceneNormal, ssrStorage,
-             hizResources, ssrColorResources, reflectionEnvironment, reflectionResponse},
-            {useHiZVisual && visLevel < hizResources.size() ? hizResources[visLevel] : output, sceneColor},
+            {ssrOutSlot.Res, ssrInSlot.Res, sceneDepth, ssrDepthRes, sceneNormal, ssrStorage,
+             hizResources, ssrColorResources, reflectionEnvironment, reflectionResponse,
+             ssrNeedsColorCopy, ssrNeedsDepthCopy, !useSSR && ssrNeedsDepthCopy},
+            {useHiZVisual && visLevel < hizResources.size() ? hizResources[visLevel] : output, ssrOutSlot.Res},
             &camera, &settings, viewTargets, projZO,
-            sceneTargetTexture, sceneDepthTexture, sceneTargetRTV, sceneTargetFormat,
+            ssrOutSlot.Native, sceneDepthTexture, ssrOutSlot.RTV, sceneTargetFormat,
             width, height, &fs.DispatchCount, m_HiZPass.get(),
-            m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal, m_ScreenStorageTarget,
-            m_EnvironmentCoordinator.get(), std::nullopt
+            ssrInSlot.Tex, ssrDepthTex, m_OpaqueSceneNormal, m_ScreenStorageTarget,
+            m_EnvironmentCoordinator.get(), std::nullopt,
+            ssrNeedsColorCopy, ssrNeedsDepthCopy, !useSSR && ssrNeedsDepthCopy, ssrColorTargets
         });
 
         m_PlanarReflectionPass->SetFrameInputs({
             usePlanarResolve,
-            {sceneColor, ssrInput, sceneDepth, ssrDepth, sceneNormal,
-             reflectionEnvironment, reflectionResponse, planarColorResource, !useSSR, !useSSR && !useHiZVisual},
+            {planarOutSlot.Res, planarInSlot.Res, sceneDepth, planarDepthRes, sceneNormal,
+             reflectionEnvironment, reflectionResponse, planarColorResource, planarNeedsColorCopy, planarNeedsDepthCopy},
             &camera, &settings, planarResolve.Reflector, planarResolve.ReflectedViewProj, projZO, viewTargets,
-            sceneTargetTexture, sceneDepthTexture, sceneTargetRTV, sceneTargetFormat,
-            width, height, !useSSR, !useSSR && !useHiZVisual,
-            m_OpaqueSceneColor, m_OpaqueSceneDepth, m_OpaqueSceneNormal, &m_LastDrawCallCount
+            planarOutSlot.Native, sceneDepthTexture, planarOutSlot.RTV, sceneTargetFormat,
+            width, height, planarNeedsColorCopy, planarNeedsDepthCopy,
+            planarInSlot.Tex, planarDepthTex, m_OpaqueSceneNormal, &m_LastDrawCallCount
         });
 
         FroxelFogContract::FroxelShaderConstants fogRuntimeConstants = activeFogConstants;
@@ -619,27 +1210,27 @@ namespace Axle {
         }
         m_FroxelFogPass->SetFrameInputs({
             useFog,
-            {sceneColor, fogInput, sceneDepth, fogDepth, fogScattering, fogIntegrated,
+            {fogOutSlot.Res, fogInSlot.Res, sceneDepth, fogDepthRes, fogScattering, fogIntegrated,
              output, output, false, false, fogHistoryInput, fogHistoryOutput,
-             fogHistoryWrite != nullptr, fogHistoryRead != nullptr},
+             fogHistoryWrite != nullptr, fogHistoryRead != nullptr, fogNeedsColorCopy, fogNeedsDepthCopy},
             fogRuntimeConstants, viewTargets,
             (fogHistoryRead && viewCtx.GetFroxelHistory().Valid) ? fogHistoryRead : nullptr,
             fogHistoryWrite,
-            sceneTargetTexture, sceneDepthTexture, sceneTargetRTV, sceneTargetFormat,
+            fogOutSlot.Native, sceneDepthTexture, fogOutSlot.RTV, sceneTargetFormat,
             width, height, &fs.DispatchCount,
-            m_OpaqueSceneColor, m_OpaqueSceneDepth,
+            fogInSlot.Tex, fogDepthTex,
             m_ForwardOpaquePass->GetLightBuffer().GetCBV(),
             m_ShadowPass->GetCascadedShadows().GetConstantsCBV(),
             m_ShadowPass->GetLocalShadows().GetConstantsCBV(),
-            nullptr, nullptr, &fs
+            nullptr, nullptr, &fs, fogNeedsColorCopy, fogNeedsDepthCopy
         });
 
         m_TransparentAndRefractionPass->SetFrameInputs({
             allowCaptureTransparent, &fs, m_ForwardOpaquePass.get(), m_DrawListBuilder.get(),
-            sceneColor, sceneDepth, opaqueColor, opaqueDepth, fogIntegrated, fogResolved,
+            baseSceneColorRes, sceneDepth, opaqueColor, opaqueDepth, fogIntegrated, fogResolved,
             ddgiOutput, ddgiDistanceOutput,
-            sceneTargetTexture, sceneTargetRTV, sceneDepthTexture, sceneDepthDSV,
-            m_OpaqueSceneColor, m_OpaqueSceneDepth, width, height
+            baseSceneTargetTexture, baseSceneTargetRTV, sceneDepthTexture, sceneDepthDSV,
+            m_OpaqueSceneColor, m_OpaqueSceneDepth, width, height, refractionNeedsDepthCopy
         });
 
         const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((settings.ShowPhysicsDebug && physicsScene) || HasAnyDebugLines(world));
@@ -650,9 +1241,9 @@ namespace Axle {
             useMSAA, copyParticleDepth, useFog, useReactive, useToneMap, useFXAA,
             deferPhysicsDebugOverlay, hasPhysicsDebug,
             activeSampleCount, width, height, sceneTargetFormat, m_CurrentDepthFormat,
-            sceneColor, sceneDepth, particleDepthImage, fogIntegrated, fogResolved,
+            baseSceneColorRes, sceneDepth, particleDepthImage, fogIntegrated, fogResolved,
             useToneMap ? hdr : (useFXAA ? fxaa : output),
-            sceneTargetRTV, sceneDepthDSV, colorTarget, sceneDepthTexture,
+            baseSceneTargetRTV, sceneDepthDSV, colorTarget, sceneDepthTexture,
             m_ParticleSceneDepth, m_MSAAColorTarget, m_IntermediateHDRTarget, m_IntermediateFXAATarget,
             physicsScene, m_ActiveViewOverrides, m_ParticleRenderer.get(), m_PhysicsDebugRenderer.get(),
             &fs, &m_LastDrawCallCount
@@ -670,21 +1261,30 @@ namespace Axle {
             nullptr, nullptr, &m_LastDrawCallCount, &fs
         });
 
+        const auto exposureHistogram = (useAutoExposure && m_PostProcessPass && m_PostProcessPass->GetAutoExposureHistogram().IsValid())
+            ? graph.Import("ExposureHistogram", m_PostProcessPass->GetAutoExposureHistogram().GetNative()) : output;
+        const auto exposureOutput = (useAutoExposure && viewTargets && viewTargets->GetExposure() && viewTargets->GetExposure()->IsValid())
+            ? graph.Import("ExposureOutput", viewTargets->GetExposure()->GetNative(), !resetAutoExposure) : output;
+
         m_PostProcessPass->SetFrameInputs({
-            {sceneColor, sceneDepth, output, hdr, fxaa,
-             bloomInput, exposureInput, exposureHistogram, exposureOutput,
-             taaColor, taaDepth, velocityTarget, reactiveTarget, taaHistoryRead, taaHistoryWrite,
+            {baseSceneColorRes, sceneDepth, output, hdr, fxaa,
+             bloomInputRes, aeInputRes, exposureHistogram, exposureOutput,
+             taaInputRes, taaDepthRes, velocityTarget, reactiveTarget, taaHistoryRead, taaHistoryWrite,
              taaHistoryDepth, motionDepth, bloomResources, useBloom, useAutoExposure, useTAA, useVelocity,
-             useReactive, useToneMap, useFXAA && !useTAA, resetAutoExposure},
+             useReactive, useToneMap, useFXAA && !useTAA, resetAutoExposure,
+             true, aeNeedsCopy, bloomNeedsCopy, taaNeedsSourceCopy, taaNeedsDepthCopy, taaCopyColorToScene,
+             bloomOutputRes, taaInputRes, taaDepthRes, toneMapInputRes},
             &settings, viewTargets, temporalSelection, viewProjZO, unjitteredViewProjZO,
             viewCtx.Temporal().GetPreviousUnjitteredViewProjection(),
-            sceneTargetTexture, sceneTargetRTV, colorTarget, colorRTV,
+            baseSceneTargetTexture, baseSceneTargetRTV, colorTarget, colorRTV,
             sceneTargetFormat, m_CurrentColorFormat, width, height,
             jitterX, jitterY, view.DeltaTime, resetAutoExposure,
             useBloom, useAutoExposure, useTAA, useVelocity, useReactive, useToneMap, useFXAA && !useTAA,
             historyRead, historyWrite, velocityTex, reactiveTex, historyDepth, motionPreviousDepth,
-            m_OpaqueSceneColor, m_OpaqueSceneDepth, m_IntermediateHDRTarget, m_IntermediateFXAATarget,
-            sceneDepthTexture, &fs.DispatchCount, &m_LastDrawCallCount, &fs
+            m_OpaqueSceneColor, taaDepthTex, m_IntermediateHDRTarget, m_IntermediateFXAATarget,
+            sceneDepthTexture, &fs.DispatchCount, &m_LastDrawCallCount, &fs,
+            true, aeNeedsCopy, bloomNeedsCopy, taaNeedsSourceCopy, taaNeedsDepthCopy, taaCopyColorToScene,
+            aeInputTex, bloomInputTex, bloomOutputTex, taaInputTex, taaDepthTex, toneMapInputTex, bloomTargets
         });
 
         m_SkyboxAndResolvePass->PhysicsDebugOverlayStage().SetFrameInputs({
@@ -696,7 +1296,7 @@ namespace Axle {
 
         m_ReflectionCapturePass->SetFrameInputs({
             captureActive,
-            {sceneColor, captureOriented, captureCubemap, capSession.FlipHorizontal},
+            {baseSceneColorRes, captureOriented, captureCubemap, capSession.FlipHorizontal},
             capSession.SourceFace, capSession.OrientedFace, capSession.CandidateCubemap.get(),
             capSession.FaceIndex, capSession.Resolution, capSession.FlipHorizontal,
             &fs.DispatchCount
@@ -770,6 +1370,10 @@ namespace Axle {
             return false;
         }
         const auto frameCompletion = viewCtx.GetCompletion();
+        if (activeTransientScope) {
+            activeTransientScope->MarkSubmitted(frameCompletion);
+            transientGuard.Submitted = true;
+        }
         m_EnvironmentCoordinator->StampCompletion(frameCompletion);
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
         m_SkyboxAndResolvePass->StampCompletion(frameCompletion);

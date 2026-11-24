@@ -32,11 +32,14 @@ namespace Axle::Passes {
         using Load = RenderGraph::Load;
 
         if (fs.CopyRefraction) {
-            graph.AddPass("RefractionCopy", {
+            std::vector<RenderGraph::Use> copyUses{
                 {b.SceneColor, Layout::CopySource},
-                {b.SceneDepth, Layout::CopySource},
-                {b.OpaqueColor, Layout::CopyDest, Access::Write},
-                {b.OpaqueDepth, Layout::CopyDest, Access::Write}});
+                {b.OpaqueColor, Layout::CopyDest, Access::Write}};
+            if (b.NeedsDepthCopy) {
+                copyUses.push_back({b.SceneDepth, Layout::CopySource});
+                copyUses.push_back({b.OpaqueDepth, Layout::CopyDest, Access::Write});
+            }
+            graph.AddPass("RefractionCopy", std::move(copyUses));
         }
 
         std::vector<RenderGraph::Use> uses{{b.SceneColor, Layout::ColorAttachment, Access::Write, Load::Load}};
@@ -123,12 +126,14 @@ namespace Axle::Passes {
         auto& commands = *context.Commands;
 
         if (fs.CopyRefraction) {
-            if (!m_Recorder.BeginPass("RefractionCopy") || !b.OpaqueSceneColor || !b.OpaqueSceneDepth ||
-                !b.SceneTargetTexture || !b.SceneDepthTexture) {
+            if (!m_Recorder.BeginPass("RefractionCopy") || !b.OpaqueSceneColor || !b.SceneTargetTexture ||
+                (b.NeedsDepthCopy && (!b.OpaqueSceneDepth || !b.SceneDepthTexture))) {
                 return RenderPassResult::Failed("RefractionCopy: recording failed");
             }
             commands.CopyTexture(*b.OpaqueSceneColor->GetNative(), nullptr, *b.SceneTargetTexture, nullptr);
-            commands.CopyTexture(*b.OpaqueSceneDepth->GetNative(), nullptr, *b.SceneDepthTexture, nullptr);
+            if (b.NeedsDepthCopy) {
+                commands.CopyTexture(*b.OpaqueSceneDepth->GetNative(), nullptr, *b.SceneDepthTexture, nullptr);
+            }
         }
 
         if (!m_Recorder.BeginPass("Transparent")) {

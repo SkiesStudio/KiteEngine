@@ -247,6 +247,29 @@ static bool Native(RHIType backend) {
         RENDER_CHECK(device.IsCompleted(tokenA) && device.IsCompleted(tokenB) && !poolA->IsInUse() && !poolB->IsInUse(),
             "U11-C1: completed submissions release descriptor pool use pins");
 
+        RHICommandBuffer cmdSubpass;
+        RENDER_CHECK(cmdSubpass.Init() && cmdSubpass.Begin() && ring.EnsureIdleSlot(false),
+            "U11-C1: acquire fixed-set ring slot for multi-subpass recording");
+        auto* subpassPool = ring.GetActivePool();
+        auto* subpassSet = ring.GetActiveSet(0);
+        RENDER_CHECK(subpassPool && subpassSet && subpassPool->UpdateTexture(subpassSet, 0, 0, texA.GetSRV()),
+            "U11-C1: update subpass slot before first bind");
+        cmdSubpass.SetPipelineLayout(nri::BindPoint::GRAPHICS, ringLayout);
+        subpassPool->Bind(cmdSubpass.GetNative());
+        RHIDescriptorPool::BindDescriptorSet(cmdSubpass.GetNative(), 0, subpassSet);
+        RENDER_CHECK(subpassPool->IsInUse() && ring.EnsureIdleSlot(false) &&
+            ring.GetActivePool() && ring.GetActivePool() != subpassPool,
+            "U11-C1: EnsureIdleSlot(false) skips unsubmitted in-use pool (abandoned command buffer safety)");
+        RENDER_CHECK(cmdSubpass.End(), "U11-C1: close subpass test command buffer");
+        {
+            RHICompletionToken subToken{};
+            const nri::CommandBuffer* subCmd = cmdSubpass.GetNative();
+            nri::QueueSubmitDesc submitSub{}; submitSub.commandBuffers = &subCmd; submitSub.commandBufferNum = 1;
+            RENDER_CHECK(device.Submit(submitSub, nullptr, &subToken) && device.WaitForCompletion(subToken),
+                "U11-C1: submit and drain subpass regression command buffer");
+            ring.StampAllActiveInUse(subToken);
+        }
+
         RHIDescriptorPool reusablePool;
         RHIDescriptorPoolDesc resetDesc{};
         resetDesc.MaxDescriptorSets = 4;

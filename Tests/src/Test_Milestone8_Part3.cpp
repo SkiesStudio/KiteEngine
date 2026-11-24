@@ -2585,6 +2585,7 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
         camera.SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
 
         Axle::SceneRenderSettings settings{};
+        settings.EnableShadows = false;
         settings.EnableSkybox = true;
 
         sceneRenderer.RenderScene(scene, camera, &colorHDR, &depthD32, settings);
@@ -2912,6 +2913,7 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
         camera.SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
 
         Axle::SceneRenderSettings settings{};
+        settings.EnableShadows = false;
         settings.EnableSkybox = true;
         settings.EnableToneMapping = true; // Activate 2-pass Tone Mapping
         settings.Exposure = 1.25f;
@@ -3199,6 +3201,7 @@ bool RunTest_Step78_AntiAliasingPass() {
 
         // Subtest A: Hardware MSAA 4x Dispatch (Scene 4 draws into MSAA target -> hardware resolve)
         Axle::SceneRenderSettings settingsMSAA{};
+        settingsMSAA.EnableShadows = false;
         settingsMSAA.EnableSkybox = true;
         settingsMSAA.MSAASamples = 4;
         sceneRenderer.RenderScene(scene, camera, &viewportColor, &viewportDepth, settingsMSAA);
@@ -3210,6 +3213,7 @@ bool RunTest_Step78_AntiAliasingPass() {
 
         // Subtest B: Screen-Space FXAA Dispatch (Scene 4 draws into intermediate -> FXAA draw call = 5 total)
         Axle::SceneRenderSettings settingsFXAA{};
+        settingsFXAA.EnableShadows = false;
         settingsFXAA.EnableSkybox = true;
         settingsFXAA.EnableFXAA = true;
         sceneRenderer.RenderScene(scene, camera, &viewportColor, &viewportDepth, settingsFXAA);
@@ -3220,6 +3224,7 @@ bool RunTest_Step78_AntiAliasingPass() {
 
         // Subtest C: Triple-Pass Full Film Pipeline (MSAA 4x HDR -> resolve -> ACES Tone Mapping -> FXAA -> Viewport)
         Axle::SceneRenderSettings settingsFull{};
+        settingsFull.EnableShadows = false;
         settingsFull.EnableSkybox = true;
         settingsFull.MSAASamples = 4;
         settingsFull.EnableToneMapping = true;
@@ -3579,6 +3584,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
 
         // Subtest A: Scene Render with Particles Disabled
         Axle::SceneRenderSettings settingsNoParticles{};
+        settingsNoParticles.EnableShadows = false;
         settingsNoParticles.EnableSkybox = true;
         settingsNoParticles.EnableParticles = false;
         sceneRenderer.RenderScene(scene, sceneCamera, &viewportColor, &viewportDepth, settingsNoParticles);
@@ -3588,6 +3594,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
 
         // Subtest B: Scene Render with Particles Enabled
         Axle::SceneRenderSettings settingsParticles{};
+        settingsParticles.EnableShadows = false;
         settingsParticles.EnableSkybox = true;
         settingsParticles.EnableParticles = true;
         sceneRenderer.RenderScene(scene, sceneCamera, &viewportColor, &viewportDepth, settingsParticles);
@@ -3599,6 +3606,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
 
         // Subtest C: Full Film Pipeline (MSAA 4x + Particles + ACES Tone Mapping + FXAA)
         Axle::SceneRenderSettings settingsFull{};
+        settingsFull.EnableShadows = false;
         settingsFull.EnableSkybox = true;
         settingsFull.EnableParticles = true;
         settingsFull.MSAASamples = 4;

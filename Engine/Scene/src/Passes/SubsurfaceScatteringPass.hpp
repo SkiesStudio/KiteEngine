@@ -23,6 +23,8 @@ namespace Axle {
 namespace Axle::Passes {
     struct SubsurfaceResources {
         RenderGraph::Resource SceneColor, Input, SceneDepth, Depth, SceneNormal, Diffuse, Control, Crisp, Temp;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
     };
 
     struct SubsurfaceRecordInputs {
@@ -38,6 +40,9 @@ namespace Axle::Passes {
         RHI::RHITexture* OpaqueColor = nullptr;
         RHI::RHITexture* OpaqueDepth = nullptr;
         RHI::RHITexture* OpaqueNormal = nullptr;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
+        RHI::RHITexture* TempTarget = nullptr;
     };
 
     struct SubsurfaceFrameBinding {
@@ -55,6 +60,9 @@ namespace Axle::Passes {
         RHI::RHITexture* OpaqueColor = nullptr;
         RHI::RHITexture* OpaqueDepth = nullptr;
         RHI::RHITexture* OpaqueNormal = nullptr;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
+        RHI::RHITexture* TempTarget = nullptr;
     };
 
     class SubsurfaceScatteringPass final : public IRenderPass {

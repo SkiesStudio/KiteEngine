@@ -661,11 +661,10 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
             std::vector<glm::vec4> hdrUniform;
             RENDER_CHECK(renderAndReadHDR(litWallWorld, cam, uniformSettings, hdrUniform, diag),
                 "M15-U6-02.1: 3D froxel fog render completes");
-            RENDER_CHECK(HasPassNamed(diag, "FogCopy") &&
-                         HasPassNamed(diag, "FogInject") &&
+            RENDER_CHECK(HasPassNamed(diag, "FogInject") &&
                          HasPassNamed(diag, "FogIntegrate") &&
                          HasPassNamed(diag, "FogApply"),
-                "M15-U6-02.1: RenderGraph executes FogCopy -> FogInject -> FogIntegrate -> FogApply");
+                "M15-U6-02.1: RenderGraph executes FogInject -> FogIntegrate -> FogApply (without forced FogCopy)");
 
             const auto media = FroxelFogContract::ResolveMediaState(
                 litWallWorld, uniformSettings, lightingSvc.BuildFrame(litWallWorld, uniformSettings));
@@ -2459,11 +2458,14 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
                                 return false;
                             };
                             double tCopy = 0.0, tInj = 0.0, tRep = 0.0, tInt = 0.0, tApp = 0.0;
+                            const bool hasCopyPass = findPass("FogCopy", tCopy);
+                            if (!hasCopyPass) tCopy = 0.0;
                             RENDER_CHECK(timing.Completion == priorFrame && timing.Validity == DiagnosticValidity::Valid &&
-                                findPass("FogCopy", tCopy) && findPass("FogInject", tInj) &&
+                                (device.GetBackend() != RHIType::OpenGL ? !hasCopyPass : hasCopyPass) &&
+                                findPass("FogInject", tInj) &&
                                 findPass("FogReproject", tRep) && findPass("FogIntegrate", tInt) &&
                                 findPass("FogApply", tApp),
-                                "M15-U6-07.6: all five timings belong to the preceding measured frame");
+                                "M15-U6-07.6: froxel fog timings belong to the preceding measured frame (FogCopy elided on D3D12/Vulkan)");
                             sumCopy += tCopy;
                             sumInject += tInj;
                             sumReproj += tRep;

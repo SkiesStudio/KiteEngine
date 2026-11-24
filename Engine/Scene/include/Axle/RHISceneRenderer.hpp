@@ -35,6 +35,7 @@
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/ViewContext.hpp>
 #include <Axle/RenderPass.hpp>
+#include <Axle/RenderTransientFrame.hpp>
 #include <Axle/ResolvedSurface.hpp>
 #include <Axle/LightingService.hpp>
 #include <Axle/ReflectionService.hpp>
@@ -415,14 +416,23 @@ namespace Axle {
         // Hardware MSAA & Intermediate AA targets
         RHI::RHITexture* GetMSAAColorTarget() const { return GetActiveTarget(RHI::RHIViewTarget::MSAAColor); }
         RHI::RHITexture* GetMSAADepthTarget() const { return GetActiveTarget(RHI::RHIViewTarget::MSAADepth); }
-        RHI::RHITexture* GetIntermediateFXAATarget() const { return GetActiveTarget(RHI::RHIViewTarget::FXAA); }
+        RHI::RHITexture* GetIntermediateFXAATarget() const {
+            return m_IntermediateFXAATarget ? m_IntermediateFXAATarget : GetActiveTarget(RHI::RHIViewTarget::FXAA);
+        }
         RHI::RHITexture* GetOpaqueNormalTarget() const { return GetActiveTarget(RHI::RHIViewTarget::ScreenNormal); }
-        RHI::RHITexture* GetScreenStorageTarget() const { return GetActiveTarget(RHI::RHIViewTarget::ScreenStorage); }
+        RHI::RHITexture* GetScreenStorageTarget() const {
+            return m_ScreenStorageTarget ? m_ScreenStorageTarget : GetActiveTarget(RHI::RHIViewTarget::ScreenStorage);
+        }
         RHI::RHITexture* GetReflectionEnvironmentTarget() const { return GetActiveTarget(RHI::RHIViewTarget::ReflectionEnvironment); }
         RHI::RHITexture* GetReflectionResponseTarget() const { return GetActiveTarget(RHI::RHIViewTarget::ReflectionResponse); }
         RHI::RHITexture* GetSubsurfaceDiffuseTarget() const { return GetActiveTarget(RHI::RHIViewTarget::SubsurfaceDiffuse); }
         RHI::RHITexture* GetSubsurfaceControlTarget() const { return GetActiveTarget(RHI::RHIViewTarget::SubsurfaceControl); }
-        RHI::RHITexture* GetSubsurfaceTempTarget() const { return GetActiveTarget(RHI::RHIViewTarget::SubsurfaceTemp); }
+        RHI::RHITexture* GetSubsurfaceTempTarget() const {
+            return m_SubsurfaceTempTarget ? m_SubsurfaceTempTarget : GetActiveTarget(RHI::RHIViewTarget::SubsurfaceTemp);
+        }
+        RenderTransientCache::CacheStats GetTransientCacheStats() const { return m_TransientCache.GetStats(); }
+        RenderTransientBorrowScope::Diagnostics GetTransientDiagnostics() const { return m_TransientScope.GetDiagnostics(); }
+        uint32_t GetLastFullResCopyCount() const { return m_LastFullResCopyCount; }
 
         RHI::RHITexture* GetHiZTarget(uint32_t level) const {
             auto targets = m_ActiveViewTargets.lock(); return targets ? targets->GetHiZ(level) : nullptr;
@@ -501,6 +511,12 @@ namespace Axle {
         RHI::RHITexture* m_ParticleSceneDepth = nullptr;
         RHI::RHITexture* m_OpaqueSceneNormal = nullptr;
         RHI::RHITexture* m_ScreenStorageTarget = nullptr;
+        RHI::RHITexture* m_SubsurfaceTempTarget = nullptr;
+        RHI::RHITexture* m_ExternalDepthTarget = nullptr;
+        RenderTransientCache m_TransientCache;
+        RenderTransientBorrowScope m_TransientScope;
+        std::array<uint64_t, 4> m_TransientGenerationByView{};
+        uint32_t m_LastFullResCopyCount = 0;
 
         std::unique_ptr<Passes::EnvironmentCoordinator> m_EnvironmentCoordinator;
         std::unique_ptr<Passes::CaptureCoordinator> m_CaptureCoordinator;

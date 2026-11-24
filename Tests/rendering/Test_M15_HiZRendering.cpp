@@ -322,7 +322,7 @@ bool RunM15HiZTests(RHISceneRenderer& renderer, const std::filesystem::path& out
             std::vector<glm::vec4> level0Rgba;
             RENDER_CHECK(targets->GetHiZ(0) && Read(*targets->GetHiZ(0), level0Rgba), "read rendered HiZ0");
             std::vector<glm::vec4> sceneDepth;
-            RENDER_CHECK(Read(*targets->Get(RHIViewTarget::OpaqueDepth), sceneDepth) && sceneDepth == level0Rgba,
+            RENDER_CHECK(Read(*targets->Get(RHIViewTarget::Depth), sceneDepth) && sceneDepth == level0Rgba,
                 "rendered HiZ0 exactly copies actual opaque scene depth");
             const std::vector<float> level0 = ExtractScalarChannel(sceneDepth);
             if (ext.x >= 127) RENDER_CHECK(std::any_of(level0.begin(), level0.end(), [](float d) { return d < .9999f; }) &&

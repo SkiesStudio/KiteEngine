@@ -6,7 +6,7 @@
 namespace Axle {
     using Graph = RenderTransientGraph;
     namespace {
-        constexpr size_t MaxCachedPlanEntries = 8;
+        constexpr size_t MaxCachedPlanEntries = 16;
         constexpr size_t MaxCachedSlotsPerEntry = 3;
 
         void MixBytes(uint64_t& hash, const void* data, size_t size) {
@@ -95,6 +95,23 @@ namespace Axle {
             }
         }
 
+        RHI::RHIAccess AccessForLayout(RHI::RHIResourceLayout layout) {
+            using Layout = RHI::RHIResourceLayout;
+            using Access = RHI::RHIAccess;
+            switch (layout) {
+                case Layout::ShaderResource: return Access::ShaderResourceRead;
+                case Layout::ShaderResourceStorage: return Access::ShaderResourceStorage;
+                case Layout::ColorAttachment: return Access::ColorAttachment;
+                case Layout::DepthStencilWrite: return Access::DepthStencilAttachment;
+                case Layout::DepthStencilRead: return Access::DepthStencilAttachmentRead;
+                case Layout::CopySource: return Access::CopySource;
+                case Layout::CopyDest: return Access::CopyDest;
+                case Layout::ResolveSource: return Access::ResolveSource;
+                case Layout::ResolveDest: return Access::ResolveDest;
+                default: return Access::None;
+            }
+        }
+
         bool AliasClassSupported(const Graph::Plan& plan, const Graph::Lifetime& life) {
             const auto& desc = plan.Resources[life.Id];
             if (!desc.AllowAlias || life.Key.MustBeDedicated) return false;
@@ -176,6 +193,7 @@ namespace Axle {
             RHI::RHICompletionToken LastUsedToken{};
             uint64_t NativeRequestedBytes = 0;
             bool PendingActive = false;
+            bool CommandsInitialized = false;
             bool CommandsNeedsReset = false;
         };
 
@@ -207,6 +225,258 @@ namespace Axle {
         uint64_t UseSeq = 0;
         CacheStats Stats{};
         std::vector<std::shared_ptr<CachedEntry>> Entries;
+        std::unordered_set<uint64_t> RetiredGenerations;
+
+        void PruneRetired(RHI::RHIDevice& device) {
+            if (RetiredGenerations.empty()) return;
+            device.PollCompletedSubmissions();
+            for (auto it = Entries.begin(); it != Entries.end();) {
+                if (RetiredGenerations.count((*it)->Key.TargetGeneration)) {
+                    const bool busy = std::any_of((*it)->Slots.begin(), (*it)->Slots.end(), [&](const auto& s) {
+                        return s->PendingActive || (s->LastUsedToken && !device.IsCompleted(s->LastUsedToken));
+                    });
+                    if (!busy) {
+                        it = Entries.erase(it);
+                        continue;
+                    }
+                }
+                ++it;
+            }
+            for (auto git = RetiredGenerations.begin(); git != RetiredGenerations.end();) {
+                const uint64_t gen = *git;
+                const bool present = std::any_of(Entries.begin(), Entries.end(), [gen](const auto& e) {
+                    return e->Key.TargetGeneration == gen;
+                });
+                git = present ? std::next(git) : RetiredGenerations.erase(git);
+            }
+        }
+
+        bool Acquire(const RHI::RHIViewTargetDesc& targetDesc,
+                     uint64_t targetGeneration,
+                     const Graph::Plan& declarations,
+                     RenderTransientFrame::AllocationMode mode,
+                     uint64_t graphSignature,
+                     bool needOwnedCommands,
+                     Graph::Plan& outPlan,
+                     std::vector<uint32_t>& outSlots,
+                     std::shared_ptr<CachedEntry>& outEntry,
+                     std::shared_ptr<CachedSlot>& outSlot,
+                     bool& outFromPlanCache,
+                     bool& outFromAllocationCache,
+                     std::string& outError) {
+            auto& device = RHI::RHIDevice::Get();
+            if (!device.CanSubmit()) {
+                outError = "Cannot acquire transient allocation in current owner/state";
+                return false;
+            }
+            const bool pack = mode == RenderTransientFrame::AllocationMode::AliasingIfValidated &&
+                device.GetCapabilities().SupportsTransientResourceAliasing;
+            const bool committed = mode == RenderTransientFrame::AllocationMode::Committed ||
+                (mode == RenderTransientFrame::AllocationMode::AliasingIfValidated && !pack);
+
+            if (Epoch != device.GetEpoch() || AliasingSupported != device.GetCapabilities().SupportsTransientResourceAliasing) {
+                Entries.clear();
+                RetiredGenerations.clear();
+                Epoch = device.GetEpoch();
+                AliasingSupported = device.GetCapabilities().SupportsTransientResourceAliasing;
+            }
+            if (targetGeneration != 0) RetiredGenerations.erase(targetGeneration);
+            PruneRetired(device);
+
+            const CacheKey key{targetDesc, targetGeneration, mode, ComputeDeclarationsSignature(declarations, graphSignature)};
+            std::shared_ptr<CachedEntry> cachedEntry;
+            bool fromPlanCache = false;
+            bool fromAllocationCache = false;
+            for (const auto& existing : Entries) {
+                if (existing->Key == key) {
+                    cachedEntry = existing;
+                    fromPlanCache = true;
+                    break;
+                }
+            }
+
+            std::vector<RHI::RHITransientDesc> descriptions;
+            std::vector<Graph::Resource> transientIds;
+            std::vector<uint32_t> blocks;
+
+            if (cachedEntry) {
+                outPlan = cachedEntry->Plan;
+                outSlots = cachedEntry->ResourceSlots;
+                descriptions = cachedEntry->Descriptions;
+                transientIds = cachedEntry->TransientIds;
+                blocks = cachedEntry->Blocks;
+            } else {
+                if (!CompileDeclarations(declarations.Resources, declarations.Passes, outPlan, outError)) return false;
+                outSlots.assign(outPlan.Resources.size(), UINT32_MAX);
+                for (Graph::Resource id = 0; id < outPlan.Resources.size(); ++id) {
+                    const auto& desc = outPlan.Resources[id];
+                    if (desc.Type != Graph::Kind::Imported) {
+                        outSlots[id] = static_cast<uint32_t>(descriptions.size());
+                        transientIds.push_back(id);
+                        descriptions.push_back(desc.Description);
+                    }
+                }
+                if (pack) {
+                    auto actual = outPlan.Resources;
+                    for (uint32_t i = 0; i < transientIds.size(); ++i) {
+                        RHI::RHITransientRequirements req;
+                        if (!RHI::RHITransientResources::QueryRequirements(descriptions[i], req)) {
+                            outError = "Transient placement requirements unavailable";
+                            return false;
+                        }
+                        actual[transientIds[i]].Memory = {req.SizeBytes, req.Alignment, 1, req.MemoryType, req.MustBeDedicated};
+                    }
+                    for (const auto& life : outPlan.Lifetimes)
+                        if (!AliasClassSupported(outPlan, life)) actual[life.Id].AllowAlias = false;
+                    if (!CompileDeclarations(actual, outPlan.Passes, outPlan, outError, true)) return false;
+                    for (const auto& allocation : outPlan.Allocations) blocks.push_back(allocation.Block);
+                }
+            }
+
+            std::shared_ptr<CachedSlot> selectedSlot;
+            bool newlyAllocatedSlot = false;
+            if (cachedEntry) {
+                device.PollCompletedSubmissions();
+                for (const auto& slot : cachedEntry->Slots) {
+                    if (!slot->PendingActive && (!slot->LastUsedToken || device.IsCompleted(slot->LastUsedToken))) {
+                        selectedSlot = slot;
+                        break;
+                    }
+                }
+                if (!selectedSlot && cachedEntry->Slots.size() >= MaxCachedSlotsPerEntry) {
+                    std::shared_ptr<CachedSlot> oldest;
+                    for (const auto& slot : cachedEntry->Slots) {
+                        if (!slot->PendingActive && (!oldest || slot->LastUsedToken.Value < oldest->LastUsedToken.Value))
+                            oldest = slot;
+                    }
+                    if (!oldest) {
+                        outError = "All cached transient slots are actively recording";
+                        return false;
+                    }
+                    if (oldest->LastUsedToken && !device.WaitForCompletion(oldest->LastUsedToken)) {
+                        outError = "Timed out waiting for cached transient slot completion";
+                        return false;
+                    }
+                    selectedSlot = oldest;
+                }
+                if (selectedSlot) {
+                    if (!selectedSlot->Resources.ResetTrackedStates()) {
+                        outError = "Failed to reset cached transient tracked resource states";
+                        return false;
+                    }
+                    if (needOwnedCommands) {
+                        if (!selectedSlot->CommandsInitialized) {
+                            if (!selectedSlot->Commands.Init()) {
+                                outError = "Failed to initialize cached transient command buffer";
+                                return false;
+                            }
+                            selectedSlot->CommandsInitialized = true;
+                        } else if (selectedSlot->CommandsNeedsReset) {
+                            if (!selectedSlot->Commands.Reset(false)) {
+                                outError = "Failed to reset cached transient command buffer";
+                                return false;
+                            }
+                            selectedSlot->CommandsNeedsReset = false;
+                        }
+                    }
+                    fromAllocationCache = true;
+                }
+            }
+
+            if (!selectedSlot) {
+                selectedSlot = std::make_shared<CachedSlot>();
+                const bool allocated = committed
+                    ? selectedSlot->Resources.InitCommitted(descriptions)
+                    : selectedSlot->Resources.InitPlaced(descriptions, blocks);
+                if (!allocated) {
+                    outError = "Transient cached native allocation failed";
+                    return false;
+                }
+                if (needOwnedCommands) {
+                    if (!selectedSlot->Commands.Init()) {
+                        outError = "Transient cached command creation failed";
+                        return false;
+                    }
+                    selectedSlot->CommandsInitialized = true;
+                }
+                for (uint32_t index = 0; index < transientIds.size(); ++index) {
+                    const auto* req = selectedSlot->Resources.GetRequirements(index);
+                    if (!req || selectedSlot->NativeRequestedBytes > UINT64_MAX - req->SizeBytes) {
+                        outError = "Transient cached native request statistics invalid";
+                        return false;
+                    }
+                    selectedSlot->NativeRequestedBytes += req->SizeBytes;
+                }
+                newlyAllocatedSlot = true;
+            }
+
+            if (!cachedEntry) {
+                auto actual = outPlan.Resources;
+                for (uint32_t index = 0; index < transientIds.size(); ++index) {
+                    const auto id = transientIds[index];
+                    const auto* req = selectedSlot->Resources.GetRequirements(index);
+                    if (!req) {
+                        outError = "Transient generation invalid after allocation";
+                        return false;
+                    }
+                    actual[id].Memory = {req->SizeBytes, req->Alignment, 1, req->MemoryType, req->MustBeDedicated};
+                }
+                if (!CompileDeclarations(actual, outPlan.Passes, outPlan, outError, pack)) return false;
+                if (pack) {
+                    for (uint32_t i = 0; i < blocks.size(); ++i) {
+                        if (outPlan.Allocations[i].Block != blocks[i]) {
+                            outError = "Native alias requirements changed during preparation";
+                            return false;
+                        }
+                    }
+                }
+                outPlan.Diagnostic = committed ? "CommittedTransient: native candidates; aliasing disabled" :
+                    outPlan.AliasEvents.empty() ? "PlacedUnaliased: distinct native blocks" : "AliasedTransient: validated copy/clear/HDR/storage/depth class; owner alias barriers";
+                if (mode == RenderTransientFrame::AllocationMode::AliasingIfValidated && !pack)
+                    outPlan.Diagnostic += "; unverified/unsupported aliasing: committed fallback";
+
+                cachedEntry = std::make_shared<CachedEntry>();
+                cachedEntry->Key = key;
+                cachedEntry->Plan = outPlan;
+                cachedEntry->Descriptions = std::move(descriptions);
+                cachedEntry->TransientIds = std::move(transientIds);
+                cachedEntry->ResourceSlots = outSlots;
+                cachedEntry->Blocks = std::move(blocks);
+                cachedEntry->Committed = committed;
+                cachedEntry->Packed = pack;
+
+                if (Entries.size() >= MaxCachedPlanEntries) {
+                    device.PollCompletedSubmissions();
+                    auto evictIt = Entries.end();
+                    uint64_t oldestOrder = UINT64_MAX;
+                    for (auto it = Entries.begin(); it != Entries.end(); ++it) {
+                        const bool busy = std::any_of((*it)->Slots.begin(), (*it)->Slots.end(), [&](const auto& s) {
+                            return s->PendingActive || (s->LastUsedToken && !device.IsCompleted(s->LastUsedToken));
+                        });
+                        if (!busy && (*it)->LastUsedOrder < oldestOrder) {
+                            oldestOrder = (*it)->LastUsedOrder;
+                            evictIt = it;
+                        }
+                    }
+                    if (evictIt != Entries.end()) Entries.erase(evictIt);
+                }
+                Entries.push_back(cachedEntry);
+            }
+
+            if (newlyAllocatedSlot) cachedEntry->Slots.push_back(selectedSlot);
+            cachedEntry->LastUsedOrder = ++UseSeq;
+            if (fromPlanCache) Stats.PlanCacheHits++;
+            else Stats.PlanCompiles++;
+            if (fromAllocationCache) Stats.AllocationCacheHits++;
+            else Stats.AllocationCreates++;
+
+            selectedSlot->PendingActive = true;
+            outEntry = std::move(cachedEntry);
+            outSlot = std::move(selectedSlot);
+            outFromPlanCache = fromPlanCache;
+            outFromAllocationCache = fromAllocationCache;
+            return true;
+        }
     };
 
     RenderTransientCache::RenderTransientCache() : m_Impl(std::make_unique<Impl>()) {}
@@ -217,10 +487,19 @@ namespace Axle {
     void RenderTransientCache::Clear() {
         if (!m_Impl) return;
         m_Impl->Entries.clear();
+        m_Impl->RetiredGenerations.clear();
         m_Impl->Epoch = 0;
         m_Impl->AliasingSupported = false;
         m_Impl->UseSeq = 0;
         m_Impl->Stats = {};
+    }
+
+    void RenderTransientCache::RetireGeneration(uint64_t targetGeneration) {
+        if (!targetGeneration || !m_Impl) return;
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.IsOwnerThread()) return;
+        m_Impl->RetiredGenerations.insert(targetGeneration);
+        m_Impl->PruneRetired(device);
     }
 
     RenderTransientCache::CacheStats RenderTransientCache::GetStats() const {
@@ -232,6 +511,199 @@ namespace Axle {
         for (const auto& e : m_Impl->Entries) slotTotal += static_cast<uint32_t>(e->Slots.size());
         stats.SlotCount = slotTotal;
         return stats;
+    }
+
+    struct RenderTransientBorrowScope::Storage {
+        uint64_t Epoch = 0;
+        std::shared_ptr<CachedEntry> CachedPlanEntry;
+        std::shared_ptr<CachedSlot> CachedAllocationSlot;
+        std::vector<uint32_t> Slots;
+        std::vector<bool> AliasEmitted;
+        Graph::Plan Plan;
+        Diagnostics Info;
+        ~Storage() {
+            if (CachedAllocationSlot) CachedAllocationSlot->PendingActive = false;
+        }
+    };
+
+    RenderTransientBorrowScope::RenderTransientBorrowScope() = default;
+    RenderTransientBorrowScope::~RenderTransientBorrowScope() = default;
+
+    bool RenderTransientBorrowScope::Prepare(RenderTransientCache& cache,
+                                             const RHI::RHIViewTargetDesc& targetDesc,
+                                             uint64_t targetGeneration,
+                                             const Graph::Plan& declarations,
+                                             RenderTransientFrame::AllocationMode mode,
+                                             uint64_t graphSignature) {
+        if (m_Pending) Abandon();
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanSubmit() || !cache.m_Impl ||
+            (mode != RenderTransientFrame::AllocationMode::Committed &&
+             mode != RenderTransientFrame::AllocationMode::PlacedUnaliased &&
+             mode != RenderTransientFrame::AllocationMode::AliasingIfValidated)) {
+            m_Error = "Cannot prepare transient borrow scope in current owner/state";
+            return false;
+        }
+        auto candidate = std::make_unique<Storage>();
+        candidate->Epoch = device.GetEpoch();
+        bool fromPlanCache = false, fromAllocationCache = false;
+        if (!cache.m_Impl->Acquire(targetDesc, targetGeneration, declarations, mode, graphSignature, false,
+                                    candidate->Plan, candidate->Slots, candidate->CachedPlanEntry,
+                                    candidate->CachedAllocationSlot, fromPlanCache, fromAllocationCache, m_Error)) {
+            return false;
+        }
+        candidate->AliasEmitted.assign(candidate->Plan.AliasEvents.size(), false);
+        const bool committed = mode == RenderTransientFrame::AllocationMode::Committed ||
+            (mode == RenderTransientFrame::AllocationMode::AliasingIfValidated &&
+             !device.GetCapabilities().SupportsTransientResourceAliasing);
+        auto& info = candidate->Info;
+        info.Valid = true;
+        info.UsesPlacedMemory = !committed;
+        info.UsesAliasing = !candidate->Plan.AliasEvents.empty();
+        info.FromPlanCache = fromPlanCache;
+        info.FromAllocationCache = fromAllocationCache;
+        info.DeviceEpoch = device.GetEpoch();
+        info.NativeRequestedBytes = candidate->CachedAllocationSlot->NativeRequestedBytes;
+        info.AllocatedBackingBytes = candidate->CachedAllocationSlot->Resources.GetAllocatedBytes();
+        info.EstimatedPlanBytes = candidate->Plan.PlannedAllocationBytes;
+        info.ResourceCount = static_cast<uint32_t>(candidate->Plan.Resources.size());
+        info.TransientCount = static_cast<uint32_t>(candidate->CachedPlanEntry->TransientIds.size());
+        info.BlockCount = candidate->Plan.BlockCount;
+        info.AliasEventCount = static_cast<uint32_t>(candidate->Plan.AliasEvents.size());
+        info.Diagnostic = candidate->Plan.Diagnostic;
+        m_Pending = std::move(candidate);
+        m_Error.clear();
+        return true;
+    }
+
+    RHI::RHITexture* RenderTransientBorrowScope::GetTexture(Graph::Resource resource) const {
+        auto& device = RHI::RHIDevice::Get();
+        const auto* frame = m_Pending ? m_Pending.get() : m_Published.get();
+        if (!device.IsOwnerThread() || !frame || frame->Epoch != device.GetEpoch() ||
+            !frame->CachedAllocationSlot || resource >= frame->Slots.size() ||
+            frame->Slots[resource] == UINT32_MAX) {
+            return nullptr;
+        }
+        return frame->CachedAllocationSlot->Resources.GetTexture(frame->Slots[resource]);
+    }
+
+    bool RenderTransientBorrowScope::EmitAliasesForTextures(RHI::RHICommandBuffer& commands,
+                                                            const std::vector<nri::Texture*>& textures,
+                                                            const std::vector<RHI::RHIResourceLayout>& layouts) {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanSubmit() || !m_Pending || m_Pending->Epoch != device.GetEpoch() || !m_Pending->CachedAllocationSlot) {
+            m_Error = "No active transient borrow scope for alias barriers";
+            return false;
+        }
+        auto& frame = *m_Pending;
+        auto& resources = frame.CachedAllocationSlot->Resources;
+        for (size_t eventIndex = 0; eventIndex < frame.Plan.AliasEvents.size(); ++eventIndex) {
+            if (frame.AliasEmitted[eventIndex]) continue;
+            const auto& event = frame.Plan.AliasEvents[eventIndex];
+            const uint32_t nextSlot = frame.Slots[event.Next];
+            const auto* nextView = resources.Get(nextSlot);
+            if (!nextView || !nextView->Texture) {
+                m_Error = "Transient alias destination texture missing";
+                return false;
+            }
+            size_t matchIndex = SIZE_MAX;
+            for (size_t k = 0; k < textures.size(); ++k) {
+                if (textures[k] == nextView->Texture) {
+                    matchIndex = k;
+                    break;
+                }
+            }
+            if (matchIndex == SIZE_MAX) continue;
+
+            const auto lifeIt = std::find_if(frame.Plan.Lifetimes.begin(), frame.Plan.Lifetimes.end(),
+                [&](const auto& life) { return life.Id == event.Previous; });
+            if (lifeIt == frame.Plan.Lifetimes.end()) {
+                m_Error = "Transient alias previous lifetime metadata missing";
+                return false;
+            }
+            const auto& prevUses = frame.Plan.Passes[frame.Plan.PassOrder[lifeIt->LastPass]].Uses;
+            const auto finalUse = std::find_if(prevUses.begin(), prevUses.end(),
+                [&](const auto& use) { return use.Id == event.Previous; });
+            if (finalUse == prevUses.end()) {
+                m_Error = "Transient alias previous final use missing";
+                return false;
+            }
+            const auto prevAccess = AccessForUse(*finalUse);
+            RHI::RHIAccess nextAccess = RHI::RHIAccess::None;
+            if (matchIndex < layouts.size() && layouts[matchIndex] != RHI::RHIResourceLayout::Undefined) {
+                nextAccess = AccessForLayout(layouts[matchIndex]);
+            }
+            if (nextAccess == RHI::RHIAccess::None) {
+                const auto& nextUses = frame.Plan.Passes[frame.Plan.PassOrder[event.AfterPass]].Uses;
+                const auto initial = std::find_if(nextUses.begin(), nextUses.end(),
+                    [&](const auto& use) { return use.Id == event.Next; });
+                if (initial != nextUses.end()) nextAccess = AccessForUse(*initial);
+            }
+            if (nextAccess == RHI::RHIAccess::None) {
+                m_Error = "Transient alias initial access metadata missing";
+                return false;
+            }
+            const bool recorded = (prevAccess == RHI::RHIAccess::CopySource &&
+                (nextAccess == RHI::RHIAccess::CopyDest || nextAccess == RHI::RHIAccess::ColorAttachment))
+                ? resources.RecordAlias(commands, frame.Slots[event.Previous], nextSlot, nextAccess)
+                : resources.RecordAlias(commands, frame.Slots[event.Previous], nextSlot, prevAccess, nextAccess);
+            if (!recorded) {
+                m_Error = "Transient borrow scope alias barrier failed";
+                return false;
+            }
+            frame.AliasEmitted[eventIndex] = true;
+        }
+        return true;
+    }
+
+    bool RenderTransientBorrowScope::KeepAliveAll(RHI::RHICommandBuffer& commands) const {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanSubmit() || !m_Pending || m_Pending->Epoch != device.GetEpoch() || !m_Pending->CachedAllocationSlot) {
+            return false;
+        }
+        return m_Pending->CachedAllocationSlot->Resources.KeepAliveAll(commands);
+    }
+
+    bool RenderTransientBorrowScope::MarkSubmitted(const RHI::RHICompletionToken& token) {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.IsOwnerThread() || !m_Pending || m_Pending->Epoch != device.GetEpoch()) {
+            return false;
+        }
+        if (m_Pending->CachedAllocationSlot) {
+            m_Pending->CachedAllocationSlot->LastUsedToken = token;
+            m_Pending->CachedAllocationSlot->PendingActive = false;
+        }
+        m_Published = std::move(m_Pending);
+        m_Error.clear();
+        return true;
+    }
+
+    void RenderTransientBorrowScope::Abandon() {
+        if (!RHI::RHIDevice::Get().IsOwnerThread() || !m_Pending) return;
+        if (m_Pending->CachedAllocationSlot) {
+            m_Pending->CachedAllocationSlot->PendingActive = false;
+        }
+        m_Pending.reset();
+        m_Error.clear();
+    }
+
+    void RenderTransientBorrowScope::ClearPublished() {
+        m_Pending.reset();
+        m_Published.reset();
+        m_Error.clear();
+    }
+
+    RenderTransientBorrowScope::Diagnostics RenderTransientBorrowScope::GetDiagnostics() const {
+        auto& device = RHI::RHIDevice::Get();
+        const auto* frame = m_Pending ? m_Pending.get() : m_Published.get();
+        if (!device.IsOwnerThread() || !frame || frame->Epoch != device.GetEpoch()) return {};
+        return frame->Info;
+    }
+
+    const Graph::Plan* RenderTransientBorrowScope::GetPlan() const {
+        auto& device = RHI::RHIDevice::Get();
+        const auto* frame = m_Pending ? m_Pending.get() : m_Published.get();
+        return (device.IsOwnerThread() && frame && frame->Epoch == device.GetEpoch()) ? &frame->Plan : nullptr;
     }
 
     struct RenderTransientFrame::Storage {
@@ -293,39 +765,23 @@ namespace Axle {
         const bool pack = mode == AllocationMode::AliasingIfValidated && device.GetCapabilities().SupportsTransientResourceAliasing;
         const bool committed = mode == AllocationMode::Committed || (mode == AllocationMode::AliasingIfValidated && !pack);
 
-        std::shared_ptr<CachedEntry> cachedEntry;
-        bool fromPlanCache = false;
-        bool fromAllocationCache = false;
-        CacheKey key{};
-        if (cache) {
-            if (!targetDesc || !cache->m_Impl) return Fail("Invalid transient cache or target description");
-            auto& impl = *cache->m_Impl;
-            if (impl.Epoch != device.GetEpoch() || impl.AliasingSupported != device.GetCapabilities().SupportsTransientResourceAliasing) {
-                impl.Entries.clear();
-                impl.Epoch = device.GetEpoch();
-                impl.AliasingSupported = device.GetCapabilities().SupportsTransientResourceAliasing;
-            }
-            key = {*targetDesc, targetGeneration, mode, ComputeDeclarationsSignature(declarations, graphSignature)};
-            for (const auto& existing : impl.Entries) {
-                if (existing->Key == key) {
-                    cachedEntry = existing;
-                    fromPlanCache = true;
-                    break;
-                }
-            }
-        }
+        if (cache && (!targetDesc || !cache->m_Impl)) return Fail("Invalid transient cache or target description");
 
         auto candidate = std::make_unique<Storage>(); candidate->Epoch = device.GetEpoch();
         std::vector<RHI::RHITransientDesc> descriptions;
         std::vector<Graph::Resource> transientIds;
         std::vector<uint32_t> blocks;
+        bool fromPlanCache = false;
+        bool fromAllocationCache = false;
 
-        if (cachedEntry) {
-            candidate->Plan = cachedEntry->Plan;
-            candidate->Slots = cachedEntry->ResourceSlots;
-            descriptions = cachedEntry->Descriptions;
-            transientIds = cachedEntry->TransientIds;
-            blocks = cachedEntry->Blocks;
+        if (cache) {
+            std::string cacheError;
+            if (!cache->m_Impl->Acquire(*targetDesc, targetGeneration, declarations, mode, graphSignature, true,
+                                         candidate->Plan, candidate->Slots, candidate->CachedPlanEntry,
+                                         candidate->CachedAllocationSlot, fromPlanCache, fromAllocationCache,
+                                         cacheError)) {
+                return Fail(cacheError.empty() ? "Transient cache preparation failed" : cacheError);
+            }
         } else {
             if (!CompileDeclarations(declarations.Resources, declarations.Passes, candidate->Plan, m_Error)) return false;
             candidate->Slots.resize(candidate->Plan.Resources.size(), UINT32_MAX);
@@ -371,106 +827,10 @@ namespace Axle {
         }
 
         if (cache) {
-            std::shared_ptr<CachedSlot> selectedSlot;
-            bool newlyAllocatedSlot = false;
-            if (cachedEntry) {
-                device.PollCompletedSubmissions();
-                for (const auto& slot : cachedEntry->Slots) {
-                    if (!slot->PendingActive && (!slot->LastUsedToken || device.IsCompleted(slot->LastUsedToken))) {
-                        selectedSlot = slot;
-                        break;
-                    }
-                }
-                if (!selectedSlot && cachedEntry->Slots.size() >= MaxCachedSlotsPerEntry) {
-                    std::shared_ptr<CachedSlot> oldest;
-                    for (const auto& slot : cachedEntry->Slots) {
-                        if (!slot->PendingActive && (!oldest || slot->LastUsedToken.Value < oldest->LastUsedToken.Value))
-                            oldest = slot;
-                    }
-                    if (!oldest) return Fail("All cached transient slots are actively recording");
-                    if (oldest->LastUsedToken && !device.WaitForCompletion(oldest->LastUsedToken))
-                        return Fail("Timed out waiting for cached transient slot completion");
-                    selectedSlot = oldest;
-                }
-                if (selectedSlot) {
-                    if (!selectedSlot->Resources.ResetTrackedStates())
-                        return Fail("Failed to reset cached transient tracked resource states");
-                    if (selectedSlot->CommandsNeedsReset) {
-                        if (!selectedSlot->Commands.Reset(false))
-                            return Fail("Failed to reset cached transient command buffer");
-                        selectedSlot->CommandsNeedsReset = false;
-                    }
-                    fromAllocationCache = true;
-                }
-            }
-            if (!selectedSlot) {
-                selectedSlot = std::make_shared<CachedSlot>();
-                const bool allocated = committed
-                    ? selectedSlot->Resources.InitCommitted(descriptions)
-                    : selectedSlot->Resources.InitPlaced(descriptions, blocks);
-                if (!allocated || !selectedSlot->Commands.Init())
-                    return Fail("Transient cached native allocation or command creation failed");
-                for (uint32_t index = 0; index < transientIds.size(); ++index) {
-                    const auto* req = selectedSlot->Resources.GetRequirements(index);
-                    if (!req || selectedSlot->NativeRequestedBytes > UINT64_MAX - req->SizeBytes)
-                        return Fail("Transient cached native request statistics invalid");
-                    selectedSlot->NativeRequestedBytes += req->SizeBytes;
-                }
-                newlyAllocatedSlot = true;
-            }
-            if (!cachedEntry) {
-                auto actual = candidate->Plan.Resources;
-                for (uint32_t index = 0; index < transientIds.size(); ++index) {
-                    const auto id = transientIds[index];
-                    const auto* req = selectedSlot->Resources.GetRequirements(index);
-                    if (!req) return Fail("Transient generation invalid after allocation");
-                    actual[id].Memory = {req->SizeBytes, req->Alignment, 1, req->MemoryType, req->MustBeDedicated};
-                }
-                if (!CompileDeclarations(actual, candidate->Plan.Passes, candidate->Plan, m_Error, pack))
-                    return false;
-                if (pack) for (uint32_t i = 0; i < blocks.size(); ++i)
-                    if (candidate->Plan.Allocations[i].Block != blocks[i])
-                        return Fail("Native alias requirements changed during preparation");
-                candidate->Plan.Diagnostic = committed ? "CommittedTransient: native candidates; aliasing disabled" :
-                    candidate->Plan.AliasEvents.empty() ? "PlacedUnaliased: distinct native blocks" : "AliasedTransient: validated copy/clear/HDR/storage/depth class; owner alias barriers";
-                if (mode == AllocationMode::AliasingIfValidated && !pack)
-                    candidate->Plan.Diagnostic += "; unverified/unsupported aliasing: committed fallback";
-
-                cachedEntry = std::make_shared<CachedEntry>();
-                cachedEntry->Key = key;
-                cachedEntry->Plan = candidate->Plan;
-                cachedEntry->Descriptions = std::move(descriptions);
-                cachedEntry->TransientIds = std::move(transientIds);
-                cachedEntry->ResourceSlots = candidate->Slots;
-                cachedEntry->Blocks = std::move(blocks);
-                cachedEntry->Committed = committed;
-                cachedEntry->Packed = pack;
-
-                auto& impl = *cache->m_Impl;
-                if (impl.Entries.size() >= MaxCachedPlanEntries) {
-                    auto evictIt = std::min_element(impl.Entries.begin(), impl.Entries.end(),
-                        [](const auto& a, const auto& b) { return a->LastUsedOrder < b->LastUsedOrder; });
-                    if (evictIt != impl.Entries.end() &&
-                        std::none_of((*evictIt)->Slots.begin(), (*evictIt)->Slots.end(), [](const auto& s) { return s->PendingActive; })) {
-                        impl.Entries.erase(evictIt);
-                    }
-                }
-                impl.Entries.push_back(cachedEntry);
-            }
-            if (newlyAllocatedSlot) cachedEntry->Slots.push_back(selectedSlot);
-            cachedEntry->LastUsedOrder = ++cache->m_Impl->UseSeq;
-            if (fromPlanCache) cache->m_Impl->Stats.PlanCacheHits++;
-            else cache->m_Impl->Stats.PlanCompiles++;
-            if (fromAllocationCache) cache->m_Impl->Stats.AllocationCacheHits++;
-            else cache->m_Impl->Stats.AllocationCreates++;
-
-            selectedSlot->PendingActive = true;
-            candidate->CachedPlanEntry = cachedEntry;
-            candidate->CachedAllocationSlot = selectedSlot;
-            candidate->Info.NativeRequestedBytes = selectedSlot->NativeRequestedBytes;
-            for (uint32_t index = 0; index < cachedEntry->TransientIds.size(); ++index) {
-                const auto id = cachedEntry->TransientIds[index];
-                const auto* view = selectedSlot->Resources.Get(index);
+            candidate->Info.NativeRequestedBytes = candidate->CachedAllocationSlot->NativeRequestedBytes;
+            for (uint32_t index = 0; index < candidate->CachedPlanEntry->TransientIds.size(); ++index) {
+                const auto id = candidate->CachedPlanEntry->TransientIds[index];
+                const auto* view = candidate->CachedAllocationSlot->Resources.Get(index);
                 if (!view) return Fail("Cached transient view invalid after preparation");
                 candidate->Views[id] = *view;
             }

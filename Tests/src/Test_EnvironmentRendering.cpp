@@ -57,6 +57,7 @@ bool RunM15ReflectionCaptureTests(Axle::RHISceneRenderer& renderer, const std::f
 bool RunM15FroxelFogTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
 bool RunM15DDGITests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
 bool RunM15PostTemporalTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunU11D2TransientIntegrationTests(Axle::RHI::RHIDevice& device);
 bool RunM15AdvancedMaterialTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
 bool RunM15ReflectionDeviceResetTests(const Axle::RHI::RHIDeviceDesc& initDesc);
 bool RunM15OcclusionSphereTests(Axle::RHISceneRenderer& renderer, const Axle::RenderWorld& world,
@@ -1613,6 +1614,7 @@ bool RunU11C2OverlappingFramesTests(RHIDevice& device) {
     return true;
 }
 
+
 bool RunU11C1DescriptorRingTests(RHIDevice& device) {
     RHISceneRenderer ringRenderer;
     CHECK(ringRenderer.Init(device, false));
@@ -1942,10 +1944,18 @@ bool Native(RHIType backend) {
     CHECK(!ssr.empty()&&ssr.size()==red.size());
     CHECK(renderer.GetDiagnostics().GetFrame().TargetGeneration != gtaoGeneration &&
         renderer.GetOpaqueNormalTarget() && renderer.GetHiZTarget(0));
-    CHECK(passNames()==std::vector<std::string>({"OpaqueAndSky","SurfaceNormal",
-        "SSRCopy","HiZ0","HiZ1","HiZ2","HiZ3","HiZ4","HiZ5","HiZ6","HiZ7",
-        "SSRColor0","SSRColor1","SSRColor2","SSRColor3","SSRCompute","SSRApply",
-        "Transparent","ParticlesAndPhysics","ToneMapping","Export"}));
+    const auto expectedSSRNames = [&](bool includeCopy) {
+        std::vector<std::string> n{"OpaqueAndSky", "SurfaceNormal"};
+        if (includeCopy) n.emplace_back("SSRCopy");
+        for (const char* p : {"HiZ0","HiZ1","HiZ2","HiZ3","HiZ4","HiZ5","HiZ6","HiZ7",
+                              "SSRColor0","SSRColor1","SSRColor2","SSRColor3","SSRCompute","SSRApply",
+                              "Transparent","ParticlesAndPhysics","ToneMapping","Export"}) {
+            n.emplace_back(p);
+        }
+        return n;
+    };
+    const bool ssrCopyExpected = device.GetBackend() == RHIType::OpenGL;
+    CHECK(passNames() == expectedSSRNames(ssrCopyExpected));
     {
         unsigned passAllocations = 0;
         ScopedRHIFault countAllocations([&](std::string_view op) -> std::optional<nri::Result> {
@@ -1977,10 +1987,7 @@ bool Native(RHIType backend) {
     auto ssrWithProbe = render();
     CHECK(!ssrWithProbe.empty() && ssrWithProbe.size() == red.size());
     CHECK(ssrWithProbe != ssr);
-    CHECK(passNames()==std::vector<std::string>({"OpaqueAndSky","SurfaceNormal",
-        "SSRCopy","HiZ0","HiZ1","HiZ2","HiZ3","HiZ4","HiZ5","HiZ6","HiZ7",
-        "SSRColor0","SSRColor1","SSRColor2","SSRColor3","SSRCompute","SSRApply",
-        "Transparent","ParticlesAndPhysics","ToneMapping","Export"}));
+    CHECK(passNames() == expectedSSRNames(ssrCopyExpected));
     CHECK(renderer.GetOpaqueNormalTarget() && renderer.GetOpaqueNormalTarget()->IsValid() &&
         Read(*renderer.GetOpaqueNormalTarget(), 8).size() == size_t(width) * width * 8);
     const auto probeGeneration=renderer.GetReflectionFrame().ProbeGeneration;
@@ -2676,6 +2683,7 @@ bool Native(RHIType backend) {
     CHECK(RunU11B5CullingSortingInstancingTests(device));
     CHECK(RunU11C1DescriptorRingTests(device));
     CHECK(RunU11C2OverlappingFramesTests(device));
+    CHECK(RunU11D2TransientIntegrationTests(device));
     renderer.Shutdown();
     CHECK(environment.CacheSize() == 0 && GetRHIValidationErrorCount() == 0);
     RHISceneRenderer noTimingRenderer;

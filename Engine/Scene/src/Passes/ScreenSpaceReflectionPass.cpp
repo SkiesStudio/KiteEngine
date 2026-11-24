@@ -257,9 +257,11 @@ namespace Axle::Passes {
         if (m_Frame->Enabled) {
             Declare(graph, m_Frame->Resources);
         } else if (m_Frame->EnableHiZVisualization) {
-            graph.AddPass("HiZCopy", {
-                {m_Frame->Resources.SceneDepth, RHI::RHIResourceLayout::CopySource},
-                {m_Frame->Resources.Depth, RHI::RHIResourceLayout::CopyDest, RenderGraph::Access::Write}});
+            if (m_Frame->Resources.HiZNeedsDepthCopy) {
+                graph.AddPass("HiZCopy", {
+                    {m_Frame->Resources.SceneDepth, RHI::RHIResourceLayout::CopySource},
+                    {m_Frame->Resources.Depth, RHI::RHIResourceLayout::CopyDest, RenderGraph::Access::Write}});
+            }
             m_Frame->HiZPass->Declare(graph, {m_Frame->Resources.Depth, m_Frame->Resources.HiZ});
         }
         if (m_Frame->EnableHiZVisualization) {
@@ -323,15 +325,17 @@ namespace Axle::Passes {
                 m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height, dispatchRef,
                 m_Frame->HiZPass, m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal,
                 m_Frame->StorageTarget,
-                activeProbe};
+                activeProbe, m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy, m_Frame->SSRColorTargets};
             if (!Record(*context.Commands, inputs, m_Recorder)) {
                 return RenderPassResult::Failed("ScreenSpaceReflectionPass: recording failed");
             }
         } else if (m_Frame->EnableHiZVisualization) {
-            if (!m_Frame->OpaqueDepth || !m_Frame->SceneDepthTarget || !m_Recorder.BeginPass("HiZCopy")) {
-                return RenderPassResult::Failed("ScreenSpaceReflectionPass: HiZCopy failed");
+            if (m_Frame->Resources.HiZNeedsDepthCopy) {
+                if (!m_Frame->OpaqueDepth || !m_Frame->SceneDepthTarget || !m_Recorder.BeginPass("HiZCopy")) {
+                    return RenderPassResult::Failed("ScreenSpaceReflectionPass: HiZCopy failed");
+                }
+                context.Commands->CopyTexture(*m_Frame->OpaqueDepth->GetNative(), nullptr, *m_Frame->SceneDepthTarget, nullptr);
             }
-            context.Commands->CopyTexture(*m_Frame->OpaqueDepth->GetNative(), nullptr, *m_Frame->SceneDepthTarget, nullptr);
             if (!m_Frame->HiZPass->Record(*context.Commands, {m_Frame->OpaqueDepth, m_Frame->Targets, dispatchRef}, m_Recorder)) {
                 return RenderPassResult::Failed("ScreenSpaceReflectionPass: HiZ generation failed");
             }
@@ -357,8 +361,18 @@ namespace Axle::Passes {
         using Layout = RHI::RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
-        graph.AddPass("SSRCopy", {{r.SceneColor, Layout::CopySource}, {r.Input, Layout::CopyDest, Access::Write},
-            {r.SceneDepth, Layout::CopySource}, {r.Depth, Layout::CopyDest, Access::Write}});
+        if (r.NeedsColorCopy || r.NeedsDepthCopy) {
+            std::vector<RenderGraph::Use> copyUses;
+            if (r.NeedsColorCopy) {
+                copyUses.push_back({r.SceneColor, Layout::CopySource});
+                copyUses.push_back({r.Input, Layout::CopyDest, Access::Write});
+            }
+            if (r.NeedsDepthCopy) {
+                copyUses.push_back({r.SceneDepth, Layout::CopySource});
+                copyUses.push_back({r.Depth, Layout::CopyDest, Access::Write});
+            }
+            graph.AddPass("SSRCopy", std::move(copyUses));
+        }
         HiZGenerationPass::DeclareHierarchy(graph, {r.Depth, r.HiZ});
         for (uint32_t level = 0; level < r.SSRColors.size(); ++level) {
             graph.AddPass("SSRColor" + std::to_string(level), {
@@ -393,10 +407,15 @@ namespace Axle::Passes {
             !i.SceneTarget || !i.SceneDepthTarget || !i.SceneTargetRTV || !i.Targets) {
             return false;
         }
+        auto getSSRColor = [&](uint32_t level) -> RHI::RHITexture* {
+            return (level < 4u && i.SSRColorTargets[level]) ? i.SSRColorTargets[level] : i.Targets->GetSSRColor(level);
+        };
 
-        if (!recorder.BeginPass("SSRCopy")) return false;
-        commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
-        commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+        if (i.NeedsColorCopy || i.NeedsDepthCopy) {
+            if (!recorder.BeginPass("SSRCopy")) return false;
+            if (i.NeedsColorCopy) commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
+            if (i.NeedsDepthCopy) commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+        }
         if (!i.HiZPass->Record(commands, {depth, i.Targets, i.DispatchCount}, recorder)) return false;
 
         if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
@@ -409,8 +428,8 @@ namespace Axle::Passes {
 
         for (uint32_t level = 0; level < 4u; ++level) {
             if (!recorder.BeginPass("SSRColor" + std::to_string(level))) return false;
-            auto* source = level == 0 ? color : i.Targets->GetSSRColor(level - 1);
-            auto* destination = i.Targets->GetSSRColor(level);
+            auto* source = level == 0 ? color : getSSRColor(level - 1);
+            auto* destination = getSSRColor(level);
             if (!source || !destination || !source->IsValid() || !destination->IsValid()) return false;
             RHIHiZConstants dsConstants{};
             dsConstants.SourceSize = glm::vec4(static_cast<float>(source->GetWidth()),
@@ -509,7 +528,7 @@ namespace Axle::Passes {
             return false;
         }
         for (uint32_t level = 0; level < SSRRaymarchContract::ColorPyramidLevels; ++level) {
-            auto* ssrColor = i.Targets->GetSSRColor(level);
+            auto* ssrColor = getSSRColor(level);
             if (!ssrColor || !ssrColor->IsValid() ||
                 !pool->UpdateTexture(applyDescriptorSet, 5 + level, 0, ssrColor->GetSRV())) {
                 return false;

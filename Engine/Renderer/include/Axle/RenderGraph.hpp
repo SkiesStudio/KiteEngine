@@ -3,6 +3,7 @@
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/RHI/RHIResource.hpp>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,6 +48,11 @@ namespace Axle {
         // Validate and retain a descriptor's actual transitive inputs against
         // the compiled pass. This never adds inputs or injects a late barrier.
         bool DeclareDescriptorRead(const void* descriptor, RHI::RHICommandBuffer& commands);
+        using PrePassAliasHook = std::function<bool(std::string_view passName,
+                                                    const std::vector<nri::Texture*>& textures,
+                                                    const std::vector<RHI::RHIResourceLayout>& layouts,
+                                                    RHI::RHICommandBuffer& commands)>;
+        void SetPrePassAliasHook(PrePassAliasHook hook) { m_PrePassAliasHook = std::move(hook); }
         void EndRecording();
         bool IsComplete() const { return m_Compiled && m_NextPass == m_Passes.size(); }
         const std::string& GetError() const { return m_Error; }
@@ -66,6 +72,7 @@ namespace Axle {
         bool Fail(std::string error);
         std::vector<Texture> m_Textures;
         std::vector<Pass> m_Passes;
+        PrePassAliasHook m_PrePassAliasHook;
         std::string m_Error;
         size_t m_NextPass = 0;
         bool m_Compiled = false;

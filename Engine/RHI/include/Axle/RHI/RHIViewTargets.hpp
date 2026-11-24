@@ -46,6 +46,7 @@ namespace Axle::RHI {
         RHITextureFormat NormalFormat = RHITextureFormat::RGBA16_FLOAT;
         uint8_t Samples = 1, HistoryCount = 0;
         bool EnableDepth = true, HDR = false, FXAA = false, OwnPrimary = true, RenderAuxiliary = true;
+        bool UseTransientIntermediates = false;
         bool EnableNormal = false, EnableScreenStorage = false, EnableHiZ = false, EnableBloom = false, EnableGTAO = false, EnableAutoExposure = false, EnableDDGI = false, EnableVelocity = false, EnableReactive = false;
         bool EnableReflectionTerms = false;
         bool EnableSubsurface = false;

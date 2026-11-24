@@ -34,6 +34,13 @@ namespace Axle::Passes {
         std::array<RenderGraph::Resource, 6> Bloom;
         bool UseBloom = false, UseAutoExposure = false, UseTAA = false, UseVelocity = false, UseReactive = false;
         bool UseToneMap = false, UseFXAA = false, ResetExposure = false;
+        bool ExplicitTargets = false;
+        bool AutoExposureNeedsCopy = false;
+        bool BloomNeedsCopy = true;
+        bool TAANeedsSourceCopy = false;
+        bool TAANeedsDepthCopy = true;
+        bool TAACopyColorToScene = true;
+        RenderGraph::Resource BloomOutput{}, TAAInput{}, TAADepthInput{}, ToneMapInput{};
     };
 
     struct PostProcessRecordInputs {
@@ -62,6 +69,19 @@ namespace Axle::Passes {
         nri::Texture* TAADepthTarget = nullptr;
         uint32_t& DispatchCount;
         uint32_t& DrawCallCount;
+        bool ExplicitTargets = false;
+        bool AutoExposureNeedsCopy = false;
+        bool BloomNeedsCopy = true;
+        bool TAANeedsSourceCopy = false;
+        bool TAANeedsDepthCopy = true;
+        bool TAACopyColorToScene = true;
+        RHI::RHITexture* ExposureInputTarget = nullptr;
+        RHI::RHITexture* BloomInputTarget = nullptr;
+        RHI::RHITexture* BloomOutputTarget = nullptr;
+        RHI::RHITexture* TAAInputTarget = nullptr;
+        RHI::RHITexture* TAADepthInputTarget = nullptr;
+        RHI::RHITexture* ToneMapInputTarget = nullptr;
+        std::array<RHI::RHITexture*, 6> BloomTargets{};
     };
 
     struct PostProcessFrameBinding {
@@ -92,6 +112,19 @@ namespace Axle::Passes {
         uint32_t* DispatchCount = nullptr;
         uint32_t* DrawCallCount = nullptr;
         SceneFrameState* FrameState = nullptr;
+        bool ExplicitTargets = false;
+        bool AutoExposureNeedsCopy = false;
+        bool BloomNeedsCopy = true;
+        bool TAANeedsSourceCopy = false;
+        bool TAANeedsDepthCopy = true;
+        bool TAACopyColorToScene = true;
+        RHI::RHITexture* ExposureInputTarget = nullptr;
+        RHI::RHITexture* BloomInputTarget = nullptr;
+        RHI::RHITexture* BloomOutputTarget = nullptr;
+        RHI::RHITexture* TAAInputTarget = nullptr;
+        RHI::RHITexture* TAADepthInputTarget = nullptr;
+        RHI::RHITexture* ToneMapInputTarget = nullptr;
+        std::array<RHI::RHITexture*, 6> BloomTargets{};
     };
 
     class PostProcessPass final : public IRenderPass {

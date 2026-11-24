@@ -397,7 +397,8 @@ namespace Axle::Passes {
             m_Frame->SceneTargetFormat, m_Frame->Width, m_Frame->Height, dispatchRef,
             m_Frame->OpaqueColor, m_Frame->OpaqueDepth,
             m_Frame->LightCBV, m_Frame->CascadeCBV, m_Frame->LocalShadowCBV,
-            cascadeAtlas, localAtlas};
+            cascadeAtlas, localAtlas, m_Frame->FrameState,
+            m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy};
         return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("FroxelFogPass: recording failed");
@@ -453,11 +454,18 @@ namespace Axle::Passes {
         using Layout = RHI::RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
-        graph.AddPass("FogCopy", {
-            {r.SceneColor, Layout::CopySource},
-            {r.Input, Layout::CopyDest, Access::Write},
-            {r.SceneDepth, Layout::CopySource},
-            {r.Depth, Layout::CopyDest, Access::Write}});
+        if (r.NeedsColorCopy || r.NeedsDepthCopy) {
+            std::vector<RenderGraph::Use> copyUses;
+            if (r.NeedsColorCopy) {
+                copyUses.push_back({r.SceneColor, Layout::CopySource});
+                copyUses.push_back({r.Input, Layout::CopyDest, Access::Write});
+            }
+            if (r.NeedsDepthCopy) {
+                copyUses.push_back({r.SceneDepth, Layout::CopySource});
+                copyUses.push_back({r.Depth, Layout::CopyDest, Access::Write});
+            }
+            graph.AddPass("FogCopy", std::move(copyUses));
+        }
         std::vector<RenderGraph::Use> injectUsages;
         injectUsages.reserve(3);
         if (r.UseCascadeAtlas) {
@@ -510,9 +518,11 @@ namespace Axle::Passes {
 
         const auto& constants = i.Constants;
 
-        if (!recorder.BeginPass("FogCopy")) return false;
-        commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
-        commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+        if (i.NeedsColorCopy || i.NeedsDepthCopy) {
+            if (!recorder.BeginPass("FogCopy")) return false;
+            if (i.NeedsColorCopy) commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
+            if (i.NeedsDepthCopy) commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+        }
 
         if (!EnsureDescriptorSets()) return false;
         auto* poolPtr = m_FogDescriptorRing.GetActivePool();

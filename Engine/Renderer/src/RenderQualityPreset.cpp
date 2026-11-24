@@ -245,21 +245,22 @@ namespace Axle {
         if (desc.OwnPrimary && desc.EnableDepth) viewBytes += Bytes2D(safeW, safeH, desc.DepthFormat);
         if (desc.RenderAuxiliary) {
             const auto sceneFmt = desc.HDR ? RHI::RHITextureFormat::RGBA16_FLOAT : desc.ColorFormat;
-            viewBytes += Bytes2D(safeW, safeH, sceneFmt); // OpaqueColor
+            const bool committedIntermediates = !(desc.UseTransientIntermediates && desc.Samples == 1u);
+            if (committedIntermediates) viewBytes += Bytes2D(safeW, safeH, sceneFmt); // OpaqueColor
             if (desc.EnableDepth) {
-                viewBytes += Bytes2D(safeW, safeH, desc.DepthFormat) * 2ull; // OpaqueDepth + ParticleDepth
+                viewBytes += Bytes2D(safeW, safeH, desc.DepthFormat) * (committedIntermediates ? 2ull : 1ull); // OpaqueDepth + ParticleDepth
             }
             if (desc.Samples > 1u) {
                 viewBytes += Bytes2D(safeW, safeH, sceneFmt, desc.Samples);
                 if (desc.EnableDepth) viewBytes += Bytes2D(safeW, safeH, desc.DepthFormat, desc.Samples);
             }
             if (desc.HDR) viewBytes += Bytes2D(safeW, safeH, RHI::RHITextureFormat::RGBA16_FLOAT);
-            if (desc.FXAA) viewBytes += Bytes2D(safeW, safeH, desc.ColorFormat);
+            if (committedIntermediates && desc.FXAA) viewBytes += Bytes2D(safeW, safeH, desc.ColorFormat);
             if (desc.EnableNormal) viewBytes += Bytes2D(safeW, safeH, desc.NormalFormat);
-            if (desc.EnableScreenStorage) viewBytes += Bytes2D(safeW, safeH, sceneFmt);
+            if (committedIntermediates && desc.EnableScreenStorage) viewBytes += Bytes2D(safeW, safeH, sceneFmt);
             if (desc.EnableReflectionTerms) {
                 viewBytes += Bytes2D(safeW, safeH, RHI::RHITextureFormat::RGBA16_FLOAT) * 2ull;
-                for (uint32_t lvl = 0; lvl < 4u; ++lvl) {
+                for (uint32_t lvl = 0; committedIntermediates && lvl < 4u; ++lvl) {
                     viewBytes += Bytes2D(std::max(1u, safeW >> (lvl + 1u)),
                                          std::max(1u, safeH >> (lvl + 1u)),
                                          RHI::RHITextureFormat::RGBA16_FLOAT);
@@ -278,9 +279,9 @@ namespace Axle {
                 viewBytes += Bytes2D(safeW, safeH, RHI::RHITextureFormat::RGBA16_FLOAT);
             }
             if (desc.EnableSubsurface) {
-                viewBytes += Bytes2D(safeW, safeH, RHI::RHITextureFormat::RGBA16_FLOAT) * 4ull;
+                viewBytes += Bytes2D(safeW, safeH, RHI::RHITextureFormat::RGBA16_FLOAT) * (committedIntermediates ? 4ull : 3ull);
             }
-            if (desc.EnableBloom) {
+            if (committedIntermediates && desc.EnableBloom) {
                 report.BloomLevels = 6u;
                 for (uint32_t lvl = 0; lvl < 6u; ++lvl) {
                     uint32_t bw = 1u, bh = 1u;

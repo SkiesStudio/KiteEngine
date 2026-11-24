@@ -210,6 +210,19 @@ namespace Axle {
             return Fail(std::string(name) + ": graph recording cannot switch command generations");
         m_ActivePass = m_NextPass;
         const auto* native = commands.GetNative();
+        if (m_PrePassAliasHook) {
+            std::vector<nri::Texture*> passTextures;
+            std::vector<RHI::RHIResourceLayout> passLayouts;
+            passTextures.reserve(m_Passes[m_NextPass].Uses.size());
+            passLayouts.reserve(m_Passes[m_NextPass].Uses.size());
+            for (const auto& use : m_Passes[m_NextPass].Uses) {
+                passTextures.push_back(m_Textures[use.Texture].Native);
+                passLayouts.push_back(use.Layout);
+            }
+            if (m_Commands) RHI::RHIDevice::Get().GetResources().ClearAccessValidator(native, this);
+            const bool aliasOk = m_PrePassAliasHook(name, passTextures, passLayouts, commands);
+            if (!aliasOk) return Fail(std::string(name) + ": transient alias barrier failed");
+        }
         if (m_ValidateBindings && !RHI::RHIDevice::Get().GetResources().SetAccessValidator(native, this,
             [this](const RHI::RHIResourceAccess& input) { return Validate(input); }))
             return Fail(std::string(name) + ": command access scope unavailable");

@@ -818,12 +818,14 @@ namespace Axle::Passes {
                 ? f.VelocityTexture->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
             nri::Descriptor* taaReactSRV = (f.UseReactive && f.ReactiveTexture && f.ReactiveTexture->IsValid())
                 ? f.ReactiveTexture->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-            auto* currentTex = (f.UseToneMap && f.IntermediateHDRTarget) ? f.IntermediateHDRTarget : f.OpaqueColor;
+            auto* currentTex = f.TAAInputTarget ? f.TAAInputTarget
+                : ((f.UseToneMap && f.IntermediateHDRTarget) ? f.IntermediateHDRTarget : f.OpaqueColor);
+            auto* taaDepthTex = f.TAADepthInputTarget ? f.TAADepthInputTarget : f.OpaqueDepth;
             nri::Descriptor* motionPrevSRV = (f.UseVelocity && f.MotionPreviousDepth)
-                ? f.MotionPreviousDepth->GetSRV() : (f.OpaqueDepth ? f.OpaqueDepth->GetSRV() : nullptr);
-            if (!currentTex || !f.OpaqueDepth || !f.HistoryRead || !f.HistoryDepth || !taaVelSRV || !taaReactSRV ||
+                ? f.MotionPreviousDepth->GetSRV() : (taaDepthTex ? taaDepthTex->GetSRV() : nullptr);
+            if (!currentTex || !taaDepthTex || !f.HistoryRead || !f.HistoryDepth || !taaVelSRV || !taaReactSRV ||
                 (f.UseVelocity && !f.MotionPreviousDepth) ||
-                !PrepareTAADescriptors(currentTex->GetSRV(), f.OpaqueDepth->GetSRV(), f.HistoryRead->GetSRV(),
+                !PrepareTAADescriptors(currentTex->GetSRV(), taaDepthTex->GetSRV(), f.HistoryRead->GetSRV(),
                                        taaVelSRV, taaReactSRV, f.HistoryDepth->GetSRV(), motionPrevSRV) ||
                 !m_Recorder.PrepareUniform("TAAResolve", sizeof(RHITAAConstants))) {
                 return RenderPassResult::Failed("PostProcessPass: failed to prepare TAA descriptor/uniform");
@@ -833,7 +835,7 @@ namespace Axle::Passes {
                 if (!taaSet ||
                     !context.Graph->DeclareRead("TAAResolve", taaSet) ||
                     !context.Graph->DeclareRead("TAAResolve", currentTex->GetSRV()) ||
-                    !context.Graph->DeclareRead("TAAResolve", f.OpaqueDepth->GetSRV()) ||
+                    !context.Graph->DeclareRead("TAAResolve", taaDepthTex->GetSRV()) ||
                     !context.Graph->DeclareRead("TAAResolve", f.HistoryRead->GetSRV()) ||
                     !context.Graph->DeclareRead("TAAResolve", f.HistoryDepth->GetSRV()) ||
                     (f.UseVelocity && !context.Graph->DeclareRead("TAAResolve", f.MotionPreviousDepth->GetSRV())) ||
@@ -891,7 +893,11 @@ namespace Axle::Passes {
             f.HistoryDepth, f.MotionPreviousDepth,
             f.OpaqueColor, f.OpaqueDepth,
             f.IntermediateHDRTarget, f.IntermediateFXAATarget, f.TAADepthTarget,
-            dispatchRef, drawRef};
+            dispatchRef, drawRef,
+            f.ExplicitTargets, f.AutoExposureNeedsCopy, f.BloomNeedsCopy,
+            f.TAANeedsSourceCopy, f.TAANeedsDepthCopy, f.TAACopyColorToScene,
+            f.ExposureInputTarget, f.BloomInputTarget, f.BloomOutputTarget,
+            f.TAAInputTarget, f.TAADepthInputTarget, f.ToneMapInputTarget, f.BloomTargets};
         return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("PostProcessPass: recording failed");
@@ -907,8 +913,18 @@ namespace Axle::Passes {
         using Layout = RHI::RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
+        const bool aeNeedsCopy = r.ExplicitTargets ? r.AutoExposureNeedsCopy : !r.UseToneMap;
+        const bool bloomNeedsCopy = r.ExplicitTargets ? r.BloomNeedsCopy : true;
+        const bool taaSourceCopy = r.ExplicitTargets ? r.TAANeedsSourceCopy : !r.UseToneMap;
+        const bool taaDepthCopy = r.ExplicitTargets ? r.TAANeedsDepthCopy : true;
+        const bool taaCopyColor = r.ExplicitTargets ? r.TAACopyColorToScene : true;
+        const auto bloomOutputRes = r.ExplicitTargets ? r.BloomOutput : r.SceneColor;
+        const auto taaSourceRes = r.ExplicitTargets ? r.TAAInput : (r.UseToneMap ? r.HDR : r.TAAColor);
+        const auto taaDepthRes = r.ExplicitTargets ? r.TAADepthInput : r.TAADepth;
+        const auto toneMapSourceRes = r.ExplicitTargets ? r.ToneMapInput : r.HDR;
+
         if (r.UseAutoExposure) {
-            if (!r.UseToneMap) graph.AddPass("AutoExposureCopy", {
+            if (aeNeedsCopy) graph.AddPass("AutoExposureCopy", {
                 {r.SceneColor, Layout::CopySource}, {r.ExposureInput, Layout::CopyDest, Access::Write}});
             graph.AddPass("AutoExposureHistogramClear", {
                 {r.ExposureInput, Layout::ShaderResource},
@@ -922,7 +938,9 @@ namespace Axle::Passes {
                  r.ResetExposure ? Access::Write : Access::ReadWrite}});
         }
         if (r.UseBloom) {
-            graph.AddPass("BloomCopy", {{r.SceneColor, Layout::CopySource}, {r.BloomInput, Layout::CopyDest, Access::Write}});
+            if (bloomNeedsCopy) {
+                graph.AddPass("BloomCopy", {{r.SceneColor, Layout::CopySource}, {r.BloomInput, Layout::CopyDest, Access::Write}});
+            }
             for (uint32_t level = 0; level < r.Bloom.size(); ++level) {
                 graph.AddPass("BloomDown" + std::to_string(level), {
                     {level == 0 ? r.BloomInput : r.Bloom[level - 1], Layout::ShaderResource},
@@ -935,20 +953,21 @@ namespace Axle::Passes {
             }
             graph.AddPass("BloomApply", {
                 {r.Bloom[0], Layout::ShaderResource}, {r.BloomInput, Layout::ShaderResource},
-                {r.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}});
+                {bloomOutputRes, Layout::ColorAttachment, Access::Write, Load::Clear}});
         }
         if (r.UseTAA) {
-            if (!r.UseToneMap) {
+            if (taaSourceCopy) {
                 graph.AddPass("TAASourceCopy", {
                     {r.SceneColor, Layout::CopySource},
                     {r.TAAColor, Layout::CopyDest, Access::Write}});
             }
-            graph.AddPass("TAADepthCopy", {
-                {r.SceneDepth, Layout::CopySource},
-                {r.TAADepth, Layout::CopyDest, Access::Write}});
-            const auto source = r.UseToneMap ? r.HDR : r.TAAColor;
+            if (taaDepthCopy) {
+                graph.AddPass("TAADepthCopy", {
+                    {r.SceneDepth, Layout::CopySource},
+                    {taaDepthRes, Layout::CopyDest, Access::Write}});
+            }
             std::vector<RenderGraph::Use> taaUses = {
-                {source, Layout::ShaderResource}, {r.TAADepth, Layout::ShaderResource},
+                {taaSourceRes, Layout::ShaderResource}, {taaDepthRes, Layout::ShaderResource},
                 {r.TAAHistoryRead, Layout::ShaderResource},
                 {r.TAAHistoryDepth, Layout::ShaderResource},
                 {r.TAAHistoryWrite, Layout::ColorAttachment, Access::Write, Load::Clear}
@@ -961,19 +980,22 @@ namespace Axle::Passes {
                 taaUses.push_back({r.TAAReactive, Layout::ShaderResource});
             }
             graph.AddPass("TAAResolve", std::move(taaUses));
-            graph.AddPass("TAACopy", {
-                {r.TAAHistoryWrite, Layout::CopySource},
-                {r.UseToneMap ? r.HDR : r.SceneColor, Layout::CopyDest, Access::Write},
-                {r.TAADepth, Layout::CopySource},
-                {r.TAAHistoryDepth, Layout::CopyDest, Access::Write}});
+            std::vector<RenderGraph::Use> taaCopyUses;
+            if (taaCopyColor) {
+                taaCopyUses.push_back({r.TAAHistoryWrite, Layout::CopySource});
+                taaCopyUses.push_back({r.UseToneMap ? r.HDR : r.SceneColor, Layout::CopyDest, Access::Write});
+            }
+            taaCopyUses.push_back({taaDepthRes, Layout::CopySource});
+            taaCopyUses.push_back({r.TAAHistoryDepth, Layout::CopyDest, Access::Write});
+            graph.AddPass("TAACopy", std::move(taaCopyUses));
         }
         if (r.UseToneMap) {
             if (r.UseAutoExposure) graph.AddPass("ToneMapping", {
-                {r.HDR, Layout::ShaderResource}, {r.ExposureOutput, Layout::ShaderResource},
-                {r.FXAA, Layout::ColorAttachment, Access::Write, Load::Clear}});
+                {toneMapSourceRes, Layout::ShaderResource}, {r.ExposureOutput, Layout::ShaderResource},
+                {r.UseFXAA ? r.FXAA : r.Output, Layout::ColorAttachment, Access::Write, Load::Clear}});
             else graph.AddPass("ToneMapping", {
-                {r.HDR, Layout::ShaderResource},
-                {r.FXAA, Layout::ColorAttachment, Access::Write, Load::Clear}});
+                {toneMapSourceRes, Layout::ShaderResource},
+                {r.UseFXAA ? r.FXAA : r.Output, Layout::ColorAttachment, Access::Write, Load::Clear}});
         }
         if (r.UseFXAA && !r.UseTAA) graph.AddPass("FXAA", {
             {r.FXAA, Layout::ShaderResource}, {r.Output, Layout::ColorAttachment, Access::Write, Load::Clear}});
@@ -1018,17 +1040,19 @@ namespace Axle::Passes {
             auto* aeTexSet = m_AutoExposureDescriptorRing.GetActiveSet(2);
             auto* aeStorSet = m_AutoExposureDescriptorRing.GetActiveSet(3);
             if (!aePool || !aeHistTexSet || !aeHistStorSet || !aeTexSet || !aeStorSet) return false;
-            if (!useToneMap) {
+            const bool aeNeedsCopy = i.ExplicitTargets ? i.AutoExposureNeedsCopy : !useToneMap;
+            if (aeNeedsCopy) {
                 if (!i.OpaqueColor || !beginPass("AutoExposureCopy")) return false;
                 commands.CopyTexture(*i.OpaqueColor->GetNative(), nullptr, *sceneTargetTexture, nullptr);
             }
-            RHITexture* exposureSource = useToneMap && i.IntermediateHDRTarget ? i.IntermediateHDRTarget : i.OpaqueColor;
+            RHITexture* exposureSource = i.ExposureInputTarget ? i.ExposureInputTarget
+                : (useToneMap && i.IntermediateHDRTarget ? i.IntermediateHDRTarget : i.OpaqueColor);
             auto* exposureHistogram = &m_AutoExposureHistogram;
             auto* exposureTarget = viewTargets ? viewTargets->GetExposure() : nullptr;
             if (!exposureSource || !exposureHistogram->IsValid() || !exposureTarget) return false;
 
-            const uint32_t exposureWidth = useToneMap && i.IntermediateHDRTarget ? i.IntermediateHDRTarget->GetWidth() : width;
-            const uint32_t exposureHeight = useToneMap && i.IntermediateHDRTarget ? i.IntermediateHDRTarget->GetHeight() : height;
+            const uint32_t exposureWidth = useToneMap && exposureSource ? exposureSource->GetWidth() : width;
+            const uint32_t exposureHeight = useToneMap && exposureSource ? exposureSource->GetHeight() : height;
             RHIExposureConstants exposureConstants{};
             exposureConstants.ScreenSize = glm::vec4(
                 static_cast<float>(exposureWidth),
@@ -1087,14 +1111,22 @@ namespace Axle::Passes {
             commands.Dispatch(1, 1, 1); ++dispatchCount;
         }
 
-        if (useBloom && i.OpaqueColor && i.OpaqueColor->IsValid()) {
+        auto* bloomInputTex = i.BloomInputTarget ? i.BloomInputTarget : i.OpaqueColor;
+        auto getBloomTarget = [&](uint32_t level) -> RHITexture* {
+            return (level < 6u && i.BloomTargets[level]) ? i.BloomTargets[level]
+                : (viewTargets ? viewTargets->GetBloom(level) : nullptr);
+        };
+        if (useBloom && bloomInputTex && bloomInputTex->IsValid()) {
             if (!IsBloomReady() || !m_BloomDescriptorRing.EnsureIdleSlot(false)) return false;
             auto* bloomPool = m_BloomDescriptorRing.GetActivePool();
             auto& bloomSets = m_BloomDescriptorRing.GetActiveSets();
             if (!bloomPool || bloomSets.size() < 28u) return false;
             auto* bloomApplySet = bloomSets[0];
-            if (!beginPass("BloomCopy")) return false;
-            commands.CopyTexture(*i.OpaqueColor->GetNative(), nullptr, *sceneTargetTexture, nullptr);
+            const bool bloomNeedsCopy = i.ExplicitTargets ? i.BloomNeedsCopy : true;
+            if (bloomNeedsCopy) {
+                if (!beginPass("BloomCopy")) return false;
+                commands.CopyTexture(*bloomInputTex->GetNative(), nullptr, *sceneTargetTexture, nullptr);
+            }
             uint32_t bloomPassIndex = 0;
             auto makeBloomConstants = [&](uint32_t srcW, uint32_t srcH, uint32_t dstW, uint32_t dstH, float mode) {
                 RHIBloomConstants c{};
@@ -1152,13 +1184,13 @@ namespace Axle::Passes {
                 return true;
             };
             for (uint32_t level = 0; level < BloomContract::PyramidLevels; ++level) {
-                auto* source = level == 0 ? i.OpaqueColor : viewTargets->GetBloom(level - 1);
-                if (!dispatchBloomDown("BloomDown" + std::to_string(level), source, viewTargets->GetBloom(level), level)) return false;
+                auto* source = level == 0 ? bloomInputTex : getBloomTarget(level - 1);
+                if (!dispatchBloomDown("BloomDown" + std::to_string(level), source, getBloomTarget(level), level)) return false;
             }
             for (int level = static_cast<int>(BloomContract::PyramidLevels) - 2; level >= 0; --level) {
                 const uint32_t lvl = static_cast<uint32_t>(level);
-                RHITexture* source = viewTargets->GetBloom(lvl + 1u);
-                RHITexture* destination = viewTargets->GetBloom(lvl);
+                RHITexture* source = getBloomTarget(lvl + 1u);
+                RHITexture* destination = getBloomTarget(lvl);
                 if (!source || !destination || !source->IsValid() || !destination->IsValid() || !destination->GetRTV()) return false;
                 if (!beginPass("BloomUp" + std::to_string(level))) return false;
                 const RHIBloomConstants upConstants = makeBloomConstants(
@@ -1201,13 +1233,13 @@ namespace Axle::Passes {
             }
 
             if (!beginPass("BloomApply")) return false;
-            auto* bloom0 = viewTargets->GetBloom(0);
+            auto* bloom0 = getBloomTarget(0);
             if (!bloom0 || !bloom0->IsValid()) return false;
             const RHIBloomConstants applyConstants = makeBloomConstants(
                 bloom0->GetWidth(), bloom0->GetHeight(), width, height, 3.0f);
             if (!passUniform().UpdateData(&applyConstants, sizeof(applyConstants))) return false;
             if (!bloomPool->UpdateTexture(bloomApplySet, 0, 0, bloom0->GetSRV())) return false;
-            if (!bloomPool->UpdateTexture(bloomApplySet, 1, 0, i.OpaqueColor->GetSRV())) return false;
+            if (!bloomPool->UpdateTexture(bloomApplySet, 1, 0, bloomInputTex->GetSRV())) return false;
             if (m_BloomSampler.IsValid() &&
                 !bloomPool->UpdateSampler(bloomApplySet, 2, 0, m_BloomSampler.GetNative())) {
                 return false;
@@ -1217,7 +1249,8 @@ namespace Axle::Passes {
             if (!bloomPipeline) return false;
 
             nri::AttachmentDesc bloomColorAttachment{};
-            bloomColorAttachment.descriptor = sceneTargetRTV;
+            bloomColorAttachment.descriptor = i.BloomOutputTarget ? i.BloomOutputTarget->GetRTV() : sceneTargetRTV;
+            if (!bloomColorAttachment.descriptor) return false;
             bloomColorAttachment.loadOp = nri::LoadOp::CLEAR;
             bloomColorAttachment.storeOp = nri::StoreOp::STORE;
             bloomColorAttachment.clearValue.color.f = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -1242,17 +1275,25 @@ namespace Axle::Passes {
 
         // 7d. Temporal Anti-Aliasing (TAA) Pass
         if (useTAA && historyRead && historyWrite) {
-            if (!IsTAAReady() || !i.OpaqueColor || !i.OpaqueDepth || !i.TAADepthTarget) return false;
+            auto* taaDepthTex = i.TAADepthInputTarget ? i.TAADepthInputTarget : i.OpaqueDepth;
+            auto* taaInputTex = i.TAAInputTarget ? i.TAAInputTarget
+                : ((useToneMap && i.IntermediateHDRTarget) ? i.IntermediateHDRTarget : i.OpaqueColor);
+            if (!IsTAAReady() || !taaInputTex || !taaDepthTex || !i.TAADepthTarget) return false;
             if (!PrepareTAADescriptorSet()) return false;
             auto* taaPool = m_TAADescriptorRing.GetActivePool();
             auto* taaSet = m_TAADescriptorRing.GetActiveSet(0);
             if (!taaPool || !taaSet) return false;
-            if (!useToneMap) {
-                if (!beginPass("TAASourceCopy")) return false;
+            const bool taaSourceCopy = i.ExplicitTargets ? i.TAANeedsSourceCopy : !useToneMap;
+            const bool taaDepthCopy = i.ExplicitTargets ? i.TAANeedsDepthCopy : true;
+            const bool taaCopyColor = i.ExplicitTargets ? i.TAACopyColorToScene : true;
+            if (taaSourceCopy) {
+                if (!i.OpaqueColor || !beginPass("TAASourceCopy")) return false;
                 commands.CopyTexture(*i.OpaqueColor->GetNative(), nullptr, *sceneTargetTexture, nullptr);
             }
-            if (!beginPass("TAADepthCopy")) return false;
-            commands.CopyTexture(*i.OpaqueDepth->GetNative(), nullptr, *i.TAADepthTarget, nullptr);
+            if (taaDepthCopy) {
+                if (!beginPass("TAADepthCopy")) return false;
+                commands.CopyTexture(*taaDepthTex->GetNative(), nullptr, *i.TAADepthTarget, nullptr);
+            }
 
             if (!beginPass("TAAResolve")) return false;
             RHITAAConstants taaConstants{};
@@ -1273,9 +1314,8 @@ namespace Axle::Passes {
             taaConstants.Reserved[1] = glm::vec4(temporalSelection.PreviousJitter, 0.0f, 0.0f);
             if (!passUniform().UpdateData(&taaConstants, sizeof(RHITAAConstants))) return false;
 
-            nri::Descriptor* currentSRV = (useToneMap && i.IntermediateHDRTarget)
-                ? i.IntermediateHDRTarget->GetSRV() : i.OpaqueColor->GetSRV();
-            nri::Descriptor* depthSRV = i.OpaqueDepth->GetSRV();
+            nri::Descriptor* currentSRV = taaInputTex->GetSRV();
+            nri::Descriptor* depthSRV = taaDepthTex->GetSRV();
             nri::Descriptor* velocitySRV = hasVelocitySRV
                 ? i.VelocityTexture->GetSRV()
                 : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
@@ -1324,12 +1364,15 @@ namespace Axle::Passes {
             endRendering();
 
             if (!beginPass("TAACopy")) return false;
-            commands.CopyTexture(*sceneTargetTexture, nullptr, *historyWrite->GetNative(), nullptr);
-            commands.CopyTexture(*i.HistoryDepth->GetNative(), nullptr, *i.OpaqueDepth->GetNative(), nullptr);
+            if (taaCopyColor) {
+                commands.CopyTexture(*sceneTargetTexture, nullptr, *historyWrite->GetNative(), nullptr);
+            }
+            commands.CopyTexture(*i.HistoryDepth->GetNative(), nullptr, *taaDepthTex->GetNative(), nullptr);
         }
 
         // 8. Post-Processing Tone Mapping Pass
-        if (useToneMap && i.IntermediateHDRTarget && i.IntermediateHDRTarget->IsValid()) {
+        auto* toneMapInputTex = i.ToneMapInputTarget ? i.ToneMapInputTarget : i.IntermediateHDRTarget;
+        if (useToneMap && toneMapInputTex && toneMapInputTex->IsValid()) {
             if (!beginPass("ToneMapping")) return false;
             RHIToneMappingConstants toneConstants{};
             toneConstants.Params = glm::vec4(settings.Exposure, settings.Gamma, static_cast<float>(settings.ToneMappingMode), settings.WhitePoint);
@@ -1344,7 +1387,7 @@ namespace Axle::Passes {
             }
 
             if (!RenderToneMapping(commands,
-                                   i.IntermediateHDRTarget->GetSRV(),
+                                   toneMapInputTex->GetSRV(),
                                    toneOutTexture,
                                    toneOutRTV,
                                    width, height,

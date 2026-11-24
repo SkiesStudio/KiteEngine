@@ -733,6 +733,20 @@ namespace {
         RenderQualityBudgetReport QualityBudget{};
         PlanarReflectionCacheStats PlanarStats{};
         DynamicReflectionCaptureCacheStats DynProbeStats{};
+        uint64_t U10CommittedBaselineViewTargetBytes = 0;
+        uint64_t TransientRequestedBytes = 0;
+        uint64_t TransientAllocatedBackingBytes = 0;
+        uint64_t TransientEstimatedPlanBytes = 0;
+        bool TransientUseIntermediates = false;
+        bool TransientAliasingUsed = false;
+        uint32_t TransientResourceCount = 0;
+        uint32_t TransientBlockCount = 0;
+        uint32_t TransientAliasEventCount = 0;
+        uint64_t TransientSteadyPlanCompiles = 0;
+        uint64_t TransientSteadyAllocationCreates = 0;
+        uint64_t TransientPlanCacheHits = 0;
+        uint64_t TransientAllocationCacheHits = 0;
+        uint32_t SteadyFullResCopyCount = 0;
     };
 
     struct SoakResult {
@@ -1436,6 +1450,16 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
         }
         out.QualityBudget = ComputeRenderQualityBudgetReport(width, height, authored, &policy, ddgiExtentPtr);
         out.ViewInventory = InspectViewTargets(*targets);
+        out.TransientUseIntermediates = targets->GetDesc().UseTransientIntermediates;
+        out.U10CommittedBaselineViewTargetBytes = out.ViewInventory.TotalBytes;
+        if (out.TransientUseIntermediates) {
+            RHIViewTargetDesc u10Desc = targets->GetDesc();
+            u10Desc.UseTransientIntermediates = false;
+            RHIViewTargets u10BaselineProbe;
+            if (u10BaselineProbe.Configure(u10Desc, nullptr, nullptr, FroxelHistoryPolicy::AllowStaticFog)) {
+                out.U10CommittedBaselineViewTargetBytes = InspectViewTargets(u10BaselineProbe).TotalBytes;
+            }
+        }
 
         // Warm-up remaining frames (note Frame 0 already consumed 1 frame)
         const RHICompletionToken frame0Token = renderer.GetLastCompletion();
@@ -1453,6 +1477,7 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
             prevToken = renderer.GetLastCompletion();
         }
 
+        const auto transientStatsWarmup = renderer.GetTransientCacheStats();
         const auto vramWarmup = RHIMemoryManager::QueryVRAMInfo(RHIMemoryLocation::Device);
         out.VRAMWarmupBytes = vramWarmup.UsageBytes;
         out.VRAMBudgetBytes = vramWarmup.BudgetBytes;
@@ -1542,6 +1567,33 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
         out.VRAMPeakBytes = vramPeak;
         out.PlanarStats = renderer.GetPlanarReflectionCacheStats();
         out.DynProbeStats = renderer.GetDynamicReflectionCaptureCacheStats();
+        {
+            const auto tStatsAfter = renderer.GetTransientCacheStats();
+            const auto tDiag = renderer.GetTransientDiagnostics();
+            out.TransientRequestedBytes = tDiag.NativeRequestedBytes;
+            out.TransientAllocatedBackingBytes = tDiag.AllocatedBackingBytes;
+            out.TransientEstimatedPlanBytes = tDiag.EstimatedPlanBytes;
+            out.TransientAliasingUsed = tDiag.UsesAliasing;
+            out.TransientResourceCount = tDiag.TransientCount;
+            out.TransientBlockCount = tDiag.BlockCount;
+            out.TransientAliasEventCount = tDiag.AliasEventCount;
+            out.TransientSteadyPlanCompiles = tStatsAfter.PlanCompiles - transientStatsWarmup.PlanCompiles;
+            out.TransientSteadyAllocationCreates = tStatsAfter.AllocationCreates - transientStatsWarmup.AllocationCreates;
+            out.TransientPlanCacheHits = tStatsAfter.PlanCacheHits;
+            out.TransientAllocationCacheHits = tStatsAfter.AllocationCacheHits;
+            out.SteadyFullResCopyCount = renderer.GetLastFullResCopyCount();
+            if (out.TransientUseIntermediates) {
+                RENDER_CHECK(out.TransientSteadyPlanCompiles == 0 && out.TransientSteadyAllocationCreates == 0,
+                             "Steady benchmark frames incur zero transient plan compiles or memory allocations");
+                if (effective.EnableSSR && effective.EnableBloom) {
+                    RENDER_CHECK(out.TransientAliasingUsed && out.TransientAliasEventCount >= 4u &&
+                                 out.TransientAllocatedBackingBytes < out.TransientRequestedBytes,
+                                 "High/Ultra SSR+Bloom workload aliases transient targets and reduces backing bytes");
+                }
+                RENDER_CHECK(out.ViewInventory.TotalBytes + out.TransientAllocatedBackingBytes < out.U10CommittedBaselineViewTargetBytes,
+                             "Combined committed+transient target footprint strictly improves over U10 committed baseline");
+            }
+        }
         out.CPUTotal = Summarize(std::move(cpuSamples));
         out.GPUTotal = Summarize(std::move(gpuSamples));
         out.GPULightingSubset = Summarize(std::move(lightingSubsetSamples));
@@ -1567,6 +1619,19 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
                   << " | Geom p50=" << out.GPUGeometryAndOpaque.P50 << "ms"
                   << " | Post p50=" << out.GPUPostProcess.P50 << "ms"
                   << " | VRAM end=" << (out.VRAMEndBytes / (1024.0 * 1024.0)) << "MiB\n";
+        if (out.TransientUseIntermediates) {
+            const double committedMiB = static_cast<double>(out.ViewInventory.TotalBytes) / (1024.0 * 1024.0);
+            const double transientMiB = static_cast<double>(out.TransientAllocatedBackingBytes) / (1024.0 * 1024.0);
+            const double u10MiB = static_cast<double>(out.U10CommittedBaselineViewTargetBytes) / (1024.0 * 1024.0);
+            std::cout << std::fixed << std::setprecision(2)
+                      << "  [TRANSIENT] committed=" << committedMiB << "MiB + transient=" << transientMiB
+                      << "MiB (total=" << (committedMiB + transientMiB) << "MiB vs U10Baseline=" << u10MiB
+                      << "MiB, saved=" << (u10MiB - (committedMiB + transientMiB)) << "MiB)"
+                      << " aliases=" << out.TransientAliasEventCount
+                      << " blocks=" << out.TransientBlockCount
+                      << " steadyFullResCopies=" << out.SteadyFullResCopyCount
+                      << " steadyCreates=" << out.TransientSteadyAllocationCreates << "\n";
+        }
         return true;
     }
 
@@ -1669,6 +1734,23 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
                << ",\"evictionCount\":" << b.DynProbeStats.EvictionCount
                << ",\"lastScheduledProbes\":" << b.DynProbeStats.LastScheduledProbes
                << ",\"lastScheduledFaces\":" << b.DynProbeStats.LastScheduledFaces
+               << "},\n";
+            os << "      \"transient\": {"
+               << "\"useTransientIntermediates\":" << (b.TransientUseIntermediates ? "true" : "false")
+               << ",\"aliasingUsed\":" << (b.TransientAliasingUsed ? "true" : "false")
+               << ",\"u10CommittedBaselineBytes\":" << b.U10CommittedBaselineViewTargetBytes
+               << ",\"committedTargetBytes\":" << b.ViewInventory.TotalBytes
+               << ",\"transientRequestedBytes\":" << b.TransientRequestedBytes
+               << ",\"transientAllocatedBackingBytes\":" << b.TransientAllocatedBackingBytes
+               << ",\"transientEstimatedPlanBytes\":" << b.TransientEstimatedPlanBytes
+               << ",\"resourceCount\":" << b.TransientResourceCount
+               << ",\"blockCount\":" << b.TransientBlockCount
+               << ",\"aliasEventCount\":" << b.TransientAliasEventCount
+               << ",\"steadyPlanCompiles\":" << b.TransientSteadyPlanCompiles
+               << ",\"steadyAllocationCreates\":" << b.TransientSteadyAllocationCreates
+               << ",\"planCacheHits\":" << b.TransientPlanCacheHits
+               << ",\"allocationCacheHits\":" << b.TransientAllocationCacheHits
+               << ",\"steadyFullResCopyCount\":" << b.SteadyFullResCopyCount
                << "},\n";
             os << "      \"perPassGPU\": {\n";
             size_t pIdx = 0;

@@ -8,6 +8,7 @@
 
 namespace Axle {
     class RenderTransientFrame;
+    class RenderTransientBorrowScope;
 
     // Owner-thread cache of compiled transient graph plans and ring-slotted
     // placed allocations keyed by RHIViewTargetDesc generation and graph structure.
@@ -31,10 +32,12 @@ namespace Axle {
         RenderTransientCache& operator=(RenderTransientCache&&) noexcept;
 
         void Clear();
+        void RetireGeneration(uint64_t targetGeneration);
         CacheStats GetStats() const;
 
     private:
         friend class RenderTransientFrame;
+        friend class RenderTransientBorrowScope;
         struct Impl;
         std::unique_ptr<Impl> m_Impl;
     };
@@ -104,5 +107,46 @@ namespace Axle {
                              uint64_t targetGeneration,
                              uint64_t graphSignature);
         bool Fail(std::string error);
+    };
+
+    class RenderTransientBorrowScope {
+    public:
+        struct Diagnostics {
+            bool Valid = false, UsesPlacedMemory = false, UsesAliasing = false;
+            bool FromPlanCache = false, FromAllocationCache = false;
+            uint64_t DeviceEpoch = 0;
+            uint64_t NativeRequestedBytes = 0, AllocatedBackingBytes = 0, EstimatedPlanBytes = 0;
+            uint32_t ResourceCount = 0, TransientCount = 0, BlockCount = 0, AliasEventCount = 0;
+            std::string Diagnostic, FirstError;
+        };
+
+        RenderTransientBorrowScope();
+        ~RenderTransientBorrowScope();
+        RenderTransientBorrowScope(const RenderTransientBorrowScope&) = delete;
+        RenderTransientBorrowScope& operator=(const RenderTransientBorrowScope&) = delete;
+
+        bool Prepare(RenderTransientCache& cache,
+                     const RHI::RHIViewTargetDesc& targetDesc,
+                     uint64_t targetGeneration,
+                     const RenderTransientGraph::Plan& declarations,
+                     RenderTransientFrame::AllocationMode mode = RenderTransientFrame::AllocationMode::AliasingIfValidated,
+                     uint64_t graphSignature = 0);
+        RHI::RHITexture* GetTexture(RenderTransientGraph::Resource resource) const;
+        bool EmitAliasesForTextures(RHI::RHICommandBuffer& commands,
+                                    const std::vector<nri::Texture*>& textures,
+                                    const std::vector<RHI::RHIResourceLayout>& layouts);
+        bool KeepAliveAll(RHI::RHICommandBuffer& commands) const;
+        bool MarkSubmitted(const RHI::RHICompletionToken& token);
+        void Abandon();
+        void ClearPublished();
+
+        Diagnostics GetDiagnostics() const;
+        const RenderTransientGraph::Plan* GetPlan() const;
+        const std::string& GetError() const { return m_Error; }
+
+    private:
+        struct Storage;
+        std::unique_ptr<Storage> m_Pending, m_Published;
+        std::string m_Error;
     };
 }

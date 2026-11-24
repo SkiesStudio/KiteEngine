@@ -35,6 +35,7 @@ namespace Axle::Passes {
         RHI::RHITexture* OpaqueSceneDepth = nullptr;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        bool NeedsDepthCopy = true;
     };
 
     class TransparentAndRefractionPass final : public IRenderPass {

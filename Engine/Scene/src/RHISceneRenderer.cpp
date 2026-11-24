@@ -276,6 +276,14 @@ namespace Axle {
             return false;
         }
 
+        if (device.GetBackend() != RHIType::OpenGL &&
+            device.GetCapabilities().HasPlacedResourcePrimitives &&
+            device.GetCapabilities().HasResourceAliasingFeature &&
+            !device.GetCapabilities().SupportsTransientResourceAliasing &&
+            device.CanSubmit()) {
+            (void)RHITransientResources::ProbeAliasing();
+        }
+
         m_Initialized = true;
         AXLE_CORE_INFO("RHISceneRenderer: Successfully initialized with PushConstant transform streaming, 16x Anisotropic Filtering, Descriptor Pools, Forward+ Multi-Light Buffer, Film-Grade Tone Mapping & Anti-Aliasing (FXAA/MSAA).");
         return true;
@@ -283,6 +291,9 @@ namespace Axle {
 
     void RHISceneRenderer::Shutdown() {
         m_PassScheduler.Clear();
+        m_TransientScope.ClearPublished();
+        m_TransientCache.Clear();
+        m_TransientGenerationByView.fill(0);
 
         if (m_ObjectPicker) {
             m_ObjectPicker->Shutdown();
@@ -333,6 +344,9 @@ namespace Axle {
         m_ParticleSceneDepth = nullptr;
         m_OpaqueSceneNormal = nullptr;
         m_ScreenStorageTarget = nullptr;
+        m_SubsurfaceTempTarget = nullptr;
+        m_ExternalDepthTarget = nullptr;
+        m_LastFullResCopyCount = 0;
         m_MaterialTextures.Clear();
 
         for (auto& slot : m_GPUTimestampSlots) {
@@ -874,6 +888,13 @@ namespace Axle {
             m_CurrentDepthFormat = ToNRIFormat(depthTarget->GetFormat());
         }
 
+        struct RestoreExternalDepth {
+            RHITexture*& Target;
+            RHITexture* Previous;
+            ~RestoreExternalDepth() { Target = Previous; }
+        } restoreDepth{m_ExternalDepthTarget, m_ExternalDepthTarget};
+        m_ExternalDepthTarget = (depthTarget && depthTarget->IsValid()) ? depthTarget : nullptr;
+
         RenderScene(scene, camera,
                     colorTarget->GetNative(),
                     colorTarget->GetRTV(),
@@ -924,6 +945,13 @@ namespace Axle {
 
         m_CurrentColorFormat = ToNRIFormat(colorTarget->GetFormat());
         m_CurrentDepthFormat = depthTarget ? ToNRIFormat(depthTarget->GetFormat()) : nri::Format::D32_SFLOAT;
+
+        struct RestoreExternalDepth {
+            RHITexture*& Target;
+            RHITexture* Previous;
+            ~RestoreExternalDepth() { Target = Previous; }
+        } restoreDepth{m_ExternalDepthTarget, m_ExternalDepthTarget};
+        m_ExternalDepthTarget = (depthTarget && depthTarget->IsValid()) ? depthTarget : nullptr;
 
         RenderWorldView(world, camera,
                         colorTarget->GetNative(), colorTarget->GetRTV(),
@@ -1162,6 +1190,10 @@ namespace Axle {
         m_ParticleSceneDepth = viewTargets->Get(RHIViewTarget::ParticleDepth);
         m_OpaqueSceneNormal = viewTargets->Get(RHIViewTarget::ScreenNormal);
         m_ScreenStorageTarget = viewTargets->Get(RHIViewTarget::ScreenStorage);
+        if (!isSubCapture) {
+            m_SubsurfaceTempTarget = nullptr;
+            m_LastFullResCopyCount = 0;
+        }
         viewCtx.ObserveTargets(viewTargets);
         viewCtx.PostProcess().BeginFrame(viewCtx.GetInput().Settings,
             m_CurrentColorFormat == nri::Format::RGBA16_SFLOAT);
@@ -1193,7 +1225,7 @@ namespace Axle {
             sceneTargetTexture = m_IntermediateHDRTarget->GetNative();
             sceneTargetRTV = m_IntermediateHDRTarget->GetRTV();
             sceneTargetFormat = nri::Format::RGBA16_SFLOAT;
-        } else if (useFXAA) {
+        } else if (useFXAA && m_IntermediateFXAATarget) {
             sceneTargetTexture = m_IntermediateFXAATarget->GetNative();
             sceneTargetRTV = m_IntermediateFXAATarget->GetRTV();
         }

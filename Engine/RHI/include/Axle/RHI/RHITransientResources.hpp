@@ -58,11 +58,14 @@ namespace Axle::RHI {
         bool RecordAlias(RHICommandBuffer& commands, uint32_t previous, uint32_t next,
                          RHIAccess previousAccess, RHIAccess nextAccess);
         bool ResetTrackedStates();
+        bool KeepAliveAll(RHICommandBuffer& commands) const;
         // Explicit startup/diagnostic probe, never an automatic per-frame wait.
         // Only a successful real copy/clear/readback parity and memory reduction
         // probe enables the device capability for the conservative resource class.
         static RHITransientAliasingProbe ProbeAliasing();
         const RHITransientView* Get(uint32_t index) const;
+        RHITexture* GetTexture(uint32_t index);
+        const RHITexture* GetTexture(uint32_t index) const;
         const RHITransientRequirements* GetRequirements(uint32_t index) const;
         uint64_t GetAllocatedBytes() const;
     private:

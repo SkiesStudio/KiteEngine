@@ -1725,6 +1725,13 @@ namespace Axle {
                 desc.EnableVelocity = false;
                 desc.EnableReactive = false;
             }
+            const auto& caps = RHI::RHIDevice::Get().GetCapabilities();
+            desc.UseTransientIntermediates = desc.RenderAuxiliary &&
+                activeSampleCount == 1u &&
+                !input.IsSubCapture &&
+                RHI::RHIDevice::Get().GetBackend() != RHI::RHIType::OpenGL &&
+                caps.HasPlacedResourcePrimitives;
+
             return desc;
         }
 
@@ -1733,6 +1740,7 @@ namespace Axle {
             const RHI::RHIViewTargetDesc& currentTargetDesc) {
             RHI::RHIViewTargetDesc expected = requiredDesc;
             expected.OwnPrimary = currentTargetDesc.OwnPrimary;
+            expected.UseTransientIntermediates = currentTargetDesc.UseTransientIntermediates;
             expected.HistoryCount = currentTargetDesc.HistoryCount;
             expected.EnableVelocity = currentTargetDesc.EnableVelocity;
             expected.EnableReactive = currentTargetDesc.EnableReactive;

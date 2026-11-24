@@ -329,6 +329,7 @@ namespace Axle::Passes {
     bool GTAOPass::RecordPreLighting(RHICommandBuffer& commands,
                                      const GTAORecordInputs& i,
                                      PassRecorder& recorder) {
+        if (!IsInitialized() || !m_DescriptorRing.EnsureIdleSlot(false)) return false;
         return RecordCompute(commands, i, recorder) && RecordUpsample(commands, i, recorder);
     }
 
@@ -359,6 +360,8 @@ namespace Axle::Passes {
             return false;
         }
 
+        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
+
         if (!recorder.BeginPass("GTAOCopy")) return false;
         commands.CopyTexture(*color->GetNative(), nullptr, *i.SceneTarget, nullptr);
         commands.CopyTexture(*depth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
@@ -374,7 +377,6 @@ namespace Axle::Passes {
         constants.ScreenSize = glm::vec4(static_cast<float>(fullWidth), static_cast<float>(fullHeight),
             1.0f / static_cast<float>(fullWidth), 1.0f / static_cast<float>(fullHeight));
 
-        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
         auto* pool = m_DescriptorRing.GetActivePool();
         auto* applySet = m_DescriptorRing.GetActiveSet(4);
         if (!pool || !applySet) return false;
@@ -418,7 +420,6 @@ namespace Axle::Passes {
         auto* depth = i.OpaqueDepth;
         auto* target = i.Targets ? i.Targets->GetGTAO() : nullptr;
         if (!IsInitialized() || !depth || !target || !depth->IsValid() || !target->IsValid()) return false;
-        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
         auto* pool = m_DescriptorRing.GetActivePool();
         auto* computeTextureSet = m_DescriptorRing.GetActiveSet(0);
         auto* computeStorageSet = m_DescriptorRing.GetActiveSet(1);
@@ -462,7 +463,6 @@ namespace Axle::Passes {
             !m_UpsamplePipeline) {
             return false;
         }
-        if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
         auto* pool = m_DescriptorRing.GetActivePool();
         auto* upsampleTextureSet = m_DescriptorRing.GetActiveSet(2);
         auto* upsampleStorageSet = m_DescriptorRing.GetActiveSet(3);

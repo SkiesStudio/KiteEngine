@@ -223,11 +223,34 @@ namespace Axle::RHI {
         }
         return true;
     }
+    bool RHITransientResources::KeepAliveAll(RHICommandBuffer& commands) const {
+        auto& device = RHIDevice::Get();
+        if (!device.IsOwnerThread() || !m_Storage || m_Storage->Epoch != device.GetEpoch() || !commands.IsRecording()) return false;
+        for (const auto& blockLease : m_Storage->MemoryBlocks) {
+            if (!commands.KeepAlive(blockLease)) return false;
+        }
+        for (const auto& entry : m_Storage->Entries) {
+            if (!commands.KeepAlive(entry.View.Lease)) return false;
+        }
+        return true;
+    }
     const RHITransientView* RHITransientResources::Get(uint32_t index) const {
         auto& device = RHIDevice::Get();
         if (!device.IsOwnerThread() || !m_Storage || m_Storage->Epoch != device.GetEpoch() || index >= m_Storage->Entries.size()) return nullptr;
         const auto& view = m_Storage->Entries[index].View;
         return view.IsLive() ? &view : nullptr;
+    }
+    RHITexture* RHITransientResources::GetTexture(uint32_t index) {
+        auto& device = RHIDevice::Get();
+        if (!device.IsOwnerThread() || !m_Storage || m_Storage->Epoch != device.GetEpoch() || index >= m_Storage->Entries.size()) return nullptr;
+        auto& tex = m_Storage->Entries[index].Texture;
+        return tex.IsValid() ? &tex : nullptr;
+    }
+    const RHITexture* RHITransientResources::GetTexture(uint32_t index) const {
+        auto& device = RHIDevice::Get();
+        if (!device.IsOwnerThread() || !m_Storage || m_Storage->Epoch != device.GetEpoch() || index >= m_Storage->Entries.size()) return nullptr;
+        const auto& tex = m_Storage->Entries[index].Texture;
+        return tex.IsValid() ? &tex : nullptr;
     }
     const RHITransientRequirements* RHITransientResources::GetRequirements(uint32_t index) const {
         return Get(index) ? &m_Storage->Entries[index].Requirements : nullptr;

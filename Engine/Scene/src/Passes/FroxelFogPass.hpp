@@ -29,6 +29,8 @@ namespace Axle::Passes {
         RenderGraph::Resource HistoryRead{}, HistoryWrite{};
         bool Reproject = false;
         bool HasHistory = false;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
     };
 
     struct FroxelFogRecordInputs {
@@ -51,6 +53,8 @@ namespace Axle::Passes {
         RHI::RHITexture* CascadeAtlas = nullptr;
         RHI::RHITexture* LocalShadowAtlas = nullptr;
         SceneFrameState* FrameState = nullptr;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
     };
 
     struct FroxelFogFrameBinding {
@@ -75,6 +79,8 @@ namespace Axle::Passes {
         RHI::RHITexture* CascadeAtlas = nullptr;
         RHI::RHITexture* LocalShadowAtlas = nullptr;
         SceneFrameState* FrameState = nullptr;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
     };
 
     class FroxelFogPass final : public IRenderPass {

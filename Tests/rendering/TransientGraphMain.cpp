@@ -1,5 +1,6 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/Log.hpp>
+#include <Axle/RenderGraph.hpp>
 #include <Axle/RenderTransientFrame.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <array>
@@ -622,6 +623,156 @@ static bool ExtendedAliasAndCacheParity() {
                 return true;
             }) && f.Submit() && device.WaitForCompletion(f.GetCompletion()),
             "ShaderResource-ended aliased HDR execution succeeds without validation errors");
+    }
+
+    // 7. RenderTransientBorrowScope + RenderGraph PrePassAliasHook + RetireGeneration parity (U11-D2)
+    {
+        auto scopedTexDesc = hdrDesc;
+        scopedTexDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment |
+                              RHITextureUsage::Storage | RHITextureUsage::CopySource;
+
+        auto outDesc = RHITextureDesc::RenderTarget2D(8, 8, RHITextureFormat::RGBA16_FLOAT, "ScopeOut");
+        outDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment |
+                        RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+        RHITexture scopeOut;
+        RHIBufferDesc rbDesc{};
+        rbDesc.Size = hdrLayout.slicePitch;
+        rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        RHIBuffer scopeReadback;
+        RENDER_CHECK(scopeOut.Init(outDesc) && scopeReadback.Init(rbDesc),
+                     "U11-D2 scope readback outputs initialized");
+
+        Graph scopeGraph;
+        Graph::ResourceDesc rA{}, rB{};
+        rA.Name = "SSSTemp"; rA.Type = Graph::Kind::TransientTexture; rA.AllowAlias = true;
+        rA.Description = scopedTexDesc; rA.Memory = {512, 1};
+        rB.Name = "ScreenStorage"; rB.Type = Graph::Kind::TransientTexture; rB.AllowAlias = true;
+        rB.Description = scopedTexDesc; rB.Memory = {512, 1};
+        const auto resA = scopeGraph.AddResource(rA);
+        const auto resB = scopeGraph.AddResource(rB);
+        scopeGraph.AddPass({"ClearA", {{resA, U::ColorAttachment, A::Write, Graph::Load::Clear}}});
+        scopeGraph.AddPass({"UseA", {{resA, U::ShaderResource}}, {0}});
+        scopeGraph.AddPass({"ClearB", {{resB, U::ColorAttachment, A::Write, Graph::Load::Clear}}, {1}});
+        scopeGraph.AddPass({"ExportB", {{resB, U::CopySource}}, {2}});
+        Graph::Plan scopePlan;
+        RENDER_CHECK(scopeGraph.Compile(scopePlan, Graph::Options{true}), "U11-D2 borrow scope plan compiled");
+
+        RenderTransientCache scopeCache;
+        RenderTransientBorrowScope scope;
+        RENDER_CHECK(scope.Prepare(scopeCache, desc1, 10, scopePlan, Mode::AliasingIfValidated, 0xD201ull),
+                     "U11-D2 borrow scope cold prepare succeeds");
+        const auto coldDiag = scope.GetDiagnostics();
+        RENDER_CHECK(coldDiag.Valid && coldDiag.UsesPlacedMemory && coldDiag.UsesAliasing &&
+                     coldDiag.AliasEventCount == 1u && !coldDiag.FromPlanCache && !coldDiag.FromAllocationCache &&
+                     coldDiag.AllocatedBackingBytes < coldDiag.NativeRequestedBytes,
+                     "U11-D2 borrow scope aliases SSSTemp<->ScreenStorage and halves backing memory");
+        auto* texA = scope.GetTexture(resA);
+        auto* texB = scope.GetTexture(resB);
+        RENDER_CHECK(texA && texA->IsValid() && texB && texB->IsValid(), "U11-D2 borrowed textures valid");
+
+        auto executeBorrowedRG = [&](float clearR, float clearG, float clearB, bool verifyReadback) -> bool {
+            RHICommandBuffer cmd;
+            if (!cmd.Init() || !cmd.Begin() || !scope.KeepAliveAll(cmd)) return false;
+            RenderGraph rg;
+            const auto rgA = rg.Import("SSSTemp", scope.GetTexture(resA)->GetNative());
+            const auto rgB = rg.Import("ScreenStorage", scope.GetTexture(resB)->GetNative());
+            const auto rgOut = rg.Import("ScopeOut", scopeOut.GetNative());
+            rg.AddPass("ClearA", {{rgA, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear}});
+            rg.AddPass("UseA", {{rgA, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read}});
+            rg.AddPass("ClearB", {{rgB, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear}});
+            rg.AddPass("ExportB", {{rgB, RHIResourceLayout::CopySource, RenderGraph::Access::Read},
+                                   {rgOut, RHIResourceLayout::CopyDest, RenderGraph::Access::Write}});
+            rg.SetPrePassAliasHook([&](std::string_view, const std::vector<nri::Texture*>& textures,
+                                       const std::vector<RHIResourceLayout>& layouts, RHICommandBuffer& c) {
+                return scope.EmitAliasesForTextures(c, textures, layouts);
+            });
+            if (!rg.Compile(false, false)) return false;
+
+            if (!rg.BeginPass("ClearA", cmd)) return false;
+            {
+                nri::AttachmentDesc c{}; c.descriptor = scope.GetTexture(resA)->GetRTV();
+                c.loadOp = nri::LoadOp::CLEAR; c.storeOp = nri::StoreOp::STORE;
+                nri::RenderingDesc r{}; r.colors = &c; r.colorNum = 1;
+                cmd.BeginRendering(r); cmd.EndRendering();
+            }
+            if (!rg.BeginPass("UseA", cmd)) return false;
+            if (!rg.BeginPass("ClearB", cmd)) return false;
+            {
+                nri::AttachmentDesc c{}; c.descriptor = scope.GetTexture(resB)->GetRTV();
+                c.loadOp = nri::LoadOp::CLEAR; c.storeOp = nri::StoreOp::STORE;
+                c.clearValue.color.f = {clearR, clearG, clearB, 1.0f};
+                nri::RenderingDesc r{}; r.colors = &c; r.colorNum = 1;
+                cmd.BeginRendering(r); cmd.EndRendering();
+            }
+            if (!rg.BeginPass("ExportB", cmd)) return false;
+            cmd.CopyTexture(*scopeOut.GetNative(), nullptr, *scope.GetTexture(resB)->GetNative(), nullptr);
+            if (verifyReadback) {
+                cmd.TransitionTexture(scopeOut.GetNative(), RHIResourceLayout::CopyDest, RHIResourceLayout::CopySource);
+                nri::TextureRegionDesc reg{}; reg.width = reg.height = 8; reg.depth = 1;
+                cmd.ReadbackTextureToBuffer(*scopeReadback.GetNative(), hdrLayout, *scopeOut.GetNative(), reg);
+                cmd.TransitionTexture(scopeOut.GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::CopyDest);
+            }
+            rg.EndRecording();
+            if (!cmd.End() || !cmd.Submit()) return false;
+            const auto token = device.GetLastSubmittedToken();
+            if (!scope.MarkSubmitted(token) || !device.WaitForCompletion(token)) return false;
+            if (verifyReadback) {
+                const auto* bytes = static_cast<const uint8_t*>(scopeReadback.Map());
+                if (!bytes) return false;
+                bool ok = true;
+                for (uint32_t y = 0; y < 8u && ok; ++y) {
+                    const auto* px = reinterpret_cast<const uint16_t*>(bytes + y * hdrLayout.rowPitch);
+                    for (uint32_t x = 0; x < 8u && ok; ++x) {
+                        const uint16_t* p = px + x * 4u;
+                        // 0.25=0x3400, 1.5=0x3E00, 0.75=0x3A00, 1.0=0x3C00
+                        ok = (p[0] == 0x3400u && p[1] == 0x3E00u && p[2] == 0x3A00u && p[3] == 0x3C00u);
+                    }
+                }
+                scopeReadback.Unmap();
+                if (!ok) return false;
+            }
+            return true;
+        };
+
+        RENDER_CHECK(executeBorrowedRG(0.25f, 1.5f, 0.75f, true),
+                     "U11-D2 borrow scope + PrePassAliasHook executes and reads back exact aliased pixels");
+
+        bool unexpectedAlloc = false;
+        {
+            ScopedRHIFault steady([&](std::string_view op) -> std::optional<nri::Result> {
+                if (op == "CreateTexture" || op == "AllocateTransientMemory" || op == "QueueDrain") {
+                    unexpectedAlloc = true;
+                    return nri::Result::FAILURE;
+                }
+                return {};
+            });
+            RENDER_CHECK(scope.Prepare(scopeCache, desc1, 10, scopePlan, Mode::AliasingIfValidated, 0xD201ull) &&
+                         scope.GetDiagnostics().FromPlanCache && scope.GetDiagnostics().FromAllocationCache &&
+                         scope.GetDiagnostics().AllocatedBackingBytes == coldDiag.AllocatedBackingBytes &&
+                         executeBorrowedRG(0.25f, 1.5f, 0.75f, true),
+                         "U11-D2 steady borrow scope hits plan + allocation cache without native alloc or drain");
+        }
+        RENDER_CHECK(!unexpectedAlloc, "U11-D2 zero steady native allocations or drains under borrow scope");
+
+        // Fault/Abandon rollback leaves warmed slot cleanly reusable
+        RENDER_CHECK(scope.Prepare(scopeCache, desc1, 10, scopePlan, Mode::AliasingIfValidated, 0xD201ull),
+                     "prepare before abandon");
+        scope.Abandon();
+        RENDER_CHECK(scope.Prepare(scopeCache, desc1, 10, scopePlan, Mode::AliasingIfValidated, 0xD201ull) &&
+                     scope.GetDiagnostics().FromAllocationCache && executeBorrowedRG(0.25f, 1.5f, 0.75f, false),
+                     "U11-D2 Abandon releases pending slot cleanly for immediate cache reuse");
+
+        // Generation retirement prunes old generation without retaining stale heaps
+        scope.ClearPublished();
+        RENDER_CHECK(device.WaitIdle(), "drain before retiring generation 10");
+        scopeCache.RetireGeneration(10);
+        auto descNew = desc1; descNew.Width = 1281; descNew.Height = 721;
+        RENDER_CHECK(scope.Prepare(scopeCache, descNew, 11, scopePlan, Mode::AliasingIfValidated, 0xD201ull) &&
+                     scopeCache.GetStats().EntryCount == 1u,
+                     "U11-D2 RetireGeneration prunes completed generation cleanly leaving EntryCount=1");
+        scope.Abandon();
+        scope.ClearPublished();
+        scopeCache.Clear();
     }
 
     cache.Clear();

@@ -31,6 +31,9 @@ namespace Axle::Passes {
         std::vector<RenderGraph::Resource> HiZ;
         std::vector<RenderGraph::Resource> SSRColors;
         RenderGraph::Resource Environment, Response;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
+        bool HiZNeedsDepthCopy = true;
     };
 
     struct ScreenSpaceReflectionRecordInputs {
@@ -51,6 +54,9 @@ namespace Axle::Passes {
         RHI::RHITexture* OpaqueNormal = nullptr;
         RHI::RHITexture* StorageTarget = nullptr;
         const RenderReflectionProbe* ActiveReflectionProbe = nullptr;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
+        std::array<RHI::RHITexture*, 4> SSRColorTargets{};
     };
 
     struct ScreenSpaceReflectionFrameBinding {
@@ -77,6 +83,10 @@ namespace Axle::Passes {
         RHI::RHITexture* StorageTarget = nullptr;
         const EnvironmentCoordinator* EnvCoordinator = nullptr;
         std::optional<RenderReflectionProbe> ActiveReflectionProbe;
+        bool NeedsColorCopy = true;
+        bool NeedsDepthCopy = true;
+        bool HiZNeedsDepthCopy = true;
+        std::array<RHI::RHITexture*, 4> SSRColorTargets{};
     };
 
     class ScreenSpaceReflectionPass final : public IRenderPass {

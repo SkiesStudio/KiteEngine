@@ -192,7 +192,8 @@ namespace Axle::Passes {
             *m_Frame->Settings, m_Frame->Targets, m_Frame->ProjectionZO,
             m_Frame->SceneTarget, m_Frame->SceneDepthTarget, m_Frame->SceneTargetRTV,
             compositePipeline, m_Frame->Width, m_Frame->Height,
-            m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal};
+            m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal,
+            m_Frame->NeedsColorCopy, m_Frame->NeedsDepthCopy, m_Frame->TempTarget};
         return Record(*context.Commands, inputs, m_Recorder)
             ? RenderPassResult{}
             : RenderPassResult::Failed("SubsurfaceScatteringPass: recording failed");
@@ -227,9 +228,18 @@ namespace Axle::Passes {
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
 
-        graph.AddPass("SSSCopy", {
-            {r.SceneColor, Layout::CopySource}, {r.Input, Layout::CopyDest, Access::Write},
-            {r.SceneDepth, Layout::CopySource}, {r.Depth, Layout::CopyDest, Access::Write}});
+        if (r.NeedsColorCopy || r.NeedsDepthCopy) {
+            std::vector<RenderGraph::Use> copyUses;
+            if (r.NeedsColorCopy) {
+                copyUses.push_back({r.SceneColor, Layout::CopySource});
+                copyUses.push_back({r.Input, Layout::CopyDest, Access::Write});
+            }
+            if (r.NeedsDepthCopy) {
+                copyUses.push_back({r.SceneDepth, Layout::CopySource});
+                copyUses.push_back({r.Depth, Layout::CopyDest, Access::Write});
+            }
+            graph.AddPass("SSSCopy", std::move(copyUses));
+        }
         graph.AddPass("SSSBlurH", {
             {r.Diffuse, Layout::ShaderResource}, {r.Depth, Layout::ShaderResource},
             {r.SceneNormal, Layout::ShaderResource}, {r.Control, Layout::ShaderResource},
@@ -250,7 +260,7 @@ namespace Axle::Passes {
         auto* normalTex = i.OpaqueNormal;
         auto* sssDiffuse = i.Targets ? i.Targets->GetSubsurfaceDiffuse() : nullptr;
         auto* sssControl = i.Targets ? i.Targets->GetSubsurfaceControl() : nullptr;
-        auto* sssTemp = i.Targets ? i.Targets->GetSubsurfaceTemp() : nullptr;
+        auto* sssTemp = i.TempTarget ? i.TempTarget : (i.Targets ? i.Targets->GetSubsurfaceTemp() : nullptr);
         auto* sssCrisp = i.Targets ? i.Targets->GetSubsurfaceCrisp() : nullptr;
         if (!IsInitialized() ||
             !sceneColorCopy || !depthCopy || !normalTex || !sssDiffuse || !sssControl || !sssTemp || !sssCrisp || !sssCrisp->GetSRV() ||
@@ -261,9 +271,11 @@ namespace Axle::Passes {
             return false;
         }
 
-        if (!recorder.BeginPass("SSSCopy")) return false;
-        commands.CopyTexture(*sceneColorCopy->GetNative(), nullptr, *i.SceneTarget, nullptr);
-        commands.CopyTexture(*depthCopy->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+        if (i.NeedsColorCopy || i.NeedsDepthCopy) {
+            if (!recorder.BeginPass("SSSCopy")) return false;
+            if (i.NeedsColorCopy) commands.CopyTexture(*sceneColorCopy->GetNative(), nullptr, *i.SceneTarget, nullptr);
+            if (i.NeedsDepthCopy) commands.CopyTexture(*depthCopy->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+        }
 
         if (!m_DescriptorRing.EnsureIdleSlot(false)) return false;
         auto* poolPtr = m_DescriptorRing.GetActivePool();
