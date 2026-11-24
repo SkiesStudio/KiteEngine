@@ -1,7 +1,8 @@
 #include <Axle/NodeCanvasWidget.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
-#include <unordered_set>
+#include <cstdio>
 
 namespace Axle {
 namespace {
@@ -37,6 +38,18 @@ namespace {
         return (col & ~(0xFFu << IM_COL32_A_SHIFT)) | (scaled << IM_COL32_A_SHIFT);
     }
 
+    bool ContainsCaseInsensitive(std::string_view haystack, std::string_view needle) {
+        if (needle.empty()) return true;
+        auto it = std::search(
+            haystack.begin(), haystack.end(),
+            needle.begin(), needle.end(),
+            [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) ==
+                       std::tolower(static_cast<unsigned char>(b));
+            });
+        return it != haystack.end();
+    }
+
 }
 
     ImU32 NodeCanvasWidget::ColorForValueTypeTag(std::string_view typeTag) {
@@ -63,6 +76,13 @@ namespace {
         if (m_HasValidCanvasRect) {
             ApplyPendingFocus();
         }
+    }
+
+    void NodeCanvasWidget::OpenCreatePopupAtGraphPos(ImVec2 graphPos,
+                                                     std::optional<NodeCanvasPendingLink> pendingLink) {
+        m_CreatePopupPending = true;
+        m_CreateGraphPos = graphPos;
+        m_CreatePendingLink = std::move(pendingLink);
     }
 
     void NodeCanvasWidget::FrameAll(const NodeCanvasModel& model, float paddingGraph) {
@@ -114,6 +134,24 @@ namespace {
         return std::nullopt;
     }
 
+    std::optional<ImVec4> NodeCanvasWidget::GetPinInlineRect(uint64_t nodeID, std::string_view pinName) const {
+        if (const auto* pin = FindPinLayout(nodeID, false, pinName)) {
+            if (pin->HasInlineRect) {
+                return pin->InlineScreenRect;
+            }
+        }
+        return std::nullopt;
+    }
+
+    uint64_t NodeCanvasWidget::AcceptExternalDrop(std::string_view payloadType,
+                                                  std::string_view payloadData,
+                                                  ImVec2 screenPos,
+                                                  const NodeCanvasCallbacks& callbacks) const {
+        if (!callbacks.OnDropPayload) return 0;
+        const ImVec2 graphPos = ScreenToGraph(screenPos);
+        return callbacks.OnDropPayload(payloadType, payloadData, {graphPos.x, graphPos.y});
+    }
+
     bool NodeCanvasWidget::IsNodeSelected(uint64_t nodeID, const NodeCanvasNode& node) const {
         return node.Selected ||
                std::find(m_SelectedNodeIDs.begin(), m_SelectedNodeIDs.end(), nodeID) != m_SelectedNodeIDs.end();
@@ -143,6 +181,31 @@ namespace {
         return nullptr;
     }
 
+    bool NodeCanvasWidget::EvaluateWireCompatibility(const WireDragState& drag,
+                                                     const PinLayout& candidate,
+                                                     const NodeCanvasCallbacks& callbacks,
+                                                     std::string* outReason) const {
+        if (candidate.IsOutput == drag.SourceIsOutput || candidate.NodeID == drag.SourceNodeID) {
+            if (outReason) *outReason = candidate.NodeID == drag.SourceNodeID ? "Cannot connect a node to itself" : "Pins have matching direction";
+            return false;
+        }
+        const uint64_t fromNode = drag.SourceIsOutput ? drag.SourceNodeID : candidate.NodeID;
+        const std::string_view fromPin = drag.SourceIsOutput ? std::string_view{drag.SourcePin} : std::string_view{candidate.Name};
+        const uint64_t toNode = drag.SourceIsOutput ? candidate.NodeID : drag.SourceNodeID;
+        const std::string_view toPin = drag.SourceIsOutput ? std::string_view{candidate.Name} : std::string_view{drag.SourcePin};
+
+        if (callbacks.CanConnect) {
+            return callbacks.CanConnect(fromNode, fromPin, toNode, toPin, outReason);
+        }
+        const auto* fromLayout = FindPinLayout(fromNode, true, fromPin);
+        const auto* toLayout = FindPinLayout(toNode, false, toPin);
+        if (!fromLayout || !toLayout) return false;
+        const bool ok = (fromLayout->TypeTag == toLayout->TypeTag) ||
+                        fromLayout->TypeTag == "Float" || fromLayout->TypeTag == "float";
+        if (!ok && outReason) *outReason = "Incompatible pin types";
+        return ok;
+    }
+
     void NodeCanvasWidget::BuildLayouts(const NodeCanvasModel& model) {
         m_Layouts.clear();
         m_Layouts.reserve(model.Nodes.size());
@@ -154,7 +217,14 @@ namespace {
             layout.GraphPos = ImVec2{node.Position[0], node.Position[1]};
             layout.Selected = IsNodeSelected(node.ID, node);
 
-            const float widthG = std::max(120.0f, node.MinWidth);
+            bool hasWideInline = false;
+            for (const auto& p : node.Inputs) {
+                if (p.EditableDefault && !p.Connected && p.ComponentCount >= 3) {
+                    hasWideInline = true;
+                    break;
+                }
+            }
+            const float widthG = std::max(hasWideInline ? 248.0f : 196.0f, node.MinWidth);
             const size_t rows = std::max<size_t>(1, std::max(node.Inputs.size(), node.Outputs.size()));
             const float diagG = node.HasError ? kDiagnosticStripGraph : 0.0f;
             const float heightG = kHeaderHeightGraph + kBodyPadYGraph * 2.0f +
@@ -169,15 +239,38 @@ namespace {
             layout.Inputs.reserve(node.Inputs.size());
             for (size_t i = 0; i < node.Inputs.size(); ++i) {
                 const auto& p = node.Inputs[i];
-                const ImVec2 centerS = GraphToScreen({node.Position[0], firstRowCenterG + static_cast<float>(i) * kPinRowHeightGraph});
-                layout.Inputs.push_back({p.Name, false, centerS, pinRadiusS, p.Color, p.Connected, p.TypeTag, p.InlineSummary});
+                const float rowYG = firstRowCenterG + static_cast<float>(i) * kPinRowHeightGraph;
+                const ImVec2 centerS = GraphToScreen({node.Position[0], rowYG});
+                PinLayout pl;
+                pl.NodeID = node.ID;
+                pl.Name = p.Name;
+                pl.IsOutput = false;
+                pl.ScreenCenter = centerS;
+                pl.Radius = pinRadiusS;
+                pl.Color = p.Color;
+                pl.Connected = p.Connected;
+                pl.TypeTag = p.TypeTag;
+                pl.InlineSummary = p.InlineSummary;
+                pl.EditableDefault = p.EditableDefault;
+                pl.ComponentCount = p.ComponentCount;
+                pl.DefaultValues = p.DefaultValues;
+                if (p.EditableDefault && !p.Connected && p.ComponentCount > 0 && z >= 0.60f) {
+                    const float inlineW = std::max(54.0f, (widthG * 0.50f) * z);
+                    const float inlineH = std::max(14.0f, 18.0f * z);
+                    const float inlineX = layout.ScreenMin.x + (widthG * 0.44f) * z;
+                    const float inlineY = centerS.y - inlineH * 0.5f;
+                    pl.InlineScreenRect = ImVec4{inlineX, inlineY, inlineX + inlineW, inlineY + inlineH};
+                    pl.HasInlineRect = RectContains(m_CanvasMin, m_CanvasMax, {inlineX, inlineY}) &&
+                                       RectContains(m_CanvasMin, m_CanvasMax, {inlineX + inlineW, inlineY + inlineH});
+                }
+                layout.Inputs.push_back(std::move(pl));
             }
 
             layout.Outputs.reserve(node.Outputs.size());
             for (size_t i = 0; i < node.Outputs.size(); ++i) {
                 const auto& p = node.Outputs[i];
                 const ImVec2 centerS = GraphToScreen({node.Position[0] + widthG, firstRowCenterG + static_cast<float>(i) * kPinRowHeightGraph});
-                layout.Outputs.push_back({p.Name, true, centerS, pinRadiusS, p.Color, p.Connected, p.TypeTag, p.InlineSummary});
+                layout.Outputs.push_back({node.ID, p.Name, true, centerS, pinRadiusS, p.Color, p.Connected, p.TypeTag, p.InlineSummary});
             }
 
             m_Layouts.push_back(std::move(layout));
@@ -251,7 +344,9 @@ namespace {
         }
     }
 
-    void NodeCanvasWidget::DrawNodes(ImDrawList* drawList, const NodeCanvasModel& model) const {
+    void NodeCanvasWidget::DrawNodes(ImDrawList* drawList,
+                                     const NodeCanvasModel& model,
+                                     const NodeCanvasCallbacks& callbacks) const {
         const float z = m_View.Zoom;
         const float rounding = std::max(3.0f, 6.0f * z);
         const float fontSize = std::clamp(ImGui::GetFontSize() * z, 7.0f, 28.0f);
@@ -269,19 +364,16 @@ namespace {
             const float headerBottomY = layout.ScreenMin.y + kHeaderHeightGraph * z;
             const bool hovered = m_HoveredNodeID && *m_HoveredNodeID == node.ID;
 
-            // Shadow
             drawList->AddRectFilled(AddVec2(layout.ScreenMin, {3.0f * z, 4.0f * z}),
                                     AddVec2(layout.ScreenMax, {3.0f * z, 4.0f * z}),
                                     IM_COL32(0, 0, 0, 95), rounding);
 
-            // Body & Header
             drawList->AddRectFilled(layout.ScreenMin, layout.ScreenMax, IM_COL32(34, 37, 44, 244), rounding);
             drawList->AddRectFilled(layout.ScreenMin, {layout.ScreenMax.x, headerBottomY},
                                     node.HeaderColor, rounding, ImDrawFlags_RoundCornersTop);
             drawList->AddLine({layout.ScreenMin.x, headerBottomY}, {layout.ScreenMax.x, headerBottomY},
                               IM_COL32(18, 20, 24, 220), 1.0f);
 
-            // Selection / Error / Default border
             ImU32 borderCol = IM_COL32(72, 78, 90, 255);
             float borderThick = std::max(1.0f, 1.2f * z);
             if (node.HasError) {
@@ -296,7 +388,6 @@ namespace {
             }
             drawList->AddRect(layout.ScreenMin, layout.ScreenMax, borderCol, rounding, 0, borderThick);
 
-            // Clipped text & pin labels inside node rectangle
             drawList->PushClipRect(layout.ScreenMin, layout.ScreenMax, true);
 
             const ImVec2 titlePos{layout.ScreenMin.x + 10.0f * z,
@@ -307,7 +398,7 @@ namespace {
                 const float labelX = pin.ScreenCenter.x + pin.Radius + 6.0f * z;
                 const float labelY = pin.ScreenCenter.y - smallFontSize * 0.5f;
                 drawList->AddText(font, smallFontSize, {labelX, labelY}, IM_COL32(215, 220, 228, 255), pin.Name.c_str());
-                if (!pin.Connected && !pin.InlineSummary.empty()) {
+                if (!pin.Connected && !pin.HasInlineRect && !pin.InlineSummary.empty()) {
                     const ImVec2 nameSize = font->CalcTextSizeA(smallFontSize, FLT_MAX, 0.0f, pin.Name.c_str());
                     drawList->AddText(font, smallFontSize * 0.92f,
                                       {labelX + nameSize.x + 6.0f * z, labelY},
@@ -333,24 +424,192 @@ namespace {
 
             drawList->PopClipRect();
 
-            // Pin sockets sit cleanly on node boundary
-            for (const auto& pin : layout.Inputs) {
-                drawList->AddCircleFilled(pin.ScreenCenter, pin.Radius + 1.2f, IM_COL32(20, 22, 26, 255));
-                if (pin.Connected) {
-                    drawList->AddCircleFilled(pin.ScreenCenter, pin.Radius, pin.Color);
-                } else {
-                    drawList->AddCircle(pin.ScreenCenter, pin.Radius - 0.5f, pin.Color, 0, std::max(1.4f, 1.8f * z));
+            auto drawPinSocket = [&](const PinLayout& pin) {
+                const bool hoveredThisPin = m_HoveredPin && m_HoveredPin->NodeID == pin.NodeID &&
+                                            m_HoveredPin->IsOutput == pin.IsOutput && m_HoveredPin->Name == pin.Name;
+                ImU32 pinCol = pin.Color;
+                float drawRadius = pin.Radius;
+
+                if (m_DraggingWire) {
+                    if (pin.NodeID == m_DraggingWire->SourceNodeID &&
+                        pin.IsOutput == m_DraggingWire->SourceIsOutput &&
+                        pin.Name == m_DraggingWire->SourcePin) {
+                        drawRadius *= 1.25f;
+                    } else if (pin.IsOutput != m_DraggingWire->SourceIsOutput && pin.NodeID != m_DraggingWire->SourceNodeID) {
+                        if (EvaluateWireCompatibility(*m_DraggingWire, pin, callbacks)) {
+                            drawList->AddCircle(pin.ScreenCenter, pin.Radius * 1.75f,
+                                                ScaleAlpha(pin.Color, hoveredThisPin ? 0.95f : 0.60f), 0, 1.8f);
+                            if (hoveredThisPin) drawRadius *= 1.3f;
+                        } else {
+                            pinCol = ScaleAlpha(pinCol, 0.28f);
+                            if (hoveredThisPin) {
+                                drawList->AddCircle(pin.ScreenCenter, pin.Radius * 1.6f, IM_COL32(236, 84, 84, 240), 0, 2.0f);
+                            }
+                        }
+                    } else {
+                        pinCol = ScaleAlpha(pinCol, 0.28f);
+                    }
+                } else if (hoveredThisPin) {
+                    drawRadius *= 1.25f;
                 }
-            }
-            for (const auto& pin : layout.Outputs) {
-                drawList->AddCircleFilled(pin.ScreenCenter, pin.Radius + 1.2f, IM_COL32(20, 22, 26, 255));
+
+                drawList->AddCircleFilled(pin.ScreenCenter, drawRadius + 1.2f, IM_COL32(20, 22, 26, 255));
                 if (pin.Connected) {
-                    drawList->AddCircleFilled(pin.ScreenCenter, pin.Radius, pin.Color);
+                    drawList->AddCircleFilled(pin.ScreenCenter, drawRadius, pinCol);
                 } else {
-                    drawList->AddCircle(pin.ScreenCenter, pin.Radius - 0.5f, pin.Color, 0, std::max(1.4f, 1.8f * z));
+                    drawList->AddCircle(pin.ScreenCenter, std::max(1.5f, drawRadius - 0.5f), pinCol, 0, std::max(1.4f, 1.8f * z));
+                }
+            };
+
+            for (const auto& pin : layout.Inputs) drawPinSocket(pin);
+            for (const auto& pin : layout.Outputs) drawPinSocket(pin);
+        }
+    }
+
+    void NodeCanvasWidget::DrawInlinePinWidgets(const NodeCanvasCallbacks& callbacks) {
+        if (!callbacks.OnEditPinDefault) return;
+
+        const ImVec2 savedCursor = ImGui::GetCursorScreenPos();
+        bool anyInlineActiveNow = false;
+
+        for (const auto& layout : m_Layouts) {
+            if (!RectsOverlap(layout.ScreenMin, layout.ScreenMax, m_CanvasMin, m_CanvasMax)) {
+                continue;
+            }
+            for (const auto& pin : layout.Inputs) {
+                if (!pin.HasInlineRect || pin.ComponentCount <= 0) continue;
+
+                const ImVec2 pos{pin.InlineScreenRect.x, pin.InlineScreenRect.y};
+                const float width = pin.InlineScreenRect.z - pin.InlineScreenRect.x;
+                ImGui::SetCursorScreenPos(pos);
+                ImGui::PushID(static_cast<int>(layout.ID));
+                ImGui::PushID(pin.Name.c_str());
+                ImGui::SetNextItemWidth(width);
+
+                std::array<float, 4> vals = pin.DefaultValues;
+                bool changed = false;
+                if (pin.ComponentCount == 1) {
+                    changed = ImGui::DragFloat("##val", &vals[0], 0.01f, -1e6f, 1e6f, "%.2f");
+                } else if (pin.ComponentCount == 2) {
+                    changed = ImGui::DragFloat2("##val", vals.data(), 0.01f, -1e6f, 1e6f, "%.2f");
+                } else if (pin.ComponentCount == 3) {
+                    changed = ImGui::DragFloat3("##val", vals.data(), 0.01f, -1e6f, 1e6f, "%.2f");
+                } else {
+                    changed = ImGui::DragFloat4("##val", vals.data(), 0.01f, -1e6f, 1e6f, "%.2f");
+                }
+
+                if (ImGui::IsItemActivated()) {
+                    if (m_InlineEditActive && callbacks.OnEndPinEdit) {
+                        callbacks.OnEndPinEdit(false);
+                    }
+                    m_InlineEditActive = true;
+                    m_InlineEditNodeID = layout.ID;
+                    m_InlineEditPin = pin.Name;
+                    if (callbacks.OnBeginPinEdit) callbacks.OnBeginPinEdit();
+                }
+
+                if (changed) {
+                    callbacks.OnEditPinDefault(layout.ID, pin.Name, vals, pin.ComponentCount);
+                }
+
+                if (m_InlineEditActive && m_InlineEditNodeID == layout.ID && m_InlineEditPin == pin.Name) {
+                    if (ImGui::IsItemDeactivatedAfterEdit()) {
+                        if (callbacks.OnEndPinEdit) callbacks.OnEndPinEdit(false);
+                        m_InlineEditActive = false;
+                        m_InlineEditPin.clear();
+                    } else if (ImGui::IsItemDeactivated()) {
+                        if (callbacks.OnEndPinEdit) callbacks.OnEndPinEdit(false);
+                        m_InlineEditActive = false;
+                        m_InlineEditPin.clear();
+                    } else if (ImGui::IsItemActive()) {
+                        anyInlineActiveNow = true;
+                    }
+                }
+
+                ImGui::PopID();
+                ImGui::PopID();
+            }
+        }
+
+        if (m_InlineEditActive && !anyInlineActiveNow) {
+            if (callbacks.OnEndPinEdit) callbacks.OnEndPinEdit(false);
+            m_InlineEditActive = false;
+            m_InlineEditPin.clear();
+        }
+
+        // Return cursor strictly inside already-established canvas bounds with a zero-size Dummy so
+        // Dear ImGui clears IsSetPos cleanly without extending window/child scroll boundaries.
+        ImGui::SetCursorScreenPos(m_CanvasMin);
+        ImGui::Dummy({0.0f, 0.0f});
+        (void)savedCursor;
+    }
+
+    void NodeCanvasWidget::DrawCreatePopup(const NodeCanvasModel& model, const NodeCanvasCallbacks& callbacks) {
+        if (m_CreatePopupPending) {
+            ImGui::OpenPopup("##NodeCanvasCreatePopup");
+            m_CreatePopupPending = false;
+            m_FocusCreateSearch = true;
+            m_CreateSearchBuf[0] = '\0';
+        }
+
+        m_CreatePopupOpen = false;
+        if (!ImGui::BeginPopup("##NodeCanvasCreatePopup")) {
+            m_CreatePendingLink.reset();
+            return;
+        }
+        m_CreatePopupOpen = true;
+
+        ImGui::TextDisabled("Create Node");
+        if (m_FocusCreateSearch) {
+            ImGui::SetKeyboardFocusHere();
+            m_FocusCreateSearch = false;
+        }
+        ImGui::SetNextItemWidth(240.0f);
+        const bool enterPressed = ImGui::InputTextWithHint(
+            "##SearchNodes", "Search nodes...", m_CreateSearchBuf, sizeof(m_CreateSearchBuf),
+            ImGuiInputTextFlags_EnterReturnsTrue);
+
+        ImGui::Separator();
+        const std::string_view query{m_CreateSearchBuf};
+        std::vector<const NodeCanvasCreateEntry*> matches;
+        matches.reserve(model.Catalog.size());
+        for (const auto& entry : model.Catalog) {
+            if (ContainsCaseInsensitive(entry.DisplayName, query) ||
+                ContainsCaseInsensitive(entry.TypeID, query) ||
+                ContainsCaseInsensitive(entry.Category, query) ||
+                ContainsCaseInsensitive(entry.Keywords, query)) {
+                matches.push_back(&entry);
+            }
+        }
+
+        if (ImGui::BeginChild("##CreateList", ImVec2(240.0f, 220.0f), ImGuiChildFlags_None)) {
+            if (matches.empty()) {
+                ImGui::TextDisabled("No matching nodes");
+            } else {
+                const NodeCanvasCreateEntry* chosen = nullptr;
+                for (size_t i = 0; i < matches.size(); ++i) {
+                    const auto* entry = matches[i];
+                    ImGui::PushID(static_cast<int>(i));
+                    const std::string label = entry->Category.empty()
+                        ? entry->DisplayName
+                        : (entry->DisplayName + " [" + entry->Category + "]");
+                    if (ImGui::Selectable(label.c_str(), i == 0 && enterPressed)) {
+                        chosen = entry;
+                    }
+                    ImGui::PopID();
+                }
+                if (enterPressed && !chosen && !matches.empty()) {
+                    chosen = matches.front();
+                }
+                if (chosen && callbacks.OnCreateNode) {
+                    callbacks.OnCreateNode(*chosen, {m_CreateGraphPos.x, m_CreateGraphPos.y}, m_CreatePendingLink);
+                    m_CreatePendingLink.reset();
+                    ImGui::CloseCurrentPopup();
                 }
             }
         }
+        ImGui::EndChild();
+        ImGui::EndPopup();
     }
 
     void NodeCanvasWidget::Draw(const char* id, const NodeCanvasModel& model, const NodeCanvasCallbacks& callbacks) {
@@ -372,7 +631,6 @@ namespace {
         m_CanvasMax = AddVec2(m_CanvasMin, canvasSize);
         m_HasValidCanvasRect = true;
 
-        // Prune stale selected IDs so callers observe valid selection even after node deletions.
         m_SelectedNodeIDs.erase(
             std::remove_if(m_SelectedNodeIDs.begin(), m_SelectedNodeIDs.end(),
                            [&](uint64_t sid) {
@@ -381,8 +639,6 @@ namespace {
                            }),
             m_SelectedNodeIDs.end());
 
-        // Single canvas surface button owns all left/middle/right interactions inside this child window,
-        // preventing mouse drags on nodes/wires/background from moving any outer parent ImGui window.
         ImGui::SetNextItemAllowOverlap();
         ImGui::InvisibleButton("##NodeCanvasSurface", canvasSize,
                                ImGuiButtonFlags_MouseButtonLeft |
@@ -391,6 +647,26 @@ namespace {
                                ImGuiButtonFlags_AllowOverlap);
         const bool canvasHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
         const bool canvasActive = ImGui::IsItemActive();
+
+        // Accept Drag-and-Drop payloads from Palette / Blackboard directly at cursor graph coordinate
+        if (ImGui::BeginDragDropTarget()) {
+            const ImVec2 graphPos = ScreenToGraph(ImGui::GetIO().MousePos);
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("AXLE_NODE_TYPE")) {
+                if (callbacks.OnDropPayload && payload->Data && payload->DataSize > 0) {
+                    const std::string_view typeStr(static_cast<const char*>(payload->Data),
+                                                   strnlen(static_cast<const char*>(payload->Data), payload->DataSize));
+                    callbacks.OnDropPayload("AXLE_NODE_TYPE", typeStr, {graphPos.x, graphPos.y});
+                }
+            }
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("AXLE_MAT_PARAM")) {
+                if (callbacks.OnDropPayload && payload->Data && payload->DataSize > 0) {
+                    const std::string_view paramStr(static_cast<const char*>(payload->Data),
+                                                    strnlen(static_cast<const char*>(payload->Data), payload->DataSize));
+                    callbacks.OnDropPayload("AXLE_MAT_PARAM", paramStr, {graphPos.x, graphPos.y});
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
 
         BuildLayouts(model);
         if (m_PendingFocusNodeID) {
@@ -401,19 +677,34 @@ namespace {
         const ImGuiIO& io = ImGui::GetIO();
         const ImVec2 mousePos = io.MousePos;
 
-        // Hit-test topmost visual node
+        // Hit-test pins and nodes (topmost visual order)
+        m_HoveredPin.reset();
         m_HoveredNodeID.reset();
-        if (canvasHovered && RectContains(m_CanvasMin, m_CanvasMax, mousePos)) {
+        if ((canvasHovered || m_DraggingWire.has_value()) && RectContains(m_CanvasMin, m_CanvasMax, mousePos)) {
+            float bestPinDistSq = 1e9f;
             for (auto it = m_Layouts.rbegin(); it != m_Layouts.rend(); ++it) {
-                if (RectContains(it->ScreenMin, it->ScreenMax, mousePos)) {
+                auto checkPinList = [&](const std::vector<PinLayout>& pins) {
+                    for (const auto& pin : pins) {
+                        const float hitR = std::max(10.0f, pin.Radius * 2.2f);
+                        const float dx = mousePos.x - pin.ScreenCenter.x;
+                        const float dy = mousePos.y - pin.ScreenCenter.y;
+                        const float dSq = dx * dx + dy * dy;
+                        if (dSq <= hitR * hitR && dSq < bestPinDistSq) {
+                            bestPinDistSq = dSq;
+                            m_HoveredPin = HoveredPinRef{pin.NodeID, pin.Name, pin.IsOutput, pin.Connected, pin.ScreenCenter, pin.Color};
+                        }
+                    }
+                };
+                checkPinList(it->Inputs);
+                checkPinList(it->Outputs);
+                if (!m_HoveredNodeID && RectContains(it->ScreenMin, it->ScreenMax, mousePos)) {
                     m_HoveredNodeID = it->ID;
-                    break;
                 }
             }
         }
 
         // Cursor-centered wheel zoom
-        if (canvasHovered && std::abs(io.MouseWheel) > 0.0f) {
+        if (canvasHovered && !m_CreatePopupOpen && std::abs(io.MouseWheel) > 0.0f) {
             const float oldZoom = m_View.Zoom;
             const float newZoom = std::clamp(oldZoom * std::pow(1.12f, io.MouseWheel),
                                              m_View.MinZoom, m_View.MaxZoom);
@@ -426,9 +717,9 @@ namespace {
             }
         }
 
-        // Pan: Middle Mouse immediately, Alt+Left immediately, or Right Mouse once dragged past threshold.
+        // Pan: Middle Mouse, Alt+Left, or Right Mouse once dragged beyond threshold
         if (canvasActive && (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
-                             (io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
+                             (io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !m_HoveredPin))) {
             m_IsPanning = true;
             m_PanFromRightMouse = false;
             m_PanPressScreen = mousePos;
@@ -440,8 +731,16 @@ namespace {
 
         if (m_PanFromRightMouse) {
             if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+                const bool wasClickWithoutDrag = !m_IsPanning;
                 m_PanFromRightMouse = false;
                 m_IsPanning = false;
+                if (wasClickWithoutDrag && !m_DraggingWire) {
+                    if (m_HoveredPin && m_HoveredPin->Connected && callbacks.OnDisconnectPin) {
+                        callbacks.OnDisconnectPin(m_HoveredPin->NodeID, m_HoveredPin->IsOutput, m_HoveredPin->Name);
+                    } else if (!m_HoveredPin && !m_HoveredNodeID && !model.Catalog.empty()) {
+                        OpenCreatePopupAtGraphPos(ScreenToGraph(mousePos), std::nullopt);
+                    }
+                }
             } else if (!m_IsPanning) {
                 const ImVec2 d = SubVec2(mousePos, m_PanPressScreen);
                 if (d.x * d.x + d.y * d.y >= kRightPanDragThresholdPx * kRightPanDragThresholdPx) {
@@ -461,9 +760,31 @@ namespace {
             }
         }
 
-        // Left button press on canvas: node selection/drag vs marquee box select.
-        if (canvasActive && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt) {
-            if (m_HoveredNodeID) {
+        // Spacebar shortcut opens Create Node popup at cursor (or canvas center if outside)
+        if (!io.WantTextInput && !m_CreatePopupOpen && !m_DraggingWire && !model.Catalog.empty() &&
+            (canvasHovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) &&
+            ImGui::IsKeyPressed(ImGuiKey_Space)) {
+            const ImVec2 spawnScreen = RectContains(m_CanvasMin, m_CanvasMax, mousePos)
+                ? mousePos
+                : AddVec2(m_CanvasMin, MulVec2(canvasSize, 0.5f));
+            OpenCreatePopupAtGraphPos(ScreenToGraph(spawnScreen), std::nullopt);
+        }
+
+        // Left press on pin (wire drag or Alt+Click disconnect) vs node vs background marquee
+        if (canvasActive && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (m_HoveredPin) {
+                if (io.KeyAlt) {
+                    if (m_HoveredPin->Connected && callbacks.OnDisconnectPin) {
+                        callbacks.OnDisconnectPin(m_HoveredPin->NodeID, m_HoveredPin->IsOutput, m_HoveredPin->Name);
+                    }
+                } else {
+                    m_DraggingWire = WireDragState{
+                        m_HoveredPin->NodeID, m_HoveredPin->Name, m_HoveredPin->IsOutput,
+                        m_HoveredPin->ScreenCenter, m_HoveredPin->Color
+                    };
+                    m_LastRejectReason.clear();
+                }
+            } else if (!io.KeyAlt && m_HoveredNodeID) {
                 const uint64_t clickedID = *m_HoveredNodeID;
                 std::vector<uint64_t> nextSel = m_SelectedNodeIDs;
                 const auto existingIt = std::find(nextSel.begin(), nextSel.end(), clickedID);
@@ -479,7 +800,6 @@ namespace {
                     CommitSelection(std::move(nextSel), callbacks);
                 }
 
-                // Snapshot selected node start positions for drag transaction if cursor moves.
                 m_PressedOnNode = true;
                 m_DragMoveStarted = false;
                 m_DragStartMouseScreen = mousePos;
@@ -497,7 +817,7 @@ namespace {
                         }
                     }
                 }
-            } else {
+            } else if (!io.KeyAlt) {
                 m_IsBoxSelecting = true;
                 m_BoxAdditive = io.KeyCtrl;
                 m_BoxStartScreen = mousePos;
@@ -509,22 +829,55 @@ namespace {
             }
         }
 
+        // Active wire drag handling
+        if (m_DraggingWire) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                m_DraggingWire.reset();
+            } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                if (m_HoveredPin) {
+                    const bool sameExactPin = (m_HoveredPin->NodeID == m_DraggingWire->SourceNodeID &&
+                                               m_HoveredPin->IsOutput == m_DraggingWire->SourceIsOutput &&
+                                               m_HoveredPin->Name == m_DraggingWire->SourcePin);
+                    if (!sameExactPin) {
+                        if (m_HoveredPin->NodeID == m_DraggingWire->SourceNodeID) {
+                            m_LastRejectReason = "Cannot connect a node to itself";
+                        } else if (m_HoveredPin->IsOutput == m_DraggingWire->SourceIsOutput) {
+                            m_LastRejectReason = "Cannot connect pins of matching direction";
+                        } else {
+                            const uint64_t fromNode = m_DraggingWire->SourceIsOutput ? m_DraggingWire->SourceNodeID : m_HoveredPin->NodeID;
+                            const std::string fromPin = m_DraggingWire->SourceIsOutput ? m_DraggingWire->SourcePin : m_HoveredPin->Name;
+                            const uint64_t toNode = m_DraggingWire->SourceIsOutput ? m_HoveredPin->NodeID : m_DraggingWire->SourceNodeID;
+                            const std::string toPin = m_DraggingWire->SourceIsOutput ? m_HoveredPin->Name : m_DraggingWire->SourcePin;
+
+                            if (callbacks.OnConnect) {
+                                std::string reason;
+                                if (!callbacks.OnConnect(fromNode, fromPin, toNode, toPin, &reason)) {
+                                    m_LastRejectReason = !reason.empty() ? std::move(reason) : "Connection rejected";
+                                } else {
+                                    m_LastRejectReason.clear();
+                                }
+                            }
+                        }
+                    }
+                } else if (!m_HoveredNodeID && model.OpenCreateMenuOnWireDrop && !model.Catalog.empty()) {
+                    OpenCreatePopupAtGraphPos(
+                        ScreenToGraph(mousePos),
+                        NodeCanvasPendingLink{m_DraggingWire->SourceNodeID, m_DraggingWire->SourcePin, m_DraggingWire->SourceIsOutput});
+                }
+                m_DraggingWire.reset();
+            }
+        }
+
         // Active node drag
         if (m_PressedOnNode) {
             if (m_DragMoveStarted && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-                if (callbacks.OnMoveNodes) {
-                    callbacks.OnMoveNodes(m_DragInitialPositions);
-                }
-                if (callbacks.OnEndMove) {
-                    callbacks.OnEndMove(true);
-                }
+                if (callbacks.OnMoveNodes) callbacks.OnMoveNodes(m_DragInitialPositions);
+                if (callbacks.OnEndMove) callbacks.OnEndMove(true);
                 m_PressedOnNode = false;
                 m_DragMoveStarted = false;
                 m_DragInitialPositions.clear();
             } else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                if (m_DragMoveStarted && callbacks.OnEndMove) {
-                    callbacks.OnEndMove(false);
-                }
+                if (m_DragMoveStarted && callbacks.OnEndMove) callbacks.OnEndMove(false);
                 m_PressedOnNode = false;
                 m_DragMoveStarted = false;
                 m_DragInitialPositions.clear();
@@ -533,9 +886,7 @@ namespace {
                 const float distSq = deltaS.x * deltaS.x + deltaS.y * deltaS.y;
                 if (!m_DragMoveStarted && distSq > 1e-4f) {
                     m_DragMoveStarted = true;
-                    if (callbacks.OnBeginMove) {
-                        callbacks.OnBeginMove();
-                    }
+                    if (callbacks.OnBeginMove) callbacks.OnBeginMove();
                 }
                 if (m_DragMoveStarted && callbacks.OnMoveNodes) {
                     const float invZ = 1.0f / std::max(1e-4f, m_View.Zoom);
@@ -546,7 +897,6 @@ namespace {
                         updates.emplace_back(nid, std::array<float, 2>{initPos[0] + deltaG.x, initPos[1] + deltaG.y});
                     }
                     callbacks.OnMoveNodes(updates);
-                    // Update cached layout rects synchronously for visual precision
                     for (const auto& [nid, pos] : updates) {
                         for (auto& layout : m_Layouts) {
                             if (layout.ID == nid) {
@@ -578,9 +928,7 @@ namespace {
             if (m_BoxAdditive) {
                 nextSel = m_BoxBaseSelection;
                 for (uint64_t hit : boxHits) {
-                    if (std::find(nextSel.begin(), nextSel.end(), hit) == nextSel.end()) {
-                        nextSel.push_back(hit);
-                    }
+                    if (std::find(nextSel.begin(), nextSel.end(), hit) == nextSel.end()) nextSel.push_back(hit);
                 }
             } else {
                 nextSel = std::move(boxHits);
@@ -596,8 +944,8 @@ namespace {
             }
         }
 
-        // Keyboard Delete for selected nodes when canvas is hovered or focused and not typing text
-        if (!io.WantTextInput && !m_SelectedNodeIDs.empty() &&
+        // Keyboard Delete for selected nodes
+        if (!io.WantTextInput && !m_SelectedNodeIDs.empty() && !m_CreatePopupOpen &&
             (canvasHovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) &&
             ImGui::IsKeyPressed(ImGuiKey_Delete)) {
             if (callbacks.OnDeleteSelected) {
@@ -605,7 +953,7 @@ namespace {
             }
         }
 
-        // Draw layered scene strictly within canvas bounds using ImDrawList channels
+        // Render grid, wires, nodes, and interactive preview overlays
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         drawList->PushClipRect(m_CanvasMin, m_CanvasMax, true);
         drawList->ChannelsSplit(3);
@@ -615,7 +963,7 @@ namespace {
         DrawWires(drawList, model);
 
         drawList->ChannelsSetCurrent(1);
-        DrawNodes(drawList, model);
+        DrawNodes(drawList, model, callbacks);
 
         drawList->ChannelsSetCurrent(2);
         if (m_IsBoxSelecting) {
@@ -625,8 +973,40 @@ namespace {
             drawList->AddRect(bMin, bMax, IM_COL32(118, 184, 255, 220), 2.0f, 0, 1.4f);
         }
 
+        if (m_DraggingWire) {
+            ImVec2 endPos = mousePos;
+            ImU32 previewCol = m_DraggingWire->Color;
+            std::string hoverReason;
+            if (m_HoveredPin) {
+                const auto* targetPin = FindPinLayout(m_HoveredPin->NodeID, m_HoveredPin->IsOutput, m_HoveredPin->Name);
+                if (targetPin) {
+                    if (EvaluateWireCompatibility(*m_DraggingWire, *targetPin, callbacks, &hoverReason)) {
+                        endPos = targetPin->ScreenCenter;
+                    } else if (m_HoveredPin->NodeID != m_DraggingWire->SourceNodeID ||
+                               m_HoveredPin->IsOutput != m_DraggingWire->SourceIsOutput) {
+                        previewCol = IM_COL32(236, 84, 84, 255);
+                        endPos = targetPin->ScreenCenter;
+                    }
+                }
+            }
+            const ImVec2 p1 = m_DraggingWire->SourceIsOutput ? m_DraggingWire->StartScreenPos : endPos;
+            const ImVec2 p4 = m_DraggingWire->SourceIsOutput ? endPos : m_DraggingWire->StartScreenPos;
+            const float dx = std::max(45.0f * m_View.Zoom, std::abs(p4.x - p1.x) * 0.5f);
+            drawList->AddBezierCubic(p1, {p1.x + dx, p1.y}, {p4.x - dx, p4.y}, p4,
+                                     previewCol, std::clamp(2.5f * m_View.Zoom, 1.8f, 4.8f));
+            if (!hoverReason.empty()) {
+                ImGui::BeginTooltip();
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", hoverReason.c_str());
+                ImGui::EndTooltip();
+            }
+        }
+
         drawList->ChannelsMerge();
         drawList->PopClipRect();
+
+        // Render interactive inline pin widgets inside node cards cleanly on top
+        DrawInlinePinWidgets(callbacks);
+        DrawCreatePopup(model, callbacks);
 
         ImGui::EndChild();
     }
