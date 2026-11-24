@@ -17,7 +17,7 @@ bool MaterialGraphProgram::BuildLayout(const MaterialHLSLSource& graph, const RH
                                      MaterialBindingPlan& outPlan, std::string& outKey, MaterialGraphDiagnostic* error) {
     using namespace RHI;
     if(error)*error={};
-    auto fail=[&](std::string message) {if(error)*error={"MG_LAYOUT",std::move(message),{},0,{}};return false;};
+    auto fail=[&](std::string message) {if(error)*error={"MG_LAYOUT",std::move(message),{},0,{},"Layout"};return false;};
     std::string engineLayoutDiagnostic;
     if (!ValidateMaterialSurfaceEngineBuffers(reflection, engineLayoutDiagnostic)) return fail(engineLayoutDiagnostic);
     const auto stages=RHIShaderCompiler::StageToNRI(reflection.Stage)|reflection.AdditionalStages;

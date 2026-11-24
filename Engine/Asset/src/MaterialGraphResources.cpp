@@ -101,6 +101,7 @@ bool MaterialGraphResources::Resolve(const MaterialGraphDocument& document,const
     uint64_t activeNode=0;std::string activePath;
     auto locate=[&](MaterialGraphDiagnostic& diagnostic) {
         diagnostic.NodeID=activeNode;diagnostic.Source=document.Source;
+        if (diagnostic.Stage.empty()) diagnostic.Stage = "Resources";
         for(const auto& node:document.Nodes)if(node.ID==activeNode)diagnostic.Source=node.Source;
         diagnostic.Message="Texture '"+activePath+"': "+diagnostic.Message;
     };

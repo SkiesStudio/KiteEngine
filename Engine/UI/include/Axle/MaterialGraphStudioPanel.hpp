@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Axle/MaterialGraphCompileQueue.hpp>
 #include <Axle/MaterialGraphProgram.hpp>
 #include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/MaterialGraphSession.hpp>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +19,8 @@ namespace Axle {
 
     struct MaterialGraphStudioDiagnostic {
         std::string Severity = "Error"; // Error or Warning
+        std::string Stage;              // Validation, Lowering, Route, ShaderCompile:*, Resources, Layout, NativePipeline
+        uint64_t Revision = 0;          // Studio working revision associated with this diagnostic
         std::string Code;
         std::string Message;
         uint64_t NodeID = 0;
@@ -29,7 +33,12 @@ namespace Axle {
     public:
         MaterialGraphStudioPanel();
         explicit MaterialGraphStudioPanel(MaterialNodeRegistry registry);
+        ~MaterialGraphStudioPanel();
 
+        MaterialGraphStudioPanel(const MaterialGraphStudioPanel&) = delete;
+        MaterialGraphStudioPanel& operator=(const MaterialGraphStudioPanel&) = delete;
+
+        void Shutdown();
         void OnImGuiRender(bool* p_open = nullptr);
 
         void SetOpen(bool open) { m_IsOpen = open; }
@@ -45,8 +54,32 @@ namespace Axle {
         bool IsDirty() const noexcept { return m_Session.IsDirty(); }
         const std::optional<std::filesystem::path>& GetCurrentPath() const noexcept { return m_Session.FilePath(); }
 
-        // Validates and compiles the working graph (CPU DXIL target by default) without requiring GPU init.
+        // Validates and compiles the working graph synchronously (CPU DXIL target by default).
         bool Apply(RHI::RHIShaderFormat format = RHI::RHIShaderFormat::DXIL);
+
+        // Asynchronous background snapshot compilation controls & telemetry.
+        void SetCompileTarget(MaterialGraphTarget target);
+        void UseActiveDeviceTarget();
+        const MaterialGraphTarget& CompileTarget() const noexcept { return m_Target; }
+        void SetCompilerBackend(MaterialGraphCompilerBackend backend);
+        MaterialGraphCompilerBackend CompilerBackend() const noexcept { return m_Target.Compiler; }
+        void SetAutoCompile(bool enabled) { m_AutoCompile = enabled; }
+        bool AutoCompile() const noexcept { return m_AutoCompile; }
+        void SetHLSLRegistry(MaterialHLSLRegistry registry);
+
+        uint64_t RequestAsyncCompile(bool force = false);
+        bool PollAsyncCompile();
+        void FlushAsyncCompile();
+        void StampPreviewCompletionToken(RHI::RHICompletionToken token);
+        void PruneRetiredGenerations();
+
+        bool IsCompiling() const noexcept { return m_IsCompiling; }
+        uint64_t PendingCompileRevision() const noexcept { return m_PendingCompileRevision; }
+        uint64_t ActivePreviewRevision() const noexcept { return m_ActivePreviewRevision; }
+        std::optional<uint64_t> LastFailedRevision() const noexcept { return m_LastFailedRevision; }
+        uint64_t DiscardedStaleCount() const noexcept { return m_DiscardedStaleCount + m_CompileQueue.DiscardedStaleCount(); }
+        size_t PendingRetirementCount() const noexcept { return m_DeferredRetirements.size(); }
+        const std::shared_ptr<const MaterialGraphReadyGeneration>& ActivePreviewGeneration() const noexcept { return m_ActivePreviewGeneration; }
 
         MaterialGraphSession& Session() noexcept { return m_Session; }
         const MaterialGraphSession& Session() const noexcept { return m_Session; }
@@ -67,8 +100,24 @@ namespace Axle {
         void SetOnAppliedCallback(std::function<void(const CompiledMaterialGraphProgram&)> cb) { m_OnApplied = std::move(cb); }
 
     private:
+        struct DeferredPreviewRetirement {
+            RHI::RHICompletionToken Token;
+            std::shared_ptr<const MaterialGraphReadyGeneration> Generation;
+        };
+
         void RebuildCatalog();
         void RefreshValidationIfNeeded();
+        MaterialGraphTarget EffectiveTarget() const;
+        uint64_t CurrentDeviceEpoch() const;
+        bool IsGenerationCompatible(const MaterialGraphReadyGeneration& generation,
+                                    const MaterialGraphTarget& target,
+                                    uint64_t deviceEpoch) const;
+        void RetireActivePreviewGeneration();
+        void CancelAsyncAndResetPreview(bool clearDiagnostics = true);
+        void PopulateWarningsFromCompiled(const CompiledMaterialGraphProgram& program,
+                                          const MaterialGraphResourceSet* resources,
+                                          uint64_t revision);
+        static std::string ClassifyStage(const MaterialGraphDiagnostic& diagnostic);
         NodeCanvasModel BuildCanvasModel() const;
         NodeCanvasCallbacks BuildCanvasCallbacks();
 
@@ -87,18 +136,39 @@ namespace Axle {
                                    std::array<float, 2> graphPos);
 
         MaterialGraphSession m_Session;
+        MaterialHLSLRegistry m_HLSLRegistry = MaterialHLSLRegistry::Builtins();
         NodeCanvasWidget m_Canvas;
         MaterialInspectorControls m_TextureControls;
 
         bool m_IsOpen = false;
         bool m_HasValidationRun = false;
         uint64_t m_LastValidatedRevision = UINT64_MAX;
+        std::optional<uint64_t> m_PinnedDiagnosticRevision;
         std::vector<NodeCanvasCreateEntry> m_Catalog;
         std::vector<MaterialGraphInstance> m_PreviewInstances;
         std::vector<MaterialGraphStudioDiagnostic> m_Diagnostics;
         std::optional<CompiledMaterialGraphProgram> m_LastProgram;
         std::string m_StatusBanner;
         bool m_StatusIsError = false;
+        std::string m_FocusedDiagnosticField;
+
+        // Async compile & RHI generation management
+        MaterialGraphCompileQueue m_CompileQueue;
+        MaterialGraphTarget m_Target{};
+        bool m_FollowDeviceTarget = true;
+        bool m_AutoCompile = true;
+        bool m_IsCompiling = false;
+        uint64_t m_PendingJobID = 0;
+        uint64_t m_PendingCompileRevision = 0;
+        uint64_t m_ActivePreviewRevision = 0;
+        std::optional<uint64_t> m_LastFailedRevision;
+        uint64_t m_DiscardedStaleCount = 0;
+        uint64_t m_LastQueuedDeviceEpoch = 0;
+        std::string m_LastQueuedSemanticFingerprint;
+        MaterialGraphTarget m_LastQueuedTarget{};
+        std::shared_ptr<const MaterialGraphReadyGeneration> m_ActivePreviewGeneration;
+        RHI::RHICompletionToken m_LastPreviewToken{};
+        std::vector<DeferredPreviewRetirement> m_DeferredRetirements;
 
         // Blackboard add/rename UI buffers
         char m_NewParamName[128] = "ScalarParam";

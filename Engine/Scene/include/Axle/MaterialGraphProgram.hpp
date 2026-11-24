@@ -47,6 +47,7 @@ namespace Axle {
                                 MaterialBindingPlan& plan, std::string& key, MaterialGraphDiagnostic* error = nullptr);
     private:
         friend class MaterialGraphRuntime;
+        friend class MaterialGraphCompileQueue;
         static bool Prepare(const MaterialGraphDocument&, RHI::RHIShaderFormat, CompiledMaterialGraphProgram&,
                             MaterialGraphDiagnostic*, const MaterialNodeRegistry&, const MaterialHLSLRegistry&,
                             MaterialGraphCompilerBackend, RHI::RHIType);

@@ -26,6 +26,7 @@ namespace Axle {
         AssetSourceLocation Source;
         uint64_t NodeID = 0;
         std::string Field;
+        std::string Stage;
     };
 
     struct MaterialGraphParameter {

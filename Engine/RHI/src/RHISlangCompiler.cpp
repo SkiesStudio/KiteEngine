@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #if AXLE_ENABLE_SLANG
@@ -22,6 +23,7 @@
 
 namespace Axle::RHI {
 struct RHISlangCompiler::Impl {
+    std::mutex Mutex;
     std::filesystem::path Library;
     std::string Error, Tag;
 #if AXLE_ENABLE_SLANG
@@ -29,6 +31,37 @@ struct RHISlangCompiler::Impl {
     Slang::ComPtr<slang::IGlobalSession> Global;
     ~Impl() {Global.setNull();if(Module)FreeLibrary(Module);}
 #endif
+    bool IsAvailableLocked(std::string* error) {
+        if(error)error->clear();
+#if AXLE_ENABLE_SLANG
+        if(Global)return true;
+        auto fail=[&](std::string message){Error=std::move(message);if(error)*error=Error;return false;};
+        std::error_code ec;
+        if(!std::filesystem::is_regular_file(Library,ec))return fail("Optional Slang compiler DLL is missing: "+PathToUtf8(Library));
+        const auto configured=PathFromUtf8(AXLE_SLANG_LIBRARY);
+        if(!std::filesystem::equivalent(Library,configured,ec) || ec)
+            return fail("The Slang evaluation adapter requires its configured SDK; configure AXLE_SLANG_SDK_ROOT to change it");
+        if(const auto existing=GetModuleHandleW(L"slang-compiler.dll");existing && !Module) {
+            wchar_t path[32768]{};
+            if(!GetModuleFileNameW(existing,path,32768) || !std::filesystem::equivalent(std::filesystem::path(path),configured,ec) || ec)
+                return fail("A different Slang SDK is already loaded in this process");
+        }
+        if(!Module)Module=LoadLibraryExW(Library.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if(!Module)return fail("Cannot load optional Slang compiler DLL (Win32 "+std::to_string(GetLastError())+")");
+        using CreateGlobalSession2 = SlangResult (*)(const SlangGlobalSessionDesc*,slang::IGlobalSession**);
+        const auto create=reinterpret_cast<CreateGlobalSession2>(GetProcAddress(Module,"slang_createGlobalSession2"));
+        if(!create)return fail("Slang SDK does not export the required compilation API");
+        SlangGlobalSessionDesc description{};
+        if(SLANG_FAILED(create(&description,Global.writeRef())))return fail("Slang global session initialization failed");
+        Global->setDownstreamCompilerPath(SLANG_PASS_THROUGH_DXC,AXLE_SLANG_DXC_DIRECTORY);
+        Tag=Global->getBuildTagString();
+        if(Tag!=SLANG_TAG_VERSION) {Global.setNull();return fail("Slang SDK headers and compiler DLL build tags differ");}
+        Error.clear();return true;
+#else
+        if(error)*error="Optional Slang backend was not built (AXLE_ENABLE_SLANG=OFF)";
+        return false;
+#endif
+    }
 };
 RHISlangCompiler::RHISlangCompiler(std::filesystem::path library):m_Impl(std::make_unique<Impl>()) {
     m_Impl->Library=library.empty()?PathFromUtf8(AXLE_SLANG_LIBRARY):std::move(library);
@@ -37,38 +70,12 @@ RHISlangCompiler::~RHISlangCompiler()=default;
 RHISlangCompiler& RHISlangCompiler::Get(){static RHISlangCompiler compiler;return compiler;}
 bool RHISlangCompiler::IsEnabled(){return AXLE_ENABLE_SLANG!=0;}
 bool RHISlangCompiler::IsAvailable(std::string* error) {
-    if(error)error->clear();
-#if AXLE_ENABLE_SLANG
-    if(m_Impl->Global)return true;
-    auto fail=[&](std::string message){m_Impl->Error=std::move(message);if(error)*error=m_Impl->Error;return false;};
-    std::error_code ec;
-    if(!std::filesystem::is_regular_file(m_Impl->Library,ec))return fail("Optional Slang compiler DLL is missing: "+PathToUtf8(m_Impl->Library));
-    const auto configured=PathFromUtf8(AXLE_SLANG_LIBRARY);
-    if(!std::filesystem::equivalent(m_Impl->Library,configured,ec) || ec)
-        return fail("The Slang evaluation adapter requires its configured SDK; configure AXLE_SLANG_SDK_ROOT to change it");
-    if(const auto existing=GetModuleHandleW(L"slang-compiler.dll");existing && !m_Impl->Module) {
-        wchar_t path[32768]{};
-        if(!GetModuleFileNameW(existing,path,32768) || !std::filesystem::equivalent(std::filesystem::path(path),configured,ec) || ec)
-            return fail("A different Slang SDK is already loaded in this process");
-    }
-    if(!m_Impl->Module)m_Impl->Module=LoadLibraryExW(m_Impl->Library.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if(!m_Impl->Module)return fail("Cannot load optional Slang compiler DLL (Win32 "+std::to_string(GetLastError())+")");
-    using CreateGlobalSession2 = SlangResult (*)(const SlangGlobalSessionDesc*,slang::IGlobalSession**);
-    const auto create=reinterpret_cast<CreateGlobalSession2>(GetProcAddress(m_Impl->Module,"slang_createGlobalSession2"));
-    if(!create)return fail("Slang SDK does not export the required compilation API");
-    SlangGlobalSessionDesc description{};
-    if(SLANG_FAILED(create(&description,m_Impl->Global.writeRef())))return fail("Slang global session initialization failed");
-    m_Impl->Global->setDownstreamCompilerPath(SLANG_PASS_THROUGH_DXC,AXLE_SLANG_DXC_DIRECTORY);
-    m_Impl->Tag=m_Impl->Global->getBuildTagString();
-    if(m_Impl->Tag!=SLANG_TAG_VERSION) {m_Impl->Global.setNull();return fail("Slang SDK headers and compiler DLL build tags differ");}
-    m_Impl->Error.clear();return true;
-#else
-    if(error)*error="Optional Slang backend was not built (AXLE_ENABLE_SLANG=OFF)";
-    return false;
-#endif
+    std::scoped_lock lock(m_Impl->Mutex);
+    return m_Impl->IsAvailableLocked(error);
 }
 std::string RHISlangCompiler::Identity() {
-    if(!IsAvailable())return "Slang:unavailable";
+    std::scoped_lock lock(m_Impl->Mutex);
+    if(!m_Impl->IsAvailableLocked(nullptr))return "Slang:unavailable";
     return "SlangGraph:1:"+m_Impl->Tag+":"+PathToUtf8(m_Impl->Library)+":SM6_0:column:dx-layout:s128:SPV1_3";
 }
 
@@ -249,7 +256,8 @@ RHIShaderCompileResult RHISlangCompiler::Compile(const RHIShaderCompileDesc& des
        description.HLSLVersion!="2021" || !description.EnableVulkanDXLayout || description.VulkanTargetEnv!="vulkan1.3" || description.GenerateDebugInfo) {
         result.ErrorMessage="Unsupported options for the optional Slang graph profile";return result;
     }
-    if(!IsAvailable(&result.ErrorMessage))return result;
+    std::scoped_lock lock(m_Impl->Mutex);
+    if(!m_Impl->IsAvailableLocked(&result.ErrorMessage))return result;
 #if AXLE_ENABLE_SLANG
     try {
         std::vector<const char*> arguments{"-target",description.Format==RHIShaderFormat::SPIRV?"spirv":"dxil","-profile","sm_6_0",

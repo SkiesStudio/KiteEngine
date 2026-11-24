@@ -3,6 +3,7 @@
 #include <Axle/MaterialGraphHLSL.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/PlatformUtils.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -99,6 +100,14 @@ namespace {
         dst[n] = '\0';
     }
 
+    const char* TargetFormatLabel(RHI::RHIShaderFormat format) {
+        switch (format) {
+            case RHI::RHIShaderFormat::SPIRV: return "SPIR-V";
+            case RHI::RHIShaderFormat::DXBC: return "DXBC";
+            default: return "DXIL";
+        }
+    }
+
 }
 
     MaterialGraphStudioPanel::MaterialGraphStudioPanel()
@@ -107,8 +116,329 @@ namespace {
 
     MaterialGraphStudioPanel::MaterialGraphStudioPanel(MaterialNodeRegistry registry)
         : m_Session(std::move(registry)) {
+        m_Target = EffectiveTarget();
         RebuildCatalog();
         RefreshValidationIfNeeded();
+    }
+
+    MaterialGraphStudioPanel::~MaterialGraphStudioPanel() {
+        Shutdown();
+    }
+
+    void MaterialGraphStudioPanel::Shutdown() {
+        m_CompileQueue.Shutdown();
+        m_IsCompiling = false;
+        m_PendingJobID = 0;
+        m_PendingCompileRevision = 0;
+        m_ActivePreviewGeneration.reset();
+        m_ActivePreviewRevision = 0;
+        if (!m_DeferredRetirements.empty()) {
+            if (RHI::RHIDevice::Get().IsNativeReady() && RHI::RHIDevice::Get().IsOwnerThread()) {
+                RHI::RHIDevice::Get().WaitIdle();
+            }
+            m_DeferredRetirements.clear();
+        }
+    }
+
+    std::string MaterialGraphStudioPanel::ClassifyStage(const MaterialGraphDiagnostic& diagnostic) {
+        if (!diagnostic.Stage.empty()) return diagnostic.Stage;
+        const std::string_view code = diagnostic.Code;
+        if (code == "MG_OPENGL_UNSUPPORTED" || code == "MG_SHADER_FORMAT" ||
+            code == "MG_SHADER_COMPILER" || code == "MG_COMPILER_UNAVAILABLE" ||
+            code == "MG_DXC_INIT" || code == "MG_RELOAD_DEVICE" || code == "MG_RELOAD_IDENTITY") {
+            return "Route";
+        }
+        if (code.rfind("MG_HLSL", 0) == 0) return "Lowering";
+        if (code.rfind("MG_TEXTURE", 0) == 0 || code.rfind("MG_RESOURCE", 0) == 0 || code == "MG_SAMPLER_GPU") {
+            return "Resources";
+        }
+        if (code == "MG_LAYOUT" || code == "MG_RELOAD_LAYOUT") return "Layout";
+        if (code == "MG_RELOAD_PIPELINE") return "NativePipeline";
+        if (code.rfind("MG_DXC_", 0) == 0 || code.rfind("MG_SLANG_", 0) == 0) return "ShaderCompile";
+        return "Validation";
+    }
+
+    uint64_t MaterialGraphStudioPanel::CurrentDeviceEpoch() const {
+        const auto& device = RHI::RHIDevice::Get();
+        return device.IsNativeReady() ? device.GetEpoch() : 0;
+    }
+
+    MaterialGraphTarget MaterialGraphStudioPanel::EffectiveTarget() const {
+        MaterialGraphTarget target = m_Target;
+        if (!m_FollowDeviceTarget) {
+            return target;
+        }
+        const auto& device = RHI::RHIDevice::Get();
+        if (device.IsNativeReady()) {
+            target.Backend = device.GetBackend();
+            if (target.Backend == RHI::RHIType::Vulkan) {
+                target.Native = true;
+                target.Format = RHI::RHIShaderFormat::SPIRV;
+            } else if (target.Backend == RHI::RHIType::Direct3D12) {
+                target.Native = true;
+                target.Format = RHI::RHIShaderFormat::DXIL;
+            } else {
+                target.Native = false;
+            }
+        } else {
+            target.Native = false;
+            target.Backend = RHI::RHIType::None;
+        }
+        return target;
+    }
+
+    bool MaterialGraphStudioPanel::IsGenerationCompatible(const MaterialGraphReadyGeneration& generation,
+                                                          const MaterialGraphTarget& target,
+                                                          uint64_t deviceEpoch) const {
+        if (generation.Target.Format != target.Format) {
+            return false;
+        }
+        if (target.Native) {
+            return generation.Target.Native && generation.Native &&
+                   generation.DeviceEpoch == deviceEpoch &&
+                   generation.Target.Backend == target.Backend;
+        }
+        return true;
+    }
+
+    void MaterialGraphStudioPanel::StampPreviewCompletionToken(RHI::RHICompletionToken token) {
+        if (token.Epoch == 0 && token.Value == 0) return;
+        if (token.Epoch != m_LastPreviewToken.Epoch || token.Value > m_LastPreviewToken.Value) {
+            m_LastPreviewToken = token;
+        }
+    }
+
+    void MaterialGraphStudioPanel::PruneRetiredGenerations() {
+        if (m_DeferredRetirements.empty()) return;
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.IsNativeReady()) {
+            m_DeferredRetirements.clear();
+            return;
+        }
+        device.PollCompletedSubmissions();
+        const uint64_t currentEpoch = device.GetEpoch();
+        m_DeferredRetirements.erase(
+            std::remove_if(m_DeferredRetirements.begin(), m_DeferredRetirements.end(),
+                [&](const DeferredPreviewRetirement& entry) {
+                    if (!entry.Generation || !entry.Generation->Native) return true;
+                    if (entry.Generation->DeviceEpoch != currentEpoch) return true;
+                    return device.IsCompleted(entry.Token);
+                }),
+            m_DeferredRetirements.end());
+    }
+
+    void MaterialGraphStudioPanel::RetireActivePreviewGeneration() {
+        if (!m_ActivePreviewGeneration) return;
+        auto& device = RHI::RHIDevice::Get();
+        if (device.IsNativeReady() && m_ActivePreviewGeneration->Native) {
+            RHI::RHICompletionToken token{m_ActivePreviewGeneration->DeviceEpoch, 0};
+            if (m_LastPreviewToken.Epoch == token.Epoch && m_LastPreviewToken.Value > token.Value) {
+                token = m_LastPreviewToken;
+            }
+            const auto latest = device.GetLastSubmittedToken();
+            if (latest.Epoch == token.Epoch && latest.Value > token.Value) {
+                token = latest;
+            }
+            m_DeferredRetirements.push_back({token, std::move(m_ActivePreviewGeneration)});
+        }
+        m_ActivePreviewGeneration.reset();
+        m_ActivePreviewRevision = 0;
+        PruneRetiredGenerations();
+    }
+
+    void MaterialGraphStudioPanel::CancelAsyncAndResetPreview(bool clearDiagnostics) {
+        if (m_IsCompiling || m_PendingJobID != 0 || m_CompileQueue.HasPendingWork()) {
+            if (m_IsCompiling || m_PendingJobID != 0) {
+                ++m_DiscardedStaleCount;
+            }
+            m_CompileQueue.CancelAll();
+        }
+        m_IsCompiling = false;
+        m_PendingJobID = 0;
+        m_PendingCompileRevision = 0;
+        m_LastQueuedSemanticFingerprint.clear();
+        m_LastQueuedTarget = {};
+        m_LastQueuedDeviceEpoch = 0;
+        m_PinnedDiagnosticRevision.reset();
+        m_LastFailedRevision.reset();
+        m_FocusedDiagnosticField.clear();
+        RetireActivePreviewGeneration();
+        m_LastProgram.reset();
+        if (clearDiagnostics) {
+            m_Diagnostics.clear();
+        }
+    }
+
+    void MaterialGraphStudioPanel::PopulateWarningsFromCompiled(const CompiledMaterialGraphProgram& program,
+                                                              const MaterialGraphResourceSet* resources,
+                                                              uint64_t revision) {
+        for (const auto& w : program.Graph.Warnings) {
+            m_Diagnostics.push_back({"Warning", ClassifyStage(w), revision, w.Code, w.Message, w.NodeID, w.Field});
+        }
+        if (resources) {
+            for (const auto& w : resources->Warnings) {
+                m_Diagnostics.push_back({"Warning", ClassifyStage(w), revision, w.Code, w.Message, w.NodeID, w.Field});
+            }
+        }
+    }
+
+    void MaterialGraphStudioPanel::SetCompileTarget(MaterialGraphTarget target) {
+        m_FollowDeviceTarget = false;
+        if (m_Target == target) return;
+        m_Target = target;
+        const uint64_t epoch = CurrentDeviceEpoch();
+        if (m_ActivePreviewGeneration && !IsGenerationCompatible(*m_ActivePreviewGeneration, m_Target, epoch)) {
+            RetireActivePreviewGeneration();
+            m_LastProgram.reset();
+        }
+        RequestAsyncCompile(true);
+    }
+
+    void MaterialGraphStudioPanel::UseActiveDeviceTarget() {
+        m_FollowDeviceTarget = true;
+        const auto target = EffectiveTarget();
+        const uint64_t epoch = CurrentDeviceEpoch();
+        if (m_ActivePreviewGeneration && !IsGenerationCompatible(*m_ActivePreviewGeneration, target, epoch)) {
+            RetireActivePreviewGeneration();
+            m_LastProgram.reset();
+        }
+        RequestAsyncCompile(true);
+    }
+
+    void MaterialGraphStudioPanel::SetCompilerBackend(MaterialGraphCompilerBackend backend) {
+        if (m_Target.Compiler == backend) return;
+        m_Target.Compiler = backend;
+        RequestAsyncCompile(true);
+    }
+
+    void MaterialGraphStudioPanel::SetHLSLRegistry(MaterialHLSLRegistry registry) {
+        m_HLSLRegistry = std::move(registry);
+        m_LastQueuedSemanticFingerprint.clear();
+        if (m_IsOpen && m_AutoCompile) {
+            RequestAsyncCompile(true);
+        }
+    }
+
+    uint64_t MaterialGraphStudioPanel::RequestAsyncCompile(bool force) {
+        const auto target = EffectiveTarget();
+        const uint64_t epoch = CurrentDeviceEpoch();
+        const uint64_t rev = m_Session.WorkingRevision();
+        const std::string semantic = MaterialGraphCompileQueue::ComputeSemanticFingerprint(m_Session.Document());
+
+        if (!force && m_LastQueuedSemanticFingerprint == semantic &&
+            m_LastQueuedTarget == target && m_LastQueuedDeviceEpoch == epoch) {
+            return m_PendingJobID;
+        }
+
+        if (m_IsCompiling && m_PendingJobID != 0) {
+            ++m_DiscardedStaleCount;
+        }
+
+        MaterialGraphCompileRequest request;
+        request.WorkingRevision = rev;
+        request.DeviceEpoch = epoch;
+        request.Target = target;
+        request.Document = m_Session.Document();
+        request.NodeRegistry = m_Session.Registry();
+        request.HLSLRegistry = m_HLSLRegistry;
+        request.ResolveResources = true;
+
+        m_PendingJobID = m_CompileQueue.Enqueue(std::move(request));
+        m_PendingCompileRevision = rev;
+        m_IsCompiling = (m_PendingJobID != 0);
+        m_LastQueuedSemanticFingerprint = semantic;
+        m_LastQueuedTarget = target;
+        m_LastQueuedDeviceEpoch = epoch;
+        m_HasValidationRun = true;
+        m_LastValidatedRevision = rev;
+        return m_PendingJobID;
+    }
+
+    bool MaterialGraphStudioPanel::PollAsyncCompile() {
+        PruneRetiredGenerations();
+
+        const auto target = EffectiveTarget();
+        const uint64_t epoch = CurrentDeviceEpoch();
+        if (m_ActivePreviewGeneration && !IsGenerationCompatible(*m_ActivePreviewGeneration, target, epoch)) {
+            RetireActivePreviewGeneration();
+            m_LastProgram.reset();
+            if (m_AutoCompile) {
+                RequestAsyncCompile(true);
+            }
+        }
+
+        std::vector<MaterialGraphCompileResult> results;
+        if (!m_CompileQueue.PollCompleted(results)) {
+            return false;
+        }
+
+        bool processed = false;
+        for (const auto& res : results) {
+            const bool stale =
+                res.JobID != m_PendingJobID ||
+                res.WorkingRevision != m_Session.WorkingRevision() ||
+                res.DocumentIdentity != m_Session.Document().Identity ||
+                res.Target != target ||
+                res.DeviceEpoch != epoch;
+            if (stale) {
+                ++m_DiscardedStaleCount;
+                continue;
+            }
+
+            m_IsCompiling = false;
+            m_PendingJobID = 0;
+            m_PendingCompileRevision = 0;
+            processed = true;
+
+            if (m_PinnedDiagnosticRevision && *m_PinnedDiagnosticRevision == res.WorkingRevision) {
+                continue;
+            }
+
+            if (!res.Success) {
+                m_LastFailedRevision = res.WorkingRevision;
+                m_Diagnostics.clear();
+                const std::string stage = ClassifyStage(res.Error);
+                m_Diagnostics.push_back({"Error", stage, res.WorkingRevision, res.Error.Code,
+                                         res.Error.Message, res.Error.NodeID, res.Error.Field});
+                m_StatusBanner = "[" + stage + " rev " + std::to_string(res.WorkingRevision) + "] " +
+                                 res.Error.Code + ": " + res.Error.Message;
+                m_StatusIsError = true;
+                continue;
+            }
+
+            std::shared_ptr<const MaterialGraphReadyGeneration> nextGen;
+            MaterialGraphDiagnostic finErr;
+            if (!MaterialGraphCompileQueue::FinalizeGeneration(
+                    m_Session.Document(), res, m_ActivePreviewGeneration.get(), nextGen, &finErr)) {
+                m_LastFailedRevision = res.WorkingRevision;
+                m_Diagnostics.clear();
+                const std::string stage = ClassifyStage(finErr);
+                m_Diagnostics.push_back({"Error", stage, res.WorkingRevision, finErr.Code,
+                                         finErr.Message, finErr.NodeID, finErr.Field});
+                m_StatusBanner = "[" + stage + " rev " + std::to_string(res.WorkingRevision) + "] " +
+                                 finErr.Code + ": " + finErr.Message;
+                m_StatusIsError = true;
+                continue;
+            }
+
+            RetireActivePreviewGeneration();
+            m_ActivePreviewGeneration = std::move(nextGen);
+            m_ActivePreviewRevision = res.WorkingRevision;
+            m_LastFailedRevision.reset();
+            m_LastProgram = res.Program;
+            m_HasValidationRun = true;
+            m_LastValidatedRevision = res.WorkingRevision;
+            m_Diagnostics.clear();
+            PopulateWarningsFromCompiled(res.Program, &res.Resources, res.WorkingRevision);
+            m_StatusBanner = "Preview ready (rev " + std::to_string(res.WorkingRevision) + ")";
+            m_StatusIsError = false;
+        }
+        return processed;
+    }
+
+    void MaterialGraphStudioPanel::FlushAsyncCompile() {
+        m_CompileQueue.WaitForIdle();
+        PollAsyncCompile();
     }
 
     void MaterialGraphStudioPanel::RebuildCatalog() {
@@ -147,9 +477,9 @@ namespace {
     }
 
     void MaterialGraphStudioPanel::NewDocument(const std::string& name) {
+        CancelAsyncAndResetPreview(true);
         m_Session.NewDocument(name);
         m_Canvas.SetSelection({});
-        m_LastProgram.reset();
         m_HasValidationRun = false;
         m_LastValidatedRevision = UINT64_MAX;
         m_StatusBanner = "Created new Material Graph";
@@ -160,16 +490,17 @@ namespace {
     }
 
     bool MaterialGraphStudioPanel::OpenDocument(const std::filesystem::path& path, std::string* outError) {
+        CancelAsyncAndResetPreview(true);
         MaterialGraphDiagnostic diag;
         if (!m_Session.OpenDocument(path, &diag)) {
             m_StatusBanner = diag.Code + ": " + diag.Message;
             m_StatusIsError = true;
-            m_Diagnostics = {{"Error", diag.Code, diag.Message, diag.NodeID, diag.Field}};
+            m_Diagnostics = {{"Error", ClassifyStage(diag), m_Session.WorkingRevision(),
+                              diag.Code, diag.Message, diag.NodeID, diag.Field}};
             if (outError) *outError = m_StatusBanner;
             return false;
         }
         m_Canvas.SetSelection({});
-        m_LastProgram.reset();
         m_HasValidationRun = false;
         m_LastValidatedRevision = UINT64_MAX;
         m_StatusBanner = "Opened " + PathToUtf8(path.filename());
@@ -178,6 +509,9 @@ namespace {
         RefreshValidationIfNeeded();
         if (!m_Session.Document().Nodes.empty()) {
             m_Canvas.FrameAll(BuildCanvasModel());
+        }
+        if (m_IsOpen && m_AutoCompile) {
+            RequestAsyncCompile(true);
         }
         return true;
     }
@@ -211,6 +545,7 @@ namespace {
     }
 
     bool MaterialGraphStudioPanel::DiscardChanges(std::string* outError) {
+        CancelAsyncAndResetPreview(true);
         MaterialGraphDiagnostic diag;
         if (!m_Session.DiscardChanges(&diag)) {
             if (outError) *outError = diag.Message;
@@ -223,6 +558,9 @@ namespace {
         m_StatusIsError = false;
         RebuildCatalog();
         RefreshValidationIfNeeded();
+        if (m_IsOpen && m_AutoCompile) {
+            RequestAsyncCompile(true);
+        }
         return true;
     }
 
@@ -232,46 +570,163 @@ namespace {
 
     void MaterialGraphStudioPanel::RefreshValidationIfNeeded() {
         const uint64_t rev = m_Session.WorkingRevision();
-        if (m_HasValidationRun && rev == m_LastValidatedRevision) return;
+        const auto target = EffectiveTarget();
+        const uint64_t epoch = CurrentDeviceEpoch();
+        const bool needsOpenAutoCompile = m_IsOpen && m_AutoCompile && m_LastQueuedSemanticFingerprint.empty();
+
+        if (!needsOpenAutoCompile && m_HasValidationRun && rev == m_LastValidatedRevision &&
+            target == m_LastQueuedTarget && epoch == m_LastQueuedDeviceEpoch) {
+            return;
+        }
+
+        if (m_PinnedDiagnosticRevision && *m_PinnedDiagnosticRevision != rev) {
+            m_PinnedDiagnosticRevision.reset();
+        }
+        if (m_PinnedDiagnosticRevision && *m_PinnedDiagnosticRevision == rev) {
+            return;
+        }
+
+        const std::string semantic = MaterialGraphCompileQueue::ComputeSemanticFingerprint(m_Session.Document());
+        const bool semanticOrTargetChanged =
+            semantic != m_LastQueuedSemanticFingerprint ||
+            target != m_LastQueuedTarget ||
+            epoch != m_LastQueuedDeviceEpoch;
+
         m_HasValidationRun = true;
         m_LastValidatedRevision = rev;
+
+        if (!semanticOrTargetChanged && m_HasValidationRun) {
+            // Layout-only change (e.g., node drag): keep current preview/diagnostics without triggering recompile.
+            return;
+        }
+
+        m_FocusedDiagnosticField.clear();
         m_Diagnostics.clear();
 
         MaterialGraphIR ir;
         MaterialGraphDiagnostic diag;
         if (!m_Session.Validate(ir, &diag)) {
-            m_Diagnostics.push_back({"Error", diag.Code, diag.Message, diag.NodeID, diag.Field});
+            if (m_IsCompiling || m_PendingJobID != 0) {
+                ++m_DiscardedStaleCount;
+                m_CompileQueue.CancelAll();
+                m_IsCompiling = false;
+                m_PendingJobID = 0;
+                m_PendingCompileRevision = 0;
+            }
+            m_LastQueuedSemanticFingerprint = semantic;
+            m_LastQueuedTarget = target;
+            m_LastQueuedDeviceEpoch = epoch;
+            m_LastFailedRevision = rev;
+            m_Diagnostics.push_back({"Error", ClassifyStage(diag), rev, diag.Code, diag.Message, diag.NodeID, diag.Field});
             return;
         }
 
         MaterialHLSLSource hlsl;
-        if (!MaterialGraphHLSL::Lower(m_Session.Document(), hlsl, &diag, m_Session.Registry())) {
-            m_Diagnostics.push_back({"Error", diag.Code, diag.Message, diag.NodeID, diag.Field});
+        if (!MaterialGraphHLSL::Lower(m_Session.Document(), hlsl, &diag, m_Session.Registry(), m_HLSLRegistry)) {
+            if (m_IsCompiling || m_PendingJobID != 0) {
+                ++m_DiscardedStaleCount;
+                m_CompileQueue.CancelAll();
+                m_IsCompiling = false;
+                m_PendingJobID = 0;
+                m_PendingCompileRevision = 0;
+            }
+            m_LastQueuedSemanticFingerprint = semantic;
+            m_LastQueuedTarget = target;
+            m_LastQueuedDeviceEpoch = epoch;
+            m_LastFailedRevision = rev;
+            m_Diagnostics.push_back({"Error", ClassifyStage(diag), rev, diag.Code, diag.Message, diag.NodeID, diag.Field});
             return;
         }
         for (const auto& w : hlsl.Warnings) {
-            m_Diagnostics.push_back({"Warning", w.Code, w.Message, w.NodeID, w.Field});
+            m_Diagnostics.push_back({"Warning", ClassifyStage(w), rev, w.Code, w.Message, w.NodeID, w.Field});
+        }
+
+        if (m_IsOpen && m_AutoCompile) {
+            RequestAsyncCompile(true);
         }
     }
 
     bool MaterialGraphStudioPanel::Apply(RHI::RHIShaderFormat format) {
+        if (m_IsCompiling || m_PendingJobID != 0) {
+            ++m_DiscardedStaleCount;
+            m_CompileQueue.CancelAll();
+            m_IsCompiling = false;
+            m_PendingJobID = 0;
+            m_PendingCompileRevision = 0;
+        }
+        m_PinnedDiagnosticRevision.reset();
+
+        const uint64_t rev = m_Session.WorkingRevision();
+        const uint64_t epoch = CurrentDeviceEpoch();
+        MaterialGraphTarget target = EffectiveTarget();
+        target.Format = format;
+        if (target.Native &&
+            ((target.Backend == RHI::RHIType::Vulkan) != (format == RHI::RHIShaderFormat::SPIRV))) {
+            target.Native = false;
+            target.Backend = RHI::RHIType::None;
+        }
+
         m_Diagnostics.clear();
         CompiledMaterialGraphProgram compiled;
         MaterialGraphDiagnostic diag;
-        if (!MaterialGraphProgram::Compile(m_Session.Document(), format, compiled, &diag,
-                                           m_Session.Registry())) {
-            m_Diagnostics.push_back({"Error", diag.Code, diag.Message, diag.NodeID, diag.Field});
-            m_StatusBanner = "Compile failed: " + diag.Code + " - " + diag.Message;
+        if (!MaterialGraphProgram::Compile(m_Session.Document(), target.Format, compiled, &diag,
+                                           m_Session.Registry(), m_HLSLRegistry,
+                                           target.Compiler, target.Backend)) {
+            m_LastFailedRevision = rev;
+            const std::string stage = ClassifyStage(diag);
+            m_Diagnostics.push_back({"Error", stage, rev, diag.Code, diag.Message, diag.NodeID, diag.Field});
+            m_StatusBanner = "[" + stage + " rev " + std::to_string(rev) + "] Compile failed: " +
+                             diag.Code + " - " + diag.Message;
             m_StatusIsError = true;
             return false;
         }
 
-        for (const auto& w : compiled.Graph.Warnings) {
-            m_Diagnostics.push_back({"Warning", w.Code, w.Message, w.NodeID, w.Field});
+        MaterialGraphCompileResult syncResult;
+        syncResult.JobID = m_PendingJobID;
+        syncResult.WorkingRevision = rev;
+        syncResult.DeviceEpoch = epoch;
+        syncResult.DocumentIdentity = m_Session.Document().Identity;
+        syncResult.Target = target;
+        syncResult.Program = compiled;
+
+        std::vector<std::string> liveSymbols;
+        liveSymbols.reserve(compiled.BindingPlan.Textures.size());
+        for (const auto& t : compiled.BindingPlan.Textures) liveSymbols.push_back(t.ResourceName);
+        const std::span<const std::string> liveSpan(liveSymbols);
+        if (!MaterialGraphResources::Resolve(m_Session.Document(), compiled.Graph, syncResult.Resources, &diag, &liveSpan)) {
+            m_LastFailedRevision = rev;
+            const std::string stage = ClassifyStage(diag);
+            m_Diagnostics.push_back({"Error", stage, rev, diag.Code, diag.Message, diag.NodeID, diag.Field});
+            m_StatusBanner = "[" + stage + " rev " + std::to_string(rev) + "] Resource failed: " +
+                             diag.Code + " - " + diag.Message;
+            m_StatusIsError = true;
+            return false;
         }
+        syncResult.Success = true;
+
+        std::shared_ptr<const MaterialGraphReadyGeneration> nextGen;
+        if (!MaterialGraphCompileQueue::FinalizeGeneration(
+                m_Session.Document(), syncResult, m_ActivePreviewGeneration.get(), nextGen, &diag)) {
+            m_LastFailedRevision = rev;
+            const std::string stage = ClassifyStage(diag);
+            m_Diagnostics.push_back({"Error", stage, rev, diag.Code, diag.Message, diag.NodeID, diag.Field});
+            m_StatusBanner = "[" + stage + " rev " + std::to_string(rev) + "] Finalize failed: " +
+                             diag.Code + " - " + diag.Message;
+            m_StatusIsError = true;
+            return false;
+        }
+
+        PopulateWarningsFromCompiled(compiled, &syncResult.Resources, rev);
+        RetireActivePreviewGeneration();
+        m_ActivePreviewGeneration = std::move(nextGen);
+        m_ActivePreviewRevision = rev;
+        m_LastFailedRevision.reset();
         m_LastProgram = std::move(compiled);
         m_HasValidationRun = true;
-        m_LastValidatedRevision = m_Session.WorkingRevision();
+        m_LastValidatedRevision = rev;
+        m_LastQueuedSemanticFingerprint = MaterialGraphCompileQueue::ComputeSemanticFingerprint(m_Session.Document());
+        m_LastQueuedTarget = target;
+        m_LastQueuedDeviceEpoch = epoch;
         m_StatusBanner = "Applied compiled program (" + std::to_string(m_LastProgram->Graph.Parameters.size()) + " params)";
         m_StatusIsError = false;
         if (m_OnApplied) {
@@ -311,23 +766,31 @@ namespace {
         MaterialGraphDiagnostic diag;
         if (!m_Session.SetNodeProperty(nodeID, propertyName, std::move(value), &diag)) {
             const uint64_t targetNode = diag.NodeID ? diag.NodeID : nodeID;
-            m_Diagnostics = {{"Error", diag.Code, diag.Message, targetNode, diag.Field}};
+            const uint64_t rev = m_Session.WorkingRevision();
+            m_PinnedDiagnosticRevision = rev;
+            m_Diagnostics = {{"Error", ClassifyStage(diag), rev, diag.Code, diag.Message, targetNode, diag.Field}};
             m_StatusBanner = diag.Code + ": " + diag.Message;
             m_StatusIsError = true;
             m_HasValidationRun = true;
-            m_LastValidatedRevision = m_Session.WorkingRevision();
+            m_LastValidatedRevision = rev;
             return false;
         }
+        m_PinnedDiagnosticRevision.reset();
         return true;
     }
 
     void MaterialGraphStudioPanel::FocusDiagnostic(size_t index) {
         if (index >= m_Diagnostics.size()) return;
-        const uint64_t nodeID = m_Diagnostics[index].NodeID;
-        if (nodeID != 0 && m_Session.FindNode(nodeID)) {
-            m_Session.SetSelection({nodeID});
-            m_Canvas.SetSelection({nodeID});
-            m_Canvas.FocusNode(nodeID, 1.0f);
+        const auto& diag = m_Diagnostics[index];
+        m_FocusedDiagnosticField = diag.Field;
+        if (diag.NodeID != 0 && m_Session.FindNode(diag.NodeID)) {
+            m_Session.SetSelection({diag.NodeID});
+            m_Canvas.SetSelection({diag.NodeID});
+            m_Canvas.FocusNode(diag.NodeID, 1.0f);
+        } else {
+            m_StatusBanner = "[" + (diag.Stage.empty() ? std::string("Diagnostic") : diag.Stage) +
+                             " rev " + std::to_string(diag.Revision) + "] " + diag.Message;
+            m_StatusIsError = (diag.Severity == "Error");
         }
     }
 
@@ -570,7 +1033,7 @@ namespace {
         }
         ImGui::SameLine();
         if (ImGui::Button("Apply")) {
-            Apply();
+            Apply(EffectiveTarget().Format);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_Session.CanUndo());
@@ -593,6 +1056,40 @@ namespace {
         ImGui::SameLine();
         if (ImGui::Button("Frame All")) {
             m_Canvas.FrameAll(BuildCanvasModel());
+        }
+        ImGui::SameLine();
+        const char* compilerItems[] = {"DXC", "Slang"};
+        int compilerIdx = (m_Target.Compiler == MaterialGraphCompilerBackend::Slang) ? 1 : 0;
+        ImGui::SetNextItemWidth(72.0f);
+        if (ImGui::Combo("##MGCompiler", &compilerIdx, compilerItems, 2)) {
+            SetCompilerBackend(compilerIdx == 1 ? MaterialGraphCompilerBackend::Slang
+                                                : MaterialGraphCompilerBackend::DXC);
+        }
+        ImGui::SameLine();
+        const auto activeTarget = EffectiveTarget();
+        ImGui::TextDisabled("[%s]", TargetFormatLabel(activeTarget.Format));
+        ImGui::SameLine();
+        if (m_IsCompiling) {
+            ImGui::TextColored(ImVec4(0.45f, 0.78f, 0.98f, 1.0f),
+                               "[Compiling rev %llu...]",
+                               static_cast<unsigned long long>(m_PendingCompileRevision));
+        } else if (m_LastFailedRevision) {
+            if (m_ActivePreviewGeneration) {
+                ImGui::TextColored(ImVec4(0.96f, 0.56f, 0.34f, 1.0f),
+                                   "[Failed rev %llu | Retained rev %llu]",
+                                   static_cast<unsigned long long>(*m_LastFailedRevision),
+                                   static_cast<unsigned long long>(m_ActivePreviewRevision));
+            } else {
+                ImGui::TextColored(ImVec4(0.95f, 0.40f, 0.40f, 1.0f),
+                                   "[Failed rev %llu]",
+                                   static_cast<unsigned long long>(*m_LastFailedRevision));
+            }
+        } else if (m_ActivePreviewGeneration) {
+            ImGui::TextColored(ImVec4(0.45f, 0.86f, 0.56f, 1.0f),
+                               "[Ready rev %llu]",
+                               static_cast<unsigned long long>(m_ActivePreviewRevision));
+        } else {
+            ImGui::TextDisabled("[Idle]");
         }
         ImGui::SameLine();
         ImGui::TextColored(m_Session.IsDirty() ? ImVec4(0.98f, 0.76f, 0.34f, 1.0f) : ImVec4(0.45f, 0.86f, 0.56f, 1.0f),
@@ -778,8 +1275,17 @@ namespace {
                         ? ImVec4(0.95f, 0.40f, 0.40f, 1.0f)
                         : ImVec4(0.96f, 0.78f, 0.36f, 1.0f);
                     ImGui::PushStyleColor(ImGuiCol_Text, col);
-                    const std::string rowText = "[" + d.Code + "] " +
-                        (d.NodeID ? ("Node " + std::to_string(d.NodeID) + ": ") : "") + d.Message;
+                    std::string rowText = "[Rev " + std::to_string(d.Revision) + "]";
+                    if (!d.Stage.empty()) rowText += " [" + d.Stage + "]";
+                    rowText += " [" + d.Code + "] ";
+                    if (d.NodeID != 0) {
+                        rowText += "Node #" + std::to_string(d.NodeID);
+                        if (!d.Field.empty()) rowText += "." + d.Field;
+                        rowText += ": ";
+                    } else if (!d.Field.empty()) {
+                        rowText += d.Field + ": ";
+                    }
+                    rowText += d.Message;
                     if (ImGui::Selectable(rowText.c_str())) {
                         FocusDiagnostic(i);
                     }
@@ -924,6 +1430,10 @@ namespace {
                     if (changed) TrySetNodeProperty(nodeID, propDef.Name, mv);
                     if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemDeactivated()) m_Session.CommitTransaction();
                 }
+                if (!m_FocusedDiagnosticField.empty() && m_FocusedDiagnosticField == propDef.Name) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(ImVec4(0.96f, 0.46f, 0.36f, 1.0f), "[Diagnostic]");
+                }
                 ImGui::PopID();
             }
         }
@@ -947,6 +1457,10 @@ namespace {
             if (ImGui::IsItemActivated()) m_Session.BeginTransaction("Edit Pin Default");
             if (changed) m_Session.SetPinDefault(nodeID, pin.Name, mv);
             if (ImGui::IsItemDeactivatedAfterEdit() || ImGui::IsItemDeactivated()) m_Session.CommitTransaction();
+            if (!m_FocusedDiagnosticField.empty() && m_FocusedDiagnosticField == pin.Name) {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.96f, 0.46f, 0.36f, 1.0f), "[Diagnostic]");
+            }
             ImGui::PopID();
         }
     }
@@ -972,10 +1486,17 @@ namespace {
 
     void MaterialGraphStudioPanel::OnImGuiRender(bool* p_open) {
         if (p_open && !*p_open) {
-            m_IsOpen = false;
+            if (m_IsOpen) {
+                m_IsOpen = false;
+                m_CompileQueue.CancelAll();
+                m_IsCompiling = false;
+                m_PendingJobID = 0;
+                m_PendingCompileRevision = 0;
+            }
             return;
         }
         m_IsOpen = true;
+        PollAsyncCompile();
         RefreshValidationIfNeeded();
 
         std::string title = "Material Graph Studio - " + m_Session.Document().Name;
@@ -1014,6 +1535,10 @@ namespace {
 
         if (p_open && !*p_open) {
             m_IsOpen = false;
+            m_CompileQueue.CancelAll();
+            m_IsCompiling = false;
+            m_PendingJobID = 0;
+            m_PendingCompileRevision = 0;
         }
     }
 

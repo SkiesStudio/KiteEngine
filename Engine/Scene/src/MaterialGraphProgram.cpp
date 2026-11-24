@@ -8,8 +8,8 @@
 
 namespace Axle {
 namespace {
-    MaterialGraphDiagnostic CompileError(const MaterialGraphDocument& document, std::string message, const char* code) {
-        MaterialGraphDiagnostic error{code, std::move(message), document.Source, 0, {}};
+    MaterialGraphDiagnostic CompileError(const MaterialGraphDocument& document, std::string message, const char* code, std::string stage = {}) {
+        MaterialGraphDiagnostic error{code, std::move(message), document.Source, 0, {}, std::move(stage)};
         constexpr std::string_view prefix="mg_node_";
         const auto position=error.Message.find(prefix);
         if (position!=std::string::npos) {
@@ -67,7 +67,7 @@ namespace {
                                      const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings,
                                      MaterialGraphCompilerBackend compiler, RHI::RHIType backend) {
         if(error) *error={};
-        auto fail=[&](std::string message,const char* code) {if(error)*error=CompileError(document,std::move(message),code);return false;};
+        auto fail=[&](std::string message,const char* code,std::string stage="Route") {if(error)*error=CompileError(document,std::move(message),code,std::move(stage));return false;};
         if(format!=RHI::RHIShaderFormat::DXIL && format!=RHI::RHIShaderFormat::SPIRV)
             return fail("Material graphs require the DXIL or SPIR-V compiler backend","MG_SHADER_FORMAT");
         if(backend==RHI::RHIType::OpenGL)
@@ -97,31 +97,31 @@ namespace {
 
     bool MaterialGraphProgram::CompilePrepared(const MaterialGraphDocument& document, CompiledMaterialGraphProgram& candidate,
                                              MaterialGraphDiagnostic* error) {
-        auto fail=[&](std::string message,const char* code) {if(error)*error=CompileError(document,std::move(message),code);return false;};
+        auto fail=[&](std::string message,const char* code,std::string stage) {if(error)*error=CompileError(document,std::move(message),code,std::move(stage));return false;};
         auto& compiler=RHI::RHIShaderCompiler::Get();
         const bool slang=candidate.Compiler==MaterialGraphCompilerBackend::Slang;
-        if(!slang && !compiler.IsInitialized() && !compiler.Init()) return fail("DXC initialization failed","MG_DXC_INIT");
+        if(!slang && !compiler.IsInitialized() && !compiler.Init()) return fail("DXC initialization failed","MG_DXC_INIT","Route");
         RHI::RHIShaderCompileDesc description; description.Source=candidate.HLSL;
         description.SourcePath="mg_generated_material.hlsl"; description.Format=candidate.Vertex.Format;
         description.Stage=RHI::RHIShaderStage::Vertex; description.EntryPoint="VSMain";
         auto compile=[&](){return slang?RHI::RHISlangCompiler::Get().Compile(description):compiler.Compile(description);};
         auto vertex=compile();
-        if(!vertex.Success || !vertex.Bytecode.IsValid()) return fail("Vertex compilation failed: "+vertex.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX");
+        if(!vertex.Success || !vertex.Bytecode.IsValid()) return fail("Vertex compilation failed: "+vertex.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:Vertex");
         description.Stage=RHI::RHIShaderStage::Fragment; description.EntryPoint="PSMain";
         auto fragment=compile();
-        if(!fragment.Success || !fragment.Bytecode.IsValid()) return fail("Fragment compilation failed: "+fragment.ErrorMessage,slang?"MG_SLANG_FRAGMENT":"MG_DXC_FRAGMENT");
+        if(!fragment.Success || !fragment.Bytecode.IsValid()) return fail("Fragment compilation failed: "+fragment.ErrorMessage,slang?"MG_SLANG_FRAGMENT":"MG_DXC_FRAGMENT","ShaderCompile:Fragment");
         description.EntryPoint="PSNormalMain";
         auto normal=compile();
-        if(!normal.Success || !normal.Bytecode.IsValid()) return fail("Normal fragment compilation failed: "+normal.ErrorMessage,slang?"MG_SLANG_NORMAL":"MG_DXC_NORMAL");
+        if(!normal.Success || !normal.Bytecode.IsValid()) return fail("Normal fragment compilation failed: "+normal.ErrorMessage,slang?"MG_SLANG_NORMAL":"MG_DXC_NORMAL","ShaderCompile:Normal");
         description.EntryPoint="PSReflectionMain";
         auto reflectionFrag=compile();
-        if(!reflectionFrag.Success || !reflectionFrag.Bytecode.IsValid()) return fail("Reflection fragment compilation failed: "+reflectionFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION":"MG_DXC_REFLECTION");
+        if(!reflectionFrag.Success || !reflectionFrag.Bytecode.IsValid()) return fail("Reflection fragment compilation failed: "+reflectionFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION":"MG_DXC_REFLECTION","ShaderCompile:Reflection");
         description.EntryPoint="PSSSSMain";
         auto sssFrag=compile();
-        if(!sssFrag.Success || !sssFrag.Bytecode.IsValid()) return fail("SSS fragment compilation failed: "+sssFrag.ErrorMessage,slang?"MG_SLANG_SSS":"MG_DXC_SSS");
+        if(!sssFrag.Success || !sssFrag.Bytecode.IsValid()) return fail("SSS fragment compilation failed: "+sssFrag.ErrorMessage,slang?"MG_SLANG_SSS":"MG_DXC_SSS","ShaderCompile:SSS");
         description.EntryPoint="PSReflectionSSSMain";
         auto reflectionSSSFrag=compile();
-        if(!reflectionSSSFrag.Success || !reflectionSSSFrag.Bytecode.IsValid()) return fail("Reflection SSS fragment compilation failed: "+reflectionSSSFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION_SSS":"MG_DXC_REFLECTION_SSS");
+        if(!reflectionSSSFrag.Success || !reflectionSSSFrag.Bytecode.IsValid()) return fail("Reflection SSS fragment compilation failed: "+reflectionSSSFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION_SSS":"MG_DXC_REFLECTION_SSS","ShaderCompile:ReflectionSSS");
         candidate.Vertex=std::move(vertex.Bytecode); candidate.Fragment=std::move(fragment.Bytecode); candidate.NormalFragment=std::move(normal.Bytecode);
         candidate.ReflectionFragment=std::move(reflectionFrag.Bytecode);
         candidate.SSSFragment=std::move(sssFrag.Bytecode);

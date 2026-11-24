@@ -26,9 +26,15 @@ namespace {
     template<class F> bool Checked(MaterialGraphDiagnostic* error, F&& operation) {
         if (error) *error = {};
         try { operation(); return true; }
-        catch (const MaterialGraphDiagnostic& diagnostic) { if (error) *error = diagnostic; return false; }
+        catch (const MaterialGraphDiagnostic& diagnostic) {
+            if (error) {
+                *error = diagnostic;
+                if (error->Stage.empty()) error->Stage = "Validation";
+            }
+            return false;
+        }
         catch (const std::filesystem::filesystem_error& failure) {
-            if (error) *error = {"MG_IO", failure.what(), {}, 0, {}};
+            if (error) *error = {"MG_IO", failure.what(), {}, 0, {}, "Validation"};
             return false;
         }
     }

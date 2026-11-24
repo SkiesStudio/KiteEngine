@@ -8,6 +8,7 @@
 #include <vector>
 #include <filesystem>
 #include <cstdint>
+#include <mutex>
 
 namespace Axle::RHI {
 
@@ -205,7 +206,10 @@ namespace Axle::RHI {
         // Release DXC Compiler resources
         void Shutdown();
 
-        bool IsInitialized() const { return m_Initialized; }
+        bool IsInitialized() const {
+            std::scoped_lock lock(m_Mutex);
+            return m_Initialized;
+        }
 
         // Compile HLSL source string to target bytecode (DXIL or SPIR-V)
         RHIShaderCompileResult Compile(const RHIShaderCompileDesc& desc);
@@ -219,8 +223,14 @@ namespace Axle::RHI {
         RHIShaderCompileResult CompileForActiveBackend(const RHIShaderCompileDesc& desc);
 
         // Default shader cache directory (outside project/source assets)
-        const std::filesystem::path& GetDefaultCacheDirectory() const { return m_DefaultCacheDirectory; }
-        void SetDefaultCacheDirectory(const std::filesystem::path& dir) { m_DefaultCacheDirectory = dir; }
+        std::filesystem::path GetDefaultCacheDirectory() const {
+            std::scoped_lock lock(m_Mutex);
+            return m_DefaultCacheDirectory;
+        }
+        void SetDefaultCacheDirectory(const std::filesystem::path& dir) {
+            std::scoped_lock lock(m_Mutex);
+            m_DefaultCacheDirectory = dir;
+        }
 
         // Extract recursive #include dependencies for dependency tracking
         static std::vector<std::filesystem::path> ExtractIncludeDependencies(
@@ -278,6 +288,7 @@ namespace Axle::RHI {
         bool LoadDXCLibrary();
 
     private:
+        mutable std::recursive_mutex m_Mutex;
         bool m_Initialized = false;
         std::filesystem::path m_DefaultCacheDirectory = std::filesystem::temp_directory_path() / "AxleEngine" / "ShaderCache";
         void* m_DxcDll = nullptr;

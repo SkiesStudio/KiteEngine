@@ -35,6 +35,8 @@ namespace Axle {
         // None means a device-independent CPU target. OpenGL is deliberately
         // rejected until a dedicated GLSL graph lowering exists.
         RHI::RHIType Backend = RHI::RHIType::None;
+
+        bool operator==(const MaterialGraphTarget&) const = default;
     };
 
     struct MaterialGraphNativeTexture {
@@ -96,6 +98,7 @@ namespace Axle {
         static bool WriteResourceDescriptors(const MaterialGraphReadyGeneration& generation,
                                              RHI::RHIDescriptorPool& pool, std::span<nri::DescriptorSet*> sets);
     private:
+        friend class MaterialGraphCompileQueue;
         struct ShaderCode {
             RHI::RHIShaderBytecode Vertex, Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment;
             RHI::RHIShaderReflection Reflection;
@@ -109,5 +112,16 @@ namespace Axle {
         MaterialGraphDiagnostic m_Diagnostic;
         MaterialGraphRuntimeStats m_Stats;
         bool PrepareResources(const MaterialGraphDocument&, MaterialGraphReadyGeneration&);
+        static bool FinalizeNativeGeneration(const MaterialGraphDocument& document,
+                                             MaterialGraphReadyGeneration& candidate,
+                                             const MaterialGraphReadyGeneration* previousReady,
+                                             bool resolveCpuResources,
+                                             MaterialGraphDiagnostic* error,
+                                             uint64_t* layoutBuilds = nullptr);
+        static bool UploadNativeResources(const MaterialGraphDocument& document,
+                                          MaterialGraphReadyGeneration& candidate,
+                                          const MaterialGraphReadyGeneration* previousReady,
+                                          MaterialGraphDiagnostic* error);
+        static std::string BuildPipelineKey(const CompiledMaterialGraphProgram& program, const MaterialGraphTarget& target);
     };
 }

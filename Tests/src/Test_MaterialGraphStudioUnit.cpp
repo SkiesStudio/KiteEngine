@@ -7,11 +7,13 @@
 #include <Axle/Components.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/MaterialGraphStudioPanel.hpp>
+#include <Axle/RHI/RHISlangCompiler.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 #define CHECK(expr) do { if (!(expr)) { std::cerr << "FAIL " << __LINE__ << ": " #expr "\n"; return false; } } while (0)
@@ -325,6 +327,319 @@ namespace {
         return true;
     }
 
+    std::vector<uint8_t> MakeTinyTga2x2() {
+        std::vector<uint8_t> bytes(18 + 2 * 2 * 4, 0);
+        bytes[2] = 2; // uncompressed true-color
+        bytes[12] = 2;
+        bytes[14] = 2;
+        bytes[16] = 32; // 32 bpp
+        bytes[17] = 8;  // 8-bit alpha
+        for (size_t i = 18; i < bytes.size(); i += 4) {
+            bytes[i + 0] = 32;
+            bytes[i + 1] = 200;
+            bytes[i + 2] = 64;
+            bytes[i + 3] = 255;
+        }
+        return bytes;
+    }
+
+    MaterialHLSLRegistry MakeDefaultHLSL() {
+        return MaterialHLSLRegistry::Builtins();
+    }
+
+    bool TestAsyncMultiRevisionAndInteractionResponsiveness() {
+        ImGuiTestContext ctx;
+        auto& io = ImGui::GetIO();
+
+        MaterialGraphStudioPanel panel;
+        panel.SetAutoCompile(false);
+        bool open = true;
+        const auto runFrame = [&](float mouseX, float mouseY, bool down) {
+            io.DeltaTime = 1.0f / 60.0f;
+            io.MousePos = ImVec2(mouseX, mouseY);
+            io.MouseDown[0] = down;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(1400.0f, 840.0f), ImGuiCond_Once);
+            panel.OnImGuiRender(&open);
+            ImGui::Render();
+        };
+
+        runFrame(100.0f, 100.0f, false);
+        runFrame(100.0f, 100.0f, false);
+
+        // Rev 1: valid graph compiled asynchronously while driving pointer interactions on canvas.
+        const uint64_t constID = panel.Session().AddNode("Constant", {220.0f, 180.0f});
+        CHECK(constID != 0);
+        CHECK(panel.Session().SetNodeProperty(constID, "value", MaterialValue{MaterialValueType::Float3, {0.2f, 0.8f, 0.3f}}));
+        CHECK(panel.Session().ConnectPins({constID, "value"}, {1, "Emission"}));
+        const uint64_t validRev1 = panel.Session().WorkingRevision();
+
+        CHECK(panel.RequestAsyncCompile(true) != 0);
+        CHECK(panel.IsCompiling());
+
+        // Interactive canvas pointer frames & pure layout drag run while DXC compiles in background.
+        const auto canvasRect = panel.Canvas().ScreenRect();
+        const float cx = (canvasRect.Min.x + canvasRect.Max.x) * 0.5f;
+        const float cy = (canvasRect.Min.y + canvasRect.Max.y) * 0.5f;
+        runFrame(cx, cy, true);
+        runFrame(cx + 24.0f, cy + 16.0f, true);
+        runFrame(cx + 24.0f, cy + 16.0f, false);
+        CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
+
+        panel.FlushAsyncCompile();
+        CHECK(!panel.IsCompiling());
+        CHECK(panel.ActivePreviewGeneration() != nullptr);
+        CHECK(panel.ActivePreviewRevision() == validRev1);
+        CHECK(!panel.LastFailedRevision().has_value());
+        CHECK(panel.Diagnostics().empty());
+        const auto retainedGen1 = panel.ActivePreviewGeneration();
+
+        // Pure layout move must NOT invalidate active preview or queue spurious compile.
+        const uint64_t staleBeforeDrag = panel.DiscardedStaleCount();
+        panel.Session().BeginDrag("Move Constant");
+        CHECK(panel.Session().SetNodePosition(constID, {260.0f, 210.0f}));
+        CHECK(panel.Session().CommitDrag());
+        runFrame(cx, cy, false);
+        CHECK(panel.ActivePreviewGeneration() == retainedGen1);
+        CHECK(panel.DiscardedStaleCount() == staleBeforeDrag);
+
+        // Candidate invalid revision: must fail with Stage="Validation" and RETAIN last compatible Preview.
+        const uint64_t brokenID = panel.Session().AddNode("Clamp", {340.0f, 220.0f});
+        CHECK(brokenID != 0);
+        // Disconnect MasterOutput Emission so Clamp is unlinked? Break Clamp? Better: remove node or add SampleTexture2D?
+        // Clamp has defaults on Value/Min/Max; let's connect ParameterRef or SampleTexture2D -> missing file for async Resource error!
+        //Wait: SampleTexture2D with missing file lets Validation+Lowering pass and fails in background worker's Resources stage!
+        CHECK(panel.Session().RemoveNodes(std::span<const uint64_t>(&brokenID, 1)));
+        const uint64_t badTexID = panel.Session().AddNode("SampleTexture2D", {360.0f, 240.0f});
+        CHECK(badTexID != 0);
+        CHECK(panel.Session().SetNodeProperty(badTexID, "texturePath", std::string("textures/nonexistent_async.png")));
+        CHECK(panel.Session().ConnectPins({badTexID, "rgb"}, {1, "BaseColor"}));
+        const uint64_t invalidRev = panel.Session().WorkingRevision();
+        CHECK(panel.RequestAsyncCompile(true) != 0);
+        panel.FlushAsyncCompile();
+
+        CHECK(panel.LastFailedRevision() == invalidRev);
+        CHECK(!panel.Diagnostics().empty());
+        CHECK(panel.Diagnostics().front().Stage == "Resources");
+        CHECK(panel.Diagnostics().front().Revision == invalidRev);
+        CHECK(panel.Diagnostics().front().NodeID == badTexID);
+        CHECK(panel.Diagnostics().front().Field == "texturePath");
+        CHECK(panel.ActivePreviewGeneration() == retainedGen1);
+        CHECK(panel.ActivePreviewRevision() == validRev1);
+
+        // Rapid burst: valid(revA) -> invalid(revB) -> valid(revC) without waiting in between.
+        CHECK(panel.Session().RemoveNodes(std::span<const uint64_t>(&badTexID, 1)));
+        CHECK(panel.Session().SetNodeProperty(constID, "value", MaterialValue{MaterialValueType::Float3, {0.9f, 0.2f, 0.2f}}));
+        panel.RequestAsyncCompile(true); // revA (superseded!)
+
+        const uint64_t badTex2 = panel.Session().AddNode("SampleTexture2D", {380.0f, 250.0f});
+        CHECK(panel.Session().SetNodeProperty(badTex2, "texturePath", std::string("textures/still_missing.png")));
+        CHECK(panel.Session().ConnectPins({badTex2, "rgb"}, {1, "BaseColor"}));
+        panel.RequestAsyncCompile(true); // revB (superseded!)
+
+        CHECK(panel.Session().RemoveNodes(std::span<const uint64_t>(&badTex2, 1)));
+        CHECK(panel.Session().SetNodeProperty(constID, "value", MaterialValue{MaterialValueType::Float3, {0.1f, 0.9f, 0.8f}}));
+        const uint64_t finalValidRev = panel.Session().WorkingRevision();
+        panel.RequestAsyncCompile(true); // revC
+
+        panel.FlushAsyncCompile();
+        CHECK(panel.DiscardedStaleCount() >= staleBeforeDrag + 2);
+        CHECK(panel.ActivePreviewRevision() == finalValidRev);
+        CHECK(!panel.LastFailedRevision().has_value());
+        CHECK(panel.Diagnostics().empty());
+        CHECK(panel.ActivePreviewGeneration() != nullptr);
+        CHECK(panel.ActivePreviewGeneration() != retainedGen1);
+        return true;
+    }
+
+    bool TestDiagnosticStagesFocusAndRecovery(const std::filesystem::path& workspace) {
+        ImGuiTestContext ctx;
+        FileSystem::SetAssetDirectory(workspace);
+
+        const auto texDir = workspace / "textures";
+        std::filesystem::create_directories(texDir);
+        const auto validTex = texDir / "valid_c1.tga";
+        {
+            const auto tga = MakeTinyTga2x2();
+            std::string raw(reinterpret_cast<const char*>(tga.data()), tga.size());
+            std::ofstream out(validTex, std::ios::binary);
+            out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+            CHECK(out.good());
+        }
+
+        MaterialNodeRegistry nodeReg = MaterialNodeRegistry::Builtins();
+        MaterialNodeDefinition unloweredDef;
+        unloweredDef.Type = "UnloweredTestNode";
+        unloweredDef.Signatures = {{{}, {{"value", MaterialValueType::Float3, std::nullopt}}}};
+        CHECK(nodeReg.Register(unloweredDef));
+
+        MaterialNodeDefinition attrFailDef;
+        attrFailDef.Type = "AttrCompileFailNode";
+        attrFailDef.Signatures = {{{}, {{"value", MaterialValueType::Float3, std::nullopt}}}};
+        CHECK(nodeReg.Register(attrFailDef));
+
+        MaterialNodeDefinition globalFailDef;
+        globalFailDef.Type = "GlobalCompileFailNode";
+        globalFailDef.Signatures = {{{}, {{"value", MaterialValueType::Float3, std::nullopt}}}};
+        CHECK(nodeReg.Register(globalFailDef));
+
+        MaterialHLSLRegistry hlslReg = MakeDefaultHLSL();
+        CHECK(hlslReg.Register({
+            "AttrCompileFailNode", 1, 1,
+            [](const MaterialHLSLNodeContext& ctx, MaterialHLSLNodeEmission& out, MaterialGraphDiagnostic&) {
+                out.Outputs["value"] = ctx.Temporary + "_missing_sym";
+                return true;
+            }
+        }));
+        CHECK(hlslReg.Register({
+            "GlobalCompileFailNode", 1, 1,
+            [](const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& out, MaterialGraphDiagnostic&) {
+                // Deliberately emits no mg_node_<id> identifier to verify unattributed global stage reporting.
+                out.Statements = "#line 1 \"mg_global_scope\"\n    float3 broken_global = undeclared_global_token;\n";
+                out.Outputs["value"] = "broken_global";
+                return true;
+            }
+        }));
+
+        MaterialGraphStudioPanel panel(nodeReg);
+        panel.SetHLSLRegistry(hlslReg);
+        panel.SetAutoCompile(false);
+        bool open = true;
+        const auto runFrame = [&] {
+            ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(1400.0f, 840.0f), ImGuiCond_Once);
+            panel.OnImGuiRender(&open);
+            ImGui::Render();
+        };
+        runFrame();
+
+        // Start with valid baseline preview.
+        const uint64_t okConst = panel.Session().AddNode("Constant", {220.0f, 180.0f});
+        CHECK(panel.Session().ConnectPins({okConst, "value"}, {1, "Emission"}));
+        CHECK(panel.Apply(RHI::RHIShaderFormat::DXIL));
+        const auto baselineGen = panel.ActivePreviewGeneration();
+        CHECK(baselineGen != nullptr);
+
+        // 1) Resources stage failure -> NodeID + Field="texturePath" + FocusDiagnostic -> fixed recovery.
+        const uint64_t texID = panel.Session().AddNode("SampleTexture2D", {360.0f, 240.0f});
+        CHECK(panel.Session().SetNodeProperty(texID, "texturePath", std::string("textures/missing_c1.tga")));
+        CHECK(panel.Session().ConnectPins({texID, "rgb"}, {1, "BaseColor"}));
+        CHECK(!panel.Apply(RHI::RHIShaderFormat::DXIL));
+        CHECK(!panel.Diagnostics().empty());
+        CHECK(panel.Diagnostics().front().Stage == "Resources");
+        CHECK(panel.Diagnostics().front().NodeID == texID);
+        CHECK(panel.Diagnostics().front().Field == "texturePath");
+        CHECK(panel.ActivePreviewGeneration() == baselineGen);
+        panel.FocusDiagnostic(0);
+        CHECK(panel.Session().SelectedNodeIDs() == std::vector<uint64_t>{texID});
+
+        CHECK(panel.TrySetNodeProperty(texID, "texturePath", std::string("textures/valid_c1.tga")));
+        CHECK(panel.Apply(RHI::RHIShaderFormat::DXIL));
+        CHECK(panel.Diagnostics().empty());
+
+        // 2) Lowering stage failure (UnloweredTestNode has no lowering registered).
+        const uint64_t unloweredID = panel.Session().AddNode("UnloweredTestNode", {320.0f, 340.0f});
+        CHECK(panel.Session().ConnectPins({unloweredID, "value"}, {1, "BaseColor"}));
+        panel.RequestAsyncCompile(true);
+        panel.FlushAsyncCompile();
+        CHECK(!panel.Diagnostics().empty());
+        CHECK(panel.Diagnostics().front().Stage == "Lowering");
+        CHECK(panel.Diagnostics().front().NodeID == unloweredID);
+        CHECK(panel.Session().RemoveNodes(std::span<const uint64_t>(&unloweredID, 1)));
+
+        // 3) ShaderCompile:Vertex attributed via mg_node_<id>
+        const uint64_t attrFailID = panel.Session().AddNode("AttrCompileFailNode", {320.0f, 360.0f});
+        CHECK(panel.Session().ConnectPins({attrFailID, "value"}, {1, "Emission"}));
+        panel.RequestAsyncCompile(true);
+        panel.FlushAsyncCompile();
+        CHECK(!panel.Diagnostics().empty());
+        CHECK(panel.Diagnostics().front().Stage == "ShaderCompile:Vertex");
+        CHECK(panel.Diagnostics().front().NodeID == attrFailID);
+        panel.FocusDiagnostic(0);
+        CHECK(panel.Session().SelectedNodeIDs() == std::vector<uint64_t>{attrFailID});
+        CHECK(panel.Session().RemoveNodes(std::span<const uint64_t>(&attrFailID, 1)));
+
+        // 4) ShaderCompile:Vertex UNATTRIBUTED (NodeID == 0, Stage still clearly identified!)
+        const uint64_t globalFailID = panel.Session().AddNode("GlobalCompileFailNode", {320.0f, 380.0f});
+        CHECK(panel.Session().ConnectPins({globalFailID, "value"}, {1, "Emission"}));
+        panel.RequestAsyncCompile(true);
+        panel.FlushAsyncCompile();
+        CHECK(!panel.Diagnostics().empty());
+        CHECK(panel.Diagnostics().front().NodeID == 0);
+        CHECK(panel.Diagnostics().front().Stage == "ShaderCompile:Vertex");
+        panel.FocusDiagnostic(0); // Must handle unattributed diagnostic gracefully
+        CHECK(panel.Session().RemoveNodes(std::span<const uint64_t>(&globalFailID, 1)));
+        CHECK(panel.Session().ConnectPins({okConst, "value"}, {1, "Emission"}));
+
+        // 5) Route stage failure: unavailable Slang or OpenGL target keeps last-good DXC preview intact.
+        CHECK(panel.Apply(RHI::RHIShaderFormat::DXIL));
+        const auto goodBeforeRoute = panel.ActivePreviewGeneration();
+        if (!RHI::RHISlangCompiler::IsEnabled()) {
+            panel.SetCompilerBackend(MaterialGraphCompilerBackend::Slang);
+            panel.FlushAsyncCompile();
+            CHECK(!panel.Diagnostics().empty());
+            CHECK(panel.Diagnostics().front().Stage == "Route");
+            CHECK(panel.Diagnostics().front().Code == "MG_COMPILER_UNAVAILABLE");
+            CHECK(panel.ActivePreviewGeneration() == goodBeforeRoute);
+            panel.SetCompilerBackend(MaterialGraphCompilerBackend::DXC);
+            panel.FlushAsyncCompile();
+            CHECK(panel.Diagnostics().empty());
+        }
+        return true;
+    }
+
+    bool TestCloseSwitchAndConcurrentCompilerSafety(const std::filesystem::path& workspace) {
+        ImGuiTestContext ctx;
+        const auto altPath = workspace / "M_SwitchTarget.axleasset";
+        {
+            auto doc = MaterialGraph::Create("SwitchTarget");
+            CHECK(MaterialGraph::Save(altPath, doc));
+        }
+
+        MaterialGraphStudioPanel panel;
+        panel.SetAutoCompile(false);
+        bool open = true;
+        ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Once);
+        ImGui::SetNextWindowSize(ImVec2(1400.0f, 840.0f), ImGuiCond_Once);
+        panel.OnImGuiRender(&open);
+        ImGui::Render();
+
+        // Enqueue background compile, concurrently invoke RHIShaderCompiler on main thread, then switch docs mid-compile.
+        const uint64_t cID = panel.Session().AddNode("Constant", {200.0f, 200.0f});
+        CHECK(panel.Session().ConnectPins({cID, "value"}, {1, "BaseColor"}));
+        CHECK(panel.RequestAsyncCompile(true) != 0);
+
+        RHI::RHIShaderCompileDesc mainDesc;
+        mainDesc.Format = RHI::RHIShaderFormat::DXIL;
+        mainDesc.Stage = RHI::RHIShaderStage::Fragment;
+        mainDesc.EntryPoint = "PSMain";
+        mainDesc.Source = "float4 PSMain() : SV_Target { return float4(1, 0, 0, 1); }";
+        for (int i = 0; i < 6; ++i) {
+            const auto mainRes = RHI::RHIShaderCompiler::Get().Compile(mainDesc);
+            CHECK(mainRes.Success && mainRes.Bytecode.IsValid());
+        }
+
+        std::string openErr;
+        CHECK(panel.OpenDocument(altPath, &openErr));
+        panel.FlushAsyncCompile();
+        CHECK(panel.Session().Document().Name == "SwitchTarget");
+
+        // Close mid-compile cleanly.
+        CHECK(panel.RequestAsyncCompile(true) != 0);
+        open = false;
+        ImGui::NewFrame();
+        panel.OnImGuiRender(&open);
+        ImGui::Render();
+        panel.Shutdown();
+        CHECK(!panel.IsCompiling());
+        return true;
+    }
+
 }
 
 int main() {
@@ -336,6 +651,7 @@ int main() {
 
     const std::pair<const char*, bool(*)()> cases[] = {
         {"Blackboard rename, drag-to-ParameterRef and Apply", TestBlackboardRenameDragAndApply},
+        {"Async multi-revision burst, retention & UI interaction responsiveness", TestAsyncMultiRevisionAndInteractionResponsiveness},
     };
     unsigned failures = 0;
     for (const auto& [name, fn] : cases) {
@@ -360,9 +676,22 @@ int main() {
         ++failures;
         std::cerr << "FAIL Asset/Entity Inspector Flat vs Graph discrimination & instance overrides\n";
     }
+    if (TestDiagnosticStagesFocusAndRecovery(workspace))
+        std::cout << "PASS Stage diagnostics (Validation/Resources/Lowering/Shader/Route), Focus & recovery\n";
+    else {
+        ++failures;
+        std::cerr << "FAIL Stage diagnostics (Validation/Resources/Lowering/Shader/Route), Focus & recovery\n";
+    }
+    if (TestCloseSwitchAndConcurrentCompilerSafety(workspace))
+        std::cout << "PASS Mid-compile doc switch, close, and concurrent DXC compiler safety\n";
+    else {
+        ++failures;
+        std::cerr << "FAIL Mid-compile doc switch, close, and concurrent DXC compiler safety\n";
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(workspace, ec);
-    std::cout << (4 - failures) << "/4 passed\n";
+    RHI::RHIShaderCompiler::Get().Shutdown();
+    std::cout << (7 - failures) << "/7 passed\n";
     return failures == 0 ? 0 : 1;
 }

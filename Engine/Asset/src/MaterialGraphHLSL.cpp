@@ -177,12 +177,12 @@ namespace {
                 if (isNonDefaultPin("AbsorptionColor", 0.0f) || isNonDefaultPin("IOR", 1.5f)) {
                     source.Warnings.push_back({"MG_UNSUPPORTED_OPAQUE_ABSORPTION",
                         "Absorption/IOR requires a transparent refractive surface; opaque MaterialSurface does not evaluate Beer-Lambert transmission",
-                        {}, node.ID, "AbsorptionColor"});
+                        {}, node.ID, "AbsorptionColor", "Lowering"});
                 }
                 if (isNonDefaultPin("Dispersion", 0.0f)) {
                     source.Warnings.push_back({"MG_UNSUPPORTED_OPAQUE_DISPERSION",
                         "Cauchy Dispersion requires a transparent refractive surface; opaque MaterialSurface does not evaluate chromatic refraction dispersion",
-                        {}, node.ID, "Dispersion"});
+                        {}, node.ID, "Dispersion", "Lowering"});
                 }
                 surfaceEmitted = true;
             } else if (!emission.Surface.empty()) Fail("MG_HLSL_SURFACE", "Only the surface output can emit surface fields", node.ID);
@@ -221,12 +221,13 @@ namespace {
         } catch (const MaterialGraphDiagnostic& diagnostic) {
             if (error) {
                 *error = diagnostic;
+                if (error->Stage.empty()) error->Stage = "Lowering";
                 const auto node = std::find_if(document.Nodes.begin(), document.Nodes.end(), [&](const auto& n){return n.ID == error->NodeID;});
                 if (node != document.Nodes.end()) error->Source = node->Source;
             }
             return false;
         } catch (const std::exception& failure) {
-            if (error) *error = {"MG_HLSL_EMIT", failure.what(), {}, 0, {}};
+            if (error) *error = {"MG_HLSL_EMIT", failure.what(), {}, 0, {}, "Lowering"};
             return false;
         }
     }

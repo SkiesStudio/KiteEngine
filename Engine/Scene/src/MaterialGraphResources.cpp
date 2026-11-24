@@ -3,16 +3,16 @@
 #include <algorithm>
 
 namespace Axle {
-bool MaterialGraphRuntime::PrepareResources(const MaterialGraphDocument& document,MaterialGraphReadyGeneration& candidate) {
-    std::vector<std::string> symbols;
-    for(const auto& texture:candidate.Program.BindingPlan.Textures)symbols.push_back(texture.ResourceName);
-    const std::span<const std::string> live(symbols);
-    if(!MaterialGraphResources::Resolve(document,candidate.Program.Graph,candidate.Resources,&m_Diagnostic,&live))return false;
+bool MaterialGraphRuntime::UploadNativeResources(const MaterialGraphDocument& document,
+                                                 MaterialGraphReadyGeneration& candidate,
+                                                 const MaterialGraphReadyGeneration* previousReady,
+                                                 MaterialGraphDiagnostic* error) {
     auto& device=RHI::RHIDevice::Get();
     auto fail=[&](const char* code,const std::string& message,const MaterialHLSLTexture* binding=nullptr) {
-        m_Diagnostic={code,message,document.Source,binding?binding->NodeID:0,"texturePath"};
-        if(std::string_view(code)=="MG_SAMPLER_GPU")m_Diagnostic.Field="sampler";
-        if(binding)for(const auto& node:document.Nodes)if(node.ID==binding->NodeID)m_Diagnostic.Source=node.Source;
+        MaterialGraphDiagnostic diag{code,message,document.Source,binding?binding->NodeID:0,"texturePath","Resources"};
+        if(std::string_view(code)=="MG_SAMPLER_GPU")diag.Field="sampler";
+        if(binding)for(const auto& node:document.Nodes)if(node.ID==binding->NodeID)diag.Source=node.Source;
+        if(error)*error=std::move(diag);
         return false;
     };
     for(const auto& image:candidate.Resources.Images) {
@@ -20,8 +20,8 @@ bool MaterialGraphRuntime::PrepareResources(const MaterialGraphDocument& documen
         const auto reflected=std::find_if(candidate.Program.BindingPlan.Textures.begin(),candidate.Program.BindingPlan.Textures.end(),[&](const auto& b){return b.ResourceName==entry.Symbol;});
         if(reflected==candidate.Program.BindingPlan.Textures.end())return fail("MG_TEXTURE_BINDING","Missing graph texture binding",&image.Binding);
         entry.Address=reflected->Address;
-        if(m_Ready && m_Ready->DeviceEpoch==candidate.DeviceEpoch)
-            for(const auto& previous:m_Ready->Textures)if(previous.Key==entry.Key && previous.Texture->IsValid()){entry.Texture=previous.Texture;break;}
+        if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch)
+            for(const auto& previous:previousReady->Textures)if(previous.Key==entry.Key && previous.Texture->IsValid()){entry.Texture=previous.Texture;break;}
         if(!entry.Texture)for(const auto& previous:candidate.Textures)if(previous.Key==entry.Key){entry.Texture=previous.Texture;break;}
         if(!entry.Texture) {
             const auto& decoded=*image.Source.Image;
@@ -51,8 +51,8 @@ bool MaterialGraphRuntime::PrepareResources(const MaterialGraphDocument& documen
         const auto description=MaterialSamplerDescription(binding.Policy);
         if(!description)return fail("MG_SAMPLER_GPU","Graph sampler has no explicit policy: "+binding.ResourceName,authored);
         MaterialGraphNativeSampler entry{binding.ResourceName,binding.Address,binding.Policy,{}};
-        if(m_Ready && m_Ready->DeviceEpoch==candidate.DeviceEpoch)
-            for(const auto& previous:m_Ready->Samplers)if(previous.Policy==entry.Policy && previous.Sampler->IsValid()){entry.Sampler=previous.Sampler;break;}
+        if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch)
+            for(const auto& previous:previousReady->Samplers)if(previous.Policy==entry.Policy && previous.Sampler->IsValid()){entry.Sampler=previous.Sampler;break;}
         if(!entry.Sampler)for(const auto& previous:candidate.Samplers)if(previous.Policy==entry.Policy){entry.Sampler=previous.Sampler;break;}
         if(!entry.Sampler) {
             auto sampler=std::make_shared<RHI::RHISampler>();
@@ -62,6 +62,14 @@ bool MaterialGraphRuntime::PrepareResources(const MaterialGraphDocument& documen
         candidate.Samplers.push_back(std::move(entry));
     }
     return true;
+}
+
+bool MaterialGraphRuntime::PrepareResources(const MaterialGraphDocument& document,MaterialGraphReadyGeneration& candidate) {
+    std::vector<std::string> symbols;
+    for(const auto& texture:candidate.Program.BindingPlan.Textures)symbols.push_back(texture.ResourceName);
+    const std::span<const std::string> live(symbols);
+    if(!MaterialGraphResources::Resolve(document,candidate.Program.Graph,candidate.Resources,&m_Diagnostic,&live))return false;
+    return UploadNativeResources(document,candidate,m_Ready.get(),&m_Diagnostic);
 }
 
 bool MaterialGraphRuntime::WriteResourceDescriptors(const MaterialGraphReadyGeneration& generation,RHI::RHIDescriptorPool& pool,

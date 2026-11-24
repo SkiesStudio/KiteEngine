@@ -98,6 +98,7 @@ add_library(AxleScene STATIC
     src/MaterialGraphLayout.cpp
     src/MaterialGraphResources.cpp
     src/MaterialGraphRuntime.cpp
+    src/MaterialGraphCompileQueue.cpp
     src/SimulationClock.cpp
     src/SimulationInput.cpp
     src/SimulationDriver.cpp

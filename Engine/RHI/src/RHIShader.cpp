@@ -288,11 +288,13 @@ namespace Axle::RHI {
     }
 
     bool RHIShaderCompiler::Init() {
+        std::scoped_lock lock(m_Mutex);
         if (m_Initialized) return true;
         return LoadDXCLibrary();
     }
 
     void RHIShaderCompiler::Shutdown() {
+        std::scoped_lock lock(m_Mutex);
         if (!m_Initialized) return;
 
         if (m_DxcIncludeHandler) {
@@ -403,6 +405,7 @@ namespace Axle::RHI {
     }
 
     RHIShaderCompileResult RHIShaderCompiler::Compile(const RHIShaderCompileDesc& desc) {
+        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
 
         if (!m_Initialized) {
@@ -603,6 +606,7 @@ namespace Axle::RHI {
     }
 
     RHIShaderCompileResult RHIShaderCompiler::CompileFromFile(const std::filesystem::path& filepath, const RHIShaderCompileDesc& desc) {
+        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
         if (!std::filesystem::exists(filepath)) {
             result.ErrorMessage = "Shader file does not exist: " + PathToUtf8(filepath);
@@ -626,6 +630,7 @@ namespace Axle::RHI {
     }
 
     RHIShaderCompileResult RHIShaderCompiler::CompileForActiveBackend(const RHIShaderCompileDesc& desc) {
+        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileDesc activeDesc = desc;
         auto backend = RHIDevice::Get().GetBackend();
         if (backend == RHIType::Vulkan) {
@@ -637,6 +642,7 @@ namespace Axle::RHI {
     }
 
     bool RHIShaderCompiler::Preprocess(const RHIShaderCompileDesc& desc, std::string& source, std::string& error) {
+        std::scoped_lock lock(m_Mutex);
         source.clear(); error.clear();
         if (!m_Initialized && !Init()) { error="DXC initialization failed."; return false; }
         std::vector<std::wstring> arguments{L"-P",L"-HV",ToWide(desc.HLSLVersion)};
@@ -675,6 +681,7 @@ namespace Axle::RHI {
         const RHIShaderCompileDesc& desc,
         const std::filesystem::path& cacheDir) const
     {
+        std::scoped_lock lock(m_Mutex);
         std::filesystem::path targetDir = cacheDir.empty() ? m_DefaultCacheDirectory : cacheDir;
         std::string ext = (desc.Format == RHIShaderFormat::SPIRV) ? ".spv" : ".dxil";
         std::string formatTag = (desc.Format == RHIShaderFormat::SPIRV) ? "spv" : "dxil";
@@ -779,6 +786,7 @@ namespace Axle::RHI {
         const std::filesystem::path& cacheDir,
         bool forceRecompile)
     {
+        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
         if (!std::filesystem::exists(filepath)) {
             result.ErrorMessage = "Shader source file does not exist: " + PathToUtf8(filepath);
@@ -868,6 +876,7 @@ namespace Axle::RHI {
         const std::filesystem::path& cacheDir,
         bool forceRecompile)
     {
+        std::scoped_lock lock(m_Mutex);
         RHIShaderCompileDesc activeDesc = desc;
         auto backend = RHIDevice::Get().GetBackend();
         if (backend == RHIType::Vulkan) {
@@ -883,6 +892,7 @@ namespace Axle::RHI {
         const RHIShaderCompileDesc& desc,
         const std::filesystem::path& cacheDir)
     {
+        std::scoped_lock lock(m_Mutex);
         std::filesystem::path cachePath = ComputeCachePath(sourcePath, desc, cacheDir);
         if (std::filesystem::exists(cachePath)) {
             std::error_code ec;
@@ -892,6 +902,7 @@ namespace Axle::RHI {
     }
 
     size_t RHIShaderCompiler::ClearCache(const std::filesystem::path& cacheDir) {
+        std::scoped_lock lock(m_Mutex);
         std::filesystem::path targetDir = cacheDir.empty() ? m_DefaultCacheDirectory : cacheDir;
         if (!std::filesystem::exists(targetDir)) return 0;
 
@@ -1203,6 +1214,7 @@ namespace Axle::RHI {
         RHIShaderFormat format,
         const std::string& entryPoint)
     {
+        std::scoped_lock lock(m_Mutex);
         RHIShaderReflection reflection;
         reflection.Stage = stage;
         reflection.Format = format;
@@ -1376,6 +1388,7 @@ namespace Axle::RHI {
     }
 
     RHIShaderReflection RHIShaderCompiler::ReflectFromSource(const RHIShaderCompileDesc& desc) {
+        std::scoped_lock lock(m_Mutex);
         if (!m_Initialized) {
             if (!Init()) return RHIShaderReflection{};
         }
