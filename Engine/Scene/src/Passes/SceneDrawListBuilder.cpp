@@ -181,6 +181,10 @@ namespace Axle::Passes {
                     selected = cache.SelectMaterialGraph(mesh.Material.MaterialPath, device, graphFingerprints);
                 }
                 if (selected.Generation && selected.Generation->Native) {
+                    if (selected.Generation->Program.SurfaceType == "Transparent" ||
+                        selected.Generation->Program.SurfaceType == "Additive") {
+                        continue;
+                    }
                     applyCapabilities(*selected.Generation->Native);
                     if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
                 }
@@ -809,7 +813,22 @@ namespace Axle::Passes {
                     resource.Textures.clear();
                     resource.Sets.clear();
 
-                    const auto& buffers = item.PackedConstants.Buffers;
+                    auto buffers = item.PackedConstants.Buffers;
+                    for (const auto& reflected : generation.Reflection.ConstantBuffers) {
+                        if (reflected.Name == "EngineRefraction" && reflected.Space == 0 && reflected.BindPoint == 9) {
+                            const bool exists = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
+                                return b.Address == ShaderAddress{0, 9};
+                            });
+                            if (!exists) {
+                                const glm::vec4 frameData(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
+                                                          refractionReady ? 1.0f : 0.0f, 0.0f);
+                                std::vector<uint8_t> bytes(sizeof(frameData), 0);
+                                std::memcpy(bytes.data(), &frameData, sizeof(frameData));
+                                buffers.push_back({"EngineRefraction", ShaderAddress{0, 9}, std::move(bytes)});
+                            }
+                            break;
+                        }
+                    }
                     resource.ConstantBuffers.resize(buffers.size());
                     for (size_t i = 0; i < buffers.size(); ++i) {
                         const auto size = (buffers[i].Bytes.size() + 255u) & ~size_t(255u);
@@ -881,13 +900,14 @@ namespace Axle::Passes {
                                     else if (address.RegisterIndex == 2) descriptor = ctx.BrdfLUTSRV;
                                     else if (address.RegisterIndex == 3) descriptor = ctx.CascadeShadowSRV;
                                     else if (address.RegisterIndex == 4) descriptor = ctx.LocalShadowSRV;
+                                    else if (address.RegisterIndex == 5) descriptor = (refractionReady && ctx.OpaqueSceneColor) ? ctx.OpaqueSceneColor->GetSRV() : RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                                    else if (address.RegisterIndex == 6) descriptor = (refractionReady && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : ctx.CascadeShadowSRV;
                                 }
                             } else if (range.descriptorType == nri::DescriptorType::SAMPLER) {
                                 descriptor = m_CustomSampler.GetNative();
                                 if (address.RegisterSpace == 2 && address.RegisterIndex == 1) {
                                     descriptor = m_CustomShadowSampler.GetNative();
-                                }
-                                if (address.RegisterSpace == 2 && address.RegisterIndex == 0) {
+                                } else if (address.RegisterSpace == 2 && (address.RegisterIndex == 0 || address.RegisterIndex == 2)) {
                                     descriptor = m_CustomPolicySamplers.at(ShaderSamplerPolicy::LinearClamp).GetNative();
                                 }
                                 for (const auto& sampler : generation.BindingPlan.Samplers) {

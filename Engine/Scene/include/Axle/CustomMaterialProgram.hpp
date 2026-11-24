@@ -151,6 +151,8 @@ namespace Axle {
         SelectedMaterialGraph SelectMaterialGraph(const std::string& rawAssetPath,
             const RHI::RHIDevice& device,
             std::unordered_map<std::string, std::string>& frameFingerprints);
+        bool PeekMaterialGraphFeatures(const std::string& rawAssetPath, RHI::RHIType backend,
+            bool& outRefraction, bool& outSubsurface, bool& outAbsorptionOrDispersion) const;
         void SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document);
         void ClearPublishedMaterialGraph(const std::string& rawAssetPath);
         std::string ComputeMaterialGraphFingerprint(const std::string& rawAssetPath, RHI::RHIType backend) const;

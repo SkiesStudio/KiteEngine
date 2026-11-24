@@ -128,7 +128,8 @@ namespace {
                 const std::vector<std::string> optionalFields{
                     "Clearcoat", "ClearcoatRoughness", "Anisotropy", "AnisotropyRotation",
                     "SheenColor", "SheenRoughness", "SubsurfaceColor", "SubsurfaceRadius",
-                    "AbsorptionColor", "IOR", "Dispersion"
+                    "AbsorptionColor", "IOR", "Dispersion",
+                    "Opacity", "RefractionStrength", "Thickness", "RefractionTint"
                 };
                 auto isKnownSurfaceField = [&](const std::string& name) {
                     return std::find(requiredFields.begin(), requiredFields.end(), name) != requiredFields.end() ||
@@ -138,7 +139,15 @@ namespace {
                 for (const auto& [name, expr] : emission.Surface) {
                     if (!isKnownSurfaceField(name) || expr.empty()) Fail("MG_HLSL_SURFACE", "Unsupported or empty surface field: " + name, node.ID, name);
                 }
+                const bool isTransparent = (ir.SurfaceType == "Transparent");
+                uint32_t surfaceTypeId = 0u;
+                if (ir.SurfaceType == "Cutout" || ir.SurfaceType == "AlphaCutout") surfaceTypeId = 1u;
+                else if (isTransparent) surfaceTypeId = 2u;
+                else if (ir.SurfaceType == "Additive") surfaceTypeId = 3u;
+
                 function << "    MaterialSurface surface;\n";
+                function << "    surface.Opacity = 1.0; surface.RefractionStrength = 0.0; surface.Thickness = 0.1;\n";
+                function << "    surface.RefractionTint = float3(1.0, 1.0, 1.0); surface.SurfaceType = " << surfaceTypeId << "u;\n";
                 function << "    surface.Clearcoat = 0.0; surface.ClearcoatRoughness = 0.04;\n";
                 function << "    surface.Anisotropy = 0.0; surface.AnisotropyRotation = 0.0;\n";
                 function << "    surface.SheenColor = float3(0.0, 0.0, 0.0); surface.SheenRoughness = -1.0;\n";
@@ -170,7 +179,12 @@ namespace {
                 if (emission.Surface.contains("Anisotropy") || emission.Surface.contains("AnisotropyRotation")) {
                     function << "    if (abs(surface.Anisotropy) > 0.0) surface.FeatureFlags |= 16u;\n";
                 }
-                // Explicit opaque surface diagnostics when optical transmission/dispersion pins are authored (M15-U9-07.2).
+                if (isTransparent && (emission.Surface.contains("RefractionStrength") ||
+                    emission.Surface.contains("AbsorptionColor") || emission.Surface.contains("Dispersion") ||
+                    emission.Surface.contains("IOR"))) {
+                    function << "    if (surface.RefractionStrength > 0.0 || any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0) surface.FeatureFlags |= 32u;\n";
+                }
+                // Explicit opaque/non-transparent diagnostics when optical transmission/refraction/dispersion pins are authored.
                 auto isNonDefaultPin = [&](std::string_view pinName, float expectedScalar = 0.0f) {
                     for (const auto& pin : node.Inputs) {
                         if (pin.Name != pinName) continue;
@@ -183,16 +197,27 @@ namespace {
                     }
                     return false;
                 };
-                if (isNonDefaultPin("AbsorptionColor", 0.0f) || isNonDefaultPin("IOR", 1.5f)) {
-                    source.Warnings.push_back({"MG_UNSUPPORTED_OPAQUE_ABSORPTION",
-                        "Absorption/IOR requires a transparent refractive surface; opaque MaterialSurface does not evaluate Beer-Lambert transmission",
-                        {}, node.ID, "AbsorptionColor", "Lowering"});
+                if (!isTransparent) {
+                    if (isNonDefaultPin("AbsorptionColor", 0.0f) || isNonDefaultPin("IOR", 1.5f)) {
+                        source.Warnings.push_back({"MG_UNSUPPORTED_OPAQUE_ABSORPTION",
+                            "Absorption/IOR requires SurfaceType = Transparent; opaque/non-transparent MaterialSurface does not evaluate Beer-Lambert transmission",
+                            {}, node.ID, "AbsorptionColor", "Lowering"});
+                    }
+                    if (isNonDefaultPin("Dispersion", 0.0f)) {
+                        source.Warnings.push_back({"MG_UNSUPPORTED_OPAQUE_DISPERSION",
+                            "Cauchy Dispersion requires SurfaceType = Transparent; opaque/non-transparent MaterialSurface does not evaluate chromatic refraction dispersion",
+                            {}, node.ID, "Dispersion", "Lowering"});
+                    }
+                    if (isNonDefaultPin("RefractionStrength", 0.0f)) {
+                        source.Warnings.push_back({"MG_UNSUPPORTED_OPAQUE_REFRACTION",
+                            "RefractionStrength requires SurfaceType = Transparent; screen refraction is skipped on non-transparent surfaces",
+                            {}, node.ID, "RefractionStrength", "Lowering"});
+                    }
                 }
-                if (isNonDefaultPin("Dispersion", 0.0f)) {
-                    source.Warnings.push_back({"MG_UNSUPPORTED_OPAQUE_DISPERSION",
-                        "Cauchy Dispersion requires a transparent refractive surface; opaque MaterialSurface does not evaluate chromatic refraction dispersion",
-                        {}, node.ID, "Dispersion", "Lowering"});
-                }
+                source.SurfaceType = ir.SurfaceType;
+                source.UsesAbsorptionOrDispersion = isTransparent && (isNonDefaultPin("AbsorptionColor", 0.0f) || isNonDefaultPin("Dispersion", 0.0f));
+                source.UsesRefraction = isTransparent && (isNonDefaultPin("RefractionStrength", 0.0f) || source.UsesAbsorptionOrDispersion);
+                source.UsesSubsurface = !isTransparent && ir.SurfaceType != "Additive" && isNonDefaultPin("SubsurfaceRadius", 0.0f);
                 surfaceEmitted = true;
             } else if (!emission.Surface.empty()) Fail("MG_HLSL_SURFACE", "Only the surface output can emit surface fields", node.ID);
         }

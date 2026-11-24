@@ -163,6 +163,7 @@ namespace Axle {
     // Validated CPU compiler input; independent of RHI, Editor and shader languages.
     struct MaterialGraphIR {
         uint64_t OutputNode = 0;
+        std::string SurfaceType = "Opaque";
         std::vector<MaterialIRNode> Nodes; // Reachable nodes, deterministic topological order.
         std::vector<MaterialGraphParameter> Parameters; // Used keys, sorted by name.
         // Full canonical semantic description, not a GPU shader/pipeline cache key.

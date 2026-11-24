@@ -501,6 +501,18 @@ namespace Axle {
         return SelectedMaterialGraph{ ready, entry.Diagnostic };
     }
 
+    bool CustomProgramCache::PeekMaterialGraphFeatures(const std::string& rawAssetPath, RHI::RHIType backend,
+        bool& outRefraction, bool& outSubsurface, bool& outAbsorptionOrDispersion) const {
+        if (rawAssetPath.empty()) return false;
+        const auto it = m_MaterialGraphEntries.find(MakeProgramKey(rawAssetPath, backend));
+        if (it == m_MaterialGraphEntries.end() || !it->second || !it->second->ReadyGeneration) return false;
+        const auto& hlsl = it->second->ReadyGeneration->Program.Graph;
+        outRefraction = hlsl.UsesRefraction;
+        outSubsurface = hlsl.UsesSubsurface;
+        outAbsorptionOrDispersion = hlsl.UsesAbsorptionOrDispersion;
+        return true;
+    }
+
     CandidateBuildResult CustomProgramCache::DefaultBuildCandidate(const CustomProgramKey& key, const std::string& fingerprint) {
         CandidateBuildResult result;
         (void)fingerprint;

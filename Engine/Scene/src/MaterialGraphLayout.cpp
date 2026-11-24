@@ -134,9 +134,22 @@ bool MaterialGraphProgram::BuildLayout(const MaterialHLSLSource& graph, const RH
     for(const auto& record:records)Field(key,record);
     outPlan=std::get<MaterialBindingPlan>(std::move(plan));
     outPlan.SupportedFeatures = static_cast<uint32_t>(SurfaceFeature::Clearcoat) |
+                                static_cast<uint32_t>(SurfaceFeature::Anisotropy) |
                                 static_cast<uint32_t>(SurfaceFeature::Sheen) |
                                 static_cast<uint32_t>(SurfaceFeature::Subsurface) |
+                                static_cast<uint32_t>(SurfaceFeature::DetailNormal) |
+                                static_cast<uint32_t>(SurfaceFeature::NormalStrength) |
+                                static_cast<uint32_t>(SurfaceFeature::SpecularPolicy) |
+                                static_cast<uint32_t>(SurfaceFeature::ReflectionPolicy) |
+                                static_cast<uint32_t>(SurfaceFeature::NonBaseTextures) |
                                 static_cast<uint32_t>(SurfaceFeature::Emission);
+    if (graph.SurfaceType == "Cutout" || graph.SurfaceType == "AlphaCutout") {
+        outPlan.SupportedFeatures |= static_cast<uint32_t>(SurfaceFeature::Cutout);
+    } else if (graph.SurfaceType == "Transparent") {
+        outPlan.SupportedFeatures |= static_cast<uint32_t>(SurfaceFeature::Refraction) |
+                                     static_cast<uint32_t>(SurfaceFeature::Absorption) |
+                                     static_cast<uint32_t>(SurfaceFeature::Dispersion);
+    }
     outKey=std::move(key);return true;
 }
 }

@@ -168,6 +168,14 @@ namespace {
             pins.push_back(Input("Dispersion", Type::Float, 0.0f));
         };
 
+        auto appendOpticalTranslucent = [](std::vector<MaterialNodePinDefinition>& pins) {
+            pins.push_back(Input("Opacity", Type::Float, 1.0f));
+            pins.push_back(Input("RefractionStrength", Type::Float, 0.0f));
+            pins.push_back(Input("Thickness", Type::Float, 0.1f));
+            auto tint = Input("RefractionTint", Type::Float3, 1.0f); tint.Default->Components = {1.0f, 1.0f, 1.0f};
+            pins.push_back(std::move(tint));
+        };
+
         auto sigCore = makeCoreInputs();
         auto sigSheenOptical = makeCoreInputs();
         appendSheenSSSOptical(sigSheenOptical);
@@ -176,12 +184,17 @@ namespace {
         auto sigExtended = makeCoreInputs();
         appendCoatAniso(sigExtended);
         appendSheenSSSOptical(sigExtended);
+        auto sigOpticalRefraction = makeCoreInputs();
+        appendCoatAniso(sigOpticalRefraction);
+        appendSheenSSSOptical(sigOpticalRefraction);
+        appendOpticalTranslucent(sigOpticalRefraction);
 
         surface.Signatures = {
             {std::move(sigCore), {}},
             {std::move(sigSheenOptical), {}},
             {std::move(sigCoatAniso), {}},
-            {std::move(sigExtended), {}}
+            {std::move(sigExtended), {}},
+            {std::move(sigOpticalRefraction), {}}
         };
         Add(registry, std::move(surface));
     }

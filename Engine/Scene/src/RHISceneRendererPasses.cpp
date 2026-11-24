@@ -167,12 +167,28 @@ namespace Axle {
         const bool hasCommittedColor = m_OpaqueSceneColor && m_OpaqueSceneColor->IsValid();
         const bool hasCommittedDepth = m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid();
 
+        std::unordered_map<std::string, std::string> refractionGraphFingerprints;
         const bool copyRefraction = allowCaptureTransparent && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture &&
             (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
-            std::any_of(world.Meshes.begin(), world.Meshes.end(), [](const auto& mesh) {
+            std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
+                if (!mesh.NativeView || !mesh.NativeView->IsValid()) return false;
+                if (mesh.Material.UseMaterialGraph) {
+                    if (m_ActiveViewOverrides && m_ActiveViewOverrides->MaterialGraphGenerationOverride) {
+                        auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(m_ActiveViewOverrides->MaterialGraphGenerationOverride);
+                        if (directGen && directGen->DeviceEpoch == m_Device->GetEpoch() &&
+                            directGen->Program.SurfaceType == "Transparent" &&
+                            directGen->Program.Graph.UsesRefraction) {
+                            return true;
+                        }
+                    }
+                    const auto selected = m_CustomProgramCache.SelectMaterialGraph(mesh.Material.MaterialPath, *m_Device, refractionGraphFingerprints);
+                    if (selected.Generation && selected.Generation->Program.SurfaceType == "Transparent" &&
+                        selected.Generation->Program.Graph.UsesRefraction) {
+                        return true;
+                    }
+                }
                 const auto& material = mesh.Material.RHIMaterialAsset;
-                return mesh.NativeView && mesh.NativeView->IsValid() && material &&
-                    material->GetSurfaceType() == SurfaceType::Transparent && material->GetDesc().RefractionEnabled;
+                return material && material->GetSurfaceType() == SurfaceType::Transparent && material->GetDesc().RefractionEnabled;
             });
         const bool copyParticleDepth = allowCaptureParticlesAndOverlays && settings.EnableParticles && m_ParticleRenderer &&
             std::any_of(world.Particles.begin(), world.Particles.end(), [](const auto& particle) {

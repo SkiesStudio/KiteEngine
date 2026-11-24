@@ -22,6 +22,7 @@ namespace Axle {
     };
 
     struct MaterialHLSLSource {
+        std::string SurfaceType = "Opaque";
         std::string Declarations;
         std::string SurfaceFunction;
         std::vector<MaterialHLSLParameter> Parameters;
@@ -31,6 +32,9 @@ namespace Axle {
         std::string CompilerKey;
         std::vector<std::pair<uint64_t, std::string>> NodeSources;
         std::vector<MaterialGraphDiagnostic> Warnings;
+        bool UsesRefraction = false;
+        bool UsesSubsurface = false;
+        bool UsesAbsorptionOrDispersion = false;
     };
 
     struct MaterialHLSLNodeContext {

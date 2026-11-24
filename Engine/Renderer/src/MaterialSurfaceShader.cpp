@@ -7,6 +7,7 @@
 namespace Axle {
     bool IsMaterialSurfaceEngineBuffer(const RHI::RHIShaderConstantBuffer& buffer) {
         return (buffer.Name == "MultiLightBuffer" && buffer.Space == 3 && buffer.BindPoint == 0) ||
+               (buffer.Name == "EngineRefraction" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "CascadeReceiver" && buffer.Space == 0 && buffer.BindPoint == 4) ||
                (buffer.Name == "LocalShadowReceiver" && buffer.Space == 0 && buffer.BindPoint == 5) ||
                (buffer.Name == "ReflectionProbeBuffer" && buffer.Space == 0 && buffer.BindPoint == 6) ||
@@ -18,6 +19,7 @@ namespace Axle {
         using RHI::RHIResourceType;
         if (resource.Type == RHIResourceType::ConstantBuffer)
             return (resource.Name == "MultiLightBuffer" && resource.Space == 3 && resource.BindPoint == 0) ||
+                   (resource.Name == "EngineRefraction" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "CascadeReceiver" && resource.Space == 0 && resource.BindPoint == 4) ||
                    (resource.Name == "LocalShadowReceiver" && resource.Space == 0 && resource.BindPoint == 5) ||
                    (resource.Name == "ReflectionProbeBuffer" && resource.Space == 0 && resource.BindPoint == 6) ||
@@ -38,12 +40,16 @@ namespace Axle {
         }
         if (resource.Space != 2) return false;
         if (resource.Type == RHIResourceType::Texture) {
-            static constexpr std::string_view names[]{"u_IrradianceMap", "u_PrefilterMap", "u_BRDFLUT", "u_CascadeDepth", "u_LocalShadowDepth"};
+            static constexpr std::string_view names[]{
+                "u_IrradianceMap", "u_PrefilterMap", "u_BRDFLUT", "u_CascadeDepth", "u_LocalShadowDepth",
+                "u_OpaqueSceneColor", "u_OpaqueSceneDepth"
+            };
             return resource.BindPoint < std::size(names) && resource.Name == names[resource.BindPoint];
         }
         return resource.Type == RHIResourceType::Sampler &&
                ((resource.BindPoint == 0 && resource.Name == "u_EnvironmentSampler") ||
-                (resource.BindPoint == 1 && resource.Name == "u_ShadowSampler"));
+                (resource.BindPoint == 1 && resource.Name == "u_ShadowSampler") ||
+                (resource.BindPoint == 2 && resource.Name == "u_ScreenSampler"));
     }
 
     void StripMaterialSurfaceEngineBindings(RHI::RHIShaderReflection& reflection) {
@@ -56,6 +62,7 @@ namespace Axle {
             if (!IsMaterialSurfaceEngineBuffer(buffer)) continue;
             // Logical shader bytes; native CBV allocations may include padding.
             const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2304u
+                : buffer.Name == "EngineRefraction" ? 16u
                 : buffer.Name == "CascadeReceiver" ? 304u
                 : buffer.Name == "ReflectionProbeBuffer" ? 512u
                 : buffer.Name == "VolumetricFogConstants" ? 352u

@@ -199,6 +199,7 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
         return MaterialBindingError{error.Code, {}, error.Field, error.Message};
 
     ResolvedSurface base = baseSurface;
+    base.Surface = Surface(generation.Program.SurfaceType);
     base.Cull = Cull(generation.Program.CullMode);
     base.DepthWrite = generation.Program.DepthWrite;
     base.Evaluation = SurfaceEvaluation::BuiltIn;
@@ -207,12 +208,17 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
     auto result = ResolveShaderSurface(base,
         SurfaceEvaluation::MaterialGraph, generation.ID, generation.Program.BindingPlan, view, properties);
     if (auto* surface = std::get_if<ResolvedShaderSurface>(&result)) {
+        surface->Surface.RefractionEnabled = generation.Program.Graph.UsesRefraction;
+        surface->Surface.SubsurfaceEnabled = generation.Program.Graph.UsesSubsurface;
+        surface->Surface.AbsorptionEnabled = generation.Program.Graph.UsesAbsorptionOrDispersion;
         if (!generation.Program.Graph.Warnings.empty()) {
             for (const auto& warning : generation.Program.Graph.Warnings) {
                 if (warning.Code == "MG_UNSUPPORTED_OPAQUE_ABSORPTION") {
                     surface->Surface.UnsupportedFeatures |= static_cast<uint32_t>(SurfaceFeature::Absorption);
                 } else if (warning.Code == "MG_UNSUPPORTED_OPAQUE_DISPERSION") {
                     surface->Surface.UnsupportedFeatures |= static_cast<uint32_t>(SurfaceFeature::Dispersion);
+                } else if (warning.Code == "MG_UNSUPPORTED_OPAQUE_REFRACTION") {
+                    surface->Surface.UnsupportedFeatures |= static_cast<uint32_t>(SurfaceFeature::Refraction);
                 }
             }
             surface->Surface.Fallback = true;
@@ -241,6 +247,7 @@ ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphRead
 ShaderSurfaceResult MaterialGraphRuntime::ResolveSurface(const MaterialGraphReadyGeneration& generation,
     const MaterialGraphInstance& instance, const EngineMaterialValues& view) {
     RHI::RHIMaterialDesc desc;
+    desc.SurfaceType = Surface(generation.Program.SurfaceType);
     desc.CullMode = Cull(generation.Program.CullMode);
     desc.DepthWrite = generation.Program.DepthWrite;
     return ResolveSurface(generation, MaterialResolver::Resolve(RHI::RHIMaterial(desc)), instance, view);

@@ -378,11 +378,30 @@ namespace Axle {
             m_LastRenderResult = out;
             return out;
         };
-        auto collectMeshFeatures = [&](bool& customShader, bool& refraction, bool& subsurface, bool& absorption) {
+        auto collectMeshFeatures = [&](bool& customShader, bool& usesMaterialGraph, bool& refraction, bool& subsurface, bool& absorption) {
+            const RHI::RHIType nativeBackend = m_RHIRenderer ? RHI::RHIDevice::Get().GetBackend() : RHI::RHIType::None;
             for (const auto& mesh : prepared.Meshes) {
-                customShader |= mesh.Material.UseCustomShader;
+                customShader |= mesh.Material.UseCustomShader || mesh.Material.UseMaterialGraph;
+                usesMaterialGraph |= mesh.Material.UseMaterialGraph;
                 subsurface |= mesh.Material.SubsurfaceEnabled;
                 absorption |= mesh.Material.AbsorptionEnabled || (mesh.Material.Dispersion > 1e-4f);
+                if (mesh.Material.UseMaterialGraph) {
+                    bool gRef = false, gSSS = false, gAbs = false;
+                    if (materialGraphOverride) {
+                        auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(materialGraphOverride);
+                        if (directGen) {
+                            gRef = directGen->Program.Graph.UsesRefraction;
+                            gSSS = directGen->Program.Graph.UsesSubsurface;
+                            gAbs = directGen->Program.Graph.UsesAbsorptionOrDispersion;
+                        }
+                    } else if (m_RHIRenderer) {
+                        m_RHIRenderer->GetCustomProgramCache().PeekMaterialGraphFeatures(
+                            mesh.Material.MaterialPath, nativeBackend, gRef, gSSS, gAbs);
+                    }
+                    refraction |= gRef;
+                    subsurface |= gSSS;
+                    absorption |= gAbs;
+                }
                 if (mesh.Material.RHIMaterialAsset) {
                     const auto& desc = mesh.Material.RHIMaterialAsset->GetDesc();
                     refraction |= desc.RefractionEnabled;
@@ -446,11 +465,12 @@ namespace Axle {
             result.DrawCallCount = m_RHIRenderer->GetDrawCallCount(); result.RenderedEntityCount = m_RHIRenderer->GetRenderedEntityCount();
             result.ResolvedSettings = settings;
             result.Fallbacks = m_RHIRenderer->GetDiagnostics().GetFrame().Fallbacks;
-            bool customShader = false, refraction = false, subsurface = false, absorption = false;
-            collectMeshFeatures(customShader, refraction, subsurface, absorption);
+            bool customShader = false, usesMaterialGraph = false, refraction = false, subsurface = false, absorption = false;
+            collectMeshFeatures(customShader, usesMaterialGraph, refraction, subsurface, absorption);
             for (const auto& md : backendPolicy.CollectMaterialFeatureDiagnostics(settings, customShader, refraction, subsurface, absorption)) {
                 appendUnique(result.Fallbacks, md);
             }
+            (void)usesMaterialGraph;
             result.UsedFallback = !result.Fallbacks.empty();
             if (request.Settings.Wireframe || !prepared.Skins.empty())
                 result.ErrorMessage = GetActiveCapabilities().AdvancedFeatureDiagnostic;
@@ -477,12 +497,16 @@ namespace Axle {
         result.RenderedEntityCount = result.DrawCallCount;
         result.ResolvedSettings = resolvedGL;
         // GL executes on the current context; an NRI completion token has no meaning here.
-        bool customShader = false, refraction = false, subsurface = false, absorption = false;
-        collectMeshFeatures(customShader, refraction, subsurface, absorption);
+        bool customShader = false, usesMaterialGraph = false, refraction = false, subsurface = false, absorption = false;
+        collectMeshFeatures(customShader, usesMaterialGraph, refraction, subsurface, absorption);
         result.Fallbacks = glPolicy.CollectFallbacks(request.Settings);
         for (const auto& md : glPolicy.CollectMaterialFeatureDiagnostics(resolvedGL, customShader, refraction, subsurface, absorption)) {
             appendUnique(result.Fallbacks, md);
         }
+        if (usesMaterialGraph) {
+            appendUnique(result.Fallbacks, "OpenGL Compatibility: MaterialGraph requires Direct3D 12 or Vulkan (MG_OPENGL_UNSUPPORTED); built-in fallback used.");
+        }
+        result.UsedFallback = !result.Fallbacks.empty();
         if (request.Settings.EnableFXAA || request.Settings.EnableToneMapping || request.Settings.MSAASamples > 1 ||
             request.Settings.EnableVolumetricFog || request.Settings.EnableDDGI ||
             request.Settings.EnableGTAO || request.Settings.EnableContactShadows ||

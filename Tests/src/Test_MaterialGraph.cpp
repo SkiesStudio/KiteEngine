@@ -232,7 +232,14 @@ namespace {
         }, "MG_CYCLE"));
         CHECK(ValidationError([](auto& d){d.Nodes[0].EditorPosition[0]=std::numeric_limits<float>::quiet_NaN();}, "MG_VALUE"));
         CHECK(ValidationError([](auto& d){d.ShadingModel="Unknown";}, "MG_SURFACE"));
-        CHECK(ValidationError([](auto& d){d.SurfaceType="Transparent";}, "MG_SURFACE"));
+        CHECK(ValidationError([](auto& d){d.SurfaceType="Translucent";}, "MG_SURFACE"));
+        {
+            const auto kOpaque = Key(Sample());
+            auto cutout = Sample(); cutout.SurfaceType = "Cutout";
+            auto trans = Sample(); trans.SurfaceType = "Transparent";
+            auto add = Sample(); add.SurfaceType = "Additive";
+            CHECK(Key(cutout) != kOpaque && Key(trans) != kOpaque && Key(add) != kOpaque && Key(trans) != Key(add));
+        }
         CHECK(ValidationError([](auto& d){d.CullMode="Unknown";}, "MG_SURFACE"));
         return true;
     }
@@ -851,6 +858,65 @@ namespace {
         CHECK(session.FindNode(1)->Inputs.size() == 6);
         return true;
     }
+
+    bool TransparentCutoutAdditiveAndOpticalDiagnostics() {
+        MaterialGraphSession session;
+        session.NewDocument("MatD3SurfaceAndOptical");
+
+        // Setting Opacity / RefractionStrength / Thickness / RefractionTint promotes PBRMasterOutput to Signature 4 (21 pins).
+        CHECK(session.SetPinDefault(1, "Opacity", MaterialValue{MaterialValueType::Float, {0.25f}}));
+        CHECK(session.FindNode(1)->Inputs.size() == 21);
+        CHECK(session.SetPinDefault(1, "RefractionStrength", MaterialValue{MaterialValueType::Float, {1.0f}}));
+        CHECK(session.SetPinDefault(1, "Thickness", MaterialValue{MaterialValueType::Float, {0.8f}}));
+        CHECK(session.SetPinDefault(1, "RefractionTint", MaterialValue{MaterialValueType::Float3, {0.8f, 0.95f, 1.0f}}));
+        CHECK(session.SetPinDefault(1, "AbsorptionColor", MaterialValue{MaterialValueType::Float3, {0.6f, 0.1f, 0.1f}}));
+        CHECK(session.SetPinDefault(1, "IOR", MaterialValue{MaterialValueType::Float, {1.52f}}));
+        CHECK(session.SetPinDefault(1, "Dispersion", MaterialValue{MaterialValueType::Float, {0.4f}}));
+
+        auto hasWarn = [](const MaterialHLSLSource& src, std::string_view code) {
+            for (const auto& w : src.Warnings) if (w.Code == code) return true;
+            return false;
+        };
+
+        // Opaque / Cutout / Additive authoring optical refraction/absorption/dispersion emit explicit warnings.
+        MaterialGraphDiagnostic diag;
+        MaterialHLSLSource hlsl;
+        for (const char* nonTrans : {"Opaque", "Cutout", "Additive"}) {
+            MaterialGraphDocumentSettings s{session.Document().Name, "DefaultLit", nonTrans, "Back", true};
+            CHECK(session.SetDocumentSettings(s, &diag));
+            CHECK(MaterialGraphHLSL::Lower(session.Document(), hlsl, &diag));
+            CHECK(hasWarn(hlsl, "MG_UNSUPPORTED_OPAQUE_ABSORPTION"));
+            CHECK(hasWarn(hlsl, "MG_UNSUPPORTED_OPAQUE_DISPERSION"));
+            CHECK(hasWarn(hlsl, "MG_UNSUPPORTED_OPAQUE_REFRACTION"));
+            CHECK(!hlsl.UsesRefraction && !hlsl.UsesAbsorptionOrDispersion);
+        }
+
+        // Switching to Transparent clears unsupported optical warnings and activates refraction/transmission lowering.
+        MaterialGraphDocumentSettings transSettings{session.Document().Name, "DefaultLit", "Transparent", "Back", false};
+        CHECK(session.SetDocumentSettings(transSettings, &diag));
+        CHECK(MaterialGraphHLSL::Lower(session.Document(), hlsl, &diag));
+        CHECK(hlsl.Warnings.empty());
+        CHECK(hlsl.UsesRefraction && hlsl.UsesAbsorptionOrDispersion);
+        CHECK(hlsl.SurfaceType == "Transparent");
+        CHECK(hlsl.SurfaceFunction.find("surface.SurfaceType = 2u;") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.Opacity =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.RefractionStrength =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.Thickness =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.RefractionTint =") != std::string::npos);
+        CHECK(hlsl.SurfaceFunction.find("surface.FeatureFlags |= 32u") != std::string::npos);
+
+        // Cutout lowers SurfaceType = 1u cleanly when optical refraction pins are neutral.
+        CHECK(session.SetPinDefault(1, "RefractionStrength", MaterialValue{MaterialValueType::Float, {0.0f}}));
+        CHECK(session.SetPinDefault(1, "AbsorptionColor", MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}}));
+        CHECK(session.SetPinDefault(1, "IOR", MaterialValue{MaterialValueType::Float, {1.5f}}));
+        CHECK(session.SetPinDefault(1, "Dispersion", MaterialValue{MaterialValueType::Float, {0.0f}}));
+        MaterialGraphDocumentSettings cutoutSettings{session.Document().Name, "DefaultLit", "Cutout", "None", true};
+        CHECK(session.SetDocumentSettings(cutoutSettings, &diag));
+        CHECK(MaterialGraphHLSL::Lower(session.Document(), hlsl, &diag));
+        CHECK(hlsl.Warnings.empty() && hlsl.SurfaceType == "Cutout");
+        CHECK(hlsl.SurfaceFunction.find("surface.SurfaceType = 1u;") != std::string::npos);
+        return true;
+    }
 }
 
 int main(int argc,char** argv) {
@@ -869,7 +935,8 @@ int main(int argc,char** argv) {
         {"identity-safe persistence rollback",PersistenceAndRollback},{"packaged native load",PackagedLoad},
         {"expanded authoring nodes",ExpandedAuthoringNodes},
         {"session history and atomic persistence",SessionHistoryAndPersistence},
-        {"coat anisotropy and signature promotion",CoatAnisotropyAndSignaturePromotion}};
+        {"coat anisotropy and signature promotion",CoatAnisotropyAndSignaturePromotion},
+        {"transparent cutout additive and optical diagnostics",TransparentCutoutAdditiveAndOpticalDiagnostics}};
     unsigned failures=0;
     for(const auto& [name,run]:cases) {
         try {if(run()) std::cout<<"PASS "<<name<<"\n";else {++failures;std::cerr<<"FAIL "<<name<<"\n";}}

@@ -174,96 +174,6 @@ Texture2D<float4> u_DDGIDistance : register(t8, space4);
 Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 
-float4 ForwardFogAt(float2 uv, float viewDepth) {
-    return EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, u_ScreenSampler,
-        uv, viewDepth, u_FogInvView, u_FogInvProjection, u_FogParams, u_FogGridParams, u_FogDepthParams);
-}
-
-float3 RefractedBackground(float3 background, float2 uv, float viewDepth, float4 frontFog) {
-    if (u_FogParams.x <= 0.0) return background;
-    // The copy contains the full fogged ray. Remove its near segment so the
-    // material tints only transmitted light, then use the actual foreground ray.
-    float4 sampledFront = ForwardFogAt(uv, viewDepth);
-    if (sampledFront.a <= 1e-4) return float3(0.0, 0.0, 0.0);
-    return max(background - sampledFront.rgb, 0.0) * (frontFog.a / sampledFront.a);
-}
-
-float NearestRefractedDepth(float2 uv) {
-    uint2 size;
-    u_OpaqueSceneDepth.GetDimensions(size.x, size.y);
-    float2 footprint = uv * float2(size) - 0.5;
-    int2 first = int2(floor(footprint));
-    // Test every contributing color tap. Filtering depth can hide a foreground silhouette.
-    int2 last = first + int2(frac(footprint) > 0.0);
-    int2 limit = int2(size) - 1;
-    first = clamp(first, 0, limit);
-    last = clamp(last, 0, limit);
-    float top = min(u_OpaqueSceneDepth.Load(int3(first, 0)),
-                    u_OpaqueSceneDepth.Load(int3(last.x, first.y, 0)));
-    float bottom = min(u_OpaqueSceneDepth.Load(int3(first.x, last.y, 0)),
-                       u_OpaqueSceneDepth.Load(int3(last, 0)));
-    return min(top, bottom);
-}
-
-float2 RefractionFilterStep(float2 gradient, float2 screenSize) {
-    float lengthInTexels = length(gradient * screenSize);
-    // Reconstruct subpixel edges from the single-sample source even where
-    // refraction magnifies it. Bound the search near grazing and screen edges.
-    return gradient * (0.25 * clamp(lengthInTexels, 2.5, 6.0) / max(lengthInTexels, 1e-4));
-}
-
-struct RefractionFootprint {
-    float2 Center;
-    float2 StepX;
-    float2 StepY;
-};
-
-RefractionFootprint MakeRefractionFootprint(float2 uv, float2 screenSize) {
-    RefractionFootprint footprint;
-    footprint.Center = uv;
-    footprint.StepX = RefractionFilterStep(ddx_fine(uv), screenSize);
-    footprint.StepY = RefractionFilterStep(ddy_fine(uv), screenSize);
-    return footprint;
-}
-
-struct RefractionSampling {
-    float2 HalfPixel;
-    float ForegroundDepth;
-    float ViewDepth;
-    float4 FrontFog;
-    bool Filter;
-};
-
-float4 ReadRefractionTap(float2 uv, RefractionSampling sampling) {
-    float4 tap = u_OpaqueSceneColor.SampleLevel(u_ScreenSampler, uv, 0.0);
-    tap.rgb = RefractedBackground(tap.rgb, uv, sampling.ViewDepth, sampling.FrontFog);
-    return tap;
-}
-
-float4 FilterRefractedRay(RefractionFootprint footprint, RefractionSampling sampling) {
-    float4 center = ReadRefractionTap(footprint.Center, sampling);
-    if (!sampling.Filter || center.a <= 0.001) return center;
-
-    // Filter each ray over the output pixel's projected footprint. Keep the
-    // central contribution and reject taps that include opaque foreground.
-    float3 color = center.rgb;
-    float weight = 1.0;
-    [unroll] for (int y = -1; y <= 1; y += 2) {
-        [unroll] for (int x = -1; x <= 1; x += 2) {
-            float2 uv = clamp(footprint.Center + x * footprint.StepX + y * footprint.StepY,
-                              sampling.HalfPixel, 1.0 - sampling.HalfPixel);
-            if (NearestRefractedDepth(uv) >= sampling.ForegroundDepth) {
-                float4 tap = ReadRefractionTap(uv, sampling);
-                if (tap.a > 0.001) {
-                    color += tap.rgb;
-                    weight += 1.0;
-                }
-            }
-        }
-    }
-    return float4(color / weight, center.a);
-}
-
 // -----------------------------------------------------------------------------
 // Vertex Input Layout (Matches 64-byte RHIVertex3D)
 // -----------------------------------------------------------------------------
@@ -319,6 +229,7 @@ PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
 // =============================================================================
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
+#define AXLE_HAS_REFRACTION_RESOURCES 1
 #define AXLE_FOG_SAMPLER u_ScreenSampler
 #include "SurfaceLightingCommon.hlsli"
 
@@ -516,60 +427,10 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
 
     if (hasRefractionBackground) {
-        float3 color = eval.Color.rgb;
-        float4 fogSample = float4(0.0, 0.0, 0.0, 1.0);
-        if (u_FogParams.x > 0.0) {
-            fogSample = ForwardFogAt(input.PositionCS.xy * u_FogScreenSize.zw, viewDepth);
-        }
-        float2 screenUV = input.PositionCS.xy / u_RefractionFrame.xy;
-        float thickness = clamp(u_Refraction.z, 0.0, 100.0);
-        float4 startClip = mul(u_ViewProjection, float4(input.WorldPos, 1.0));
-        float2 halfPixel = 0.5 / u_RefractionFrame.xy;
-        float3 cauchyIOR = EvaluateCauchyIORs(u_Refraction.y, u_Absorption.w);
-
-        RefractionSampling sampling;
-        sampling.HalfPixel = halfPixel;
-        sampling.ForegroundDepth = input.PositionCS.z - 1e-5;
-        sampling.ViewDepth = viewDepth;
-        sampling.FrontFog = fogSample;
-        sampling.Filter = thickness > 0.0 && u_Refraction.x > 0.0 && cauchyIOR.y > 1.001;
-        float2 uvG = ProjectSnellRefractedUV(V, N, cauchyIOR.y, thickness, u_Refraction.x, input.WorldPos, u_ViewProjection, startClip, screenUV, halfPixel);
-        RefractionFootprint greenRay = MakeRefractionFootprint(uvG, u_RefractionFrame.xy);
-        float4 background = NearestRefractedDepth(uvG) < sampling.ForegroundDepth
-            ? ReadRefractionTap(screenUV, sampling) : FilterRefractedRay(greenRay, sampling);
-
-        float3 transmitted = background.rgb;
-        if (u_Absorption.w > 0.001 && cauchyIOR.y > 1.001) {
-            float2 uvR = ProjectSnellRefractedUV(V, N, cauchyIOR.x, thickness, u_Refraction.x, input.WorldPos, u_ViewProjection, startClip, screenUV, halfPixel);
-            float2 uvB = ProjectSnellRefractedUV(V, N, cauchyIOR.z, thickness, u_Refraction.x, input.WorldPos, u_ViewProjection, startClip, screenUV, halfPixel);
-            RefractionFootprint redRay = MakeRefractionFootprint(uvR, u_RefractionFrame.xy);
-            RefractionFootprint blueRay = MakeRefractionFootprint(uvB, u_RefractionFrame.xy);
-            if (NearestRefractedDepth(uvR) >= sampling.ForegroundDepth)
-                transmitted.r = FilterRefractedRay(redRay, sampling).r;
-            if (NearestRefractedDepth(uvB) >= sampling.ForegroundDepth)
-                transmitted.b = FilterRefractedRay(blueRay, sampling).b;
-        }
-
-        // Transparent editor clear has no rendered backdrop to refract.
-        if (background.a > 0.001) {
-            float f0 = (cauchyIOR.y - 1.0) / (cauchyIOR.y + 1.0);
-            float fresnel = f0 * f0 + (1.0 - f0 * f0) * pow(1.0 - NdotV, 5.0);
-            if (u_CameraPosition.w <= 0.0) {
-                transmitted = pow(max(transmitted, 0.0), 2.2);
-                color = pow(max(color, 0.0), 2.2);
-            }
-            // Apply linear Beer-Lambert absorption using Snell optical path policy.
-            float3 transmittance = EvaluateBeerLambertTransmittance(u_Absorption.rgb, thickness, NdotV, cauchyIOR.y);
-            transmitted *= transmittance;
-            color = clamp(fogSample.rgb + transmitted * u_RefractionTint.rgb * (1.0 - fresnel) +
-                color * fogSample.a * fresnel, 0.0, 65000.0);
-            if (u_CameraPosition.w <= 0.0) color = pow(max(color, 0.0), 1.0 / 2.2);
-            return MakeForwardSurfaceEval(float4(color, 1.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, color);
-        }
-        if (u_FogParams.x > 0.0) {
-            color = clamp(color * fogSample.a + fogSample.rgb, 0.0, 65000.0);
-            eval.Color.rgb = color;
-        }
+        eval = AxleEvaluateScreenRefraction(
+            eval, input.PositionCS, input.WorldPos, V, N, viewDepth,
+            u_RefractionFrame.xy, u_Refraction.x, u_Refraction.y, u_Refraction.z,
+            saturate(u_RefractionTint.rgb), u_Absorption.rgb, u_Absorption.w);
     }
     return eval;
 }

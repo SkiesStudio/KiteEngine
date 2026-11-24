@@ -59,7 +59,7 @@ inline std::vector<uint8_t> DrawMaterialGraph(std::shared_ptr<const MaterialGrap
     });
     const bool needShadowDepth=std::any_of(engineResources.begin(),engineResources.end(),[](const auto& value) {
         return IsMaterialSurfaceEngineResource(value)&&value.Type==RHIResourceType::Texture&&
-            (value.Name=="u_CascadeDepth"||value.Name=="u_LocalShadowDepth");
+            (value.Name=="u_CascadeDepth"||value.Name=="u_LocalShadowDepth"||value.Name=="u_OpaqueSceneDepth");
     });
     const bool needVolumeFallback=std::any_of(engineResources.begin(),engineResources.end(),[](const auto& value) {
         return IsMaterialSurfaceEngineResource(value)&&value.Type==RHIResourceType::Texture&&
@@ -86,7 +86,7 @@ inline std::vector<uint8_t> DrawMaterialGraph(std::shared_ptr<const MaterialGrap
                 if(!IsMaterialSurfaceEngineResource(*resource))continue;
                 if(range.descriptorType==nri::DescriptorType::SAMPLER)
                     descriptor=resource->Name=="u_ShadowSampler"?shadow.GetNative():linear.GetNative();
-                else if(resource->Name=="u_CascadeDepth"||resource->Name=="u_LocalShadowDepth")
+                else if(resource->Name=="u_CascadeDepth"||resource->Name=="u_LocalShadowDepth"||resource->Name=="u_OpaqueSceneDepth")
                     descriptor=shadowDepth.GetSRV();
                 else if(resource->Name=="u_FroxelIntegrated"||resource->Name=="u_FroxelMedia")
                     descriptor=volumeFallback.GetSRV();

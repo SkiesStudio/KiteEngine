@@ -430,8 +430,10 @@ namespace {
         if (doc.SchemaVersion != 1) Fail("MG_VERSION", "Unsupported Material Graph schemaVersion", doc.Source);
         if (doc.Name.empty()) Fail("MG_NAME", "Material name must not be empty", doc.Source);
         CheckString(doc.Name, doc.Source);
-        if (doc.ShadingModel != "DefaultLit" || doc.SurfaceType != "Opaque")
-            Fail("MG_SURFACE", "C12-01 supports DefaultLit/Opaque surfaces", doc.Source);
+        if (doc.ShadingModel != "DefaultLit" ||
+            (doc.SurfaceType != "Opaque" && doc.SurfaceType != "Cutout" &&
+             doc.SurfaceType != "Transparent" && doc.SurfaceType != "Additive"))
+            Fail("MG_SURFACE", "DefaultLit supports Opaque, Cutout, Transparent, or Additive surfaces", doc.Source);
         if (doc.CullMode != "Back" && doc.CullMode != "Front" && doc.CullMode != "None")
             Fail("MG_SURFACE", "Unsupported cullMode", doc.Source);
         std::map<std::string, const MaterialGraphParameter*> parameters;
@@ -515,6 +517,7 @@ namespace {
             auto parameter = *parameters.at(name); parameter.Source = {};
             ir.Parameters.push_back(std::move(parameter));
         }
+        ir.SurfaceType = doc.SurfaceType;
         std::ostringstream key;
         key.imbue(std::locale::classic());
         key << "MaterialIR:1 " << doc.ShadingModel << ' ' << doc.SurfaceType << ' ' << doc.CullMode << ' ' << doc.DepthWrite << '\n';

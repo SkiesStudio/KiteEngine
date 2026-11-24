@@ -82,6 +82,14 @@ Texture2D<float4> u_DDGIIrradiance : register(t7, space4);
 Texture2D<float4> u_DDGIDistance : register(t8, space4);
 #include "DDGICommon.hlsli"
 
+Texture2D u_OpaqueSceneColor : register(t5, space2);
+Texture2D<float> u_OpaqueSceneDepth : register(t6, space2);
+SamplerState u_ScreenSampler : register(s2, space2);
+cbuffer EngineRefraction : register(b9, space0) {
+    float4 u_GraphRefractionFrame;
+};
+
+#define AXLE_HAS_REFRACTION_RESOURCES 1
 #define AXLE_FOG_SAMPLER u_EnvironmentSampler
 #include "SurfaceLightingCommon.hlsli"
 
@@ -144,6 +152,10 @@ void AxleSetGraphSurfaceContext(PSInput input) {
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     AxleSetGraphSurfaceContext(input);
     MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+    const float alpha = saturate(surface.Opacity);
+    if (surface.SurfaceType == 1u && alpha < 0.5) {
+        discard;
+    }
     float3 normal = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 view = AxleSafeNormal(camPos - input.WorldPos, normal);
@@ -156,6 +168,8 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
 
     float3 cameraForward = mul((float3x3)u_FogInvView, float3(0.0, 0.0, -1.0));
     float fogViewDepth = dot(input.WorldPos - u_CameraPosition.xyz, cameraForward);
+    const bool hasRefractionBackground = (surface.SurfaceType == 2u && u_GraphRefractionFrame.z > 0.5 &&
+        (surface.RefractionStrength > 0.0 || any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0));
 
     AxleSurfaceLightingInput lightInput;
     lightInput.WorldPos = input.WorldPos;
@@ -168,15 +182,23 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     lightInput.EnvToggle = 1.0;
     lightInput.ShadowDepth = AxleComputeViewDepthFromClip(input.WorldPos);
     lightInput.FogViewDepth = fogViewDepth;
-    lightInput.Alpha = 1.0;
+    lightInput.Alpha = alpha;
     lightInput.SubsurfaceObjectKey = u_SubsurfaceObjectKey;
-    lightInput.IsOpaqueSurface = true;
-    lightInput.IsTransparent = false;
-    lightInput.IsAdditive = false;
+    lightInput.IsOpaqueSurface = (surface.SurfaceType < 2u);
+    lightInput.IsTransparent = (surface.SurfaceType == 2u);
+    lightInput.IsAdditive = (surface.SurfaceType == 3u);
     lightInput.ApplyForwardFog = true;
-    lightInput.HasRefractionBackdrop = false;
+    lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = true;
-    return AxleEvaluateSurfaceLighting(surface, lightInput);
+    ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
+    if (hasRefractionBackground) {
+        eval = AxleEvaluateScreenRefraction(
+            eval, input.Position, input.WorldPos, view, normal, fogViewDepth,
+            u_GraphRefractionFrame.xy, surface.RefractionStrength, surface.IOR,
+            surface.Thickness, saturate(surface.RefractionTint),
+            max(surface.AbsorptionColor, 0.0), max(surface.Dispersion, 0.0));
+    }
+    return eval;
 }
 
 ReflectionSurfaceOutput EvaluateReflectionSurface(PSInput input) {
@@ -203,5 +225,8 @@ ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
 float4 PSNormalMain(PSInput input) : SV_Target0 {
     AxleSetGraphSurfaceContext(input);
     MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+    if (surface.SurfaceType == 1u && saturate(surface.Opacity) < 0.5) {
+        discard;
+    }
     return float4(AxleEvaluateWorldNormal(input, surface), 1.0);
 }

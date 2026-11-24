@@ -1437,6 +1437,19 @@ namespace {
             }
         }
 
+        const char* surfaceItems[] = {"Opaque", "Cutout", "Transparent", "Additive"};
+        int surfaceIdx = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (settings.SurfaceType == surfaceItems[i]) { surfaceIdx = i; break; }
+        }
+        if (ImGui::Combo("Surface Type", &surfaceIdx, surfaceItems, 4)) {
+            settings.SurfaceType = surfaceItems[surfaceIdx];
+            if (settings.SurfaceType == "Transparent" || settings.SurfaceType == "Additive") {
+                settings.DepthWrite = false;
+            }
+            changed = true;
+        }
+
         const char* cullItems[] = {"Back", "Front", "None"};
         int cullIdx = (settings.CullMode == "Front") ? 1 : (settings.CullMode == "None") ? 2 : 0;
         if (ImGui::Combo("Cull Mode", &cullIdx, cullItems, 3)) {
@@ -1458,7 +1471,6 @@ namespace {
 
         ImGui::Separator();
         ImGui::TextDisabled("Shading Model: %s", doc.ShadingModel.c_str());
-        ImGui::TextDisabled("Surface Type: %s", doc.SurfaceType.c_str());
         ImGui::TextDisabled("Nodes: %zu | Wires: %zu | Params: %zu",
                             doc.Nodes.size(), doc.Connections.size(), doc.Parameters.size());
     }
@@ -1577,6 +1589,7 @@ namespace {
                 if (idx == 1) return "Sheen, SSS & Optical (13 pins)";
                 if (idx == 2) return "Coat & Anisotropy (10 pins)";
                 if (idx == 3) return "Extended PBR (All 17 pins)";
+                if (idx == 4) return "Optical & Refractive (21 pins)";
                 return pinCount > 17 ? "Optical & Translucent (All pins)" : "Custom";
             };
             if (ImGui::BeginCombo("Surface Pins", profileLabel(static_cast<size_t>(currentProfile), node->Inputs.size()))) {

@@ -67,6 +67,11 @@ struct MaterialSurface {
     float IOR;
     float Dispersion;
     uint FeatureFlags;
+    float Opacity;
+    float RefractionStrength;
+    float Thickness;
+    float3 RefractionTint;
+    uint SurfaceType; // 0: Opaque, 1: Cutout, 2: Transparent, 3: Additive
 };
 
 struct ForwardSurfaceEval {
@@ -693,5 +698,157 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
         controlSSS,
         crispSpecEmissive);
 }
+
+#ifdef AXLE_HAS_REFRACTION_RESOURCES
+float3 AxleRefractedBackground(float3 background, float2 uv, float viewDepth, float4 frontFog) {
+    if (u_FogParams.x <= 0.0) return background;
+    float4 sampledFront = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, u_ScreenSampler,
+        uv, viewDepth, u_FogInvView, u_FogInvProjection, u_FogParams, u_FogGridParams, u_FogDepthParams);
+    if (sampledFront.a <= 1e-4) return float3(0.0, 0.0, 0.0);
+    return max(background - sampledFront.rgb, 0.0) * (frontFog.a / sampledFront.a);
+}
+
+float AxleNearestRefractedDepth(float2 uv) {
+    uint2 size;
+    u_OpaqueSceneDepth.GetDimensions(size.x, size.y);
+    float2 footprint = uv * float2(size) - 0.5;
+    int2 first = int2(floor(footprint));
+    int2 last = first + int2(frac(footprint) > 0.0);
+    int2 limit = int2(size) - 1;
+    first = clamp(first, 0, limit);
+    last = clamp(last, 0, limit);
+    float top = min(u_OpaqueSceneDepth.Load(int3(first, 0)),
+                    u_OpaqueSceneDepth.Load(int3(last.x, first.y, 0)));
+    float bottom = min(u_OpaqueSceneDepth.Load(int3(first.x, last.y, 0)),
+                       u_OpaqueSceneDepth.Load(int3(last, 0)));
+    return min(top, bottom);
+}
+
+float2 AxleRefractionFilterStep(float2 gradient, float2 screenSize) {
+    float lengthInTexels = length(gradient * screenSize);
+    return gradient * (0.25 * clamp(lengthInTexels, 2.5, 6.0) / max(lengthInTexels, 1e-4));
+}
+
+struct AxleRefractionFootprint {
+    float2 Center;
+    float2 StepX;
+    float2 StepY;
+};
+
+AxleRefractionFootprint AxleMakeRefractionFootprint(float2 uv, float2 screenSize) {
+    AxleRefractionFootprint footprint;
+    footprint.Center = uv;
+    footprint.StepX = AxleRefractionFilterStep(ddx_fine(uv), screenSize);
+    footprint.StepY = AxleRefractionFilterStep(ddy_fine(uv), screenSize);
+    return footprint;
+}
+
+struct AxleRefractionSampling {
+    float2 HalfPixel;
+    float ForegroundDepth;
+    float ViewDepth;
+    float4 FrontFog;
+    bool Filter;
+};
+
+float4 AxleReadRefractionTap(float2 uv, AxleRefractionSampling sampling) {
+    float4 tap = u_OpaqueSceneColor.SampleLevel(u_ScreenSampler, uv, 0.0);
+    tap.rgb = AxleRefractedBackground(tap.rgb, uv, sampling.ViewDepth, sampling.FrontFog);
+    return tap;
+}
+
+float4 AxleFilterRefractedRay(AxleRefractionFootprint footprint, AxleRefractionSampling sampling) {
+    float4 center = AxleReadRefractionTap(footprint.Center, sampling);
+    if (!sampling.Filter || center.a <= 0.001) return center;
+    float3 color = center.rgb;
+    float weight = 1.0;
+    [unroll] for (int y = -1; y <= 1; y += 2) {
+        [unroll] for (int x = -1; x <= 1; x += 2) {
+            float2 uv = clamp(footprint.Center + x * footprint.StepX + y * footprint.StepY,
+                              sampling.HalfPixel, 1.0 - sampling.HalfPixel);
+            if (AxleNearestRefractedDepth(uv) >= sampling.ForegroundDepth) {
+                float4 tap = AxleReadRefractionTap(uv, sampling);
+                if (tap.a > 0.001) {
+                    color += tap.rgb;
+                    weight += 1.0;
+                }
+            }
+        }
+    }
+    return float4(color / weight, center.a);
+}
+
+ForwardSurfaceEval AxleEvaluateScreenRefraction(
+    ForwardSurfaceEval eval,
+    float4 positionCS,
+    float3 worldPos,
+    float3 V,
+    float3 N,
+    float viewDepth,
+    float2 screenSize,
+    float refractStrength,
+    float ior,
+    float thicknessIn,
+    float3 refractTint,
+    float3 absorption,
+    float dispersion) {
+    float3 color = eval.Color.rgb;
+    float4 fogSample = float4(0.0, 0.0, 0.0, 1.0);
+    if (u_FogParams.x > 0.0) {
+        fogSample = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, u_ScreenSampler,
+            positionCS.xy * u_FogScreenSize.zw, viewDepth, u_FogInvView, u_FogInvProjection,
+            u_FogParams, u_FogGridParams, u_FogDepthParams);
+    }
+    float2 screenUV = positionCS.xy / screenSize;
+    float thickness = clamp(thicknessIn, 0.0, 100.0);
+    float4 startClip = mul(u_ViewProjection, float4(worldPos, 1.0));
+    float2 halfPixel = 0.5 / screenSize;
+    float3 cauchyIOR = EvaluateCauchyIORs(ior, dispersion);
+
+    AxleRefractionSampling sampling;
+    sampling.HalfPixel = halfPixel;
+    sampling.ForegroundDepth = positionCS.z - 1e-5;
+    sampling.ViewDepth = viewDepth;
+    sampling.FrontFog = fogSample;
+    sampling.Filter = thickness > 0.0 && refractStrength > 0.0 && cauchyIOR.y > 1.001;
+    float2 uvG = ProjectSnellRefractedUV(V, N, cauchyIOR.y, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
+    AxleRefractionFootprint greenRay = AxleMakeRefractionFootprint(uvG, screenSize);
+    float4 background = AxleNearestRefractedDepth(uvG) < sampling.ForegroundDepth
+        ? AxleReadRefractionTap(screenUV, sampling) : AxleFilterRefractedRay(greenRay, sampling);
+    background.rgb = max(background.rgb, 0.0);
+    float3 transmitted = background.rgb;
+    if (dispersion > 0.001 && cauchyIOR.y > 1.001) {
+        float2 uvR = ProjectSnellRefractedUV(V, N, cauchyIOR.x, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
+        float2 uvB = ProjectSnellRefractedUV(V, N, cauchyIOR.z, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
+        AxleRefractionFootprint redRay = AxleMakeRefractionFootprint(uvR, screenSize);
+        AxleRefractionFootprint blueRay = AxleMakeRefractionFootprint(uvB, screenSize);
+        if (AxleNearestRefractedDepth(uvR) >= sampling.ForegroundDepth)
+            transmitted.r = AxleFilterRefractedRay(redRay, sampling).r;
+        if (AxleNearestRefractedDepth(uvB) >= sampling.ForegroundDepth)
+            transmitted.b = AxleFilterRefractedRay(blueRay, sampling).b;
+    }
+
+    if (background.a > 0.001) {
+        float NdotV = max(dot(N, V), 0.001);
+        float f0 = (cauchyIOR.y - 1.0) / (cauchyIOR.y + 1.0);
+        float fresnel = f0 * f0 + (1.0 - f0 * f0) * pow(1.0 - NdotV, 5.0);
+        if (u_CameraPosition.w <= 0.0) {
+            transmitted = pow(max(transmitted, 0.0), 2.2);
+            color = pow(max(color, 0.0), 2.2);
+        }
+        float3 transmittance = EvaluateBeerLambertTransmittance(absorption, thickness, NdotV, cauchyIOR.y);
+        transmitted *= transmittance;
+        color = clamp(fogSample.rgb + transmitted * refractTint * (1.0 - fresnel) +
+            color * fogSample.a * fresnel, 0.0, 65000.0);
+        if (u_CameraPosition.w <= 0.0) color = pow(max(color, 0.0), 1.0 / 2.2);
+        return MakeForwardSurfaceEval(float4(color, 1.0), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, color);
+    }
+    if (u_FogParams.x > 0.0) {
+        color = clamp(color * fogSample.a + fogSample.rgb, 0.0, 65000.0);
+        eval.Color.rgb = color;
+    }
+    return eval;
+}
+#endif // AXLE_HAS_REFRACTION_RESOURCES
 
 #endif // AXLE_SURFACE_LIGHTING_COMMON_INCLUDED

@@ -215,17 +215,27 @@ namespace {
         if (a.size() != b.size() || a.empty()) return false;
         uint64_t totalDiff = 0;
         uint8_t maxObserved = 0;
+        size_t maxIdx = 0;
         for (size_t i = 0; i < a.size(); ++i) {
             const int d = std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i]));
             totalDiff += static_cast<uint64_t>(d);
-            if (d > maxObserved) maxObserved = static_cast<uint8_t>(d);
+            if (d > maxObserved) {
+                maxObserved = static_cast<uint8_t>(d);
+                maxIdx = i;
+            }
         }
         const double meanDiff = static_cast<double>(totalDiff) / static_cast<double>(a.size());
         if (maxObserved > maxChannelDiff || meanDiff > maxMeanDiff) {
             const uint32_t side = static_cast<uint32_t>(std::sqrt(static_cast<double>(a.size() / 4)));
             const size_t c = (side > 0) ? ((static_cast<size_t>(side / 2) * side + (side / 2)) * 4u) : 0u;
+            const size_t p = (maxIdx / 4u) * 4u;
+            const uint32_t mx = side ? static_cast<uint32_t>((p / 4u) % side) : 0u;
+            const uint32_t my = side ? static_cast<uint32_t>((p / 4u) / side) : 0u;
             std::cerr << "Parity mismatch maxDiff=" << static_cast<int>(maxObserved)
                       << " meanDiff=" << meanDiff
+                      << " at=(" << mx << "," << my << ")"
+                      << " A=(" << int(a[p]) << "," << int(a[p+1]) << "," << int(a[p+2]) << "," << int(a[p+3]) << ")"
+                      << " B=(" << int(b[p]) << "," << int(b[p+1]) << "," << int(b[p+2]) << "," << int(b[p+3]) << ")"
                       << " centerA=(" << int(a[c]) << "," << int(a[c+1]) << "," << int(a[c+2]) << "," << int(a[c+3]) << ")"
                       << " centerB=(" << int(b[c]) << "," << int(b[c+1]) << "," << int(b[c+2]) << "," << int(b[c+3]) << ")\n";
             return false;
@@ -1092,11 +1102,342 @@ namespace {
         return GetRHIValidationErrorCount() == 0;
     }
 
+    bool RunMatD3RefractionAndSurfaceTypes(RHIType backend, const std::filesystem::path& workspace) {
+        ImGuiHeadlessContext ui;
+        CHECK(InitStrictDevice(backend));
+        RHIMeshRegistry::Get().Init();
+        CHECK(RenderService::Get().Init());
+        ScopedGpuRuntimeShutdown runtimeGuard;
+
+        constexpr uint32_t W = 128, H = 128;
+        const auto glassPath = workspace / "materials" / "M_GlassD3.axleasset";
+        const auto cutoutPath = workspace / "materials" / "M_CutoutD3.axleasset";
+        const auto addPath = workspace / "materials" / "M_AdditiveD3.axleasset";
+        const auto stripeTexPath = workspace / "textures" / "d3_backdrop_stripes.tga";
+        std::filesystem::create_directories(glassPath.parent_path());
+        std::filesystem::create_directories(stripeTexPath.parent_path());
+
+        // Write 2x2 high-contrast BGRA TGA backdrop pattern (red & green checkerboard).
+        {
+            std::ofstream stream(stripeTexPath, std::ios::binary);
+            uint8_t header[18]{};
+            header[2] = 2; header[12] = 2; header[14] = 2; header[16] = 32; header[17] = 0x28;
+            stream.write(reinterpret_cast<const char*>(header), sizeof(header));
+            const uint8_t px[16] = {
+                0, 0, 255, 255,   0, 255, 0, 255,
+                0, 255, 0, 255,   0, 0, 255, 255
+            };
+            stream.write(reinterpret_cast<const char*>(px), sizeof(px));
+        }
+
+        std::string relGlassPath, relCutoutPath, relAddPath;
+        CHECK(FileSystem::MakeAssetReference(glassPath, relGlassPath));
+        CHECK(FileSystem::MakeAssetReference(cutoutPath, relCutoutPath));
+        CHECK(FileSystem::MakeAssetReference(addPath, relAddPath));
+
+        auto buildScene = [&]() {
+            auto scene = std::make_shared<Scene>();
+            Entity keyLight = scene->CreateEntity("D3KeyLight");
+            auto& dlc = keyLight.AddComponent<DirectionalLightComponent>();
+            dlc.Azimuth = 30.0f;
+            dlc.Elevation = 35.0f;
+            dlc.Color = glm::vec3(1.0f);
+            dlc.Intensity = 1.5f;
+            dlc.AmbientIntensity = 0.25f;
+            dlc.CastShadows = false;
+
+            Entity backdrop = scene->CreateEntity("D3Backdrop");
+            backdrop.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+            backdrop.GetComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
+            backdrop.GetComponent<TransformComponent>().Translation = {0.0f, 0.0f, -0.5f};
+            backdrop.GetComponent<TransformComponent>().Scale = {4.0f, 4.0f, 0.2f};
+            auto& bm = backdrop.AddComponent<MaterialComponent>();
+            bm.AlbedoPath = "textures/d3_backdrop_stripes.tga";
+            bm.UseAlbedoMap = true;
+            bm.AlbedoColor = glm::vec4(1.0f);
+            bm.EnableSpecularHighlights = false;
+            bm.EnableEnvironmentReflections = false;
+
+            Entity subject = scene->CreateEntity("D3Subject");
+            subject.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
+            subject.GetComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
+            subject.GetComponent<TransformComponent>().Translation = {0.0f, 0.0f, 0.8f};
+            subject.GetComponent<TransformComponent>().Scale = glm::vec3(0.7f);
+            subject.AddComponent<MaterialComponent>();
+            return std::tuple{scene, subject, backdrop};
+        };
+
+        PerspectiveCamera cam(45.0f, 1.0f, 0.1f, 50.0f);
+        cam.SetPosition({0.0f, 0.0f, 3.0f});
+        cam.SetRotation({0.0f, 0.0f, 0.0f});
+
+        SceneRenderSettings baseSettings;
+        baseSettings.EnableToneMapping = true;
+        baseSettings.EnableFXAA = false;
+        baseSettings.MSAASamples = 1;
+        baseSettings.EnableShadows = false;
+        baseSettings.EnableSkybox = false;
+
+        auto renderScene = [&](Scene& s, const SceneRenderSettings& st, const char* name, RenderResult* outRes = nullptr) {
+            ViewRequest req;
+            req.Kind = RenderViewKind::Main;
+            req.Width = W;
+            req.Height = H;
+            req.Camera = cam;
+            req.CameraCut = true;
+            req.Settings = st;
+            req.Name = name;
+            const auto res = RenderService::Get().RenderView(s, req);
+            if (outRes) *outRes = res;
+            if (!res.Success) {
+                std::cerr << name << " failed: " << res.ErrorMessage << "\n";
+                return std::vector<uint8_t>{};
+            }
+            return ReadTextureRGBA8(RenderService::Get().GetDefaultMainColorTarget(), W, H);
+        };
+
+        // 1) Transparent glass refraction, tint, Beer-Lambert absorption, Cauchy dispersion,
+        //    neutral IOR=1.0, foreground depth rejection, MSAA>1x fallback & Studio Preview backdrop.
+        {
+            MaterialGraphStudioPanel panel;
+            panel.UseActiveDeviceTarget();
+            panel.SetAutoCompile(false);
+            panel.SetPreviewSize(W, H);
+            panel.SetPreviewMeshType(PreviewMeshType::Sphere);
+            panel.SetPreviewEnvironmentMode(PreviewEnvironmentMode::Studio);
+
+            auto glassDoc = MaterialGraph::Create("GlassD3");
+            glassDoc.SurfaceType = "Transparent";
+            glassDoc.DepthWrite = false;
+            glassDoc.CullMode = "Back";
+            CHECK(MaterialGraph::Save(glassPath, glassDoc));
+
+            std::string openErr;
+            CHECK(panel.OpenDocument(glassPath, &openErr));
+            CHECK(panel.IsPreviewBackdropActive());
+
+            CHECK(panel.Session().SetNodeSignature(1, 4));
+            const uint64_t glassColor = panel.Session().AddNode("Constant", {180.0f, 80.0f});
+            CHECK(panel.Session().SetNodeProperty(glassColor, "value", MaterialValue{MaterialValueType::Float3, {1.0f, 1.0f, 1.0f}}));
+            CHECK(panel.Session().ConnectPins({glassColor, "value"}, {1, "BaseColor"}));
+            CHECK(panel.Session().SetPinDefault(1, "Roughness", MaterialValue{MaterialValueType::Float, {0.08f}}));
+            CHECK(panel.Session().SetPinDefault(1, "Metallic", MaterialValue{MaterialValueType::Float, {0.0f}}));
+            CHECK(panel.Session().SetPinDefault(1, "Opacity", MaterialValue{MaterialValueType::Float, {0.1f}}));
+            CHECK(panel.Session().SetPinDefault(1, "RefractionStrength", MaterialValue{MaterialValueType::Float, {0.0f}}));
+            CHECK(panel.Session().SetPinDefault(1, "Thickness", MaterialValue{MaterialValueType::Float, {1.0f}}));
+            CHECK(panel.Session().SetPinDefault(1, "IOR", MaterialValue{MaterialValueType::Float, {1.5f}}));
+            CHECK(panel.SaveDocument());
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.Diagnostics().empty());
+            CHECK(panel.RenderPreviewToTarget());
+            CHECK(panel.GetEffectivePreviewRenderSettings().MSAASamples == 1);
+
+            auto [graphScene, graphEnt, graphBg] = buildScene();
+            (void)graphBg;
+            auto& graphMat = graphEnt.GetComponent<MaterialComponent>();
+            graphMat.SetMaterialGraphAsset(UUID(glassDoc.Identity), relGlassPath);
+
+            auto [refScene, refEnt, refBg] = buildScene();
+            (void)refBg;
+            auto& refMat = refEnt.GetComponent<MaterialComponent>();
+            refMat.SurfaceType = SurfaceType::Transparent;
+            refMat.DepthWrite = false;
+            refMat.CullMode = CullMode::Back;
+            refMat.AlbedoColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.1f);
+            refMat.Roughness = 0.08f;
+            refMat.Metallic = 0.0f;
+            refMat.RefractionEnabled = false;
+            refMat.RefractionStrength = 0.0f;
+            refMat.RefractionIOR = 1.5f;
+            refMat.RefractionThickness = 1.0f;
+
+            // a) RefractionStrength=0 (no absorption/dispersion) -> plain alpha blend parity vs ForwardPBR
+            RenderResult straightRes;
+            const auto graphStraight = renderScene(*graphScene, baseSettings, "D3_GraphStraight", &straightRes);
+            const auto refStraight = renderScene(*refScene, baseSettings, "D3_RefStraight");
+            auto hasMaterialFallback = [](const RenderResult& r) {
+                for (const auto& f : r.Fallbacks) {
+                    if (f.find("refraction") != std::string::npos || f.find("Refraction") != std::string::npos ||
+                        f.find("MG_") != std::string::npos || f.find("CUSTOM_") != std::string::npos ||
+                        f.find("OpenGL") != std::string::npos || f.find("Graph") != std::string::npos) {
+                        std::cerr << "Unexpected material/refraction fallback: " << f << "\n";
+                        return true;
+                    }
+                }
+                return false;
+            };
+            CHECK(!hasMaterialFallback(straightRes));
+            CHECK(PixelsMatchWithinTolerance(graphStraight, refStraight));
+
+            // b) RefractionStrength=1.0 bends background stripes & matches ForwardPBR
+            CHECK(panel.Session().SetPinDefault(1, "RefractionStrength", MaterialValue{MaterialValueType::Float, {1.0f}}));
+            CHECK(panel.SaveDocument());
+            panel.RequestAsyncCompile(true);
+            panel.FlushAsyncCompile();
+            CHECK(panel.RenderPreviewToTarget());
+            const auto previewBent = ReadTextureRGBA8(panel.GetPreviewColorTexture(), W, H);
+            CHECK(!previewBent.empty());
+
+            const auto graphBent = renderScene(*graphScene, baseSettings, "D3_GraphBent");
+            refMat.RefractionEnabled = true;
+            refMat.RefractionStrength = 1.0f;
+            const auto refBent = renderScene(*refScene, baseSettings, "D3_RefBent");
+            CHECK(MeanAbsDiff(graphBent, graphStraight) > 2.0);
+            CHECK(PixelsMatchWithinTolerance(graphBent, refBent));
+
+            // c) Neutral IOR = 1.0 does not distort background
+            auto [plainBgScene, plainBgSubject, plainBgQuad] = buildScene();
+            (void)plainBgQuad;
+            plainBgScene->DestroyEntity(plainBgSubject);
+            const auto backdropOnly = renderScene(*plainBgScene, baseSettings, "D3_BackdropOnly");
+
+            CHECK(panel.Session().SetPinDefault(1, "IOR", MaterialValue{MaterialValueType::Float, {1.0f}}));
+            CHECK(panel.SaveDocument());
+            const auto graphIOROne = renderScene(*graphScene, baseSettings, "D3_GraphIOR1");
+            refMat.RefractionIOR = 1.0f;
+            const auto refIOROne = renderScene(*refScene, baseSettings, "D3_RefIOR1");
+            CHECK(PixelsMatchWithinTolerance(graphIOROne, refIOROne));
+            uint8_t centerIORMaxDiff = 0;
+            for (uint32_t y = 48; y < 80; ++y) {
+                for (uint32_t x = 48; x < 80; ++x) {
+                    const size_t idx = (static_cast<size_t>(y) * W + x) * 4u;
+                    for (uint32_t ch = 0; ch < 3; ++ch) {
+                        const uint8_t d = static_cast<uint8_t>(std::abs(
+                            static_cast<int>(graphIOROne[idx + ch]) - static_cast<int>(backdropOnly[idx + ch])));
+                        if (d > centerIORMaxDiff) centerIORMaxDiff = d;
+                    }
+                }
+            }
+            CHECK(centerIORMaxDiff <= 2);
+            CHECK(MeanAbsDiff(graphBent, backdropOnly) > 2.0);
+
+            // d) Tinted glass attenuates transmitted red & matches ForwardPBR
+            CHECK(panel.Session().SetPinDefault(1, "IOR", MaterialValue{MaterialValueType::Float, {1.5f}}));
+            CHECK(panel.Session().SetPinDefault(1, "RefractionTint", MaterialValue{MaterialValueType::Float3, {0.1f, 1.0f, 0.1f}}));
+            CHECK(panel.SaveDocument());
+            const auto graphTinted = renderScene(*graphScene, baseSettings, "D3_GraphTinted");
+            refMat.RefractionIOR = 1.5f;
+            refMat.RefractionTint = {0.1f, 1.0f, 0.1f};
+            const auto refTinted = renderScene(*refScene, baseSettings, "D3_RefTinted");
+            CHECK(PixelsMatchWithinTolerance(graphTinted, refTinted));
+            CHECK(SumCenterPatch(graphTinted, W, H, 0) < SumCenterPatch(graphBent, W, H, 0));
+
+            // e) Beer-Lambert AbsorptionColor + Cauchy Dispersion parity
+            CHECK(panel.Session().SetPinDefault(1, "RefractionTint", MaterialValue{MaterialValueType::Float3, {1.0f, 1.0f, 1.0f}}));
+            CHECK(panel.Session().SetPinDefault(1, "AbsorptionColor", MaterialValue{MaterialValueType::Float3, {2.0f, 0.2f, 0.2f}}));
+            CHECK(panel.Session().SetPinDefault(1, "Dispersion", MaterialValue{MaterialValueType::Float, {0.8f}}));
+            CHECK(panel.SaveDocument());
+            const auto graphAbsDisp = renderScene(*graphScene, baseSettings, "D3_GraphAbsDisp");
+            refMat.RefractionTint = {1.0f, 1.0f, 1.0f};
+            refMat.AbsorptionEnabled = true;
+            refMat.AbsorptionColor = {2.0f, 0.2f, 0.2f};
+            refMat.Dispersion = 0.8f;
+            const auto refAbsDisp = renderScene(*refScene, baseSettings, "D3_RefAbsDisp");
+            CHECK(PixelsMatchWithinTolerance(graphAbsDisp, refAbsDisp));
+            CHECK(MeanAbsDiff(graphAbsDisp, graphBent) > 2.0);
+
+            // f) Foreground occluder depth rejection parity
+            auto addFrontOccluder = [&](Scene& s) {
+                Entity occ = s.CreateEntity("D3ForegroundOccluder");
+                occ.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+                occ.GetComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
+                occ.GetComponent<TransformComponent>().Translation = {0.32f, 0.0f, 1.55f};
+                occ.GetComponent<TransformComponent>().Scale = {0.18f, 0.8f, 0.12f};
+                auto& om = occ.AddComponent<MaterialComponent>();
+                om.AlbedoColor = {0.0f, 0.0f, 1.0f, 1.0f};
+                om.EnableSpecularHighlights = false;
+                om.EnableEnvironmentReflections = false;
+            };
+            addFrontOccluder(*graphScene);
+            addFrontOccluder(*refScene);
+            const auto graphOccluded = renderScene(*graphScene, baseSettings, "D3_GraphDepthReject");
+            const auto refOccluded = renderScene(*refScene, baseSettings, "D3_RefDepthReject");
+            CHECK(PixelsMatchWithinTolerance(graphOccluded, refOccluded));
+
+            // g) MSAA > 1x fallback: emits diagnostic & falls back cleanly to alpha blending
+            SceneRenderSettings msaaSettings = baseSettings;
+            msaaSettings.MSAASamples = 4;
+            RenderResult msaaRes;
+            const auto graphMSAA = renderScene(*graphScene, msaaSettings, "D3_GraphMSAAFallback", &msaaRes);
+            const auto refMSAA = renderScene(*refScene, msaaSettings, "D3_RefMSAAFallback");
+            CHECK(msaaRes.UsedFallback);
+            bool hasRefractFallbackDiag = false;
+            for (const auto& f : msaaRes.Fallbacks) {
+                if (f.find("refraction") != std::string::npos || f.find("Refraction") != std::string::npos) {
+                    hasRefractFallbackDiag = true;
+                }
+            }
+            CHECK(hasRefractFallbackDiag);
+            CHECK(PixelsMatchWithinTolerance(graphMSAA, refMSAA));
+
+            // 2) Cutout discard + Additive blend parity
+            auto cutoutDoc = MaterialGraph::Create("CutoutD3");
+            cutoutDoc.SurfaceType = "Cutout";
+            cutoutDoc.CullMode = "None";
+            CHECK(MaterialGraph::Save(cutoutPath, cutoutDoc));
+            CHECK(panel.OpenDocument(cutoutPath, &openErr));
+            const uint64_t cutColor = panel.Session().AddNode("Constant", {180.0f, 80.0f});
+            CHECK(panel.Session().SetNodeProperty(cutColor, "value", MaterialValue{MaterialValueType::Float3, {0.1f, 0.2f, 0.9f}}));
+            CHECK(panel.Session().ConnectPins({cutColor, "value"}, {1, "BaseColor"}));
+            CHECK(panel.Session().SetPinDefault(1, "Opacity", MaterialValue{MaterialValueType::Float, {0.2f}}));
+            CHECK(panel.SaveDocument());
+
+            auto [stScene, stEnt, stBg] = buildScene();
+            (void)stBg;
+            auto& stMat = stEnt.GetComponent<MaterialComponent>();
+            stMat.SetMaterialGraphAsset(UUID(cutoutDoc.Identity), relCutoutPath);
+            const auto bgOnly = renderScene(*stScene, baseSettings, "D3_CutoutDiscarded");
+
+            CHECK(panel.Session().SetPinDefault(1, "Opacity", MaterialValue{MaterialValueType::Float, {0.85f}}));
+            CHECK(panel.SaveDocument());
+            const auto cutoutOpaque = renderScene(*stScene, baseSettings, "D3_CutoutPassed");
+            CHECK(SumCenterPatch(cutoutOpaque, W, H, 2) > SumCenterPatch(bgOnly, W, H, 2) + 5000);
+
+            auto addDoc = MaterialGraph::Create("AdditiveD3");
+            addDoc.SurfaceType = "Additive";
+            addDoc.DepthWrite = false;
+            addDoc.CullMode = "Back";
+            CHECK(MaterialGraph::Save(addPath, addDoc));
+            CHECK(panel.OpenDocument(addPath, &openErr));
+            const uint64_t addEmit = panel.Session().AddNode("Constant", {180.0f, 120.0f});
+            CHECK(panel.Session().SetNodeProperty(addEmit, "value", MaterialValue{MaterialValueType::Float3, {0.0f, 0.8f, 0.0f}}));
+            CHECK(panel.Session().ConnectPins({addEmit, "value"}, {1, "Emission"}));
+            CHECK(panel.Session().SetPinDefault(1, "Opacity", MaterialValue{MaterialValueType::Float, {0.5f}}));
+            CHECK(panel.SaveDocument());
+
+            stMat.SetMaterialGraphAsset(UUID(addDoc.Identity), relAddPath);
+            const auto graphAdditive = renderScene(*stScene, baseSettings, "D3_GraphAdditive");
+
+            auto [addRefScene, addRefEnt, addRefBg] = buildScene();
+            (void)addRefBg;
+            auto& addRefMat = addRefEnt.GetComponent<MaterialComponent>();
+            addRefMat.SurfaceType = SurfaceType::Additive;
+            addRefMat.DepthWrite = false;
+            addRefMat.AlbedoColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f);
+            addRefMat.EmissionColor = glm::vec3(0.0f, 0.8f, 0.0f);
+            addRefMat.EmissionIntensity = 1.0f;
+            const auto refAdditive = renderScene(*addRefScene, baseSettings, "D3_RefAdditive");
+            CHECK(PixelsMatchWithinTolerance(graphAdditive, refAdditive));
+            CHECK(SumCenterPatch(graphAdditive, W, H, 1) > SumCenterPatch(bgOnly, W, H, 1) + 2000);
+
+            panel.Shutdown();
+        }
+
+        runtimeGuard.Active = false;
+        RenderService::Get().Shutdown();
+        RHIMeshRegistry::Get().Shutdown();
+        RHIPipelineCache::Get().Clear();
+        RHIMaterial::ReleaseDefaultTextures();
+        CHECK(RHIDevice::Get().Shutdown());
+        return GetRHIValidationErrorCount() == 0;
+    }
+
 }
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "Usage: AxleMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2|mat-d1|mat-d2]\n";
+        std::cerr << "Usage: AxleMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2|mat-d1|mat-d2|mat-d3]\n";
         return 2;
     }
     Axle::Tests::InitializeWorkspace();
@@ -1131,6 +1472,10 @@ int main(int argc, char** argv) {
         if (ok && (mode == "all" || mode == "mat-d2")) {
             ok = RunMatD2SheenAndSSSParity(backend, workspace);
             std::cout << (ok ? "PASS " : "FAIL ") << "MAT-D2 GPU Sheen & SSS parity (" << backendArg << ")\n";
+        }
+        if (ok && (mode == "all" || mode == "mat-d3")) {
+            ok = RunMatD3RefractionAndSurfaceTypes(backend, workspace);
+            std::cout << (ok ? "PASS " : "FAIL ") << "MAT-D3 GPU Refraction, Cutout & Additive parity (" << backendArg << ")\n";
         }
     } catch (const std::exception& ex) {
         std::cerr << "FAIL exception: " << ex.what() << "\n";
