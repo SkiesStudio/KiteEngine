@@ -1,6 +1,6 @@
-# Milestone 18 — Visual FX Studio and Particle Architecture
+# Milestone 19 — Visual FX Studio and Particle Architecture
 
-This document defines the target for [M18](PLAN.md). The plan owns implementation order and acceptance evidence.
+This document defines the target for [M19](PLAN.md). The plan owns implementation order and acceptance evidence.
 
 ## 1. Ownership and data flow
 
@@ -21,7 +21,7 @@ flowchart LR
     Program --> Preview[Private preview instance]
     Program --> Scene[Scene effect instance]
     Export --> Scene
-    M17[Committed animation events and sockets] --> Scene
+    M18[Committed animation events and sockets] --> Scene
     Preview --> PreviewDraw[Preview render snapshot]
     Scene --> SceneDraw[Scene render snapshot]
     PreviewDraw --> Render[Shared particle render passes]
@@ -36,7 +36,7 @@ Use a versioned native `.axleasset` with `ParticleEmitter` kind, embedded file U
 
 Use a shared binding codec for Scene and Assembly. A reference binding stores the asset UUID and typed overrides, and an inline binding stores its own authored definition. Make Unique explicitly converts a reference into an inline copy. Apply commits the working copy to an inline binding or applies compatible instance overrides to a reference. Saving changes to a shared definition is an explicit asset operation. Unresolved or rejected references report the owner, UUID and failing field. An already running instance can retain a compatible ready generation after a failed reload. Initial load requires a resolvable, valid definition. Preserve supported current authoring through the cutover and record how each existing entry point is handled.
 
-Resolve reads through the mounted VFS or loose asset root using the same codecs. Use one dependency view for load validation, Editor diagnostics and export. Include authored texture/atlas, normal map, material and its dependencies, Mesh Surface source, rendered geometry and child effect references wherever supported. Preserve values of disabled modules in the definition and determine required shipping inputs from the routes and variants being exported. Validate transitive references, then compare the required closure to the produced package. M18 uses the current exporter and provides M20 with the typed dependency and runtime artifact inventory.
+Resolve reads through the mounted VFS or loose asset root using the same codecs. Use one dependency view for load validation, Editor diagnostics and export. Include authored texture/atlas, normal map, material and its dependencies, Mesh Surface source, rendered geometry and child effect references wherever supported. Preserve values of disabled modules in the definition and determine required shipping inputs from the routes and variants being exported. Validate transitive references, then compare the required closure to the produced package. M19 uses the current exporter and provides M21 with the typed dependency and runtime artifact inventory.
 
 Studio edits a detached working copy with transaction-based undo/redo, a saved revision and dirty guards. Validate assets before atomic save and publish scene-bound changes as one commit. The shared evaluator runs Studio, Edit viewport, Play and Runtime instances. Studio may use matching scene collision inputs or an isolated fixture. Preview uses private clocks, pools, events and GPU allocations, and scrubbing exposes a local trace. Editing, scrubbing or closing Studio leaves the active Scene's instance state and event delivery intact.
 
@@ -54,7 +54,7 @@ Studio edits a detached working copy with transaction-based undo/redo, a saved r
 
 - Scene owns a bounded collision query service. Select floor, authored planes/boxes or scene-geometry queries by the authored collision mode. Declare query filters, per-instance and scene caps, and missing-service behavior. Carry collision space and hit data through explicit inputs and outputs. Measure dropped queries and verify the same selection for every emitter.
 - Within an effect, route child links by stable emitter ID, validate the link graph and reject cycles on publication. Collect Birth, Collision and Death records with instance/emitter/particle identity, position, normal when available and inheritable values. Apply the declared stable order using tick, instance, emitter and spawn identities and event sequence. Bound query, event, spawn and nesting work, and report rejected or dropped work. Drain at the documented commit point so repeat views cannot create new events.
-- Expose game-side spawn at a world transform or socket, typed overrides, event injection, transport commands and subscriptions through generation-safe handles. Observe the [M17 publication contract](../MILESTONE_17_ANIMATION/ARCHITECTURE.md#4-simulation-physics-and-presentation) for marker and final socket transforms. Deliver external callbacks after Scene commits the tick. Callbacks request mutations through the Scene command boundary. Invalidate retired events and listeners on removal, reset, replacement, scene shutdown or pool return.
+- Expose game-side spawn at a world transform or socket, typed overrides, event injection, transport commands and subscriptions through generation-safe handles. Observe the [M18 publication contract](../MILESTONE_18_ANIMATION/ARCHITECTURE.md#4-simulation-physics-and-presentation) for marker and final socket transforms. Deliver external callbacks after Scene commits the tick. Callbacks request mutations through the Scene command boundary. Invalidate retired events and listeners on removal, reset, replacement, scene shutdown or pool return.
 - Route emitters that own authoritative physics queries or gameplay events to CPU. Mixed effects may pass declared CPU-authored spawn commands to cosmetic GPU emitters. Validate supported cross-route event edges before publication. Frame visibility and quality changes leave authoritative gameplay semantics intact.
 
 ## 4. Draw snapshots, materials and views
@@ -75,11 +75,11 @@ Bound live particles, instance counts, pool memory, ribbon segments, work queues
 
 ## 6. GPU simulation and the shared indirect contract
 
-Use an effect-independent compute-to-indexed-indirect fixture as the native reference. Verify the ABI, layout/stride/offsets, count buffer limits, zero draws, declared compute-to-argument transitions and overlapping frames on D3D12 and Vulkan. When hardware lacks count-buffer support, a fixed-count mode submits a known bounded range with safe arguments and zero instance counts for unused draws. M21 consumes this contract and fixture and adds geometry-specific policies.
+Use an effect-independent compute-to-indexed-indirect fixture as the native reference. Verify the ABI, layout/stride/offsets, count buffer limits, zero draws, declared compute-to-argument transitions and overlapping frames on D3D12 and Vulkan. When hardware lacks count-buffer support, a fixed-count mode submits a known bounded range with safe arguments and zero instance counts for unused draws. M22 consumes this contract and fixture and adds geometry-specific policies.
 
 Queue simulation work by logical tick and instance. GPU spawn/update, live/dead management, compaction and argument generation execute independently of view rendering. Run view-dependent sorting after the simulation generation is ready. Alpha routes require a bounded sort with stable ties and safe padding; additive work may skip sorting. Declare compute/graphics and inter-frame dependencies in RenderGraph. Reuse buffers only after their last relevant submission retires. Publish ready generations with resource leases and device-epoch identity. Reset, resize, replacement and shutdown independently retire Preview and Scene work. Shipping frames submit from GPU-authored buffers without synchronous readback.
 
-| Route | Required M18 support |
+| Route | Required M19 support |
 | --- | --- |
 | **D3D12/Vulkan CPU** | Full planned CPU modules, authored and scene collision, authoritative gameplay events, and billboard/ribbon/indexed mesh output. Validate the renderer/material/quality combinations exposed in Studio. |
 | **D3D12/Vulkan GPU** | Bounded rate and burst, lifetime, point and sphere emission, transform and initial velocity, constant acceleration, normalized lifetime curves for size and speed, color/alpha gradients, flipbook, additive and sorted alpha billboards, compaction and indirect submission. |
@@ -95,4 +95,4 @@ A compiler job consumes immutable authoring inputs. It may publish only if its d
 
 Export validated runtime programs and required resources for the supported package routes. Detached Runtime resolves them using the same UUIDs, bindings and declared capability policy. Verify that preview recompilation, a missing package dependency and an unsupported route each produce their own observable result.
 
-The final [M18 evidence matrix](PLAN.md#5-fixture-and-evidence-matrix) exercises these boundaries from Editor authoring through detached Runtime on the supported backends.
+The final [M19 evidence matrix](PLAN.md#5-fixture-and-evidence-matrix) exercises these boundaries from Editor authoring through detached Runtime on the supported backends.

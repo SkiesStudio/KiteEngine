@@ -27,15 +27,15 @@ Task checklists, checkpoints and verification criteria live in each milestone's 
 | **14** | **Render Architecture Refactor** | **Accepted:** U0-U9 final source, ownership contracts, RenderGraph/resource lifetime, service seams, backend/fallback policy, migration tooling and M15 handoff. M15 feature fidelity remains deferred. | [Plan](docs/milestones/MILESTONE_14_RENDER_ARCHITECTURE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_14_RENDER_ARCHITECTURE/ARCHITECTURE.md) · [U9 review](docs/reviews/M14_U9_FINAL_ACCEPTANCE_REVIEW.md) |
 | **15** | **Lighting & Material Fidelity** | **HOLD:** Raster lighting, reflections, fog, DDGI, post/temporal and the renderer refactor. U11-E closes the raster baseline (Phase 45). | [Plan](docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md) · [Architecture](docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/ARCHITECTURE.md) |
 | **16** | **Material Graph Studio & Ray Tracing** | **Proposed:** Studio and D3D12/Vulkan advanced raster material parity first, then BLAS/TLAS, RT pipeline/SBT, RT shadows/reflections, unified denoising, material parity and raster fallback. | [Plan](docs/milestones/MILESTONE_16_RAY_TRACING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_16_RAY_TRACING/ARCHITECTURE.md) |
-| **17** | **Skeletal Animation Studio & Runtime** | **Proposed:** FBX/glTF, native skeletal rendering, clip/controller authoring, blend spaces, sockets, IK, additive layers and offline cross-rig retargeting (Phase 46). | [Plan](docs/milestones/MILESTONE_17_ANIMATION/PLAN.md) · [Architecture](docs/milestones/MILESTONE_17_ANIMATION/ARCHITECTURE.md) |
-| **18** | **Visual FX Studio & GPU Particles** | **Proposed:** Multi-emitter authoring, motion, collision/events, ribbons, mesh particles, shared native indirect foundation and GPU Visual Effect Graph (Phase 47). | [Plan](docs/milestones/MILESTONE_18_VFX/PLAN.md) · [Architecture](docs/milestones/MILESTONE_18_VFX/ARCHITECTURE.md) |
-| **19** | **Canvas2D & In-Game UI Authoring** | **Proposed:** Visual Canvas Designer, responsive layout, UI bindings, input/actions and Runtime HUD (Phase 48). | [Plan](docs/milestones/MILESTONE_19_CANVAS2D/PLAN.md) · [Architecture](docs/milestones/MILESTONE_19_CANVAS2D/ARCHITECTURE.md) |
-| **20** | **Asset Cooker, Linter & Packaged Runtime** | **Proposed:** Dependency graph, headless linter, derived assets, compressed pak and integrated packaged project (Phase 49). | [Plan](docs/milestones/MILESTONE_20_COOKER/PLAN.md) · [Architecture](docs/milestones/MILESTONE_20_COOKER/ARCHITECTURE.md) |
-| **21** | **Scalable Geometry & Virtual Geometry** | **Proposed:** Cooked autoLOD, GPU-driven geometry and visibility, Task/Mesh Shaders and shared Clustered Forward+ (Phases 50.1–50.3). | [Plan](docs/milestones/MILESTONE_21_GEOMETRY_VISIBILITY/PLAN.md) · [Architecture](docs/milestones/MILESTONE_21_GEOMETRY_VISIBILITY/ARCHITECTURE.md) |
-| **22** | **Simulation Scale & Logic LOD** | **Proposed:** Significance tiers, deterministic scheduling, spatial partitions, dormancy, physics fast paths and animation URO (Phases 51.1–51.4). | [Plan](docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) |
-| **23** | **Material Graph & Advanced Scene Tooling** | **Proposed:** Integrate accepted Studio materials with reflection probes, decals and prefab variants (Phase 52). | [Plan](docs/milestones/MILESTONE_23_MATERIAL_GRAPH_TOOLING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_23_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md) |
-| **24** | **Performance Profiling, Parity & Master Rollout** | **Proposed:** Benchmark matrix, native image parity, telemetry, device recovery, final production defaults and scorecard (Phases 53.1–53.6). | [Plan](docs/milestones/MILESTONE_24_PERFORMANCE_ROLLOUT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_24_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
-| **25** | **Core Systems Overhaul (Scripting, Canvas2D, Actor & Camera)** | **Proposed:** Clean-slate overhaul (zero backward compat): Stage 1 purges `OnImGuiRender`, ImGui/script coupling, `<Axle/Vehicle.hpp>` fixture remnants, and legacy Canvas hardcodes while delivering UB-free `ScriptStackComponent`, full field persistence, unified GPU `Canvas2D`, and non-hardcoded `Scripts/` compilation (`M25-01`–`M25-06`); Stage 2 completes Entity state/layers/tags, physics callbacks, `InputActionMap` + `Possess`, Prefab anchor, and 3-layer Camera + UE5 Editor UX (`M25-07`–`M25-13`; Phase 54; parallel worktree `AxleEngine-m25`). | [Plan](docs/milestones/MILESTONE_25_CORE_SYSTEMS/PLAN.md) · [Architecture](docs/milestones/MILESTONE_25_CORE_SYSTEMS/ARCHITECTURE.md) · [Spec](docs/design/CAMERA_AND_ACTOR_ARCHITECTURE.md) |
+| **17** | **Core Systems Overhaul (Scripting, Canvas2D, Actor & Camera)** | **Proposed:** Clean-slate foundation before M18–M25 (zero backward compat): Stage 1 purges `OnImGuiRender`, ImGui/script coupling, `<Axle/Vehicle.hpp>` fixture remnants, and legacy Canvas hardcodes while delivering UB-free `ScriptStackComponent`, full field persistence, unified GPU `Canvas2D`, and non-hardcoded `Scripts/` compilation (`M17-01`–`M17-06`); Stage 2 completes Entity state/layers/tags, physics callbacks, `InputActionMap` + `Possess`, Prefab anchor, and 3-layer Camera + UE5 Editor UX (`M17-07`–`M17-13`; Phase 46; parallel worktree `AxleEngine-m17-core`). | [Plan](docs/milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md) · [Architecture](docs/milestones/MILESTONE_17_CORE_SYSTEMS/ARCHITECTURE.md) · [Spec](docs/design/CAMERA_AND_ACTOR_ARCHITECTURE.md) |
+| **18** | **Skeletal Animation Studio & Runtime** | **Proposed:** FBX/glTF, native skeletal rendering, clip/controller authoring, blend spaces, sockets, IK, additive layers and offline cross-rig retargeting (Phase 47). | [Plan](docs/milestones/MILESTONE_18_ANIMATION/PLAN.md) · [Architecture](docs/milestones/MILESTONE_18_ANIMATION/ARCHITECTURE.md) |
+| **19** | **Visual FX Studio & GPU Particles** | **Proposed:** Multi-emitter authoring, motion, collision/events, ribbons, mesh particles, shared native indirect foundation and GPU Visual Effect Graph (Phase 48). | [Plan](docs/milestones/MILESTONE_19_VFX/PLAN.md) · [Architecture](docs/milestones/MILESTONE_19_VFX/ARCHITECTURE.md) |
+| **20** | **Canvas2D & In-Game UI Authoring** | **Proposed:** Visual Canvas Designer, responsive layout, UI bindings, input/actions and Runtime HUD (Phase 49). | [Plan](docs/milestones/MILESTONE_20_CANVAS2D/PLAN.md) · [Architecture](docs/milestones/MILESTONE_20_CANVAS2D/ARCHITECTURE.md) |
+| **21** | **Asset Cooker, Linter & Packaged Runtime** | **Proposed:** Dependency graph, headless linter, derived assets, compressed pak and integrated packaged project (Phase 50). | [Plan](docs/milestones/MILESTONE_21_COOKER/PLAN.md) · [Architecture](docs/milestones/MILESTONE_21_COOKER/ARCHITECTURE.md) |
+| **22** | **Scalable Geometry & Virtual Geometry** | **Proposed:** Cooked autoLOD, GPU-driven geometry and visibility, Task/Mesh Shaders and shared Clustered Forward+ (Phases 51.1–51.3). | [Plan](docs/milestones/MILESTONE_22_GEOMETRY_VISIBILITY/PLAN.md) · [Architecture](docs/milestones/MILESTONE_22_GEOMETRY_VISIBILITY/ARCHITECTURE.md) |
+| **23** | **Simulation Scale & Logic LOD** | **Proposed:** Significance tiers, deterministic scheduling, spatial partitions, dormancy, physics fast paths and animation URO (Phases 52.1–52.4). | [Plan](docs/milestones/MILESTONE_23_SIMULATION_SCALE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_23_SIMULATION_SCALE/ARCHITECTURE.md) |
+| **24** | **Material Graph & Advanced Scene Tooling** | **Proposed:** Integrate accepted Studio materials with reflection probes, decals and prefab variants (Phase 53). | [Plan](docs/milestones/MILESTONE_24_MATERIAL_GRAPH_TOOLING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_24_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md) |
+| **25** | **Performance Profiling, Parity & Master Rollout** | **Proposed:** Benchmark matrix, native image parity, telemetry, device recovery, final production defaults and scorecard (Phases 54.1–54.6). | [Plan](docs/milestones/MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_25_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 
 ---
 
@@ -54,22 +54,23 @@ flowchart LR
         M15["M15: Lighting<br/>Material Fidelity"]
     end
 
-    subgraph Era3 ["Ray tracing and content production (M16–M20)"]
+    subgraph Era3 ["Ray Tracing, Core Systems & Content Production (M16–M21)"]
         M16["M16: Material Graph Studio<br/>Ray Tracing"]
-        M17["M17: Animation"]
-        M18["M18: VFX"]
-        M19["M19: Canvas2D"]
-        M20["M20: Cooker and Linter"]
+        M17["M17: Core Systems Overhaul<br/>Scripts, Canvas2D, Actor & Camera"]
+        M18["M18: Animation"]
+        M19["M19: VFX"]
+        M20["M20: Canvas2D"]
+        M21["M21: Cooker and Linter"]
     end
 
-    subgraph Era4 ["Scale, scene tooling and release (M21–M24)"]
-        M21["M21: Geometry and Visibility"]
-        M22["M22: Simulation Scale"]
-        M23["M23: Material Graph and Scene Tools"]
-        M24["M24: Performance and Rollout"]
+    subgraph Era4 ["Scale, Scene Tooling & Release (M22–M25)"]
+        M22["M22: Geometry and Visibility"]
+        M23["M23: Simulation Scale"]
+        M24["M24: Material Graph and Scene Tools"]
+        M25["M25: Performance and Rollout"]
     end
 
-    M01_11 --> M12 --> M13 --> M14 --> M15 --> M16 --> M17 --> M18 --> M19 --> M20 --> M21 --> M22 --> M23 --> M24
+    M01_11 --> M12 --> M13 --> M14 --> M15 --> M16 --> M17 --> M18 --> M19 --> M20 --> M21 --> M22 --> M23 --> M24 --> M25
 ```
 
 ### 2.1. Historical Foundations (Milestones 01 through 11)
@@ -80,24 +81,24 @@ flowchart LR
 - **Status:** M12/M13 baseline completed; M14 architecture accepted; M15 lighting/material fidelity remains held for its own released scope and evidence.
 - M14 makes the renderer modular and establishes the `ViewContext`, pass, material, resource-generation and fallback contracts required for reliable lighting fidelity work in M15.
 
-### 2.3. Ray Tracing and Content Production (Milestones 16 through 20)
+### 2.3. Core Systems Foundation (Milestone 17)
 
-- M15 U11-E accepts the renderer baseline. [M16 Material Graph Studio](docs/milestones/MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio) accepts the authored raster material reference at MAT-E before RT-01A. M16 core acceptance at `RT-08D` is the entry baseline for M17. Optional RT work retains its own release boundary.
-- M17–M19 add animation, effects and in-game UI. Each domain defines its dependency data and verifies packaging through the existing export path while building the authored fixture.
-- M20 closes shared dependency traversal and publishes the integrated packaged gameplay fixture. M21 uses it as its product baseline.
+- **Scope & Strategy:** [Milestone 17](docs/milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md) (detailed in [M17 Architecture](docs/milestones/MILESTONE_17_CORE_SYSTEMS/ARCHITECTURE.md) and [Core System Architecture: Camera, Actor Framework & Script Purity](docs/design/CAMERA_AND_ACTOR_ARCHITECTURE.md)) completes AxleEngine's foundational gameplay, scripting, Canvas2D, Entity/Actor, and 3-layer Camera systems **before** `M18–M25` content and scale milestones using a **zero-backward-compatibility clean cutover** across two explicit stages:
+  - **Stage 1 (`M17-A1`..`B2`, `M17-01`–`M17-06`):** Remove `ScriptableEntity::OnImGuiRender()`, `Axle_SetImGuiContext`, ImGui linkage from scripts, all retired `<Axle/Vehicle.hpp>` fixture scripts (`RacingHUD.hpp`, `CarController.hpp`, `VehicleChaseCamera.hpp`, and test regex exclusions while keeping `Plugins/Vehicle/` intact), `UICanvasImGuiRenderer`, and Canvas Designer/RadialGauge/RuntimeLayer hardcodes; establish UB-free `ScriptFieldAccessor`, copy-safe `ScriptStackComponent`, full field serialization + `EntityRef` UUID remap, unified `<ProjectRoot>/Scripts/` build pipeline, and two-way GPU `Canvas2D` (`SetUI` / scoped `RegisterUIAction` + active `ProcessInput`).
+  - **Stage 2 (`M17-C1`..`D2`, `M17-07`–`M17-13`):** Deliver `EntityStateComponent`, `LayerComponent`, `GameplayTagComponent`, buffered physics collision/trigger callbacks, `InputActionMap` + `PlayerControllerComponent`, `PrefabInstanceComponent`, and the 3-layer Camera (`CameraComponent`, `SpringArmComponent`, `CameraDirector` blend, Frustum/PiP/Pilot/Focus/`Alt+Orbit`).
+- **Worktree & Ordering:** Developed on parallel worktree `AxleEngine-m17-core` (`feat/m17-core-systems`), leaving pre-existing `AxleEngine-m16` (`feat/m16-studio`) and legacy-named animation branch `feat/m17-cpu` (`AxleEngine-m17`) undisturbed; `M17-09` supplies the base prefab identity anchor consumed by `M24-05` prefab variants.
 
-### 2.4. Scalable Rendering and Simulation, Scene Tools and Release (Milestones 21 through 24)
+### 2.4. Ray Tracing and Content Production (Milestones 16 & 18 through 21)
 
-- M21 uses M17 skeletal rendering, the M18 native indirect fixture and M20 cook/cache ownership. M22 builds on the M17 tick and pose contract for animation URO.
-- M23 reuses Material Graph Studio for advanced scene authoring and integrates its materials with the accepted rendering routes. M24 compares the accepted routes and qualifies release defaults across D3D12, Vulkan and supported OpenGL paths.
+- M15 U11-E accepts the renderer baseline. [M16 Material Graph Studio](docs/milestones/MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio) accepts the authored raster material reference at MAT-E before RT-01A. M16 core acceptance at `RT-08D` plus M17 Core Systems completion provide the entry baseline for M18–M21. Optional RT work retains its own release boundary.
+- M18–M20 add skeletal animation, effects and in-game Canvas2D UI cleanly atop M17's ImGui-free scripting ABI (`v5`), `ScriptStackComponent`, event bus, and camera contracts. Each domain defines its dependency data and verifies packaging through the existing export path while building the authored fixture.
+- M21 closes shared dependency traversal and publishes the integrated packaged gameplay fixture. M22 uses it as its product baseline.
+
+### 2.5. Scalable Rendering, Simulation, Scene Tools and Release (Milestones 22 through 25)
+
+- M22 uses M18 skeletal rendering, the M19 native indirect fixture and M21 cook/cache ownership. M23 builds on the M18 tick and pose contract for animation URO and M17 entity activation state.
+- M24 reuses Material Graph Studio for advanced scene authoring (`M24-03`–`M24-06`), integrates its materials with the accepted rendering routes, and consumes M17's `PrefabInstanceComponent` anchor. M25 compares the accepted routes and qualifies release defaults across D3D12, Vulkan and supported OpenGL paths.
 - Each proposed implementation range requires an explicit release. See the [milestone index](docs/milestones/README.md) for the previous numbering.
-
-### 2.5. Core Systems Overhaul: Scripting, Canvas2D, Actor & Camera (Milestone 25)
-
-- **Scope & Strategy:** [Milestone 25](docs/milestones/MILESTONE_25_CORE_SYSTEMS/PLAN.md) (detailed in [M25 Architecture](docs/milestones/MILESTONE_25_CORE_SYSTEMS/ARCHITECTURE.md) and [Core System Architecture: Camera, Actor Framework & Script Purity](docs/design/CAMERA_AND_ACTOR_ARCHITECTURE.md)) executes a **zero-backward-compatibility clean cutover** across two explicit stages:
-  - **Stage 1 (`M25-A1`..`B2`, `M25-01`–`M25-06`):** Remove `ScriptableEntity::OnImGuiRender()`, `Axle_SetImGuiContext`, ImGui linkage from scripts, all retired `<Axle/Vehicle.hpp>` fixture scripts (`RacingHUD.hpp`, `CarController.hpp`, `VehicleChaseCamera.hpp`, and test regex exclusions while keeping `Plugins/Vehicle/` intact), `UICanvasImGuiRenderer`, and Canvas Designer/RadialGauge/RuntimeLayer hardcodes; establish UB-free `ScriptFieldAccessor`, copy-safe `ScriptStackComponent`, full field serialization + `EntityRef` UUID remap, unified `<ProjectRoot>/Scripts/` build pipeline, and two-way GPU `Canvas2D` (`SetUI` / scoped `RegisterUIAction` + active `ProcessInput`).
-  - **Stage 2 (`M25-C1`..`D2`, `M25-07`–`M25-13`):** Deliver `EntityStateComponent`, `LayerComponent`, `GameplayTagComponent`, buffered physics collision/trigger callbacks, `InputActionMap` + `PlayerControllerComponent`, `PrefabInstanceComponent`, and the 3-layer Camera (`CameraComponent`, `SpringArmComponent`, `CameraDirector` blend, Frustum/PiP/Pilot/Focus/`Alt+Orbit`).
-- **Parallel Worktree & Independence:** M25 preserves M16–M24 numbering (including M17 `AxleEngine-m17` and M16 `AxleEngine-m16`) and is developed in parallel on worktree `AxleEngine-m25` (`feat/m25-core-systems`), releasing only per explicit user approval; `M25-09` supplies the base prefab identity anchor consumed by `M23-05` prefab variants.
 
 ---
 

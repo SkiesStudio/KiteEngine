@@ -298,7 +298,7 @@ To eliminate the monolithic callback adapter debt in `RHISceneRendererPasses.cpp
    - `U0/U1/U11 Core Extraction` $\rightarrow$ `ShadowPass`, `GeometrySurfacePass` (`SurfaceNormals`, `MotionVectors`, `ReactiveMask`), `ForwardOpaquePass`, `TransparentAndRefractionPass`, `SkyboxAndResolvePass` (`ParticlesAndResolve`, `PhysicsDebugOverlay`, `Export`), `SceneDrawListBuilder`, and `CustomProgramCache`.
 5. **Renderer Role Transition**: `RHISceneRenderer` transitions into a lightweight facade (preserving the `RenderService` boundary for `Editor`, `Runtime`, and `UI`) that instantiates and registers these stateful passes into `RenderPassScheduler` during initialization and executes `m_PassScheduler.Execute(context)` per view.
 
-### 3C. Scope boundaries across M15, M16 and M21
+### 3C. Scope boundaries across M15, M16 and M22
 
 U3-09.1–10.2 implementation checkpoint: the initial pass contracts and graph declarations exist under `Engine/Scene/src/Passes`, where `RHISceneRenderer` currently owns their pipelines/descriptors through 9 `friend class` declarations and `RHISceneRendererPasses.cpp` invokes them via `CallbackRenderPass` lambdas and `PassRecordOps`. Completing stateful ownership and removing those adapters belongs to `U11` (`S11.2`, checkpoints `U11-B1`..`U11-B5`), not an already-completed tree claim.
 
@@ -349,16 +349,16 @@ RenderService (ViewRequest / ViewTargetContract)
 To prevent scope creep and maintain milestone focus, technical responsibilities are split as follows:
 
 - **Modular IRenderPass Extraction**: 100% owned by M15 through progressive pass replacement.
-- **Hi-Z Depth Reduction**: 100% owned by M15 (U5/S5.1) for hierarchical SSR raymarching; reusable by M21 for GPU occlusion culling.
+- **Hi-Z Depth Reduction**: 100% owned by M15 (U5/S5.1) for hierarchical SSR raymarching; reusable by M22 for GPU occlusion culling.
 - **Denoising Strategy**:
   - *M15:* Pass-local filtering (Bilateral filter for GTAO, Roughness cone filtering for SSR, Variance clipping for TAA).
   - *M16:* Unified spatiotemporal denoising framework (SVGF) for RT shadows/reflections.
 - **Clustered / Tiled Light Culling**:
-  - Formally assigned to **Milestone 21** to align with GPU-driven geometry culling and high-throughput scalability ($100{,}000+$ instances, hundreds of dynamic lights).
+  - Formally assigned to **Milestone 22** to align with GPU-driven geometry culling and high-throughput scalability ($100{,}000+$ instances, hundreds of dynamic lights).
   - M15 focuses strictly on lighting fidelity with bounded active light capacity managed by `LightingService`.
 - **Bindless Material Graph**:
   - *M15:* RHI `Tier2Bindless` heap resource management and canonical surface parameter packing.
-  - *M21:* Complete dynamic HLSL bindless array indexing (`g_Textures[index]`) to support GPU-driven indirect draw execution (`ExecuteIndirect` / Mesh Shaders).
+  - *M22:* Complete dynamic HLSL bindless array indexing (`g_Textures[index]`) to support GPU-driven indirect draw execution (`ExecuteIndirect` / Mesh Shaders).
 
 ## 4. Canonical material/surface contract
 

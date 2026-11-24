@@ -1,4 +1,4 @@
-# Milestone 19 — Canvas2D and In-Game UI Architecture
+# Milestone 20 — Canvas2D and In-Game UI Architecture
 
 ## 1. Product boundaries
 

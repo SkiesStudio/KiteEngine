@@ -1,6 +1,6 @@
-# Milestone 25 — Core Systems Overhaul: Scripting, Canvas2D, Actor & Camera Architecture
+# Milestone 17 — Core Systems Overhaul: Scripting, Canvas2D, Actor & Camera Architecture
 
-**Status** — Proposed target for **Phase 54** (Standalone Clean-Slate System Completion track; developed on dedicated parallel worktree `AxleEngine-m25` / branch `feat/m25-core-systems` and released checkpoint-by-checkpoint per explicit user authorization). [Execution and acceptance](PLAN.md).
+**Status** — Proposed target for **Phase 46** (Standalone Clean-Slate System Completion track; developed on dedicated parallel worktree `AxleEngine-m17-core` / branch `feat/m17-core-systems` and released checkpoint-by-checkpoint per explicit user authorization). [Execution and acceptance](PLAN.md).
 
 **Primary Specification** — [`CAMERA_AND_ACTOR_ARCHITECTURE.md`](../../design/CAMERA_AND_ACTOR_ARCHITECTURE.md).
 
@@ -8,7 +8,7 @@
 
 ## 1. Clean-Slate Policy (No Backward Compatibility)
 
-Milestone 25 applies a **strict zero-legacy cutover**:
+Milestone 17 applies a **strict zero-legacy cutover**:
 - **Zero Deprecated Shims:** No single-script `NativeScriptComponent:` YAML compatibility bridge, no `OnImGuiRender()` compatibility hooks in `ScriptableEntity` or `Scene`, no `Axle_SetImGuiContext` shim in `AxleScripts.dll`, no legacy `UICanvasImGuiRenderer` dual path, and no `AssetManager::GetOrCreateMetadata(...)` stubs.
 - **Complete Legacy `<Axle/Vehicle.hpp>` Purge:** Delete all broken fixture scripts importing the retired header (`Tests/Fixtures/Assets/scripts/RacingHUD.hpp`, `CarController.hpp`, `VehicleChaseCamera.hpp`), delete the `EXCLUDE REGEX` workaround in `Tests/CMakeLists.txt`, and update legacy scenes/tests to clean plugin-agnostic Canvas2D/Actor fixtures (preserving modular `Plugins/Vehicle/` completely intact).
 - **Complete Canvas Hardcode Purge:** Strip all legacy Vehicle mock state from `UICanvasDesignerPanel`, strip hardcoded 16-tick redline RPM marks from `RadialGauge` & `UIPalettePanel`, remove fake `Engine.FPS = 60` injection from `EditorLayer`, and extract hardcoded `"OnResumeGame"` / `"OnQuitGame"` / `"Game.IsPaused"` pause menu assumptions out of `RuntimeLayer`.
@@ -17,10 +17,10 @@ Milestone 25 applies a **strict zero-legacy cutover**:
 
 ## 2. Boundary, Ownership & Decoupling Policy
 
-| Layer / Module | Owns in M25 | Must Exclude |
+| Layer / Module | Owns in M17 | Must Exclude |
 | --- | --- | --- |
 | `Engine/Core` (`L0`) | `CameraBlendCurve` easing math, generic utilities | Scene, Physics, Input, RHI, ImGui |
-| `Engine/Platform` (`L1`) | `InputActionMap` (named Actions & 1D/2D Axes, focus-suppression handshake with `M19`) | ECS, Physics, Renderer |
+| `Engine/Platform` (`L1`) | `InputActionMap` (named Actions & 1D/2D Axes, focus-suppression handshake with `M20`) | ECS, Physics, Renderer |
 | `Engine/Project` (`L2`) | `ProjectConfig::ScriptDirectory` (`"Scripts"`) persisted in `.axleproj` | Compiler/build processes |
 | `Engine/SceneData` (`L3`) | Pure CPU data & propagation: `EntityStateComponent`, `LayerComponent`, `GameplayTagComponent`, `PrefabInstanceComponent`, serialized slot overrides, `SceneCommandBuffer` mutation safety | Jolt headers, NRI/OpenGL/Renderer, ImGui |
 | `Engine/Physics` (`L3`) | `PhysicsScene::SphereCast` / `Raycast` layer-filtered sweeps and thread-safe contact/trigger queue collection | `SceneData`, `Renderer`, `ScriptableEntity` |
@@ -61,9 +61,9 @@ flowchart TB
 ## 4. Cross-Milestone Integration Contracts
 
 1. **Retired Sample Cleanup:** Removing legacy `<Axle/Vehicle.hpp>` test scripts (`RacingHUD.hpp`, `CarController.hpp`, `VehicleChaseCamera.hpp`) leaves the modular [`Plugins/Vehicle/`](../../../Plugins/Vehicle/) architecture untouched and independent.
-2. **Superseding Archived Script/Canvas Draft:** Deferred [`SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md`](../../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md) (`SC-01..SC-04`) is absorbed and completed cleanly in `M25-A1`–`M25-B2`.
-3. **Skeletal Socket Alignment ([M17](../MILESTONE_17_ANIMATION/ARCHITECTURE.md)):** `SpringArmComponent`, `CameraComponent`, and attached `PrefabInstance` subtrees evaluate after `FramePhase::AnimationVFX` in `FramePhase::LatePresentation` so sockets read posed transforms in the same frame.
-4. **Canvas2D Alignment ([M19](../MILESTONE_19_CANVAS2D/ARCHITECTURE.md)):** `M25-A2` (`M25-02`, `M25-03`) delivers scoped `UIDataContext` actions, non-paused `ProcessInput`, Editor Play GPU `Canvas2D` parity, and UI focus suppression aligned directly with M19 authoring documents.
-5. **Cooker & EditorOnly Stripping ([M20](../MILESTONE_20_COOKER/ARCHITECTURE.md)):** `EntityStateComponent::EditorOnly == true` strips editor-only markers during shipping `.axlepak` packaging and dependency traversal.
-6. **Simulation Scale & Dormancy ([M22](../MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md)):** `EntityStateComponent::EnabledInHierarchy` integrates cleanly ahead of `M22` significance throttling and body hibernation.
-7. **Prefab Variant Continuity ([M23-05](../MILESTONE_23_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md#2-scene-tools)):** `PrefabInstanceComponent` provides the baseline identity anchor consumed by `M23-05` nested prefab variants.
+2. **Superseding Archived Script/Canvas Draft:** Deferred [`SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md`](../../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md) (`SC-01..SC-04`) is absorbed and completed cleanly in `M17-A1`–`M17-B2`.
+3. **Skeletal Socket Alignment ([M18](../MILESTONE_18_ANIMATION/ARCHITECTURE.md)):** `SpringArmComponent`, `CameraComponent`, and attached `PrefabInstance` subtrees evaluate after `FramePhase::AnimationVFX` in `FramePhase::LatePresentation` so sockets read posed transforms in the same frame.
+4. **Canvas2D Alignment ([M20](../MILESTONE_20_CANVAS2D/ARCHITECTURE.md)):** `M17-A2` (`M17-02`, `M17-03`) delivers scoped `UIDataContext` actions, non-paused `ProcessInput`, Editor Play GPU `Canvas2D` parity, and UI focus suppression aligned directly with M20 authoring documents.
+5. **Cooker & EditorOnly Stripping ([M21](../MILESTONE_21_COOKER/ARCHITECTURE.md)):** `EntityStateComponent::EditorOnly == true` strips editor-only markers during shipping `.axlepak` packaging and dependency traversal.
+6. **Simulation Scale & Dormancy ([M23](../MILESTONE_23_SIMULATION_SCALE/ARCHITECTURE.md)):** `EntityStateComponent::EnabledInHierarchy` integrates cleanly ahead of `M23` significance throttling and body hibernation.
+7. **Prefab Variant Continuity ([M24-05](../MILESTONE_24_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md#2-scene-tools)):** `PrefabInstanceComponent` provides the baseline identity anchor consumed by `M24-05` nested prefab variants.

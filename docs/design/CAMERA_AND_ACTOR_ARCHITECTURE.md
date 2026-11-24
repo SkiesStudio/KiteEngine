@@ -2,11 +2,11 @@
 
 > **Document Type:** Standing Technical Specification & Target Design Proposal
 >
-> **Target Milestone:** [Milestone 25 — Core Systems Overhaul](../milestones/MILESTONE_25_CORE_SYSTEMS/PLAN.md) (`Phase 54`, Worktree `AxleEngine-m25`)
+> **Target Milestone:** [Milestone 17 — Core Systems Overhaul](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md) (`Phase 46`, Worktree `AxleEngine-m17-core`)
 >
 > **Status:** Proposed (documentation specification only; does not activate implementation without an explicit user-authorized release).
 >
-> **Related Milestones & Docs:** [Root Roadmap](../../ROADMAP.md) · [Scene & ECS Guide](../guides/SCENE_AND_ECS.md) · [Native Scripting Guide](../guides/SCRIPTING.md) · [M19 Canvas2D](../milestones/MILESTONE_19_CANVAS2D/PLAN.md) · [M22 Simulation Scale](../milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [M23 Scene Tools](../milestones/MILESTONE_23_MATERIAL_GRAPH_TOOLING/PLAN.md) · [Historical Script/Canvas Draft](../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md)
+> **Related Milestones & Docs:** [Root Roadmap](../../ROADMAP.md) · [Scene & ECS Guide](../guides/SCENE_AND_ECS.md) · [Native Scripting Guide](../guides/SCRIPTING.md) · [M20 Canvas2D](../milestones/MILESTONE_20_CANVAS2D/PLAN.md) · [M23 Simulation Scale](../milestones/MILESTONE_23_SIMULATION_SCALE/PLAN.md) · [M24 Scene Tools](../milestones/MILESTONE_24_MATERIAL_GRAPH_TOOLING/PLAN.md) · [Historical Script/Canvas Draft](../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md)
 
 ---
 
@@ -18,7 +18,7 @@ Rather than cloning one commercial engine verbatim, this specification adopts a 
 
 | Layer | Adopted Paradigm | Why It Fits AxleEngine |
 | --- | --- | --- |
-| **Actor & Gameplay Data** | **Unity ECS / `GameObject`-like `Entity` + Component model** | Preserves `entt::entity` and `SceneData` as the single entity primitive without introducing a parallel OOP `AActor`/`UObject` inheritance hierarchy that would fragment `TransformComponent`, `ParallelECS::ForEach`, and `M22` simulation scaling. |
+| **Actor & Gameplay Data** | **Unity ECS / `GameObject`-like `Entity` + Component model** | Preserves `entt::entity` and `SceneData` as the single entity primitive without introducing a parallel OOP `AActor`/`UObject` inheritance hierarchy that would fragment `TransformComponent`, `ParallelECS::ForEach`, and `M23` simulation scaling. |
 | **Hierarchy & Prefab Composition** | **Godot Sub-Scene Tree (`HierarchyComponent` + `.axle` Prefab)** | Directly extends existing `HierarchyComponent` (`InheritTransform`, `InheritScale`) and `AssemblySerializer` (`.axle`) so composite actors (`Player -> Mesh, Collider, SpringArm -> Camera`) compose naturally as lightweight child entities. |
 | **Camera Rig, Blending & Editor UX** | **UE5 Camera Boom + Unity Cinemachine Brain + UE5 Viewport UX** | Separates lens settings (`CameraComponent`), physical rig mechanics (`SpringArmComponent`, `CameraShakeComponent`), runtime transition interpolation (`CameraDirector`), and UE5-style Slate Editor tooling (Frustum Gizmo, PiP Preview, Pilot Camera, `F` Focus, `Alt+Orbit`). |
 
@@ -35,8 +35,8 @@ Inspection of the current baseline (`Engine/SceneData`, `Engine/Scene`, `Engine/
      - `TagComponent::Tag` serves as the Outliner display **Name**; there are no separate multi-tags or `LayerMask` bitmasks for physics/render/gameplay queries.
      - `NativeScriptComponent` stores a single `ScriptableEntity* Instance`, preventing attaching multiple modular behavior scripts to one entity.
      - Physics collisions/triggers do not dispatch lifecycle callbacks (`OnCollisionEnter`, `OnTriggerEnter`) directly to `ScriptableEntity`.
-     - No lightweight controller/possession contract (`PlayerController` -> `CharacterControllerComponent` / Pawn) or engine-level Input Action mapping outside Canvas2D (`M19`).
-     - `.axle` assemblies instantiate copies without retaining prefab base links or instance overrides (`M23-05` dependency).
+     - No lightweight controller/possession contract (`PlayerController` -> `CharacterControllerComponent` / Pawn) or engine-level Input Action mapping outside Canvas2D (`M20`).
+     - `.axle` assemblies instantiate copies without retaining prefab base links or instance overrides (`M24-05` dependency).
 2. **Camera System Baseline:**
    - `CameraComponent` currently defines only 4 fields (`FOV`, `NearClip`, `FarClip`, `Primary`).
    - `PerspectiveCamera` supports both Perspective and Orthographic projection plus `[0, 1]` clip matrices (`ZO`), yet `CameraComponent` exposes no projection toggle or ortho size, and `PerspectiveCamera::SetWorldTransform` extracts Euler angles while discarding Roll (`Z = 0.0f`).
@@ -50,7 +50,7 @@ Inspection of the current baseline (`Engine/SceneData`, `Engine/Scene`, `Engine/
    - **Silent Persistence Data Loss & Reflection UB:** `SceneSerializer.cpp` (`L236-241`) and `AssemblySerializer.cpp` (`L202-207`) only save `ScriptName:` and drop all `Float/Int/Bool/Vec3/String/EntityRef` fields; `ScriptFieldRegistry::CalculateOffset` uses unconstructed `char[]` UB; `NativeScriptComponent::Instance` is a copy-unsafe raw owning pointer; `Bind()` heap-allocates temporary instances; `ScriptCompiler` hardcodes `"Release"` and `"build"`; `ContentBrowserPanel` saves scripts to `assets/` instead of `ProjectConfig::ScriptDirectory` (`Scripts/`) and calls legacy `AssetManager::GetOrCreateMetadata`.
    - **Legacy Canvas Hardcodes & Dual Renderers:** `UICanvasDesignerPanel` retains 8 dead Vehicle mock fields; `UICanvasImGuiRenderer` hardcodes 16-tick redline RPM tachometer drawing and duplicates GPU `Canvas2D`; `EditorLayer` injects fake `Engine.FPS = 60`; `RuntimeLayer` hardcodes `SetupPauseMenu()`; `UIDocument::ProcessInput` is skipped in Editor Play and unpaused Runtime.
 
-**Zero-Backward-Compatibility Mandate:** M25 deletes all obsolete paths, single-script YAML fallbacks, `UICanvasImGuiRenderer`, `Axle_SetImGuiContext`, `<Axle/Vehicle.hpp>` fixtures, and legacy `.meta` calls outright rather than maintaining compatibility bridges.
+**Zero-Backward-Compatibility Mandate:** M17 deletes all obsolete paths, single-script YAML fallbacks, `UICanvasImGuiRenderer`, `Axle_SetImGuiContext`, `<Axle/Vehicle.hpp>` fixtures, and legacy `.meta` calls outright rather than maintaining compatibility bridges.
 
 ---
 
@@ -99,7 +99,7 @@ Introduce an optional-by-schema, default-active `EntityStateComponent` (or compa
   - `bool VisibleSelf = true` — Whether meshes, lights, particles, skeletal rigs, and Canvas2D attached to this entity render.
   - `bool VisibleInHierarchy = true` — Cached hierarchical visibility (`Parent.VisibleInHierarchy && VisibleSelf`).
   - `bool HiddenInGame = false` — Renders in Editor Edit/Eject views (e.g., triggers, helper markers, preview props) while hidden in Play Mode and `AxleRuntime`.
-  - `bool EditorOnly = false` — Stripped or disabled when exporting/cooking shipping Runtime builds (`M20`).
+  - `bool EditorOnly = false` — Stripped or disabled when exporting/cooking shipping Runtime builds (`M21`).
 - **Subsystem Synchronization:**
   - `SceneExtraction` skips entities whose `!VisibleInHierarchy || (isGameplayView && HiddenInGame)`.
   - `ScenePhysicsBridge` and `SceneCharacterBridge` deactivate/reactivate Jolt bodies when `EnabledInHierarchy` transitions (matching sleeping/activation policy without destroying authored shape/body settings).
@@ -135,12 +135,12 @@ Separate human-readable Outliner labels from engine query/filter metadata:
 ### 4.4. Possession, Gameplay Input Actions & Prefab Evolution
 
 - **Gameplay Input Action Mapping (`InputActionMap`):**
-  - Extend `Engine/Platform` input polling with named Actions (`"Jump"`, `"Fire"`, `"Interact"`) and 1D/2D Axes (`"Move"`, `"Look"`) supporting keyboard, mouse, and deadzoned axes, rebindable in Project Settings and isolated cleanly from `M19` Canvas UI focus capture.
+  - Extend `Engine/Platform` input polling with named Actions (`"Jump"`, `"Fire"`, `"Interact"`) and 1D/2D Axes (`"Move"`, `"Look"`) supporting keyboard, mouse, and deadzoned axes, rebindable in Project Settings and isolated cleanly from `M20` Canvas UI focus capture.
 - **Controller / Possession Contract (`PlayerControllerComponent`):**
   - Lightweight ECS pattern replacing heavy `APawn` inheritance: an entity carrying `PlayerControllerComponent` references a target `PawnEntity` (`UUID` resolved dynamically) via `Possess(Entity)` / `Unpossess()`.
   - Routes normalized movement/look actions to `CharacterControllerComponent` (or plugin pawns such as Vehicle) and automatically updates `CameraDirector`'s preferred follow/view target.
 - **Assembly-to-Prefab Continuity (`PrefabInstanceComponent`):**
-  - Store `SourceAssetPath` / `SourceUUID`, `InstanceNodeUUID`, and per-property override records on entities instantiated from `.axle` assemblies so future `M23-05 Prefab variants` can layer property diffs and revert-to-base directly without re-architecting scenes.
+  - Store `SourceAssetPath` / `SourceUUID`, `InstanceNodeUUID`, and per-property override records on entities instantiated from `.axle` assemblies so future `M24-05 Prefab variants` can layer property diffs and revert-to-base directly without re-architecting scenes.
 
 ### 4.5. ScriptableEntity Purity and Canvas2D UI Bridge
 
@@ -155,7 +155,7 @@ Consolidate and promote the deferred cleanup from [`SCRIPTING_AND_CANVAS_ARCHITE
   - Note: Editor UI panels (`SceneHierarchyPanel`, `EntityInspector`, `MaterialGraphStudioPanel`, etc.) and `Engine/Platform/Layer::OnImGuiRender()` remain strictly **Editor-only**.
 - **Two-Way Gameplay Script <-> Canvas2D UI Bridge:**
   - **Data Publishing (`ScriptableEntity -> UIDataContext`):** Provide ergonomic typed helpers (`SetUI(key, value)`) resolved from the entity's or scene's `UIDataContext` with zero ImGui/layout coupling.
-  - **Action Callbacks (`UIDocument -> ScriptableEntity`) & Active Play Input:** Add owner-scoped `UIDataContext::UnregisterActionsByOwner(UUID)` + `RegisterUIAction(actionName, callback)` auto-cleaned on `OnDestroy()` and hot-reload; run `UIDocument::ProcessInput` in both Editor Play and unpaused Runtime, coordinated cleanly with [`M19 Canvas2D`](../milestones/MILESTONE_19_CANVAS2D/PLAN.md).
+  - **Action Callbacks (`UIDocument -> ScriptableEntity`) & Active Play Input:** Add owner-scoped `UIDataContext::UnregisterActionsByOwner(UUID)` + `RegisterUIAction(actionName, callback)` auto-cleaned on `OnDestroy()` and hot-reload; run `UIDocument::ProcessInput` in both Editor Play and unpaused Runtime, coordinated cleanly with [`M20 Canvas2D`](../milestones/MILESTONE_20_CANVAS2D/PLAN.md).
 
 ---
 

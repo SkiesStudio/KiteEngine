@@ -1,4 +1,4 @@
-# Milestone 20 — Asset Cooking, Linting and Packaging Architecture
+# Milestone 21 — Asset Cooking, Linting and Packaging Architecture
 
 ## 1. Pipeline ownership
 
@@ -29,7 +29,7 @@ Normalize identity and paths before scheduling. Reject an input that escapes roo
 
 ## 3. Derived asset and cache contract
 
-A product key combines input identity, source and relevant transitive content revision, schema, settings/profile, backend or target format and producer/tool version. Store derived artifacts through existing generated-cache and package conventions. Validate bounded sizes, compatibility and payload section integrity before reuse. A worker produces a complete temporary output and publishes it only for the matching snapshot after validation. Missing or corrupt cache entries can rebuild from the source snapshot. Optional incompatible runtime payloads fall back through their domain decoder to a valid base product, with a diagnostic. M21 uses this interface for imported and packaged mesh derivatives.
+A product key combines input identity, source and relevant transitive content revision, schema, settings/profile, backend or target format and producer/tool version. Store derived artifacts through existing generated-cache and package conventions. Validate bounded sizes, compatibility and payload section integrity before reuse. A worker produces a complete temporary output and publishes it only for the matching snapshot after validation. Missing or corrupt cache entries can rebuild from the source snapshot. Optional incompatible runtime payloads fall back through their domain decoder to a valid base product, with a diagnostic. M22 uses this interface for imported and packaged mesh derivatives.
 
 Texture recipes record format, color space, channel interpretation, size and mip policy. Bake color mips in the correct color domain and renormalize normal mips. Keep explicit policies for unsupported source/target combinations and require mandatory assets to have a valid target product. Shader keys incorporate backend/format, shader model, compiler identity, source and transitive includes, defines, feature/layout schema and relevant options. Portable bytecode is separate from device/driver-specific pipeline cache records. Runtime accepts a compatible cooked entry or follows its declared fallback with a recorded reason.
 

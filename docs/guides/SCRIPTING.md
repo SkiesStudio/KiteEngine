@@ -87,7 +87,7 @@ public:
         // Camera following, post-physics bone sync, final orientation clamps
     }
 
-    // 5. Current legacy hook (Scheduled for removal in M25-01 in favor of M25-03 Canvas2D SetUI / RegisterUIAction)
+    // 5. Current legacy hook (Scheduled for removal in M17-01 in favor of M17-03 Canvas2D SetUI / RegisterUIAction)
     void OnImGuiRender() override {
         // Legacy editor-only fallback; avoid for new HUDs — author in Canvas2D (.axleasset / UIDataContext)
     }
@@ -222,7 +222,7 @@ AXLE_REGISTER_SCRIPT(TurretController);
 ## 📌 Current Scripting Boundaries & Planned Expansion
 
 In the current implementation:
-- Each entity holds at most **one** `NativeScriptComponent` instance directly in the EnTT registry, and `SceneSerializer` currently drops custom script fields on save. Milestone 25 (`M25-01`–`M25-06`, clean cutover with zero backward compat) deletes `NativeScriptComponent`, `OnImGuiRender()`, `Axle_SetImGuiContext`, and broken `<Axle/Vehicle.hpp>` test fixtures, replacing them with UB-free `ScriptFieldAccessor`, copy-safe multi-script `ScriptStackComponent`, full field serialization + `EntityRef` UUID remap, unified `<ProjectRoot>/Scripts/` compilation, and two-way GPU `Canvas2D` (`SetUI` / scoped `RegisterUIAction`).
-- `OnCollisionEnter`/`OnTriggerEnter` physics callbacks, `Enabled`/`ActiveInHierarchy` toggling (`OnEnable`/`OnDisable`), gameplay `InputActionMap` bindings, and lightweight `PlayerController` possession are scheduled in Stage 2 (`M25-07`–`M25-09`).
+- Each entity holds at most **one** `NativeScriptComponent` instance directly in the EnTT registry, and `SceneSerializer` currently drops custom script fields on save. Milestone 17 (`M17-01`–`M17-06`, clean cutover with zero backward compat) deletes `NativeScriptComponent`, `OnImGuiRender()`, `Axle_SetImGuiContext`, and broken `<Axle/Vehicle.hpp>` test fixtures, replacing them with UB-free `ScriptFieldAccessor`, copy-safe multi-script `ScriptStackComponent`, full field serialization + `EntityRef` UUID remap, unified `<ProjectRoot>/Scripts/` compilation, and two-way GPU `Canvas2D` (`SetUI` / scoped `RegisterUIAction`).
+- `OnCollisionEnter`/`OnTriggerEnter` physics callbacks, `Enabled`/`ActiveInHierarchy` toggling (`OnEnable`/`OnDisable`), gameplay `InputActionMap` bindings, and lightweight `PlayerController` possession are scheduled in Stage 2 (`M17-07`–`M17-09`).
 
-These extensions are specified in [Core System Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#4-part-i-actor-and-gameplay-framework) ([Script & Canvas Purity](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#45-scriptableentity-purity-and-canvas2d-ui-bridge)) and scheduled in [Milestone 25](../milestones/MILESTONE_25_CORE_SYSTEMS/PLAN.md#phase-541-scripting-cleanup-and-core-refactor).
+These extensions are specified in [Core System Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#4-part-i-actor-and-gameplay-framework) ([Script & Canvas Purity](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#45-scriptableentity-purity-and-canvas2d-ui-bridge)) and scheduled in [Milestone 17](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md#phase-461-scripting-cleanup-and-core-refactor).

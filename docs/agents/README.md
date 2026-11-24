@@ -52,11 +52,12 @@ The live exchange determines the current assignment; no plan releases production
 | Plugin execution | [Plugin plan](../archive/design/deferred/PLUGIN_SYSTEM_IMPLEMENTATION_PLAN.md) | 26 unreleased packages and acceptance gates |
 | Plugin implementation details | [Plugin coding reference](../archive/design/deferred/PLUGIN_SYSTEM_IMPLEMENTATION_GUIDE.md) | Proposed algorithms, SDK contracts and real-fixture strategy |
 | Feature status | [ROADMAP](../../ROADMAP.md) | Overall plan; not an automatic release |
-| Animation requirements/dependencies | [M17 Animation](../milestones/MILESTONE_17_ANIMATION/PLAN.md) | Current skeletal authoring and runtime boundary |
+| Core systems overhaul | [M17 Core Systems](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md) | Clean-slate Script/Canvas2D refactor, Actor framework, and 3-layer Camera (`Phase 46`) |
+| Animation requirements/dependencies | [M18 Animation](../milestones/MILESTONE_18_ANIMATION/PLAN.md) | Current skeletal authoring and runtime boundary |
 | Latest animation foundation | [Verified corrections](../archive/design/reports/ANIMATION_FOUNDATION_FINAL_CORRECTIONS.md) | Existing accepted foundation evidence |
 | G1 submission | [Gemini delivery](../archive/design/reports/ANIMATION_G1_GEMINI_DELIVERY.md) | Implementer's report; review still required |
-| VFX requirements | [M18 VFX](../milestones/MILESTONE_18_VFX/PLAN.md) | Current effect authoring and runtime boundary |
-| In-game UI and packaging | [M19 Canvas2D](../milestones/MILESTONE_19_CANVAS2D/PLAN.md), [M20 Cooker and Linter](../milestones/MILESTONE_20_COOKER/PLAN.md) | UI authoring, content traversal and packaged acceptance |
+| VFX requirements | [M19 VFX](../milestones/MILESTONE_19_VFX/PLAN.md) | Current effect authoring and runtime boundary |
+| In-game UI and packaging | [M20 Canvas2D](../milestones/MILESTONE_20_CANVAS2D/PLAN.md), [M21 Cooker and Linter](../milestones/MILESTONE_21_COOKER/PLAN.md) | UI authoring, content traversal and packaged acceptance |
 
 ## Historical prompts
 
