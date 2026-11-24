@@ -6,7 +6,7 @@ plan and architecture pair for every Milestone.
 | Read next | Purpose |
 | --- | --- |
 | [Roadmap](../ROADMAP.md) | Only execution order and status authority |
-| [Milestones directory](milestones/README.md) | Plan and architecture companion pair for each Milestone (01–18) |
+| [Milestones directory](milestones/README.md) | Plan and architecture companion pair for each Milestone (01–25) |
 | [Design index](design/README.md) | Supporting contracts and implementation references |
 | [Architecture index](architecture/README.md) | Current subsystem boundaries and flows |
 | [Guides](guides/BUILD_WORKFLOWS.md) | Build, development and feature workflows |

@@ -108,6 +108,15 @@ cmdBuffer.EmplaceOrReplace<Axle::TagComponent>(targetEntity, "Updated");
 cmdBuffer.Execute(scene);
 ```
 
-## 6. Extension checklist
+## 6. Current Baseline Limits & Planned Camera/Actor Roadmap
+
+In the current codebase baseline:
+- `TagComponent::Tag` acts as the entity's **display Name** in the Scene Outliner; separate multi-tags, `LayerMask` filtering, and hierarchical `SetActive`/`Visible` state flags are not yet implemented at runtime.
+- `CameraComponent` exposes four fields (`FOV`, `NearClip`, `FarClip`, `Primary`), with a single active `ViewRequest` selected by `Scene::GetPrimaryCameraEntity()` and hard-cut switches (`CameraCut`).
+- `ThirdPersonCamera.hpp` (`Tests/Fixtures/Assets/scripts/`) is a sample-only script rather than an engine-owned `SpringArmComponent`.
+
+For the target hybrid EnTT Actor & 3-layer Camera design (Unity ECS entity model + Godot `.axle` hierarchy + UE5 camera rig/Editor UX), see [Camera & Actor Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md) and [Milestone 25 Plan](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md).
+
+## 7. Extension checklist
 
 Follow [component extension guidance](DEVELOPMENT.md#recipe-1-adding-a-new-ecs-component). Review serialization, clone/duplicate, destroy, runtime start/update/stop and inspector behavior together.

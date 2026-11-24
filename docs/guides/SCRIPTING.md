@@ -216,3 +216,13 @@ AXLE_REGISTER_SCRIPT(TurretController);
 3. In the **Properties** panel, click **`+ Add Component -> Scripts -> TurretController`** (or drag `TurretController.hpp` directly from the Content Browser onto the entity in the 3D Viewport).
 4. Tune `RotationSpeed` via the slider in the Inspector.
 5. Press **`F5` (Play)** to test your script live!
+
+---
+
+## 📌 Current Scripting Boundaries & Planned Expansion
+
+In the current implementation:
+- Each entity holds at most **one** `NativeScriptComponent` instance directly in the EnTT registry (multi-behavior composition currently requires splitting child entities or aggregating logic in one script).
+- `OnCollisionEnter`/`OnTriggerEnter` physics callbacks, `Enabled`/`ActiveInHierarchy` toggling (`OnEnable`/`OnDisable`), gameplay `InputActionMap` bindings, and lightweight `PlayerController` possession are not yet implemented in the core runtime.
+
+These extensions are specified in [Camera & Actor Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#4-part-i-actor-and-gameplay-framework) and scheduled in [Milestone 25](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md#phase-541-actor-and-gameplay-core).

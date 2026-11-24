@@ -2,7 +2,7 @@
 
 This directory organizes all milestone-level plans and technical architecture documents across the entire engine lifecycle:
 
-Every milestone (01 through 24) owns two canonical planning documents:
+Every milestone (01 through 25) owns two canonical planning documents:
 
 - **`ARCHITECTURE.md`**: Subsystem architectures, Mermaid data-flow diagrams, data contracts, and technology limits.
 - **`PLAN.md`**: Granular work breakdown, status checkboxes, child Phases, and review criteria.
@@ -21,6 +21,7 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 | M22 Simulation Scale | [Plan](MILESTONE_22_SIMULATION_SCALE/PLAN.md) | [Architecture](MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) |
 | M23 Material Graph and Scene Tools | [Plan](MILESTONE_23_MATERIAL_GRAPH_TOOLING/PLAN.md) | [Architecture](MILESTONE_23_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md) |
 | M24 Performance and Rollout | [Plan](MILESTONE_24_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_24_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
+| M25 Camera & Actor Framework | [Plan](MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) | [Architecture](MILESTONE_25_CAMERA_GAMEPLAY/ARCHITECTURE.md) |
 
 ## Previous numbering
 

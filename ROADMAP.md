@@ -1,7 +1,7 @@
 # AxleEngine Master Development Roadmap
 
 This is the canonical master execution roadmap for AxleEngine.
-The engine lifecycle spans **Milestones 01 through 24**. Each milestone manages its sequential phases or execution checkpoints.
+The engine lifecycle spans **Milestones 01 through 25**. Each milestone manages its sequential phases or execution checkpoints.
 
 Task checklists, checkpoints and verification criteria live in each milestone's `PLAN.md` under [docs/milestones](docs/milestones/README.md). Its companion `ARCHITECTURE.md` establishes subsystem ownership, data contracts and platform limits.
 
@@ -35,6 +35,7 @@ Task checklists, checkpoints and verification criteria live in each milestone's 
 | **22** | **Simulation Scale & Logic LOD** | **Proposed:** Significance tiers, deterministic scheduling, spatial partitions, dormancy, physics fast paths and animation URO (Phases 51.1–51.4). | [Plan](docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) |
 | **23** | **Material Graph & Advanced Scene Tooling** | **Proposed:** Integrate accepted Studio materials with reflection probes, decals and prefab variants (Phase 52). | [Plan](docs/milestones/MILESTONE_23_MATERIAL_GRAPH_TOOLING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_23_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md) |
 | **24** | **Performance Profiling, Parity & Master Rollout** | **Proposed:** Benchmark matrix, native image parity, telemetry, device recovery, final production defaults and scorecard (Phases 53.1–53.6). | [Plan](docs/milestones/MILESTONE_24_PERFORMANCE_ROLLOUT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_24_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
+| **25** | **Camera System & Actor Gameplay Framework** | **Proposed:** Hybrid EnTT Actor state/tags/layers/multi-script/events/possession, 3-layer Camera (`CameraComponent`, `SpringArm`, `CameraDirector`), and UE5 Editor Camera UX (Phase 54; standalone gameplay foundation track). | [Plan](docs/milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) · [Architecture](docs/milestones/MILESTONE_25_CAMERA_GAMEPLAY/ARCHITECTURE.md) · [Spec](docs/design/CAMERA_AND_ACTOR_ARCHITECTURE.md) |
 
 ---
 
@@ -90,6 +91,11 @@ flowchart LR
 - M21 uses M17 skeletal rendering, the M18 native indirect fixture and M20 cook/cache ownership. M22 builds on the M17 tick and pose contract for animation URO.
 - M23 reuses Material Graph Studio for advanced scene authoring and integrates its materials with the accepted rendering routes. M24 compares the accepted routes and qualifies release defaults across D3D12, Vulkan and supported OpenGL paths.
 - Each proposed implementation range requires an explicit release. See the [milestone index](docs/milestones/README.md) for the previous numbering.
+
+### 2.5. Camera System & Actor Gameplay Foundation (Milestone 25)
+
+- **Scope & Strategy:** [Milestone 25](docs/milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) (detailed in [Camera & Actor Architecture](docs/design/CAMERA_AND_ACTOR_ARCHITECTURE.md)) upgrades AxleEngine's Entity-centric EnTT baseline (`Entity = Actor`, `.axle` Godot-style hierarchy) with activation/visibility propagation, layers, multi-tags, multi-script components, physics collision/trigger dispatch, gameplay input/possession, `SpringArm` + `CameraDirector` smooth blending/multi-view cameras, and UE5-style Editor camera tools (Frustum gizmo, PiP Preview, Pilot Camera, Frame Selected `F`, `Alt+Orbit`).
+- **Scheduling Independence:** M25 preserves M16–M24 dependencies without renumbering existing milestones and may be explicitly released before M24 when interactive gameplay workflows are prioritized; `M25-06` supplies the base prefab identity anchor consumed by `M23-05` prefab variants.
 
 ---
 
