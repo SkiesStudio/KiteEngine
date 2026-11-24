@@ -10,6 +10,7 @@
 #include <Axle/RenderRollout.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <atomic>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -18,6 +19,9 @@
 #include <unordered_map>
 
 namespace Axle {
+
+    struct MaterialGraphDocument;
+    struct MaterialGraphReadyGeneration;
 
     enum class RenderServiceState {
         Stopped,
@@ -77,6 +81,10 @@ namespace Axle {
         // Primary rendering entry points
         RenderResult RenderView(const RenderWorld& world, const ViewRequest& request);
         RenderResult RenderView(Scene& scene, const ViewRequest& request);
+        RenderResult RenderView(Scene& scene, const ViewRequest& request,
+                                const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration);
+        void PublishMaterialGraph(const std::filesystem::path& assetPath, const MaterialGraphDocument& document);
+        void ClearPublishedMaterialGraph(const std::filesystem::path& assetPath);
 
         // Product-facing viewport and interaction seams. Applications do not
         // reach through to a concrete backend renderer for these operations.
@@ -104,7 +112,8 @@ namespace Axle {
         RHI::RHITexture* GetDefaultMainColorTarget() const;
 
     private:
-        RenderResult RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request);
+        RenderResult RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request,
+                                        const std::shared_ptr<const void>& materialGraphOverride = {});
         struct ResolvedGLMaterialEntry {
             std::shared_ptr<const Material> Resolved;
         };

@@ -297,6 +297,8 @@ public:
     Axle::PluginsPanel& GetPluginsPanel() { return m_PluginsPanel; }
     const Axle::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }
     void SetExpectedPluginSnapshot(Axle::PluginRestartSnapshot snapshot) { m_ExpectedPluginSnapshot = std::move(snapshot); }
+    bool OpenMaterialGraphAssetForCapture(const std::filesystem::path& path);
+    Axle::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel() { return m_MaterialGraphStudioPanel; }
 private:
     bool CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document = {});
     std::vector<Axle::GuardedDocument> CollectDocuments();

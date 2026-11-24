@@ -231,7 +231,8 @@ namespace Axle {
             return QueryRendererCapabilities(RendererBackendType::OpenGL_Compatibility);
         return QueryRendererCapabilities(RendererBackendType::None);
     }
-    RenderResult RenderService::RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request) {
+    RenderResult RenderService::RenderViewInternal(const RenderWorld* borrowedWorld, RenderWorld* ownedWorld, const ViewRequest& request,
+                                                   const std::shared_ptr<const void>& materialGraphOverride) {
         const RenderWorld& sourceWorld = ownedWorld ? *ownedWorld : *borrowedWorld;
         auto fail = [&](std::string error) {
             RenderResult failure;
@@ -251,6 +252,7 @@ namespace Axle {
         overrides.OverrideReflectionCaptureSource = true;
         overrides.ReflectionCaptureSource = request.ReflectionCaptureSource;
         overrides.ExtraDebugLines = &request.ExtraDebugLines;
+        overrides.MaterialGraphGenerationOverride = materialGraphOverride;
 
         std::optional<RenderWorld> localPrepared;
         auto ensureMutablePrepared = [&]() -> RenderWorld& {
@@ -528,6 +530,30 @@ namespace Axle {
         auto result = RenderViewInternal(nullptr, &world, request);
         if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);
         return result;
+    }
+
+    RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request,
+                                           const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration) {
+        SceneExtractionOptions options;
+        options.CameraOverride = &request.Camera;
+        options.UpdateTransforms = !request.TransformsCurrent;
+        auto world = ExtractRenderWorld(scene, options);
+        auto result = RenderViewInternal(nullptr, &world, request,
+                                         std::static_pointer_cast<const void>(studioPreviewGeneration));
+        if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);
+        return result;
+    }
+
+    void RenderService::PublishMaterialGraph(const std::filesystem::path& assetPath, const MaterialGraphDocument& document) {
+        if (m_RHIRenderer && IsOwnerThread() && !assetPath.empty()) {
+            m_RHIRenderer->GetCustomProgramCache().SetPublishedMaterialGraph(PathToUtf8(assetPath), document);
+        }
+    }
+
+    void RenderService::ClearPublishedMaterialGraph(const std::filesystem::path& assetPath) {
+        if (m_RHIRenderer && IsOwnerThread() && !assetPath.empty()) {
+            m_RHIRenderer->GetCustomProgramCache().ClearPublishedMaterialGraph(PathToUtf8(assetPath));
+        }
     }
 
     RenderFrameDiagnostics RenderService::GetLastFrameDiagnostics() const {

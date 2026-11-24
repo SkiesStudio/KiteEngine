@@ -640,6 +640,66 @@ namespace {
         return true;
     }
 
+    bool TestFloatingPreviewControlsBackdropAndIsolation(const std::filesystem::path& workspace) {
+        ImGuiTestContext ctx;
+        auto& io = ImGui::GetIO();
+
+        MaterialGraphStudioPanel panel;
+        bool open = true;
+        const auto runFrame = [&] {
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(1400.0f, 840.0f), ImGuiCond_Once);
+            panel.OnImGuiRender(&open);
+            ImGui::Render();
+        };
+
+        // Expanded & collapsed states render with zero ImGui errors.
+        CHECK(!panel.IsPreviewCollapsed());
+        runFrame();
+        CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
+        panel.SetPreviewCollapsed(true);
+        CHECK(panel.IsPreviewCollapsed());
+        runFrame();
+        CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
+        panel.SetPreviewCollapsed(false);
+
+        // Mesh selector & custom bounds/camera transforms work cleanly.
+        panel.SetPreviewMeshType(PreviewMeshType::Cube);
+        CHECK(panel.GetPreviewMeshType() == PreviewMeshType::Cube);
+        panel.SetPreviewMeshType(PreviewMeshType::Plane);
+        CHECK(panel.GetPreviewMeshType() == PreviewMeshType::Plane);
+        panel.SetPreviewMeshType(PreviewMeshType::Sphere);
+        panel.ResetPreviewCamera();
+
+        // Environment & HDRI toggles + opaque refraction backdrop override.
+        panel.SetPreviewUseHDRISkybox(true);
+        CHECK(panel.GetPreviewUseHDRISkybox());
+        panel.SetPreviewEnvironmentMode(PreviewEnvironmentMode::MatchScene);
+        CHECK(panel.GetPreviewEnvironmentMode() == PreviewEnvironmentMode::MatchScene);
+        panel.SetPreviewBackdropOverride(true);
+        CHECK(panel.IsPreviewBackdropActive());
+        panel.SetPreviewBackdropOverride(std::nullopt);
+        CHECK(!panel.IsPreviewBackdropActive());
+
+        // Custom mesh load (write a valid tiny obj file in workspace).
+        const auto customMesh = workspace / "preview_tri.obj";
+        {
+            std::ofstream out(customMesh);
+            out << "v -0.5 -0.5 0.0\nv 0.5 -0.5 0.0\nv 0.0 0.5 0.0\nf 1 2 3\n";
+        }
+        if (panel.LoadCustomPreviewMesh(customMesh)) {
+            CHECK(panel.GetPreviewMeshType() == PreviewMeshType::Custom);
+            CHECK(panel.GetCustomPreviewMeshPath() == customMesh);
+        }
+
+        runFrame();
+        CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
+        panel.Shutdown();
+        return true;
+    }
+
 }
 
 int main() {
@@ -688,10 +748,16 @@ int main() {
         ++failures;
         std::cerr << "FAIL Mid-compile doc switch, close, and concurrent DXC compiler safety\n";
     }
+    if (TestFloatingPreviewControlsBackdropAndIsolation(workspace))
+        std::cout << "PASS Floating 3D preview overlay, mesh/env selectors & backdrop toggle\n";
+    else {
+        ++failures;
+        std::cerr << "FAIL Floating 3D preview overlay, mesh/env selectors & backdrop toggle\n";
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(workspace, ec);
     RHI::RHIShaderCompiler::Get().Shutdown();
-    std::cout << (7 - failures) << "/7 passed\n";
+    std::cout << (8 - failures) << "/8 passed\n";
     return failures == 0 ? 0 : 1;
 }

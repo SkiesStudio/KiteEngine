@@ -1,6 +1,7 @@
 #pragma once
 #include <Axle/Types.hpp>
 #include <Axle/MaterialBindingPlan.hpp>
+#include <Axle/MaterialGraph.hpp>
 #include <Axle/CustomShaderInterface.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/RHI/RHIShader.hpp>
@@ -150,6 +151,8 @@ namespace Axle {
         SelectedMaterialGraph SelectMaterialGraph(const std::string& rawAssetPath,
             const RHI::RHIDevice& device,
             std::unordered_map<std::string, std::string>& frameFingerprints);
+        void SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document);
+        void ClearPublishedMaterialGraph(const std::string& rawAssetPath);
         std::string ComputeMaterialGraphFingerprint(const std::string& rawAssetPath, RHI::RHIType backend) const;
 
         const ProgramEntry* FindEntry(const CustomProgramKey& key) const;
@@ -178,8 +181,14 @@ namespace Axle {
         CandidateBuildResult DefaultBuildCandidate(const CustomProgramKey& key, const std::string& fingerprint);
 
     private:
+        struct PublishedMaterialGraphOverride {
+            MaterialGraphDocument Document;
+            uint64_t Revision = 0;
+        };
         std::unordered_map<CustomProgramKey, ProgramEntry, CustomProgramKeyHash> m_Entries;
         std::unordered_map<CustomProgramKey, std::shared_ptr<MaterialGraphCacheEntry>, CustomProgramKeyHash> m_MaterialGraphEntries;
+        std::unordered_map<std::string, PublishedMaterialGraphOverride> m_PublishedGraphOverrides;
+        uint64_t m_NextPublishedGraphRevision = 1;
         mutable std::unordered_map<CustomProgramKey, CachedFingerprintRecord, CustomProgramKeyHash> m_FingerprintCache;
         mutable size_t m_FingerprintScanCount = 0;
         CandidateBuilderFunc m_CandidateBuilder;

@@ -188,6 +188,13 @@ void EditorLayer::OpenMaterialGraphDocument(const std::filesystem::path& path) {
     if (!CheckDocuments("open-material-graph", "Save or discard Material Graph edits before opening another file.", [this, path] { OpenMaterialGraphDocument(path); }, "material-graph")) return;
     m_ShowMaterialGraphStudio = true; m_MaterialGraphStudioPanel.SetOpen(true); m_MaterialGraphStudioPanel.OpenDocument(path);
 }
+bool EditorLayer::OpenMaterialGraphAssetForCapture(const std::filesystem::path& path) {
+    auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    if (!std::filesystem::exists(resolved)) return false;
+    m_ShowMaterialGraphStudio = true;
+    m_MaterialGraphStudioPanel.SetOpen(true);
+    return m_MaterialGraphStudioPanel.OpenDocument(resolved);
+}
 void EditorLayer::RequestClose() {
     if (m_PluginRestart.IsWaiting()) m_PluginRestart.Cancel();
     if (m_PluginSession && m_PluginSession->IsBuilding()) { m_PluginSession->CancelBuild(); m_CloseAfterWork = true; return; }

@@ -228,6 +228,8 @@ namespace Axle {
         std::optional<HoveredPinRef> m_HoveredPin;
         std::optional<uint64_t> m_PendingFocusNodeID;
         float m_PendingFocusZoom = -1.0f;
+        bool m_PendingFrameAll = false;
+        float m_PendingFramePadding = 48.0f;
 
         bool m_IsPanning = false;
         bool m_PanFromRightMouse = false;

@@ -24,6 +24,7 @@ namespace Axle {
     class RHIParticleRenderer;
     class ViewContext;
     struct GIFrame;
+    struct RenderViewOverrides;
     struct SceneRenderSettings;
     struct TemporalHistorySelection;
     namespace RHI {
@@ -73,6 +74,7 @@ namespace Axle::Passes {
         EnvironmentCoordinator* EnvCoordinator = nullptr;
         GIFrame* LastGIFrame = nullptr;
         TemporalHistorySelection* TemporalSelection = nullptr;
+        const RenderViewOverrides* ViewOverrides = nullptr;
 
         uint64_t DDGIHash = 0;
         uint64_t DDGIStartMatGen = 0;

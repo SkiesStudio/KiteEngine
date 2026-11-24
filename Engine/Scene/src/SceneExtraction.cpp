@@ -123,7 +123,8 @@ namespace Axle {
                         MixBytes(h, c);
                     }
                 }
-                if (!comp.AssetPath.empty()) {
+                const bool isPrivatePreview = (comp.AssetPath == "__studio_private_preview__");
+                if (!comp.AssetPath.empty() && !isPrivatePreview) {
                     const auto stat = FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(comp.AssetPath)));
                     MixBytes(h, stat.Exists);
                     MixBytes(h, stat.IsRegularFile);
@@ -278,7 +279,7 @@ namespace Axle {
                 matComp.RHIMaterialAsset.reset();
                 matComp.UseCustomShader = false;
                 matComp.CustomShaderPath.clear();
-                if (!matComp.AssetPath.empty()) {
+                if (!matComp.AssetPath.empty() && matComp.AssetPath != "__studio_private_preview__") {
                     const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
                     if (MaterialGraphSession::InspectMaterialAssetFile(resolvedPath) == MaterialAssetFormat::Graph) {
                         MaterialGraphDocument doc;

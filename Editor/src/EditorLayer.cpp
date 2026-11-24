@@ -156,6 +156,14 @@ void EditorLayer::OnAttach() {
     m_AssetPreviewPanel.InitRHI(imguiLayer);
     m_AssemblyEditorPanel.InitRHI(imguiLayer);
     m_VFXEditorPanel.InitRHI(imguiLayer);
+    m_MaterialGraphStudioPanel.InitRHI(imguiLayer);
+    m_MaterialGraphStudioPanel.SetSceneContext(m_Scene.get(), &m_SerializerContext);
+    m_MaterialGraphStudioPanel.SetOnPublishedCallback([this](const std::filesystem::path&) {
+        m_ContentBrowserPanel.RefreshThumbnails();
+        if (!m_AssetPreviewPanel.GetCurrentAsset().empty()) {
+            m_AssetPreviewPanel.SetAsset(m_AssetPreviewPanel.GetCurrentAsset());
+        }
+    });
     m_SceneHierarchyPanel.SetImGuiLayer(imguiLayer);
     m_ContentBrowserPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     m_ContentBrowserPanel.SetImGuiLayer(imguiLayer);
@@ -422,6 +430,8 @@ void EditorLayer::OnDetach() {
     m_AssemblyEditorPanel.ShutdownPreview();
     m_VFXEditorPanel.SetSceneContext(nullptr);
     m_VFXEditorPanel.ShutdownRHI();
+    m_MaterialGraphStudioPanel.SetSceneContext(nullptr, nullptr);
+    m_MaterialGraphStudioPanel.Shutdown();
 
     AXLE_INFO("EditorLayer::OnDetach -> [4/14] Clear and reset scenes");
     if (m_Scene) {
@@ -813,6 +823,7 @@ void EditorLayer::NewScene() {
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
     m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
+    m_MaterialGraphStudioPanel.SetSceneContext(m_Scene.get(), &m_SerializerContext);
     m_CompileNotificationMessage = "Created new empty scene";
     m_SceneSavedData = SerializeEditorScene();
     m_CompileNotificationTimer = 3.5f;
@@ -881,6 +892,7 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
         m_UIPalettePanel.SetContext(m_Scene.get());
         m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
         m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
+        m_MaterialGraphStudioPanel.SetSceneContext(m_Scene.get(), &m_SerializerContext);
 
         m_CompileNotificationMessage = "Loaded scene: " + Axle::PathToUtf8(targetPath.filename());
         m_CompileNotificationTimer = 3.5f;
@@ -1545,6 +1557,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     m_LastMainViewFallbacks.clear();
     m_SceneHierarchyPanel.SetActiveRenderSettings(renderSettings);
     m_AssetPreviewPanel.SetSceneRenderSettings(renderSettings);
+    m_MaterialGraphStudioPanel.SetSceneRenderSettings(renderSettings);
 
     Axle::ViewRequest request;
     request.Kind = Axle::RenderViewKind::Main; request.Width = m_ViewportWidth; request.Height = m_ViewportHeight;
@@ -4088,6 +4101,7 @@ void EditorLayer::SyncEditorRenderSettingsToProject() {
         settings, previewPolicy, m_ViewportFogOverride, authoredFog.has_value(),
         m_ViewportDDGIOverride, authoredDDGI.has_value(), std::nullopt);
     m_AssetPreviewPanel.SetSceneRenderSettings(previewPolicy);
+    m_MaterialGraphStudioPanel.SetSceneRenderSettings(previewPolicy);
 }
 
 void EditorLayer::ResetRenderFXDefaults() {

@@ -51,6 +51,9 @@ namespace Axle {
         bool OverrideReflectionCaptureSource = false;
         std::optional<RenderWorld::SceneIdentity> ReflectionCaptureSource;
         const std::vector<RenderDebugLine>* ExtraDebugLines = nullptr;
+        // Opaque std::shared_ptr<const MaterialGraphReadyGeneration> for Engine/Scene callers
+        // (e.g. Studio private preview rendering) without introducing a Renderer->Scene dependency.
+        std::shared_ptr<const void> MaterialGraphGenerationOverride;
     };
 
     struct RenderResult {

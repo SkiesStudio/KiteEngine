@@ -336,13 +336,6 @@ namespace Axle {
         return nullptr;
     }
 
-    void CustomProgramCache::Clear() {
-        m_Entries.clear();
-        m_MaterialGraphEntries.clear();
-        m_FingerprintCache.clear();
-        m_FingerprintScanCount = 0;
-    }
-
     struct MaterialGraphCacheEntry {
         std::string LastAttemptFingerprint;
         uint64_t LastIdentity = 0;
@@ -353,15 +346,53 @@ namespace Axle {
         std::vector<std::filesystem::path> Dependencies;
     };
 
+    void CustomProgramCache::Clear() {
+        m_Entries.clear();
+        m_MaterialGraphEntries.clear();
+        m_PublishedGraphOverrides.clear();
+        m_FingerprintCache.clear();
+        m_FingerprintScanCount = 0;
+    }
+
+    void CustomProgramCache::SetPublishedMaterialGraph(const std::string& rawAssetPath, const MaterialGraphDocument& document) {
+        const CustomProgramKey baseKey = MakeProgramKey(rawAssetPath, RHI::RHIType::None);
+        if (baseKey.ShaderPath.empty()) return;
+        const uint64_t rev = m_NextPublishedGraphRevision++;
+        m_PublishedGraphOverrides.insert_or_assign(baseKey.ShaderPath, PublishedMaterialGraphOverride{document, rev});
+        for (const RHI::RHIType backend : {RHI::RHIType::Direct3D12, RHI::RHIType::Vulkan, RHI::RHIType::None}) {
+            const auto it = m_MaterialGraphEntries.find(MakeProgramKey(rawAssetPath, backend));
+            if (it != m_MaterialGraphEntries.end() && it->second) {
+                it->second->LastAttemptFingerprint.clear();
+            }
+        }
+    }
+
+    void CustomProgramCache::ClearPublishedMaterialGraph(const std::string& rawAssetPath) {
+        const CustomProgramKey baseKey = MakeProgramKey(rawAssetPath, RHI::RHIType::None);
+        if (baseKey.ShaderPath.empty()) return;
+        m_PublishedGraphOverrides.erase(baseKey.ShaderPath);
+        for (const RHI::RHIType backend : {RHI::RHIType::Direct3D12, RHI::RHIType::Vulkan, RHI::RHIType::None}) {
+            const auto it = m_MaterialGraphEntries.find(MakeProgramKey(rawAssetPath, backend));
+            if (it != m_MaterialGraphEntries.end() && it->second) {
+                it->second->LastAttemptFingerprint.clear();
+            }
+        }
+    }
+
     std::string CustomProgramCache::ComputeMaterialGraphFingerprint(const std::string& rawAssetPath, RHI::RHIType backend) const {
+        if (rawAssetPath == "__studio_private_preview__") return {};
         const CustomProgramKey key = MakeProgramKey(rawAssetPath, backend);
         if (key.ShaderPath.empty()) return {};
         const auto it = m_MaterialGraphEntries.find(key);
         const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(key.ShaderPath));
-        if (it != m_MaterialGraphEntries.end() && it->second) {
-            return ComputeFingerprint(resolved, it->second->Dependencies);
+        const std::string diskFp = (it != m_MaterialGraphEntries.end() && it->second)
+            ? ComputeFingerprint(resolved, it->second->Dependencies)
+            : ComputeFingerprint(resolved);
+        if (const auto pubIt = m_PublishedGraphOverrides.find(key.ShaderPath);
+            pubIt != m_PublishedGraphOverrides.end()) {
+            return "published:" + std::to_string(pubIt->second.Revision) + ":" + diskFp;
         }
-        return ComputeFingerprint(resolved);
+        return diskFp;
     }
 
     SelectedMaterialGraph CustomProgramCache::SelectMaterialGraph(
@@ -378,12 +409,22 @@ namespace Axle {
         auto& entry = *entryPtr;
 
         const auto resolvedNative = FileSystem::ResolveAssetPath(PathFromUtf8(key.ShaderPath));
+        const auto publishedIt = m_PublishedGraphOverrides.find(key.ShaderPath);
+        const bool hasPublished = (publishedIt != m_PublishedGraphOverrides.end());
+
         auto [fpIt, inserted] = frameFingerprints.try_emplace(key.ShaderPath);
         if (inserted) {
-            fpIt->second = ComputeFingerprint(resolvedNative, entry.Dependencies);
+            if (hasPublished) {
+                fpIt->second = "published:" + std::to_string(publishedIt->second.Revision);
+                if (!entry.Dependencies.empty()) {
+                    fpIt->second += ":" + ComputeFingerprint(entry.Dependencies.front(), entry.Dependencies);
+                }
+            } else {
+                fpIt->second = ComputeFingerprint(resolvedNative, entry.Dependencies);
+            }
         }
         const std::string fp = fpIt->second;
-        if (fp.empty()) {
+        if (!hasPublished && fp.empty()) {
             entry.Diagnostic = "Material graph asset is missing or unreadable: " + key.ShaderPath;
             const auto ready = (entry.ReadyGeneration && entry.ReadyGeneration->DeviceEpoch == device.GetEpoch())
                 ? entry.ReadyGeneration : nullptr;
@@ -399,42 +440,58 @@ namespace Axle {
         if (fp != entry.LastAttemptFingerprint) {
             entry.LastAttemptFingerprint = fp;
             entry.LastDeviceEpoch = epoch;
-            const std::string source = FileSystem::ReadTextFile(resolvedNative);
-            if (MaterialGraphSession::InspectMaterialAssetSource(source) != MaterialAssetFormat::Graph) {
-                entry.Diagnostic = "MG_FORMAT: Asset is not a Material Graph (type: \"Graph\"): " + key.ShaderPath;
+            MaterialGraphDocument doc;
+            bool parsedDoc = false;
+            if (hasPublished) {
+                doc = publishedIt->second.Document;
+                parsedDoc = true;
             } else {
-                MaterialGraphDocument doc;
-                MaterialGraphDiagnostic diag;
-                if (!MaterialGraph::Parse(source, doc, &diag)) {
-                    entry.Diagnostic = diag.Code + ": " + diag.Message;
+                const std::string source = FileSystem::ReadTextFile(resolvedNative);
+                if (MaterialGraphSession::InspectMaterialAssetSource(source) != MaterialAssetFormat::Graph) {
+                    entry.Diagnostic = "MG_FORMAT: Asset is not a Material Graph (type: \"Graph\"): " + key.ShaderPath;
                 } else {
-                    MaterialGraphTarget target;
-                    target.Backend = device.GetBackend();
-                    target.Native = (target.Backend == RHI::RHIType::Direct3D12 || target.Backend == RHI::RHIType::Vulkan);
-                    target.Format = (target.Backend == RHI::RHIType::Vulkan)
-                        ? RHI::RHIShaderFormat::SPIRV
-                        : RHI::RHIShaderFormat::DXIL;
-                    if (!entry.Runtime || entry.LastIdentity != doc.Identity) {
-                        entry.Runtime = std::make_unique<MaterialGraphRuntime>(doc.Identity, target);
-                        entry.LastIdentity = doc.Identity;
+                    MaterialGraphDiagnostic diag;
+                    if (!MaterialGraph::Parse(source, doc, &diag)) {
+                        entry.Diagnostic = diag.Code + ": " + diag.Message;
+                    } else {
+                        parsedDoc = true;
                     }
-                    if (entry.Runtime->Reload(doc)) {
-                        entry.ReadyGeneration = entry.Runtime->Ready();
-                        entry.Diagnostic.clear();
-                        entry.Dependencies.clear();
-                        if (entry.ReadyGeneration) {
-                            for (const auto& tex : entry.ReadyGeneration->Program.Graph.Textures) {
-                                if (!tex.Path.empty()) {
-                                    entry.Dependencies.push_back(FileSystem::ResolveAssetPath(PathFromUtf8(tex.Path)).lexically_normal());
-                                }
+                }
+            }
+            if (parsedDoc) {
+                MaterialGraphTarget target;
+                target.Backend = device.GetBackend();
+                target.Native = (target.Backend == RHI::RHIType::Direct3D12 || target.Backend == RHI::RHIType::Vulkan);
+                target.Format = (target.Backend == RHI::RHIType::Vulkan)
+                    ? RHI::RHIShaderFormat::SPIRV
+                    : RHI::RHIShaderFormat::DXIL;
+                if (!entry.Runtime || entry.LastIdentity != doc.Identity) {
+                    entry.Runtime = std::make_unique<MaterialGraphRuntime>(doc.Identity, target);
+                    entry.LastIdentity = doc.Identity;
+                }
+                if (entry.Runtime->Reload(doc)) {
+                    entry.ReadyGeneration = entry.Runtime->Ready();
+                    entry.Diagnostic.clear();
+                    entry.Dependencies.clear();
+                    if (entry.ReadyGeneration) {
+                        for (const auto& tex : entry.ReadyGeneration->Program.Graph.Textures) {
+                            if (!tex.Path.empty()) {
+                                entry.Dependencies.push_back(FileSystem::ResolveAssetPath(PathFromUtf8(tex.Path)).lexically_normal());
                             }
                         }
-                        entry.LastAttemptFingerprint = ComputeFingerprint(resolvedNative, entry.Dependencies);
-                        fpIt->second = entry.LastAttemptFingerprint;
-                    } else {
-                        const auto& err = entry.Runtime->Diagnostic();
-                        entry.Diagnostic = err.Code.empty() ? "Material graph compilation failed." : (err.Code + ": " + err.Message);
                     }
+                    if (hasPublished) {
+                        entry.LastAttemptFingerprint = "published:" + std::to_string(publishedIt->second.Revision);
+                        if (!entry.Dependencies.empty()) {
+                            entry.LastAttemptFingerprint += ":" + ComputeFingerprint(entry.Dependencies.front(), entry.Dependencies);
+                        }
+                    } else {
+                        entry.LastAttemptFingerprint = ComputeFingerprint(resolvedNative, entry.Dependencies);
+                    }
+                    fpIt->second = entry.LastAttemptFingerprint;
+                } else {
+                    const auto& err = entry.Runtime->Diagnostic();
+                    entry.Diagnostic = err.Code.empty() ? "Material graph compilation failed." : (err.Code + ": " + err.Message);
                 }
             }
         }

@@ -88,7 +88,7 @@ namespace Axle::Passes {
 
         std::string buildDiag;
         if (!DrawListBuilder->BuildQueues(*World, *Camera, SceneConstants, UseSSS, UseDDGI,
-                                          *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag)) {
+                                          *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag, ViewOverrides)) {
             QueuesPrepareError = buildDiag;
             return false;
         }

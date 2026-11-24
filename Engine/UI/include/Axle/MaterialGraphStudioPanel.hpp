@@ -1,11 +1,17 @@
 #pragma once
 
+#include <Axle/AssetPreviewPanel.hpp>
+#include <Axle/Framebuffer.hpp>
 #include <Axle/MaterialGraphCompileQueue.hpp>
 #include <Axle/MaterialGraphProgram.hpp>
 #include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/MaterialGraphSession.hpp>
 #include <Axle/MaterialInspectorControls.hpp>
 #include <Axle/NodeCanvasWidget.hpp>
+#include <Axle/RenderService.hpp>
+#include <Axle/RHIViewportDescriptor.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/SceneSerializer.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -28,7 +34,8 @@ namespace Axle {
     };
 
     // Standalone Unreal-style Material Graph Studio panel combining Toolbar,
-    // Blackboard (Parameters), Node Palette, NodeCanvasWidget, Diagnostics, and Graph Inspector.
+    // Blackboard (Parameters), Node Palette, NodeCanvasWidget, Diagnostics,
+    // collapsible floating 3D Preview via RenderService, and Graph Inspector.
     class MaterialGraphStudioPanel {
     public:
         MaterialGraphStudioPanel();
@@ -37,6 +44,12 @@ namespace Axle {
 
         MaterialGraphStudioPanel(const MaterialGraphStudioPanel&) = delete;
         MaterialGraphStudioPanel& operator=(const MaterialGraphStudioPanel&) = delete;
+
+        void InitRHI(ImGuiLayer* imguiLayer);
+        void SetSceneContext(Scene* scene, const SceneSerializerContext* serializerContext = nullptr);
+        void SetSceneRenderSettings(const SceneRenderSettings& settings);
+        void SetMatchSceneRenderPolicy(bool enabled);
+        bool GetMatchSceneRenderPolicy() const noexcept { return m_MatchSceneRenderPolicy; }
 
         void Shutdown();
         void OnImGuiRender(bool* p_open = nullptr);
@@ -54,7 +67,8 @@ namespace Axle {
         bool IsDirty() const noexcept { return m_Session.IsDirty(); }
         const std::optional<std::filesystem::path>& GetCurrentPath() const noexcept { return m_Session.FilePath(); }
 
-        // Validates and compiles the working graph synchronously (CPU DXIL target by default).
+        // Validates and compiles the working graph synchronously (CPU DXIL target by default)
+        // and explicitly publishes validated changes for the bound asset if open.
         bool Apply(RHI::RHIShaderFormat format = RHI::RHIShaderFormat::DXIL);
 
         // Asynchronous background snapshot compilation controls & telemetry.
@@ -81,6 +95,39 @@ namespace Axle {
         size_t PendingRetirementCount() const noexcept { return m_DeferredRetirements.size(); }
         const std::shared_ptr<const MaterialGraphReadyGeneration>& ActivePreviewGeneration() const noexcept { return m_ActivePreviewGeneration; }
 
+        // Floating 3D Preview controls & inspection
+        void SetPreviewCollapsed(bool collapsed) { m_PreviewCollapsed = collapsed; }
+        bool IsPreviewCollapsed() const noexcept { return m_PreviewCollapsed; }
+        void SetPreviewMeshType(PreviewMeshType type);
+        PreviewMeshType GetPreviewMeshType() const noexcept { return m_PreviewMeshType; }
+        bool LoadCustomPreviewMesh(const std::filesystem::path& meshPath);
+        const std::filesystem::path& GetCustomPreviewMeshPath() const noexcept { return m_CustomMeshPath; }
+        void SetPreviewEnvironmentMode(PreviewEnvironmentMode mode);
+        PreviewEnvironmentMode GetPreviewEnvironmentMode() const noexcept { return m_PreviewEnvironmentMode; }
+        void SetPreviewUseHDRISkybox(bool enabled);
+        bool GetPreviewUseHDRISkybox() const noexcept { return m_PreviewUseHDRISkybox; }
+        void SetPreviewHDRIPath(const std::filesystem::path& hdriPath);
+        const std::filesystem::path& GetPreviewHDRIPath() const noexcept { return m_PreviewHDRIPath; }
+        void SetPreviewSun(float azimuthDeg, float elevationDeg);
+        void SetPreviewBackdropOverride(std::optional<bool> forceBackdrop);
+        bool IsPreviewBackdropActive() const noexcept;
+        void SetPreviewSize(uint32_t width, uint32_t height);
+        void SetPreviewTurntable(bool active) { m_PreviewTurntable = active; }
+        void SetPreviewObjectAngles(float yawDeg, float pitchDeg);
+        void ResetPreviewCamera();
+
+        bool RenderPreviewToTarget();
+        PerspectiveCamera BuildPreviewCamera(float aspect) const;
+        glm::mat4 GetPreviewObjectTransform() const;
+        RHI::RHITexture* GetPreviewColorTexture() const;
+        RHIViewportDescriptor* GetPreviewRHIViewport() const noexcept { return m_PreviewRHIViewport.get(); }
+        const std::shared_ptr<Framebuffer>& GetPreviewGLFramebuffer() const noexcept { return m_PreviewFramebuffer; }
+        Scene* GetPreviewScene() const noexcept { return m_PreviewScene.get(); }
+        const RenderResult& GetLastPreviewRenderResult() const noexcept { return m_LastPreviewResult; }
+        const SceneRenderSettings& GetEffectivePreviewRenderSettings() const noexcept { return m_LastEffectivePreviewSettings; }
+        const std::string& GetPreviewRenderDiagnostic() const noexcept { return m_PreviewDiagnostic; }
+        const std::string& GetPreviewEnvironmentFallbackReason() const noexcept { return m_PreviewEnvironmentFallbackReason; }
+
         MaterialGraphSession& Session() noexcept { return m_Session; }
         const MaterialGraphSession& Session() const noexcept { return m_Session; }
         NodeCanvasWidget& Canvas() noexcept { return m_Canvas; }
@@ -98,6 +145,7 @@ namespace Axle {
         const std::optional<CompiledMaterialGraphProgram>& LastCompiledProgram() const noexcept { return m_LastProgram; }
 
         void SetOnAppliedCallback(std::function<void(const CompiledMaterialGraphProgram&)> cb) { m_OnApplied = std::move(cb); }
+        void SetOnPublishedCallback(std::function<void(const std::filesystem::path&)> cb) { m_OnPublished = std::move(cb); }
 
     private:
         struct DeferredPreviewRetirement {
@@ -120,6 +168,16 @@ namespace Axle {
         static std::string ClassifyStage(const MaterialGraphDiagnostic& diagnostic);
         NodeCanvasModel BuildCanvasModel() const;
         NodeCanvasCallbacks BuildCanvasCallbacks();
+
+        // 3D Preview scene helpers
+        void EnsurePreviewResources(uint32_t width, uint32_t height);
+        void ShutdownPreviewScene();
+        void RebuildPreviewScene();
+        void SyncPreviewMaterialComponent();
+        void SyncPreviewEnvironment();
+        void ClearMatchedSceneLighting();
+        SceneRenderSettings BuildEffectivePreviewSettings(bool wantsSSS) const;
+        void RenderFloatingPreviewOverlay(ImVec2 canvasMin, ImVec2 canvasMax);
 
         void RenderToolbar();
         void RenderBlackboardAndPalette();
@@ -170,6 +228,53 @@ namespace Axle {
         RHI::RHICompletionToken m_LastPreviewToken{};
         std::vector<DeferredPreviewRetirement> m_DeferredRetirements;
 
+        // Private 3D Preview state
+        Scene* m_Scene = nullptr;
+        const SceneSerializerContext* m_SerializerContext = nullptr;
+        ImGuiLayer* m_ImGuiLayer = nullptr;
+        GuiDeferredReleaser m_DeferredRelease;
+        std::unique_ptr<RHIViewportDescriptor> m_PreviewRHIViewport;
+        std::shared_ptr<RHI::RHIViewTargets> m_HeadlessPreviewTargets;
+        std::shared_ptr<Framebuffer> m_PreviewFramebuffer;
+        std::shared_ptr<Scene> m_PreviewScene;
+        Entity m_PreviewEntity;
+        Entity m_PreviewLight;
+        Entity m_PreviewFillLight;
+        Entity m_PreviewSky;
+        std::vector<Entity> m_MatchedEnvEntities;
+        bool m_HasMatchedSceneLights = false;
+        bool m_PreviewSceneDirty = true;
+        bool m_PreviewCollapsed = false;
+        uint32_t m_PreviewWidth = 256;
+        uint32_t m_PreviewHeight = 200;
+        PreviewMeshType m_PreviewMeshType = PreviewMeshType::Sphere;
+        std::filesystem::path m_CustomMeshPath;
+        std::shared_ptr<VertexArray> m_CustomMeshVAO;
+        glm::vec3 m_PreviewCenter{0.0f};
+        float m_PreviewMaxDim = 1.0f;
+        PreviewEnvironmentMode m_PreviewEnvironmentMode = PreviewEnvironmentMode::Studio;
+        bool m_PreviewUseHDRISkybox = false;
+        std::filesystem::path m_PreviewHDRIPath;
+        bool m_MatchSceneRenderPolicy = true;
+        bool m_HasSceneRenderSettings = false;
+        SceneRenderSettings m_SceneRenderSettings{};
+        SceneRenderSettings m_LastEffectivePreviewSettings{};
+        std::optional<bool> m_PreviewBackdropOverride;
+        bool m_BuiltPreviewBackdrop = false;
+        float m_PreviewPitch = 0.0f;
+        float m_PreviewYaw = 0.0f;
+        float m_PreviewObjectYaw = 30.0f;
+        float m_PreviewObjectPitch = -15.0f;
+        float m_PreviewZoom = 1.0f;
+        glm::vec3 m_PreviewPanOffset{0.0f};
+        float m_PreviewSunAzimuth = 45.0f;
+        float m_PreviewSunElevation = 35.264f;
+        bool m_PreviewTurntable = false;
+        bool m_PreviewHistoryReset = true;
+        RenderResult m_LastPreviewResult{};
+        std::string m_PreviewDiagnostic;
+        std::string m_PreviewEnvironmentFallbackReason;
+
         // Blackboard add/rename UI buffers
         char m_NewParamName[128] = "ScalarParam";
         int m_NewParamTypeIdx = 0;
@@ -180,6 +285,7 @@ namespace Axle {
         bool m_OpenSaveAsPopup = false;
 
         std::function<void(const CompiledMaterialGraphProgram&)> m_OnApplied;
+        std::function<void(const std::filesystem::path&)> m_OnPublished;
     };
 
 }

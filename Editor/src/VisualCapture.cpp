@@ -458,6 +458,38 @@ private:
                 }
             } else if (cmd.Op == "preview_policy") {
                 m_Editor->SetPreviewMatchScenePolicy(cmd.Args == "1" || cmd.Args == "true" || cmd.Args == "on");
+            } else if (cmd.Op == "open_material_graph") {
+                if (!m_Editor->OpenMaterialGraphAssetForCapture(cmd.Args))
+                    throw std::runtime_error("VisualCapture: material graph not found: " + cmd.Args);
+            } else if (cmd.Op == "studio_flush") {
+                m_Editor->GetMaterialGraphStudioPanel().FlushAsyncCompile();
+            } else if (cmd.Op == "studio_apply") {
+                if (!m_Editor->GetMaterialGraphStudioPanel().Apply())
+                    throw std::runtime_error("VisualCapture: studio Apply failed");
+            } else if (cmd.Op == "studio_save") {
+                std::string saveErr;
+                if (!m_Editor->GetMaterialGraphStudioPanel().SaveDocument(&saveErr))
+                    throw std::runtime_error("VisualCapture: studio Save failed: " + saveErr);
+            } else if (cmd.Op == "studio_preview_mesh") {
+                auto& panel = m_Editor->GetMaterialGraphStudioPanel();
+                if (cmd.Args == "sphere") panel.SetPreviewMeshType(PreviewMeshType::Sphere);
+                else if (cmd.Args == "cube") panel.SetPreviewMeshType(PreviewMeshType::Cube);
+                else if (cmd.Args == "plane") panel.SetPreviewMeshType(PreviewMeshType::Plane);
+                else if (cmd.Args == "cylinder") panel.SetPreviewMeshType(PreviewMeshType::Cylinder);
+            } else if (cmd.Op == "studio_preview_env") {
+                auto& panel = m_Editor->GetMaterialGraphStudioPanel();
+                if (cmd.Args == "match_scene") {
+                    panel.SetPreviewUseHDRISkybox(false);
+                    panel.SetPreviewEnvironmentMode(PreviewEnvironmentMode::MatchScene);
+                } else if (cmd.Args == "sky") {
+                    panel.SetPreviewEnvironmentMode(PreviewEnvironmentMode::Studio);
+                    panel.SetPreviewUseHDRISkybox(true);
+                } else {
+                    panel.SetPreviewUseHDRISkybox(false);
+                    panel.SetPreviewEnvironmentMode(PreviewEnvironmentMode::Studio);
+                }
+            } else if (cmd.Op == "studio_preview_collapsed") {
+                m_Editor->GetMaterialGraphStudioPanel().SetPreviewCollapsed(cmd.Args == "1" || cmd.Args == "true");
             } else if (cmd.Op == "focus") {
                 m_Editor->RequestFocusWindow(cmd.Args);
             } else if (cmd.Op == "scroll_inspector") {

@@ -145,7 +145,8 @@ namespace Axle::Passes {
                                                         bool& ioUseSSS,
                                                         bool& ioUseSurfaceNormal,
                                                         bool hasValidNormalTarget,
-                                                        ViewContext& viewCtx) const {
+                                                        ViewContext& viewCtx,
+                                                        const RenderViewOverrides* overrides) const {
         if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) return;
         std::unordered_map<std::string, std::string> graphFingerprints;
         auto applyCapabilities = [&](const CustomReadyGeneration& generation) {
@@ -170,7 +171,15 @@ namespace Axle::Passes {
             const auto& native = mesh.Material.RHIMaterialAsset;
             if (native && native->GetDesc().SurfaceType >= SurfaceType::Transparent) continue;
             if (mesh.Material.UseMaterialGraph) {
-                const auto selected = cache.SelectMaterialGraph(mesh.Material.MaterialPath, device, graphFingerprints);
+                SelectedMaterialGraph selected;
+                if (overrides && overrides->MaterialGraphGenerationOverride) {
+                    auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(overrides->MaterialGraphGenerationOverride);
+                    if (directGen && directGen->DeviceEpoch == device.GetEpoch()) {
+                        selected.Generation = std::move(directGen);
+                    }
+                } else {
+                    selected = cache.SelectMaterialGraph(mesh.Material.MaterialPath, device, graphFingerprints);
+                }
                 if (selected.Generation && selected.Generation->Native) {
                     applyCapabilities(*selected.Generation->Native);
                     if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
@@ -398,7 +407,8 @@ namespace Axle::Passes {
                                            const RHIDevice& device,
                                            ViewContext& viewCtx,
                                            SceneDrawList& outList,
-                                           std::string* outFailureDiagnostic) {
+                                           std::string* outFailureDiagnostic,
+                                           const RenderViewOverrides* overrides) {
         outList.OpaqueQueue.clear();
         outList.TransparentQueue.clear();
         outList.DDGIOpaqueCulledQueue.clear();
@@ -456,7 +466,17 @@ namespace Axle::Passes {
                     return engine;
                 };
                 if (mat.UseMaterialGraph) {
-                    auto selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
+                    SelectedMaterialGraph selected;
+                    if (overrides && overrides->MaterialGraphGenerationOverride) {
+                        auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(overrides->MaterialGraphGenerationOverride);
+                        if (directGen && directGen->DeviceEpoch == device.GetEpoch() && directGen->Native) {
+                            selected.Generation = std::move(directGen);
+                        } else {
+                            selected.Diagnostic = "Preview Material Graph generation is not ready for the active device epoch.";
+                        }
+                    } else {
+                        selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
+                    }
                     diagnostic(selected.Diagnostic);
                     if (selected.Generation && selected.Generation->Native) {
                         const auto& generation = *selected.Generation;

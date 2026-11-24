@@ -71,6 +71,7 @@ namespace {
     }
 
     void NodeCanvasWidget::FocusNode(uint64_t nodeID, float targetZoom) {
+        m_PendingFrameAll = false;
         m_PendingFocusNodeID = nodeID;
         m_PendingFocusZoom = targetZoom;
         if (m_HasValidCanvasRect) {
@@ -86,7 +87,14 @@ namespace {
     }
 
     void NodeCanvasWidget::FrameAll(const NodeCanvasModel& model, float paddingGraph) {
-        if (model.Nodes.empty() || !m_HasValidCanvasRect) return;
+        if (model.Nodes.empty()) return;
+        if (!m_HasValidCanvasRect) {
+            m_PendingFocusNodeID.reset();
+            m_PendingFrameAll = true;
+            m_PendingFramePadding = paddingGraph;
+            return;
+        }
+        m_PendingFrameAll = false;
         BuildLayouts(model);
         if (m_Layouts.empty()) return;
 
@@ -669,7 +677,9 @@ namespace {
         }
 
         BuildLayouts(model);
-        if (m_PendingFocusNodeID) {
+        if (m_PendingFrameAll) {
+            FrameAll(model, m_PendingFramePadding);
+        } else if (m_PendingFocusNodeID) {
             ApplyPendingFocus();
             BuildLayouts(model);
         }

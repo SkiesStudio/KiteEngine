@@ -231,7 +231,8 @@ namespace Axle::Passes {
                                       bool& ioUseSSS,
                                       bool& ioUseSurfaceNormal,
                                       bool hasValidNormalTarget,
-                                      ViewContext& viewCtx) const;
+                                      ViewContext& viewCtx,
+                                      const RenderViewOverrides* overrides = nullptr) const;
 
         bool BuildQueues(const RenderWorld& world,
                          const PerspectiveCamera& camera,
@@ -242,7 +243,8 @@ namespace Axle::Passes {
                          const RHI::RHIDevice& device,
                          ViewContext& viewCtx,
                          SceneDrawList& outList,
-                         std::string* outFailureDiagnostic);
+                         std::string* outFailureDiagnostic,
+                         const RenderViewOverrides* overrides = nullptr);
 
         static void SortOpaqueQueue(SceneDrawList& list);
         static void SortTransparentQueue(SceneDrawList& list);

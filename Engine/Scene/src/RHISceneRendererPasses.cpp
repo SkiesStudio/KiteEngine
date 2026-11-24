@@ -259,7 +259,7 @@ namespace Axle {
         m_DrawListBuilder->FilterCustomCapabilities(
             world, m_CustomProgramCache, *m_Device,
             useSSR, usePlanarResolve, useSSS, useSurfaceNormal,
-            hasValidNormalTarget, viewCtx);
+            hasValidNormalTarget, viewCtx, m_ActiveViewOverrides);
         if (useGTAO && hasValidNormalTarget) {
             useSurfaceNormal = true;
         }
@@ -1060,6 +1060,7 @@ namespace Axle {
         fs.EnvCoordinator = m_EnvironmentCoordinator.get();
         fs.LastGIFrame = &m_LastGIFrame;
         fs.TemporalSelection = &temporalSelection;
+        fs.ViewOverrides = m_ActiveViewOverrides;
         fs.DDGIHash = ddgiHash;
         fs.DDGIStartMatGen = ddgiStartMatGen;
         fs.DDGIResetSeed = ddgiResetSeed;

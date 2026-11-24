@@ -1447,7 +1447,8 @@ namespace Axle::Passes {
 
                 MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
                 if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
-                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty()) {
+                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty() &&
+                    mesh.Material.MaterialPath != "__studio_private_preview__") {
                     MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.MaterialPath));
                     trackedPaths.push_back(mesh.Material.MaterialPath);
                     if (m_CustomProgramCache) {
@@ -1788,7 +1789,8 @@ namespace Axle::Passes {
 
                 MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
                 if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
-                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty()) {
+                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty() &&
+                    mesh.Material.MaterialPath != "__studio_private_preview__") {
                     MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.MaterialPath));
                     trackedPaths.push_back(mesh.Material.MaterialPath);
                     if (m_CustomProgramCache) {
