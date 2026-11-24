@@ -2026,6 +2026,10 @@ void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImV
 }
 
 void EditorLayer::RenderFXPopup() {
+    if (m_ViewportHudRightRect.z > m_ViewportHudRightRect.x) {
+        ImGui::SetNextWindowPos(ImVec2(m_ViewportHudRightRect.z, m_ViewportHudRightRect.w + 4.0f),
+                                ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    }
     if (!ImGui::BeginPopup("RenderFXPopup")) {
         return;
     }

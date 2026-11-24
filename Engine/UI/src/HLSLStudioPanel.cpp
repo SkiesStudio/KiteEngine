@@ -1,4 +1,8 @@
 #include <Axle/HLSLStudioPanel.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
+#include <Axle/ImGuiLayer.hpp>
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -308,18 +312,15 @@ namespace Axle {
         // Action Toolbar Buttons
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 4.0f));
 
-        if (ImGui::Button(" Save (Ctrl+S) ")) {
+        if (ImGui::Button(AXLE_ICON_SAVE " Save (Ctrl+S)")) {
             SaveFile();
         }
         ImGui::SameLine();
 
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.45f, 0.28f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.58f, 0.36f, 1.0f));
-        if (ImGui::Button(" Recompile (F5) ")) {
+        if (EditorWidgets::AccentButton(AXLE_ICON_ZAP " Recompile (F5)", EditorTheme::PlayGreen)) {
             SaveFile();
             CompileShader();
         }
-        ImGui::PopStyleColor(2);
         ImGui::SameLine();
 
         // Target Pipeline Stage Combo
@@ -344,7 +345,7 @@ namespace Axle {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pixel Shader Entry Point");
 
         ImGui::SameLine();
-        if (ImGui::Button(" Intrinsics... ")) {
+        if (ImGui::Button(AXLE_ICON_BRACES " Intrinsics...")) {
             ImGui::OpenPopup("HLSLIntrinsicsPopup");
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Browse and insert HLSL standard intrinsic functions");
@@ -387,8 +388,11 @@ namespace Axle {
         float gutterWidth = ImGui::CalcTextSize(maxLineStr).x + 16.0f;
         if (gutterWidth < 38.0f) gutterWidth = 38.0f;
 
+        ImFont* codeFont = ImGuiLayer::GetCodeFont();
+        if (codeFont) ImGui::PushFont(codeFont);
+
         // Line Numbers Gutter
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.10f, 0.11f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgVoid);
         ImGui::BeginChild("LineGutter", ImVec2(gutterWidth, editorHeight), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::SetScrollY(m_ScrollY);
@@ -407,7 +411,7 @@ namespace Axle {
         ImGui::SameLine();
 
         // Main Code Editor Area
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.12f, 0.13f, 0.14f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, EditorTheme::BgInput);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 6.0f));
 
         struct TextEditCallbackData {
@@ -452,6 +456,7 @@ namespace Axle {
 
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+        if (codeFont) ImGui::PopFont();
     }
 
     void HLSLStudioPanel::DrawDiagnosticsPanel() {

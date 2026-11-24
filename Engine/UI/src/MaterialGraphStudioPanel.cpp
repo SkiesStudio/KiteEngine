@@ -1,4 +1,7 @@
 #include <Axle/MaterialGraphStudioPanel.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorWidgets.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/Components.hpp>
@@ -1095,7 +1098,7 @@ namespace {
     }
 
     void MaterialGraphStudioPanel::RenderToolbar() {
-        if (ImGui::Button("Save")) {
+        if (ImGui::Button(AXLE_ICON_SAVE " Save")) {
             if (m_Session.FilePath()) {
                 SaveDocument();
             } else {
@@ -1111,7 +1114,7 @@ namespace {
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Save As")) {
+        if (ImGui::Button(AXLE_ICON_SAVE_ALL " Save As")) {
             const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
             std::string chosen = FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
             if (!chosen.empty()) {
@@ -1123,12 +1126,12 @@ namespace {
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Apply")) {
+        if (EditorWidgets::AccentButton(AXLE_ICON_CHECK " Apply", EditorTheme::PlayGreen)) {
             Apply(EffectiveTarget().Format);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_Session.CanUndo());
-        if (ImGui::Button("Undo")) {
+        if (ImGui::Button(AXLE_ICON_UNDO " Undo")) {
             if (m_Session.Undo()) {
                 m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
                 RebuildCatalog();
@@ -1137,7 +1140,7 @@ namespace {
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_Session.CanRedo());
-        if (ImGui::Button("Redo")) {
+        if (ImGui::Button(AXLE_ICON_REDO " Redo")) {
             if (m_Session.Redo()) {
                 m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
                 RebuildCatalog();
@@ -1145,7 +1148,7 @@ namespace {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Frame All")) {
+        if (ImGui::Button(AXLE_ICON_MAXIMIZE " Frame All")) {
             m_Canvas.FrameAll(BuildCanvasModel());
         }
         ImGui::SameLine();

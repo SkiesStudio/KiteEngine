@@ -1,4 +1,7 @@
 #include <Axle/UIPalettePanel.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
 #include <Axle/UI/UINode.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/Log.hpp>
@@ -18,65 +21,65 @@ namespace Axle {
             {
                 UIWidgetType::Canvas,
                 "Canvas",
-                "[#]",
+                AXLE_ICON_LAYOUT_GRID,
                 "Containers",
                 "Root rendering surface and responsive coordinate space for UI elements",
                 glm::vec2(1920.0f, 1080.0f),
-                ImVec4(0.20f, 0.50f, 0.95f, 1.0f)
+                EditorTheme::AccentBlue
             },
             {
                 UIWidgetType::Panel,
                 "Panel",
-                "[ ]",
+                AXLE_ICON_BOX,
                 "Containers",
                 "Card container with customizable fill color, border outline and corner radius",
                 glm::vec2(300.0f, 200.0f),
-                ImVec4(0.35f, 0.65f, 0.95f, 1.0f)
+                EditorTheme::CatPrefab
             },
             {
                 UIWidgetType::Text,
                 "Text",
-                "[T]",
+                AXLE_ICON_TYPE,
                 "Basic",
                 "Hardware-accelerated multi-channel signed distance field (MSDF) typography",
                 glm::vec2(200.0f, 40.0f),
-                ImVec4(0.95f, 0.75f, 0.15f, 1.0f)
+                EditorTheme::CatAnimation
             },
             {
                 UIWidgetType::Image,
                 "Image",
-                "[IMG]",
+                AXLE_ICON_IMAGE,
                 "Basic",
                 "Texture quad with tint color and bindless GPU texture sampling",
                 glm::vec2(128.0f, 128.0f),
-                ImVec4(0.85f, 0.35f, 0.85f, 1.0f)
+                EditorTheme::CatUI
             },
             {
                 UIWidgetType::Button,
                 "Button",
-                "[BTN]",
+                AXLE_ICON_POINTER_CLICK,
                 "Controls",
                 "Interactive push button with Normal, Hover and Pressed styling & action triggers",
                 glm::vec2(180.0f, 48.0f),
-                ImVec4(0.15f, 0.75f, 0.45f, 1.0f)
+                EditorTheme::CatMaterial
             },
             {
                 UIWidgetType::ProgressBar,
                 "ProgressBar",
-                "[===]",
+                AXLE_ICON_SLIDERS,
                 "Gauges",
                 "Telemetry progress bar with dynamic fill percentage and rounded corners",
                 glm::vec2(260.0f, 26.0f),
-                ImVec4(0.10f, 0.85f, 0.65f, 1.0f)
+                EditorTheme::CatScene
             },
             {
                 UIWidgetType::RadialGauge,
                 "RadialGauge",
-                "[O]",
+                AXLE_ICON_GAUGE,
                 "Gauges",
                 "Circular arc sweep meter for speedometers and tachometer RPM redline dials",
                 glm::vec2(180.0f, 180.0f),
-                ImVec4(0.00f, 0.95f, 0.85f, 1.0f)
+                EditorTheme::CatMesh
             }
         };
         return s_Widgets;
@@ -308,15 +311,8 @@ namespace Axle {
             return;
         }
 
-        // Unity UI Library Search Bar
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.5f);
-        m_Filter.Draw("##WidgetFilter", ImGui::GetContentRegionAvail().x);
-        if (!m_Filter.IsActive()) {
-            ImVec2 minPos = ImGui::GetItemRectMin();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            dl->AddText(ImVec2(minPos.x + 8.0f, minPos.y + 4.0f), IM_COL32(130, 130, 130, 200), "Search elements...");
-        }
-        ImGui::PopStyleVar();
+        // UE5 UI Library Search Bar (zero hint overlap)
+        EditorWidgets::SearchFilterInput("##WidgetFilter", m_Filter, "Search elements...");
 
         ImGui::Spacing();
         ImGui::Separator();
@@ -331,11 +327,11 @@ namespace Axle {
                 continue;
             }
 
-            // Unity Foldout Category Header
+            // UE5 Foldout Category Header
             if (widget.Category != lastCategory) {
                 lastCategory = widget.Category;
-                ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.18f, 0.18f, 0.18f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.25f, 0.25f, 0.25f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Header, EditorTheme::BgHeader);
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, EditorTheme::BgHover);
                 categoryOpen = ImGui::CollapsingHeader(widget.Category.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
                 ImGui::PopStyleColor(2);
             }
@@ -346,13 +342,13 @@ namespace Axle {
 
             ImGui::PushID(widget.Name.c_str());
 
-            // Unity UI Library Compact Element Card
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.5f);
+            // UE5 UI Library Element Card
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.19f, 0.19f, 0.19f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.27f, 0.27f, 0.27f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.23f, 0.47f, 0.72f, 0.85f));
-            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.13f, 0.13f, 0.13f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::BgElevated);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, EditorTheme::BgHover);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::AccentBlueSoft);
+            ImGui::PushStyleColor(ImGuiCol_Border, EditorTheme::BorderSubtle);
 
             float cardWidth = ImGui::GetContentRegionAvail().x;
             float cardHeight = 30.0f;

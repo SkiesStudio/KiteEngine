@@ -1,4 +1,6 @@
 #include <Axle/DebugPanel.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
 #include <imgui.h>
 
 namespace Axle {
@@ -15,17 +17,17 @@ namespace Axle {
         }
 
         // 1. Performance Profiler
-        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "Performance Metrics");
+        ImGui::TextColored(EditorTheme::CompileCyan, AXLE_ICON_GAUGE " Performance Metrics");
         ImGui::Separator();
         
-        ImVec4 fpsColor = telemetry.FPS >= 55.0f ? ImVec4(0.3f, 0.95f, 0.4f, 1.0f)
-                        : (telemetry.FPS >= 30.0f ? ImVec4(1.0f, 0.85f, 0.2f, 1.0f)
-                                                  : ImVec4(1.0f, 0.3f, 0.3f, 1.0f));
+        ImVec4 fpsColor = telemetry.FPS >= 55.0f ? EditorTheme::PlayGreen
+                        : (telemetry.FPS >= 30.0f ? EditorTheme::PauseAmber
+                                                  : EditorTheme::ErrorRed);
         ImGui::TextColored(fpsColor, "Frames Per Second: %.1f FPS", telemetry.FPS);
         ImGui::Text("Frame Time: %.2f ms", telemetry.DeltaTime * 1000.0f);
 
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.45f, 0.75f, 1.0f, 1.0f), "Camera Transform");
+        ImGui::TextColored(EditorTheme::AccentBlueHover, AXLE_ICON_CAMERA " Camera Transform");
         ImGui::Separator();
         ImGui::Text("Pos: (%.2f, %.2f, %.2f)", 
                     telemetry.CameraPosition.x, telemetry.CameraPosition.y, telemetry.CameraPosition.z);

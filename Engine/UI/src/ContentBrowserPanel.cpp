@@ -909,7 +909,7 @@ namespace Axle {
 
         size_t folderCount = 0;
         size_t fileCount = 0;
-        const float splitHeight = (std::max)(90.0f, ImGui::GetContentRegionAvail().y - 30.0f);
+        const float splitHeight = (std::max)(80.0f, ImGui::GetContentRegionAvail().y - 38.0f);
 
         if (m_ShowFolderTree) {
             if (ImGui::BeginTable("CB_SplitView", 2,
@@ -920,18 +920,15 @@ namespace Axle {
                 ImGui::TableNextRow();
 
                 ImGui::TableSetColumnIndex(0);
-                RenderFolderTree();
+                RenderFolderTree(splitHeight);
 
                 ImGui::TableSetColumnIndex(1);
-                RenderDirectoryContents(&folderCount, &fileCount);
+                RenderDirectoryContents(&folderCount, &fileCount, splitHeight);
 
                 ImGui::EndTable();
             }
         } else {
-            if (ImGui::BeginChild("CB_FullGridContainer", ImVec2(0.0f, splitHeight), false)) {
-                RenderDirectoryContents(&folderCount, &fileCount);
-            }
-            ImGui::EndChild();
+            RenderDirectoryContents(&folderCount, &fileCount, splitHeight);
         }
 
         RenderStatusBar(folderCount, fileCount);
@@ -990,9 +987,9 @@ namespace Axle {
         ImGui::PopID();
     }
 
-    void ContentBrowserPanel::RenderFolderTree() {
+    void ContentBrowserPanel::RenderFolderTree(float height) {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgVoid);
-        if (ImGui::BeginChild("CBFolderTreeChild", ImVec2(0.0f, 0.0f), false)) {
+        if (ImGui::BeginChild("CBFolderTreeChild", ImVec2(0.0f, height), false)) {
             ImGui::Spacing();
             DrawFolderTreeNode(m_RootDirectory);
         }
@@ -1114,20 +1111,22 @@ namespace Axle {
         }
 
         ImGui::SameLine(0.0f, 6.0f);
-        EditorWidgets::SearchInput("##CBSearch", m_SearchFilter, sizeof(m_SearchFilter), "Search assets...", 210.0f);
+        const float searchAvail = ImGui::GetContentRegionAvail().x;
+        const float searchW = std::clamp(searchAvail - 220.0f, 95.0f, 195.0f);
+        EditorWidgets::SearchInput("##CBSearch", m_SearchFilter, sizeof(m_SearchFilter), "Search assets...", searchW);
 
         ImGui::SameLine(0.0f, 6.0f);
         EditorWidgets::ToolbarSeparator(16.0f);
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button(AXLE_ICON_FOLDER_OPEN " Explore", ImVec2(82.0f, 24.0f))) {
+        if (ImGui::Button(AXLE_ICON_FOLDER_OPEN " Explore", ImVec2(76.0f, 24.0f))) {
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", m_CurrentDirectory.c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
 #endif
         }
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (EditorWidgets::AccentButton(AXLE_ICON_HAMMER " Compile Assets (F9)", EditorTheme::CatVFX, ImVec2(148.0f, 24.0f))) {
+        if (EditorWidgets::AccentButton(AXLE_ICON_HAMMER " Compile (F9)", EditorTheme::CatVFX, ImVec2(118.0f, 24.0f))) {
             if (m_OnCompileAssetsCallback) {
                 m_OnCompileAssetsCallback();
             }
@@ -1172,8 +1171,8 @@ namespace Axle {
 
     void ContentBrowserPanel::RenderStatusBar(size_t folderCount, size_t fileCount) {
         ImGui::Separator();
-        ImGui::Spacing();
 
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(EditorTheme::TextSecondary, "%zu folder%s, %zu file%s",
             folderCount, folderCount == 1 ? "" : "s",
             fileCount, fileCount == 1 ? "" : "s");
@@ -1210,7 +1209,7 @@ namespace Axle {
         }
     }
 
-    void ContentBrowserPanel::RenderDirectoryContents(size_t* outFolderCount, size_t* outFileCount) {
+    void ContentBrowserPanel::RenderDirectoryContents(size_t* outFolderCount, size_t* outFileCount, float height) {
         if (outFolderCount) *outFolderCount = 0;
         if (outFileCount) *outFileCount = 0;
         if (!std::filesystem::exists(m_CurrentDirectory)) {
@@ -1260,7 +1259,7 @@ namespace Axle {
         if (outFileCount) *outFileCount = files.size();
 
         if (allEntries.empty()) {
-            if (ImGui::BeginChild("CBGridChild", ImVec2(0.0f, 0.0f), false)) {
+            if (ImGui::BeginChild("CBGridChild", ImVec2(0.0f, height), false)) {
                 ImGui::Spacing();
                 ImGui::TextColored(EditorTheme::TextMuted, "  This folder is empty.");
             }
@@ -1273,7 +1272,7 @@ namespace Axle {
         int columnCount = static_cast<int>(panelWidth / cellSize);
         if (columnCount < 1) columnCount = 1;
 
-        if (ImGui::BeginChild("CBGridChild", ImVec2(0.0f, 0.0f), false)) {
+        if (ImGui::BeginChild("CBGridChild", ImVec2(0.0f, height), false)) {
             if (ImGui::BeginTable("CBGridTable", columnCount)) {
                 int itemIndex = 0;
                 for (const auto& entry : allEntries) {

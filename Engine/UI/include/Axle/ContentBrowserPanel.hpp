@@ -52,9 +52,9 @@ namespace Axle {
     private:
         void RenderTopBar();
         void RenderBreadcrumb();
-        void RenderFolderTree();
+        void RenderFolderTree(float height);
         void DrawFolderTreeNode(const std::filesystem::path& dirPath);
-        void RenderDirectoryContents(size_t* outFolderCount = nullptr, size_t* outFileCount = nullptr);
+        void RenderDirectoryContents(size_t* outFolderCount = nullptr, size_t* outFileCount = nullptr, float height = 0.0f);
         void RenderStatusBar(size_t folderCount, size_t fileCount);
 
     private:

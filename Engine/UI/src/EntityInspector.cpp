@@ -177,7 +177,7 @@ namespace Axle {
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
-            ImGui::BeginChild("##EntityHeaderBanner", ImVec2(0.0f, 56.0f), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::BeginChild("##EntityHeaderBanner", ImVec2(0.0f, 58.0f), true, ImGuiWindowFlags_NoScrollbar);
             {
                 const ImVec2 iconPos = ImGui::GetCursorScreenPos();
                 ImGui::Dummy(ImVec2(22.0f, 22.0f));
@@ -1300,86 +1300,105 @@ namespace Axle {
             inspectTooltip("Shadow projection near plane distance in meters.");
         };
         DrawComponent<PointLightComponent>("Point Light", entity, [&](PointLightComponent& plc) {
-            if (ImGui::ColorEdit3("Light Color", glm::value_ptr(plc.Color))) {
-                plc.Color = glm::max(plc.Color, glm::vec3(0.0f));
+            if (EditorWidgets::BeginPropertyGrid("PointLightGrid", 0.36f)) {
+                EditorWidgets::PropertyRow("Light Color", "Linear RGB omnidirectional light color.");
+                if (ImGui::ColorEdit3("##LightColor", glm::value_ptr(plc.Color))) {
+                    plc.Color = glm::max(plc.Color, glm::vec3(0.0f));
+                }
+                EditorWidgets::PropertyRow("Intensity", "Luminous intensity multiplier (>= 0).");
+                if (ImGui::DragFloat("##Intensity", &plc.Intensity, 0.1f, 0.0f, 100.0f, "%.2f")) {
+                    plc.Intensity = std::isfinite(plc.Intensity) ? std::clamp(plc.Intensity, 0.0f, 1000.0f) : 1.0f;
+                }
+                EditorWidgets::PropertyRow("Radius", "Effective attenuation cutoff radius in meters.");
+                if (ImGui::DragFloat("##Radius", &plc.Radius, 0.5f, 0.1f, 500.0f, "%.1f m")) {
+                    plc.Radius = std::isfinite(plc.Radius) ? std::clamp(plc.Radius, 0.1f, 500.0f) : 10.0f;
+                }
+                EditorWidgets::PropertyRow("Falloff", "Distance attenuation shaping exponent [0.1..10].");
+                if (ImGui::DragFloat("##Falloff", &plc.Falloff, 0.05f, 0.1f, 10.0f, "%.2f")) {
+                    plc.Falloff = std::isfinite(plc.Falloff) ? std::clamp(plc.Falloff, 0.1f, 10.0f) : 1.0f;
+                }
+                EditorWidgets::EndPropertyGrid();
             }
-            inspectTooltip("Linear RGB omnidirectional light color.");
-            if (ImGui::DragFloat("Intensity", &plc.Intensity, 0.1f, 0.0f, 100.0f, "%.2f")) {
-                plc.Intensity = std::isfinite(plc.Intensity) ? std::clamp(plc.Intensity, 0.0f, 1000.0f) : 1.0f;
-            }
-            inspectTooltip("Luminous intensity multiplier (>= 0).");
-            if (ImGui::DragFloat("Radius", &plc.Radius, 0.5f, 0.1f, 500.0f, "%.1f m")) {
-                plc.Radius = std::isfinite(plc.Radius) ? std::clamp(plc.Radius, 0.1f, 500.0f) : 10.0f;
-            }
-            inspectTooltip("Effective attenuation cutoff radius in meters.");
-            if (ImGui::DragFloat("Falloff", &plc.Falloff, 0.05f, 0.1f, 10.0f, "%.2f")) {
-                plc.Falloff = std::isfinite(plc.Falloff) ? std::clamp(plc.Falloff, 0.1f, 10.0f) : 1.0f;
-            }
-            inspectTooltip("Distance attenuation shaping exponent [0.1..10].");
             drawLocalShadows(plc.Shadows);
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
 
         // Spot Light Component
         DrawComponent<SpotLightComponent>("Spot Light", entity, [&](SpotLightComponent& slc) {
-            ImGui::Checkbox("Enabled", &slc.Enabled);
-            if (ImGui::ColorEdit3("Light Color", glm::value_ptr(slc.Color))) {
-                slc.Color = glm::max(slc.Color, glm::vec3(0.0f));
+            if (EditorWidgets::BeginPropertyGrid("SpotLightGrid", 0.38f)) {
+                EditorWidgets::PropertyRow("Enabled");
+                ImGui::Checkbox("##Enabled", &slc.Enabled);
+                EditorWidgets::PropertyRow("Light Color", "Linear RGB spotlight cone color.");
+                if (ImGui::ColorEdit3("##LightColor", glm::value_ptr(slc.Color))) {
+                    slc.Color = glm::max(slc.Color, glm::vec3(0.0f));
+                }
+                EditorWidgets::PropertyRow("Intensity", "Luminous intensity multiplier (>= 0).");
+                if (ImGui::DragFloat("##Intensity", &slc.Intensity, 0.1f, 0.0f, 100.0f, "%.2f")) {
+                    slc.Intensity = std::isfinite(slc.Intensity) ? std::clamp(slc.Intensity, 0.0f, 1000.0f) : 8.0f;
+                }
+                EditorWidgets::PropertyRow("Range", "Spotlight cutoff distance in meters.");
+                if (ImGui::DragFloat("##Range", &slc.Range, 0.5f, 0.1f, 500.0f, "%.1f m")) {
+                    slc.Range = std::isfinite(slc.Range) ? std::clamp(slc.Range, 0.1f, 500.0f) : 35.0f;
+                }
+                EditorWidgets::PropertyRow("Inner Cone", "Full-brightness inner cone half-angle in degrees.");
+                if (ImGui::DragFloat("##InnerConeAngle", &slc.InnerConeAngle, 0.5f, 1.0f, 89.0f, "%.1f deg")) {
+                    slc.InnerConeAngle = std::isfinite(slc.InnerConeAngle) ? std::clamp(slc.InnerConeAngle, 1.0f, 89.0f) : 18.0f;
+                    slc.OuterConeAngle = std::max(slc.OuterConeAngle, slc.InnerConeAngle);
+                }
+                EditorWidgets::PropertyRow("Outer Cone", "Zero-falloff outer cone half-angle (>= Inner Cone Angle).");
+                if (ImGui::DragFloat("##OuterConeAngle", &slc.OuterConeAngle, 0.5f, slc.InnerConeAngle, 89.0f, "%.1f deg")) {
+                    slc.OuterConeAngle = std::isfinite(slc.OuterConeAngle) ? std::clamp(slc.OuterConeAngle, slc.InnerConeAngle, 89.0f) : 32.0f;
+                }
+                EditorWidgets::EndPropertyGrid();
             }
-            inspectTooltip("Linear RGB spotlight cone color.");
-            if (ImGui::DragFloat("Intensity", &slc.Intensity, 0.1f, 0.0f, 100.0f, "%.2f")) {
-                slc.Intensity = std::isfinite(slc.Intensity) ? std::clamp(slc.Intensity, 0.0f, 1000.0f) : 8.0f;
-            }
-            inspectTooltip("Luminous intensity multiplier (>= 0).");
-            if (ImGui::DragFloat("Range", &slc.Range, 0.5f, 0.1f, 500.0f, "%.1f m")) {
-                slc.Range = std::isfinite(slc.Range) ? std::clamp(slc.Range, 0.1f, 500.0f) : 35.0f;
-            }
-            inspectTooltip("Spotlight cutoff distance in meters.");
-            if (ImGui::DragFloat("Inner Cone Angle", &slc.InnerConeAngle, 0.5f, 1.0f, 89.0f, "%.1f deg")) {
-                slc.InnerConeAngle = std::isfinite(slc.InnerConeAngle) ? std::clamp(slc.InnerConeAngle, 1.0f, 89.0f) : 18.0f;
-                slc.OuterConeAngle = std::max(slc.OuterConeAngle, slc.InnerConeAngle);
-            }
-            inspectTooltip("Full-brightness inner cone half-angle in degrees.");
-            if (ImGui::DragFloat("Outer Cone Angle", &slc.OuterConeAngle, 0.5f, slc.InnerConeAngle, 89.0f, "%.1f deg")) {
-                slc.OuterConeAngle = std::isfinite(slc.OuterConeAngle) ? std::clamp(slc.OuterConeAngle, slc.InnerConeAngle, 89.0f) : 32.0f;
-            }
-            inspectTooltip("Zero-falloff outer cone half-angle (>= Inner Cone Angle).");
             drawLocalShadows(slc.Shadows);
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
 
         // Rect / Area Light Component (LTC)
         DrawComponent<RectLightComponent>("Area Light (LTC)", entity, [&](RectLightComponent& rlc) {
-            ImGui::Checkbox("Enabled", &rlc.Enabled);
-            const char* shapeLabels[] = { "Rectangle", "Disk" };
-            int shapeIdx = (rlc.Shape == AreaLightShape::Disk) ? 1 : 0;
-            if (ImGui::Combo("Shape", &shapeIdx, shapeLabels, 2)) {
-                rlc.Shape = (shapeIdx == 1) ? AreaLightShape::Disk : AreaLightShape::Rectangle;
+            if (EditorWidgets::BeginPropertyGrid("RectLightGrid", 0.36f)) {
+                EditorWidgets::PropertyRow("Enabled");
+                ImGui::Checkbox("##Enabled", &rlc.Enabled);
+
+                EditorWidgets::PropertyRow("Shape", "Analytic Linearly Transformed Cosines (LTC) emitter geometry.");
+                const char* shapeLabels[] = { "Rectangle", "Disk" };
+                int shapeIdx = (rlc.Shape == AreaLightShape::Disk) ? 1 : 0;
+                if (ImGui::Combo("##Shape", &shapeIdx, shapeLabels, 2)) {
+                    rlc.Shape = (shapeIdx == 1) ? AreaLightShape::Disk : AreaLightShape::Rectangle;
+                }
+
+                EditorWidgets::PropertyRow("Light Color", "Linear RGB area emitter color.");
+                if (ImGui::ColorEdit3("##LightColor", glm::value_ptr(rlc.Color))) {
+                    rlc.Color = glm::max(rlc.Color, glm::vec3(0.0f));
+                }
+
+                EditorWidgets::PropertyRow("Intensity", "Radiant intensity multiplier (>= 0).");
+                if (ImGui::DragFloat("##Intensity", &rlc.Intensity, 0.1f, 0.0f, 100.0f, "%.2f")) {
+                    rlc.Intensity = std::isfinite(rlc.Intensity) ? std::clamp(rlc.Intensity, 0.0f, 1000.0f) : 10.0f;
+                }
+
+                EditorWidgets::PropertyRow("Width", "Emitter full width in meters.");
+                if (ImGui::DragFloat("##Width", &rlc.Width, 0.05f, 0.01f, 100.0f, "%.2f m")) {
+                    rlc.Width = std::isfinite(rlc.Width) ? std::clamp(rlc.Width, 0.01f, 100.0f) : 2.0f;
+                }
+
+                EditorWidgets::PropertyRow("Height", "Emitter full height in meters (Disk uses Width/Height ellipsoid axes).");
+                if (ImGui::DragFloat("##Height", &rlc.Height, 0.05f, 0.01f, 100.0f, "%.2f m")) {
+                    rlc.Height = std::isfinite(rlc.Height) ? std::clamp(rlc.Height, 0.01f, 100.0f) : 1.0f;
+                }
+
+                EditorWidgets::PropertyRow("Range", "Smooth distance cutoff range in meters.");
+                if (ImGui::DragFloat("##Range", &rlc.Range, 0.5f, 0.1f, 500.0f, "%.1f m")) {
+                    rlc.Range = std::isfinite(rlc.Range) ? std::clamp(rlc.Range, 0.1f, 500.0f) : 20.0f;
+                }
+
+                EditorWidgets::PropertyRow("Two-Sided", "Emit radiance from both front and back faces of the area emitter.");
+                ImGui::Checkbox("##TwoSided", &rlc.TwoSided);
+
+                EditorWidgets::EndPropertyGrid();
             }
-            inspectTooltip("Analytic Linearly Transformed Cosines (LTC) emitter geometry.");
-            if (ImGui::ColorEdit3("Light Color", glm::value_ptr(rlc.Color))) {
-                rlc.Color = glm::max(rlc.Color, glm::vec3(0.0f));
-            }
-            inspectTooltip("Linear RGB area emitter color.");
-            if (ImGui::DragFloat("Intensity", &rlc.Intensity, 0.1f, 0.0f, 100.0f, "%.2f")) {
-                rlc.Intensity = std::isfinite(rlc.Intensity) ? std::clamp(rlc.Intensity, 0.0f, 1000.0f) : 10.0f;
-            }
-            inspectTooltip("Radiant intensity multiplier (>= 0).");
-            if (ImGui::DragFloat("Width", &rlc.Width, 0.05f, 0.01f, 100.0f, "%.2f m")) {
-                rlc.Width = std::isfinite(rlc.Width) ? std::clamp(rlc.Width, 0.01f, 100.0f) : 2.0f;
-            }
-            inspectTooltip("Emitter full width in meters.");
-            if (ImGui::DragFloat("Height", &rlc.Height, 0.05f, 0.01f, 100.0f, "%.2f m")) {
-                rlc.Height = std::isfinite(rlc.Height) ? std::clamp(rlc.Height, 0.01f, 100.0f) : 1.0f;
-            }
-            inspectTooltip("Emitter full height in meters (Disk uses Width/Height ellipsoid axes).");
-            if (ImGui::DragFloat("Range", &rlc.Range, 0.5f, 0.1f, 500.0f, "%.1f m")) {
-                rlc.Range = std::isfinite(rlc.Range) ? std::clamp(rlc.Range, 0.1f, 500.0f) : 20.0f;
-            }
-            inspectTooltip("Smooth distance cutoff range in meters.");
-            ImGui::Checkbox("Two-Sided", &rlc.TwoSided);
-            inspectTooltip("Emit radiance from both front and back faces of the area emitter.");
-            ImGui::TextDisabled("Shadow Policy: Unshadowed Analytic LTC");
+            ImGui::TextColored(EditorTheme::TextMuted, "Shadow Policy: Unshadowed Analytic LTC");
             if (lightPolicy.GetQualityTier() == BackendQualityTier::Compatibility) {
-                ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f),
+                ImGui::TextColored(EditorTheme::WarningAmber,
                     "OpenGL Compatibility: Area lights (LTC) execute on D3D12 or Vulkan.");
             }
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
@@ -1726,17 +1745,24 @@ namespace Axle {
 
         // Camera Component
         DrawComponent<CameraComponent>("Camera", entity, [&](CameraComponent& cam) {
-            if (ImGui::DragFloat("Field of View", &cam.FOV, 0.5f, 10.0f, 150.0f, "%.1f deg")) {
-                cam.FOV = std::isfinite(cam.FOV) ? std::clamp(cam.FOV, 10.0f, 150.0f) : 45.0f;
+            if (EditorWidgets::BeginPropertyGrid("CameraGrid", 0.36f)) {
+                EditorWidgets::PropertyRow("Field of View");
+                if (ImGui::DragFloat("##FOV", &cam.FOV, 0.5f, 10.0f, 150.0f, "%.1f deg")) {
+                    cam.FOV = std::isfinite(cam.FOV) ? std::clamp(cam.FOV, 10.0f, 150.0f) : 45.0f;
+                }
+                EditorWidgets::PropertyRow("Near Clip");
+                if (ImGui::DragFloat("##NearClip", &cam.NearClip, 0.01f, 0.001f, 10.0f, "%.3f m")) {
+                    cam.NearClip = std::isfinite(cam.NearClip) ? std::clamp(cam.NearClip, 0.001f, 10.0f) : 0.1f;
+                    cam.FarClip = std::max(cam.FarClip, cam.NearClip + 0.1f);
+                }
+                EditorWidgets::PropertyRow("Far Clip");
+                if (ImGui::DragFloat("##FarClip", &cam.FarClip, 1.0f, 1.0f, 10000.0f, "%.1f m")) {
+                    cam.FarClip = std::isfinite(cam.FarClip) ? std::clamp(cam.FarClip, std::max(1.0f, cam.NearClip + 0.1f), 10000.0f) : 1000.0f;
+                }
+                EditorWidgets::PropertyRow("Primary Camera");
+                ImGui::Checkbox("##Primary", &cam.Primary);
+                EditorWidgets::EndPropertyGrid();
             }
-            if (ImGui::DragFloat("Near Clip", &cam.NearClip, 0.01f, 0.001f, 10.0f, "%.3f m")) {
-                cam.NearClip = std::isfinite(cam.NearClip) ? std::clamp(cam.NearClip, 0.001f, 10.0f) : 0.1f;
-                cam.FarClip = std::max(cam.FarClip, cam.NearClip + 0.1f);
-            }
-            if (ImGui::DragFloat("Far Clip", &cam.FarClip, 1.0f, 1.0f, 10000.0f, "%.1f m")) {
-                cam.FarClip = std::isfinite(cam.FarClip) ? std::clamp(cam.FarClip, std::max(1.0f, cam.NearClip + 0.1f), 10000.0f) : 1000.0f;
-            }
-            ImGui::Checkbox("Primary Camera", &cam.Primary);
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
 
         // Volumetric Fog Component (3D Froxel Atmospheric Media)

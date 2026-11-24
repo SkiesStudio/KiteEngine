@@ -1,5 +1,9 @@
 #include <Axle/UICanvasDesignerPanel.hpp>
 #include <Axle/UICanvasImGuiRenderer.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
+#include <Axle/ImGuiLayer.hpp>
 #include <Axle/UI/UIParser.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -156,28 +160,28 @@ namespace Axle {
 
             // 1. Top Action Toolbar
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-            if (ImGui::Button("💾 Save Document (Ctrl+S)", ImVec2(180.0f, 26.0f))) {
+            if (ImGui::Button(AXLE_ICON_SAVE " Save Document (Ctrl+S)", ImVec2(188.0f, 26.0f))) {
                 SaveDocument();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("🔄 Reload", ImVec2(90.0f, 26.0f))) {
+            ImGui::SameLine(0.0f, 6.0f);
+            if (ImGui::Button(AXLE_ICON_REFRESH " Reload", ImVec2(92.0f, 26.0f))) {
                 ReloadDocument();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("⚡ Recompile Live", ImVec2(130.0f, 26.0f))) {
+            ImGui::SameLine(0.0f, 6.0f);
+            if (EditorWidgets::AccentButton(AXLE_ICON_ZAP " Recompile Live", EditorTheme::CompileCyan, ImVec2(138.0f, 26.0f))) {
                 RecompileFromBuffer();
             }
 
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 6.0f);
             ImGui::SetNextItemWidth(150.0f);
             const char* presets[] = { "1080p (1920x1080)", "4K (3840x2160)", "720p (1280x720)", "Fit Window" };
             ImGui::Combo("##ResolutionPreset", &m_ResolutionPreset, presets, IM_ARRAYSIZE(presets));
 
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 8.0f);
             if (m_HasParseError) {
-                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "[!] %s", m_ErrorMessage.c_str());
+                ImGui::TextColored(EditorTheme::ErrorRed, AXLE_ICON_ERROR " %s", m_ErrorMessage.c_str());
             } else {
-                ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "[OK] %s", m_StatusMessage.c_str());
+                ImGui::TextColored(EditorTheme::PlayGreen, AXLE_ICON_CIRCLE_CHECK " %s", m_StatusMessage.c_str());
             }
             ImGui::PopStyleVar();
 
@@ -251,16 +255,20 @@ namespace Axle {
             // --- Right: Source Code Text Editor ---
             ImGui::BeginChild("SourceCodeEditorPanel", ImVec2(editorW, availH), true);
             {
-                ImGui::Text("📝 .axleui Declarative Source:");
+                ImGui::Text(AXLE_ICON_FILE_CODE " .axleui Declarative Source:");
                 ImGui::Separator();
 
                 ImVec2 editSize(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 36.0f);
                 ImGuiInputTextFlags editFlags = ImGuiInputTextFlags_AllowTabInput;
+                ImFont* codeFont = ImGuiLayer::GetCodeFont();
+                if (codeFont) ImGui::PushFont(codeFont);
                 if (ImGui::InputTextMultiline("##SourceCode", m_TextEditBuffer, sizeof(m_TextEditBuffer), editSize, editFlags)) {
                     // Auto recompile when typing if desired
                 }
+                if (codeFont) ImGui::PopFont();
 
-                if (ImGui::Button("⚡ Recompile & Update Preview", ImVec2(ImGui::GetContentRegionAvail().x, 28.0f))) {
+                if (EditorWidgets::AccentButton(AXLE_ICON_ZAP " Recompile & Update Preview",
+                        EditorTheme::AccentBlue, ImVec2(ImGui::GetContentRegionAvail().x, 28.0f))) {
                     RecompileFromBuffer();
                 }
             }

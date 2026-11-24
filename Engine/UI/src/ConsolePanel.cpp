@@ -1,4 +1,9 @@
 #include <Axle/ConsolePanel.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
+#include <Axle/UIVectorIcons.hpp>
+#include <Axle/ImGuiLayer.hpp>
 #include <Axle/Log.hpp>
 #include <imgui.h>
 #include <chrono>
@@ -103,83 +108,74 @@ namespace Axle {
             }
         }
 
-        // Helper lambda for Unity-style toggle buttons
-        auto DrawToggleButton = [](const char* label, bool* state, ImVec2 size = ImVec2(0.0f, 24.0f)) -> bool {
-            bool active = *state;
-            if (active) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.35f, 0.55f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.42f, 0.65f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.28f, 0.45f, 1.0f));
-            } else {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.21f, 0.21f, 0.21f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.27f, 0.27f, 0.27f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.18f, 0.18f, 1.0f));
-            }
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+        // Helper lambda for UE5 Slate toggle pills
+        auto DrawToggleButton = [](const char* label, bool* state, ImVec2 size = ImVec2(0.0f, 24.0f),
+                                   const ImVec4& accent = EditorTheme::AccentBlue) -> bool {
+            const bool active = *state;
+            ImGui::PushStyleColor(ImGuiCol_Button, active ? EditorTheme::WithAlpha(accent, 0.24f) : EditorTheme::BgElevated);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? EditorTheme::WithAlpha(accent, 0.36f) : EditorTheme::BgHover);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::WithAlpha(accent, 0.50f));
+            ImGui::PushStyleColor(ImGuiCol_Border, active ? accent : EditorTheme::BorderSubtle);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
             bool clicked = ImGui::Button(label, size);
             ImGui::PopStyleVar();
-            ImGui::PopStyleColor(3);
+            ImGui::PopStyleColor(4);
             if (clicked) {
                 *state = !(*state);
             }
             return clicked;
         };
 
-        // --- 2. UNITY CONSOLE TOOLBAR ---
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-        if (ImGui::Button("Clear", ImVec2(50.0f, 24.0f))) {
+        // --- 2. UE5 CONSOLE TOOLBAR ---
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+        if (ImGui::Button(AXLE_ICON_CODICON_CLEAR " Clear", ImVec2(64.0f, 24.0f))) {
             m_Sink->Clear();
             m_SelectedMessageIndex = -1;
         }
         ImGui::PopStyleVar();
 
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 4.0f);
         DrawToggleButton("Collapse", &m_Collapse, ImVec2(66.0f, 24.0f));
 
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 4.0f);
         DrawToggleButton("Clear on Play", &m_ClearOnPlay, ImVec2(88.0f, 24.0f));
 
-        ImGui::SameLine();
-        DrawToggleButton("Auto-Scroll", &m_AutoScroll, ImVec2(78.0f, 24.0f));
+        ImGui::SameLine(0.0f, 4.0f);
+        DrawToggleButton("Auto-Scroll", &m_AutoScroll, ImVec2(80.0f, 24.0f));
 
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(140.0f);
-        ImGui::InputTextWithHint("##ConsoleSearch", "Search...", m_SearchFilter, sizeof(m_SearchFilter));
-        if (m_SearchFilter[0] != '\0') {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("x")) {
-                m_SearchFilter[0] = '\0';
-            }
-        }
+        ImGui::SameLine(0.0f, 6.0f);
+        EditorWidgets::SearchInput("##ConsoleSearch", m_SearchFilter, sizeof(m_SearchFilter), "Search logs...", 175.0f);
 
-        // Right side: Unity Icon Pill Toggles with live counters
-        const float rightClusterWidth = 220.0f;
+        // Dynamic-width severity pills on the right (never clips 4-digit counts)
+        const std::string infoLabel = std::string(AXLE_ICON_INFO " ") + std::to_string(infoCount);
+        const std::string warnLabel = std::string(AXLE_ICON_WARNING " ") + std::to_string(warnCount);
+        const std::string errLabel  = std::string(AXLE_ICON_ERROR " ") + std::to_string(errorCount);
+        const float infoW = std::max(54.0f, ImGui::CalcTextSize(infoLabel.c_str()).x + 16.0f);
+        const float warnW = std::max(54.0f, ImGui::CalcTextSize(warnLabel.c_str()).x + 16.0f);
+        const float errW  = std::max(54.0f, ImGui::CalcTextSize(errLabel.c_str()).x + 16.0f);
+        const float rightClusterWidth = infoW + warnW + errW + 18.0f;
+
         float rightTargetX = ImGui::GetWindowWidth() - rightClusterWidth;
-        if (ImGui::GetCursorPosX() < rightTargetX) {
+        if (ImGui::GetCursorPosX() + 6.0f < rightTargetX) {
             ImGui::SameLine(rightTargetX);
         } else {
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 8.0f);
         }
 
-        std::string infoLabel = "Info " + std::to_string(infoCount);
         bool infoState = m_ShowInfo;
-        if (DrawToggleButton(infoLabel.c_str(), &infoState, ImVec2(68.0f, 24.0f))) {
+        if (DrawToggleButton(infoLabel.c_str(), &infoState, ImVec2(infoW, 24.0f), EditorTheme::InfoBlue)) {
             m_ShowInfo = infoState;
             m_ShowTrace = infoState;
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Information Logs (%zu)", infoCount);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Toggle Information Logs (%zu)", infoCount);
 
-        ImGui::SameLine();
-        std::string warnLabel = "Warn " + std::to_string(warnCount);
-        if (DrawToggleButton(warnLabel.c_str(), &m_ShowWarn, ImVec2(68.0f, 24.0f))) {
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Warning Logs (%zu)", warnCount);
+        ImGui::SameLine(0.0f, 4.0f);
+        DrawToggleButton(warnLabel.c_str(), &m_ShowWarn, ImVec2(warnW, 24.0f), EditorTheme::WarningAmber);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Toggle Warning Logs (%zu)", warnCount);
 
-        ImGui::SameLine();
-        std::string errLabel = "Error " + std::to_string(errorCount);
-        if (DrawToggleButton(errLabel.c_str(), &m_ShowError, ImVec2(70.0f, 24.0f))) {
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Error Logs (%zu)", errorCount);
+        ImGui::SameLine(0.0f, 4.0f);
+        DrawToggleButton(errLabel.c_str(), &m_ShowError, ImVec2(errW, 24.0f), EditorTheme::ErrorRed);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Toggle Error Logs (%zu)", errorCount);
 
         ImGui::Separator();
 
@@ -235,40 +231,36 @@ namespace Axle {
             const auto& entry = displayEntries[i];
             bool isSelected = (m_SelectedMessageIndex == (int)entry.OriginalIndex);
 
-            // Alternating Unity row background
-            ImVec4 rowBg = (i % 2 == 0) ? ImVec4(0.15f, 0.15f, 0.15f, 0.50f) : ImVec4(0.18f, 0.18f, 0.18f, 0.50f);
+            // Alternating Slate Obsidian row surface
+            ImVec4 rowBg = (i % 2 == 0) ? EditorTheme::WithAlpha(EditorTheme::BgPanel, 0.70f)
+                                        : EditorTheme::WithAlpha(EditorTheme::BgElevated, 0.45f);
             if (isSelected) {
-                rowBg = ImVec4(0.18f, 0.36f, 0.58f, 0.90f); // Unity selection blue
+                rowBg = EditorTheme::WithAlpha(EditorTheme::AccentBlue, 0.28f);
             }
 
             ImGui::PushStyleColor(ImGuiCol_Header, rowBg);
-            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.24f, 0.24f, 0.24f, 0.85f));
-            ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.20f, 0.40f, 0.65f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, EditorTheme::WithAlpha(EditorTheme::BgHover, 0.90f));
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, EditorTheme::WithAlpha(EditorTheme::AccentBlue, 0.42f));
 
-            ImVec4 levelCol = ImVec4(0.83f, 0.83f, 0.83f, 1.0f);
-            ImVec4 iconCol = ImVec4(0.35f, 0.70f, 0.95f, 1.0f);
-            const char* levelIcon = "(i)";
+            ImVec4 levelCol = EditorTheme::TextPrimary;
+            int severity = 0; // Info
             switch (entry.Level) {
                 case spdlog::level::trace:
-                    levelCol = ImVec4(0.58f, 0.58f, 0.58f, 1.0f);
-                    iconCol = ImVec4(0.55f, 0.55f, 0.55f, 1.0f);
-                    levelIcon = "(.)";
+                    levelCol = EditorTheme::TextMuted;
+                    severity = 0;
                     break;
                 case spdlog::level::info:
-                    levelCol = ImVec4(0.83f, 0.83f, 0.83f, 1.0f); // Neutral light grey (Unity style)
-                    iconCol = ImVec4(0.35f, 0.70f, 0.95f, 1.0f);  // Subtle cyan icon badge
-                    levelIcon = "(i)";
+                    levelCol = EditorTheme::TextPrimary;
+                    severity = 0;
                     break;
                 case spdlog::level::warn:
-                    levelCol = ImVec4(0.92f, 0.74f, 0.25f, 1.0f); // Warm gold
-                    iconCol = ImVec4(0.95f, 0.75f, 0.20f, 1.0f);
-                    levelIcon = "(!)";
+                    levelCol = EditorTheme::WarningAmber;
+                    severity = 1;
                     break;
                 case spdlog::level::err:
                 case spdlog::level::critical:
-                    levelCol = ImVec4(0.90f, 0.38f, 0.36f, 1.0f); // Soft coral red
-                    iconCol = ImVec4(0.95f, 0.35f, 0.35f, 1.0f);
-                    levelIcon = "[x]";
+                    levelCol = EditorTheme::ErrorRed;
+                    severity = 2;
                     break;
                 default:
                     break;
@@ -276,16 +268,20 @@ namespace Axle {
 
             // Render selectable row
             std::string selectableID = "##LogEntry_" + std::to_string(i);
+            const ImVec2 rowMin = ImGui::GetCursorScreenPos();
             ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap;
-            if (ImGui::Selectable(selectableID.c_str(), isSelected, flags, ImVec2(0.0f, 20.0f))) {
+            if (ImGui::Selectable(selectableID.c_str(), isSelected, flags, ImVec2(0.0f, 21.0f))) {
                 m_SelectedMessageIndex = (int)entry.OriginalIndex;
             }
 
-            ImGui::SameLine(6.0f);
-            ImGui::TextColored(iconCol, "%s", levelIcon);
-            ImGui::SameLine();
-            ImGui::TextDisabled("[%s]", entry.Timestamp.c_str());
-            ImGui::SameLine();
+            UIIcons::DrawLogSeverityIcon(ImGui::GetWindowDrawList(), ImVec2(rowMin.x + 6.0f, rowMin.y + 3.5f), 14.0f, severity);
+
+            ImGui::SameLine(26.0f);
+            ImFont* codeFont = ImGuiLayer::GetCodeFont();
+            if (codeFont) ImGui::PushFont(codeFont);
+            ImGui::TextColored(EditorTheme::TextMuted, "[%s]", entry.Timestamp.c_str());
+            if (codeFont) ImGui::PopFont();
+            ImGui::SameLine(0.0f, 8.0f);
 
             // Truncate first line of message for concise list display
             std::string singleLine = entry.Message;
@@ -298,11 +294,9 @@ namespace Axle {
             // Right side count badge if collapsed
             if (entry.Count > 1) {
                 std::string countStr = std::to_string(entry.Count);
-                float countW = ImGui::CalcTextSize(countStr.c_str()).x + 12.0f;
+                float countW = ImGui::CalcTextSize(countStr.c_str()).x + 16.0f;
                 ImGui::SameLine(ImGui::GetWindowWidth() - countW - 20.0f);
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.90f, 0.90f, 0.90f, 1.0f));
-                ImGui::TextDisabled("[%s]", countStr.c_str());
-                ImGui::PopStyleColor();
+                EditorWidgets::CategoryBadge(countStr.c_str(), EditorTheme::AccentBlue, false);
             }
 
             ImGui::PopStyleColor(3);
@@ -327,7 +321,7 @@ namespace Axle {
             ImGui::PopStyleColor();
 
             ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f);
-            if (ImGui::SmallButton("x")) {
+            if (ImGui::SmallButton(AXLE_ICON_CLOSE "##CloseDetail")) {
                 m_SelectedMessageIndex = -1;
             }
 

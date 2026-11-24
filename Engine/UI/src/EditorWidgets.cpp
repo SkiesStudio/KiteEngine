@@ -25,6 +25,7 @@ namespace Axle::EditorWidgets {
         if (!buf || bufSize == 0) return false;
 
         ImGui::PushID(id);
+        ImGui::BeginGroup();
         const float avail = ImGui::GetContentRegionAvail().x;
         const float w = (width > 0.0f) ? width : std::max(80.0f, avail);
         const float h = ImGui::GetFrameHeight();
@@ -88,9 +89,10 @@ namespace Axle::EditorWidgets {
             ImGui::PopStyleColor(4);
         }
 
-        // Advance cursor cleanly below the search well without item overlap or dangling IsSetPos
-        ImGui::SetCursorScreenPos(ImVec2(pos.x, rectMax.y));
-        ImGui::Dummy(ImVec2(w, 0.0f));
+        // Preserve exact outer bounds & baseline so SameLine() aligns cleanly with neighboring controls
+        ImGui::SetCursorScreenPos(ImVec2(rectMax.x, pos.y));
+        ImGui::Dummy(ImVec2(0.0f, h));
+        ImGui::EndGroup();
         ImGui::PopID();
         return changed;
     }

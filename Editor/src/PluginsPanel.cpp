@@ -1,5 +1,8 @@
 #include "PluginsPanel.hpp"
 
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/Path.hpp>
@@ -323,12 +326,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
     if (!m_StatusMessage.empty()) ImGui::TextWrapped("%s",m_StatusMessage.c_str());
 
     // 4. Search and Filters Toolbar
-    char searchBuf[128];
-    strncpy_s(searchBuf, sizeof(searchBuf), m_SearchFilter.c_str(), _TRUNCATE);
-    ImGui::SetNextItemWidth(isNarrow ? -1.0f : 200.0f);
-    if (ImGui::InputTextWithHint("##PluginSearch", "Search plugins...", searchBuf, sizeof(searchBuf))) {
-        m_SearchFilter = searchBuf;
-    }
+    EditorWidgets::SearchInput("##PluginSearch", m_SearchFilter, "Search plugins...", isNarrow ? -1.0f : 220.0f);
 
     if (!isNarrow) ImGui::SameLine();
 
@@ -352,7 +350,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
 
     if (!isNarrow) ImGui::SameLine();
     ImGui::BeginDisabled(m_Busy);
-    if (ImGui::Button("Refresh")) {
+    if (ImGui::Button(AXLE_ICON_REFRESH " Refresh")) {
         if (m_OnRefresh) m_OnRefresh(); else RefreshPreservingDraft();
     }
     ImGui::EndDisabled();
