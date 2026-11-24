@@ -23,6 +23,8 @@
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/SceneRenderBridge.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/FileSystem.hpp>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -341,6 +343,22 @@ namespace Axle {
                 dependency(mesh.Material.CustomShaderPath);
                 const auto includes=RHI::RHIShaderCompiler::ExtractIncludeDependencies(FileSystem::ResolveAssetPath(mesh.Material.CustomShaderPath));
                 dependencies.insert(dependencies.end(),includes.begin(),includes.end());
+            } else if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty()) {
+                const auto resolvedGraph = FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.MaterialPath));
+                if (MaterialGraphSession::InspectMaterialAssetFile(resolvedGraph) == MaterialAssetFormat::Graph) {
+                    MaterialGraphDocument doc;
+                    if (MaterialGraph::Load(resolvedGraph, doc)) {
+                        for (const auto& node : doc.Nodes) {
+                            for (const auto& prop : node.Properties) {
+                                if (prop.Name == "texturePath") {
+                                    if (const auto* s = std::get_if<std::string>(&prop.Value)) {
+                                        dependency(*s);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         m_SourceDependencies[PathToUtf8(path.lexically_normal())]=std::move(dependencies);

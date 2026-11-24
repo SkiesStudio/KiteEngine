@@ -217,7 +217,7 @@ namespace Axle::Passes {
             if (material.RHIMaterialAsset) {
                 const auto& desc = material.RHIMaterialAsset->GetDesc();
                 return desc.SurfaceType < SurfaceType::Transparent &&
-                       (material.UseCustomShader || (desc.SubsurfaceEnabled && desc.SubsurfaceRadius > 0.0f));
+                       (material.UseCustomShader || material.UseMaterialGraph || (desc.SubsurfaceEnabled && desc.SubsurfaceRadius > 0.0f));
             }
             return material.SubsurfaceEnabled && material.SubsurfaceRadius > 0.0f;
         });

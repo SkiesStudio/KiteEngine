@@ -1,5 +1,10 @@
 #include "MaterialTestHarness.hpp"
+#include "ScopedAssetTestRoot.hpp"
 #include <Axle/Material.hpp>
+#include <Axle/MaterialComponentCodec.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
+#include <Axle/SceneExtraction.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
@@ -472,6 +477,169 @@ namespace {
         return true;
     }
 
+    bool TestMaterialGraphComponentSceneAndAssemblyRoundTrip() {
+        ScopedTempDir temp;
+        const auto matDir = temp.Path / "materials";
+        std::filesystem::create_directories(matDir);
+
+        // 1. Author a valid type: "Graph" material asset with exposed parameters of each supported type.
+        MaterialGraphDocument graphDoc = MaterialGraph::Create("M_SharedGraphRoundTrip");
+        graphDoc.Identity = 98765432101234567ULL;
+        graphDoc.SurfaceType = "Opaque";
+        graphDoc.CullMode = "None";
+        graphDoc.DepthWrite = false;
+        graphDoc.Parameters.push_back({"Strength", {MaterialValueType::Float, {0.5f}}, {}});
+        graphDoc.Parameters.push_back({"Gain UV", {MaterialValueType::Float2, {1.0f, 2.0f}}, {}});
+        graphDoc.Parameters.push_back({"Glow Color", {MaterialValueType::Float3, {0.1f, 0.2f, 0.3f}}, {}});
+        graphDoc.Parameters.push_back({"Tint RGBA", {MaterialValueType::Float4, {0.4f, 0.5f, 0.6f, 0.8f}}, {}});
+
+        MaterialGraphNode refNode;
+        refNode.ID = 2;
+        refNode.Type = "ParameterRef";
+        refNode.Attributes = {{"parameter", std::string("Glow Color"), {}}};
+        refNode.Outputs = {{"value", MaterialValueType::Float3, {}, {}}};
+        graphDoc.Nodes.push_back(refNode);
+        graphDoc.Connections.push_back({{2, "value"}, {1, "Emission"}, {}});
+
+        const auto graphPath = matDir / "M_SharedGraphRoundTrip.axleasset";
+        MAT_TEST_CHECK(MaterialGraph::Save(graphPath, graphDoc), "Save shared graph asset");
+        MAT_TEST_CHECK(MaterialGraphSession::InspectMaterialAssetFile(graphPath) == MaterialAssetFormat::Graph,
+                       "Inspect must report MaterialAssetFormat::Graph");
+
+        // 2. Also stage a legacy flat Sandbox material inside the indexed project asset root.
+        const auto sandboxGlassPath = std::filesystem::path(AXLE_TEST_SOURCE_DIR) /
+            "Samples/Sandbox/assets/materials/Glass_Tinted.axleasset";
+        const auto glassPath = matDir / "Glass_Tinted.axleasset";
+        std::filesystem::copy_file(sandboxGlassPath, glassPath, std::filesystem::copy_options::overwrite_existing);
+
+        Axle::Tests::ScopedAssetTestRoot ownedAssets(temp.Path);
+        auto glassAsset = std::make_shared<Material>("Glass_Tinted");
+        MAT_TEST_CHECK(glassAsset->Load(glassPath, false), "Load flat Glass_Tinted.axleasset");
+
+        // 3. Build Scene with two graph consumers having independent overrides + one flat consumer.
+        Scene scene;
+        auto eA = scene.CreateEntity("GraphConsumerA");
+        auto& mcA = eA.AddComponent<MaterialComponent>();
+        mcA.SetMaterialGraphAsset(UUID(graphDoc.Identity), graphPath.string());
+        mcA.GraphInstance.Overrides["Strength"] = {MaterialValueType::Float, {0.75f}};
+        mcA.GraphInstance.Overrides["Gain UV"] = {MaterialValueType::Float2, {3.5f, -1.25f}};
+        mcA.GraphInstance.Overrides["Glow Color"] = {MaterialValueType::Float3, {0.25f, 0.50f, 0.85f}};
+        mcA.GraphInstance.Overrides["Tint RGBA"] = {MaterialValueType::Float4, {0.9f, 0.4f, 0.2f, 0.7f}};
+
+        auto eB = scene.CreateEntity("GraphConsumerB");
+        auto& mcB = eB.AddComponent<MaterialComponent>();
+        mcB.SetMaterialGraphAsset(UUID(graphDoc.Identity), graphPath.string());
+        mcB.GraphInstance.Overrides["Strength"] = {MaterialValueType::Float, {0.15f}};
+
+        auto eFlat = scene.CreateEntity("FlatGlassConsumer");
+        auto& mcFlat = eFlat.AddComponent<MaterialComponent>();
+        mcFlat.AssetPath = glassPath.string();
+        mcFlat.SetAsset(glassAsset->GetHandle(), glassAsset);
+
+        // Verify SceneSerializer persistence & additive schema without polluting flat materials.
+        const auto scenePath = temp.Path / "GraphAndFlatScene.axlescene";
+        MAT_TEST_CHECK(SceneSerializer(&scene).Serialize(scenePath), "Serialize mixed graph/flat scene");
+        const std::string sceneText = FileSystem::ReadTextFile(scenePath);
+        MAT_TEST_CHECK(sceneText.find("UseMaterialGraph: true") != std::string::npos, "UseMaterialGraph serialized");
+        MAT_TEST_CHECK(sceneText.find("UseMaterialGraph: false") == std::string::npos, "Legacy flat materials must omit UseMaterialGraph: false");
+        MAT_TEST_CHECK(sceneText.find("GraphOverride: \"Glow Color\" Float3") != std::string::npos, "Quoted GraphOverride serialized");
+
+        // Verify malformed GraphOverride lines are rejected cleanly by ReadMaterialComponentLine.
+        {
+            MaterialComponent probe;
+            MAT_TEST_CHECK(!ReadMaterialComponentLine(probe, "GraphOverride: \"Bad\" Vec99 1.0"), "Reject unknown override type");
+            MAT_TEST_CHECK(!ReadMaterialComponentLine(probe, "GraphOverride: \"Bad\" Float3 1.0 2.0"), "Reject truncated override components");
+            MAT_TEST_CHECK(!ReadMaterialComponentLine(probe, "GraphOverride: \"Bad\" Float nan"), "Reject non-finite override");
+            MAT_TEST_CHECK(!ReadMaterialComponentLine(probe, "GraphOverride: \"Bad\" Float 1.0 trailing"), "Reject trailing garbage");
+            MAT_TEST_CHECK(probe.GraphInstance.Overrides.empty(), "Rejected lines must not mutate Overrides");
+        }
+
+        // 4. Reload scene: graph materials must NEVER populate flat MaterialAsset via Material::Load.
+        Scene scene2;
+        MAT_TEST_CHECK(SceneSerializer(&scene2).Deserialize(scenePath), "Deserialize mixed graph/flat scene");
+        Entity reA{}, reB{}, reFlat{};
+        auto view = scene2.GetRegistry().view<TagComponent, MaterialComponent>();
+        for (auto id : view) {
+            const auto& tag = view.get<TagComponent>(id).Tag;
+            if (tag == "GraphConsumerA") reA = {id, &scene2};
+            else if (tag == "GraphConsumerB") reB = {id, &scene2};
+            else if (tag == "FlatGlassConsumer") reFlat = {id, &scene2};
+        }
+        MAT_TEST_CHECK(reA && reB && reFlat, "All reloaded consumers must exist");
+        const auto& rMcA = reA.GetComponent<MaterialComponent>();
+        const auto& rMcB = reB.GetComponent<MaterialComponent>();
+        const auto& rMcFlat = reFlat.GetComponent<MaterialComponent>();
+
+        MAT_TEST_CHECK(rMcA.UseMaterialGraph && rMcA.MaterialAsset == nullptr && rMcA.MaterialHandle == UUID(graphDoc.Identity),
+                       "GraphConsumerA must load cleanly without Material::Load");
+        MAT_TEST_CHECK(rMcB.UseMaterialGraph && rMcB.MaterialAsset == nullptr && rMcB.MaterialHandle == UUID(graphDoc.Identity),
+                       "GraphConsumerB must load cleanly without Material::Load");
+        MAT_TEST_CHECK(!rMcFlat.UseMaterialGraph && rMcFlat.MaterialAsset != nullptr && rMcFlat.MaterialAsset->GetRefractionEnabled(),
+                       "FlatGlassConsumer must preserve legacy Glass_Tinted behavior");
+
+        MAT_TEST_CHECK(rMcA.GraphInstance.Overrides.size() == 4, "ConsumerA override count");
+        MAT_TEST_APPROX_EQUAL(rMcA.GraphInstance.Overrides.at("Strength").Components[0], 0.75f, 1e-6f, "ConsumerA Strength");
+        MAT_TEST_APPROX_EQUAL(rMcA.GraphInstance.Overrides.at("Glow Color").Components[2], 0.85f, 1e-6f, "ConsumerA Glow Color B");
+        MAT_TEST_APPROX_EQUAL(rMcA.GraphInstance.Overrides.at("Tint RGBA").Components[3], 0.7f, 1e-6f, "ConsumerA Tint RGBA A");
+        MAT_TEST_CHECK(rMcB.GraphInstance.Overrides.size() == 1 && !rMcB.GraphInstance.Overrides.contains("Glow Color"),
+                       "ConsumerB independent overrides preserved");
+        MAT_TEST_APPROX_EQUAL(rMcB.GraphInstance.Overrides.at("Strength").Components[0], 0.15f, 1e-6f, "ConsumerB Strength");
+
+        // 5. Duplication, single-parameter reset, and ResetGraphOverridesToDefault isolation.
+        auto dupA = scene2.DuplicateEntity(reA);
+        MAT_TEST_CHECK(dupA && dupA.HasComponent<MaterialComponent>(), "Duplicate Graph entity");
+        dupA.GetComponent<MaterialComponent>().ResetGraphOverridesToDefault();
+        MAT_TEST_CHECK(dupA.GetComponent<MaterialComponent>().GraphInstance.Overrides.empty(), "Duplicate reset clears overrides");
+        MAT_TEST_CHECK(reA.GetComponent<MaterialComponent>().GraphInstance.Overrides.size() == 4,
+                       "Resetting duplicate must not affect ConsumerA");
+
+        // 6. Assembly (.axle) serialize & instantiate round-trip preserving Graph + Overrides.
+        eA.GetComponent<TransformComponent>().Translation = {1.0f, 0.0f, 0.0f};
+        const auto asmPath = temp.Path / "GraphConsumer.axle";
+        MAT_TEST_CHECK(AssemblySerializer::Serialize(asmPath, eA), "Serialize Assembly with MaterialGraph");
+        const auto asmData = AssemblySerializer::LoadAssemblyData(asmPath);
+        MAT_TEST_CHECK(asmData.IsValid && asmData.RootNode.HasMaterial && asmData.RootNode.Material.UseMaterialGraph &&
+                       asmData.RootNode.Material.MaterialAsset == nullptr,
+                       "AssemblyData preserves UseMaterialGraph without flat load");
+        MAT_TEST_CHECK(asmData.RootNode.Material.GraphInstance.Overrides.size() == 4, "AssemblyData override count");
+        Scene asmScene;
+        auto spawned = AssemblySerializer::Deserialize(asmPath, &asmScene);
+        MAT_TEST_CHECK(spawned && spawned.HasComponent<MaterialComponent>(), "Instantiate assembly with graph material");
+        const auto& spawnedMat = spawned.GetComponent<MaterialComponent>();
+        MAT_TEST_CHECK(spawnedMat.UseMaterialGraph && spawnedMat.MaterialAsset == nullptr &&
+                       spawnedMat.GraphInstance.Overrides.size() == 4,
+                       "Instantiated entity preserves UseMaterialGraph and overrides");
+
+        // 7. ExtractRenderWorld extraction & hash invalidation on override mutation.
+        reA.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+        reB.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+        RenderWorld rw1 = ExtractRenderWorld(scene2);
+        MAT_TEST_CHECK(rw1.Meshes.size() == 2, "Extracted two graph meshes");
+        auto findMesh = [&](const std::string& tag) -> const RenderMeshInstance* {
+            for (const auto& m : rw1.Meshes) if (m.Tag == tag) return &m;
+            return nullptr;
+        };
+        const auto* rmA1 = findMesh("GraphConsumerA");
+        const auto* rmB1 = findMesh("GraphConsumerB");
+        MAT_TEST_CHECK(rmA1 && rmB1, "Extracted mesh entries present");
+        MAT_TEST_CHECK(rmA1->Material.UseMaterialGraph && !rmA1->Material.UseCustomShader &&
+                       rmA1->Material.MaterialAsset == nullptr && rmA1->Material.RHIMaterialAsset != nullptr,
+                       "Extracted Graph material metadata valid without flat MaterialAsset");
+        MAT_TEST_CHECK(rmA1->Material.GraphOverrides.size() == 4 && rmB1->Material.GraphOverrides.size() == 1,
+                       "Extracted independent GraphOverrides per consumer");
+
+        // Reset one parameter on A and re-extract: hash must invalidate and reflect override removal.
+        reA.GetComponent<MaterialComponent>().GraphInstance.Overrides.erase("Strength");
+        RenderWorld rw2 = ExtractRenderWorld(scene2);
+        const auto* rmA2 = [&]() -> const RenderMeshInstance* {
+            for (const auto& m : rw2.Meshes) if (m.Tag == "GraphConsumerA") return &m;
+            return nullptr;
+        }();
+        MAT_TEST_CHECK(rmA2 && rmA2->Material.GraphOverrides.size() == 3,
+                       "Override removal must invalidate SceneExtraction cache on next extract");
+        return true;
+    }
+
 } // namespace
 
 bool RunMaterialSerializationUnitTests() {
@@ -497,6 +665,9 @@ bool RunMaterialSerializationUnitTests() {
 
     std::cout << "  - Running TestCompleteM15MaterialAssetAndCodecRoundTrip ...\n";
     if (!TestCompleteM15MaterialAssetAndCodecRoundTrip()) return false;
+
+    std::cout << "  - Running TestMaterialGraphComponentSceneAndAssemblyRoundTrip ...\n";
+    if (!TestMaterialGraphComponentSceneAndAssemblyRoundTrip()) return false;
 
     return true;
 }

@@ -1537,6 +1537,13 @@ namespace Axle {
                 mixVal(m.Material.TileScale);
                 mixVal(m.Material.UseCustomShader);
                 mixBytes(m.Material.CustomShaderPath.data(), m.Material.CustomShaderPath.size());
+                mixVal(m.Material.UseMaterialGraph);
+                mixVal(m.Material.GraphOverrides.size());
+                for (const auto& ov : m.Material.GraphOverrides) {
+                    mixBytes(ov.Name.data(), ov.Name.size());
+                    mixVal(ov.Type);
+                    mixVal(ov.Value);
+                }
                 mixBytes(m.Material.AlbedoMapPath.data(), m.Material.AlbedoMapPath.size());
                 mixBytes(m.Material.EmissiveMapPath.data(), m.Material.EmissiveMapPath.size());
                 mixBytes(m.Material.MaterialPath.data(), m.Material.MaterialPath.size());

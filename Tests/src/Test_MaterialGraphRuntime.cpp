@@ -1,6 +1,13 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
 #include <Axle/MaterialGraphRuntime.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/Entity.hpp>
+#include <Axle/Components.hpp>
+#include <Axle/RHISceneRenderer.hpp>
+#include <Axle/RHIMeshRegistry.hpp>
+#include <Axle/PerspectiveCamera.hpp>
+#include <Axle/SceneRenderSettings.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
@@ -265,6 +272,133 @@ bool Native(RHIType backend) {
     CHECK(runtime.Ready()->Program.Fragment.SaveToFile(Workspace/(backend==RHIType::Vulkan?"vulkan.ps.bin":"dx12.ps.bin")));
     CHECK(runtime.Ready()->Program.NormalFragment.SaveToFile(Workspace/(backend==RHIType::Vulkan?"vulkan.normal.ps.bin":"dx12.normal.ps.bin")));
     std::cout<<"PASS native returned bytecodes: default/override oracles, graph normal companion, cache reuse, parse/layout/pipeline rollback, recorded leases and epoch rebuild\n";
+
+    // End-to-end Scene -> ExtractRenderWorld -> RHISceneRenderer with shared graph asset,
+    // independent per-instance overrides, reset-to-default, ShaderKey reuse, and invalid override diagnostics.
+    {
+        struct SceneRegistryGuard {
+            ~SceneRegistryGuard() {
+                RHIMeshRegistry::Get().Shutdown();
+                RHIMaterial::ReleaseDefaultTextures();
+            }
+        } regGuard;
+
+        auto sceneGraphDoc = MaterialGraph::Create("SceneSharedGraph");
+        sceneGraphDoc.Identity = 24681357924681357ULL;
+        sceneGraphDoc.CullMode = "None";
+        for (auto& input : sceneGraphDoc.Nodes[0].Inputs) {
+            if (input.Name == "BaseColor") input.Default->Components = {0.0f, 0.0f, 0.0f};
+        }
+        // Default emission: bright blue
+        AddParameter(sceneGraphDoc, "Glow", {MaterialValueType::Float3, {0.05f, 0.10f, 0.85f}}, 2, "Emission");
+        const auto sceneGraphPath = Workspace / (backend == RHIType::Vulkan ? "scene_shared_vk.axleasset" : "scene_shared_dx.axleasset");
+        CHECK(MaterialGraph::Save(sceneGraphPath, sceneGraphDoc));
+
+        RHISceneRenderer renderer;
+        CHECK(renderer.Init(device));
+        constexpr uint32_t res = 128;
+        RHITexture color, depth;
+        CHECK(color.Init(RHITextureDesc::RenderTarget2D(res, res)) &&
+              depth.Init(RHITextureDesc::DepthStencil2D(res, res)));
+        RHIBuffer readback;
+        RHIBufferDesc readDesc;
+        readDesc.Size = res * res * 4;
+        readDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        CHECK(readback.Init(readDesc));
+        RHICommandBuffer copy;
+        CHECK(copy.Init());
+
+        PerspectiveCamera camera(45.0f, 1.0f);
+        camera.SetPerspective(45.0f, 1.0f);
+        camera.SetPosition(glm::vec3(0.0f, 0.0f, 4.0f));
+
+        auto scene = std::make_shared<Scene>();
+        auto left = scene->CreateEntity("LeftGraphSphere");
+        auto right = scene->CreateEntity("RightGraphSphere");
+        left.GetComponent<TransformComponent>().Translation = glm::vec3(-0.8f, 0.0f, 0.0f);
+        right.GetComponent<TransformComponent>().Translation = glm::vec3(0.8f, 0.0f, 0.0f);
+        left.GetComponent<TransformComponent>().Scale = glm::vec3(0.65f);
+        right.GetComponent<TransformComponent>().Scale = glm::vec3(0.65f);
+        left.AddComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
+        right.AddComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
+        scene->UpdateWorldTransforms();
+
+        auto& lm = left.AddComponent<MaterialComponent>();
+        auto& rm = right.AddComponent<MaterialComponent>();
+        lm.SetMaterialGraphAsset(UUID(sceneGraphDoc.Identity), sceneGraphPath.string());
+        rm.SetMaterialGraphAsset(UUID(sceneGraphDoc.Identity), sceneGraphPath.string());
+        lm.GraphInstance.Overrides["Glow"] = {MaterialValueType::Float3, {0.90f, 0.05f, 0.05f}}; // Red
+        rm.GraphInstance.Overrides["Glow"] = {MaterialValueType::Float3, {0.05f, 0.90f, 0.05f}}; // Green
+
+        SceneRenderSettings settings;
+        settings.EnableSkybox = settings.EnableParticles = settings.EnableShadows = false;
+        settings.EnableStudioLightLobes = false;
+        settings.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+
+        auto renderScene = [&]() -> std::vector<uint8_t> {
+            renderer.RenderScene(scene, camera, &color, &depth, settings);
+            std::vector<uint8_t> outPixels(readDesc.Size);
+            if (!copy.Reset() || !copy.Begin()) return {};
+            copy.TransitionTexture(color.GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+            nri::TextureDataLayoutDesc layout{};
+            layout.rowPitch = res * 4;
+            layout.slicePitch = res * res * 4;
+            nri::TextureRegionDesc region{};
+            region.width = region.height = res;
+            region.depth = 1;
+            copy.ReadbackTextureToBuffer(*readback.GetNative(), layout, *color.GetNative(), region);
+            copy.TransitionTexture(color.GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+            if (!copy.End() || !copy.Submit()) return {};
+            device.WaitIdle();
+            auto* data = readback.Map();
+            if (!data) return {};
+            std::memcpy(outPixels.data(), data, outPixels.size());
+            readback.Unmap();
+            return outPixels;
+        };
+        auto channelSum = [&](const std::vector<uint8_t>& img, uint32_t minX, uint32_t maxX, uint32_t c) -> uint64_t {
+            uint64_t total = 0;
+            for (uint32_t y = 0; y < res; ++y)
+                for (uint32_t x = minX; x < maxX; ++x)
+                    total += img[(y * res + x) * 4 + c];
+            return total;
+        };
+
+        const auto px1 = renderScene();
+        CHECK(!px1.empty());
+        CHECK(lm.CustomShaderDiagnostic.empty() && rm.CustomShaderDiagnostic.empty());
+        CHECK(lm.CustomShaderGeneration != 0 && lm.CustomShaderGeneration == rm.CustomShaderGeneration);
+        const uint64_t sharedGenId = lm.CustomShaderGeneration;
+        CHECK(channelSum(px1, 0, res / 2, 0) > channelSum(px1, 0, res / 2, 1) * 2 + 1000);
+        CHECK(channelSum(px1, res / 2, res, 1) > channelSum(px1, res / 2, res, 0) * 2 + 1000);
+
+        // Reset right sphere to default (blue) without changing ShaderKey / GenerationID
+        rm.ResetGraphOverridesToDefault();
+        const auto px2 = renderScene();
+        CHECK(!px2.empty());
+        CHECK(lm.CustomShaderDiagnostic.empty() && rm.CustomShaderDiagnostic.empty());
+        CHECK(lm.CustomShaderGeneration == sharedGenId && rm.CustomShaderGeneration == sharedGenId);
+        CHECK(channelSum(px2, 0, res / 2, 0) > channelSum(px2, 0, res / 2, 2) * 2 + 1000);
+        CHECK(channelSum(px2, res / 2, res, 2) > channelSum(px2, res / 2, res, 1) * 2 + 1000);
+
+        // Unknown override on right sphere emits MG_INSTANCE_PARAMETER diagnostic & safe fallback while left stays Red
+        rm.GraphInstance.Overrides["MissingParam"] = {MaterialValueType::Float, {1.0f}};
+        const auto px3 = renderScene();
+        CHECK(!px3.empty());
+        CHECK(lm.CustomShaderDiagnostic.empty() && lm.CustomShaderGeneration == sharedGenId);
+        CHECK(rm.CustomShaderGeneration == 0 && rm.CustomShaderDiagnostic.find("MG_INSTANCE_PARAMETER") != std::string::npos);
+        CHECK(channelSum(px3, 0, res / 2, 0) > channelSum(px3, 0, res / 2, 1) * 2 + 1000);
+
+        // Mismatched override type on right sphere emits MG_INSTANCE_TYPE diagnostic
+        rm.ResetGraphOverridesToDefault();
+        rm.GraphInstance.Overrides["Glow"] = {MaterialValueType::Float, {1.0f}};
+        const auto px4 = renderScene();
+        CHECK(!px4.empty());
+        CHECK(rm.CustomShaderGeneration == 0 && rm.CustomShaderDiagnostic.find("MG_INSTANCE_TYPE") != std::string::npos);
+
+        renderer.Shutdown();
+        std::cout << "PASS native RHISceneRenderer MaterialGraph integration: shared generation, per-instance overrides, reset-to-default & invalid override diagnostics\n";
+    }
     return true;
 }
 }

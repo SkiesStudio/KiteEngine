@@ -44,7 +44,7 @@ namespace Axle {
     namespace {
         bool UsesRefractionPreview(const MaterialComponent& material) {
             return RHI::RHIDevice::Get().IsNativeReady() && material.SurfaceType == SurfaceType::Transparent &&
-                !material.UseCustomShader && material.RefractionEnabled;
+                !material.UseCustomShader && !material.UseMaterialGraph && material.RefractionEnabled;
         }
     }
 

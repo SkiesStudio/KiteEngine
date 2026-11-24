@@ -1,8 +1,13 @@
 #include <Axle/MaterialComponentCodec.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/MaterialCache.hpp>
+#include <Axle/MaterialGraphSession.hpp>
+#include <Axle/FileSystem.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/ShaderPropertyPersistence.hpp>
+#include <cmath>
+#include <iomanip>
+#include <limits>
 #include <sstream>
 #include <cstdio>
 namespace Axle {
@@ -10,6 +15,53 @@ namespace Axle {
         const auto first=value.find_first_not_of(" \t\r\n");
         if(first==std::string::npos)return {};
         return value.substr(first,value.find_last_not_of(" \t\r\n")-first+1);
+    }
+    static bool IsGraphMaterialAssetPath(const std::string& rawPath) {
+        if (rawPath.empty()) return false;
+        const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(rawPath));
+        return MaterialGraphSession::InspectMaterialAssetFile(resolved) == MaterialAssetFormat::Graph;
+    }
+    static bool IsGraphMaterialHandle(UUID handle) {
+        if (handle == 0) return false;
+        const auto resolved = AssetManager::GetAssetPath(handle);
+        if (resolved.empty()) return false;
+        return MaterialGraphSession::InspectMaterialAssetFile(FileSystem::ResolveAssetPath(resolved)) == MaterialAssetFormat::Graph;
+    }
+    static const char* GraphOverrideTypeName(MaterialValueType type) {
+        switch (type) {
+            case MaterialValueType::Float:  return "Float";
+            case MaterialValueType::Float2: return "Float2";
+            case MaterialValueType::Float3: return "Float3";
+            case MaterialValueType::Float4: return "Float4";
+        }
+        return "Float";
+    }
+    static bool ParseGraphOverrideType(std::string_view token, MaterialValueType& outType, size_t& outCount) {
+        if (token == "Float")  { outType = MaterialValueType::Float;  outCount = 1; return true; }
+        if (token == "Float2") { outType = MaterialValueType::Float2; outCount = 2; return true; }
+        if (token == "Float3") { outType = MaterialValueType::Float3; outCount = 3; return true; }
+        if (token == "Float4") { outType = MaterialValueType::Float4; outCount = 4; return true; }
+        return false;
+    }
+    static bool ParseGraphOverrideLine(std::string_view payload, std::string& outName, MaterialValue& outValue) {
+        std::istringstream iss{std::string(payload)};
+        std::string name;
+        if (!(iss >> std::quoted(name)) || name.empty()) return false;
+        std::string typeToken;
+        if (!(iss >> typeToken)) return false;
+        MaterialValueType type = MaterialValueType::Float;
+        size_t count = 1;
+        if (!ParseGraphOverrideType(typeToken, type, count)) return false;
+        std::vector<float> components(count, 0.0f);
+        for (size_t i = 0; i < count; ++i) {
+            if (!(iss >> components[i]) || !std::isfinite(components[i])) return false;
+        }
+        iss >> std::ws;
+        if (!iss.eof()) return false;
+        outName = std::move(name);
+        outValue.Type = type;
+        outValue.Components = std::move(components);
+        return true;
     }
     void WriteMaterialComponent(std::ostream& stream,const MaterialComponent& mat) {
         std::ostringstream ss;
@@ -82,6 +134,21 @@ namespace Axle {
         ss << "      CullMode: " << CullModeToString(mat.CullMode) << "\n";
         ss << "      AlphaCutoff: " << mat.AlphaCutoff << "\n";
         ss << "      DepthWrite: " << (mat.DepthWrite ? "true" : "false") << "\n";
+        if (mat.UseMaterialGraph) {
+            ss << "      UseMaterialGraph: true\n";
+            const auto precision = ss.precision();
+            ss << std::setprecision(std::numeric_limits<float>::max_digits10);
+            for (const auto& [name, val] : mat.GraphInstance.Overrides) {
+                const size_t count = static_cast<size_t>(val.Type) + 1u;
+                ss << "      GraphOverride: " << std::quoted(name) << " " << GraphOverrideTypeName(val.Type);
+                for (size_t i = 0; i < count; ++i) {
+                    const float c = (i < val.Components.size()) ? val.Components[i] : 0.0f;
+                    ss << " " << c;
+                }
+                ss << "\n";
+            }
+            ss.precision(precision);
+        }
 
         stream<<ss.str();
     }
@@ -89,18 +156,36 @@ namespace Axle {
         const auto trimmed=Trim(std::string(line));
         if (ReadShaderPropertyLine(trimmed,mat.CustomProperties)) {
             // Parsed a typed shader parameter.
+        } else if (trimmed.rfind("UseMaterialGraph:", 0) == 0) {
+            const std::string val = Trim(trimmed.substr(17));
+            mat.UseMaterialGraph = (val == "true" || val == "1");
+            if (mat.UseMaterialGraph) {
+                mat.MaterialAsset.reset();
+                mat.UseCustomShader = false;
+                mat.CustomShaderPath.clear();
+            }
+        } else if (trimmed.rfind("GraphOverride:", 0) == 0) {
+            std::string name;
+            MaterialValue value;
+            if (!ParseGraphOverrideLine(trimmed.substr(14), name, value)) return false;
+            mat.GraphInstance.Overrides[std::move(name)] = std::move(value);
         } else if (trimmed.rfind("MaterialHandle:", 0) == 0) {
             mat.MaterialHandle = std::stoull(Trim(trimmed.substr(15)));
             if (mat.MaterialHandle != 0) {
                 AssetManager::TrackReferencedAsset(mat.MaterialHandle);
-                mat.MaterialAsset = MaterialCache::GetMaterial(mat.MaterialHandle);
-                if (!mat.MaterialAsset) {
-                    auto resolvedPath = AssetManager::GetAssetPath(mat.MaterialHandle);
-                    if (!resolvedPath.empty()) {
-                        mat.MaterialAsset = MaterialCache::GetMaterial(resolvedPath);
+                if (mat.UseMaterialGraph || IsGraphMaterialHandle(mat.MaterialHandle)) {
+                    mat.UseMaterialGraph = true;
+                    mat.MaterialAsset.reset();
+                } else {
+                    mat.MaterialAsset = MaterialCache::GetMaterial(mat.MaterialHandle);
+                    if (!mat.MaterialAsset) {
+                        auto resolvedPath = AssetManager::GetAssetPath(mat.MaterialHandle);
+                        if (!resolvedPath.empty()) {
+                            mat.MaterialAsset = MaterialCache::GetMaterial(resolvedPath);
+                        }
                     }
+                    if (mat.MaterialAsset) mat.SyncFromAsset();
                 }
-                if (mat.MaterialAsset) mat.SyncFromAsset();
             }
         } else if (trimmed.rfind("AssetPath:", 0) == 0) {
             std::string path = Trim(trimmed.substr(10));
@@ -111,7 +196,15 @@ namespace Axle {
                 if (!resolved.empty()) mat.AssetPath = resolved.generic_string();
                 else AssetManager::ReportDiagnostic(AssetDiagnostic::Level::Error, "Material UUID is unresolved", path, mat.MaterialHandle);
             }
-            if (!mat.MaterialAsset) {
+            std::string candidatePath = path;
+            if (mat.MaterialHandle != 0) {
+                const auto resolvedPath = AssetManager::GetAssetPath(mat.MaterialHandle);
+                if (!resolvedPath.empty()) candidatePath = resolvedPath.string();
+            }
+            if (mat.UseMaterialGraph || IsGraphMaterialHandle(mat.MaterialHandle) || IsGraphMaterialAssetPath(candidatePath) || IsGraphMaterialAssetPath(mat.AssetPath)) {
+                mat.UseMaterialGraph = true;
+                mat.MaterialAsset.reset();
+            } else if (!mat.MaterialAsset) {
                 if (mat.MaterialHandle != 0) {
                     auto resolvedPath = AssetManager::GetAssetPath(mat.MaterialHandle);
                     if (!resolvedPath.empty()) {

@@ -8,6 +8,9 @@
 #include <Axle/MaterialInspectorControls.hpp>
 #include <Axle/SceneRenderSettings.hpp>
 #include <Axle/PhysicsScene.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
+#include <Axle/FileSystem.hpp>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -71,6 +74,7 @@ namespace Axle {
         void SetOpenUICanvasDesignerCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenUICanvasDesignerCallback = callback; }
         void SetOpenVFXEditorCallback(std::function<void(Entity)> callback) { m_OnOpenVFXEditorCallback = callback; }
         void SetOpenHLSLStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenHLSLStudioCallback = callback; }
+        void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
         void SetCustomComponentDrawer(std::function<void(Entity)> callback) { m_CustomComponentDrawer = callback; }
         void SetCustomAddComponentDrawer(std::function<void(Entity)> callback) { m_CustomAddComponentDrawer = callback; }
 
@@ -81,6 +85,7 @@ namespace Axle {
         static void DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue = 0.0f, float columnWidth = 100.0f, float speed = 0.1f);
         static bool SaveMaterialAsset(const std::filesystem::path& path, const MaterialComponent& mat);
         static bool LoadMaterialAsset(const std::filesystem::path& path, MaterialComponent& mat);
+        static bool ApplyMaterialAssetToComponent(const std::filesystem::path& path, MaterialComponent& mat, std::string* outError = nullptr);
 
     private:
         void DrawEntityNode(Entity entity);
@@ -103,8 +108,19 @@ namespace Axle {
         std::vector<Entity> m_EntitiesToDestroy;
 
         std::filesystem::path m_LoadedMaterialPath;
+        MaterialAssetFormat m_LoadedMaterialFormat = MaterialAssetFormat::Unknown;
         MaterialComponent m_ActiveMaterialAsset;
+        MaterialGraphDocument m_ActiveMaterialGraphAsset;
+        std::string m_MaterialGraphError;
         bool m_MaterialAssetLoaded = false;
+        struct CachedGraphAssetView {
+            std::string CanonicalPath;
+            FileSystem::FileStatResult Stat;
+            MaterialGraphDocument Document;
+            bool Loaded = false;
+            std::string Error;
+        };
+        CachedGraphAssetView m_EntityGraphCache;
         CustomShaderPicker m_CustomShaderPicker;
         MaterialInspectorControls m_MaterialInspectorControls;
 
@@ -134,6 +150,7 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> m_OnOpenUICanvasDesignerCallback;
         std::function<void(Entity)> m_OnOpenVFXEditorCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
         std::function<void(Entity)> m_CustomComponentDrawer;
         std::function<void(Entity)> m_CustomAddComponentDrawer;
 

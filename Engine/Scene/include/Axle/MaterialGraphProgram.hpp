@@ -24,6 +24,7 @@ namespace Axle {
         MaterialBindingPlan BindingPlan;
         std::string ShaderKey;
         std::string LayoutKey;
+        std::string SurfaceType = "Opaque";
         std::string CullMode;
         bool DepthWrite = true;
     };

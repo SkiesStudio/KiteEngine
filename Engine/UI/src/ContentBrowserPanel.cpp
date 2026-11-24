@@ -111,6 +111,9 @@ namespace Axle {
             auto dslKind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path()));
             switch (dslKind) {
                 case Axle::AssetKind::Material:
+                    if (MaterialGraphSession::InspectMaterialAssetFile(entry.path()) == MaterialAssetFormat::Graph) {
+                        return { CBAssetKind::Material, "Material Graph", "MGRF", IM_COL32(56, 200, 175, 255) };
+                    }
                     return { CBAssetKind::Material, "Material Asset", "MAT", IM_COL32(255, 135, 45, 255) };
                 case Axle::AssetKind::Texture:
                     return { CBAssetKind::Texture, "Texture Asset", "TEX", IM_COL32(46, 204, 113, 255) };

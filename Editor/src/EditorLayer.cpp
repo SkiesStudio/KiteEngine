@@ -16,6 +16,7 @@
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/MaterialCache.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/AssetCooker.hpp>
@@ -309,6 +310,9 @@ void EditorLayer::OnAttach() {
     });
     m_SceneHierarchyPanel.SetOpenHLSLStudioCallback([this](const std::filesystem::path& path) {
         OpenShaderDocument(path);
+    });
+    m_SceneHierarchyPanel.SetOpenMaterialGraphCallback([this](const std::filesystem::path& path) {
+        OpenMaterialGraphDocument(path);
     });
 
     // Register Plugin Component Drawers (Dispatched via PluginSession / EditorServices)
@@ -2797,27 +2801,43 @@ void EditorLayer::OnImGuiRender() {
                         m_SceneHierarchyPanel.SetSelectedAsset(assetPath);
                     }
                 } else {
-                    // Material assignment
-                    Axle::UUID matUUID = Axle::AssetManager::GetAssetUUID(assetPath);
-                    auto matAsset = Axle::MaterialCache::GetMaterial(assetPath);
-                    if (hitEntity) {
-                        if (!hitEntity.HasComponent<Axle::MaterialComponent>()) {
-                            hitEntity.AddComponent<Axle::MaterialComponent>();
+                    // Material assignment (Flat vs Graph discrimination — never invoke Material::Load on Graph)
+                    if (Axle::MaterialGraphSession::InspectMaterialAssetFile(assetPath) == Axle::MaterialAssetFormat::Graph) {
+                        if (hitEntity) {
+                            if (!hitEntity.HasComponent<Axle::MaterialComponent>()) {
+                                hitEntity.AddComponent<Axle::MaterialComponent>();
+                            }
+                            auto& mc = hitEntity.GetComponent<Axle::MaterialComponent>();
+                            if (Axle::SceneHierarchyPanel::ApplyMaterialAssetToComponent(assetPath, mc)) {
+                                m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
+                                AXLE_INFO("Applied Material Graph '{0}' onto Entity '{1}' (Handle: {2})",
+                                    Axle::PathToUtf8(assetPath.stem()), hitEntity.GetName(), (uint64_t)mc.MaterialHandle);
+                            }
+                        } else {
+                            m_SceneHierarchyPanel.SetSelectedAsset(assetPath);
                         }
-                        auto& mc = hitEntity.GetComponent<Axle::MaterialComponent>();
-                        mc.AssetPath = Axle::PathToUtf8(assetPath);
-                        if (matAsset) {
-                            mc.SetAsset(matUUID, matAsset);
-                        }
-                        auto rhiMat = std::make_shared<Axle::RHI::RHIMaterial>();
-                        if (rhiMat->Load(assetPath)) {
-                            mc.RHIMaterialAsset = rhiMat;
-                        }
-                        m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
-                        AXLE_INFO("Applied Material Asset '{0}' onto Entity '{1}' (Handle: {2})",
-                            Axle::PathToUtf8(assetPath.stem()), hitEntity.GetName(), (uint64_t)matUUID);
                     } else {
-                        m_SceneHierarchyPanel.SetSelectedAsset(assetPath);
+                        Axle::UUID matUUID = Axle::AssetManager::GetAssetUUID(assetPath);
+                        auto matAsset = Axle::MaterialCache::GetMaterial(assetPath);
+                        if (hitEntity) {
+                            if (!hitEntity.HasComponent<Axle::MaterialComponent>()) {
+                                hitEntity.AddComponent<Axle::MaterialComponent>();
+                            }
+                            auto& mc = hitEntity.GetComponent<Axle::MaterialComponent>();
+                            mc.AssetPath = Axle::PathToUtf8(assetPath);
+                            if (matAsset) {
+                                mc.SetAsset(matUUID, matAsset);
+                            }
+                            auto rhiMat = std::make_shared<Axle::RHI::RHIMaterial>();
+                            if (rhiMat->Load(assetPath)) {
+                                mc.RHIMaterialAsset = rhiMat;
+                            }
+                            m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
+                            AXLE_INFO("Applied Material Asset '{0}' onto Entity '{1}' (Handle: {2})",
+                                Axle::PathToUtf8(assetPath.stem()), hitEntity.GetName(), (uint64_t)matUUID);
+                        } else {
+                            m_SceneHierarchyPanel.SetSelectedAsset(assetPath);
+                        }
                     }
                 }
             } else if (ext == ".hpp" || ext == ".cpp") {

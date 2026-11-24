@@ -15,6 +15,9 @@
 
 namespace Axle {
 
+    struct MaterialGraphReadyGeneration;
+    struct MaterialGraphCacheEntry;
+
     struct CustomProgramKey {
         std::string ShaderPath;
         std::string EntryPointVS = "VSMain";
@@ -100,6 +103,11 @@ namespace Axle {
         std::string Diagnostic;
     };
 
+    struct SelectedMaterialGraph {
+        std::shared_ptr<const MaterialGraphReadyGeneration> Generation;
+        std::string Diagnostic;
+    };
+
     struct CandidateBuildResult {
         bool Success = false;
         std::shared_ptr<CustomReadyGeneration> Generation;
@@ -139,6 +147,11 @@ namespace Axle {
             std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash>& frameFingerprints,
             CustomProgramKey* outKey = nullptr);
 
+        SelectedMaterialGraph SelectMaterialGraph(const std::string& rawAssetPath,
+            const RHI::RHIDevice& device,
+            std::unordered_map<std::string, std::string>& frameFingerprints);
+        std::string ComputeMaterialGraphFingerprint(const std::string& rawAssetPath, RHI::RHIType backend) const;
+
         const ProgramEntry* FindEntry(const CustomProgramKey& key) const;
 
         void Clear();
@@ -166,6 +179,7 @@ namespace Axle {
 
     private:
         std::unordered_map<CustomProgramKey, ProgramEntry, CustomProgramKeyHash> m_Entries;
+        std::unordered_map<CustomProgramKey, std::shared_ptr<MaterialGraphCacheEntry>, CustomProgramKeyHash> m_MaterialGraphEntries;
         mutable std::unordered_map<CustomProgramKey, CachedFingerprintRecord, CustomProgramKeyHash> m_FingerprintCache;
         mutable size_t m_FingerprintScanCount = 0;
         CandidateBuilderFunc m_CandidateBuilder;

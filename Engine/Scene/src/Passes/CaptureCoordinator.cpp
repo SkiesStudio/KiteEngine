@@ -303,7 +303,7 @@ namespace Axle::Passes {
                     indices.Epoch, indices.Slot, indices.Generation,
                     m.AlbedoColor, m.SecondaryColor, m.TileScale, m.PatternMode,
                     m.Roughness, m.Metallic, m.Emission, m.UVScale, m.UVOffset, m.AO,
-                    m.UseAlbedoMap, m.UseCustomShader, m.SheenEnabled, m.SheenColor, m.SheenRoughness,
+                    m.UseAlbedoMap, m.UseCustomShader, m.UseMaterialGraph, m.SheenEnabled, m.SheenColor, m.SheenRoughness,
                     m.SubsurfaceEnabled, m.SubsurfaceColor, m.SubsurfaceRadius,
                     m.AbsorptionEnabled, m.AbsorptionColor, m.Dispersion);
                 MixText(h, mesh.MeshURI);
@@ -314,6 +314,10 @@ namespace Axle::Passes {
                 MixText(h, m.EmissiveMapPath);
                 MixText(h, m.AlbedoPath);
                 MixText(h, m.CustomShaderPath);
+                for (const auto& ov : m.GraphOverrides) {
+                    MixText(h, ov.Name);
+                    MixVal(h, ov.Type, ov.Value);
+                }
                 for (const auto& prop : m.CustomProperties) {
                     MixText(h, prop.Desc.Name);
                     MixVal(h, prop.FloatVal, prop.Vec4Val, prop.IntVal, prop.BoolVal);
@@ -1412,6 +1416,7 @@ namespace Axle::Passes {
                     mesh.Material.AO,
                     mesh.Material.UseAlbedoMap,
                     mesh.Material.UseCustomShader,
+                    mesh.Material.UseMaterialGraph,
                     mesh.Material.SheenEnabled,
                     mesh.Material.SheenColor,
                     mesh.Material.SheenRoughness,
@@ -1423,6 +1428,10 @@ namespace Axle::Passes {
                     mesh.Material.Dispersion);
                 MixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
                 MixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
+                for (const auto& ov : mesh.Material.GraphOverrides) {
+                    MixText(stamps.MaterialStamp, ov.Name);
+                    MixVal(stamps.MaterialStamp, ov.Type, ov.Value);
+                }
 
                 for (const auto& texPath : *cachedTexPaths) {
                     MixText(stamps.MaterialStamp, texPath);
@@ -1438,6 +1447,15 @@ namespace Axle::Passes {
 
                 MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
                 if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
+                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty()) {
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.MaterialPath));
+                    trackedPaths.push_back(mesh.Material.MaterialPath);
+                    if (m_CustomProgramCache) {
+                        const auto fp = m_CustomProgramCache->ComputeMaterialGraphFingerprint(
+                            mesh.Material.MaterialPath, m_Device ? m_Device->GetBackend() : RHIType::None);
+                        MixText(worldMeshAssetStamp, fp);
+                    }
+                }
                 if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty() && m_CustomProgramCache) {
                     CustomProgramKey key;
                     key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());
@@ -1747,9 +1765,14 @@ namespace Axle::Passes {
                     mesh.Material.UVOffset,
                     mesh.Material.AO,
                     mesh.Material.UseAlbedoMap,
-                    mesh.Material.UseCustomShader);
+                    mesh.Material.UseCustomShader,
+                    mesh.Material.UseMaterialGraph);
                 MixText(stamps.MaterialStamp, mesh.Material.MaterialPath);
                 MixText(stamps.MaterialStamp, mesh.Material.CustomShaderPath);
+                for (const auto& ov : mesh.Material.GraphOverrides) {
+                    MixText(stamps.MaterialStamp, ov.Name);
+                    MixVal(stamps.MaterialStamp, ov.Type, ov.Value);
+                }
 
                 for (const auto& texPath : *cachedTexPaths) {
                     MixText(stamps.MaterialStamp, texPath);
@@ -1765,6 +1788,15 @@ namespace Axle::Passes {
 
                 MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.CustomShaderPath));
                 if (!mesh.Material.CustomShaderPath.empty()) trackedPaths.push_back(mesh.Material.CustomShaderPath);
+                if (mesh.Material.UseMaterialGraph && !mesh.Material.MaterialPath.empty()) {
+                    MixVal(worldMeshAssetStamp, evalPathFileTimeHash(&evalCtx, mesh.Material.MaterialPath));
+                    trackedPaths.push_back(mesh.Material.MaterialPath);
+                    if (m_CustomProgramCache) {
+                        const auto fp = m_CustomProgramCache->ComputeMaterialGraphFingerprint(
+                            mesh.Material.MaterialPath, m_Device ? m_Device->GetBackend() : RHIType::None);
+                        MixText(worldMeshAssetStamp, fp);
+                    }
+                }
                 if (mesh.Material.UseCustomShader && !mesh.Material.CustomShaderPath.empty() && m_CustomProgramCache) {
                     CustomProgramKey key;
                     key.ShaderPath = PathToUtf8(FileSystem::ResolveAssetPath(PathFromUtf8(mesh.Material.CustomShaderPath)).lexically_normal());

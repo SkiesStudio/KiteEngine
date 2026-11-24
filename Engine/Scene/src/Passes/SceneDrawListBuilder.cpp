@@ -4,6 +4,7 @@
 #include <Axle/LocalShadowMap.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
+#include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/ShaderSurface.hpp>
 #include <algorithm>
 #include <bit>
@@ -146,28 +147,40 @@ namespace Axle::Passes {
                                                         bool hasValidNormalTarget,
                                                         ViewContext& viewCtx) const {
         if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) return;
+        std::unordered_map<std::string, std::string> graphFingerprints;
+        auto applyCapabilities = [&](const CustomReadyGeneration& generation) {
+            if (!generation.HasReflectionTerms) {
+                if (ioUseSSR) {
+                    ioUseSSR = false;
+                    viewCtx.Diagnostics().AddFallback("ssr_unavailable: custom shader does not export reflection terms");
+                }
+                if (ioUsePlanarResolve) {
+                    ioUsePlanarResolve = false;
+                    viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: custom shader does not export reflection terms");
+                }
+            }
+            if (ioUseSSS && !generation.HasSSSTerms) {
+                ioUseSSS = false;
+                viewCtx.Diagnostics().AddFallback("sss_unavailable: custom shader does not export subsurface terms");
+            }
+            ioUseSurfaceNormal = (ioUseSSR || ioUsePlanarResolve || ioUseSSS) && hasValidNormalTarget;
+        };
         for (const auto& mesh : world.Meshes) {
-            if (!mesh.Material.UseCustomShader) continue;
+            if (!mesh.Material.UseCustomShader && !mesh.Material.UseMaterialGraph) continue;
             const auto& native = mesh.Material.RHIMaterialAsset;
             if (native && native->GetDesc().SurfaceType >= SurfaceType::Transparent) continue;
+            if (mesh.Material.UseMaterialGraph) {
+                const auto selected = cache.SelectMaterialGraph(mesh.Material.MaterialPath, device, graphFingerprints);
+                if (selected.Generation && selected.Generation->Native) {
+                    applyCapabilities(*selected.Generation->Native);
+                    if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
+                }
+                continue;
+            }
             const CustomProgramKey key = CustomProgramCache::MakeProgramKey(mesh.Material.CustomShaderPath, device.GetBackend());
             const auto selected = cache.SelectProgram(true, key.ShaderPath, key, cache.ComputeFingerprint(key));
             if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
-                if (!selected.Generation->HasReflectionTerms) {
-                    if (ioUseSSR) {
-                        ioUseSSR = false;
-                        viewCtx.Diagnostics().AddFallback("ssr_unavailable: custom shader does not export reflection terms");
-                    }
-                    if (ioUsePlanarResolve) {
-                        ioUsePlanarResolve = false;
-                        viewCtx.Diagnostics().AddFallback("planar_reflection_unavailable: custom shader does not export reflection terms");
-                    }
-                }
-                if (ioUseSSS && !selected.Generation->HasSSSTerms) {
-                    ioUseSSS = false;
-                    viewCtx.Diagnostics().AddFallback("sss_unavailable: custom shader does not export subsurface terms");
-                }
-                ioUseSurfaceNormal = (ioUseSSR || ioUsePlanarResolve || ioUseSSS) && hasValidNormalTarget;
+                applyCapabilities(*selected.Generation);
                 if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
             }
         }
@@ -396,6 +409,7 @@ namespace Axle::Passes {
         m_CustomDrawCursor = 0;
 
         std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> customFingerprints;
+        std::unordered_map<std::string, std::string> graphFingerprints;
         const glm::vec3 camPos = camera.GetPosition();
         const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
         uint32_t nextSubsurfaceKey = 0;
@@ -425,28 +439,82 @@ namespace Axle::Passes {
             const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
             item.DistanceSq = glm::dot(diff, diff);
 
-            if (meshInst.Material.RHIMaterialAsset) {
+            if (meshInst.Material.RHIMaterialAsset || meshInst.Material.UseMaterialGraph) {
                 auto mat = meshInst.Material;
                 auto diagnostic = [&](std::string message) { m_MaterialDiagnostics[meshInst.EntityID] = std::move(message); };
                 diagnostic("");
-                if (mat.UseCustomShader) {
+                auto makeEngineValues = [&]() {
+                    EngineMaterialValues engine;
+                    engine.Model = worldMat;
+                    engine.ViewProjection = sceneConstants.ViewProjection;
+                    engine.View = sceneConstants.View;
+                    engine.Projection = sceneConstants.Projection;
+                    engine.CameraPosition = sceneConstants.CameraPosition;
+                    engine.SunDirection = sceneConstants.SunDirection;
+                    engine.SunColor = sceneConstants.SunColor;
+                    engine.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
+                    return engine;
+                };
+                if (mat.UseMaterialGraph) {
+                    auto selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
+                    diagnostic(selected.Diagnostic);
+                    if (selected.Generation && selected.Generation->Native) {
+                        const auto& generation = *selected.Generation;
+                        MaterialGraphInstance instance;
+                        for (const auto& ov : mat.GraphOverrides) {
+                            MaterialValue val;
+                            val.Type = static_cast<MaterialValueType>(ov.Type);
+                            const size_t count = static_cast<size_t>(ov.Type) + 1u;
+                            val.Components.assign(ov.Value.begin(), ov.Value.begin() + count);
+                            instance.Overrides.emplace(ov.Name, std::move(val));
+                        }
+                        item.Surface.Surface = StringToSurfaceType(generation.Program.SurfaceType);
+                        item.Surface.RenderQueue = (item.Surface.Surface == Axle::SurfaceType::Transparent) ? 3000
+                            : (item.Surface.Surface == Axle::SurfaceType::Additive) ? 3100
+                            : (item.Surface.Surface == Axle::SurfaceType::Cutout) ? 2450 : 2000;
+                        auto resolved = MaterialGraphRuntime::ResolveSurface(generation, item.Surface, instance, makeEngineValues());
+                        if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
+                            if (surface->Surface.Fallback) {
+                                item.Surface.Fallback = true;
+                                item.Surface.UnsupportedFeatures = surface->Surface.UnsupportedFeatures;
+                                item.Surface.Diagnostic = surface->Surface.Diagnostic;
+                                item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
+                                item.Surface.ShaderGeneration = 0;
+                                item.CustomGeneration.reset();
+                                item.UseCustomShader = false;
+                                diagnostic(item.Surface.Diagnostic);
+                            } else {
+                                item.Surface = std::move(surface->Surface);
+                                item.PackedConstants = std::move(surface->Constants);
+                                item.TextureRequests = std::move(surface->Textures);
+                                item.CustomGeneration = generation.Native;
+                                item.UseCustomShader = true;
+                                if (!selected.Diagnostic.empty()) {
+                                    item.Surface.Diagnostic = selected.Diagnostic;
+                                    diagnostic(selected.Diagnostic);
+                                } else {
+                                    m_MaterialFeedback[meshInst.EntityID] = { {}, generation.ID };
+                                }
+                            }
+                        } else {
+                            const auto& error = std::get<MaterialBindingError>(resolved);
+                            item.Surface.Fallback = true;
+                            item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
+                            item.Surface.ShaderGeneration = 0;
+                            item.CustomGeneration.reset();
+                            item.UseCustomShader = false;
+                            diagnostic(error.Code + ": " + error.Message);
+                        }
+                    }
+                } else if (mat.UseCustomShader) {
                     auto selected = cache.SelectDrawProgram(mat.CustomShaderPath, device.GetBackend(), customFingerprints);
                     diagnostic(selected.Diagnostic);
                     if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
                         const auto& plan = selected.Generation->BindingPlan;
                         mat.CustomProperties = SynchronizeCustomProperties(plan.PropertySchema, mat.CustomProperties);
                         m_MaterialFeedback[meshInst.EntityID] = { mat.CustomProperties, selected.Generation->GenerationID };
-                        EngineMaterialValues engine;
-                        engine.Model = worldMat;
-                        engine.ViewProjection = sceneConstants.ViewProjection;
-                        engine.View = sceneConstants.View;
-                        engine.Projection = sceneConstants.Projection;
-                        engine.CameraPosition = sceneConstants.CameraPosition;
-                        engine.SunDirection = sceneConstants.SunDirection;
-                        engine.SunColor = sceneConstants.SunColor;
-                        engine.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
                         auto resolved = ResolveShaderSurface(item.Surface, SurfaceEvaluation::CustomShader,
-                            selected.Generation->GenerationID, plan, engine, mat.CustomProperties);
+                            selected.Generation->GenerationID, plan, makeEngineValues(), mat.CustomProperties);
                         if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
                             if (surface->Surface.Fallback) {
                                 const auto unsupported = surface->Surface.UnsupportedFeatures;
@@ -1311,7 +1379,9 @@ namespace Axle::Passes {
                 material->CustomShaderGeneration = 0;
                 if (material->MaterialAsset) material->MaterialAsset->SetCustomShaderDiagnostic(diagnostic);
                 if (const auto feedback = m_MaterialFeedback.find(id); feedback != m_MaterialFeedback.end()) {
-                    material->CustomProperties = feedback->second.Properties;
+                    if (!material->UseMaterialGraph) {
+                        material->CustomProperties = feedback->second.Properties;
+                    }
                     material->CustomShaderGeneration = feedback->second.Generation;
                     if (material->MaterialAsset) material->MaterialAsset->SetCustomProperties(feedback->second.Properties);
                 }

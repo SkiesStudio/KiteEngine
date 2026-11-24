@@ -1,5 +1,10 @@
 #include "TestWorkspace.hpp"
+#include "ScopedAssetTestRoot.hpp"
 #include <Axle/ContentBrowserPanel.hpp>
+#include <Axle/SceneHierarchyPanel.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/Entity.hpp>
+#include <Axle/Components.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/MaterialGraphStudioPanel.hpp>
 #include <imgui.h>
@@ -232,6 +237,94 @@ namespace {
         return true;
     }
 
+    bool TestInspectorFlatVsGraphDiscriminationAndEntityOverrides(const std::filesystem::path& workspace) {
+        ImGuiTestContext ctx;
+        auto& io = ImGui::GetIO();
+        const auto uiRoot = workspace / "inspector_flat_vs_graph";
+        std::filesystem::create_directories(uiRoot);
+
+        // 1. Author a Material Graph asset with exposed Float + Float3 parameters and a flat Material asset.
+        const auto graphPath = uiRoot / "M_InspectorGraph.axleasset";
+        {
+            MaterialGraphDocument doc = MaterialGraph::Create("M_InspectorGraph");
+            doc.Identity = 7766554433221100ULL;
+            doc.SurfaceType = "Opaque";
+            doc.CullMode = "None";
+            doc.Parameters.push_back({"Exposure", {MaterialValueType::Float, {1.25f}}, {}});
+            doc.Parameters.push_back({"GlowTint", {MaterialValueType::Float3, {0.2f, 0.5f, 0.9f}}, {}});
+            MaterialGraphNode ref;
+            ref.ID = 2;
+            ref.Type = "ParameterRef";
+            ref.Attributes = {{"parameter", std::string("GlowTint"), {}}};
+            ref.Outputs = {{"value", MaterialValueType::Float3, {}, {}}};
+            doc.Nodes.push_back(ref);
+            doc.Connections.push_back({{2, "value"}, {1, "Emission"}, {}});
+            CHECK(MaterialGraph::Save(graphPath, doc));
+        }
+        const std::string graphBytesBefore = FileSystem::ReadTextFile(graphPath);
+
+        const auto flatPath = uiRoot / "M_InspectorFlat.axleasset";
+        CHECK(FileSystem::WriteTextFileAtomically(
+            flatPath,
+            "Material {\n    identity: 5544332211009988\n    name: \"M_InspectorFlat\"\n    roughness: 0.35\n    metallic: 0.9\n}\n"));
+
+        Axle::Tests::ScopedAssetTestRoot ownedAssets(uiRoot);
+
+        // 2. SaveMaterialAsset must NEVER overwrite type: "Graph" files, and Load/Apply must discriminate without Material::Load on Graph.
+        MaterialComponent probe;
+        probe.Roughness = 0.99f;
+        CHECK(!SceneHierarchyPanel::SaveMaterialAsset(graphPath, probe));
+        CHECK(FileSystem::ReadTextFile(graphPath) == graphBytesBefore);
+
+        MaterialComponent loadedGraph;
+        CHECK(SceneHierarchyPanel::ApplyMaterialAssetToComponent(graphPath, loadedGraph));
+        CHECK(loadedGraph.UseMaterialGraph && loadedGraph.MaterialAsset == nullptr);
+
+        MaterialComponent loadedFlat;
+        CHECK(SceneHierarchyPanel::ApplyMaterialAssetToComponent(flatPath, loadedFlat));
+        CHECK(!loadedFlat.UseMaterialGraph && loadedFlat.MaterialAsset != nullptr);
+        CHECK(std::abs(loadedFlat.Roughness - 0.35f) < 1e-4f);
+
+        // 3. Drive SceneHierarchyPanel Asset Inspector and Entity Inspector UI cleanly with zero ImGui errors.
+        Scene scene;
+        auto entA = scene.CreateEntity("EntityGraphA");
+        auto& matA = entA.AddComponent<MaterialComponent>();
+        CHECK(SceneHierarchyPanel::ApplyMaterialAssetToComponent(graphPath, matA));
+        matA.GraphInstance.Overrides["GlowTint"] = {MaterialValueType::Float3, {1.0f, 0.25f, 0.1f}};
+        matA.GraphInstance.Overrides["StaleRemovedParam"] = {MaterialValueType::Float, {2.0f}}; // invalid override path
+
+        auto entFlat = scene.CreateEntity("EntityFlat");
+        auto& matFlat = entFlat.AddComponent<MaterialComponent>();
+        CHECK(SceneHierarchyPanel::ApplyMaterialAssetToComponent(flatPath, matFlat));
+
+        SceneHierarchyPanel inspector(&scene);
+        std::filesystem::path studioCallbackPath;
+        inspector.SetOpenMaterialGraphCallback([&](const std::filesystem::path& p) { studioCallbackPath = p; });
+
+        auto renderInspectorFrame = [&] {
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            bool hierOpen = true, propOpen = true;
+            inspector.OnImGuiRender(&hierOpen, &propOpen);
+            ImGui::Render();
+            return ctx.Context->ErrorCountCurrentFrame == 0;
+        };
+
+        inspector.SetSelectedAsset(graphPath);
+        CHECK(renderInspectorFrame());
+        CHECK(FileSystem::ReadTextFile(graphPath) == graphBytesBefore);
+
+        inspector.SetSelectedAsset(flatPath);
+        CHECK(renderInspectorFrame());
+
+        inspector.SetSelectedEntity(entA);
+        CHECK(renderInspectorFrame());
+
+        inspector.SetSelectedEntity(entFlat);
+        CHECK(renderInspectorFrame());
+        return true;
+    }
+
 }
 
 int main() {
@@ -261,9 +354,15 @@ int main() {
         ++failures;
         std::cerr << "FAIL Content Browser type=Graph create and open routing\n";
     }
+    if (TestInspectorFlatVsGraphDiscriminationAndEntityOverrides(workspace))
+        std::cout << "PASS Asset/Entity Inspector Flat vs Graph discrimination & instance overrides\n";
+    else {
+        ++failures;
+        std::cerr << "FAIL Asset/Entity Inspector Flat vs Graph discrimination & instance overrides\n";
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(workspace, ec);
-    std::cout << (3 - failures) << "/3 passed\n";
+    std::cout << (4 - failures) << "/4 passed\n";
     return failures == 0 ? 0 : 1;
 }

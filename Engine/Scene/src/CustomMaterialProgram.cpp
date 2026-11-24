@@ -1,4 +1,6 @@
 #include <Axle/CustomMaterialProgram.hpp>
+#include <Axle/MaterialGraphRuntime.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/ResolvedSurface.hpp>
@@ -336,8 +338,110 @@ namespace Axle {
 
     void CustomProgramCache::Clear() {
         m_Entries.clear();
+        m_MaterialGraphEntries.clear();
         m_FingerprintCache.clear();
         m_FingerprintScanCount = 0;
+    }
+
+    struct MaterialGraphCacheEntry {
+        std::string LastAttemptFingerprint;
+        uint64_t LastIdentity = 0;
+        uint64_t LastDeviceEpoch = 0;
+        std::unique_ptr<MaterialGraphRuntime> Runtime;
+        std::shared_ptr<const MaterialGraphReadyGeneration> ReadyGeneration;
+        std::string Diagnostic;
+        std::vector<std::filesystem::path> Dependencies;
+    };
+
+    std::string CustomProgramCache::ComputeMaterialGraphFingerprint(const std::string& rawAssetPath, RHI::RHIType backend) const {
+        const CustomProgramKey key = MakeProgramKey(rawAssetPath, backend);
+        if (key.ShaderPath.empty()) return {};
+        const auto it = m_MaterialGraphEntries.find(key);
+        const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(key.ShaderPath));
+        if (it != m_MaterialGraphEntries.end() && it->second) {
+            return ComputeFingerprint(resolved, it->second->Dependencies);
+        }
+        return ComputeFingerprint(resolved);
+    }
+
+    SelectedMaterialGraph CustomProgramCache::SelectMaterialGraph(
+        const std::string& rawAssetPath,
+        const RHI::RHIDevice& device,
+        std::unordered_map<std::string, std::string>& frameFingerprints)
+    {
+        if (rawAssetPath.empty()) {
+            return SelectedMaterialGraph{ nullptr, "Material graph enabled but no asset path specified." };
+        }
+        const CustomProgramKey key = MakeProgramKey(rawAssetPath, device.GetBackend());
+        auto& entryPtr = m_MaterialGraphEntries[key];
+        if (!entryPtr) entryPtr = std::make_shared<MaterialGraphCacheEntry>();
+        auto& entry = *entryPtr;
+
+        const auto resolvedNative = FileSystem::ResolveAssetPath(PathFromUtf8(key.ShaderPath));
+        auto [fpIt, inserted] = frameFingerprints.try_emplace(key.ShaderPath);
+        if (inserted) {
+            fpIt->second = ComputeFingerprint(resolvedNative, entry.Dependencies);
+        }
+        const std::string fp = fpIt->second;
+        if (fp.empty()) {
+            entry.Diagnostic = "Material graph asset is missing or unreadable: " + key.ShaderPath;
+            const auto ready = (entry.ReadyGeneration && entry.ReadyGeneration->DeviceEpoch == device.GetEpoch())
+                ? entry.ReadyGeneration : nullptr;
+            return SelectedMaterialGraph{ ready, entry.Diagnostic };
+        }
+
+        const uint64_t epoch = device.GetEpoch();
+        if (entry.LastDeviceEpoch != epoch) {
+            entry.LastAttemptFingerprint.clear();
+            entry.ReadyGeneration.reset();
+        }
+
+        if (fp != entry.LastAttemptFingerprint) {
+            entry.LastAttemptFingerprint = fp;
+            entry.LastDeviceEpoch = epoch;
+            const std::string source = FileSystem::ReadTextFile(resolvedNative);
+            if (MaterialGraphSession::InspectMaterialAssetSource(source) != MaterialAssetFormat::Graph) {
+                entry.Diagnostic = "MG_FORMAT: Asset is not a Material Graph (type: \"Graph\"): " + key.ShaderPath;
+            } else {
+                MaterialGraphDocument doc;
+                MaterialGraphDiagnostic diag;
+                if (!MaterialGraph::Parse(source, doc, &diag)) {
+                    entry.Diagnostic = diag.Code + ": " + diag.Message;
+                } else {
+                    MaterialGraphTarget target;
+                    target.Backend = device.GetBackend();
+                    target.Native = (target.Backend == RHI::RHIType::Direct3D12 || target.Backend == RHI::RHIType::Vulkan);
+                    target.Format = (target.Backend == RHI::RHIType::Vulkan)
+                        ? RHI::RHIShaderFormat::SPIRV
+                        : RHI::RHIShaderFormat::DXIL;
+                    if (!entry.Runtime || entry.LastIdentity != doc.Identity) {
+                        entry.Runtime = std::make_unique<MaterialGraphRuntime>(doc.Identity, target);
+                        entry.LastIdentity = doc.Identity;
+                    }
+                    if (entry.Runtime->Reload(doc)) {
+                        entry.ReadyGeneration = entry.Runtime->Ready();
+                        entry.Diagnostic.clear();
+                        entry.Dependencies.clear();
+                        if (entry.ReadyGeneration) {
+                            for (const auto& tex : entry.ReadyGeneration->Program.Graph.Textures) {
+                                if (!tex.Path.empty()) {
+                                    entry.Dependencies.push_back(FileSystem::ResolveAssetPath(PathFromUtf8(tex.Path)).lexically_normal());
+                                }
+                            }
+                        }
+                        entry.LastAttemptFingerprint = ComputeFingerprint(resolvedNative, entry.Dependencies);
+                        fpIt->second = entry.LastAttemptFingerprint;
+                    } else {
+                        const auto& err = entry.Runtime->Diagnostic();
+                        entry.Diagnostic = err.Code.empty() ? "Material graph compilation failed." : (err.Code + ": " + err.Message);
+                    }
+                }
+            }
+        }
+
+        const auto ready = (entry.ReadyGeneration && entry.ReadyGeneration->DeviceEpoch == epoch)
+            ? entry.ReadyGeneration : nullptr;
+        return SelectedMaterialGraph{ ready, entry.Diagnostic };
     }
 
     CandidateBuildResult CustomProgramCache::DefaultBuildCandidate(const CustomProgramKey& key, const std::string& fingerprint) {
