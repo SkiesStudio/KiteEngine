@@ -9,6 +9,8 @@
 #include <windows.h>
 #endif
 #include <Axle/AssetPreviewPanel.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
 #include <Axle/RenderService.hpp>
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -73,6 +75,17 @@ namespace Axle {
     }
 
     uint64_t AssetPreviewPanel::GetOrCreateIconTexture(const std::string& iconFilename) {
+        const bool nativeReady = RHI::RHIDevice::Get().IsNativeReady();
+        if (nativeReady) {
+            if (auto it = m_IconCache.find(iconFilename); it != m_IconCache.end() && it->second.second.IsValid()) {
+                return it->second.second.GetID();
+            }
+        } else {
+            if (auto it = m_GLIconCache.find(iconFilename); it != m_GLIconCache.end() && it->second && it->second->IsLoaded()) {
+                return it->second->GetRendererID();
+            }
+        }
+
         auto path = FileSystem::ResolveAssetPath(std::filesystem::path("Icons") / iconFilename);
         if (!FileSystem::Exists(path)) {
 #ifdef _WIN32
@@ -97,7 +110,7 @@ namespace Axle {
             m_IconRegions[iconFilename] = {glm::vec2(left, top) / glm::vec2(width, height),
                 glm::vec2(right, bottom) / glm::vec2(width, height), glm::vec2(right - left, bottom - top)};
         }
-        if (RHI::RHIDevice::Get().IsNativeReady()) {
+        if (nativeReady) {
             auto texture = ImageTextureCache::GetNative(source); if (!texture) return 0;
             auto old = m_IconCache.find(iconFilename);
             if (old != m_IconCache.end() && old->second.first == texture && old->second.second.IsValid()) return old->second.second.GetID();
@@ -1119,6 +1132,7 @@ namespace Axle {
         const float rowStep = 32.0f * uiScale;
         const float iconSize = 16.0f * uiScale;
         drawList->PushClipRect(p0, p1, true);
+        const ImVec2 savedCursor = ImGui::GetCursorScreenPos();
         auto DrawPreviewIcon = [&](const char* id, const char* icon, const char* fallback,
                                    ImVec2 position, bool enabled, const char* tooltip) {
             ImGui::SetCursorScreenPos(position);
@@ -1127,18 +1141,34 @@ namespace Axle {
             bool hovered = ImGui::IsItemHovered();
             if (hovered || ImGui::IsItemActive()) m_IsViewportHovered = false;
             if (hovered) {
-                drawList->AddRectFilled(position, ImVec2(position.x + buttonSize, position.y + buttonSize),
-                                       IM_COL32(255, 255, 255, 28), 3.0f * uiScale);
                 ImGui::SetTooltip("%s", tooltip);
             }
+
+            // Crisp translucent pill backdrop so icons never sink into checkerboard tiles
+            const ImVec2 pMax(position.x + buttonSize, position.y + buttonSize);
+            const ImVec4 pillBg = enabled
+                ? EditorTheme::AccentBlueSoft
+                : (hovered ? EditorTheme::WithAlpha(EditorTheme::BgHover, 0.92f) : EditorTheme::BgFloatingHud);
+            const ImVec4 pillBorder = enabled
+                ? EditorTheme::AccentBlue
+                : (hovered ? EditorTheme::BorderStrong : EditorTheme::BorderHud);
+            drawList->AddRectFilled(position, pMax, EditorTheme::ToU32(pillBg), 5.0f * uiScale);
+            drawList->AddRect(position, pMax, EditorTheme::ToU32(pillBorder), 5.0f * uiScale, 0, 1.0f);
+
             uint64_t texture = GetOrCreateIconTexture(icon);
-            ImU32 tint = enabled ? IM_COL32(235, 235, 235, 255) : IM_COL32(155, 155, 155, 210);
+            ImU32 tint = enabled ? IM_COL32(255, 255, 255, 255)
+                                 : (hovered ? IM_COL32(235, 240, 250, 245) : IM_COL32(205, 212, 226, 225));
             ImVec2 iconPos(position.x + (buttonSize - iconSize) * 0.5f,
                            position.y + (buttonSize - iconSize) * 0.5f);
             if (texture) {
-                drawList->AddImage((ImTextureID)(intptr_t)texture, iconPos,
-                                  ImVec2(iconPos.x + iconSize, iconPos.y + iconSize),
-                                  ImVec2(0, 0), ImVec2(1, 1), tint);
+                const auto region = GetIconRegion(icon);
+                const float scale = iconSize / std::max(1.0f, std::max(region.ContentSize.x, region.ContentSize.y));
+                const ImVec2 glyphSize(region.ContentSize.x * scale, region.ContentSize.y * scale);
+                ImVec2 gMin(position.x + (buttonSize - glyphSize.x) * 0.5f,
+                            position.y + (buttonSize - glyphSize.y) * 0.5f);
+                ImVec2 gMax(gMin.x + glyphSize.x, gMin.y + glyphSize.y);
+                drawList->AddImage((ImTextureID)(intptr_t)texture, gMin, gMax,
+                                  ImVec2(region.UV0.x, region.UV0.y), ImVec2(region.UV1.x, region.UV1.y), tint);
             } else {
                 ImVec2 textSize = ImGui::CalcTextSize(fallback);
                 drawList->AddText(ImVec2(position.x + (buttonSize - textSize.x) * 0.5f,
@@ -1172,6 +1202,8 @@ namespace Axle {
             }
         }
         drawList->PopClipRect();
+        ImGui::SetCursorScreenPos(savedCursor);
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
 
         // Keep extra preview actions available without adding toolbar clutter.
         if (m_IsViewportHovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
@@ -1227,12 +1259,13 @@ namespace Axle {
             drawList->PopClipRect();
         }
 
-        // Full-width resource type row, like the BaseMaterial3D row in the reference.
+        // Full-width resource type row with Slate Obsidian surface and border
         const float footerGap = 4.0f * uiScale;
         const float footerHeight = 32.0f * uiScale;
         ImVec2 footer0(p0.x, p1.y + footerGap);
         ImVec2 footer1(p1.x, footer0.y + footerHeight);
-        drawList->AddRectFilled(footer0, footer1, IM_COL32(56, 56, 56, 255), 3.0f * uiScale);
+        drawList->AddRectFilled(footer0, footer1, EditorTheme::ToU32(EditorTheme::BgElevated), 4.0f * uiScale);
+        drawList->AddRect(footer0, footer1, EditorTheme::ToU32(EditorTheme::BorderSubtle), 4.0f * uiScale, 0, 1.0f);
         std::string badgeText = isMaterial ? "BaseMaterial3D" : (m_IsAssembly ? "Assembly3D" : "MeshInstance3D");
         if (m_EnvironmentMode == PreviewEnvironmentMode::MatchScene) {
             badgeText += m_HasMatchedSceneLights ? " [Match Scene]" : " [Studio Fallback]";

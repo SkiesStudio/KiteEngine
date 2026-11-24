@@ -21,6 +21,10 @@
 #include <Axle/Application.hpp>
 #include <Axle/ShaderPropertyReflection.hpp>
 #include <Axle/ImGuiLayer.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
+#include <Axle/UIVectorIcons.hpp>
 #include <Axle/ImageSource.hpp>
 #include <Axle/ImageTextureCache.hpp>
 #include <Extensions/NRIHelper.h>
@@ -115,32 +119,40 @@ namespace Axle {
         bool isMesh = (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
-        // Top Asset Header Card
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.12f, 0.15f, 0.20f, 0.85f));
-        ImGui::BeginChild("AssetHeaderCard", ImVec2(0.0f, 66.0f), true);
-        {
-            if (isAssembly) {
-                ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.55f, 1.0f), "[MECHANICAL ASSEMBLY PREFAB]");
-            } else if (isMaterialGraph) {
-                ImGui::TextColored(ImVec4(0.22f, 0.80f, 0.68f, 1.0f), "[MATERIAL GRAPH ASSET]");
-            } else if (isMaterial) {
-                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.20f, 1.0f), "[PBR MATERIAL ASSET]");
-            } else if (isMesh) {
-                ImGui::TextColored(ImVec4(0.35f, 0.75f, 1.0f, 1.0f), "[3D MESH PACKAGE]");
-            } else if (isTexture) {
-                ImGui::TextColored(ImVec4(0.25f, 0.85f, 0.50f, 1.0f), "[2D TEXTURE ASSET]");
-            } else if (ext == ".axlescene" || ext == ".scene") {
-                ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.30f, 1.0f), "[SCENE ASSET]");
-            } else if (ext == ".physmat" || (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path.string()) == AssetKind::PhysicsMaterial)) {
-                ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.25f, 1.0f), "[PHYSICS MATERIAL ASSET]");
-            } else {
-                ImGui::TextColored(ImVec4(0.65f, 0.75f, 0.85f, 1.0f), "[ASSET FILE]");
-            }
+        // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)
+        const ImVec4 catCol = EditorTheme::GetAssetCategoryColor(
+            isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : (isAssembly ? ".axle" : ext)));
+        const char* badgeLabel = "ASSET";
+        if (isAssembly) badgeLabel = "ASSEMBLY";
+        else if (isMaterialGraph) badgeLabel = "MAT GRAPH";
+        else if (isMaterial) badgeLabel = "MATERIAL";
+        else if (isMesh) badgeLabel = "3D MESH";
+        else if (isTexture) badgeLabel = "TEXTURE";
+        else if (ext == ".axlescene" || ext == ".scene") badgeLabel = "SCENE";
+        else if (ext == ".physmat" || (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path.string()) == AssetKind::PhysicsMaterial)) badgeLabel = "PHYSMAT";
 
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
+        ImGui::BeginChild("AssetHeaderCard", ImVec2(0.0f, 62.0f), true, ImGuiWindowFlags_NoScrollbar);
+        {
+            const ImVec2 iconPos = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(22.0f, 22.0f));
+            UIIcons::DrawAssetTypeVectorIcon(ImGui::GetWindowDrawList(), iconPos, 20.0f,
+                isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : ext));
+
+            ImGui::SameLine(0.0f, 8.0f);
+            ImFont* bold = ImGuiLayer::GetBoldFont();
+            if (bold) ImGui::PushFont(bold);
             ImGui::TextUnformatted(filenameStr.c_str());
-            ImGui::TextDisabled("%s | %s", relPath.string().c_str(), sizeStr.c_str());
+            if (bold) ImGui::PopFont();
+
+            ImGui::SameLine(0.0f, 8.0f);
+            EditorWidgets::CategoryBadge(badgeLabel, catCol, false);
+
+            ImGui::TextColored(EditorTheme::TextMuted, "%s  |  %s", relPath.string().c_str(), sizeStr.c_str());
         }
         ImGui::EndChild();
+        ImGui::PopStyleVar();
         ImGui::PopStyleColor();
 
         ImGui::Spacing();

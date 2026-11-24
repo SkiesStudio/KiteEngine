@@ -21,6 +21,10 @@
 #include <Axle/AudioSource.hpp>
 #include <Axle/AudioClip.hpp>
 #include <Axle/UIVectorIcons.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
+#include <Axle/ImGuiLayer.hpp>
 #include <Axle/UI/UINode.hpp>
 #include <Axle/UI/UIDocument.hpp>
 #include <imgui.h>
@@ -49,16 +53,39 @@ namespace Axle {
         return it != str.end();
     }
 
+    namespace {
+        const char* ClassifyEntityTypeTag(Entity entity) {
+            if (!entity) return "Actor";
+            if (entity.HasComponent<CameraComponent>()) return "Camera";
+            if (entity.HasComponent<DirectionalLightComponent>()) return "DirLight";
+            if (entity.HasComponent<PointLightComponent>()) return "PtLight";
+            if (entity.HasComponent<SpotLightComponent>()) return "SpotLight";
+            if (entity.HasComponent<RectLightComponent>()) return "AreaLight";
+            if (entity.HasComponent<ReflectionProbeComponent>()) return "Probe";
+            if (entity.HasComponent<PlanarReflectionComponent>()) return "Reflector";
+            if (entity.HasComponent<SkyboxComponent>()) return "Sky";
+            if (entity.HasComponent<VolumetricFogComponent>() || entity.HasComponent<DDGIProbeGridComponent>()) return "Env";
+            if (entity.HasComponent<UICanvasComponent>()) return "Canvas";
+            if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) return "Audio";
+            if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<CharacterVFXComponent>()) return "VFX";
+            if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) return "Anim";
+            if (entity.HasComponent<MeshInstance3D>()) return "Mesh";
+            if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) return "Physics";
+            if (entity.HasComponent<NativeScriptComponent>()) return "Script";
+            return "Actor";
+        }
+    } // namespace
+
     void SceneHierarchyPanel::DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue, float columnWidth, float speed) {
         ImGui::PushID(label.c_str());
 
-        // Unity Inspector Row Layout with clean horizontal alignment
-        float totalWidth = ImGui::GetContentRegionAvail().x;
-        float labelWidth = std::min(columnWidth, totalWidth * 0.32f);
-        float controlsWidth = totalWidth - labelWidth;
+        const float totalWidth = ImGui::GetContentRegionAvail().x;
+        const float labelWidth = std::min(columnWidth, totalWidth * 0.34f);
 
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s", label.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextSecondary);
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::PopStyleColor();
         if (ImGui::BeginPopupContextItem("##ResetContext")) {
             if (ImGui::MenuItem("Reset All Axes")) {
                 values = glm::vec3(resetValue);
@@ -67,51 +94,8 @@ namespace Axle {
         }
 
         ImGui::SameLine(labelWidth);
-
-        // 3 Axes: X, Y, Z with subtle spacing and Unity pastel badges
-        float spacing = 4.0f;
-        float itemWidth = (controlsWidth - spacing * 2.0f) / 3.0f;
-        float badgeWidth = 16.0f;
-        float dragWidth = std::max(20.0f, itemWidth - badgeWidth);
-        float lineHeight = ImGui::GetFrameHeight();
-
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{ 0.0f, 0.0f });
-
-        auto DrawAxis = [&](const char* axisLabel, float& val, const ImVec4& color, const ImVec4& hoverColor, const char* id) {
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-            ImGui::PushStyleColor(ImGuiCol_Button, color);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hoverColor);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, color);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-
-            if (ImGui::Button(axisLabel, ImVec2(badgeWidth, lineHeight))) {
-                val = resetValue;
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Click to reset %s to %.2f (or drag to scrub)", axisLabel, resetValue);
-            }
-            ImGui::PopStyleColor(4);
-
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(dragWidth);
-            ImGui::DragFloat(id, &val, speed, 0.0f, 0.0f, "%.2f");
-            ImGui::PopStyleVar();
-        };
-
-        // Axis X - Unity Coral Red
-        DrawAxis("X", values.x, ImVec4(0.85f, 0.26f, 0.26f, 1.0f), ImVec4(0.95f, 0.35f, 0.35f, 1.0f), "##X");
-
-        ImGui::SameLine(0.0f, spacing);
-
-        // Axis Y - Unity Emerald Green
-        DrawAxis("Y", values.y, ImVec4(0.30f, 0.68f, 0.31f, 1.0f), ImVec4(0.38f, 0.78f, 0.40f, 1.0f), "##Y");
-
-        ImGui::SameLine(0.0f, spacing);
-
-        // Axis Z - Unity Royal Blue
-        DrawAxis("Z", values.z, ImVec4(0.20f, 0.52f, 0.88f, 1.0f), ImVec4(0.28f, 0.62f, 0.98f, 1.0f), "##Z");
-
-        ImGui::PopStyleVar();
+        bool resetClicked = false;
+        EditorWidgets::DrawVec3Control("##V3", &values.x, resetValue, speed, false, nullptr, &resetClicked);
         ImGui::PopID();
     }
 
@@ -480,14 +464,13 @@ namespace Axle {
         if (!p_hierarchyOpen || *p_hierarchyOpen) {
             ImGui::SetNextWindowSize(ImVec2(280.0f, 400.0f), ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Hierarchy", nullptr)) {
-                // Header Bar: [+ ▾] Unity Style Create Button & Search Filter
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-                if (ImGui::Button("+ ▾", ImVec2(38.0f, 24.0f))) {
+                // Header Bar: UE5 Outliner Create Dropdown & Search Input
+                if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Add " AXLE_ICON_CHEVRON_DOWN "##OutlinerAdd",
+                                                EditorTheme::AccentBlue, ImVec2(72.0f, 24.0f))) {
                     ImGui::OpenPopup("CreateEntityPopup");
                 }
-                ImGui::PopStyleVar();
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Create New GameObject / Primitive / Light / UI Component");
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetTooltip("Create New Actor / Primitive / Light / UI Component");
                 }
 
                 if (ImGui::BeginPopup("CreateEntityPopup")) {
@@ -495,36 +478,46 @@ namespace Axle {
                     ImGui::EndPopup();
                 }
 
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-                ImGui::InputTextWithHint("##SearchFilter", "Search...", m_SearchFilter, sizeof(m_SearchFilter));
+                ImGui::SameLine(0.0f, 6.0f);
+                EditorWidgets::SearchInput("##HierarchySearch", m_SearchFilter, sizeof(m_SearchFilter), "Search Outliner...");
 
                 ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
 
-                auto view = m_Scene->GetRegistry().view<TagComponent>();
-                for (auto entityID : view) {
-                    Entity entity{ entityID, m_Scene };
+                const ImGuiTableFlags outlinerFlags =
+                    ImGuiTableFlags_RowBg |
+                    ImGuiTableFlags_BordersInnerV |
+                    ImGuiTableFlags_Resizable |
+                    ImGuiTableFlags_SizingStretchProp;
 
-                    // Filter search: display all matching entities directly
-                    if (m_SearchFilter[0] != '\0') {
-                        const auto& tag = entity.GetComponent<TagComponent>().Tag;
-                        if (!ContainsIgnoreCase(tag, m_SearchFilter)) {
+                if (ImGui::BeginTable("OutlinerTreeTable", 2, outlinerFlags)) {
+                    ImGui::TableSetupColumn("Item Label", ImGuiTableColumnFlags_WidthStretch, 0.74f);
+                    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthStretch, 0.26f);
+                    ImGui::TableHeadersRow();
+
+                    auto view = m_Scene->GetRegistry().view<TagComponent>();
+                    for (auto entityID : view) {
+                        Entity entity{ entityID, m_Scene };
+
+                        // Filter search: display all matching entities directly
+                        if (m_SearchFilter[0] != '\0') {
+                            const auto& tag = entity.GetComponent<TagComponent>().Tag;
+                            if (!ContainsIgnoreCase(tag, m_SearchFilter)) {
+                                continue;
+                            }
+                            DrawEntityNode(entity);
                             continue;
+                        }
+
+                        // Strict hierarchical tree view: render only root entities (no parent) at top level
+                        if (entity.HasComponent<HierarchyComponent>()) {
+                            auto& hc = entity.GetComponent<HierarchyComponent>();
+                            if (hc.Parent != entt::null && m_Scene->GetRegistry().valid(hc.Parent)) {
+                                continue;
+                            }
                         }
                         DrawEntityNode(entity);
-                        continue;
                     }
-
-                    // Strict hierarchical tree view: render only root entities (no parent) at top level
-                    if (entity.HasComponent<HierarchyComponent>()) {
-                        auto& hc = entity.GetComponent<HierarchyComponent>();
-                        if (hc.Parent != entt::null && m_Scene->GetRegistry().valid(hc.Parent)) {
-                            continue;
-                        }
-                    }
-                    DrawEntityNode(entity);
+                    ImGui::EndTable();
                 }
 
                 // Right click blank space context menu
@@ -724,11 +717,9 @@ namespace Axle {
                     ImGui::Spacing();
 
                     float availW = ImGui::GetContentRegionAvail().x;
-                    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.5f);
-                    if (ImGui::Button("+ Create Entity", ImVec2(availW, 26.0f))) {
+                    if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Create Entity", EditorTheme::AccentBlue, ImVec2(availW, 28.0f))) {
                         ImGui::OpenPopup("PropsCreateEntityPopup");
                     }
-                    ImGui::PopStyleVar();
 
                     if (ImGui::BeginPopup("PropsCreateEntityPopup")) {
                         DrawCreateMenu();
@@ -863,9 +854,13 @@ namespace Axle {
             hasChildren = !entity.GetComponent<HierarchyComponent>().Children.empty();
         }
 
-        ImGuiTreeNodeFlags flags = ((m_SelectedEntity == entity) ? ImGuiTreeNodeFlags_Selected : 0) 
-                                 | ImGuiTreeNodeFlags_OpenOnArrow 
-                                 | ImGuiTreeNodeFlags_SpanAvailWidth;
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+
+        ImGuiTreeNodeFlags flags = ((m_SelectedEntity == entity) ? ImGuiTreeNodeFlags_Selected : 0)
+                                 | ImGuiTreeNodeFlags_OpenOnArrow
+                                 | ImGuiTreeNodeFlags_SpanAllColumns
+                                 | ImGuiTreeNodeFlags_FramePadding;
 
         if (!hasChildren) {
             flags |= ImGuiTreeNodeFlags_Leaf;
@@ -873,14 +868,13 @@ namespace Axle {
             flags |= ImGuiTreeNodeFlags_DefaultOpen;
         }
 
-        // Unity GameObject Tree Node: leave space for crisp vector icon
+        // UE5 Outliner Tree Node: chevron well + spaced crisp vector icon + name
         ImVec2 rowStart = ImGui::GetCursorScreenPos();
-        bool opened = ImGui::TreeNodeEx((void*)(uint64_t)(uint32_t)entity, flags, "    %s", tag.c_str());
+        bool opened = ImGui::TreeNodeEx((void*)(uint64_t)(uint32_t)entity, flags, "     %s", tag.c_str());
 
-        // Draw crisp vector icon in the reserved pocket
-        float iconSize = 13.0f;
-        float textOffsetX = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.x * 2.0f;
-        ImVec2 iconPos(rowStart.x + textOffsetX, rowStart.y + (ImGui::GetTextLineHeight() - iconSize) * 0.5f);
+        const float iconSize = 13.0f;
+        const float textOffsetX = ImGui::GetTreeNodeToLabelSpacing();
+        const ImVec2 iconPos(rowStart.x + textOffsetX, rowStart.y + (ImGui::GetFrameHeight() - iconSize) * 0.5f);
         UIIcons::DrawEntityVectorIcon(ImGui::GetWindowDrawList(), iconPos, iconSize, entity);
 
         if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
@@ -888,6 +882,11 @@ namespace Axle {
             m_SelectedUINode = nullptr;
             m_SelectedAsset.clear();
         }
+
+        // Type column (note: Attach drag/drop & context menu AFTER TreeNodeEx before switching columns?
+        // Actually in ImGui, BeginDragDropSource / BeginPopupContextItem attach to TreeNodeEx,
+        // so defer TableSetColumnIndex(1) after item interaction or put inside!)
+        // Wait: attach DragDropSource, DragDropTarget, and ContextPopup right here on TreeNodeEx item!
 
         // Drag Source: Allow dragging this entity to reparent
         if (ImGui::BeginDragDropSource()) {
@@ -1088,6 +1087,11 @@ namespace Axle {
             ImGui::EndPopup();
         }
 
+        ImGui::TableSetColumnIndex(1);
+        ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextMuted);
+        ImGui::TextUnformatted(ClassifyEntityTypeTag(entity));
+        ImGui::PopStyleColor();
+
         if (opened) {
             if (hasChildren) {
                 // Copy children list to avoid iterator invalidation upon modification
@@ -1157,11 +1161,10 @@ namespace Axle {
         ImGui::PopStyleColor();
 
         if (m_OnOpenUICanvasDesignerCallback && !uic.AssetPath.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.55f, 0.35f, 1.0f));
-            if (ImGui::Button("🎨 Open in UI Canvas Designer", ImVec2(ImGui::GetContentRegionAvail().x, 24.0f))) {
+            if (EditorWidgets::AccentButton(AXLE_ICON_PALETTE " Open in UI Canvas Designer",
+                                            EditorTheme::CatUI, ImVec2(ImGui::GetContentRegionAvail().x, 26.0f))) {
                 m_OnOpenUICanvasDesignerCallback(uic.AssetPath);
             }
-            ImGui::PopStyleColor();
         }
 
         ImGui::Spacing();

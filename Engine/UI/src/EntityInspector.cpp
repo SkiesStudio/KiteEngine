@@ -30,6 +30,10 @@
 #include <Axle/CharacterVFX.hpp>
 #include <Axle/UI/UIParser.hpp>
 #include <Axle/UIVectorIcons.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
+#include <Axle/ImGuiLayer.hpp>
 #include <Axle/ShaderPropertyReflection.hpp>
 #include <fstream>
 #include <imgui.h>
@@ -93,52 +97,25 @@ namespace Axle {
             return;
         }
 
-        const ImGuiTreeNodeFlags treeNodeFlags = ImGuiTreeNodeFlags_DefaultOpen
-                                               | ImGuiTreeNodeFlags_Framed
-                                               | ImGuiTreeNodeFlags_SpanAvailWidth
-                                               | ImGuiTreeNodeFlags_AllowOverlap
-                                               | ImGuiTreeNodeFlags_FramePadding;
-
         auto& component = entity.GetComponent<T>();
-        ImVec2 contentRegionAvailable = ImGui::GetContentRegionAvail();
-        float lineHeight = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f;
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{ 4.0f, 4.0f });
-        ImGui::Separator();
+        bool contextClicked = false;
+        const bool open = EditorWidgets::BeginComponentCard(
+            name.c_str(),
+            name,
+            /*defaultOpen=*/true,
+            [&](ImDrawList* dl, ImVec2 iconPos, float iconSize) {
+                UIIcons::DrawComponentVectorIcon(dl, iconPos, iconSize, name);
+            },
+            &contextClicked);
 
-        ImVec2 rowStart = ImGui::GetCursorScreenPos();
-        bool open = ImGui::TreeNodeEx((void*)typeid(T).hash_code(), treeNodeFlags, "    %s", name.c_str());
-
-        // Draw component vector icon
-        float iconSize = 13.0f;
-        float textOffsetX = ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.x * 3.0f;
-        ImVec2 iconPos(rowStart.x + textOffsetX, rowStart.y + (lineHeight - iconSize) * 0.5f);
-        UIIcons::DrawComponentVectorIcon(ImGui::GetWindowDrawList(), iconPos, iconSize, name);
-
-        ImGui::PopStyleVar();
+        const std::string settingsPopupId = "ComponentSettings##" + name;
+        if (contextClicked) {
+            ImGui::OpenPopup(settingsPopupId.c_str());
+        }
 
         bool removeComponent = false;
-
-        // Context menu on right click of the header
-        if (ImGui::BeginPopupContextItem()) {
-            if (canRemove) {
-                if (ImGui::MenuItem("Remove Component")) {
-                    removeComponent = true;
-                }
-            } else {
-                ImGui::TextDisabled("Cannot remove required component");
-            }
-            ImGui::EndPopup();
-        }
-
-        // Right-aligned settings button on header (Unity vertical ellipsis ⋮)
-        ImGui::SameLine(contentRegionAvailable.x - lineHeight * 0.7f);
-        std::string btnId = "...##" + name;
-        if (ImGui::Button(btnId.c_str(), ImVec2{ lineHeight * 0.9f, lineHeight })) {
-            ImGui::OpenPopup("ComponentSettings");
-        }
-
-        if (ImGui::BeginPopup("ComponentSettings")) {
+        if (ImGui::BeginPopup(settingsPopupId.c_str())) {
             if (canReset) {
                 if (ImGui::MenuItem("Reset")) {
                     if (onReset) onReset(component);
@@ -162,7 +139,7 @@ namespace Axle {
 
         if (open) {
             uiFunction(component);
-            ImGui::TreePop();
+            EditorWidgets::EndComponentCard();
         }
 
         if (removeComponent) {
@@ -171,7 +148,6 @@ namespace Axle {
             }
             entity.RemoveComponent<T>();
         }
-        ImGui::Spacing();
     }
 
 
@@ -180,75 +156,67 @@ namespace Axle {
             return;
         }
 
-        // Tag Component (Unity Signature Entity Inspector Header)
+        // UE5 Details Entity Header Banner (Entity Icon + Editable Name + Type Badge + UUID)
         if (entity.HasComponent<TagComponent>()) {
             auto& tag = entity.GetComponent<TagComponent>().Tag;
             char buffer[256];
             std::memset(buffer, 0, sizeof(buffer));
             std::strncpy(buffer, tag.c_str(), sizeof(buffer) - 1);
 
-            // Active Checkbox + Large Entity Name
-            static bool s_EntityActive = true;
-            ImGui::Checkbox("##Active", &s_EntityActive);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enable / Disable Entity");
-            ImGui::SameLine();
+            const char* entityKind = "Actor";
+            ImVec4 kindColor = EditorTheme::AccentBlue;
+            if (entity.HasComponent<CameraComponent>()) { entityKind = "Camera"; kindColor = EditorTheme::CatShader; }
+            else if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<PointLightComponent>() ||
+                     entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>()) { entityKind = "Light"; kindColor = EditorTheme::CatAnimation; }
+            else if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) { entityKind = "Reflection"; kindColor = EditorTheme::CatMesh; }
+            else if (entity.HasComponent<UICanvasComponent>()) { entityKind = "UI Canvas"; kindColor = EditorTheme::CatUI; }
+            else if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<CharacterVFXComponent>()) { entityKind = "VFX"; kindColor = EditorTheme::CatVFX; }
+            else if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) { entityKind = "Audio"; kindColor = EditorTheme::CatAudio; }
+            else if (entity.HasComponent<MeshInstance3D>()) { entityKind = "Static Mesh"; kindColor = EditorTheme::CatMesh; }
+            else if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) { entityKind = "Physics"; kindColor = EditorTheme::CatMaterial; }
 
-            ImGui::PushItemWidth(-1);
-            if (ImGui::InputText("##Tag", buffer, sizeof(buffer))) {
-                tag = std::string(buffer);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
+            ImGui::BeginChild("##EntityHeaderBanner", ImVec2(0.0f, 56.0f), true, ImGuiWindowFlags_NoScrollbar);
+            {
+                const ImVec2 iconPos = ImGui::GetCursorScreenPos();
+                ImGui::Dummy(ImVec2(22.0f, 22.0f));
+                UIIcons::DrawEntityVectorIcon(ImGui::GetWindowDrawList(), iconPos, 20.0f, entity);
+
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 86.0f));
+                ImFont* bold = ImGuiLayer::GetBoldFont();
+                if (bold) ImGui::PushFont(bold);
+                if (ImGui::InputText("##Tag", buffer, sizeof(buffer))) {
+                    tag = std::string(buffer);
+                }
+                if (bold) ImGui::PopFont();
+
+                ImGui::SameLine(0.0f, 6.0f);
+                EditorWidgets::CategoryBadge(entityKind, kindColor, false);
+
+                if (entity.HasComponent<IDComponent>()) {
+                    const uint64_t uuid = static_cast<uint64_t>(entity.GetComponent<IDComponent>().ID);
+                    ImGui::TextColored(EditorTheme::TextMuted, "Entity ID: %llu", static_cast<unsigned long long>(uuid));
+                }
             }
-            ImGui::PopItemWidth();
-
-            // Unity Subheader: Tag | Layer | Static
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 2.0f));
-            ImGui::TextDisabled("Tag:");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(90.0f);
-            if (ImGui::BeginCombo("##EntityTagCombo", "Untagged")) {
-                if (ImGui::Selectable("Untagged")) {}
-                if (ImGui::Selectable("MainCamera")) {}
-                if (ImGui::Selectable("Player")) {}
-                if (ImGui::Selectable("Prop")) {}
-                if (ImGui::Selectable("FinishLine")) {}
-                ImGui::EndCombo();
-            }
-
-            ImGui::SameLine();
-            ImGui::TextDisabled("Layer:");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(85.0f);
-            if (ImGui::BeginCombo("##EntityLayerCombo", "Default")) {
-                if (ImGui::Selectable("Default")) {}
-                if (ImGui::Selectable("TransparentFX")) {}
-                if (ImGui::Selectable("Ignore Raycast")) {}
-                if (ImGui::Selectable("Water")) {}
-                if (ImGui::Selectable("UI")) {}
-                ImGui::EndCombo();
-            }
-
-            ImGui::SameLine();
-            static bool s_Static = false;
-            ImGui::Checkbox("Static", &s_Static);
+            ImGui::EndChild();
             ImGui::PopStyleVar();
-
-            if (entity.HasComponent<IDComponent>()) {
-                uint64_t uuid = (uint64_t)entity.GetComponent<IDComponent>().ID;
-                ImGui::TextDisabled("UUID: %llu", uuid);
-            }
+            ImGui::PopStyleColor();
 
             if (entity.HasComponent<HierarchyComponent>()) {
                 auto& hc = entity.GetComponent<HierarchyComponent>();
                 if (hc.Parent != entt::null && m_Scene->GetRegistry().valid(hc.Parent)) {
                     Entity parentEntity{ hc.Parent, m_Scene };
                     std::string parentTag = parentEntity.HasComponent<TagComponent>() ? parentEntity.GetComponent<TagComponent>().Tag : "Parent";
-                    ImGui::TextColored(ImVec4(0.45f, 0.75f, 1.0f, 1.0f), "Parent: %s", parentTag.c_str());
+                    ImGui::TextColored(EditorTheme::InfoBlue, AXLE_ICON_ARROW_UP " Parent: %s", parentTag.c_str());
                     ImGui::SameLine();
                     ImGui::Checkbox("Inherit Transform", &hc.InheritTransform);
                     ImGui::SameLine();
                     ImGui::Checkbox("Inherit Scale", &hc.InheritScale);
                 }
                 if (!hc.Children.empty()) {
-                    ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.55f, 1.0f), "Children: %zu attached", hc.Children.size());
+                    ImGui::TextColored(EditorTheme::PlayGreen, AXLE_ICON_CHEVRON_DOWN " Children: %zu attached", hc.Children.size());
                 }
             }
             ImGui::Spacing();
@@ -272,27 +240,38 @@ namespace Axle {
         // Transform Component (Required - cannot be removed)
         DrawComponent<TransformComponent>("Transform", entity, [&](TransformComponent& tc) {
             glm::vec3 translation = tc.Translation;
-            DrawVec3Control("Translation", translation);
-
             glm::vec3 rotationDegrees = glm::degrees(glm::eulerAngles(tc.Rotation));
-            DrawVec3Control("Rotation", rotationDegrees);
-
             glm::vec3 scale = tc.Scale;
-            DrawVec3Control("Scale", scale, 1.0f);
 
-            // Check if user changed values
+            ImGuiStorage* storage = ImGui::GetStateStorage();
+            const ImGuiID lockId = ImGui::GetID("##TransformScaleLock");
+            bool scaleLocked = storage->GetBool(lockId, false);
+
             bool changed = false;
-            if (translation != tc.Translation) {
-                tc.Translation = translation;
-                changed = true;
-            }
-            if (rotationDegrees != glm::degrees(glm::eulerAngles(tc.Rotation))) {
-                tc.Rotation = glm::quat(glm::radians(rotationDegrees));
-                changed = true;
-            }
-            if (scale != tc.Scale) {
-                tc.Scale = scale;
-                changed = true;
+            if (EditorWidgets::BeginPropertyGrid("TransformGrid", 0.28f)) {
+                EditorWidgets::PropertyRow("Location", "Local position (meters)");
+                bool resetPos = false;
+                if (EditorWidgets::DrawVec3Control("Pos", &translation.x, 0.0f, 0.05f, false, nullptr, &resetPos)) {
+                    tc.Translation = translation;
+                    changed = true;
+                }
+
+                EditorWidgets::PropertyRow("Rotation", "Local Euler rotation (degrees)");
+                bool resetRot = false;
+                if (EditorWidgets::DrawVec3Control("Rot", &rotationDegrees.x, 0.0f, 0.5f, false, nullptr, &resetRot)) {
+                    tc.Rotation = glm::quat(glm::radians(rotationDegrees));
+                    changed = true;
+                }
+
+                EditorWidgets::PropertyRow("Scale", "Local non-uniform or proportional scale");
+                bool resetScale = false;
+                if (EditorWidgets::DrawVec3Control("Scl", &scale.x, 1.0f, 0.02f, true, &scaleLocked, &resetScale)) {
+                    tc.Scale = scale;
+                    changed = true;
+                }
+                storage->SetBool(lockId, scaleLocked);
+
+                EditorWidgets::EndPropertyGrid();
             }
 
             if (changed) {
@@ -2721,16 +2700,10 @@ namespace Axle {
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
         }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.5f);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.24f, 0.24f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.32f, 0.32f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.20f, 0.20f, 1.0f));
-        if (ImGui::Button("Add Component", ImVec2(btnWidth, 28.0f))) {
+        if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Add Component", EditorTheme::AccentBlue, ImVec2(btnWidth, 28.0f))) {
             ImGui::OpenPopup("AddComponentPopup");
             m_ComponentSearchFilter[0] = '\0';
         }
-        ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar();
 
         DrawAddComponentPopup(entity);
     }
@@ -2742,12 +2715,7 @@ namespace Axle {
         }
 
         // Search Input Bar
-        ImGui::PushItemWidth(-1.0f);
-        if (ImGui::IsWindowAppearing()) {
-            ImGui::SetKeyboardFocusHere(0);
-        }
-        ImGui::InputTextWithHint("##ComponentSearch", "Search components...", m_ComponentSearchFilter, sizeof(m_ComponentSearchFilter));
-        ImGui::PopItemWidth();
+        EditorWidgets::SearchInput("##ComponentSearch", m_ComponentSearchFilter, sizeof(m_ComponentSearchFilter), "Search components...");
         ImGui::Separator();
 
         std::string searchQuery = m_ComponentSearchFilter;

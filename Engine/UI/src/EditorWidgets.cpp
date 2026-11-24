@@ -145,6 +145,9 @@ namespace Axle::EditorWidgets {
         const bool toggled = ImGui::InvisibleButton("##header_toggle", ImVec2(toggleZoneW, headerH));
         const bool hovered = ImGui::IsItemHovered();
         const bool held = ImGui::IsItemActive();
+        if (outContextMenuClicked && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            *outContextMenuClicked = true;
+        }
 
         if (toggled) {
             isOpen = !isOpen;

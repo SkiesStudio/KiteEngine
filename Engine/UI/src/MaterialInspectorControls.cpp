@@ -45,9 +45,9 @@ namespace Axle {
         bool BeginGroup(const char* title, bool open=false) {
             if (!ImGui::CollapsingHeader(title,open ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None)) return false;
             ImGui::PushID(title);
-            if (ImGui::BeginTable("Properties",2,ImGuiTableFlags_SizingStretchProp)) {
-                ImGui::TableSetupColumn("Property",ImGuiTableColumnFlags_WidthStretch,0.35f);
-                ImGui::TableSetupColumn("Value",ImGuiTableColumnFlags_WidthStretch,0.65f);
+            if (ImGui::BeginTable("Properties",2,ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Property",ImGuiTableColumnFlags_WidthStretch,0.38f);
+                ImGui::TableSetupColumn("Value",ImGuiTableColumnFlags_WidthStretch,0.62f);
                 return true;
             }
             ImGui::PopID();
