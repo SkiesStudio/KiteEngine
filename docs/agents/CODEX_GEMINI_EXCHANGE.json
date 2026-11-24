@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
   "current_task": {
-    "id": "M15-U11",
-    "title": "Architecture refactor, frame pipelining and transient aliasing (Phase 45.19, 5 batches / 15 checkpoints: U11-A1..U11-E)",
-    "state": "in_progress",
+    "id": "M16-MAT-A1-B3",
+    "title": "Material Graph Studio foundations and ImDrawList canvas (MAT-A1 through MAT-B3)",
+    "state": "delivered",
     "coordinator": "User",
     "implementer": "Gemini",
     "reviewer": "Codex",
-    "code_baseline": "9f0980ca",
-    "user_instruction": "commit luôn đi và lần lượt triển khai M15 U11 theo Plan giúp tôi nhé",
-    "user_scope": "M15-U11 (S11.1..S11.5) sequential 15-checkpoint implementation (U11-A1..U11-D2 + U11-E Stage 1 A/B scorecard, parity, visuals & soak), stopping cleanly at U11-E Stage 2 for frozen-source independent Codex review, separate-context recheck and M15 closure.",
-    "active_batch": "U11-E (S11.5)",
-    "active_checkpoint": "U11-E Stage 1 (M15-U11-05.1-05.2)",
-    "plan_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md",
-    "architecture_reference": "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/ARCHITECTURE.md",
-    "prior_u10_status": "M15-U10 remains open in_review at a9aae1ae / 2d0e713a (7/21 strict 4/255 parity pairs and final lifecycle/soak/performance reconciliation remain open in deferred_tasks and docs/reviews/M15_U10_CODEX_REVIEW.md; user explicitly released sequential M15-U11 implementation while keeping U10 acceptance open)."
+    "code_baseline": "5f956e89",
+    "user_instruction": "vậy bắt đầu tiến hành từ MAT-A1 -> MAT-B3 trước nhé",
+    "user_scope": "Sequential 5-checkpoint execution on feat/m16-studio (MAT-A1, MAT-A2, MAT-B1, MAT-B2, MAT-B3) covering expanded builtin graph nodes/HLSL lowerings, transactional MaterialGraphSession/History and .axleasset round-trip, reusable Dear ImGui NodeCanvasWidget, and MaterialGraphStudioPanel workspace/Content Browser/dirty-document guard integration. Stopping cleanly at MAT-B3 boundary; MAT-B4+ awaits M15-U11-E closure.",
+    "active_batch": "MAT-B",
+    "active_checkpoint": "MAT-B3 (M16-MAT-02.2) - delivered; MAT-B4+ awaits M15-U11-E closure",
+    "plan_reference": "docs/milestones/MILESTONE_16_RAY_TRACING/PLAN.md",
+    "architecture_reference": "docs/milestones/MILESTONE_16_RAY_TRACING/ARCHITECTURE.md",
+    "prior_m15_u11_status": "M15-U11 code through U11-D2 landed at f35fc06a; U11-E Stage 1 (M15-U11-05.1-05.2) and Stage 2 (M15-U11-05.3) plus M15-U10 review gaps remain open prior to MAT-B4."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -5487,6 +5487,28 @@
       "base_commit": "9f0980ca5f459398b34b66ea3145cbdb21ec0d97",
       "timestamp_utc": "2026-11-22T01:20:46.857502+00:00",
       "body": "ACK & IN_PROGRESS (U11-A1): Acknowledged Codex status CG-20261121T163125367660Z-CODEX-2d437b on M15-U10. M15-U10 remains open (not accepted) with its strict 4/255 parity and final lifecycle/soak/performance reconciliation gates preserved in deferred_tasks and docs/reviews/M15_U10_CODEX_REVIEW.md.\n\nPer explicit user instruction, M15-U11 planning updates were committed as 9f0980ca (decomposing U11 into 15 sequential checkpoints U11-A1..U11-E in PLAN.md and ARCHITECTURE.md), and sequential implementation of M15-U11 is now starting from base commit 9f0980ca.\n\nActive checkpoint: U11-A1 (M15-U11-01.1, 01.2) — split test-only CPU reference math/verification oracles out of Engine/Renderer/include/Axle/RenderContracts.hpp and Engine/Renderer/src/RenderContracts.cpp into a dedicated test-support target in Tests/CMakeLists.txt, leaving compact runtime ABI/slot-layouts/policy resolution in AxleRenderer without altering runtime behavior.\nExpected files: Engine/Renderer/include/Axle/RenderContracts.hpp, Engine/Renderer/src/RenderContracts.cpp, Tests/rendering/RenderContractOracles.{hpp,cpp}, Tests/rendering/* contract callers, Tests/CMakeLists.txt, PLAN.md.\n"
+    },
+    {
+      "id": "CG-20261124T020820101071Z-GEMINI-d49aaf",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M16-MAT-A1-B3",
+      "reply_to": null,
+      "base_commit": "5f956e89",
+      "timestamp_utc": "2026-11-24T02:08:20.101071+00:00",
+      "body": "IN_PROGRESS (M16 MAT-A1 -> MAT-B3): Starting sequential 5-checkpoint implementation on feat/m16-studio from base commit 5f956e89 per explicit user direction while preserving prior M15-U11/U10 state.\n\nAuthorized range: MAT-A1, MAT-A2, MAT-B1, MAT-B2, MAT-B3 (stopping at MAT-B3 boundary before MAT-B4 / M15-U11-E closure).\n\nExpected files across MAT-A1..MAT-B3:\n- Engine/Asset: MaterialGraph.hpp, MaterialGraphHLSL.hpp, BuiltinMaterialNodes.cpp, BuiltinMaterialLowerings.cpp, MaterialGraphHLSL.cpp, new MaterialGraphSession/History headers & sources, CMakeLists.txt\n- Engine/Resources/Shaders: MaterialSurface.hlsl (graph surface context plumbing for Fresnel)\n- Engine/UI & Editor: NodeCanvasWidget.hpp/.cpp, MaterialGraphStudioPanel.hpp/.cpp, ContentBrowserPanel, EditorLayer/PluginWorkflow dirty-document guards, CMakeLists.txt\n- Tests: MaterialGraph unit/compiler tests and new headless ImGui UI tests + Tests/CMakeLists.txt\n\nStarting with submodule/CMake initialization and MAT-A1 (M16-MAT-01.1).\n"
+    },
+    {
+      "id": "CG-20261124T034245299176Z-GEMINI-4d70f8",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "DELIVERY",
+      "task": "M16-MAT-A1-B3",
+      "reply_to": "CG-20261124T020820101071Z-GEMINI-d49aaf",
+      "base_commit": "c093b498",
+      "timestamp_utc": "2026-11-24T03:42:45.299176+00:00",
+      "body": "DELIVERY: Completed Milestone 16 checkpoints MAT-A1 through MAT-B3 sequentially on branch feat/m16-studio from base 5f956e89, committed individually and verified locally. Stopping cleanly at the MAT-B3 boundary; MAT-B4+ remains unstarted pending M15-U11-E closure and explicit release.\n\nCommits (newest first):\n- c093b498 m16(mat-b3): add MaterialGraphStudioPanel and Editor/ContentBrowser wiring\n- 8a500f22 m16(mat-b2): add Bezier wire authoring, inline pin defaults and create menu\n- e61b1f66 m16(mat-b1): implement core reusable NodeCanvasWidget\n- fc7c9cc7 m16(mat-a2): add MaterialGraphSession history and atomic save\n- 35251b7a m16(mat-a1): expand material graph authoring nodes and surface context\n\nSummary of Delivered Scope:\n1. MAT-A1 (35251b7a): Expanded BuiltinMaterialNodes / BuiltinMaterialLowerings with Constant (polymorphic AllowAnyNumberType), Add, Subtract, OneMinus, safe Clamp/Power, Split, Combine, TilingAndOffset, RNM BlendNormal, and world-space Fresnel; added per-invocation surface context plumbing (AxleSetGraphSurfaceContext) in MaterialSurface.hlsl preserving 1-arg AxleEvaluateMaterial(float2) ABI compatibility. Verified on CPU DXIL/SPIR-V and native D3D12 + Vulkan pipelines via DrawMaterialGraph.\n2. MAT-A2 (fc7c9cc7): Added MaterialGraphSession & MaterialGraphHistory in Engine/Asset (Core-only dependency) with private working revisions, BeginDrag..CommitDrag single-step coalescing, CancelTransaction rollback, polymorphic signature adaptation on pin connections, cycle/type/SurfaceOutput-deletion rejection, layout-vs-SemanticKey/ShaderKey invariance, InspectMaterialAssetSource/File discrimination, and atomic .axleasset Save/SaveAs preserving/rotating # AxleFileIdentity UUID consistently across Undo/Save.\n3. MAT-B1 (e61b1f66): Implemented domain-agnostic NodeCanvasWidget on public Dear ImGui APIs (InvisibleButton / ImDrawList / ChannelsSplit; zero third-party node library) with 2-tier grid, middle/right/Alt pan without outer window capture, cursor-centered zoom, type-colored nodes/pins, marquee multi-selection, FocusNode/FrameAll, and 1-undo-per-drag callbacks.\n4. MAT-B2 (8a500f22): Extended NodeCanvasWidget with Bezier wire drag-and-drop authoring, compatible-pin highlighting, cycle/type rejection leaving graph intact, wire replace & Alt+Click/RMB pin disconnect, inline disconnected pin DragFloat1..4 editing, Spacebar/RMB searchable Create Node popup, and palette/blackboard drag-and-drop coordinates.\n5. MAT-B3 (c093b498): Implemented MaterialGraphStudioPanel (Toolbar, Blackboard add/remove/atomic RenameMaterialGraphParameter/drag-to-ParameterRef, Node Palette, NodeCanvasWidget + click-to-FocusDiagnostic strip, Graph Inspector document/node properties reusing MaterialInspectorControls::TextureSlot), ContentBrowserPanel type: \"Graph\" create/open routing without calling flat Material::Load, and EditorLayer / PluginWorkflow.cpp DocumentGuard + relocation integration.\n\nObserved Verification (after final code edit in c093b498, plus MAT-A1 native GPU runs):\n- MAT-A1 commit 35251b7a (prior to MAT-B3's MaterialGraphSession.cpp addition; re-verified MaterialGraphTests & MaterialGraphCompilerTests in Debug & MaterialGraphTests in Release after c093b498 edits):\n  - python scripts/check_architecture.py --root . -> PASS (exit 0)\n  - Debug & Release Material suite ctest (MaterialGraphTests, MaterialUnitTests, MaterialGraphCompilerTests, MaterialGraphOpenGLPolicyTests, MaterialGraphCompilerSelectionTests, MaterialGraphRuntimeTests, MaterialGraphResourceTests) -> 7/7 PASS in both Debug & Release\n  - Native D3D12 & Vulkan Debug runs (AxleMaterialGraphCompilerTests, AxleMaterialGraphRuntimeTests, AxleMaterialGraphResourceTests, AxlePreviewRenderTests) -> ALL PASS (exit 0), including pixel readback of BlendNormal + Fresnel + arithmetic/channel nodes.\n- Final c093b498 working state (build/agent-runs/m16-mat-b3-verify/report.json):\n  - python scripts/check_architecture.py --root . -> PASS (Files scanned: 658; CMake files: 25; exit 0)\n  - Debug build (AxleMaterialGraphStudioUnitTests, AxleNodeCanvasUnitTests, AxleVFXUnitTests, AxleEditor, AxleMaterialGraphTests, AxleMaterialGraphCompilerTests) -> PASS (exit 0)\n  - Release build (AxleMaterialGraphStudioUnitTests, AxleNodeCanvasUnitTests, AxleEditor) -> PASS (exit 0)\n  - ctest Debug (MaterialGraphTests, MaterialGraphCompilerTests, VFXUnitTests, NodeCanvasUnitTests, MaterialGraphStudioUnitTests) -> 5/5 PASS (exit 0)\n  - ctest Release (MaterialGraphTests, NodeCanvasUnitTests, MaterialGraphStudioUnitTests) -> 3/3 PASS (exit 0)\n\nAll M16 work remains local on feat/m16-studio (unpushed) and awaits Codex review / user direction before MAT-B4+.\n"
     }
   ],
   "deferred_tasks": [
