@@ -35,6 +35,9 @@
 #include <Axle/UI/UIDocument.hpp>
 #include <Axle/UICanvasImGuiRenderer.hpp>
 #include <Axle/UIVectorIcons.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
 #include <filesystem>
 
 #ifdef _WIN32
@@ -1679,75 +1682,116 @@ void EditorLayer::RenderToolbar() {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 5.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.165f, 0.165f, 0.165f, 1.0f)); // #2A2A2A Unity Toolbar Bg
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, Axle::EditorTheme::BgElevated);
 
     if (ImGui::Begin("##FixedTopToolbar", nullptr, toolbarFlags)) {
-        // Draw subtle 1px bottom border line for Unity Main Toolbar
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 winMin = ImGui::GetWindowPos();
-        ImVec2 winMax = ImVec2(winMin.x + ImGui::GetWindowWidth(), winMin.y + toolbarHeight);
-        dl->AddLine(ImVec2(winMin.x, winMax.y - 1.0f), ImVec2(winMax.x, winMax.y - 1.0f), IM_COL32(30, 30, 30, 255));
+        const ImVec2 winMin = ImGui::GetWindowPos();
+        const ImVec2 winMax(winMin.x + ImGui::GetWindowWidth(), winMin.y + toolbarHeight);
+        dl->AddLine(ImVec2(winMin.x, winMax.y - 1.0f), ImVec2(winMax.x, winMax.y - 1.0f),
+                    Axle::EditorTheme::ToU32(Axle::EditorTheme::BorderSubtle));
 
-        // Helper lambda to draw button icon (PNG texture with vector fallback)
-        auto DrawButtonIcon = [this](ImDrawList* dl, ImVec2 bMin, ImVec2 bMax, const char* iconFile,
-                                     void(*drawFallback)(ImDrawList*, ImVec2, float, ImU32),
-                                     float iconSize, ImU32 col) {
-            ImVec2 center((bMin.x + bMax.x) * 0.5f, (bMin.y + bMax.y) * 0.5f);
-            uint64_t tex = iconFile ? m_AssetPreviewPanel.GetOrCreateIconTexture(iconFile) : 0;
-            if (tex != 0) {
-                const auto region = m_AssetPreviewPanel.GetIconRegion(iconFile);
-                const float scale = iconSize / std::max(region.ContentSize.x, region.ContentSize.y);
-                const ImVec2 glyphSize(region.ContentSize.x * scale, region.ContentSize.y * scale);
-                ImVec2 iMin(std::floor(center.x - glyphSize.x * 0.5f + 0.5f),
-                            std::floor(center.y - glyphSize.y * 0.5f + 0.5f));
-                ImVec2 iMax(iMin.x + glyphSize.x, iMin.y + glyphSize.y);
-                dl->AddImage((ImTextureID)(intptr_t)tex, iMin, iMax, ImVec2(region.UV0.x, region.UV0.y),
-                             ImVec2(region.UV1.x, region.UV1.y), col);
-            } else if (drawFallback) {
-                drawFallback(dl, center, iconSize, col);
+        const float btnH = 26.0f;
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+
+        // --- 1. LEFT CLUSTER: File / Create / Compile ---
+        if (ImGui::Button(AXLE_ICON_SAVE " Save", ImVec2(66.0f, btnH))) {
+            SaveScene();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+            ImGui::SetTooltip("Save active scene (Ctrl+S)");
+        }
+
+        ImGui::SameLine(0.0f, 5.0f);
+        if (ImGui::Button(AXLE_ICON_PLUS " Add " AXLE_ICON_CHEVRON_DOWN "##ToolbarAddBtn", ImVec2(72.0f, btnH))) {
+            ImGui::OpenPopup("ToolbarAddEntityPopup");
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+            ImGui::SetTooltip("Quickly add Entity, Light, Camera, Mesh, or VFX to Scene");
+        }
+        if (ImGui::BeginPopup("ToolbarAddEntityPopup")) {
+            m_SceneHierarchyPanel.DrawCreateMenu();
+            ImGui::EndPopup();
+        }
+
+        ImGui::SameLine(0.0f, 5.0f);
+        auto& scriptCompiler = Axle::ScriptCompiler::Get();
+        const bool isCompilingScripts = scriptCompiler.IsCompiling();
+        if (isCompilingScripts) {
+            const float time = static_cast<float>(ImGui::GetTime());
+            const float pulse = 0.70f + 0.30f * sinf(time * 6.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f * pulse, 0.58f * pulse, 0.12f, 1.0f));
+            const int dotCount = (static_cast<int>(time * 3.0f)) % 4;
+            const std::string compText = std::string(AXLE_ICON_HAMMER " Compiling") + std::string(dotCount, '.');
+            ImGui::Button(compText.c_str(), ImVec2(106.0f, btnH));
+            ImGui::PopStyleColor();
+        } else if (m_ScriptCompileStatusTimer > 0.0f) {
+            ImGui::PushStyleColor(ImGuiCol_Button, m_ScriptCompileStatusColor);
+            if (ImGui::Button(m_ScriptCompileStatusText.c_str(), ImVec2(106.0f, btnH))) {
+                TriggerScriptCompilationAndReload();
             }
-        };
+            ImGui::PopStyleColor();
+        } else {
+            if (Axle::EditorWidgets::AccentButton(AXLE_ICON_HAMMER " Compile", Axle::EditorTheme::CompileCyan, ImVec2(86.0f, btnH))) {
+                TriggerScriptCompilationAndReload();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetTooltip("Compile C++ Scripts & Hot-Reload DLL (F9 / Ctrl+B)");
+            }
+        }
 
-        // Helper lambda for segmented tool icon buttons (no gap between buttons)
-        auto DrawSegmentIconButton = [this, &DrawButtonIcon](const char *id, const char *iconFile, const char *tooltip,
-                                                             bool active, ImVec2 size, int cornerFlags,
-                                                             void (*drawIcon)(ImDrawList *, ImVec2, float, ImU32),
-                                                             bool enabled = true) -> bool {
+        // --- 2. CENTER CLUSTER: UE5 Colored Transport Capsule + SimSpeed ---
+        const float transportPillWidth = 114.0f;
+        const float centerClusterWidth = transportPillWidth + 62.0f;
+        const float centerTargetX = (mainViewport->WorkSize.x - centerClusterWidth) * 0.5f;
+        if (ImGui::GetCursorPosX() + 10.0f < centerTargetX) {
+            ImGui::SameLine(centerTargetX);
+        } else {
+            ImGui::SameLine(0.0f, 12.0f);
+        }
+
+        const bool playing = (m_SceneState == SceneState::Play);
+        const bool paused = (m_SceneState == SceneState::Pause);
+
+        auto DrawTransportBtn = [this, btnH](const char* id, const char* tooltip, bool active, bool enabled,
+                                             const ImVec4& accentTint, ImVec2 size, int cornerFlags,
+                                             void (*drawIcon)(ImDrawList*, ImVec2, float, ImU32)) -> bool {
             ImDrawFlags roundFlags = ImDrawFlags_RoundNone;
-            if (cornerFlags == 1)
-                roundFlags = ImDrawFlags_RoundLeft;
-            else if (cornerFlags == 2)
-                roundFlags = ImDrawFlags_RoundRight;
-            else if (cornerFlags == 3)
-                roundFlags = ImDrawFlags_RoundAll;
+            if (cornerFlags == 1) roundFlags = ImDrawFlags_RoundLeft;
+            else if (cornerFlags == 2) roundFlags = ImDrawFlags_RoundRight;
+            else if (cornerFlags == 3) roundFlags = ImDrawFlags_RoundAll;
 
-            ImVec2 pMin = ImGui::GetCursorScreenPos();
-            ImVec2 pMax = ImVec2(pMin.x + size.x, pMin.y + size.y);
+            const ImVec2 pMin = ImGui::GetCursorScreenPos();
+            const ImVec2 pMax(pMin.x + size.x, pMin.y + size.y);
             ImGui::BeginDisabled(!enabled);
-            bool clicked = ImGui::InvisibleButton(id, size);
+            const bool clicked = ImGui::InvisibleButton(id, size);
             ImGui::EndDisabled();
-            bool hovered = ImGui::IsItemHovered();
-            bool held = ImGui::IsItemActive();
+            const bool hovered = ImGui::IsItemHovered();
+            const bool held = ImGui::IsItemActive();
 
-            ImDrawList *dl = ImGui::GetWindowDrawList();
-            ImU32 bgCol;
+            ImVec4 bgVec = Axle::EditorTheme::BgInput;
             if (!enabled) {
-                bgCol = IM_COL32(46, 46, 46, 255);
+                bgVec = Axle::EditorTheme::BgPanel;
             } else if (active) {
-                bgCol = held ? IM_COL32(36, 82, 138, 255) : (hovered ? IM_COL32(56, 112, 178, 255) : IM_COL32(46, 97, 158, 255));
-            } else {
-                bgCol = held ? IM_COL32(42, 42, 42, 255) : (hovered ? IM_COL32(68, 68, 68, 255) : IM_COL32(54, 54, 54, 255));
+                bgVec = held ? Axle::EditorTheme::WithAlpha(accentTint, 0.85f)
+                             : (hovered ? Axle::EditorTheme::WithAlpha(accentTint, 0.95f) : Axle::EditorTheme::WithAlpha(accentTint, 0.80f));
+            } else if (hovered) {
+                bgVec = Axle::EditorTheme::BgHover;
             }
-            float rounding = (cornerFlags != 0) ? 4.0f : 0.0f;
-            dl->AddRectFilled(pMin, pMax, bgCol, rounding, roundFlags);
-            dl->AddRect(pMin, pMax, IM_COL32(36, 36, 36, 255), rounding, roundFlags, 1.0f);
 
-            // Icon: PNG texture with vector fallback
-            ImU32 iconCol = active ? IM_COL32(255, 255, 255, 255) : (hovered ? IM_COL32(245, 248, 255, 255) : IM_COL32(205, 210, 220, 240));
-            // Gray PNGs already encode the disabled color; avoid multiplying by another dark tint.
-            if (!enabled)
-                iconCol = IM_COL32(255, 255, 255, 210);
-            DrawButtonIcon(dl, pMin, pMax, iconFile, drawIcon, 18.0f, iconCol);
+            ImDrawList* tdl = ImGui::GetWindowDrawList();
+            const float r = (cornerFlags != 0) ? 5.0f : 0.0f;
+            tdl->AddRectFilled(pMin, pMax, Axle::EditorTheme::ToU32(bgVec), r, roundFlags);
+            tdl->AddRect(pMin, pMax, Axle::EditorTheme::ToU32(active ? accentTint : Axle::EditorTheme::BorderStrong),
+                         r, roundFlags, 1.0f);
+
+            const ImVec2 center((pMin.x + pMax.x) * 0.5f, (pMin.y + pMax.y) * 0.5f);
+            ImU32 iconCol = !enabled
+                ? Axle::EditorTheme::ToU32(Axle::EditorTheme::TextMuted, 0.55f)
+                : (active ? IM_COL32(255, 255, 255, 255) : Axle::EditorTheme::ToU32(accentTint));
+            if (drawIcon) {
+                drawIcon(tdl, center, 15.0f, iconCol);
+            }
 
             if ((hovered || ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) && tooltip) {
                 ImGui::SetTooltip("%s", tooltip);
@@ -1755,220 +1799,194 @@ void EditorLayer::RenderToolbar() {
             return clicked;
         };
 
-        auto DrawSegmentButton = [](const char* label, const char* tooltip, bool active, ImVec2 size, int cornerFlags) -> bool {
-            ImDrawFlags roundFlags = ImDrawFlags_RoundNone;
-            if (cornerFlags == 1) roundFlags = ImDrawFlags_RoundLeft;
-            else if (cornerFlags == 2) roundFlags = ImDrawFlags_RoundRight;
-            else if (cornerFlags == 3) roundFlags = ImDrawFlags_RoundAll;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        if (DrawTransportBtn("##PlayStop",
+                             playing ? "Stop Simulation (F5 / F7)" : "Play Simulation (F5)",
+                             playing, true,
+                             playing ? Axle::EditorTheme::StopRed : Axle::EditorTheme::PlayGreen,
+                             ImVec2(40.0f, btnH), 1,
+                             playing ? Axle::UIIcons::DrawStopIcon : Axle::UIIcons::DrawPlayIcon)) {
+            if (playing) OnSceneStop();
+            else OnScenePlay();
+        }
+        ImGui::SameLine();
+        if (DrawTransportBtn("##PauseResume",
+                             paused ? "Resume Simulation (F6)" : "Pause Simulation (F6)",
+                             paused, playing || paused,
+                             Axle::EditorTheme::PauseAmber,
+                             ImVec2(37.0f, btnH), 0,
+                             Axle::UIIcons::DrawPauseIcon)) {
+            if (paused) OnScenePlay();
+            else OnScenePause();
+        }
+        ImGui::SameLine();
+        if (DrawTransportBtn("##StepFrame",
+                             "Step 1 Frame (O) - pause the simulation first",
+                             false, paused,
+                             Axle::EditorTheme::AccentBlue,
+                             ImVec2(37.0f, btnH), 2,
+                             Axle::UIIcons::DrawStepIcon)) {
+            m_StepSingleFrame = true;
+        }
+        ImGui::PopStyleVar();
 
-            ImVec2 pMin = ImGui::GetCursorScreenPos();
-            ImVec2 pMax = ImVec2(pMin.x + size.x, pMin.y + size.y);
-            bool clicked = ImGui::InvisibleButton(label, size);
-            bool hovered = ImGui::IsItemHovered();
-            bool held = ImGui::IsItemActive();
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SetNextItemWidth(54.0f);
+        ImGui::DragFloat("##SimSpeed", &m_SimulationSpeed, 0.05f, 0.1f, 2.0f, "%.1fx");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+            ImGui::SetTooltip("Simulation Speed Multiplier (0.1x - 2.0x)");
+        }
 
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImU32 bgCol;
-            if (active) {
-                bgCol = held ? IM_COL32(36, 82, 138, 255) : (hovered ? IM_COL32(56, 112, 178, 255) : IM_COL32(46, 97, 158, 255));
-            } else {
-                bgCol = held ? IM_COL32(42, 42, 42, 255) : (hovered ? IM_COL32(68, 68, 68, 255) : IM_COL32(54, 54, 54, 255));
-            }
-            float rounding = (cornerFlags != 0) ? 4.0f : 0.0f;
-            dl->AddRectFilled(pMin, pMax, bgCol, rounding, roundFlags);
-            dl->AddRect(pMin, pMax, IM_COL32(36, 36, 36, 255), rounding, roundFlags, 1.0f);
+        // --- 3. RIGHT CLUSTER: Plugins & Project Settings (Never clipped) ---
+        const float pluginsW = 78.0f;
+        const float settingsW = 84.0f;
+        const float rightClusterWidth = pluginsW + 6.0f + settingsW + 10.0f;
+        const float rightTargetX = mainViewport->WorkSize.x - rightClusterWidth;
+        if (ImGui::GetCursorPosX() + 8.0f < rightTargetX) {
+            ImGui::SameLine(rightTargetX);
+        } else {
+            ImGui::SameLine(0.0f, 8.0f);
+        }
 
-            // Centered text
-            ImVec2 textSize = ImGui::CalcTextSize(label);
-            ImVec2 textPos((pMin.x + pMax.x - textSize.x) * 0.5f, (pMin.y + pMax.y - textSize.y) * 0.5f);
-            ImU32 textCol = active ? IM_COL32(255, 255, 255, 255) : (hovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(210, 215, 225, 240));
-            dl->AddText(textPos, textCol, label);
+        if (ImGui::Button(AXLE_ICON_PLUG " Plugins", ImVec2(pluginsW, btnH))) {
+            m_ShowPluginsPanel = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+            ImGui::SetTooltip("Open Engine & Project Plugins Manager");
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::Button(AXLE_ICON_SETTINGS " Settings", ImVec2(settingsW, btnH))) {
+            m_ShowProjectSettingsModal = true;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+            ImGui::SetTooltip("Open Project Settings & Graphics RHI Configuration (Ctrl+Shift+P)");
+        }
 
-            if (hovered && tooltip) {
-                ImGui::SetTooltip("%s", tooltip);
-            }
-            return clicked;
-        };
+        ImGui::PopStyleVar(); // FrameRounding
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(); // WindowBg
+    ImGui::PopStyleVar(2);
+}
 
-        // --- 1. LEFT CLUSTER: Unity Transform Tools (Contiguous Segmented Capsule) ---
-        bool is2DMode = m_CameraController ? m_CameraController->Is2DMode() : false;
-        const ImVec2 toolBtnSize(34.0f, 26.0f);
+void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImVec2& viewportMax) {
+    const float vpW = viewportMax.x - viewportMin.x;
+    const float vpH = viewportMax.y - viewportMin.y;
+    if (vpW < 140.0f || vpH < 72.0f) {
+        m_ViewportHudLeftRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        return;
+    }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f)); // Zero gap between tools!
+    const bool is2DMode = m_CameraController ? m_CameraController->Is2DMode() : false;
+    const float margin = 10.0f;
+    const float rowH = 24.0f;
 
-        // Tool 1: Select (Q)
-        if (DrawSegmentIconButton("##ToolSelect", "icon_tool_select.png", "Select Tool (Q)", m_GizmoType == -1 && !is2DMode, toolBtnSize, 1,
-            Axle::UIIcons::DrawToolSelectIcon)) {
+    ImGui::PushClipRect(viewportMin, viewportMax, true);
+
+    // --- Top-Left Floating HUD Pill: Transform Gizmos, Coordinate Space, Snap ---
+    ImGui::SetCursorScreenPos(ImVec2(viewportMin.x + margin, viewportMin.y + margin));
+    ImDrawListSplitter leftSplitter;
+    Axle::EditorWidgets::BeginFloatingHudPill(leftSplitter, ImVec2(5.0f, 4.0f));
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
+        if (Axle::EditorWidgets::HudIconButton("##HudToolSelect", nullptr, m_GizmoType == -1 && !is2DMode,
+                "Select Tool (Q)", Axle::UIIcons::DrawToolSelectIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = -1;
         }
         ImGui::SameLine();
-
-        // Tool 2: Move (W)
-        if (DrawSegmentIconButton("##ToolMove", "icon_tool_move.png", "Move Tool (W)", m_GizmoType == ImGuizmo::OPERATION::TRANSLATE, toolBtnSize, 0,
-            Axle::UIIcons::DrawToolMoveIcon)) {
+        if (Axle::EditorWidgets::HudIconButton("##HudToolMove", nullptr, m_GizmoType == ImGuizmo::OPERATION::TRANSLATE,
+                "Move Tool (W)", Axle::UIIcons::DrawToolMoveIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = ImGuizmo::OPERATION::TRANSLATE;
         }
         ImGui::SameLine();
-
-        // Tool 3: Rotate (E)
-        if (DrawSegmentIconButton("##ToolRotate", "icon_tool_rotate.png", "Rotate Tool (E)", m_GizmoType == ImGuizmo::OPERATION::ROTATE, toolBtnSize, 0,
-            Axle::UIIcons::DrawToolRotateIcon)) {
+        if (Axle::EditorWidgets::HudIconButton("##HudToolRotate", nullptr, m_GizmoType == ImGuizmo::OPERATION::ROTATE,
+                "Rotate Tool (E)", Axle::UIIcons::DrawToolRotateIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = ImGuizmo::OPERATION::ROTATE;
         }
         ImGui::SameLine();
-
-        // Tool 4: Scale (R)
-        if (DrawSegmentIconButton("##ToolScale", "icon_tool_scale.png", "Scale Tool (R)", m_GizmoType == ImGuizmo::OPERATION::SCALE, toolBtnSize, 0,
-            Axle::UIIcons::DrawToolScaleIcon)) {
+        if (Axle::EditorWidgets::HudIconButton("##HudToolScale", nullptr, m_GizmoType == ImGuizmo::OPERATION::SCALE,
+                "Scale Tool (R)", Axle::UIIcons::DrawToolScaleIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = ImGuizmo::OPERATION::SCALE;
         }
         ImGui::SameLine();
-
-        // Tool 5: Rect (T)
-        if (DrawSegmentIconButton("##ToolRect", "icon_tool_rect.png", "Rect Tool / 2D UI Edit Mode (T)", is2DMode, toolBtnSize, 2,
-            Axle::UIIcons::DrawToolRectIcon)) {
+        if (Axle::EditorWidgets::HudIconButton("##HudToolRect", nullptr, is2DMode,
+                "Rect Tool / 2D UI Edit Mode (T)", Axle::UIIcons::DrawToolRectIcon, ImVec2(25.0f, rowH))) {
             Set2DViewMode(!is2DMode);
         }
-        ImGui::PopStyleVar(); // Restore ItemSpacing
 
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+        ImGui::SameLine(0.0f, 4.0f);
+        Axle::EditorWidgets::ToolbarSeparator(16.0f);
+        ImGui::SameLine(0.0f, 4.0f);
 
-        // Pivot / Center and Local / Global Toggle Button
-        const char* coordLabel = m_GizmoModeLocal ? "Local" : "Global";
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-        if (ImGui::Button(coordLabel, ImVec2(56.0f, 26.0f))) {
+        // Local / World Orientation Toggle
+        const char* spaceIconLabel = m_GizmoModeLocal ? AXLE_ICON_BOX " Local" : AXLE_ICON_GLOBE " World";
+        if (Axle::EditorWidgets::HudIconButton("##HudGizmoSpace", spaceIconLabel, m_GizmoModeLocal,
+                "Toggle Gizmo Coordinate Space: World vs Local", {}, ImVec2(66.0f, rowH))) {
             m_GizmoModeLocal = !m_GizmoModeLocal;
         }
-        ImGui::PopStyleVar();
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Toggle Gizmo Orientation: Local vs Global coordinates");
-        }
 
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 4.0f);
-        ImGui::Checkbox("Snap", &m_SnapEnabled);
+        ImGui::SameLine(0.0f, 3.0f);
+        if (Axle::EditorWidgets::HudIconButton("##HudSnapToggle", AXLE_ICON_MAGNET " Snap", m_SnapEnabled,
+                "Toggle Transform Grid Snapping", {}, ImVec2(58.0f, rowH))) {
+            m_SnapEnabled = !m_SnapEnabled;
+        }
         if (m_SnapEnabled) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(55.0f);
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::SetNextItemWidth(52.0f);
             if (m_GizmoType == ImGuizmo::OPERATION::ROTATE) {
-                ImGui::DragFloat("##SnapRot", &m_SnapRotation, 1.0f, 1.0f, 90.0f, "%.0f°");
+                ImGui::DragFloat("##HudSnapRot", &m_SnapRotation, 1.0f, 1.0f, 90.0f, "%.0f deg");
             } else if (m_GizmoType == ImGuizmo::OPERATION::SCALE) {
-                ImGui::DragFloat("##SnapScale", &m_SnapScale, 0.05f, 0.05f, 5.0f, "%.2f");
+                ImGui::DragFloat("##HudSnapScale", &m_SnapScale, 0.05f, 0.05f, 5.0f, "%.2f");
             } else {
-                ImGui::DragFloat("##SnapTrans", &m_SnapTranslation, 0.05f, 0.05f, 5.0f, "%.2fm");
-            }
-        }
-
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.28f, 0.28f, 0.28f, 1.0f), "|");
-        ImGui::SameLine();
-
-        // Save & Compile buttons
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-        if (ImGui::Button("Save", ImVec2(46.0f, 26.0f))) {
-            SaveScene();
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Save active scene (Ctrl+S)");
-        }
-
-        ImGui::SameLine();
-        auto& scriptCompiler = Axle::ScriptCompiler::Get();
-        const bool isCompilingScripts = scriptCompiler.IsCompiling();
-        if (isCompilingScripts) {
-            float time = (float)ImGui::GetTime();
-            float pulse = 0.70f + 0.30f * sinf(time * 6.0f);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f * pulse, 0.60f * pulse, 0.10f, 1.0f));
-            int dotCount = ((int)(time * 3.0f)) % 4;
-            std::string compText = "Compiling" + std::string(dotCount, '.');
-            ImGui::Button(compText.c_str(), ImVec2(90.0f, 26.0f));
-            ImGui::PopStyleColor();
-        } else if (m_ScriptCompileStatusTimer > 0.0f) {
-            ImGui::PushStyleColor(ImGuiCol_Button, m_ScriptCompileStatusColor);
-            if (ImGui::Button(m_ScriptCompileStatusText.c_str(), ImVec2(96.0f, 26.0f))) {
-                TriggerScriptCompilationAndReload();
-            }
-            ImGui::PopStyleColor();
-        } else {
-            if (ImGui::Button("Compile", ImVec2(62.0f, 26.0f))) {
-                TriggerScriptCompilationAndReload();
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Compile C++ Scripts & Hot-Reload DLL (F9 / Ctrl+B)");
+                ImGui::DragFloat("##HudSnapTrans", &m_SnapTranslation, 0.05f, 0.05f, 5.0f, "%.2fm");
             }
         }
         ImGui::PopStyleVar();
+    }
+    Axle::EditorWidgets::EndFloatingHudPill(leftSplitter, ImVec2(5.0f, 4.0f), 6.0f);
+    const ImVec2 lMin = ImGui::GetItemRectMin();
+    const ImVec2 lMax = ImGui::GetItemRectMax();
+    m_ViewportHudLeftRect = ImVec4(lMin.x, lMin.y, lMax.x, lMax.y);
 
-        // --- 2. CENTER CLUSTER: Unity Signature Contiguous Transport Pill [ ▶ | ⏸ | ⏭ ] ---
-        const float transportPillWidth = 136.0f;
-        const float centerTargetX = (mainViewport->WorkSize.x - transportPillWidth) * 0.5f;
-        if (ImGui::GetCursorPosX() < centerTargetX) {
-            ImGui::SameLine(centerTargetX);
-        } else {
-            ImGui::SameLine();
-        }
+    // --- Top-Right Floating HUD Pill: Viewport Modes (2D/UI/Wire), Camera Switch, Render FX ---
+    const float desiredRightX = viewportMax.x - margin - m_ViewportHudRightWidth;
+    float rightPosX = desiredRightX;
+    float rightPosY = viewportMin.y + margin;
+    if (desiredRightX < lMax.x + 8.0f) {
+        // Wrap gracefully below left pill on narrow viewports so buttons never overlap or clip
+        rightPosX = std::max(viewportMin.x + margin, viewportMax.x - margin - m_ViewportHudRightWidth);
+        rightPosY = lMax.y + 6.0f;
+    }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f)); // Contiguous pill!
-
-        const bool playing = m_SceneState == SceneState::Play;
-        const bool paused = m_SceneState == SceneState::Pause;
-        if (DrawSegmentIconButton("##PlayStop", playing ? "icon_stop.png" : "icon_play.png",
-                                  playing ? "Stop Simulation (F5 / F7)" : "Play Simulation (F5)", playing,
-                                  ImVec2(48, 26), 1,
-                                  playing ? Axle::UIIcons::DrawStopIcon : Axle::UIIcons::DrawPlayIcon)) {
-            if (playing)
-                OnSceneStop();
-            else
-                OnScenePlay();
-        }
-        ImGui::SameLine();
-        if (DrawSegmentIconButton("##PauseResume",
-                                  m_SceneState == SceneState::Edit ? "icon_pause_gray.png" : "icon_pause.png",
-                                  paused ? "Resume Simulation (F6)" : "Pause Simulation (F6)", paused, ImVec2(44, 26),
-                                  0, Axle::UIIcons::DrawPauseIcon, playing || paused)) {
-            if (paused)
-                OnScenePlay();
-            else
-                OnScenePause();
-        }
-        ImGui::SameLine();
-        if (DrawSegmentIconButton("##StepFrame", paused ? "icon_step.png" : "icon_step_gray.png",
-                                  "Step 1 Frame (O) - pause the simulation first", false, ImVec2(44, 26), 2,
-                                  Axle::UIIcons::DrawStepIcon, paused)) {
-            m_StepSingleFrame = true;
-        }
-
-        ImGui::PopStyleVar(); // Restore ItemSpacing
-
-        // --- 3. RIGHT CLUSTER: Viewport Display & Camera Settings ---
-        const float rightClusterWidth = 320.0f;
-        const float rightTargetX = mainViewport->WorkSize.x - rightClusterWidth;
-        if (ImGui::GetCursorPosX() < rightTargetX) {
-            ImGui::SameLine(rightTargetX);
-        } else {
-            ImGui::SameLine();
-        }
-
-        // 2D Button
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-        if (DrawSegmentButton("2D", "Toggle Viewport 2D UI Edit Mode", is2DMode, ImVec2(32.0f, 26.0f), 3)) {
+    ImGui::SetCursorScreenPos(ImVec2(rightPosX, rightPosY));
+    ImDrawListSplitter rightSplitter;
+    Axle::EditorWidgets::BeginFloatingHudPill(rightSplitter, ImVec2(5.0f, 4.0f));
+    {
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
+        if (Axle::EditorWidgets::HudIconButton("##Hud2DMode", "2D", is2DMode,
+                "Toggle Viewport 2D UI Edit Mode", {}, ImVec2(28.0f, rowH))) {
             Set2DViewMode(!is2DMode);
         }
-
         ImGui::SameLine();
-        if (DrawSegmentButton("UI", "Toggle UI Canvas Live Overlay Preview", m_ShowUIOverlay, ImVec2(32.0f, 26.0f), 3)) {
+        if (Axle::EditorWidgets::HudIconButton("##HudUIOverlay", "UI", m_ShowUIOverlay,
+                "Toggle UI Canvas Live Overlay Preview", {}, ImVec2(28.0f, rowH))) {
             m_ShowUIOverlay = !m_ShowUIOverlay;
         }
-
         ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 6.0f);
-        ImGui::Checkbox("Wire", &m_ShowPhysicsDebug);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle Wireframe Physics Debug [F1]");
+        if (Axle::EditorWidgets::HudIconButton("##HudWireDebug", "Wire", m_ShowPhysicsDebug,
+                "Toggle Wireframe Physics Debug [F1]", {}, ImVec2(40.0f, rowH))) {
+            m_ShowPhysicsDebug = !m_ShowPhysicsDebug;
+        }
 
-        ImGui::SameLine();
-        const char* camBtnText = (m_SceneState == SceneState::Play && !m_UseEditorCameraInPlay) ? "GameCam" : "FlyCam";
-        if (ImGui::Button(camBtnText, ImVec2(66.0f, 26.0f))) {
+        ImGui::SameLine(0.0f, 4.0f);
+        Axle::EditorWidgets::ToolbarSeparator(16.0f);
+        ImGui::SameLine(0.0f, 4.0f);
+
+        const bool gameCamActive = (m_SceneState == SceneState::Play && !m_UseEditorCameraInPlay);
+        const char* camLabel = gameCamActive ? (AXLE_ICON_VIDEO " Game") : (AXLE_ICON_CAMERA " Fly");
+        if (Axle::EditorWidgets::HudIconButton("##HudCamSwitch", camLabel, gameCamActive,
+                "Switch between Free-Fly and Gameplay Camera [C / F2]", {}, ImVec2(62.0f, rowH))) {
             m_UseEditorCameraInPlay = !m_UseEditorCameraInPlay;
             if (m_SceneState == SceneState::Play && m_UseEditorCameraInPlay && m_Scene) {
                 auto camEntity = m_Scene->GetPrimaryCameraEntity();
@@ -1984,190 +2002,196 @@ void EditorLayer::RenderToolbar() {
                 }
             }
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Switch between Free-Fly and Gameplay Camera [C / F2]");
 
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(65.0f);
-        ImGui::SliderFloat("##SimSpeed", &m_SimulationSpeed, 0.1f, 2.0f, "%.1fx");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Simulation Speed Multiplier");
-
-        ImGui::SameLine();
-        if (ImGui::Button("Render FX", ImVec2(75.0f, 26.0f)) || (m_PinRenderFXPopup && !ImGui::IsPopupOpen("RenderFXPopup"))) {
+        ImGui::SameLine(0.0f, 4.0f);
+        const bool fxOpen = ImGui::IsPopupOpen("RenderFXPopup");
+        if (Axle::EditorWidgets::HudIconButton("##HudRenderFXBtn",
+                AXLE_ICON_SPARKLES " Render FX " AXLE_ICON_CHEVRON_DOWN,
+                fxOpen || m_PinRenderFXPopup,
+                "Configure Viewport Post-Processing & Lighting FX", {}, ImVec2(106.0f, rowH)) ||
+            (m_PinRenderFXPopup && !fxOpen)) {
             ImGui::OpenPopup("RenderFXPopup");
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Configure Viewport Post-Processing & Lighting FX");
-
-        if (ImGui::BeginPopup("RenderFXPopup")) {
-            auto fxTooltip = [](const char* text) {
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
-            };
-            bool fxChanged = false;
-            bool presetSelected = false;
-            static constexpr const char* kQualityPresetItems[] = { "Low", "Medium", "High", "Ultra", "Custom" };
-            int activePreset = m_QualityPreset;
-            if (ImGui::Combo("Quality Preset##FXQualityPreset", &activePreset, kQualityPresetItems, 5) && activePreset != 4) {
-                RenderFXOverride fx;
-                fx.QualityPreset = activePreset;
-                ApplyRenderFXOverride(fx);
-                fxChanged = true;
-                presetSelected = true;
-            }
-            fxTooltip("Select Low/Medium/High/Ultra render tier; individual overrides switch preset to Custom.");
-            const auto fxPolicy = Axle::RHI::RHIDevice::Get().IsNativeReady()
-                ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
-                : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
-            const auto fxBudget = Axle::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &fxPolicy);
-            ImGui::TextDisabled("Budget: %s", fxBudget.Summary.c_str());
-            ImGui::Separator();
-            ImGui::TextDisabled("Viewport Post-Processing & Lighting (Project-Synced)");
-            ImGui::Separator();
-            fxChanged |= ImGui::Checkbox("Real-Time Shadows", &m_EnableShadows);
-            fxTooltip("Enable directional cascaded and local light shadow map passes.");
-            fxChanged |= ImGui::Checkbox("Skybox & IBL Environment", &m_EnableSkybox);
-            fxTooltip("Enable procedural/HDR skybox rendering and IBL skylight fallback.");
-            fxChanged |= ImGui::Checkbox("Screen-Space Reflections (SSR)", &m_EnableSSR);
-            fxTooltip("Real-time screen-space reflections raymarched in depth space with cubemap fallback (requires MSAA 1x).");
-            fxChanged |= ImGui::Checkbox("Planar Reflections", &m_EnablePlanarReflections);
-            fxTooltip("Mirrored planar reflections with oblique clipping and SSR/Probe/Sky fallback (requires MSAA 1x).");
-            if (m_EnablePlanarReflections) {
-                if (ImGui::SliderFloat("Planar Scale##FXPlanarScale", &m_PlanarReflectionResolutionScale,
-                    Axle::RHI::RHIViewTargets::MinPlanarResolutionScale, Axle::RHI::RHIViewTargets::MaxPlanarResolutionScale, "%.2f")) {
-                    fxChanged = true;
-                }
-                fxTooltip("Offscreen planar mirror resolution scale [0.25..1.0].");
-                if (ImGui::SliderFloat("Planar Strength##FXPlanarStrength", &m_PlanarReflectionStrength, 0.0f, 2.0f, "%.2f")) {
-                    fxChanged = true;
-                }
-                fxTooltip("Global multiplier applied to planar reflection contribution [0..2].");
-                if (ImGui::SliderFloat("Planar Max Roughness##FXPlanarRough", &m_PlanarReflectionMaxRoughness, 0.02f, 1.0f, "%.2f")) {
-                    fxChanged = true;
-                }
-                fxTooltip("Roughness cutoff blending planar reflections toward SSR/Probe/Sky.");
-            }
-            if (ImGui::SliderInt("Probe Max / Frame##FXProbeMax", &m_ReflectionCaptureMaxProbesPerFrame, 1, 8)) {
-                fxChanged = true;
-            }
-            fxTooltip("Maximum number of dynamic reflection probes scheduled per frame [1..8].");
-            if (ImGui::SliderInt("Probe Faces / Frame##FXProbeFaces", &m_ReflectionCaptureMaxFacesPerFrame, 1, 48)) {
-                fxChanged = true;
-            }
-            fxTooltip("Maximum dynamic cubemap faces rendered per frame across active probes [1..48].");
-            if (ImGui::SliderInt("Probe Cache Budget (MB)##FXProbeMB", &m_ReflectionCaptureCacheBudgetMB, 8, 512)) {
-                fxChanged = true;
-            }
-            fxTooltip("VRAM LRU cache budget reserved for dynamic reflection probe captures [8..512 MB].");
-            fxChanged |= ImGui::Checkbox("Ambient Occlusion (GTAO)", &m_EnableGTAO);
-            fxTooltip("Half-resolution ground-truth ambient occlusion with spatial bilateral denoise.");
-            fxChanged |= ImGui::Checkbox("Contact Shadows", &m_EnableContactShadows);
-            fxTooltip("Short-range screen-space raymarched contact shadowing against directional light.");
-            fxChanged |= ImGui::Checkbox("Subsurface Scattering (SSS)", &m_EnableSubsurfaceScattering);
-            fxTooltip("Separable screen-space subsurface diffuse scattering for Opaque/Cutout SSS materials (requires MSAA 1x).");
-            fxChanged |= ImGui::Checkbox("Physically Based Bloom", &m_EnableBloom);
-            fxTooltip("6-level progressive HDR downsample/upsample bloom filter.");
-            bool fogEnabled = IsViewportFogEnabled();
-            if (ImGui::Checkbox("Volumetric Fog", &fogEnabled)) { m_ViewportFogOverride = fogEnabled; fxChanged = true; }
-            fxTooltip("3D froxel injected and temporally filtered volumetric scattering (requires MSAA 1x).");
-            if (m_ViewportFogOverride.has_value() && ImGui::MenuItem("Use Scene Fog Setting")) {
-                m_ViewportFogOverride.reset();
-                fogEnabled = IsViewportFogEnabled();
-                fxChanged = true;
-            }
-            if (fogEnabled) {
-                static constexpr const char* kFogQualityItems[] = { "Low", "Medium", "High", "Ultra" };
-                fxChanged |= ImGui::Combo("Fog Quality", &m_FogQuality, kFogQualityItems, 4);
-                fxTooltip("Froxel grid spatial resolution tier (Low..Ultra).");
-                if (ImGui::SliderFloat("Fog Temporal Weight", &m_FogTemporalWeight, 0.0f, 0.9f, "%.2f")) {
-                    m_FogTemporalWeight = std::clamp(m_FogTemporalWeight, 0.0f, 0.9f);
-                    fxChanged = true;
-                }
-                fxTooltip("Temporal reprojection blend factor [0..0.9] suppressing froxel slicing flicker.");
-            }
-            fxChanged |= ImGui::Checkbox("Tone Mapping", &m_EnableToneMapping);
-            fxTooltip("Applies HDR-to-display tone mapping in PostProcessPass.");
-            static constexpr const char* kToneMapLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
-            fxChanged |= ImGui::Combo("Tone Mapper##FXToneMode", &m_ToneMappingMode, kToneMapLabels, 4);
-            fxTooltip("Selects HDR tone mapping curve.");
-            if (ImGui::SliderFloat("Exposure##FXExposure", &m_Exposure, 0.05f, 16.0f, "%.2f")) {
-                fxChanged = true;
-            }
-            fxTooltip("Manual linear EV multiplier [0.05..16] (superseded when Auto-Exposure is enabled).");
-            fxChanged |= ImGui::Checkbox("Auto-Exposure", &m_EnableAutoExposure);
-            fxTooltip("Histogram-based automatic luminance adaptation.");
-            if (m_EnableAutoExposure) {
-                if (ImGui::SliderFloat("AE Speed##FXAESpeed", &m_AutoExposureSpeed, 0.05f, 32.0f, "%.2f")) fxChanged = true;
-                if (ImGui::SliderFloat("AE Key##FXAEKey", &m_AutoExposureKeyValue, 0.01f, 2.0f, "%.3f")) fxChanged = true;
-            }
-            bool ddgiEnabled = IsViewportDDGIEnabled();
-            if (ImGui::Checkbox("Experimental DDGI", &ddgiEnabled)) { m_ViewportDDGIOverride = ddgiEnabled; fxChanged = true; }
-            fxTooltip("Uses the scene's enabled DDGI probe grid (requires MSAA 1x). This viewport can temporarily override the scene setting.");
-            if (m_ViewportDDGIOverride.has_value() && ImGui::MenuItem("Use Scene DDGI Setting")) {
-                m_ViewportDDGIOverride.reset();
-                fxChanged = true;
-            }
-            fxChanged |= ImGui::Checkbox("FXAA (Single-Sample)", &m_EnableFXAA);
-            fxTooltip("Fast approximate anti-aliasing at MSAA 1x when TAA is disabled.");
-            fxChanged |= ImGui::Checkbox("Temporal Anti-Aliasing (TAA)", &m_EnableTAA);
-            fxTooltip("History-reprojected temporal anti-aliasing with reactive/depth rejection; supersedes FXAA at MSAA 1x.");
-            static constexpr int kMSAASampleCounts[] = { 1, 2, 4, 8 };
-            static constexpr const char* kMSAALabels[] = { "1x (Off)", "2x", "4x", "8x" };
-            int msaaIndex = 0;
-            for (int i = 0; i < 4; ++i) {
-                if (kMSAASampleCounts[i] == m_MSAASamples) msaaIndex = i;
-            }
-            if (ImGui::Combo("MSAA Samples", &msaaIndex, kMSAALabels, 4)) {
-                m_MSAASamples = kMSAASampleCounts[msaaIndex];
-                fxChanged = true;
-            }
-            fxTooltip("Hardware multi-sample anti-aliasing [1x..8x]; values > 1x bypass single-sample screen passes.");
-            ImGui::Separator();
-            if (ImGui::SliderInt("Hi-Z Debug Level (-1=Off)", &m_HiZVisualizationLevel, -1,
-                static_cast<int>(Axle::RHI::RHIViewTargets::MaxHiZLevels) - 1)) {
-                m_HiZVisualizationLevel = std::clamp(m_HiZVisualizationLevel, -1,
-                    static_cast<int>(Axle::RHI::RHIViewTargets::MaxHiZLevels) - 1);
-            }
-            fxTooltip("Inspect conservative min-depth Hi-Z mip level in the viewport (-1 disables debug view).");
-            if (ImGui::Button("Reset Render FX Defaults")) {
-                ResetRenderFXDefaults();
-                fxChanged = true;
-            }
-            fxTooltip("Restore standardized Editor/Runtime Render FX defaults and sync to active ProjectConfig.");
-            if (fxChanged) {
-                if (!presetSelected) {
-                    Axle::SceneRenderSettings candidate{};
-                    Axle::RenderSettingsSync::ApplyToSceneSettings(
-                        BuildEditorProjectRenderSettings(), candidate,
-                        m_ViewportFogOverride, true,
-                        m_ViewportDDGIOverride, IsViewportDDGIEnabled(), std::nullopt);
-                    m_QualityPreset = static_cast<int>(Axle::DetectRenderQualityPreset(candidate));
-                }
-                SyncEditorRenderSettingsToProject();
-            }
-            {
-                const auto policy = Axle::RHI::RHIDevice::Get().IsNativeReady()
-                    ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
-                    : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
-                auto fallbacks = policy.CollectFallbacks(m_LastRenderSettings);
-                for (const auto& extra : m_LastMainViewFallbacks) {
-                    if (std::find(fallbacks.begin(), fallbacks.end(), extra) == fallbacks.end()) {
-                        fallbacks.push_back(extra);
-                    }
-                }
-                if (!fallbacks.empty()) {
-                    ImGui::Separator();
-                    ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f), "Capability / Fallback Diagnostics:");
-                    for (const auto& reason : fallbacks) {
-                        ImGui::TextDisabled("  - %s", reason.c_str());
-                    }
-                }
-            }
-            ImGui::EndPopup();
-        }
-
         ImGui::PopStyleVar();
     }
-    ImGui::End();
-    ImGui::PopStyleColor(); // Pop WindowBg
-    ImGui::PopStyleVar(2);
+    Axle::EditorWidgets::EndFloatingHudPill(rightSplitter, ImVec2(5.0f, 4.0f), 6.0f);
+    const ImVec2 rMin = ImGui::GetItemRectMin();
+    const ImVec2 rMax = ImGui::GetItemRectMax();
+    m_ViewportHudRightRect = ImVec4(rMin.x, rMin.y, rMax.x, rMax.y);
+    m_ViewportHudRightWidth = std::max(180.0f, rMax.x - rMin.x);
+
+    ImGui::PopClipRect();
+
+    RenderFXPopup();
+}
+
+void EditorLayer::RenderFXPopup() {
+    if (!ImGui::BeginPopup("RenderFXPopup")) {
+        return;
+    }
+    auto fxTooltip = [](const char* text) {
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
+    };
+    bool fxChanged = false;
+    bool presetSelected = false;
+    static constexpr const char* kQualityPresetItems[] = { "Low", "Medium", "High", "Ultra", "Custom" };
+    int activePreset = m_QualityPreset;
+    if (ImGui::Combo("Quality Preset##FXQualityPreset", &activePreset, kQualityPresetItems, 5) && activePreset != 4) {
+        RenderFXOverride fx;
+        fx.QualityPreset = activePreset;
+        ApplyRenderFXOverride(fx);
+        fxChanged = true;
+        presetSelected = true;
+    }
+    fxTooltip("Select Low/Medium/High/Ultra render tier; individual overrides switch preset to Custom.");
+    const auto fxPolicy = Axle::RHI::RHIDevice::Get().IsNativeReady()
+        ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
+        : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
+    const auto fxBudget = Axle::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &fxPolicy);
+    ImGui::TextDisabled("Budget: %s", fxBudget.Summary.c_str());
+    ImGui::Separator();
+    ImGui::TextDisabled("Viewport Post-Processing & Lighting (Project-Synced)");
+    ImGui::Separator();
+    fxChanged |= ImGui::Checkbox("Real-Time Shadows", &m_EnableShadows);
+    fxTooltip("Enable directional cascaded and local light shadow map passes.");
+    fxChanged |= ImGui::Checkbox("Skybox & IBL Environment", &m_EnableSkybox);
+    fxTooltip("Enable procedural/HDR skybox rendering and IBL skylight fallback.");
+    fxChanged |= ImGui::Checkbox("Screen-Space Reflections (SSR)", &m_EnableSSR);
+    fxTooltip("Real-time screen-space reflections raymarched in depth space with cubemap fallback (requires MSAA 1x).");
+    fxChanged |= ImGui::Checkbox("Planar Reflections", &m_EnablePlanarReflections);
+    fxTooltip("Mirrored planar reflections with oblique clipping and SSR/Probe/Sky fallback (requires MSAA 1x).");
+    if (m_EnablePlanarReflections) {
+        if (ImGui::SliderFloat("Planar Scale##FXPlanarScale", &m_PlanarReflectionResolutionScale,
+            Axle::RHI::RHIViewTargets::MinPlanarResolutionScale, Axle::RHI::RHIViewTargets::MaxPlanarResolutionScale, "%.2f")) {
+            fxChanged = true;
+        }
+        fxTooltip("Offscreen planar mirror resolution scale [0.25..1.0].");
+        if (ImGui::SliderFloat("Planar Strength##FXPlanarStrength", &m_PlanarReflectionStrength, 0.0f, 2.0f, "%.2f")) {
+            fxChanged = true;
+        }
+        fxTooltip("Global multiplier applied to planar reflection contribution [0..2].");
+        if (ImGui::SliderFloat("Planar Max Roughness##FXPlanarRough", &m_PlanarReflectionMaxRoughness, 0.02f, 1.0f, "%.2f")) {
+            fxChanged = true;
+        }
+        fxTooltip("Roughness cutoff blending planar reflections toward SSR/Probe/Sky.");
+    }
+    if (ImGui::SliderInt("Probe Max / Frame##FXProbeMax", &m_ReflectionCaptureMaxProbesPerFrame, 1, 8)) {
+        fxChanged = true;
+    }
+    fxTooltip("Maximum number of dynamic reflection probes scheduled per frame [1..8].");
+    if (ImGui::SliderInt("Probe Faces / Frame##FXProbeFaces", &m_ReflectionCaptureMaxFacesPerFrame, 1, 48)) {
+        fxChanged = true;
+    }
+    fxTooltip("Maximum dynamic cubemap faces rendered per frame across active probes [1..48].");
+    if (ImGui::SliderInt("Probe Cache Budget (MB)##FXProbeMB", &m_ReflectionCaptureCacheBudgetMB, 8, 512)) {
+        fxChanged = true;
+    }
+    fxTooltip("VRAM LRU cache budget reserved for dynamic reflection probe captures [8..512 MB].");
+    fxChanged |= ImGui::Checkbox("Ambient Occlusion (GTAO)", &m_EnableGTAO);
+    fxTooltip("Half-resolution ground-truth ambient occlusion with spatial bilateral denoise.");
+    fxChanged |= ImGui::Checkbox("Contact Shadows", &m_EnableContactShadows);
+    fxTooltip("Short-range screen-space raymarched contact shadowing against directional light.");
+    fxChanged |= ImGui::Checkbox("Subsurface Scattering (SSS)", &m_EnableSubsurfaceScattering);
+    fxTooltip("Separable screen-space subsurface diffuse scattering for Opaque/Cutout SSS materials (requires MSAA 1x).");
+    fxChanged |= ImGui::Checkbox("Physically Based Bloom", &m_EnableBloom);
+    fxTooltip("6-level progressive HDR downsample/upsample bloom filter.");
+    bool fogEnabled = IsViewportFogEnabled();
+    if (ImGui::Checkbox("Volumetric Fog", &fogEnabled)) { m_ViewportFogOverride = fogEnabled; fxChanged = true; }
+    fxTooltip("3D froxel injected and temporally filtered volumetric scattering (requires MSAA 1x).");
+    if (m_ViewportFogOverride.has_value() && ImGui::MenuItem("Use Scene Fog Setting")) {
+        m_ViewportFogOverride.reset();
+        fogEnabled = IsViewportFogEnabled();
+        fxChanged = true;
+    }
+    if (fogEnabled) {
+        static constexpr const char* kFogQualityItems[] = { "Low", "Medium", "High", "Ultra" };
+        fxChanged |= ImGui::Combo("Fog Quality", &m_FogQuality, kFogQualityItems, 4);
+        fxTooltip("Froxel grid spatial resolution tier (Low..Ultra).");
+        if (ImGui::SliderFloat("Fog Temporal Weight", &m_FogTemporalWeight, 0.0f, 0.9f, "%.2f")) {
+            m_FogTemporalWeight = std::clamp(m_FogTemporalWeight, 0.0f, 0.9f);
+            fxChanged = true;
+        }
+        fxTooltip("Temporal reprojection blend factor [0..0.9] suppressing froxel slicing flicker.");
+    }
+    fxChanged |= ImGui::Checkbox("Tone Mapping", &m_EnableToneMapping);
+    fxTooltip("Applies HDR-to-display tone mapping in PostProcessPass.");
+    static constexpr const char* kToneMapLabels[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
+    fxChanged |= ImGui::Combo("Tone Mapper##FXToneMode", &m_ToneMappingMode, kToneMapLabels, 4);
+    fxTooltip("Selects HDR tone mapping curve.");
+    if (ImGui::SliderFloat("Exposure##FXExposure", &m_Exposure, 0.05f, 16.0f, "%.2f")) {
+        fxChanged = true;
+    }
+    fxTooltip("Manual linear EV multiplier [0.05..16] (superseded when Auto-Exposure is enabled).");
+    fxChanged |= ImGui::Checkbox("Auto-Exposure", &m_EnableAutoExposure);
+    fxTooltip("Histogram-based automatic luminance adaptation.");
+    if (m_EnableAutoExposure) {
+        if (ImGui::SliderFloat("AE Speed##FXAESpeed", &m_AutoExposureSpeed, 0.05f, 32.0f, "%.2f")) fxChanged = true;
+        if (ImGui::SliderFloat("AE Key##FXAEKey", &m_AutoExposureKeyValue, 0.01f, 2.0f, "%.3f")) fxChanged = true;
+    }
+    bool ddgiEnabled = IsViewportDDGIEnabled();
+    if (ImGui::Checkbox("Experimental DDGI", &ddgiEnabled)) { m_ViewportDDGIOverride = ddgiEnabled; fxChanged = true; }
+    fxTooltip("Uses the scene's enabled DDGI probe grid (requires MSAA 1x). This viewport can temporarily override the scene setting.");
+    if (m_ViewportDDGIOverride.has_value() && ImGui::MenuItem("Use Scene DDGI Setting")) {
+        m_ViewportDDGIOverride.reset();
+        fxChanged = true;
+    }
+    fxChanged |= ImGui::Checkbox("FXAA (Single-Sample)", &m_EnableFXAA);
+    fxTooltip("Fast approximate anti-aliasing at MSAA 1x when TAA is disabled.");
+    fxChanged |= ImGui::Checkbox("Temporal Anti-Aliasing (TAA)", &m_EnableTAA);
+    fxTooltip("History-reprojected temporal anti-aliasing with reactive/depth rejection; supersedes FXAA at MSAA 1x.");
+    static constexpr int kMSAASampleCounts[] = { 1, 2, 4, 8 };
+    static constexpr const char* kMSAALabels[] = { "1x (Off)", "2x", "4x", "8x" };
+    int msaaIndex = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (kMSAASampleCounts[i] == m_MSAASamples) msaaIndex = i;
+    }
+    if (ImGui::Combo("MSAA Samples", &msaaIndex, kMSAALabels, 4)) {
+        m_MSAASamples = kMSAASampleCounts[msaaIndex];
+        fxChanged = true;
+    }
+    fxTooltip("Hardware multi-sample anti-aliasing [1x..8x]; values > 1x bypass single-sample screen passes.");
+    ImGui::Separator();
+    if (ImGui::SliderInt("Hi-Z Debug Level (-1=Off)", &m_HiZVisualizationLevel, -1,
+        static_cast<int>(Axle::RHI::RHIViewTargets::MaxHiZLevels) - 1)) {
+        m_HiZVisualizationLevel = std::clamp(m_HiZVisualizationLevel, -1,
+            static_cast<int>(Axle::RHI::RHIViewTargets::MaxHiZLevels) - 1);
+    }
+    fxTooltip("Inspect conservative min-depth Hi-Z mip level in the viewport (-1 disables debug view).");
+    if (ImGui::Button("Reset Render FX Defaults")) {
+        ResetRenderFXDefaults();
+        fxChanged = true;
+    }
+    fxTooltip("Restore standardized Editor/Runtime Render FX defaults and sync to active ProjectConfig.");
+    if (fxChanged) {
+        if (!presetSelected) {
+            Axle::SceneRenderSettings candidate{};
+            Axle::RenderSettingsSync::ApplyToSceneSettings(
+                BuildEditorProjectRenderSettings(), candidate,
+                m_ViewportFogOverride, true,
+                m_ViewportDDGIOverride, IsViewportDDGIEnabled(), std::nullopt);
+            m_QualityPreset = static_cast<int>(Axle::DetectRenderQualityPreset(candidate));
+        }
+        SyncEditorRenderSettingsToProject();
+    }
+    {
+        const auto policy = Axle::RHI::RHIDevice::Get().IsNativeReady()
+            ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
+            : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
+        auto fallbacks = policy.CollectFallbacks(m_LastRenderSettings);
+        for (const auto& extra : m_LastMainViewFallbacks) {
+            if (std::find(fallbacks.begin(), fallbacks.end(), extra) == fallbacks.end()) {
+                fallbacks.push_back(extra);
+            }
+        }
+        if (!fallbacks.empty()) {
+            ImGui::Separator();
+            ImGui::TextColored(Axle::EditorTheme::WarningAmber, "Capability / Fallback Diagnostics:");
+            for (const auto& reason : fallbacks) {
+                ImGui::TextDisabled("  - %s", reason.c_str());
+            }
+        }
+    }
+    ImGui::EndPopup();
 }
 
 void EditorLayer::OnImGuiRender() {
@@ -2432,6 +2456,30 @@ void EditorLayer::OnImGuiRender() {
             }
             ImGui::EndMenu();
         }
+
+        // Right-aligned Project & Graphics API pill inside Menu Bar
+        const char* rhiShort = "OpenGL 4.5";
+        ImVec4 rhiBadgeCol = Axle::EditorTheme::CatShader;
+        if (m_RHIViewport && m_RHIViewport->IsValid()) {
+            if (Axle::RHI::RHIDevice::Get().IsNativeReady() && Axle::RHI::RHIDevice::Get().GetBackend() == Axle::RHI::RHIType::Vulkan) {
+                rhiShort = "Vulkan 1.3";
+                rhiBadgeCol = Axle::EditorTheme::CatMaterial;
+            } else {
+                rhiShort = "Direct3D 12";
+                rhiBadgeCol = Axle::EditorTheme::AccentBlue;
+            }
+        }
+        std::string projName = m_CurrentProjectPath.empty() ? "Sandbox" : Axle::PathToUtf8(m_CurrentProjectPath.stem());
+        const float badgeEstimate = ImGui::CalcTextSize(projName.c_str()).x + ImGui::CalcTextSize(rhiShort).x + 42.0f;
+        const float menuRightEdge = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - 10.0f;
+        if (ImGui::GetCursorScreenPos().x + badgeEstimate < menuRightEdge) {
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetWindowWidth() - badgeEstimate - 10.0f);
+            ImGui::TextColored(Axle::EditorTheme::TextMuted, "%s", projName.c_str());
+            ImGui::SameLine(0.0f, 6.0f);
+            Axle::EditorWidgets::CategoryBadge(rhiShort, rhiBadgeCol, false);
+        }
+
         ImGui::EndMainMenuBar();
     }
 
@@ -2493,12 +2541,22 @@ void EditorLayer::OnImGuiRender() {
     }
     ImGui::End(); // End AxleEngineDockSpace
 
-    // 3. Render 3D Viewport Window (Unity Scene View)
+    // 3. Render 3D Viewport Window (UE5 Scene View)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("Scene");
 
+    const ImVec2 mousePosNow = ImGui::GetMousePos();
+    auto pointInHudRect = [&](const ImVec4& rect) {
+        return rect.z > rect.x && rect.w > rect.y &&
+               mousePosNow.x >= rect.x && mousePosNow.x <= rect.z &&
+               mousePosNow.y >= rect.y && mousePosNow.y <= rect.w;
+    };
+    const bool overViewportHud = pointInHudRect(m_ViewportHudLeftRect) ||
+                                 pointInHudRect(m_ViewportHudRightRect) ||
+                                 ImGui::IsPopupOpen("RenderFXPopup");
+
     m_ViewportFocused = ImGui::IsWindowFocused();
-    m_ViewportHovered = ImGui::IsWindowHovered();
+    m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
     Axle::Input::SetViewportHovered(m_ViewportHovered);
 
     // 2D Viewport scroll zoom
@@ -3381,6 +3439,9 @@ void EditorLayer::OnImGuiRender() {
         m_Scene->OnImGuiRender();
     }
 
+    // UE5 Viewport Floating HUD Pills (Tools, Snap, Modes, Camera, Render FX)
+    RenderViewportFloatingHud(viewportMin, viewportMax);
+
     ImGui::End();
     ImGui::PopStyleVar();
 
@@ -3532,27 +3593,25 @@ void EditorLayer::RenderStatusBar() {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 3.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.12f, 0.12f, 1.0f)); // #1F1F1F
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, Axle::EditorTheme::BgVoid);
 
     if (ImGui::Begin("##UnityStatusBar", nullptr, statusFlags)) {
-        // Top border line
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddLine(statusBarPos, ImVec2(statusBarPos.x + statusBarSize.x, statusBarPos.y), IM_COL32(28, 28, 28, 255));
+        dl->AddLine(statusBarPos, ImVec2(statusBarPos.x + statusBarSize.x, statusBarPos.y),
+                    Axle::EditorTheme::ToU32(Axle::EditorTheme::BorderSubtle));
 
-        // Left: Notification / Engine Status
         if (m_CompileNotificationTimer > 0.0f) {
-            ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "[OK] %s", m_CompileNotificationMessage.c_str());
+            ImGui::TextColored(Axle::EditorTheme::PlayGreen, AXLE_ICON_CIRCLE_CHECK " %s", m_CompileNotificationMessage.c_str());
         } else if (m_SceneState == SceneState::Play) {
-            ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "[Play Mode Active] Drive with WASD/Arrows (Space: Handbrake, C: Toggle Camera)");
+            ImGui::TextColored(Axle::EditorTheme::PlayGreen, AXLE_ICON_PLAY " Play Mode Active  ·  WASD/Arrows move, Space brake, C switch camera");
         } else if (m_SceneState == SceneState::Pause) {
-            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.15f, 1.0f), "[Paused] Physics simulation frozen. Hold RMB+WASD or drag transform gizmos");
+            ImGui::TextColored(Axle::EditorTheme::PauseAmber, AXLE_ICON_PAUSE " Simulation Paused  ·  Hold RMB+WASD or drag gizmos");
         } else {
-            ImGui::TextColored(ImVec4(0.60f, 0.60f, 0.60f, 1.0f), "Ready");
+            ImGui::TextColored(Axle::EditorTheme::TextSecondary, AXLE_ICON_CIRCLE_CHECK " Ready");
         }
 
-        // Right side info: FPS, RHI Backend, Scene Path
-        float fps = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f;
-        float ms = m_LastDeltaTime * 1000.0f;
+        const float fps = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f;
+        const float ms = m_LastDeltaTime * 1000.0f;
         const char* rhiName = "OpenGL 4.5";
         if (m_RHIViewport && m_RHIViewport->IsValid()) {
             if (Axle::RHI::RHIDevice::Get().IsNativeReady() && Axle::RHI::RHIDevice::Get().GetBackend() == Axle::RHI::RHIType::Vulkan) {
@@ -3562,15 +3621,15 @@ void EditorLayer::RenderStatusBar() {
             }
         }
 
-        std::string sceneName = m_CurrentScenePath.empty() ? "Untitled Scene" : Axle::PathToUtf8(m_CurrentScenePath.filename());
-        std::string rightText = std::string(rhiName) + " | " + std::to_string(static_cast<int>(fps)) + " FPS (" +
-                                std::to_string(static_cast<int>(ms)) + " ms) | " + sceneName;
+        const std::string sceneName = m_CurrentScenePath.empty() ? "Untitled Scene" : Axle::PathToUtf8(m_CurrentScenePath.filename());
+        const std::string rightText = std::string(rhiName) + "  |  " + std::to_string(static_cast<int>(fps)) + " FPS (" +
+                                      std::to_string(static_cast<int>(ms)) + " ms)  |  " + sceneName;
 
-        float textWidth = ImGui::CalcTextSize(rightText.c_str()).x;
-        float rightX = statusBarSize.x - textWidth - 14.0f;
+        const float textWidth = ImGui::CalcTextSize(rightText.c_str()).x;
+        const float rightX = statusBarSize.x - textWidth - 14.0f;
         if (rightX > ImGui::GetCursorPosX()) {
             ImGui::SameLine(rightX);
-            ImGui::TextColored(ImVec4(0.50f, 0.50f, 0.50f, 1.0f), "%s", rightText.c_str());
+            ImGui::TextColored(Axle::EditorTheme::TextMuted, "%s", rightText.c_str());
         }
     }
     ImGui::End();

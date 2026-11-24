@@ -81,6 +81,7 @@ namespace Axle {
         void StopAudioPreview();
 
         Entity CreatePrimitive(int primitiveType, const glm::vec3& position = glm::vec3(0.0f, 2.0f, 0.0f), bool isDynamic = false);
+        void DrawCreateMenu();
 
         static void DrawVec3Control(const std::string& label, glm::vec3& values, float resetValue = 0.0f, float columnWidth = 100.0f, float speed = 0.1f);
         static bool SaveMaterialAsset(const std::filesystem::path& path, const MaterialComponent& mat);
@@ -93,7 +94,6 @@ namespace Axle {
         void DrawAddComponentPopup(Entity entity);
         void DrawAssetProperties(const std::filesystem::path& path);
         void DrawMaterialAssetProperties(const std::filesystem::path& path);
-        void DrawCreateMenu();
         void DrawUINodeTree(UINode* node, UICanvasComponent& uic);
         void DrawUINodeProperties(UINode* node, UICanvasComponent& uic);
 

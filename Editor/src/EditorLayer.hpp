@@ -129,6 +129,8 @@ public:
 private:
     void ResetSimulation();
     void RenderToolbar();
+    void RenderViewportFloatingHud(const ImVec2& viewportMin, const ImVec2& viewportMax);
+    void RenderFXPopup();
     bool IsViewportFogEnabled() const;
     bool IsViewportDDGIEnabled() const;
     void RenderStatusBar();
@@ -142,6 +144,9 @@ private:
     std::unique_ptr<Axle::PhysicsScene> m_EditorPhysicsScene;
     Axle::PhysicsDrawSettings m_PhysicsDrawSettings;
     bool m_ShowPhysicsDebug = false;
+    ImVec4 m_ViewportHudLeftRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    ImVec4 m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    float m_ViewportHudRightWidth = 270.0f;
     // Advanced Post-Processing & Lighting Features (Group 1)
     bool m_EnableShadows = true;
     bool m_EnableSkybox = true;

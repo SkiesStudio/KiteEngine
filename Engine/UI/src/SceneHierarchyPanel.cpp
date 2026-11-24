@@ -301,6 +301,7 @@ namespace Axle {
     }
 
     void SceneHierarchyPanel::DrawCreateMenu() {
+        if (!m_Scene) return;
         bool hasSelected = m_SelectedEntity && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity);
 
         if (ImGui::MenuItem("Create Empty")) {
