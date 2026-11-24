@@ -626,7 +626,7 @@ namespace Axle {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.48f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.68f, 0.58f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.11f, 0.44f, 0.38f, 1.0f));
-            if (ImGui::Button("Open in Material Graph Studio", ImVec2(availW, 28.0f))) {
+            if (ImGui::Button(AXLE_ICON_PALETTE "  Open in Material Studio Tab", ImVec2(availW, 28.0f))) {
                 if (m_OnOpenMaterialGraphCallback) {
                     m_OnOpenMaterialGraphCallback(path);
                 }
@@ -735,6 +735,17 @@ namespace Axle {
             }
         }
         ImGui::PopStyleColor(3);
+
+        if (m_OnOpenFlatMaterialInStudioCallback) {
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.48f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.68f, 0.58f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.11f, 0.44f, 0.38f, 1.0f));
+            if (ImGui::Button(AXLE_ICON_PALETTE "  Open in Material Studio Tab (Convert to Graph)", ImVec2(availW, 26.0f))) {
+                m_OnOpenFlatMaterialInStudioCallback(path, &m_ActiveMaterialAsset);
+            }
+            ImGui::PopStyleColor(3);
+        }
 
         if (m_SelectedEntity && m_Scene && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity)) {
             ImGui::Spacing();

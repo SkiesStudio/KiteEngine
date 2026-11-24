@@ -128,7 +128,8 @@ public:
 
 private:
     void ResetSimulation();
-    void RenderToolbar();
+    void RenderToolbar(float yPos);
+    void RenderWorkspaceTabBar(float yPos, float height);
     void RenderViewportFloatingHud(const ImVec2& viewportMin, const ImVec2& viewportMax);
     void RenderFXPopup();
     bool IsViewportFogEnabled() const;
@@ -278,7 +279,27 @@ private:
     Axle::UIPalettePanel m_UIPalettePanel;
     Axle::UICanvasDesignerPanel m_UICanvasDesignerPanel;
     Axle::HLSLStudioPanel m_HLSLStudioPanel;
-    Axle::MaterialGraphStudioPanel m_MaterialGraphStudioPanel;
+public:
+    enum class WorkspaceTabKind : uint8_t {
+        Scene = 0,
+        MaterialGraph,
+        VFX,
+        Animation
+    };
+private:
+    struct WorkspaceTab {
+        uint64_t TabID = 0;
+        WorkspaceTabKind Kind = WorkspaceTabKind::MaterialGraph;
+        std::unique_ptr<Axle::MaterialGraphStudioPanel> MaterialPanel;
+        // Extension slots for future full-workspace Studio tabs:
+        // std::unique_ptr<Axle::VFXStudioPanel> VFXPanel;
+        // std::unique_ptr<Axle::AnimationStudioPanel> AnimationPanel;
+    };
+    std::vector<WorkspaceTab> m_WorkspaceTabs;
+    uint64_t m_NextWorkspaceTabID = 1;
+    uint64_t m_ActiveWorkspaceTabID = 0; // 0 = Scene Level Workspace
+    uint64_t m_LastActiveStudioTabID = 0;
+    Axle::ImGuiLayer* m_ImGuiLayer = nullptr;
     Axle::PluginsPanel m_PluginsPanel;
 
     // Panel Visibility Flags
@@ -289,7 +310,6 @@ private:
     bool m_ShowAssemblyEditor = false;
     bool m_ShowVFXEditor = false;
     bool m_ShowHLSLStudio = false;
-    bool m_ShowMaterialGraphStudio = false;
     bool m_ShowUIPalette = true;
     bool m_ShowUICanvasDesigner = false;
     bool m_ShowPluginsPanel = false;
@@ -303,7 +323,7 @@ public:
     const Axle::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }
     void SetExpectedPluginSnapshot(Axle::PluginRestartSnapshot snapshot) { m_ExpectedPluginSnapshot = std::move(snapshot); }
     bool OpenMaterialGraphAssetForCapture(const std::filesystem::path& path);
-    Axle::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel() { return m_MaterialGraphStudioPanel; }
+    Axle::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel();
 private:
     bool CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document = {});
     std::vector<Axle::GuardedDocument> CollectDocuments();
@@ -319,6 +339,31 @@ private:
     void OpenShaderDocument(const std::filesystem::path& path);
     void OpenVFXDocument(const std::filesystem::path& path);
     void OpenMaterialGraphDocument(const std::filesystem::path& path);
+    bool OpenMaterialGraphResolved(const std::filesystem::path& resolvedPath);
+    void OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Axle::MaterialComponent* component = nullptr);
+
+    WorkspaceTab* FindWorkspaceTab(uint64_t tabID);
+    const WorkspaceTab* FindWorkspaceTab(uint64_t tabID) const;
+    WorkspaceTab* FindWorkspaceTabByPath(WorkspaceTabKind kind, const std::filesystem::path& path);
+    bool IsStudioWorkspaceActive() const { return FindWorkspaceTab(m_ActiveWorkspaceTabID) != nullptr; }
+
+    WorkspaceTab& CreateMaterialGraphTab(bool activate = true);
+    WorkspaceTab& AcquireTargetMaterialGraphTab();
+    void ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind);
+    void CloseWorkspaceTab(uint64_t tabID);
+    void RequestCloseWorkspaceTab(uint64_t tabID);
+
+    std::optional<std::filesystem::path> GetWorkspaceTabPath(const WorkspaceTab& tab) const;
+    std::string GetWorkspaceTabTitle(const WorkspaceTab& tab) const;
+    bool IsWorkspaceTabDirty(const WorkspaceTab& tab) const;
+    bool SaveWorkspaceTab(WorkspaceTab& tab, std::string& err);
+    bool DiscardWorkspaceTab(WorkspaceTab& tab, std::string& err);
+    void RelocateCleanWorkspaceTab(WorkspaceTab& tab, const std::filesystem::path& newPath);
+    void RenderActiveWorkspaceTab(WorkspaceTab& tab, const ImVec2& pos, const ImVec2& size);
+    void TickBackgroundWorkspaceTab(WorkspaceTab& tab);
+    void PropagateSceneContextToWorkspaceTabs();
+    void PropagateRenderSettingsToWorkspaceTabs(const Axle::SceneRenderSettings& settings);
+    void ShutdownWorkspaceTabs();
     bool WorkFrozen() const;
     Axle::PhysicsScene* EditorPhysics() const { return m_SceneState == SceneState::Edit ? m_PhysicsScene.get() : m_EditorPhysicsScene.get(); }
     std::unique_ptr<Axle::PluginProjectSession> m_PluginSession;

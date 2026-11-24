@@ -551,6 +551,23 @@ namespace {
         m_Canvas.FocusNode(1, 1.0f);
     }
 
+    void MaterialGraphStudioPanel::FinalizeDocumentLoad(const std::string& statusBanner) {
+        m_Canvas.SetSelection({});
+        m_HasValidationRun = false;
+        m_LastValidatedRevision = UINT64_MAX;
+        m_PreviewSceneDirty = true;
+        m_StatusBanner = statusBanner;
+        m_StatusIsError = false;
+        RebuildCatalog();
+        RefreshValidationIfNeeded();
+        if (!m_Session.Document().Nodes.empty()) {
+            m_Canvas.FrameAll(BuildCanvasModel());
+        }
+        if (m_IsOpen && m_AutoCompile) {
+            RequestAsyncCompile(true);
+        }
+    }
+
     bool MaterialGraphStudioPanel::OpenDocument(const std::filesystem::path& path, std::string* outError) {
         CancelAsyncAndResetPreview(true);
         MaterialGraphDiagnostic diag;
@@ -562,20 +579,24 @@ namespace {
             if (outError) *outError = m_StatusBanner;
             return false;
         }
-        m_Canvas.SetSelection({});
-        m_HasValidationRun = false;
-        m_LastValidatedRevision = UINT64_MAX;
-        m_PreviewSceneDirty = true;
-        m_StatusBanner = "Opened " + PathToUtf8(path.filename());
-        m_StatusIsError = false;
-        RebuildCatalog();
-        RefreshValidationIfNeeded();
-        if (!m_Session.Document().Nodes.empty()) {
-            m_Canvas.FrameAll(BuildCanvasModel());
+        FinalizeDocumentLoad("Opened " + PathToUtf8(path.filename()));
+        return true;
+    }
+
+    bool MaterialGraphStudioPanel::OpenSeededDocument(MaterialGraphDocument document, const std::string& statusMessage) {
+        CancelAsyncAndResetPreview(true);
+        MaterialGraphDiagnostic diag;
+        const std::string docName = document.Name;
+        if (!m_Session.LoadDocument(std::move(document), std::nullopt, &diag)) {
+            m_StatusBanner = diag.Code + ": " + diag.Message;
+            m_StatusIsError = true;
+            m_Diagnostics = {{"Error", ClassifyStage(diag), m_Session.WorkingRevision(),
+                              diag.Code, diag.Message, diag.NodeID, diag.Field}};
+            return false;
         }
-        if (m_IsOpen && m_AutoCompile) {
-            RequestAsyncCompile(true);
-        }
+        FinalizeDocumentLoad(statusMessage.empty()
+            ? ("Opened Material Graph copy: " + docName)
+            : statusMessage);
         return true;
     }
 
@@ -1097,21 +1118,25 @@ namespace {
         return cb;
     }
 
+    void MaterialGraphStudioPanel::TriggerSaveOrSaveAs() {
+        if (m_Session.FilePath()) {
+            SaveDocument();
+            return;
+        }
+        const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
+        std::string chosen = FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+        if (!chosen.empty()) {
+            SaveDocumentAs(PathFromUtf8(chosen));
+        } else {
+            CopyBufferSafe(m_SavePathBuf, sizeof(m_SavePathBuf),
+                           PathToUtf8(FileSystem::GetAssetDirectory() / (m_Session.Document().Name + ".axleasset")));
+            m_OpenSaveAsPopup = true;
+        }
+    }
+
     void MaterialGraphStudioPanel::RenderToolbar() {
         if (ImGui::Button(AXLE_ICON_SAVE " Save")) {
-            if (m_Session.FilePath()) {
-                SaveDocument();
-            } else {
-                const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                std::string chosen = FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
-                if (!chosen.empty()) {
-                    SaveDocumentAs(PathFromUtf8(chosen));
-                } else {
-                    CopyBufferSafe(m_SavePathBuf, sizeof(m_SavePathBuf),
-                                   PathToUtf8(FileSystem::GetAssetDirectory() / (m_Session.Document().Name + ".axleasset")));
-                    m_OpenSaveAsPopup = true;
-                }
-            }
+            TriggerSaveOrSaveAs();
         }
         ImGui::SameLine();
         if (ImGui::Button(AXLE_ICON_SAVE_ALL " Save As")) {
@@ -1342,7 +1367,8 @@ namespace {
 
     void MaterialGraphStudioPanel::RenderCanvasAndDiagnostics() {
         const float diagHeight = 112.0f;
-        if (!ImGui::BeginChild("##MGCenterPane", ImVec2(-290.0f, 0.0f), ImGuiChildFlags_None)) {
+        const float rightReserved = 290.0f + ImGui::GetStyle().ItemSpacing.x;
+        if (!ImGui::BeginChild("##MGCenterPane", ImVec2(-rightReserved, 0.0f), ImGuiChildFlags_None)) {
             ImGui::EndChild();
             return;
         }
@@ -2503,6 +2529,42 @@ namespace {
         ImGui::PopStyleColor();
     }
 
+    void MaterialGraphStudioPanel::TickBackground() {
+        if (!m_IsOpen) {
+            return;
+        }
+        PollAsyncCompile();
+        RefreshValidationIfNeeded();
+    }
+
+    void MaterialGraphStudioPanel::RenderWorkspaceContents() {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (!io.WantTextInput && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
+            if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z)) {
+                if (m_Session.Undo()) {
+                    m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
+                    RebuildCatalog();
+                }
+            } else if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z)))) {
+                if (m_Session.Redo()) {
+                    m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
+                    RebuildCatalog();
+                }
+            } else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
+                TriggerSaveOrSaveAs();
+            }
+        }
+
+        RenderToolbar();
+        ImGui::Separator();
+        RenderBlackboardAndPalette();
+        ImGui::SameLine();
+        RenderCanvasAndDiagnostics();
+        ImGui::SameLine();
+        RenderInspector();
+        RefreshValidationIfNeeded();
+    }
+
     void MaterialGraphStudioPanel::OnImGuiRender(bool* p_open) {
         if (p_open && !*p_open) {
             if (m_IsOpen) {
@@ -2515,8 +2577,7 @@ namespace {
             return;
         }
         m_IsOpen = true;
-        PollAsyncCompile();
-        RefreshValidationIfNeeded();
+        TickBackground();
 
         std::string title = "Material Graph Studio - " + m_Session.Document().Name;
         if (m_Session.IsDirty()) title += "*";
@@ -2524,31 +2585,7 @@ namespace {
 
         ImGui::SetNextWindowSize(ImVec2(1280.0f, 760.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin(title.c_str(), p_open)) {
-            const ImGuiIO& io = ImGui::GetIO();
-            if (!io.WantTextInput && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) {
-                if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z)) {
-                    if (m_Session.Undo()) {
-                        m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
-                        RebuildCatalog();
-                    }
-                } else if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z)))) {
-                    if (m_Session.Redo()) {
-                        m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
-                        RebuildCatalog();
-                    }
-                } else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
-                    if (m_Session.FilePath()) SaveDocument();
-                }
-            }
-
-            RenderToolbar();
-            ImGui::Separator();
-            RenderBlackboardAndPalette();
-            ImGui::SameLine();
-            RenderCanvasAndDiagnostics();
-            ImGui::SameLine();
-            RenderInspector();
-            RefreshValidationIfNeeded();
+            RenderWorkspaceContents();
         }
         ImGui::End();
 
@@ -2559,6 +2596,43 @@ namespace {
             m_PendingJobID = 0;
             m_PendingCompileRevision = 0;
         }
+    }
+
+    void MaterialGraphStudioPanel::RenderWorkspaceView(const ImVec2& pos, const ImVec2& size, std::string_view windowID) {
+        m_IsOpen = true;
+        TickBackground();
+
+        std::string title = "##MaterialGraphWorkspace";
+        if (!windowID.empty()) {
+            title.push_back('_');
+            title.append(windowID);
+        }
+
+        ImGui::SetNextWindowPos(pos);
+        ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, size.x), std::max(1.0f, size.y)));
+        if (const ImGuiViewport* mainVp = ImGui::GetMainViewport()) {
+            ImGui::SetNextWindowViewport(mainVp->ID);
+        }
+
+        const ImGuiWindowFlags flags =
+            ImGuiWindowFlags_NoDocking |
+            ImGuiWindowFlags_NoTitleBar |
+            ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoBringToFrontOnFocus |
+            ImGuiWindowFlags_NoSavedSettings;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, EditorTheme::BgVoid);
+        if (ImGui::Begin(title.c_str(), nullptr, flags)) {
+            RenderWorkspaceContents();
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(3);
     }
 
 }

@@ -156,17 +156,10 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetRootPath(Axle::FileSystem::GetAssetDirectory());
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
     auto* imguiLayer = dynamic_cast<Axle::ImGuiLayer*>(Axle::Application::Get().GetUIContext());
+    m_ImGuiLayer = imguiLayer;
     m_AssetPreviewPanel.InitRHI(imguiLayer);
     m_AssemblyEditorPanel.InitRHI(imguiLayer);
     m_VFXEditorPanel.InitRHI(imguiLayer);
-    m_MaterialGraphStudioPanel.InitRHI(imguiLayer);
-    m_MaterialGraphStudioPanel.SetSceneContext(m_Scene.get(), &m_SerializerContext);
-    m_MaterialGraphStudioPanel.SetOnPublishedCallback([this](const std::filesystem::path&) {
-        m_ContentBrowserPanel.RefreshThumbnails();
-        if (!m_AssetPreviewPanel.GetCurrentAsset().empty()) {
-            m_AssetPreviewPanel.SetAsset(m_AssetPreviewPanel.GetCurrentAsset());
-        }
-    });
     m_SceneHierarchyPanel.SetImGuiLayer(imguiLayer);
     m_ContentBrowserPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     m_ContentBrowserPanel.SetImGuiLayer(imguiLayer);
@@ -187,6 +180,9 @@ void EditorLayer::OnAttach() {
     });
     m_ContentBrowserPanel.SetOpenMaterialGraphCallback([this](const std::filesystem::path& path) {
         OpenMaterialGraphDocument(path);
+    });
+    m_ContentBrowserPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path) {
+        OpenFlatMaterialInStudioTab(path, nullptr);
     });
 
     // Setup Serializer Context for meshes & scripts
@@ -325,6 +321,9 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetOpenMaterialGraphCallback([this](const std::filesystem::path& path) {
         OpenMaterialGraphDocument(path);
     });
+    m_SceneHierarchyPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path, const Axle::MaterialComponent* component) {
+        OpenFlatMaterialInStudioTab(path, component);
+    });
 
     // Register Plugin Component Drawers (Dispatched via PluginSession / EditorServices)
     m_SceneHierarchyPanel.SetCustomComponentDrawer([this](Axle::Entity entity) {
@@ -433,8 +432,8 @@ void EditorLayer::OnDetach() {
     m_AssemblyEditorPanel.ShutdownPreview();
     m_VFXEditorPanel.SetSceneContext(nullptr);
     m_VFXEditorPanel.ShutdownRHI();
-    m_MaterialGraphStudioPanel.SetSceneContext(nullptr, nullptr);
-    m_MaterialGraphStudioPanel.Shutdown();
+    ShutdownWorkspaceTabs();
+    m_ImGuiLayer = nullptr;
 
     AXLE_INFO("EditorLayer::OnDetach -> [4/14] Clear and reset scenes");
     if (m_Scene) {
@@ -826,7 +825,7 @@ void EditorLayer::NewScene() {
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
     m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
-    m_MaterialGraphStudioPanel.SetSceneContext(m_Scene.get(), &m_SerializerContext);
+    PropagateSceneContextToWorkspaceTabs();
     m_CompileNotificationMessage = "Created new empty scene";
     m_SceneSavedData = SerializeEditorScene();
     m_CompileNotificationTimer = 3.5f;
@@ -895,7 +894,7 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
         m_UIPalettePanel.SetContext(m_Scene.get());
         m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
         m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
-        m_MaterialGraphStudioPanel.SetSceneContext(m_Scene.get(), &m_SerializerContext);
+        PropagateSceneContextToWorkspaceTabs();
 
         m_CompileNotificationMessage = "Loaded scene: " + Axle::PathToUtf8(targetPath.filename());
         m_CompileNotificationTimer = 3.5f;
@@ -1352,6 +1351,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     }
 
     // File Shortcut Hotkeys (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+N, Ctrl+B)
+    const bool materialWorkspaceActive = IsStudioWorkspaceActive();
     if (isCtrlDown && !ImGui::GetIO().WantTextInput) {
         if (Axle::Input::IsKeyPressed(Axle::KeyCode::B)) {
             if (!m_BKeyWasPressed) {
@@ -1362,38 +1362,44 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             m_BKeyWasPressed = false;
         }
 
-        if (Axle::Input::IsKeyPressed(Axle::KeyCode::S)) {
-            if (!m_SKeyWasPressed) {
-                if (isShiftDown) {
-                    SaveSceneAs();
-                } else {
-                    SaveScene();
+        if (!materialWorkspaceActive) {
+            if (Axle::Input::IsKeyPressed(Axle::KeyCode::S)) {
+                if (!m_SKeyWasPressed) {
+                    if (isShiftDown) {
+                        SaveSceneAs();
+                    } else {
+                        SaveScene();
+                    }
+                    m_SKeyWasPressed = true;
                 }
-                m_SKeyWasPressed = true;
+            } else {
+                m_SKeyWasPressed = false;
+            }
+
+            if (Axle::Input::IsKeyPressed(Axle::KeyCode::N)) {
+                if (!m_NKeyWasPressed) {
+                    NewScene();
+                    m_NKeyWasPressed = true;
+                }
+            } else {
+                m_NKeyWasPressed = false;
+            }
+
+            if (Axle::Input::IsKeyPressed(Axle::KeyCode::O)) {
+                if (!m_CtrlOKeyWasPressed) {
+                    if (isShiftDown) {
+                        OpenProject();
+                    } else {
+                        OpenScene();
+                    }
+                    m_CtrlOKeyWasPressed = true;
+                }
+            } else {
+                m_CtrlOKeyWasPressed = false;
             }
         } else {
             m_SKeyWasPressed = false;
-        }
-
-        if (Axle::Input::IsKeyPressed(Axle::KeyCode::N)) {
-            if (!m_NKeyWasPressed) {
-                NewScene();
-                m_NKeyWasPressed = true;
-            }
-        } else {
             m_NKeyWasPressed = false;
-        }
-
-        if (Axle::Input::IsKeyPressed(Axle::KeyCode::O)) {
-            if (!m_CtrlOKeyWasPressed) {
-                if (isShiftDown) {
-                    OpenProject();
-                } else {
-                    OpenScene();
-                }
-                m_CtrlOKeyWasPressed = true;
-            }
-        } else {
             m_CtrlOKeyWasPressed = false;
         }
     }
@@ -1402,7 +1408,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         if (!m_RKeyWasPressed) {
             if (isCtrlDown || m_SceneState == SceneState::Play) {
                 ResetSimulation();
-            } else if (!isHoldingRMB && !ImGui::GetIO().WantTextInput) {
+            } else if (!materialWorkspaceActive && !isHoldingRMB && !ImGui::GetIO().WantTextInput) {
                 m_GizmoType = ImGuizmo::OPERATION::SCALE;
             }
             m_RKeyWasPressed = true;
@@ -1411,8 +1417,8 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_RKeyWasPressed = false;
     }
 
-    // Gizmo Hotkeys (Q: Select, W: Move, E: Rotate) when not holding RMB, not typing in UI, and not playing
-    if (!isHoldingRMB && !ImGui::GetIO().WantTextInput && m_SceneState != SceneState::Play) {
+    // Gizmo Hotkeys (Q: Select, W: Move, E: Rotate) when in Scene workspace, not holding RMB, not typing in UI, and not playing
+    if (!materialWorkspaceActive && !isHoldingRMB && !ImGui::GetIO().WantTextInput && m_SceneState != SceneState::Play) {
         if (Axle::Input::IsKeyPressed(Axle::KeyCode::Q)) {
             m_GizmoType = -1;
         } else if (Axle::Input::IsKeyPressed(Axle::KeyCode::W)) {
@@ -1505,7 +1511,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     m_VFXEditorPanel.OnUpdate(ts);
 
     // Editor Free-Fly Camera (Active in Edit mode, Pause mode, or Eject Free-Fly mode during Play)
-    if (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay) {
+    if (!materialWorkspaceActive && (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay)) {
         if ((m_ViewportHovered || m_ViewportFocused || m_CursorCaptured || IsCursorLocked()) && !ImGui::GetIO().WantTextInput) {
             const bool isManipulatingGizmo = (m_SceneState == SceneState::Edit) && ImGuizmo::IsUsing();
             if (!isManipulatingGizmo) {
@@ -1560,8 +1566,9 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     m_LastMainViewFallbacks.clear();
     m_SceneHierarchyPanel.SetActiveRenderSettings(renderSettings);
     m_AssetPreviewPanel.SetSceneRenderSettings(renderSettings);
-    m_MaterialGraphStudioPanel.SetSceneRenderSettings(renderSettings);
+    PropagateRenderSettingsToWorkspaceTabs(renderSettings);
 
+    if (!materialWorkspaceActive || m_SceneState == SceneState::Play) {
     Axle::ViewRequest request;
     request.Kind = Axle::RenderViewKind::Main; request.Width = m_ViewportWidth; request.Height = m_ViewportHeight;
     request.Camera = activeCamera; request.Settings = renderSettings; request.PhysicsScene = m_PhysicsScene.get();
@@ -1652,6 +1659,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_LastViewCamera = viewCamera;
         m_PendingViewCameraCut = false;
     }
+    } // !materialWorkspaceActive || SceneState::Play
 
 }
 
@@ -1665,11 +1673,11 @@ bool EditorLayer::IsViewportDDGIEnabled() const {
     return m_EnableSceneDDGI && m_Scene && Axle::ExtractDDGIProbeGrid(*m_Scene).has_value();
 }
 
-void EditorLayer::RenderToolbar() {
+void EditorLayer::RenderToolbar(float yPos) {
     const ImGuiViewport* mainViewport = ImGui::GetMainViewport();
     const float toolbarHeight = 38.0f;
 
-    ImGui::SetNextWindowPos(mainViewport->WorkPos);
+    ImGui::SetNextWindowPos(ImVec2(mainViewport->WorkPos.x, yPos));
     ImGui::SetNextWindowSize(ImVec2(mainViewport->WorkSize.x, toolbarHeight));
     ImGui::SetNextWindowViewport(mainViewport->ID);
 
@@ -2372,7 +2380,18 @@ void EditorLayer::OnImGuiRender() {
             ImGui::MenuItem("Visual FX (VFX) Editor", nullptr, &m_ShowVFXEditor);
             ImGui::MenuItem("UI Library", nullptr, &m_ShowUIPalette);
             ImGui::MenuItem("UI Canvas Designer", nullptr, &m_ShowUICanvasDesigner);
-            ImGui::MenuItem("Material Graph Studio", nullptr, &m_ShowMaterialGraphStudio);
+            const WorkspaceTab* activeStudio = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+            const bool matWorkspaceActive = (activeStudio && activeStudio->Kind == WorkspaceTabKind::MaterialGraph);
+            if (ImGui::MenuItem("Material Graph Studio", nullptr, matWorkspaceActive)) {
+                if (matWorkspaceActive) {
+                    m_ActiveWorkspaceTabID = 0;
+                } else {
+                    ActivateOrCreateWorkspaceTab(WorkspaceTabKind::MaterialGraph);
+                }
+            }
+            if (ImGui::MenuItem("New Material Graph Tab")) {
+                CreateMaterialGraphTab(true);
+            }
             if (ImGui::BeginMenu("Developer / Advanced")) {
                 ImGui::MenuItem("HLSL Shader Studio", nullptr, &m_ShowHLSLStudio);
                 ImGui::EndMenu();
@@ -2489,15 +2508,40 @@ void EditorLayer::OnImGuiRender() {
 
     m_EditorPreferences.Draw(Axle::Application::Get().GetWindow());
 
-    // 2. Render Fixed Toolbar directly beneath Main Menu Bar
-    RenderToolbar();
-
-    // 3. Fullscreen DockSpace Container (Between Toolbar and Status Bar)
+    // 2. Render UE5-style Extensible Workspace Tab Bar ([Scene] | [Studio Tabs...] [+])
+    constexpr float kWorkspaceTabBarHeight = 30.0f;
     const ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+    RenderWorkspaceTabBar(mainViewport->WorkPos.y, kWorkspaceTabBarHeight);
+
+    WorkspaceTab* activeStudioTab = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+    if (m_ActiveWorkspaceTabID != 0 && !activeStudioTab) {
+        m_ActiveWorkspaceTabID = 0;
+    }
+    const bool materialWorkspaceActive = (activeStudioTab != nullptr);
+
+    // Keep inactive Studio tabs compiling/validating without wasting GPU 3D preview passes
+    for (auto& tab : m_WorkspaceTabs) {
+        if (&tab != activeStudioTab) {
+            TickBackgroundWorkspaceTab(tab);
+        }
+    }
+
+    const float contentTopY = mainViewport->WorkPos.y + kWorkspaceTabBarHeight;
     const float toolbarHeight = 38.0f;
     const float statusBarHeight = 24.0f;
-    const ImVec2 dockspacePos = ImVec2(mainViewport->WorkPos.x, mainViewport->WorkPos.y + toolbarHeight);
-    const ImVec2 dockspaceSize = ImVec2(mainViewport->WorkSize.x, mainViewport->WorkSize.y - toolbarHeight - statusBarHeight);
+
+    // 2b. Render Fixed Toolbar directly beneath Workspace Tab Bar in Scene Workspace
+    if (!materialWorkspaceActive) {
+        RenderToolbar(contentTopY);
+    }
+
+    // 3. Fullscreen DockSpace Container (KeepAliveOnly preserves Scene layout behind active Studio tabs)
+    const ImVec2 dockspacePos = materialWorkspaceActive
+        ? ImVec2(mainViewport->WorkPos.x, contentTopY)
+        : ImVec2(mainViewport->WorkPos.x, contentTopY + toolbarHeight);
+    const ImVec2 dockspaceSize = materialWorkspaceActive
+        ? ImVec2(mainViewport->WorkSize.x, std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - statusBarHeight))
+        : ImVec2(mainViewport->WorkSize.x, std::max(1.0f, mainViewport->WorkSize.y - kWorkspaceTabBarHeight - toolbarHeight - statusBarHeight));
 
     ImGui::SetNextWindowPos(dockspacePos);
     ImGui::SetNextWindowSize(dockspaceSize);
@@ -2507,6 +2551,9 @@ void EditorLayer::OnImGuiRender() {
                                          | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse
                                          | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
                                          | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
+    if (materialWorkspaceActive) {
+        dockspaceWindowFlags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground;
+    }
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -2516,7 +2563,11 @@ void EditorLayer::OnImGuiRender() {
     ImGui::PopStyleVar(3);
 
     ImGuiID dockspaceID = ImGui::GetID("AxleMainDockspace");
-    ImGui::DockSpace(dockspaceID, ImVec2(0.0f, 0.0f), ImGuiDockNodeFlags_NoWindowMenuButton);
+    ImGuiDockNodeFlags dockspaceNodeFlags = ImGuiDockNodeFlags_NoWindowMenuButton;
+    if (materialWorkspaceActive) {
+        dockspaceNodeFlags |= ImGuiDockNodeFlags_KeepAliveOnly;
+    }
+    ImGui::DockSpace(dockspaceID, ImVec2(0.0f, 0.0f), dockspaceNodeFlags);
 
     // Build default docked layout if not yet configured or if reset requested
     ImGuiDockNode* node = ImGui::DockBuilderGetNode(dockspaceID);
@@ -2545,6 +2596,13 @@ void EditorLayer::OnImGuiRender() {
     }
     ImGui::End(); // End AxleEngineDockSpace
 
+    if (materialWorkspaceActive) {
+        m_ViewportHovered = false;
+        m_ViewportFocused = false;
+        Axle::Input::SetViewportHovered(false);
+
+        RenderActiveWorkspaceTab(*activeStudioTab, dockspacePos, dockspaceSize);
+    } else {
     // 3. Render 3D Viewport Window (UE5 Scene View)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("Scene");
@@ -3492,10 +3550,7 @@ void EditorLayer::OnImGuiRender() {
         m_HLSLStudioPanel.OnImGuiRender(&m_ShowHLSLStudio);
     }
 
-    // 10e. Material Graph Studio Panel (Milestone 16)
-    if (m_ShowMaterialGraphStudio) {
-        m_MaterialGraphStudioPanel.OnImGuiRender(&m_ShowMaterialGraphStudio);
-    }
+    } // !materialWorkspaceActive
 
     // 10e. Plugins Panel (PLG-10)
     ImGui::EndDisabled();
@@ -3507,7 +3562,7 @@ void EditorLayer::OnImGuiRender() {
     ImGui::BeginDisabled(WorkFrozen());
 
     // 11. Performance & Telemetry Panel
-    if (m_ShowTelemetry) {
+    if (!materialWorkspaceActive && m_ShowTelemetry) {
         Axle::TelemetryData telemetry{
             .DeltaTime = m_LastDeltaTime,
             .FPS = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f,
@@ -3554,7 +3609,7 @@ void EditorLayer::OnImGuiRender() {
 
     // 13. Unity Style Persistent Status Bar (Bottom edge)
     RenderStatusBar();
-    if (m_PendingInspectorScroll.has_value()) {
+    if (!materialWorkspaceActive && m_PendingInspectorScroll.has_value()) {
         if (ImGui::Begin("Inspector", nullptr)) {
             ImGui::SetScrollY(std::clamp(*m_PendingInspectorScroll, 0.0f, 1.0f) * ImGui::GetScrollMaxY());
         }
@@ -4164,7 +4219,7 @@ void EditorLayer::SyncEditorRenderSettingsToProject() {
         settings, previewPolicy, m_ViewportFogOverride, authoredFog.has_value(),
         m_ViewportDDGIOverride, authoredDDGI.has_value(), std::nullopt);
     m_AssetPreviewPanel.SetSceneRenderSettings(previewPolicy);
-    m_MaterialGraphStudioPanel.SetSceneRenderSettings(previewPolicy);
+    PropagateRenderSettingsToWorkspaceTabs(previewPolicy);
 }
 
 void EditorLayer::ResetRenderFXDefaults() {
@@ -4658,4 +4713,634 @@ void EditorLayer::SetPreviewEnvironmentMode(Axle::PreviewEnvironmentMode mode) {
 
 void EditorLayer::SetPreviewMatchScenePolicy(bool enabled) {
     m_AssetPreviewPanel.SetMatchSceneRenderPolicy(enabled);
+}
+
+namespace {
+    struct WorkspaceTabVisualTraits {
+        const char* DomainLabel;
+        const char* Icon;
+        ImVec4 AccentColor;
+        const char* DocumentKeyPrefix;
+    };
+
+    WorkspaceTabVisualTraits GetWorkspaceTabTraits(EditorLayer::WorkspaceTabKind kind) {
+        switch (kind) {
+            case EditorLayer::WorkspaceTabKind::Scene:
+                return {"Scene", AXLE_ICON_GLOBE, Axle::EditorTheme::CatScene, "scene"};
+            case EditorLayer::WorkspaceTabKind::MaterialGraph:
+                return {"Material Graph", AXLE_ICON_PALETTE, Axle::EditorTheme::CatMaterial, "material-graph"};
+            case EditorLayer::WorkspaceTabKind::VFX:
+                return {"VFX", AXLE_ICON_SPARKLES, Axle::EditorTheme::CatVFX, "vfx-studio"};
+            case EditorLayer::WorkspaceTabKind::Animation:
+                return {"Animation", AXLE_ICON_FILM, Axle::EditorTheme::CatAnimation, "animation-studio"};
+        }
+        return {"Studio", AXLE_ICON_LAYERS, Axle::EditorTheme::AccentBlue, "studio"};
+    }
+}
+
+EditorLayer::WorkspaceTab* EditorLayer::FindWorkspaceTab(uint64_t tabID) {
+    if (tabID == 0) return nullptr;
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.TabID == tabID) return &tab;
+    }
+    return nullptr;
+}
+
+const EditorLayer::WorkspaceTab* EditorLayer::FindWorkspaceTab(uint64_t tabID) const {
+    if (tabID == 0) return nullptr;
+    for (const auto& tab : m_WorkspaceTabs) {
+        if (tab.TabID == tabID) return &tab;
+    }
+    return nullptr;
+}
+
+EditorLayer::WorkspaceTab* EditorLayer::FindWorkspaceTabByPath(WorkspaceTabKind kind, const std::filesystem::path& path) {
+    if (path.empty()) return nullptr;
+    std::error_code ec1, ec2, ecEq;
+    const auto targetCanon = std::filesystem::weakly_canonical(path, ec1);
+    const auto targetNorm = ec1 ? path.lexically_normal() : targetCanon;
+
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind != kind) continue;
+        const auto current = GetWorkspaceTabPath(tab);
+        if (!current.has_value() || current->empty()) continue;
+        if (std::filesystem::equivalent(*current, path, ecEq) && !ecEq) {
+            return &tab;
+        }
+        const auto curCanon = std::filesystem::weakly_canonical(*current, ec2);
+        const auto curNorm = ec2 ? current->lexically_normal() : curCanon;
+        if (curNorm == targetNorm) {
+            return &tab;
+        }
+    }
+    return nullptr;
+}
+
+EditorLayer::WorkspaceTab& EditorLayer::CreateMaterialGraphTab(bool activate) {
+    WorkspaceTab tab;
+    tab.TabID = m_NextWorkspaceTabID++;
+    tab.Kind = WorkspaceTabKind::MaterialGraph;
+    tab.MaterialPanel = std::make_unique<Axle::MaterialGraphStudioPanel>();
+    if (m_ImGuiLayer) {
+        tab.MaterialPanel->InitRHI(m_ImGuiLayer);
+    }
+    tab.MaterialPanel->SetSceneContext(m_Scene.get(), &m_SerializerContext);
+    tab.MaterialPanel->SetSceneRenderSettings(m_LastRenderSettings);
+    tab.MaterialPanel->SetOnPublishedCallback([this](const std::filesystem::path&) {
+        m_ContentBrowserPanel.RefreshThumbnails();
+        if (!m_AssetPreviewPanel.GetCurrentAsset().empty()) {
+            m_AssetPreviewPanel.SetAsset(m_AssetPreviewPanel.GetCurrentAsset());
+        }
+    });
+    tab.MaterialPanel->SetOpen(true);
+
+    m_WorkspaceTabs.push_back(std::move(tab));
+    auto& ref = m_WorkspaceTabs.back();
+    if (activate) {
+        m_ActiveWorkspaceTabID = ref.TabID;
+        m_LastActiveStudioTabID = ref.TabID;
+    }
+    return ref;
+}
+
+EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetMaterialGraphTab() {
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel &&
+            !tab.MaterialPanel->GetCurrentPath().has_value() && !tab.MaterialPanel->IsDirty() &&
+            tab.MaterialPanel->Session().WorkingRevision() == 0) {
+            m_ActiveWorkspaceTabID = tab.TabID;
+            m_LastActiveStudioTabID = tab.TabID;
+            tab.MaterialPanel->SetOpen(true);
+            return tab;
+        }
+    }
+    return CreateMaterialGraphTab(true);
+}
+
+void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
+    if (auto* lastTab = FindWorkspaceTab(m_LastActiveStudioTabID); lastTab && lastTab->Kind == kind) {
+        m_ActiveWorkspaceTabID = lastTab->TabID;
+        return;
+    }
+    for (const auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == kind) {
+            m_ActiveWorkspaceTabID = tab.TabID;
+            m_LastActiveStudioTabID = tab.TabID;
+            return;
+        }
+    }
+    if (kind == WorkspaceTabKind::MaterialGraph) {
+        CreateMaterialGraphTab(true);
+    }
+    // Future WorkspaceTabKind::VFX / WorkspaceTabKind::Animation tab creation hooks plug in here.
+}
+
+void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Axle::MaterialComponent* component) {
+    Axle::MaterialComponent resolvedMat;
+    if (component) {
+        resolvedMat = *component;
+    } else if (!path.empty()) {
+        Axle::SceneHierarchyPanel::LoadMaterialAsset(path, resolvedMat);
+    }
+
+    const std::string baseName = !path.empty() ? Axle::PathToUtf8(path.stem()) : "EntityMaterial";
+    const std::string graphName = baseName + "_Graph";
+
+    auto cullStr = [](Axle::CullMode cm) -> std::string {
+        switch (cm) {
+            case Axle::CullMode::Front: return "Front";
+            case Axle::CullMode::None:  return "None";
+            case Axle::CullMode::Back:
+            default:                    return "Back";
+        }
+    };
+
+    Axle::MaterialGraphSession seeder;
+    seeder.NewDocument(graphName);
+    seeder.SetDocumentSettings({
+        graphName,
+        "DefaultLit",
+        "Opaque",
+        cullStr(resolvedMat.CullMode),
+        resolvedMat.DepthWrite
+    });
+
+    float nextY = 80.0f;
+    constexpr float kNodeX = 180.0f;
+    constexpr float kStepY = 125.0f;
+
+    if (resolvedMat.UseAlbedoMap && !resolvedMat.AlbedoPath.empty()) {
+        const uint64_t texID = seeder.AddNode("SampleTexture2D", {kNodeX, nextY});
+        seeder.SetNodeProperty(texID, "texturePath", resolvedMat.AlbedoPath);
+        seeder.SetNodeProperty(texID, "colorSpace", std::string("sRGB"));
+        seeder.SetNodeProperty(texID, "sampler", std::string("LinearRepeat"));
+        seeder.ConnectPins({texID, "rgb"}, {1, "BaseColor"});
+    } else {
+        const uint64_t albedoID = seeder.AddNode("Constant", {kNodeX, nextY});
+        seeder.SetNodeProperty(albedoID, "value", Axle::MaterialValue{
+            Axle::MaterialValueType::Float3,
+            {resolvedMat.AlbedoColor.r, resolvedMat.AlbedoColor.g, resolvedMat.AlbedoColor.b}});
+        seeder.ConnectPins({albedoID, "value"}, {1, "BaseColor"});
+    }
+    nextY += kStepY;
+
+    const uint64_t metallicID = seeder.AddNode("Constant", {kNodeX, nextY});
+    seeder.SetNodeProperty(metallicID, "value", Axle::MaterialValue{Axle::MaterialValueType::Float, {resolvedMat.Metallic}});
+    seeder.ConnectPins({metallicID, "value"}, {1, "Metallic"});
+    nextY += kStepY;
+
+    const uint64_t roughnessID = seeder.AddNode("Constant", {kNodeX, nextY});
+    seeder.SetNodeProperty(roughnessID, "value", Axle::MaterialValue{Axle::MaterialValueType::Float, {resolvedMat.Roughness}});
+    seeder.ConnectPins({roughnessID, "value"}, {1, "Roughness"});
+    nextY += kStepY;
+
+    if (resolvedMat.UseNormalMap && !resolvedMat.NormalPath.empty()) {
+        const uint64_t normalID = seeder.AddNode("SampleTexture2D", {kNodeX, nextY});
+        seeder.SetNodeProperty(normalID, "texturePath", resolvedMat.NormalPath);
+        seeder.SetNodeProperty(normalID, "colorSpace", std::string("Linear"));
+        seeder.SetNodeProperty(normalID, "sampler", std::string("LinearRepeat"));
+        seeder.ConnectPins({normalID, "rgb"}, {1, "Normal"});
+        nextY += kStepY;
+    }
+
+    if (resolvedMat.AOStrength < 0.999f) {
+        const uint64_t aoID = seeder.AddNode("Constant", {kNodeX, nextY});
+        seeder.SetNodeProperty(aoID, "value", Axle::MaterialValue{Axle::MaterialValueType::Float, {resolvedMat.AOStrength}});
+        seeder.ConnectPins({aoID, "value"}, {1, "AO"});
+        nextY += kStepY;
+    }
+
+    if (resolvedMat.EmissionIntensity > 0.001f &&
+        (resolvedMat.EmissionColor.r > 0.001f || resolvedMat.EmissionColor.g > 0.001f || resolvedMat.EmissionColor.b > 0.001f)) {
+        const uint64_t emissiveID = seeder.AddNode("Constant", {kNodeX, nextY});
+        seeder.SetNodeProperty(emissiveID, "value", Axle::MaterialValue{
+            Axle::MaterialValueType::Float3,
+            {resolvedMat.EmissionColor.r * resolvedMat.EmissionIntensity,
+             resolvedMat.EmissionColor.g * resolvedMat.EmissionIntensity,
+             resolvedMat.EmissionColor.b * resolvedMat.EmissionIntensity}});
+        seeder.ConnectPins({emissiveID, "value"}, {1, "Emission"});
+    }
+
+    WorkspaceTab& targetTab = AcquireTargetMaterialGraphTab();
+    targetTab.MaterialPanel->OpenSeededDocument(
+        seeder.Document(),
+        "Converted Material '" + baseName + "' to Material Graph Studio draft (Save As to persist)");
+}
+
+void EditorLayer::CloseWorkspaceTab(uint64_t tabID) {
+    auto it = std::find_if(m_WorkspaceTabs.begin(), m_WorkspaceTabs.end(),
+        [tabID](const WorkspaceTab& tab) { return tab.TabID == tabID; });
+    if (it == m_WorkspaceTabs.end()) return;
+
+    const size_t closedIndex = static_cast<size_t>(std::distance(m_WorkspaceTabs.begin(), it));
+    if (it->Kind == WorkspaceTabKind::MaterialGraph && it->MaterialPanel) {
+        it->MaterialPanel->SetSceneContext(nullptr, nullptr);
+        it->MaterialPanel->Shutdown();
+    }
+    m_WorkspaceTabs.erase(it);
+
+    if (m_LastActiveStudioTabID == tabID) {
+        m_LastActiveStudioTabID = 0;
+    }
+    if (m_ActiveWorkspaceTabID == tabID) {
+        if (m_WorkspaceTabs.empty()) {
+            m_ActiveWorkspaceTabID = 0;
+        } else {
+            const size_t nextIndex = std::min(closedIndex, m_WorkspaceTabs.size() - 1);
+            m_ActiveWorkspaceTabID = m_WorkspaceTabs[nextIndex].TabID;
+            m_LastActiveStudioTabID = m_ActiveWorkspaceTabID;
+        }
+    }
+}
+
+void EditorLayer::RequestCloseWorkspaceTab(uint64_t tabID) {
+    auto* tab = FindWorkspaceTab(tabID);
+    if (!tab) return;
+    if (!IsWorkspaceTabDirty(*tab)) {
+        CloseWorkspaceTab(tabID);
+        return;
+    }
+    m_ActiveWorkspaceTabID = tabID;
+    m_LastActiveStudioTabID = tabID;
+    const auto traits = GetWorkspaceTabTraits(tab->Kind);
+    CheckDocuments("close-workspace-tab",
+        std::string("Save or discard ") + traits.DomainLabel + " edits before closing this tab.",
+        [this, tabID] { CloseWorkspaceTab(tabID); },
+        std::string(traits.DocumentKeyPrefix) + "/" + std::to_string(tabID));
+}
+
+std::optional<std::filesystem::path> EditorLayer::GetWorkspaceTabPath(const WorkspaceTab& tab) const {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph:
+            return tab.MaterialPanel ? tab.MaterialPanel->GetCurrentPath() : std::nullopt;
+        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::Animation:
+        case WorkspaceTabKind::Scene:
+            return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::string EditorLayer::GetWorkspaceTabTitle(const WorkspaceTab& tab) const {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph: {
+            if (!tab.MaterialPanel) return "Material Graph";
+            if (const auto path = tab.MaterialPanel->GetCurrentPath(); path.has_value() && !path->empty()) {
+                return Axle::PathToUtf8(path->stem());
+            }
+            const auto& docName = tab.MaterialPanel->Session().Document().Name;
+            return docName.empty() ? "Untitled Material" : docName;
+        }
+        case WorkspaceTabKind::VFX:
+            return "Untitled VFX";
+        case WorkspaceTabKind::Animation:
+            return "Untitled Animation";
+        case WorkspaceTabKind::Scene:
+            return "Scene";
+    }
+    return "Studio";
+}
+
+bool EditorLayer::IsWorkspaceTabDirty(const WorkspaceTab& tab) const {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph:
+            return tab.MaterialPanel && tab.MaterialPanel->IsDirty();
+        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::Animation:
+        case WorkspaceTabKind::Scene:
+            return false;
+    }
+    return false;
+}
+
+bool EditorLayer::SaveWorkspaceTab(WorkspaceTab& tab, std::string& err) {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph: {
+            if (!tab.MaterialPanel) return true;
+            if (tab.MaterialPanel->GetCurrentPath()) return tab.MaterialPanel->SaveDocument(&err);
+            const auto root = Axle::PathToUtf8(Axle::FileSystem::GetAssetDirectory());
+            auto savePath = Axle::FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+            return !savePath.empty() && tab.MaterialPanel->SaveDocumentAs(Axle::PathFromUtf8(savePath), &err);
+        }
+        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::Animation:
+        case WorkspaceTabKind::Scene:
+            return true;
+    }
+    return true;
+}
+
+bool EditorLayer::DiscardWorkspaceTab(WorkspaceTab& tab, std::string& err) {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph:
+            return !tab.MaterialPanel || tab.MaterialPanel->DiscardChanges(&err);
+        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::Animation:
+        case WorkspaceTabKind::Scene:
+            return true;
+    }
+    return true;
+}
+
+void EditorLayer::RelocateCleanWorkspaceTab(WorkspaceTab& tab, const std::filesystem::path& newPath) {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph:
+            if (tab.MaterialPanel) tab.MaterialPanel->RelocateCleanDocument(newPath);
+            break;
+        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::Animation:
+        case WorkspaceTabKind::Scene:
+            break;
+    }
+}
+
+void EditorLayer::RenderActiveWorkspaceTab(WorkspaceTab& tab, const ImVec2& pos, const ImVec2& size) {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph:
+            if (tab.MaterialPanel) {
+                const std::string windowID = "##MatGraphWorkspace_" + std::to_string(tab.TabID);
+                tab.MaterialPanel->RenderWorkspaceView(pos, size, windowID);
+            }
+            break;
+        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::Animation:
+        case WorkspaceTabKind::Scene:
+            break;
+    }
+}
+
+void EditorLayer::TickBackgroundWorkspaceTab(WorkspaceTab& tab) {
+    switch (tab.Kind) {
+        case WorkspaceTabKind::MaterialGraph:
+            if (tab.MaterialPanel) tab.MaterialPanel->TickBackground();
+            break;
+        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::Animation:
+        case WorkspaceTabKind::Scene:
+            break;
+    }
+}
+
+void EditorLayer::PropagateSceneContextToWorkspaceTabs() {
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) {
+            tab.MaterialPanel->SetSceneContext(m_Scene.get(), &m_SerializerContext);
+        }
+    }
+}
+
+void EditorLayer::PropagateRenderSettingsToWorkspaceTabs(const Axle::SceneRenderSettings& settings) {
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) {
+            tab.MaterialPanel->SetSceneRenderSettings(settings);
+        }
+    }
+}
+
+void EditorLayer::ShutdownWorkspaceTabs() {
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) {
+            tab.MaterialPanel->SetSceneContext(nullptr, nullptr);
+            tab.MaterialPanel->Shutdown();
+        }
+    }
+    m_WorkspaceTabs.clear();
+    m_ActiveWorkspaceTabID = 0;
+    m_LastActiveStudioTabID = 0;
+}
+
+Axle::MaterialGraphStudioPanel& EditorLayer::GetMaterialGraphStudioPanel() {
+    if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+        active && active->Kind == WorkspaceTabKind::MaterialGraph && active->MaterialPanel) {
+        return *active->MaterialPanel;
+    }
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) return *tab.MaterialPanel;
+    }
+    return *CreateMaterialGraphTab(false).MaterialPanel;
+}
+
+void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
+    const ImGuiViewport* mainViewport = ImGui::GetMainViewport();
+
+    ImGui::SetNextWindowPos(ImVec2(mainViewport->WorkPos.x, yPos));
+    ImGui::SetNextWindowSize(ImVec2(mainViewport->WorkSize.x, height));
+    ImGui::SetNextWindowViewport(mainViewport->ID);
+
+    ImGuiWindowFlags tabBarFlags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar
+                                 | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
+                                 | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+                                 | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNavFocus
+                                 | ImGuiWindowFlags_NoSavedSettings;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, Axle::EditorTheme::BgVoid);
+
+    ImGui::Begin("##AxleWorkspaceTabBar", nullptr, tabBarFlags);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 winPos = ImGui::GetWindowPos();
+    const ImVec2 winSize = ImGui::GetWindowSize();
+    draw->AddLine(
+        ImVec2(winPos.x, winPos.y + winSize.y - 1.0f),
+        ImVec2(winPos.x + winSize.x, winPos.y + winSize.y - 1.0f),
+        Axle::EditorTheme::ToU32(Axle::EditorTheme::BorderSubtle));
+
+    const float tabH = height - 4.0f;
+    const float tabY = winPos.y + 3.0f;
+    const float textOffsetY = (tabH - ImGui::GetTextLineHeight()) * 0.5f;
+    uint64_t pendingCloseTabID = 0;
+
+    auto drawWorkspaceTab = [&](const char* idStr, const char* icon, const std::string& title,
+                                bool active, bool dirty, bool closable, const ImVec4& accentCol,
+                                const char* tooltip, bool& outActivate, bool& outClose) {
+        outActivate = false;
+        outClose = false;
+
+        std::string displayTitle = title;
+        if (displayTitle.size() > 24) {
+            displayTitle = displayTitle.substr(0, 21) + "...";
+        }
+        const float iconW = ImGui::CalcTextSize(icon).x;
+        const float textW = ImGui::CalcTextSize(displayTitle.c_str()).x;
+        const float dirtyW = dirty ? ImGui::CalcTextSize("*").x + 3.0f : 0.0f;
+        const float closeW = closable ? 20.0f : 0.0f;
+        const float bodyW = std::clamp(12.0f + iconW + 6.0f + textW + dirtyW + 10.0f, 82.0f, 220.0f);
+        const float totalW = bodyW + closeW;
+
+        const ImVec2 tabMin(ImGui::GetCursorScreenPos().x, tabY);
+        const ImVec2 tabMax(tabMin.x + totalW, tabMin.y + tabH);
+
+        ImGui::PushID(idStr);
+        ImGui::SetCursorScreenPos(tabMin);
+        if (ImGui::InvisibleButton("##TabBody", ImVec2(bodyW, tabH))) {
+            outActivate = true;
+        }
+        const bool bodyHovered = ImGui::IsItemHovered();
+        if (closable && bodyHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+            outClose = true;
+        }
+        if (bodyHovered && tooltip && tooltip[0] != '\0') {
+            ImGui::SetTooltip("%s", tooltip);
+        }
+
+        bool closeHovered = false;
+        if (closable) {
+            ImGui::SetCursorScreenPos(ImVec2(tabMin.x + bodyW, tabMin.y));
+            if (ImGui::InvisibleButton("##TabClose", ImVec2(closeW, tabH))) {
+                outClose = true;
+            }
+            closeHovered = ImGui::IsItemHovered();
+            if (closeHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+                outClose = true;
+            }
+        }
+
+        const bool anyHovered = bodyHovered || closeHovered;
+        const ImVec4 bgCol = active
+            ? Axle::EditorTheme::BgElevated
+            : (anyHovered ? Axle::EditorTheme::BgHover : Axle::EditorTheme::BgPanel);
+        const ImVec4 borderCol = active ? Axle::EditorTheme::BorderStrong : Axle::EditorTheme::BorderSubtle;
+
+        draw->AddRectFilled(tabMin, tabMax, Axle::EditorTheme::ToU32(bgCol), 4.0f, ImDrawFlags_RoundCornersTop);
+        draw->AddRect(tabMin, tabMax, Axle::EditorTheme::ToU32(borderCol), 4.0f, ImDrawFlags_RoundCornersTop);
+
+        if (active) {
+            draw->AddRectFilled(
+                ImVec2(tabMin.x + 1.0f, tabMin.y),
+                ImVec2(tabMax.x - 1.0f, tabMin.y + 2.5f),
+                Axle::EditorTheme::ToU32(accentCol),
+                3.0f, ImDrawFlags_RoundCornersTop);
+            draw->AddLine(
+                ImVec2(tabMin.x + 1.0f, tabMax.y),
+                ImVec2(tabMax.x - 1.0f, tabMax.y),
+                Axle::EditorTheme::ToU32(Axle::EditorTheme::BgElevated), 2.0f);
+        }
+
+        float cursorX = tabMin.x + 10.0f;
+        const float textY = tabMin.y + textOffsetY;
+        const ImVec4 iconColor = active ? accentCol : Axle::EditorTheme::WithAlpha(accentCol, 0.72f);
+        draw->AddText(ImVec2(cursorX, textY), Axle::EditorTheme::ToU32(iconColor), icon);
+        cursorX += iconW + 6.0f;
+
+        const ImVec4 labelColor = active ? Axle::EditorTheme::TextPrimary : Axle::EditorTheme::TextSecondary;
+        draw->AddText(ImVec2(cursorX, textY), Axle::EditorTheme::ToU32(labelColor), displayTitle.c_str());
+        cursorX += textW;
+
+        if (dirty) {
+            draw->AddText(ImVec2(cursorX + 2.0f, textY), Axle::EditorTheme::ToU32(Axle::EditorTheme::WarningAmber), "*");
+        }
+
+        if (closable) {
+            const float btnSize = 15.0f;
+            const ImVec2 btnMin(tabMax.x - closeW + (closeW - btnSize) * 0.5f - 2.0f,
+                                tabMin.y + (tabH - btnSize) * 0.5f);
+            const ImVec2 btnMax(btnMin.x + btnSize, btnMin.y + btnSize);
+            if (closeHovered) {
+                draw->AddRectFilled(btnMin, btnMax,
+                    Axle::EditorTheme::ToU32(Axle::EditorTheme::WithAlpha(Axle::EditorTheme::StopRed, 0.35f)), 3.0f);
+            }
+            const ImVec2 xSz = ImGui::CalcTextSize(AXLE_ICON_CLOSE);
+            const ImVec4 xCol = closeHovered
+                ? Axle::EditorTheme::TextPrimary
+                : (active ? Axle::EditorTheme::TextSecondary : Axle::EditorTheme::TextMuted);
+            draw->AddText(
+                ImVec2(btnMin.x + (btnSize - xSz.x) * 0.5f, btnMin.y + (btnSize - xSz.y) * 0.5f),
+                Axle::EditorTheme::ToU32(xCol),
+                AXLE_ICON_CLOSE);
+        }
+
+        ImGui::PopID();
+        ImGui::SameLine(0.0f, 4.0f);
+    };
+
+    // Tab 0: Level / Scene Workspace
+    {
+        const auto sceneTraits = GetWorkspaceTabTraits(WorkspaceTabKind::Scene);
+        bool activateScene = false;
+        bool unusedClose = false;
+        drawWorkspaceTab("ws_scene", sceneTraits.Icon, sceneTraits.DomainLabel,
+            m_ActiveWorkspaceTabID == 0, false, false,
+            sceneTraits.AccentColor,
+            "Active 3D Level & Scene Workspace",
+            activateScene, unusedClose);
+        if (activateScene) {
+            m_ActiveWorkspaceTabID = 0;
+        }
+    }
+
+    // Domain Studio Document Tabs (Material Graph now; VFX & Animation ready)
+    for (const auto& tab : m_WorkspaceTabs) {
+        const auto traits = GetWorkspaceTabTraits(tab.Kind);
+        const std::string title = GetWorkspaceTabTitle(tab);
+        const auto pathOpt = GetWorkspaceTabPath(tab);
+        const std::string tooltip = (pathOpt.has_value() && !pathOpt->empty())
+            ? (std::string(traits.DomainLabel) + ": " + Axle::PathToUtf8(*pathOpt))
+            : (std::string(traits.DomainLabel) + " (Unsaved)");
+        const std::string tabId = "ws_tab_" + std::to_string(tab.TabID);
+
+        bool activate = false;
+        bool close = false;
+        drawWorkspaceTab(tabId.c_str(), traits.Icon, title,
+            m_ActiveWorkspaceTabID == tab.TabID, IsWorkspaceTabDirty(tab), true,
+            traits.AccentColor, tooltip.c_str(),
+            activate, close);
+        if (activate) {
+            m_ActiveWorkspaceTabID = tab.TabID;
+            m_LastActiveStudioTabID = tab.TabID;
+        }
+        if (close) {
+            pendingCloseTabID = tab.TabID;
+        }
+    }
+
+    // "+" button to open a new Studio tab (left-click: Material Graph; right-click: domain selector)
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x + 2.0f, tabY + 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Axle::EditorTheme::BgHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Axle::EditorTheme::BgActive);
+    ImGui::PushStyleColor(ImGuiCol_Text, Axle::EditorTheme::TextSecondary);
+    if (ImGui::Button(AXLE_ICON_PLUS "##NewStudioWorkspaceTab", ImVec2(24.0f, tabH - 2.0f))) {
+        CreateMaterialGraphTab(true);
+    }
+    ImGui::PopStyleColor(4);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("New Material Graph tab\nRight-click for Studio tab types (Material / VFX / Animation)");
+    }
+    if (ImGui::BeginPopupContextItem("##WorkspaceNewTabDomains")) {
+        if (ImGui::MenuItem(AXLE_ICON_PALETTE "  New Material Graph Tab")) {
+            CreateMaterialGraphTab(true);
+        }
+        ImGui::Separator();
+        ImGui::BeginDisabled();
+        ImGui::MenuItem(AXLE_ICON_SPARKLES "  VFX Studio Tab (Planned)");
+        ImGui::MenuItem(AXLE_ICON_FILM "  Animation Studio Tab (Planned)");
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+
+    if (!m_WorkspaceTabs.empty()) {
+        const auto* activeTab = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+        const ImVec4 badgeCol = activeTab
+            ? GetWorkspaceTabTraits(activeTab->Kind).AccentColor
+            : Axle::EditorTheme::CatMaterial;
+        const std::string badgeText = std::to_string(m_WorkspaceTabs.size()) +
+            (m_WorkspaceTabs.size() == 1 ? " Studio Tab" : " Studio Tabs");
+        const float badgeW = ImGui::CalcTextSize(badgeText.c_str()).x + 14.0f;
+        if (ImGui::GetCursorScreenPos().x + badgeW < winPos.x + winSize.x - 10.0f) {
+            ImGui::SameLine();
+            ImGui::SetCursorScreenPos(ImVec2(winPos.x + winSize.x - badgeW - 8.0f, tabY + 3.0f));
+            Axle::EditorWidgets::CategoryBadge(badgeText.c_str(), badgeCol, false);
+        }
+    }
+
+    ImGui::End();
+
+    if (pendingCloseTabID != 0) {
+        RequestCloseWorkspaceTab(pendingCloseTabID);
+    }
 }

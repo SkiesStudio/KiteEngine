@@ -63,15 +63,30 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
             auto path = FileDialogs::SaveFile("VFX (*.axlevfx)\0*.axlevfx\0", root.c_str(), "axlevfx");
             return !path.empty() && m_VFXEditorPanel.SaveDocumentAs(path);
         }, [this](std::string&) { m_VFXEditorPanel.DiscardDocument(); return true; }});
-    documents.push_back({"material-graph", "Material Graph",
-        m_MaterialGraphStudioPanel.GetCurrentPath().value_or(std::filesystem::path{}),
-        [this] { return m_MaterialGraphStudioPanel.IsDirty(); },
-        [this](std::string& err) {
-            if (m_MaterialGraphStudioPanel.GetCurrentPath()) return m_MaterialGraphStudioPanel.SaveDocument(&err);
-            const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-            auto path = FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
-            return !path.empty() && m_MaterialGraphStudioPanel.SaveDocumentAs(PathFromUtf8(path), &err);
-        }, [this](std::string& err) { return m_MaterialGraphStudioPanel.DiscardChanges(&err); }});
+    for (const auto& tab : m_WorkspaceTabs) {
+        const uint64_t tabID = tab.TabID;
+        const std::string keyPrefix = (tab.Kind == WorkspaceTabKind::VFX)
+            ? "vfx-studio"
+            : (tab.Kind == WorkspaceTabKind::Animation ? "animation-studio" : "material-graph");
+        const std::string domainLabel = (tab.Kind == WorkspaceTabKind::VFX)
+            ? "VFX Studio"
+            : (tab.Kind == WorkspaceTabKind::Animation ? "Animation Studio" : "Material Graph");
+        const std::string label = domainLabel + " (" + GetWorkspaceTabTitle(tab) + ")";
+        documents.push_back({keyPrefix + "/" + std::to_string(tabID), label,
+            GetWorkspaceTabPath(tab).value_or(std::filesystem::path{}),
+            [this, tabID] {
+                const auto* t = FindWorkspaceTab(tabID);
+                return t != nullptr && IsWorkspaceTabDirty(*t);
+            },
+            [this, tabID](std::string& err) {
+                auto* t = FindWorkspaceTab(tabID);
+                return t == nullptr || SaveWorkspaceTab(*t, err);
+            },
+            [this, tabID](std::string& err) {
+                auto* t = FindWorkspaceTab(tabID);
+                return t == nullptr || DiscardWorkspaceTab(*t, err);
+            }});
+    }
     std::set<UIDocument*> seen;
     if (m_EditorScene) for (auto id : m_EditorScene->GetRegistry().view<UICanvasComponent>()) {
         auto& canvas = m_EditorScene->GetRegistry().get<UICanvasComponent>(id);
@@ -184,16 +199,24 @@ void EditorLayer::OpenVFXDocument(const std::filesystem::path& path) {
     if (!CheckDocuments("open-vfx", "Save or discard VFX edits before opening another file.", [this, path] { OpenVFXDocument(path); }, "vfx")) return;
     m_ShowVFXEditor = true; m_VFXEditorPanel.SetOpen(true); m_VFXEditorPanel.OpenDocument(Axle::PathToUtf8(path));
 }
+bool EditorLayer::OpenMaterialGraphResolved(const std::filesystem::path& resolved) {
+    if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::MaterialGraph, resolved)) {
+        m_ActiveWorkspaceTabID = existing->TabID;
+        m_LastActiveStudioTabID = existing->TabID;
+        return true;
+    }
+
+    WorkspaceTab& targetTab = AcquireTargetMaterialGraphTab();
+    return targetTab.MaterialPanel->OpenDocument(resolved);
+}
 void EditorLayer::OpenMaterialGraphDocument(const std::filesystem::path& path) {
-    if (!CheckDocuments("open-material-graph", "Save or discard Material Graph edits before opening another file.", [this, path] { OpenMaterialGraphDocument(path); }, "material-graph")) return;
-    m_ShowMaterialGraphStudio = true; m_MaterialGraphStudioPanel.SetOpen(true); m_MaterialGraphStudioPanel.OpenDocument(path);
+    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    (void)OpenMaterialGraphResolved(resolved);
 }
 bool EditorLayer::OpenMaterialGraphAssetForCapture(const std::filesystem::path& path) {
-    auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
     if (!std::filesystem::exists(resolved)) return false;
-    m_ShowMaterialGraphStudio = true;
-    m_MaterialGraphStudioPanel.SetOpen(true);
-    return m_MaterialGraphStudioPanel.OpenDocument(resolved);
+    return OpenMaterialGraphResolved(resolved);
 }
 void EditorLayer::RequestClose() {
     if (m_PluginRestart.IsWaiting()) m_PluginRestart.Cancel();
@@ -218,8 +241,10 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
     m_HLSLStudioPanel.RelocateCleanDocument(rebase(m_HLSLStudioPanel.GetCurrentFilePath()));
     m_AssemblyEditorPanel.RelocateCleanDocument(rebase(m_AssemblyEditorPanel.GetCurrentAsset()));
     m_VFXEditorPanel.RelocateCleanDocument(rebase(Axle::PathFromUtf8(m_VFXEditorPanel.GetDocument().GetFilePath())));
-    if (m_MaterialGraphStudioPanel.GetCurrentPath()) {
-        m_MaterialGraphStudioPanel.RelocateCleanDocument(rebase(*m_MaterialGraphStudioPanel.GetCurrentPath()));
+    for (auto& tab : m_WorkspaceTabs) {
+        if (const auto path = GetWorkspaceTabPath(tab); path.has_value() && !path->empty()) {
+            RelocateCleanWorkspaceTab(tab, rebase(*path));
+        }
     }
 }
 void EditorLayer::LaunchProjectRestart(const std::filesystem::path& path, const std::string& backend) {

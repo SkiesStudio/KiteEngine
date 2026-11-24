@@ -595,7 +595,7 @@ namespace Axle {
                     ImGui::SameLine();
                     ImGui::TextDisabled("| %s | %s", doc.ShadingModel.c_str(), doc.SurfaceType.c_str());
 
-                    if (!resolvedGraphPath.empty() && ImGui::Button("Open in Material Graph Studio", ImVec2(-1.0f, 24.0f))) {
+                    if (!resolvedGraphPath.empty() && ImGui::Button("Open in Material Studio Tab", ImVec2(-1.0f, 24.0f))) {
                         if (m_OnOpenMaterialGraphCallback) {
                             m_OnOpenMaterialGraphCallback(resolvedGraphPath);
                         }

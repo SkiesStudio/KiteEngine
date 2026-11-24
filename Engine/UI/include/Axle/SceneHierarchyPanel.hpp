@@ -75,6 +75,9 @@ namespace Axle {
         void SetOpenVFXEditorCallback(std::function<void(Entity)> callback) { m_OnOpenVFXEditorCallback = callback; }
         void SetOpenHLSLStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenHLSLStudioCallback = callback; }
         void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
+        void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&, const MaterialComponent*)> callback) {
+            m_OnOpenFlatMaterialInStudioCallback = std::move(callback);
+        }
         void SetCustomComponentDrawer(std::function<void(Entity)> callback) { m_CustomComponentDrawer = callback; }
         void SetCustomAddComponentDrawer(std::function<void(Entity)> callback) { m_CustomAddComponentDrawer = callback; }
 
@@ -151,6 +154,7 @@ namespace Axle {
         std::function<void(Entity)> m_OnOpenVFXEditorCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
+        std::function<void(const std::filesystem::path&, const MaterialComponent*)> m_OnOpenFlatMaterialInStudioCallback;
         std::function<void(Entity)> m_CustomComponentDrawer;
         std::function<void(Entity)> m_CustomAddComponentDrawer;
 

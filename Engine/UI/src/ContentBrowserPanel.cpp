@@ -1320,8 +1320,15 @@ namespace Axle {
                         if (isDir) {
                             m_CurrentDirectory /= path.filename();
                             m_SelectedEntry.clear();
-                        } else {
-                            OpenAssetPath(path);
+                        } else if (!OpenAssetPath(path)) {
+                            std::string dblExt = PathToUtf8(path.extension());
+                            std::transform(dblExt.begin(), dblExt.end(), dblExt.begin(), ::tolower);
+                            if (dblExt == ".axleasset" &&
+                                AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Material &&
+                                m_OnOpenFlatMaterialInStudioCallback) {
+                                m_OnOpenFlatMaterialInStudioCallback(path);
+                                SetStatusNotification("Opened Material in Studio Tab: " + PathToUtf8(path.filename()));
+                            }
                         }
                     }
 
@@ -1405,11 +1412,19 @@ namespace Axle {
                                     }
                                 }
                                 ImGui::Separator();
-                            } else if (assetKind == AssetKind::Material &&
-                                       MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph) {
-                                if (ImGui::MenuItem("Open in Material Graph Studio")) {
-                                    if (m_OnOpenMaterialGraphCallback) {
-                                        m_OnOpenMaterialGraphCallback(path);
+                            } else if (assetKind == AssetKind::Material) {
+                                const auto matFormat = MaterialGraphSession::InspectMaterialAssetFile(path);
+                                if (matFormat == MaterialAssetFormat::Graph) {
+                                    if (ImGui::MenuItem(AXLE_ICON_PALETTE "  Open in Material Studio Tab")) {
+                                        if (m_OnOpenMaterialGraphCallback) {
+                                            m_OnOpenMaterialGraphCallback(path);
+                                        }
+                                    }
+                                } else {
+                                    if (ImGui::MenuItem(AXLE_ICON_PALETTE "  Open in Material Studio Tab (Convert to Graph)")) {
+                                        if (m_OnOpenFlatMaterialInStudioCallback) {
+                                            m_OnOpenFlatMaterialInStudioCallback(path);
+                                        }
                                     }
                                 }
                                 ImGui::Separator();

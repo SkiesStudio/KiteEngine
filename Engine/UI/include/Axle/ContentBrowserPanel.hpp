@@ -86,12 +86,14 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenVFXCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenFlatMaterialInStudioCallback;
     public:
         bool OpenAssetPath(const std::filesystem::path& path);
         void SetOpenUICanvasCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenUICanvasCallback = callback; }
         void SetOpenHLSLStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenHLSLStudioCallback = callback; }
         void SetOpenVFXCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenVFXCallback = callback; }
         void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
+        void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenFlatMaterialInStudioCallback = callback; }
     };
 
 }

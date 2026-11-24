@@ -52,13 +52,16 @@ namespace Axle {
         bool GetMatchSceneRenderPolicy() const noexcept { return m_MatchSceneRenderPolicy; }
 
         void Shutdown();
+        void TickBackground();
         void OnImGuiRender(bool* p_open = nullptr);
+        void RenderWorkspaceView(const ImVec2& pos, const ImVec2& size, std::string_view windowID = {});
 
         void SetOpen(bool open) { m_IsOpen = open; }
         bool IsOpen() const noexcept { return m_IsOpen; }
 
         void NewDocument(const std::string& name = "NewMaterialGraph");
         bool OpenDocument(const std::filesystem::path& path, std::string* outError = nullptr);
+        bool OpenSeededDocument(MaterialGraphDocument document, const std::string& statusMessage = {});
         bool SaveDocument(std::string* outError = nullptr);
         bool SaveDocumentAs(const std::filesystem::path& path, std::string* outError = nullptr);
         bool DiscardChanges(std::string* outError = nullptr);
@@ -179,6 +182,9 @@ namespace Axle {
         SceneRenderSettings BuildEffectivePreviewSettings(bool wantsSSS) const;
         void RenderFloatingPreviewOverlay(ImVec2 canvasMin, ImVec2 canvasMax);
 
+        void TriggerSaveOrSaveAs();
+        void FinalizeDocumentLoad(const std::string& statusBanner);
+        void RenderWorkspaceContents();
         void RenderToolbar();
         void RenderBlackboardAndPalette();
         void RenderCanvasAndDiagnostics();

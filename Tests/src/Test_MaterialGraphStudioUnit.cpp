@@ -230,6 +230,13 @@ namespace {
         CHECK(!browser.OpenAssetPath(flatPath));
         CHECK(routedPath.empty());
 
+        // Seeded document load (used when converting a Flat Material into a Studio tab) opens cleanly & validates.
+        MaterialGraphDocument seeded = MaterialGraph::Create("M_BrowserFlat_Graph");
+        CHECK(studio.OpenSeededDocument(seeded, "Converted copy"));
+        CHECK(!studio.GetCurrentPath().has_value());
+        CHECK(studio.Session().Document().Name == "M_BrowserFlat_Graph");
+        CHECK(studio.Diagnostics().empty());
+
         // Graph Material routes cleanly into MaterialGraphStudioPanel without touching flat Material::Load.
         CHECK(browser.OpenAssetPath(graphPath));
         CHECK(routedPath == graphPath);
@@ -700,6 +707,71 @@ namespace {
         return true;
     }
 
+    bool TestWorkspaceViewTickBackgroundAndMultiTabIsolation(const std::filesystem::path& workspace) {
+        ImGuiTestContext ctx;
+        auto& io = ImGui::GetIO();
+
+        MaterialGraphStudioPanel tabA;
+        MaterialGraphStudioPanel tabB;
+        tabA.SetAutoCompile(false);
+        tabB.SetAutoCompile(false);
+        tabA.SetOpen(true);
+        tabB.SetOpen(true);
+
+        const auto pathA = workspace / "M_TabA.axleasset";
+        const auto pathB = workspace / "M_TabB.axleasset";
+        {
+            auto docA = MaterialGraph::Create("TabA");
+            auto docB = MaterialGraph::Create("TabB");
+            CHECK(MaterialGraph::Save(pathA, docA));
+            CHECK(MaterialGraph::Save(pathB, docB));
+        }
+        std::string err;
+        CHECK(tabA.OpenDocument(pathA, &err));
+        CHECK(tabB.OpenDocument(pathB, &err));
+
+        // Modify tabB and request async compile while tabA is the active workspace tab.
+        const uint64_t constID = tabB.Session().AddNode("Constant", {180.0f, 180.0f});
+        CHECK(tabB.Session().ConnectPins({constID, "value"}, {1, "BaseColor"}));
+        CHECK(tabB.IsDirty());
+        CHECK(!tabA.IsDirty());
+        CHECK(tabB.RequestAsyncCompile(true) != 0);
+
+        for (int frame = 0; frame < 4; ++frame) {
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            tabA.RenderWorkspaceView(ImVec2(0.0f, 30.0f), ImVec2(1400.0f, 800.0f), "##MatGraphWorkspace_1");
+            tabB.TickBackground();
+            ImGui::Render();
+            CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
+        }
+
+        // Wait briefly via background ticks on tabB (without drawing tabB UI/preview).
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (tabB.IsCompiling() && std::chrono::steady_clock::now() < deadline) {
+            tabB.TickBackground();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(!tabB.IsCompiling());
+
+        // Switch active workspace tab to tabB; tick tabA in the background.
+        for (int frame = 0; frame < 4; ++frame) {
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            tabB.RenderWorkspaceView(ImVec2(0.0f, 30.0f), ImVec2(1400.0f, 800.0f), "##MatGraphWorkspace_2");
+            tabA.TickBackground();
+            ImGui::Render();
+            CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
+        }
+
+        CHECK(tabA.GetCurrentPath().has_value() && tabA.GetCurrentPath()->filename() == "M_TabA.axleasset");
+        CHECK(tabB.GetCurrentPath().has_value() && tabB.GetCurrentPath()->filename() == "M_TabB.axleasset");
+
+        tabA.Shutdown();
+        tabB.Shutdown();
+        return true;
+    }
+
 }
 
 int main() {
@@ -754,10 +826,16 @@ int main() {
         ++failures;
         std::cerr << "FAIL Floating 3D preview overlay, mesh/env selectors & backdrop toggle\n";
     }
+    if (TestWorkspaceViewTickBackgroundAndMultiTabIsolation(workspace))
+        std::cout << "PASS Workspace view routing, background tick & multi-tab isolation\n";
+    else {
+        ++failures;
+        std::cerr << "FAIL Workspace view routing, background tick & multi-tab isolation\n";
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(workspace, ec);
     RHI::RHIShaderCompiler::Get().Shutdown();
-    std::cout << (8 - failures) << "/8 passed\n";
+    std::cout << (9 - failures) << "/9 passed\n";
     return failures == 0 ? 0 : 1;
 }
