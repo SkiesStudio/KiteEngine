@@ -602,6 +602,8 @@ namespace {
                     node.Properties.push_back({propDef.Name, false, {}});
                 } else if (!propDef.AllowedStrings.empty()) {
                     node.Properties.push_back({propDef.Name, propDef.AllowedStrings.front(), {}});
+                } else if (propDef.Kind == MaterialPropertyKind::String && propDef.AssetPath && propDef.Required) {
+                    node.Properties.push_back({propDef.Name, std::string("textures/default.png"), {}});
                 }
             }
         }

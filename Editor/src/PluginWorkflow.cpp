@@ -63,6 +63,15 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
             auto path = FileDialogs::SaveFile("VFX (*.axlevfx)\0*.axlevfx\0", root.c_str(), "axlevfx");
             return !path.empty() && m_VFXEditorPanel.SaveDocumentAs(path);
         }, [this](std::string&) { m_VFXEditorPanel.DiscardDocument(); return true; }});
+    documents.push_back({"material-graph", "Material Graph",
+        m_MaterialGraphStudioPanel.GetCurrentPath().value_or(std::filesystem::path{}),
+        [this] { return m_MaterialGraphStudioPanel.IsDirty(); },
+        [this](std::string& err) {
+            if (m_MaterialGraphStudioPanel.GetCurrentPath()) return m_MaterialGraphStudioPanel.SaveDocument(&err);
+            const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
+            auto path = FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+            return !path.empty() && m_MaterialGraphStudioPanel.SaveDocumentAs(PathFromUtf8(path), &err);
+        }, [this](std::string& err) { return m_MaterialGraphStudioPanel.DiscardChanges(&err); }});
     std::set<UIDocument*> seen;
     if (m_EditorScene) for (auto id : m_EditorScene->GetRegistry().view<UICanvasComponent>()) {
         auto& canvas = m_EditorScene->GetRegistry().get<UICanvasComponent>(id);
@@ -175,6 +184,10 @@ void EditorLayer::OpenVFXDocument(const std::filesystem::path& path) {
     if (!CheckDocuments("open-vfx", "Save or discard VFX edits before opening another file.", [this, path] { OpenVFXDocument(path); }, "vfx")) return;
     m_ShowVFXEditor = true; m_VFXEditorPanel.SetOpen(true); m_VFXEditorPanel.OpenDocument(Axle::PathToUtf8(path));
 }
+void EditorLayer::OpenMaterialGraphDocument(const std::filesystem::path& path) {
+    if (!CheckDocuments("open-material-graph", "Save or discard Material Graph edits before opening another file.", [this, path] { OpenMaterialGraphDocument(path); }, "material-graph")) return;
+    m_ShowMaterialGraphStudio = true; m_MaterialGraphStudioPanel.SetOpen(true); m_MaterialGraphStudioPanel.OpenDocument(path);
+}
 void EditorLayer::RequestClose() {
     if (m_PluginRestart.IsWaiting()) m_PluginRestart.Cancel();
     if (m_PluginSession && m_PluginSession->IsBuilding()) { m_PluginSession->CancelBuild(); m_CloseAfterWork = true; return; }
@@ -198,6 +211,9 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
     m_HLSLStudioPanel.RelocateCleanDocument(rebase(m_HLSLStudioPanel.GetCurrentFilePath()));
     m_AssemblyEditorPanel.RelocateCleanDocument(rebase(m_AssemblyEditorPanel.GetCurrentAsset()));
     m_VFXEditorPanel.RelocateCleanDocument(rebase(Axle::PathFromUtf8(m_VFXEditorPanel.GetDocument().GetFilePath())));
+    if (m_MaterialGraphStudioPanel.GetCurrentPath()) {
+        m_MaterialGraphStudioPanel.RelocateCleanDocument(rebase(*m_MaterialGraphStudioPanel.GetCurrentPath()));
+    }
 }
 void EditorLayer::LaunchProjectRestart(const std::filesystem::path& path, const std::string& backend) {
     using namespace Axle;

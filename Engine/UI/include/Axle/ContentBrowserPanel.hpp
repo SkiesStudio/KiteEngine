@@ -35,6 +35,7 @@ namespace Axle {
         static std::filesystem::path CreateNewFolder(const std::filesystem::path& parentDir, const std::string& baseName = "New_Folder");
         static std::filesystem::path CreateNewScene(const std::filesystem::path& parentDir, const std::string& baseName = "New_Scene");
         static std::filesystem::path CreateNewMaterial(const std::filesystem::path& parentDir, const std::string& baseName = "New_Material");
+        static std::filesystem::path CreateNewMaterialGraph(const std::filesystem::path& parentDir, const std::string& baseName = "New_MaterialGraph");
         static std::filesystem::path CreateNewTexture(const std::filesystem::path& parentDir, const std::string& baseName = "New_Texture");
         static std::filesystem::path CreateNewVFXAsset(const std::filesystem::path& parentDir, const std::string& baseName = "New_ParticleEmitter");
         static std::filesystem::path CreateNewCanvas(const std::filesystem::path& parentDir, const std::string& baseName = "New_Canvas");
@@ -81,10 +82,13 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> m_OnOpenUICanvasCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenVFXCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
     public:
+        bool OpenAssetPath(const std::filesystem::path& path);
         void SetOpenUICanvasCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenUICanvasCallback = callback; }
         void SetOpenHLSLStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenHLSLStudioCallback = callback; }
         void SetOpenVFXCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenVFXCallback = callback; }
+        void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
     };
 
 }

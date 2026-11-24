@@ -173,6 +173,9 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetOpenVFXCallback([this](const std::filesystem::path& path) {
         OpenVFXDocument(path);
     });
+    m_ContentBrowserPanel.SetOpenMaterialGraphCallback([this](const std::filesystem::path& path) {
+        OpenMaterialGraphDocument(path);
+    });
 
     // Setup Serializer Context for meshes & scripts
     m_SerializerContext.CubeMesh = m_CubeMesh;
@@ -2325,6 +2328,7 @@ void EditorLayer::OnImGuiRender() {
             ImGui::MenuItem("UI Library", nullptr, &m_ShowUIPalette);
             ImGui::MenuItem("UI Canvas Designer", nullptr, &m_ShowUICanvasDesigner);
             ImGui::MenuItem("HLSL Shader Studio", nullptr, &m_ShowHLSLStudio);
+            ImGui::MenuItem("Material Graph Studio", nullptr, &m_ShowMaterialGraphStudio);
             ImGui::MenuItem("Plugins", nullptr, &m_ShowPluginsPanel);
             ImGui::MenuItem("Performance & Debug", nullptr, &m_ShowTelemetry);
             ImGui::MenuItem("Physics Wireframe", "F1", &m_ShowPhysicsDebug);
@@ -3385,6 +3389,11 @@ void EditorLayer::OnImGuiRender() {
     // 10d. HLSL Shader Studio Panel (Phase 38.1 Step 4)
     if (m_ShowHLSLStudio) {
         m_HLSLStudioPanel.OnImGuiRender(&m_ShowHLSLStudio);
+    }
+
+    // 10e. Material Graph Studio Panel (Milestone 16)
+    if (m_ShowMaterialGraphStudio) {
+        m_MaterialGraphStudioPanel.OnImGuiRender(&m_ShowMaterialGraphStudio);
     }
 
     // 10e. Plugins Panel (PLG-10)

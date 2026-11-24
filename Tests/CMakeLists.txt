@@ -310,6 +310,22 @@ if(TARGET Axle::UI)
     list(APPEND AXLE_TEST_TARGETS AxleNodeCanvasUnitTests)
     add_test(NAME NodeCanvasUnitTests COMMAND $<TARGET_FILE:AxleNodeCanvasUnitTests>)
     set_tests_properties(NodeCanvasUnitTests PROPERTIES LABELS "ui;material;cpu" TIMEOUT 30)
+
+    add_executable(AxleMaterialGraphStudioUnitTests EXCLUDE_FROM_ALL src/Test_MaterialGraphStudioUnit.cpp)
+    target_include_directories(AxleMaterialGraphStudioUnitTests PRIVATE src)
+    target_link_libraries(AxleMaterialGraphStudioUnitTests PRIVATE Axle::Core Axle::Asset Axle::Scene Axle::UI)
+    target_compile_definitions(AxleMaterialGraphStudioUnitTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(AxleMaterialGraphStudioUnitTests PRIVATE /bigobj /FS)
+    endif()
+    if(WIN32)
+        add_custom_command(TARGET AxleMaterialGraphStudioUnitTests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleMaterialGraphStudioUnitTests>/dxcompiler.dll"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleMaterialGraphStudioUnitTests>/dxil.dll")
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleMaterialGraphStudioUnitTests)
+    add_test(NAME MaterialGraphStudioUnitTests COMMAND $<TARGET_FILE:AxleMaterialGraphStudioUnitTests>)
+    set_tests_properties(MaterialGraphStudioUnitTests PROPERTIES LABELS "ui;material;cpu" TIMEOUT 60)
 endif()
 
 

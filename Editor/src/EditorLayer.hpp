@@ -18,6 +18,7 @@
 #include <Axle/UIPalettePanel.hpp>
 #include <Axle/UICanvasDesignerPanel.hpp>
 #include <Axle/HLSLStudioPanel.hpp>
+#include <Axle/MaterialGraphStudioPanel.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/PhysicsDebugRenderer.hpp>
 #include <Axle/Scene.hpp>
@@ -272,6 +273,7 @@ private:
     Axle::UIPalettePanel m_UIPalettePanel;
     Axle::UICanvasDesignerPanel m_UICanvasDesignerPanel;
     Axle::HLSLStudioPanel m_HLSLStudioPanel;
+    Axle::MaterialGraphStudioPanel m_MaterialGraphStudioPanel;
     Axle::PluginsPanel m_PluginsPanel;
 
     // Panel Visibility Flags
@@ -282,6 +284,7 @@ private:
     bool m_ShowAssemblyEditor = false;
     bool m_ShowVFXEditor = false;
     bool m_ShowHLSLStudio = false;
+    bool m_ShowMaterialGraphStudio = false;
     bool m_ShowUIPalette = true;
     bool m_ShowUICanvasDesigner = false;
     bool m_ShowPluginsPanel = false;
@@ -308,6 +311,7 @@ private:
     void OpenAssemblyDocument(const std::filesystem::path& path);
     void OpenShaderDocument(const std::filesystem::path& path);
     void OpenVFXDocument(const std::filesystem::path& path);
+    void OpenMaterialGraphDocument(const std::filesystem::path& path);
     bool WorkFrozen() const;
     Axle::PhysicsScene* EditorPhysics() const { return m_SceneState == SceneState::Edit ? m_PhysicsScene.get() : m_EditorPhysicsScene.get(); }
     std::unique_ptr<Axle::PluginProjectSession> m_PluginSession;
