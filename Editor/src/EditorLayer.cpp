@@ -2327,8 +2327,11 @@ void EditorLayer::OnImGuiRender() {
             ImGui::MenuItem("Visual FX (VFX) Editor", nullptr, &m_ShowVFXEditor);
             ImGui::MenuItem("UI Library", nullptr, &m_ShowUIPalette);
             ImGui::MenuItem("UI Canvas Designer", nullptr, &m_ShowUICanvasDesigner);
-            ImGui::MenuItem("HLSL Shader Studio", nullptr, &m_ShowHLSLStudio);
             ImGui::MenuItem("Material Graph Studio", nullptr, &m_ShowMaterialGraphStudio);
+            if (ImGui::BeginMenu("Developer / Advanced")) {
+                ImGui::MenuItem("HLSL Shader Studio", nullptr, &m_ShowHLSLStudio);
+                ImGui::EndMenu();
+            }
             ImGui::MenuItem("Plugins", nullptr, &m_ShowPluginsPanel);
             ImGui::MenuItem("Performance & Debug", nullptr, &m_ShowTelemetry);
             ImGui::MenuItem("Physics Wireframe", "F1", &m_ShowPhysicsDebug);

@@ -473,8 +473,12 @@ namespace Axle {
 
         bool changed = false;
 
-        changed |= m_CustomShaderPicker.Draw("MaterialAssetShader", m_ActiveMaterialAsset,
-                                             path.stem().string(), m_OnOpenHLSLStudioCallback);
+        if (ImGui::CollapsingHeader("Advanced (Legacy Custom HLSL)",
+                                    m_ActiveMaterialAsset.UseCustomShader ? ImGuiTreeNodeFlags_DefaultOpen
+                                                                          : ImGuiTreeNodeFlags_None)) {
+            changed |= m_CustomShaderPicker.Draw("MaterialAssetShader", m_ActiveMaterialAsset,
+                                                 path.stem().string(), m_OnOpenHLSLStudioCallback);
+        }
 
         changed |= m_MaterialInspectorControls.Draw(
             m_ActiveMaterialAsset, m_HasActiveRenderSettings ? &m_ActiveRenderSettings : nullptr);

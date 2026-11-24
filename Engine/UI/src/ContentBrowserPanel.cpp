@@ -960,12 +960,15 @@ namespace Axle {
             if (ImGui::MenuItem("Terrain Asset (.axleasset)")) {
                 CreateNewTerrain(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
-                auto p = CreateNewHLSLShader(m_CurrentDirectory);
-                SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
-                if (m_OnOpenHLSLStudioCallback) {
-                    m_OnOpenHLSLStudioCallback(p);
+            if (ImGui::BeginMenu("Advanced")) {
+                if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
+                    auto p = CreateNewHLSLShader(m_CurrentDirectory);
+                    SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
+                    if (m_OnOpenHLSLStudioCallback) {
+                        m_OnOpenHLSLStudioCallback(p);
+                    }
                 }
+                ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Assembly Prefab (.axleasset)")) {
                 std::filesystem::path newAsmPath = m_CurrentDirectory / "New_Assembly.axleasset";
@@ -1710,13 +1713,16 @@ namespace Axle {
                         SetStatusNotification("Created Terrain Asset: " + PathToUtf8(p.filename()));
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
-                        auto p = CreateNewHLSLShader(m_CurrentDirectory);
-                        SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
-                        if (m_OnOpenHLSLStudioCallback) {
-                            m_OnOpenHLSLStudioCallback(p);
+                    if (ImGui::BeginMenu("Advanced")) {
+                        if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
+                            auto p = CreateNewHLSLShader(m_CurrentDirectory);
+                            SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
+                            if (m_OnOpenHLSLStudioCallback) {
+                                m_OnOpenHLSLStudioCallback(p);
+                            }
+                            RefreshThumbnails();
                         }
-                        RefreshThumbnails();
+                        ImGui::EndMenu();
                     }
                     if (ImGui::MenuItem("Assembly (.axle)")) {
                         std::filesystem::path newAsmPath = m_CurrentDirectory / "New_Assembly.axle";

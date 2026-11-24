@@ -573,10 +573,14 @@ namespace Axle {
             }
             ImGui::Spacing();
 
-            std::string shaderName = mat.AssetPath.empty() ? "CustomShader" : std::filesystem::path(mat.AssetPath).stem().string();
-            if (m_CustomShaderPicker.Draw("EntityMaterialShader", mat, shaderName, m_OnOpenHLSLStudioCallback)) {
-                if (mat.HasAsset()) mat.SyncToAsset();
-                mat.SyncToRHI();
+            if (ImGui::CollapsingHeader("Advanced (Legacy Custom HLSL)",
+                                        mat.UseCustomShader ? ImGuiTreeNodeFlags_DefaultOpen
+                                                            : ImGuiTreeNodeFlags_None)) {
+                std::string shaderName = mat.AssetPath.empty() ? "CustomShader" : std::filesystem::path(mat.AssetPath).stem().string();
+                if (m_CustomShaderPicker.Draw("EntityMaterialShader", mat, shaderName, m_OnOpenHLSLStudioCallback)) {
+                    if (mat.HasAsset()) mat.SyncToAsset();
+                    mat.SyncToRHI();
+                }
             }
 
             if (m_MaterialInspectorControls.Draw(mat, m_HasActiveRenderSettings ? &m_ActiveRenderSettings : nullptr)) {
