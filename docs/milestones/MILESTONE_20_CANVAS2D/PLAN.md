@@ -3,11 +3,12 @@
 **Status** — Proposed. Release implementation by checkpoint after M19 acceptance.
 **Phase 49** — Documents and layout (49.1), authoring and input (49.2), rendering and product acceptance (49.3).
 **Architecture** — [Canvas documents, layout, input and rendering](ARCHITECTURE.md).
+**Entry Baseline** — [M17 Core Systems (Stage 1: `M17-A2` GPU Canvas2D, `UICanvasMapping`, ancestor-aware `ProcessInput`, owner-scoped `UIDataContext` & UI focus suppression)](../MILESTONE_17_CORE_SYSTEMS/PLAN.md).
 **Handoffs** — [M21 packaging](../MILESTONE_21_COOKER/PLAN.md), [M24 Material Graph and Scene Tools](../MILESTONE_24_MATERIAL_GRAPH_TOOLING/PLAN.md).
 
 ## 1. Starting point and deliverable
 
-Reuse the `.axleui` document, layout, `UIDataContext`, `UICanvasComponent`, renderer and current [Canvas Designer](../../../Engine/UI/src/UICanvasDesignerPanel.cpp). Use [M08 Phase 34](../MILESTONE_08_VFX_RHI_CROSSPLATFORM/PLAN.md) as the historical source baseline and reproduce current behavior before extending it. Deliver a visual editor and shipping UI path for an interactive HUD, with responsive layout, typed data flow, stable UI actions, undo/redo and portable assets. The Material Graph node editor belongs to [M16 Material Graph Studio](../MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio).
+Build cleanly on top of M17's unified GPU `Canvas2D`/`CanvasRenderer` path (with `UICanvasImGuiRenderer` already removed), shared `UICanvasMapping`, owner-scoped `UIDataContext` script bridge, and current [Canvas Designer](../../../Engine/UI/src/UICanvasDesignerPanel.cpp) (using [M08 Phase 34](../MILESTONE_08_VFX_RHI_CROSSPLATFORM/PLAN.md) as the historical source baseline). M20 focuses on full visual authoring—typed transactions, node hierarchy/drag-drop/handles, undo/redo, responsive layout/DPI/clipping/scroll, keyboard navigation, and packaged font/image dependency traversal—without re-implementing M17's runtime bridge. The Material Graph node editor belongs to [M16 Material Graph Studio](../MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio).
 
 ## 2. Execution and acceptance checklist
 
