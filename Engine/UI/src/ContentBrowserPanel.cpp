@@ -19,6 +19,10 @@
 #include <Axle/HLSLStudioPanel.hpp>
 #include <Axle/MaterialGraphSession.hpp>
 #include <Axle/AssetDSL.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
+#include <Axle/UIVectorIcons.hpp>
 #include <Axle/Log.hpp>
 #include <imgui.h>
 #include <algorithm>
@@ -902,19 +906,115 @@ namespace Axle {
         ImGui::Spacing();
         RenderBreadcrumb();
         ImGui::Separator();
-        RenderDirectoryContents();
+
+        size_t folderCount = 0;
+        size_t fileCount = 0;
+        const float splitHeight = (std::max)(90.0f, ImGui::GetContentRegionAvail().y - 30.0f);
+
+        if (m_ShowFolderTree) {
+            if (ImGui::BeginTable("CB_SplitView", 2,
+                    ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoPadOuterX,
+                    ImVec2(0.0f, splitHeight))) {
+                ImGui::TableSetupColumn("CB_TreeCol", ImGuiTableColumnFlags_WidthFixed, 200.0f);
+                ImGui::TableSetupColumn("CB_GridCol", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableNextRow();
+
+                ImGui::TableSetColumnIndex(0);
+                RenderFolderTree();
+
+                ImGui::TableSetColumnIndex(1);
+                RenderDirectoryContents(&folderCount, &fileCount);
+
+                ImGui::EndTable();
+            }
+        } else {
+            if (ImGui::BeginChild("CB_FullGridContainer", ImVec2(0.0f, splitHeight), false)) {
+                RenderDirectoryContents(&folderCount, &fileCount);
+            }
+            ImGui::EndChild();
+        }
+
+        RenderStatusBar(folderCount, fileCount);
 
         ImGui::End();
     }
 
+    void ContentBrowserPanel::DrawFolderTreeNode(const std::filesystem::path& dirPath) {
+        std::error_code ec;
+        if (!std::filesystem::exists(dirPath, ec) || !std::filesystem::is_directory(dirPath, ec)) {
+            return;
+        }
+
+        std::vector<std::filesystem::path> childDirs;
+        for (const auto& entry : std::filesystem::directory_iterator(dirPath, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec) break;
+            if (!entry.is_directory(ec)) continue;
+            const std::string name = PathToUtf8(entry.path().filename());
+            if (!m_ShowHiddenFiles && !name.empty() && name[0] == '.') continue;
+            childDirs.push_back(entry.path());
+        }
+        std::sort(childDirs.begin(), childDirs.end(), [](const auto& a, const auto& b) {
+            return PathToUtf8(a.filename()) < PathToUtf8(b.filename());
+        });
+
+        const bool isRoot = (dirPath == m_RootDirectory);
+        const bool isSelected = (m_CurrentDirectory.lexically_normal() == dirPath.lexically_normal());
+        const bool isAncestor = !isSelected && m_CurrentDirectory.lexically_normal().generic_string().rfind(
+            dirPath.lexically_normal().generic_string() + "/", 0) == 0;
+
+        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
+        if (isSelected) flags |= ImGuiTreeNodeFlags_Selected;
+        if (childDirs.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
+        if (isRoot || isAncestor) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+
+        const std::string label = isRoot ? "Assets" : PathToUtf8(dirPath.filename());
+        const ImVec2 rowStart = ImGui::GetCursorScreenPos();
+        ImGui::PushID(PathToUtf8(dirPath).c_str());
+        const bool opened = ImGui::TreeNodeEx("##FolderNode", flags, "     %s", label.c_str());
+        const float iconSize = 13.5f;
+        const float iconX = rowStart.x + ImGui::GetTreeNodeToLabelSpacing();
+        const float iconY = rowStart.y + (ImGui::GetFrameHeight() - iconSize) * 0.5f;
+        UIIcons::DrawFolderVectorIcon(ImGui::GetWindowDrawList(), ImVec2(iconX, iconY), iconSize, isSelected || opened);
+
+        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+            m_CurrentDirectory = dirPath;
+            m_SelectedEntry.clear();
+        }
+
+        if (opened) {
+            for (const auto& sub : childDirs) {
+                DrawFolderTreeNode(sub);
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+
+    void ContentBrowserPanel::RenderFolderTree() {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgVoid);
+        if (ImGui::BeginChild("CBFolderTreeChild", ImVec2(0.0f, 0.0f), false)) {
+            ImGui::Spacing();
+            DrawFolderTreeNode(m_RootDirectory);
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
+
     void ContentBrowserPanel::RenderTopBar() {
-        // [+ ▾] Unity Create Button
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
-        if (ImGui::Button("+ ▾", ImVec2(36.0f, 24.0f))) {
+        // Folder Tree Drawer Toggle
+        if (EditorWidgets::HudIconButton("##CBTreeToggle",
+                m_ShowFolderTree ? AXLE_ICON_PANEL_LEFT_CLOSE : AXLE_ICON_PANEL_LEFT_OPEN,
+                m_ShowFolderTree, "Toggle Folder Tree Sidebar", {}, ImVec2(28.0f, 24.0f))) {
+            m_ShowFolderTree = !m_ShowFolderTree;
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+
+        // UE5 "+ Add" Asset Button
+        if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Add " AXLE_ICON_CHEVRON_DOWN "##CBAddBtn",
+                                        EditorTheme::AccentBlue, ImVec2(72.0f, 24.0f))) {
             ImGui::OpenPopup("ProjectCreatePopup");
         }
-        ImGui::PopStyleVar();
-        if (ImGui::IsItemHovered()) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
             ImGui::SetTooltip("Create New Asset in Current Directory");
         }
 
@@ -997,7 +1097,7 @@ namespace Axle {
         if (!canGoBack) {
             ImGui::BeginDisabled(true);
         }
-        if (ImGui::Button("< Back", ImVec2(60.0f, 24.0f))) {
+        if (ImGui::Button(AXLE_ICON_ARROW_LEFT " Back", ImVec2(64.0f, 24.0f))) {
             m_CurrentDirectory = m_CurrentDirectory.parent_path();
             m_SelectedEntry.clear();
         }
@@ -1005,63 +1105,46 @@ namespace Axle {
             ImGui::EndDisabled();
         }
 
-        ImGui::SameLine();
-        if (ImGui::Button("Refresh", ImVec2(62.0f, 24.0f))) {
-            // View refreshes automatically next frame
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::Button(AXLE_ICON_REFRESH "##CBRefresh", ImVec2(28.0f, 24.0f))) {
+            RefreshThumbnails();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+            ImGui::SetTooltip("Refresh Thumbnails & Directory Listing");
         }
 
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(170.0f);
-        ImGui::InputTextWithHint("##CBSearch", "Search assets...", m_SearchFilter, sizeof(m_SearchFilter));
-        if (m_SearchFilter[0] != '\0') {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("x")) {
-                m_SearchFilter[0] = '\0';
-            }
-        }
+        ImGui::SameLine(0.0f, 6.0f);
+        EditorWidgets::SearchInput("##CBSearch", m_SearchFilter, sizeof(m_SearchFilter), "Search assets...", 210.0f);
 
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.35f, 0.40f, 0.48f, 1.0f), "|");
+        ImGui::SameLine(0.0f, 6.0f);
+        EditorWidgets::ToolbarSeparator(16.0f);
 
-        ImGui::SameLine();
-        ImGui::TextDisabled("Thumb:");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(75.0f);
-        ImGui::SliderFloat("##ThumbSize", &m_ThumbnailSize, 60.0f, 120.0f, "%.0f px");
-
-        ImGui::SameLine();
-        if (ImGui::Button("Open Folder", ImVec2(95.0f, 24.0f))) {
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::Button(AXLE_ICON_FOLDER_OPEN " Explore", ImVec2(82.0f, 24.0f))) {
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", m_CurrentDirectory.c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
 #endif
         }
 
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.35f, 0.40f, 0.48f, 1.0f), "|");
-
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.82f, 0.44f, 0.12f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.54f, 0.18f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.70f, 0.36f, 0.10f, 1.0f));
-        if (ImGui::Button("Compile Assets (F9)", ImVec2(140.0f, 24.0f))) {
+        ImGui::SameLine(0.0f, 6.0f);
+        if (EditorWidgets::AccentButton(AXLE_ICON_HAMMER " Compile Assets (F9)", EditorTheme::CatVFX, ImVec2(148.0f, 24.0f))) {
             if (m_OnCompileAssetsCallback) {
                 m_OnCompileAssetsCallback();
             }
         }
-        ImGui::PopStyleColor(3);
-        if (ImGui::IsItemHovered()) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
             ImGui::SetTooltip("Compile modified .axle models into GPU binary cache (.axlebin) and hot-reload active scene entities (F9)");
         }
     }
 
     void ContentBrowserPanel::RenderBreadcrumb() {
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.20f, 0.26f, 0.70f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.32f, 0.42f, 0.90f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.32f, 0.42f, 0.55f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::BgElevated);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, EditorTheme::BgHover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::AccentBlueSoft);
 
         // Root "Assets" Chip
-        if (ImGui::Button("Assets")) {
+        if (ImGui::Button(AXLE_ICON_HOME " Assets")) {
             m_CurrentDirectory = m_RootDirectory;
             m_SelectedEntry.clear();
         }
@@ -1073,9 +1156,9 @@ namespace Axle {
             std::filesystem::path accum = m_RootDirectory;
             for (const auto& part : relative) {
                 accum /= part;
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.45f, 0.52f, 0.62f, 1.0f), ">");
-                ImGui::SameLine();
+                ImGui::SameLine(0.0f, 4.0f);
+                ImGui::TextColored(EditorTheme::TextMuted, AXLE_ICON_CHEVRON_RIGHT);
+                ImGui::SameLine(0.0f, 4.0f);
                 if (ImGui::Button(PathToUtf8(part).c_str())) {
                     m_CurrentDirectory = accum;
                     m_SelectedEntry.clear();
@@ -1088,44 +1171,50 @@ namespace Axle {
     }
 
     void ContentBrowserPanel::RenderStatusBar(size_t folderCount, size_t fileCount) {
-        ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        ImGui::TextDisabled("%zu folder%s, %zu file%s", 
-            folderCount, folderCount == 1 ? "" : "s", 
+        ImGui::TextColored(EditorTheme::TextSecondary, "%zu folder%s, %zu file%s",
+            folderCount, folderCount == 1 ? "" : "s",
             fileCount, fileCount == 1 ? "" : "s");
 
         if (!m_SelectedEntry.empty() && std::filesystem::exists(m_SelectedEntry)) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.35f, 0.40f, 0.48f, 1.0f), "|");
+            ImGui::TextColored(EditorTheme::TextMuted, "|");
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.40f, 0.75f, 1.0f, 1.0f), "Selected: %s", PathToUtf8(m_SelectedEntry.filename()).c_str());
+            ImGui::TextColored(EditorTheme::AccentBlueHover, "%s", PathToUtf8(m_SelectedEntry.filename()).c_str());
         }
 
         if (m_StatusNotificationTimer > 0.0f && !m_StatusNotificationMessage.empty()) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.35f, 0.40f, 0.48f, 1.0f), "|");
+            ImGui::TextColored(EditorTheme::TextMuted, "|");
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.55f, 1.0f), "[OK] %s", m_StatusNotificationMessage.c_str());
+            ImGui::TextColored(EditorTheme::PlayGreen, AXLE_ICON_CIRCLE_CHECK " %s", m_StatusNotificationMessage.c_str());
         }
 
-        // Right side: Unity Project Thumbnail Zoom Slider
-        const float sliderWidth = 110.0f;
-        float rightX = ImGui::GetWindowWidth() - sliderWidth - 20.0f;
+        // Single clean Thumbnail Zoom Slider on the right
+        const float sliderWidth = 104.0f;
+        const float totalRightW = sliderWidth + 74.0f;
+        float rightX = ImGui::GetWindowWidth() - totalRightW - 14.0f;
         if (rightX > ImGui::GetCursorPosX()) {
             ImGui::SameLine(rightX);
+            ImGui::TextColored(EditorTheme::TextMuted, AXLE_ICON_ZOOM_OUT);
+            ImGui::SameLine(0.0f, 4.0f);
             ImGui::SetNextItemWidth(sliderWidth);
-            ImGui::SliderFloat("##ThumbnailSize", &m_ThumbnailSize, 48.0f, 140.0f, "");
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Adjust Thumbnail Size (Unity Project Slider)");
+            ImGui::SliderFloat("##ThumbnailSize", &m_ThumbnailSize, 52.0f, 148.0f, "%.0f px");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetTooltip("Adjust Asset Card Size (52px - 148px)");
             }
+            ImGui::SameLine(0.0f, 4.0f);
+            ImGui::TextColored(EditorTheme::TextMuted, AXLE_ICON_ZOOM_IN);
         }
     }
 
-    void ContentBrowserPanel::RenderDirectoryContents() {
+    void ContentBrowserPanel::RenderDirectoryContents(size_t* outFolderCount, size_t* outFileCount) {
+        if (outFolderCount) *outFolderCount = 0;
+        if (outFileCount) *outFileCount = 0;
         if (!std::filesystem::exists(m_CurrentDirectory)) {
-            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Directory not found: %s", PathToUtf8(m_CurrentDirectory).c_str());
+            ImGui::TextColored(EditorTheme::ErrorRed, "Directory not found: %s", PathToUtf8(m_CurrentDirectory).c_str());
             return;
         }
 
@@ -1167,10 +1256,15 @@ namespace Axle {
         allEntries.insert(allEntries.end(), directories.begin(), directories.end());
         allEntries.insert(allEntries.end(), files.begin(), files.end());
 
+        if (outFolderCount) *outFolderCount = directories.size();
+        if (outFileCount) *outFileCount = files.size();
+
         if (allEntries.empty()) {
-            ImGui::Spacing();
-            ImGui::TextDisabled("This folder is empty.");
-            RenderStatusBar(0, 0);
+            if (ImGui::BeginChild("CBGridChild", ImVec2(0.0f, 0.0f), false)) {
+                ImGui::Spacing();
+                ImGui::TextColored(EditorTheme::TextMuted, "  This folder is empty.");
+            }
+            ImGui::EndChild();
             return;
         }
 
@@ -1179,11 +1273,7 @@ namespace Axle {
         int columnCount = static_cast<int>(panelWidth / cellSize);
         if (columnCount < 1) columnCount = 1;
 
-        // Custom Child Window for scrollable items area
-        float childHeight = ImGui::GetContentRegionAvail().y - 28.0f; // Leave space for status bar
-        if (childHeight < 80.0f) childHeight = 80.0f;
-
-        if (ImGui::BeginChild("CBGridChild", ImVec2(0.0f, childHeight), false)) {
+        if (ImGui::BeginChild("CBGridChild", ImVec2(0.0f, 0.0f), false)) {
             if (ImGui::BeginTable("CBGridTable", columnCount)) {
                 int itemIndex = 0;
                 for (const auto& entry : allEntries) {
@@ -1428,18 +1518,11 @@ namespace Axle {
                     float cardH = cardMax.y - cardMin.y;
                     ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-                    // Background color
-                    ImU32 bgCol = isSelected ? IM_COL32(32, 54, 82, 235)
-                                : (isHovered ? IM_COL32(38, 44, 56, 230)
-                                             : IM_COL32(25, 29, 37, 210));
+                    // Card well background (UE5 Slate Obsidian)
+                    ImU32 bgCol = isSelected ? EditorTheme::ToU32(EditorTheme::AccentBlueSoft)
+                                : (isHovered ? EditorTheme::ToU32(EditorTheme::BgHover)
+                                             : EditorTheme::ToU32(EditorTheme::BgCardThumb));
                     drawList->AddRectFilled(cardMin, cardMax, bgCol, 6.0f);
-
-                    // Border outline
-                    ImU32 borderCol = isSelected ? IM_COL32(95, 175, 255, 255)
-                                    : (isHovered ? meta.AccentColor
-                                                 : IM_COL32(48, 54, 66, 170));
-                    float borderThickness = (isSelected || isHovered) ? 1.5f : 1.0f;
-                    drawList->AddRect(cardMin, cardMax, borderCol, 6.0f, 0, borderThickness);
 
                     // Upper Icon Area (68% height)
                     float iconAreaH = cardH * 0.68f;
@@ -1515,16 +1598,22 @@ namespace Axle {
                         }
                     }
 
-                    // Lower Footer Area (32% height)
-                    float footerH = cardH - iconAreaH;
-                    ImVec2 footerMin = ImVec2(cardMin.x, cardMin.y + iconAreaH);
-                    ImVec2 footerMax = cardMax;
+                    // Lower Footer Area (32% height) with UE5 signature Category Color Bar
+                    const float footerH = cardH - iconAreaH;
+                    const ImVec2 footerMin(cardMin.x, cardMin.y + iconAreaH);
+                    const ImVec2 footerMax = cardMax;
 
-                    ImU32 footerBg = isSelected ? IM_COL32(20, 36, 56, 245)
-                                   : (isHovered ? IM_COL32(28, 33, 43, 240)
-                                                : IM_COL32(20, 23, 30, 230));
+                    const ImU32 footerBg = isSelected ? EditorTheme::ToU32(EditorTheme::AccentBlueSoft, 1.35f)
+                                         : (isHovered ? EditorTheme::ToU32(EditorTheme::BgHover)
+                                                      : EditorTheme::ToU32(EditorTheme::BgElevated));
                     drawList->AddRectFilled(footerMin, footerMax, footerBg, 6.0f, ImDrawFlags_RoundBottom);
-                    drawList->AddLine(footerMin, ImVec2(footerMax.x, footerMin.y), IM_COL32(45, 52, 64, 150), 1.0f);
+                    // Signature UE5 Category Color Accent Stripe between preview & footer
+                    const float stripeH = isDir ? 0.0f : 3.5f;
+                    if (stripeH > 0.0f) {
+                        drawList->AddRectFilled(footerMin, ImVec2(footerMax.x, footerMin.y + stripeH), meta.AccentColor);
+                    } else {
+                        drawList->AddLine(footerMin, ImVec2(footerMax.x, footerMin.y), EditorTheme::ToU32(EditorTheme::BorderSubtle), 1.0f);
+                    }
 
                     // Centered formatted filename (strip extension / show subpart cleanly)
                     std::string label = filenameStr;
@@ -1548,11 +1637,19 @@ namespace Axle {
                         textSize = ImGui::CalcTextSize(label.c_str());
                     }
 
-                    ImVec2 textPos = ImVec2(cardMin.x + (cardW - textSize.x) * 0.5f, footerMin.y + (footerH - textSize.y) * 0.5f);
+                    ImVec2 textPos = ImVec2(cardMin.x + (cardW - textSize.x) * 0.5f,
+                                            footerMin.y + stripeH + (footerH - stripeH - textSize.y) * 0.5f);
                     ImU32 textCol = isSelected ? IM_COL32(255, 255, 255, 255)
                                   : (isHovered ? IM_COL32(245, 248, 255, 255)
-                                               : IM_COL32(205, 215, 228, 240));
+                                               : EditorTheme::ToU32(EditorTheme::TextPrimary));
                     drawList->AddText(textPos, textCol, label.c_str());
+
+                    // Clean outer border drawn last so card corners & category stripe stay razor-sharp
+                    ImU32 borderCol = isSelected ? EditorTheme::ToU32(EditorTheme::AccentBlueHover)
+                                    : (isHovered ? meta.AccentColor
+                                                 : EditorTheme::ToU32(EditorTheme::BorderSubtle));
+                    float borderThickness = (isSelected || isHovered) ? 1.5f : 1.0f;
+                    drawList->AddRect(cardMin, cardMax, borderCol, 6.0f, 0, borderThickness);
 
                     // Rich Tooltip
                     if (isHovered) {
@@ -1755,9 +1852,6 @@ namespace Axle {
             }
         }
         ImGui::EndChild();
-
-        // Status bar
-        RenderStatusBar(directories.size(), files.size());
     }
 
 }

@@ -173,8 +173,24 @@ namespace Axle {
 
 
         std::string key = PathToUtf8(path.lexically_normal());
-        if (!m_ThumbnailCache.contains(key)) while (m_ThumbnailCache.size()>=MaxCacheEntries)
-            InvalidateThumbnail(m_ThumbnailCache.begin()->first);
+        auto found = m_AssetRevisions.find(key);
+        if (found != m_AssetRevisions.end() && found->second != GetRevision(path)) {
+            InvalidateThumbnail(path);
+        }
+        if (auto it = m_ThumbnailCache.find(key); it != m_ThumbnailCache.end()) {
+            if (auto lease = m_GuiThumbnails.find(key); lease != m_GuiThumbnails.end() && lease->second.IsValid()) {
+                return lease->second.GetID();
+            }
+            if (it->second != 0) {
+                return it->second;
+            }
+        }
+        if (!m_ThumbnailCache.contains(key)) {
+            while (m_ThumbnailCache.size() >= MaxCacheEntries) {
+                InvalidateThumbnail(m_ThumbnailCache.begin()->first);
+            }
+        }
+
         auto ext = PathToUtf8(path.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
@@ -190,7 +206,7 @@ namespace Axle {
         }
 
         if (!imagePath.empty()) {
-            const auto source = LoadImageSource(path, {});
+            const auto source = LoadImageSource(imagePath, {});
             if (RHI::RHIDevice::Get().IsNativeReady()) {
                 auto texture = ImageTextureCache::GetNative(source);
                 if (!texture) return 0;
@@ -200,9 +216,11 @@ namespace Axle {
                 if (!token.IsValid()) return 0;
                 const auto id = token.GetID();
                 m_ThumbnailDimensions[key] = {texture->GetWidth(), texture->GetHeight()};
+                m_AssetRevisions[key] = GetRevision(path);
                 m_GuiThumbnails[key] = std::move(token); m_RHIThumbnails[key] = std::move(texture); m_ThumbnailCache[key] = id; return id;
             }
-            TextureSpecification spec; spec.FlipVertically = false; spec.GenerateMipmaps = false;
+            // Match OpenGL bottom-up FBO orientation so UV (0,1)..(1,0) displays upright in Content Browser
+            TextureSpecification spec; spec.FlipVertically = true; spec.GenerateMipmaps = false;
             spec.WrapS = spec.WrapT = TextureWrap::ClampToEdge;
             auto texture = ImageTextureCache::GetGL(source, spec);
             if (!texture) return 0;
@@ -211,16 +229,11 @@ namespace Axle {
                 auto retired = std::move(previous->second);
                 if (m_DeferredRelease) m_DeferredRelease([retired] {});
             }
-            const auto id = texture->GetRendererID(); m_ThumbnailDimensions[key] = {texture->GetWidth(), texture->GetHeight()};
+            const auto id = texture->GetRendererID();
+            m_ThumbnailDimensions[key] = {texture->GetWidth(), texture->GetHeight()};
+            m_AssetRevisions[key] = GetRevision(path);
             m_LoadedTextures[key] = std::move(texture); m_ThumbnailCache[key] = id; return id;
         }
-        auto found=m_AssetRevisions.find(key);
-        if(found!=m_AssetRevisions.end() && found->second!=GetRevision(path)) InvalidateThumbnail(path);
-        if (auto it = m_ThumbnailCache.find(key); it != m_ThumbnailCache.end()) {
-            if (auto lease = m_GuiThumbnails.find(key); lease != m_GuiThumbnails.end()) return lease->second.GetID();
-            return it->second;
-        }
-        while (m_ThumbnailCache.size() >= MaxCacheEntries) InvalidateThumbnail(m_ThumbnailCache.begin()->first);
 
 
         // 3. 3D Meshes & Assemblies

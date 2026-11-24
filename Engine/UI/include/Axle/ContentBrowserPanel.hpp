@@ -52,7 +52,9 @@ namespace Axle {
     private:
         void RenderTopBar();
         void RenderBreadcrumb();
-        void RenderDirectoryContents();
+        void RenderFolderTree();
+        void DrawFolderTreeNode(const std::filesystem::path& dirPath);
+        void RenderDirectoryContents(size_t* outFolderCount = nullptr, size_t* outFileCount = nullptr);
         void RenderStatusBar(size_t folderCount, size_t fileCount);
 
     private:
@@ -62,8 +64,9 @@ namespace Axle {
 
         char m_SearchFilter[64] = "";
         float m_Padding = 14.0f;
-        float m_ThumbnailSize = 84.0f;
+        float m_ThumbnailSize = 88.0f;
         bool m_ShowHiddenFiles = false;
+        bool m_ShowFolderTree = true;
         bool m_IsHovered = false;
 
         std::string m_StatusNotificationMessage;
