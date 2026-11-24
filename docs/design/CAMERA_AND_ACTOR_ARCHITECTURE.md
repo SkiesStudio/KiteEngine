@@ -1,12 +1,12 @@
-# Camera System & Actor Gameplay Framework Architecture
+# Core System Architecture: Camera, Actor Framework & Script Purity
 
 > **Document Type:** Standing Technical Specification & Target Design Proposal
 >
-> **Target Milestone:** [Milestone 25 — Camera System & Actor Gameplay Framework](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) (`Phase 54`)
+> **Target Milestone:** [Milestone 25 — Core Gameplay & System Completion](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) (`Phase 54`)
 >
 > **Status:** Proposed (documentation specification only; does not activate implementation without an explicit user-authorized release).
 >
-> **Related Milestones & Docs:** [Root Roadmap](../../ROADMAP.md) · [Scene & ECS Guide](../guides/SCENE_AND_ECS.md) · [Native Scripting Guide](../guides/SCRIPTING.md) · [M19 Canvas2D](../milestones/MILESTONE_19_CANVAS2D/PLAN.md) · [M22 Simulation Scale](../milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [M23 Scene Tools](../milestones/MILESTONE_23_MATERIAL_GRAPH_TOOLING/PLAN.md)
+> **Related Milestones & Docs:** [Root Roadmap](../../ROADMAP.md) · [Scene & ECS Guide](../guides/SCENE_AND_ECS.md) · [Native Scripting Guide](../guides/SCRIPTING.md) · [M19 Canvas2D](../milestones/MILESTONE_19_CANVAS2D/PLAN.md) · [M22 Simulation Scale](../milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [M23 Scene Tools](../milestones/MILESTONE_23_MATERIAL_GRAPH_TOOLING/PLAN.md) · [Historical Script/Canvas Draft](../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md)
 
 ---
 
@@ -44,6 +44,8 @@ Inspection of the current baseline (`Engine/SceneData`, `Engine/Scene`, `Engine/
    - `SceneExtraction::Extract` falls back to hardcoded `16.0f / 9.0f` aspect ratio when `CameraOverride` is not provided.
    - `ThirdPersonCamera.hpp` exists only as a legacy sample script under `Tests/Fixtures/Assets/scripts/`, using manual `glm::mix` smoothing without Jolt collision sweeps or engine rig components.
    - **Gaps:** No `SpringArmComponent`, no `CameraDirector` blend/shake manager, no secondary/render-target camera views, and no Editor Camera Frustum gizmos, PiP preview, Pilot mode, or `F` Focus / `Alt+Orbit`.
+3. **Scripting / UI Coupling Leak:**
+   - `ScriptableEntity` ([`ScriptableEntity.hpp`](../../Engine/Scene/include/Axle/ScriptableEntity.hpp#L45)), `Scene::OnImGuiRender()` ([`Scene.cpp`](../../Engine/Scene/src/Scene.cpp#L405-L414)), [`EditorLayer.cpp`](../../Editor/src/EditorLayer.cpp#L3499-L3502), and legacy [`RacingHUD.hpp`](../../Tests/Fixtures/Assets/scripts/RacingHUD.hpp#L258) still couple gameplay scripts to immediate-mode Dear ImGui (`OnImGuiRender()`), even though `AxleRuntime` runs zero-ImGui via Canvas2D (`UIDocument` / `UIDataContext` / `CanvasRenderer`). Meanwhile `Axle_SetImGuiContext` remains checked by [`Test_ProjectScriptBoundary.cpp`](../../Tests/src/Test_ProjectScriptBoundary.cpp#L146).
 
 ---
 
@@ -134,6 +136,20 @@ Lift the single-script-per-entity bottleneck while preserving existing `AXLE_SCR
   - Routes normalized movement/look actions to `CharacterControllerComponent` (or plugin pawns such as Vehicle) and automatically updates `CameraDirector`'s preferred follow/view target.
 - **Assembly-to-Prefab Continuity (`PrefabInstanceComponent`):**
   - Store `SourceAssetPath` / `SourceUUID`, `InstanceNodeUUID`, and per-property override records on entities instantiated from `.axle` assemblies so future `M23-05 Prefab variants` can layer property diffs and revert-to-base directly without re-architecting scenes.
+
+### 4.5. ScriptableEntity Purity and Canvas2D UI Bridge
+
+Consolidate and promote the deferred cleanup from [`SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md`](../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md) into the core Engine contract:
+
+- **Eliminate `OnImGuiRender()` from Gameplay Scripts:**
+  - Remove `virtual void OnImGuiRender() {}` from [`ScriptableEntity.hpp`](../../Engine/Scene/include/Axle/ScriptableEntity.hpp#L45).
+  - Remove `Scene::OnImGuiRender()` from `Scene.hpp` / [`Scene.cpp`](../../Engine/Scene/src/Scene.cpp#L405-L414) and its Play-mode call site in [`EditorLayer.cpp`](../../Editor/src/EditorLayer.cpp#L3499-L3502).
+  - Remove legacy `ImDrawList` fallback `OnImGuiRender()` from [`RacingHUD.hpp`](../../Tests/Fixtures/Assets/scripts/RacingHUD.hpp#L258) so sample HUDs rely purely on Canvas2D `UIDataContext`.
+  - **ABI & Script DLL Hygiene:** Removing a `virtual` slot changes `ScriptableEntity`'s C++ vtable; bump `AXLE_SCRIPT_ABI_VERSION` (`4 -> 5`) in `ScriptModule.hpp`, remove/deprecate ImGui context injection (`Axle_SetImGuiContext`, `ScriptHotReloadManager::SyncImGuiContext`), and update [`Test_ProjectScriptBoundary.cpp`](../../Tests/src/Test_ProjectScriptBoundary.cpp#L146) accordingly so shipping and development script DLLs require zero Dear ImGui headers or exports.
+  - Note: Editor UI panels (`SceneHierarchyPanel`, `EntityInspector`, `MaterialGraphStudioPanel`, etc.) and `Engine/Platform/Layer::OnImGuiRender()` remain strictly **Editor-only** and are untouched by this removal.
+- **Two-Way Gameplay Script <-> Canvas2D UI Bridge:**
+  - **Data Publishing (`ScriptableEntity -> UIDataContext`):** Provide ergonomic typed helpers (`SetUI(key, value)`) resolved from the entity's or scene's `UIDataContext` with zero ImGui/layout coupling.
+  - **Action Callbacks (`UIDocument -> ScriptableEntity`):** Support `RegisterUIAction(actionName, callback)` / `UnregisterUIAction` scoped automatically to entity destruction (`OnDestroy`) and hot-reload rebind, coordinated cleanly with [`M19 Canvas2D`](../milestones/MILESTONE_19_CANVAS2D/PLAN.md) input routing.
 
 ---
 

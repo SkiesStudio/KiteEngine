@@ -21,7 +21,7 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 | M22 Simulation Scale | [Plan](MILESTONE_22_SIMULATION_SCALE/PLAN.md) | [Architecture](MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) |
 | M23 Material Graph and Scene Tools | [Plan](MILESTONE_23_MATERIAL_GRAPH_TOOLING/PLAN.md) | [Architecture](MILESTONE_23_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md) |
 | M24 Performance and Rollout | [Plan](MILESTONE_24_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_24_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
-| M25 Camera & Actor Framework | [Plan](MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) | [Architecture](MILESTONE_25_CAMERA_GAMEPLAY/ARCHITECTURE.md) |
+| M25 Core Gameplay & System Completion | [Plan](MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) | [Architecture](MILESTONE_25_CAMERA_GAMEPLAY/ARCHITECTURE.md) |
 
 ## Previous numbering
 

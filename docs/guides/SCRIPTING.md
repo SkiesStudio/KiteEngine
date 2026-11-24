@@ -87,9 +87,9 @@ public:
         // Camera following, post-physics bone sync, final orientation clamps
     }
 
-    // 5. Optional: Called during the ImGui viewport rendering pass
+    // 5. Current legacy hook (Scheduled for removal in M25-06 in favor of Canvas2D UIDataContext/Actions)
     void OnImGuiRender() override {
-        // Render custom floating HUDs or debug overlays
+        // Legacy editor-only fallback; avoid for new HUDs — author in Canvas2D (.axleasset / UIDataContext)
     }
 
     // 6. Called when simulation stops or entity is destroyed
@@ -223,6 +223,7 @@ AXLE_REGISTER_SCRIPT(TurretController);
 
 In the current implementation:
 - Each entity holds at most **one** `NativeScriptComponent` instance directly in the EnTT registry (multi-behavior composition currently requires splitting child entities or aggregating logic in one script).
+- `ScriptableEntity::OnImGuiRender()` still exists as a virtual hook in the Editor Play loop (though `AxleRuntime` runs zero-ImGui via Canvas2D). Milestone 25 (`M25-06`/`M25-07`) explicitly removes `OnImGuiRender()` from `ScriptableEntity` and `Scene`, bumps `AXLE_SCRIPT_ABI_VERSION`, and standardizes two-way Canvas2D `SetUI` / UI Action callbacks.
 - `OnCollisionEnter`/`OnTriggerEnter` physics callbacks, `Enabled`/`ActiveInHierarchy` toggling (`OnEnable`/`OnDisable`), gameplay `InputActionMap` bindings, and lightweight `PlayerController` possession are not yet implemented in the core runtime.
 
-These extensions are specified in [Camera & Actor Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#4-part-i-actor-and-gameplay-framework) and scheduled in [Milestone 25](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md#phase-541-actor-and-gameplay-core).
+These extensions are specified in [Core System Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#4-part-i-actor-and-gameplay-framework) (`M25-06` in [Removing OnImGuiRender](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md#45-scriptableentity-purity-and-canvas2d-ui-bridge)) and scheduled in [Milestone 25](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md#phase-541-actor-and-gameplay-core).

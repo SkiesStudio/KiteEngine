@@ -115,7 +115,7 @@ In the current codebase baseline:
 - `CameraComponent` exposes four fields (`FOV`, `NearClip`, `FarClip`, `Primary`), with a single active `ViewRequest` selected by `Scene::GetPrimaryCameraEntity()` and hard-cut switches (`CameraCut`).
 - `ThirdPersonCamera.hpp` (`Tests/Fixtures/Assets/scripts/`) is a sample-only script rather than an engine-owned `SpringArmComponent`.
 
-For the target hybrid EnTT Actor & 3-layer Camera design (Unity ECS entity model + Godot `.axle` hierarchy + UE5 camera rig/Editor UX), see [Camera & Actor Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md) and [Milestone 25 Plan](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md).
+For the target hybrid EnTT Actor, ImGui-free Scripting & Canvas2D bridge, and 3-layer Camera design (Unity ECS entity model + Godot `.axle` hierarchy + UE5 camera rig/Editor UX), see [Core System Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md) and [Milestone 25 Plan](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md).
 
 ## 7. Extension checklist
 
