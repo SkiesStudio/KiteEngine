@@ -12,7 +12,7 @@ This directory contains the standing technical contracts and deep specifications
 | **Material Pipeline** | [`OPT_12_MATERIAL_GRAPH_FORMAT.md`](OPT_12_MATERIAL_GRAPH_FORMAT.md) | Node-based material AST, document model, and DXC shader lowering format. |
 | **Plugin Architecture** | [`PLUGIN_SYSTEM_ARCHITECTURE.md`](PLUGIN_SYSTEM_ARCHITECTURE.md) | Manifest schema, dynamic DLL host session, and static link runtime export. |
 | **Plugin SDK** | [`PLUGIN_SDK_AUTHORING.md`](PLUGIN_SDK_AUTHORING.md) | C-ABI developer guide for authoring external plugins and modules. |
-| **Core System (Camera & Actor)** | [`CAMERA_AND_ACTOR_ARCHITECTURE.md`](CAMERA_AND_ACTOR_ARCHITECTURE.md) | Hybrid EnTT Actor model, removing `ScriptableEntity::OnImGuiRender` + Canvas2D bridge, and 3-layer Camera rig/blend/Editor UX spec. |
+| **Core System (Script, Canvas, Actor & Camera)** | [`CAMERA_AND_ACTOR_ARCHITECTURE.md`](CAMERA_AND_ACTOR_ARCHITECTURE.md) | Clean-slate Script/Canvas2D refactor (zero legacy, zero `<Axle/Vehicle.hpp>`), Hybrid EnTT Actor model, and 3-layer Camera rig/blend/Editor UX spec (`M25`). |
 | **Algorithms & Math** | [`OPT_11_ARCHITECTURE_AND_ALGORITHMS.md`](OPT_11_ARCHITECTURE_AND_ALGORITHMS.md) | Core numerical formulations, lighting approximations, and scheduler math. |
 
 Historical sub-package execution plans, task breakdowns, and completed delivery reports have been archived under [`docs/archive/design/`](../archive/design/).

@@ -2,7 +2,7 @@
 
 > **Document Type:** Standing Technical Specification & Target Design Proposal
 >
-> **Target Milestone:** [Milestone 25 — Core Gameplay & System Completion](../milestones/MILESTONE_25_CAMERA_GAMEPLAY/PLAN.md) (`Phase 54`)
+> **Target Milestone:** [Milestone 25 — Core Systems Overhaul](../milestones/MILESTONE_25_CORE_SYSTEMS/PLAN.md) (`Phase 54`, Worktree `AxleEngine-m25`)
 >
 > **Status:** Proposed (documentation specification only; does not activate implementation without an explicit user-authorized release).
 >
@@ -44,8 +44,13 @@ Inspection of the current baseline (`Engine/SceneData`, `Engine/Scene`, `Engine/
    - `SceneExtraction::Extract` falls back to hardcoded `16.0f / 9.0f` aspect ratio when `CameraOverride` is not provided.
    - `ThirdPersonCamera.hpp` exists only as a legacy sample script under `Tests/Fixtures/Assets/scripts/`, using manual `glm::mix` smoothing without Jolt collision sweeps or engine rig components.
    - **Gaps:** No `SpringArmComponent`, no `CameraDirector` blend/shake manager, no secondary/render-target camera views, and no Editor Camera Frustum gizmos, PiP preview, Pilot mode, or `F` Focus / `Alt+Orbit`.
-3. **Scripting / UI Coupling Leak:**
-   - `ScriptableEntity` ([`ScriptableEntity.hpp`](../../Engine/Scene/include/Axle/ScriptableEntity.hpp#L45)), `Scene::OnImGuiRender()` ([`Scene.cpp`](../../Engine/Scene/src/Scene.cpp#L405-L414)), [`EditorLayer.cpp`](../../Editor/src/EditorLayer.cpp#L3499-L3502), and legacy [`RacingHUD.hpp`](../../Tests/Fixtures/Assets/scripts/RacingHUD.hpp#L258) still couple gameplay scripts to immediate-mode Dear ImGui (`OnImGuiRender()`), even though `AxleRuntime` runs zero-ImGui via Canvas2D (`UIDocument` / `UIDataContext` / `CanvasRenderer`). Meanwhile `Axle_SetImGuiContext` remains checked by [`Test_ProjectScriptBoundary.cpp`](../../Tests/src/Test_ProjectScriptBoundary.cpp#L146).
+3. **Scripting / UI / Hardcode Leaks (Zero-Legacy Cleanup Targets):**
+   - **ImGui Leakage:** `ScriptableEntity` ([`ScriptableEntity.hpp`](../../Engine/Scene/include/Axle/ScriptableEntity.hpp#L45)), `Scene::OnImGuiRender()` ([`Scene.cpp`](../../Engine/Scene/src/Scene.cpp#L405-L414)), [`EditorLayer.cpp`](../../Editor/src/EditorLayer.cpp#L3499-L3502), and `Axle_SetImGuiContext` couple scripts to Dear ImGui, while `Editor/CMakeLists.txt` still gives `AxleScripts` `ThirdParty/imgui` + `Axle::UI` even though `AxleRuntimeScripts` links only `Axle::SceneData Axle::Platform`.
+   - **Dead `<Axle/Vehicle.hpp>` Fixtures:** `Tests/Fixtures/Assets/scripts/RacingHUD.hpp`, `CarController.hpp`, and `VehicleChaseCamera.hpp` still `#include <Axle/Vehicle.hpp>` (header already retired; excluded by a regex hack in `Tests/CMakeLists.txt`), and will be deleted cleanly without touching modular `Plugins/Vehicle/`.
+   - **Silent Persistence Data Loss & Reflection UB:** `SceneSerializer.cpp` (`L236-241`) and `AssemblySerializer.cpp` (`L202-207`) only save `ScriptName:` and drop all `Float/Int/Bool/Vec3/String/EntityRef` fields; `ScriptFieldRegistry::CalculateOffset` uses unconstructed `char[]` UB; `NativeScriptComponent::Instance` is a copy-unsafe raw owning pointer; `Bind()` heap-allocates temporary instances; `ScriptCompiler` hardcodes `"Release"` and `"build"`; `ContentBrowserPanel` saves scripts to `assets/` instead of `ProjectConfig::ScriptDirectory` (`Scripts/`) and calls legacy `AssetManager::GetOrCreateMetadata`.
+   - **Legacy Canvas Hardcodes & Dual Renderers:** `UICanvasDesignerPanel` retains 8 dead Vehicle mock fields; `UICanvasImGuiRenderer` hardcodes 16-tick redline RPM tachometer drawing and duplicates GPU `Canvas2D`; `EditorLayer` injects fake `Engine.FPS = 60`; `RuntimeLayer` hardcodes `SetupPauseMenu()`; `UIDocument::ProcessInput` is skipped in Editor Play and unpaused Runtime.
+
+**Zero-Backward-Compatibility Mandate:** M25 deletes all obsolete paths, single-script YAML fallbacks, `UICanvasImGuiRenderer`, `Axle_SetImGuiContext`, `<Axle/Vehicle.hpp>` fixtures, and legacy `.meta` calls outright rather than maintaining compatibility bridges.
 
 ---
 
@@ -113,19 +118,19 @@ Separate human-readable Outliner labels from engine query/filter metadata:
   - Stores a sorted/deduplicated `std::vector<std::string>` (or interned string IDs) for fast gameplay classification (`"Player"`, `"Interactable"`, `"Enemy.Boss"`).
   - `Scene` query helpers: `FindEntitiesByTag(tag)`, `FindEntitiesInLayer(mask)`, `Entity::HasGameplayTag(tag)`.
 
-### 4.3. Multi-Script Composition & Collision/Trigger Callbacks
+### 4.3. Zero-UB Reflection, Multi-Script Stack, Full Persistence & Unified Build Pipeline
 
-Lift the single-script-per-entity bottleneck while preserving existing `AXLE_SCRIPT_FIELDS` reflection and DLL hot-reload guarantees:
-
-- **`NativeScriptStackComponent` (with `NativeScriptComponent` compatibility bridge):**
-  - Stores `std::vector<ScriptSlot>` where each `ScriptSlot` owns a stable per-slot `UUID SlotID`, `ScriptName`, `Enabled` flag, serialized field maps (`FloatFields`, `IntFields`, `BoolFields`, `Vec3Fields`, `StringFields`, `EntityFields`), and `ScriptableEntity* Instance`.
-  - Existing scenes with single `NativeScriptComponent` YAML serialize/deserialize transparently into slot 0 or convert cleanly via codec migration.
-  - Hot reload (`ScriptHotReloadManager`) snapshots and restores fields per `SlotID`, avoiding field loss when two slots share or swap classes.
-- **Physics Contact & Trigger Dispatch (`FramePhase::PostStepSync`):**
-  - `PhysicsScene` collects thread-safe Jolt `ContactAdded` / `ContactPersisted` / `ContactRemoved` and sensor-trigger overlap pairs during `ExecutePhysicsPhase`.
-  - During `FramePhase::PostStepSync` on the main owner thread, `ScenePhysicsBridge` resolves `BodyID -> Entity` and dispatches queued `CollisionInfo` (`OtherEntity`, `ContactPoint`, `Normal`, `Impulse`) to every enabled `ScriptableEntity` slot on both entities:
-    - `OnCollisionEnter(const CollisionInfo&)` / `OnCollisionStay(...)` / `OnCollisionExit(...)`
-    - `OnTriggerEnter(Entity other)` / `OnTriggerStay(Entity other)` / `OnTriggerExit(Entity other)`
+1. **UB-Free Typed Field Reflection (`ScriptFieldAccessor`):** Replace `CalculateOffset`'s unconstructed `char[]` UB with C++20 pointer-to-member `Read`/`Write` thunks + static `DefaultValue` (`std::variant`), eliminating temporary `Factory()` heap allocations on `Bind()`.
+2. **Copy-Safe `ScriptStackComponent` (No Legacy Single-Script Compat):**
+   - Replace raw owning pointer `ScriptableEntity* Instance` and single `NativeScriptComponent` cleanly with `ScriptStackComponent` owning `std::vector<ScriptSlot>` (`UUID SlotID`, `ScriptName`, `bool Enabled = true`, `int32_t ExecutionOrder = 0`, `FieldOverrides`, move-only RAII `ScriptRuntimeHandle`).
+   - Execute ticks deterministically sorted by `(ExecutionOrder, EntityUUID, SlotID)`.
+3. **Full Serialization & UUID Remapping:** Persist `SlotID`, `ScriptName`, `Enabled`, `ExecutionOrder`, and all 6 field maps cleanly in `SceneSerializer` and `AssemblySerializer`, remapping `EntityRef` UUIDs on Assembly instantiation, `DuplicateEntity`, and `Scene::Copy`.
+4. **Unified Project `Scripts/` Pipeline:** Store `ProjectConfig::ScriptDirectory = "Scripts"` in `.axleproj`; have `ContentBrowserPanel` generate scripts there (removing `AssetManager::GetOrCreateMetadata`); remove `"Release"`, `"build"`, and `Editor/src/Scripts/` hardcodes from `ScriptCompiler`, `ScriptHotReloadManager`, and `Editor/CMakeLists.txt`; match `Tests/CMakeLists.txt` & `AxleScripts` to the slim Gameplay SDK without `ThirdParty/imgui` or `Axle::UI`; resolve dropped `.hpp` class names from metadata/AST rather than `p.stem()`.
+5. **Physics Contact & Trigger Dispatch (`FramePhase::PostStepSync`):**
+   - `PhysicsScene` collects thread-safe Jolt `ContactAdded` / `ContactPersisted` / `ContactRemoved` and sensor-trigger overlap pairs during `ExecutePhysicsPhase`.
+   - During `FramePhase::PostStepSync` on the main owner thread, `ScenePhysicsBridge` resolves `BodyID -> Entity` and dispatches queued `CollisionInfo` (`OtherEntity`, `ContactPoint`, `Normal`, `Impulse`) to every enabled `ScriptableEntity` slot on both entities:
+     - `OnCollisionEnter(const CollisionInfo&)` / `OnCollisionStay(...)` / `OnCollisionExit(...)`
+     - `OnTriggerEnter(Entity other)` / `OnTriggerStay(Entity other)` / `OnTriggerExit(Entity other)`
 
 ### 4.4. Possession, Gameplay Input Actions & Prefab Evolution
 
@@ -141,15 +146,16 @@ Lift the single-script-per-entity bottleneck while preserving existing `AXLE_SCR
 
 Consolidate and promote the deferred cleanup from [`SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md`](../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md) into the core Engine contract:
 
-- **Eliminate `OnImGuiRender()` from Gameplay Scripts:**
-  - Remove `virtual void OnImGuiRender() {}` from [`ScriptableEntity.hpp`](../../Engine/Scene/include/Axle/ScriptableEntity.hpp#L45).
-  - Remove `Scene::OnImGuiRender()` from `Scene.hpp` / [`Scene.cpp`](../../Engine/Scene/src/Scene.cpp#L405-L414) and its Play-mode call site in [`EditorLayer.cpp`](../../Editor/src/EditorLayer.cpp#L3499-L3502).
-  - Remove legacy `ImDrawList` fallback `OnImGuiRender()` from [`RacingHUD.hpp`](../../Tests/Fixtures/Assets/scripts/RacingHUD.hpp#L258) so sample HUDs rely purely on Canvas2D `UIDataContext`.
-  - **ABI & Script DLL Hygiene:** Removing a `virtual` slot changes `ScriptableEntity`'s C++ vtable; bump `AXLE_SCRIPT_ABI_VERSION` (`4 -> 5`) in `ScriptModule.hpp`, remove/deprecate ImGui context injection (`Axle_SetImGuiContext`, `ScriptHotReloadManager::SyncImGuiContext`), and update [`Test_ProjectScriptBoundary.cpp`](../../Tests/src/Test_ProjectScriptBoundary.cpp#L146) accordingly so shipping and development script DLLs require zero Dear ImGui headers or exports.
-  - Note: Editor UI panels (`SceneHierarchyPanel`, `EntityInspector`, `MaterialGraphStudioPanel`, etc.) and `Engine/Platform/Layer::OnImGuiRender()` remain strictly **Editor-only** and are untouched by this removal.
+- **Eliminate `OnImGuiRender()`, `UICanvasImGuiRenderer` & Legacy Hardcodes:**
+  - Remove `virtual void OnImGuiRender() {}` from [`ScriptableEntity.hpp`](../../Engine/Scene/include/Axle/ScriptableEntity.hpp#L45), `Scene::OnImGuiRender()` from `Scene.hpp` / [`Scene.cpp`](../../Engine/Scene/src/Scene.cpp#L405-L414), Play-mode dispatch from [`EditorLayer.cpp`](../../Editor/src/EditorLayer.cpp#L3499-L3502), and delete all dead `<Axle/Vehicle.hpp>` scripts (`RacingHUD.hpp`, `CarController.hpp`, `VehicleChaseCamera.hpp`) cleanly.
+  - **ABI & Script DLL Hygiene:** Bump `AXLE_SCRIPT_ABI_VERSION` (`4 -> 5`) in `ScriptModule.hpp`, remove ImGui context injection (`Axle_SetImGuiContext`, `ScriptHotReloadManager::SyncImGuiContext`), sever `ThirdParty/imgui` + `Axle::UI` from `AxleScripts`/`AxleTestScripts`, and update [`Test_ProjectScriptBoundary.cpp`](../../Tests/src/Test_ProjectScriptBoundary.cpp#L146) to assert script DLLs neither import nor export Dear ImGui.
+  - **Unified Clean GPU Canvas2D (Zero Vehicle/FPS/PauseMenu Hardcodes):**
+    - Delete `UICanvasImGuiRenderer` and render Editor Play `UICanvasComponent` overlays directly via GPU `Canvas2D`/`CanvasRenderer` (matching `AxleRuntime`).
+    - Strip all 8 mock Vehicle variables from `UICanvasDesignerPanel` (replaced with an auto-detected binding inspector), strip hardcoded 16-tick redline RPM drawing from `RadialGauge` & `UIPalettePanel` (adding opt-in `ShowTicks`, `TickCount`, `ThresholdValue`, `ThresholdColor` defaulting OFF), remove fake `Engine.FPS = 60` in `EditorLayer`, and extract hardcoded `SetupPauseMenu()` out of `RuntimeLayer`.
+  - Note: Editor UI panels (`SceneHierarchyPanel`, `EntityInspector`, `MaterialGraphStudioPanel`, etc.) and `Engine/Platform/Layer::OnImGuiRender()` remain strictly **Editor-only**.
 - **Two-Way Gameplay Script <-> Canvas2D UI Bridge:**
   - **Data Publishing (`ScriptableEntity -> UIDataContext`):** Provide ergonomic typed helpers (`SetUI(key, value)`) resolved from the entity's or scene's `UIDataContext` with zero ImGui/layout coupling.
-  - **Action Callbacks (`UIDocument -> ScriptableEntity`):** Support `RegisterUIAction(actionName, callback)` / `UnregisterUIAction` scoped automatically to entity destruction (`OnDestroy`) and hot-reload rebind, coordinated cleanly with [`M19 Canvas2D`](../milestones/MILESTONE_19_CANVAS2D/PLAN.md) input routing.
+  - **Action Callbacks (`UIDocument -> ScriptableEntity`) & Active Play Input:** Add owner-scoped `UIDataContext::UnregisterActionsByOwner(UUID)` + `RegisterUIAction(actionName, callback)` auto-cleaned on `OnDestroy()` and hot-reload; run `UIDocument::ProcessInput` in both Editor Play and unpaused Runtime, coordinated cleanly with [`M19 Canvas2D`](../milestones/MILESTONE_19_CANVAS2D/PLAN.md).
 
 ---
 
@@ -170,7 +176,7 @@ flowchart LR
 
 ### 5.2. Layer 1 — `CameraComponent` & Precision Projection Math
 
-Expand `CameraComponent` ([`Components.hpp`](../../Engine/Scene/include/Axle/Components.hpp#L1157-L1166)) with backward-compatible defaults:
+Replace the minimal 4-field `CameraComponent` ([`Components.hpp`](../../Engine/Scene/include/Axle/Components.hpp#L1157-L1166)) with a complete camera component schema:
 
 | Field | Type & Default | Responsibility |
 | --- | --- | --- |
