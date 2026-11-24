@@ -43,6 +43,7 @@ add_library(AxleUI STATIC
     src/AssemblyEditorPanel.cpp
     src/VFXEditorPanel.cpp
     src/CurveEditorWidget.cpp
+    src/NodeCanvasWidget.cpp
     src/RHIViewportDescriptor.cpp
     src/RectTransformGizmo.cpp
     src/UIPalettePanel.cpp

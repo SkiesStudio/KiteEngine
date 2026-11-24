@@ -301,6 +301,17 @@ endif()
 
 add_test(NAME VFXUnitTests COMMAND $<TARGET_FILE:AxleVFXUnitTests>)
 
+if(TARGET Axle::UI)
+    add_executable(AxleNodeCanvasUnitTests EXCLUDE_FROM_ALL src/Test_NodeCanvasUnit.cpp)
+    target_link_libraries(AxleNodeCanvasUnitTests PRIVATE Axle::Core Axle::Asset Axle::UI)
+    if(MSVC)
+        target_compile_options(AxleNodeCanvasUnitTests PRIVATE /bigobj /FS)
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleNodeCanvasUnitTests)
+    add_test(NAME NodeCanvasUnitTests COMMAND $<TARGET_FILE:AxleNodeCanvasUnitTests>)
+    set_tests_properties(NodeCanvasUnitTests PROPERTIES LABELS "ui;material;cpu" TIMEOUT 30)
+endif()
+
 
 
 # Opt-in physical GPU verification. CPU-only environments never silently substitute a mock.
