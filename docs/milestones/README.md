@@ -11,29 +11,30 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 
 ## Milestones after M16
 
-| Milestone | Plan | Architecture |
-| --- | --- | --- |
-| M17 Core Systems Overhaul (Scripting, Canvas2D, Actor & Camera) | [Plan](MILESTONE_17_CORE_SYSTEMS/PLAN.md) | [Architecture](MILESTONE_17_CORE_SYSTEMS/ARCHITECTURE.md) |
-| M18 Animation | [Plan](MILESTONE_18_ANIMATION/PLAN.md) | [Architecture](MILESTONE_18_ANIMATION/ARCHITECTURE.md) |
-| M19 VFX | [Plan](MILESTONE_19_VFX/PLAN.md) | [Architecture](MILESTONE_19_VFX/ARCHITECTURE.md) |
-| M20 Canvas2D | [Plan](MILESTONE_20_CANVAS2D/PLAN.md) | [Architecture](MILESTONE_20_CANVAS2D/ARCHITECTURE.md) |
-| M21 Cooker and Linter | [Plan](MILESTONE_21_COOKER/PLAN.md) | [Architecture](MILESTONE_21_COOKER/ARCHITECTURE.md) |
-| M22 Geometry and Visibility | [Plan](MILESTONE_22_GEOMETRY_VISIBILITY/PLAN.md) | [Architecture](MILESTONE_22_GEOMETRY_VISIBILITY/ARCHITECTURE.md) |
-| M23 Simulation Scale | [Plan](MILESTONE_23_SIMULATION_SCALE/PLAN.md) | [Architecture](MILESTONE_23_SIMULATION_SCALE/ARCHITECTURE.md) |
-| M24 Material Graph and Scene Tools | [Plan](MILESTONE_24_MATERIAL_GRAPH_TOOLING/PLAN.md) | [Architecture](MILESTONE_24_MATERIAL_GRAPH_TOOLING/ARCHITECTURE.md) |
-| M25 Performance and Rollout | [Plan](MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_25_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
+| Milestone | Phase | Plan | Architecture |
+| --- | :---: | --- | --- |
+| M17 Core Systems Overhaul (Scripting, Canvas2D, Actor & Camera) | 46 | [Plan](MILESTONE_17_CORE_SYSTEMS/PLAN.md) | [Architecture](MILESTONE_17_CORE_SYSTEMS/ARCHITECTURE.md) |
+| M18 Canvas2D & In-Game UI Authoring | 47 | [Plan](MILESTONE_18_CANVAS2D/PLAN.md) | [Architecture](MILESTONE_18_CANVAS2D/ARCHITECTURE.md) |
+| M19 Skeletal Animation Studio & Runtime | 48 | [Plan](MILESTONE_19_ANIMATION/PLAN.md) | [Architecture](MILESTONE_19_ANIMATION/ARCHITECTURE.md) |
+| M20 Visual FX Studio & GPU Particles | 49 | [Plan](MILESTONE_20_VFX/PLAN.md) | [Architecture](MILESTONE_20_VFX/ARCHITECTURE.md) |
+| M21 Prefab Variants, Asset Cooker, Linter & Packaged Runtime | 50 | [Plan](MILESTONE_21_COOKER/PLAN.md) | [Architecture](MILESTONE_21_COOKER/ARCHITECTURE.md) |
+| M22 Simulation Scale & Logic LOD | 51 | [Plan](MILESTONE_22_SIMULATION_SCALE/PLAN.md) | [Architecture](MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) |
+| M23 Scalable Geometry & Virtual Geometry | 52 | [Plan](MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md) | [Architecture](MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md) |
+| M24 Advanced Scene Rendering (Probes, Decals & Route Unification) | 53 | [Plan](MILESTONE_24_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md) |
+| M25 Performance Profiling, Parity & Master Rollout | 54 | [Plan](MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_25_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 
 ## Previous numbering
 
 | Previous milestone or requirement family | Current owner |
 | --- | --- |
-| Former M17–M24 (Animation through Performance, Phases 46–53) before inserting M17 Core Systems | Shifted +1 to M18–M25 (Phases 47–54); legacy branch/worktree/commit labels (`feat/m17-cpu`, `AxleEngine-m17`, `M17 Batch 1..5`) retain original identifiers |
-| Former M17 Geometry, `M17-*` batches and `C17-*` leaves | M22 Geometry, `M22-*` batches and `C22-*` leaves with the same suffixes |
-| Former M18 Simulation Scale, `C15-01..09` in Phase 47 | M23 Simulation Scale, `C23-01..09` in Phase 52 |
-| Former M19 Phase 48.1 Animation (and prior M17) | M18 Animation (`M18-01..08`) |
-| Former M19 Phase 48.2 VFX (and prior M18) | M19 VFX (`M19-01..11`) |
-| Former M19 Phase 48.3 Material Graph and scene tools | [M16 Material Graph Studio](MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio) owns Studio and advanced raster surfaces (former `M23-01..02` and `M15-U12`). M24 owns scene integration (`M24-03..06`). |
-| Former M19 Phase 48.4 Cooker and linter (and prior M20) | M21 Cooker and Linter (`M21-01..07`) |
-| Former M20 Performance Rollout, `C20-01..06` (and prior M24) | M25 Performance and Rollout, `C25-01..06` |
+| Former M20 Canvas2D (`M20-01..07`, Phase 49) | **M18 Canvas2D** (`M18-01..07`, Phase 47) — promoted immediately after `M17-A2` (zero RT/Animation/VFX dependency) |
+| Former M18 Animation (`M18-01..08`, Phase 47; originally M17 / M19 Phase 48.1) | **M19 Animation** (`M19-01..08`, Phase 48); legacy branch/worktree/commit labels (`feat/m17-cpu`, `AxleEngine-m17`, `M17 Batch 1..5`) retain original identifiers |
+| Former M19 VFX (`M19-01..11`, Phase 48; originally M18 / M19 Phase 48.2) | **M20 VFX** (`M20-01..11`, Phase 49) |
+| Former M24-05 Prefab Variants | **M21 Phase 50.0 (`M21-00` / `M21-A0`)** — unified with Editor Scene Undo/Redo and M21 dependency traversal/linting |
+| Former M21 Cooker & Linter (originally M20 / M19 Phase 48.4) | **M21 Prefab Variants, Cooker & Linter** (`M21-00..07`, Phase 50) |
+| Former M23 Simulation Scale (`C23-01..09`, Phase 52; originally M18 / `C15-01..09`) | **M22 Simulation Scale** (`C22-01..09`, Phase 51) — pure CPU track moved ahead of M23 dense GPU benchmarks |
+| Former M22 Geometry & Visibility (`M22-*`, `C22-01..18`, Phase 51; originally M17 / `C17-*`) | **M23 Geometry & Visibility** (`M23-*`, `C23-01..18`, Phase 52) |
+| Former M24 Material Graph & Scene Tooling (`M24-01..06`, Phase 53; originally M19 Phase 48.3) | [M16 Material Graph Studio](MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio) owns Studio and advanced raster surfaces (former `M24-01..02` / `M15-U12`); `M21-00` owns Prefab Variants (former `M24-05`); **M24 Advanced Scene Rendering** (`MILESTONE_24_SCENE_RENDERING`, `M24-01..03`) owns Reflection Probes, Decal Volumes and final M23 route unification (former `M24-03, 04, 06`). |
+| Former M20 Performance Rollout (`C20-01..06`, later M24) | **M25 Performance and Rollout** (`C25-01..06`, Phase 54) |
 
-Historical reviews, commits and exchange messages retain their original identifiers. M20 Canvas2D builds on the authored in-game UI from historical M08 Phase 34.
+Historical reviews, commits and exchange messages retain their original identifiers. M18 Canvas2D builds on M17's clean GPU Canvas2D cutover and historical M08 Phase 34.

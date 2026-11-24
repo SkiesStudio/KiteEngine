@@ -52,12 +52,15 @@ The live exchange determines the current assignment; no plan releases production
 | Plugin execution | [Plugin plan](../archive/design/deferred/PLUGIN_SYSTEM_IMPLEMENTATION_PLAN.md) | 26 unreleased packages and acceptance gates |
 | Plugin implementation details | [Plugin coding reference](../archive/design/deferred/PLUGIN_SYSTEM_IMPLEMENTATION_GUIDE.md) | Proposed algorithms, SDK contracts and real-fixture strategy |
 | Feature status | [ROADMAP](../../ROADMAP.md) | Overall plan; not an automatic release |
-| Core systems overhaul | [M17 Core Systems](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md) | Clean-slate Script/Canvas2D refactor, Actor framework, and 3-layer Camera (`Phase 46`) |
-| Animation requirements/dependencies | [M18 Animation](../milestones/MILESTONE_18_ANIMATION/PLAN.md) | Current skeletal authoring and runtime boundary |
+| Core systems overhaul | [M17 Core Systems](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md) | Clean-slate Script/Canvas2D refactor, Actor framework, `SceneEventBus` and 3-layer Camera (`Phase 46`) |
+| In-game UI authoring | [M18 Canvas2D](../milestones/MILESTONE_18_CANVAS2D/PLAN.md) | Visual Canvas Designer, responsive layout, UI bindings and Runtime HUD atop `M17-A2` (`Phase 47`) |
+| Animation requirements/dependencies | [M19 Animation](../milestones/MILESTONE_19_ANIMATION/PLAN.md) | Current skeletal authoring and runtime boundary (`Phase 48`) |
 | Latest animation foundation | [Verified corrections](../archive/design/reports/ANIMATION_FOUNDATION_FINAL_CORRECTIONS.md) | Existing accepted foundation evidence |
 | G1 submission | [Gemini delivery](../archive/design/reports/ANIMATION_G1_GEMINI_DELIVERY.md) | Implementer's report; review still required |
-| VFX requirements | [M19 VFX](../milestones/MILESTONE_19_VFX/PLAN.md) | Current effect authoring and runtime boundary |
-| In-game UI and packaging | [M20 Canvas2D](../milestones/MILESTONE_20_CANVAS2D/PLAN.md), [M21 Cooker and Linter](../milestones/MILESTONE_21_COOKER/PLAN.md) | UI authoring, content traversal and packaged acceptance |
+| VFX requirements | [M20 VFX](../milestones/MILESTONE_20_VFX/PLAN.md) | Current effect authoring, GPU particles and `M20-C1` indirect foundation (`Phase 49`) |
+| Prefab variants and packaging | [M21 Cooker & Prefab Variants](../milestones/MILESTONE_21_COOKER/PLAN.md) | Prefab variants, Scene Undo/Redo, content traversal, linter and packaged acceptance (`Phase 50`) |
+| Simulation & geometry scale | [M22 Simulation Scale](../milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md), [M23 Geometry & Visibility](../milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md) | CPU logic LOD/URO (`Phase 51`) and GPU-driven geometry/Visibility Buffer/Clustered Forward+ (`Phase 52`) |
+| Final scene rendering & rollout | [M24 Advanced Scene Rendering](../milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md), [M25 Performance & Rollout](../milestones/MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md) | Probes/decals/route unification (`Phase 53`) and benchmarks/Async RT qualification/defaults (`Phase 54`) |
 
 ## Historical prompts
 

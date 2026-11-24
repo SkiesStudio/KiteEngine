@@ -1,7 +1,7 @@
-# Milestone 22 — Scalable Geometry and Virtual Geometry Architecture
+# Milestone 23 — Scalable Geometry and Virtual Geometry Architecture
 
 **Status** — Proposed architecture for the checkpoints in [PLAN.md](PLAN.md).
-**Inputs** — Accepted M15 U11-E renderer contracts, M16 RT-08D, M18 skeletal geometry and pose publication, M19 native indirect foundation and M21 cooked-product contract and packaged fixture.
+**Inputs** — Accepted M15 U11-E renderer contracts, M16 RT-08D, M19 skeletal geometry and pose publication, M20 native indirect foundation, M21 cooked-product contract and packaged fixture, and M22 CPU simulation scale for dense-scene benchmarks.
 
 ## 1. Ownership and reference routes
 
@@ -12,8 +12,9 @@
 | RHI | Native feature/limit discovery, compiled shader layouts, indexed indirect and Task/Mesh commands, barriers, descriptor generations and completion ownership. |
 | M15 | Shared surface/lighting evaluation, view and capture policies, raster reflection chain, pass scheduling, frame lifetime and transient resources. |
 | M16 | Backend-neutral feature matrix, RT acceleration structures and shader tables, proxy eligibility, receiver inputs, shadow visibility, reflection radiance and coverage policy. |
-| M18 and M19 | Native skeletal mesh/pose contract and independent RHI compute-to-indexed-indirect reference. |
+| M19 and M20 | Native skeletal mesh/pose contract and independent RHI compute-to-indexed-indirect reference. |
 | M21 | Shared provenance, staged package publication and declared base-product fallback. |
+| M22 | CPU simulation scaling and dormancy headroom for dense-scene GPU benchmarking. |
 
 CPU indexed Forward is the geometry reference. Fixed-slot ForwardPBR with the same material, light set and selected LOD is the shading reference. Flat indexed meshlets are the first visibility route. The hierarchy adds selectable cluster cuts to that route. Task/Mesh consumes the same selected cut and produces the same identities.
 
@@ -31,7 +32,7 @@ The cooker records atomic LOD replacement groups. Each group relates a set of fi
 
 Admit complete cooked geometry generations within a declared GPU memory budget. Account for vertex/index, meshlet and hierarchy data, the available fallback and temporarily overlapping generations. Track staging in its memory domain. Preflight an indexed fallback before admitting an optional product. Publish a replacement only after upload readiness. Retain the exact old generation while submissions still reference it. When an asset exceeds its allocation, use an admitted compatible generation or a budgeted discrete LOD and report why that asset took the fallback. On-demand page streaming has its own feature scope.
 
-An optional M22-derived RT proxy carries the M16 source linkage, proxy generation, vertex attributes, material/alpha mapping and triangle-budget contract. M16 can use its own proxy and continues to own proxy selection and AS lifetime. TLAS classification consumes eligible whole-scene instances, including off-camera casters and reflection hits. The view-culled raster working set is a separate consumer of the same snapshot.
+An optional M23-derived RT proxy carries the M16 source linkage, proxy generation, vertex attributes, material/alpha mapping and triangle-budget contract. M16 can use its own proxy and continues to own proxy selection and AS lifetime. TLAS classification consumes eligible whole-scene instances, including off-camera casters and reflection hits. The view-culled raster working set is a separate consumer of the same snapshot.
 
 ## 3. GPU instance data and culling
 
@@ -129,7 +130,7 @@ Preflight selects routes with complete resource and capability inputs. Resolve b
 
 Declare the physical usages, lifetime and generation for instance uploads, candidate and command buffers, indirect count, depth pyramids, visibility attachments, cluster lists, material tables and diagnostics/readbacks. Prepare declares access before recording. Validate producer/consumer order, buffer and texture usage, compatible view identity and descriptor transitive resources. Record and verify storage-to-indirect and storage-to-shader barriers on the native backends.
 
-Frame completion owns in-flight slices, descriptors and all referenced resource generations. Imported history and published products remain usable while their exact generation is retained. Keep per-view history and resize/reset behavior explicit. Use M15 transient allocation for eligible frame-local resources and M16 graph states for RT producers. The M18 baseline uses explicit ordered scheduling, with acceptance independent of new async queues or a general graph scheduler.
+Frame completion owns in-flight slices, descriptors and all referenced resource generations. Imported history and published products remain usable while their exact generation is retained. Keep per-view history and resize/reset behavior explicit. Use M15 transient allocation for eligible frame-local resources and M16 graph states for RT producers. The M23 baseline uses explicit ordered scheduling, with acceptance independent of new async queues or a general graph scheduler.
 
 ## 7. Acceptance
 

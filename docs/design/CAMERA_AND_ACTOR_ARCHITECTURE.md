@@ -6,7 +6,7 @@
 >
 > **Status:** Proposed (documentation specification only; does not activate implementation without an explicit user-authorized release).
 >
-> **Related Milestones & Docs:** [Root Roadmap](../../ROADMAP.md) · [M17 Architecture](../milestones/MILESTONE_17_CORE_SYSTEMS/ARCHITECTURE.md) · [Scene & ECS Guide](../guides/SCENE_AND_ECS.md) · [Native Scripting Guide](../guides/SCRIPTING.md) · [M20 Canvas2D](../milestones/MILESTONE_20_CANVAS2D/PLAN.md) · [M23 Simulation Scale](../milestones/MILESTONE_23_SIMULATION_SCALE/PLAN.md) · [M24 Scene Tools](../milestones/MILESTONE_24_MATERIAL_GRAPH_TOOLING/PLAN.md) · [Historical Script/Canvas Draft](../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md)
+> **Related Milestones & Docs:** [Root Roadmap](../../ROADMAP.md) · [M17 Architecture](../milestones/MILESTONE_17_CORE_SYSTEMS/ARCHITECTURE.md) · [Scene & ECS Guide](../guides/SCENE_AND_ECS.md) · [Native Scripting Guide](../guides/SCRIPTING.md) · [M18 Canvas2D](../milestones/MILESTONE_18_CANVAS2D/PLAN.md) · [M19 Animation](../milestones/MILESTONE_19_ANIMATION/PLAN.md) · [M21 Cooker & Prefab Variants](../milestones/MILESTONE_21_COOKER/PLAN.md) · [M22 Simulation Scale](../milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [Historical Script/Canvas Draft](../archive/design/deferred/SCRIPTING_AND_CANVAS_ARCHITECTURE_PLAN.md)
 
 ---
 
@@ -18,7 +18,7 @@ Rather than cloning one commercial engine verbatim, this specification adopts a 
 
 | Layer | Adopted Paradigm | Why It Fits AxleEngine |
 | --- | --- | --- |
-| **Actor & Gameplay Data** | **Unity ECS / `GameObject`-like `Entity` + Component model** | Preserves `entt::entity` and `SceneData` as the single entity primitive without introducing a parallel OOP `AActor`/`UObject` hierarchy that would fragment `TransformComponent`, `ParallelECS::ForEach`, and `M23` simulation scaling. |
+| **Actor & Gameplay Data** | **Unity ECS / `GameObject`-like `Entity` + Component model** | Preserves `entt::entity` and `SceneData` as the single entity primitive without introducing a parallel OOP `AActor`/`UObject` hierarchy that would fragment `TransformComponent`, `ParallelECS::ForEach`, and `M22` simulation scaling. |
 | **Hierarchy & Prefab Composition** | **Godot Sub-Scene Tree (`HierarchyComponent` + `.axle` Prefab)** | Extends existing `HierarchyComponent` (`InheritTransform`, `InheritScale`) and upgrades `AssemblyComponent` + `AssemblySerializer` (`.axle`) directly into `PrefabInstanceComponent` so composite actors (`Player -> Mesh, Collider, SpringArm -> Camera`) compose naturally as lightweight child entities. |
 | **Camera Rig, Blending & Editor UX** | **UE5 Camera Boom + Unity Cinemachine Brain + UE5 Viewport UX** | Separates lens/output settings (`CameraComponent`), physical rig mechanics (`SpringArmComponent`, `CameraFollowComponent`, `CameraShakeComponent`), runtime transition & multi-view resolution (`CameraDirector`), and UE5-style Slate Editor tooling (Frustum Gizmo, dedicated PiP Preview, child-aware Pilot Camera, `F` Focus, `Alt+Orbit`, `MMB` Pan). |
 
@@ -39,7 +39,7 @@ Direct inspection of `Engine/`, `Editor/`, `Runtime/`, `Tests/`, and `scripts/ar
      - `ScenePhysicsBridge::FindEntityByBodyID` performs an O(N) scan over `RigidBody3D` and misses `CharacterControllerComponent` (`JPH::CharacterVirtual`, which uses `JPH::CharacterContactListener` rather than `PhysicsSystem::ContactListener`).
      - Calling Jolt `DeactivateBody()` only puts a body to sleep (it still collides and wakes on impact); disabling an entity requires removing its body from the simulation broadphase without losing authored settings.
      - `InputContext` ([`Input.hpp`](../../Engine/Platform/include/Axle/Input.hpp#L9-L23)) lacks `GetMouseDeltaFn`, `IsMouseButtonJustReleasedFn`, and any `InputActionMap` bridge across the static-library/DLL boundary.
-     - `AssemblyComponent` ([`Components.hpp`](../../Engine/Scene/include/Axle/Components.hpp#L1259-L1267)) stores only `AssetPath`/`AssemblyUUID`/`IsUnpacked` with no per-node prefab identity anchor for `M24-05`.
+     - `AssemblyComponent` ([`Components.hpp`](../../Engine/Scene/include/Axle/Components.hpp#L1259-L1267)) stores only `AssetPath`/`AssemblyUUID`/`IsUnpacked` with no per-node prefab identity anchor for `M21-00` (`M21-A0`).
 2. **Scripting, Hot-Reload & Static/DLL Boundary Baseline:**
    - **ImGui Leakage:** `ScriptableEntity::OnImGuiRender()` ([`ScriptableEntity.hpp`](../../Engine/Scene/include/Axle/ScriptableEntity.hpp#L45)), `Scene::OnImGuiRender()` ([`Scene.cpp`](../../Engine/Scene/src/Scene.cpp#L405-L414)), [`EditorLayer.cpp`](../../Editor/src/EditorLayer.cpp#L3499-L3502), and `Axle_SetImGuiContext` couple gameplay scripts to Dear ImGui; `Editor/CMakeLists.txt` links `AxleScripts` against `ThirdParty/imgui` and `Axle::UI`; `scripts/architecture_rules.json` does not forbid `"imgui.h"` in `Scene`/`UI2D`/`Runtime`; and `check_architecture.py` maps `AxleScripts` to `"Editor"`.
    - **Dead `<Axle/Vehicle.hpp>` Fixtures:** `Tests/Fixtures/Assets/scripts/RacingHUD.hpp`, `CarController.hpp`, and `VehicleChaseCamera.hpp` import retired `<Axle/Vehicle.hpp>` and are suppressed by an `EXCLUDE REGEX` workaround in `Tests/CMakeLists.txt`.
@@ -181,7 +181,7 @@ flowchart TB
      - `IsMouseButtonJustReleasedFn`
      - `InputActionMap` query callbacks (`IsActionPressedFn`, `IsActionJustPressedFn`, `IsActionJustReleasedFn`, `GetAxis1DFn`, `GetAxis2DFn`) bridged across `Axle_SetInputContext` so `AxleScripts.dll` and Host share a single authoritative state.
    - Named Actions (`"Jump"`, `"Fire"`, `"Interact"`) and 1D/2D Axes (`"Move"`, `"Look"`) with keyboard/mouse bindings and deadzones, persisted additively in `.axleproj` (`InputBindings:`).
-   - **Focus Arbitration:** Gameplay actions are suppressed automatically whenever either Canvas2D UI consumes pointer/keyboard focus (`M17-03` / `M20`) OR (in Editor Play Mode) the Scene Viewport does not have focus / ImGui owns text input.
+   - **Focus Arbitration:** Gameplay actions are suppressed automatically whenever either Canvas2D UI consumes pointer/keyboard focus (`M17-03` / `M18`) OR (in Editor Play Mode) the Scene Viewport does not have focus / ImGui owns text input.
 3. **Controller / Possession Contract (`PlayerControllerComponent` + `PawnControlInputComponent`):**
    - Pure-data `PawnControlInputComponent` in `Engine/SceneData` holds `glm::vec2 MoveAxis`, `glm::vec2 LookDelta`, `glm::vec3 ControlEulerDeg`, `bool JumpRequested`, `bool SprintHeld`, and `uint32_t ActionMask`.
    - `PlayerControllerComponent` (`UUID PossessedPawnUUID`, `bool AutoPossessOnStart`, `int32_t PlayerIndex`) resolves its target pawn dynamically via `Possess(Entity)` / `Unpossess()`, writes `PawnControlInputComponent` during `SimulationPhase::FixedControls`, and notifies `CameraDirector` of the possessed pawn's preferred camera/target.
@@ -192,7 +192,10 @@ flowchart TB
      - `UUID SourceUUID` (embedded UUID of the `.axle` prefab asset)
      - `UUID InstanceNodeUUID` (stable node identity inside the source prefab)
      - `bool IsRoot = false`
-   - Populated on every entity spawned by `AssemblySerializer::Deserialize`, preserved across `Scene::Copy` and `DuplicateEntity`, and ready for `M24-05` nested prefab variant overrides and revert-to-base.
+   - Populated on every entity spawned by `AssemblySerializer::Deserialize`, preserved across `Scene::Copy` and `DuplicateEntity`, and ready for `M21-00` (`M21-A0`) nested prefab variant overrides, revert-to-base, and scene authoring Undo/Redo.
+5. **Owner-Scoped Gameplay Event Seam (`SceneEventBus`):**
+   - Lightweight typed event bus owned by `Scene` (pure POD/value payload structs in `Engine/SceneData`), with subscriptions keyed by owner `SlotID` (auto-unregistered on `OnDestroy` and pre-`FreeLibrary` reload, never copied across `Scene::Copy`).
+   - Enables `M19` Animation notify markers and `M20` VFX triggers to deliver deterministic gameplay events into `ScriptStackComponent` without breaking `AXLE_SCRIPT_ABI_VERSION = 5`.
 
 ### 4.5. ScriptableEntity Purity & Unified GPU Canvas2D Bridge
 
@@ -212,7 +215,7 @@ flowchart TB
   - Add owner-scoped `UIDataContext::RegisterAction(UUID owner, std::string_view actionName, std::function<void()> cb)` and `UnregisterActionsByOwner(UUID owner)`.
   - Provide `ScriptableEntity::SetUI(key, value)` (writing to `Scene::GetUIDataContext()` without heap allocations for scalar types) and `ScriptableEntity::RegisterUIAction(actionName, handler)` (scoped to the slot's `SlotID` and automatically unregistered on `OnDestroy()` and pre-reload).
   - Replace the legacy un-namespaced per-frame `NativeScriptComponent` field dump in `EditorLayer`/`RuntimeLayer` with explicit `SetUI()` publishing (plus optional opt-in `ScriptName.FieldName` reflection keys so multi-script entities never collide).
-- **Boundary with `M20 Canvas2D`:** M17 closes the clean GPU rendering path, coordinate unification, safe hit-testing, and scene-scoped script bridge; `M20` builds visual Canvas authoring transactions, drag/drop handles, undo/redo, responsive layout/scroll/keyboard nav, and font/image packaging cleanly atop M17.
+- **Boundary with `M18 Canvas2D`:** M17 closes the clean GPU rendering path, coordinate unification, safe hit-testing, and scene-scoped script bridge; `M18` immediately builds visual Canvas authoring transactions, drag/drop handles, undo/redo, responsive layout/scroll/keyboard nav, and font/image packaging cleanly atop M17.
 
 ---
 
@@ -300,7 +303,7 @@ Integrate directly into [`EditorLayer`](../../Editor/src/EditorLayer.cpp) and [`
    - When an entity with `CameraComponent` is selected in Edit Mode (and not piloted), render a collapsible bottom-right PiP preview card in the `Scene` Viewport via `RenderService::RenderView` using dedicated **`RenderViewKind::CameraPiP`** and a PiP-owned `RHIViewTargets` / GL `Framebuffer` (zero interference with `AssetPreviewPanel` or Main temporal history).
 3. **Child-Aware Pilot Selected Camera ("Look Through Camera"):**
    - Toggle button in Inspector header (`CameraComponent`) and Scene Viewport HUD (`Pilot <Name>` banner + Eject button).
-   - While piloting, WASD/QE + RMB navigation updates the piloted entity's `TransformComponent` using **parent-local conversion** (`localMat = glm::inverse(parentWorld) * desiredWorld` whenever `Parent != entt::null`) and marks the scene dirty for Save. *(Note: Scene-level Undo/Redo is not yet part of AxleEditor and remains outside M17 scope.)*
+   - While piloting, WASD/QE + RMB navigation updates the piloted entity's `TransformComponent` using **parent-local conversion** (`localMat = glm::inverse(parentWorld) * desiredWorld` whenever `Parent != entt::null`) and marks the scene dirty for Save. *(Note: Scene-level Undo/Redo is scheduled in `M21-00` / `M21-A0` alongside Prefab Variants and remains outside M17 scope.)*
 4. **Viewport Navigation Ergonomics (`PerspectiveCameraController`):**
    - **Frame Selected (`F`):** Computes world-space bounds of the selected entity subtree and smoothly frames camera distance along the current view direction (respecting `ImGuizmo` and text-input capture).
    - **`Alt + LMB` Orbit:** Smoothly orbits editor camera around the selected entity pivot (or last focus point).
