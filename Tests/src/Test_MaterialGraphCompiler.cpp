@@ -1,4 +1,5 @@
 #include "TestWorkspace.hpp"
+#include "MaterialGraphTestDraw.hpp"
 #include <Axle/MaterialGraphProgram.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/CustomMaterialProgram.hpp>
@@ -119,7 +120,107 @@ namespace {
         CHECK(MaterialGraphProgram::Compile(sampler,RHIShaderFormat::DXIL,renamed,&error));
         CHECK(renamed.Graph.Textures[0].Sampler=="PointClamp");
         auto splat=Sample();splat.Connections[9].From={10,"value"};CHECK(Compile(splat,RHIShaderFormat::SPIRV,renamed));
-        std::cout<<"PASS DXIL/SPIR-V compilation, metadata, determinism, hostile names, rollback, sampler rejection and splats\n";
+        {
+            auto makeExpanded=[&](float blendStrength, float fresnelPower) {
+                auto expanded=MaterialGraph::Create("Expanded authoring shader");
+                expanded.CullMode="None";
+                auto addNode=[&](uint64_t id, std::string type, std::vector<MaterialGraphPin> inputs,
+                                 std::vector<MaterialGraphPin> outputs, std::vector<MaterialNodeProperty> props={}) {
+                    MaterialGraphNode node;
+                    node.ID=id;
+                    node.Type=std::move(type);
+                    node.Inputs=std::move(inputs);
+                    node.Outputs=std::move(outputs);
+                    node.Properties=std::move(props);
+                    expanded.Nodes.push_back(std::move(node));
+                };
+                auto pinF=[](std::string name, float v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {v}}, {}};
+                };
+                auto pinV2=[](std::string name, std::vector<float> v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, std::move(v)}, {}};
+                };
+                auto pinV3=[](std::string name, std::vector<float> v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, std::move(v)}, {}};
+                };
+                auto pinV4=[](std::string name, std::vector<float> v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float4, MaterialValue{MaterialValueType::Float4, std::move(v)}, {}};
+                };
+                addNode(2, "InputUV", {}, {{"uv", MaterialValueType::Float2, {}, {}}});
+                addNode(3, "Constant", {}, {{"value", MaterialValueType::Float4, {}, {}}},
+                        {{"value", MaterialValue{MaterialValueType::Float4, {0.25f, 0.5f, 0.75f, 1.0f}}, {}}});
+                addNode(4, "Constant", {}, {{"value", MaterialValueType::Float, {}, {}}},
+                        {{"value", MaterialValue{MaterialValueType::Float, {0.2f}}, {}}});
+                addNode(5, "TilingAndOffset", {pinV2("uv", {0.0f, 0.0f}), pinV2("tiling", {2.0f, 2.0f}), pinV2("offset", {0.1f, 0.2f})},
+                        {{"uv", MaterialValueType::Float2, {}, {}}});
+                addNode(6, "Split", {pinV4("in", {0.0f, 0.0f, 0.0f, 0.0f})},
+                        {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}},
+                         {"b", MaterialValueType::Float, {}, {}}, {"a", MaterialValueType::Float, {}, {}}});
+                addNode(7, "Combine", {pinF("r", 0.0f), pinF("g", 0.0f), pinF("b", 0.25f), pinF("a", 1.0f)},
+                        {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}},
+                         {"rg", MaterialValueType::Float2, {}, {}}});
+                // Scalar splat promotion: Float3 (a) + Float (b) -> Float3
+                addNode(8, "Add", {pinV3("a", {0.0f, 0.0f, 0.0f}), pinF("b", 0.1f)},
+                        {{"result", MaterialValueType::Float3, {}, {}}});
+                // Scalar splat promotion: Float (a) - Float3 (b) -> Float3
+                addNode(9, "Subtract", {pinF("a", 1.0f), pinV3("b", {0.0f, 0.0f, 0.0f})},
+                        {{"result", MaterialValueType::Float3, {}, {}}});
+                addNode(10, "OneMinus", {pinV3("x", {0.0f, 0.0f, 0.0f})},
+                        {{"result", MaterialValueType::Float3, {}, {}}});
+                // Inverted Clamp bounds (min=0.8 > max=0.2) must still clamp safely to [0.2, 0.8].
+                addNode(11, "Clamp", {pinV3("x", {0.0f, 0.0f, 0.0f}), pinV3("min", {0.8f, 0.8f, 0.8f}), pinV3("max", {0.2f, 0.2f, 0.2f})},
+                        {{"result", MaterialValueType::Float3, {}, {}}});
+                // Negative base with fractional exponent must guard via max(base, 1e-6).
+                addNode(12, "Power", {pinF("base", -0.5f), pinF("exponent", 0.5f)},
+                        {{"result", MaterialValueType::Float, {}, {}}});
+                addNode(13, "BlendNormal",
+                        {pinV3("base", {0.0f, 0.0f, 1.0f}), pinV3("detail", {0.6f, 0.0f, 0.8f}), pinF("strength", blendStrength)},
+                        {{"normal", MaterialValueType::Float3, {}, {}}});
+                addNode(14, "Fresnel", {pinV3("normal", {0.0f, 0.0f, 1.0f}), pinF("power", fresnelPower)},
+                        {{"result", MaterialValueType::Float, {}, {}}});
+                addNode(15, "Split", {pinV2("in", {0.0f, 0.0f})},
+                        {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}});
+                // Route all nodes cleanly into PBRMasterOutput (id=1).
+                expanded.Connections = {
+                    {{2, "uv"}, {5, "uv"}, {}},
+                    {{5, "uv"}, {15, "in"}, {}},
+                    {{15, "r"}, {1, "Metallic"}, {}},
+                    {{3, "value"}, {6, "in"}, {}},
+                    {{6, "r"}, {7, "r"}, {}},
+                    {{6, "g"}, {7, "g"}, {}},
+                    {{7, "rgb"}, {8, "a"}, {}},
+                    {{4, "value"}, {8, "b"}, {}},
+                    {{8, "result"}, {9, "b"}, {}},
+                    {{9, "result"}, {10, "x"}, {}},
+                    {{10, "result"}, {11, "x"}, {}},
+                    {{11, "result"}, {1, "BaseColor"}, {}},
+                    {{12, "result"}, {1, "Roughness"}, {}},
+                    {{13, "normal"}, {14, "normal"}, {}},
+                    {{13, "normal"}, {1, "Normal"}, {}},
+                    {{14, "result"}, {1, "Emission"}, {}}
+                };
+                return expanded;
+            };
+            auto expanded=makeExpanded(1.0f, 2.0f);
+            for(auto format:{RHIShaderFormat::DXIL,RHIShaderFormat::SPIRV}) {
+                CompiledMaterialGraphProgram compiled;
+                CHECK(Compile(expanded,format,compiled));
+                CHECK(compiled.Vertex.IsValid()&&compiled.Fragment.IsValid()&&compiled.NormalFragment.IsValid());
+                CHECK(compiled.HLSL.find("AxleSafeNormal")!=std::string::npos);
+                CHECK(compiled.HLSL.find("AxleEvaluateWorldNormalFromTBN")!=std::string::npos);
+            }
+            // Mismatched Constant property type must fail cleanly without corrupting previous program output.
+            auto badConst=expanded;
+            auto it=std::find_if(badConst.Nodes.begin(),badConst.Nodes.end(),[](const auto& n){return n.ID==3;});
+            CHECK(it!=badConst.Nodes.end());
+            it->Properties[0].Value=MaterialValue{MaterialValueType::Float2, {0.1f, 0.2f}};
+            CompiledMaterialGraphProgram preserved;
+            preserved.HLSL="preserved";
+            MaterialGraphDiagnostic constErr;
+            CHECK(!MaterialGraphProgram::Compile(badConst,RHIShaderFormat::DXIL,preserved,&constErr));
+            CHECK(constErr.Code=="MG_PROPERTY"&&constErr.NodeID==3&&preserved.HLSL=="preserved");
+        }
+        std::cout<<"PASS DXIL/SPIR-V compilation, metadata, determinism, hostile names, rollback, sampler rejection, splats, and expanded M16 nodes\n";
         CHECK(!RHIDevice::Get().IsInitialized());return true;
     }
 
@@ -427,6 +528,112 @@ float4 PSMain(Pixel p):SV_Target0 {return float4(u_BaseColor.r,u_Params.x,u_Para
         CHECK(renderer.GetDiagnostics().GetFrame().Materials[0].Evaluation==SurfaceEvaluation::BuiltIn &&
             renderer.GetDiagnostics().GetFrame().Materials[0].ShaderGeneration==0);
         CHECK(renderer.GetMaterialDiagnostics().at(123).find("SurfacePropertyFinite")!=std::string::npos);
+        {
+            MaterialGraphTarget graphTarget;
+            graphTarget.Format=backend==RHIType::Vulkan?RHIShaderFormat::SPIRV:RHIShaderFormat::DXIL;
+            graphTarget.Native=true;
+            graphTarget.Backend=backend;
+            auto makeNativeGraph=[&](bool testFresnel, float blendStrength) {
+                auto doc=MaterialGraph::Create(testFresnel?"Native Fresnel RNM":"Native Math Channels");
+                doc.CullMode="None";
+                for(auto& input:doc.Nodes[0].Inputs) {
+                    if(input.Name=="BaseColor")input.Default->Components={0.0f,0.0f,0.0f};
+                    if(input.Name=="AO")input.Default->Components={0.0f};
+                    if(input.Name=="Metallic")input.Default->Components={0.0f};
+                }
+                auto addNode=[&](uint64_t id, std::string type, std::vector<MaterialGraphPin> inputs,
+                                 std::vector<MaterialGraphPin> outputs, std::vector<MaterialNodeProperty> props={}) {
+                    MaterialGraphNode node;
+                    node.ID=id;node.Type=std::move(type);
+                    node.Inputs=std::move(inputs);node.Outputs=std::move(outputs);
+                    node.Properties=std::move(props);
+                    doc.Nodes.push_back(std::move(node));
+                };
+                auto pinF=[](std::string name, float v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {v}}, {}};
+                };
+                auto pinV2=[](std::string name, std::vector<float> v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, std::move(v)}, {}};
+                };
+                auto pinV3=[](std::string name, std::vector<float> v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, std::move(v)}, {}};
+                };
+                auto pinV4=[](std::string name, std::vector<float> v) -> MaterialGraphPin {
+                    return {std::move(name), MaterialValueType::Float4, MaterialValue{MaterialValueType::Float4, std::move(v)}, {}};
+                };
+                if(!testFresnel) {
+                    // Exercise Constant, Split, Combine, Add(Float3+Float), Subtract(Float-Float3),
+                    // OneMinus, inverted Clamp([0.5,0.8]), Power(-0.5, 0.5), TilingAndOffset.
+                    addNode(2, "Constant", {}, {{"value", MaterialValueType::Float4, {}, {}}},
+                            {{"value", MaterialValue{MaterialValueType::Float4, {0.2f, 0.3f, 0.9f, 1.0f}}, {}}});
+                    addNode(3, "Split", {pinV4("in", {0.0f, 0.0f, 0.0f, 0.0f})},
+                            {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}},
+                             {"b", MaterialValueType::Float, {}, {}}, {"a", MaterialValueType::Float, {}, {}}});
+                    addNode(4, "Combine", {pinF("r", 0.0f), pinF("g", 0.0f), pinF("b", 0.8f), pinF("a", 1.0f)},
+                            {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}},
+                             {"rg", MaterialValueType::Float2, {}, {}}});
+                    addNode(5, "Constant", {}, {{"value", MaterialValueType::Float, {}, {}}},
+                            {{"value", MaterialValue{MaterialValueType::Float, {0.2f}}, {}}});
+                    addNode(6, "Add", {pinV3("a", {0.0f, 0.0f, 0.0f}), pinF("b", 0.0f)}, {{"result", MaterialValueType::Float3, {}, {}}});
+                    addNode(7, "Subtract", {pinF("a", 1.0f), pinV3("b", {0.0f, 0.0f, 0.0f})}, {{"result", MaterialValueType::Float3, {}, {}}});
+                    addNode(8, "OneMinus", {pinV3("x", {0.0f, 0.0f, 0.0f})}, {{"result", MaterialValueType::Float3, {}, {}}});
+                    addNode(9, "Clamp", {pinV3("x", {0.0f, 0.0f, 0.0f}), pinV3("min", {0.8f, 0.8f, 0.8f}), pinV3("max", {0.5f, 0.5f, 0.5f})},
+                            {{"result", MaterialValueType::Float3, {}, {}}});
+                    addNode(10, "Power", {pinF("base", -0.5f), pinF("exponent", 0.5f)}, {{"result", MaterialValueType::Float, {}, {}}});
+                    addNode(11, "InputUV", {}, {{"uv", MaterialValueType::Float2, {}, {}}});
+                    addNode(12, "TilingAndOffset", {pinV2("uv", {0.0f, 0.0f}), pinV2("tiling", {2.0f, 2.0f}), pinV2("offset", {0.25f, 0.5f})},
+                            {{"uv", MaterialValueType::Float2, {}, {}}});
+                    addNode(13, "Split", {pinV2("in", {0.0f, 0.0f})},
+                            {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}});
+                    doc.Connections={
+                        {{2, "value"}, {3, "in"}, {}},
+                        {{3, "r"}, {4, "r"}, {}},
+                        {{3, "g"}, {4, "g"}, {}},
+                        {{4, "rgb"}, {6, "a"}, {}},
+                        {{5, "value"}, {6, "b"}, {}},
+                        {{6, "result"}, {7, "b"}, {}},
+                        {{7, "result"}, {8, "x"}, {}},
+                        {{8, "result"}, {9, "x"}, {}},
+                        {{9, "result"}, {1, "Emission"}, {}},
+                        {{10, "result"}, {1, "Roughness"}, {}},
+                        {{11, "uv"}, {12, "uv"}, {}},
+                        {{12, "uv"}, {13, "in"}, {}},
+                        {{13, "r"}, {1, "Metallic"}, {}}
+                    };
+                } else {
+                    addNode(2, "BlendNormal",
+                            {pinV3("base", {0.0f, 0.0f, 1.0f}), pinV3("detail", {0.6f, 0.0f, 0.8f}), pinF("strength", blendStrength)},
+                            {{"normal", MaterialValueType::Float3, {}, {}}});
+                    addNode(3, "Fresnel", {pinV3("normal", {0.0f, 0.0f, 1.0f}), pinF("power", 1.0f)},
+                            {{"result", MaterialValueType::Float, {}, {}}});
+                    doc.Connections={
+                        {{2, "normal"}, {3, "normal"}, {}},
+                        {{2, "normal"}, {1, "Normal"}, {}},
+                        {{3, "result"}, {1, "Emission"}, {}}
+                    };
+                }
+                return doc;
+            };
+            auto drawCenter=[&](const MaterialGraphDocument& graphDoc, std::array<int, 3> expected) -> bool {
+                MaterialGraphRuntime graphRuntime(graphDoc.Identity, graphTarget);
+                if(!graphRuntime.Reload(graphDoc)) {
+                    std::cerr<<"Native graph reload failed: "<<graphRuntime.Diagnostic().Code<<" "<<graphRuntime.Diagnostic().Message<<"\n";
+                    return false;
+                }
+                const auto pixels=Axle::Tests::DrawMaterialGraph(graphRuntime.Ready());
+                if(pixels.size()!=64*64*4)return false;
+                const size_t px=(32*64+32)*4;
+                if(pixels[px+3]!=255)return false;
+                for(size_t c=0;c<3;++c)if(std::abs(int(pixels[px+c])-expected[c])>2) {
+                    std::cerr<<"Pixel mismatch c="<<c<<" got="<<int(pixels[px+c])<<" expected="<<expected[c]<<"\n";
+                    return false;
+                }
+                return true;
+            };
+            CHECK(drawCenter(makeNativeGraph(false, 0.0f), {128, 128, 204}));
+            CHECK(drawCenter(makeNativeGraph(true, 0.0f), {0, 0, 0}));
+            CHECK(drawCenter(makeNativeGraph(true, 1.0f), {51, 51, 51}));
+        }
         CHECK(device.WaitIdle());renderer.Shutdown();scene.reset();RHIMeshRegistry::Get().Shutdown();MaterialCache::ClearAll();
         CHECK(GetRHIValidationErrorCount()==initialErrors);
         std::cout<<"PASS native "<<RHITypeToString(backend)<<" reference image max error "<<maximumError<<", all five parameters and three surface defaults, no fallback\n";

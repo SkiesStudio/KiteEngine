@@ -14,20 +14,15 @@ namespace {
     }
 
     std::string TypeName(MaterialValueType type) {
-        const auto width = MaterialGraphInternal::Width(type);
-        if (!width) Fail("MG_HLSL_TYPE", "Unsupported numeric type");
-        return width == 1 ? "float" : "float" + std::to_string(width);
+        const auto result = MaterialGraphInternal::HLSLTypeName(type);
+        if (result.empty()) Fail("MG_HLSL_TYPE", "Unsupported numeric type");
+        return result;
     }
 
     std::string Literal(const MaterialValue& value) {
-        std::ostringstream out; out.imbue(std::locale::classic());
-        out << std::scientific << std::setprecision(std::numeric_limits<float>::max_digits10);
-        out << TypeName(value.Type) << '(';
-        for (size_t i=0; i<value.Components.size(); ++i) {
-            if (i) out << ", ";
-            out << (value.Components[i] == 0 ? 0.0f : value.Components[i]);
-        }
-        return out.str() + ')';
+        const auto result = MaterialGraphInternal::FormatHLSLLiteral(value);
+        if (result.empty()) Fail("MG_HLSL_TYPE", "Unsupported numeric type");
+        return result;
     }
 
     std::string StringProperty(const MaterialIRNode& node, const std::string& name) {

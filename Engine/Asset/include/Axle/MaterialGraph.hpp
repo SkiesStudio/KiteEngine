@@ -68,6 +68,7 @@ namespace Axle {
         std::string Name;
         MaterialPropertyKind Kind = MaterialPropertyKind::String;
         MaterialValueType NumberType = MaterialValueType::Float;
+        bool AllowAnyNumberType = false;
         bool Required = true;
         std::optional<MaterialNodePropertyValue> Default;
         std::vector<std::string> AllowedStrings;

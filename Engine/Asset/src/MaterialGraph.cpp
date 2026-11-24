@@ -96,6 +96,26 @@ namespace {
         return value;
     }
 
+    MaterialValue PolyNumberValue(std::string_view text, Location source) {
+        text = TrimValue(text);
+        if (text.empty()) Fail("MG_VALUE", "Expected a finite numeric scalar or vector", source);
+        if (text.front() != '[') return Value(text, ValueType::Float, source);
+        if (text.size() < 2 || text.back() != ']')
+            Fail("MG_VALUE", "Expected a bracketed vector for polymorphic numeric property", source);
+        std::string_view inner = text.substr(1, text.size() - 2);
+        std::vector<float> components;
+        while (true) {
+            const auto comma = inner.find(',');
+            components.push_back(Number(inner.substr(0, comma), source));
+            if (comma == std::string_view::npos) break;
+            inner.remove_prefix(comma + 1);
+        }
+        if (components.size() < 2 || components.size() > 4)
+            Fail("MG_VALUE", "Vector properties must have 2, 3, or 4 components", source);
+        const ValueType type = static_cast<ValueType>(components.size() - 1);
+        return MaterialValue{type, std::move(components)};
+    }
+
     void CheckValue(const MaterialValue& value, ValueType expected, Location source) {
         if (value.Type != expected || value.Components.size() != Width(expected) ||
             !std::all_of(value.Components.begin(), value.Components.end(), [](float v){return std::isfinite(v);}))
@@ -196,7 +216,10 @@ namespace {
                 if (property.RawValue != "true" && property.RawValue != "false") Fail("MG_BOOL", "Expected Boolean node property", property.Source, 0, property.Key);
                 result.Value = property.RawValue == "true"; break;
             case MaterialPropertyKind::Number:
-                result.Value = Value(property.RawValue, schema->NumberType, property.Source); break;
+                result.Value = schema->AllowAnyNumberType
+                    ? PolyNumberValue(property.RawValue, property.Source)
+                    : Value(property.RawValue, schema->NumberType, property.Source);
+                break;
         }
         return result;
     }
@@ -312,7 +335,9 @@ namespace {
                     break;
                 case MaterialPropertyKind::Number: {
                     const auto* value = std::get_if<MaterialValue>(&property.Value);
-                    if (!value || value->Type != schema->NumberType || !MaterialGraphInternal::ValidValue(*value)) fail("Numeric node property does not match its declared finite type");
+                    if (!value || (!schema->AllowAnyNumberType && value->Type != schema->NumberType) ||
+                        !MaterialGraphInternal::ValidValue(*value))
+                        fail("Numeric node property does not match its declared finite type");
                     break;
                 }
             }
@@ -375,6 +400,20 @@ namespace {
         };
         PinContract(node, node.Inputs, resolvedPins(signature->Inputs), false);
         PinContract(node, node.Outputs, resolvedPins(signature->Outputs), true);
+        if (signature->Outputs.size() == 1 && signature->Outputs[0].Type) {
+            const auto expectedType = *signature->Outputs[0].Type;
+            for (const auto& propSchema : definition->Properties) {
+                if (!propSchema.AllowAnyNumberType) continue;
+                const auto found = std::find_if(resolved.Properties.begin(), resolved.Properties.end(),
+                    [&](const auto& p) { return p.first == propSchema.Name; });
+                if (found != resolved.Properties.end()) {
+                    const auto& val = std::get<MaterialValue>(found->second);
+                    if (val.Type != expectedType)
+                        Fail(propSchema.DiagnosticCode, "Polymorphic numeric property must match node output pin type",
+                             node.Source, node.ID, propSchema.Name);
+                }
+            }
+        }
         return resolved;
     }
 

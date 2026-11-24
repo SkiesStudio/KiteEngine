@@ -85,6 +85,12 @@ Texture2D<float4> u_DDGIDistance : register(t8, space4);
 #define AXLE_FOG_SAMPLER u_EnvironmentSampler
 #include "SurfaceLightingCommon.hlsli"
 
+// Per-invocation surface context populated before AxleEvaluateMaterial(float2)
+// so context-aware nodes such as Fresnel keep the 1-arg surface ABI compatible.
+static float3 g_AxleGraphWorldNormal = float3(0.0, 1.0, 0.0);
+static float4 g_AxleGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
+static float3 g_AxleGraphViewDir = float3(0.0, 0.0, 1.0);
+
 // @AXLE_GRAPH_DECLARATIONS@
 
 // @AXLE_GRAPH_FUNCTION@
@@ -123,7 +129,20 @@ PSInput VSMain(VSInput input) {
     return output;
 }
 
+void AxleSetGraphSurfaceContext(PSInput input) {
+    float3 geomNormal = AxleSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
+    float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
+    float3 viewDir = AxleSafeNormal(camPos - input.WorldPos, geomNormal);
+    if (dot(geomNormal, viewDir) < 0.0) {
+        geomNormal = -geomNormal;
+    }
+    g_AxleGraphWorldNormal = geomNormal;
+    g_AxleGraphWorldTangent = input.Tangent;
+    g_AxleGraphViewDir = viewDir;
+}
+
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
+    AxleSetGraphSurfaceContext(input);
     MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
     float3 normal = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
@@ -182,6 +201,7 @@ ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
 // producer. It evaluates the same authored graph function and TBN path as the
 // color pass, so GTAO/SSR never silently fall back to the default descriptor.
 float4 PSNormalMain(PSInput input) : SV_Target0 {
+    AxleSetGraphSurfaceContext(input);
     MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
     return float4(AxleEvaluateWorldNormal(input, surface), 1.0);
 }
