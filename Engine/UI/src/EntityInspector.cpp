@@ -12,6 +12,9 @@
 #include <Axle/PhysicsMaterial.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/MaterialCache.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
+#include <Axle/Path.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
@@ -489,44 +492,57 @@ namespace Axle {
             ImGui::Spacing();
         }
 
-        // Material Component (PBR Textures & Parameters)
-        // Material Component (PBR Textures & Parameters)
+        // Material Component (PBR Textures & Parameters / Material Graph Overrides)
         DrawComponent<MaterialComponent>("PBR Material", entity, [&](MaterialComponent& mat) {
             // 0. Material Asset Slot (Flyweight Handle & Drag-Drop)
             ImGui::Text("Material Asset:");
             ImGui::SameLine();
             if (mat.HasAsset()) {
-                std::string matName = mat.MaterialAsset->GetName();
-                if (matName.empty()) matName = "Material";
-                std::string label = matName + " [#" + std::to_string((uint64_t)mat.MaterialHandle).substr(0, 8) + "...]";
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.40f, 0.65f, 0.85f));
+                std::string matName;
+                if (mat.MaterialAsset && !mat.MaterialAsset->GetName().empty()) {
+                    matName = mat.MaterialAsset->GetName();
+                } else if (!mat.AssetPath.empty()) {
+                    matName = PathToUtf8(PathFromUtf8(mat.AssetPath).stem());
+                }
+                if (matName.empty()) matName = mat.UseMaterialGraph ? "MaterialGraph" : "Material";
+
+                std::string prefix = mat.UseMaterialGraph ? "[Graph] " : "";
+                std::string idSuffix = mat.MaterialHandle != 0
+                    ? (" [#" + std::to_string((uint64_t)mat.MaterialHandle).substr(0, 8) + "...]")
+                    : std::string{};
+                std::string label = prefix + matName + idSuffix;
+                ImVec4 btnCol = mat.UseMaterialGraph
+                    ? ImVec4(0.14f, 0.52f, 0.45f, 0.90f)
+                    : ImVec4(0.20f, 0.40f, 0.65f, 0.85f);
+                ImGui::PushStyleColor(ImGuiCol_Button, btnCol);
                 ImGui::Button(label.c_str(), ImVec2(ImGui::GetContentRegionAvail().x - 65.0f, 24.0f));
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Shared Material Asset: %s\nUUID: %llu\n(Edits synchronize across all entities sharing this asset)",
-                        matName.c_str(), (unsigned long long)mat.MaterialHandle);
+                    if (mat.UseMaterialGraph) {
+                        ImGui::SetTooltip("Shared Material Graph: %s\nPath: %s\nUUID: %llu\n(Graph nodes live in the asset; overrides below are per-entity)",
+                            matName.c_str(), mat.AssetPath.c_str(), (unsigned long long)mat.MaterialHandle);
+                    } else {
+                        ImGui::SetTooltip("Shared Material Asset: %s\nUUID: %llu\n(Edits synchronize across all entities sharing this asset)",
+                            matName.c_str(), (unsigned long long)mat.MaterialHandle);
+                    }
                 }
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.20f, 0.24f, 0.85f));
                 ImGui::Button("None (Local Instance)", ImVec2(ImGui::GetContentRegionAvail().x - 65.0f, 24.0f));
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Local Material: values are stored directly on this entity.\nDrag an .axleasset Material here to bind a shared asset.");
+                    ImGui::SetTooltip("Local Material: values are stored directly on this entity.\nDrag an .axleasset Material or Material Graph here to bind a shared asset.");
                 }
             }
 
             if (ImGui::BeginDragDropTarget()) {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
                     const char* pathStr = static_cast<const char*>(payload->Data);
-                    std::filesystem::path droppedPath(pathStr);
-                    std::string ext = droppedPath.extension().string();
-                    std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                    if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(droppedPath.string()) == AssetKind::Material) {
-                        UUID handle = AssetManager::GetAssetUUID(droppedPath);
-                        auto asset = MaterialCache::GetMaterial(droppedPath);
-                        if (asset) {
-                            mat.SetAsset(handle, asset);
-                        }
+                    std::filesystem::path droppedPath = PathFromUtf8(pathStr ? pathStr : "");
+                    std::string ext = PathToUtf8(droppedPath.extension());
+                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) == AssetKind::Material) {
+                        ApplyMaterialAssetToComponent(droppedPath, mat);
                     }
                 }
                 ImGui::EndDragDropTarget();
@@ -549,7 +565,194 @@ namespace Axle {
             ImGui::Separator();
             ImGui::Spacing();
 
-            // 1. Material Classification & Summary Badges
+            if (mat.UseMaterialGraph) {
+                std::filesystem::path resolvedGraphPath;
+                if (!mat.AssetPath.empty()) {
+                    resolvedGraphPath = FileSystem::ResolveAssetPath(PathFromUtf8(mat.AssetPath));
+                } else if (mat.MaterialHandle != 0) {
+                    const auto byUuid = AssetManager::GetAssetPath(mat.MaterialHandle);
+                    if (!byUuid.empty()) resolvedGraphPath = FileSystem::ResolveAssetPath(byUuid);
+                }
+
+                const std::string canonicalKey = resolvedGraphPath.empty()
+                    ? std::string{}
+                    : PathToUtf8(resolvedGraphPath.lexically_normal());
+                const FileSystem::FileStatResult currentStat = canonicalKey.empty()
+                    ? FileSystem::FileStatResult{}
+                    : FileSystem::StatFile(resolvedGraphPath);
+
+                const bool statChanged =
+                    m_EntityGraphCache.CanonicalPath != canonicalKey ||
+                    m_EntityGraphCache.Stat.Exists != currentStat.Exists ||
+                    m_EntityGraphCache.Stat.IsRegularFile != currentStat.IsRegularFile ||
+                    m_EntityGraphCache.Stat.Size != currentStat.Size ||
+                    m_EntityGraphCache.Stat.LastWriteTicks != currentStat.LastWriteTicks ||
+                    m_EntityGraphCache.Stat.WriteRevision != currentStat.WriteRevision;
+
+                if (statChanged) {
+                    m_EntityGraphCache.CanonicalPath = canonicalKey;
+                    m_EntityGraphCache.Stat = currentStat;
+                    m_EntityGraphCache.Document = MaterialGraphDocument();
+                    m_EntityGraphCache.Loaded = false;
+                    m_EntityGraphCache.Error.clear();
+
+                    if (canonicalKey.empty() || !currentStat.Exists) {
+                        m_EntityGraphCache.Error = "Material Graph asset file missing: " + mat.AssetPath;
+                    } else if (MaterialGraphSession::InspectMaterialAssetFile(resolvedGraphPath) != MaterialAssetFormat::Graph) {
+                        m_EntityGraphCache.Error = "Referenced asset is not a type: \"Graph\" Material asset.";
+                    } else {
+                        MaterialGraphDiagnostic diag;
+                        if (MaterialGraph::Load(resolvedGraphPath, m_EntityGraphCache.Document, &diag)) {
+                            m_EntityGraphCache.Loaded = true;
+                        } else {
+                            m_EntityGraphCache.Error = diag.Code.empty() ? "Failed to load Material Graph." : (diag.Code + ": " + diag.Message);
+                        }
+                    }
+                }
+
+                ImGui::TextColored(ImVec4(0.22f, 0.80f, 0.68f, 1.0f), "[MATERIAL GRAPH]");
+                if (m_EntityGraphCache.Loaded) {
+                    const auto& doc = m_EntityGraphCache.Document;
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("| %s | %s", doc.ShadingModel.c_str(), doc.SurfaceType.c_str());
+
+                    if (!resolvedGraphPath.empty() && ImGui::Button("Open in Material Graph Studio", ImVec2(-1.0f, 24.0f))) {
+                        if (m_OnOpenMaterialGraphCallback) {
+                            m_OnOpenMaterialGraphCallback(resolvedGraphPath);
+                        }
+                    }
+
+                    // Validate overrides against graph parameter schema
+                    std::vector<std::string> invalidOverrides;
+                    for (const auto& [name, val] : mat.GraphInstance.Overrides) {
+                        const auto found = std::find_if(doc.Parameters.begin(), doc.Parameters.end(),
+                            [&](const MaterialGraphParameter& p) { return p.Name == name; });
+                        if (found == doc.Parameters.end() ||
+                            found->Default.Type != val.Type ||
+                            val.Components.size() != static_cast<size_t>(val.Type) + 1u ||
+                            std::any_of(val.Components.begin(), val.Components.end(), [](float v) { return !std::isfinite(v); })) {
+                            invalidOverrides.push_back(name);
+                        }
+                    }
+
+                    if (!invalidOverrides.empty()) {
+                        ImGui::Spacing();
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.42f, 0.35f, 1.0f));
+                        ImGui::TextWrapped("Invalid/stale parameter overrides (%zu): will fail runtime resolve until repaired or removed.",
+                                           invalidOverrides.size());
+                        ImGui::PopStyleColor();
+                        for (const auto& badName : invalidOverrides) {
+                            ImGui::PushID(badName.c_str());
+                            ImGui::BulletText("%s", badName.c_str());
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Remove")) {
+                                mat.GraphInstance.Overrides.erase(badName);
+                            }
+                            ImGui::PopID();
+                        }
+                        if (ImGui::SmallButton("Prune All Invalid Overrides")) {
+                            for (const auto& badName : invalidOverrides) {
+                                mat.GraphInstance.Overrides.erase(badName);
+                            }
+                        }
+                    }
+
+                    ImGui::Spacing();
+                    if (ImGui::CollapsingHeader("Material Graph Parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        if (!mat.GraphInstance.Overrides.empty()) {
+                            if (ImGui::SmallButton("Reset All to Graph Defaults")) {
+                                mat.ResetGraphOverridesToDefault();
+                            }
+                            ImGui::Spacing();
+                        }
+
+                        if (doc.Parameters.empty()) {
+                            ImGui::TextDisabled("No exposed parameters on this Material Graph.");
+                        } else {
+                            for (const auto& param : doc.Parameters) {
+                                ImGui::PushID(param.Name.c_str());
+                                const size_t expectedCount = static_cast<size_t>(param.Default.Type) + 1u;
+                                const auto ovIt = mat.GraphInstance.Overrides.find(param.Name);
+                                const bool hasValidOverride =
+                                    ovIt != mat.GraphInstance.Overrides.end() &&
+                                    ovIt->second.Type == param.Default.Type &&
+                                    ovIt->second.Components.size() == expectedCount;
+
+                                MaterialValue current = hasValidOverride ? ovIt->second : param.Default;
+                                current.Components.resize(expectedCount, 0.0f);
+
+                                ImGui::AlignTextToFramePadding();
+                                if (hasValidOverride) {
+                                    ImGui::TextColored(ImVec4(0.32f, 0.88f, 0.78f, 1.0f), "%s", param.Name.c_str());
+                                } else {
+                                    ImGui::TextUnformatted(param.Name.c_str());
+                                }
+                                if (ImGui::IsItemHovered()) {
+                                    ImGui::SetTooltip(hasValidOverride
+                                        ? "Per-entity override active (click Reset to restore graph default)"
+                                        : "Using graph default value");
+                                }
+
+                                const float resetBtnW = 54.0f;
+                                const float colorBtnW = (param.Default.Type == MaterialValueType::Float3 || param.Default.Type == MaterialValueType::Float4) ? 26.0f : 0.0f;
+                                float dragW = ImGui::GetContentRegionAvail().x - resetBtnW - colorBtnW - ImGui::GetStyle().ItemSpacing.x * (colorBtnW > 0.0f ? 2.0f : 1.0f);
+                                dragW = std::max(dragW, 80.0f);
+
+                                bool edited = false;
+                                ImGui::SetNextItemWidth(dragW);
+                                switch (param.Default.Type) {
+                                    case MaterialValueType::Float:
+                                        edited |= ImGui::DragFloat("##Value", &current.Components[0], 0.01f);
+                                        break;
+                                    case MaterialValueType::Float2:
+                                        edited |= ImGui::DragFloat2("##Value", current.Components.data(), 0.01f);
+                                        break;
+                                    case MaterialValueType::Float3: {
+                                        edited |= ImGui::DragFloat3("##Value", current.Components.data(), 0.01f);
+                                        ImGui::SameLine();
+                                        edited |= ImGui::ColorEdit3("##Swatch", current.Components.data(),
+                                            ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+                                        break;
+                                    }
+                                    case MaterialValueType::Float4: {
+                                        edited |= ImGui::DragFloat4("##Value", current.Components.data(), 0.01f);
+                                        ImGui::SameLine();
+                                        edited |= ImGui::ColorEdit4("##Swatch", current.Components.data(),
+                                            ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+                                        break;
+                                    }
+                                }
+                                if (edited) {
+                                    current.Type = param.Default.Type;
+                                    mat.GraphInstance.Overrides[param.Name] = current;
+                                }
+
+                                ImGui::SameLine();
+                                if (!hasValidOverride) ImGui::BeginDisabled();
+                                if (ImGui::Button("Reset", ImVec2(resetBtnW, 0.0f))) {
+                                    mat.GraphInstance.Overrides.erase(param.Name);
+                                }
+                                if (!hasValidOverride) ImGui::EndDisabled();
+
+                                ImGui::PopID();
+                            }
+                        }
+                    }
+                } else {
+                    ImGui::Spacing();
+                    ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.35f, 1.0f), "%s",
+                        m_EntityGraphCache.Error.empty() ? "Material Graph unavailable." : m_EntityGraphCache.Error.c_str());
+                }
+
+                if (!mat.CustomShaderDiagnostic.empty()) {
+                    ImGui::Spacing();
+                    ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.30f, 1.0f), "Runtime Diagnostic:");
+                    ImGui::TextWrapped("%s", mat.CustomShaderDiagnostic.c_str());
+                }
+                return;
+            }
+
+            // 1. Material Classification & Summary Badges (Flat / Inline Material)
             bool isMetal = (mat.Metallic >= 0.8f);
             const char* typeBadge = isMetal ? "Conductor (Metallic)" : "Dielectric (Non-Metal)";
             ImVec4 typeColor = isMetal ? ImVec4(0.95f, 0.75f, 0.35f, 1.0f) : ImVec4(0.40f, 0.70f, 1.0f, 1.0f);
@@ -573,10 +776,14 @@ namespace Axle {
             }
             ImGui::Spacing();
 
-            std::string shaderName = mat.AssetPath.empty() ? "CustomShader" : std::filesystem::path(mat.AssetPath).stem().string();
-            if (m_CustomShaderPicker.Draw("EntityMaterialShader", mat, shaderName, m_OnOpenHLSLStudioCallback)) {
-                if (mat.HasAsset()) mat.SyncToAsset();
-                mat.SyncToRHI();
+            if (ImGui::CollapsingHeader("Advanced (Legacy Custom HLSL)",
+                                        mat.UseCustomShader ? ImGuiTreeNodeFlags_DefaultOpen
+                                                            : ImGuiTreeNodeFlags_None)) {
+                std::string shaderName = mat.AssetPath.empty() ? "CustomShader" : std::filesystem::path(mat.AssetPath).stem().string();
+                if (m_CustomShaderPicker.Draw("EntityMaterialShader", mat, shaderName, m_OnOpenHLSLStudioCallback)) {
+                    if (mat.HasAsset()) mat.SyncToAsset();
+                    mat.SyncToRHI();
+                }
             }
 
             if (m_MaterialInspectorControls.Draw(mat, m_HasActiveRenderSettings ? &m_ActiveRenderSettings : nullptr)) {
@@ -585,7 +792,7 @@ namespace Axle {
             }
         }, /*canRemove=*/ true, /*onRemove=*/ nullptr, /*canReset=*/ true, [](MaterialComponent& mat) {
             mat.ResetToDefault();
-            if (mat.HasAsset()) mat.SyncToAsset();
+            if (mat.HasAsset() && !mat.UseMaterialGraph) mat.SyncToAsset();
         });
 
         // Collision Shape 3D Component

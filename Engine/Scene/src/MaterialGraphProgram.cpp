@@ -77,6 +77,7 @@ namespace {
         if(!MaterialGraphHLSL::Lower(document,candidate.Graph,error,definitions,lowerings)) return false;
         candidate.HLSL=AssembleMaterialSurfaceShader(candidate.Graph.Declarations,candidate.Graph.SurfaceFunction);
         candidate.ParameterSchema=document.Parameters;
+        candidate.SurfaceType=document.SurfaceType;
         candidate.CullMode=document.CullMode; candidate.DepthWrite=document.DepthWrite;
         candidate.Vertex.Format=candidate.Fragment.Format=format;
         candidate.Compiler=compiler;

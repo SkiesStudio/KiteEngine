@@ -4,6 +4,10 @@
 #include <Axle/Components.hpp>
 #include <Axle/RenderParticleData.hpp>
 #include <Axle/MaterialCache.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
+#include <Axle/FileSystem.hpp>
+#include <Axle/Path.hpp>
 #include <Axle/MeshResourceResolver.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/AssetSerializer.hpp>
@@ -94,12 +98,41 @@ namespace Axle {
 
         MaterialHash128 ComputeEffectiveMaterialHash(const MaterialComponent& comp, const MeshInstance3D& mc) {
             MaterialHash128 h;
-            const bool fromAsset = comp.HasAsset() && comp.MaterialAsset;
+            const bool isGraph = comp.UseMaterialGraph;
+            const bool fromAsset = !isGraph && comp.HasAsset() && comp.MaterialAsset;
+            MixBytes(h, isGraph);
             MixBytes(h, fromAsset);
             MixBytes(h, comp.MaterialHandle);
             MixString(h, comp.AssetPath);
             MixBytes(h, mc.TileScale);
             MixBytes(h, mc.PatternMode);
+
+            if (isGraph) {
+                MixBytes(h, comp.SurfaceType);
+                MixBytes(h, comp.CullMode);
+                MixBytes(h, comp.DepthWrite);
+                MixBytes(h, comp.RenderQueue);
+                const size_t overrideCount = comp.GraphInstance.Overrides.size();
+                MixBytes(h, overrideCount);
+                for (const auto& [name, val] : comp.GraphInstance.Overrides) {
+                    MixString(h, name);
+                    MixBytes(h, val.Type);
+                    const size_t compCount = val.Components.size();
+                    MixBytes(h, compCount);
+                    for (float c : val.Components) {
+                        MixBytes(h, c);
+                    }
+                }
+                if (!comp.AssetPath.empty()) {
+                    const auto stat = FileSystem::StatFile(FileSystem::ResolveAssetPath(PathFromUtf8(comp.AssetPath)));
+                    MixBytes(h, stat.Exists);
+                    MixBytes(h, stat.IsRegularFile);
+                    MixBytes(h, stat.Size);
+                    MixBytes(h, stat.LastWriteTicks);
+                    MixBytes(h, stat.WriteRevision);
+                }
+                return h;
+            }
 
             if (fromAsset) {
                 const Material& m = *comp.MaterialAsset;
@@ -239,6 +272,55 @@ namespace Axle {
         };
 
         RenderMaterialData BuildMaterialSnapshotUncached(const MaterialComponent& srcComp, const MeshInstance3D& mc) {
+            if (srcComp.UseMaterialGraph) {
+                MaterialComponent matComp = srcComp;
+                matComp.MaterialAsset.reset();
+                matComp.RHIMaterialAsset.reset();
+                matComp.UseCustomShader = false;
+                matComp.CustomShaderPath.clear();
+                if (!matComp.AssetPath.empty()) {
+                    const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(matComp.AssetPath));
+                    if (MaterialGraphSession::InspectMaterialAssetFile(resolvedPath) == MaterialAssetFormat::Graph) {
+                        MaterialGraphDocument doc;
+                        if (MaterialGraph::Load(resolvedPath, doc)) {
+                            matComp.SurfaceType = StringToSurfaceType(doc.SurfaceType);
+                            matComp.CullMode = StringToCullMode(doc.CullMode);
+                            matComp.DepthWrite = doc.DepthWrite;
+                            matComp.RenderQueue = (matComp.SurfaceType == SurfaceType::Transparent) ? 3000
+                                : (matComp.SurfaceType == SurfaceType::Additive) ? 3100
+                                : (matComp.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                        }
+                    }
+                }
+                matComp.SyncToRHI();
+
+                RenderMaterialData out;
+                out.MaterialUUID = matComp.MaterialHandle;
+                out.MaterialPath = matComp.AssetPath;
+                out.RHIMaterialAsset = matComp.RHIMaterialAsset;
+                out.UseMaterialGraph = true;
+                out.GraphOverrides.reserve(srcComp.GraphInstance.Overrides.size());
+                for (const auto& [name, val] : srcComp.GraphInstance.Overrides) {
+                    RenderGraphOverride ov;
+                    ov.Name = name;
+                    ov.Type = static_cast<RenderGraphOverrideType>(val.Type);
+                    for (size_t i = 0; i < 4 && i < val.Components.size(); ++i) {
+                        ov.Value[i] = val.Components[i];
+                    }
+                    out.GraphOverrides.push_back(std::move(ov));
+                }
+                out.UVScale = matComp.UVScale; out.UVOffset = matComp.UVOffset;
+                out.AO = matComp.AOStrength;
+                out.AlbedoColor = matComp.AlbedoColor;
+                out.SecondaryColor = matComp.AlbedoColor * 0.85f;
+                out.Roughness = matComp.Roughness;
+                out.Metallic = matComp.Metallic;
+                out.Emission = matComp.EmissionIntensity;
+                out.TileScale = glm::vec2(mc.TileScale);
+                out.PatternMode = mc.PatternMode;
+                return out;
+            }
+
             MaterialComponent matComp = srcComp;
             matComp.RHIMaterialAsset.reset();
             if (matComp.HasAsset() && matComp.MaterialAsset) matComp.SyncFromAsset();
@@ -294,8 +376,8 @@ namespace Axle {
                     ? mat.MaterialAsset->GetSubsurfaceEnabled() : mat.SubsurfaceEnabled;
                 const float sssRadius = (mat.HasAsset() && mat.MaterialAsset)
                     ? mat.MaterialAsset->GetSubsurfaceRadius() : mat.SubsurfaceRadius;
-                const bool customSurface = (mat.HasAsset() && mat.MaterialAsset)
-                    ? mat.MaterialAsset->GetUseCustomShader() : mat.UseCustomShader;
+                const bool customSurface = mat.UseMaterialGraph ||
+                    ((mat.HasAsset() && mat.MaterialAsset) ? mat.MaterialAsset->GetUseCustomShader() : mat.UseCustomShader);
                 if (surf < SurfaceType::Transparent && (customSurface || (sssEnabled && sssRadius > 0.0f))) {
                     return true;
                 }
@@ -705,7 +787,7 @@ namespace Axle {
                 const MaterialHash128 hash = ComputeEffectiveMaterialHash(srcMat, mc);
                 auto& entry = matCache->Entities[rmi.EntityID];
                 if (entry.FromMaterialComponent && entry.Hash == hash &&
-                    entry.Data.MaterialAsset && entry.Data.RHIMaterialAsset) {
+                    (entry.Data.UseMaterialGraph || entry.Data.MaterialAsset) && entry.Data.RHIMaterialAsset) {
                     rmi.Material = entry.Data;
                 } else {
                     if (const auto sharedIt = matCache->SharedPool.find(hash); sharedIt != matCache->SharedPool.end()) {

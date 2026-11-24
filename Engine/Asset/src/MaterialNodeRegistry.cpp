@@ -29,7 +29,8 @@ namespace {
             case MaterialPropertyKind::Boolean: return std::holds_alternative<bool>(*property.Default);
             case MaterialPropertyKind::Number: {
                 const auto* value = std::get_if<MaterialValue>(&*property.Default);
-                return value && value->Type == property.NumberType && MaterialGraphInternal::ValidValue(*value);
+                return value && (property.AllowAnyNumberType || value->Type == property.NumberType) &&
+                    MaterialGraphInternal::ValidValue(*value);
             }
         }
         return false;
@@ -52,6 +53,7 @@ namespace {
                 if (!Identifier(property.Name) || !names.insert(property.Name).second || property.DiagnosticCode.empty() ||
                     (property.Kind != MaterialPropertyKind::String && property.Kind != MaterialPropertyKind::Boolean && property.Kind != MaterialPropertyKind::Number) ||
                     (property.Kind == MaterialPropertyKind::Number && !MaterialGraphInternal::Width(property.NumberType)) ||
+                    (property.AllowAnyNumberType && property.Kind != MaterialPropertyKind::Number) ||
                     (property.Kind != MaterialPropertyKind::String && (!property.AllowedStrings.empty() || property.AssetPath)) ||
                     (property.Required && property.Default) || !PropertyDefault(property))
                     return fail("Property schema has invalid names, kinds, constraints or defaults");

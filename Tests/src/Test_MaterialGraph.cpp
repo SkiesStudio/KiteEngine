@@ -1,4 +1,5 @@
 #include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
 #include <algorithm>
@@ -475,6 +476,341 @@ namespace {
         CHECK(loaded.Identity==doc.Identity && Key(loaded)==Key(doc));
         return true;
     }
+
+    bool ExpandedAuthoringNodes() {
+        const auto& builtins = MaterialNodeRegistry::Builtins();
+        for (const char* type : {
+                 "InputUV", "ParameterRef", "Constant", "Multiply", "Add", "Subtract",
+                 "OneMinus", "Clamp", "Power", "Lerp", "Split", "Combine",
+                 "TilingAndOffset", "SampleTexture2D", "UnpackNormal", "BlendNormal",
+                 "Fresnel", "PBRMasterOutput"}) {
+            CHECK(builtins.Find(type) != nullptr);
+        }
+
+        auto makeNode = [](uint64_t id, std::string type,
+                           std::vector<MaterialGraphPin> inputs = {},
+                           std::vector<MaterialGraphPin> outputs = {},
+                           std::vector<MaterialNodeProperty> props = {}) {
+            MaterialGraphNode node;
+            node.ID = id;
+            node.Type = std::move(type);
+            node.Inputs = std::move(inputs);
+            node.Outputs = std::move(outputs);
+            node.Properties = std::move(props);
+            return node;
+        };
+
+        // Constant validation: scalar and vector round-trips plus mismatch/invalid checks.
+        for (const auto& val : std::vector<MaterialValue>{
+                 {MaterialValueType::Float, {0.5f}},
+                 {MaterialValueType::Float2, {0.25f, 0.75f}},
+                 {MaterialValueType::Float3, {0.1f, 0.2f, 0.3f}},
+                 {MaterialValueType::Float4, {0.1f, 0.2f, 0.3f, 0.4f}}}) {
+            auto doc = MaterialGraph::Create("ConstantWidths");
+            doc.Nodes.push_back(makeNode(2, "Constant", {},
+                {{"value", val.Type, {}, {}}},
+                {{"value", val, {}}}));
+            if (val.Type == MaterialValueType::Float) {
+                doc.Connections.push_back({{2, "value"}, {1, "Roughness"}, {}});
+            } else if (val.Type == MaterialValueType::Float3) {
+                doc.Connections.push_back({{2, "value"}, {1, "BaseColor"}, {}});
+            }
+            MaterialGraphIR ir;
+            CHECK(MaterialGraph::Validate(doc, ir));
+            MaterialGraphDocument parsed;
+            CHECK(MaterialGraph::Parse(Serialized(doc), parsed));
+            CHECK(Serialized(parsed) == Serialized(doc));
+            CHECK(Key(parsed) == ir.SemanticKey);
+        }
+
+        // Reject mismatched Constant value vs output pin type and missing Constant value.
+        {
+            auto bad = MaterialGraph::Create("BadConstant");
+            bad.Nodes.push_back(makeNode(2, "Constant", {},
+                {{"value", MaterialValueType::Float3, {}, {}}},
+                {{"value", MaterialValue{MaterialValueType::Float2, {1.0f, 2.0f}}, {}}}));
+            MaterialGraphIR ir;
+            MaterialGraphDiagnostic err;
+            CHECK(!MaterialGraph::Validate(bad, ir, &err) && err.Code == "MG_PROPERTY");
+
+            bad.Nodes.back().Properties.clear();
+            CHECK(!MaterialGraph::Validate(bad, ir, &err) && err.Code == "MG_PROPERTY");
+
+            std::string badText =
+                "# AxleFileIdentity: 1 9988776655\n"
+                "Material {\n"
+                "    schemaVersion: 1\n"
+                "    name: \"BadConstScalar\"\n"
+                "    type: \"Graph\"\n"
+                "    shadingModel: \"DefaultLit\"\n"
+                "    surfaceType: \"Opaque\"\n"
+                "    cullMode: \"Back\"\n"
+                "    depthWrite: true\n"
+                "    Parameters {}\n"
+                "    Graph {\n"
+                "        Node {\n"
+                "            id: 1\n"
+                "            type: \"PBRMasterOutput\"\n"
+                "            editorPos: [0, 0]\n"
+                "            inputs {\n"
+                "                Pin { name: \"BaseColor\", type: \"Float3\", default: [1, 1, 1] }\n"
+                "                Pin { name: \"Metallic\", type: \"Float\", default: 0 }\n"
+                "                Pin { name: \"Roughness\", type: \"Float\", default: 0.5 }\n"
+                "                Pin { name: \"Normal\", type: \"Float3\", default: [0, 0, 1] }\n"
+                "                Pin { name: \"Emission\", type: \"Float3\", default: [0, 0, 0] }\n"
+                "                Pin { name: \"AO\", type: \"Float\", default: 1 }\n"
+                "            }\n"
+                "        }\n"
+                "        Node {\n"
+                "            id: 2\n"
+                "            type: \"Constant\"\n"
+                "            editorPos: [-200, 0]\n"
+                "            properties { value: [1.0] }\n"
+                "            outputs { Pin { name: \"value\", type: \"Float\" } }\n"
+                "        }\n"
+                "        Connections {}\n"
+                "    }\n"
+                "}\n";
+            MaterialGraphDocument unused;
+            CHECK(!MaterialGraph::Parse(badText, unused, &err) && err.Code == "MG_VALUE");
+        }
+
+        // Full expanded graph exercising all 11 new authoring nodes + scalar splat promotions.
+        auto doc = MaterialGraph::Create("ExpandedAuthoringSet");
+        doc.Parameters.push_back({"Tint", {MaterialValueType::Float3, {0.8f, 0.6f, 0.4f}}, {}});
+        doc.Parameters.push_back({"Bias", {MaterialValueType::Float, {0.1f}}, {}});
+
+        doc.Nodes.push_back(makeNode(2, "InputUV", {}, {{"uv", MaterialValueType::Float2, {}, {}}}));
+        doc.Nodes.push_back(makeNode(3, "Constant", {},
+            {{"value", MaterialValueType::Float2, {}, {}}},
+            {{"value", MaterialValue{MaterialValueType::Float2, {2.0f, 3.0f}}, {}}}));
+        doc.Nodes.push_back(makeNode(4, "Constant", {},
+            {{"value", MaterialValueType::Float2, {}, {}}},
+            {{"value", MaterialValue{MaterialValueType::Float2, {0.25f, 0.5f}}, {}}}));
+        doc.Nodes.push_back(makeNode(5, "TilingAndOffset",
+            {{"uv", MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, {0.0f, 0.0f}}, {}},
+             {"tiling", MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, {1.0f, 1.0f}}, {}},
+             {"offset", MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, {0.0f, 0.0f}}, {}}},
+            {{"uv", MaterialValueType::Float2, {}, {}}}));
+        doc.Nodes.push_back(makeNode(6, "Split",
+            {{"in", MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, {0.0f, 0.0f}}, {}}},
+            {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}}));
+        doc.Nodes.push_back(makeNode(7, "OneMinus",
+            {{"x", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.0f}}, {}}},
+            {{"result", MaterialValueType::Float, {}, {}}}));
+        doc.Nodes.push_back(makeNode(8, "ParameterRef", {}, {{"value", MaterialValueType::Float, {}, {}}}, {}));
+        doc.Nodes.back().Attributes = {{"parameter", std::string("Bias"), {}}};
+        doc.Nodes.push_back(makeNode(9, "ParameterRef", {}, {{"value", MaterialValueType::Float3, {}, {}}}, {}));
+        doc.Nodes.back().Attributes = {{"parameter", std::string("Tint"), {}}};
+        doc.Nodes.push_back(makeNode(10, "Add",
+            {{"a", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}}, {}},
+             {"b", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.0f}}, {}}},
+            {{"result", MaterialValueType::Float3, {}, {}}}));
+        doc.Nodes.push_back(makeNode(11, "Subtract",
+            {{"a", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}}, {}},
+             {"b", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.0f}}, {}}},
+            {{"result", MaterialValueType::Float3, {}, {}}}));
+        doc.Nodes.push_back(makeNode(12, "Power",
+            {{"base", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {1.0f, 1.0f, 1.0f}}, {}},
+             {"exponent", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {1.0f, 1.0f, 1.0f}}, {}}},
+            {{"result", MaterialValueType::Float3, {}, {}}}));
+        doc.Nodes.push_back(makeNode(13, "Clamp",
+            {{"x", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}}, {}},
+             {"min", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 0.0f}}, {}},
+             {"max", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {1.0f, 1.0f, 1.0f}}, {}}},
+            {{"result", MaterialValueType::Float3, {}, {}}}));
+        doc.Nodes.push_back(makeNode(14, "Combine",
+            {{"r", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.0f}}, {}},
+             {"g", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.0f}}, {}},
+             {"b", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.0f}}, {}},
+             {"a", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.0f}}, {}}},
+            {{"rgba", MaterialValueType::Float4, {}, {}},
+             {"rgb", MaterialValueType::Float3, {}, {}},
+             {"rg", MaterialValueType::Float2, {}, {}}}));
+        doc.Nodes.push_back(makeNode(15, "BlendNormal",
+            {{"base", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 1.0f}}, {}},
+             {"detail", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 1.0f}}, {}},
+             {"strength", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {1.0f}}, {}}},
+            {{"normal", MaterialValueType::Float3, {}, {}}}));
+        doc.Nodes.push_back(makeNode(16, "Fresnel",
+            {{"normal", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0.0f, 0.0f, 1.0f}}, {}},
+             {"power", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {5.0f}}, {}}},
+            {{"result", MaterialValueType::Float, {}, {}}}));
+
+        doc.Connections = {
+            {{2, "uv"}, {5, "uv"}, {}},
+            {{3, "value"}, {5, "tiling"}, {}},
+            {{4, "value"}, {5, "offset"}, {}},
+            {{5, "uv"}, {6, "in"}, {}},
+            {{6, "r"}, {7, "x"}, {}},
+            {{9, "value"}, {10, "a"}, {}},
+            {{8, "value"}, {10, "b"}, {}},
+            {{10, "result"}, {11, "a"}, {}},
+            {{7, "result"}, {11, "b"}, {}},
+            {{11, "result"}, {12, "base"}, {}},
+            {{7, "result"}, {12, "exponent"}, {}}, // ScalarSplat Float -> Float3
+            {{12, "result"}, {13, "x"}, {}},
+            {{8, "value"}, {13, "min"}, {}}, // ScalarSplat Float -> Float3
+            {{6, "r"}, {14, "r"}, {}},
+            {{6, "g"}, {14, "g"}, {}},
+            {{7, "result"}, {14, "b"}, {}},
+            {{14, "rgb"}, {15, "detail"}, {}},
+            {{15, "normal"}, {16, "normal"}, {}},
+            {{15, "normal"}, {1, "Normal"}, {}},
+            {{13, "result"}, {1, "BaseColor"}, {}},
+            {{16, "result"}, {1, "Roughness"}, {}},
+        };
+
+        MaterialGraphIR ir;
+        CHECK(MaterialGraph::Validate(doc, ir));
+        CHECK(ir.Parameters.size() == 2);
+        const auto text = Serialized(doc);
+        MaterialGraphDocument roundtrip;
+        CHECK(MaterialGraph::Parse(text, roundtrip));
+        CHECK(Serialized(roundtrip) == text);
+        CHECK(Key(roundtrip) == ir.SemanticKey);
+
+        // Changing Constant literal updates SemanticKey.
+        auto edited = roundtrip;
+        std::get<MaterialValue>(edited.Nodes[2].Properties[0].Value).Components[0] = 4.0f;
+        CHECK(Key(edited) != ir.SemanticKey);
+        return true;
+    }
+
+    bool SessionHistoryAndPersistence() {
+        MaterialGraphSession session;
+        CHECK(!session.IsDirty());
+        CHECK(!session.CanSave());
+        CHECK(!session.CanUndo() && !session.CanRedo());
+        CHECK(session.WorkingRevision() == 0 && session.SavedRevision() == 0);
+        CHECK(session.Document().Nodes.size() == 1 && session.Document().Nodes[0].Type == "PBRMasterOutput");
+
+        const auto initialSemantic = Key(session.Document());
+
+        // Polymorphic Add + Constant + ParameterRef + connection adaptation.
+        CHECK(session.AddParameter("Tint", MaterialValue{MaterialValueType::Float3, {0.2f, 0.4f, 0.8f}}));
+        const uint64_t tintID = session.AddNode("ParameterRef", {100.0f, 50.0f}, std::nullopt, {},
+                                                {{"parameter", std::string("Tint"), {}}});
+        CHECK(tintID != 0);
+        const uint64_t addID = session.AddNode("Add", {300.0f, 50.0f});
+        CHECK(addID != 0);
+        CHECK(session.ConnectPins({tintID, "value"}, {addID, "a"}));
+        CHECK(session.ConnectPins({addID, "result"}, {1, "BaseColor"}));
+
+        const auto* adaptedAdd = session.FindNode(addID);
+        CHECK(adaptedAdd && adaptedAdd->Outputs[0].Type == MaterialValueType::Float3);
+        const auto postWireSemantic = Key(session.Document());
+        CHECK(postWireSemantic != initialSemantic);
+
+        // Drag coalescing: multiple position updates collapse into one undo step and preserve SemanticKey.
+        const auto undoBeforeDrag = session.History().UndoCount();
+        const auto revBeforeDrag = session.WorkingRevision();
+        session.BeginDrag("Move Chain");
+        CHECK(session.SetNodePosition(tintID, {120.0f, 80.0f}));
+        CHECK(session.SetNodePosition(addID, {340.0f, 80.0f}));
+        CHECK(session.SetNodePosition(tintID, {160.0f, 110.0f}));
+        CHECK(session.History().UndoCount() == undoBeforeDrag);
+        CHECK(session.CommitDrag());
+        CHECK(session.History().UndoCount() == undoBeforeDrag + 1);
+        CHECK(session.WorkingRevision() > revBeforeDrag);
+        CHECK(Key(session.Document()) == postWireSemantic);
+
+        // Cancelled drag reverts position cleanly with no undo entry.
+        session.BeginDrag("Cancelled Move");
+        CHECK(session.SetNodePosition(tintID, {999.0f, 999.0f}));
+        CHECK(session.CancelTransaction());
+        CHECK(session.FindNode(tintID)->EditorPosition[0] == 160.0f);
+        CHECK(session.History().UndoCount() == undoBeforeDrag + 1);
+
+        // Cycle, incompatible type, and deleting surface output fail cleanly without mutating working state.
+        MaterialGraphDiagnostic diag;
+        const auto revBeforeInvalid = session.WorkingRevision();
+        const auto historyBeforeInvalid = session.History().UndoCount();
+        CHECK(!session.ConnectPins({addID, "result"}, {addID, "b"}, true, &diag) && diag.Code == "MG_CYCLE");
+        const uint64_t uvID = session.AddNode("InputUV", {100.0f, 200.0f});
+        CHECK(uvID != 0);
+        CHECK(!session.ConnectPins({uvID, "uv"}, {1, "Roughness"}, true, &diag) && !diag.Code.empty());
+        const uint64_t masterID = 1;
+        CHECK(!session.RemoveNodes(std::span{&masterID, 1}, &diag) && diag.Code == "MG_OUTPUT");
+        CHECK(session.WorkingRevision() == revBeforeInvalid + 1); // only uvID AddNode succeeded
+
+        // Undo drags back, redo restores, then branching clears stale redo.
+        CHECK(session.Undo()); // removes InputUV
+        CHECK(session.WorkingRevision() == revBeforeInvalid);
+        CHECK(!session.FindNode(uvID));
+        CHECK(session.Undo()); // undoes entire coalesced drag in one step
+        CHECK(session.FindNode(tintID)->EditorPosition[0] == 100.0f);
+        CHECK(session.Redo());
+        CHECK(session.FindNode(tintID)->EditorPosition[0] == 160.0f);
+        CHECK(session.SetPinDefault(addID, "b", MaterialValue{MaterialValueType::Float, {0.25f}}));
+        CHECK(!session.CanRedo());
+
+        // First SaveAs preserves freshly allocated document Identity and writes atomic # AxleFileIdentity.
+        const auto fileA = Workspace / "SessionGraphA.axleasset";
+        const uint64_t identityA = session.Document().Identity;
+        CHECK(session.SaveAs(fileA, &diag));
+        CHECK(!session.IsDirty() && session.CanSave());
+        CHECK(session.Document().Identity == identityA);
+        uint64_t diskIdentityA = 0;
+        CHECK(FileSystem::ReadFileIdentity(fileA, diskIdentityA) && diskIdentityA == identityA);
+        CHECK(MaterialGraphSession::InspectMaterialAssetFile(fileA) == MaterialAssetFormat::Graph);
+
+        // Flat Material asset inspection without calling Renderer/Material::Load.
+        const auto flatFile = Workspace / "FlatMat.axleasset";
+        CHECK(FileSystem::WriteTextFileAtomically(flatFile, "Material {\n    name: \"Flat\"\n    roughness: 0.5\n}\n"));
+        CHECK(MaterialGraphSession::InspectMaterialAssetFile(flatFile) == MaterialAssetFormat::Flat);
+        CHECK(MaterialGraphSession::InspectMaterialAssetSource("Mesh {\n}\n") == MaterialAssetFormat::Unknown);
+
+        // Undo after Save -> branching at same history depth must report dirty.
+        const auto savedPinDefault = session.FindNode(addID)->Inputs[1].Default->Components[0];
+        CHECK(session.Undo());
+        CHECK(session.IsDirty());
+        CHECK(session.SetPinDefault(addID, "b", MaterialValue{MaterialValueType::Float, {0.75f}}));
+        CHECK(session.IsDirty());
+        CHECK(!session.CanRedo());
+        CHECK(session.DiscardChanges());
+        CHECK(!session.IsDirty());
+        CHECK(session.FindNode(addID)->Inputs[1].Default->Components[0] == savedPinDefault);
+
+        // Atomic Save failure on locked / directory target preserves file and dirty flag.
+        CHECK(session.RenameParameter("Tint", "AlbedoTint"));
+        CHECK(session.IsDirty());
+        const auto dirTarget = Workspace / "LockedDir.axleasset";
+        std::filesystem::create_directories(dirTarget);
+        CHECK(!session.SaveAs(dirTarget, &diag) && diag.Code == "MG_IO");
+        CHECK(session.IsDirty() && session.FilePath() == fileA);
+#ifdef _WIN32
+        const std::string originalA = FileSystem::ReadTextFile(fileA);
+        HANDLE lock = CreateFileW(fileA.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        CHECK(lock != INVALID_HANDLE_VALUE);
+        const bool lockedSave = session.Save(&diag);
+        CloseHandle(lock);
+        CHECK(!lockedSave && session.IsDirty() && FileSystem::ReadTextFile(fileA) == originalA);
+#endif
+        CHECK(session.Save(&diag) && !session.IsDirty());
+
+        // SaveAs to a new file path rotates # AxleFileIdentity UUID and keeps undo/save consistent.
+        const auto fileB = Workspace / "SessionGraphB.axleasset";
+        CHECK(session.SaveAs(fileB, &diag));
+        const uint64_t identityB = session.Document().Identity;
+        CHECK(identityB != 0 && identityB != identityA);
+        uint64_t diskIdentityB = 0;
+        CHECK(FileSystem::ReadFileIdentity(fileB, diskIdentityB) && diskIdentityB == identityB);
+        CHECK(!session.IsDirty());
+        CHECK(session.SetNodePosition(tintID, {220.0f, 140.0f}));
+        CHECK(session.IsDirty());
+        CHECK(session.Undo());
+        CHECK(session.Document().Identity == identityB);
+        CHECK(session.Save(&diag)); // Must preserve identityB without conflict
+
+        // Reopen fileB cleanly in a fresh session.
+        MaterialGraphSession reopened;
+        CHECK(reopened.OpenDocument(fileB, &diag));
+        CHECK(!reopened.IsDirty() && reopened.Document().Identity == identityB);
+        CHECK(reopened.FindParameter("AlbedoTint") && !reopened.FindParameter("Tint"));
+        return true;
+    }
 }
 
 int main(int argc,char** argv) {
@@ -490,7 +826,9 @@ int main(int argc,char** argv) {
         {"conversions and polymorphism",ConversionsAndPolymorphism},{"resource metadata",ResourceContracts},
         {"canonical IR",CanonicalIR},{"numeric precision and locale",NumericRoundTrips},
         {"registered node extension",RegisteredNodeExtension},{"invalid node definitions",RegistryRejectsInvalidDefinitions},
-        {"identity-safe persistence rollback",PersistenceAndRollback},{"packaged native load",PackagedLoad}};
+        {"identity-safe persistence rollback",PersistenceAndRollback},{"packaged native load",PackagedLoad},
+        {"expanded authoring nodes",ExpandedAuthoringNodes},
+        {"session history and atomic persistence",SessionHistoryAndPersistence}};
     unsigned failures=0;
     for(const auto& [name,run]:cases) {
         try {if(run()) std::cout<<"PASS "<<name<<"\n";else {++failures;std::cerr<<"FAIL "<<name<<"\n";}}

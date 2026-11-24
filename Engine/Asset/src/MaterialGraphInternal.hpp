@@ -2,6 +2,10 @@
 #include <Axle/MaterialGraph.hpp>
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
 
 namespace Axle::MaterialGraphInternal {
     inline size_t Width(MaterialValueType type) {
@@ -12,6 +16,31 @@ namespace Axle::MaterialGraphInternal {
             case MaterialValueType::Float4: return 4;
         }
         return 0;
+    }
+
+    inline std::string HLSLTypeName(MaterialValueType type) {
+        const auto width = Width(type);
+        if (!width) return {};
+        return width == 1 ? "float" : "float" + std::to_string(width);
+    }
+
+    inline std::string FormatHLSLLiteral(const MaterialValue& value) {
+        const auto typeName = HLSLTypeName(value.Type);
+        if (typeName.empty() || value.Components.size() != Width(value.Type)) return {};
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::scientific << std::setprecision(std::numeric_limits<float>::max_digits10);
+        out << typeName << '(';
+        for (size_t i = 0; i < value.Components.size(); ++i) {
+            if (i) out << ", ";
+            out << (value.Components[i] == 0 ? 0.0f : value.Components[i]);
+        }
+        return out.str() + ')';
+    }
+
+    inline std::string FormatHLSLScalarBroadcast(MaterialValueType type, float scalar) {
+        const auto width = Width(type);
+        return FormatHLSLLiteral(MaterialValue{type, std::vector<float>(width, scalar)});
     }
 
     inline bool ValidValue(const MaterialValue& value) {

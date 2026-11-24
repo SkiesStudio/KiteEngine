@@ -926,7 +926,7 @@ namespace Axle {
                     AXLE_INFO("Attached Native Script '{0}' to Entity '{1}' via Tree Drag & Drop", scriptName, tag);
                 } else if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(p.string()) == AssetKind::Material) {
                     MaterialComponent matComp;
-                    if (LoadMaterialAsset(p, matComp)) {
+                    if (ApplyMaterialAssetToComponent(p, matComp)) {
                         if (entity.HasComponent<MaterialComponent>()) {
                             entity.GetComponent<MaterialComponent>() = matComp;
                         } else {

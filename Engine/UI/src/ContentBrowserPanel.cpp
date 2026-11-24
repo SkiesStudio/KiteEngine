@@ -17,6 +17,7 @@
 #include <Axle/PhysicsMaterial.hpp>
 #include <Axle/TerrainAsset.hpp>
 #include <Axle/HLSLStudioPanel.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/Log.hpp>
 #include <imgui.h>
@@ -110,6 +111,9 @@ namespace Axle {
             auto dslKind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path()));
             switch (dslKind) {
                 case Axle::AssetKind::Material:
+                    if (MaterialGraphSession::InspectMaterialAssetFile(entry.path()) == MaterialAssetFormat::Graph) {
+                        return { CBAssetKind::Material, "Material Graph", "MGRF", IM_COL32(56, 200, 175, 255) };
+                    }
                     return { CBAssetKind::Material, "Material Asset", "MAT", IM_COL32(255, 135, 45, 255) };
                 case Axle::AssetKind::Texture:
                     return { CBAssetKind::Texture, "Texture Asset", "TEX", IM_COL32(46, 204, 113, 255) };
@@ -546,6 +550,89 @@ namespace Axle {
         return newPath;
     }
 
+    std::filesystem::path ContentBrowserPanel::CreateNewMaterialGraph(const std::filesystem::path& parentDir, const std::string& baseName) {
+        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        int counter = 1;
+        for (;;) {
+            std::error_code error;
+            const bool exists = std::filesystem::exists(newPath, error);
+            if (error) {
+                AXLE_CORE_ERROR("Cannot create Material Graph asset '{}': {}", PathToUtf8(newPath), error.message());
+                return {};
+            }
+            if (!exists) break;
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+        }
+        MaterialGraphSession session;
+        session.NewDocument(PathToUtf8(newPath.stem()));
+        MaterialGraphDiagnostic diag;
+        if (session.SaveAs(newPath, &diag)) {
+            AssetManager::GetOrCreateMetadata(newPath);
+            return newPath;
+        }
+        AXLE_CORE_ERROR("Create Material Graph asset '{}': {}", PathToUtf8(newPath), diag.Message);
+        return {};
+    }
+
+    bool ContentBrowserPanel::OpenAssetPath(const std::filesystem::path& path) {
+        std::string ext = PathToUtf8(path.extension());
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+        if ((ext == ".axlescene" || ext == ".scene") && m_OnOpenSceneCallback) {
+            m_OnOpenSceneCallback(path);
+            SetStatusNotification("Loaded scene: " + PathToUtf8(path.filename()));
+            return true;
+        }
+        if (ext == ".axleproj" && m_OnOpenProjectCallback) {
+            m_OnOpenProjectCallback(path);
+            SetStatusNotification("Loaded project: " + PathToUtf8(path.filename()));
+            return true;
+        }
+        if (ext == ".hlsl" && m_OnOpenHLSLStudioCallback) {
+            m_OnOpenHLSLStudioCallback(path);
+            SetStatusNotification("Opened HLSL Shader Studio: " + PathToUtf8(path.filename()));
+            return true;
+        }
+        if (ext == ".axleui") {
+            if (m_OnOpenUICanvasCallback) {
+                m_OnOpenUICanvasCallback(path);
+                SetStatusNotification("Opened UI Designer: " + PathToUtf8(path.filename()));
+                return true;
+            }
+            return false;
+        }
+        if (ext == ".axle_vfx" || ext == ".vfx") {
+            if (m_OnOpenVFXCallback) {
+                m_OnOpenVFXCallback(path);
+                SetStatusNotification("Opened VFX Editor: " + PathToUtf8(path.filename()));
+                return true;
+            }
+            return false;
+        }
+        if (ext == ".axleasset") {
+            const AssetKind kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
+            if (kind == AssetKind::Canvas && m_OnOpenUICanvasCallback) {
+                m_OnOpenUICanvasCallback(path);
+                SetStatusNotification("Opened UI Designer: " + PathToUtf8(path.filename()));
+                return true;
+            }
+            if (kind == AssetKind::ParticleEmitter && m_OnOpenVFXCallback) {
+                m_OnOpenVFXCallback(path);
+                SetStatusNotification("Opened VFX Editor: " + PathToUtf8(path.filename()));
+                return true;
+            }
+            if (kind == AssetKind::Material &&
+                MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph) {
+                if (m_OnOpenMaterialGraphCallback) {
+                    m_OnOpenMaterialGraphCallback(path);
+                    SetStatusNotification("Opened Material Graph Studio: " + PathToUtf8(path.filename()));
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
     std::filesystem::path ContentBrowserPanel::CreateNewTexture(const std::filesystem::path& parentDir, const std::string& baseName) {
         std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
         int counter = 1;
@@ -849,6 +936,12 @@ namespace Axle {
             if (ImGui::MenuItem("Material Asset (.axleasset)")) {
                 CreateNewMaterial(m_CurrentDirectory);
             }
+            if (ImGui::MenuItem("Material Graph (.axleasset)")) {
+                auto path = CreateNewMaterialGraph(m_CurrentDirectory);
+                SetStatusNotification(path.empty() ? "Could not create Material Graph. See Console."
+                                                  : "Created Material Graph: " + PathToUtf8(path.filename()));
+                if (!path.empty()) RefreshThumbnails();
+            }
             if (ImGui::MenuItem("Texture Asset (.axleasset)")) {
                 CreateNewTexture(m_CurrentDirectory);
             }
@@ -870,12 +963,15 @@ namespace Axle {
             if (ImGui::MenuItem("Terrain Asset (.axleasset)")) {
                 CreateNewTerrain(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
-                auto p = CreateNewHLSLShader(m_CurrentDirectory);
-                SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
-                if (m_OnOpenHLSLStudioCallback) {
-                    m_OnOpenHLSLStudioCallback(p);
+            if (ImGui::BeginMenu("Advanced")) {
+                if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
+                    auto p = CreateNewHLSLShader(m_CurrentDirectory);
+                    SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
+                    if (m_OnOpenHLSLStudioCallback) {
+                        m_OnOpenHLSLStudioCallback(p);
+                    }
                 }
+                ImGui::EndMenu();
             }
             if (ImGui::MenuItem("Assembly Prefab (.axleasset)")) {
                 std::filesystem::path newAsmPath = m_CurrentDirectory / "New_Assembly.axleasset";
@@ -1136,27 +1232,7 @@ namespace Axle {
                             m_CurrentDirectory /= path.filename();
                             m_SelectedEntry.clear();
                         } else {
-                            std::string ext = PathToUtf8(path.extension());
-                            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                            if ((ext == ".axlescene" || ext == ".scene") && m_OnOpenSceneCallback) {
-                                m_OnOpenSceneCallback(path);
-                                SetStatusNotification("Loaded scene: " + PathToUtf8(path.filename()));
-                            } else if (ext == ".axleproj" && m_OnOpenProjectCallback) {
-                                m_OnOpenProjectCallback(path);
-                                SetStatusNotification("Loaded project: " + PathToUtf8(path.filename()));
-                            } else if (ext == ".hlsl" && m_OnOpenHLSLStudioCallback) {
-                                m_OnOpenHLSLStudioCallback(path);
-                                SetStatusNotification("Opened HLSL Shader Studio: " + PathToUtf8(path.filename()));
-                            } else if ((ext == ".axleui" || ext == ".axleasset") && m_OnOpenUICanvasCallback && (ext == ".axleui" || AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == Axle::AssetKind::Canvas)) {
-                                m_OnOpenUICanvasCallback(path);
-                                SetStatusNotification("Opened UI Designer: " + PathToUtf8(path.filename()));
-                            } else if ((ext == ".axle_vfx" || ext == ".vfx" || ext == ".axleasset") && m_OnOpenVFXCallback) {
-                                if (ext == ".axle_vfx" || ext == ".vfx" || AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == Axle::AssetKind::ParticleEmitter) {
-                                    m_OnOpenVFXCallback(path);
-                                    SetStatusNotification("Opened VFX Editor: " + PathToUtf8(path.filename()));
-                                }
-                            }
-                            // Note: .axle files are inspected via single-click into Properties + Asset Preview tabs
+                            OpenAssetPath(path);
                         }
                     }
 
@@ -1222,28 +1298,29 @@ namespace Axle {
                                 }
                             }
                             ImGui::Separator();
-                        } else if (ext == ".axleui" || ext == ".axleasset") {
-                            bool isCanvas = (ext == ".axleui");
-                            if (ext == ".axleasset") {
-                                isCanvas = (AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == Axle::AssetKind::Canvas);
-                            }
-                            if (isCanvas) {
+                        } else if (ext == ".axleui" || ext == ".axle_vfx" || ext == ".vfx" || ext == ".axleasset") {
+                            const auto assetKind = (ext == ".axleasset")
+                                ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path))
+                                : AssetKind::Unknown;
+                            if (ext == ".axleui" || assetKind == AssetKind::Canvas) {
                                 if (ImGui::MenuItem("Open in UI Canvas Designer")) {
                                     if (m_OnOpenUICanvasCallback) {
                                         m_OnOpenUICanvasCallback(path);
                                     }
                                 }
                                 ImGui::Separator();
-                            }
-                        } else if (ext == ".axle_vfx" || ext == ".vfx" || ext == ".axleasset") {
-                            bool isVFX = (ext == ".axle_vfx" || ext == ".vfx");
-                            if (ext == ".axleasset") {
-                                isVFX = (AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == Axle::AssetKind::ParticleEmitter);
-                            }
-                            if (isVFX) {
+                            } else if (ext == ".axle_vfx" || ext == ".vfx" || assetKind == AssetKind::ParticleEmitter) {
                                 if (ImGui::MenuItem("Open in Visual FX Editor")) {
                                     if (m_OnOpenVFXCallback) {
                                         m_OnOpenVFXCallback(path);
+                                    }
+                                }
+                                ImGui::Separator();
+                            } else if (assetKind == AssetKind::Material &&
+                                       MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph) {
+                                if (ImGui::MenuItem("Open in Material Graph Studio")) {
+                                    if (m_OnOpenMaterialGraphCallback) {
+                                        m_OnOpenMaterialGraphCallback(path);
                                     }
                                 }
                                 ImGui::Separator();
@@ -1575,6 +1652,17 @@ namespace Axle {
                         }
                         RefreshThumbnails();
                     }
+                    if (ImGui::MenuItem("Material Graph (.axleasset)")) {
+                        auto p = CreateNewMaterialGraph(m_CurrentDirectory);
+                        SetStatusNotification(p.empty() ? "Could not create Material Graph. See Console."
+                                                        : "Created Material Graph: " + PathToUtf8(p.filename()));
+                        if (!p.empty()) {
+                            if (m_OnSelectAssetCallback) {
+                                m_OnSelectAssetCallback(p);
+                            }
+                            RefreshThumbnails();
+                        }
+                    }
                     if (ImGui::MenuItem("Texture Asset (.axleasset)")) {
                         auto p = CreateNewTexture(m_CurrentDirectory);
                         SetStatusNotification("Created Texture Asset: " + PathToUtf8(p.filename()));
@@ -1628,13 +1716,16 @@ namespace Axle {
                         SetStatusNotification("Created Terrain Asset: " + PathToUtf8(p.filename()));
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
-                        auto p = CreateNewHLSLShader(m_CurrentDirectory);
-                        SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
-                        if (m_OnOpenHLSLStudioCallback) {
-                            m_OnOpenHLSLStudioCallback(p);
+                    if (ImGui::BeginMenu("Advanced")) {
+                        if (ImGui::MenuItem("HLSL Shader (.hlsl)")) {
+                            auto p = CreateNewHLSLShader(m_CurrentDirectory);
+                            SetStatusNotification("Created HLSL Shader: " + PathToUtf8(p.filename()));
+                            if (m_OnOpenHLSLStudioCallback) {
+                                m_OnOpenHLSLStudioCallback(p);
+                            }
+                            RefreshThumbnails();
                         }
-                        RefreshThumbnails();
+                        ImGui::EndMenu();
                     }
                     if (ImGui::MenuItem("Assembly (.axle)")) {
                         std::filesystem::path newAsmPath = m_CurrentDirectory / "New_Assembly.axle";

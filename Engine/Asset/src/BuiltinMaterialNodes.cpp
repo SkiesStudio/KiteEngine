@@ -30,22 +30,73 @@ namespace {
         parameter.Attributes = {StringProperty("parameter")};
         parameter.Signatures = {{{}, {{"value", std::nullopt, {}}}}};
         Add(registry, std::move(parameter));
+
+        MaterialNodeDefinition constant; constant.Type = "Constant";
+        MaterialNodePropertyDefinition valueProp;
+        valueProp.Name = "value";
+        valueProp.Kind = MaterialPropertyKind::Number;
+        valueProp.AllowAnyNumberType = true;
+        valueProp.Required = true;
+        constant.Properties = {std::move(valueProp)};
+        for (auto type : {Type::Float, Type::Float2, Type::Float3, Type::Float4}) {
+            constant.Signatures.push_back({{}, {{"value", type, {}}}});
+        }
+        Add(registry, std::move(constant));
+    }
+
+    void RegisterBinaryArithmetic(MaterialNodeRegistry& registry, std::string nodeType, float defaultA, float defaultB) {
+        const std::vector<Type> types{Type::Float, Type::Float2, Type::Float3, Type::Float4};
+        MaterialNodeDefinition node; node.Type = std::move(nodeType);
+        for (auto a : types) for (auto b : types) {
+            if (a != b && a != Type::Float && b != Type::Float) continue;
+            const auto result = MaterialGraphInternal::Width(a) >= MaterialGraphInternal::Width(b) ? a : b;
+            node.Signatures.push_back({{Input("a", a, defaultA), Input("b", b, defaultB)}, {{"result", result, {}}}});
+        }
+        Add(registry, std::move(node));
     }
 
     void RegisterArithmetic(MaterialNodeRegistry& registry) {
         const std::vector<Type> types{Type::Float, Type::Float2, Type::Float3, Type::Float4};
-        MaterialNodeDefinition multiply; multiply.Type = "Multiply";
-        for (auto a : types) for (auto b : types) {
-            if (a != b && a != Type::Float && b != Type::Float) continue;
-            const auto result = MaterialGraphInternal::Width(a) >= MaterialGraphInternal::Width(b) ? a : b;
-            multiply.Signatures.push_back({{Input("a", a, 0), Input("b", b, 1)}, {{"result", result, {}}}});
-        }
-        Add(registry, std::move(multiply));
+        RegisterBinaryArithmetic(registry, "Multiply", 0.0f, 1.0f);
+        RegisterBinaryArithmetic(registry, "Add", 0.0f, 0.0f);
+        RegisterBinaryArithmetic(registry, "Subtract", 0.0f, 0.0f);
+
+        MaterialNodeDefinition oneMinus; oneMinus.Type = "OneMinus";
+        for (auto type : types)
+            oneMinus.Signatures.push_back({{Input("x", type, 0.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(oneMinus));
+
+        MaterialNodeDefinition clampNode; clampNode.Type = "Clamp";
+        for (auto type : types)
+            clampNode.Signatures.push_back({{Input("x", type, 0.0f), Input("min", type, 0.0f), Input("max", type, 1.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(clampNode));
+
+        MaterialNodeDefinition power; power.Type = "Power";
+        for (auto type : types)
+            power.Signatures.push_back({{Input("base", type, 1.0f), Input("exponent", type, 1.0f)}, {{"result", type, {}}}});
+        Add(registry, std::move(power));
 
         MaterialNodeDefinition lerp; lerp.Type = "Lerp";
         for (auto type : types)
             lerp.Signatures.push_back({{Input("a", type, 0), Input("b", type, 1), Input("alpha", Type::Float, 0)}, {{"result", type, {}}}});
         Add(registry, std::move(lerp));
+    }
+
+    void RegisterChannels(MaterialNodeRegistry& registry) {
+        MaterialNodeDefinition split; split.Type = "Split";
+        split.Signatures = {
+            {{Input("in", Type::Float2, 0.0f)}, {{"r", Type::Float, {}}, {"g", Type::Float, {}}}},
+            {{Input("in", Type::Float3, 0.0f)}, {{"r", Type::Float, {}}, {"g", Type::Float, {}}, {"b", Type::Float, {}}}},
+            {{Input("in", Type::Float4, 0.0f)}, {{"r", Type::Float, {}}, {"g", Type::Float, {}}, {"b", Type::Float, {}}, {"a", Type::Float, {}}}}
+        };
+        Add(registry, std::move(split));
+
+        MaterialNodeDefinition combine; combine.Type = "Combine";
+        combine.Signatures = {
+            {{Input("r", Type::Float, 0.0f), Input("g", Type::Float, 0.0f), Input("b", Type::Float, 0.0f), Input("a", Type::Float, 0.0f)},
+             {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"rg", Type::Float2, {}}}}
+        };
+        Add(registry, std::move(combine));
     }
 
     void RegisterTexture(MaterialNodeRegistry& registry) {
@@ -62,6 +113,30 @@ namespace {
         auto rgb = Input("rgb", Type::Float3, 0); rgb.Default->Components = {0.5f,0.5f,1};
         unpack.Signatures = {{{std::move(rgb)}, {{"normal",Type::Float3,{}}}}};
         Add(registry, std::move(unpack));
+
+        MaterialNodeDefinition tilingAndOffset; tilingAndOffset.Type = "TilingAndOffset";
+        tilingAndOffset.Signatures = {{
+            {Input("uv", Type::Float2, 0.0f), Input("tiling", Type::Float2, 1.0f), Input("offset", Type::Float2, 0.0f)},
+            {{"uv", Type::Float2, {}}}
+        }};
+        Add(registry, std::move(tilingAndOffset));
+
+        MaterialNodeDefinition blendNormal; blendNormal.Type = "BlendNormal";
+        auto baseNormal = Input("base", Type::Float3, 0.0f); baseNormal.Default->Components = {0.0f, 0.0f, 1.0f};
+        auto detailNormal = Input("detail", Type::Float3, 0.0f); detailNormal.Default->Components = {0.0f, 0.0f, 1.0f};
+        blendNormal.Signatures = {{
+            {std::move(baseNormal), std::move(detailNormal), Input("strength", Type::Float, 1.0f)},
+            {{"normal", Type::Float3, {}}}
+        }};
+        Add(registry, std::move(blendNormal));
+
+        MaterialNodeDefinition fresnel; fresnel.Type = "Fresnel";
+        auto fresnelNormal = Input("normal", Type::Float3, 0.0f); fresnelNormal.Default->Components = {0.0f, 0.0f, 1.0f};
+        fresnel.Signatures = {{
+            {std::move(fresnelNormal), Input("power", Type::Float, 5.0f)},
+            {{"result", Type::Float, {}}}
+        }};
+        Add(registry, std::move(fresnel));
     }
 
     void RegisterSurface(MaterialNodeRegistry& registry) {
@@ -85,7 +160,7 @@ namespace {
     const MaterialNodeRegistry& MaterialNodeRegistry::Builtins() {
         static const MaterialNodeRegistry registry = [] {
             MaterialNodeRegistry result;
-            RegisterInputs(result); RegisterArithmetic(result); RegisterTexture(result); RegisterSurface(result);
+            RegisterInputs(result); RegisterArithmetic(result); RegisterChannels(result); RegisterTexture(result); RegisterSurface(result);
             return result;
         }();
         return registry;

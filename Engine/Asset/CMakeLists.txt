@@ -10,6 +10,7 @@ add_library(AxleAsset STATIC
     src/MaterialGraphHLSL.cpp
     src/MaterialGraphResources.cpp
     src/BuiltinMaterialLowerings.cpp
+    src/MaterialGraphSession.cpp
     src/TextureDescriptor.cpp
     src/ImageSource.cpp
     src/TerrainAsset.cpp

@@ -9,6 +9,9 @@
 #include <Axle/PhysicsMaterial.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/MaterialCache.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
+#include <Axle/Path.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/AudioEngine.hpp>
 #include <Axle/AudioSource.hpp>
@@ -108,6 +111,7 @@ namespace Axle {
 
         bool isAssembly = (ext == ".axle");
         bool isMaterial = (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path.string()) == AssetKind::Material);
+        bool isMaterialGraph = isMaterial && (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
         bool isMesh = (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
@@ -117,6 +121,8 @@ namespace Axle {
         {
             if (isAssembly) {
                 ImGui::TextColored(ImVec4(0.25f, 0.90f, 0.55f, 1.0f), "[MECHANICAL ASSEMBLY PREFAB]");
+            } else if (isMaterialGraph) {
+                ImGui::TextColored(ImVec4(0.22f, 0.80f, 0.68f, 1.0f), "[MATERIAL GRAPH ASSET]");
             } else if (isMaterial) {
                 ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.20f, 1.0f), "[PBR MATERIAL ASSET]");
             } else if (isMesh) {
@@ -440,8 +446,74 @@ namespace Axle {
         }
     }
 
+    namespace {
+        std::string FormatGraphParameterDefault(const MaterialValue& val) {
+            char buf[96]{};
+            switch (val.Type) {
+                case MaterialValueType::Float:
+                    snprintf(buf, sizeof(buf), "%.3f", val.Components.empty() ? 0.0f : val.Components[0]);
+                    return buf;
+                case MaterialValueType::Float2:
+                    snprintf(buf, sizeof(buf), "(%.3f, %.3f)",
+                             val.Components.size() > 0 ? val.Components[0] : 0.0f,
+                             val.Components.size() > 1 ? val.Components[1] : 0.0f);
+                    return buf;
+                case MaterialValueType::Float3:
+                    snprintf(buf, sizeof(buf), "(%.3f, %.3f, %.3f)",
+                             val.Components.size() > 0 ? val.Components[0] : 0.0f,
+                             val.Components.size() > 1 ? val.Components[1] : 0.0f,
+                             val.Components.size() > 2 ? val.Components[2] : 0.0f);
+                    return buf;
+                case MaterialValueType::Float4:
+                    snprintf(buf, sizeof(buf), "(%.3f, %.3f, %.3f, %.3f)",
+                             val.Components.size() > 0 ? val.Components[0] : 0.0f,
+                             val.Components.size() > 1 ? val.Components[1] : 0.0f,
+                             val.Components.size() > 2 ? val.Components[2] : 0.0f,
+                             val.Components.size() > 3 ? val.Components[3] : 0.0f);
+                    return buf;
+            }
+            return {};
+        }
+
+        const char* GraphValueTypeLabel(MaterialValueType type) {
+            switch (type) {
+                case MaterialValueType::Float:  return "Float";
+                case MaterialValueType::Float2: return "Float2";
+                case MaterialValueType::Float3: return "Float3";
+                case MaterialValueType::Float4: return "Float4";
+            }
+            return "Float";
+        }
+
+        std::string ResolveStoredMaterialPath(const std::filesystem::path& resolvedPath, UUID handle) {
+            if (handle != 0) {
+                const auto rel = AssetManager::GetRelativeAssetPath(handle);
+                if (!rel.empty()) return rel.generic_string();
+            }
+            return PathToUtf8(resolvedPath.lexically_normal());
+        }
+
+        void PopulateGraphComponentMetadata(MaterialComponent& mat,
+                                              const MaterialGraphDocument& doc,
+                                              UUID handle,
+                                              const std::string& storedPath) {
+            mat.SetMaterialGraphAsset(handle, storedPath);
+            mat.SurfaceType = StringToSurfaceType(doc.SurfaceType);
+            mat.CullMode = StringToCullMode(doc.CullMode);
+            mat.DepthWrite = doc.DepthWrite;
+            mat.RenderQueue = (mat.SurfaceType == SurfaceType::Transparent) ? 3000
+                : (mat.SurfaceType == SurfaceType::Additive) ? 3100
+                : (mat.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+            mat.SyncToRHI();
+        }
+    } // namespace
+
     bool SceneHierarchyPanel::SaveMaterialAsset(const std::filesystem::path& path, const MaterialComponent& mat) {
-        auto m = std::make_shared<Material>(path.stem().string());
+        const auto resolved = FileSystem::ResolveAssetPath(path);
+        if (mat.UseMaterialGraph || MaterialGraphSession::InspectMaterialAssetFile(resolved) == MaterialAssetFormat::Graph) {
+            return false;
+        }
+        auto m = std::make_shared<Material>(PathToUtf8(path.stem()));
         // Save through the same complete mapping used by entity materials.
         MaterialComponent snapshot = mat;
         snapshot.MaterialAsset = m;
@@ -450,31 +522,181 @@ namespace Axle {
     }
 
     bool SceneHierarchyPanel::LoadMaterialAsset(const std::filesystem::path& path, MaterialComponent& mat) {
-        auto m = std::make_shared<Material>(path.stem().string());
+        const auto resolved = FileSystem::ResolveAssetPath(path);
+        if (MaterialGraphSession::InspectMaterialAssetFile(resolved) == MaterialAssetFormat::Graph) {
+            MaterialGraphDocument doc;
+            if (!MaterialGraph::Load(resolved, doc)) return false;
+            UUID handle = doc.Identity ? UUID(doc.Identity) : AssetManager::GetAssetUUID(resolved);
+            PopulateGraphComponentMetadata(mat, doc, handle, ResolveStoredMaterialPath(resolved, handle));
+            return true;
+        }
+        auto m = std::make_shared<Material>(PathToUtf8(path.stem()));
         if (!m->Load(path)) return false;
         mat.SetAsset(0, m);
+        return true;
+    }
+
+    bool SceneHierarchyPanel::ApplyMaterialAssetToComponent(const std::filesystem::path& path,
+                                                            MaterialComponent& mat,
+                                                            std::string* outError) {
+        if (outError) outError->clear();
+        const auto resolved = FileSystem::ResolveAssetPath(path);
+        const MaterialAssetFormat format = MaterialGraphSession::InspectMaterialAssetFile(resolved);
+        if (format == MaterialAssetFormat::Graph) {
+            MaterialGraphDocument doc;
+            MaterialGraphDiagnostic diag;
+            if (!MaterialGraph::Load(resolved, doc, &diag)) {
+                if (outError) *outError = diag.Code + ": " + diag.Message;
+                return false;
+            }
+            UUID handle = AssetManager::GetAssetUUID(resolved);
+            if (handle == 0 && doc.Identity != 0) handle = UUID(doc.Identity);
+            PopulateGraphComponentMetadata(mat, doc, handle, ResolveStoredMaterialPath(resolved, handle));
+            return true;
+        }
+        auto asset = MaterialCache::GetMaterial(resolved);
+        if (!asset) {
+            auto direct = std::make_shared<Material>(PathToUtf8(resolved.stem()));
+            if (direct->Load(resolved)) {
+                asset = std::move(direct);
+            }
+        }
+        if (!asset) {
+            if (outError) *outError = "Failed to load flat material asset: " + PathToUtf8(resolved);
+            return false;
+        }
+        UUID handle = AssetManager::GetAssetUUID(resolved);
+        if (handle == 0) handle = asset->GetHandle();
+        mat.SetAsset(handle, asset);
+        mat.AssetPath = ResolveStoredMaterialPath(resolved, handle);
         return true;
     }
 
     void SceneHierarchyPanel::DrawMaterialAssetProperties(const std::filesystem::path& path) {
         if (m_LoadedMaterialPath != path) {
             m_ActiveMaterialAsset = MaterialComponent();
-            m_MaterialAssetLoaded = LoadMaterialAsset(path, m_ActiveMaterialAsset);
+            m_ActiveMaterialGraphAsset = MaterialGraphDocument();
+            m_MaterialGraphError.clear();
+            m_LoadedMaterialFormat = MaterialGraphSession::InspectMaterialAssetFile(path);
+            if (m_LoadedMaterialFormat == MaterialAssetFormat::Graph) {
+                MaterialGraphDiagnostic diag;
+                if (MaterialGraph::Load(path, m_ActiveMaterialGraphAsset, &diag)) {
+                    UUID handle = m_ActiveMaterialGraphAsset.Identity
+                        ? UUID(m_ActiveMaterialGraphAsset.Identity)
+                        : AssetManager::GetAssetUUID(path);
+                    PopulateGraphComponentMetadata(m_ActiveMaterialAsset, m_ActiveMaterialGraphAsset, handle,
+                                                   ResolveStoredMaterialPath(FileSystem::ResolveAssetPath(path), handle));
+                    m_MaterialAssetLoaded = true;
+                } else {
+                    m_MaterialAssetLoaded = false;
+                    m_MaterialGraphError = diag.Code.empty() ? "Failed to load Material Graph asset." : (diag.Code + ": " + diag.Message);
+                }
+            } else {
+                m_MaterialAssetLoaded = LoadMaterialAsset(path, m_ActiveMaterialAsset);
+            }
             m_LoadedMaterialPath = path;
             // The renderer publishes reflected schema and diagnostics into this
             // material instance. Share it from the first frame, before any edit.
             if (m_MaterialAssetLoaded && m_AssetPreviewPanel) m_AssetPreviewPanel->UpdateMaterialPreview(m_ActiveMaterialAsset);
         }
         if (!m_MaterialAssetLoaded) {
-            ImGui::TextWrapped("This material format cannot be edited here yet, or the file could not be read.");
+            if (m_LoadedMaterialFormat == MaterialAssetFormat::Graph && !m_MaterialGraphError.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.40f, 0.35f, 1.0f), "%s", m_MaterialGraphError.c_str());
+            } else {
+                ImGui::TextWrapped("This material format cannot be edited here yet, or the file could not be read.");
+            }
             if (ImGui::Button("Retry Loading Material")) m_LoadedMaterialPath.clear();
+            return;
+        }
+
+        if (m_LoadedMaterialFormat == MaterialAssetFormat::Graph) {
+            float availW = ImGui::GetContentRegionAvail().x;
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.48f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.68f, 0.58f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.11f, 0.44f, 0.38f, 1.0f));
+            if (ImGui::Button("Open in Material Graph Studio", ImVec2(availW, 28.0f))) {
+                if (m_OnOpenMaterialGraphCallback) {
+                    m_OnOpenMaterialGraphCallback(path);
+                }
+            }
+            ImGui::PopStyleColor(3);
+
+            ImGui::Spacing();
+            if (ImGui::CollapsingHeader("Graph Asset Summary", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Columns(2, "MaterialGraphAssetSummaryCols", false);
+                ImGui::SetColumnWidth(0, 120.0f);
+
+                ImGui::TextDisabled("Name:"); ImGui::NextColumn();
+                ImGui::TextUnformatted(m_ActiveMaterialGraphAsset.Name.empty() ? PathToUtf8(path.stem()).c_str()
+                                                                               : m_ActiveMaterialGraphAsset.Name.c_str());
+                ImGui::NextColumn();
+
+                ImGui::TextDisabled("Identity:"); ImGui::NextColumn();
+                ImGui::Text("%llu", (unsigned long long)m_ActiveMaterialGraphAsset.Identity); ImGui::NextColumn();
+
+                ImGui::TextDisabled("Shading Model:"); ImGui::NextColumn();
+                ImGui::TextUnformatted(m_ActiveMaterialGraphAsset.ShadingModel.c_str()); ImGui::NextColumn();
+
+                ImGui::TextDisabled("Surface Type:"); ImGui::NextColumn();
+                ImGui::TextUnformatted(m_ActiveMaterialGraphAsset.SurfaceType.c_str()); ImGui::NextColumn();
+
+                ImGui::TextDisabled("Cull Mode:"); ImGui::NextColumn();
+                ImGui::TextUnformatted(m_ActiveMaterialGraphAsset.CullMode.c_str()); ImGui::NextColumn();
+
+                ImGui::TextDisabled("Depth Write:"); ImGui::NextColumn();
+                ImGui::TextUnformatted(m_ActiveMaterialGraphAsset.DepthWrite ? "true" : "false"); ImGui::NextColumn();
+
+                ImGui::TextDisabled("Graph Size:"); ImGui::NextColumn();
+                ImGui::Text("%zu nodes, %zu wires", m_ActiveMaterialGraphAsset.Nodes.size(),
+                            m_ActiveMaterialGraphAsset.Connections.size());
+                ImGui::NextColumn();
+
+                ImGui::Columns(1);
+            }
+
+            ImGui::Spacing();
+            if (ImGui::CollapsingHeader("Exposed Parameters (Defaults)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (m_ActiveMaterialGraphAsset.Parameters.empty()) {
+                    ImGui::TextDisabled("No exposed parameters defined on this Material Graph.");
+                } else {
+                    ImGui::Columns(3, "MaterialGraphDefaultParamsCols", true);
+                    ImGui::TextDisabled("Parameter"); ImGui::NextColumn();
+                    ImGui::TextDisabled("Type"); ImGui::NextColumn();
+                    ImGui::TextDisabled("Default"); ImGui::NextColumn();
+                    ImGui::Separator();
+                    for (const auto& param : m_ActiveMaterialGraphAsset.Parameters) {
+                        ImGui::TextUnformatted(param.Name.c_str()); ImGui::NextColumn();
+                        ImGui::TextDisabled("%s", GraphValueTypeLabel(param.Default.Type)); ImGui::NextColumn();
+                        ImGui::TextUnformatted(FormatGraphParameterDefault(param.Default).c_str()); ImGui::NextColumn();
+                    }
+                    ImGui::Columns(1);
+                }
+                ImGui::Spacing();
+                ImGui::TextDisabled("Edit defaults in Material Graph Studio; override per entity in Entity Inspector.");
+            }
+
+            if (m_SelectedEntity && m_Scene && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity)) {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+                if (ImGui::Button("Apply to Selected Entity", ImVec2(availW, 26.0f))) {
+                    auto& mc = m_SelectedEntity.HasComponent<MaterialComponent>()
+                        ? m_SelectedEntity.GetComponent<MaterialComponent>()
+                        : m_SelectedEntity.AddComponent<MaterialComponent>();
+                    ApplyMaterialAssetToComponent(path, mc);
+                }
+            }
             return;
         }
 
         bool changed = false;
 
-        changed |= m_CustomShaderPicker.Draw("MaterialAssetShader", m_ActiveMaterialAsset,
-                                             path.stem().string(), m_OnOpenHLSLStudioCallback);
+        if (ImGui::CollapsingHeader("Advanced (Legacy Custom HLSL)",
+                                    m_ActiveMaterialAsset.UseCustomShader ? ImGuiTreeNodeFlags_DefaultOpen
+                                                                          : ImGuiTreeNodeFlags_None)) {
+            changed |= m_CustomShaderPicker.Draw("MaterialAssetShader", m_ActiveMaterialAsset,
+                                                 path.stem().string(), m_OnOpenHLSLStudioCallback);
+        }
 
         changed |= m_MaterialInspectorControls.Draw(
             m_ActiveMaterialAsset, m_HasActiveRenderSettings ? &m_ActiveRenderSettings : nullptr);
@@ -505,23 +727,10 @@ namespace Axle {
         if (m_SelectedEntity && m_Scene && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity)) {
             ImGui::Spacing();
             if (ImGui::Button("Apply to Selected Entity", ImVec2(availW, 24.0f))) {
-                UUID handle = AssetManager::GetAssetUUID(path);
-                auto matAsset = MaterialCache::GetMaterial(path);
-                if (m_SelectedEntity.HasComponent<MaterialComponent>()) {
-                    auto& mc = m_SelectedEntity.GetComponent<MaterialComponent>();
-                    if (matAsset) {
-                        mc.SetAsset(handle, matAsset);
-                    } else {
-                        mc = m_ActiveMaterialAsset;
-                    }
-                } else {
-                    auto& mc = m_SelectedEntity.AddComponent<MaterialComponent>();
-                    if (matAsset) {
-                        mc.SetAsset(handle, matAsset);
-                    } else {
-                        mc = m_ActiveMaterialAsset;
-                    }
-                }
+                auto& mc = m_SelectedEntity.HasComponent<MaterialComponent>()
+                    ? m_SelectedEntity.GetComponent<MaterialComponent>()
+                    : m_SelectedEntity.AddComponent<MaterialComponent>();
+                ApplyMaterialAssetToComponent(path, mc);
             }
         }
     }

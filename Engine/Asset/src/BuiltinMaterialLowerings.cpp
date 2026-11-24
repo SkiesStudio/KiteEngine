@@ -1,4 +1,5 @@
 #include <Axle/MaterialGraphHLSL.hpp>
+#include "MaterialGraphInternal.hpp"
 #include <stdexcept>
 
 namespace Axle {
@@ -13,11 +14,78 @@ namespace {
         }
         return false;
     }
+    bool Constant(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic& error) {
+        if (context.Node.Outputs.size() != 1) return false;
+        for (const auto& [name, value] : context.Node.Properties) {
+            if (name != "value") continue;
+            const auto* numeric = std::get_if<MaterialValue>(&value);
+            if (!numeric || numeric->Type != context.Node.Outputs[0].second || !MaterialGraphInternal::ValidValue(*numeric)) {
+                error = {"MG_HLSL_PROPERTY", "Constant value does not match declared finite output type", {}, context.Node.ID, "value"};
+                return false;
+            }
+            output.Outputs["value"] = MaterialGraphInternal::FormatHLSLLiteral(*numeric);
+            return !output.Outputs["value"].empty();
+        }
+        error = {"MG_HLSL_PROPERTY", "Constant requires a value property", {}, context.Node.ID, "value"};
+        return false;
+    }
     bool Multiply(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["result"] = '(' + context.Inputs.at("a") + " * " + context.Inputs.at("b") + ')'; return true;
     }
+    bool Add(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = '(' + context.Inputs.at("a") + " + " + context.Inputs.at("b") + ')'; return true;
+    }
+    bool Subtract(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["result"] = '(' + context.Inputs.at("a") + " - " + context.Inputs.at("b") + ')'; return true;
+    }
+    bool OneMinus(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        output.Outputs["result"] = '(' + MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1.0f) + " - " + context.Inputs.at("x") + ')';
+        return true;
+    }
+    bool Clamp(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(context.Node.Outputs[0].second);
+        const auto minVar = context.Temporary + "_min";
+        const auto maxVar = context.Temporary + "_max";
+        output.Statements =
+            "    " + typeName + ' ' + minVar + " = " + context.Inputs.at("min") + ";\n"
+            "    " + typeName + ' ' + maxVar + " = " + context.Inputs.at("max") + ";\n"
+            "    " + typeName + ' ' + context.Temporary + " = clamp(" + context.Inputs.at("x") + ", min(" + minVar + ", " + maxVar + "), max(" + minVar + ", " + maxVar + "));\n";
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
+    bool Power(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto type = context.Node.Outputs[0].second;
+        const auto eps = MaterialGraphInternal::FormatHLSLScalarBroadcast(type, 1e-6f);
+        output.Outputs["result"] = "pow(max(" + context.Inputs.at("base") + ", " + eps + "), " + context.Inputs.at("exponent") + ')';
+        return true;
+    }
     bool Lerp(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["result"] = "lerp(" + context.Inputs.at("a") + ", " + context.Inputs.at("b") + ", " + context.Inputs.at("alpha") + ')'; return true;
+    }
+    bool Split(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto inType = context.Node.Inputs[0].Type;
+        const auto width = MaterialGraphInternal::Width(inType);
+        const auto typeName = MaterialGraphInternal::HLSLTypeName(inType);
+        output.Statements = "    " + typeName + ' ' + context.Temporary + " = " + context.Inputs.at("in") + ";\n";
+        output.Outputs["r"] = context.Temporary + ".x";
+        output.Outputs["g"] = context.Temporary + ".y";
+        if (width >= 3) output.Outputs["b"] = context.Temporary + ".z";
+        if (width >= 4) output.Outputs["a"] = context.Temporary + ".w";
+        return true;
+    }
+    bool Combine(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Statements = "    float4 " + context.Temporary + " = float4(" +
+            context.Inputs.at("r") + ", " + context.Inputs.at("g") + ", " +
+            context.Inputs.at("b") + ", " + context.Inputs.at("a") + ");\n";
+        output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".xyz"}, {"rg", context.Temporary + ".xy"}};
+        return true;
+    }
+    bool TilingAndOffset(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Statements = "    float2 " + context.Temporary + " = (" + context.Inputs.at("uv") + ") * (" +
+            context.Inputs.at("tiling") + ") + (" + context.Inputs.at("offset") + ");\n";
+        output.Outputs["uv"] = context.Temporary;
+        return true;
     }
     bool Texture(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         if (!context.TextureSymbol || !context.SamplerSymbol) return false;
@@ -33,6 +101,30 @@ namespace {
         output.Outputs["normal"] = "(dot(" + context.Temporary + ", " + context.Temporary + ") > 1e-12 ? normalize(" + context.Temporary + ") : float3(0,0,1))";
         return true;
     }
+    bool BlendNormal(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto baseVar = context.Temporary + "_base";
+        const auto detailRawVar = context.Temporary + "_detailRaw";
+        const auto detailVar = context.Temporary + "_detail";
+        const auto tVar = context.Temporary + "_t";
+        const auto uVar = context.Temporary + "_u";
+        output.Statements =
+            "    float3 " + baseVar + " = AxleSafeNormal(" + context.Inputs.at("base") + ", float3(0.0, 0.0, 1.0));\n"
+            "    float3 " + detailRawVar + " = AxleSafeNormal(" + context.Inputs.at("detail") + ", float3(0.0, 0.0, 1.0));\n"
+            "    float3 " + detailVar + " = AxleSafeNormal(float3(" + detailRawVar + ".xy * max(0.0, " + context.Inputs.at("strength") + "), max(" + detailRawVar + ".z, 1e-4)), float3(0.0, 0.0, 1.0));\n"
+            "    float3 " + tVar + " = " + baseVar + " + float3(0.0, 0.0, 1.0);\n"
+            "    float3 " + uVar + " = " + detailVar + " * float3(-1.0, -1.0, 1.0);\n"
+            "    float3 " + context.Temporary + " = AxleSafeNormal(" + tVar + " * dot(" + tVar + ", " + uVar + ") / max(" + tVar + ".z, 1e-5) - " + uVar + ", float3(0.0, 0.0, 1.0));\n";
+        output.Outputs["normal"] = context.Temporary;
+        return true;
+    }
+    bool Fresnel(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        const auto worldNVar = context.Temporary + "_wsN";
+        output.Statements =
+            "    float3 " + worldNVar + " = AxleEvaluateWorldNormalFromTBN(g_AxleGraphWorldNormal, g_AxleGraphWorldTangent, " + context.Inputs.at("normal") + ");\n"
+            "    float " + context.Temporary + " = pow(max(1.0 - saturate(dot(" + worldNVar + ", g_AxleGraphViewDir)), 1e-6), max(" + context.Inputs.at("power") + ", 0.0));\n";
+        output.Outputs["result"] = context.Temporary;
+        return true;
+    }
 }
 
     const MaterialHLSLRegistry& MaterialHLSLRegistry::Builtins() {
@@ -44,10 +136,21 @@ namespace {
             };
             add({"InputUV", 1, 1, UV, {}, {}, {}});
             add({"ParameterRef", 1, 1, Parameter, {}, {}, {}});
+            add({"Constant", 1, 1, Constant, {}, {}, {}});
             add({"Multiply", 1, 1, Multiply, {}, {}, {}});
+            add({"Add", 1, 1, Add, {}, {}, {}});
+            add({"Subtract", 1, 1, Subtract, {}, {}, {}});
+            add({"OneMinus", 1, 1, OneMinus, {}, {}, {}});
+            add({"Clamp", 1, 1, Clamp, {}, {}, {}});
+            add({"Power", 1, 1, Power, {}, {}, {}});
             add({"Lerp", 1, 1, Lerp, {}, {}, {}});
+            add({"Split", 1, 1, Split, {}, {}, {}});
+            add({"Combine", 1, 1, Combine, {}, {}, {}});
+            add({"TilingAndOffset", 1, 1, TilingAndOffset, {}, {}, {}});
             add({"SampleTexture2D", 2, 2, Texture, "texturePath", "colorSpace", "sampler", "fallback"});
             add({"UnpackNormal", 1, 1, UnpackNormal, {}, {}, {}});
+            add({"BlendNormal", 1, 1, BlendNormal, {}, {}, {}});
+            add({"Fresnel", 1, 1, Fresnel, {}, {}, {}});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});
             return result;
         }();

@@ -6,6 +6,7 @@
 #include <Axle/VertexArray.hpp>
 #include <Axle/Texture2D.hpp>
 #include <Axle/Material.hpp>
+#include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/AudioSource.hpp>
@@ -91,6 +92,10 @@ namespace Axle {
         std::string CustomShaderPath;
         std::string CustomShaderDiagnostic; // Transient renderer/inspector status.
         uint64_t CustomShaderGeneration = 0;
+
+        // Material Graph asset binding & per-instance overrides (M16 MAT-B4)
+        bool UseMaterialGraph = false;
+        MaterialGraphInstance GraphInstance;
 
         // Texture Mode (Separate Maps vs Packed ORM)
         Axle::TextureMode TextureMode = Axle::TextureMode::SeparateMaps;
@@ -183,7 +188,27 @@ namespace Axle {
         void SetAsset(UUID handle, const std::shared_ptr<Material>& asset) {
             MaterialHandle = handle;
             MaterialAsset = asset;
+            UseMaterialGraph = false;
+            GraphInstance.Overrides.clear();
             SyncFromAsset();
+        }
+
+        void SetMaterialGraphAsset(UUID handle, const std::string& assetPath) {
+            MaterialHandle = handle;
+            MaterialAsset.reset();
+            AssetPath = assetPath;
+            UseMaterialGraph = true;
+            UseCustomShader = false;
+            CustomShaderPath.clear();
+            CustomProperties.clear();
+            CustomShaderDiagnostic.clear();
+            CustomShaderGeneration = 0;
+            GraphInstance.Overrides.clear();
+            SyncToRHI();
+        }
+
+        void ResetGraphOverridesToDefault() {
+            GraphInstance.Overrides.clear();
         }
 
         void SyncFromAsset() {
@@ -470,6 +495,8 @@ namespace Axle {
             MaterialAsset.reset();
             AssetPath.clear();
             RHIMaterialAsset.reset();
+            UseMaterialGraph = false;
+            GraphInstance.Overrides.clear();
 
         }
 
@@ -477,11 +504,13 @@ namespace Axle {
             const UUID handle = MaterialHandle;
             const auto asset = MaterialAsset;
             const auto path = AssetPath;
+            const bool isGraph = UseMaterialGraph;
             *this = MaterialComponent{};
             MaterialHandle = handle;
             MaterialAsset = asset;
             AssetPath = path;
-            if (MaterialAsset) MaterialAsset->ResetToDefault();
+            UseMaterialGraph = isGraph;
+            if (MaterialAsset && !isGraph) MaterialAsset->ResetToDefault();
             SyncToRHI();
         }
 

@@ -5,6 +5,7 @@
 #include <Axle/BuiltinMesh.hpp>
 #include <Axle/ShaderPropertyReflection.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <string>
 #include <vector>
 #include <memory>
@@ -40,6 +41,21 @@ namespace Axle {
         float AspectRatio = 1.777778f;
     };
 
+    enum class RenderGraphOverrideType : uint8_t {
+        Float = 0,
+        Float2 = 1,
+        Float3 = 2,
+        Float4 = 3
+    };
+
+    struct RenderGraphOverride {
+        std::string Name;
+        RenderGraphOverrideType Type = RenderGraphOverrideType::Float;
+        std::array<float, 4> Value{};
+
+        bool operator==(const RenderGraphOverride&) const = default;
+    };
+
     struct RenderMaterialData {
         // Runtime owners increment this after in-place native texture writes.
         // Path reloads and native generation replacement are tracked automatically.
@@ -67,6 +83,8 @@ namespace Axle {
         bool UseAlbedoMap = false;
         bool UseCustomShader = false;
         std::string CustomShaderPath;
+        bool UseMaterialGraph = false;
+        std::vector<RenderGraphOverride> GraphOverrides;
         bool SheenEnabled = false;
         glm::vec3 SheenColor{ 1.0f };
         float SheenRoughness = 0.5f;
