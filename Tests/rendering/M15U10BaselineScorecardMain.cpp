@@ -307,6 +307,7 @@ namespace {
         PerspectiveCamera Camera;
         Entity CenterpieceEntity{};
         Entity MovingSpotEntity{};
+        Entity DynamicProbeEntity{};
         uint32_t TotalEntities = 0;
         uint32_t MeshEntities = 0;
         uint64_t TotalVertices = 0;
@@ -378,6 +379,7 @@ namespace {
             probe.BoxExtents = {14.0f, 8.0f, 14.0f};
             probe.CaptureShadows = true;
             probe.Intensity = 1.0f;
+            spec.DynamicProbeEntity = e;
             ++spec.DynamicReflectionProbes;
         }
 
@@ -755,18 +757,29 @@ namespace {
         uint32_t Width = 0;
         uint32_t Height = 0;
         bool Validated = false;
+        bool IdleStatic = false;
         uint32_t WarmupFrames = 0;
         uint32_t MeasuredFrames = 0;
         uint64_t PresentCount = 0;
         MetricStats TotalFrameWallMs;
         MetricStats RenderServiceViewMs;
+        MetricStats PresentWaitMs;
         uint64_t VRAMWarmupBytes = 0;
         uint64_t VRAMMidBytes = 0;
         uint64_t VRAMEndBytes = 0;
         uint64_t VRAMPeakBytes = 0;
         uint64_t VRAMBudgetBytes = 0;
+        uint64_t TransformRevisionWarmup = 0;
+        uint64_t TransformRevisionEnd = 0;
         PlanarReflectionCacheStats PlanarStats{};
+        uint64_t PlanarWarmupCaptures = 0;
+        uint64_t PlanarWarmupCacheHits = 0;
+        uint64_t PlanarSteadyRecaptures = 0;
+        uint64_t PlanarSteadyCacheHits = 0;
         DynamicReflectionCaptureCacheStats DynProbeStats{};
+        uint64_t DynProbeWarmupGeneration = 0;
+        uint64_t DynProbeEndGeneration = 0;
+        uint64_t DynProbeSteadyReschedules = 0;
         uint64_t ValidationErrorCount = 0;
     };
 
@@ -1240,6 +1253,7 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
     bool RunWindowedSoak(
         RHIType backend,
         bool validate,
+        bool idleStatic,
         uint32_t width,
         uint32_t height,
         uint32_t warmupFrames,
@@ -1247,10 +1261,12 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
         const std::string& presetName,
         SoakResult& outResult,
         RHIDeviceCapabilities& deviceInfo) {
-        std::cout << "\n=== U10-D2 Windowed Soak (" << RHITypeToString(backend)
+        std::cout << "\n=== " << (idleStatic ? "U11-E Idle Static Service Soak (" : "U10-D2 Windowed Soak (")
+                  << RHITypeToString(backend)
                   << ", " << width << "x" << height
                   << ", preset=" << presetName
                   << ", validate=" << (validate ? "true" : "false")
+                  << ", idleStatic=" << (idleStatic ? "true" : "false")
                   << ", warmup=" << warmupFrames << ", measured=" << measuredFrames << ") ===\n";
 
         auto& device = RHIDevice::Get();
@@ -1266,7 +1282,7 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
         }
 
         WindowProps props{};
-        props.Title = "U10D2 Windowed Soak";
+        props.Title = idleStatic ? "U11E Idle Service Soak" : "U10D2 Windowed Soak";
         props.Width = width;
         props.Height = height;
         props.Maximized = false;
@@ -1292,26 +1308,37 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
         outResult.Width = width;
         outResult.Height = height;
         outResult.Validated = validate;
+        outResult.IdleStatic = idleStatic;
         outResult.WarmupFrames = warmupFrames;
         outResult.MeasuredFrames = measuredFrames;
 
         std::vector<double> wallFrameMs;
         std::vector<double> viewCpuMs;
+        std::vector<double> presentWaitMs;
         wallFrameMs.reserve(measuredFrames);
         viewCpuMs.reserve(measuredFrames);
+        presentWaitMs.reserve(measuredFrames);
+
+        const uint64_t probeEntId = workload.DynamicProbeEntity
+            ? static_cast<uint64_t>(static_cast<entt::entity>(workload.DynamicProbeEntity))
+            : 0u;
+        const UUID probeUuid = workload.DynamicProbeEntity ? workload.DynamicProbeEntity.GetUUID() : UUID{0};
+        uint64_t steadyDynReschedules = 0;
 
         uint64_t peakVram = 0;
         const uint32_t totalFrames = warmupFrames + measuredFrames;
         for (uint32_t f = 0; f < totalFrames; ++f) {
-            const float angle = static_cast<float>(f) * 0.015f;
-            if (workload.CenterpieceEntity) {
-                auto& tc = workload.CenterpieceEntity.GetComponent<TransformComponent>();
-                tc.Rotation = glm::quat(glm::vec3{0.0f, angle, 0.0f});
-                tc.Translation.y = 2.7f + 0.12f * std::sin(angle * 2.0f);
-            }
-            if (workload.MovingSpotEntity) {
-                auto& tc = workload.MovingSpotEntity.GetComponent<TransformComponent>();
-                tc.Rotation = glm::quat(glm::radians(glm::vec3(-42.0f, -35.0f + 12.0f * std::sin(angle), 0.0f)));
+            if (!idleStatic) {
+                const float angle = static_cast<float>(f) * 0.015f;
+                if (workload.CenterpieceEntity) {
+                    auto& tc = workload.CenterpieceEntity.GetComponent<TransformComponent>();
+                    tc.Rotation = glm::quat(glm::vec3{0.0f, angle, 0.0f});
+                    tc.Translation.y = 2.7f + 0.12f * std::sin(angle * 2.0f);
+                }
+                if (workload.MovingSpotEntity) {
+                    auto& tc = workload.MovingSpotEntity.GetComponent<TransformComponent>();
+                    tc.Rotation = glm::quat(glm::radians(glm::vec3(-42.0f, -35.0f + 12.0f * std::sin(angle), 0.0f)));
+                }
             }
 
             ViewRequest req{};
@@ -1320,7 +1347,7 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
             req.Height = height;
             req.Camera = workload.Camera;
             req.Settings = settings;
-            req.Name = "WindowedSoak";
+            req.Name = idleStatic ? "IdleServiceSoak" : "WindowedSoak";
             req.DeltaTime = 1.0f / 60.0f;
 
             const auto t0 = Clock::now();
@@ -1341,16 +1368,39 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
 
             const uint64_t vram = RHIMemoryManager::QueryVRAMInfo(RHIMemoryLocation::Device).UsageBytes;
             peakVram = std::max(peakVram, vram);
-            if (f + 1 == warmupFrames) outResult.VRAMWarmupBytes = vram;
+            if (f + 1 == warmupFrames) {
+                outResult.VRAMWarmupBytes = vram;
+                outResult.TransformRevisionWarmup = workload.ScenePtr->GetEffectiveTransformRevision();
+                const auto warmPlanar = service.GetPlanarReflectionCacheStats();
+                outResult.PlanarWarmupCaptures = warmPlanar.SuccessfulCaptures;
+                outResult.PlanarWarmupCacheHits = warmPlanar.CacheHits;
+                const auto warmProbe = service.GetDynamicReflectionProbeStatus(probeEntId, probeUuid);
+                if (idleStatic) {
+                    RENDER_CHECK(warmProbe && warmProbe->HasGeneration && !warmProbe->Pending,
+                                 "Dynamic reflection probe completes warmup before steady idle window");
+                }
+                outResult.DynProbeWarmupGeneration = warmProbe ? warmProbe->ActiveGenerationID : 0u;
+            }
             if (f + 1 == warmupFrames + measuredFrames / 2u) outResult.VRAMMidBytes = vram;
             if (f + 1 == totalFrames) outResult.VRAMEndBytes = vram;
 
             if (f >= warmupFrames) {
                 wallFrameMs.push_back(ElapsedMs(t0, t1));
                 viewCpuMs.push_back(ElapsedMs(t0, tRender));
+                presentWaitMs.push_back(ElapsedMs(tRender, t1));
+                const auto dynStats = service.GetDynamicReflectionCaptureCacheStats();
+                if (dynStats.LastScheduledProbes > 0 || dynStats.LastScheduledFaces > 0) {
+                    ++steadyDynReschedules;
+                }
+            }
+            if ((f + 1) % 200u == 0u || f + 1 == totalFrames) {
+                std::cout << "  [SOAK PROGRESS] " << RHITypeToString(backend) << " " << width << "x" << height
+                          << " frame " << (f + 1) << "/" << totalFrames << "\n" << std::flush;
             }
         }
 
+        RENDER_CHECK(device.WaitForCompletion(service.GetLastRenderResult().CompletionToken),
+                     "Wait for final soak render completion");
         RENDER_CHECK(device.WaitIdle(), "WaitIdle at end of soak");
         RENDER_CHECK(VerifyNonBlackOutput(service.GetDefaultMainColorTarget()),
                      "Final soak frame retains non-black SDR output");
@@ -1358,11 +1408,40 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
         outResult.PresentCount = presenter.GetPresentCount();
         outResult.TotalFrameWallMs = Summarize(std::move(wallFrameMs));
         outResult.RenderServiceViewMs = Summarize(std::move(viewCpuMs));
+        outResult.PresentWaitMs = Summarize(std::move(presentWaitMs));
         outResult.VRAMPeakBytes = peakVram;
         outResult.VRAMBudgetBytes = RHIMemoryManager::QueryVRAMInfo(RHIMemoryLocation::Device).BudgetBytes;
+        outResult.TransformRevisionEnd = workload.ScenePtr->GetEffectiveTransformRevision();
         outResult.PlanarStats = service.GetPlanarReflectionCacheStats();
+        outResult.PlanarSteadyRecaptures = outResult.PlanarStats.SuccessfulCaptures - outResult.PlanarWarmupCaptures;
+        outResult.PlanarSteadyCacheHits = outResult.PlanarStats.CacheHits - outResult.PlanarWarmupCacheHits;
         outResult.DynProbeStats = service.GetDynamicReflectionCaptureCacheStats();
+        const auto endProbe = service.GetDynamicReflectionProbeStatus(probeEntId, probeUuid);
+        outResult.DynProbeEndGeneration = endProbe ? endProbe->ActiveGenerationID : 0u;
+        outResult.DynProbeSteadyReschedules = steadyDynReschedules;
         outResult.ValidationErrorCount = GetRHIValidationErrorCount();
+
+        if (idleStatic) {
+            RENDER_CHECK(outResult.TransformRevisionEnd == outResult.TransformRevisionWarmup,
+                         "Idle Scene keeps EffectiveTransformRevision constant across steady frames");
+            RENDER_CHECK(outResult.PlanarSteadyRecaptures == 0 && outResult.PlanarSteadyCacheHits == measuredFrames,
+                         "Idle Scene incurs 0 planar recaptures and 100% cache hits across steady frames");
+            RENDER_CHECK(outResult.DynProbeSteadyReschedules == 0 &&
+                         outResult.DynProbeEndGeneration == outResult.DynProbeWarmupGeneration,
+                         "Idle Scene incurs 0 dynamic probe recaptures across steady frames");
+        }
+
+        std::cout << std::fixed << std::setprecision(3)
+                  << "[SOAK] " << outResult.Backend << " | " << outResult.Preset << " @ " << width << "x" << height
+                  << " | idle=" << (idleStatic ? "true" : "false")
+                  << " | Wall p50=" << outResult.TotalFrameWallMs.P50 << "ms"
+                  << " | Extract+Submit p50=" << outResult.RenderServiceViewMs.P50 << "ms"
+                  << " | Present+Wait p50=" << outResult.PresentWaitMs.P50 << "ms"
+                  << " | PlanarSteadyRecap=" << outResult.PlanarSteadyRecaptures
+                  << " hits=" << outResult.PlanarSteadyCacheHits << "/" << measuredFrames
+                  << " | DynProbeSteadyResched=" << outResult.DynProbeSteadyReschedules
+                  << " genDelta=" << (outResult.DynProbeEndGeneration - outResult.DynProbeWarmupGeneration)
+                  << " | VRAM peak=" << (outResult.VRAMPeakBytes / (1024.0 * 1024.0)) << "MiB\n";
 
         presenter.Shutdown();
         service.Shutdown();
@@ -1554,6 +1633,10 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
                 vramPeak = std::max(vramPeak, vram);
                 if (i + 1 == measuredFrames / 2u) out.VRAMMidBytes = vram;
                 if (i + 1 == measuredFrames) out.VRAMEndBytes = vram;
+            }
+            if ((i + 1) % 250u == 0u) {
+                std::cout << "  [BENCH PROGRESS] " << presetName << " " << width << "x" << height
+                          << " " << (i + 1) << "/" << measuredFrames << "\n" << std::flush;
             }
         }
 
@@ -1780,16 +1863,40 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
             os << "      \"width\": " << s.Width << ",\n";
             os << "      \"height\": " << s.Height << ",\n";
             os << "      \"validated\": " << (s.Validated ? "true" : "false") << ",\n";
+            os << "      \"idleStatic\": " << (s.IdleStatic ? "true" : "false") << ",\n";
             os << "      \"warmupFrames\": " << s.WarmupFrames << ",\n";
             os << "      \"measuredFrames\": " << s.MeasuredFrames << ",\n";
             os << "      \"presentCount\": " << s.PresentCount << ",\n";
             os << "      \"totalFrameWallMs\": "; WriteStatsJson(os, s.TotalFrameWallMs); os << ",\n";
             os << "      \"renderServiceViewMs\": "; WriteStatsJson(os, s.RenderServiceViewMs); os << ",\n";
+            os << "      \"presentWaitMs\": "; WriteStatsJson(os, s.PresentWaitMs); os << ",\n";
             os << "      \"vramWarmupBytes\": " << s.VRAMWarmupBytes << ",\n";
             os << "      \"vramMidBytes\": " << s.VRAMMidBytes << ",\n";
             os << "      \"vramEndBytes\": " << s.VRAMEndBytes << ",\n";
             os << "      \"vramPeakBytes\": " << s.VRAMPeakBytes << ",\n";
             os << "      \"vramBudgetBytes\": " << s.VRAMBudgetBytes << ",\n";
+            os << "      \"transformRevisionWarmup\": " << s.TransformRevisionWarmup << ",\n";
+            os << "      \"transformRevisionEnd\": " << s.TransformRevisionEnd << ",\n";
+            os << "      \"planarCache\": {"
+               << "\"activeEntries\":" << s.PlanarStats.ActiveEntries
+               << ",\"successfulCaptures\":" << s.PlanarStats.SuccessfulCaptures
+               << ",\"steadyRecaptures\":" << s.PlanarSteadyRecaptures
+               << ",\"cacheHits\":" << s.PlanarStats.CacheHits
+               << ",\"steadyCacheHits\":" << s.PlanarSteadyCacheHits
+               << ",\"invalidatedCaptures\":" << s.PlanarStats.InvalidatedCaptures
+               << ",\"failedCaptures\":" << s.PlanarStats.FailedCaptures
+               << "},\n";
+            os << "      \"dynamicProbeCache\": {"
+               << "\"cachedProbeCount\":" << s.DynProbeStats.CachedProbeCount
+               << ",\"usedBytes\":" << s.DynProbeStats.UsedBytes
+               << ",\"budgetBytes\":" << s.DynProbeStats.BudgetBytes
+               << ",\"evictionCount\":" << s.DynProbeStats.EvictionCount
+               << ",\"warmupGeneration\":" << s.DynProbeWarmupGeneration
+               << ",\"endGeneration\":" << s.DynProbeEndGeneration
+               << ",\"steadyReschedules\":" << s.DynProbeSteadyReschedules
+               << ",\"lastScheduledProbes\":" << s.DynProbeStats.LastScheduledProbes
+               << ",\"lastScheduledFaces\":" << s.DynProbeStats.LastScheduledFaces
+               << "},\n";
             os << "      \"validationErrors\": " << s.ValidationErrorCount << "\n";
             os << "    }" << (i + 1 < soaks.size() ? "," : "") << "\n";
         }
@@ -1842,7 +1949,7 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
             if (split("--json-out=", opt.JsonOut)) continue;
             if (split("--scene-out=", opt.SceneOut)) continue;
             if (arg == "dx12" || arg == "vulkan") { opt.Backend = arg; continue; }
-            if (arg == "lifecycle" || arg == "soak" || arg == "benchmark" || arg == "export-scene" || arg == "all") {
+            if (arg == "lifecycle" || arg == "soak" || arg == "idle-soak" || arg == "benchmark" || arg == "export-scene" || arg == "all") {
                 opt.Mode = arg;
                 continue;
             }
@@ -1851,7 +1958,7 @@ MaterialSurface AxleEvaluateMaterial(float2 uv) {
         if (opt.Backend != "dx12" && opt.Backend != "vulkan")
             throw std::invalid_argument("unknown backend: " + opt.Backend);
         if (opt.Mode != "lifecycle" && opt.Mode != "benchmark" && opt.Mode != "soak" &&
-            opt.Mode != "export-scene" && opt.Mode != "all")
+            opt.Mode != "idle-soak" && opt.Mode != "export-scene" && opt.Mode != "all")
             throw std::invalid_argument("unknown mode: " + opt.Mode);
         if (opt.Res != "1080p" && opt.Res != "1440p" && opt.Res != "all")
             throw std::invalid_argument("unknown resolution: " + opt.Res);
@@ -1959,7 +2066,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (passed && (opt.Mode == "soak" || opt.Mode == "all")) {
+        if (passed && (opt.Mode == "soak" || opt.Mode == "idle-soak" || opt.Mode == "all")) {
             std::vector<std::pair<uint32_t, uint32_t>> soakRes;
             if (opt.Res == "1080p") soakRes.emplace_back(1920u, 1080u);
             else if (opt.Res == "1440p") soakRes.emplace_back(2560u, 1440u);
@@ -1968,9 +2075,10 @@ int main(int argc, char** argv) {
                 soakRes.emplace_back(2560u, 1440u);
             }
             const std::string soakPreset = (opt.Preset == "all") ? "High" : opt.Preset;
+            const bool idleStatic = (opt.Mode == "idle-soak");
             for (const auto& [w, h] : soakRes) {
                 SoakResult sr{};
-                passed = RunWindowedSoak(backend, opt.Validate, w, h, opt.Warmup, opt.Frames, soakPreset, sr, deviceInfo)
+                passed = RunWindowedSoak(backend, opt.Validate, idleStatic, w, h, opt.Warmup, opt.Frames, soakPreset, sr, deviceInfo)
                     && passed;
                 soakResults.push_back(std::move(sr));
             }
