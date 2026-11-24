@@ -160,11 +160,11 @@ This is the single status-bearing checklist. Each item closes on its stated resu
 ### M16-RT-03 — RT pipeline and shader table
 
 - [ ] **M16-RT-03.1 — Compile ray-generation, miss and closest-hit libraries for D3D12/Vulkan.**
-  - **PASS when** the production compiler (`RHIShaderCompiler`) emits valid DXIL (`lib_6_3` exports without incompatible single-stage `-E` constraints) and SPIR-V programs with the expected exports, `AccelerationStructure` bindings and specialization for NRI `ShaderLibraryDesc`/`ShaderGroupDesc`. Archive compiler/cache identity and failure diagnostics. Validate shader group compatibility in the native `RT-01C` fixture.
+  - **PASS when** the production compiler (`RHIShaderCompiler`) emits valid DXIL (`lib_6_3` exports without `-E` plus `ID3D12LibraryReflection`, preserving `EntryPoint` for NRI `ShaderDesc`) and SPIR-V programs (per-entry `-E` with `OpTypeAccelerationStructureKHR` reconciliation in `ReconcileSPIRVDescriptorBindings`) for NRI `ShaderLibraryDesc`/`ShaderGroupDesc`. Archive compiler/cache identity and failure diagnostics. Validate shader group compatibility in the native `RT-01C` fixture.
 - [ ] **M16-RT-03.2 — Build hit groups and shader binding tables.**
   - **PASS when** both backends dispatch the intended raygen, miss, closest-hit and cutout any-hit groups for multiple instances and material slots. Verify alignment and index bounds through native results and rejection tests.
 - [ ] **M16-RT-03.3 — Bind shared geometry/material records with generation checks.**
-  - **PASS when** instance, primitive, vertex/index SRV geometry, material and descriptor identities match the extracted snapshot in a native fixture (without depending on M21 bindless texture arrays). Reject incompatible records and retain every referenced resource across frames in flight.
+  - **PASS when** instance, primitive, global RT vertex/index `StructuredBuffer` geometry (`RTInstanceGeometry`), `RTMaterialRecord`, and `RHIBindlessRegistry` texture indices bound through the NRI global `PipelineLayout` (without D3D12 Local Root Signatures or M21 indirect raster draw dependencies) match the extracted snapshot in a native fixture. Reject incompatible records and retain every referenced resource across frames in flight.
 - [ ] **M16-RT-03.4 — Register `RayTracingASBuild` and RT scheduler passes.**
   - **PASS when** RT entry points are stateful `IRenderPass` instances with declared producers/consumers and enablement policy. Trace the production Editor/Runtime view callers and verify the capture/Preview policy, pass order and graph behavior with RT disabled.
   - Verify the [receiver inputs](ARCHITECTURE.md#21-rt-receiver-inputs) in a supported production RT view on both native backends with SSR, planar and TAA disabled. Assert the required depth, normal, surface/response and velocity targets are populated before their consumers. Verify the declared sample-count and unavailable-input policy. `RT-05C` verifies the final reflection result.
@@ -176,7 +176,7 @@ This is the single status-bearing checklist. Each item closes on its stated resu
 - [ ] **M16-RT-04.1 — Trace directional-light shadow visibility.**
   - **PASS when** native visibility readbacks agree with known blocked/unblocked rays, and toggling RT changes the intended directional light contribution within the production view.
 - [ ] **M16-RT-04.2 — Add point/spot shadow rays and light masks.**
-  - **PASS when** point/spot range, spot cone, light identity and masks produce correct direct lighting for multiple lights, with raster visibility for lights outside the selected RT set.
+  - **PASS when** point/spot range, spot cone, light identity and masks produce correct direct lighting for the prioritized RT light budget (directional Sun + up to 1–2 prioritized local lights per [initial tier defaults](ARCHITECTURE.md#61-initial-ray-budget-and-denoiser-defaults)), with raster visibility for unselected lights outside the RT set.
   - In an integrated shadow fixture, remove a caster required by the RT coverage contract while it still casts a raster shadow. Assert that affected visibility comes from the raster path and the receiver stays in shadow. Verify the same fallback for directional shadows.
 - [ ] **M16-RT-04.3 — Match raster shadow bias/normal policy at contact boundaries.**
   - **PASS when** controlled comparisons cover thin contacts, grazing angles, geometric and shading normals, cutout and two-sided casters, self-hit and leak cases, using documented tolerances.
@@ -188,7 +188,7 @@ This is the single status-bearing checklist. Each item closes on its stated resu
 ### M16-RT-05 — Ray-traced reflections
 
 - [ ] **M16-RT-05.1 — Trace primary reflection rays with bounded distance and recursion policy.**
-  - **PASS when** native tests verify hit geometry inside the configured distance, miss outside that distance and a bounded one-bounce path. Capture and resolve policy prevents recursive sampling.
+  - **PASS when** native tests verify `1 spp` spatiotemporal tracing, hit geometry inside the configured distance (`TMax`), miss outside that distance, roughness cutoff routing (`Roughness > 0.65` to Local Probe / Sky IBL per [initial tier defaults](ARCHITECTURE.md#61-initial-ray-budget-and-denoiser-defaults)) and a bounded one-bounce path. Capture and resolve policy prevents recursive sampling.
 - [ ] **M16-RT-05.2 — Evaluate shared material Fresnel, roughness and metallic inputs.**
   - **PASS when** matched receiver/hit samples consume canonical surface values, verify metallic/roughness endpoints and conductor/dielectric response, and apply receiver Fresnel/color response once.
   - Verify [lighting at the hit](ARCHITECTURE.md#53-lighting-at-a-reflection-hit) in scene-linear HDR. Keep an off-screen hit, its material and camera fixed while toggling a light. Assert the expected change in outgoing radiance. Exercise lit and occluded hit cases, emissive without a direct light, and the documented environment and shadow-source fallback.
@@ -210,7 +210,7 @@ This is the single status-bearing checklist. Each item closes on its stated resu
 - [ ] **M16-RT-06.2 — Reject history on camera cut, resize, view switch, AS/material/scene generation and device epoch.**
   - **PASS when** tests trigger every named reset, including re-enable after an incompatible tier change, and reject stale samples. Routine motion within the same compatible history generation exercises reprojection and per-pixel validation.
 - [ ] **M16-RT-06.3 — Add variance/spatial reconstruction for shadows and reflections.**
-  - **PASS when** both effects exercise shared temporal/moment and edge-aware reconstruction with their own signal validation. Verify finite output, reduced variance on stable input and preserved depth/normal/material edges.
+  - **PASS when** both effects exercise shared temporal/moment and edge-aware À-Trous reconstruction (3–5 iterations + bilateral upsample where Half-res per [initial tier defaults](ARCHITECTURE.md#61-initial-ray-budget-and-denoiser-defaults)) with their own signal validation. Verify finite output, reduced variance on stable input and preserved depth/normal/material edges.
 - [ ] **M16-RT-06.4 — Validate stable output under camera/object motion.**
   - **PASS when** reproducible native sequences meet frozen convergence and ghosting limits, and invalidated views recover from clean history within the documented window.
   - Include the moving off-screen hit with a stationary reflective surface. Record receiver velocity, secondary-hit data, history rejection or weight and final HDR output to demonstrate recovery without a view-wide history reset.
@@ -223,7 +223,7 @@ This is the single status-bearing checklist. Each item closes on its stated resu
 - [ ] **M16-RT-07.2 — Match normal, clearcoat, sheen and transmission policy.**
   - **PASS when** fixtures verify normal map/two-sided behavior, clearcoat and sheen response, and the declared transmission participation or fallback. Compare canonical inputs and evaluated terms to the raster reference where applicable.
 - [ ] **M16-RT-07.3 — Match custom Material Graph support or publish explicit unsupported fields.**
-  - **PASS when** supported graph programs and SBT hit-group bindings (or canonical `ResolvedSurface` evaluation without requiring M21 bindless texture arrays) use the shared contract, unsupported graph fields or programs have specific diagnostics and correct per-effect fallback, and representative cooked assets produce the same effective decisions in Runtime. Use graphs authored and accepted at MAT-E as the raster references for the applicable supported and fallback cases.
+  - **PASS when** supported graph programs evaluate via the shared Uber `ClosestHit` (`RTMaterialRecord` + `RHIBindlessRegistry` canonical surface) or global-layout `RCHitMain` shaders without requiring D3D12 Local Root Signatures or M21 indirect raster draw arrays, unsupported graph fields or programs emit specific diagnostics and correct per-effect raster fallback, and representative cooked assets produce the same effective decisions in Runtime. Use graphs authored and accepted at MAT-E as the raster references for the applicable supported and fallback cases.
 - [ ] **M16-RT-07.4 — Validate deterministic RT/raster material comparisons within documented tolerance.**
   - **PASS when** the frozen fixture matrix covers every supported material class and the declared fallback cases on D3D12 and Vulkan. Readback and image tolerances, sample/seed policy and expected visibility differences are documented before scoring.
 

@@ -107,7 +107,8 @@ RT resources must be represented by explicit RHI types rather than raw API handl
 - `RHIViewTargets` additions for RT reflection, shadow and denoised history outputs, or a dedicated `RHIRayTracingTargets` owned by the view.
 - RenderGraph access states for AS build/read, shader binding table reads, storage output writes and denoiser reads/writes.
 - Backend policy exposes `RayTracing`, `RayTracingRefit`, `RayTracingInline`, `MaxASInstances` and budget diagnostics independently.
-- `RHIShaderCompiler` RT library and stage compilation rules: DXIL ray-tracing shader libraries (`lib_6_3`) must compile and export entry points without incompatible single-stage `-E` constraints, while SPIR-V compilation and `ReconcileSPIRVDescriptorBindings` must produce compatible stage exports and `AccelerationStructure` descriptor metadata for NRI `ShaderLibraryDesc` and `ShaderGroupDesc`.
+- **NRI global pipeline layout contract:** NRI `RayTracingPipelineDesc` binds a single global `PipelineLayout` across all shader stages (no D3D12 Local Root Signatures in SBT hit records). RT pipelines therefore bind geometry, material tables and `RHIBindlessRegistry` textures globally and use SBT records solely for shader-group selection (and optional uniform stride alignment).
+- **`RHIShaderCompiler` RT library and stage compilation rules:** DXIL ray-tracing libraries (`lib_6_3`) compile without `-E <EntryPoint>` (since NRI imports `D3D12_DXIL_LIBRARY_DESC` with `NumExports = 0` and resolves `entryPointName`), retain `RHIShaderBytecode::EntryPoint` for NRI `ShaderDesc`, and reflect exports/bindings via `ID3D12LibraryReflection`. SPIR-V stages compile per entry point with `-E <EntryPoint>`, `-T lib_6_3 -spirv -fspv-target-env=vulkan1.3` (matching NRI `VkPipelineShaderStageCreateInfo`), and extend `ReconcileSPIRVDescriptorBindings` to map `OpTypeAccelerationStructureKHR` (`5341`) to `RHIResourceType::AccelerationStructure`.
 
 The graph must reject a pass that reads an unbuilt AS generation, mixes incompatible generations, or writes a history target with an incompatible view/material generation. History identity records the view, target, scene, compatible AS/material generation and device epoch. Distinguish slot rotation and compatible transform updates from a change that invalidates those identities. Routine object/camera motion uses reprojection and per-pixel rejection within a compatible history. The completion token and explicit graph dependencies protect the history across frames in flight.
 
@@ -115,7 +116,7 @@ Reflection history validates the secondary hit as well as the primary receiver. 
 
 ## 5. Geometry and material contract
 
-M16 consumes M15's canonical `ResolvedSurface` values. The RT hit path must use the same base color, metallic, roughness, normal, F0, clearcoat, sheen, transmission and reflection flags as ForwardPBR. Unsupported custom graph fields produce a named fallback rather than silently diverging. Hit shaders access retained vertex/index SRV buffers and per-material constant/descriptor records bound through `RTSceneBinding` and SBT hit-group records (or canonical `ResolvedSurface` evaluation) without depending on M21 bindless texture arrays (`g_Textures[index]`).
+M16 consumes M15's canonical `ResolvedSurface` values. The RT hit path must use the same base color, metallic, roughness, normal, F0, clearcoat, sheen, transmission and reflection flags as ForwardPBR. Unsupported custom graph fields produce a named fallback rather than silently diverging. Because NRI uses a single global `PipelineLayout`, hit shaders read retained Coarse RT Proxy vertex/index `StructuredBuffer` data via a global RT geometry arena (or `PARTIALLY_BOUND` buffer array) indexed by `RTInstanceGeometry` (`InstanceID()` + `GeometryIndex()`), and read material parameters plus texture indices from `StructuredBuffer<RTMaterialRecord>` and the existing `RHIBindlessRegistry` texture table (with RT shader-stage visibility enabled). `ForwardPBR` and canonicalized Material Graphs execute through a shared Uber `ClosestHit` (plus Cutout `AnyHit`) in SBT; any graph expressions requiring dedicated hit evaluation either use graph `RCHitMain` shaders on the same global layout or emit a named diagnostic and fall back per-effect to raster, keeping M21's raster indirect-draw / meshlet pipeline strictly separate.
 
 Geometry updates are classified as static build, transform update, same-topology deformation, topology rebuild or material-only update. TLAS consumes eligible extracted scene instances, including eligible off-screen geometry. The main-camera raster draw list is view-culled for raster. TLAS classification records opaque, cutout, blended/transmissive, two-sided and effect participation, with tested shadow and reflection masks. Capture and RT recursion policies explicitly disable recursive planar/probe/SSR sampling.
 
@@ -145,6 +146,14 @@ Produce scene-linear HDR radiance leaving the hit surface toward the receiver. U
 Resolve shadow and reflection availability independently. Shadows supply visibility for each selected light, with the existing raster visibility for unavailable RT samples or unselected lights. Reflections preserve a valid planar contribution on authored planar receivers, then use RT for the remaining confidence, followed by SSR, local probe and sky IBL as available. Resolve the receiver's indirect specular response once. The no-RT case preserves the M15 raster resolve.
 
 Unsupported hardware, invalid AS generations, shader compilation failure or budget overflow select the applicable raster fallback and publish a diagnostic for the affected effect. Resolve the effective tier without changing authored settings. Publish the supported backends, view modes, presets and defaults with acceptance evidence.
+
+### 6.1 Initial ray-budget and denoiser defaults
+
+Before final hardware calibration in `RT-08B`, initialize quality tiers with bounded defaults:
+
+- **Sampling:** `1 spp` (1 primary shadow or reflection ray per traced pixel per frame) driven by spatiotemporal Blue Noise / Halton sequences for SVGF accumulation.
+- **Trace resolution & SVGF:** Medium preset traces Half-res (`1/2 x 1/2`) RT Shadows and Reflections with SVGF temporal accumulation, 3 À-Trous spatial iterations and bilateral upsample; High/Ultra trace Full-res RT Shadows and Half-res (High) / Full-res (Ultra) RT Reflections with 3–5 À-Trous iterations.
+- **Ray budgets:** RT Shadows trace the directional Sun plus at most 1–2 prioritized local lights (unselected lights fall back to raster shadows per `RT-04.2`); RT Reflections use bounded `TMax`, 1-bounce hit evaluation and a roughness cutoff (`Roughness > 0.65`) routing rough surfaces directly to Local Probe / Sky IBL.
 
 ## 7. Acceptance boundary
 
