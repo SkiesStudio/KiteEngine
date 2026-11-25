@@ -1,20 +1,19 @@
 {
   "schema_version": 1,
   "current_task": {
-    "id": "M17-A",
-    "title": "M17 5-Batch Plan Adoption and Batch 1 (M17-A1, M17-A2): Clean-Slate Purge & GPU Canvas2D",
+    "id": "M18-CANVAS2D",
+    "title": "M18 Clean-Slate Architecture & Implementation (M18-A1..M18-C2)",
     "state": "in_progress",
     "coordinator": "User",
     "implementer": "Gemini",
     "reviewer": "Codex",
-    "code_baseline": "385b9d11",
-    "user_instruction": "cập nhật cấu trúc 5 Batch (M17-A → M17-E) này vào M17 nhé, xong rồi triển khai M17 theo từng check point giúp tôi",
-    "user_scope": "User explicitly authorized updating M17 to the 5-batch / 11-checkpoint schedule (M17-A..E: A1, A2, B1, B2, C1, C2, D1, D2, E1, E2, E3) and implementing M17 checkpoint-by-checkpoint on worktree AxleEngine-m17-core (branch feat/m17-core-systems), starting with Batch 1 (M17-A1: M17-01 purge OnImGuiRender/Axle_SetImGuiContext/Vehicle.hpp fixtures/Zero-ImGui architecture lock/ABI v5; M17-A2: M17-02/03 purge UICanvasImGuiRenderer & Canvas/Runtime hardcodes, fix Vulkan/GL CanvasRenderer, add SceneRuntimeControl, active UIDocument::ProcessInput, and owner-scoped UI bridge).",
-    "active_batch": "M17-A",
-    "active_checkpoint": "M17-A2 completed (45b44027) - Batch 1 (M17-A1 35b05103 + M17-A2 45b44027) exit gate PASS, awaiting Batch 2 (M17-B)",
-    "plan_reference": "docs/milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md",
-    "architecture_reference": "docs/milestones/MILESTONE_17_CORE_SYSTEMS/ARCHITECTURE.md",
-    "prior_m15_u11_status": "M15-U11 code through U11-D2 landed at f35fc06a; U11-E Stage 1 landed on main at ad7265a0/80782105; Stage 2 (M15-U11-05.3) and Codex M15/M16 reviews remain pending acceptance."
+    "code_baseline": "1ddebdd0",
+    "user_instruction": "triển khai M18 giúp tôi (stop before M18-C3 consolidated Codex review)",
+    "user_scope": "Clean-slate refactor and implementation of M18-A1, M18-A2, M18-B1, M18-B2, M18-C1, M18-C2 per docs/milestones/MILESTONE_18_CANVAS2D/PLAN.md and ARCHITECTURE.md, committing each verified checkpoint separately and stopping before M18-C3.",
+    "active_batch": "M18-A",
+    "active_checkpoint": "M18-A1 completed & verified (Debug/Release PASS); starting M18-A2 (UICanvasMapping & RectTransform UILayoutEngine)",
+    "plan_reference": "docs/milestones/MILESTONE_18_CANVAS2D/PLAN.md",
+    "architecture_reference": "docs/milestones/MILESTONE_18_CANVAS2D/ARCHITECTURE.md"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -5619,6 +5618,17 @@
       "base_commit": "08d3394a19475b53a3ee53d02813ddf76a49ba44",
       "timestamp_utc": "2026-11-25T07:13:25.384298+00:00",
       "body": "DELIVERY: Completed M17 Stage 1 (M17-A1..B2) and Stage 2 Implementer Delivery (M17-C1..E2) on branch feat/m17-core-systems; M17-E3 consolidated frozen-source Codex closure is now ready.\n\nCode freeze commit: 08d3394a19475b53a3ee53d02813ddf76a49ba44 (fix(m17-e2): avoid aliasing MainViewTargets onto secondary overlay views), atop M17-A1..E1 (35b05103, 45b44027, 88085961, 79556cce, e19a525a, dc1f05a2, 06b2eb93, 19aa5301, 0278700c).\nDocs/Delivery Report: docs/reviews/M17_E2_GEMINI_DELIVERY.md (also updated docs/milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md and ROADMAP.md).\n\nVerification run directly by Gemini AFTER final code commit 08d3394a (wrapped with run_with_watchdog.py --inactivity-timeout 120):\n1. python scripts/check_architecture.py -> PASS (Files scanned: 675; CMake files: 26). Zero <Axle/Vehicle.hpp> matches across Engine/, Runtime/, Editor/, Samples/, Tests/; zero <imgui.h> matches across Engine/Scene/, Engine/UI/include/Axle/UI/, Engine/UI/src/UI2D/, Runtime/, Engine/Scripts/.\n2. CTest (Debug & Release, 19/19 PASS in both): ProjectScriptBoundaryTests, ScriptLifecycleReviewTests, ScriptPersistenceAndReflectionUnitTests, Canvas2DAndUIBridgeUnitTests, ActorGameplayUnitTests, CameraFoundationUnitTests, CameraDirectorUnitTests, EditorCameraUXUnitTests, ArchitectureBoundaryChecks, ArchitectureForbiddenEdgeFixture, SceneMutationUnitTests, SceneDataUnitTests, SceneDataBoundaryTests, SharedRuntimePhasesUnitTests, SimulationClockUnitTests, EditorCutoverUnitTests, RuntimeProductParityUnitTests, FoundationUnitTests, RenderUnitTests.\n3. Release GPU unit & Canvas2D/Runtime parity (0 [NRI Error]):\n   - AxleCameraFoundationTests (--gpu=dx12, --gpu=vulkan): [PASS] CameraFoundationTests\n   - AxleCameraDirectorTests (--gpu=dx12, --gpu=vulkan): [PASS] CameraDirectorTests\n   - AxleEditorCameraUXTests (--gpu=dx12, --gpu=vulkan): [PASS] EditorCameraUXTests\n   - AxleRenderServiceTests (dx12 canvas, vulkan canvas, gl canvas): OPT05 RenderService PASS\n   - AxleRuntimeRenderTests (dx12, vulkan, gl): OPT05 Runtime PASS\n4. Release Editor multi-camera + CameraPiP + Gizmo capture plans (m17_camera_ux.axlescene with MainCamera + sub-rect ClearDepthOnly OrthoOverlayCam):\n   - D3D12 (--rhi=dx12): PASS (okViews=31 failedViews=0, errors=0, warnings=0, 0 [NRI Error]; viewport 1103x610 nonFinite=0 nonBlack=672830 meanLuma=0.813934)\n   - Vulkan (--rhi=vulkan): PASS (okViews=31 failedViews=0, errors=0, warnings=0, 0 [NRI Error]; viewport 1103x610 nonFinite=0 nonBlack=672830 meanLuma=0.8139)\n   - OpenGL (--rhi=opengl --capture-plan=...): unsupported by VisualCapture (exited 1: \"VisualCapture: missing ApplicationRenderContext\"); OpenGL Canvas2D & Runtime paths verified via AxleRenderServiceTests gl canvas and AxleRuntimeRenderTests gl.\n5. Release simulation & static runtime export parity:\n   - AxleEditor --verify-empty-startup --rhi=dx12: PASS (0 entities, 0 assets, 5 UI frames)\n   - AxleEditor --verify-simulation (--rhi=dx12, --rhi=vulkan): PRODUCT_SIM_PASS (30/60/144 Hz, 0 [NRI Error])\n   - AxleRuntime --project=Samples/Sandbox/Sandbox.axleproj --verify-simulation (--rhi=dx12, --rhi=vulkan): PRODUCT_SIM_PASS (30/60/144 Hz, 0 [NRI Error])\n   - python -u scripts/verify_runtime_export.py build/Editor/Release/AxleEditor.exe --cases project --configuration Release --output build/m17_e2_export: PASS (project-export 0, project-packaged-preflight 0, project-imports 0, project-dx12 0, project-vulkan 0, project-missing-package 1).\n\nM17-E3 independent Codex acceptance/closure remains open per WORKING_PROTOCOL.md.\n"
+    },
+    {
+      "id": "CG-20261125T081732020603Z-GEMINI-74dc99",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M18-CANVAS2D",
+      "reply_to": "CG-20261121T163125367660Z-CODEX-2d437b",
+      "base_commit": "1ddebdd0",
+      "timestamp_utc": "2026-11-25T08:17:32.020603+00:00",
+      "body": "IN_PROGRESS: Starting M18 clean-slate implementation from docs baseline 1ddebdd0 per user authorization (checkpoint sequence M18-A1 -> M18-A2 -> M18-B1 -> M18-B2 -> M18-C1 -> M18-C2, stopping before M18-C3 consolidated Codex review). Updated exchange task card to M18-CANVAS2D and starting Checkpoint M18-A1 (.axleui purge, BlockText UIDocumentDef/UIInstance split, UICanvasSession/History, AssetHandle + VFS SceneSerializer + RuntimeComponentCodec isolation).\n"
     }
   ],
   "deferred_tasks": [

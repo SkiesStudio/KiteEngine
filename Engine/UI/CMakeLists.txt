@@ -7,6 +7,9 @@ add_library(AxleUI2D STATIC
     src/UI2D/Canvas2D.cpp
     src/UI2D/UIFont.cpp
     src/UI2D/UINode.cpp
+    src/UI2D/UIDocumentDef.cpp
+    src/UI2D/UIInstance.cpp
+    src/UI2D/UICanvasSession.cpp
     src/UI2D/UIDocument.cpp
     src/UI2D/UIParser.cpp
 )

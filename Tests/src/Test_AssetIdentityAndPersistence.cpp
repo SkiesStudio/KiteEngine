@@ -209,15 +209,17 @@ namespace {
         CHECK(NoAuxiliary(root)); return true;
     }
     bool NativeUIRoundtrip() {
-        auto root=Fixture(); UIDocument document;
-        CHECK(UIParser::ParseSource("Canvas { name: \"Identity\" }",document));
-        auto path=root/"identity.axleui";
-        CHECK(UIParser::SaveFile(path.string(),document));
+        auto root=Fixture(); UIDocumentDef def;
+        CHECK(UIParser::ParseDefinition("Canvas { name: \"Identity\" }",def));
+        auto path=root/"identity.axleasset";
+        CHECK(UIParser::SaveDefinition(path,def));
         uint64_t before=0,after=0;
         CHECK(FileSystem::ReadFileIdentity(path,before));
-        UIDocument restored; CHECK(UIParser::ParseFile(path.string(),restored));
-        CHECK(UIParser::SaveFile(path.string(),restored));
+        UIDocumentDef restored; CHECK(UIParser::ParseFileDefinition(path,restored));
+        CHECK(restored.FileIdentityUUID == before);
+        CHECK(UIParser::SaveDefinition(path,restored));
         CHECK(FileSystem::ReadFileIdentity(path,after) && after==before);
+        CHECK(AssetManager::GetAssetType(root/"legacy.axleui")==AssetType::None);
         CHECK(NoAuxiliary(root)); return true;
     }
     bool PathAndBuiltinValidation() {

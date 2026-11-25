@@ -78,8 +78,12 @@ namespace Axle {
         const auto& canvas = entity.GetComponent<UICanvasComponent>();
         if (canvas.Document && !canvas.Document->GetFilePath().empty())
             return FileSystem::ResolveAssetPath(PathFromUtf8(canvas.Document->GetFilePath()));
+        if (static_cast<uint64_t>(canvas.AssetHandle) != 0) {
+            const auto tracked = AssetManager::GetAssetPath(canvas.AssetHandle);
+            if (!tracked.empty()) return tracked;
+        }
         if (!canvas.AssetPath.empty()) return FileSystem::ResolveAssetPath(PathFromUtf8(canvas.AssetPath));
-        return FileSystem::GetAssetDirectory() / "ui" / (std::to_string(static_cast<std::uint64_t>(entity.GetUUID())) + ".axleui");
+        return FileSystem::GetAssetDirectory() / "ui" / (std::to_string(static_cast<std::uint64_t>(entity.GetUUID())) + ".axleasset");
     }
     bool SceneSerializer::SaveCanvasDocuments(std::string& error) {
         if (!m_Scene) return false;
@@ -107,7 +111,14 @@ namespace Axle {
             }
             for (auto& item : pending) {
                 if (item.Write && !item.Document->SaveToFile(PathToUtf8(item.Path))) { error = "Could not save UI document: " + PathToUtf8(item.Path); return false; }
-                item.EntityValue.GetComponent<UICanvasComponent>().AssetPath = item.Reference;
+                auto& comp = item.EntityValue.GetComponent<UICanvasComponent>();
+                comp.AssetPath = item.Reference;
+                uint64_t savedID = item.Document->GetFileIdentityUUID();
+                if (savedID == 0) savedID = static_cast<uint64_t>(AssetManager::GetAssetUUID(item.Path));
+                if (savedID != 0) comp.AssetHandle = UUID(savedID);
+                comp.Definition = std::make_shared<const UIDocumentDef>(item.Document->ToDefinition());
+                comp.Instance = std::make_shared<UIInstance>(comp.Definition);
+                comp.Instance->SetDefaultFont(item.Document->GetDefaultFont());
             }
             return true;
         } catch (const std::exception& exception) { error = exception.what(); return false; }
@@ -538,9 +549,19 @@ namespace Axle {
             if (entity.HasComponent<UICanvasComponent>()) {
                 auto& uic = entity.GetComponent<UICanvasComponent>();
                 ss << "    UICanvasComponent:\n";
+                uint64_t handleVal = static_cast<uint64_t>(uic.AssetHandle);
+                if (handleVal == 0 && !uic.AssetPath.empty()) {
+                    handleVal = static_cast<uint64_t>(AssetManager::GetAssetUUID(FileSystem::ResolveAssetPath(PathFromUtf8(uic.AssetPath))));
+                }
+                if (handleVal != 0) {
+                    ss << "      AssetHandle: " << handleVal << "\n";
+                }
                 ss << "      AssetPath: " << uic.AssetPath << "\n";
                 if (uic.DataSourceEntityID != 0) {
                     ss << "      DataSourceEntityID: " << static_cast<uint64_t>(uic.DataSourceEntityID) << "\n";
+                }
+                if (!uic.RenderTargetId.empty()) {
+                    ss << "      RenderTargetId: " << uic.RenderTargetId << "\n";
                 }
                 ss << "      SortOrder: " << uic.SortOrder << "\n";
                 ss << "      Visible: " << (uic.Visible ? "true" : "false") << "\n";
@@ -1703,17 +1724,14 @@ namespace Axle {
                             currentEntity.AddComponent<UICanvasComponent>();
                         }
                         auto& uic = currentEntity.GetComponent<UICanvasComponent>();
-                        if (trimmed.rfind("AssetPath:", 0) == 0) {
+                        if (trimmed.rfind("AssetHandle:", 0) == 0) {
+                            try { uic.AssetHandle = std::stoull(Trim(trimmed.substr(12))); } catch (...) {}
+                        } else if (trimmed.rfind("AssetPath:", 0) == 0) {
                             uic.AssetPath = Trim(trimmed.substr(10));
-                            if (!uic.AssetPath.empty()) {
-                                auto fullPath = FileSystem::ResolveAssetPath(PathFromUtf8(uic.AssetPath));
-                                if (std::filesystem::exists(fullPath)) {
-                                    uic.Document = std::make_shared<UIDocument>();
-                                    UIParser::ParseFile(PathToUtf8(fullPath), *uic.Document);
-                                }
-                            }
                         } else if (trimmed.rfind("DataSourceEntityID:", 0) == 0) {
                             try { uic.DataSourceEntityID = std::stoull(Trim(trimmed.substr(19))); } catch (...) {}
+                        } else if (trimmed.rfind("RenderTargetId:", 0) == 0) {
+                            uic.RenderTargetId = Trim(trimmed.substr(15));
                         } else if (trimmed.rfind("SortOrder:", 0) == 0) {
                             try { uic.SortOrder = std::stoi(Trim(trimmed.substr(10))); } catch (...) {}
                         } else if (trimmed.rfind("Visible:", 0) == 0) {
@@ -1732,6 +1750,61 @@ namespace Axle {
         }
 
         flushCustomSection();
+
+        // Resolve canvas resources through FileSystem (VFS safe) + AF-01 UUID handles.
+        for (auto entityID : m_Scene->GetRegistry().view<UICanvasComponent>()) {
+            auto& uic = m_Scene->GetRegistry().get<UICanvasComponent>(entityID);
+            std::filesystem::path resolved;
+            if (static_cast<uint64_t>(uic.AssetHandle) != 0) {
+                const auto byHandle = AssetManager::GetAssetPath(uic.AssetHandle);
+                if (!byHandle.empty() && FileSystem::Exists(byHandle)) {
+                    resolved = byHandle;
+                    std::string relRef;
+                    if (FileSystem::MakeAssetReference(byHandle, relRef)) {
+                        uic.AssetPath = std::move(relRef);
+                    }
+                } else if (!uic.AssetPath.empty()) {
+                    const auto candidate = FileSystem::ResolveAssetPath(PathFromUtf8(uic.AssetPath));
+                    if (FileSystem::Exists(candidate)) {
+                        uint64_t embeddedID = 0;
+                        FileSystem::ReadFileIdentity(candidate, embeddedID, nullptr);
+                        if (embeddedID == 0 || embeddedID == static_cast<uint64_t>(uic.AssetHandle)) {
+                            resolved = candidate;
+                        }
+                    }
+                }
+            } else if (!uic.AssetPath.empty()) {
+                const auto candidate = FileSystem::ResolveAssetPath(PathFromUtf8(uic.AssetPath));
+                if (FileSystem::Exists(candidate)) {
+                    resolved = candidate;
+                }
+            }
+
+            if (!resolved.empty()) {
+                UIDocumentDef def;
+                UIValidationDiagnostic diag;
+                if (UIParser::ParseFileDefinition(resolved, def, &diag)) {
+                    if (static_cast<uint64_t>(uic.AssetHandle) == 0) {
+                        uint64_t id = def.FileIdentityUUID;
+                        if (id == 0) id = static_cast<uint64_t>(AssetManager::GetAssetUUID(resolved));
+                        if (id != 0) uic.AssetHandle = UUID(id);
+                    }
+                    auto sharedDef = std::make_shared<const UIDocumentDef>(std::move(def));
+                    uic.Definition = sharedDef;
+                    uic.Instance = std::make_shared<UIInstance>(sharedDef);
+                    uic.Document = UIDocument::FromDefinition(sharedDef);
+                    if (uic.Document) {
+                        uic.Document->SetFilePath(PathToUtf8(resolved));
+                        uic.Document->SetDirty(false);
+                    }
+                    if (static_cast<uint64_t>(uic.AssetHandle) != 0) {
+                        AssetManager::TrackReferencedAsset(uic.AssetHandle, PathFromUtf8(uic.AssetPath));
+                    }
+                }
+            } else if (static_cast<uint64_t>(uic.AssetHandle) != 0) {
+                AssetManager::TrackReferencedAsset(uic.AssetHandle, PathFromUtf8(uic.AssetPath));
+            }
+        }
 
         // An unresolved identity stays unresolved; names cannot recover it.
         auto meshView = m_Scene->GetRegistry().view<MeshInstance3D>();

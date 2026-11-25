@@ -464,7 +464,7 @@ namespace Axle::UIIcons {
             DrawAudioIcon(dl, pos, size);
         } else if (k.find("vfx") != std::string::npos || k == ".axlevfx") {
             DrawVFXIcon(dl, pos, size);
-        } else if (k.find("ui") != std::string::npos || k == ".axleui") {
+        } else if (k.find("ui") != std::string::npos) {
             DrawUIIcon(dl, pos, size);
         } else if (k.find("anim") != std::string::npos || k == ".axleanim") {
             DrawAnimatorIcon(dl, pos, size);

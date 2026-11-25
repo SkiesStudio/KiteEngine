@@ -17,6 +17,8 @@ namespace Axle {
         float     Rotation = 0.0f;                // Orientation in degrees around Pivot
         glm::vec2 Scale{ 1.0f, 1.0f };            // Local scale factor
 
+        bool operator==(const RectTransform&) const = default;
+
         // Geometric evaluation
         UIRect ComputeRect(const UIRect& parentRect) const;
         glm::vec2 GetPivotScreenPos(const UIRect& parentRect) const;

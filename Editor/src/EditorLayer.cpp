@@ -3856,7 +3856,7 @@ void EditorLayer::OnImGuiRender() {
         m_VFXEditorPanel.OnImGuiRender(&m_ShowVFXEditor);
     }
 
-    // 10c. UI Canvas Designer Panel (Phase 34 Step 7.5 - Dedicated Visual .axleui Designer)
+    // 10c. UI Canvas Designer Panel (Dedicated Visual .axleasset Canvas Studio)
     if (m_ShowUICanvasDesigner) {
         m_UICanvasDesignerPanel.OnImGuiRender(&m_ShowUICanvasDesigner);
     }

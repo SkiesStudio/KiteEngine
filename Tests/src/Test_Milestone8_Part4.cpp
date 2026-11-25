@@ -774,12 +774,12 @@ bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine() {
 }
 
 // =============================================================================
-// TEST STEP 89: Phase 34 Step 4 - Declarative .axleui UIParser & Hot-Reloading
+// TEST STEP 89: Phase 34 Step 4 - Declarative Canvas .axleasset UIParser & Hot-Reloading
 // (Lexer, AST Hierarchy, Properties, Reactive Bindings, Real-Time File Watcher)
 // =============================================================================
 bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
     std::cout << "\n========================================================" << std::endl;
-    std::cout << " [STEP 89 TEST] DECLARATIVE .axleui UIPARSER & HOT-RELOAD" << std::endl;
+    std::cout << " [STEP 89 TEST] DECLARATIVE .axleasset UIPARSER & RELOAD" << std::endl;
     std::cout << " (Lexer, Hierarchical AST, Bindings, Real-Time Watcher) " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
@@ -951,7 +951,7 @@ bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
     // [89.4] File Loading & Real-Time Hot-Reloading Watcher
     std::cout << "\n[89.4] Testing File Loading & Real-Time Hot-Reloading..." << std::endl;
     std::filesystem::create_directories("test_output");
-    std::string testFilePath = "test_output/HotReloadTest.axleui";
+    std::string testFilePath = "test_output/HotReloadTest.axleasset";
 
     // Write Version 1
     {
@@ -1216,7 +1216,7 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
     auto scene = std::make_shared<Scene>();
     auto entity = scene->CreateEntity("VehicleHUD_Entity");
 
-    auto& uic = entity.AddComponent<UICanvasComponent>("assets/ui/RacingHUD.axleui");
+    auto& uic = entity.AddComponent<UICanvasComponent>("assets/ui/RacingHUD.axleasset");
     uic.SortOrder = 7;
     uic.Visible = true;
 
@@ -1227,7 +1227,7 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
     SceneSerializer serializer(scene.get());
     std::string yamlData = serializer.SerializeToString();
     assert(yamlData.find("UICanvasComponent:") != std::string::npos);
-    assert(yamlData.find("AssetPath: assets/ui/RacingHUD.axleui") != std::string::npos);
+    assert(yamlData.find("AssetPath: assets/ui/RacingHUD.axleasset") != std::string::npos);
     assert(yamlData.find("SortOrder: 7") != std::string::npos);
 
     // Deserialize into fresh scene
@@ -1241,7 +1241,7 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
         const auto& tag = canvasView.get<TagComponent>(ent);
         if (tag.Tag == "VehicleHUD_Entity") {
             const auto& comp = canvasView.get<UICanvasComponent>(ent);
-            assert(comp.AssetPath == "assets/ui/RacingHUD.axleui");
+            assert(comp.AssetPath == "assets/ui/RacingHUD.axleasset");
             assert(comp.SortOrder == 7);
             assert(comp.Visible == true);
             foundLoadedCanvas = true;
@@ -1269,19 +1269,16 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
 
     using namespace Axle;
 
-    // [91.1] Loading & Parsing Declarative RacingHUD.axleui and PauseMenu.axleui
-    std::cout << "[91.1] Loading and Parsing Declarative .axleui Documents..." << std::endl;
-    std::string hudPath = "assets/ui/RacingHUD.axleui";
-    if (!std::filesystem::exists(hudPath)) hudPath = "assets/ui/RacingHUD.axleui";
-
-    std::string pausePath = "assets/ui/PauseMenu.axleui";
-    if (!std::filesystem::exists(pausePath)) pausePath = "assets/ui/PauseMenu.axleui";
+    // [91.1] Loading & Parsing Declarative RacingHUD.axleasset and PauseMenu.axleasset
+    std::cout << "[91.1] Loading and Parsing Declarative Canvas .axleasset Documents..." << std::endl;
+    std::string hudPath = "assets/ui/RacingHUD.axleasset";
+    std::string pausePath = "assets/ui/PauseMenu.axleasset";
 
     UIDocument hudDoc;
     std::string hudErr;
     bool hudParsed = UIParser::ParseFile(hudPath, hudDoc, &hudErr);
     if (!hudParsed) {
-        std::cerr << "FAIL: Failed to parse RacingHUD.axleui! Error: " << hudErr << std::endl;
+        std::cerr << "FAIL: Failed to parse RacingHUD.axleasset! Error: " << hudErr << std::endl;
         return false;
     }
 
@@ -1289,14 +1286,14 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
     std::string pauseErr;
     bool pauseParsed = UIParser::ParseFile(pausePath, pauseDoc, &pauseErr);
     if (!pauseParsed) {
-        std::cerr << "FAIL: Failed to parse PauseMenu.axleui! Error: " << pauseErr << std::endl;
+        std::cerr << "FAIL: Failed to parse PauseMenu.axleasset! Error: " << pauseErr << std::endl;
         return false;
     }
 
     assert(hudDoc.GetNodeCount() >= 10);
     assert(pauseDoc.GetNodeCount() >= 5);
-    std::cout << "  -> RacingHUD.axleui parsed successfully (" << hudDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
-    std::cout << "  -> PauseMenu.axleui parsed successfully (" << pauseDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
+    std::cout << "  -> RacingHUD.axleasset parsed successfully (" << hudDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
+    std::cout << "  -> PauseMenu.axleasset parsed successfully (" << pauseDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
 
     // [91.2] Live Vehicle Telemetry & Binding Evaluation
     std::cout << "\n[91.2] Testing Live Vehicle Telemetry & Binding Evaluation..." << std::endl;
@@ -1446,7 +1443,7 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
         bool Visible = true;
         void OnCreate() override {
             if (!HasComponent<UICanvasComponent>()) {
-                GetEntity().AddComponent<UICanvasComponent>("assets/ui/RacingHUD.axleui");
+                GetEntity().AddComponent<UICanvasComponent>("assets/ui/RacingHUD.axleasset");
             }
         }
         void OnUpdate(Timestep ts) override {
@@ -1745,10 +1742,10 @@ bool RunTest_Step92_Phase34_Step7_RectTransform() {
         std::cout << "  -> Local scale and rotation around pivot corner transformations: PASS" << std::endl;
     }
 
-    // [92.6] Declarative .axleui Parsing with RectTransform & Canvas2D Draw
-    std::cout << "\n[92.6] Testing Declarative .axleui Parsing with RectTransform..." << std::endl;
+    // [92.6] Declarative Canvas .axleasset Parsing with RectTransform & Canvas2D Draw
+    std::cout << "\n[92.6] Testing Declarative Canvas .axleasset Parsing with RectTransform..." << std::endl;
     {
-        const char* axleuiSource = R"(
+        const char* canvasSource = R"(
             Canvas {
                 id: "rect_canvas"
                 referenceResolution: [1920, 1080]
@@ -1767,7 +1764,7 @@ bool RunTest_Step92_Phase34_Step7_RectTransform() {
         )";
 
         UIDocument doc;
-        bool parseOk = UIParser::ParseSource(axleuiSource, doc);
+        bool parseOk = UIParser::ParseSource(canvasSource, doc);
         assert(parseOk == true);
 
         auto* panel = doc.FindNodeByID("center_panel");
@@ -1792,7 +1789,7 @@ bool RunTest_Step92_Phase34_Step7_RectTransform() {
         assert(stats.DrawCalls == 0);
         assert(stats.QuadCount == 1);
 
-        std::cout << "  -> Declarative .axleui parsed RectTransform properties into AST: PASS" << std::endl;
+        std::cout << "  -> Declarative Canvas .axleasset parsed RectTransform properties into AST: PASS" << std::endl;
         std::cout << "  -> UpdateLayout evaluated exact center geometry and Canvas2D batch: PASS" << std::endl;
     }
 
@@ -2423,7 +2420,7 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
 
 // =============================================================================
 // TEST STEP 96: Phase 34 Step 7 - Bidirectional Document Synchronization
-// (AST Serialization to .axleui, Roundtrip Parsing, Dirty State & Scene Sync)
+// (AST Serialization to .axleasset, Roundtrip Parsing, Dirty State & Scene Sync)
 // =============================================================================
 bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
     std::cout << "\n========================================================" << std::endl;
@@ -2433,8 +2430,8 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 
     using namespace Axle;
 
-    // [96.1] Programmatic UIDocument Construction & Serialization to .axleui
-    std::cout << "[96.1] Testing UIDocument AST Serialization to .axleui syntax..." << std::endl;
+    // [96.1] Programmatic UIDocument Construction & Serialization to .axleasset
+    std::cout << "[96.1] Testing UIDocument AST Serialization to .axleasset syntax..." << std::endl;
     std::string serializedOutput;
     {
         auto doc = std::make_unique<UIDocument>();
@@ -2511,7 +2508,7 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         assert(serializedOutput.find("ProgressBar {") != std::string::npos);
         assert(serializedOutput.find("RadialGauge {") != std::string::npos);
 
-        std::cout << "  -> Structured .axleui serialization with nested scoping: PASS" << std::endl;
+        std::cout << "  -> Structured .axleasset serialization with nested scoping: PASS" << std::endl;
         std::cout << "  -> RectTransform layout attributes & styling preservation: PASS" << std::endl;
     }
 
@@ -2583,7 +2580,7 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
     // [96.3] Document Dirty State Tracking & File I/O
     std::cout << "\n[96.3] Testing Dirty State Tracking & SaveToFile / LoadFromFile..." << std::endl;
     {
-        std::filesystem::path tempFilePath = std::filesystem::current_path() / "build" / "test_sync_doc.axleui";
+        std::filesystem::path tempFilePath = std::filesystem::current_path() / "build" / "test_sync_doc.axleasset";
         if (!std::filesystem::exists(tempFilePath.parent_path())) {
             std::filesystem::create_directories(tempFilePath.parent_path());
         }
@@ -2642,19 +2639,19 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         std::cout << "  -> Interactive visual canvas modification triggers document dirty sync: PASS" << std::endl;
     }
 
-    // [96.5] End-to-End Scene (.axlescene) & UI (.axleui) Synchronization
+    // [96.5] End-to-End Scene (.axlescene) & UI (.axleasset) Synchronization
     std::cout << "\n[96.5] Testing End-to-End Scene & UI Document Co-Serialization..." << std::endl;
     {
         const auto assetRoot = Axle::FileSystem::GetAssetDirectory();
         std::filesystem::create_directories(assetRoot);
         std::filesystem::path scenePath = assetRoot / "test_sync_scene.axlescene";
-        std::filesystem::path uiDocPath = assetRoot / "test_scene_ui.axleui";
+        std::filesystem::path uiDocPath = assetRoot / "test_scene_ui.axleasset";
 
         // 1. Create Scene with UICanvasComponent
         auto scene = std::make_shared<Scene>();
         Entity canvasEntity = scene->CreateEntity("HUD_Canvas");
         auto& uic = canvasEntity.AddComponent<UICanvasComponent>();
-        uic.AssetPath = "test_scene_ui.axleui";
+        uic.AssetPath = "test_scene_ui.axleasset";
         uic.SortOrder = 5;
         uic.Visible = true;
         uic.Document = std::make_shared<UIDocument>();
@@ -2704,8 +2701,8 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         std::filesystem::remove(scenePath);
         std::filesystem::remove(uiDocPath);
 
-        std::cout << "  -> SceneSerializer auto-synchronizes and serializes .axleui document: PASS" << std::endl;
-        std::cout << "  -> SceneSerializer deserialization restores UICanvasComponent and parses .axleui: PASS" << std::endl;
+        std::cout << "  -> SceneSerializer auto-synchronizes and serializes .axleasset document: PASS" << std::endl;
+        std::cout << "  -> SceneSerializer deserialization restores UICanvasComponent and parses .axleasset: PASS" << std::endl;
         std::cout << "  -> Zero desynchronization between scene hierarchy and UI document AST: PASS" << std::endl;
     }
 
@@ -2864,7 +2861,7 @@ bool RunTest_Step97_Phase34_Step8_ScopedMVVMDataSourceAndInspectorUX() {
         Entity car = scene->CreateEntity("Car");
         Entity canvas = scene->CreateEntity("HUDCanvas");
 
-        auto& uic = canvas.AddComponent<UICanvasComponent>("assets/ui/TestHUD.axleui");
+        auto& uic = canvas.AddComponent<UICanvasComponent>("assets/ui/TestHUD.axleasset");
         uic.DataSourceEntityID = car.GetUUID();
 
         std::string scenePath = "temp_step97_test.axlescene";

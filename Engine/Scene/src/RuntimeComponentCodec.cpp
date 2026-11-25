@@ -170,8 +170,44 @@ namespace Axle {
             }
         ));
 
-        // UI 2D
-        RegisterSimpleCodec<UICanvasComponent>(m_Codecs, "UICanvasComponent");
+        // UI 2D (deep per-scene isolated UIInstance + transitional UIDocument clone sharing immutable UIDocumentDef)
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<UICanvasComponent, void(*)(const ComponentCopyContext&)>>(
+            "UICanvasComponent",
+            [](const ComponentCopyContext& ctx) {
+                const auto& src = ctx.SrcRegistry.get<UICanvasComponent>(ctx.SrcEntity);
+                auto& dst = ctx.DstRegistry.emplace_or_replace<UICanvasComponent>(ctx.DstEntity);
+                dst.AssetHandle = src.AssetHandle;
+                dst.AssetPath = src.AssetPath;
+                dst.DataSourceEntityID = src.DataSourceEntityID;
+                if (static_cast<u64>(dst.DataSourceEntityID) != 0) {
+                    const auto it = ctx.UUIDMap.find(dst.DataSourceEntityID);
+                    if (it != ctx.UUIDMap.end() &&
+                        ctx.DstRegistry.valid(it->second) &&
+                        ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+                        dst.DataSourceEntityID = ctx.DstRegistry.get<IDComponent>(it->second).ID;
+                    }
+                }
+                dst.SortOrder = src.SortOrder;
+                dst.Visible = src.Visible;
+                dst.RenderTargetId = src.RenderTargetId;
+                dst.Definition = src.Definition;
+                if (src.Instance) {
+                    dst.Instance = src.Instance->Clone();
+                } else if (dst.Definition) {
+                    dst.Instance = std::make_shared<UIInstance>(dst.Definition);
+                }
+                if (src.Document) {
+                    dst.Document = src.Document->CloneIsolated();
+                    if (!dst.Definition) {
+                        dst.Definition = std::make_shared<const UIDocumentDef>(src.Document->ToDefinition());
+                        if (!dst.Instance) {
+                            dst.Instance = std::make_shared<UIInstance>(dst.Definition);
+                            dst.Instance->SetDefaultFont(src.Document->GetDefaultFont());
+                        }
+                    }
+                }
+            }
+        ));
 
         // Passive Extension Storage (unknown/plugin sections preserved across duplication & copy)
 

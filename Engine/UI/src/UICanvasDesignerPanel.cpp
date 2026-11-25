@@ -156,7 +156,7 @@ namespace Axle {
         std::filesystem::path fullPath = path.empty() ? m_FilePath : path;
         if (fullPath.empty()) {
             const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-            const auto selected = FileDialogs::SaveFile("UI Canvas (*.axleui)\0*.axleui\0All Files (*.*)\0*.*\0", root.c_str(), "axleui");
+            const auto selected = FileDialogs::SaveFile("UI Canvas (*.axleasset)\0*.axleasset\0All Files (*.*)\0*.*\0", root.c_str(), "axleasset");
             if (selected.empty()) return false;
             fullPath = PathFromUtf8(selected);
         }
@@ -200,7 +200,7 @@ namespace Axle {
         } else {
             m_HasParseError = true;
             m_ErrorMessage = err;
-            m_StatusMessage = "Syntax Error in .axleui source";
+            m_StatusMessage = "Syntax Error in Canvas .axleasset source";
         }
     }
 
@@ -426,7 +426,7 @@ namespace Axle {
                     ImGui::Separator();
                 }
 
-                ImGui::Text(AXLE_ICON_FILE_CODE " .axleui Declarative Source:");
+                ImGui::Text(AXLE_ICON_FILE_CODE " Canvas (.axleasset) Source:");
                 ImGui::Separator();
 
                 ImVec2 editSize(ImGui::GetContentRegionAvail().x, std::max(120.0f, ImGui::GetContentRegionAvail().y - 36.0f));

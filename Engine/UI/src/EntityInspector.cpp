@@ -60,25 +60,24 @@ namespace Axle {
 
 
 
-    static std::vector<std::string> DiscoverAxleUIAssets() {
+    static std::vector<std::string> DiscoverCanvasAssets() {
         std::vector<std::string> result;
-        const std::vector<std::filesystem::path> searchDirs = {
-            FileSystem::GetAssetDirectory()
-        };
+        const auto assetRoot = FileSystem::GetAssetDirectory();
+        if (assetRoot.empty() || !std::filesystem::exists(assetRoot)) return result;
         std::unordered_set<std::string> seen;
-        for (const auto& dir : searchDirs) {
-            if (!std::filesystem::exists(dir)) continue;
-            try {
-                for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
-                    if (entry.is_regular_file() && (entry.path().extension() == ".axleui" || entry.path().extension() == ".axleasset")) {
-                        std::string rel = entry.path().lexically_normal().generic_string();
-                        if (seen.insert(rel).second) {
-                            result.push_back(rel);
-                        }
-                    }
+        try {
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(assetRoot)) {
+                if (!entry.is_regular_file() || entry.path().extension() != ".axleasset") continue;
+                if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path())) != AssetKind::Canvas) continue;
+                std::string rel;
+                if (!FileSystem::MakeAssetReference(entry.path(), rel)) {
+                    rel = PathToUtf8(entry.path().lexically_normal());
                 }
-            } catch (...) {}
-        }
+                if (seen.insert(rel).second) {
+                    result.push_back(std::move(rel));
+                }
+            }
+        } catch (...) {}
         std::sort(result.begin(), result.end());
         return result;
     }
@@ -2924,22 +2923,23 @@ namespace Axle {
             }
         }, /*canRemove=*/ true);
 
-        // UICanvasComponent (Phase 34 Step 7 & 8 - UI Canvas, Searchable Picker & Scoped MVVM Binding)
+        // UICanvasComponent (UI Canvas, Searchable .axleasset Picker & Scoped MVVM Binding)
         DrawComponent<UICanvasComponent>("UI Canvas Component", entity, [&](UICanvasComponent& uic) {
             // 1. Searchable Asset Path Picker
-            std::string previewText = uic.AssetPath.empty() ? "[ None (Select .axleui) ]" : uic.AssetPath;
+            std::string previewText = uic.AssetPath.empty() ? "[ None (Select Canvas .axleasset) ]" : uic.AssetPath;
             if (ImGui::BeginCombo("Asset Path", previewText.c_str())) {
                 static char filterBuf[64] = "";
                 ImGui::SetNextItemWidth(-1.0f);
-                ImGui::InputTextWithHint("##FilterAxleUI", "Search .axleui...", filterBuf, sizeof(filterBuf));
+                ImGui::InputTextWithHint("##FilterCanvasAsset", "Search Canvas .axleasset...", filterBuf, sizeof(filterBuf));
                 ImGui::Separator();
 
                 if (ImGui::Selectable("[ None / Clear ]", uic.AssetPath.empty())) {
                     uic.AssetPath = "";
+                    uic.AssetHandle = 0;
                     filterBuf[0] = '\0';
                 }
 
-                auto availableAssets = DiscoverAxleUIAssets();
+                auto availableAssets = DiscoverCanvasAssets();
                 for (const auto& assetPath : availableAssets) {
                     if (filterBuf[0] != '\0' && !ContainsIgnoreCase(assetPath, filterBuf)) {
                         continue;
@@ -2951,12 +2951,15 @@ namespace Axle {
                         if (!uic.Document) {
                             uic.Document = std::make_shared<UIDocument>();
                         }
-                        std::filesystem::path fullPath = assetPath;
-                        if (!std::filesystem::exists(fullPath)) {
-                            fullPath = FileSystem::GetAssetDirectory() / assetPath;
-                        }
-                        if (std::filesystem::exists(fullPath)) {
-                            uic.Document->LoadFromFile(fullPath.string());
+                        std::filesystem::path fullPath = FileSystem::ResolveAssetPath(PathFromUtf8(assetPath));
+                        if (FileSystem::Exists(fullPath) && uic.Document->LoadFromFile(PathToUtf8(fullPath))) {
+                            const auto def = std::make_shared<const UIDocumentDef>(uic.Document->ToDefinition());
+                            uic.Definition = def;
+                            uic.Instance = std::make_shared<UIInstance>(def);
+                            uic.Instance->SetDefaultFont(uic.Document->GetDefaultFont());
+                            uint64_t id = def->FileIdentityUUID;
+                            if (id == 0) id = static_cast<uint64_t>(AssetManager::GetAssetUUID(fullPath));
+                            uic.AssetHandle = UUID(id);
                         }
                     }
                     if (isSelected) {
@@ -2966,17 +2969,26 @@ namespace Axle {
                 ImGui::EndCombo();
             }
 
-            // Drag-drop .axleui item into AssetPath
+            // Drag-drop Canvas .axleasset item into AssetPath
             if (ImGui::BeginDragDropTarget()) {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
                     const char* pathStr = static_cast<const char*>(payload->Data);
-                    std::filesystem::path p(pathStr);
-                    if (p.extension() == ".axleui" || p.extension() == ".axleasset") {
-                        uic.AssetPath = p.generic_string();
+                    std::filesystem::path p = PathFromUtf8(pathStr);
+                    if (p.extension() == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(p)) == AssetKind::Canvas) {
+                        std::string rel;
+                        uic.AssetPath = FileSystem::MakeAssetReference(p, rel) ? rel : PathToUtf8(p);
                         if (!uic.Document) {
                             uic.Document = std::make_shared<UIDocument>();
                         }
-                        uic.Document->LoadFromFile(p.string());
+                        if (uic.Document->LoadFromFile(PathToUtf8(p))) {
+                            const auto def = std::make_shared<const UIDocumentDef>(uic.Document->ToDefinition());
+                            uic.Definition = def;
+                            uic.Instance = std::make_shared<UIInstance>(def);
+                            uic.Instance->SetDefaultFont(uic.Document->GetDefaultFont());
+                            uint64_t id = def->FileIdentityUUID;
+                            if (id == 0) id = static_cast<uint64_t>(AssetManager::GetAssetUUID(p));
+                            uic.AssetHandle = UUID(id);
+                        }
                     }
                 }
                 ImGui::EndDragDropTarget();
@@ -3067,32 +3079,37 @@ namespace Axle {
                 }
 
                 ImGui::Spacing();
-                if (ImGui::Button("Save .axleui Document")) {
+                if (ImGui::Button("Save Canvas .axleasset")) {
                     std::string savePath = uic.AssetPath;
                     if (savePath.empty()) {
-                        savePath = "assets/ui/" + entity.GetName() + ".axleui";
+                        savePath = "ui/" + entity.GetName() + ".axleasset";
                         uic.AssetPath = savePath;
                     }
-                    std::filesystem::path fullPath = savePath;
-                    if (!std::filesystem::exists(fullPath)) {
-                        fullPath = FileSystem::GetAssetDirectory() / savePath;
-                    }
+                    std::filesystem::path fullPath = FileSystem::ResolveAssetPath(PathFromUtf8(savePath));
                     if (fullPath.has_parent_path() && !std::filesystem::exists(fullPath.parent_path())) {
                         std::filesystem::create_directories(fullPath.parent_path());
                     }
-                    uic.Document->SaveToFile(fullPath.string());
-                    AXLE_INFO("Saved UI Document '{0}'", fullPath.string());
+                    if (uic.Document->SaveToFile(PathToUtf8(fullPath))) {
+                        const auto def = std::make_shared<const UIDocumentDef>(uic.Document->ToDefinition());
+                        uic.Definition = def;
+                        uic.Instance = std::make_shared<UIInstance>(def);
+                        uic.Instance->SetDefaultFont(uic.Document->GetDefaultFont());
+                        uint64_t id = uic.Document->GetFileIdentityUUID();
+                        if (id == 0) id = static_cast<uint64_t>(AssetManager::GetAssetUUID(fullPath));
+                        uic.AssetHandle = UUID(id);
+                    }
+                    AXLE_INFO("Saved UI Canvas asset '{0}'", PathToUtf8(fullPath));
                 }
 
                 ImGui::SameLine();
                 if (ImGui::Button("Reload from Disk")) {
-                    std::filesystem::path fullPath = uic.AssetPath;
-                    if (!std::filesystem::exists(fullPath)) {
-                        fullPath = FileSystem::GetAssetDirectory() / uic.AssetPath;
-                    }
-                    if (std::filesystem::exists(fullPath)) {
-                        uic.Document->LoadFromFile(fullPath.string());
-                        AXLE_INFO("Reloaded UI Document '{0}'", fullPath.string());
+                    std::filesystem::path fullPath = FileSystem::ResolveAssetPath(PathFromUtf8(uic.AssetPath));
+                    if (FileSystem::Exists(fullPath) && uic.Document->LoadFromFile(PathToUtf8(fullPath))) {
+                        const auto def = std::make_shared<const UIDocumentDef>(uic.Document->ToDefinition());
+                        uic.Definition = def;
+                        uic.Instance = std::make_shared<UIInstance>(def);
+                        uic.Instance->SetDefaultFont(uic.Document->GetDefaultFont());
+                        AXLE_INFO("Reloaded UI Canvas asset '{0}'", PathToUtf8(fullPath));
                     }
                 }
             } else {
@@ -3394,7 +3411,7 @@ namespace Axle {
 
         // --- USER INTERFACE CATEGORY ---
         items.push_back({
-            "User Interface", "UICanvasComponent", "Hardware-accelerated 2D UI canvas with responsive layout & .axleui bindings",
+            "User Interface", "UICanvasComponent", "Hardware-accelerated 2D UI canvas with responsive layout & .axleasset bindings",
             entity.HasComponent<UICanvasComponent>(), true,
             [&]() {
                 auto& uic = entity.AddComponent<UICanvasComponent>();

@@ -108,9 +108,6 @@ namespace Axle {
         if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
             return { CBAssetKind::Audio, "Audio Clip", "AUD", IM_COL32(255, 95, 160, 255) };
         }
-        if (ext == ".axleui") {
-            return { CBAssetKind::Document, "UI Canvas", "UI", IM_COL32(56, 189, 248, 255) };
-        }
         if (ext == ".axleasset") {
             auto dslKind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path()));
             switch (dslKind) {
@@ -595,14 +592,6 @@ namespace Axle {
             m_OnOpenHLSLStudioCallback(path);
             SetStatusNotification("Opened HLSL Shader Studio: " + PathToUtf8(path.filename()));
             return true;
-        }
-        if (ext == ".axleui") {
-            if (m_OnOpenUICanvasCallback) {
-                m_OnOpenUICanvasCallback(path);
-                SetStatusNotification("Opened UI Designer: " + PathToUtf8(path.filename()));
-                return true;
-            }
-            return false;
         }
         if (ext == ".axle_vfx" || ext == ".vfx") {
             if (m_OnOpenVFXCallback) {
@@ -1399,11 +1388,11 @@ namespace Axle {
                                 }
                             }
                             ImGui::Separator();
-                        } else if (ext == ".axleui" || ext == ".axle_vfx" || ext == ".vfx" || ext == ".axleasset") {
+                        } else if (ext == ".axle_vfx" || ext == ".vfx" || ext == ".axleasset") {
                             const auto assetKind = (ext == ".axleasset")
                                 ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path))
                                 : AssetKind::Unknown;
-                            if (ext == ".axleui" || assetKind == AssetKind::Canvas) {
+                            if (assetKind == AssetKind::Canvas) {
                                 if (ImGui::MenuItem("Open in UI Canvas Designer")) {
                                     if (m_OnOpenUICanvasCallback) {
                                         m_OnOpenUICanvasCallback(path);

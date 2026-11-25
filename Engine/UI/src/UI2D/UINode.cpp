@@ -1,37 +1,56 @@
 #include <Axle/UI/UINode.hpp>
 #include <algorithm>
-#include <sstream>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
 
 namespace Axle {
 
-    glm::vec4 UINode::ParseHexColor(std::string_view hexStr) {
-        if (hexStr.empty()) return glm::vec4(1.0f);
+    bool UINode::TryParseHexColor(std::string_view hexStr, glm::vec4& outColor) {
+        if (hexStr.empty()) return false;
         if (hexStr[0] == '#') hexStr.remove_prefix(1);
+        if (hexStr.length() != 3 && hexStr.length() != 6 && hexStr.length() != 8) return false;
 
         uint32_t val = 0;
-        std::stringstream ss;
-        ss << std::hex << hexStr;
-        ss >> val;
-
-        if (hexStr.length() == 6) { // #RRGGBB
-            float r = ((val >> 16) & 0xFF) / 255.0f;
-            float g = ((val >> 8) & 0xFF) / 255.0f;
-            float b = (val & 0xFF) / 255.0f;
-            return glm::vec4(r, g, b, 1.0f);
-        } else if (hexStr.length() == 8) { // #RRGGBBAA
-            float r = ((val >> 24) & 0xFF) / 255.0f;
-            float g = ((val >> 16) & 0xFF) / 255.0f;
-            float b = ((val >> 8) & 0xFF) / 255.0f;
-            float a = (val & 0xFF) / 255.0f;
-            return glm::vec4(r, g, b, a);
-        } else if (hexStr.length() == 3) { // #RGB
-            float r = ((val >> 8) & 0xF) / 15.0f;
-            float g = ((val >> 4) & 0xF) / 15.0f;
-            float b = (val & 0xF) / 15.0f;
-            return glm::vec4(r, g, b, 1.0f);
+        for (char c : hexStr) {
+            if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+            val <<= 4;
+            if (c >= '0' && c <= '9') val |= static_cast<uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') val |= static_cast<uint32_t>(c - 'a' + 10);
+            else val |= static_cast<uint32_t>(c - 'A' + 10);
         }
 
-        return glm::vec4(1.0f);
+        if (hexStr.length() == 6) {
+            outColor = {
+                ((val >> 16) & 0xFF) / 255.0f,
+                ((val >> 8) & 0xFF) / 255.0f,
+                (val & 0xFF) / 255.0f,
+                1.0f
+            };
+            return true;
+        }
+        if (hexStr.length() == 8) {
+            outColor = {
+                ((val >> 24) & 0xFF) / 255.0f,
+                ((val >> 16) & 0xFF) / 255.0f,
+                ((val >> 8) & 0xFF) / 255.0f,
+                (val & 0xFF) / 255.0f
+            };
+            return true;
+        }
+        outColor = {
+            ((val >> 8) & 0xF) / 15.0f,
+            ((val >> 4) & 0xF) / 15.0f,
+            (val & 0xF) / 15.0f,
+            1.0f
+        };
+        return true;
+    }
+
+    glm::vec4 UINode::ParseHexColor(std::string_view hexStr) {
+        glm::vec4 color(1.0f);
+        TryParseHexColor(hexStr, color);
+        return color;
     }
 
     std::string UINode::ToHexColor(const glm::vec4& color) {
@@ -73,78 +92,68 @@ namespace Axle {
             return;
         }
 
-        float Px = parentRect.X;
-        float Py = parentRect.Y;
-        float Pw = parentRect.Width;
-        float Ph = parentRect.Height;
+        float w = (DesiredSize.x > 0.0f) ? DesiredSize.x : Size.x;
+        float h = (DesiredSize.y > 0.0f) ? DesiredSize.y : Size.y;
 
-        float W = (DesiredSize.x > 0.0f) ? DesiredSize.x : Size.x;
-        float H = (DesiredSize.y > 0.0f) ? DesiredSize.y : Size.y;
-
-        float ML = Margin.x;
-        float MT = Margin.y;
-        float MR = Margin.z;
-        float MB = Margin.w;
-
-        float X = Px;
-        float Y = Py;
+        float x = parentRect.X + Position.x + Margin.x;
+        float y = parentRect.Y + Position.y + Margin.y;
 
         switch (Anchor) {
             case UIAnchor::TopLeft:
-                X = Px + ML + Position.x;
-                Y = Py + MT + Position.y;
+                x = parentRect.X + Position.x + Margin.x;
+                y = parentRect.Y + Position.y + Margin.y;
                 break;
             case UIAnchor::TopCenter:
-                X = Px + 0.5f * (Pw - W) + Position.x;
-                Y = Py + MT + Position.y;
+                x = parentRect.X + (parentRect.Width - w) * 0.5f + Position.x;
+                y = parentRect.Y + Position.y + Margin.y;
                 break;
             case UIAnchor::TopRight:
-                X = Px + Pw - W - MR + Position.x;
-                Y = Py + MT + Position.y;
+                x = parentRect.X + parentRect.Width - w - Margin.z + Position.x;
+                y = parentRect.Y + Position.y + Margin.y;
                 break;
             case UIAnchor::CenterLeft:
-                X = Px + ML + Position.x;
-                Y = Py + 0.5f * (Ph - H) + Position.y;
+                x = parentRect.X + Position.x + Margin.x;
+                y = parentRect.Y + (parentRect.Height - h) * 0.5f + Position.y;
                 break;
             case UIAnchor::Center:
-                X = Px + 0.5f * (Pw - W) + Position.x;
-                Y = Py + 0.5f * (Ph - H) + Position.y;
+                x = parentRect.X + (parentRect.Width - w) * 0.5f + Position.x;
+                y = parentRect.Y + (parentRect.Height - h) * 0.5f + Position.y;
                 break;
             case UIAnchor::CenterRight:
-                X = Px + Pw - W - MR + Position.x;
-                Y = Py + 0.5f * (Ph - H) + Position.y;
+                x = parentRect.X + parentRect.Width - w - Margin.z + Position.x;
+                y = parentRect.Y + (parentRect.Height - h) * 0.5f + Position.y;
                 break;
             case UIAnchor::BottomLeft:
-                X = Px + ML + Position.x;
-                Y = Py + Ph - H - MB + Position.y;
+                x = parentRect.X + Position.x + Margin.x;
+                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
                 break;
             case UIAnchor::BottomCenter:
-                X = Px + 0.5f * (Pw - W) + Position.x;
-                Y = Py + Ph - H - MB + Position.y;
+                x = parentRect.X + (parentRect.Width - w) * 0.5f + Position.x;
+                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
                 break;
             case UIAnchor::BottomRight:
-                X = Px + Pw - W - MR + Position.x;
-                Y = Py + Ph - H - MB + Position.y;
+                x = parentRect.X + parentRect.Width - w - Margin.z + Position.x;
+                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
                 break;
             case UIAnchor::TopStretch:
-                X = Px + ML;
-                Y = Py + MT + Position.y;
-                W = Pw - (ML + MR);
+                x = parentRect.X + Margin.x;
+                y = parentRect.Y + Position.y + Margin.y;
+                w = std::max(0.0f, parentRect.Width - Margin.x - Margin.z);
                 break;
             case UIAnchor::BottomStretch:
-                X = Px + ML;
-                Y = Py + Ph - H - MB + Position.y;
-                W = Pw - (ML + MR);
+                x = parentRect.X + Margin.x;
+                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
+                w = std::max(0.0f, parentRect.Width - Margin.x - Margin.z);
                 break;
             case UIAnchor::StretchAll:
-                X = Px + ML;
-                Y = Py + MT;
-                W = Pw - (ML + MR);
-                H = Ph - (MT + MB);
+                x = parentRect.X + Margin.x;
+                y = parentRect.Y + Margin.y;
+                w = std::max(0.0f, parentRect.Width - Margin.x - Margin.z);
+                h = std::max(0.0f, parentRect.Height - Margin.y - Margin.w);
                 break;
         }
 
-        ComputedRect = UIRect{ X, Y, W, H };
+        ComputedRect = UIRect{ x, y, w, h };
 
         for (UINode* child : Children) {
             if (child && child->Visible) {
@@ -154,33 +163,24 @@ namespace Axle {
     }
 
     void UINode::SyncTransformFromLegacy() {
-        Transform.SetAnchorPreset(Anchor);
-        if (Anchor == UIAnchor::StretchAll) {
-            Transform.AnchorMin = { 0.0f, 0.0f };
-            Transform.AnchorMax = { 1.0f, 1.0f };
-            Transform.Pivot = { 0.5f, 0.5f };
-            Transform.SetOffsets({ Margin.x, Margin.y }, { -Margin.z, -Margin.w }, { 0.0f, 0.0f, 100.0f, 100.0f });
-        } else if (Anchor == UIAnchor::TopStretch) {
-            Transform.AnchorMin = { 0.0f, 0.0f };
-            Transform.AnchorMax = { 1.0f, 0.0f };
-            Transform.Pivot = { 0.5f, 0.0f };
-            Transform.SizeDelta = { -(Margin.x + Margin.z), Size.y };
-            Transform.AnchoredPosition = { (Margin.x - Margin.z) * 0.5f, Margin.y + Position.y };
-        } else if (Anchor == UIAnchor::BottomStretch) {
-            Transform.AnchorMin = { 0.0f, 1.0f };
-            Transform.AnchorMax = { 1.0f, 1.0f };
-            Transform.Pivot = { 0.5f, 1.0f };
-            Transform.SizeDelta = { -(Margin.x + Margin.z), Size.y };
-            Transform.AnchoredPosition = { (Margin.x - Margin.z) * 0.5f, -(Margin.w - Position.y) };
-        } else {
-            Transform.SizeDelta = (DesiredSize.x > 0.0f || DesiredSize.y > 0.0f) ? DesiredSize : Size;
+        Transform.SetAnchorPreset(Anchor, false);
+        Transform.AnchoredPosition = Position;
+        Transform.SizeDelta = Size;
+        if (Anchor == UIAnchor::TopLeft) {
+            Transform.AnchoredPosition = Position + glm::vec2(Margin.x, Margin.y);
+            Transform.Pivot = { 0.0f, 0.0f };
+        } else if (Anchor == UIAnchor::Center) {
             Transform.AnchoredPosition = Position;
+            Transform.Pivot = { 0.5f, 0.5f };
+        } else if (Anchor == UIAnchor::StretchAll) {
+            Transform.AnchoredPosition = { 0.0f, 0.0f };
+            Transform.SizeDelta = { -(Margin.x + Margin.z), -(Margin.y + Margin.w) };
         }
     }
 
     void UINode::SyncLegacyFromTransform() {
-        Size = Transform.SizeDelta;
         Position = Transform.AnchoredPosition;
+        Size = Transform.SizeDelta;
     }
 
     void UINode::SetUseRectTransform(bool enable) {
@@ -193,7 +193,7 @@ namespace Axle {
     }
 
     bool UINode::SetProperty(std::string_view propName, std::string_view strVal) {
-        if (propName == "id") {
+        if (propName == "id" || propName == "name") {
             ID = std::string(strVal);
             return true;
         }
@@ -219,13 +219,19 @@ namespace Axle {
 
     bool UINode::SetPropertyBool(std::string_view propName, bool val) {
         if (propName == "visible") { Visible = val; return true; }
+        if (propName == "enabled") { Enabled = val; return true; }
+        if (propName == "raycastTarget") { RaycastTarget = val; return true; }
+        if (propName == "clipChildren") { ClipChildren = val; return true; }
+        if (propName == "optional") { Optional = val; return true; }
         if (propName == "useRectTransform") { SetUseRectTransform(val); return true; }
         return false;
     }
 
     bool UINode::SetPropertyVec2(std::string_view propName, const glm::vec2& val) {
-        if (propName == "position") { Position = val; Transform.AnchoredPosition = val; return true; }
+        if (propName == "position" || propName == "pos") { Position = val; Transform.AnchoredPosition = val; return true; }
         if (propName == "size") { Size = val; Transform.SizeDelta = val; return true; }
+        if (propName == "minSize") { MinSize = val; return true; }
+        if (propName == "maxSize") { MaxSize = val; return true; }
         if (propName == "anchorMin") { Transform.AnchorMin = val; UseRectTransform = true; return true; }
         if (propName == "anchorMax") { Transform.AnchorMax = val; UseRectTransform = true; return true; }
         if (propName == "pivot") { Transform.Pivot = val; UseRectTransform = true; return true; }
@@ -242,6 +248,11 @@ namespace Axle {
     }
 
     // --- UICanvasNode ---
+    bool UICanvasNode::SetProperty(std::string_view propName, std::string_view strVal) {
+        if (propName == "scaleMode") return TryParseUICanvasScaleMode(strVal, ScaleMode);
+        return UINode::SetProperty(propName, strVal);
+    }
+
     bool UICanvasNode::SetPropertyVec2(std::string_view propName, const glm::vec2& val) {
         if (propName == "referenceResolution") { ReferenceResolution = val; return true; }
         return UINode::SetPropertyVec2(propName, val);
@@ -250,6 +261,7 @@ namespace Axle {
     bool UICanvasNode::SetPropertyFloat(std::string_view propName, float val) {
         if (propName == "referenceWidth") { ReferenceResolution.x = val; return true; }
         if (propName == "referenceHeight") { ReferenceResolution.y = val; return true; }
+        if (propName == "matchWidthOrHeight") { MatchWidthOrHeight = val; return true; }
         return UINode::SetPropertyFloat(propName, val);
     }
 
@@ -301,7 +313,6 @@ namespace Axle {
         if (AutoSize && defaultFont) {
             DesiredSize = defaultFont->MeasureText(Text, FontSize);
         } else if (AutoSize && !Text.empty()) {
-            // Responsive measurement heuristic for layout passes without loaded TTF atlas (e.g. ImGui viewport bridge)
             DesiredSize = glm::vec2(static_cast<float>(Text.length()) * FontSize * 0.58f, FontSize * 1.25f);
         } else {
             DesiredSize = Size;
@@ -313,6 +324,8 @@ namespace Axle {
 
     bool UITextNode::SetProperty(std::string_view propName, std::string_view strVal) {
         if (propName == "text") { Text = std::string(strVal); return true; }
+        if (propName == "font" || propName == "fontPath") { FontPath = std::string(strVal); return true; }
+        if (propName == "textAlign") { return TryParseUITextAlign(strVal, TextAlign); }
         if (propName == "color") { Color = ParseHexColor(strVal); return true; }
         return UINode::SetProperty(propName, strVal);
     }
@@ -320,6 +333,12 @@ namespace Axle {
     bool UITextNode::SetPropertyFloat(std::string_view propName, float val) {
         if (propName == "fontSize") { FontSize = val; return true; }
         return UINode::SetPropertyFloat(propName, val);
+    }
+
+    bool UITextNode::SetPropertyBool(std::string_view propName, bool val) {
+        if (propName == "autoSize") { AutoSize = val; return true; }
+        if (propName == "fontOptional") { Optional = val; return true; }
+        return UINode::SetPropertyBool(propName, val);
     }
 
     bool UITextNode::SetPropertyVec4(std::string_view propName, const glm::vec4& val) {
@@ -335,12 +354,12 @@ namespace Axle {
     // --- UIImageNode ---
     bool UIImageNode::SetProperty(std::string_view propName, std::string_view strVal) {
         if (propName == "texture" || propName == "source" || propName == "texturePath") { TexturePath = std::string(strVal); return true; }
-        if (propName == "tint" || propName == "tintColor") { TintColor = ParseHexColor(strVal); return true; }
+        if (propName == "tint" || propName == "tintColor" || propName == "color") { TintColor = ParseHexColor(strVal); return true; }
         return UINode::SetProperty(propName, strVal);
     }
 
     bool UIImageNode::SetPropertyVec4(std::string_view propName, const glm::vec4& val) {
-        if (propName == "tint" || propName == "tintColor") { TintColor = val; return true; }
+        if (propName == "tint" || propName == "tintColor" || propName == "color") { TintColor = val; return true; }
         return UINode::SetPropertyVec4(propName, val);
     }
 
@@ -353,7 +372,7 @@ namespace Axle {
 
     // --- UIProgressBarNode ---
     bool UIProgressBarNode::SetProperty(std::string_view propName, std::string_view strVal) {
-        if (propName == "fillColor") { FillColor = ParseHexColor(strVal); return true; }
+        if (propName == "fillColor" || propName == "color") { FillColor = ParseHexColor(strVal); return true; }
         if (propName == "backgroundColor") { BackgroundColor = ParseHexColor(strVal); return true; }
         return UINode::SetProperty(propName, strVal);
     }
@@ -365,7 +384,7 @@ namespace Axle {
     }
 
     bool UIProgressBarNode::SetPropertyVec4(std::string_view propName, const glm::vec4& val) {
-        if (propName == "fillColor") { FillColor = val; return true; }
+        if (propName == "fillColor" || propName == "color") { FillColor = val; return true; }
         if (propName == "backgroundColor") { BackgroundColor = val; return true; }
         return UINode::SetPropertyVec4(propName, val);
     }
@@ -374,7 +393,6 @@ namespace Axle {
         (void)defaultFont;
         if (!Visible) return;
 
-        // Background track
         canvas.DrawRect(ComputedRect, UIStyle{
             .BackgroundColor = BackgroundColor,
             .BorderColor = glm::vec4(0.0f),
@@ -382,7 +400,6 @@ namespace Axle {
             .BorderWidth = 0.0f
         });
 
-        // Foreground fill bar
         float fillW = ComputedRect.Width * std::clamp(Value, 0.0f, 1.0f);
         if (fillW > 0.0f) {
             UIRect fillRect{ ComputedRect.X, ComputedRect.Y, fillW, ComputedRect.Height };
@@ -499,10 +516,8 @@ namespace Axle {
     }
 
     void UIBoxContainerNode::OnArrange(const UIRect& parentRect) {
-        // Arrange self first
         UINode::OnArrange(parentRect);
 
-        // Stack children sequentially
         float currentX = ComputedRect.X + Padding.x;
         float currentY = ComputedRect.Y + Padding.y;
 
@@ -528,21 +543,56 @@ namespace Axle {
         return UINode::SetPropertyFloat(propName, val);
     }
 
+    // --- UIScrollViewNode ---
+    bool UIScrollViewNode::SetPropertyBool(std::string_view propName, bool val) {
+        if (propName == "horizontalScroll") { HorizontalScroll = val; return true; }
+        if (propName == "verticalScroll") { VerticalScroll = val; return true; }
+        if (propName == "showScrollbar") { ShowScrollbar = val; return true; }
+        return UIRectangleNode::SetPropertyBool(propName, val);
+    }
+
+    bool UIScrollViewNode::SetPropertyFloat(std::string_view propName, float val) {
+        if (propName == "scrollSensitivity") { ScrollSensitivity = val; return true; }
+        return UIRectangleNode::SetPropertyFloat(propName, val);
+    }
+
+    void UIScrollViewNode::OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) {
+        (void)defaultFont;
+        if (!Visible) return;
+        if (Style.BackgroundColor.a > 0.0f || Style.BorderWidth > 0.0f) {
+            canvas.DrawRect(ComputedRect, Style);
+        }
+    }
+
     // --- UIButtonNode ---
     bool UIButtonNode::SetProperty(std::string_view propName, std::string_view strVal) {
-        if (propName == "onClick" || propName == "action") { OnClickAction = std::string(strVal); return true; }
+        if (propName == "onClick" || propName == "onClickAction" || propName == "action") {
+            OnClickAction = std::string(strVal); return true;
+        }
         if (propName == "navUp") { NavUp = std::string(strVal); return true; }
         if (propName == "navDown") { NavDown = std::string(strVal); return true; }
         if (propName == "navLeft") { NavLeft = std::string(strVal); return true; }
         if (propName == "navRight") { NavRight = std::string(strVal); return true; }
+        if (propName == "normalColor" || propName == "color" || propName == "backgroundColor") {
+            NormalColor = ParseHexColor(strVal);
+            Style.BackgroundColor = NormalColor;
+            return true;
+        }
         if (propName == "hoverColor") { HoverColor = ParseHexColor(strVal); return true; }
         if (propName == "pressedColor") { PressedColor = ParseHexColor(strVal); return true; }
+        if (propName == "disabledColor") { DisabledColor = ParseHexColor(strVal); return true; }
         return UIRectangleNode::SetProperty(propName, strVal);
     }
 
     bool UIButtonNode::SetPropertyVec4(std::string_view propName, const glm::vec4& val) {
+        if (propName == "normalColor" || propName == "color" || propName == "backgroundColor") {
+            NormalColor = val;
+            Style.BackgroundColor = val;
+            return true;
+        }
         if (propName == "hoverColor") { HoverColor = val; return true; }
         if (propName == "pressedColor") { PressedColor = val; return true; }
+        if (propName == "disabledColor") { DisabledColor = val; return true; }
         return UIRectangleNode::SetPropertyVec4(propName, val);
     }
 
@@ -551,7 +601,9 @@ namespace Axle {
         if (!Visible) return;
 
         UIStyle currentStyle = Style;
-        if (IsPressed) {
+        if (!Enabled) {
+            currentStyle.BackgroundColor = DisabledColor;
+        } else if (IsPressed) {
             currentStyle.BackgroundColor = PressedColor;
         } else if (IsHovered || IsFocused) {
             currentStyle.BackgroundColor = HoverColor;

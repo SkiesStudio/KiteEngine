@@ -95,7 +95,7 @@ int Run(int argc, wchar_t** argv) {
         SceneSerializer serializer(scene.get()); CHECK(serializer.Serialize(root / "assets/scenes/Mover.axlescene"));
         CHECK(ValidatePluginAssetDocument(root / "assets/scenes/Mover.axlescene", error));
         auto ui = scene->CreateEntityWithUUID(UUID(500), "Unicode UI"); auto& canvas = ui.AddComponent<UICanvasComponent>();
-        canvas.AssetPath = "ui/" + PathToUtf8(std::filesystem::path(L"\u0110\u1ed3.axleui"));
+        canvas.AssetPath = "ui/" + PathToUtf8(std::filesystem::path(L"\u0110\u1ed3.axleasset"));
         canvas.Document = std::make_shared<UIDocument>();
         CHECK(UIParser::ParseSource("Canvas { Text { text: \"first\" } }", *canvas.Document, &error)); canvas.Document->SetDirty();
         const auto uiPath = SceneSerializer::CanvasDocumentPath(ui);

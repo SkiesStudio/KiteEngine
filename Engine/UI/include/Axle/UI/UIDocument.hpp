@@ -1,6 +1,7 @@
 #pragma once
 #include <Axle/UI/UINode.hpp>
 #include <Axle/UI/UIDataContext.hpp>
+#include <Axle/UI/UIDocumentDef.hpp>
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -8,22 +9,17 @@
 
 namespace Axle {
 
-    enum class UIBindingType : uint8_t {
-        Direct = 0,        // "{Vehicle.SpeedKmh}"
-        Interpolated,      // "FPS: {Engine.FPS}"
-        Ternary            // "{Vehicle.IsRedline ? #FF1E42FF : #00F5D4FF}"
-    };
-
     struct UIPropertyBinding {
         UINode*       TargetNode = nullptr;
         std::string   PropertyName;
         UIBindingType Type = UIBindingType::Direct;
         std::string   SourceKey;
-        std::string   TemplateText; // Used for Interpolated strings
-        std::string   TrueValue;    // Used for Ternary
-        std::string   FalseValue;   // Used for Ternary
+        std::vector<std::string> SourceKeys;
+        std::string   TemplateText;
+        std::string   TrueValue;
+        std::string   FalseValue;
+        std::string   DefaultValue;
 
-        // Cache for smart dirty-checking & delta evaluation
         UIDataValue   LastValue{};
         bool          HasEvaluated = false;
     };
@@ -39,6 +35,7 @@ namespace Axle {
         T* CreateNode(UINode* parent, Args&&... args) {
             auto node = std::make_unique<T>(std::forward<Args>(args)...);
             T* rawPtr = node.get();
+            rawPtr->UID = AllocateNodeUID();
             if (parent) {
                 rawPtr->Parent = parent;
                 parent->Children.push_back(rawPtr);
@@ -46,6 +43,7 @@ namespace Axle {
                 m_RootNode = rawPtr;
             }
             m_NodeArena.push_back(std::move(node));
+            m_UIDMap[rawPtr->UID] = rawPtr;
             m_IsDirty = true;
             m_LayoutDirty = true;
             return rawPtr;
@@ -54,21 +52,28 @@ namespace Axle {
         void Clear();
         void RebuildIDMap();
         UINode* FindNodeByID(const std::string& id) const;
+        UINode* FindNodeByUID(UINodeUID uid) const;
+
+        UIDocumentDef ToDefinition() const;
+        void LoadFromDefinition(const UIDocumentDef& def);
+        std::shared_ptr<UIDocument> CloneIsolated() const;
+        static std::shared_ptr<UIDocument> FromDefinition(const std::shared_ptr<const UIDocumentDef>& def);
+
+        uint64_t GetFileIdentityUUID() const noexcept { return m_FileIdentityUUID; }
+        void SetFileIdentityUUID(uint64_t uuid) noexcept { m_FileIdentityUUID = uuid; }
 
         void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
         void MarkLayoutDirty() { m_LayoutDirty = true; }
         bool IsLayoutDirty() const { return m_LayoutDirty; }
         void Render(Canvas2D& canvas);
 
-        // Binding & Interaction Hooks
         void AddBinding(const UIPropertyBinding& binding) { m_Bindings.push_back(binding); }
         const std::vector<UIPropertyBinding>& GetBindings() const { return m_Bindings; }
         void EvaluateBindings(const UIDataContext& context);
         bool ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context);
-        bool NavigateFocus(std::string_view direction); // "Up", "Down", "Left", "Right"
+        bool NavigateFocus(std::string_view direction);
         bool ActivateFocusedButton(const UIDataContext& context);
 
-        // File Management, Dirty State & Serialization
         void SetFilePath(const std::string& path);
         const std::string& GetFilePath() const { return m_FilePath; }
         bool CheckAndHotReload();
@@ -89,6 +94,7 @@ namespace Axle {
         size_t GetNodeCount() const { return m_NodeArena.size(); }
 
     private:
+        UINodeUID AllocateNodeUID();
         void MeasureRecursive(UINode* node);
         void ArrangeRecursive(UINode* node, const UIRect& parentRect);
         void RenderRecursive(UINode* node, Canvas2D& canvas);
@@ -97,9 +103,12 @@ namespace Axle {
         UINode* m_RootNode = nullptr;
         std::vector<std::unique_ptr<UINode>> m_NodeArena;
         std::unordered_map<std::string, UINode*> m_IDMap;
+        std::unordered_map<UINodeUID, UINode*> m_UIDMap;
         std::vector<UIPropertyBinding> m_Bindings;
         std::shared_ptr<UIFont> m_DefaultFont;
 
+        uint64_t m_NextNodeUID = 1;
+        uint64_t m_FileIdentityUUID = 0;
         std::string m_FilePath;
         std::filesystem::file_time_type m_LastWriteTime{};
         float m_ComputedDPIScale = 1.0f;

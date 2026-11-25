@@ -925,11 +925,11 @@ Mesh {
         assert(reloadedDoc.GetNodeCount() == 2);
         assert(reloadedDoc.FindNodeByID("background_rect") != nullptr);
 
-        // 6. Test transparent legacy .axleui redirection
+        // 6. Verify legacy .axleui extension is completely rejected (zero shims)
         std::filesystem::path legacyPath = tempDir / "TestMainMenuHUD.axleui";
+        assert(AssetManager::GetAssetType(legacyPath) == AssetType::None);
         UIDocument legacyDoc;
-        assert(UIParser::ParseFile(legacyPath.string(), legacyDoc, &err));
-        assert(legacyDoc.GetNodeCount() == 2);
+        assert(!UIParser::ParseFile(legacyPath.string(), legacyDoc, &err));
 
         std::filesystem::remove_all(tempDir);
     }

@@ -1221,6 +1221,15 @@ add_custom_command(TARGET AxleProjectScriptBoundaryTests POST_BUILD COMMAND "${C
 add_test(NAME ProjectScriptBoundaryTests COMMAND $<TARGET_FILE:AxleProjectScriptBoundaryTests> $<TARGET_FILE:AxleRuntimeScripts>)
 set_tests_properties(ProjectScriptBoundaryTests PROPERTIES LABELS "script;scene;cpu" TIMEOUT 120)
 
+add_executable(AxleCanvas2DDocumentUnitTests EXCLUDE_FROM_ALL src/Test_Canvas2DDocumentUnit.cpp)
+target_link_libraries(AxleCanvas2DDocumentUnitTests PRIVATE Axle::Core Axle::Asset Axle::Scene Axle::UI2D)
+if(MSVC)
+    target_compile_options(AxleCanvas2DDocumentUnitTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleCanvas2DDocumentUnitTests)
+add_test(NAME Canvas2DDocumentUnitTests COMMAND $<TARGET_FILE:AxleCanvas2DDocumentUnitTests>)
+set_tests_properties(Canvas2DDocumentUnitTests PROPERTIES LABELS "ui;scene;cpu" TIMEOUT 30)
+
 if(TARGET Axle::UI)
     add_executable(AxleCanvas2DAndUIBridgeTests EXCLUDE_FROM_ALL src/Test_Canvas2DAndUIBridgeUnit.cpp)
     target_link_libraries(AxleCanvas2DAndUIBridgeTests PRIVATE Axle::Core Axle::Scene Axle::UI2D Axle::UI)

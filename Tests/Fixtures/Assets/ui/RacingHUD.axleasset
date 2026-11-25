@@ -48,7 +48,8 @@ Canvas {
             Text {
                 id: "long_g_text"
                 text: "{LongitudinalG}"
-                fontSize: 0
+                fontSize: 12
+                visible: false
                 color: "#00000000"
             }
         }

@@ -60,7 +60,7 @@ static std::filesystem::path Fixture(const std::string& mode,bool cooked) {
     auto config=ParticleEmitterConfig::CreateNeutral();config.EmissionRate=0;config.LightingEnabled=false;config.SoftnessDistance=0;
     config.StartColor={0,1,0,1};config.StartSize=config.EndSize={0.45f,0.45f};
     particles.EmitterStacks.clear();particles.EmitterStacks.emplace_back("Authored emitter",config);particles.SyncPrimary();
-    scene.CreateEntity("Authored HUD").AddComponent<UICanvasComponent>().AssetPath="hud.ui";
+    scene.CreateEntity("Authored HUD").AddComponent<UICanvasComponent>().AssetPath="hud.axleasset";
     SceneSerializer serializer(&scene);
     const auto sceneText=serializer.SerializeToString();
     UIDocument document;
@@ -73,14 +73,14 @@ static std::filesystem::path Fixture(const std::string& mode,bool cooked) {
     const std::string project="Project:\n  SchemaVersion: 1\n  Name: Runtime fixture\n  StartScene: start.axlescene\n  AssetDirectory: assets\n  RHIBackend: Vulkan\n  Plugins:\n";
     if (cooked) {
         PackageWriter package;Require(package.Begin(root/"Data.axlepak"),"package begin");
-        for (const auto& entry : std::vector<std::pair<std::string,std::string>>{{"Project.axleproj",project},{"start.axlescene",sceneText},{"hud.ui",document.Serialize()},{"hud.tga",tga}})
+        for (const auto& entry : std::vector<std::pair<std::string,std::string>>{{"Project.axleproj",project},{"start.axlescene",sceneText},{"hud.axleasset",document.Serialize()},{"hud.tga",tga}})
             Require(package.AddData(entry.first,entry.second.data(),entry.second.size()),"package entry");
         Require(package.Finish(),"package finish");
         Require(!std::filesystem::exists(root/"Project.axleproj")&&!std::filesystem::exists(root/"assets"),"cooked fixture has no loose authored payload");
     } else {
         std::filesystem::create_directories(root/"assets");
         Write(root/"Project.axleproj",project);Write(root/"assets/start.axlescene",sceneText);
-        Write(root/"assets/hud.ui",document.Serialize());Write(root/"assets/hud.tga",tga);
+        Write(root/"assets/hud.axleasset",document.Serialize());Write(root/"assets/hud.tga",tga);
     }
     return root;
 }

@@ -181,7 +181,7 @@ namespace Axle::EditorTheme {
         if (k.find("prefab") != std::string::npos || k.find("assembly") != std::string::npos ||
             k == ".axleprefab" || k == ".axleasm")
             return CatPrefab;
-        if (k.find("ui") != std::string::npos || k.find("canvas") != std::string::npos || k == ".axleui")
+        if (k.find("ui") != std::string::npos || k.find("canvas") != std::string::npos)
             return CatUI;
         if (k.find("script") != std::string::npos || k.find("lua") != std::string::npos || k.find("code") != std::string::npos ||
             k == ".lua" || k == ".cpp" || k == ".hpp" || k == ".json")
