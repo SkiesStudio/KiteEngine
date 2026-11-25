@@ -1,4 +1,4 @@
-﻿#include "TestCommon.hpp"
+#include "TestCommon.hpp"
 
 // =============================================================================
 // TEST STEP 1: Core Static Reflection & Script Registry
@@ -129,38 +129,38 @@ bool RunTest_Step2_HierarchyTraversal() {
 }
 
 // =============================================================================
-// TEST STEP 3: NativeScriptComponent Inspector Binding & Live Memory Sync
+// TEST STEP 3: ScriptStackComponent Inspector Binding & Live Memory Sync
 // =============================================================================
 bool RunTest_Step3_FieldBuffersAndBinding() {
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 3 TEST] COMPONENT BINDING & MEMORY SYNC           " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    Axle::NativeScriptComponent nsc;
-    nsc.Bind("CarPlayerScript");
+    Axle::ScriptSlot slot;
+    slot.Bind("CarPlayerScript");
 
     std::cout << "[3.1] Checking Edit-Mode default field population..." << std::endl;
-    std::cout << "  -> ScriptName: " << nsc.ScriptName << std::endl;
-    std::cout << "  -> FloatFields count: " << nsc.FloatFields.size() << std::endl;
-    std::cout << "  -> ForwardTorque default: " << nsc.FloatFields["ForwardTorque"] << " N.m (Expected: 1500)" << std::endl;
-    std::cout << "  -> MaxSteerAngle default: " << nsc.FloatFields["MaxSteerAngle"] << " deg (Expected: 35)" << std::endl;
-    std::cout << "  -> EnableBoost default: " << (nsc.BoolFields["EnableBoost"] ? "true" : "false") << " (Expected: true)" << std::endl;
+    std::cout << "  -> ScriptName: " << slot.ScriptName << std::endl;
+    std::cout << "  -> FloatFields count: " << slot.FloatFields.size() << std::endl;
+    std::cout << "  -> ForwardTorque default: " << slot.FloatFields["ForwardTorque"] << " N.m (Expected: 1500)" << std::endl;
+    std::cout << "  -> MaxSteerAngle default: " << slot.FloatFields["MaxSteerAngle"] << " deg (Expected: 35)" << std::endl;
+    std::cout << "  -> EnableBoost default: " << (slot.BoolFields["EnableBoost"] ? "true" : "false") << " (Expected: true)" << std::endl;
 
-    if (nsc.FloatFields["ForwardTorque"] != 1500.0f || !nsc.BoolFields["EnableBoost"]) {
+    if (slot.FloatFields["ForwardTorque"] != 1500.0f || !slot.BoolFields["EnableBoost"]) {
         std::cerr << "FAIL: Default field values not bound correctly!" << std::endl;
         return false;
     }
 
     std::cout << "[3.2] Simulating Inspector UI value edit and live C++ instance sync..." << std::endl;
-    nsc.FloatFields["ForwardTorque"] = 8888.0f; // User edits slider in Inspector
-    nsc.Instance = nsc.InstantiateScript();
-    nsc.SyncFieldsToInstance();
+    slot.FloatFields["ForwardTorque"] = 8888.0f; // User edits slider in Inspector
+    slot.Runtime = Axle::ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
+    slot.SyncFieldsToInstance();
 
     const auto* meta = Axle::ScriptRegistry::GetMetadata("CarPlayerScript");
     float liveTorque = 0.0f;
     for (const auto& f : meta->Fields) {
         if (f.Name == "ForwardTorque") {
-            liveTorque = f.GetValue<float>(nsc.Instance);
+            liveTorque = f.GetValue<float>(slot.GetInstance());
             break;
         }
     }
@@ -172,7 +172,7 @@ bool RunTest_Step3_FieldBuffersAndBinding() {
     }
     std::cout << "  -> SUCCESS: Field value 8888.0f accurately propagated into C++ memory!" << std::endl;
 
-    nsc.DestroyScript(&nsc);
+    slot.DestroyInstance();
     std::cout << "  -> Cleaned up script instance safely." << std::endl;
 
     std::cout << ">>> STEP 3 PASSED: Field buffers & live sync verified! <<<\n" << std::endl;
@@ -192,8 +192,8 @@ bool RunTest_Step4_AssemblyRoundtrip() {
     auto turret = testScene->CreateEntity("Vehicle_Turret");
     turret.SetParent(rootCar);
 
-    auto& nsc = rootCar.AddComponent<Axle::NativeScriptComponent>("CarPlayerScript");
-    nsc.FloatFields["ForwardTorque"] = 4500.0f;
+    auto& stack = rootCar.AddComponent<Axle::ScriptStackComponent>("CarPlayerScript");
+    stack.PrimarySlot()->FloatFields["ForwardTorque"] = 4500.0f;
 
     std::filesystem::path tempPath = "temp_verify_vehicle.axle";
     std::cout << "[4.1] Exporting assembly hierarchy with script to '" << tempPath.string() << "'..." << std::endl;
@@ -213,14 +213,15 @@ bool RunTest_Step4_AssemblyRoundtrip() {
         return false;
     }
 
-    if (!spawnedCar.HasComponent<Axle::NativeScriptComponent>()) {
-        std::cerr << "FAIL: Spawned car is missing NativeScriptComponent!" << std::endl;
+    if (!spawnedCar.HasComponent<Axle::ScriptStackComponent>() ||
+        spawnedCar.GetComponent<Axle::ScriptStackComponent>().Empty()) {
+        std::cerr << "FAIL: Spawned car is missing ScriptStackComponent!" << std::endl;
         return false;
     }
 
-    auto& loadedNsc = spawnedCar.GetComponent<Axle::NativeScriptComponent>();
-    std::cout << "  -> Restored ScriptName: " << loadedNsc.ScriptName << " (Expected: CarPlayerScript)" << std::endl;
-    if (loadedNsc.ScriptName != "CarPlayerScript") {
+    auto& loadedStack = spawnedCar.GetComponent<Axle::ScriptStackComponent>();
+    std::cout << "  -> Restored ScriptName: " << loadedStack.PrimarySlot()->ScriptName << " (Expected: CarPlayerScript)" << std::endl;
+    if (loadedStack.PrimarySlot()->ScriptName != "CarPlayerScript") {
         std::cerr << "FAIL: ScriptName mismatch!" << std::endl;
         return false;
     }

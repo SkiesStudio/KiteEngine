@@ -192,10 +192,15 @@ void EditorLayer::OnAttach() {
     m_SerializerContext.ConeMesh = m_ConeMesh;
     m_SerializerContext.PlaneMesh = m_PlaneMesh;
     m_SerializerContext.ScriptBinder = [](Axle::Entity entity, const std::string& scriptName) {
-        if (!entity.HasComponent<Axle::NativeScriptComponent>()) {
-            entity.AddComponent<Axle::NativeScriptComponent>().Bind(scriptName);
+        if (!entity.HasComponent<Axle::ScriptStackComponent>()) {
+            entity.AddComponent<Axle::ScriptStackComponent>(scriptName);
         } else {
-            entity.GetComponent<Axle::NativeScriptComponent>().Bind(scriptName);
+            auto& stack = entity.GetComponent<Axle::ScriptStackComponent>();
+            if (auto* slot = stack.FindScript(scriptName)) {
+                slot->Bind(scriptName, false);
+            } else {
+                stack.AddScript(scriptName);
+            }
         }
     };
     m_SerializerContext.CustomEntitySerializer = nullptr;
@@ -1755,16 +1760,19 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
             Axle::Entity targetEntity = comp->GetDataSourceEntity(m_Scene.get(), canvasEntity);
 
             Axle::UIDataContext scopedCtx(&uiCtx);
-            if (targetEntity && targetEntity.HasComponent<Axle::NativeScriptComponent>()) {
-                auto& nsc = targetEntity.GetComponent<Axle::NativeScriptComponent>();
-                if (nsc.FloatFields.empty() && nsc.IntFields.empty() && !nsc.ScriptName.empty()) {
-                    nsc.Bind(nsc.ScriptName);
+            if (targetEntity && targetEntity.HasComponent<Axle::ScriptStackComponent>()) {
+                auto& stack = targetEntity.GetComponent<Axle::ScriptStackComponent>();
+                for (auto& slot : stack.Slots) {
+                    if (!slot.Enabled) continue;
+                    if (slot.FloatFields.empty() && slot.IntFields.empty() && !slot.ScriptName.empty()) {
+                        slot.Bind(slot.ScriptName, false);
+                    }
+                    slot.SyncFieldsFromInstance();
+                    for (const auto& [name, val] : slot.FloatFields) scopedCtx.SetFloat(name, val);
+                    for (const auto& [name, val] : slot.IntFields) scopedCtx.SetInt(name, val);
+                    for (const auto& [name, val] : slot.BoolFields) scopedCtx.SetBool(name, val);
+                    for (const auto& [name, val] : slot.StringFields) scopedCtx.SetString(name, val);
                 }
-                nsc.SyncFieldsFromInstance();
-                for (const auto& [name, val] : nsc.FloatFields) scopedCtx.SetFloat(name, val);
-                for (const auto& [name, val] : nsc.IntFields) scopedCtx.SetInt(name, val);
-                for (const auto& [name, val] : nsc.BoolFields) scopedCtx.SetBool(name, val);
-                for (const auto& [name, val] : nsc.StringFields) scopedCtx.SetString(name, val);
             }
 
             comp->Document->EvaluateBindings(scopedCtx);
@@ -3134,12 +3142,12 @@ void EditorLayer::OnImGuiRender() {
                     }
 
                     if (hitEntity) {
-                        if (!hitEntity.HasComponent<Axle::NativeScriptComponent>()) {
-                            hitEntity.AddComponent<Axle::NativeScriptComponent>();
+                        if (!hitEntity.HasComponent<Axle::ScriptStackComponent>()) {
+                            hitEntity.AddComponent<Axle::ScriptStackComponent>();
                         }
                         if (Axle::ScriptRegistry::BindByName(hitEntity, scriptName)) {
                             m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
-                            AXLE_INFO("Attached NativeScript '{0}' onto Entity '{1}'", scriptName, hitEntity.GetName());
+                            AXLE_INFO("Attached Script '{0}' onto Entity '{1}'", scriptName, hitEntity.GetName());
                         }
                     }
                 }
@@ -4646,11 +4654,11 @@ void EditorLayer::VerifySimulationContract() {
     actor.GetComponent<Axle::TransformComponent>().Translation.y = 20.0f;
     actor.AddComponent<Axle::CollisionShape3D>();
     actor.AddComponent<Axle::RigidBody3D>().GravityFactor = 0.0f;
-    actor.AddComponent<Axle::NativeScriptComponent>().Bind<Probe>();
+    actor.AddComponent<Axle::ScriptStackComponent>().AddScript<Probe>();
     for (int rate : {30, 60, 144}) {
         OnScenePlay();
         auto runtimeActor = m_Scene->GetEntityByUUID(actor.GetUUID());
-        auto* instance = static_cast<Probe*>(runtimeActor.GetComponent<Axle::NativeScriptComponent>().Instance);
+        auto* instance = runtimeActor.GetComponent<Axle::ScriptStackComponent>().GetScript<Probe>();
         require(instance != nullptr);
         for (int frame = 0; frame < rate; ++frame) OnUpdate(1.0f / rate);
         const float x = runtimeActor.GetWorldTransform()[3].x;
@@ -4662,7 +4670,7 @@ void EditorLayer::VerifySimulationContract() {
         OnUpdate(0.0f);
         require(instance->Ticks == 61 && m_SceneState == SceneState::Pause);
         OnScenePlay(); // Resume must keep the same world and script instance.
-        require(m_Scene->GetEntityByUUID(actor.GetUUID()).GetComponent<Axle::NativeScriptComponent>().Instance == instance);
+        require(m_Scene->GetEntityByUUID(actor.GetUUID()).GetComponent<Axle::ScriptStackComponent>().GetScript<Probe>() == instance);
         m_SimulationSpeed = 0.0f;
         const auto framesBeforeZero = instance->Frames;
         OnUpdate(1.0f);

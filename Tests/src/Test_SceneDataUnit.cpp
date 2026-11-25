@@ -147,9 +147,9 @@ namespace {
         cs.ShapeType = Axle::CollisionShapeType::Box;
         cs.HalfExtent = glm::vec3(0.5f);
 
-        // Add NativeScriptComponent
-        auto& nsc = e.AddComponent<Axle::NativeScriptComponent>("TestScript");
-        nsc.FloatFields["Speed"] = 12.5f;
+        // Add ScriptStackComponent
+        auto& stack = e.AddComponent<Axle::ScriptStackComponent>("TestScript");
+        stack.PrimarySlot()->FloatFields["Speed"] = 12.5f;
 
         // Add VolumetricFogComponent
         auto& vfc = e.AddComponent<Axle::VolumetricFogComponent>();
@@ -182,12 +182,14 @@ namespace {
         TEST_ASSERT(copied.HasComponent<Axle::RigidBody3D>(), "Must have RigidBody3D");
         TEST_ASSERT(copied.GetComponent<Axle::RigidBody3D>().Mass == 10.0f, "Mass must match");
 
-        // Verify NativeScriptComponent
-        TEST_ASSERT(copied.HasComponent<Axle::NativeScriptComponent>(), "Must have NativeScriptComponent");
-        const auto& copiedNsc = copied.GetComponent<Axle::NativeScriptComponent>();
-        TEST_ASSERT(copiedNsc.ScriptName == "TestScript", "Script name must match");
-        TEST_ASSERT(copiedNsc.FloatFields.at("Speed") == 12.5f, "Script float field must match");
-        TEST_ASSERT(copiedNsc.Instance == nullptr, "Runtime instance must be null in copied scene");
+        // Verify ScriptStackComponent
+        TEST_ASSERT(copied.HasComponent<Axle::ScriptStackComponent>(), "Must have ScriptStackComponent");
+        const auto& copiedStack = copied.GetComponent<Axle::ScriptStackComponent>();
+        TEST_ASSERT(!copiedStack.Empty(), "ScriptStackComponent must have 1 slot");
+        const auto* copiedSlot = copiedStack.PrimarySlot();
+        TEST_ASSERT(copiedSlot->ScriptName == "TestScript", "Script name must match");
+        TEST_ASSERT(copiedSlot->FloatFields.at("Speed") == 12.5f, "Script float field must match");
+        TEST_ASSERT(copiedSlot->GetInstance() == nullptr, "Runtime instance must be null in copied scene");
 
         // Verify VolumetricFogComponent codec & serialization round trip
         TEST_ASSERT(copied.HasComponent<Axle::VolumetricFogComponent>(), "Must have VolumetricFogComponent");

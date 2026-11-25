@@ -486,7 +486,7 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
     carCol.HalfExtent = glm::vec3(0.9f, 0.4f, 2.1f);
     carCol.Friction = 0.2f;
 
-    carEntity.AddComponent<Axle::NativeScriptComponent>("RotatorScript");
+    carEntity.AddComponent<Axle::ScriptStackComponent>("RotatorScript");
 
     // Children of Car: 4 Wheels
     struct WheelDef {
@@ -533,11 +533,11 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
     camTc.Translation = glm::vec3(0.0f, 12.0f, -95.0f);
     camTc.Rotation = glm::quat(glm::vec3(glm::radians(-15.0f), 0.0f, 0.0f));
     camEntity.AddComponent<Axle::CameraComponent>(45.0f, 0.1f, 1000.0f, true);
-    camEntity.AddComponent<Axle::NativeScriptComponent>("ThirdPersonCamera");
+    camEntity.AddComponent<Axle::ScriptStackComponent>("ThirdPersonCamera");
 
     // Entity: Racing HUD
     auto hudEntity = scene->CreateEntity("RacingHUD");
-    hudEntity.AddComponent<Axle::NativeScriptComponent>("ThirdPersonController");
+    hudEntity.AddComponent<Axle::ScriptStackComponent>("ThirdPersonController");
 
     // Entity: Track Torch VFX
     auto torchEntity = scene->CreateEntity("TrackTorch_VFX");
@@ -631,8 +631,8 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
             foundCar = true;
             assert(ent.HasComponent<Axle::RigidBody3D>());
             assert(ent.GetComponent<Axle::RigidBody3D>().IsDynamic);
-            assert(ent.HasComponent<Axle::NativeScriptComponent>());
-            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "RotatorScript");
+            assert(ent.HasComponent<Axle::ScriptStackComponent>());
+            assert(ent.GetComponent<Axle::ScriptStackComponent>().FindScript("RotatorScript") != nullptr);
             std::cout << "  -> Verified Car Entity (clean decoupled)." << std::endl;
         }
         if (tag.rfind("Wheel_", 0) == 0) {
@@ -643,15 +643,15 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
             foundCamera = true;
             assert(ent.HasComponent<Axle::CameraComponent>());
             assert(ent.GetComponent<Axle::CameraComponent>().Primary);
-            assert(ent.HasComponent<Axle::NativeScriptComponent>());
-            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "ThirdPersonCamera");
+            assert(ent.HasComponent<Axle::ScriptStackComponent>());
+            assert(ent.GetComponent<Axle::ScriptStackComponent>().FindScript("ThirdPersonCamera") != nullptr);
             std::cout << "  -> Verified Main Camera with ThirdPersonCamera script." << std::endl;
         }
 
         if (tag == "RacingHUD") {
             foundHUD = true;
-            assert(ent.HasComponent<Axle::NativeScriptComponent>());
-            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "ThirdPersonController");
+            assert(ent.HasComponent<Axle::ScriptStackComponent>());
+            assert(ent.GetComponent<Axle::ScriptStackComponent>().FindScript("ThirdPersonController") != nullptr);
             std::cout << "  -> Verified RacingHUD entity." << std::endl;
         }
     }
@@ -1530,13 +1530,14 @@ bool RunTest_Step40_Phase30_Step5_ECSIntegrationAndThirdPersonGameplayController
 
         auto player = scene->CreateEntity("Player");
         auto& ccc = player.AddComponent<Axle::CharacterControllerComponent>();
-        auto& nsc = player.AddComponent<Axle::NativeScriptComponent>("ThirdPersonController");
-        assert(nsc.InstantiateScript != nullptr);
+        auto& stack = player.AddComponent<Axle::ScriptStackComponent>("ThirdPersonController");
+        auto& slot = *stack.PrimarySlot();
+        assert(slot.InstantiateScript != nullptr);
 
         // Instantiate script and test camera vector math
-        nsc.Instance = nsc.InstantiateScript();
-        nsc.Instance->SetEntity(player);
-        nsc.Instance->OnCreate();
+        slot.Runtime = Axle::ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
+        slot.GetInstance()->SetEntity(player);
+        slot.GetInstance()->OnCreate();
 
         // When camera is rotated 90 deg yaw:
         // Forward vector = camRot * (0, 0, -1) = (-1, 0, 0)
@@ -1551,9 +1552,8 @@ bool RunTest_Step40_Phase30_Step5_ECSIntegrationAndThirdPersonGameplayController
         assert(std::abs(camForward.z) < 0.01f);
         std::cout << "  -> Camera-Relative Forward Vector (at Yaw 90 deg): (" << camForward.x << ", " << camForward.y << ", " << camForward.z << ")" << std::endl;
 
-        nsc.Instance->OnDestroy();
-        delete nsc.Instance;
-        nsc.Instance = nullptr;
+        slot.GetInstance()->OnDestroy();
+        slot.DestroyInstance();
 
         std::cout << "  -> PASS: ThirdPersonController script instantiation and camera vector transformations verified." << std::endl;
     }
@@ -1569,14 +1569,15 @@ bool RunTest_Step40_Phase30_Step5_ECSIntegrationAndThirdPersonGameplayController
 
         auto camera = scene->CreateEntity("Main Camera");
         camera.AddComponent<Axle::CameraComponent>();
-        auto& nsc = camera.AddComponent<Axle::NativeScriptComponent>("ThirdPersonCamera");
-        assert(nsc.InstantiateScript != nullptr);
+        auto& stack = camera.AddComponent<Axle::ScriptStackComponent>("ThirdPersonCamera");
+        auto& slot = *stack.PrimarySlot();
+        assert(slot.InstantiateScript != nullptr);
 
-        nsc.Instance = nsc.InstantiateScript();
-        nsc.Instance->SetEntity(camera);
-        nsc.Instance->OnCreate();
+        slot.Runtime = Axle::ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
+        slot.GetInstance()->SetEntity(camera);
+        slot.GetInstance()->OnCreate();
 
-        auto* tpc = dynamic_cast<ThirdPersonCamera*>(nsc.Instance);
+        auto* tpc = dynamic_cast<ThirdPersonCamera*>(slot.GetInstance());
         assert(tpc != nullptr);
 
         tpc->TargetTag = "Player";
@@ -1586,10 +1587,10 @@ bool RunTest_Step40_Phase30_Step5_ECSIntegrationAndThirdPersonGameplayController
 
         // The migrated camera runs only in late presentation, once per frame.
         const auto initialCameraPosition = camera.GetComponent<Axle::TransformComponent>().Translation;
-        nsc.Instance->OnUpdate(Axle::Timestep(1.0f / 60.0f));
+        slot.GetInstance()->OnUpdate(Axle::Timestep(1.0f / 60.0f));
         assert(camera.GetComponent<Axle::TransformComponent>().Translation == initialCameraPosition);
         for (int i = 0; i < 60; ++i) {
-            nsc.Instance->OnLateUpdate(Axle::Timestep(1.0f / 60.0f));
+            slot.GetInstance()->OnLateUpdate(Axle::Timestep(1.0f / 60.0f));
         }
 
         auto camPos = camera.GetComponent<Axle::TransformComponent>().Translation;
@@ -1605,9 +1606,8 @@ bool RunTest_Step40_Phase30_Step5_ECSIntegrationAndThirdPersonGameplayController
         tpc->SetYawPitch(0.0f, -80.0f); // Below min -35
         assert(tpc->GetPitch() == -35.0f);
 
-        nsc.Instance->OnDestroy();
-        delete nsc.Instance;
-        nsc.Instance = nullptr;
+        slot.GetInstance()->OnDestroy();
+        slot.DestroyInstance();
 
         std::cout << "  -> PASS: Spring-arm orbit targeting (" << camPos.x << ", " << camPos.y << ", " << camPos.z << ") and pitch limits [-35, 75] proven." << std::endl;
     }
@@ -1783,10 +1783,10 @@ bool RunTest_Step41_Phase30_Step6_CharacterSandboxPlaygroundAndSceneIntegration(
     assert(player.HasComponent<Axle::SkeletalMeshComponent>());
     assert(player.HasComponent<Axle::AnimatorComponent>());
     assert(player.HasComponent<Axle::CharacterControllerComponent>());
-    assert(player.HasComponent<Axle::NativeScriptComponent>());
+    assert(player.HasComponent<Axle::ScriptStackComponent>());
 
     assert(camera.HasComponent<Axle::CameraComponent>());
-    assert(camera.HasComponent<Axle::NativeScriptComponent>());
+    assert(camera.HasComponent<Axle::ScriptStackComponent>());
     std::cout << "  -> PASS: CharacterSandbox.axlescene deserialized with 100% hierarchy integrity." << std::endl;
 
     // [41.2] Equipping Player with Procedural Humanoid Biped & Animation State Machine
@@ -1847,12 +1847,12 @@ bool RunTest_Step41_Phase30_Step6_CharacterSandboxPlaygroundAndSceneIntegration(
     auto& ccc = player.GetComponent<Axle::CharacterControllerComponent>();
     assert(ccc.RuntimeController != nullptr);
 
-    auto& playerNsc = player.GetComponent<Axle::NativeScriptComponent>();
-    auto* controllerScript = dynamic_cast<ThirdPersonController*>(playerNsc.Instance);
+    auto& playerStack = player.GetComponent<Axle::ScriptStackComponent>();
+    auto* controllerScript = playerStack.GetScript<ThirdPersonController>();
     assert(controllerScript != nullptr);
 
-    auto& cameraNsc = camera.GetComponent<Axle::NativeScriptComponent>();
-    auto* cameraScript = dynamic_cast<ThirdPersonCamera*>(cameraNsc.Instance);
+    auto& cameraStack = camera.GetComponent<Axle::ScriptStackComponent>();
+    auto* cameraScript = cameraStack.GetScript<ThirdPersonCamera>();
     assert(cameraScript != nullptr);
     std::cout << "  -> PASS: Runtime controller & scripts initialized successfully." << std::endl;
 

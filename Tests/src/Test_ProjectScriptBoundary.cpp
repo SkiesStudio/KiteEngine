@@ -42,11 +42,11 @@ bool Test_EmptyScriptProject() {
     // Attempting to instantiate an unselected/unregistered script on an entity
     auto scene = std::make_shared<Axle::Scene>();
     auto entity = scene->CreateEntity();
-    auto& nsc = entity.AddComponent<Axle::NativeScriptComponent>();
-    nsc.Bind("NonExistentScript");
+    auto& stack = entity.AddComponent<Axle::ScriptStackComponent>("NonExistentScript");
+    auto* slot = stack.PrimarySlot();
 
-    TEST_CHECK(nsc.Instance == nullptr, "Unregistered script must not instantiate");
-    TEST_CHECK(nsc.InstantiateScript == nullptr, "InstantiateScript must remain null");
+    TEST_CHECK(slot != nullptr && slot->GetInstance() == nullptr, "Unregistered script must not instantiate");
+    TEST_CHECK(slot->InstantiateScript == nullptr, "InstantiateScript must remain null");
 
     // Scene lifecycle must not crash on empty/unbound scripts
     scene->OnRuntimeStart();
@@ -80,11 +80,10 @@ bool Test_MissingPluginPreflightDiagnostic() {
     Axle::ScriptRegistry::Register<PluginConsumerScript>("PluginConsumerScript");
     TEST_CHECK(Axle::ScriptRegistry::Has("PluginConsumerScript"), "Script must be registered");
 
-    auto& nsc = entity.AddComponent<Axle::NativeScriptComponent>();
-    nsc.Bind("PluginConsumerScript");
+    auto& stack = entity.AddComponent<Axle::ScriptStackComponent>("PluginConsumerScript");
 
     scene->OnRuntimeStart();
-    auto* scriptInstance = static_cast<PluginConsumerScript*>(nsc.Instance);
+    auto* scriptInstance = stack.GetScript<PluginConsumerScript>();
     TEST_CHECK(scriptInstance != nullptr, "Script instance must be created on runtime start");
     TEST_CHECK(scriptInstance->PreflightError.empty(), "Valid preflight check succeeded");
 
@@ -117,14 +116,14 @@ bool Test_LiveComponentReferenceCleanup() {
     auto entity1 = scene->CreateEntity();
     auto entity2 = scene->CreateEntity();
 
-    entity1.AddComponent<Axle::NativeScriptComponent>().Bind("LifecycleScript");
-    entity2.AddComponent<Axle::NativeScriptComponent>().Bind("LifecycleScript");
+    entity1.AddComponent<Axle::ScriptStackComponent>("LifecycleScript");
+    entity2.AddComponent<Axle::ScriptStackComponent>("LifecycleScript");
 
     scene->OnRuntimeStart();
 
     // Verify instances are live
-    TEST_CHECK(entity1.GetComponent<Axle::NativeScriptComponent>().Instance != nullptr, "Entity 1 script must be active");
-    TEST_CHECK(entity2.GetComponent<Axle::NativeScriptComponent>().Instance != nullptr, "Entity 2 script must be active");
+    TEST_CHECK(entity1.GetComponent<Axle::ScriptStackComponent>().PrimarySlot()->GetInstance() != nullptr, "Entity 1 script must be active");
+    TEST_CHECK(entity2.GetComponent<Axle::ScriptStackComponent>().PrimarySlot()->GetInstance() != nullptr, "Entity 2 script must be active");
 
     // Stopping scene cleans up live component references
     scene->OnRuntimeStop();

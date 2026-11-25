@@ -42,7 +42,7 @@ void SimulationRegression() {
     hardware.IsViewportHoveredFn = [] { return false; };
     Input::SetInputContext(&hardware);
     Scene scene;
-    scene.CreateEntity().AddComponent<NativeScriptComponent>().Bind<ProbeScript>();
+    scene.CreateEntity().AddComponent<ScriptStackComponent>().AddScript<ProbeScript>();
     scene.OnRuntimeStart();
     SimulationDriver driver;
     observed = {};
@@ -238,11 +238,11 @@ void ComponentLifecycleRegression() {
     auto actor = scene.CreateEntity();
     actor.AddComponent<CollisionShape3D>();
     actor.AddComponent<RigidBody3D>();
-    actor.AddComponent<NativeScriptComponent>().Bind<LifecycleProbe>();
+    actor.AddComponent<ScriptStackComponent>().AddScript<LifecycleProbe>();
     scene.OnRuntimeStart(&physics);
     CHECK(physics.GetNumBodies() == 1);
     auto& commands = scene.GetCommandBuffer();
-    commands.Remove<NativeScriptComponent>(actor);
+    commands.Remove<ScriptStackComponent>(actor);
     commands.Execute(scene);
     CHECK(scriptDestroyed == 1);
     commands.Remove<RigidBody3D>(actor);

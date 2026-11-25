@@ -104,10 +104,15 @@ namespace Axle {
             ctx.PlaneMesh = PrimitiveMesh::CreatePlane();
             ctx.ScriptBinder = [](Entity entity, const std::string& scriptName) {
                 if (!scriptName.empty() && !ScriptRegistry::Has(scriptName)) throw std::runtime_error("Required project script is missing from this player: " + scriptName);
-                if (!entity.HasComponent<NativeScriptComponent>()) {
-                    entity.AddComponent<NativeScriptComponent>().Bind(scriptName);
+                if (!entity.HasComponent<ScriptStackComponent>()) {
+                    entity.AddComponent<ScriptStackComponent>(scriptName);
                 } else {
-                    entity.GetComponent<NativeScriptComponent>().Bind(scriptName);
+                    auto& stack = entity.GetComponent<ScriptStackComponent>();
+                    if (auto* slot = stack.FindScript(scriptName)) {
+                        slot->Bind(scriptName, false);
+                    } else {
+                        stack.AddScript(scriptName);
+                    }
                 }
             };
             serializer.SetContext(ctx);
@@ -301,16 +306,19 @@ namespace Axle {
 
             Axle::UIDataContext scopedCtx(&uiCtx);
             if (targetEntity) {
-                if (targetEntity.HasComponent<Axle::NativeScriptComponent>()) {
-                    auto& nsc = targetEntity.GetComponent<Axle::NativeScriptComponent>();
-                    if (nsc.FloatFields.empty() && nsc.IntFields.empty() && !nsc.ScriptName.empty()) {
-                        nsc.Bind(nsc.ScriptName);
+                if (targetEntity.HasComponent<Axle::ScriptStackComponent>()) {
+                    auto& stack = targetEntity.GetComponent<Axle::ScriptStackComponent>();
+                    for (auto& slot : stack.Slots) {
+                        if (!slot.Enabled) continue;
+                        if (slot.FloatFields.empty() && slot.IntFields.empty() && !slot.ScriptName.empty()) {
+                            slot.Bind(slot.ScriptName, false);
+                        }
+                        slot.SyncFieldsFromInstance();
+                        for (const auto& [name, val] : slot.FloatFields) scopedCtx.SetFloat(name, val);
+                        for (const auto& [name, val] : slot.IntFields) scopedCtx.SetInt(name, val);
+                        for (const auto& [name, val] : slot.BoolFields) scopedCtx.SetBool(name, val);
+                        for (const auto& [name, val] : slot.StringFields) scopedCtx.SetString(name, val);
                     }
-                    nsc.SyncFieldsFromInstance();
-                    for (const auto& [name, val] : nsc.FloatFields) scopedCtx.SetFloat(name, val);
-                    for (const auto& [name, val] : nsc.IntFields) scopedCtx.SetInt(name, val);
-                    for (const auto& [name, val] : nsc.BoolFields) scopedCtx.SetBool(name, val);
-                    for (const auto& [name, val] : nsc.StringFields) scopedCtx.SetString(name, val);
                 }
             }
 
@@ -387,11 +395,11 @@ void RuntimeLayer::VerifySimulationContract() {
         actor.GetComponent<TransformComponent>().Translation.y = 20.0f;
         actor.AddComponent<CollisionShape3D>();
         actor.AddComponent<RigidBody3D>().GravityFactor = 0.0f;
-        actor.AddComponent<NativeScriptComponent>().Bind<Probe>();
+        actor.AddComponent<ScriptStackComponent>().AddScript<Probe>();
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         m_SimulationDriver.Reset();
         m_IsPaused = false;
-        auto* instance = static_cast<Probe*>(actor.GetComponent<NativeScriptComponent>().Instance);
+        auto* instance = actor.GetComponent<ScriptStackComponent>().GetScript<Probe>();
         require(instance != nullptr);
         for (int frame = 0; frame < rate; ++frame) OnUpdate(1.0f / rate);
         const float x = actor.GetWorldTransform()[3].x;

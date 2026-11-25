@@ -12,8 +12,9 @@ Entities:
       Parent: 0
       InheritTransform: true
       InheritScale: true
-    NativeScriptComponent:
-      ScriptName: RacingHUD
+    ScriptStackComponent:
+      - Slot: 9002001
+        ScriptName: RacingHUD
     UICanvasComponent:
       AssetPath: assets/ui/RacingHUD.axleasset
       DataSourceEntityID: 8959925798803133502
@@ -30,8 +31,9 @@ Entities:
       Parent: 0
       InheritTransform: true
       InheritScale: true
-    NativeScriptComponent:
-      ScriptName: VehicleChaseCamera
+    ScriptStackComponent:
+      - Slot: 9002002
+        ScriptName: VehicleChaseCamera
     CameraComponent:
       Primary: true
       FOV: 45.000000
@@ -219,8 +221,9 @@ Entities:
       Parent: 0
       InheritTransform: true
       InheritScale: true
-    NativeScriptComponent:
-      ScriptName: CarController
+    ScriptStackComponent:
+      - Slot: 9002003
+        ScriptName: CarController
     VehicleComponent:
       ChassisMass: 1500.000000
       MaxEngineTorque: 800.000000

@@ -1,5 +1,6 @@
 #include "LocalShadowPersistence.hpp"
 #include "LightingComponentPersistence.hpp"
+#include "ScriptStackPersistence.hpp"
 #include <Axle/Path.hpp>
 #include <cwctype>
 #include <map>
@@ -233,11 +234,9 @@ namespace Axle {
                 ss << "      InheritScale: " << (hc.InheritScale ? "true" : "false") << "\n";
             }
 
-            // NativeScriptComponent
-            if (entity.HasComponent<NativeScriptComponent>()) {
-                auto& nsc = entity.GetComponent<NativeScriptComponent>();
-                ss << "    NativeScriptComponent:\n";
-                ss << "      ScriptName: " << nsc.ScriptName << "\n";
+            // ScriptStackComponent
+            if (entity.HasComponent<ScriptStackComponent>()) {
+                WriteScriptStackComponent(ss, entity.GetComponent<ScriptStackComponent>());
             }
 
 
@@ -603,7 +602,7 @@ namespace Axle {
             RigidBody,
             CollisionShape,
             Hierarchy,
-            NativeScript,
+            ScriptStack,
             DirectionalLight,
             PointLight,
             SpotLight,
@@ -627,8 +626,23 @@ namespace Axle {
         ComponentSection currentSection = ComponentSection::None;
         std::string currentCustomSectionName;
         std::vector<std::string> customSectionLines;
+        ScriptStackParserState scriptParserState;
+
+        auto flushScriptStackSection = [&]() {
+            if (currentSection == ComponentSection::ScriptStack && currentEntity && currentEntity.HasComponent<ScriptStackComponent>()) {
+                auto& stack = currentEntity.GetComponent<ScriptStackComponent>();
+                for (auto& slot : stack.Slots) {
+                    slot.Bind(slot.ScriptName, false);
+                    if (m_Context.ScriptBinder && !slot.ScriptName.empty()) {
+                        m_Context.ScriptBinder(currentEntity, slot.ScriptName);
+                    }
+                }
+                scriptParserState.Reset();
+            }
+        };
 
         auto flushCustomSection = [&]() {
+            flushScriptStackSection();
             if (currentSection == ComponentSection::Custom && currentEntity && !currentCustomSectionName.empty()) {
                 bool handled = false;
                 if (m_Context.CustomSectionDeserializer) {
@@ -646,6 +660,7 @@ namespace Axle {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             std::string trimmed = Trim(line);
             if (trimmed.empty() || trimmed[0] == '#') continue;
+            const auto indent = line.find_first_not_of(" \t");
 
             if (trimmed.rfind("- Entity:", 0) == 0) {
                 flushCustomSection();
@@ -680,9 +695,13 @@ namespace Axle {
             } else if (trimmed == "HierarchyComponent:") {
                 flushCustomSection();
                 currentSection = ComponentSection::Hierarchy;
-            } else if (trimmed == "NativeScriptComponent:") {
+            } else if (trimmed == "ScriptStackComponent:") {
                 flushCustomSection();
-                currentSection = ComponentSection::NativeScript;
+                currentSection = ComponentSection::ScriptStack;
+                scriptParserState.Reset();
+                if (!currentEntity.HasComponent<ScriptStackComponent>()) {
+                    currentEntity.AddComponent<ScriptStackComponent>();
+                }
             } else if (trimmed == "DirectionalLightComponent:") {
                 flushCustomSection();
                 currentSection = ComponentSection::DirectionalLight;
@@ -786,7 +805,12 @@ namespace Axle {
                 if (!currentEntity.HasComponent<UICanvasComponent>()) {
                     currentEntity.AddComponent<UICanvasComponent>();
                 }
-            } else if (trimmed.back() == ':' && ((trimmed.length() >= 10 && trimmed.substr(trimmed.length() - 10) == "Component:") || (line.find_first_not_of(" \t") == 4 && trimmed.find(' ') == std::string::npos))) {
+            } else if (currentSection == ComponentSection::ScriptStack && indent > 4) {
+                if (!currentEntity.HasComponent<ScriptStackComponent>()) {
+                    currentEntity.AddComponent<ScriptStackComponent>();
+                }
+                ReadScriptStackComponentLine(line, trimmed, currentEntity.GetComponent<ScriptStackComponent>().Slots, scriptParserState);
+            } else if (trimmed.back() == ':' && ((trimmed.length() >= 10 && trimmed.substr(trimmed.length() - 10) == "Component:") || (indent == 4 && trimmed.find(' ') == std::string::npos))) {
                 flushCustomSection();
                 currentSection = ComponentSection::Custom;
                 currentCustomSectionName = trimmed.substr(0, trimmed.length() - 1);
@@ -945,18 +969,11 @@ namespace Axle {
                         }
                         break;
                     }
-                    case ComponentSection::NativeScript: {
-                        if (trimmed.rfind("ScriptName:", 0) == 0) {
-                            std::string scriptName = Trim(trimmed.substr(11));
-                            if (!currentEntity.HasComponent<NativeScriptComponent>()) {
-                                currentEntity.AddComponent<NativeScriptComponent>(scriptName);
-                            } else {
-                                currentEntity.GetComponent<NativeScriptComponent>().Bind(scriptName);
-                            }
-                            if (m_Context.ScriptBinder) {
-                                m_Context.ScriptBinder(currentEntity, scriptName);
-                            }
+                    case ComponentSection::ScriptStack: {
+                        if (!currentEntity.HasComponent<ScriptStackComponent>()) {
+                            currentEntity.AddComponent<ScriptStackComponent>();
                         }
+                        ReadScriptStackComponentLine(line, trimmed, currentEntity.GetComponent<ScriptStackComponent>().Slots, scriptParserState);
                         break;
                     }
                     case ComponentSection::DirectionalLight: {

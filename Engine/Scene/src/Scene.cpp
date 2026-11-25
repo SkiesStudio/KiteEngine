@@ -37,6 +37,10 @@ namespace Axle {
         return AssemblySerializer::Deserialize(filepath, this, physicsScene, spawnPosition, context);
     }
 
+    Entity Scene::InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition) {
+        return InstantiateAssembly(filepath, m_RuntimePhysicsScene, spawnPosition, m_SerializerContext);
+    }
+
     void Scene::DestroyEntity(Entity entity) {
         DestroyEntity(entity, m_RuntimePhysicsScene);
     }
@@ -221,7 +225,7 @@ namespace Axle {
             }
         }
 
-        newScene->m_UIDataContext = other->m_UIDataContext;
+        newScene->m_UIDataContext.CopyValuesOnly(other->m_UIDataContext);
         newScene->UpdateWorldTransforms();
         return newScene;
     }
@@ -347,6 +351,7 @@ namespace Axle {
         UpdateWorldTransformsParallel(64);
         SceneCharacterBridge::OnPostStepSync(*this, ps);
         RunExtensionPhase(ExtensionPhase::PostPhysics, m_ExtensionFixedDelta);
+        GetCommandBuffer().Execute(*this);
     }
 
     void Scene::ExecuteAnimationVFXPhase(Timestep fixedDt, PhysicsScene* physicsScene) {
@@ -428,7 +433,7 @@ namespace Axle {
 
     void Scene::BeforeComponentRemove(entt::entity entity, entt::id_type type) {
         ++m_SceneGeneration;
-        if (type == entt::type_hash<NativeScriptComponent>::value()) SceneScriptBridge::TeardownEntityScript(*this, entity);
+        if (type == entt::type_hash<ScriptStackComponent>::value()) SceneScriptBridge::TeardownEntityScript(*this, entity);
         if (type == entt::type_hash<RigidBody3D>::value() || type == entt::type_hash<CollisionShape3D>::value())
             ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, m_RuntimePhysicsScene);
         if (type == entt::type_hash<CharacterControllerComponent>::value() || type == entt::type_hash<ParticleEmitterComponent>::value() || type == entt::type_hash<CharacterVFXComponent>::value())

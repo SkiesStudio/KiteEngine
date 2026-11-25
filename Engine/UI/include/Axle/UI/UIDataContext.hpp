@@ -80,6 +80,26 @@ namespace Axle {
             return removed;
         }
 
+        size_t ClearOwnedActions() {
+            size_t removed = 0;
+            for (auto it = m_Actions.begin(); it != m_Actions.end();) {
+                if (static_cast<uint64_t>(it->second.OwnerId) != 0) {
+                    it = m_Actions.erase(it);
+                    ++removed;
+                } else {
+                    ++it;
+                }
+            }
+            return removed;
+        }
+
+        void CopyValuesOnly(const UIDataContext& other) {
+            if (this == &other) return;
+            m_Values = other.m_Values;
+            m_Actions.clear();
+            m_ParentContext = nullptr;
+        }
+
         bool TriggerAction(std::string_view actionName) const {
             auto it = m_Actions.find(std::string(actionName));
             if (it != m_Actions.end() && it->second.Callback) {

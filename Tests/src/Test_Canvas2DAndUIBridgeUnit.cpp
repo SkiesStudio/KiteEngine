@@ -94,9 +94,9 @@ namespace {
 
         Axle::ScriptRegistry::Register<BridgeTestScript>("BridgeTestScript");
         auto entity1 = scene->CreateEntity("BridgeEntity1");
-        entity1.AddComponent<Axle::NativeScriptComponent>().Bind("BridgeTestScript");
+        entity1.AddComponent<Axle::ScriptStackComponent>("BridgeTestScript");
         auto entity2 = scene->CreateEntity("BridgeEntity2");
-        entity2.AddComponent<Axle::NativeScriptComponent>().Bind("BridgeTestScript");
+        entity2.AddComponent<Axle::ScriptStackComponent>("BridgeTestScript");
 
         scene->OnRuntimeStart();
 
@@ -113,8 +113,8 @@ namespace {
         CHECK(scene->GetUIDataContext().TriggerAction("UI.Quit") && quitRequested, "RequestQuit routed via SceneRuntimeControl");
 
         // Verify DestroyEntity removes entity2's owned actions (register distinct action on entity2)
-        auto* inst1 = static_cast<BridgeTestScript*>(entity1.GetComponent<Axle::NativeScriptComponent>().Instance);
-        auto* inst2 = static_cast<BridgeTestScript*>(entity2.GetComponent<Axle::NativeScriptComponent>().Instance);
+        auto* inst1 = entity1.GetComponent<Axle::ScriptStackComponent>().GetScript<BridgeTestScript>();
+        auto* inst2 = entity2.GetComponent<Axle::ScriptStackComponent>().GetScript<BridgeTestScript>();
         CHECK(inst1 != nullptr && inst2 != nullptr, "Both script instances created");
         bool ent2Hit = false;
         inst2->RegisterUIAction("UI.Entity2Only", [&]() { ent2Hit = true; });

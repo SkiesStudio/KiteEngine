@@ -11,12 +11,14 @@ namespace Axle {
     uint32_t SimulationClock::Advance(float rawDt) {
         ++m_Diagnostics.TotalFrames;
         m_FrameSimulationDelta = 0.0f;
+        m_FrameUnscaledDelta = (std::isfinite(rawDt) && rawDt >= 0.0f) ? std::min(rawDt, m_MaxAccumulator) : 0.0f;
         // A paused step is independent of wall time and speed.
         if (m_IsPaused && m_SingleStepRequested) {
             m_SingleStepRequested = false;
             ++m_Diagnostics.TotalTicksExecuted;
             m_Diagnostics.TotalSimulationTime += m_FixedTimestep;
             m_FrameSimulationDelta = m_FixedTimestep;
+            m_FrameUnscaledDelta = m_FixedTimestep;
             return 1;
         }
         if (!std::isfinite(rawDt) || rawDt < 0.0f) {
@@ -80,6 +82,7 @@ namespace Axle {
     void SimulationClock::Reset() {
         m_Accumulator = 0.0;
         m_FrameSimulationDelta = 0.0f;
+        m_FrameUnscaledDelta = 0.0f;
         m_SingleStepRequested = false;
         m_IsPaused = false;
         ResetDiagnostics();

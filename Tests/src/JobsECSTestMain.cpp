@@ -894,7 +894,7 @@ int RunEJ04ReloadCommitProbe(const std::filesystem::path& workspace) {
     manager.SetActiveScene(testScene);
 
     auto ent = testScene->CreateEntity("ReloadTestBeacon");
-    ent.AddComponent<Axle::NativeScriptComponent>();
+    ent.AddComponent<Axle::ScriptStackComponent>();
 
     // 1. Successful reload and module generation advancement
     auto reloadRes = manager.Reload(testScene, false);
@@ -921,11 +921,13 @@ int RunEJ04ReloadCommitProbe(const std::filesystem::path& workspace) {
     }
 
     // Verify entity instance is nullptr and dynamic scripts are cleared
-    auto& nsc = ent.GetComponent<Axle::NativeScriptComponent>();
-    if (nsc.Instance != nullptr) {
-        std::cerr << "FAIL [EJ-04]: Scene script instance was not destroyed before DLL unload\n";
-        Axle::JobSystem::Shutdown();
-        return 1;
+    auto& stack = ent.GetComponent<Axle::ScriptStackComponent>();
+    for (const auto& slot : stack.Slots) {
+        if (slot.GetInstance() != nullptr) {
+            std::cerr << "FAIL [EJ-04]: Scene script instance was not destroyed before DLL unload\n";
+            Axle::JobSystem::Shutdown();
+            return 1;
+        }
     }
 
     // 3. Re-initialization recovery

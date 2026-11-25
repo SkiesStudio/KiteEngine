@@ -1870,213 +1870,228 @@ namespace Axle {
             }
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
 
-        // Native Script Component
-        DrawComponent<NativeScriptComponent>("Native Script", entity, [&](NativeScriptComponent& nsc) {
-            // Script Class Combo Dropdown
+        // Script Stack Component
+        DrawComponent<ScriptStackComponent>("Script Stack", entity, [&](ScriptStackComponent& stack) {
             const auto& registeredScripts = ScriptRegistry::GetScripts();
             std::vector<std::string> scriptNames;
+            scriptNames.reserve(registeredScripts.size());
             for (const auto& [name, _] : registeredScripts) {
                 scriptNames.push_back(name);
             }
+            std::sort(scriptNames.begin(), scriptNames.end());
 
-            ImGui::Text("Script Class:");
-            ImGui::SameLine();
-            std::string currentScript = nsc.ScriptName.empty() ? "[ Unbound ]" : nsc.ScriptName;
-            if (ImGui::BeginCombo("##ScriptClassCombo", currentScript.c_str())) {
-                for (const auto& name : scriptNames) {
-                    bool isSelected = (nsc.ScriptName == name);
-                    if (ImGui::Selectable(name.c_str(), isSelected)) {
-                        nsc.Bind(name);
-                    }
-                    if (isSelected) {
-                        ImGui::SetItemDefaultFocus();
-                    }
+            int slotIndexToRemove = -1;
+            for (size_t slotIdx = 0; slotIdx < stack.Slots.size(); ++slotIdx) {
+                auto& slot = stack.Slots[slotIdx];
+                ImGui::PushID(static_cast<int>(slotIdx));
+                ImGui::Separator();
+
+                std::string header = "Slot " + std::to_string(slotIdx) + ": " +
+                                     (slot.ScriptName.empty() ? "[ Unbound ]" : slot.ScriptName);
+                bool openSlot = ImGui::TreeNodeEx("##SlotHeader", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap, "%s", header.c_str());
+
+                ImGui::SameLine(ImGui::GetContentRegionAvail().x - 24.0f);
+                if (ImGui::SmallButton("X##RemoveSlot")) {
+                    slotIndexToRemove = static_cast<int>(slotIdx);
                 }
-                ImGui::EndCombo();
-            }
 
-            // Drag & Drop Script Target Area
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.28f, 0.42f, 0.70f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.38f, 0.58f, 0.90f));
-            std::string dropBtnLabel = "Drop Script (.hpp) Here: " + (nsc.ScriptName.empty() ? "None" : nsc.ScriptName);
-            ImGui::Button(dropBtnLabel.c_str(), ImVec2(-1.0f, 26.0f));
-            ImGui::PopStyleColor(2);
+                if (openSlot) {
+                    ImGui::Checkbox("Enabled", &slot.Enabled);
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(120.0f);
+                    ImGui::DragInt("Order", &slot.ExecutionOrder, 1.0f);
 
-            if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                    const char* pathStr = static_cast<const char*>(payload->Data);
-                    std::filesystem::path p(pathStr);
-                    std::string ext = p.extension().string();
-                    std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                    if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
-                        std::string scriptName = p.stem().string();
-                        nsc.Bind(scriptName);
-                        AXLE_INFO("Bound Script '{0}' to Entity via Inspector drop", scriptName);
+                    ImGui::Text("Script Class:");
+                    ImGui::SameLine();
+                    std::string currentScript = slot.ScriptName.empty() ? "[ Unbound ]" : slot.ScriptName;
+                    if (ImGui::BeginCombo("##ScriptClassCombo", currentScript.c_str())) {
+                        for (const auto& name : scriptNames) {
+                            bool isSelected = (slot.ScriptName == name);
+                            if (ImGui::Selectable(name.c_str(), isSelected)) {
+                                slot.Bind(name, false);
+                            }
+                            if (isSelected) {
+                                ImGui::SetItemDefaultFocus();
+                            }
+                        }
+                        ImGui::EndCombo();
                     }
-                }
-                ImGui::EndDragDropTarget();
-            }
 
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
+                    // Drag & Drop Script Target Area
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.28f, 0.42f, 0.70f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.38f, 0.58f, 0.90f));
+                    std::string dropBtnLabel = "Drop Script (.hpp) Here: " + (slot.ScriptName.empty() ? "None" : slot.ScriptName);
+                    ImGui::Button(dropBtnLabel.c_str(), ImVec2(-1.0f, 24.0f));
+                    ImGui::PopStyleColor(2);
 
-            // Dynamic Reflected Fields
-            const auto* meta = ScriptRegistry::GetMetadata(nsc.ScriptName);
-            if (meta && !meta->Fields.empty()) {
-                ImGui::TextColored(ImVec4(0.40f, 0.85f, 0.95f, 1.0f), "Exposed Fields (%zu):", meta->Fields.size());
-                ImGui::Spacing();
-
-                for (const auto& field : meta->Fields) {
-                    std::string label = field.Name + "##" + field.Name;
-                    switch (field.Type) {
-                        case ScriptFieldType::Float: {
-                            float val = nsc.FloatFields[field.Name];
-                            bool changed = false;
-                            if (field.Min < field.Max) {
-                                changed = ImGui::SliderFloat(label.c_str(), &val, field.Min, field.Max, "%.2f");
-                            } else {
-                                changed = ImGui::DragFloat(label.c_str(), &val, 0.1f);
+                    if (ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                            const char* pathStr = static_cast<const char*>(payload->Data);
+                            std::filesystem::path p(pathStr);
+                            std::string ext = p.extension().string();
+                            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                            if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
+                                std::string scriptName = p.stem().string();
+                                slot.Bind(scriptName, false);
+                                AXLE_INFO("Bound Script '{0}' to Entity via Inspector drop", scriptName);
                             }
-                            if (changed) {
-                                nsc.FloatFields[field.Name] = val;
-                                if (nsc.Instance) {
-                                    field.SetValue(nsc.Instance, val);
-                                }
-                            }
-                            if (!field.Tooltip.empty() && ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("%s", field.Tooltip.c_str());
-                            }
-                            break;
                         }
-                        case ScriptFieldType::Int: {
-                            int val = nsc.IntFields[field.Name];
-                            bool changed = false;
-                            if (field.Min < field.Max) {
-                                changed = ImGui::SliderInt(label.c_str(), &val, (int)field.Min, (int)field.Max);
-                            } else {
-                                changed = ImGui::DragInt(label.c_str(), &val, 1.0f);
-                            }
-                            if (changed) {
-                                nsc.IntFields[field.Name] = val;
-                                if (nsc.Instance) {
-                                    field.SetValue(nsc.Instance, val);
-                                }
-                            }
-                            if (!field.Tooltip.empty() && ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("%s", field.Tooltip.c_str());
-                            }
-                            break;
-                        }
-                        case ScriptFieldType::Bool: {
-                            bool val = nsc.BoolFields[field.Name];
-                            if (ImGui::Checkbox(label.c_str(), &val)) {
-                                nsc.BoolFields[field.Name] = val;
-                                if (nsc.Instance) {
-                                    field.SetValue(nsc.Instance, val);
-                                }
-                            }
-                            if (!field.Tooltip.empty() && ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("%s", field.Tooltip.c_str());
-                            }
-                            break;
-                        }
-                        case ScriptFieldType::Vec3: {
-                            glm::vec3 val = nsc.Vec3Fields[field.Name];
-                            if (ImGui::DragFloat3(label.c_str(), glm::value_ptr(val), 0.1f)) {
-                                nsc.Vec3Fields[field.Name] = val;
-                                if (nsc.Instance) {
-                                    field.SetValue(nsc.Instance, val);
-                                }
-                            }
-                            if (!field.Tooltip.empty() && ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("%s", field.Tooltip.c_str());
-                            }
-                            break;
-                        }
-                        case ScriptFieldType::String: {
-                            std::string& val = nsc.StringFields[field.Name];
-                            char buf[256];
-                            std::memset(buf, 0, sizeof(buf));
-                            std::strncpy(buf, val.c_str(), sizeof(buf) - 1);
-                            if (ImGui::InputText(label.c_str(), buf, sizeof(buf))) {
-                                val = buf;
-                                if (nsc.Instance) {
-                                    field.SetValue(nsc.Instance, val);
-                                }
-                            }
-                            if (!field.Tooltip.empty() && ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("%s", field.Tooltip.c_str());
-                            }
-                            break;
-                        }
-                        case ScriptFieldType::EntityRef: {
-                            UUID targetUUID = nsc.EntityFields[field.Name];
-                            std::string targetTag = "(None)";
-                            if (m_Scene && (uint64_t)targetUUID != 0) {
-                                auto targetEnt = m_Scene->GetEntityByUUID(targetUUID);
-                                if (targetEnt) {
-                                    targetTag = targetEnt.GetName() + " (" + std::to_string((uint64_t)targetUUID) + ")";
-                                } else {
-                                    targetTag = "Missing Entity (" + std::to_string((uint64_t)targetUUID) + ")";
-                                }
-                            }
+                        ImGui::EndDragDropTarget();
+                    }
 
-                            ImGui::Columns(2);
-                            ImGui::SetColumnWidth(0, 100.0f);
-                            ImGui::Text("%s", label.c_str());
-                            ImGui::NextColumn();
+                    const auto* meta = ScriptRegistry::GetMetadata(slot.ScriptName);
+                    auto* liveInstance = slot.GetInstance();
+                    if (meta && !meta->Fields.empty()) {
+                        ImGui::Spacing();
+                        ImGui::TextColored(ImVec4(0.40f, 0.85f, 0.95f, 1.0f), "Exposed Fields (%zu):", meta->Fields.size());
 
-                            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.18f, 0.22f, 1.0f));
-                            ImGui::Button(targetTag.c_str(), ImVec2(-25.0f, 0.0f));
-                            ImGui::PopStyleColor();
-
-                            // Drag & drop target accepting SCENE_HIERARCHY_ENTITY
-                            if (ImGui::BeginDragDropTarget()) {
-                                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_HIERARCHY_ENTITY")) {
-                                    uint64_t droppedUUID = *(const uint64_t*)payload->Data;
-                                    nsc.EntityFields[field.Name] = droppedUUID;
-                                    if (nsc.Instance) {
-                                        field.SetValue(nsc.Instance, UUID(droppedUUID));
+                        for (const auto& field : meta->Fields) {
+                            std::string label = field.Name + "##" + field.Name;
+                            switch (field.Type) {
+                            case ScriptFieldType::Float: {
+                                float val = slot.FloatFields[field.Name];
+                                bool changed = (field.Min < field.Max)
+                                    ? ImGui::SliderFloat(label.c_str(), &val, field.Min, field.Max, "%.2f")
+                                    : ImGui::DragFloat(label.c_str(), &val, 0.1f);
+                                if (changed) {
+                                    slot.FloatFields[field.Name] = val;
+                                    if (liveInstance) field.SetValue(liveInstance, val);
+                                }
+                                if (!field.Tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.Tooltip.c_str());
+                                break;
+                            }
+                            case ScriptFieldType::Int: {
+                                int val = slot.IntFields[field.Name];
+                                bool changed = (field.Min < field.Max)
+                                    ? ImGui::SliderInt(label.c_str(), &val, static_cast<int>(field.Min), static_cast<int>(field.Max))
+                                    : ImGui::DragInt(label.c_str(), &val, 1.0f);
+                                if (changed) {
+                                    slot.IntFields[field.Name] = val;
+                                    if (liveInstance) field.SetValue(liveInstance, val);
+                                }
+                                if (!field.Tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.Tooltip.c_str());
+                                break;
+                            }
+                            case ScriptFieldType::Bool: {
+                                bool val = slot.BoolFields[field.Name];
+                                if (ImGui::Checkbox(label.c_str(), &val)) {
+                                    slot.BoolFields[field.Name] = val;
+                                    if (liveInstance) field.SetValue(liveInstance, val);
+                                }
+                                if (!field.Tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.Tooltip.c_str());
+                                break;
+                            }
+                            case ScriptFieldType::Vec3: {
+                                glm::vec3 val = slot.Vec3Fields[field.Name];
+                                if (ImGui::DragFloat3(label.c_str(), glm::value_ptr(val), 0.1f)) {
+                                    slot.Vec3Fields[field.Name] = val;
+                                    if (liveInstance) field.SetValue(liveInstance, val);
+                                }
+                                if (!field.Tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.Tooltip.c_str());
+                                break;
+                            }
+                            case ScriptFieldType::String: {
+                                std::string& val = slot.StringFields[field.Name];
+                                char buf[256];
+                                std::memset(buf, 0, sizeof(buf));
+                                std::strncpy(buf, val.c_str(), sizeof(buf) - 1);
+                                if (ImGui::InputText(label.c_str(), buf, sizeof(buf))) {
+                                    val = buf;
+                                    if (liveInstance) field.SetValue(liveInstance, val);
+                                }
+                                if (!field.Tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.Tooltip.c_str());
+                                break;
+                            }
+                            case ScriptFieldType::EntityRef: {
+                                UUID targetUUID = slot.EntityFields[field.Name];
+                                std::string targetTag = "(None)";
+                                if (m_Scene && static_cast<uint64_t>(targetUUID) != 0) {
+                                    auto targetEnt = m_Scene->GetEntityByUUID(targetUUID);
+                                    if (targetEnt) {
+                                        targetTag = targetEnt.GetName() + " (" + std::to_string(static_cast<uint64_t>(targetUUID)) + ")";
+                                    } else {
+                                        targetTag = "Missing Entity (" + std::to_string(static_cast<uint64_t>(targetUUID)) + ")";
                                     }
                                 }
-                                ImGui::EndDragDropTarget();
-                            }
 
-                            ImGui::SameLine();
-                            if (ImGui::Button("X", ImVec2(20.0f, 0.0f))) {
-                                nsc.EntityFields[field.Name] = 0;
-                                if (nsc.Instance) {
-                                    field.SetValue(nsc.Instance, UUID(0));
+                                ImGui::Columns(2);
+                                ImGui::SetColumnWidth(0, 100.0f);
+                                ImGui::Text("%s", field.Name.c_str());
+                                ImGui::NextColumn();
+
+                                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.18f, 0.22f, 1.0f));
+                                ImGui::Button(targetTag.c_str(), ImVec2(-25.0f, 0.0f));
+                                ImGui::PopStyleColor();
+
+                                if (ImGui::BeginDragDropTarget()) {
+                                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_HIERARCHY_ENTITY")) {
+                                        uint64_t droppedUUID = *static_cast<const uint64_t*>(payload->Data);
+                                        slot.EntityFields[field.Name] = droppedUUID;
+                                        if (liveInstance) field.SetValue(liveInstance, UUID(droppedUUID));
+                                    }
+                                    ImGui::EndDragDropTarget();
                                 }
-                            }
-                            if (ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("Clear entity reference");
-                            }
 
-                            ImGui::Columns(1);
-
-                            if (!field.Tooltip.empty() && ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("%s", field.Tooltip.c_str());
+                                ImGui::SameLine();
+                                if (ImGui::Button("X", ImVec2(20.0f, 0.0f))) {
+                                    slot.EntityFields[field.Name] = 0;
+                                    if (liveInstance) field.SetValue(liveInstance, UUID(0));
+                                }
+                                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Clear entity reference");
+                                ImGui::Columns(1);
+                                if (!field.Tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.Tooltip.c_str());
+                                break;
                             }
-                            break;
+                            default:
+                                break;
+                            }
                         }
+
+                        ImGui::Spacing();
+                        if (ImGui::Button("Reset Defaults")) {
+                            slot.ResetFieldsToDefaults();
+                            if (slot.GetInstance()) {
+                                slot.SyncFieldsToInstance();
+                            }
+                        }
+                    } else if (!slot.ScriptName.empty()) {
+                        ImGui::TextDisabled("No reflected fields registered for '%s'.", slot.ScriptName.c_str());
                     }
+
+                    ImGui::TreePop();
                 }
 
-                ImGui::Spacing();
-                if (ImGui::Button("Reset Defaults")) {
-                    nsc.Bind(nsc.ScriptName);
-                    if (nsc.Instance) {
-                        nsc.SyncFieldsToInstance();
-                    }
-                }
-            } else if (!nsc.ScriptName.empty()) {
-                ImGui::TextDisabled("No reflected fields registered for '%s'.", nsc.ScriptName.c_str());
+                ImGui::PopID();
             }
-        }, /*canRemove=*/ true, [&](NativeScriptComponent& nsc) {
-            if (nsc.Instance && nsc.DestroyScript) {
-                nsc.DestroyScript(&nsc);
+
+            if (slotIndexToRemove >= 0 && static_cast<size_t>(slotIndexToRemove) < stack.Slots.size()) {
+                auto& removed = stack.Slots[static_cast<size_t>(slotIndexToRemove)];
+                if (auto* instance = removed.GetInstance()) {
+                    if (removed.ActiveEnabled) instance->OnDisable();
+                    instance->OnDestroy();
+                    removed.DestroyInstance();
+                }
+                if (m_Scene) {
+                    m_Scene->GetUIDataContext().UnregisterActionsByOwner(removed.SlotID);
+                }
+                stack.Slots.erase(stack.Slots.begin() + slotIndexToRemove);
+            }
+
+            ImGui::Separator();
+            if (ImGui::Button("+ Add Script Slot", ImVec2(-1.0f, 0.0f))) {
+                const std::string defaultName = scriptNames.empty() ? "NativeScript" : scriptNames.front();
+                stack.AddScript(defaultName);
+            }
+        }, /*canRemove=*/ true, [&](ScriptStackComponent& stack) {
+            for (auto& slot : stack.Slots) {
+                if (auto* instance = slot.GetInstance()) {
+                    if (slot.ActiveEnabled) instance->OnDisable();
+                    instance->OnDestroy();
+                    slot.DestroyInstance();
+                }
+                if (m_Scene) {
+                    m_Scene->GetUIDataContext().UnregisterActionsByOwner(slot.SlotID);
+                }
             }
         });
 
@@ -2592,16 +2607,16 @@ namespace Axle {
             Entity currentTarget = uic.GetDataSourceEntity(entity.GetScene(), entity);
 
             if (uic.DataSourceEntityID == 0) {
-                if (entity.HasComponent<NativeScriptComponent>()) {
-                    dsLabel = "[ Self (NativeScript: " + entity.GetComponent<NativeScriptComponent>().ScriptName + ") ]";
+                if (entity.HasComponent<ScriptStackComponent>() && !entity.GetComponent<ScriptStackComponent>().Empty()) {
+                    dsLabel = "[ Self (Script: " + entity.GetComponent<ScriptStackComponent>().PrimarySlot()->ScriptName + ") ]";
                 } else {
                     dsLabel = "[ Self (This Entity) ]";
                 }
             } else {
                 if (currentTarget && currentTarget != entity) {
                     std::string targetTag = currentTarget.GetName();
-                    if (currentTarget.HasComponent<NativeScriptComponent>()) {
-                        dsLabel = "[ " + targetTag + " (" + currentTarget.GetComponent<NativeScriptComponent>().ScriptName + ") ]";
+                    if (currentTarget.HasComponent<ScriptStackComponent>() && !currentTarget.GetComponent<ScriptStackComponent>().Empty()) {
+                        dsLabel = "[ " + targetTag + " (" + currentTarget.GetComponent<ScriptStackComponent>().PrimarySlot()->ScriptName + ") ]";
                     } else {
                         dsLabel = "[ " + targetTag + " ]";
                     }
@@ -2900,32 +2915,26 @@ namespace Axle {
 
         // --- SCRIPTS CATEGORY ---
         items.push_back({
-            "Scripts", "Native Script Component", "Generic C++ ScriptableEntity script container",
-            entity.HasComponent<NativeScriptComponent>(), true,
+            "Scripts", "Script Stack Component", "Multi-slot C++ ScriptableEntity script container",
+            entity.HasComponent<ScriptStackComponent>(), true,
             [&]() {
-                auto& nsc = entity.AddComponent<NativeScriptComponent>();
+                auto& stack = entity.AddComponent<ScriptStackComponent>();
                 const auto& registered = ScriptRegistry::GetScripts();
                 if (!registered.empty()) {
-                    nsc.Bind(registered.begin()->first);
+                    stack.AddScript(registered.begin()->first);
                 }
             }
         });
 
         const auto& registeredScripts = ScriptRegistry::GetScripts();
         for (const auto& [scriptName, scriptMeta] : registeredScripts) {
-            bool hasThisScript = entity.HasComponent<NativeScriptComponent>() &&
-                                 entity.GetComponent<NativeScriptComponent>().ScriptName == scriptName;
+            bool hasThisScript = entity.HasComponent<ScriptStackComponent>() &&
+                                 entity.GetComponent<ScriptStackComponent>().FindScript(scriptName) != nullptr;
             items.push_back({
                 "Scripts", "Script: " + scriptName, "Directly attach registered script '" + scriptName + "'",
                 hasThisScript, true,
                 [&, sName = scriptName]() {
-                    if (!entity.HasComponent<NativeScriptComponent>()) {
-                        auto& nsc = entity.AddComponent<NativeScriptComponent>(sName);
-                        nsc.Bind(sName);
-                    } else {
-                        auto& nsc = entity.GetComponent<NativeScriptComponent>();
-                        nsc.Bind(sName);
-                    }
+                    ScriptRegistry::BindByName(entity, sName);
                 }
             });
         }
