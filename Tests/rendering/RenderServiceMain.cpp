@@ -506,8 +506,16 @@ static bool NativeCanvas(RHIType backend) {
         clear.BeginRendering(rendering);clear.EndRendering();clear.TransitionTexture(target.GetNative(),RHIResourceLayout::ColorAttachment,RHIResourceLayout::ShaderResource);
         RENDER_CHECK(clear.End()&&clear.Submit()&&device.WaitIdle(),"real Canvas background clear");
         Canvas2D canvas;EmitCanvas(canvas);
-        RENDER_CHECK(canvas.GetStats().DrawCalls==0&&canvas.Submit(&target)&&canvas.GetStats().DrawCalls>=4,"only actual Canvas submission reports draws");
+        RENDER_CHECK(canvas.GetStats().BatchCount > 0 && canvas.GetStats().BatchCount < canvas.GetStats().QuadCount,
+            "UICanvasPacketBuilder coalesces 10 Canvas quads into fewer contiguous batches");
+        RENDER_CHECK(canvas.GetStats().DrawCalls==0&&canvas.Submit(&target)&&canvas.GetStats().DrawCalls==canvas.GetStats().BatchCount,"only actual Canvas submission reports batched draws");
         RENDER_CHECK(CheckCanvas(ReadTexture(target),false),"native Canvas text/sprite/clip/blend output");
+        // Exercise multiple back-to-back submissions on the same CanvasRenderer BufferRing
+        for (int ringIter = 0; ringIter < 5; ++ringIter) {
+            RENDER_CHECK(canvas.Submit(&target) && canvas.GetStats().DrawCalls == canvas.GetStats().BatchCount,
+                "CanvasRenderer BufferRing handles repeated frame submissions cleanly");
+        }
+        RENDER_CHECK(device.WaitIdle(),"wait idle after multi-slot BufferRing Canvas submissions");
         const auto beforeClip=ReadTexture(target);
         Canvas2D clipped;clipped.Init();clipped.BeginCanvas({128,128});
         clipped.PushClipRect({200,200,20,20});clipped.DrawRect({200,200,20,20},UIStyle{});clipped.EndCanvas();
@@ -533,7 +541,7 @@ static bool GLCanvas() {
     glBlendEquationSeparate(GL_FUNC_REVERSE_SUBTRACT,GL_FUNC_SUBTRACT);
     glColorMask(GL_FALSE,GL_TRUE,GL_FALSE,GL_TRUE);glEnable(GL_STENCIL_TEST);glStencilFunc(GL_NEVER,0,0xff);
     glEnable(GL_FRAMEBUFFER_SRGB);
-    Canvas2D canvas;EmitCanvas(canvas);RENDER_CHECK(canvas.Submit()&&canvas.GetStats().DrawCalls>=4,"GL Canvas submits actual geometry");
+    Canvas2D canvas;EmitCanvas(canvas);RENDER_CHECK(canvas.Submit()&&canvas.GetStats().DrawCalls>=4&&canvas.GetStats().BatchCount<canvas.GetStats().QuadCount,"GL Canvas submits batched geometry");
     GLint active=0,texture=0,buffer=0,equation=0;GLboolean mask[4]{};
     glGetIntegerv(GL_ACTIVE_TEXTURE,&active);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&buffer);glGetIntegerv(GL_BLEND_EQUATION_RGB,&equation);glGetBooleanv(GL_COLOR_WRITEMASK,mask);

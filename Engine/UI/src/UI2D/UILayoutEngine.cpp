@@ -105,8 +105,9 @@ namespace Axle {
             }
 
             if (node.Type == UINodeType::Text) {
+                const auto& effectiveFont = node.ResolvedFont ? node.ResolvedFont : defaultFont;
                 const glm::vec2 intrinsic = node.AutoSize
-                    ? UILayoutEngine::MeasureTextContent(node.Text, node.FontSize, defaultFont)
+                    ? UILayoutEngine::MeasureTextContent(node.Text, node.FontSize, effectiveFont)
                     : glm::vec2(0.0f, 0.0f);
                 const glm::vec2 base{
                     (!node.AutoSize || node.Transform.SizeDelta.x > 0.0f) ? SafeNonNegative(node.Transform.SizeDelta.x) : SafeNonNegative(intrinsic.x),

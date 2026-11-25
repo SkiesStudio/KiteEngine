@@ -1,5 +1,6 @@
 #pragma once
 #include <Axle/UI/UITypes.hpp>
+#include <Axle/CanvasRenderPacket.hpp>
 #include <Axle/DecodedImage.hpp>
 #include <functional>
 #include <vector>
@@ -16,6 +17,7 @@ namespace Axle {
         uint32_t QuadCount   = 0;
         uint32_t VertexCount = 0;
         uint32_t IndexCount  = 0;
+        uint32_t BatchCount  = 0;
         uint32_t DrawCalls   = 0;
     };
 
@@ -34,6 +36,11 @@ namespace Axle {
         void BeginCanvas(const glm::vec2& viewportSize, float dpiScale = 1.0f);
         void EndCanvas();
         bool Submit(RHI::RHITexture* target = nullptr, bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f));
+        bool Submit(const CanvasRenderPacket& packet, RHI::RHITexture* target = nullptr);
+
+        std::shared_ptr<const CanvasRenderPacket> BuildPacket(bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f)) const;
+        const std::shared_ptr<const CanvasRenderPacket>& GetBuiltPacket() const { return m_BuiltPacket; }
+
         uint32_t RegisterImage(const ImageSourceData& image);
         uint32_t RegisterRuntimeTarget(std::string_view targetId);
         void DrawImage(const UIRect& rect, const std::string& path, const glm::vec4& tint);
@@ -77,6 +84,8 @@ namespace Axle {
         std::vector<ImageSourceData> m_Images;
         std::vector<std::string> m_RuntimeTargets;
         std::vector<UIRect> m_QuadClips;
+        uint64_t m_PacketGeneration = 0;
+        std::shared_ptr<const CanvasRenderPacket> m_BuiltPacket;
         std::unique_ptr<CanvasRenderer> m_Renderer;
     };
 

@@ -4,9 +4,13 @@
 #include <memory>
 #include <span>
 #include <string>
+
 namespace Axle {
     namespace RHI { class RHITexture; }
+    struct CanvasRenderPacket;
+
     inline constexpr uint32_t kCanvasRuntimeTargetFlag = 0x80000000u;
+
     struct alignas(16) CanvasVertex {
         glm::vec2 ScreenPos{ 0.0f };      // [0..7]   Screen-space coords (pixels)
         glm::vec2 UV{ 0.0f };             // [8..15]  Normalized quad UV [0..1] or atlas UV
@@ -17,7 +21,7 @@ namespace Axle {
         float     BorderWidth  = 0.0f;    // [60..63] Border width (pixels) or active angle (rad)
         glm::vec2 AngleRange{ 0.0f };     // [64..71] (StartAngleRad, EndAngleRad)
         uint32_t  TextureIndex  = 0;      // [72..75] Bindless Texture Descriptor index
-        uint32_t  PrimitiveType = 0;      // [76..79] 0: SDF_Rect, 1: Sprite, 2: MSDF_Text, 3: SDF_RadialArc
+        uint32_t  PrimitiveType = 0;      // [76..79] 0: SDF_Rect, 1: Sprite, 2: MSDF_Text, 3: SDF_RadialArc, 4: BitmapText
     };
     static_assert(sizeof(CanvasVertex) == 80, "CanvasVertex size must be exactly 80 bytes");
 
@@ -31,15 +35,23 @@ namespace Axle {
         glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 0.0f };
         std::span<const std::string> RuntimeTargets{};
     };
+
     struct CanvasSubmission {
         bool Success = false;
         uint32_t DrawCalls = 0;
     };
+
     class CanvasRenderer {
     public:
         CanvasRenderer();
         ~CanvasRenderer();
+
         CanvasSubmission Submit(const CanvasDrawData& batch, RHI::RHITexture* target);
+        CanvasSubmission Submit(const CanvasRenderPacket& packet, RHI::RHITexture* target);
+
+        uint32_t GetBufferRingSlotCount() const;
+        size_t GetActiveBufferRingSlotIndex() const;
+
     private:
         struct Storage;
         std::unique_ptr<Storage> m_Storage;

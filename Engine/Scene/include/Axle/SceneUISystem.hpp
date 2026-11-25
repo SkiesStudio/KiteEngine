@@ -58,6 +58,12 @@ namespace Axle {
         /// @brief Hydrates UICanvasComponent::Definition and isolated ::Instance via VFS/AssetManager.
         static bool EnsureCanvasLoaded(UICanvasComponent& comp, bool allowHotReload = false);
 
+        /// @brief Validates resolved UI resources; returns false if any required resource fails to resolve.
+        static bool ValidateCanvasResources(
+            const UICanvasComponent& comp,
+            std::vector<UIValidationDiagnostic>* outDiagnostics = nullptr
+        );
+
         /// @brief Collects visible UI canvases sorted stably back-to-front by SortOrder then Entity UUID.
         static std::vector<CanvasEntry> CollectSortedCanvases(
             Scene& scene,

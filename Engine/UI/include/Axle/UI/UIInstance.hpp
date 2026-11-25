@@ -50,10 +50,13 @@ namespace Axle {
         glm::vec4 TextColor{ 1.0f };
         bool AutoSize = true;
         UITextAlign TextAlign = UITextAlign::Left;
+        bool FontOptional = false;
+        std::shared_ptr<UIFont> ResolvedFont;
 
         std::string TexturePath;
         uint32_t BindlessTextureIndex = 0;
         glm::vec4 TintColor{ 1.0f };
+        bool ImageOptional = false;
 
         glm::vec4 NormalColor = UIColorFromRGBA8(31, 41, 59, 242);
         glm::vec4 HoverColor = UIColorFromRGBA8(51, 64, 84, 255);
@@ -144,6 +147,9 @@ namespace Axle {
         UINodeUID GetFocusedNodeUID() const noexcept { return m_FocusedNodeUID; }
         void SetFocusedNodeUID(UINodeUID uid);
 
+        const std::vector<UIValidationDiagnostic>& GetResourceDiagnostics() const noexcept { return m_ResourceDiagnostics; }
+        bool HasMissingRequiredResources() const noexcept { return m_MissingRequiredResource; }
+
         void MarkLayoutDirty() noexcept { m_LayoutDirty = true; }
         bool IsLayoutDirty() const noexcept { return m_LayoutDirty; }
 
@@ -184,6 +190,8 @@ namespace Axle {
         bool m_LayoutDirty = true;
         UINodeUID m_CapturedNodeUID = kInvalidNodeUID;
         UINodeUID m_FocusedNodeUID = kInvalidNodeUID;
+        std::vector<UIValidationDiagnostic> m_ResourceDiagnostics;
+        bool m_MissingRequiredResource = false;
     };
 
 } // namespace Axle

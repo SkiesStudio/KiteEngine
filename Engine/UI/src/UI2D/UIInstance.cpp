@@ -1,6 +1,11 @@
 #include <Axle/UI/UIInstance.hpp>
 #include <Axle/UI/UILayoutEngine.hpp>
 #include <Axle/UI/UINode.hpp>
+#include <Axle/UI/UIFont.hpp>
+#include <Axle/Path.hpp>
+#include <Axle/ImageTextureCache.hpp>
+#include <Axle/RuntimeRenderTargetRegistry.hpp>
+#include <Axle/Log.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -120,6 +125,15 @@ namespace Axle {
                 node.Text = nextText;
                 return node.AutoSize;
             }
+            if (propName == "font" || propName == "fontPath") {
+                const std::string nextFont = FormatUIDataValue(value);
+                if (nextFont == node.FontPath) return false;
+                node.FontPath = nextFont;
+                node.ResolvedFont = nextFont.empty()
+                    ? nullptr
+                    : UIFontCache::ResolveFont(node.FontPath, node.FontOptional);
+                return node.AutoSize;
+            }
             if (propName == "value") {
                 const float v = std::clamp(ExtractFloatOr(value, node.ProgressValue), 0.0f, 1.0f);
                 node.ProgressValue = v;
@@ -206,6 +220,8 @@ namespace Axle {
         m_IDToIndex.clear();
         m_DisplayOrder.clear();
         m_BindingStates.clear();
+        m_ResourceDiagnostics.clear();
+        m_MissingRequiredResource = false;
         m_CapturedNodeUID = kInvalidNodeUID;
         m_FocusedNodeUID = kInvalidNodeUID;
         m_LayoutDirty = true;
@@ -243,8 +259,10 @@ namespace Axle {
             dst.TextColor = src.TextColor;
             dst.AutoSize = src.AutoSize;
             dst.TextAlign = src.TextAlign;
+            dst.FontOptional = src.FontOptional;
             dst.TexturePath = src.TexturePath;
             dst.TintColor = src.TintColor;
+            dst.ImageOptional = src.ImageOptional;
             dst.NormalColor = src.NormalColor;
             dst.HoverColor = src.HoverColor;
             dst.PressedColor = src.PressedColor;
@@ -273,6 +291,45 @@ namespace Axle {
             dst.VerticalScroll = src.VerticalScroll;
             dst.ShowScrollbar = src.ShowScrollbar;
             dst.ScrollSensitivity = src.ScrollSensitivity;
+
+            if (dst.Type == UINodeType::Text && !dst.FontPath.empty()) {
+                std::string fontDiag;
+                bool missingRequired = false;
+                dst.ResolvedFont = UIFontCache::ResolveFont(dst.FontPath, dst.FontOptional, &fontDiag, &missingRequired);
+                if (!fontDiag.empty()) {
+                    UIValidationDiagnostic diag;
+                    diag.Message = fontDiag;
+                    diag.NodeUID = dst.UID;
+                    diag.IsWarning = !missingRequired;
+                    m_ResourceDiagnostics.push_back(std::move(diag));
+                    if (missingRequired) {
+                        m_MissingRequiredResource = true;
+                        AXLE_CORE_ERROR("UIInstance node '{0}' missing required font '{1}': {2}", dst.ID, dst.FontPath, fontDiag);
+                    } else {
+                        AXLE_CORE_WARN("UIInstance node '{0}' missing optional font '{1}' (using default fallback): {2}", dst.ID, dst.FontPath, fontDiag);
+                    }
+                }
+            }
+
+            if (dst.Type == UINodeType::Image && !dst.TexturePath.empty() &&
+                !RuntimeRenderTargetRegistry::IsRuntimeTargetPath(dst.TexturePath)) {
+                const ImageSourceData imgData = ImageTextureCache::Resolve(PathFromUtf8(dst.TexturePath), {});
+                if (!imgData.Image) {
+                    const std::string msg = "Missing UI image '" + dst.TexturePath + "'" +
+                        (imgData.Error.empty() ? std::string{} : (": " + imgData.Error));
+                    UIValidationDiagnostic diag;
+                    diag.Message = msg;
+                    diag.NodeUID = dst.UID;
+                    diag.IsWarning = dst.ImageOptional;
+                    m_ResourceDiagnostics.push_back(std::move(diag));
+                    if (!dst.ImageOptional) {
+                        m_MissingRequiredResource = true;
+                        AXLE_CORE_ERROR("UIInstance node '{0}' {1}", dst.ID, msg);
+                    } else {
+                        AXLE_CORE_WARN("UIInstance node '{0}' {1} (using solid-tint fallback)", dst.ID, msg);
+                    }
+                }
+            }
 
             m_UIDToIndex[dst.UID] = i;
             if (!dst.ID.empty()) {
@@ -345,11 +402,13 @@ namespace Axle {
                     canvas.DrawRect(node.ComputedRect, style);
                     break;
                 }
-                case UINodeType::Text:
-                    if (!node.Text.empty() && defaultFont) {
-                        canvas.DrawTextString(node.Text, defaultFont, node.ComputedRect, node.FontSize, node.TextColor);
+                case UINodeType::Text: {
+                    const auto& effectiveFont = node.ResolvedFont ? node.ResolvedFont : defaultFont;
+                    if (!node.Text.empty() && effectiveFont) {
+                        canvas.DrawTextString(node.Text, effectiveFont, node.ComputedRect, node.FontSize, node.TextColor);
                     }
                     break;
+                }
                 case UINodeType::Image:
                     if (!node.TexturePath.empty()) canvas.DrawImage(node.ComputedRect, node.TexturePath, node.TintColor);
                     else canvas.DrawSprite(node.ComputedRect, node.BindlessTextureIndex, node.TintColor);

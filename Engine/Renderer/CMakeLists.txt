@@ -93,6 +93,7 @@ add_library(AxleRenderer STATIC
     src/RenderCapabilities.cpp
     src/RenderContracts.cpp
     src/CanvasRenderer.cpp
+    src/CanvasRenderPacket.cpp
     src/RenderGraph.cpp
     src/RenderTransientGraph.cpp
     src/RenderTransientFrame.cpp

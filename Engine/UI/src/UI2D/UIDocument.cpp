@@ -439,6 +439,10 @@ namespace Axle {
                 inst.FontPath = tn->FontPath;
                 inst.FontSize = tn->FontSize;
                 inst.AutoSize = tn->AutoSize;
+                inst.FontOptional = tn->Optional;
+                if (!tn->FontPath.empty()) {
+                    inst.ResolvedFont = UIFontCache::ResolveFont(tn->FontPath, tn->Optional);
+                }
             } else if (const auto* bn = dynamic_cast<const UIBoxContainerNode*>(n)) {
                 inst.Spacing = bn->Spacing;
             } else if (const auto* sv = dynamic_cast<const UIScrollViewNode*>(n)) {

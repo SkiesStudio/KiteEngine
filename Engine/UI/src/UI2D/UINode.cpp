@@ -201,8 +201,13 @@ namespace Axle {
     }
 
     void UITextNode::OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) {
-        if (!Visible || Text.empty() || !defaultFont) return;
-        canvas.DrawTextString(Text, defaultFont, ComputedRect, FontSize, Color);
+        if (!Visible || Text.empty()) return;
+        std::shared_ptr<UIFont> effectiveFont = !FontPath.empty()
+            ? UIFontCache::ResolveFont(FontPath, Optional)
+            : nullptr;
+        if (!effectiveFont) effectiveFont = defaultFont;
+        if (!effectiveFont) return;
+        canvas.DrawTextString(Text, effectiveFont, ComputedRect, FontSize, Color);
     }
 
     // --- UIImageNode ---

@@ -1,7 +1,9 @@
 #include <Axle/UI/Canvas2D.hpp>
 #include <Axle/UI/UIFont.hpp>
+#include <Axle/FontRasterizer.hpp>
 #include <Axle/CanvasRenderer.hpp>
 #include <Axle/ImageTextureCache.hpp>
+#include <Axle/Path.hpp>
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
@@ -27,6 +29,7 @@ namespace Axle {
         m_Indices.clear();
         m_ClipStack.clear();
         m_Images.clear(); m_RuntimeTargets.clear(); m_QuadClips.clear();
+        m_BuiltPacket.reset();
         m_Stats = Canvas2DStats{};
         m_Renderer.reset();
         m_Initialized = false;
@@ -39,28 +42,57 @@ namespace Axle {
         m_Indices.clear();
         m_ClipStack.clear();
         m_Images.clear(); m_RuntimeTargets.clear(); m_QuadClips.clear();
+        m_BuiltPacket.reset();
         m_Stats = Canvas2DStats{};
     }
 
     void Canvas2D::EndCanvas() {
+        m_Stats.DrawCalls = 0;
         if (m_Vertices.empty()) {
-            m_Stats.DrawCalls = 0;
+            m_Stats.BatchCount = 0;
+            m_BuiltPacket.reset();
             return;
         }
-
-        m_Stats.DrawCalls = 0; // Only a successful GPU submission publishes draw counts.
+        m_BuiltPacket = BuildPacket(false, glm::vec4(0.0f));
+        m_Stats.BatchCount = m_BuiltPacket ? static_cast<uint32_t>(m_BuiltPacket->Batches.size()) : 0u;
     }
+
+    std::shared_ptr<const CanvasRenderPacket> Canvas2D::BuildPacket(bool clearTarget, const glm::vec4& clearColor) const {
+        std::vector<glm::vec4> clips;
+        clips.reserve(m_QuadClips.size());
+        for (const auto& clip : m_QuadClips) {
+            clips.emplace_back(clip.X, clip.Y, clip.Width, clip.Height);
+        }
+        return UICanvasPacketBuilder::BuildPacket(
+            m_PacketGeneration + 1,
+            m_ViewportSize,
+            m_Vertices,
+            m_Indices,
+            m_Images,
+            m_RuntimeTargets,
+            clips,
+            clearTarget,
+            clearColor);
+    }
+
     bool Canvas2D::Submit(RHI::RHITexture* target, bool clearTarget, const glm::vec4& clearColor) {
         m_Stats.DrawCalls = 0;
         if (!m_Initialized) return false;
         if (m_Vertices.empty() && !clearTarget) return true;
+        const auto packet = BuildPacket(clearTarget, clearColor);
+        return packet ? Submit(*packet, target) : false;
+    }
+
+    bool Canvas2D::Submit(const CanvasRenderPacket& packet, RHI::RHITexture* target) {
+        m_Stats.DrawCalls = 0;
+        if (!m_Initialized) return false;
+        if (packet.Batches.empty() && !packet.ClearTarget) return true;
         if (!m_Renderer) m_Renderer = std::make_unique<CanvasRenderer>();
-        std::vector<glm::vec4> clips;
-        clips.reserve(m_QuadClips.size());
-        for (const auto& clip : m_QuadClips) clips.emplace_back(clip.X,clip.Y,clip.Width,clip.Height);
-        const auto draws = m_Renderer->Submit({m_ViewportSize,m_Vertices,m_Indices,m_Images,clips,clearTarget,clearColor,m_RuntimeTargets},target);
+        const auto draws = m_Renderer->Submit(packet, target);
         if (!draws.Success) return false;
-        m_Stats.DrawCalls = draws.DrawCalls; return true;
+        m_Stats.BatchCount = static_cast<uint32_t>(packet.Batches.size());
+        m_Stats.DrawCalls = draws.DrawCalls;
+        return true;
     }
     uint32_t Canvas2D::RegisterImage(const ImageSourceData& image) {
         if (!image.Image) return 0;
@@ -84,7 +116,7 @@ namespace Axle {
             DrawSprite(rect, RegisterRuntimeTarget(path), tint);
             return;
         }
-        DrawSprite(rect,RegisterImage(ImageTextureCache::Resolve(path,{})),tint);
+        DrawSprite(rect, RegisterImage(ImageTextureCache::Resolve(PathFromUtf8(path), {})), tint);
     }
 
     void Canvas2D::PushClipRect(const UIRect& clipRect) {
@@ -96,7 +128,12 @@ namespace Axle {
         };
 
         if (m_ClipStack.empty()) {
-            m_ClipStack.push_back(scaledClip);
+            if (m_ViewportSize.x > 0.0f && m_ViewportSize.y > 0.0f) {
+                const UIRect viewportClip{ 0.0f, 0.0f, m_ViewportSize.x, m_ViewportSize.y };
+                m_ClipStack.push_back(viewportClip.Intersect(scaledClip));
+            } else {
+                m_ClipStack.push_back(scaledClip);
+            }
         } else {
             m_ClipStack.push_back(m_ClipStack.back().Intersect(scaledClip));
         }
@@ -150,42 +187,47 @@ namespace Axle {
                                   const UIRect& rect, float fontSize, const glm::vec4& color) {
         if (text.empty() || !font || fontSize <= 0.0f) return;
 
+        font->EnsureGlyphsForText(text);
+
         float cursorX = rect.X;
         float cursorY = rect.Y;
         uint32_t prevCodepoint = 0;
+        const uint32_t texIdx = font->GetAtlas().Image ? RegisterImage(font->GetAtlas()) : font->GetBindlessTextureIndex();
+        const UIPrimitiveType primType = font->GetAtlas().Image ? UIPrimitiveType::BitmapText : UIPrimitiveType::MSDF_Text;
 
-        for (char c : text) {
-            if (c == '\r') continue;
-            if (c == '\n') {
+        size_t i = 0;
+        while (i < text.size()) {
+            const uint32_t cp = DecodeNextUTF8(text, i);
+            if (cp == '\r') continue;
+            if (cp == '\n') {
                 cursorX = rect.X;
                 cursorY += fontSize * font->GetLineHeight();
                 prevCodepoint = 0;
                 continue;
             }
 
-            uint32_t cp = static_cast<uint8_t>(c);
             const GlyphMetrics* glyph = font->GetGlyph(cp);
             if (!glyph) {
-                glyph = font->GetGlyph('?');
+                glyph = (cp == '\t' || cp == 0x00A0u) ? font->GetGlyph(' ') : font->GetGlyph('?');
                 if (!glyph) continue;
             }
 
-            float kerning = prevCodepoint ? font->GetKerning(prevCodepoint, cp) : 0.0f;
+            const float kerning = prevCodepoint ? font->GetKerning(prevCodepoint, cp) : 0.0f;
             cursorX += kerning * fontSize;
 
-            // Emit quad only for visible glyphs (space ' ' is non-rendering)
-            if (c != ' ') {
-                float gx = cursorX + glyph->PlaneBounds.x * fontSize;
-                float gy = cursorY + (font->GetLineHeight() - glyph->PlaneBounds.w) * fontSize;
-                float gw = (glyph->PlaneBounds.z - glyph->PlaneBounds.x) * fontSize;
-                float gh = (glyph->PlaneBounds.w - glyph->PlaneBounds.y) * fontSize;
+            const bool hasAtlasQuad = (glyph->AtlasBounds.z > glyph->AtlasBounds.x) &&
+                                      (glyph->AtlasBounds.w > glyph->AtlasBounds.y);
+            if (hasAtlasQuad) {
+                const float gx = cursorX + glyph->PlaneBounds.x * fontSize;
+                const float gy = cursorY + (font->GetAscent() - glyph->PlaneBounds.w) * fontSize;
+                const float gw = (glyph->PlaneBounds.z - glyph->PlaneBounds.x) * fontSize;
+                const float gh = (glyph->PlaneBounds.w - glyph->PlaneBounds.y) * fontSize;
 
                 if (gw > 0.0f && gh > 0.0f) {
                     EmitQuad(UIRect{ gx, gy, gw, gh }, glyph->AtlasBounds,
                              color, glm::vec4(0.0f),
                              0.0f, 0.0f, glm::vec2(0.0f),
-                             font->GetAtlas().Image ? RegisterImage(font->GetAtlas()) : font->GetBindlessTextureIndex(),
-                             font->GetAtlas().Image ? UIPrimitiveType::BitmapText : UIPrimitiveType::MSDF_Text);
+                             texIdx, primType);
                 }
             }
 

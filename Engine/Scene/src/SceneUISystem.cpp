@@ -122,6 +122,20 @@ namespace Axle {
         return false;
     }
 
+    bool SceneUISystem::ValidateCanvasResources(
+        const UICanvasComponent& comp,
+        std::vector<UIValidationDiagnostic>* outDiagnostics
+    ) {
+        if (!comp.Instance) {
+            return comp.Definition == nullptr;
+        }
+        const auto& diags = comp.Instance->GetResourceDiagnostics();
+        if (outDiagnostics) {
+            outDiagnostics->insert(outDiagnostics->end(), diags.begin(), diags.end());
+        }
+        return !comp.Instance->HasMissingRequiredResources();
+    }
+
     std::vector<SceneUISystem::CanvasEntry> SceneUISystem::CollectSortedCanvases(
         Scene& scene,
         const glm::vec2& viewportSize,

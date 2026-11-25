@@ -1,75 +1,144 @@
 #include <Axle/UI/UIFont.hpp>
-#include <fstream>
-#include <sstream>
-#include <cstring>
+#include <Axle/FileSystem.hpp>
+#include <Axle/Path.hpp>
+
 #include <algorithm>
-#include <Axle/FontRasterizer.hpp>
+#include <fstream>
+#include <mutex>
+#include <sstream>
 
 namespace Axle {
+
+    namespace {
+
+        uint64_t PackKernKey(uint32_t a, uint32_t b) noexcept {
+            return (static_cast<uint64_t>(a) << 32) | static_cast<uint64_t>(b);
+        }
+
+        bool IsWhitespaceCodepoint(uint32_t cp) noexcept {
+            return cp == ' ' || cp == '\t' || cp == 0x00A0u;
+        }
+
+        bool ParseFloatListBracket(std::string_view raw, glm::vec4& outVec) {
+            const size_t open = raw.find('[');
+            const size_t close = raw.rfind(']');
+            if (open == std::string_view::npos || close == std::string_view::npos || close <= open) {
+                return false;
+            }
+            std::string inner(raw.substr(open + 1, close - open - 1));
+            std::replace(inner.begin(), inner.end(), ',', ' ');
+            std::istringstream ss(inner);
+            return static_cast<bool>(ss >> outVec.x >> outVec.y >> outVec.z >> outVec.w);
+        }
+
+    } // namespace
 
     UIFont::UIFont() {
         InitDefaultEmbeddedFont();
     }
 
+    void UIFont::ApplyRasterizedData(const RasterizedFontData& data) {
+        m_SourceKey = data.SourceKey;
+        m_Atlas = data.Source;
+        m_LineHeight = data.LineHeight;
+        m_Ascent = data.Ascent;
+        m_BindlessTextureIndex = 0;
+        if (!data.FontBytes.empty()) {
+            m_SourceBytes = data.FontBytes;
+        }
+
+        m_Glyphs.clear();
+        m_Glyphs.reserve(data.Glyphs.size());
+        for (const auto& [cp, gm] : data.Glyphs) {
+            m_Glyphs[cp] = GlyphMetrics{
+                .Codepoint = gm.Codepoint,
+                .AdvanceX = gm.AdvanceX,
+                .PlaneBounds = gm.PlaneBounds,
+                .AtlasBounds = gm.AtlasBounds
+            };
+        }
+        m_KerningMap = data.KerningMap;
+    }
+
     void UIFont::InitDefaultEmbeddedFont() {
         m_Glyphs.clear();
         m_KerningMap.clear();
+        m_DynamicCodepoints.clear();
+        m_UnsupportedCodepoints.clear();
+        m_SourceBytes.clear();
+
+        if (const auto data = GetDefaultTrueTypeFontData()) {
+            ApplyRasterizedData(*data);
+            return;
+        }
+
         m_LineHeight = 1.15f;
+        m_Ascent = 0.85f;
+        m_Glyphs[32] = GlyphMetrics{ .Codepoint = 32, .AdvanceX = 0.25f, .PlaneBounds = {}, .AtlasBounds = {} };
+    }
 
-        // Space ' '
-        GlyphMetrics spaceGlyph{
-            .Codepoint = 32,
-            .AdvanceX = 0.35f,
-            .PlaneBounds = glm::vec4(0.0f),
-            .AtlasBounds = glm::vec4(0.0f)
-        };
-        m_Glyphs[32] = spaceGlyph;
+    bool UIFont::LoadFromTTF(std::string_view vfsOrAssetPath, std::string* outError) {
+        const auto data = RasterizeTrueTypeFromVFS(vfsOrAssetPath, {}, outError);
+        if (!data) {
+            return false;
+        }
+        m_DynamicCodepoints.clear();
+        m_UnsupportedCodepoints.clear();
+        ApplyRasterizedData(*data);
+        return true;
+    }
 
-        // Populate ASCII characters 33 to 126
-        for (uint32_t cp = 33; cp <= 126; ++cp) {
-            GlyphMetrics g{
-                .Codepoint = cp,
-                .AdvanceX = 0.55f,
-                .PlaneBounds = glm::vec4(0.05f, 0.0f, 0.5f, 0.75f),
-                .AtlasBounds = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f)
-            };
+    bool UIFont::LoadFromTTFMemory(std::span<const uint8_t> ttfBytes, std::string_view sourceKey, std::string* outError) {
+        const auto data = RasterizeTrueTypeFromMemory(ttfBytes, sourceKey, {}, outError);
+        if (!data) {
+            return false;
+        }
+        m_DynamicCodepoints.clear();
+        m_UnsupportedCodepoints.clear();
+        ApplyRasterizedData(*data);
+        return true;
+    }
 
-            // Digits '0'..'9'
-            if (cp >= '0' && cp <= '9') {
-                g.AdvanceX = 0.6f;
-                g.PlaneBounds = glm::vec4(0.05f, 0.0f, 0.55f, 0.85f);
+    bool UIFont::EnsureGlyphsForText(std::string_view utf8Text) const {
+        if (utf8Text.empty()) return true;
+
+        std::vector<uint32_t> newlyRequested;
+        bool hasMissingGlyph = false;
+        size_t i = 0;
+        while (i < utf8Text.size()) {
+            const uint32_t cp = DecodeNextUTF8(utf8Text, i);
+            if (cp < 32u || cp == '\r' || cp == '\n') continue;
+            if (m_Glyphs.contains(cp) || m_UnsupportedCodepoints.contains(cp) || m_DynamicCodepoints.contains(cp)) {
+                continue;
             }
-            // Uppercase 'A'..'Z'
-            else if (cp >= 'A' && cp <= 'Z') {
-                g.AdvanceX = 0.65f;
-                g.PlaneBounds = glm::vec4(0.05f, 0.0f, 0.6f, 0.85f);
-            }
-            // Lowercase 'a'..'z'
-            else if (cp >= 'a' && cp <= 'z') {
-                g.AdvanceX = 0.55f;
-                g.PlaneBounds = glm::vec4(0.05f, 0.0f, 0.5f, 0.65f);
-            }
-
-            m_Glyphs[cp] = g;
+            hasMissingGlyph = true;
+            m_DynamicCodepoints.insert(cp);
+            newlyRequested.push_back(cp);
         }
 
-        if (auto atlas = GetDefaultFontAtlas()) {
-            m_Atlas = atlas->Source;
-            for (uint32_t cp=33;cp<=126;++cp) {
-                const auto& uv = atlas->GlyphUV[cp-32];
-                m_Glyphs[cp].PlaneBounds = {0,0,1,1};
-                m_Glyphs[cp].AtlasBounds = {uv[0],uv[1],uv[2],uv[3]};
-            }
+        if (!hasMissingGlyph || newlyRequested.empty()) {
+            return true;
+        }
+        if (m_SourceBytes.empty()) {
+            return false;
         }
 
-        // Default kerning pairs
-        SetKerning('A', 'V', -0.05f);
-        SetKerning('V', 'A', -0.05f);
-        SetKerning('T', 'o', -0.04f);
+        std::vector<uint32_t> allExtra(m_DynamicCodepoints.begin(), m_DynamicCodepoints.end());
+        std::string err;
+        const auto expanded = RasterizeTrueTypeFromMemory(m_SourceBytes, m_SourceKey, allExtra, &err);
+        if (!expanded) return false;
+
+        const_cast<UIFont*>(this)->ApplyRasterizedData(*expanded);
+        for (uint32_t cp : newlyRequested) {
+            if (!m_Glyphs.contains(cp)) {
+                m_UnsupportedCodepoints.insert(cp);
+            }
+        }
+        return true;
     }
 
     const GlyphMetrics* UIFont::GetGlyph(uint32_t codepoint) const {
-        auto it = m_Glyphs.find(codepoint);
+        const auto it = m_Glyphs.find(codepoint);
         if (it != m_Glyphs.end()) {
             return &it->second;
         }
@@ -81,8 +150,7 @@ namespace Axle {
     }
 
     float UIFont::GetKerning(uint32_t first, uint32_t second) const {
-        uint64_t key = (static_cast<uint64_t>(first) << 32) | static_cast<uint64_t>(second);
-        auto it = m_KerningMap.find(key);
+        const auto it = m_KerningMap.find(PackKernKey(first, second));
         if (it != m_KerningMap.end()) {
             return it->second;
         }
@@ -90,8 +158,7 @@ namespace Axle {
     }
 
     void UIFont::SetKerning(uint32_t first, uint32_t second, float amount) {
-        uint64_t key = (static_cast<uint64_t>(first) << 32) | static_cast<uint64_t>(second);
-        m_KerningMap[key] = amount;
+        m_KerningMap[PackKernKey(first, second)] = amount;
     }
 
     glm::vec2 UIFont::MeasureText(std::string_view text, float fontSize) const {
@@ -99,45 +166,46 @@ namespace Axle {
             return glm::vec2(0.0f);
         }
 
+        EnsureGlyphsForText(text);
+
         float maxWidth = 0.0f;
         float currentLineWidth = 0.0f;
         int lineCount = 1;
         uint32_t prevCodepoint = 0;
 
-        for (char c : text) {
-            if (c == '\r') continue;
-            if (c == '\n') {
+        size_t idx = 0;
+        while (idx < text.size()) {
+            const uint32_t cp = DecodeNextUTF8(text, idx);
+            if (cp == '\r') continue;
+            if (cp == '\n') {
                 maxWidth = std::max(maxWidth, currentLineWidth);
                 currentLineWidth = 0.0f;
-                lineCount++;
+                ++lineCount;
                 prevCodepoint = 0;
                 continue;
             }
 
-            uint32_t cp = static_cast<uint8_t>(c);
             const GlyphMetrics* glyph = GetGlyph(cp);
             if (!glyph) {
-                glyph = GetGlyph('?');
+                glyph = IsWhitespaceCodepoint(cp) ? GetGlyph(' ') : GetGlyph('?');
                 if (!glyph) continue;
             }
 
-            float kerning = prevCodepoint ? GetKerning(prevCodepoint, cp) : 0.0f;
+            const float kerning = prevCodepoint ? GetKerning(prevCodepoint, cp) : 0.0f;
             currentLineWidth += (glyph->AdvanceX + kerning) * fontSize;
             prevCodepoint = cp;
         }
 
         maxWidth = std::max(maxWidth, currentLineWidth);
-        float totalHeight = static_cast<float>(lineCount) * fontSize * m_LineHeight;
-
+        const float totalHeight = static_cast<float>(lineCount) * fontSize * m_LineHeight;
         return glm::vec2(maxWidth, totalHeight);
     }
 
     bool UIFont::SaveToAxleFont(const std::string& filepath) const {
-        std::ofstream out(filepath);
-        if (!out.is_open()) return false;
-
+        std::ostringstream out;
         out << "# Axle MSDF Font Asset File\n";
         out << "LineHeight: " << m_LineHeight << "\n";
+        out << "Ascent: " << m_Ascent << "\n";
         out << "TextureIndex: " << m_BindlessTextureIndex << "\n";
         out << "GlyphCount: " << m_Glyphs.size() << "\n";
         out << "Glyphs:\n";
@@ -148,31 +216,47 @@ namespace Axle {
             out << "    PlaneBounds: [" << g.PlaneBounds.x << ", " << g.PlaneBounds.y << ", " << g.PlaneBounds.z << ", " << g.PlaneBounds.w << "]\n";
             out << "    AtlasBounds: [" << g.AtlasBounds.x << ", " << g.AtlasBounds.y << ", " << g.AtlasBounds.z << ", " << g.AtlasBounds.w << "]\n";
         }
-
-        return true;
+        return FileSystem::WriteTextFile(PathFromUtf8(filepath), out.str());
     }
 
     bool UIFont::LoadFromAxleFont(const std::string& filepath) {
-        std::ifstream in(filepath);
-        if (!in.is_open()) return false;
+        const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(filepath));
+        std::string content = FileSystem::ReadTextFile(resolved);
+        if (content.empty()) {
+            content = FileSystem::ReadTextFile(PathFromUtf8(filepath));
+        }
+        if (content.empty()) {
+            std::ifstream in(filepath);
+            if (!in.is_open()) return false;
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            content = ss.str();
+        }
+        if (content.empty()) return false;
 
+        m_SourceBytes.clear();
+        m_Glyphs.clear();
+        std::istringstream in(content);
         std::string line;
         uint32_t currentCodepoint = 0;
         GlyphMetrics currentGlyph{};
         bool inGlyph = false;
 
-        while (std::getline(in, line)) {
-            if (line.empty() || line[0] == '#') continue;
+        auto trim = [](std::string s) {
+            const size_t first = s.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos) return std::string{};
+            const size_t last = s.find_last_not_of(" \t\r\n");
+            return s.substr(first, last - first + 1);
+        };
 
-            auto trim = [](std::string s) {
-                s.erase(0, s.find_first_not_of(" \t\r\n"));
-                s.erase(s.find_last_not_of(" \t\r\n") + 1);
-                return s;
-            };
+        while (std::getline(in, line)) {
             line = trim(line);
+            if (line.empty() || line[0] == '#') continue;
 
             if (line.rfind("LineHeight:", 0) == 0) {
                 m_LineHeight = std::stof(trim(line.substr(11)));
+            } else if (line.rfind("Ascent:", 0) == 0) {
+                m_Ascent = std::stof(trim(line.substr(7)));
             } else if (line.rfind("TextureIndex:", 0) == 0) {
                 m_BindlessTextureIndex = static_cast<uint32_t>(std::stoul(trim(line.substr(13))));
             } else if (line.rfind("- Codepoint:", 0) == 0) {
@@ -182,16 +266,89 @@ namespace Axle {
                 currentCodepoint = static_cast<uint32_t>(std::stoul(trim(line.substr(12))));
                 currentGlyph = GlyphMetrics{ .Codepoint = currentCodepoint };
                 inGlyph = true;
-            } else if (line.rfind("AdvanceX:", 0) == 0) {
+            } else if (line.rfind("AdvanceX:", 0) == 0 && inGlyph) {
                 currentGlyph.AdvanceX = std::stof(trim(line.substr(9)));
+            } else if (line.rfind("PlaneBounds:", 0) == 0 && inGlyph) {
+                ParseFloatListBracket(line.substr(12), currentGlyph.PlaneBounds);
+            } else if (line.rfind("AtlasBounds:", 0) == 0 && inGlyph) {
+                ParseFloatListBracket(line.substr(12), currentGlyph.AtlasBounds);
             }
         }
 
         if (inGlyph && currentCodepoint > 0) {
             m_Glyphs[currentCodepoint] = currentGlyph;
         }
+        m_SourceKey = "axlefont:" + filepath;
+        return !m_Glyphs.empty();
+    }
 
-        return true;
+    namespace {
+        struct FontCacheState {
+            std::mutex Mutex;
+            std::shared_ptr<UIFont> DefaultFont;
+            struct Entry {
+                uint64_t AssetRevision = 0;
+                std::shared_ptr<UIFont> Font;
+                std::string Error;
+            };
+            std::unordered_map<std::string, Entry> Entries;
+        };
+
+        FontCacheState& GetFontCacheState() {
+            static FontCacheState state;
+            return state;
+        }
+    } // namespace
+
+    std::shared_ptr<UIFont> UIFontCache::ResolveFont(
+        std::string_view fontPath,
+        bool isOptional,
+        std::string* outDiagnostic,
+        bool* outMissingRequired
+    ) {
+        if (outMissingRequired) *outMissingRequired = false;
+        auto& state = GetFontCacheState();
+        std::lock_guard<std::mutex> lock(state.Mutex);
+
+        if (fontPath.empty()) {
+            if (!state.DefaultFont) {
+                state.DefaultFont = std::make_shared<UIFont>();
+            }
+            return state.DefaultFont;
+        }
+
+        const auto relPath = PathFromUtf8(fontPath);
+        const auto resolved = FileSystem::ResolveAssetPath(relPath);
+        const uint64_t writeRev = FileSystem::GetPathWriteRevision(resolved) ^ FileSystem::GetContentRevision();
+        const std::string key = PathToUtf8(resolved.lexically_normal());
+
+        auto it = state.Entries.find(key);
+        if (it != state.Entries.end() && it->second.AssetRevision == writeRev) {
+            if (!it->second.Font) {
+                if (outDiagnostic) *outDiagnostic = it->second.Error;
+                if (outMissingRequired) *outMissingRequired = !isOptional;
+            }
+            return it->second.Font;
+        }
+
+        auto font = std::make_shared<UIFont>();
+        std::string err;
+        if (!font->LoadFromTTF(fontPath, &err)) {
+            state.Entries[key] = FontCacheState::Entry{ writeRev, nullptr, err };
+            if (outDiagnostic) *outDiagnostic = err;
+            if (outMissingRequired) *outMissingRequired = !isOptional;
+            return nullptr;
+        }
+
+        state.Entries[key] = FontCacheState::Entry{ writeRev, font, {} };
+        return font;
+    }
+
+    void UIFontCache::Clear() {
+        auto& state = GetFontCacheState();
+        std::lock_guard<std::mutex> lock(state.Mutex);
+        state.Entries.clear();
+        state.DefaultFont.reset();
     }
 
 } // namespace Axle
