@@ -14,7 +14,7 @@ namespace Axle {
                                     std::shared_ptr<Skeleton>& outSkeleton,
                                     std::vector<std::shared_ptr<AnimationClip>>& outClips, std::string* diagnostic) {
         std::string ext = path.extension().string();
-        for (char& c : ext) c = static_cast<char>(std::tolower(c));
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
         if (ext == ".fbx") {
             return LoadFBX(path, outMesh, outSkeleton, outClips, diagnostic);
@@ -24,6 +24,25 @@ namespace Axle {
 
         if (diagnostic) *diagnostic = "Unsupported skeletal source format";
         AXLE_CORE_ERROR("[SkeletalMeshImporter] Unsupported asset format: {}", path.string());
+        return false;
+    }
+
+    bool SkeletalMeshImporter::LoadAnimation(const std::filesystem::path& path,
+                                             const Skeleton* targetSkeleton,
+                                             std::shared_ptr<Skeleton>& outSkeleton,
+                                             std::vector<std::shared_ptr<AnimationClip>>& outClips,
+                                             std::string* diagnostic) {
+        std::string ext = path.extension().string();
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+        if (ext == ".fbx") {
+            return LoadAnimationFBX(path, targetSkeleton, outSkeleton, outClips, diagnostic);
+        } else if (ext == ".gltf" || ext == ".glb") {
+            return LoadAnimationGLTF(path, targetSkeleton, outSkeleton, outClips, diagnostic);
+        }
+
+        if (diagnostic) *diagnostic = "Unsupported animation source format";
+        AXLE_CORE_ERROR("[SkeletalMeshImporter] Unsupported animation asset format: {}", path.string());
         return false;
     }
 

@@ -6,6 +6,69 @@
 #include <cctype>
 
 namespace Axle {
+namespace {
+bool IsExternalAssetRef(const std::string& ref) {
+    return !ref.empty() && !ref.starts_with("inline:") && !ref.starts_with("procedural://");
+}
+}
+
+void EnumerateSkeletalMeshDependencies(const SkeletalMeshDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {
+    outEdges.clear();
+    if (IsExternalAssetRef(def.SkeletonRef)) {
+        outEdges.push_back({ "skeletonRef", def.SkeletonRef, AnimationDependencyKind::Skeleton, true });
+    }
+    if (IsExternalAssetRef(def.GeometryRef)) {
+        outEdges.push_back({ "geometryRef", def.GeometryRef, AnimationDependencyKind::SkeletalGeometry, true });
+    }
+    for (size_t i = 0; i < def.MaterialSlots.size(); ++i) {
+        const auto& slot = def.MaterialSlots[i];
+        if (IsExternalAssetRef(slot.DefaultMaterialRef)) {
+            outEdges.push_back({
+                "materialSlots[" + slot.Id + "].defaultMaterialRef",
+                slot.DefaultMaterialRef,
+                AnimationDependencyKind::Material,
+                true
+            });
+        }
+    }
+    if (IsExternalAssetRef(def.SourceImportPath)) {
+        outEdges.push_back({ "sourceImportPath", def.SourceImportPath, AnimationDependencyKind::SourceImport, false });
+    }
+}
+
+void EnumerateAnimationClipDependencies(const AnimationClipDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {
+    outEdges.clear();
+    if (IsExternalAssetRef(def.SkeletonRef)) {
+        outEdges.push_back({ "skeletonRef", def.SkeletonRef, AnimationDependencyKind::Skeleton, true });
+    }
+}
+
+void EnumerateAnimatorControllerDependencies(const AnimatorControllerDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {
+    outEdges.clear();
+    if (IsExternalAssetRef(def.SkeletonRef)) {
+        outEdges.push_back({ "skeletonRef", def.SkeletonRef, AnimationDependencyKind::Skeleton, true });
+    }
+    for (size_t i = 0; i < def.States.size(); ++i) {
+        const auto& state = def.States[i];
+        if (state.NodeType == AnimationNodeType::Clip) {
+            if (IsExternalAssetRef(state.MotionAssetRef)) {
+                outEdges.push_back({ "states[" + state.Id + "].motionAssetRef", state.MotionAssetRef, AnimationDependencyKind::AnimationClip, true });
+            }
+        } else {
+            for (size_t p = 0; p < state.BlendPoints.size(); ++p) {
+                if (IsExternalAssetRef(state.BlendPoints[p].ClipRef)) {
+                    outEdges.push_back({
+                        "states[" + state.Id + "].blendPoints[" + std::to_string(p) + "].clipRef",
+                        state.BlendPoints[p].ClipRef,
+                        AnimationDependencyKind::AnimationClip,
+                        true
+                    });
+                }
+            }
+        }
+    }
+}
+
 std::string ResolveAnimationReference(const std::string& reference, const std::string& owner) {
     if (reference.empty() || reference.starts_with("inline:") || reference.starts_with("procedural:")) return reference;
     const std::filesystem::path path(reference);

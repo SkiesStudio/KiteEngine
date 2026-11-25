@@ -1,4 +1,5 @@
 #include <Axle/SkeletalMeshImporter.hpp>
+#include "SkeletalImporterCommon.hpp"
 #include <Axle/GeometryTangents.hpp>
 #include <cgltf.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -9,6 +10,218 @@
 #include <set>
 
 namespace Axle {
+namespace {
+
+bool BuildGltfSkeletonFromSkin(const std::string& rigName,
+                               const cgltf_data* raw,
+                               const cgltf_skin* skin,
+                               std::shared_ptr<Skeleton>& outRig,
+                               std::unordered_map<const cgltf_node*, int>& outNodeToBone,
+                               std::string* diagnostic) {
+    auto fail = [&](const char* message) { if (diagnostic) *diagnostic = message; return false; };
+    if (!skin || skin->joints_count == 0 || skin->joints_count > 128) return fail("Rig count exceeds import limits");
+
+    auto rig = std::make_shared<Skeleton>(rigName);
+    outNodeToBone.clear();
+    std::vector<const cgltf_node*> bones;
+    std::unordered_set<std::string> names;
+
+    const auto addNode = [&](const cgltf_node* node) {
+        if (outNodeToBone.contains(node)) return;
+        Bone bone;
+        const auto index = size_t(node - raw->nodes);
+        bone.Name = node->name && *node->name ? node->name : "Node_" + std::to_string(index);
+        if (names.contains(bone.Name)) bone.Name += "#" + std::to_string(index);
+        names.insert(bone.Name);
+        cgltf_float matrix[16]; cgltf_node_transform_local(node, matrix); bone.LocalTransform = glm::make_mat4(matrix);
+        if (!node->has_matrix) {
+            bone.HasExplicitBindTRS = true;
+            bone.BindTranslation = glm::make_vec3(node->translation);
+            bone.BindScale = glm::make_vec3(node->scale);
+            bone.BindRotation = glm::quat(node->rotation[3], node->rotation[0], node->rotation[1], node->rotation[2]);
+        }
+        outNodeToBone[node] = rig->AddBone(bone);
+        bones.push_back(node);
+    };
+
+    // Preserve original joint indices; append helper ancestors, including those above root joints.
+    for (size_t i = 0; i < skin->joints_count; ++i) {
+        if (!skin->joints[i] || outNodeToBone.contains(skin->joints[i])) return fail("Duplicate or null skin joint");
+        addNode(skin->joints[i]);
+    }
+    for (size_t i = 0; i < skin->joints_count; ++i) {
+        std::unordered_set<const cgltf_node*> visited;
+        for (auto* node = skin->joints[i]->parent; node; node = node->parent) {
+            if (!visited.insert(node).second) return fail("Cyclic joint ancestors");
+            addNode(node);
+            if (bones.size() > 128) return fail("Rig including helper nodes exceeds 128 joints");
+        }
+    }
+    for (size_t i = 0; i < bones.size(); ++i) {
+        if (bones[i]->parent) rig->GetBones()[i].ParentID = outNodeToBone.at(bones[i]->parent);
+        if (i < skin->joints_count && skin->inverse_bind_matrices) {
+            cgltf_float matrix[16];
+            if (!cgltf_accessor_read_float(skin->inverse_bind_matrices, i, matrix, 16)) return fail("Invalid inverse bind accessor");
+            rig->GetBones()[i].InverseBindMatrix = glm::make_mat4(matrix);
+        }
+    }
+    if (!rig->RebuildDerivedData()) return fail("Unsupported or invalid rig transforms");
+    std::vector<glm::mat4> globals; rig->ComputeBindPoseGlobalTransforms(globals);
+    for (size_t i = skin->joints_count; i < bones.size(); ++i) rig->GetBones()[i].InverseBindMatrix = glm::inverse(globals[i]);
+    outRig = std::move(rig);
+    return true;
+}
+
+bool BuildGltfSkeletonFromAnimatedNodes(const std::string& rigName,
+                                        const cgltf_data* raw,
+                                        std::shared_ptr<Skeleton>& outRig,
+                                        std::unordered_map<const cgltf_node*, int>& outNodeToBone,
+                                        std::string* diagnostic) {
+    auto fail = [&](const std::string& message) { if (diagnostic) *diagnostic = message; return false; };
+    std::unordered_set<const cgltf_node*> required;
+    for (size_t a = 0; a < raw->animations_count; ++a) {
+        const auto& anim = raw->animations[a];
+        for (size_t c = 0; c < anim.channels_count; ++c) {
+            if (anim.channels[c].target_node) required.insert(anim.channels[c].target_node);
+        }
+    }
+    if (required.empty()) return fail("glTF contains no animated hierarchy nodes");
+
+    std::vector<const cgltf_node*> seeds(required.begin(), required.end());
+    for (const auto* node : seeds) {
+        std::unordered_set<const cgltf_node*> visited;
+        for (const auto* p = node->parent; p; p = p->parent) {
+            if (!visited.insert(p).second) return fail("Cyclic joint ancestors");
+            required.insert(p);
+        }
+    }
+
+    // Order parent-before-child starting from root nodes.
+    std::vector<const cgltf_node*> ordered;
+    std::unordered_set<const cgltf_node*> seen;
+    for (size_t i = 0; i < raw->nodes_count; ++i) {
+        const auto* node = &raw->nodes[i];
+        if (!node->parent && required.contains(node)) {
+            std::vector<const cgltf_node*> q{ node };
+            for (size_t k = 0; k < q.size(); ++k) {
+                const auto* cur = q[k];
+                if (!seen.insert(cur).second) return fail("Cyclic glTF node hierarchy");
+                if (required.contains(cur)) {
+                    ordered.push_back(cur);
+                    if (ordered.size() > 128) return fail("glTF animated hierarchy exceeds 128 joints");
+                }
+                for (size_t c = 0; c < cur->children_count; ++c) {
+                    if (cur->children[c]) q.push_back(cur->children[c]);
+                }
+            }
+        }
+    }
+    if (ordered.size() != required.size()) return fail("Incomplete glTF parent chain for animated hierarchy");
+
+    auto rig = std::make_shared<Skeleton>(rigName);
+    outNodeToBone.clear();
+    std::unordered_set<std::string> names;
+    for (const auto* node : ordered) {
+        if (!node->name || !*node->name) return fail("glTF joint missing name in reference hierarchy");
+        std::string name(node->name);
+        if (!names.insert(name).second) return fail("Ambiguous duplicate bone name in glTF hierarchy: " + name);
+        Bone bone;
+        bone.Name = std::move(name);
+        bone.ParentID = node->parent ? outNodeToBone.at(node->parent) : -1;
+        cgltf_float matrix[16];
+        cgltf_node_transform_local(node, matrix);
+        bone.LocalTransform = glm::make_mat4(matrix);
+        if (!node->has_matrix) {
+            bone.HasExplicitBindTRS = true;
+            bone.BindTranslation = glm::make_vec3(node->translation);
+            bone.BindScale = glm::make_vec3(node->scale);
+            bone.BindRotation = glm::quat(node->rotation[3], node->rotation[0], node->rotation[1], node->rotation[2]);
+        } else {
+            BoneTransform trs;
+            if (!BoneTransform::TryFromMatrix(bone.LocalTransform, trs)) {
+                return fail("Non-TRS or singular node transform in glTF hierarchy for bone '" + bone.Name + "'");
+            }
+            bone.HasExplicitBindTRS = true;
+            bone.BindTranslation = trs.Translation;
+            bone.BindRotation = trs.Rotation;
+            bone.BindScale = trs.Scale;
+        }
+        outNodeToBone[node] = rig->AddBone(bone);
+    }
+
+    std::vector<std::string> errors;
+    if (!rig->RebuildDerivedData(&errors)) {
+        return fail(errors.empty() ? "Invalid glTF reference hierarchy" : errors.front());
+    }
+    std::vector<glm::mat4> globals;
+    if (!rig->ComputeBindPoseGlobalTransforms(globals)) return fail("Failed to compute bind pose global transforms");
+    for (size_t i = 0; i < globals.size(); ++i) {
+        const float det = glm::determinant(globals[i]);
+        if (!std::isfinite(det) || std::abs(det) < 1e-12f) {
+            return fail("Singular global bind transform for glTF joint '" + rig->GetBones()[i].Name + "'");
+        }
+        rig->GetBones()[i].InverseBindMatrix = glm::inverse(globals[i]);
+    }
+    outRig = std::move(rig);
+    return true;
+}
+
+bool ExtractGltfClips(const cgltf_data* raw,
+                      const std::unordered_map<const cgltf_node*, int>& nodeToBone,
+                      const Skeleton& rig,
+                      std::vector<std::shared_ptr<AnimationClip>>& outClips,
+                      std::string* diagnostic) {
+    auto fail = [&](const char* message) { if (diagnostic) *diagnostic = message; return false; };
+    outClips.clear();
+    for (size_t a = 0; a < raw->animations_count; ++a) {
+        const auto& animation = raw->animations[a];
+        auto clip = std::make_shared<AnimationClip>(animation.name ? animation.name : "Clip_" + std::to_string(a), 0.0f);
+        std::unordered_map<int, AnimationChannel> channels;
+        std::set<std::pair<int,int>> targets;
+        float duration = 0;
+        for (size_t c = 0; c < animation.channels_count; ++c) {
+            const auto& source = animation.channels[c];
+            const auto it = nodeToBone.find(source.target_node); if (it == nodeToBone.end()) continue;
+            if (source.target_node->has_matrix) return fail("Animated matrix nodes require explicit TRS baking");
+            if (!targets.insert({it->second, int(source.target_path)}).second) return fail("Duplicate animated node property");
+            const auto* sampler = source.sampler;
+            if (!sampler || !sampler->input || !sampler->output || sampler->input->count > 1000000) return fail("Invalid animation sampler");
+            AnimationInterpolation mode;
+            switch (sampler->interpolation) {
+                case cgltf_interpolation_type_step: mode = AnimationInterpolation::Step; break;
+                case cgltf_interpolation_type_linear: mode = AnimationInterpolation::Linear; break;
+                case cgltf_interpolation_type_cubic_spline: mode = AnimationInterpolation::CubicSpline; break;
+                default: return fail("Unsupported animation interpolation");
+            }
+            const bool cubic = mode == AnimationInterpolation::CubicSpline;
+            if (sampler->output->count != sampler->input->count * (cubic ? 3 : 1)) return fail("Animation sampler count mismatch");
+            auto& channel = channels[it->second]; channel.BoneIndex = it->second; channel.BoneName = rig.GetBones()[it->second].Name;
+            const bool rotation = source.target_path == cgltf_animation_path_type_rotation;
+            if (source.target_path == cgltf_animation_path_type_translation) channel.PositionsInterpolation = mode;
+            else if (rotation) channel.RotationsInterpolation = mode;
+            else if (source.target_path == cgltf_animation_path_type_scale) channel.ScalesInterpolation = mode;
+            else return fail("Unsupported animated property");
+            for (size_t k = 0; k < sampler->input->count; ++k) {
+                float time; glm::vec4 value(0), in(0), out(0);
+                if (!cgltf_accessor_read_float(sampler->input, k, &time, 1) || !cgltf_accessor_read_float(sampler->output, k*(cubic?3:1)+(cubic?1:0), &value.x, rotation?4:3)) return fail("Unreadable animation key");
+                if (cubic && (!cgltf_accessor_read_float(sampler->output, k*3, &in.x, rotation?4:3) || !cgltf_accessor_read_float(sampler->output, k*3+2, &out.x, rotation?4:3))) return fail("Unreadable cubic tangents");
+                duration = std::max(duration, time);
+                if (rotation) channel.Rotations.push_back({time, glm::quat(value.w, value.x, value.y, value.z), in, out});
+                else if (source.target_path == cgltf_animation_path_type_translation) channel.Positions.push_back({time, glm::vec3(value), in, out});
+                else channel.Scales.push_back({time, glm::vec3(value), in, out});
+            }
+        }
+        clip->SetDuration(duration);
+        std::vector<int> order; for (const auto& [id, channel] : channels) order.push_back(id);
+        std::sort(order.begin(), order.end()); for (auto id : order) clip->AddChannel(channels[id]);
+        if (!clip->RebuildDerivedData(&rig)) return fail("Invalid animation channel data");
+        outClips.push_back(std::move(clip));
+    }
+    return true;
+}
+
+}
+
 bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalMeshData& outMesh,
                                    std::shared_ptr<Skeleton>& outSkeleton,
                                    std::vector<std::shared_ptr<AnimationClip>>& outClips,
@@ -29,51 +242,11 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         if (node.mesh && node.skin == skin && std::find(meshes.begin(), meshes.end(), node.mesh) == meshes.end()) meshes.push_back(node.mesh);
     }
     if (meshes.empty()) return fail("No mesh node is bound to the selected skin");
-    auto rig = std::make_shared<Skeleton>(path.stem().string());
+    std::shared_ptr<Skeleton> rig;
+    std::unordered_map<const cgltf_node*, int> nodeToBone;
+    if (!BuildGltfSkeletonFromSkin(path.stem().string(), raw, skin, rig, nodeToBone, diagnostic)) return false;
     SkeletalMeshData geometry; geometry.Name = path.stem().string(); geometry.SkeletonRef = rig;
     std::vector<std::shared_ptr<AnimationClip>> clips;
-    std::unordered_map<const cgltf_node*, int> nodeToBone;
-    std::vector<const cgltf_node*> bones;
-    std::unordered_set<std::string> names;
-    const auto addNode = [&](const cgltf_node* node) {
-        if (nodeToBone.contains(node)) return;
-        Bone bone;
-        const auto index = size_t(node - raw->nodes);
-        bone.Name = node->name && *node->name ? node->name : "Node_" + std::to_string(index);
-        if (names.contains(bone.Name)) bone.Name += "#" + std::to_string(index);
-        names.insert(bone.Name);
-        cgltf_float matrix[16]; cgltf_node_transform_local(node, matrix); bone.LocalTransform = glm::make_mat4(matrix);
-        if (!node->has_matrix) {
-            bone.HasExplicitBindTRS = true;
-            bone.BindTranslation = glm::make_vec3(node->translation); bone.BindScale = glm::make_vec3(node->scale);
-            bone.BindRotation = glm::quat(node->rotation[3], node->rotation[0], node->rotation[1], node->rotation[2]);
-        }
-        nodeToBone[node] = rig->AddBone(bone); bones.push_back(node);
-    };
-    // Preserve original joint indices; append helper ancestors, including those above root joints.
-    for (size_t i = 0; i < skin->joints_count; ++i) {
-        if (!skin->joints[i] || nodeToBone.contains(skin->joints[i])) return fail("Duplicate or null skin joint");
-        addNode(skin->joints[i]);
-    }
-    for (size_t i = 0; i < skin->joints_count; ++i) {
-        std::unordered_set<const cgltf_node*> visited;
-        for (auto* node = skin->joints[i]->parent; node; node = node->parent) {
-            if (!visited.insert(node).second) return fail("Cyclic joint ancestors");
-            addNode(node);
-            if (bones.size() > 128) return fail("Rig including helper nodes exceeds 128 joints");
-        }
-    }
-    for (size_t i = 0; i < bones.size(); ++i) {
-        if (bones[i]->parent) rig->GetBones()[i].ParentID = nodeToBone.at(bones[i]->parent);
-        if (i < skin->joints_count && skin->inverse_bind_matrices) {
-            cgltf_float matrix[16];
-            if (!cgltf_accessor_read_float(skin->inverse_bind_matrices, i, matrix, 16)) return fail("Invalid inverse bind accessor");
-            rig->GetBones()[i].InverseBindMatrix = glm::make_mat4(matrix);
-        }
-    }
-    if (!rig->RebuildDerivedData()) return fail("Unsupported or invalid rig transforms");
-    std::vector<glm::mat4> globals; rig->ComputeBindPoseGlobalTransforms(globals);
-    for (size_t i = skin->joints_count; i < bones.size(); ++i) rig->GetBones()[i].InverseBindMatrix = glm::inverse(globals[i]);
     for (size_t i = 0; i < raw->materials_count; ++i) {
         std::string matName = (raw->materials[i].name && *raw->materials[i].name)
             ? std::string(raw->materials[i].name)
@@ -173,51 +346,52 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         geometry.Submeshes.push_back({first, uint32_t(count), primitive.material ? uint32_t(primitive.material - raw->materials) : uint32_t(raw->materials_count)});
         if (geometry.Vertices.size() > 10000000 || geometry.Indices.size() > 30000000) return fail("Combined geometry exceeds import limits");
     }
-    for (size_t a = 0; a < raw->animations_count; ++a) {
-        const auto& animation = raw->animations[a];
-        auto clip = std::make_shared<AnimationClip>(animation.name ? animation.name : "Clip_" + std::to_string(a), 0.0f);
-        std::unordered_map<int, AnimationChannel> channels;
-        std::set<std::pair<int,int>> targets;
-        float duration = 0;
-        for (size_t c = 0; c < animation.channels_count; ++c) {
-            const auto& source = animation.channels[c];
-            const auto it = nodeToBone.find(source.target_node); if (it == nodeToBone.end()) continue;
-            if (source.target_node->has_matrix) return fail("Animated matrix nodes require explicit TRS baking");
-            if (!targets.insert({it->second, int(source.target_path)}).second) return fail("Duplicate animated node property");
-            const auto* sampler = source.sampler;
-            if (!sampler || !sampler->input || !sampler->output || sampler->input->count > 1000000) return fail("Invalid animation sampler");
-            AnimationInterpolation mode;
-            switch (sampler->interpolation) {
-                case cgltf_interpolation_type_step: mode = AnimationInterpolation::Step; break;
-                case cgltf_interpolation_type_linear: mode = AnimationInterpolation::Linear; break;
-                case cgltf_interpolation_type_cubic_spline: mode = AnimationInterpolation::CubicSpline; break;
-                default: return fail("Unsupported animation interpolation");
-            }
-            const bool cubic = mode == AnimationInterpolation::CubicSpline;
-            if (sampler->output->count != sampler->input->count * (cubic ? 3 : 1)) return fail("Animation sampler count mismatch");
-            auto& channel = channels[it->second]; channel.BoneIndex = it->second; channel.BoneName = rig->GetBones()[it->second].Name;
-            const bool rotation = source.target_path == cgltf_animation_path_type_rotation;
-            if (source.target_path == cgltf_animation_path_type_translation) channel.PositionsInterpolation = mode;
-            else if (rotation) channel.RotationsInterpolation = mode;
-            else if (source.target_path == cgltf_animation_path_type_scale) channel.ScalesInterpolation = mode;
-            else return fail("Unsupported animated property");
-            for (size_t k = 0; k < sampler->input->count; ++k) {
-                float time; glm::vec4 value(0), in(0), out(0);
-                if (!cgltf_accessor_read_float(sampler->input, k, &time, 1) || !cgltf_accessor_read_float(sampler->output, k*(cubic?3:1)+(cubic?1:0), &value.x, rotation?4:3)) return fail("Unreadable animation key");
-                if (cubic && (!cgltf_accessor_read_float(sampler->output, k*3, &in.x, rotation?4:3) || !cgltf_accessor_read_float(sampler->output, k*3+2, &out.x, rotation?4:3))) return fail("Unreadable cubic tangents");
-                duration = std::max(duration, time);
-                if (rotation) channel.Rotations.push_back({time, glm::quat(value.w, value.x, value.y, value.z), in, out});
-                else if (source.target_path == cgltf_animation_path_type_translation) channel.Positions.push_back({time, glm::vec3(value), in, out});
-                else channel.Scales.push_back({time, glm::vec3(value), in, out});
-            }
-        }
-        clip->SetDuration(duration);
-        std::vector<int> order; for (const auto& [id, channel] : channels) order.push_back(id);
-        std::sort(order.begin(), order.end()); for (auto id : order) clip->AddChannel(channels[id]);
-        if (!clip->RebuildDerivedData(rig.get())) return fail("Invalid animation channel data");
-        clips.push_back(std::move(clip));
-    }
+    if (!ExtractGltfClips(raw, nodeToBone, *rig, clips, diagnostic)) return false;
     if (!geometry.Validate(diagnostic)) return false;
     outMesh = std::move(geometry); outSkeleton = std::move(rig); outClips = std::move(clips); return true;
+}
+
+bool SkeletalMeshImporter::LoadAnimationGLTF(const std::filesystem::path& path,
+                                             const Skeleton* targetSkeleton,
+                                             std::shared_ptr<Skeleton>& outSkeleton,
+                                             std::vector<std::shared_ptr<AnimationClip>>& outClips,
+                                             std::string* diagnostic) {
+    auto fail = [&](const char* message) { if (diagnostic) *diagnostic = message; return false; };
+    if (diagnostic) diagnostic->clear();
+    cgltf_options options{}; cgltf_data* raw = nullptr;
+    if (cgltf_parse_file(&options, path.string().c_str(), &raw) != cgltf_result_success) return fail("Cannot parse glTF");
+    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> owner(raw, cgltf_free);
+    if (cgltf_load_buffers(&options, raw, path.string().c_str()) != cgltf_result_success || cgltf_validate(raw) != cgltf_result_success)
+        return fail("Invalid glTF accessors, hierarchy or buffers");
+    if (raw->animations_count == 0) return fail("glTF contains no animation clips");
+    if (raw->skins_count > 1) return fail("Multi-skin glTF requires an explicit selection");
+
+    std::shared_ptr<Skeleton> sourceRig;
+    std::unordered_map<const cgltf_node*, int> nodeToBone;
+    if (raw->skins_count == 1) {
+        if (!BuildGltfSkeletonFromSkin(path.stem().string(), raw, &raw->skins[0], sourceRig, nodeToBone, diagnostic)) {
+            return false;
+        }
+    } else {
+        if (!BuildGltfSkeletonFromAnimatedNodes(path.stem().string(), raw, sourceRig, nodeToBone, diagnostic)) {
+            return false;
+        }
+    }
+
+    std::vector<std::shared_ptr<AnimationClip>> rawClips;
+    if (!ExtractGltfClips(raw, nodeToBone, *sourceRig, rawClips, diagnostic)) return false;
+
+    if (targetSkeleton) {
+        std::vector<std::shared_ptr<AnimationClip>> boundClips;
+        if (!Detail::BindImportedClipsToTargetSkeleton(rawClips, *sourceRig, *targetSkeleton, boundClips, diagnostic)) {
+            return false;
+        }
+        outSkeleton.reset();
+        outClips = std::move(boundClips);
+    } else {
+        outSkeleton = std::move(sourceRig);
+        outClips = std::move(rawClips);
+    }
+    return true;
 }
 }

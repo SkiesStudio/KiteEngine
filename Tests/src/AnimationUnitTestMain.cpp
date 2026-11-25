@@ -1084,6 +1084,7 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     smcA.TileScale = 3.5f;
 
     auto& acA = entityA.AddComponent<Axle::AnimatorComponent>();
+    acA.EmbedInlineFallback = true;
     acA.AnimatorInstance = animator;
     acA.Playing = true;
     acA.PlaybackSpeed = 1.25f;
@@ -1129,6 +1130,7 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     auto& smcC = entityC.AddComponent<Axle::SkeletalMeshComponent>();
     smcC.AssetPath = "procedural://biped";
     auto& acC = entityC.AddComponent<Axle::AnimatorComponent>();
+    acC.EmbedInlineFallback = true;
     acC.ControllerPath = "nonexistent/missing_controller.axleasset";
     // Embed inline fallback
     auto def = Axle::AnimationAssetCodec::ExtractDefinitionFromStateMachine(*sm);
@@ -1211,6 +1213,7 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
 
 bool RunAnimationCorrectionTests();
 bool RunAnimationDocumentUnitTests();
+bool RunAnimationBatch2Tests();
 
 int main(int argc, char** argv) {
     Axle::Tests::InitializeWorkspace();
@@ -1219,6 +1222,7 @@ int main(int argc, char** argv) {
     std::cout << "Animation unit tests: device-free CPU evaluation\n";
     if (!RunAnimationCorrectionTests()) return 1;
     if (!RunAnimationDocumentUnitTests()) return 1;
+    if (!RunAnimationBatch2Tests()) return 1;
     if (!TestBaselineSampling()) return 1;
     if (!TestChildBeforeParentTopologicalOrder()) return 1;
     if (!TestMultiRootSkeleton()) return 1;

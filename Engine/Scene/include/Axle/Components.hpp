@@ -1719,6 +1719,8 @@ namespace Axle {
         std::shared_ptr<SkeletalMesh> Mesh = nullptr;
         std::string AssetPath;
         std::string SkeletonPath;
+        std::unordered_map<std::string, std::string> MaterialOverrides; // SlotID -> MaterialRef
+        bool EmbedInlineFallback = false;
         std::string RigFallbackData;
         std::string BindingDiagnostic; // Transient; never serialized.
 
@@ -1756,6 +1758,7 @@ namespace Axle {
         std::string BindingDiagnostic; // Transient resource/clone failure; not authored data.
         std::string ControllerPath;
         bool IsUnique = false;
+        bool EmbedInlineFallback = false;
         std::string InlineFallbackData;
 
         // Animation playback state
@@ -1779,6 +1782,7 @@ namespace Axle {
         AnimatorComponent(const AnimatorComponent& other)
             : ControllerPath(other.ControllerPath),
               IsUnique(other.IsUnique),
+              EmbedInlineFallback(other.EmbedInlineFallback),
               InlineFallbackData(other.InlineFallbackData),
               Playing(other.Playing),
               PlaybackSpeed(other.PlaybackSpeed),
@@ -1797,6 +1801,7 @@ namespace Axle {
             if (this != &other) {
                 ControllerPath = other.ControllerPath;
                 IsUnique = other.IsUnique;
+                EmbedInlineFallback = other.EmbedInlineFallback;
                 InlineFallbackData = other.InlineFallbackData;
                 Playing = other.Playing;
                 PlaybackSpeed = other.PlaybackSpeed;

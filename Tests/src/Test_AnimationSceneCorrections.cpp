@@ -32,6 +32,7 @@ bool RunAnimationSceneCorrectionTests() {
     for (auto& vertex : data.Vertices) { vertex.JointIndices[0] = 0u; vertex.JointWeights[0] = 1.0f; }
     auto& mesh = entity.AddComponent<SkeletalMeshComponent>(); mesh.Mesh = SkeletalMesh::Create(data);
     mesh.AssetPath = "missing-source.gltf";
+    mesh.EmbedInlineFallback = true;
     auto machine = std::make_shared<AnimationStateMachine>("Keyed");
     machine->DeclareParameter({"speed-id", "Speed", AnimatorParameterType::Float, 0.0f});
     for (int i = 0; i < 2; ++i) {
@@ -43,6 +44,7 @@ bool RunAnimationSceneCorrectionTests() {
     AnimationTransition transition; transition.FromState = "Idle"; transition.ToState = "Walk"; transition.Duration = 0.1f;
     transition.Rules.push_back({"Speed", ConditionOperator::Greater, 0.5f}); machine->AddTransition(transition);
     auto& component = entity.AddComponent<AnimatorComponent>(); component.AnimatorInstance = std::make_shared<Animator>(rig);
+    component.EmbedInlineFallback = true;
     component.AnimatorInstance->SetStateMachine(machine); component.FloatOverrides["speed-id"] = 0.25f;
     component.ControllerPath = "missing-controller.axleasset";
     component.SetFloat("speed-id",0.3f);

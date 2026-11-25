@@ -13,7 +13,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace {
@@ -354,6 +356,173 @@ namespace {
         return true;
     }
 
+    bool TestMeshlessFbxAndGltfImportAndDependencies() {
+        using namespace Axle;
+        ScratchDir scratch("axle_anim_meshless");
+
+        // 1. Pure meshless, skinless ASCII FBX 7.4 (Helper -> Bone, animated X: 2 -> 6 over 1s).
+        const auto meshlessFbxPath = scratch.Path / "MeshlessMotion.fbx";
+        {
+            std::ofstream out(meshlessFbxPath);
+            out << "; FBX 7.4.0 project file - minimal meshless test fixture.\n"
+                << "FBXHeaderExtension: {\n FBXHeaderVersion: 1003\n FBXVersion: 7400\n}\n"
+                << "GlobalSettings: {\n Version: 1000\n Properties70: {\n"
+                << "  P: \"UpAxis\", \"int\", \"Integer\", \"\",1\n"
+                << "  P: \"UpAxisSign\", \"int\", \"Integer\", \"\",1\n"
+                << "  P: \"FrontAxis\", \"int\", \"Integer\", \"\",2\n"
+                << "  P: \"FrontAxisSign\", \"int\", \"Integer\", \"\",1\n"
+                << "  P: \"CoordAxis\", \"int\", \"Integer\", \"\",0\n"
+                << "  P: \"CoordAxisSign\", \"int\", \"Integer\", \"\",1\n"
+                << "  P: \"UnitScaleFactor\", \"double\", \"Number\", \"\",100\n"
+                << " }\n}\n"
+                << "Objects: {\n"
+                << " Model: 201, \"Model::Helper\", \"Null\" {\n"
+                << "  Version: 232\n  Properties70: { P: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",3,0,0 }\n }\n"
+                << " Model: 202, \"Model::Bone\", \"LimbNode\" {\n"
+                << "  Version: 232\n  Properties70: { P: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",2,0,0 }\n }\n"
+                << " AnimationStack: 400, \"AnimStack::Stride\", \"\" {\n"
+                << "  Properties70: {\n   P: \"LocalStart\", \"KTime\", \"Time\", \"\",0\n   P: \"LocalStop\", \"KTime\", \"Time\", \"\",46186158000\n  }\n }\n"
+                << " AnimationLayer: 401, \"AnimLayer::Base\", \"\" { }\n"
+                << " AnimationCurveNode: 402, \"AnimCurveNode::T\", \"\" {\n"
+                << "  Properties70: {\n   P: \"d|X\", \"Number\", \"\", \"A\",2\n   P: \"d|Y\", \"Number\", \"\", \"A\",0\n   P: \"d|Z\", \"Number\", \"\", \"A\",0\n  }\n }\n"
+                << " AnimationCurve: 403, \"AnimCurve::X\", \"\" {\n"
+                << "  Default: 2\n  KeyVer: 4008\n  KeyTime: *2 { a: 0,46186158000 }\n  KeyValueFloat: *2 { a: 2,6 }\n"
+                << "  KeyAttrFlags: *2 { a: 24836,24836 }\n  KeyAttrDataFloat: *8 { a: 0,0,0,0,0,0,0,0 }\n  KeyAttrRefCount: *2 { a: 1,1 }\n }\n"
+                << "}\n"
+                << "Connections: {\n"
+                << " C: \"OO\",201,0\n C: \"OO\",202,201\n"
+                << " C: \"OO\",401,400\n C: \"OO\",402,401\n"
+                << " C: \"OP\",402,202,\"Lcl Translation\"\n C: \"OP\",403,402,\"d|X\"\n"
+                << "}\n";
+        }
+
+        // Reject under full mesh importer (meshless FBX has no mesh)
+        SkeletalMeshData unusedMesh;
+        std::shared_ptr<Skeleton> fbxSourceRig;
+        std::vector<std::shared_ptr<AnimationClip>> fbxClips;
+        std::string err;
+        ANIMATION_CHECK(!SkeletalMeshImporter::LoadFBX(meshlessFbxPath, unusedMesh, fbxSourceRig, fbxClips, &err),
+                        "Meshless FBX cleanly rejected by mesh+skin loader");
+
+        // Publish source skeleton + animation clip via meshless loader
+        ANIMATION_CHECK(SkeletalMeshImporter::LoadAnimation(meshlessFbxPath, nullptr, fbxSourceRig, fbxClips, &err),
+                        "Meshless FBX publishes validated source rig and clips");
+        ANIMATION_CHECK(fbxSourceRig && fbxSourceRig->IsValid() && fbxSourceRig->GetBoneCount() == 2,
+                        "Meshless FBX extracted Helper -> Bone hierarchy");
+        ANIMATION_CHECK(fbxClips.size() == 1 && fbxClips[0]->GetName() == "Stride",
+                        "Meshless FBX extracted Stride stack");
+        AnimationPose fbxPose;
+        ANIMATION_CHECK(fbxClips[0]->SamplePose(0.5f, *fbxSourceRig, fbxPose, false) &&
+                        AnimationTests::Near(fbxPose.Transforms[fbxSourceRig->FindBoneIndex("Bone")].Translation.x, 4.0f),
+                        "Meshless FBX clip interpolates Bone.x to midpoint 4.0");
+
+        // Bind meshless FBX onto an existing compatible rig
+        std::shared_ptr<Skeleton> dummyOutRig;
+        std::vector<std::shared_ptr<AnimationClip>> boundFbxClips;
+        ANIMATION_CHECK(SkeletalMeshImporter::LoadAnimation(meshlessFbxPath, fbxSourceRig.get(), dummyOutRig, boundFbxClips, &err),
+                        "Meshless FBX binds onto compatible target skeleton");
+        ANIMATION_CHECK(!dummyOutRig && boundFbxClips.size() == 1, "Target binding does not emit duplicate skeleton");
+
+        // Negative: incompatible target skeleton (missing bone) & inverted hierarchy
+        Skeleton missingBoneRig("MissingBone");
+        { Bone b; b.Name = "Helper"; b.ParentID = -1; missingBoneRig.AddBone(b); missingBoneRig.RebuildDerivedData(); }
+        ANIMATION_CHECK(!SkeletalMeshImporter::LoadAnimation(meshlessFbxPath, &missingBoneRig, dummyOutRig, boundFbxClips, &err),
+                        "Meshless FBX binding rejects target skeleton missing animated bone");
+
+        Skeleton invertedRig("Inverted");
+        {
+            Bone child; child.Name = "Bone"; child.ParentID = -1; invertedRig.AddBone(child);
+            Bone parent; parent.Name = "Helper"; parent.ParentID = 0; invertedRig.AddBone(parent);
+            invertedRig.RebuildDerivedData();
+        }
+        ANIMATION_CHECK(!SkeletalMeshImporter::LoadAnimation(meshlessFbxPath, &invertedRig, dummyOutRig, boundFbxClips, &err),
+                        "Meshless FBX binding rejects inverted bone hierarchy");
+
+        // 2. Pure meshless, skinless glTF 2.0 (Root -> Tip, translation Y: 0 -> 2 over 1s).
+        const auto meshlessBinPath = scratch.Path / "motion.bin";
+        const auto meshlessGltfPath = scratch.Path / "MeshlessMotion.gltf";
+        {
+            float times[2] = { 0.0f, 1.0f };
+            float vals[6] = { 0.0f, 1.0f, 0.0f, 0.0f, 3.0f, 0.0f };
+            std::ofstream bin(meshlessBinPath, std::ios::binary);
+            bin.write(reinterpret_cast<const char*>(times), sizeof(times));
+            bin.write(reinterpret_cast<const char*>(vals), sizeof(vals));
+
+            std::ofstream gltf(meshlessGltfPath);
+            gltf << R"({
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [
+    { "name": "Root", "children": [ 1 ] },
+    { "name": "Tip", "translation": [ 0, 1, 0 ] }
+  ],
+  "buffers": [ { "uri": "motion.bin", "byteLength": 32 } ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 8 },
+    { "buffer": 0, "byteOffset": 8, "byteLength": 24 }
+  ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1] },
+    { "bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC3" }
+  ],
+  "animations": [
+    {
+      "name": "ReachUp",
+      "samplers": [ { "input": 0, "interpolation": "LINEAR", "output": 1 } ],
+      "channels": [ { "sampler": 0, "target": { "node": 1, "path": "translation" } } ]
+    }
+  ]
+})";
+        }
+
+        std::shared_ptr<Skeleton> gltfRig;
+        std::vector<std::shared_ptr<AnimationClip>> gltfClips;
+        ANIMATION_CHECK(!SkeletalMeshImporter::LoadGLTF(meshlessGltfPath, unusedMesh, gltfRig, gltfClips, &err),
+                        "Meshless glTF cleanly rejected by mesh+skin loader");
+        ANIMATION_CHECK(SkeletalMeshImporter::LoadAnimation(meshlessGltfPath, nullptr, gltfRig, gltfClips, &err),
+                        "Meshless glTF publishes validated source rig and ReachUp clip");
+        ANIMATION_CHECK(gltfRig && gltfRig->GetBoneCount() == 2 && gltfClips.size() == 1 && gltfClips[0]->GetName() == "ReachUp",
+                        "Meshless glTF rig and clip properties extracted");
+        AnimationPose gltfPose;
+        ANIMATION_CHECK(gltfClips[0]->SamplePose(0.5f, *gltfRig, gltfPose, false) &&
+                        AnimationTests::Near(gltfPose.Transforms[1].Translation.y, 2.0f),
+                        "Meshless glTF clip samples interpolated Tip.y = 2.0");
+
+        std::vector<std::shared_ptr<AnimationClip>> boundGltfClips;
+        ANIMATION_CHECK(SkeletalMeshImporter::LoadAnimation(meshlessGltfPath, gltfRig.get(), dummyOutRig, boundGltfClips, &err),
+                        "Meshless glTF attaches cleanly to target rig");
+
+        // 3. Enumerate typed dependency edges cleanly separated between Runtime and Authoring provenance.
+        SkeletalMeshDefinition meshDef;
+        meshDef.Id = "m1"; meshDef.Name = "HeroMesh";
+        meshDef.SkeletonRef = "Hero_Rig.axleasset";
+        meshDef.GeometryRef = "Hero_Mesh.axlebin";
+        meshDef.SourceImportPath = "raw/Hero.fbx";
+        meshDef.MaterialSlots = {
+            { "slot_body", "Body", "Materials/Body.axleasset" },
+            { "slot_weapon", "Weapon", "" }
+        };
+        std::vector<AnimationDependencyEdge> edges;
+        EnumerateSkeletalMeshDependencies(meshDef, edges);
+        ANIMATION_CHECK(edges.size() == 4, "SkeletalMesh enumerates skeleton, geometry, default material and source provenance edges");
+        ANIMATION_CHECK(edges[0].TargetKind == AnimationDependencyKind::Skeleton && edges[0].RequiredForRuntime, "Skeleton edge required");
+        ANIMATION_CHECK(edges[1].TargetKind == AnimationDependencyKind::SkeletalGeometry && edges[1].RequiredForRuntime, "Geometry edge required");
+        ANIMATION_CHECK(edges[2].TargetKind == AnimationDependencyKind::Material && edges[2].RequiredForRuntime, "Default material edge emitted");
+        ANIMATION_CHECK(edges[3].TargetKind == AnimationDependencyKind::SourceImport && !edges[3].RequiredForRuntime, "Source import provenance marked authoring-only");
+
+        AnimatorControllerDefinition ctrlDef;
+        ctrlDef.Id = "c1"; ctrlDef.Name = "HeroCtrl"; ctrlDef.SkeletonRef = "Hero_Rig.axleasset";
+        StateDefinition sClip{ "s1", "Idle", AnimationNodeType::Clip, "Animations/Idle.axleasset" };
+        StateDefinition sInline{ "s2", "Inline", AnimationNodeType::Clip, "inline:pose" };
+        ctrlDef.States = { sClip, sInline };
+        EnumerateAnimatorControllerDependencies(ctrlDef, edges);
+        ANIMATION_CHECK(edges.size() == 2 && edges[1].TargetReference == "Animations/Idle.axleasset" &&
+                        edges[1].TargetKind == AnimationDependencyKind::AnimationClip,
+                        "Controller dependency enumeration resolves external clips and skips inline: refs");
+        return true;
+    }
+
 }
 
 int main() {
@@ -361,6 +530,7 @@ int main() {
     if (!TestTangentCalculationAndHandedness()) return 1;
     if (!TestGeometryCodecV3AndMaterialSlots()) return 1;
     if (!TestClipSyncMarkersRootMotionAndKeySampling()) return 1;
+    if (!TestMeshlessFbxAndGltfImportAndDependencies()) return 1;
     std::cout << "AxleAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
     return 0;
 }

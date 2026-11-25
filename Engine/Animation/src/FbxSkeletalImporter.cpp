@@ -1,4 +1,5 @@
 #include <Axle/SkeletalMeshImporter.hpp>
+#include "SkeletalImporterCommon.hpp"
 #include <Axle/FbxCurveBaker.hpp>
 #include <Axle/GeometryTangents.hpp>
 #include <ufbx.h>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Axle {
 namespace {
@@ -18,6 +20,164 @@ glm::mat4 Matrix(const ufbx_matrix& u) {
 }
 glm::vec3 Vector(const ufbx_vec3& value) { return {float(value.x),float(value.y),float(value.z)}; }
 glm::quat Rotation(const ufbx_quat& value) { return {float(value.w),float(value.x),float(value.y),float(value.z)}; }
+
+bool BuildFbxSkeletonFromNodes(const std::string& rigName,
+                               const std::vector<const ufbx_node*>& nodes,
+                               const std::unordered_map<const ufbx_node*, int>& indices,
+                               const ufbx_skin_deformer* skin,
+                               const glm::mat4& inverseGeometryBind,
+                               std::shared_ptr<Skeleton>& outRig,
+                               std::string* diagnostic) {
+    auto fail = [&](const std::string& message) { if (diagnostic) *diagnostic = message; return false; };
+    auto rig = std::make_shared<Skeleton>(rigName);
+    const size_t skinCount = skin ? skin->clusters.count : 0;
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const auto* node = nodes[i];
+        Bone bone;
+        bone.Name = std::string(node->name.data, node->name.length);
+        if (bone.Name.empty()) bone.Name = "FBX_Node_" + std::to_string(node->element_id);
+        bone.ParentID = (node->parent && indices.contains(node->parent)) ? indices.at(node->parent) : -1;
+        bone.LocalTransform = Matrix(node->node_to_parent);
+        if (skin && i < skinCount) {
+            bone.InverseBindMatrix = Matrix(skin->clusters[i]->geometry_to_bone) * inverseGeometryBind;
+        } else {
+            const glm::mat4 worldMat = Matrix(node->node_to_world);
+            const float worldDet = glm::determinant(worldMat);
+            if (!std::isfinite(worldDet) || std::abs(worldDet) < 1e-12f) {
+                return fail("Incomplete or singular FBX reference node transform for bone '" + bone.Name + "'");
+            }
+            bone.InverseBindMatrix = glm::inverse(worldMat);
+        }
+        bone.HasExplicitBindTRS = true;
+        bone.BindTranslation = Vector(node->local_transform.translation);
+        bone.BindRotation = Rotation(node->local_transform.rotation);
+        bone.BindScale = Vector(node->local_transform.scale);
+        const auto composed = glm::translate(glm::mat4(1), bone.BindTranslation) *
+                              glm::mat4_cast(bone.BindRotation) *
+                              glm::scale(glm::mat4(1), bone.BindScale);
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) {
+                if (!std::isfinite(composed[c][r]) || std::abs(composed[c][r] - bone.LocalTransform[c][r]) > 0.001f) {
+                    return fail("FBX local transform cannot be represented by the runtime TRS contract");
+                }
+            }
+        }
+        rig->AddBone(bone);
+    }
+    std::vector<std::string> errors;
+    if (!rig->RebuildDerivedData(&errors)) {
+        return fail(errors.empty() ? "Invalid FBX hierarchy" : errors.front());
+    }
+    outRig = std::move(rig);
+    return true;
+}
+
+bool CollectSkinFbxNodes(const ufbx_skin_deformer* skin,
+                         std::vector<const ufbx_node*>& outNodes,
+                         std::unordered_map<const ufbx_node*, int>& outIndices,
+                         std::string* diagnostic) {
+    auto fail = [&](const std::string& message) { if (diagnostic) *diagnostic = message; return false; };
+    outNodes.clear();
+    outIndices.clear();
+    for (auto cluster : skin->clusters) {
+        if (!cluster->bone_node || outIndices.contains(cluster->bone_node)) return fail("Invalid or duplicate FBX cluster node");
+        outIndices[cluster->bone_node] = int(outNodes.size());
+        outNodes.push_back(cluster->bone_node);
+    }
+    for (size_t i = 0; i < outNodes.size(); ++i) {
+        auto parent = outNodes[i]->parent;
+        if (parent && !outIndices.contains(parent)) {
+            if (outNodes.size() >= 128) return fail("FBX hierarchy exceeds 128 joints including helper nodes");
+            outIndices[parent] = int(outNodes.size());
+            outNodes.push_back(parent);
+        }
+    }
+    return true;
+}
+
+bool CollectMeshlessFbxNodes(const ufbx_scene* source,
+                             std::vector<const ufbx_node*>& outNodes,
+                             std::unordered_map<const ufbx_node*, int>& outIndices,
+                             std::string* diagnostic) {
+    auto fail = [&](const std::string& message) { if (diagnostic) *diagnostic = message; return false; };
+    outNodes.clear();
+    outIndices.clear();
+    std::unordered_set<const ufbx_node*> required;
+    for (const auto* node : source->nodes) {
+        if (!node || node == source->root_node || node->is_root) continue;
+        if (node->attrib_type == UFBX_ELEMENT_BONE) {
+            required.insert(node);
+        }
+    }
+    for (const auto* stack : source->anim_stacks) {
+        if (!stack) continue;
+        for (const auto* layer : stack->layers) {
+            if (!layer) continue;
+            for (const auto& prop : layer->anim_props) {
+                if (const auto* animNode = ufbx_as_node(prop.element)) {
+                    if (animNode != source->root_node && !animNode->is_root) {
+                        required.insert(animNode);
+                    }
+                }
+            }
+        }
+    }
+    if (required.empty()) {
+        return fail("Meshless FBX contains no bones or animated hierarchy nodes");
+    }
+
+    // Pull in intermediate ancestor nodes (stopping below scene root_node).
+    std::vector<const ufbx_node*> seeds(required.begin(), required.end());
+    for (const auto* node : seeds) {
+        std::unordered_set<const ufbx_node*> chainVisited;
+        for (const auto* p = node->parent; p && p != source->root_node && !p->is_root; p = p->parent) {
+            if (!chainVisited.insert(p).second) return fail("Cyclic FBX node parent chain");
+            required.insert(p);
+        }
+    }
+
+    // Order parent-before-child via BFS starting beneath root_node.
+    std::vector<const ufbx_node*> queue;
+    if (source->root_node) {
+        for (const auto* child : source->root_node->children) {
+            queue.push_back(child);
+        }
+    }
+    for (size_t q = 0; q < queue.size(); ++q) {
+        const auto* current = queue[q];
+        if (required.contains(current)) {
+            if (outNodes.size() >= 128) return fail("FBX hierarchy exceeds 128 joints");
+            if (!outIndices.contains(current)) {
+                outIndices[current] = int(outNodes.size());
+                outNodes.push_back(current);
+            }
+        }
+        for (const auto* child : current->children) {
+            queue.push_back(child);
+        }
+    }
+    return !outNodes.empty() ? true : fail("Failed to extract ordered FBX skeleton nodes");
+}
+
+bool BakeFbxStacks(const ufbx_scene* source,
+                   const std::vector<const ufbx_node*>& nodes,
+                   const Skeleton& rig,
+                   std::vector<std::shared_ptr<AnimationClip>>& outClips,
+                   std::string* diagnostic) {
+    outClips.clear();
+    FbxBakeTolerances bakeTolerances;
+    for (auto stack : source->anim_stacks) {
+        std::string bakeError;
+        FbxBakeStats bakeStats;
+        auto clip = FbxCurveBaker::BakeAnimStack(stack, nodes, rig, bakeTolerances, &bakeStats, &bakeError);
+        if (!clip) {
+            if (diagnostic) *diagnostic = bakeError.empty() ? "Failed to bake FBX animation stack" : bakeError;
+            return false;
+        }
+        outClips.push_back(std::move(clip));
+    }
+    return true;
+}
 }
 bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMeshData& outMesh,
                                  std::shared_ptr<Skeleton>& outRig, std::vector<std::shared_ptr<AnimationClip>>& outClips,
@@ -51,37 +211,11 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
             if (std::abs(basis[c][r]-geometryBind[c][r])>1e-4f*std::max(1.0f,std::abs(geometryBind[c][r]))) return fail("Inconsistent FBX cluster bind bases");
     }
     if (mesh->vertices.count>10000000 || mesh->num_triangles>10000000) return fail("FBX geometry budget exceeded");
-    auto rig = std::make_shared<Skeleton>(path.stem().string());
     std::unordered_map<const ufbx_node*, int> indices;
     std::vector<const ufbx_node*> nodes;
-    // Original cluster indices stay unchanged; helper ancestors follow them.
-    for (auto cluster : skin->clusters) {
-        if (!cluster->bone_node || indices.contains(cluster->bone_node)) return fail("Invalid or duplicate FBX cluster node");
-        indices[cluster->bone_node] = int(nodes.size()); nodes.push_back(cluster->bone_node);
-    }
-    for (size_t i = 0; i < nodes.size(); ++i) {
-        auto parent = nodes[i]->parent;
-        if (parent && !indices.contains(parent)) {
-            if (nodes.size() >= 128) return fail("FBX hierarchy exceeds 128 joints including helper nodes");
-            indices[parent] = int(nodes.size()); nodes.push_back(parent);
-        }
-    }
-    for (size_t i = 0; i < nodes.size(); ++i) {
-        auto node = nodes[i]; Bone bone;
-        bone.Name = std::string(node->name.data,node->name.length);
-        if (bone.Name.empty()) bone.Name = "FBX_Node_" + std::to_string(node->element_id);
-        bone.ParentID = node->parent ? indices.at(node->parent) : -1;
-        bone.LocalTransform = Matrix(node->node_to_parent);
-        bone.InverseBindMatrix = i < skin->clusters.count ? Matrix(skin->clusters[i]->geometry_to_bone) * inverseGeometryBind : glm::inverse(Matrix(node->node_to_world));
-        bone.HasExplicitBindTRS = true; bone.BindTranslation = Vector(node->local_transform.translation);
-        bone.BindRotation = Rotation(node->local_transform.rotation); bone.BindScale = Vector(node->local_transform.scale);
-        const auto composed = glm::translate(glm::mat4(1),bone.BindTranslation) * glm::mat4_cast(bone.BindRotation) * glm::scale(glm::mat4(1),bone.BindScale);
-        for (int c=0;c<4;++c) for (int r=0;r<4;++r) if (std::abs(composed[c][r]-bone.LocalTransform[c][r]) > 0.001f)
-            return fail("FBX local transform cannot be represented by the runtime TRS contract");
-        rig->AddBone(bone);
-    }
-    std::vector<std::string> errors;
-    if (!rig->RebuildDerivedData(&errors)) return fail(errors.empty() ? "Invalid FBX hierarchy" : errors.front());
+    if (!CollectSkinFbxNodes(skin, nodes, indices, diagnostic)) return false;
+    std::shared_ptr<Skeleton> rig;
+    if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, inverseGeometryBind, rig, diagnostic)) return false;
     SkeletalMeshData data; data.Name = std::string(mesh->name.data,mesh->name.length); data.SkeletonRef = rig;
     if (data.Name.empty()) data.Name = path.stem().string();
     std::vector<SkeletalVertex> vertices(mesh->vertices.count);
@@ -164,14 +298,70 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     }
     if (!data.Validate(diagnostic)) return false;
     std::vector<std::shared_ptr<AnimationClip>> clips;
-    FbxBakeTolerances bakeTolerances;
-    for (auto stack : source->anim_stacks) {
-        std::string bakeError;
-        FbxBakeStats bakeStats;
-        auto clip = FbxCurveBaker::BakeAnimStack(stack, nodes, *rig, bakeTolerances, &bakeStats, &bakeError);
-        if (!clip) return fail(bakeError.empty() ? "Failed to bake FBX animation stack" : bakeError);
-        clips.push_back(std::move(clip));
-    }
+    if (!BakeFbxStacks(source.get(), nodes, *rig, clips, diagnostic)) return false;
     outMesh = std::move(data); outRig = std::move(rig); outClips = std::move(clips); return true;
+}
+
+bool SkeletalMeshImporter::LoadAnimationFBX(const std::filesystem::path& path,
+                                            const Skeleton* targetSkeleton,
+                                            std::shared_ptr<Skeleton>& outSkeleton,
+                                            std::vector<std::shared_ptr<AnimationClip>>& outClips,
+                                            std::string* diagnostic) {
+    if (diagnostic) diagnostic->clear();
+    auto fail = [&](const std::string& message) { if (diagnostic) *diagnostic = message; return false; };
+    ufbx_load_opts options{};
+    options.target_axes = ufbx_axes_right_handed_y_up;
+    options.target_unit_meters = 1;
+    options.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_HELPER_NODES;
+    ufbx_error error{};
+    std::unique_ptr<ufbx_scene, decltype(&ufbx_free_scene)> source(
+        ufbx_load_file(path.string().c_str(), &options, &error), ufbx_free_scene);
+    if (!source) return fail("FBX load failed: " + std::string(error.description.data, error.description.length));
+    if (source->anim_stacks.count == 0) return fail("FBX contains no animation stacks");
+
+    ufbx_skin_deformer* skin = nullptr;
+    for (auto candidate : source->meshes) {
+        if (candidate->skin_deformers.count) {
+            if (skin || candidate->skin_deformers.count != 1) {
+                return fail("Multiple FBX skins require an explicit selection");
+            }
+            skin = candidate->skin_deformers[0];
+        }
+    }
+
+    std::vector<const ufbx_node*> nodes;
+    std::unordered_map<const ufbx_node*, int> indices;
+    std::shared_ptr<Skeleton> sourceRig;
+    if (skin && skin->clusters.count > 0) {
+        if (skin->clusters.count > 128) return fail("FBX skin exceeds 128 joints");
+        const glm::mat4 geometryBind = Matrix(skin->clusters[0]->bind_to_world) * Matrix(skin->clusters[0]->geometry_to_bone);
+        const float det = glm::determinant(geometryBind);
+        if (!std::isfinite(det) || std::abs(det) < 1e-12f) return fail("Singular FBX mesh bind basis");
+        if (!CollectSkinFbxNodes(skin, nodes, indices, diagnostic)) return false;
+        if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, glm::inverse(geometryBind), sourceRig, diagnostic)) {
+            return false;
+        }
+    } else {
+        if (!CollectMeshlessFbxNodes(source.get(), nodes, indices, diagnostic)) return false;
+        if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, nullptr, glm::mat4(1.0f), sourceRig, diagnostic)) {
+            return false;
+        }
+    }
+
+    std::vector<std::shared_ptr<AnimationClip>> rawClips;
+    if (!BakeFbxStacks(source.get(), nodes, *sourceRig, rawClips, diagnostic)) return false;
+
+    if (targetSkeleton) {
+        std::vector<std::shared_ptr<AnimationClip>> boundClips;
+        if (!Detail::BindImportedClipsToTargetSkeleton(rawClips, *sourceRig, *targetSkeleton, boundClips, diagnostic)) {
+            return false;
+        }
+        outSkeleton.reset();
+        outClips = std::move(boundClips);
+    } else {
+        outSkeleton = std::move(sourceRig);
+        outClips = std::move(rawClips);
+    }
+    return true;
 }
 }

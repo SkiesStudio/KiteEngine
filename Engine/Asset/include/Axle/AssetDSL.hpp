@@ -23,7 +23,8 @@ namespace Axle {
         Skeleton,
         SkeletalMesh,
         AnimationClip,
-        AnimatorController
+        AnimatorController,
+        AnimationRetargetProfile
     };
 
     using AssetSourceLocation = TextSourceLocation;

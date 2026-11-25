@@ -26,7 +26,8 @@ namespace Axle {
         Skeleton,
         SkeletalMesh,
         AnimationClip,
-        AnimatorController
+        AnimatorController,
+        AnimationRetargetProfile
     };
 
     inline const char* AssetTypeToString(AssetType type) {
@@ -47,6 +48,7 @@ namespace Axle {
             case AssetType::SkeletalMesh:    return "SkeletalMesh";
             case AssetType::AnimationClip:   return "AnimationClip";
             case AssetType::AnimatorController: return "AnimatorController";
+            case AssetType::AnimationRetargetProfile: return "AnimationRetargetProfile";
             case AssetType::None:
             default:                         return "None";
         }
@@ -69,6 +71,7 @@ namespace Axle {
         if (typeStr == "SkeletalMesh")                           return AssetType::SkeletalMesh;
         if (typeStr == "AnimationClip" || typeStr == "Animation") return AssetType::AnimationClip;
         if (typeStr == "AnimatorController" || typeStr == "Animator") return AssetType::AnimatorController;
+        if (typeStr == "AnimationRetargetProfile" || typeStr == "RetargetProfile") return AssetType::AnimationRetargetProfile;
         return AssetType::None;
     }
 
@@ -91,6 +94,7 @@ namespace Axle {
                 case AssetKind::SkeletalMesh:    return AssetType::SkeletalMesh;
                 case AssetKind::AnimationClip:   return AssetType::AnimationClip;
                 case AssetKind::AnimatorController: return AssetType::AnimatorController;
+                case AssetKind::AnimationRetargetProfile: return AssetType::AnimationRetargetProfile;
                 default:                         return AssetType::None;
             }
         }
@@ -108,6 +112,7 @@ namespace Axle {
         if (ext == ".skelmesh" || ext == ".skeletalmesh") return AssetType::SkeletalMesh;
         if (ext == ".animclip" || ext == ".clip") return AssetType::AnimationClip;
         if (ext == ".animcontroller" || ext == ".controller") return AssetType::AnimatorController;
+        if (ext == ".retarget" || ext == ".retargetprofile") return AssetType::AnimationRetargetProfile;
 
         return AssetType::None;
     }

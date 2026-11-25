@@ -48,6 +48,7 @@ namespace Axle {
         if (str == "SkeletalMesh") return AssetKind::SkeletalMesh;
         if (str == "AnimationClip") return AssetKind::AnimationClip;
         if (str == "AnimatorController") return AssetKind::AnimatorController;
+        if (str == "AnimationRetargetProfile") return AssetKind::AnimationRetargetProfile;
         return AssetKind::Unknown;
     }
 
@@ -64,6 +65,7 @@ namespace Axle {
             case AssetKind::SkeletalMesh: return "SkeletalMesh";
             case AssetKind::AnimationClip: return "AnimationClip";
             case AssetKind::AnimatorController: return "AnimatorController";
+            case AssetKind::AnimationRetargetProfile: return "AnimationRetargetProfile";
             case AssetKind::Unknown:
             default:
                 return "Unknown";

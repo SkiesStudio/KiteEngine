@@ -55,8 +55,48 @@ namespace Axle {
             return key;
         }
         struct PathEdit { std::filesystem::path path; std::string before, after; };
-        // Only recognized serialized path fields are rewritten, not arbitrary names/comments.
-        std::string RewritePaths(const std::string& text, const std::string& oldPath, const std::string& newPath) {
+        bool IsVirtualOrInlineRef(const std::string& val) {
+            return val.empty() || val.find("://") != std::string::npos ||
+                   val.rfind("inline:", 0) == 0 || val.rfind("package:", 0) == 0;
+        }
+        bool ShouldRewritePathField(const std::string& lowerKey) {
+            return lowerKey == "source" || lowerKey == "texture" || lowerKey == "font" || lowerKey == "clip" ||
+                   lowerKey.ends_with("path") || lowerKey.ends_with("map") || lowerKey.ends_with("ref");
+        }
+        bool TryRewriteSingleRefValue(const std::string& plain,
+                                      const std::filesystem::path& docDir,
+                                      const std::filesystem::path& rootDir,
+                                      const std::filesystem::path& oldFull,
+                                      const std::filesystem::path& newFull,
+                                      const std::filesystem::path& newRel,
+                                      std::string& outReplacement) {
+            if (IsVirtualOrInlineRef(plain)) return false;
+            const auto plainPath = PathFromUtf8(plain);
+            if (plainPath.is_absolute()) {
+                if (PathKey(plainPath) == PathKey(oldFull)) {
+                    outReplacement = PathToUtf8(newFull.lexically_normal());
+                    return true;
+                }
+                return false;
+            }
+            const auto rootCandidate = (rootDir / plainPath).lexically_normal();
+            const auto ownerCandidate = (docDir / plainPath).lexically_normal();
+            const bool matchesOwner = !docDir.empty() && PathKey(ownerCandidate) == PathKey(oldFull);
+            const bool matchesRoot = PathKey(rootCandidate) == PathKey(oldFull);
+            if (!matchesOwner && !matchesRoot) return false;
+            if (matchesOwner && !matchesRoot) {
+                const auto rel = newFull.lexically_relative(docDir);
+                outReplacement = (!rel.empty() && !rel.is_absolute()) ? rel.generic_string() : newRel.generic_string();
+            } else {
+                outReplacement = newRel.generic_string();
+            }
+            return true;
+        }
+        std::string RebaseMovedDocumentOwnerRefs(const std::string& text,
+                                                 const std::filesystem::path& oldDir,
+                                                 const std::filesystem::path& newDir,
+                                                 const std::filesystem::path& rootDir) {
+            if (PathKey(oldDir) == PathKey(newDir)) return text;
             static const std::regex property(R"(^([ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*:[ \t]*)(.*?)(\r?)$)");
             std::istringstream input(text);
             std::string line, output;
@@ -64,13 +104,29 @@ namespace Axle {
                 std::smatch match;
                 if (std::regex_match(line, match, property)) {
                     auto key = match[2].str(), value = match[3].str();
-                    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c){ return std::tolower(c); });
-                    const bool pathField = key == "source" || key == "texture" || key == "font" ||
-                        key.ends_with("path") || key.ends_with("map");
-                    const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
-                    auto plain = quoted ? value.substr(1, value.size()-2) : value;
-                    if (pathField && PathKey(PathFromUtf8(plain)) == PathKey(PathFromUtf8(oldPath))) {
-                        line = match[1].str() + (quoted ? "\"" + newPath + "\"" : newPath) + match[4].str();
+                    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (ShouldRewritePathField(key)) {
+                        const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
+                        const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                        if (!IsVirtualOrInlineRef(plain)) {
+                            const auto plainPath = PathFromUtf8(plain);
+                            if (!plainPath.is_absolute()) {
+                                const auto ownerCandidate = (oldDir / plainPath).lexically_normal();
+                                const auto rootCandidate = (rootDir / plainPath).lexically_normal();
+                                std::error_code ec;
+                                const bool isOwnerRelative = PathKey(ownerCandidate) != PathKey(rootCandidate) &&
+                                    Within(ownerCandidate, rootDir) &&
+                                    std::filesystem::exists(ownerCandidate, ec) &&
+                                    !std::filesystem::exists(rootCandidate, ec);
+                                if (isOwnerRelative) {
+                                    const auto rebased = ownerCandidate.lexically_relative(newDir);
+                                    if (!rebased.empty() && !rebased.is_absolute()) {
+                                        const auto nextStr = rebased.generic_string();
+                                        line = match[1].str() + (quoted ? "\"" + nextStr + "\"" : nextStr) + match[4].str();
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 output += line;
@@ -78,13 +134,68 @@ namespace Axle {
             }
             return output;
         }
-        bool CollectPathEdits(const std::filesystem::path& root, const std::string& oldPath,
-                              const std::string& newPath, std::vector<PathEdit>& edits, std::string* error) {
+        // Only recognized serialized path and *Ref fields are rewritten, not arbitrary names/comments.
+        std::string RewritePaths(const std::string& text,
+                                 const std::filesystem::path& docPath,
+                                 const std::filesystem::path& rootDir,
+                                 const std::filesystem::path& oldFull,
+                                 const std::filesystem::path& newFull,
+                                 const std::filesystem::path& newRel) {
+            static const std::regex property(R"(^([ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*:[ \t]*)(.*?)(\r?)$)");
+            std::error_code ec;
+            const auto canonRoot = std::filesystem::weakly_canonical(rootDir, ec);
+            const auto effectiveRoot = ec ? rootDir.lexically_normal() : canonRoot;
+            const auto canonDoc = std::filesystem::weakly_canonical(docPath, ec);
+            const auto docDir = (ec ? docPath : canonDoc).parent_path().lexically_normal();
+
+            std::istringstream input(text);
+            std::string line, output;
+            while (std::getline(input, line)) {
+                std::smatch match;
+                if (std::regex_match(line, match, property)) {
+                    auto key = match[2].str(), value = match[3].str();
+                    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
+                    if (ShouldRewritePathField(key)) {
+                        const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
+                        const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                        std::string replaced;
+                        if (TryRewriteSingleRefValue(plain, docDir, effectiveRoot, oldFull, newFull, newRel, replaced)) {
+                            line = match[1].str() + (quoted ? "\"" + replaced + "\"" : replaced) + match[4].str();
+                        }
+                    } else if (key == "materialoverride") {
+                        const auto sep = value.find_first_of(" \t");
+                        if (sep != std::string::npos) {
+                            const auto slotPrefix = value.substr(0, sep + 1);
+                            const auto pathRaw = value.substr(sep + 1);
+                            const bool quoted = pathRaw.size() >= 2 && pathRaw.front() == '"' && pathRaw.back() == '"';
+                            const auto plain = quoted ? pathRaw.substr(1, pathRaw.size() - 2) : pathRaw;
+                            std::string replaced;
+                            if (TryRewriteSingleRefValue(plain, docDir, effectiveRoot, oldFull, newFull, newRel, replaced)) {
+                                line = match[1].str() + slotPrefix + (quoted ? "\"" + replaced + "\"" : replaced) + match[4].str();
+                            }
+                        }
+                    }
+                }
+                output += line;
+                if (!input.eof()) output += "\n";
+            }
+            return output;
+        }
+        bool CollectPathEdits(const std::filesystem::path& root,
+                              const std::filesystem::path& oldFull,
+                              const std::filesystem::path& newFull,
+                              const std::filesystem::path& newRel,
+                              std::vector<PathEdit>& edits,
+                              std::string* error) {
             std::error_code ec;
             for (std::filesystem::recursive_directory_iterator it(root, ec), end; it != end && !ec; it.increment(ec)) {
                 if (!it->is_regular_file() || !AssetMetadataSerializer::IsNativeAsset(it->path())) continue;
                 auto before = FileSystem::ReadTextFile(it->path());
-                auto after = RewritePaths(before, oldPath, newPath);
+                auto after = RewritePaths(before, it->path(), root, oldFull, newFull, newRel);
+                if (PathKey(std::filesystem::weakly_canonical(it->path(), ec)) == PathKey(oldFull)) {
+                    after = RebaseMovedDocumentOwnerRefs(after, oldFull.parent_path(), newFull.parent_path(),
+                                                         std::filesystem::weakly_canonical(root, ec));
+                }
                 if (after != before) edits.push_back({it->path(), before, after});
             }
             if (ec) { if (error) *error = ec.message(); return false; }
@@ -331,7 +442,7 @@ namespace Axle {
         if (!ResolveOwned(s_AssetDirectory,oldPath,oldFull,oldRel,error) ||
             !ResolveOwned(s_AssetDirectory,newPath,newFull,newRel,error) || !std::filesystem::is_regular_file(newFull)) return false;
         std::vector<PathEdit> edits;
-        if (!CollectPathEdits(s_AssetDirectory,PathToUtf8(oldRel),PathToUtf8(newRel),edits,error)) return false;
+        if (!CollectPathEdits(s_AssetDirectory,oldFull,newFull,newRel,edits,error)) return false;
         size_t count = 0;
         for (const auto& edit : edits) {
             if (!FileSystem::WriteTextFileAtomically(edit.path,edit.after,error)) {
@@ -357,8 +468,7 @@ namespace Axle {
         std::filesystem::create_directories(newFull.parent_path(),ec);
         if (ec) return fail(ec.message());
         std::vector<PathEdit> edits;
-        if (!AssetMetadataSerializer::IsNativeAsset(oldFull) &&
-            !CollectPathEdits(s_AssetDirectory,PathToUtf8(oldRel),PathToUtf8(newRel),edits,error)) return false;
+        if (!CollectPathEdits(s_AssetDirectory,oldFull,newFull,newRel,edits,error)) return false;
         size_t count = 0;
         for (const auto& edit : edits) {
             if (!FileSystem::WriteTextFileAtomically(edit.path,edit.after,error)) {
@@ -403,8 +513,7 @@ namespace Axle {
     }
     void AssetManager::OnAssetRenamed(const std::filesystem::path& oldPath,const std::filesystem::path& newPath) {
         if (std::filesystem::exists(oldPath)) RelocateAsset(oldPath,newPath);
-        else if (!AssetMetadataSerializer::IsNativeAsset(newPath)) RelinkPathReferences(oldPath,newPath);
-        else Sync();
+        else RelinkPathReferences(oldPath,newPath);
     }
     void AssetManager::OnAssetDeleted(const std::filesystem::path&) { Sync(); }
     size_t AssetManager::GetAssetCount() { std::lock_guard lock(s_AssetMutex); return s_MetadataByPath.size(); }

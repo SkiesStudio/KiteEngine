@@ -225,9 +225,11 @@ namespace Axle {
             for (size_t i = 0; i < total; i++) {
                 const auto& path = assetFiles[i];
                 std::string ext = PathToUtf8(path.extension());
+                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-                // Skip non-runtime companion or temporary files
-                if (ext == ".meta" || ext == ".tmp" || ext == ".bak" || ext == ".log") {
+                // Skip non-runtime companion, temporary, and raw 3D authoring source inputs (M17 pre-M20 cooker filter).
+                if (ext == ".meta" || ext == ".tmp" || ext == ".bak" || ext == ".log" ||
+                    ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".obj" || ext == ".blend") {
                     continue;
                 }
 
@@ -238,6 +240,9 @@ namespace Axle {
                 FileSystem::ReadFileIdentity(path, embeddedId);
                 UUID uuid = embeddedId;
                 uint16_t assetType = static_cast<uint16_t>(GetAssetTypeFromPath(path));
+                if (assetType == static_cast<uint16_t>(AssetType::AnimationRetargetProfile)) {
+                    continue;
+                }
 
                 if ((ext == ".axle" || ext == ".axlemesh") && assetType != static_cast<std::uint16_t>(AssetType::Assembly) && settings.BakeMeshesToBinary) {
                     // Pre-bake or ensure binary cache exists
