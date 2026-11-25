@@ -821,7 +821,8 @@ namespace Axle::Passes {
                             });
                             if (!exists) {
                                 const glm::vec4 frameData(static_cast<float>(ctx.Width), static_cast<float>(ctx.Height),
-                                                          refractionReady ? 1.0f : 0.0f, 0.0f);
+                                                          refractionReady ? 1.0f : 0.0f,
+                                                          static_cast<float>(static_cast<uint8_t>(item.SurfaceType)));
                                 std::vector<uint8_t> bytes(sizeof(frameData), 0);
                                 std::memcpy(bytes.data(), &frameData, sizeof(frameData));
                                 buffers.push_back({"EngineRefraction", ShaderAddress{0, 9}, std::move(bytes)});

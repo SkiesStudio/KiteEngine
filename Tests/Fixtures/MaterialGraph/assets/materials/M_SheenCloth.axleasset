@@ -1,0 +1,610 @@
+# AxleFileIdentity: 1 11632240389397676035
+
+Material {
+    schemaVersion: 1
+    name: "M_SheenCloth"
+    type: "Graph"
+    shadingModel: "DefaultLit"
+    surfaceType: "Opaque"
+    cullMode: "Back"
+    depthWrite: true
+
+    Parameters {
+        Parameter {
+            name: "ClothTint"
+            type: "Float3"
+            default: [0.340000004, 0.0599999987, 0.0900000036]
+        }
+
+        Parameter {
+            name: "SheenRoughness"
+            type: "Float"
+            default: 0.280000001
+        }
+
+        Parameter {
+            name: "WeaveTiling"
+            type: "Float"
+            default: 4
+        }
+    }
+
+    Graph {
+        Node {
+            id: 1
+            type: "PBRMasterOutput"
+            editorPos: [620, 120]
+
+            inputs {
+                Pin {
+                    name: "BaseColor"
+                    type: "Float3"
+                    default: [1, 1, 1]
+                }
+
+                Pin {
+                    name: "Metallic"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "Roughness"
+                    type: "Float"
+                    default: 0.5
+                }
+
+                Pin {
+                    name: "Normal"
+                    type: "Float3"
+                    default: [0, 0, 1]
+                }
+
+                Pin {
+                    name: "Emission"
+                    type: "Float3"
+                    default: [0, 0, 0]
+                }
+
+                Pin {
+                    name: "AO"
+                    type: "Float"
+                    default: 1
+                }
+
+                Pin {
+                    name: "Clearcoat"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "ClearcoatRoughness"
+                    type: "Float"
+                    default: 0.0399999991
+                }
+
+                Pin {
+                    name: "Anisotropy"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "AnisotropyRotation"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "SheenColor"
+                    type: "Float3"
+                    default: [0, 0, 0]
+                }
+
+                Pin {
+                    name: "SheenRoughness"
+                    type: "Float"
+                    default: -1
+                }
+
+                Pin {
+                    name: "SubsurfaceColor"
+                    type: "Float3"
+                    default: [0, 0, 0]
+                }
+
+                Pin {
+                    name: "SubsurfaceRadius"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "AbsorptionColor"
+                    type: "Float3"
+                    default: [0, 0, 0]
+                }
+
+                Pin {
+                    name: "IOR"
+                    type: "Float"
+                    default: 1.5
+                }
+
+                Pin {
+                    name: "Dispersion"
+                    type: "Float"
+                    default: 0
+                }
+            }
+        }
+
+        Node {
+            id: 2
+            type: "ParameterRef"
+            editorPos: [-480, -140]
+            parameter: "ClothTint"
+
+            outputs {
+                Pin {
+                    name: "value"
+                    type: "Float3"
+                }
+            }
+        }
+
+        Node {
+            id: 3
+            type: "ParameterRef"
+            editorPos: [180, 340]
+            parameter: "SheenRoughness"
+
+            outputs {
+                Pin {
+                    name: "value"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 4
+            type: "ParameterRef"
+            editorPos: [-820, 180]
+            parameter: "WeaveTiling"
+
+            outputs {
+                Pin {
+                    name: "value"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 5
+            type: "InputUV"
+            editorPos: [-820, 40]
+
+            outputs {
+                Pin {
+                    name: "uv"
+                    type: "Float2"
+                }
+            }
+        }
+
+        Node {
+            id: 6
+            type: "Combine"
+            editorPos: [-640, 160]
+
+            inputs {
+                Pin {
+                    name: "r"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "g"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "b"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "a"
+                    type: "Float"
+                    default: 0
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "rgba"
+                    type: "Float4"
+                }
+
+                Pin {
+                    name: "rgb"
+                    type: "Float3"
+                }
+
+                Pin {
+                    name: "rg"
+                    type: "Float2"
+                }
+            }
+        }
+
+        Node {
+            id: 7
+            type: "TilingAndOffset"
+            editorPos: [-440, 80]
+
+            inputs {
+                Pin {
+                    name: "uv"
+                    type: "Float2"
+                    default: [0, 0]
+                }
+
+                Pin {
+                    name: "tiling"
+                    type: "Float2"
+                    default: [1, 1]
+                }
+
+                Pin {
+                    name: "offset"
+                    type: "Float2"
+                    default: [0, 0]
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "uv"
+                    type: "Float2"
+                }
+            }
+        }
+
+        Node {
+            id: 8
+            type: "SampleTexture2D"
+            editorPos: [-220, 0]
+
+            properties {
+                texturePath: "textures/cloth_weave.tga"
+                colorSpace: "sRGB"
+                sampler: "LinearRepeat"
+                fallback: "White"
+            }
+
+            inputs {
+                Pin {
+                    name: "uv"
+                    type: "Float2"
+                    default: [0, 0]
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "rgba"
+                    type: "Float4"
+                }
+
+                Pin {
+                    name: "rgb"
+                    type: "Float3"
+                }
+
+                Pin {
+                    name: "a"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 9
+            type: "Multiply"
+            editorPos: [100, -80]
+
+            inputs {
+                Pin {
+                    name: "a"
+                    type: "Float3"
+                    default: [0, 0, 0]
+                }
+
+                Pin {
+                    name: "b"
+                    type: "Float3"
+                    default: [1, 1, 1]
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "result"
+                    type: "Float3"
+                }
+            }
+        }
+
+        Node {
+            id: 10
+            type: "Fresnel"
+            editorPos: [-380, -240]
+
+            inputs {
+                Pin {
+                    name: "normal"
+                    type: "Float3"
+                    default: [0, 0, 1]
+                }
+
+                Pin {
+                    name: "power"
+                    type: "Float"
+                    default: 2
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "result"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 11
+            type: "OneMinus"
+            editorPos: [-160, -240]
+
+            inputs {
+                Pin {
+                    name: "x"
+                    type: "Float"
+                    default: 0
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "result"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 12
+            type: "Multiply"
+            editorPos: [40, -240]
+
+            inputs {
+                Pin {
+                    name: "a"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "b"
+                    type: "Float"
+                    default: 0.100000001
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "result"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 13
+            type: "Add"
+            editorPos: [240, -240]
+
+            inputs {
+                Pin {
+                    name: "a"
+                    type: "Float"
+                    default: 0
+                }
+
+                Pin {
+                    name: "b"
+                    type: "Float"
+                    default: 0.779999971
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "result"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 14
+            type: "Constant"
+            editorPos: [180, 220]
+
+            properties {
+                value: [1, 0.850000024, 0.649999976]
+            }
+
+            outputs {
+                Pin {
+                    name: "value"
+                    type: "Float3"
+                }
+            }
+        }
+
+        Node {
+            id: 15
+            type: "SampleTexture2D"
+            editorPos: [-180, 220]
+
+            properties {
+                texturePath: "textures/detail_normal.tga"
+                colorSpace: "Linear"
+                sampler: "LinearRepeat"
+                fallback: "FlatNormal"
+            }
+
+            inputs {
+                Pin {
+                    name: "uv"
+                    type: "Float2"
+                    default: [0, 0]
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "rgba"
+                    type: "Float4"
+                }
+
+                Pin {
+                    name: "rgb"
+                    type: "Float3"
+                }
+
+                Pin {
+                    name: "a"
+                    type: "Float"
+                }
+            }
+        }
+
+        Node {
+            id: 16
+            type: "UnpackNormal"
+            editorPos: [60, 160]
+
+            inputs {
+                Pin {
+                    name: "rgb"
+                    type: "Float3"
+                    default: [0.5, 0.5, 1]
+                }
+            }
+
+            outputs {
+                Pin {
+                    name: "normal"
+                    type: "Float3"
+                }
+            }
+        }
+
+        Connections {
+            Connection {
+                from: "4.value"
+                to: "6.r"
+            }
+
+            Connection {
+                from: "4.value"
+                to: "6.g"
+            }
+
+            Connection {
+                from: "5.uv"
+                to: "7.uv"
+            }
+
+            Connection {
+                from: "6.rg"
+                to: "7.tiling"
+            }
+
+            Connection {
+                from: "7.uv"
+                to: "8.uv"
+            }
+
+            Connection {
+                from: "7.uv"
+                to: "15.uv"
+            }
+
+            Connection {
+                from: "8.rgb"
+                to: "9.a"
+            }
+
+            Connection {
+                from: "2.value"
+                to: "9.b"
+            }
+
+            Connection {
+                from: "9.result"
+                to: "1.BaseColor"
+            }
+
+            Connection {
+                from: "10.result"
+                to: "11.x"
+            }
+
+            Connection {
+                from: "11.result"
+                to: "12.a"
+            }
+
+            Connection {
+                from: "12.result"
+                to: "13.a"
+            }
+
+            Connection {
+                from: "13.result"
+                to: "1.Roughness"
+            }
+
+            Connection {
+                from: "15.rgb"
+                to: "16.rgb"
+            }
+
+            Connection {
+                from: "16.normal"
+                to: "1.Normal"
+            }
+
+            Connection {
+                from: "14.value"
+                to: "1.SheenColor"
+            }
+
+            Connection {
+                from: "3.value"
+                to: "1.SheenRoughness"
+            }
+        }
+    }
+}

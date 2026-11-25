@@ -490,6 +490,38 @@ private:
                 }
             } else if (cmd.Op == "studio_preview_collapsed") {
                 m_Editor->GetMaterialGraphStudioPanel().SetPreviewCollapsed(cmd.Args == "1" || cmd.Args == "true");
+            } else if (cmd.Op == "workspace") {
+                if (cmd.Args == "scene") {
+                    m_Editor->SetSceneWorkspaceActiveForCapture();
+                    m_WaitFrames = 2;
+                    return;
+                }
+            } else if (cmd.Op == "studio_select_node") {
+                const uint64_t nodeID = std::stoull(cmd.Args);
+                m_Editor->GetMaterialGraphStudioPanel().Session().SetSelection({nodeID});
+            } else if (cmd.Op == "studio_move_node") {
+                std::istringstream ss(cmd.Args);
+                uint64_t nodeID = 0;
+                float x = 0.0f, y = 0.0f;
+                if (!(ss >> nodeID >> x >> y))
+                    throw std::runtime_error("VisualCapture: studio_move_node expects <id> <x> <y>");
+                m_Editor->GetMaterialGraphStudioPanel().Session().SetNodePosition(nodeID, {x, y});
+            } else if (cmd.Op == "studio_set_node_prop") {
+                std::istringstream ss(cmd.Args);
+                uint64_t nodeID = 0;
+                std::string propName, propValue;
+                if (!(ss >> nodeID >> propName >> propValue))
+                    throw std::runtime_error("VisualCapture: studio_set_node_prop expects <id> <prop> <val>");
+                auto& panel = m_Editor->GetMaterialGraphStudioPanel();
+                MaterialGraphDiagnostic diag;
+                if (!panel.Session().SetNodeProperty(nodeID, propName, propValue, &diag))
+                    throw std::runtime_error("VisualCapture: SetNodeProperty failed: " + diag.Message);
+                panel.RequestAsyncCompile(true);
+            } else if (cmd.Op == "studio_undo") {
+                auto& panel = m_Editor->GetMaterialGraphStudioPanel();
+                if (!panel.Session().Undo())
+                    throw std::runtime_error("VisualCapture: studio_undo had nothing to undo");
+                panel.RequestAsyncCompile(true);
             } else if (cmd.Op == "focus") {
                 m_Editor->RequestFocusWindow(cmd.Args);
             } else if (cmd.Op == "scroll_inspector") {

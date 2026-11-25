@@ -47,7 +47,7 @@ namespace {
             declarations << "};\n";
         }
         std::ostringstream function;
-        function << "MaterialSurface AxleEvaluateMaterial(float2 graphUV) {\n";
+        function << "#ifndef AXLE_MATERIAL_GRAPH_SURFACE\n#define AXLE_MATERIAL_GRAPH_SURFACE 1\n#endif\nMaterialSurface AxleEvaluateMaterial(float2 graphUV) {\n";
         std::map<std::pair<uint64_t, std::string>, std::string> outputs;
         std::ostringstream revisionKey;
         bool surfaceEmitted = false;
@@ -222,7 +222,11 @@ namespace {
             } else if (!emission.Surface.empty()) Fail("MG_HLSL_SURFACE", "Only the surface output can emit surface fields", node.ID);
         }
         if (!surfaceEmitted) Fail("MG_HLSL_SURFACE", "No surface was lowered");
-        function << "    return surface;\n}\n#line 1 \"mg_surface_template\"\n";
+        function << "    return surface;\n}\n";
+        if (source.UsesRefraction) {
+            function << "#ifndef AXLE_GRAPH_ALLOW_REFRACTION\n#define AXLE_GRAPH_ALLOW_REFRACTION 1\n#endif\n";
+        }
+        function << "#line 1 \"mg_surface_template\"\n";
         source.Declarations = declarations.str(); source.SurfaceFunction = function.str();
         source.SemanticKey = "MaterialHLSL:1\n" + ir.SemanticKey + revisionKey.str();
         source.CompilerKey = revisionKey.str();

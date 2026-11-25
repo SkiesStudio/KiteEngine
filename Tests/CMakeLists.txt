@@ -363,6 +363,28 @@ if(TARGET Axle::UI)
             set_tests_properties(MaterialGraphStudioGPU_${backend} PROPERTIES LABELS "ui;material;gpu" RUN_SERIAL TRUE TIMEOUT 120)
         endforeach()
     endif()
+
+    add_executable(AxleMaterialGraphAcceptanceTests EXCLUDE_FROM_ALL src/Test_MaterialGraphAcceptance.cpp)
+    target_include_directories(AxleMaterialGraphAcceptanceTests PRIVATE src)
+    target_link_libraries(AxleMaterialGraphAcceptanceTests PRIVATE Axle::Core Axle::Asset Axle::Project Axle::Scene Axle::UI glad glfw)
+    target_compile_definitions(AxleMaterialGraphAcceptanceTests PRIVATE
+        AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>"
+        AXLE_MATERIAL_GRAPH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/MaterialGraph")
+    if(MSVC)
+        target_compile_options(AxleMaterialGraphAcceptanceTests PRIVATE /bigobj /FS)
+    endif()
+    if(WIN32)
+        add_custom_command(TARGET AxleMaterialGraphAcceptanceTests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleMaterialGraphAcceptanceTests>/dxcompiler.dll"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleMaterialGraphAcceptanceTests>/dxil.dll")
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleMaterialGraphAcceptanceTests)
+    if(AXLE_ENABLE_MATERIAL_GRAPH_GPU_TESTS)
+        foreach(backend dx12 vulkan)
+            add_test(NAME MaterialGraphAcceptanceGPU_${backend} COMMAND $<TARGET_FILE:AxleMaterialGraphAcceptanceTests> ${backend})
+            set_tests_properties(MaterialGraphAcceptanceGPU_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "ui;material;gpu" RUN_SERIAL TRUE TIMEOUT 240)
+        endforeach()
+    endif()
 endif()
 
 

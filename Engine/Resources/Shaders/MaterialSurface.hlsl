@@ -149,11 +149,28 @@ void AxleSetGraphSurfaceContext(PSInput input) {
     g_AxleGraphViewDir = viewDir;
 }
 
+uint AxleResolveGraphSurfaceType(MaterialSurface surface) {
+#ifdef AXLE_MATERIAL_GRAPH_SURFACE
+    return surface.SurfaceType;
+#else
+    return uint(max(u_GraphRefractionFrame.w + 0.5, 0.0));
+#endif
+}
+
+float AxleResolveGraphOpacity(MaterialSurface surface) {
+#ifdef AXLE_MATERIAL_GRAPH_SURFACE
+    return saturate(surface.Opacity);
+#else
+    return 1.0;
+#endif
+}
+
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     AxleSetGraphSurfaceContext(input);
     MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
-    const float alpha = saturate(surface.Opacity);
-    if (surface.SurfaceType == 1u && alpha < 0.5) {
+    const uint effectiveSurfaceType = AxleResolveGraphSurfaceType(surface);
+    const float alpha = AxleResolveGraphOpacity(surface);
+    if (effectiveSurfaceType == 1u && alpha < 0.5) {
         discard;
     }
     float3 normal = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
@@ -168,8 +185,12 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
 
     float3 cameraForward = mul((float3x3)u_FogInvView, float3(0.0, 0.0, -1.0));
     float fogViewDepth = dot(input.WorldPos - u_CameraPosition.xyz, cameraForward);
-    const bool hasRefractionBackground = (surface.SurfaceType == 2u && u_GraphRefractionFrame.z > 0.5 &&
+#if !defined(AXLE_MATERIAL_GRAPH_SURFACE) || defined(AXLE_GRAPH_ALLOW_REFRACTION)
+    const bool hasRefractionBackground = (effectiveSurfaceType == 2u && u_GraphRefractionFrame.z > 0.5 &&
         (surface.RefractionStrength > 0.0 || any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0));
+#else
+    const bool hasRefractionBackground = false;
+#endif
 
     AxleSurfaceLightingInput lightInput;
     lightInput.WorldPos = input.WorldPos;
@@ -184,13 +205,14 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     lightInput.FogViewDepth = fogViewDepth;
     lightInput.Alpha = alpha;
     lightInput.SubsurfaceObjectKey = u_SubsurfaceObjectKey;
-    lightInput.IsOpaqueSurface = (surface.SurfaceType < 2u);
-    lightInput.IsTransparent = (surface.SurfaceType == 2u);
-    lightInput.IsAdditive = (surface.SurfaceType == 3u);
+    lightInput.IsOpaqueSurface = (effectiveSurfaceType < 2u);
+    lightInput.IsTransparent = (effectiveSurfaceType == 2u);
+    lightInput.IsAdditive = (effectiveSurfaceType == 3u);
     lightInput.ApplyForwardFog = true;
     lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = true;
     ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
+#if !defined(AXLE_MATERIAL_GRAPH_SURFACE) || defined(AXLE_GRAPH_ALLOW_REFRACTION)
     if (hasRefractionBackground) {
         eval = AxleEvaluateScreenRefraction(
             eval, input.Position, input.WorldPos, view, normal, fogViewDepth,
@@ -198,6 +220,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
             surface.Thickness, saturate(surface.RefractionTint),
             max(surface.AbsorptionColor, 0.0), max(surface.Dispersion, 0.0));
     }
+#endif
     return eval;
 }
 
@@ -225,7 +248,7 @@ ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
 float4 PSNormalMain(PSInput input) : SV_Target0 {
     AxleSetGraphSurfaceContext(input);
     MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
-    if (surface.SurfaceType == 1u && saturate(surface.Opacity) < 0.5) {
+    if (AxleResolveGraphSurfaceType(surface) == 1u && AxleResolveGraphOpacity(surface) < 0.5) {
         discard;
     }
     return float4(AxleEvaluateWorldNormal(input, surface), 1.0);

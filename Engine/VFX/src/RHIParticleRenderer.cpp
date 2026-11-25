@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include <array>
 #include <algorithm>
 
 namespace Axle {
@@ -141,6 +142,37 @@ namespace Axle {
         return m_DrawResources.back().get();
     }
 
+    namespace {
+        void AppendExistingShaderIncludeDirs(std::vector<std::string>& outDirs) {
+            const std::array<std::filesystem::path, 7> roots = {
+                std::filesystem::current_path(),
+                std::filesystem::current_path().parent_path(),
+                std::filesystem::current_path().parent_path().parent_path(),
+                std::filesystem::current_path().parent_path().parent_path().parent_path(),
+                std::filesystem::path("."),
+                FileSystem::GetAssetDirectory(),
+                FileSystem::GetAssetDirectory().parent_path()
+            };
+            const std::array<std::filesystem::path, 3> subdirs = {
+                "Engine/Resources/Shaders",
+                "Resources/Shaders",
+                "shaders"
+            };
+            std::error_code ec;
+            for (const auto& root : roots) {
+                if (root.empty()) continue;
+                for (const auto& sub : subdirs) {
+                    const auto candidate = (root / sub).lexically_normal();
+                    if (!std::filesystem::is_directory(candidate, ec)) continue;
+                    const std::string utf8 = PathToUtf8(candidate);
+                    if (std::find(outDirs.begin(), outDirs.end(), utf8) == outDirs.end()) {
+                        outDirs.push_back(utf8);
+                    }
+                }
+            }
+        }
+    }
+
     bool RHIParticleRenderer::CompileShaders(RHI::RHIDevice& device) {
         auto& compiler = RHI::RHIShaderCompiler::Get();
         if (!compiler.IsInitialized()) {
@@ -166,6 +198,7 @@ namespace Axle {
         RHI::RHIShaderCompileDesc vsDesc;
         vsDesc.Source = shaderSource;
         vsDesc.SourcePath = PathToUtf8(shaderPath);
+        AppendExistingShaderIncludeDirs(vsDesc.IncludeDirs);
         vsDesc.EntryPoint = "VSMain";
         vsDesc.Stage = RHI::RHIShaderStage::Vertex;
         vsDesc.HLSLVersion = "2021";

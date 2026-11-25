@@ -817,10 +817,11 @@ bool RunM15OcclusionForwardTests(RHISceneRenderer& renderer, const std::filesyst
     auto* graphPipeline = graphCache.GetOrCreateGraphicsPipeline(graphPipelineDescription);
     RHISampler graphShadowSampler;
     RENDER_CHECK(graphPipeline && graphShadowSampler.Init(RHISamplerDesc::ShadowPCF()), "canonical graph radiance pipeline");
-    RHIBuffer graphObjectBuffer, graphSceneBuffer, graphMaterialBuffer;
+    RHIBuffer graphObjectBuffer, graphSceneBuffer, graphMaterialBuffer, graphRefractionBuffer;
     RENDER_CHECK(graphObjectBuffer.Init(RHIBufferDesc::Constant(256, RHIMemoryLocation::HostUpload)) &&
         graphSceneBuffer.Init(RHIBufferDesc::Constant(256, RHIMemoryLocation::HostUpload)) &&
-        graphMaterialBuffer.Init(RHIBufferDesc::Constant(256, RHIMemoryLocation::HostUpload)), "canonical graph test buffers");
+        graphMaterialBuffer.Init(RHIBufferDesc::Constant(256, RHIMemoryLocation::HostUpload)) &&
+        graphRefractionBuffer.Init(RHIBufferDesc::Constant(256, RHIMemoryLocation::HostUpload)), "canonical graph test buffers");
     bool graphMode = false;
     auto render = [&](const char* name, Term term, float ao, float contact, std::vector<glm::vec4>& pixels,
                       bool enableAO = true, bool enableContact = true, int csm = 0, float guideDepth = 0.5f) -> bool {
@@ -907,9 +908,11 @@ bool RunM15OcclusionForwardTests(RHISceneRenderer& renderer, const std::filesyst
             struct GraphScene { glm::mat4 VP; glm::vec4 Camera, SunDirection, SunColor; glm::mat4 Projection; };
             const GraphScene graphScene{scene.ViewProjection, scene.CameraPosition, scene.SunDirection, scene.SunColor, scene.Projection};
             const glm::vec4 parameters[]{object.ColorPrimary, object.ColorSecondary, object.Params};
+            const glm::vec4 graphRefraction(float(size), float(size), 0.0f, 0.0f);
             RENDER_CHECK(graphObjectBuffer.UpdateData(&object.Model, sizeof(glm::mat4)) &&
                 graphSceneBuffer.UpdateData(&graphScene, sizeof(graphScene)) &&
-                graphMaterialBuffer.UpdateData(parameters, sizeof(parameters)) && graphPool.Init(), "canonical graph synthetic constants");
+                graphMaterialBuffer.UpdateData(parameters, sizeof(parameters)) &&
+                graphRefractionBuffer.UpdateData(&graphRefraction, sizeof(graphRefraction)) && graphPool.Init(), "canonical graph synthetic constants");
             for (size_t i = 0; i < graphLayoutDescription.DescriptorSets.size(); ++i) {
                 auto* set = graphPool.AllocateDescriptorSet(graphLayout, uint32_t(i));
                 RENDER_CHECK(set, "canonical graph synthetic descriptor allocation");
@@ -928,11 +931,14 @@ bool RunM15OcclusionForwardTests(RHISceneRenderer& renderer, const std::filesyst
                         else if (space == 0 && slot == 6) descriptor = reflectionProbeBuffer.GetCBV();
                         else if (space == 0 && slot == 7) descriptor = renderer.GetDisabledFogConstantBuffer().GetCBV();
                         else if (space == 0 && slot == 8) descriptor = renderer.GetDisabledDDGIConstantBuffer().GetCBV();
+                        else if (space == 0 && slot == 9) descriptor = graphRefractionBuffer.GetCBV();
                         else if (space == 3 && slot == 0) descriptor = renderer.GetLightBuffer().GetCBV();
                     } else if (range.descriptorType == nri::DescriptorType::TEXTURE) {
                         if (space == 2 && slot < 3) descriptor = textures[6 + slot];
                         else if (space == 2 && slot == 3) descriptor = shadow.GetSRV();
                         else if (space == 2 && slot == 4) descriptor = renderer.GetLocalShadows().GetSRV();
+                        else if (space == 2 && slot == 5) descriptor = RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                        else if (space == 2 && slot == 6) descriptor = RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
                         else if (space == 4 && slot == 0) descriptor = visibility.GetSRV();
                         else if (space == 4 && slot == 1) descriptor = guide.GetSRV();
                         else if (space == 4 && slot >= 2 && slot < 6) descriptor = defaultProbeSRV;

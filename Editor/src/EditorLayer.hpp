@@ -323,6 +323,7 @@ public:
     const Axle::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }
     void SetExpectedPluginSnapshot(Axle::PluginRestartSnapshot snapshot) { m_ExpectedPluginSnapshot = std::move(snapshot); }
     bool OpenMaterialGraphAssetForCapture(const std::filesystem::path& path);
+    void SetSceneWorkspaceActiveForCapture() { m_ActiveWorkspaceTabID = 0; }
     Axle::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel();
 private:
     bool CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document = {});
