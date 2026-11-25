@@ -2,6 +2,7 @@
 #include <Axle/Types.hpp>
 #include <Axle/ScriptField.hpp>
 #include <Axle/ScriptModule.hpp>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -39,6 +40,7 @@ namespace Axle {
         static bool BindByName(Entity entity, const std::string& scriptName);
         static ScriptableEntity* Create(const std::string& name);
         static void Destroy(const std::string& name, ScriptableEntity* instance);
+        static std::string ResolveScriptNameFromSourceFile(const std::filesystem::path& sourcePath);
 
         // Dynamic DLL Metadata Registration & Lifecycle
         static void RegisterMetadata(const std::string& name, const ScriptMetadata& meta, bool isDynamic = false);
@@ -48,6 +50,14 @@ namespace Axle {
     };
 
 }
+
+#if defined(_MSC_VER)
+#define AXLE_SCRIPT_SELECTANY __declspec(selectany)
+#elif defined(__GNUC__) || defined(__clang__)
+#define AXLE_SCRIPT_SELECTANY __attribute__((weak))
+#else
+#define AXLE_SCRIPT_SELECTANY
+#endif
 
 #ifdef AXLE_SCRIPTS_DLL
 #define AXLE_REGISTER_SCRIPT(Type) \
@@ -59,9 +69,18 @@ namespace Axle {
     }
 #else
 #define AXLE_REGISTER_SCRIPT(Type) \
+    namespace Axle::CompiledScripts { \
+        inline void RegisterImpl_##Type() { \
+            if (!::Axle::ScriptRegistry::Has(#Type)) { \
+                ::Axle::ScriptRegistry::Register<Type>(#Type); \
+            } \
+        } \
+        extern void (* const ForceRegister_##Type)(); \
+        AXLE_SCRIPT_SELECTANY void (* const ForceRegister_##Type)() = &RegisterImpl_##Type; \
+    } \
     namespace { \
         struct Type##_Registrar { \
-            Type##_Registrar() { ::Axle::ScriptRegistry::Register<Type>(#Type); } \
+            Type##_Registrar() { ::Axle::CompiledScripts::RegisterImpl_##Type(); } \
         }; \
         inline static Type##_Registrar s_##Type##_Registrar; \
     }

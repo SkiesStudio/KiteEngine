@@ -84,6 +84,11 @@ if(AXLE_BUILD_TESTS AND AXLE_BUILD_EDITOR)
     add_subdirectory(Plugins/Terrain)
 endif()
 
+# Load Editor-only Script Tooling
+if(AXLE_BUILD_EDITOR OR AXLE_BUILD_TESTS)
+    add_subdirectory(Engine/ScriptTooling)
+endif()
+
 # Load Axle Editor
 if(AXLE_BUILD_EDITOR)
     add_subdirectory(Editor)

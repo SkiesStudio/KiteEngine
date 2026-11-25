@@ -2,6 +2,10 @@
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/Entity.hpp>
+#include <Axle/Path.hpp>
+#include <algorithm>
+#include <fstream>
+#include <regex>
 #include <unordered_set>
 
 namespace Axle {
@@ -92,6 +96,127 @@ namespace Axle {
         } else {
             delete instance;
         }
+    }
+
+    namespace {
+
+        std::string StripCppComments(const std::string& text) {
+            std::string out;
+            out.reserve(text.size());
+            enum class State { Normal, LineComment, BlockComment, StringLit, CharLit };
+            State state = State::Normal;
+            for (size_t i = 0; i < text.size(); ++i) {
+                const char c = text[i];
+                const char next = (i + 1 < text.size()) ? text[i + 1] : '\0';
+                switch (state) {
+                case State::Normal:
+                    if (c == '/' && next == '/') {
+                        state = State::LineComment;
+                        ++i;
+                    } else if (c == '/' && next == '*') {
+                        state = State::BlockComment;
+                        ++i;
+                    } else if (c == '"') {
+                        state = State::StringLit;
+                        out.push_back(c);
+                    } else if (c == '\'') {
+                        state = State::CharLit;
+                        out.push_back(c);
+                    } else {
+                        out.push_back(c);
+                    }
+                    break;
+                case State::LineComment:
+                    if (c == '\n') {
+                        out.push_back('\n');
+                        state = State::Normal;
+                    }
+                    break;
+                case State::BlockComment:
+                    if (c == '*' && next == '/') {
+                        ++i;
+                        out.push_back(' ');
+                        state = State::Normal;
+                    } else if (c == '\n') {
+                        out.push_back('\n');
+                    }
+                    break;
+                case State::StringLit:
+                    out.push_back(c);
+                    if (c == '\\' && i + 1 < text.size()) {
+                        out.push_back(text[++i]);
+                    } else if (c == '"') {
+                        state = State::Normal;
+                    }
+                    break;
+                case State::CharLit:
+                    out.push_back(c);
+                    if (c == '\\' && i + 1 < text.size()) {
+                        out.push_back(text[++i]);
+                    } else if (c == '\'') {
+                        state = State::Normal;
+                    }
+                    break;
+                }
+            }
+            return out;
+        }
+
+        std::vector<std::filesystem::path> CollectSiblingScriptFiles(const std::filesystem::path& sourcePath) {
+            std::vector<std::filesystem::path> candidates;
+            if (!sourcePath.empty()) candidates.push_back(sourcePath);
+            std::string ext = PathToUtf8(sourcePath.extension());
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ext == ".hpp" || ext == ".h") {
+                std::filesystem::path cpp = sourcePath;
+                cpp.replace_extension(".cpp");
+                candidates.push_back(cpp);
+            } else if (ext == ".cpp") {
+                std::filesystem::path hpp = sourcePath;
+                hpp.replace_extension(".hpp");
+                candidates.push_back(hpp);
+                std::filesystem::path h = sourcePath;
+                h.replace_extension(".h");
+                candidates.push_back(h);
+            }
+            return candidates;
+        }
+
+    } // namespace
+
+    std::string ScriptRegistry::ResolveScriptNameFromSourceFile(const std::filesystem::path& sourcePath) {
+        std::vector<std::string> macroMatches;
+        std::vector<std::string> classMatches;
+
+        static const std::regex macroRegex(R"(\bAXLE_REGISTER_SCRIPT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\))");
+        static const std::regex classRegex(R"(\b(?:class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:final\s*)?:\s*(?:public\s+)?(?:(?:::)?Axle::)?ScriptableEntity\b)");
+
+        for (const auto& candidate : CollectSiblingScriptFiles(sourcePath)) {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(candidate, ec)) continue;
+            std::ifstream in(candidate, std::ios::binary);
+            if (!in) continue;
+            const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const std::string stripped = StripCppComments(raw);
+
+            for (std::sregex_iterator it(stripped.begin(), stripped.end(), macroRegex), end; it != end; ++it) {
+                macroMatches.push_back((*it)[1].str());
+            }
+            for (std::sregex_iterator it(stripped.begin(), stripped.end(), classRegex), end; it != end; ++it) {
+                classMatches.push_back((*it)[1].str());
+            }
+        }
+
+        for (const auto& name : macroMatches) {
+            if (Has(name)) return name;
+        }
+        if (!macroMatches.empty()) return macroMatches.front();
+        for (const auto& name : classMatches) {
+            if (Has(name)) return name;
+        }
+        if (!classMatches.empty()) return classMatches.front();
+
+        return PathToUtf8(sourcePath.stem());
     }
 
     void ScriptSlot::ClearFields() {

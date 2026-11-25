@@ -4,6 +4,7 @@
 #include <chrono>
 #include <Axle/TextureDescriptor.hpp>
 #include "EditorLayer.hpp"
+#include "RuntimeBuildConfig.hpp"
 #include <Axle/ProjectRenderSettingsSync.hpp>
 #include <Axle/Application.hpp>
 #include <Axle/Input.hpp>
@@ -65,23 +66,6 @@ void EditorLayer::OnAttach() {
     Axle::AudioEngine::Init();
 
     auto& window = Axle::Application::Get().GetWindow();
-    Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
-
-    // Initialize Script Hot-Reload Manager and load AxleScripts.dll
-    Axle::ScriptHotReloadManager::Get().Initialize("AxleScripts.dll");
-
-    // Phase 13 Step 1 Verification
-    const auto& scripts = Axle::ScriptRegistry::GetScripts();
-    AXLE_INFO("--- [Phase 13 Step 1] ScriptRegistry Verification ---");
-    AXLE_INFO("Registered scripts count: {0}", scripts.size());
-    for (const auto& [name, meta] : scripts) {
-        AXLE_INFO("  Script: '{0}' ({1} reflected fields):", name, meta.Fields.size());
-        for (const auto& f : meta.Fields) {
-            AXLE_INFO("    - Field '{0}' (Type: {1}, Min: {2}, Max: {3})", f.Name, (int)f.Type, f.Min, f.Max);
-        }
-    }
-    AXLE_INFO("-----------------------------------------------------");
-
     Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
 
     // 1. Perspective Camera
@@ -359,6 +343,7 @@ void EditorLayer::OnAttach() {
 
     if (!m_CurrentProjectPath.empty()) OpenProject(m_CurrentProjectPath);
     else {
+        SyncProjectScriptEnvironment();
         NewScene();
         ApplyProjectRenderSettingsToEditor();
     }
@@ -754,20 +739,81 @@ void EditorLayer::CompileAndHotReloadAssets(bool forceRebakeAll) {
         result.RecompiledCount, result.UpToDateCount, entitiesUpdated);
 }
 
+void EditorLayer::SyncProjectScriptEnvironment() {
+    m_CompileOwner.Invalidate();
+    Axle::ScriptCompiler::Get().Cancel();
+    Axle::ScriptCompiler::Get().WaitForCompletion();
+    m_CompileOwner.Reset();
+
+    if (auto activeProject = Axle::Project::GetActive()) {
+        const auto scriptsDir = Axle::Project::GetScriptDirectory();
+        const auto intermediateDir = Axle::Project::GetScriptIntermediateDirectory();
+        m_ContentBrowserPanel.SetScriptsDirectory(scriptsDir);
+
+        const std::filesystem::path targetDll =
+            intermediateDir / "bin" / AXLE_RUNTIME_CONFIGURATION / "AxleScripts.dll";
+        Axle::ScriptHotReloadManager::Get().SwitchProjectModule(targetDll);
+    } else {
+        m_ContentBrowserPanel.SetScriptsDirectory({});
+        Axle::ScriptHotReloadManager::Get().SwitchProjectModule({});
+    }
+
+    if (auto* nativeWindow = Axle::Application::Get().GetWindow().GetNativeWindow()) {
+        Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(nativeWindow));
+    }
+}
+
 void EditorLayer::TriggerScriptCompilationAndReload() {
     if (WorkFrozen()) return;
-    if (Axle::ScriptCompiler::Get().IsCompiling()) {
+    auto& compiler = Axle::ScriptCompiler::Get();
+    if (compiler.IsCompiling()) {
         return;
     }
 
+    const auto runtimeReq = Axle::GetRuntimeBuildRequest();
+    const auto scriptsDir = Axle::Project::GetScriptDirectory();
+    std::error_code ec;
+    std::filesystem::create_directories(scriptsDir, ec);
+
+    std::filesystem::path intermediateDir = Axle::Project::GetScriptIntermediateDirectory();
+    if (intermediateDir.empty()) {
+        intermediateDir = scriptsDir.parent_path() / "Intermediate" / "Scripts";
+    }
+
+    Axle::CompileRequest request = compiler.CreateRequest(m_CompileOwner.GetToken());
+    request.ProjectScriptsDirectory = scriptsDir;
+    request.IntermediateBuildDirectory = intermediateDir;
+    request.EngineSourceDirectory = runtimeReq.EngineSourceDirectory;
+    request.EngineBuildDirectory = Axle::PathFromUtf8(AXLE_RUNTIME_BUILD_DIRECTORY);
+    request.CMakeExecutable = runtimeReq.CMake;
+    request.Generator = runtimeReq.Generator;
+    request.GeneratorToolset = runtimeReq.GeneratorToolset;
+    request.GeneratorInstance = runtimeReq.GeneratorInstance;
+    request.WindowsSDK = runtimeReq.WindowsSDK;
+    request.BuildConfig = AXLE_RUNTIME_CONFIGURATION;
+    request.Target = "AxleScripts";
+
     m_ScriptCompileStatusText = "Compiling...";
     m_ScriptCompileStatusColor = ImVec4(0.95f, 0.75f, 0.15f, 1.0f);
-    AXLE_INFO("Editor: Starting background script compilation for 'AxleScripts'...");
+    AXLE_INFO("Editor: Starting background script compilation from '{0}' into '{1}' ({2})...",
+        Axle::PathToUtf8(scriptsDir), Axle::PathToUtf8(intermediateDir), request.BuildConfig);
 
-    Axle::ScriptCompiler::Get().CompileAsync(m_CompileOwner.GetToken(), [this](const Axle::CompilationResult& result) {
+    compiler.CompileAsync(request, [this](const Axle::CompilationResult& result) {
         if (WorkFrozen()) return;
         if (result.Success) {
-            auto reloadResult = Axle::ScriptHotReloadManager::Get().Reload(m_Scene, m_SceneState == SceneState::Play);
+            Axle::HotReloadResult reloadResult;
+            if (!result.OutputDllPath.empty() &&
+                Axle::ScriptHotReloadManager::Get().GetSourceDllPath() != result.OutputDllPath) {
+                if (Axle::ScriptHotReloadManager::Get().SwitchProjectModule(result.OutputDllPath)) {
+                    reloadResult.Success = true;
+                    reloadResult.ScriptCount = Axle::ScriptHotReloadManager::Get().GetLoadedScriptCount();
+                } else {
+                    reloadResult.Success = false;
+                    reloadResult.Message = "Failed to switch project script module after compile";
+                }
+            } else {
+                reloadResult = Axle::ScriptHotReloadManager::Get().Reload(m_Scene, m_SceneState == SceneState::Play);
+            }
             if (reloadResult.Success) {
                 char buf[64];
                 snprintf(buf, sizeof(buf), "[OK] Reloaded in %.2fs", result.DurationSeconds);
@@ -812,7 +858,7 @@ void EditorLayer::OpenInVisualStudio() {
 }
 
 void EditorLayer::OpenScriptsDirectory() {
-    std::filesystem::path scriptsDir = Axle::Project::GetAssetDirectory() / "scripts";
+    std::filesystem::path scriptsDir = Axle::Project::GetScriptDirectory();
     if (!std::filesystem::exists(scriptsDir)) {
         std::filesystem::create_directories(scriptsDir);
     }
@@ -997,7 +1043,9 @@ void EditorLayer::NewProject() {
     auto project = Axle::Project::New(projectDir);
     project->GetConfig().Name = Axle::PathToUtf8(target.stem());
     project->GetConfig().AssetDirectory = "assets";
+    project->GetConfig().ScriptDirectory = "Scripts";
     project->GetConfig().StartScene.clear();
+    std::filesystem::create_directories(projectDir / project->GetConfig().ScriptDirectory);
 
     if (!m_Attaching) {
         Axle::ProjectSerializer serializer(project);
@@ -1011,6 +1059,7 @@ void EditorLayer::NewProject() {
         return;
     }
     m_CurrentProjectPath = target;
+    SyncProjectScriptEnvironment();
 
     // Create new scene in project's scenes directory
     NewScene();
@@ -1051,14 +1100,10 @@ void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
 
     auto project = Axle::Project::Load(target);
     if (project) {
-        m_CompileOwner.Invalidate();
-        Axle::ScriptCompiler::Get().Cancel();
-        Axle::ScriptCompiler::Get().WaitForCompletion();
-        m_CompileOwner.Reset();
-
         m_CurrentProjectPath = target;
         Axle::AssetManager::SetAssetDirectory(Axle::Project::GetAssetDirectory());
         m_ContentBrowserPanel.SetRootPath(Axle::Project::GetAssetDirectory());
+        SyncProjectScriptEnvironment();
         m_PluginsPanel.SetActiveProject(project, m_CurrentProjectPath);
         ApplyProjectRenderSettingsToEditor();
 
@@ -1128,6 +1173,7 @@ void EditorLayer::SaveProjectAs() {
         }
         Axle::AssetManager::SetAssetDirectory(Axle::Project::GetAssetDirectory());
         m_ContentBrowserPanel.SetRootPath(Axle::Project::GetAssetDirectory());
+        SyncProjectScriptEnvironment();
         m_CompileNotificationMessage = "Saved project: " + project->GetConfig().Name;
         m_CompileNotificationTimer = 3.5f;
         UpdateWindowTitle();
@@ -3111,7 +3157,7 @@ void EditorLayer::OnImGuiRender() {
                 }
             } else if (ext == ".hpp" || ext == ".cpp") {
                 // Drop Script into Viewport onto an Entity under the cursor
-                std::string scriptName = Axle::PathToUtf8(assetPath.stem());
+                std::string scriptName = Axle::ScriptRegistry::ResolveScriptNameFromSourceFile(assetPath);
                 if (Axle::ScriptRegistry::Has(scriptName)) {
                     ImVec2 mousePos = ImGui::GetMousePos();
                     float mouseX = mousePos.x - viewportMin.x;

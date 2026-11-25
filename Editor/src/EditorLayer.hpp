@@ -138,6 +138,7 @@ private:
     void RenderStatusBar();
     void UnlockCursor();
     void ClearRHIViewport();
+    void SyncProjectScriptEnvironment();
     bool IsCursorLocked() const;
     void RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RHITexture* rhiTarget, const std::shared_ptr<Axle::Framebuffer>& glTarget);
 

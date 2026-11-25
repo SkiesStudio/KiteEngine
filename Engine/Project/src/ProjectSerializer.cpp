@@ -114,6 +114,8 @@ namespace Axle {
         fout << "  Name: " << config.Name << "\n";
         fout << "  StartScene: " << PathToUtf8(config.StartScene) << "\n";
         fout << "  AssetDirectory: " << PathToUtf8(config.AssetDirectory) << "\n";
+        const auto scriptDir = config.ScriptDirectory.empty() ? std::filesystem::path("Scripts") : config.ScriptDirectory;
+        fout << "  ScriptDirectory: " << PathToUtf8(scriptDir) << "\n";
         fout << "  RHIBackend: " << config.RHIBackend << "\n";
         AppendRenderSettingsYaml(fout, config.RenderSettings);
         fout << "  Plugins:\n";
@@ -193,6 +195,10 @@ namespace Axle {
                     inPlugins = false;
                     inRenderSettings = false;
                     parsedConfig.AssetDirectory = PathFromUtf8(Trim(trimmed.substr(15)));
+                } else if (trimmed.rfind("ScriptDirectory:", 0) == 0) {
+                    inPlugins = false;
+                    inRenderSettings = false;
+                    parsedConfig.ScriptDirectory = PathFromUtf8(Trim(trimmed.substr(16)));
                 } else if (trimmed.rfind("RHIBackend:", 0) == 0) {
                     parsedConfig.RHIBackend = Trim(trimmed.substr(11));
                     inPlugins = false;
@@ -255,6 +261,17 @@ namespace Axle {
         if (!sawSchema || parsedConfig.SchemaVersion != ProjectConfig::CurrentSchemaVersion) {
             AXLE_WARN("ProjectSerializer: unsupported or missing project schema in '{0}'", PathToUtf8(filepath));
             return false;
+        }
+        if (parsedConfig.ScriptDirectory.empty()) {
+            parsedConfig.ScriptDirectory = "Scripts";
+        } else {
+            const auto normScript = parsedConfig.ScriptDirectory.lexically_normal();
+            if (parsedConfig.ScriptDirectory.is_absolute() ||
+                (!normScript.empty() && *normScript.begin() == "..")) {
+                AXLE_WARN("ProjectSerializer: invalid ScriptDirectory '{0}' in '{1}' (must be relative to project root)",
+                    PathToUtf8(parsedConfig.ScriptDirectory), PathToUtf8(filepath));
+                return false;
+            }
         }
         ClampRenderSettings(parsedConfig.RenderSettings);
         parsedConfig.SelectedPlugins = std::move(selectedPlugins);

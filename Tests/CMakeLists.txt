@@ -229,6 +229,7 @@ target_link_libraries(AxleTests PRIVATE
     Axle::UI2D
     Axle::Physics
     Axle::Scene
+    Axle::ScriptTooling
     Axle::Project
     Axle::Spline
     Axle::Terrain
@@ -929,6 +930,7 @@ target_link_libraries(AxleJobsECSTests PRIVATE
     Axle::Core
     Axle::Physics
     Axle::Scene
+    Axle::ScriptTooling
 )
 
 if (MSVC)
@@ -1199,11 +1201,13 @@ if (TARGET AxleTerrainRuntime)
     set_tests_properties(TerrainPluginTests PROPERTIES LABELS "plugin;terrain;physics;cpu")
 endif()
 add_executable(AxleProjectScriptBoundaryTests EXCLUDE_FROM_ALL src/Test_ProjectScriptBoundary.cpp)
-target_include_directories(AxleProjectScriptBoundaryTests PRIVATE src "${CMAKE_SOURCE_DIR}/Runtime/src")
+target_include_directories(AxleProjectScriptBoundaryTests PRIVATE src "${CMAKE_SOURCE_DIR}/Runtime/src" "${CMAKE_BINARY_DIR}/Editor/generated/$<CONFIG>")
 target_link_libraries(AxleProjectScriptBoundaryTests PRIVATE
     Axle::RuntimePlayer
     Axle::Project
     Axle::Scene
+    Axle::ScriptTooling
+    Axle::UI
     Axle::Physics
     Axle::Core
     Axle::Platform
@@ -1215,7 +1219,7 @@ list(APPEND AXLE_TEST_TARGETS AxleProjectScriptBoundaryTests)
 add_dependencies(AxleProjectScriptBoundaryTests AxleRuntimeScripts)
 add_custom_command(TARGET AxleProjectScriptBoundaryTests POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:AxleRuntimeHost>" "$<TARGET_FILE_DIR:AxleProjectScriptBoundaryTests>" VERBATIM)
 add_test(NAME ProjectScriptBoundaryTests COMMAND $<TARGET_FILE:AxleProjectScriptBoundaryTests> $<TARGET_FILE:AxleRuntimeScripts>)
-set_tests_properties(ProjectScriptBoundaryTests PROPERTIES LABELS "script;scene;cpu")
+set_tests_properties(ProjectScriptBoundaryTests PROPERTIES LABELS "script;scene;cpu" TIMEOUT 120)
 
 if(TARGET Axle::UI)
     add_executable(AxleCanvas2DAndUIBridgeTests EXCLUDE_FROM_ALL src/Test_Canvas2DAndUIBridgeUnit.cpp)

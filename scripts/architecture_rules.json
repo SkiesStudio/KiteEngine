@@ -23,6 +23,7 @@
     "UI2D": "Engine/UI/src/UI2D",
     "UI": "Engine/UI",
     "Scene": "Engine/Scene",
+    "ScriptTooling": "Engine/ScriptTooling",
     "Spline": "Plugins/Spline",
     "Terrain": "Plugins/Terrain",
     "Editor": "Editor",
@@ -70,6 +71,7 @@
     ],
     "Level5_Applications": [
       "UI",
+      "ScriptTooling",
       "Editor",
       "Scripts",
       "Runtime"
@@ -220,7 +222,11 @@
       "Axle::Plugin",
       "Axle::PluginRuntime",
       "Axle::PluginServices",
-      "Axle::EditorHost"
+      "Axle::EditorHost",
+      "Axle::ScriptTooling"
+    ],
+    "ScriptTooling": [
+      "Axle::Core"
     ],
     "SceneData": [
       "Axle::Core"
@@ -340,7 +346,8 @@
         "UI",
         "Editor",
         "Runtime",
-        "PluginServices"
+        "PluginServices",
+        "ScriptTooling"
       ],
       "description": "Scene data and simulation must not depend on Editor tooling UI or application hosts."
     },
@@ -369,7 +376,8 @@
         "Editor",
         "Spline",
         "Terrain",
-        "Vehicle"
+        "Vehicle",
+        "ScriptTooling"
       ],
       "description": "Standalone player Runtime must never depend on Dear ImGui Editor tooling UI or Editor composition."
     },
@@ -589,9 +597,24 @@
       "forbidden_to": [
         "UI",
         "Editor",
-        "Runtime"
+        "Runtime",
+        "ScriptTooling"
       ],
       "description": "Gameplay scripts module must never depend on Dear ImGui Editor UI or application hosts."
+    },
+    {
+      "from": "ScriptTooling",
+      "forbidden_to": [
+        "UI",
+        "Editor",
+        "Runtime",
+        "Scene",
+        "Scripts",
+        "Renderer",
+        "RHI",
+        "Physics"
+      ],
+      "description": "Editor-only script tooling depends only on Core and never pulls UI, runtime hosts, Scene, or rendering."
     },
     {
       "from": "UI2D",
@@ -683,6 +706,9 @@
       "imgui.h"
     ],
     "Scripts": [
+      "imgui.h"
+    ],
+    "ScriptTooling": [
       "imgui.h"
     ],
     "Plugin": [

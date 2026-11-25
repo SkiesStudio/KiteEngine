@@ -40,23 +40,36 @@ namespace Axle {
         std::vector<CompilerDiagnostic> Diagnostics;
         int ErrorCount = 0;
         int WarningCount = 0;
+        std::filesystem::path OutputDllPath;
     };
 
     // Immutable snapshot of compile parameters submitted to the compiler
     struct CompileRequest {
         std::filesystem::path WorkspaceDirectory;
+        std::filesystem::path ProjectScriptsDirectory;
+        std::filesystem::path IntermediateBuildDirectory;
+        std::filesystem::path EngineSourceDirectory;
+        std::filesystem::path EngineBuildDirectory;
+        std::filesystem::path CMakeExecutable;
+        std::string Generator;
+        std::string GeneratorToolset;
+        std::filesystem::path GeneratorInstance;
+        std::string WindowsSDK;
+#ifdef NDEBUG
         std::string BuildConfig = "Release";
+#else
+        std::string BuildConfig = "Debug";
+#endif
         std::string Target = "AxleScripts";
         OwnerToken Owner = OwnerToken::Global();
         u64 RequestId = 0;
     };
 
     /**
-     * @brief Asynchronous background compiler for C++ script modules (AxleScripts.dll).
+     * @brief Editor-only asynchronous C++ script compiler (Axle::ScriptTooling).
      *
-     * Snapshots compile requests immutably, manages background child processes safely under Windows,
-     * and delivers completion results strictly to the engine main thread via JobSystem::PostToMainThread
-     * with OperationOwner invalidation tokens (resolving ECSJ-01).
+     * Supports both isolated per-project `<ProjectRoot>/Intermediate/Scripts/` CMake builds
+     * and generic CMake build workspaces. Never linked into shipping AxleRuntime binaries.
      */
     class ScriptCompiler {
     public:
@@ -91,34 +104,25 @@ namespace Axle {
             return m_Target;
         }
 
+        // Prepare generated CMakeLists.txt & AutoScripts.inc for a project-local script build.
+        static bool PrepareProjectScriptsBuild(
+            const CompileRequest& request,
+            std::filesystem::path& outGeneratedSourceDir,
+            std::filesystem::path& outBuildDir,
+            std::filesystem::path& outDllPath,
+            bool& outNeedsConfigure,
+            std::string& outError);
+
         // Snapshot current configuration into an immutable CompileRequest
         CompileRequest CreateRequest(const OwnerToken& owner = OwnerToken::Global()) const;
 
-        /**
-         * @brief Starts background asynchronous compilation with an explicit immutable request.
-         * Returns false if a compilation is already in progress.
-         */
         bool CompileAsync(const CompileRequest& request, OnCompleteCallback onComplete = nullptr);
-
-        /**
-         * @brief Starts background asynchronous compilation with owner token (snapshots configuration).
-         */
         bool CompileAsync(const OwnerToken& owner, OnCompleteCallback onComplete = nullptr);
-
-        /**
-         * @brief Starts background asynchronous compilation (backward compatibility using OwnerToken::Global()).
-         */
         bool CompileAsync(OnCompleteCallback onComplete = nullptr);
 
-        /**
-         * @brief Compiles synchronously on the calling thread (blocks until finished).
-         */
         CompilationResult CompileSync(const CompileRequest& request);
         CompilationResult CompileSync();
 
-        /**
-         * @brief Checks if a background compile is currently running.
-         */
         bool IsCompiling() const { return m_Status.load(std::memory_order_acquire) == CompilerStatus::Compiling; }
 
         CompilerStatus GetStatus() const { return m_Status.load(std::memory_order_acquire); }
@@ -127,14 +131,10 @@ namespace Axle {
 
         u64 GetActiveRequestId() const { return m_ActiveRequestId.load(std::memory_order_acquire); }
 
-        /**
-         * @brief Parses a single line of MSVC compiler output into structured diagnostic.
-         */
         static CompilerDiagnostic ParseDiagnosticLine(const std::string& line);
 
         void Cancel();
         void WaitForCompletion();
-        // Owner polling is also the recovery path when the bounded executor rejects a post.
         void PollCompletion();
 
     private:
@@ -144,12 +144,20 @@ namespace Axle {
         ScriptCompiler(const ScriptCompiler&) = delete;
         ScriptCompiler& operator=(const ScriptCompiler&) = delete;
 
+        bool RunSubprocess(const std::wstring& commandLine,
+                           const std::filesystem::path& workingDir,
+                           CompilationResult& result,
+                           int& outExitCode);
         CompilationResult ExecuteCompileProcess(const CompileRequest& request);
 
     private:
         mutable std::mutex m_ConfigMutex;
         std::filesystem::path m_WorkspaceDirectory;
+#ifdef NDEBUG
         std::string m_BuildConfig = "Release";
+#else
+        std::string m_BuildConfig = "Debug";
+#endif
         std::string m_Target = "AxleScripts";
 
         std::atomic<u64> m_NextRequestId{ 1 };

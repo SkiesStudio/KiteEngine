@@ -916,7 +916,7 @@ namespace Axle {
                 std::string ext = p.extension().string();
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
                 if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
-                    std::string scriptName = p.stem().string();
+                    std::string scriptName = ScriptRegistry::ResolveScriptNameFromSourceFile(p);
                     if (!entity.HasComponent<ScriptStackComponent>()) {
                         entity.AddComponent<ScriptStackComponent>(scriptName);
                     } else {

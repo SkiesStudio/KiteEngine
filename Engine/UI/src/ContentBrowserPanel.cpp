@@ -728,6 +728,8 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewScript(const std::filesystem::path& parentDir, const std::string& baseName) {
+        std::error_code ec;
+        std::filesystem::create_directories(parentDir, ec);
         std::string className = baseName;
         std::filesystem::path newPath = parentDir / (className + ".hpp");
         int counter = 1;
@@ -764,12 +766,13 @@ namespace Axle {
             fout << "};\n\n";
             fout << "AXLE_REGISTER_SCRIPT(" << className << ");\n";
             fout.close();
-            AssetManager::GetOrCreateMetadata(newPath);
         }
         return newPath;
     }
 
     std::pair<std::filesystem::path, std::filesystem::path> ContentBrowserPanel::CreateNewClass(const std::filesystem::path& parentDir, const std::string& baseName) {
+        std::error_code ec;
+        std::filesystem::create_directories(parentDir, ec);
         std::string className = baseName;
         std::filesystem::path hppPath = parentDir / (className + ".hpp");
         std::filesystem::path cppPath = parentDir / (className + ".cpp");
@@ -800,7 +803,6 @@ namespace Axle {
             hppOut << "    )\n";
             hppOut << "};\n";
             hppOut.close();
-            AssetManager::GetOrCreateMetadata(hppPath);
         }
 
         // 2. Write Implementation (.cpp)
@@ -819,7 +821,6 @@ namespace Axle {
             cppOut << "    AXLE_INFO(\"" << className << "::OnDestroy() called\");\n";
             cppOut << "}\n";
             cppOut.close();
-            AssetManager::GetOrCreateMetadata(cppPath);
         }
 
         return { hppPath, cppPath };
@@ -1021,10 +1022,14 @@ namespace Axle {
             }
             ImGui::Separator();
             if (ImGui::MenuItem("C++ Script (ScriptableEntity)")) {
-                CreateNewScript(m_CurrentDirectory);
+                const auto scriptTargetDir = !m_ScriptsDirectory.empty() ? m_ScriptsDirectory : m_CurrentDirectory;
+                auto p = CreateNewScript(scriptTargetDir);
+                SetStatusNotification("Created C++ Script in Scripts/: " + PathToUtf8(p.filename()));
             }
             if (ImGui::MenuItem("C++ Class (.h & .cpp)")) {
-                CreateNewClass(m_CurrentDirectory);
+                const auto scriptTargetDir = !m_ScriptsDirectory.empty() ? m_ScriptsDirectory : m_CurrentDirectory;
+                auto [hppP, cppP] = CreateNewClass(scriptTargetDir);
+                SetStatusNotification("Created C++ Class in Scripts/: " + PathToUtf8(hppP.stem()));
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Scene")) {
@@ -1808,12 +1813,14 @@ namespace Axle {
                         RefreshThumbnails();
                     }
                     if (ImGui::MenuItem("C++ Script (Header-Only .hpp)")) {
-                        auto p = CreateNewScript(m_CurrentDirectory);
+                        const auto scriptTargetDir = !m_ScriptsDirectory.empty() ? m_ScriptsDirectory : m_CurrentDirectory;
+                        auto p = CreateNewScript(scriptTargetDir);
                         SetStatusNotification("Created C++ Script: " + PathToUtf8(p.filename()));
                         RefreshThumbnails();
                     }
                     if (ImGui::MenuItem("C++ Class (.hpp + .cpp)")) {
-                        auto [hppP, cppP] = CreateNewClass(m_CurrentDirectory);
+                        const auto scriptTargetDir = !m_ScriptsDirectory.empty() ? m_ScriptsDirectory : m_CurrentDirectory;
+                        auto [hppP, cppP] = CreateNewClass(scriptTargetDir);
                         SetStatusNotification("Created C++ Class: " + PathToUtf8(hppP.stem()) + " (.hpp & .cpp)");
                         RefreshThumbnails();
                     }

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 import shutil
 from create_project_plugin import create
@@ -29,15 +30,37 @@ def main():
     results = []
     def run(name, command, cwd, expected=0, timeout=1200):
         log = output / (name + ".log")
+        def current_log_bytes():
+            total = log.stat().st_size if log.exists() else 0
+            build_p = ROOT / "build" / "p"
+            if build_p.exists():
+                for extra in build_p.rglob("*.log"):
+                    try:
+                        total += extra.stat().st_size
+                    except OSError:
+                        pass
+            return total
         with log.open("wb") as stream:
-            process = subprocess.run([str(c) for c in command], cwd=cwd, stdout=stream,
-                stderr=subprocess.STDOUT, timeout=timeout, creationflags=subprocess.CREATE_NO_WINDOW)
+            proc = subprocess.Popen([str(c) for c in command], cwd=cwd, stdout=stream,
+                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+            start = time.monotonic()
+            last_bytes = -1
+            while proc.poll() is None:
+                if time.monotonic() - start > timeout:
+                    proc.kill()
+                    proc.wait()
+                    raise RuntimeError(f"{name}: timed out after {timeout}s")
+                cur_bytes = current_log_bytes()
+                if cur_bytes > last_bytes:
+                    last_bytes = cur_bytes
+                    print(f"[progress] {name}: {cur_bytes} bytes", flush=True)
+                time.sleep(5)
         text = log.read_text(encoding="utf-8", errors="replace")
-        results.append({"case": name, "exit": process.returncode, "expected": expected, "log": str(log)})
+        results.append({"case": name, "exit": proc.returncode, "expected": expected, "log": str(log)})
         (output / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-        print(name, process.returncode, flush=True)
-        if process.returncode != expected:
-            raise RuntimeError(f"{name}: expected {expected}, got {process.returncode}: {text[-5000:]}")
+        print(name, proc.returncode, flush=True)
+        if proc.returncode != expected:
+            raise RuntimeError(f"{name}: expected {expected}, got {proc.returncode}: {text[-5000:]}")
         return text
     dumpbin = sorted(Path(os.environ["ProgramFiles"]).glob("Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe"))[-1]
     for case in args.cases:
@@ -51,9 +74,35 @@ def main():
             key = "project.mover/Mover".encode().hex()
             payload = '2 "Export mover"'.encode().hex()
             scene += f"  - Entity: 42\n    TagComponent:\n      Tag: Export mover\n    AxlePlugin_{key}:\n      Schema: 1\n      Required: true\n      EntityReferences: false\n      Payload: {payload}\n"
-            scene += "    NativeScriptComponent:\n      ScriptName: StaticExportScript\n"
+            scene += (
+                "    ScriptStackComponent:\n"
+                "      - Slot: 1001\n"
+                "        ScriptName: StaticExportScript\n"
+                "        Enabled: true\n"
+                "        ExecutionOrder: 0\n"
+                "      - Slot: 1002\n"
+                "        ScriptName: StaticCppExportScript\n"
+                "        Enabled: true\n"
+                "        ExecutionOrder: 1\n"
+            )
             (project / "Scripts").mkdir()
-            (project / "Scripts/StaticExportScript.hpp").write_text('#pragma once\n#include <Axle/ScriptableEntity.hpp>\n#include <Axle/ScriptRegistry.hpp>\n#include <Axle/Log.hpp>\nclass StaticExportScript : public Axle::ScriptableEntity { public: void OnCreate() override { AXLE_INFO("Static export script created"); } };\nAXLE_REGISTER_SCRIPT(StaticExportScript)\n', encoding="utf-8")
+            (project / "Scripts/StaticExportScript.hpp").write_text(
+                '#pragma once\n#include <Axle/ScriptableEntity.hpp>\n#include <Axle/ScriptRegistry.hpp>\n#include <Axle/Log.hpp>\n'
+                'class StaticExportScript : public Axle::ScriptableEntity { public: void OnCreate() override { AXLE_INFO("Static export script created"); } };\n'
+                'AXLE_REGISTER_SCRIPT(StaticExportScript)\n',
+                encoding="utf-8",
+            )
+            (project / "Scripts/StaticCppExportScript.hpp").write_text(
+                '#pragma once\n#include <Axle/ScriptableEntity.hpp>\n'
+                'class StaticCppExportScript : public Axle::ScriptableEntity { public: void OnCreate() override; };\n',
+                encoding="utf-8",
+            )
+            (project / "Scripts/StaticCppExportScript.cpp").write_text(
+                '#include "StaticCppExportScript.hpp"\n#include <Axle/ScriptRegistry.hpp>\n#include <Axle/Log.hpp>\n'
+                'void StaticCppExportScript::OnCreate() { AXLE_INFO("Static cpp export script created"); }\n'
+                'AXLE_REGISTER_SCRIPT(StaticCppExportScript)\n',
+                encoding="utf-8",
+            )
         (assets / "Start.axlescene").write_text(scene, encoding="utf-8")
         selected = "".join("    - " + p + "\n" for p in CASES[case])
         config = project / "Project.axleproj"
@@ -67,7 +116,7 @@ def main():
         export_log = run(case + "-export", command, ROOT)
         product_build = Path(re.search(r"Runtime product build: (.+?); generation:", export_log)[1])
         solution = (product_build / "AxleEngine.sln").read_text(encoding="utf-8-sig")
-        assert not re.search(r'"(?:AxleUI|AxleEditor|AxleEditorHost|AxleScripts|AxleSplineRuntime|AxleTerrainRuntime|\w+Editor)"', solution)
+        assert not re.search(r'"(?:AxleUI|AxleEditor|AxleEditorHost|AxleScriptTooling|AxleScripts|AxleSplineRuntime|AxleTerrainRuntime|\w+Editor)"', solution)
         selected_modules = {"empty": [], "vehicle": ["VehicleRuntime"], "spline": ["SplineRuntime"],
                             "terrain": ["SplineRuntime", "TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
         for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
@@ -97,6 +146,7 @@ def main():
             assert "Successfully loaded startup scene" in text and "Simulation lifecycle started successfully" in text
             if case == "project":
                 assert "Static export script created" in text
+                assert "Static cpp export script created" in text
         # Missing package/project must fail before GPU startup.
         pak = exported / "Data.axlepak"; hidden = exported / "Data.axlepak.hidden"
         pak.rename(hidden)

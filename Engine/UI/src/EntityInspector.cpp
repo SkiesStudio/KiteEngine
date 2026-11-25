@@ -1931,7 +1931,7 @@ namespace Axle {
                             std::string ext = p.extension().string();
                             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                             if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
-                                std::string scriptName = p.stem().string();
+                                std::string scriptName = ScriptRegistry::ResolveScriptNameFromSourceFile(p);
                                 slot.Bind(scriptName, false);
                                 AXLE_INFO("Bound Script '{0}' to Entity via Inspector drop", scriptName);
                             }

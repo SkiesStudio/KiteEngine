@@ -62,6 +62,7 @@ namespace Axle {
         std::string Name = "Untitled";
         std::filesystem::path StartScene;
         std::filesystem::path AssetDirectory = "assets";
+        std::filesystem::path ScriptDirectory = "Scripts";
         std::string RHIBackend = "Direct3D12"; // "Direct3D12", "Vulkan", "OpenGL"
         std::vector<std::string> SelectedPlugins;
         std::string RuntimeSnapshot; // Set only in a compiled product's packaged configuration.
@@ -82,6 +83,8 @@ namespace Axle {
         static const std::filesystem::path& GetProjectDirectory();
         static std::filesystem::path GetAssetDirectory();
         static std::filesystem::path GetAssetFileSystemPath(const std::filesystem::path& path);
+        static std::filesystem::path GetScriptDirectory();
+        static std::filesystem::path GetScriptIntermediateDirectory();
 
         static std::shared_ptr<Project> GetActive();
         static void SetActive(std::shared_ptr<Project> project);
