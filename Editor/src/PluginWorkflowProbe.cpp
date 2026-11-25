@@ -84,14 +84,15 @@ void EditorLayer::VerifyPluginWorkflow() {
     saveAction = [&] { if (m_DocumentGuard.Check("probe-save", "Probe saving new UI documents", saveAction)) proceeded = true; };
     saveAction(); Require(m_DocumentGuard.Resolve(DocumentGuard::Choice::Save) && proceeded, "Save All failed for a new pathless UI Canvas");
     Require(std::filesystem::exists(firstPath) && std::filesystem::exists(secondPath), "Save All did not persist both UI documents");
-    m_UICanvasDesignerPanel.OpenDocument(firstPath);
-    const auto reloadTargetUID = m_UICanvasDesignerPanel.CreateNode(UINodeType::Text, m_UICanvasDesignerPanel.Document().RootUID, "ephemeral_txt");
-    m_UICanvasDesignerPanel.SelectNode(reloadTargetUID);
-    Require(m_UICanvasDesignerPanel.PrimarySelectedUID() == reloadTargetUID, "Designer failed to select created UINodeUID");
+    OpenUICanvasDesigner(firstPath);
+    auto& canvasDesigner = GetCanvasDesignerPanel();
+    const auto reloadTargetUID = canvasDesigner.CreateNode(UINodeType::Text, canvasDesigner.Document().RootUID, "ephemeral_txt");
+    canvasDesigner.SelectNode(reloadTargetUID);
+    Require(canvasDesigner.PrimarySelectedUID() == reloadTargetUID, "Designer failed to select created UINodeUID");
     Require(FileSystem::WriteIdentifiedTextFile(firstPath,"Canvas { Text { text: \"Reloaded source\" } }"), "Could not update UI source");
     std::filesystem::last_write_time(firstPath,std::filesystem::last_write_time(firstPath)+std::chrono::seconds(2));
-    Require(Application::Get().Run(2) && m_UICanvasDesignerPanel.ReloadDocument() &&
-            m_UICanvasDesignerPanel.Document().FindNode(reloadTargetUID) == nullptr,
+    Require(Application::Get().Run(2) && canvasDesigner.ReloadDocument() &&
+            canvasDesigner.Document().FindNode(reloadTargetUID) == nullptr,
             "UI reload retained a stale node UID selection");
     const auto beforeConflict = FileSystem::ReadTextFile(firstPath);
     secondCanvas.Document->SetFilePath(PathToUtf8(firstPath)); firstCanvas.Document->SetDirty(); secondCanvas.Document->SetDirty();
@@ -114,7 +115,7 @@ void EditorLayer::VerifyPluginWorkflow() {
     auto relocatedCanvas = m_EditorScene->CreateEntity("Relocated Canvas"); auto& movingCanvas = relocatedCanvas.AddComponent<UICanvasComponent>();
     movingCanvas.Document = std::make_shared<UIDocument>(); Require(movingCanvas.Document->LoadFromFile(PathToUtf8(firstPath)), "Could not open UI before relocation");
     Require(FileSystem::MakeAssetReference(firstPath,movingCanvas.AssetPath), "UI fixture path is not owned");
-    m_UICanvasDesignerPanel.OpenDocument(firstPath);
+    OpenUICanvasDesigner(firstPath);
     const auto shader = oldAssets / "shaders/Relocated.hlsl";
     Require(FileSystem::WriteTextFileAtomically(shader,"// clean shader document\n"), "Could not write shader fixture"); m_HLSLStudioPanel.OpenFile(shader);
     const auto assembly = oldAssets / "Relocated.axle";
@@ -128,7 +129,7 @@ void EditorLayer::VerifyPluginWorkflow() {
     Require(m_PluginSession->SetProjectFile(copiedProject), "Save As did not update the plugin session");
     const auto newAssets = Project::GetAssetDirectory();
     const auto copiedUI = newAssets / std::filesystem::relative(firstPath,oldAssets);
-    Require(PathFromUtf8(movingCanvas.Document->GetFilePath()) == copiedUI && m_UICanvasDesignerPanel.GetCurrentPath() == copiedUI,
+    Require(PathFromUtf8(movingCanvas.Document->GetFilePath()) == copiedUI && GetCanvasDesignerPanel().GetCurrentPath() == copiedUI,
         "Save As left a UI document on the old root");
     Require(m_HLSLStudioPanel.GetCurrentFilePath() == newAssets / shader.lexically_relative(oldAssets) &&
         m_AssemblyEditorPanel.GetCurrentAsset() == newAssets / assembly.lexically_relative(oldAssets) &&

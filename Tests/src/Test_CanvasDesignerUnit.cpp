@@ -337,6 +337,61 @@ namespace {
         return true;
     }
 
+    bool TestMultiTabCanvasWorkspaceViewIsolation() {
+        const auto ws = MakeTempWorkspace("designer_multi_tab_ws");
+        Axle::FileSystem::SetAssetDirectory(ws / "assets");
+        Axle::AssetManager::Init(ws / "assets");
+
+        const auto pathA = ws / "assets" / "ui" / "HudTabA.axleasset";
+        const auto pathB = ws / "assets" / "ui" / "HudTabB.axleasset";
+        CHECK(Axle::FileSystem::WriteIdentifiedTextFile(pathA,
+            "Canvas {\n  id: \"root_a\"\n  Panel { id: \"pan_a\" sizeDelta: [200, 100] }\n}\n"),
+            "Write HudTabA.axleasset");
+        CHECK(Axle::FileSystem::WriteIdentifiedTextFile(pathB,
+            "Canvas {\n  id: \"root_b\"\n  Text { id: \"lbl_b\" text: \"TabB\" fontSize: 20 }\n}\n"),
+            "Write HudTabB.axleasset");
+
+        HeadlessImGuiScope imgui;
+        Axle::UICanvasDesignerPanel tabA;
+        Axle::UICanvasDesignerPanel tabB;
+        tabA.OpenDocument(pathA);
+        tabB.OpenDocument(pathB);
+
+        CHECK(tabA.GetCurrentPath() == pathA && tabB.GetCurrentPath() == pathB,
+              "Two Canvas Studio tabs hold distinct paths");
+        CHECK(!tabA.IsDirty() && !tabB.IsDirty(), "Clean after open");
+
+        // Mutate only tabB and adjust independent presets
+        CHECK(tabB.CreateNode(Axle::UINodeType::Button, tabB.Document().RootUID, "btn_b") != Axle::kInvalidNodeUID,
+              "Edit only tabB");
+        CHECK(!tabA.IsDirty() && tabB.IsDirty(), "Dirty state isolated per Canvas Studio tab");
+        tabA.SetResolutionPreset(0);
+        tabB.SetResolutionPreset(3);
+
+        for (int frame = 0; frame < 3; ++frame) {
+            ImGui::NewFrame();
+            tabA.RenderWorkspaceView(ImVec2(0.0f, 30.0f), ImVec2(1400.0f, 800.0f), "1");
+            ImGui::EndFrame();
+            ImGui::Render();
+            CHECK(tabA.GetLastPreviewMapping().IsValid, "TabA workspace view renders cleanly");
+        }
+        for (int frame = 0; frame < 3; ++frame) {
+            ImGui::NewFrame();
+            tabB.RenderWorkspaceView(ImVec2(0.0f, 30.0f), ImVec2(1400.0f, 800.0f), "2");
+            ImGui::EndFrame();
+            ImGui::Render();
+            CHECK(tabB.GetLastPreviewMapping().IsValid, "TabB workspace view renders cleanly");
+        }
+        CHECK(tabA.GetResolutionPreset() == 0 && tabB.GetResolutionPreset() == 3,
+              "Resolution presets stay independent across Canvas Studio tabs");
+
+        tabA.ShutdownPreview();
+        tabB.ShutdownPreview();
+        Axle::AssetManager::Shutdown();
+        std::filesystem::remove_all(ws);
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -348,6 +403,7 @@ int main() {
     ok = ok && TestHeadlessImGuiStudioFramePresetsAndAssetPickers();
     ok = ok && TestPaletteAllPrimitivesHierarchyOpsAndGizmoDragCoalescing();
     ok = ok && TestLargeDynamicSourceSaveToSceneSyncAndFailureHandling();
+    ok = ok && TestMultiTabCanvasWorkspaceViewIsolation();
 
     Axle::PhysicsEngine::Shutdown();
     Axle::JobSystem::Shutdown();

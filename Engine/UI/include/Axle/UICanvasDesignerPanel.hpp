@@ -7,6 +7,7 @@
 #include <Axle/UI/UIDocumentDef.hpp>
 #include <Axle/UI/UIInstance.hpp>
 #include <Axle/RectTransformGizmo.hpp>
+#include <imgui.h>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -44,9 +45,11 @@ namespace Axle {
         bool SetSourceForTesting(const std::string& source);
 
         void OnImGuiRender(bool* p_open = nullptr);
+        void RenderWorkspaceView(const ImVec2& pos, const ImVec2& size, std::string_view windowID = {});
 
         bool IsOpen() const noexcept { return m_IsOpen; }
         void SetOpen(bool open) noexcept { m_IsOpen = open; }
+        const std::string& GetStatusMessage() const noexcept { return m_StatusMessage; }
 
         const std::filesystem::path& GetCurrentPath() const noexcept { return m_FilePath; }
         void RelocateCleanDocument(const std::filesystem::path& path);
@@ -100,6 +103,7 @@ namespace Axle {
         void RenderPreviewTexture(const UICanvasMapping& mapping, void* drawListVoid,
                                   float minX, float minY, float maxX, float maxY);
 
+        void RenderWorkspaceContents();
         void DrawToolbar();
         void DrawHierarchyAndPalette();
         void DrawHierarchyNode(UINodeUID nodeUID);
@@ -148,6 +152,8 @@ namespace Axle {
         bool m_OpenSaveAsPopup = false;
         std::string m_SaveAsPathInput = "assets/ui/NewCanvas.axleasset";
         char m_HierarchyFilter[128] = { 0 };
+        char m_BindPropInput[64] = "text";
+        char m_BindKeyInput[128] = "{Player.Score}";
         bool m_PrevMouseDown = false;
     };
 

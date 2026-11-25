@@ -47,10 +47,6 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         [this] { return m_AssemblyEditorPanel.IsDirty(); },
         [this](std::string&) { return m_AssemblyEditorPanel.SaveDocument(); },
         [this](std::string&) { m_AssemblyEditorPanel.DiscardChanges(); return !m_AssemblyEditorPanel.IsDirty(); }});
-    documents.push_back({"ui-source", "UI Canvas source", m_UICanvasDesignerPanel.GetCurrentPath(),
-        [this] { return m_UICanvasDesignerPanel.IsDirty(); },
-        [this](std::string&) { return m_UICanvasDesignerPanel.SaveDocument(); },
-        [this](std::string&) { m_UICanvasDesignerPanel.DiscardChanges(); return true; }});
     documents.push_back({"hlsl", "HLSL source", m_HLSLStudioPanel.GetCurrentFilePath(),
         [this] { return m_HLSLStudioPanel.IsDirty(); },
         [this](std::string&) { return m_HLSLStudioPanel.SaveFile(); },
@@ -65,12 +61,18 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         }, [this](std::string&) { m_VFXEditorPanel.DiscardDocument(); return true; }});
     for (const auto& tab : m_WorkspaceTabs) {
         const uint64_t tabID = tab.TabID;
-        const std::string keyPrefix = (tab.Kind == WorkspaceTabKind::VFX)
-            ? "vfx-studio"
-            : (tab.Kind == WorkspaceTabKind::Animation ? "animation-studio" : "material-graph");
-        const std::string domainLabel = (tab.Kind == WorkspaceTabKind::VFX)
-            ? "VFX Studio"
-            : (tab.Kind == WorkspaceTabKind::Animation ? "Animation Studio" : "Material Graph");
+        std::string keyPrefix = "material-graph";
+        std::string domainLabel = "Material Graph";
+        if (tab.Kind == WorkspaceTabKind::CanvasStudio) {
+            keyPrefix = "canvas-studio";
+            domainLabel = "UI Canvas";
+        } else if (tab.Kind == WorkspaceTabKind::VFX) {
+            keyPrefix = "vfx-studio";
+            domainLabel = "VFX Studio";
+        } else if (tab.Kind == WorkspaceTabKind::Animation) {
+            keyPrefix = "animation-studio";
+            domainLabel = "Animation Studio";
+        }
         const std::string label = domainLabel + " (" + GetWorkspaceTabTitle(tab) + ")";
         documents.push_back({keyPrefix + "/" + std::to_string(tabID), label,
             GetWorkspaceTabPath(tab).value_or(std::filesystem::path{}),
@@ -236,7 +238,6 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
         auto document = m_EditorScene->GetRegistry().get<Axle::UICanvasComponent>(id).Document;
         if (document) document->SetFilePath(Axle::PathToUtf8(rebase(Axle::PathFromUtf8(document->GetFilePath()))));
     }
-    m_UICanvasDesignerPanel.RelocateCleanDocument(rebase(m_UICanvasDesignerPanel.GetCurrentPath()));
     m_HLSLStudioPanel.RelocateCleanDocument(rebase(m_HLSLStudioPanel.GetCurrentFilePath()));
     m_AssemblyEditorPanel.RelocateCleanDocument(rebase(m_AssemblyEditorPanel.GetCurrentAsset()));
     m_VFXEditorPanel.RelocateCleanDocument(rebase(Axle::PathFromUtf8(m_VFXEditorPanel.GetDocument().GetFilePath())));

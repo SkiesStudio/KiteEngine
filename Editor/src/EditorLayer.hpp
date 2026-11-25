@@ -310,7 +310,6 @@ private:
     Axle::VFXEditorPanel m_VFXEditorPanel;
     Axle::DebugPanel m_DebugPanel;
     Axle::UIPalettePanel m_UIPalettePanel;
-    Axle::UICanvasDesignerPanel m_UICanvasDesignerPanel;
     Axle::RectTransformGizmo m_Viewport2DGizmo;
     Axle::HLSLStudioPanel m_HLSLStudioPanel;
 
@@ -319,6 +318,7 @@ public:
     enum class WorkspaceTabKind : uint8_t {
         Scene = 0,
         MaterialGraph,
+        CanvasStudio,
         VFX,
         Animation
     };
@@ -327,6 +327,7 @@ private:
         uint64_t TabID = 0;
         WorkspaceTabKind Kind = WorkspaceTabKind::MaterialGraph;
         std::unique_ptr<Axle::MaterialGraphStudioPanel> MaterialPanel;
+        std::unique_ptr<Axle::UICanvasDesignerPanel> CanvasPanel;
         // Extension slots for future full-workspace Studio tabs:
         // std::unique_ptr<Axle::VFXStudioPanel> VFXPanel;
         // std::unique_ptr<Axle::AnimationStudioPanel> AnimationPanel;
@@ -347,14 +348,13 @@ private:
     bool m_ShowVFXEditor = false;
     bool m_ShowHLSLStudio = false;
     bool m_ShowUIPalette = true;
-    bool m_ShowUICanvasDesigner = false;
     bool m_ShowPluginsPanel = false;
     bool m_ShowTelemetry = false;
     bool m_ResetLayout = true;
 
 public:
     void OpenUICanvasDesigner(const std::filesystem::path& path);
-    Axle::UICanvasDesignerPanel& GetCanvasDesignerPanel() { return m_UICanvasDesignerPanel; }
+    Axle::UICanvasDesignerPanel& GetCanvasDesignerPanel();
     const std::shared_ptr<Axle::Scene>& GetActiveScene() const { return m_Scene; }
     void OpenPluginsPanel() { m_ShowPluginsPanel = true; }
     Axle::PluginsPanel& GetPluginsPanel() { return m_PluginsPanel; }
@@ -388,6 +388,8 @@ private:
 
     WorkspaceTab& CreateMaterialGraphTab(bool activate = true);
     WorkspaceTab& AcquireTargetMaterialGraphTab();
+    WorkspaceTab& CreateCanvasStudioTab(bool activate = true);
+    WorkspaceTab& AcquireTargetCanvasStudioTab();
     void ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind);
     void CloseWorkspaceTab(uint64_t tabID);
     void RequestCloseWorkspaceTab(uint64_t tabID);

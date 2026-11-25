@@ -697,6 +697,47 @@ namespace Axle {
             return;
         }
 
+        RenderWorkspaceContents();
+        ImGui::End();
+    }
+
+    void UICanvasDesignerPanel::RenderWorkspaceView(const ImVec2& pos, const ImVec2& size, std::string_view windowID) {
+        m_IsOpen = true;
+
+        std::string title = "##CanvasStudioWorkspace";
+        if (!windowID.empty()) {
+            title.push_back('_');
+            title.append(windowID);
+        }
+
+        ImGui::SetNextWindowPos(pos);
+        ImGui::SetNextWindowSize(ImVec2(std::max(1.0f, size.x), std::max(1.0f, size.y)));
+        if (const ImGuiViewport* mainVp = ImGui::GetMainViewport()) {
+            ImGui::SetNextWindowViewport(mainVp->ID);
+        }
+
+        const ImGuiWindowFlags flags =
+            ImGuiWindowFlags_NoDocking |
+            ImGuiWindowFlags_NoTitleBar |
+            ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoBringToFrontOnFocus |
+            ImGuiWindowFlags_NoSavedSettings;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, EditorTheme::BgVoid);
+        if (ImGui::Begin(title.c_str(), nullptr, flags)) {
+            RenderWorkspaceContents();
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(3);
+    }
+
+    void UICanvasDesignerPanel::RenderWorkspaceContents() {
         // Studio keyboard shortcuts (guarded against text input focus)
         if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput) {
             const bool ctrl = ImGui::GetIO().KeyCtrl;
@@ -773,8 +814,6 @@ namespace Axle {
             }
             ImGui::EndPopup();
         }
-
-        ImGui::End();
     }
 
     void UICanvasDesignerPanel::DrawToolbar() {
@@ -926,8 +965,9 @@ namespace Axle {
         for (size_t i = 0; i < widgets.size(); ++i) {
             const auto& w = widgets[i];
             ImGui::PushID(static_cast<int>(i));
-            ImGui::PushStyleColor(ImGuiCol_Border, w.AccentColor);
-            if (ImGui::Selectable(w.Name.c_str(), false, 0, ImVec2(-1.0f, 22.0f))) {
+            const ImVec2 itemMin = ImGui::GetCursorScreenPos();
+            const std::string label = "  " + (w.Icon.empty() ? std::string() : (w.Icon + "  ")) + w.Name;
+            if (ImGui::Selectable(label.c_str(), false, 0, ImVec2(0.0f, 22.0f))) {
                 const UINodeUID spawned = UIPalettePanel::SpawnWidgetInSession(
                     m_Session, w.Type, targetParent, { -1.0f, -1.0f }, parentRect);
                 if (spawned != kInvalidNodeUID) {
@@ -935,7 +975,12 @@ namespace Axle {
                     OnSessionChanged(true);
                 }
             }
-            ImGui::PopStyleColor();
+            if (auto* dl = ImGui::GetWindowDrawList()) {
+                dl->AddRectFilled(
+                    ImVec2(itemMin.x + 2.0f, itemMin.y + 3.0f),
+                    ImVec2(itemMin.x + 5.0f, itemMin.y + 19.0f),
+                    ImColor(w.AccentColor), 1.5f);
+            }
 
             if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
                 ImGui::SetDragDropPayload(UIPalettePanel::DRAG_DROP_PAYLOAD_ID, w.Name.c_str(), w.Name.size() + 1);
@@ -1779,16 +1824,14 @@ namespace Axle {
             ImGui::PopID();
         }
 
-        static char s_PropBuf[64] = "text";
-        static char s_SourceBuf[128] = "{Player.Score}";
-        ImGui::InputText("Bind Property", s_PropBuf, sizeof(s_PropBuf));
-        ImGui::InputText("Bind Key / Tmpl", s_SourceBuf, sizeof(s_SourceBuf));
+        ImGui::InputText("Bind Property", m_BindPropInput, sizeof(m_BindPropInput));
+        ImGui::InputText("Bind Key / Tmpl", m_BindKeyInput, sizeof(m_BindKeyInput));
         if (ImGui::SmallButton("Add Direct Binding")) {
             UIBindingDef newBind;
             newBind.TargetNodeUID = node.UID;
-            newBind.PropertyName = s_PropBuf;
+            newBind.PropertyName = m_BindPropInput;
             newBind.Type = UIBindingType::Direct;
-            std::string k = s_SourceBuf;
+            std::string k = m_BindKeyInput;
             if (k.size() >= 2 && k.front() == '{' && k.back() == '}') {
                 k = k.substr(1, k.size() - 2);
             }

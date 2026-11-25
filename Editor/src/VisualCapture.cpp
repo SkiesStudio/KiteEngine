@@ -641,9 +641,9 @@ private:
                     else p = m_PlanPath.parent_path() / p;
                 }
                 m_Editor->OpenUICanvasDesigner(p);
-                m_Editor->GetCanvasDesignerPanel().SetOpen(true);
-                m_Editor->RequestFocusWindow("UI Canvas Designer Studio - " + p.filename().string() + "###UICanvasDesignerStudio");
-                AXLE_INFO("VISUAL_CAPTURE_OPEN_DESIGNER path={0} isOpen={1}", PathToUtf8(p), m_Editor->GetCanvasDesignerPanel().IsOpen());
+                auto& panel = m_Editor->GetCanvasDesignerPanel();
+                panel.SetOpen(true);
+                AXLE_INFO("VISUAL_CAPTURE_OPEN_DESIGNER path={0} isOpen={1}", PathToUtf8(p), panel.IsOpen());
                 m_WaitFrames = 2;
                 return;
             } else if (cmd.Op == "designer_preset") {

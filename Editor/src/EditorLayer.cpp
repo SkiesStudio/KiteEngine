@@ -149,11 +149,6 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetImGuiLayer(imguiLayer);
     m_ContentBrowserPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     m_ContentBrowserPanel.SetImGuiLayer(imguiLayer);
-    m_UICanvasDesignerPanel.SetImGuiLayer(imguiLayer);
-    m_UICanvasDesignerPanel.SetOnSavedCallback([this](const std::filesystem::path& savedPath,
-                                                      const std::shared_ptr<const Axle::UIDocumentDef>& def) {
-        SyncSavedCanvasToEditorScene(savedPath, def);
-    });
     m_EditorCanvas.Init();
 
     m_ContentBrowserPanel.SetOpenUICanvasCallback([this](const std::filesystem::path& path) {
@@ -438,7 +433,6 @@ void EditorLayer::OnDetach() {
     m_AssemblyEditorPanel.ShutdownPreview();
     m_VFXEditorPanel.SetSceneContext(nullptr);
     m_VFXEditorPanel.ShutdownRHI();
-    m_UICanvasDesignerPanel.ShutdownPreview();
     m_EditorCanvas.Shutdown();
     ShutdownWorkspaceTabs();
     m_ImGuiLayer = nullptr;
@@ -655,6 +649,9 @@ void EditorLayer::OnScenePlay() {
         m_ShowPluginsPanel = true; return;
     }
     if (m_SceneState == SceneState::Play) return;
+    if (m_ActiveWorkspaceTabID != 0) {
+        m_ActiveWorkspaceTabID = 0;
+    }
     if (m_SceneState == SceneState::Pause) {
         m_SceneState = SceneState::Play;
         m_SimulationDriver.Resume();
@@ -1314,12 +1311,18 @@ void EditorLayer::Set2DViewMode(bool enabled) {
     m_CameraController->Set2DMode(enabled);
 
     // Synchronize 2D UI grid snapping settings onto instanced viewport & studio gizmos
-    for (auto* gizmo : { &m_Viewport2DGizmo, &m_UICanvasDesignerPanel.GetGizmo() }) {
-        auto& gizmoSettings = gizmo->GetSettings();
+    auto syncGizmoSnap = [&](Axle::RectTransformGizmo& gizmo) {
+        auto& gizmoSettings = gizmo.GetSettings();
         gizmoSettings.SnapToGrid = m_UI2DSnapEnabled;
         gizmoSettings.SnapIsPercentage = m_UI2DSnapIsPercentage;
         gizmoSettings.SnapIncrement = m_UI2DSnapPixel;
         gizmoSettings.SnapPercent = m_UI2DSnapPercent;
+    };
+    syncGizmoSnap(m_Viewport2DGizmo);
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::CanvasStudio && tab.CanvasPanel) {
+            syncGizmoSnap(tab.CanvasPanel->GetGizmo());
+        }
     }
 
     if (enabled) {
@@ -2653,8 +2656,18 @@ void EditorLayer::OnImGuiRender() {
             ImGui::MenuItem("Assembly Editor", nullptr, &m_ShowAssemblyEditor);
             ImGui::MenuItem("Visual FX (VFX) Editor", nullptr, &m_ShowVFXEditor);
             ImGui::MenuItem("UI Library", nullptr, &m_ShowUIPalette);
-            ImGui::MenuItem("UI Canvas Designer", nullptr, &m_ShowUICanvasDesigner);
             const WorkspaceTab* activeStudio = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+            const bool canvasWorkspaceActive = (activeStudio && activeStudio->Kind == WorkspaceTabKind::CanvasStudio);
+            if (ImGui::MenuItem("UI Canvas Studio", nullptr, canvasWorkspaceActive)) {
+                if (canvasWorkspaceActive) {
+                    m_ActiveWorkspaceTabID = 0;
+                } else {
+                    ActivateOrCreateWorkspaceTab(WorkspaceTabKind::CanvasStudio);
+                }
+            }
+            if (ImGui::MenuItem("New UI Canvas Tab")) {
+                CreateCanvasStudioTab(true);
+            }
             const bool matWorkspaceActive = (activeStudio && activeStudio->Kind == WorkspaceTabKind::MaterialGraph);
             if (ImGui::MenuItem("Material Graph Studio", nullptr, matWorkspaceActive)) {
                 if (matWorkspaceActive) {
@@ -3323,12 +3336,17 @@ void EditorLayer::OnImGuiRender() {
 
                     if (!canvasComp.AssetPath.empty()) {
                         const auto resolvedPath = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(canvasComp.AssetPath));
-                        if (m_UICanvasDesignerPanel.GetCurrentPath().lexically_normal() != resolvedPath.lexically_normal()) {
-                            m_UICanvasDesignerPanel.OpenDocument(resolvedPath);
+                        if (std::filesystem::exists(resolvedPath)) {
+                            OpenUICanvasDesigner(resolvedPath);
+                        } else {
+                            AcquireTargetCanvasStudioTab();
                         }
+                    } else {
+                        AcquireTargetCanvasStudioTab();
                     }
 
-                    auto& studioSession = m_UICanvasDesignerPanel.GetSession();
+                    auto& canvasPanel = GetCanvasDesignerPanel();
+                    auto& studioSession = canvasPanel.GetSession();
                     const Axle::UINodeUID rootUID = studioSession.Document().RootUID;
                     const Axle::UINodeUID spawnedUID = Axle::UIPalettePanel::SpawnWidgetByNameInSession(
                         studioSession,
@@ -3338,10 +3356,10 @@ void EditorLayer::OnImGuiRender() {
                         { 0.0f, 0.0f, sceneMap.LogicalSize.x, sceneMap.LogicalSize.y }
                     );
                     if (spawnedUID != Axle::kInvalidNodeUID) {
-                        m_UICanvasDesignerPanel.SelectNode(spawnedUID);
-                        m_UICanvasDesignerPanel.SetOpen(true);
+                        canvasPanel.SelectNode(spawnedUID);
+                        canvasPanel.SetOpen(true);
                         m_SceneHierarchyPanel.SetSelectedEntity(canvasEntity);
-                        AXLE_INFO("Routed UI Widget '{0}' into Canvas Studio at ({1:.1f}, {2:.1f})",
+                        AXLE_INFO("Routed UI Widget '{0}' into Canvas Studio Tab at ({1:.1f}, {2:.1f})",
                             widgetTypeName, canvasPos.x, canvasPos.y);
                     }
                 }
@@ -3794,11 +3812,6 @@ void EditorLayer::OnImGuiRender() {
         m_VFXEditorPanel.SetPhysicsScene(m_PhysicsScene.get());
         m_VFXEditorPanel.SetSelectedEntity(m_SceneHierarchyPanel.GetSelectedEntity());
         m_VFXEditorPanel.OnImGuiRender(&m_ShowVFXEditor);
-    }
-
-    // 10c. UI Canvas Designer Panel (Dedicated Visual .axleasset Canvas Studio)
-    if (m_ShowUICanvasDesigner) {
-        m_UICanvasDesignerPanel.OnImGuiRender(&m_ShowUICanvasDesigner);
     }
 
     // 10d. HLSL Shader Studio Panel (Phase 38.1 Step 4)
@@ -4764,9 +4777,21 @@ void EditorLayer::RestartEditorWithBackend(const std::string& backendArg) {
 }
 
 void EditorLayer::OpenUICanvasDesigner(const std::filesystem::path& path) {
-    if (!CheckDocuments("open-ui-source", "Save or discard edits before opening another UI source.", [this, path] { OpenUICanvasDesigner(path); }, "ui-source")) return;
-    m_UICanvasDesignerPanel.OpenDocument(path);
-    m_ShowUICanvasDesigner = true;
+    if (!path.empty()) {
+        const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+        if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::CanvasStudio, resolved)) {
+            m_ActiveWorkspaceTabID = existing->TabID;
+            m_LastActiveStudioTabID = existing->TabID;
+            if (existing->CanvasPanel) existing->CanvasPanel->SetOpen(true);
+            return;
+        }
+        WorkspaceTab& targetTab = AcquireTargetCanvasStudioTab();
+        if (targetTab.CanvasPanel) {
+            targetTab.CanvasPanel->OpenDocument(resolved);
+        }
+        return;
+    }
+    AcquireTargetCanvasStudioTab();
 }
 
 // Opt-in native acceptance probe: exercises this product's real update and controls.
@@ -5387,6 +5412,8 @@ namespace {
                 return {"Scene", AXLE_ICON_GLOBE, Axle::EditorTheme::CatScene, "scene"};
             case EditorLayer::WorkspaceTabKind::MaterialGraph:
                 return {"Material Graph", AXLE_ICON_PALETTE, Axle::EditorTheme::CatMaterial, "material-graph"};
+            case EditorLayer::WorkspaceTabKind::CanvasStudio:
+                return {"UI Canvas", AXLE_ICON_LAYOUT_GRID, Axle::EditorTheme::CatUI, "canvas-studio"};
             case EditorLayer::WorkspaceTabKind::VFX:
                 return {"VFX", AXLE_ICON_SPARKLES, Axle::EditorTheme::CatVFX, "vfx-studio"};
             case EditorLayer::WorkspaceTabKind::Animation:
@@ -5475,6 +5502,49 @@ EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetMaterialGraphTab() {
     return CreateMaterialGraphTab(true);
 }
 
+EditorLayer::WorkspaceTab& EditorLayer::CreateCanvasStudioTab(bool activate) {
+    WorkspaceTab tab;
+    tab.TabID = m_NextWorkspaceTabID++;
+    tab.Kind = WorkspaceTabKind::CanvasStudio;
+    tab.CanvasPanel = std::make_unique<Axle::UICanvasDesignerPanel>();
+    if (m_ImGuiLayer) {
+        tab.CanvasPanel->SetImGuiLayer(m_ImGuiLayer);
+    }
+    tab.CanvasPanel->SetOnSavedCallback([this](const std::filesystem::path& savedPath,
+                                               const std::shared_ptr<const Axle::UIDocumentDef>& def) {
+        SyncSavedCanvasToEditorScene(savedPath, def);
+        m_ContentBrowserPanel.RefreshThumbnails();
+    });
+    auto& gizmoSettings = tab.CanvasPanel->GetGizmo().GetSettings();
+    gizmoSettings.SnapToGrid = m_UI2DSnapEnabled;
+    gizmoSettings.SnapIsPercentage = m_UI2DSnapIsPercentage;
+    gizmoSettings.SnapIncrement = m_UI2DSnapPixel;
+    gizmoSettings.SnapPercent = m_UI2DSnapPercent;
+    tab.CanvasPanel->SetOpen(true);
+
+    m_WorkspaceTabs.push_back(std::move(tab));
+    auto& ref = m_WorkspaceTabs.back();
+    if (activate) {
+        m_ActiveWorkspaceTabID = ref.TabID;
+        m_LastActiveStudioTabID = ref.TabID;
+    }
+    return ref;
+}
+
+EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetCanvasStudioTab() {
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::CanvasStudio && tab.CanvasPanel &&
+            tab.CanvasPanel->GetCurrentPath().empty() && !tab.CanvasPanel->IsDirty() &&
+            tab.CanvasPanel->GetSession().WorkingRevision() == 0) {
+            m_ActiveWorkspaceTabID = tab.TabID;
+            m_LastActiveStudioTabID = tab.TabID;
+            tab.CanvasPanel->SetOpen(true);
+            return tab;
+        }
+    }
+    return CreateCanvasStudioTab(true);
+}
+
 void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
     if (auto* lastTab = FindWorkspaceTab(m_LastActiveStudioTabID); lastTab && lastTab->Kind == kind) {
         m_ActiveWorkspaceTabID = lastTab->TabID;
@@ -5489,6 +5559,8 @@ void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
     }
     if (kind == WorkspaceTabKind::MaterialGraph) {
         CreateMaterialGraphTab(true);
+    } else if (kind == WorkspaceTabKind::CanvasStudio) {
+        CreateCanvasStudioTab(true);
     }
     // Future WorkspaceTabKind::VFX / WorkspaceTabKind::Animation tab creation hooks plug in here.
 }
@@ -5594,6 +5666,8 @@ void EditorLayer::CloseWorkspaceTab(uint64_t tabID) {
     if (it->Kind == WorkspaceTabKind::MaterialGraph && it->MaterialPanel) {
         it->MaterialPanel->SetSceneContext(nullptr, nullptr);
         it->MaterialPanel->Shutdown();
+    } else if (it->Kind == WorkspaceTabKind::CanvasStudio && it->CanvasPanel) {
+        it->CanvasPanel->ShutdownPreview();
     }
     m_WorkspaceTabs.erase(it);
 
@@ -5631,6 +5705,11 @@ std::optional<std::filesystem::path> EditorLayer::GetWorkspaceTabPath(const Work
     switch (tab.Kind) {
         case WorkspaceTabKind::MaterialGraph:
             return tab.MaterialPanel ? tab.MaterialPanel->GetCurrentPath() : std::nullopt;
+        case WorkspaceTabKind::CanvasStudio:
+            if (tab.CanvasPanel && !tab.CanvasPanel->GetCurrentPath().empty()) {
+                return tab.CanvasPanel->GetCurrentPath();
+            }
+            return std::nullopt;
         case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
         case WorkspaceTabKind::Scene:
@@ -5649,6 +5728,17 @@ std::string EditorLayer::GetWorkspaceTabTitle(const WorkspaceTab& tab) const {
             const auto& docName = tab.MaterialPanel->Session().Document().Name;
             return docName.empty() ? "Untitled Material" : docName;
         }
+        case WorkspaceTabKind::CanvasStudio: {
+            if (!tab.CanvasPanel) return "UI Canvas";
+            if (!tab.CanvasPanel->GetCurrentPath().empty()) {
+                return Axle::PathToUtf8(tab.CanvasPanel->GetCurrentPath().stem());
+            }
+            const auto& doc = tab.CanvasPanel->Document();
+            if (const auto* root = doc.FindNode(doc.RootUID); root && !root->ID.empty()) {
+                return root->ID;
+            }
+            return "Untitled Canvas";
+        }
         case WorkspaceTabKind::VFX:
             return "Untitled VFX";
         case WorkspaceTabKind::Animation:
@@ -5663,6 +5753,8 @@ bool EditorLayer::IsWorkspaceTabDirty(const WorkspaceTab& tab) const {
     switch (tab.Kind) {
         case WorkspaceTabKind::MaterialGraph:
             return tab.MaterialPanel && tab.MaterialPanel->IsDirty();
+        case WorkspaceTabKind::CanvasStudio:
+            return tab.CanvasPanel && tab.CanvasPanel->IsDirty();
         case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
         case WorkspaceTabKind::Scene:
@@ -5680,6 +5772,20 @@ bool EditorLayer::SaveWorkspaceTab(WorkspaceTab& tab, std::string& err) {
             auto savePath = Axle::FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
             return !savePath.empty() && tab.MaterialPanel->SaveDocumentAs(Axle::PathFromUtf8(savePath), &err);
         }
+        case WorkspaceTabKind::CanvasStudio: {
+            if (!tab.CanvasPanel) return true;
+            if (!tab.CanvasPanel->GetCurrentPath().empty()) {
+                if (tab.CanvasPanel->SaveDocument()) return true;
+                err = tab.CanvasPanel->GetStatusMessage().empty() ? "Failed saving UI Canvas document" : tab.CanvasPanel->GetStatusMessage();
+                return false;
+            }
+            const auto root = Axle::PathToUtf8(Axle::FileSystem::GetAssetDirectory());
+            auto savePath = Axle::FileDialogs::SaveFile("UI Canvas (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+            if (savePath.empty()) return false;
+            if (tab.CanvasPanel->SaveDocumentAs(Axle::PathFromUtf8(savePath))) return true;
+            err = tab.CanvasPanel->GetStatusMessage().empty() ? "Failed saving UI Canvas document" : tab.CanvasPanel->GetStatusMessage();
+            return false;
+        }
         case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
         case WorkspaceTabKind::Scene:
@@ -5692,6 +5798,15 @@ bool EditorLayer::DiscardWorkspaceTab(WorkspaceTab& tab, std::string& err) {
     switch (tab.Kind) {
         case WorkspaceTabKind::MaterialGraph:
             return !tab.MaterialPanel || tab.MaterialPanel->DiscardChanges(&err);
+        case WorkspaceTabKind::CanvasStudio:
+            if (tab.CanvasPanel) {
+                tab.CanvasPanel->DiscardChanges();
+                if (tab.CanvasPanel->IsDirty()) {
+                    err = tab.CanvasPanel->GetStatusMessage();
+                    return false;
+                }
+            }
+            return true;
         case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
         case WorkspaceTabKind::Scene:
@@ -5704,6 +5819,9 @@ void EditorLayer::RelocateCleanWorkspaceTab(WorkspaceTab& tab, const std::filesy
     switch (tab.Kind) {
         case WorkspaceTabKind::MaterialGraph:
             if (tab.MaterialPanel) tab.MaterialPanel->RelocateCleanDocument(newPath);
+            break;
+        case WorkspaceTabKind::CanvasStudio:
+            if (tab.CanvasPanel) tab.CanvasPanel->RelocateCleanDocument(newPath);
             break;
         case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
@@ -5718,6 +5836,12 @@ void EditorLayer::RenderActiveWorkspaceTab(WorkspaceTab& tab, const ImVec2& pos,
             if (tab.MaterialPanel) {
                 const std::string windowID = "##MatGraphWorkspace_" + std::to_string(tab.TabID);
                 tab.MaterialPanel->RenderWorkspaceView(pos, size, windowID);
+            }
+            break;
+        case WorkspaceTabKind::CanvasStudio:
+            if (tab.CanvasPanel) {
+                const std::string windowID = std::to_string(tab.TabID);
+                tab.CanvasPanel->RenderWorkspaceView(pos, size, windowID);
             }
             break;
         case WorkspaceTabKind::VFX:
@@ -5760,6 +5884,8 @@ void EditorLayer::ShutdownWorkspaceTabs() {
         if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) {
             tab.MaterialPanel->SetSceneContext(nullptr, nullptr);
             tab.MaterialPanel->Shutdown();
+        } else if (tab.Kind == WorkspaceTabKind::CanvasStudio && tab.CanvasPanel) {
+            tab.CanvasPanel->ShutdownPreview();
         }
     }
     m_WorkspaceTabs.clear();
@@ -5776,6 +5902,17 @@ Axle::MaterialGraphStudioPanel& EditorLayer::GetMaterialGraphStudioPanel() {
         if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) return *tab.MaterialPanel;
     }
     return *CreateMaterialGraphTab(false).MaterialPanel;
+}
+
+Axle::UICanvasDesignerPanel& EditorLayer::GetCanvasDesignerPanel() {
+    if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+        active && active->Kind == WorkspaceTabKind::CanvasStudio && active->CanvasPanel) {
+        return *active->CanvasPanel;
+    }
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::CanvasStudio && tab.CanvasPanel) return *tab.CanvasPanel;
+    }
+    return *CreateCanvasStudioTab(false).CanvasPanel;
 }
 
 void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
@@ -5967,11 +6104,14 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
     }
     ImGui::PopStyleColor(4);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("New Material Graph tab\nRight-click for Studio tab types (Material / VFX / Animation)");
+        ImGui::SetTooltip("New Material Graph tab\nRight-click for Studio tab types (Material / UI Canvas / VFX / Animation)");
     }
     if (ImGui::BeginPopupContextItem("##WorkspaceNewTabDomains")) {
         if (ImGui::MenuItem(AXLE_ICON_PALETTE "  New Material Graph Tab")) {
             CreateMaterialGraphTab(true);
+        }
+        if (ImGui::MenuItem(AXLE_ICON_LAYOUT_GRID "  New UI Canvas Tab")) {
+            CreateCanvasStudioTab(true);
         }
         ImGui::Separator();
         ImGui::BeginDisabled();
