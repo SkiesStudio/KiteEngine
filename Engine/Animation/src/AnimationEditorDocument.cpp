@@ -17,6 +17,11 @@ namespace Axle {
     AnimationClipDefinition AnimationEditorDocument::RelocateDefinition(const AnimationClipDefinition& def, const std::string& oldPath, const std::string& newPath) {
         AnimationClipDefinition relocated = def;
         relocated.SkeletonRef = RelocateReferencePath(def.SkeletonRef, oldPath, newPath);
+        if (relocated.RetargetProvenance.has_value()) {
+            relocated.RetargetProvenance->SourceClipRef = RelocateReferencePath(def.RetargetProvenance->SourceClipRef, oldPath, newPath);
+            relocated.RetargetProvenance->SourceSkeletonRef = RelocateReferencePath(def.RetargetProvenance->SourceSkeletonRef, oldPath, newPath);
+            relocated.RetargetProvenance->RetargetProfileRef = RelocateReferencePath(def.RetargetProvenance->RetargetProfileRef, oldPath, newPath);
+        }
         return relocated;
     }
 

@@ -42,6 +42,12 @@ namespace Axle {
         static bool SaveAnimatorController(const std::string& filepath, const AnimatorControllerDefinition& def, std::string* outError = nullptr);
         static bool LoadAnimatorController(const std::string& filepath, AnimatorControllerDefinition& outDef, std::string* outError = nullptr);
 
+        // --- Retarget Profile Codec ---
+        static bool EncodeRetargetProfile(const AnimationRetargetProfileDefinition& def, AssetDocument& outDoc);
+        static bool DecodeRetargetProfile(const AssetDocument& doc, AnimationRetargetProfileDefinition& outDef, std::string* outError = nullptr);
+        static bool SaveRetargetProfile(const std::string& filepath, const AnimationRetargetProfileDefinition& def, std::string* outError = nullptr);
+        static bool LoadRetargetProfile(const std::string& filepath, AnimationRetargetProfileDefinition& outDef, std::string* outError = nullptr);
+
         // --- State Machine Compilation & Extraction ---
         static std::shared_ptr<AnimationStateMachine> CompileStateMachineFromDefinition(const AnimatorControllerDefinition& def,
             std::shared_ptr<const Skeleton> skeleton = nullptr, const std::string& ownerPath = "", std::string* diagnostic = nullptr);

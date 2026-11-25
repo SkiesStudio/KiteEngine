@@ -18,6 +18,8 @@ add_library(AxleAnimation STATIC
     src/AnimationControllerCompiler.cpp
     src/AnimationResources.cpp
     src/SkeletalGeometryCodec.cpp
+    src/AnimationRetargeter.cpp
+    src/RetargetEditorDocument.cpp
     src/AnimationEditorDocument.cpp
     src/AnimatorEditorDocument.cpp
 )

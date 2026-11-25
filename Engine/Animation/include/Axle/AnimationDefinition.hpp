@@ -111,6 +111,79 @@ namespace Axle {
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 
+    struct AnimationRetargetProvenance {
+        std::string SourceClipRef;
+        AnimationId SourceClipId;
+        std::string SourceSkeletonRef;
+        std::string SourceRigSignature;
+        std::string RetargetProfileRef;
+        AnimationId RetargetProfileId;
+        uint32_t BakeSampleRate = 30;
+        uint32_t Revision = 1;
+        std::string BakedSignature;
+    };
+
+    enum class RetargetTransformStrictness : uint32_t {
+        StrictRotationOnly = 0,
+        PreserveTargetOffsets = 1
+    };
+
+    enum class RetargetRootTranslationPolicy : uint32_t {
+        InPlace = 0,
+        TransferScaled = 1,
+        TransferProportional = 2
+    };
+
+    enum class RetargetChainRole : uint32_t {
+        None = 0,
+        Root = 1,
+        Spine = 2,
+        Head = 3,
+        ArmLeft = 4,
+        ArmRight = 5,
+        LegLeft = 6,
+        LegRight = 7,
+        Auxiliary = 8
+    };
+
+    struct RetargetJointMapping {
+        AnimationId MappingId;
+        std::string SourceBoneName;
+        AnimationId SourceBoneId;
+        std::string TargetBoneName;
+        AnimationId TargetBoneId;
+        RetargetChainRole ChainRole = RetargetChainRole::None;
+        bool Required = true;
+    };
+
+    struct RetargetReferencePoseEntry {
+        std::string BoneName;
+        BoneTransform LocalTransform;
+    };
+
+    struct AnimationRetargetProfileDefinition {
+        uint32_t SchemaVersion = 1;
+        AnimationId Id;
+        std::string Name = "RetargetProfile";
+        std::string SourceSkeletonRef;
+        std::string SourceRigSignature;
+        std::string TargetSkeletonRef;
+        std::string TargetRigSignature;
+        std::string SourceRootBoneName;
+        std::string TargetRootBoneName;
+        glm::quat SourceToTargetBasisRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        RetargetTransformStrictness TransformStrictness = RetargetTransformStrictness::PreserveTargetOffsets;
+        RetargetRootTranslationPolicy RootTranslationPolicy = RetargetRootTranslationPolicy::TransferProportional;
+        float RootTranslationScale = 1.0f;
+        bool UseExplicitReferencePoses = false;
+        std::vector<RetargetReferencePoseEntry> SourceReferencePose;
+        std::vector<RetargetReferencePoseEntry> TargetReferencePose;
+        std::vector<RetargetJointMapping> JointMappings;
+        uint32_t SampleRate = 30;
+
+        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+    };
+
     struct AnimationClipDefinition {
         uint32_t SchemaVersion = 1;
         AnimationId Id;
@@ -123,6 +196,7 @@ namespace Axle {
         std::vector<AnimationEventDefinition> Events;
         std::vector<SyncMarkerDefinition> SyncMarkers;
         RootMotionConfig RootMotion;
+        std::optional<AnimationRetargetProvenance> RetargetProvenance;
 
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };

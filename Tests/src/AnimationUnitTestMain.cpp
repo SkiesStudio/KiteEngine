@@ -1216,6 +1216,7 @@ bool RunAnimationDocumentUnitTests();
 bool RunAnimationBatch2Tests();
 bool RunAnimationBatch3Tests();
 bool RunAnimationBatch4Tests();
+bool RunAnimationBatch5Tests();
 
 int main(int argc, char** argv) {
     Axle::Tests::InitializeWorkspace();
@@ -1227,6 +1228,7 @@ int main(int argc, char** argv) {
     if (!RunAnimationBatch2Tests()) return 1;
     if (!RunAnimationBatch3Tests()) return 1;
     if (!RunAnimationBatch4Tests()) return 1;
+    if (!RunAnimationBatch5Tests()) return 1;
     if (!TestBaselineSampling()) return 1;
     if (!TestChildBeforeParentTopologicalOrder()) return 1;
     if (!TestMultiRootSkeleton()) return 1;

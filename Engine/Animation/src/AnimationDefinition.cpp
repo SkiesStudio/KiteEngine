@@ -656,6 +656,91 @@ namespace Axle {
         if (!clip.Validate(nullptr, &clipErrors)) {
             for (const auto& error : clipErrors) ReportError(error);
         }
+        if (RetargetProvenance.has_value()) {
+            const auto& prov = *RetargetProvenance;
+            if (prov.BakeSampleRate == 0 || prov.Revision == 0) {
+                ReportError("RetargetProvenance requires non-zero BakeSampleRate and Revision");
+            }
+        }
+
+        return valid;
+    }
+
+    // --- AnimationRetargetProfileDefinition ---
+
+    bool AnimationRetargetProfileDefinition::Validate(std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        auto ReportError = [&](const std::string& err) {
+            valid = false;
+            if (outErrors) outErrors->push_back("RetargetProfile '" + Name + "' (" + Id + "): " + err);
+        };
+
+        if (SchemaVersion != 1) ReportError("Unsupported asset schema version");
+        if (Id.empty()) ReportError("RetargetProfile ID cannot be empty");
+        if (Name.empty()) ReportError("RetargetProfile Name cannot be empty");
+        if (SourceSkeletonRef.empty()) ReportError("SourceSkeletonRef cannot be empty");
+        if (TargetSkeletonRef.empty()) ReportError("TargetSkeletonRef cannot be empty");
+        if (static_cast<uint32_t>(TransformStrictness) > static_cast<uint32_t>(RetargetTransformStrictness::PreserveTargetOffsets)) {
+            ReportError("Unsupported TransformStrictness mode");
+        }
+        if (static_cast<uint32_t>(RootTranslationPolicy) > static_cast<uint32_t>(RetargetRootTranslationPolicy::TransferProportional)) {
+            ReportError("Unsupported RootTranslationPolicy");
+        }
+        if (SampleRate == 0 || SampleRate > 240) ReportError("SampleRate must be within [1, 240]");
+        if (!IsFinite(RootTranslationScale) || RootTranslationScale <= 0.0f) {
+            ReportError("RootTranslationScale must be finite and positive");
+        }
+        if (!IsFinite(SourceToTargetBasisRotation) ||
+            glm::dot(SourceToTargetBasisRotation, SourceToTargetBasisRotation) < 1e-6f) {
+            ReportError("SourceToTargetBasisRotation must be a finite non-zero quaternion");
+        }
+        if (JointMappings.empty()) {
+            ReportError("RetargetProfile must define at least one joint mapping");
+        }
+
+        std::unordered_set<AnimationId> mappingIds;
+        std::unordered_set<std::string> sourceBones;
+        std::unordered_set<std::string> targetBones;
+        for (size_t i = 0; i < JointMappings.size(); ++i) {
+            const auto& m = JointMappings[i];
+            if (!m.MappingId.empty() && !mappingIds.insert(m.MappingId).second) {
+                ReportError("Duplicate MappingId '" + m.MappingId + "'");
+            }
+            if (m.SourceBoneName.empty() || m.TargetBoneName.empty()) {
+                ReportError("JointMapping at index " + std::to_string(i) + " requires SourceBoneName and TargetBoneName");
+                continue;
+            }
+            if (!sourceBones.insert(m.SourceBoneName).second) {
+                ReportError("Ambiguous duplicate SourceBoneName '" + m.SourceBoneName + "' in joint mappings");
+            }
+            if (!targetBones.insert(m.TargetBoneName).second) {
+                ReportError("Duplicate TargetBoneName '" + m.TargetBoneName + "' in joint mappings");
+            }
+        }
+
+        auto checkRefPoseList = [&](const std::vector<RetargetReferencePoseEntry>& entries, const char* label) {
+            std::unordered_set<std::string> seen;
+            for (const auto& entry : entries) {
+                if (entry.BoneName.empty()) {
+                    ReportError(std::string(label) + " entry cannot have empty BoneName");
+                    continue;
+                }
+                if (!seen.insert(entry.BoneName).second) {
+                    ReportError(std::string("Duplicate BoneName '") + entry.BoneName + "' in " + label);
+                }
+                if (!IsFinite(entry.LocalTransform.Translation) ||
+                    !IsFinite(entry.LocalTransform.Rotation) ||
+                    glm::dot(entry.LocalTransform.Rotation, entry.LocalTransform.Rotation) < 1e-8f ||
+                    !IsFinite(entry.LocalTransform.Scale) ||
+                    entry.LocalTransform.Scale.x <= 1e-5f ||
+                    entry.LocalTransform.Scale.y <= 1e-5f ||
+                    entry.LocalTransform.Scale.z <= 1e-5f) {
+                    ReportError(std::string("Invalid TRS in ") + label + " for bone '" + entry.BoneName + "'");
+                }
+            }
+        };
+        checkRefPoseList(SourceReferencePose, "SourceReferencePose");
+        checkRefPoseList(TargetReferencePose, "TargetReferencePose");
 
         return valid;
     }

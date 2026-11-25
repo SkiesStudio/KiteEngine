@@ -41,6 +41,28 @@ void EnumerateAnimationClipDependencies(const AnimationClipDefinition& def, std:
     if (IsExternalAssetRef(def.SkeletonRef)) {
         outEdges.push_back({ "skeletonRef", def.SkeletonRef, AnimationDependencyKind::Skeleton, true });
     }
+    if (def.RetargetProvenance.has_value()) {
+        const auto& prov = *def.RetargetProvenance;
+        if (IsExternalAssetRef(prov.RetargetProfileRef)) {
+            outEdges.push_back({ "retargetProvenance.retargetProfileRef", prov.RetargetProfileRef, AnimationDependencyKind::RetargetProfile, false });
+        }
+        if (IsExternalAssetRef(prov.SourceClipRef)) {
+            outEdges.push_back({ "retargetProvenance.sourceClipRef", prov.SourceClipRef, AnimationDependencyKind::AnimationClip, false });
+        }
+        if (IsExternalAssetRef(prov.SourceSkeletonRef)) {
+            outEdges.push_back({ "retargetProvenance.sourceSkeletonRef", prov.SourceSkeletonRef, AnimationDependencyKind::Skeleton, false });
+        }
+    }
+}
+
+void EnumerateRetargetProfileDependencies(const AnimationRetargetProfileDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {
+    outEdges.clear();
+    if (IsExternalAssetRef(def.SourceSkeletonRef)) {
+        outEdges.push_back({ "sourceSkeletonRef", def.SourceSkeletonRef, AnimationDependencyKind::Skeleton, false });
+    }
+    if (IsExternalAssetRef(def.TargetSkeletonRef)) {
+        outEdges.push_back({ "targetSkeletonRef", def.TargetSkeletonRef, AnimationDependencyKind::Skeleton, false });
+    }
 }
 
 void EnumerateAnimatorControllerDependencies(const AnimatorControllerDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {

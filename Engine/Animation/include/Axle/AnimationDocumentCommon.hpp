@@ -133,7 +133,8 @@ namespace Axle {
                a.Time == b.Time &&
                a.StringParam == b.StringParam &&
                a.FloatParam == b.FloatParam &&
-               a.IntParam == b.IntParam;
+               a.IntParam == b.IntParam &&
+               a.JointRef == b.JointRef;
     }
 
     inline bool operator==(const SyncMarkerDefinition& a, const SyncMarkerDefinition& b) {
@@ -150,6 +151,56 @@ namespace Axle {
                a.ExtractYaw == b.ExtractYaw;
     }
 
+    inline bool operator==(const AnimationRetargetProvenance& a, const AnimationRetargetProvenance& b) {
+        return a.SourceClipRef == b.SourceClipRef &&
+               a.SourceClipId == b.SourceClipId &&
+               a.SourceSkeletonRef == b.SourceSkeletonRef &&
+               a.SourceRigSignature == b.SourceRigSignature &&
+               a.RetargetProfileRef == b.RetargetProfileRef &&
+               a.RetargetProfileId == b.RetargetProfileId &&
+               a.BakeSampleRate == b.BakeSampleRate &&
+               a.Revision == b.Revision &&
+               a.BakedSignature == b.BakedSignature;
+    }
+
+    inline bool operator==(const RetargetJointMapping& a, const RetargetJointMapping& b) {
+        return a.MappingId == b.MappingId &&
+               a.SourceBoneName == b.SourceBoneName &&
+               a.SourceBoneId == b.SourceBoneId &&
+               a.TargetBoneName == b.TargetBoneName &&
+               a.TargetBoneId == b.TargetBoneId &&
+               a.ChainRole == b.ChainRole &&
+               a.Required == b.Required;
+    }
+
+    inline bool operator==(const RetargetReferencePoseEntry& a, const RetargetReferencePoseEntry& b) {
+        return a.BoneName == b.BoneName &&
+               AreEqual(a.LocalTransform.Translation, b.LocalTransform.Translation) &&
+               AreEqual(a.LocalTransform.Rotation, b.LocalTransform.Rotation) &&
+               AreEqual(a.LocalTransform.Scale, b.LocalTransform.Scale);
+    }
+
+    inline bool operator==(const AnimationRetargetProfileDefinition& a, const AnimationRetargetProfileDefinition& b) {
+        return a.SchemaVersion == b.SchemaVersion &&
+               a.Id == b.Id &&
+               a.Name == b.Name &&
+               a.SourceSkeletonRef == b.SourceSkeletonRef &&
+               a.SourceRigSignature == b.SourceRigSignature &&
+               a.TargetSkeletonRef == b.TargetSkeletonRef &&
+               a.TargetRigSignature == b.TargetRigSignature &&
+               a.SourceRootBoneName == b.SourceRootBoneName &&
+               a.TargetRootBoneName == b.TargetRootBoneName &&
+               AreEqual(a.SourceToTargetBasisRotation, b.SourceToTargetBasisRotation) &&
+               a.TransformStrictness == b.TransformStrictness &&
+               a.RootTranslationPolicy == b.RootTranslationPolicy &&
+               AreEqual(a.RootTranslationScale, b.RootTranslationScale) &&
+               a.UseExplicitReferencePoses == b.UseExplicitReferencePoses &&
+               a.SourceReferencePose == b.SourceReferencePose &&
+               a.TargetReferencePose == b.TargetReferencePose &&
+               a.JointMappings == b.JointMappings &&
+               a.SampleRate == b.SampleRate;
+    }
+
     inline bool operator==(const AnimationClipDefinition& a, const AnimationClipDefinition& b) {
         return a.SchemaVersion == b.SchemaVersion &&
                a.Id == b.Id &&
@@ -161,7 +212,8 @@ namespace Axle {
                a.Channels == b.Channels &&
                a.Events == b.Events &&
                a.SyncMarkers == b.SyncMarkers &&
-               a.RootMotion == b.RootMotion;
+               a.RootMotion == b.RootMotion &&
+               a.RetargetProvenance == b.RetargetProvenance;
     }
 
     inline bool operator==(const ParameterDefinition& a, const ParameterDefinition& b) {
@@ -337,13 +389,36 @@ namespace Axle {
         }
         bytes += def.Events.capacity() * sizeof(AnimationEventDefinition);
         for (const auto& ev : def.Events) {
-            bytes += ev.Id.capacity() + ev.Name.capacity() + ev.StringParam.capacity();
+            bytes += ev.Id.capacity() + ev.Name.capacity() + ev.StringParam.capacity() + ev.JointRef.capacity();
         }
         bytes += def.SyncMarkers.capacity() * sizeof(SyncMarkerDefinition);
         for (const auto& marker : def.SyncMarkers) {
             bytes += marker.Id.capacity() + marker.Name.capacity();
         }
         bytes += def.RootMotion.LocomotionBone.capacity();
+        if (def.RetargetProvenance.has_value()) {
+            const auto& prov = *def.RetargetProvenance;
+            bytes += sizeof(AnimationRetargetProvenance) + prov.SourceClipRef.capacity() + prov.SourceClipId.capacity() +
+                     prov.SourceSkeletonRef.capacity() + prov.SourceRigSignature.capacity() +
+                     prov.RetargetProfileRef.capacity() + prov.RetargetProfileId.capacity() + prov.BakedSignature.capacity();
+        }
+        return bytes;
+    }
+
+    inline size_t EstimateRetargetProfileMemory(const AnimationRetargetProfileDefinition& def) {
+        size_t bytes = sizeof(AnimationRetargetProfileDefinition);
+        bytes += def.Id.capacity() + def.Name.capacity() + def.SourceSkeletonRef.capacity() +
+                 def.SourceRigSignature.capacity() + def.TargetSkeletonRef.capacity() + def.TargetRigSignature.capacity() +
+                 def.SourceRootBoneName.capacity() + def.TargetRootBoneName.capacity();
+        bytes += def.SourceReferencePose.capacity() * sizeof(RetargetReferencePoseEntry);
+        for (const auto& entry : def.SourceReferencePose) bytes += entry.BoneName.capacity();
+        bytes += def.TargetReferencePose.capacity() * sizeof(RetargetReferencePoseEntry);
+        for (const auto& entry : def.TargetReferencePose) bytes += entry.BoneName.capacity();
+        bytes += def.JointMappings.capacity() * sizeof(RetargetJointMapping);
+        for (const auto& m : def.JointMappings) {
+            bytes += m.MappingId.capacity() + m.SourceBoneName.capacity() + m.SourceBoneId.capacity() +
+                     m.TargetBoneName.capacity() + m.TargetBoneId.capacity();
+        }
         return bytes;
     }
 

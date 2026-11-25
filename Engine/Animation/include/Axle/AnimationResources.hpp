@@ -28,6 +28,7 @@ namespace Axle {
     void EnumerateSkeletalMeshDependencies(const SkeletalMeshDefinition& def, std::vector<AnimationDependencyEdge>& outEdges);
     void EnumerateAnimationClipDependencies(const AnimationClipDefinition& def, std::vector<AnimationDependencyEdge>& outEdges);
     void EnumerateAnimatorControllerDependencies(const AnimatorControllerDefinition& def, std::vector<AnimationDependencyEdge>& outEdges);
+    void EnumerateRetargetProfileDependencies(const AnimationRetargetProfileDefinition& def, std::vector<AnimationDependencyEdge>& outEdges);
 
     // Reads through FileSystem so cooked resources also work in mounted packages.
     std::string ResolveAnimationReference(const std::string& reference, const std::string& ownerPath = "");

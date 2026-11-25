@@ -341,6 +341,7 @@ namespace Axle {
             if (!ev.StringParam.empty()) evBlock->SetString("stringParam", ev.StringParam);
             if (ev.FloatParam != 0.0f) SetPreciseNumber(*evBlock, "floatParam", ev.FloatParam);
             if (ev.IntParam != 0) evBlock->SetInt("intParam", ev.IntParam);
+            if (!ev.JointRef.empty()) evBlock->SetString("jointRef", ev.JointRef);
             root->Children.push_back(evBlock);
         }
 
@@ -368,6 +369,22 @@ namespace Axle {
             rmBlock->SetBool("extractTranslationZ", def.RootMotion.ExtractTranslationZ);
             rmBlock->SetBool("extractYaw", def.RootMotion.ExtractYaw);
             root->Children.push_back(rmBlock);
+        }
+
+        if (def.RetargetProvenance.has_value()) {
+            const auto& prov = *def.RetargetProvenance;
+            auto provBlock = std::make_shared<AssetBlock>();
+            provBlock->Type = "RetargetProvenance";
+            if (!prov.SourceClipRef.empty()) provBlock->SetString("sourceClipRef", prov.SourceClipRef);
+            if (!prov.SourceClipId.empty()) provBlock->SetString("sourceClipId", prov.SourceClipId);
+            if (!prov.SourceSkeletonRef.empty()) provBlock->SetString("sourceSkeletonRef", prov.SourceSkeletonRef);
+            if (!prov.SourceRigSignature.empty()) provBlock->SetString("sourceRigSignature", prov.SourceRigSignature);
+            if (!prov.RetargetProfileRef.empty()) provBlock->SetString("retargetProfileRef", prov.RetargetProfileRef);
+            if (!prov.RetargetProfileId.empty()) provBlock->SetString("retargetProfileId", prov.RetargetProfileId);
+            provBlock->SetUInt("bakeSampleRate", prov.BakeSampleRate);
+            provBlock->SetUInt("revision", prov.Revision);
+            if (!prov.BakedSignature.empty()) provBlock->SetString("bakedSignature", prov.BakedSignature);
+            root->Children.push_back(provBlock);
         }
 
         outDoc.Root = root;
@@ -437,6 +454,7 @@ namespace Axle {
                 ev.StringParam = child->GetString("stringParam");
                 ev.FloatParam = child->GetFloat("floatParam");
                 ev.IntParam = child->GetInt("intParam");
+                ev.JointRef = child->GetString("jointRef");
                 candidate.Events.push_back(ev);
             } else if (child->Type == "SyncMarker") {
                 SyncMarkerDefinition marker;
@@ -450,6 +468,18 @@ namespace Axle {
                 candidate.RootMotion.ExtractTranslationX = child->GetBool("extractTranslationX", false);
                 candidate.RootMotion.ExtractTranslationZ = child->GetBool("extractTranslationZ", false);
                 candidate.RootMotion.ExtractYaw = child->GetBool("extractYaw", false);
+            } else if (child->Type == "RetargetProvenance") {
+                AnimationRetargetProvenance prov;
+                prov.SourceClipRef = child->GetString("sourceClipRef");
+                prov.SourceClipId = child->GetString("sourceClipId");
+                prov.SourceSkeletonRef = child->GetString("sourceSkeletonRef");
+                prov.SourceRigSignature = child->GetString("sourceRigSignature");
+                prov.RetargetProfileRef = child->GetString("retargetProfileRef");
+                prov.RetargetProfileId = child->GetString("retargetProfileId");
+                prov.BakeSampleRate = child->GetUInt("bakeSampleRate", 30);
+                prov.Revision = child->GetUInt("revision", 1);
+                prov.BakedSignature = child->GetString("bakedSignature");
+                candidate.RetargetProvenance = std::move(prov);
             }
         }
 
@@ -921,6 +951,211 @@ namespace Axle {
             return false;
         }
         return DecodeAnimatorController(doc, outDef, outError);
+    }
+
+    // -------------------------------------------------------------------------
+    // Retarget Profile Codec
+    // -------------------------------------------------------------------------
+
+    static std::string TransformStrictnessToString(RetargetTransformStrictness mode) {
+        switch (mode) {
+            case RetargetTransformStrictness::StrictRotationOnly: return "StrictRotationOnly";
+            case RetargetTransformStrictness::PreserveTargetOffsets: return "PreserveTargetOffsets";
+            default: return "Unknown";
+        }
+    }
+
+    static RetargetTransformStrictness StringToTransformStrictness(const std::string& str) {
+        if (str == "StrictRotationOnly") return RetargetTransformStrictness::StrictRotationOnly;
+        if (str == "PreserveTargetOffsets") return RetargetTransformStrictness::PreserveTargetOffsets;
+        return RetargetTransformStrictness(255);
+    }
+
+    static std::string RootTranslationPolicyToString(RetargetRootTranslationPolicy policy) {
+        switch (policy) {
+            case RetargetRootTranslationPolicy::InPlace: return "InPlace";
+            case RetargetRootTranslationPolicy::TransferScaled: return "TransferScaled";
+            case RetargetRootTranslationPolicy::TransferProportional: return "TransferProportional";
+            default: return "Unknown";
+        }
+    }
+
+    static RetargetRootTranslationPolicy StringToRootTranslationPolicy(const std::string& str) {
+        if (str == "InPlace") return RetargetRootTranslationPolicy::InPlace;
+        if (str == "TransferScaled") return RetargetRootTranslationPolicy::TransferScaled;
+        if (str == "TransferProportional") return RetargetRootTranslationPolicy::TransferProportional;
+        return RetargetRootTranslationPolicy(255);
+    }
+
+    static std::string ChainRoleToString(RetargetChainRole role) {
+        switch (role) {
+            case RetargetChainRole::None: return "None";
+            case RetargetChainRole::Root: return "Root";
+            case RetargetChainRole::Spine: return "Spine";
+            case RetargetChainRole::Head: return "Head";
+            case RetargetChainRole::ArmLeft: return "ArmLeft";
+            case RetargetChainRole::ArmRight: return "ArmRight";
+            case RetargetChainRole::LegLeft: return "LegLeft";
+            case RetargetChainRole::LegRight: return "LegRight";
+            case RetargetChainRole::Auxiliary: return "Auxiliary";
+            default: return "None";
+        }
+    }
+
+    static RetargetChainRole StringToChainRole(const std::string& str) {
+        if (str == "Root") return RetargetChainRole::Root;
+        if (str == "Spine") return RetargetChainRole::Spine;
+        if (str == "Head") return RetargetChainRole::Head;
+        if (str == "ArmLeft") return RetargetChainRole::ArmLeft;
+        if (str == "ArmRight") return RetargetChainRole::ArmRight;
+        if (str == "LegLeft") return RetargetChainRole::LegLeft;
+        if (str == "LegRight") return RetargetChainRole::LegRight;
+        if (str == "Auxiliary") return RetargetChainRole::Auxiliary;
+        return RetargetChainRole::None;
+    }
+
+    bool AnimationAssetCodec::EncodeRetargetProfile(const AnimationRetargetProfileDefinition& def, AssetDocument& outDoc) {
+        if (!def.Validate()) return false;
+        outDoc.Kind = AssetKind::AnimationRetargetProfile;
+        auto root = std::make_shared<AssetBlock>();
+        root->Type = "AnimationRetargetProfile";
+        root->SetUInt("version", def.SchemaVersion);
+        root->SetString("id", def.Id);
+        root->SetString("name", def.Name);
+        root->SetString("sourceSkeletonRef", def.SourceSkeletonRef);
+        if (!def.SourceRigSignature.empty()) root->SetString("sourceRigSignature", def.SourceRigSignature);
+        root->SetString("targetSkeletonRef", def.TargetSkeletonRef);
+        if (!def.TargetRigSignature.empty()) root->SetString("targetRigSignature", def.TargetRigSignature);
+        if (!def.SourceRootBoneName.empty()) root->SetString("sourceRootBone", def.SourceRootBoneName);
+        if (!def.TargetRootBoneName.empty()) root->SetString("targetRootBone", def.TargetRootBoneName);
+        SetPreciseNumber(*root, "basisRotation",
+                         glm::vec4(def.SourceToTargetBasisRotation.x,
+                                   def.SourceToTargetBasisRotation.y,
+                                   def.SourceToTargetBasisRotation.z,
+                                   def.SourceToTargetBasisRotation.w));
+        root->SetString("transformStrictness", TransformStrictnessToString(def.TransformStrictness));
+        root->SetString("rootTranslationPolicy", RootTranslationPolicyToString(def.RootTranslationPolicy));
+        SetPreciseNumber(*root, "rootTranslationScale", def.RootTranslationScale);
+        root->SetBool("useExplicitReferencePoses", def.UseExplicitReferencePoses);
+        root->SetUInt("sampleRate", def.SampleRate);
+
+        auto writeRefPose = [&](const char* blockType, const std::vector<RetargetReferencePoseEntry>& entries) {
+            for (const auto& e : entries) {
+                auto blk = std::make_shared<AssetBlock>();
+                blk->Type = blockType;
+                blk->SetString("boneName", e.BoneName);
+                SetPreciseNumber(*blk, "translation", e.LocalTransform.Translation);
+                SetPreciseNumber(*blk, "rotation",
+                                 glm::vec4(e.LocalTransform.Rotation.x,
+                                           e.LocalTransform.Rotation.y,
+                                           e.LocalTransform.Rotation.z,
+                                           e.LocalTransform.Rotation.w));
+                SetPreciseNumber(*blk, "scale", e.LocalTransform.Scale);
+                root->Children.push_back(blk);
+            }
+        };
+        writeRefPose("SourceRefPose", def.SourceReferencePose);
+        writeRefPose("TargetRefPose", def.TargetReferencePose);
+
+        for (const auto& m : def.JointMappings) {
+            auto blk = std::make_shared<AssetBlock>();
+            blk->Type = "JointMapping";
+            if (!m.MappingId.empty()) blk->SetString("id", m.MappingId);
+            blk->SetString("sourceBone", m.SourceBoneName);
+            if (!m.SourceBoneId.empty()) blk->SetString("sourceBoneId", m.SourceBoneId);
+            blk->SetString("targetBone", m.TargetBoneName);
+            if (!m.TargetBoneId.empty()) blk->SetString("targetBoneId", m.TargetBoneId);
+            blk->SetString("chainRole", ChainRoleToString(m.ChainRole));
+            blk->SetBool("required", m.Required);
+            root->Children.push_back(blk);
+        }
+
+        outDoc.Root = root;
+        return true;
+    }
+
+    bool AnimationAssetCodec::DecodeRetargetProfile(const AssetDocument& doc, AnimationRetargetProfileDefinition& outDef, std::string* outError) {
+        if (!doc.Root || doc.Root->Type != "AnimationRetargetProfile") {
+            if (outError) *outError = "Document root is not of type AnimationRetargetProfile";
+            return false;
+        }
+        AnimationRetargetProfileDefinition candidate;
+        candidate.SchemaVersion = doc.Root->GetUInt("version", 1);
+        candidate.Id = doc.Root->GetString("id");
+        candidate.Name = doc.Root->GetString("name");
+        candidate.SourceSkeletonRef = doc.Root->GetString("sourceSkeletonRef");
+        candidate.SourceRigSignature = doc.Root->GetString("sourceRigSignature");
+        candidate.TargetSkeletonRef = doc.Root->GetString("targetSkeletonRef");
+        candidate.TargetRigSignature = doc.Root->GetString("targetRigSignature");
+        candidate.SourceRootBoneName = doc.Root->GetString("sourceRootBone");
+        candidate.TargetRootBoneName = doc.Root->GetString("targetRootBone");
+        const glm::vec4 bVec = doc.Root->GetVec4("basisRotation", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        candidate.SourceToTargetBasisRotation = glm::quat(bVec.w, bVec.x, bVec.y, bVec.z);
+        candidate.TransformStrictness = StringToTransformStrictness(doc.Root->GetString("transformStrictness", "PreserveTargetOffsets"));
+        candidate.RootTranslationPolicy = StringToRootTranslationPolicy(doc.Root->GetString("rootTranslationPolicy", "TransferProportional"));
+        candidate.RootTranslationScale = doc.Root->GetFloat("rootTranslationScale", 1.0f);
+        candidate.UseExplicitReferencePoses = doc.Root->GetBool("useExplicitReferencePoses", false);
+        candidate.SampleRate = doc.Root->GetUInt("sampleRate", 30);
+
+        for (const auto& child : doc.Root->Children) {
+            if (child->Type == "SourceRefPose" || child->Type == "TargetRefPose") {
+                RetargetReferencePoseEntry entry;
+                entry.BoneName = child->GetString("boneName");
+                entry.LocalTransform.Translation = child->GetVec3("translation", glm::vec3(0.0f));
+                const glm::vec4 rVec = child->GetVec4("rotation", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                entry.LocalTransform.Rotation = glm::quat(rVec.w, rVec.x, rVec.y, rVec.z);
+                entry.LocalTransform.Scale = child->GetVec3("scale", glm::vec3(1.0f));
+                if (child->Type == "SourceRefPose") candidate.SourceReferencePose.push_back(std::move(entry));
+                else candidate.TargetReferencePose.push_back(std::move(entry));
+            } else if (child->Type == "JointMapping") {
+                RetargetJointMapping m;
+                m.MappingId = child->GetString("id");
+                m.SourceBoneName = child->GetString("sourceBone");
+                m.SourceBoneId = child->GetString("sourceBoneId");
+                m.TargetBoneName = child->GetString("targetBone");
+                m.TargetBoneId = child->GetString("targetBoneId");
+                m.ChainRole = StringToChainRole(child->GetString("chainRole", "None"));
+                m.Required = child->GetBool("required", true);
+                candidate.JointMappings.push_back(std::move(m));
+            }
+        }
+
+        std::vector<std::string> errors;
+        if (!candidate.Validate(&errors)) {
+            if (outError) *outError = errors.empty() ? "Invalid retarget profile" : errors.front();
+            return false;
+        }
+        if (static_cast<uint32_t>(candidate.TransformStrictness) > 1 ||
+            static_cast<uint32_t>(candidate.RootTranslationPolicy) > 2) {
+            if (outError) *outError = "Unsupported transform strictness or root translation policy in retarget profile";
+            return false;
+        }
+
+        outDef = std::move(candidate);
+        return true;
+    }
+
+    bool AnimationAssetCodec::SaveRetargetProfile(const std::string& filepath, const AnimationRetargetProfileDefinition& def, std::string* outError) {
+        AssetDocument doc;
+        if (!EncodeRetargetProfile(def, doc)) {
+            if (outError) *outError = "Failed to encode retarget profile";
+            return false;
+        }
+        const std::string text = AssetDSL::SerializeDocument(doc);
+        return FileSystem::WriteIdentifiedTextFile(filepath, text, outError);
+    }
+
+    bool AnimationAssetCodec::LoadRetargetProfile(const std::string& filepath, AnimationRetargetProfileDefinition& outDef, std::string* outError) {
+        const std::string content = FileSystem::ReadTextFile(filepath);
+        if (content.empty() && !FileSystem::Exists(filepath)) {
+            if (outError) *outError = "Retarget profile file not found: " + filepath;
+            return false;
+        }
+        AssetDocument doc;
+        if (!AssetDSL::ParseSource(content, doc, outError)) {
+            return false;
+        }
+        return DecodeRetargetProfile(doc, outDef, outError);
     }
 
     // -------------------------------------------------------------------------

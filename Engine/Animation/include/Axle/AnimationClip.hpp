@@ -22,6 +22,7 @@ namespace Axle {
         std::string StringParam;
         float FloatParam = 0.0f;
         int32_t IntParam = 0;
+        std::string JointRef;
 
         bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
     };

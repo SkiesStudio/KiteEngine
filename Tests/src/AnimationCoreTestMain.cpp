@@ -5,6 +5,8 @@
 #include <Axle/AnimationDocumentCommon.hpp>
 #include <Axle/AnimationIK.hpp>
 #include <Axle/AnimationResources.hpp>
+#include <Axle/AnimationRetargeter.hpp>
+#include <Axle/RetargetEditorDocument.hpp>
 #include <Axle/AnimationStateMachine.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/BlendSpace1D.hpp>
@@ -1207,6 +1209,241 @@ namespace {
         return true;
     }
 
+    bool TestOfflineCrossRigRetargetingMathAndValidation() {
+        using namespace Axle;
+
+        auto makeBone = [](int id, const char* name, int parent, const glm::vec3& pos, const glm::quat& rot) {
+            Bone b;
+            b.ID = id;
+            b.Name = name;
+            b.ParentID = parent;
+            b.HasExplicitBindTRS = true;
+            b.BindTranslation = pos;
+            b.BindRotation = glm::normalize(rot);
+            b.BindScale = glm::vec3(1.0f);
+            b.LocalTransform = glm::translate(glm::mat4(1.0f), pos) * glm::mat4_cast(b.BindRotation);
+            return b;
+        };
+
+        // Source Rig: T-pose arm (+X limb alignment), Pelvis height = 1.0
+        SkeletonDefinition srcRig;
+        srcRig.Id = "skel-src"; srcRig.Name = "SourceT";
+        srcRig.Bones = {
+            makeBone(0, "Root",     -1, glm::vec3(0.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+            makeBone(1, "Pelvis",    0, glm::vec3(0.0f, 1.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+            makeBone(2, "Spine",     1, glm::vec3(0.0f, 0.5f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+            makeBone(3, "SrcArmL",   2, glm::vec3(-0.2f, 0.4f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+            makeBone(4, "SrcForeL",  3, glm::vec3(-0.4f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
+        };
+        srcRig.CompatibilitySignature = SkeletonDefinition::ComputeSignature(srcRig.Bones);
+
+        // Target Rig: different proportions (1.6x height), different rest pose (+10 deg Spine, -30 deg Arm),
+        // different local joint axes (-Y forearm), plus unmapped child WristProp
+        SkeletonDefinition tgtRig;
+        tgtRig.Id = "skel-tgt"; tgtRig.Name = "TargetA";
+        const glm::quat spineRefLocalRot = glm::angleAxis(glm::radians(10.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::quat armRefLocalRot = glm::angleAxis(glm::radians(-30.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        tgtRig.Bones = {
+            makeBone(0, "TgtRoot",   -1, glm::vec3(0.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+            makeBone(1, "TgtPelvis",  0, glm::vec3(0.0f, 1.6f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+            makeBone(2, "TgtSpine",   1, glm::vec3(0.0f, 0.8f, 0.0f), spineRefLocalRot),
+            makeBone(3, "TgtArmL",    2, glm::vec3(-0.35f, 0.6f, 0.0f), armRefLocalRot),
+            makeBone(4, "TgtForeL",   3, glm::vec3(0.0f, -0.65f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
+            makeBone(5, "WristProp",  4, glm::vec3(0.0f, -0.35f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
+        };
+        tgtRig.CompatibilitySignature = SkeletonDefinition::ComputeSignature(tgtRig.Bones);
+
+        // Build Retarget Profile with +90 deg Y basis transform B: Source +Z -> Target +X
+        AnimationRetargetProfileDefinition profile;
+        profile.Id = "prof-b5";
+        profile.Name = "SrcToTarget";
+        profile.SourceSkeletonRef = "Source.axleasset";
+        profile.SourceRigSignature = srcRig.CompatibilitySignature;
+        profile.TargetSkeletonRef = "Target.axleasset";
+        profile.TargetRigSignature = tgtRig.CompatibilitySignature;
+        profile.SourceRootBoneName = "Root";
+        profile.TargetRootBoneName = "TgtRoot";
+        profile.SourceToTargetBasisRotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        profile.TransformStrictness = RetargetTransformStrictness::PreserveTargetOffsets;
+        profile.RootTranslationPolicy = RetargetRootTranslationPolicy::TransferProportional;
+        profile.RootTranslationScale = 1.0f;
+        profile.SampleRate = 30;
+        profile.JointMappings = {
+            { "m0", "Root",     "", "TgtRoot",   "", RetargetChainRole::Root,    true },
+            { "m1", "Pelvis",   "", "TgtPelvis", "", RetargetChainRole::Spine,   true },
+            { "m2", "Spine",    "", "TgtSpine",  "", RetargetChainRole::Spine,   true },
+            { "m3", "SrcArmL",  "", "TgtArmL",   "", RetargetChainRole::ArmLeft, true },
+            { "m4", "SrcForeL", "", "TgtForeL",  "", RetargetChainRole::ArmLeft, true }
+        };
+
+        // Source Clip: SrcArmL bends +45 deg around Z, Root travels +2m along Source +Z, Event & SyncMarker
+        AnimationClipDefinition srcClip;
+        srcClip.Id = "clip-src"; srcClip.Name = "Slash"; srcClip.Duration = 1.0f; srcClip.FrameRate = 30.0f;
+        srcClip.SkeletonRef = "Source.axleasset";
+        srcClip.CompatibilitySignature = srcRig.CompatibilitySignature;
+        srcClip.RootMotion.Mode = RootMotionMode::RootBone;
+        srcClip.RootMotion.ExtractTranslationZ = true;
+        srcClip.SyncMarkers = { { "sm1", "Peak", 0.5f } };
+        srcClip.Events = { { "ev1", "Swing", 0.5f, "bone:SrcForeL", 1.5f, 9, "SrcArmL" } };
+        {
+            AnimationChannel chRoot;
+            chRoot.BoneName = "Root";
+            chRoot.Positions = { { 0.0f, glm::vec3(0.0f) }, { 1.0f, glm::vec3(0.0f, 0.0f, 2.0f) } };
+            srcClip.Channels.push_back(chRoot);
+
+            AnimationChannel chArm;
+            chArm.BoneName = "SrcArmL";
+            chArm.Rotations = {
+                { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+                { 1.0f, glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f)) }
+            };
+            srcClip.Channels.push_back(chArm);
+        }
+
+        RetargetBakeOptions bakeOpts;
+        bakeOpts.OutputClipName = "TargetSlash";
+        bakeOpts.SourceClipRef = "Slash.axleasset";
+        bakeOpts.SourceSkeletonRef = "Source.axleasset";
+        bakeOpts.TargetSkeletonRef = "Target.axleasset";
+        bakeOpts.RetargetProfileRef = "Profile.axleasset";
+
+        const RetargetBakeResult res = AnimationRetargeter::BakeClip(srcClip, srcRig, tgtRig, profile, bakeOpts);
+        ANIMATION_CHECK(res.Success && res.Errors.empty(), "Offline retarget bake succeeds across differing rigs and basis");
+
+        // Verify deterministic repeat produces identical output
+        const RetargetBakeResult res2 = AnimationRetargeter::BakeClip(srcClip, srcRig, tgtRig, profile, bakeOpts);
+        ANIMATION_CHECK(res2.Success && res.TargetClip.Channels == res2.TargetClip.Channels &&
+                        res.TargetClip.Events == res2.TargetClip.Events &&
+                        res.TargetClip.SyncMarkers == res2.TargetClip.SyncMarkers,
+                        "Offline retarget bake is deterministic");
+
+        // Sample baked clip at t=1.0 on TargetSkeleton and verify exact math Rt(t) = B * D * inv(B) * RtRef
+        const auto tgtSkel = BuildAnimationSkeleton(tgtRig);
+        ANIMATION_CHECK(tgtSkel != nullptr, "Build TargetSkeleton");
+        AnimationClip runtimeBaked(res.TargetClip.Name, res.TargetClip.Duration, res.TargetClip.FrameRate);
+        for (const auto& ch : res.TargetClip.Channels) runtimeBaked.AddChannel(ch);
+
+        AnimationPose bakedPose;
+        runtimeBaked.SamplePose(1.0f, *tgtSkel, bakedPose, false);
+        std::vector<glm::mat4> globals;
+        bakedPose.ComputeGlobalMatrices(*tgtSkel, globals);
+
+        // Expected Root translation: +2.0 *Z in source rotated +90Y -> +2.0 *X, scaled by Pelvis ratio (1.6 / 1.0) -> +3.2 X!
+        ANIMATION_CHECK(AnimationTests::Near(glm::vec3(globals[0][3]), glm::vec3(3.2f, 0.0f, 0.0f), 1e-3f),
+                        "TransferProportional scales root travel in rotated target character basis (3.2m along +X)");
+
+        // Unmapped WristProp preserves exact target bind offset (-0.35 Y relative to ForeL) and ForeL keeps (-0.65 Y)
+        ANIMATION_CHECK(AnimationTests::Near(bakedPose.Transforms[4].Translation, glm::vec3(0.0f, -0.65f, 0.0f), 1e-4f) &&
+                        AnimationTests::Near(bakedPose.Transforms[5].Translation, glm::vec3(0.0f, -0.35f, 0.0f), 1e-4f),
+                        "Target bone lengths and unmapped child local offsets are preserved");
+
+        // Exact global orientation equation check on TgtArmL (index 3):
+        // D = rotZ(+45), B = rotY(+90) => B * D * inv(B) = rotX(+45). RtRef[TgtArmL] = spineRef(10Z) * armRef(-30Z) = -20Z.
+        const glm::quat expectedDeltaTarget = glm::angleAxis(glm::radians(45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::quat rtRefArm = glm::normalize(spineRefLocalRot * armRefLocalRot);
+        const glm::quat expectedRtArm = glm::normalize(expectedDeltaTarget * rtRefArm);
+        const glm::quat actualRtArm = glm::normalize(glm::quat_cast(glm::mat3(globals[3])));
+        ANIMATION_CHECK(std::abs(glm::dot(actualRtArm, expectedRtArm)) > 0.9999f,
+                        "Target global orientation matches analytic B * D * inv(B) * RtRef");
+
+        // Event & SyncMarker remapping check
+        ANIMATION_CHECK(res.TargetClip.SyncMarkers.size() == 1 && res.TargetClip.SyncMarkers[0].Name == "Peak",
+                        "Baked clip preserves SyncMarkers");
+        ANIMATION_CHECK(res.TargetClip.Events.size() == 1 &&
+                        res.TargetClip.Events[0].JointRef == "TgtArmL" &&
+                        res.TargetClip.Events[0].StringParam == "bone:TgtForeL",
+                        "Baked clip preserves markers and remaps declared JointRef payloads");
+
+        // InPlace policy removes planar XZ root displacement & yaw while setting RootMotion None
+        auto inPlaceProfile = profile;
+        inPlaceProfile.RootTranslationPolicy = RetargetRootTranslationPolicy::InPlace;
+        auto inPlaceSrc = srcClip;
+        {
+            AnimationChannel chRoot;
+            chRoot.BoneName = "Root";
+            chRoot.Positions = { { 0.0f, glm::vec3(0.0f) }, { 1.0f, glm::vec3(1.0f, 0.25f, 2.0f) } };
+            chRoot.Rotations = { { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) }, { 1.0f, glm::angleAxis(glm::radians(60.0f), glm::vec3(0, 1, 0)) } };
+            inPlaceSrc.Channels[0] = chRoot;
+        }
+        const RetargetBakeResult inPlaceRes = AnimationRetargeter::BakeClip(inPlaceSrc, srcRig, tgtRig, inPlaceProfile, bakeOpts);
+        ANIMATION_CHECK(inPlaceRes.Success && inPlaceRes.TargetClip.RootMotion.Mode == RootMotionMode::None,
+                        "InPlace policy succeeds and clears RootMotion extraction");
+        AnimationClip inPlaceRuntime("InPlace", inPlaceRes.TargetClip.Duration, inPlaceRes.TargetClip.FrameRate);
+        for (const auto& ch : inPlaceRes.TargetClip.Channels) inPlaceRuntime.AddChannel(ch);
+        inPlaceRuntime.SamplePose(1.0f, *tgtSkel, bakedPose, false);
+        ANIMATION_CHECK(AnimationTests::Near(bakedPose.Transforms[0].Translation.x, 0.0f, 1e-4f) &&
+                        AnimationTests::Near(bakedPose.Transforms[0].Translation.z, 0.0f, 1e-4f) &&
+                        AnimationTests::Near(bakedPose.Transforms[0].Translation.y, 0.4f, 1e-3f) &&
+                        AnimationTests::Near(bakedPose.Transforms[0].Rotation.y, 0.0f, 1e-3f),
+                        "InPlace policy strips root planar XZ translation and root yaw heading");
+
+        // STEP key preservation check
+        auto stepClip = srcClip;
+        stepClip.Channels[1].RotationsInterpolation = AnimationInterpolation::Step;
+        stepClip.Channels[1].Rotations = {
+            { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+            { 0.5f, glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f)) },
+            { 1.0f, glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f)) }
+        };
+        const RetargetBakeResult stepRes = AnimationRetargeter::BakeClip(stepClip, srcRig, tgtRig, profile, bakeOpts);
+        ANIMATION_CHECK(stepRes.Success, "STEP key clip bakes cleanly");
+        AnimationClip stepRuntime("Step", stepRes.TargetClip.Duration, stepRes.TargetClip.FrameRate);
+        for (const auto& ch : stepRes.TargetClip.Channels) stepRuntime.AddChannel(ch);
+        stepRuntime.SamplePose(0.45f, *tgtSkel, bakedPose, false);
+        bakedPose.ComputeGlobalMatrices(*tgtSkel, globals);
+        const glm::quat preStepRot = glm::normalize(glm::quat_cast(glm::mat3(globals[3])));
+        ANIMATION_CHECK(std::abs(glm::dot(preStepRot, rtRefArm)) > 0.9999f,
+                        "STEP track holds pre-step pose strictly before keyframe boundary");
+
+        // Non-root animated translation rules: StrictRotationOnly rejects vs PreserveTargetOffsets diagnoses & preserves offsets
+        auto transClip = srcClip;
+        AnimationChannel chSpine;
+        chSpine.BoneName = "Spine";
+        chSpine.Positions = { { 0.0f, glm::vec3(0.0f, 0.5f, 0.0f) }, { 1.0f, glm::vec3(0.0f, 1.2f, 0.0f) } };
+        transClip.Channels.push_back(chSpine);
+        auto strictProfile = profile;
+        strictProfile.TransformStrictness = RetargetTransformStrictness::StrictRotationOnly;
+        ANIMATION_CHECK(!AnimationRetargeter::BakeClip(transClip, srcRig, tgtRig, strictProfile, bakeOpts).Success,
+                        "StrictRotationOnly rejects animated non-root local translation on mapped chain");
+        const RetargetBakeResult preserveRes = AnimationRetargeter::BakeClip(transClip, srcRig, tgtRig, profile, bakeOpts);
+        ANIMATION_CHECK(preserveRes.Success && !preserveRes.Diagnostics.empty(),
+                        "PreserveTargetOffsets succeeds while emitting non-root translation diagnostic");
+
+        // Reject animated non-uniform / negative / zero scale
+        auto badScaleClip = srcClip;
+        AnimationChannel chBadScale = srcClip.Channels[1];
+        chBadScale.Scales = { { 0.0f, glm::vec3(1.0f) }, { 1.0f, glm::vec3(1.0f, 2.0f, 1.0f) } };
+        badScaleClip.Channels[1] = chBadScale;
+        ANIMATION_CHECK(!AnimationRetargeter::BakeClip(badScaleClip, srcRig, tgtRig, profile, bakeOpts).Success,
+                        "Non-uniform animated scale on mapped joint is rejected");
+        badScaleClip.Channels[1].Scales[1].Value = glm::vec3(-1.0f, -1.0f, -1.0f);
+        ANIMATION_CHECK(!AnimationRetargeter::BakeClip(badScaleClip, srcRig, tgtRig, profile, bakeOpts).Success,
+                        "Negative scale on mapped joint is rejected");
+
+        // Validation rejections: rig mismatch, duplicate target bone, topology inversion, unmapped event joint
+        auto badSigProf = profile;
+        badSigProf.SourceRigSignature = "stale-sig";
+        ANIMATION_CHECK(!AnimationRetargeter::ValidateProfileForRigs(badSigProf, srcRig, tgtRig).Valid,
+                        "Profile rig signature mismatch rejected");
+
+        auto dupTgtProf = profile;
+        dupTgtProf.JointMappings[4].TargetBoneName = "TgtArmL";
+        ANIMATION_CHECK(!dupTgtProf.Validate(), "Duplicate target joint mapping rejected");
+
+        auto invertTopoProf = profile;
+        invertTopoProf.JointMappings[3] = { "m3", "SrcArmL", "", "TgtForeL", "", RetargetChainRole::ArmLeft, true };
+        invertTopoProf.JointMappings[4] = { "m4", "SrcForeL", "", "TgtArmL", "", RetargetChainRole::ArmLeft, true };
+        ANIMATION_CHECK(!AnimationRetargeter::ValidateProfileForRigs(invertTopoProf, srcRig, tgtRig).Valid,
+                        "Inverted ancestor topology between source and target rejected");
+
+        auto unmappedEvClip = srcClip;
+        unmappedEvClip.Events[0].JointRef = "UnmappedHand";
+        ANIMATION_CHECK(!AnimationRetargeter::BakeClip(unmappedEvClip, srcRig, tgtRig, profile, bakeOpts).Success,
+                        "Event referencing unmapped source joint fails cleanly");
+
+        return true;
+    }
+
 }
 
 int main() {
@@ -1220,6 +1457,7 @@ int main() {
     if (!TestFlyweightSharingLayoutHashAndZeroAllocSteadyState()) return 1;
     if (!TestGameplayEventTraversalArbitrationAndOverflow()) return 1;
     if (!TestTwoBoneFootIKAndBoundedPelvisSolver()) return 1;
+    if (!TestOfflineCrossRigRetargetingMathAndValidation()) return 1;
     std::cout << "AxleAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
     return 0;
 }
