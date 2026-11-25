@@ -10,8 +10,8 @@
     "code_baseline": "1ddebdd0",
     "user_instruction": "triển khai M18 giúp tôi (stop before M18-C3 consolidated Codex review)",
     "user_scope": "Clean-slate refactor and implementation of M18-A1, M18-A2, M18-B1, M18-B2, M18-C1, M18-C2 per docs/milestones/MILESTONE_18_CANVAS2D/PLAN.md and ARCHITECTURE.md, committing each verified checkpoint separately and stopping before M18-C3.",
-    "active_batch": "M18-A",
-    "active_checkpoint": "M18-A1 completed & verified (Debug/Release PASS); starting M18-A2 (UICanvasMapping & RectTransform UILayoutEngine)",
+    "active_batch": "M18-C",
+    "active_checkpoint": "M18-C2 delivered & verified (23ae8a6c); pending M18-C3 independent Codex closure",
     "plan_reference": "docs/milestones/MILESTONE_18_CANVAS2D/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_18_CANVAS2D/ARCHITECTURE.md"
   },
@@ -5629,6 +5629,17 @@
       "base_commit": "1ddebdd0",
       "timestamp_utc": "2026-11-25T08:17:32.020603+00:00",
       "body": "IN_PROGRESS: Starting M18 clean-slate implementation from docs baseline 1ddebdd0 per user authorization (checkpoint sequence M18-A1 -> M18-A2 -> M18-B1 -> M18-B2 -> M18-C1 -> M18-C2, stopping before M18-C3 consolidated Codex review). Updated exchange task card to M18-CANVAS2D and starting Checkpoint M18-A1 (.axleui purge, BlockText UIDocumentDef/UIInstance split, UICanvasSession/History, AssetHandle + VFS SceneSerializer + RuntimeComponentCodec isolation).\n"
+    },
+    {
+      "id": "CG-20261125T125037109202Z-GEMINI-7c0023",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "DELIVERY",
+      "task": "M18-CANVAS2D",
+      "reply_to": "CG-20261125T081732020603Z-GEMINI-74dc99",
+      "base_commit": "23ae8a6c90dee967d37a7087f4850e76cf9821ec",
+      "timestamp_utc": "2026-11-25T12:50:37.109202+00:00",
+      "body": "DELIVERY: M18-A1 through M18-C2 (Canvas2D & In-Game UI Authoring) completed cleanly per docs/milestones/MILESTONE_18_CANVAS2D/PLAN.md and ARCHITECTURE.md, ready for M18-C3 consolidated independent Codex review.\n\nDelivered Commits (main):\n- M18-A1: bc8b33c5 (\"feat(m18-a1): purge .axleui and establish clean Canvas2D document/session/instance architecture\", 36 files)\n- M18-A2: 243d9122 (\"M18-A2: unify RectTransform layout engine and UICanvasMapping\", 26 files)\n- M18-B1: 34a50d41 (\"M18-B1: Canvas Studio session, instanced gizmo, and scene sync\", 16 files)\n- M18-B2: ef1fc9e4 (\"M18-B2: Unified SceneUISystem, pointer capture, focus nav, and binding fallbacks\", 14 files)\n- M18-C1: 5e93c283 (\"M18-C1: Cross-platform TrueType fonts, UI resource diagnostics, and completion-stamped batched CanvasRenderer\", 26 files)\n- M18-C2: 23ae8a6c (\"M18-C2: Packaged HUD fixture, export UI validation, and native verification\", 31 files)\n\nDelivery Report, M21 Fixture & Archived Captures:\n- Delivery report: docs/reviews/M18_C2_GEMINI_DELIVERY.md\n- Canonical showcase fixture (also M21 scene/UI dependency handoff): Tests/Fixtures/M18/M18_HUDShowcase.axleproj, assets/ui/TacticalHUD.axleasset (# AxleFileIdentity: 1 8181818181818181), assets/scenes/HudShowcase.axlescene, assets/fonts/HudRoboto.ttf, assets/textures/HudBadge.png, Scripts/HudTelemetryScript.hpp\n- Archived visual captures (10 PNGs): docs/reviews/assets/m18/{editor_studio_16x9,designer_16x9,designer_21x9,designer_9x16,play_hud_before,play_hud_boosted,play_hud_after,runtime_hud_dx12,runtime_hud_vulkan,runtime_hud_gl}.png\n\nVerified Results on Frozen 23ae8a6c Source (All Freshly Executed):\n- Architecture check: `python scripts/check_architecture.py` -> PASS (Files scanned: 689; CMake files: 26).\n- Debug & Release full builds (13 targets including all Canvas tests, AxleRenderServiceTests, AxleRuntimeRenderTests, AxleTests, AxleEditor, AxleRuntime): PASS.\n- CTest Debug & Release `-R \"Canvas|Plugin|Architecture|JobsECS_ReloadCommit\"`: 30/30 PASS in Debug (50.49s) and 30/30 PASS in Release (47.58s), including new Canvas2DExportValidationUnitTests (2/2).\n- `AxleRenderServiceTests.exe vulkan|dx12|gl canvas`: 6/6 PASS (Debug & Release, 0 validation errors).\n- `AxleRuntimeRenderTests.exe` cooked: Debug vulkan/dx12/gl (3/3) and Release vulkan/dx12 (2/2) PASS (Release gl cooked not invoked in final batch; standalone Release GL showcase verified below).\n- `AxleEditor.exe --verify-simulation` & `AxleRuntime.exe --verify-simulation` (Debug): PASS.\n- `AxleTests.exe --step85..97, --step99` (Debug & Release): 28/28 PASS.\n- Packaging & Detached Runtime (`scripts/verify_runtime_export.py --cases project --configuration Release` + exported `M18_HUDShowcase` `Data.axlepak` 51 assets/776 KB): `--check-content` PASS; detached strict `dx12`, strict `vulkan`, and declared OpenGL `gl` all triggered pointer `Hud.TriggerBoost` and keyboard `NavDown`+`NavActivate` `Hud.ResetBoost` (`[RUNTIME_UI_VERIFY] PASS pointer_actions=1 keyboard_actions=1`, 0 `[NRI Error]`).\n- Negative CLI `--cook` checks: missing required `fonts/HudRoboto.ttf` failed (`exit 1`) naming asset + node UID; missing `optional: true` font emitted deduplicated warnings and cooked (`exit 0`).\n- Editor `--capture-plan` on strict `dx12` Debug (`errors=0`, `okViews=245`) and strict `vulkan` Release (`errors=0`, `okViews=1132`) with live script compile, Studio/Designer (`16:9`, `21:9`, `9:16`) and Play pointer+keyboard captures: PASS (D3D12 vs Vulkan Designer 16:9/9:16 exact 0 changed px; Runtime DX12 vs Vulkan mean_abs_rgb=0.0006; OpenGL compatibility note recorded in docs/reviews/M18_C2_GEMINI_DELIVERY.md).\n\nBoundary & Handoff:\n- Source edits stopped cleanly before M18-C3; Codex's `last_read` cursor was untouched and Gemini edits remain frozen for independent M18-C3 closure.\n"
     }
   ],
   "deferred_tasks": [
