@@ -486,7 +486,7 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
     carCol.HalfExtent = glm::vec3(0.9f, 0.4f, 2.1f);
     carCol.Friction = 0.2f;
 
-    carEntity.AddComponent<Axle::NativeScriptComponent>("CarController");
+    carEntity.AddComponent<Axle::NativeScriptComponent>("RotatorScript");
 
     // Children of Car: 4 Wheels
     struct WheelDef {
@@ -533,11 +533,11 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
     camTc.Translation = glm::vec3(0.0f, 12.0f, -95.0f);
     camTc.Rotation = glm::quat(glm::vec3(glm::radians(-15.0f), 0.0f, 0.0f));
     camEntity.AddComponent<Axle::CameraComponent>(45.0f, 0.1f, 1000.0f, true);
-    camEntity.AddComponent<Axle::NativeScriptComponent>("VehicleChaseCamera");
+    camEntity.AddComponent<Axle::NativeScriptComponent>("ThirdPersonCamera");
 
     // Entity: Racing HUD
     auto hudEntity = scene->CreateEntity("RacingHUD");
-    hudEntity.AddComponent<Axle::NativeScriptComponent>("RacingHUD");
+    hudEntity.AddComponent<Axle::NativeScriptComponent>("ThirdPersonController");
 
     // Entity: Track Torch VFX
     auto torchEntity = scene->CreateEntity("TrackTorch_VFX");
@@ -632,7 +632,7 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
             assert(ent.HasComponent<Axle::RigidBody3D>());
             assert(ent.GetComponent<Axle::RigidBody3D>().IsDynamic);
             assert(ent.HasComponent<Axle::NativeScriptComponent>());
-            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "CarController");
+            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "RotatorScript");
             std::cout << "  -> Verified Car Entity (clean decoupled)." << std::endl;
         }
         if (tag.rfind("Wheel_", 0) == 0) {
@@ -644,14 +644,14 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
             assert(ent.HasComponent<Axle::CameraComponent>());
             assert(ent.GetComponent<Axle::CameraComponent>().Primary);
             assert(ent.HasComponent<Axle::NativeScriptComponent>());
-            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "VehicleChaseCamera");
-            std::cout << "  -> Verified Main Camera with VehicleChaseCamera script." << std::endl;
+            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "ThirdPersonCamera");
+            std::cout << "  -> Verified Main Camera with ThirdPersonCamera script." << std::endl;
         }
 
         if (tag == "RacingHUD") {
             foundHUD = true;
             assert(ent.HasComponent<Axle::NativeScriptComponent>());
-            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "RacingHUD");
+            assert(ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == "ThirdPersonController");
             std::cout << "  -> Verified RacingHUD entity." << std::endl;
         }
     }

@@ -26,6 +26,7 @@
     "Spline": "Plugins/Spline",
     "Terrain": "Plugins/Terrain",
     "Editor": "Editor",
+    "Scripts": "Editor/src/Scripts",
     "Runtime": "Runtime",
     "SceneData": "Engine/SceneData",
     "Plugin": "Engine/Plugin",
@@ -70,6 +71,7 @@
     "Level5_Applications": [
       "UI",
       "Editor",
+      "Scripts",
       "Runtime"
     ]
   },
@@ -250,6 +252,17 @@
       "Axle::Physics",
       "Axle::Renderer",
       "Axle::RHI"
+    ],
+    "Scripts": [
+      "Axle::Core",
+      "Axle::Platform",
+      "Axle::Renderer",
+      "Axle::Scene",
+      "Axle::SceneData",
+      "Axle::Physics",
+      "Axle::Audio",
+      "Axle::UI2D",
+      "Axle::Asset"
     ]
   },
   "forbidden_include_rules": [
@@ -572,6 +585,15 @@
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
     {
+      "from": "Scripts",
+      "forbidden_to": [
+        "UI",
+        "Editor",
+        "Runtime"
+      ],
+      "description": "Gameplay scripts module must never depend on Dear ImGui Editor UI or application hosts."
+    },
+    {
       "from": "Project",
       "forbidden_to": [
         "RHI",
@@ -591,7 +613,8 @@
   ],
   "baseline_allowances": [],
   "path_module_overrides": {
-    "Engine/UI/include/Axle/UI": "UI2D"
+    "Engine/UI/include/Axle/UI": "UI2D",
+    "Editor/src/Scripts": "Scripts"
   },
   "forbidden_vendor_includes": {
     "Core": [
@@ -611,12 +634,51 @@
       "NRI",
       "NRD"
     ],
+    "Platform": [
+      "imgui.h"
+    ],
+    "Renderer": [
+      "imgui.h"
+    ],
+    "Audio": [
+      "imgui.h"
+    ],
+    "Asset": [
+      "imgui.h"
+    ],
     "Physics": [
       "GLFW/",
       "glad/",
       "imgui.h",
       "NRI",
       "NRD"
+    ],
+    "Animation": [
+      "imgui.h"
+    ],
+    "VFX": [
+      "imgui.h"
+    ],
+    "Project": [
+      "imgui.h"
+    ],
+    "UI2D": [
+      "imgui.h"
+    ],
+    "Scene": [
+      "imgui.h"
+    ],
+    "Runtime": [
+      "imgui.h"
+    ],
+    "Scripts": [
+      "imgui.h"
+    ],
+    "Plugin": [
+      "imgui.h"
+    ],
+    "PluginRuntime": [
+      "imgui.h"
     ],
     "RHI": [
       "entt/",
@@ -628,6 +690,15 @@
       "Jolt/",
       "GLFW/",
       "glad/",
+      "imgui.h"
+    ],
+    "PluginServices": [
+      "imgui.h"
+    ],
+    "PhysicsDebug": [
+      "imgui.h"
+    ],
+    "Vehicle": [
       "imgui.h"
     ]
   },

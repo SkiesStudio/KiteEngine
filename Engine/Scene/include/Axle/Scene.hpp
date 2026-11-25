@@ -95,7 +95,6 @@ namespace Axle {
         // Simulation runtime lifecycle
         void OnRuntimeStart(PhysicsScene* physicsScene = nullptr);
         void OnUpdateRuntime(Timestep ts, PhysicsScene* physicsScene = nullptr);
-        void OnImGuiRender();
         void OnRuntimeStop(PhysicsScene* physicsScene = nullptr);
 
         // Discrete Simulation Phase Execution (EJ-11)

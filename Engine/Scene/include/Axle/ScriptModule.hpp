@@ -17,7 +17,7 @@
 
 namespace Axle {
 
-    constexpr uint32_t AXLE_SCRIPT_ABI_VERSION = 4; // Entity lifetimes, SceneData layout and tick input edges
+    constexpr uint32_t AXLE_SCRIPT_ABI_VERSION = 5; // ImGui-free scripting ABI, zero Axle_SetImGuiContext, M17 foundation
     constexpr uint64_t AXLE_SCRIPT_BUILD_ID = (uint64_t(AXLE_SCRIPT_ABI_VERSION) << 32)
 #ifdef _MSC_FULL_VER
         | uint64_t(_MSC_FULL_VER)

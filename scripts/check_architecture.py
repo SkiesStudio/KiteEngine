@@ -63,7 +63,7 @@ def module_for(path, root, config):
 def target_modules(root, config, parsed):
     mapping = {f"Axle{name}": name for name in config["module_roots"]}
     mapping.update({f"Axle::{name}": name for name in config["module_roots"]})
-    mapping["AxleScripts"] = "Editor"
+    mapping["AxleScripts"] = "Scripts"
     mapping.update({"AxleSDK::Runtime": "PluginSDK", "AxleSDK::Editor": "PluginSDK"})
     for path, entries in parsed.items():
         for name, args, _ in entries:

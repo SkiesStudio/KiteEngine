@@ -1,7 +1,7 @@
 #include "TestCommon.hpp"
 #include <Axle/UI/UITypes.hpp>
 #include <Axle/UI/RectTransform.hpp>
-#include <Axle/UI/RectTransformGizmo.hpp>
+#include <Axle/RectTransformGizmo.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/PerspectiveCameraController.hpp>
 #include <Axle/UIPalettePanel.hpp>
@@ -2796,7 +2796,7 @@ bool RunTest_Step97_Phase34_Step8_ScopedMVVMDataSourceAndInspectorUX() {
     {
         auto scene = std::make_shared<Scene>();
         Entity carEntity = scene->CreateEntity("Car");
-        auto& nsc = carEntity.AddComponent<NativeScriptComponent>("CarController");
+        auto& nsc = carEntity.AddComponent<NativeScriptComponent>("RotatorScript");
         nsc.FloatFields["Horsepower"] = 550.0f;
         nsc.FloatFields["SteerSpeed"] = 4.5f;
         nsc.IntFields["Cylinders"] = 8;

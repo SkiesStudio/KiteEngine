@@ -31,7 +31,7 @@
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/RHI/RHISwitcher.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/UI/RectTransformGizmo.hpp>
+#include <Axle/RectTransformGizmo.hpp>
 #include <Axle/UI/UIDocument.hpp>
 #include <Axle/UICanvasImGuiRenderer.hpp>
 #include <Axle/UIVectorIcons.hpp>
@@ -84,7 +84,6 @@ void EditorLayer::OnAttach() {
     AXLE_INFO("-----------------------------------------------------");
 
     Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
-    Axle::ScriptHotReloadManager::Get().SyncImGuiContext(ImGui::GetCurrentContext());
 
     // 1. Perspective Camera
     m_CameraController = std::make_unique<Axle::PerspectiveCameraController>(
@@ -669,7 +668,6 @@ void EditorLayer::OnScenePlay() {
         candidate = Axle::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
         Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Axle::Application::Get().GetWindow().GetNativeWindow()));
-        Axle::ScriptHotReloadManager::Get().SyncImGuiContext(ImGui::GetCurrentContext());
         candidate->OnRuntimeStart(candidatePhysics.get());
         if (!candidate->IsRuntimeActive() || candidate->IsSimulationFaulted()) {
             candidate->OnRuntimeStop(candidatePhysics.get()); candidate->Clear();
@@ -3494,11 +3492,6 @@ void EditorLayer::OnImGuiRender() {
             }
         }
 
-    }
-
-    // Dispatch General-Purpose ScriptableEntity::OnImGuiRender() for Active Simulation Scripts (Unity OnGUI / UE HUD style)
-    if (m_SceneState == SceneState::Play && m_Scene) {
-        m_Scene->OnImGuiRender();
     }
 
     // UE5 Viewport Floating HUD Pills (Tools, Snap, Modes, Camera, Render FX)

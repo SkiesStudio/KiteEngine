@@ -285,7 +285,6 @@ namespace Axle {
 
         // Synchronize engine input context to newly committed script DLL
         SyncInputContext();
-        SyncImGuiContext();
 #endif
 
         // Phase 5: Restore Scene entities and re-bind new class instances
@@ -344,20 +343,6 @@ namespace Axle {
         auto fnSetInput = (SetInputFn)GetProcAddress((HMODULE)m_ModuleHandle, "Axle_SetInputContext");
         if (fnSetInput) {
             fnSetInput(ctxToSend);
-        }
-#endif
-    }
-
-    void ScriptHotReloadManager::SyncImGuiContext(void* imguiContext) {
-        if (imguiContext) {
-            m_ImGuiContext = imguiContext;
-        }
-#ifdef _WIN32
-        if (!m_ModuleHandle || !m_ImGuiContext) return;
-        using SetImGuiFn = void(*)(void*);
-        auto fnSetImGui = (SetImGuiFn)GetProcAddress((HMODULE)m_ModuleHandle, "Axle_SetImGuiContext");
-        if (fnSetImGui) {
-            fnSetImGui(m_ImGuiContext);
         }
 #endif
     }

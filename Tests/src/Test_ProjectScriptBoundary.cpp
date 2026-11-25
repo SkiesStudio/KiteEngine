@@ -144,9 +144,9 @@ bool TestShippingBoundary(const std::filesystem::path& library) {
     auto abi=reinterpret_cast<std::uint32_t(*)()>(GetProcAddress(module,"Axle_GetScriptABIVersion"));
     auto identity=reinterpret_cast<std::uint64_t(*)()>(GetProcAddress(module,"Axle_GetScriptBuildIdentity"));
     auto context=reinterpret_cast<void(*)(void*)>(GetProcAddress(module,"Axle_SetImGuiContext"));
-    TEST_CHECK(count&&abi&&identity&&context,"Supported script ABI exports must exist without UI linkage");
-    TEST_CHECK(count()==0&&abi()==Axle::AXLE_SCRIPT_ABI_VERSION&&identity()==Axle::AXLE_SCRIPT_BUILD_ID,"Empty shipping script module must match host ABI");
-    context(nullptr);
+    TEST_CHECK(count&&abi&&identity,"Supported script ABI exports must exist without UI linkage");
+    TEST_CHECK(context==nullptr,"Script DLL must NOT export Axle_SetImGuiContext (Zero-ImGui contract)");
+    TEST_CHECK(count()==0&&abi()==Axle::AXLE_SCRIPT_ABI_VERSION&&Axle::AXLE_SCRIPT_ABI_VERSION==5&&identity()==Axle::AXLE_SCRIPT_BUILD_ID,"Empty shipping script module must match host ABI v5");
     const auto root=std::filesystem::temp_directory_path()/"AxleEngine"/("ScriptBoundary-"+std::to_string(static_cast<std::uint64_t>(Axle::UUID{})));
     std::filesystem::create_directories(root/"assets"); auto project=Axle::Project::New(root); const auto file=root/"Project.axleproj";
     TEST_CHECK(Axle::ProjectSerializer(project).Serialize(file),"Empty project fixture must save");

@@ -197,7 +197,6 @@ add_custom_target(AxleTestResources
 
 # Demo scripts belong to fixture tests, not the production Editor/Runtime module.
 file(GLOB AXLE_FIXTURE_SCRIPT_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/Assets/scripts/*.hpp")
-list(FILTER AXLE_FIXTURE_SCRIPT_HEADERS EXCLUDE REGEX "CarController|RacingHUD|VehicleChaseCamera")
 set(AXLE_FIXTURE_INCLUDES "// Generated test-fixture script includes\n")
 foreach(script IN LISTS AXLE_FIXTURE_SCRIPT_HEADERS)
     string(APPEND AXLE_FIXTURE_INCLUDES "#include \"${script}\"\n")
@@ -207,7 +206,7 @@ add_library(AxleTestScripts SHARED EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/Editor/
 set_target_properties(AxleTestScripts PROPERTIES OUTPUT_NAME AxleScripts)
 target_include_directories(AxleTestScripts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" Fixtures/Assets/scripts)
 target_compile_definitions(AxleTestScripts PRIVATE AXLE_SCRIPTS_DLL AXLE_SCRIPT_BUILD_DLL)
-target_link_libraries(AxleTestScripts PRIVATE Axle::Scene Axle::UI)
+target_link_libraries(AxleTestScripts PRIVATE Axle::Scene)
 add_dependencies(AxleTestScripts AxleTestResources)
 add_custom_command(TARGET AxleTestScripts POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:AxleTestScripts>" "${AXLE_TEST_WORKSPACE}/$<TARGET_FILE_NAME:AxleTestScripts>"

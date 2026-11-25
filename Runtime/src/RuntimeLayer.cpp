@@ -37,7 +37,6 @@ namespace Axle {
         ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
 #if !defined(AXLE_STATIC_RUNTIME)
         ScriptHotReloadManager::Get().Initialize("AxleScripts.dll");
-        ScriptHotReloadManager::Get().SyncImGuiContext(nullptr);
 #endif
         InitializeCompiledScripts();
         m_Composition = std::make_unique<RuntimeComposition>();

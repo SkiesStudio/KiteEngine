@@ -281,7 +281,7 @@ namespace {
         std::cout << "[RUN] TestScriptABIVersionValidationAndRejection..." << std::endl;
 
         // Verify current engine script ABI version
-        assert(Axle::AXLE_SCRIPT_ABI_VERSION == 4);
+        assert(Axle::AXLE_SCRIPT_ABI_VERSION == 5);
 
         // Verify ScriptHotReloadManager rejects candidate modules lacking Axle_GetScriptABIVersion
         // We test this via a temporary invalid DLL stub or candidate module check

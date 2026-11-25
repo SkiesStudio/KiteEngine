@@ -402,17 +402,6 @@ namespace Axle {
         ExecuteLatePresentationPhase(ts, ps);
     }
 
-    void Scene::OnImGuiRender() {
-        SceneData::IterationScope iteration(*this);
-        auto scriptView = m_Registry.view<NativeScriptComponent>();
-        for (auto entity : scriptView) {
-            auto& nsc = scriptView.get<NativeScriptComponent>(entity);
-            if (nsc.Instance) {
-                nsc.Instance->OnImGuiRender();
-            }
-        }
-    }
-
     void Scene::OnRuntimeStop(PhysicsScene* /*physicsScene*/) {
         if (!CanMutate()) return;
         StopExtensions();
