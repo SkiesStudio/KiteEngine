@@ -150,6 +150,7 @@ namespace Axle {
         m_RuntimePhysicsScene = nullptr;
         m_RuntimeControl = {};
         m_EventBus.Clear();
+        m_SimulationTickCounter = 0;
         m_ExtractionMaterialCache.reset();
         m_CameraDirector.Reset();
 
@@ -231,6 +232,7 @@ namespace Axle {
         }
 
         newScene->m_UIDataContext.CopyValuesOnly(other->m_UIDataContext);
+        newScene->m_IsPreviewScene = other->m_IsPreviewScene;
         newScene->PropagateEntityState();
         newScene->UpdateWorldTransforms();
         return newScene;
@@ -327,6 +329,7 @@ namespace Axle {
         std::vector<std::string> extensionErrors;
         if (!ExtensionsReady(extensionErrors)) { m_SimulationFaulted = true; return; }
         m_SimulationFaulted = false;
+        m_SimulationTickCounter = 0;
         PropagateEntityState();
         UpdateWorldTransforms();
         CameraRigSystem::ResetState(*this);
@@ -403,6 +406,7 @@ namespace Axle {
         RecordPhase(SimulationPhase::AnimationVFX);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         SceneCharacterBridge::UpdateAnimationAndVFX(*this, fixedDt, ps);
+        m_EventBus.Drain(4);
         RunExtensionPhase(ExtensionPhase::Animation, fixedDt.GetSeconds());
         UpdateWorldTransformsParallel(64);
     }
@@ -460,6 +464,7 @@ namespace Axle {
         if (!CanMutate()) return;
         StopExtensions();
         m_RuntimeActive = false;
+        m_SimulationTickCounter = 0;
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);
@@ -565,6 +570,8 @@ namespace Axle {
             ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, m_RuntimePhysicsScene);
         if (type == entt::type_hash<CharacterControllerComponent>::value() || type == entt::type_hash<ParticleEmitterComponent>::value() || type == entt::type_hash<CharacterVFXComponent>::value())
             SceneCharacterBridge::TeardownEntityCharacter(*this, entity);
+        if (type == entt::type_hash<AnimatorComponent>::value())
+            SceneCharacterBridge::NotifyAnimatorRemoved(*this, entity);
         if (type == entt::type_hash<AudioSourceComponent>::value()) SceneAudioBridge::TeardownEntityAudio(*this, entity);
     }
 

@@ -3,6 +3,7 @@
 #include <Axle/AnimationClip.hpp>
 #include <Axle/AnimationDefinition.hpp>
 #include <Axle/AnimationDocumentCommon.hpp>
+#include <Axle/AnimationIK.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationStateMachine.hpp>
 #include <Axle/AssetDSL.hpp>
@@ -1027,6 +1028,185 @@ namespace {
         return true;
     }
 
+    bool TestTwoBoneFootIKAndBoundedPelvisSolver() {
+        using namespace Axle;
+
+        auto makeBipedSkeleton = []() {
+            auto skel = std::make_shared<Skeleton>("FootIKBiped");
+            auto addBone = [&](const char* name, int parent, const glm::vec3& pos) {
+                Bone b;
+                b.Name = name;
+                b.ParentID = parent;
+                b.HasExplicitBindTRS = true;
+                b.BindTranslation = pos;
+                b.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                b.BindScale = glm::vec3(1.0f);
+                b.LocalTransform = glm::translate(glm::mat4(1.0f), pos);
+                return skel->AddBone(b);
+            };
+            const int pelvis = addBone("Pelvis", -1, glm::vec3(0.0f, 1.0f, 0.0f));
+            const int thighL = addBone("ThighL", pelvis, glm::vec3(-0.2f, 0.0f, 0.0f));
+            const int calfL  = addBone("CalfL",  thighL, glm::vec3(0.0f, -0.45f, 0.0f));
+            addBone("FootL", calfL, glm::vec3(0.0f, -0.45f, 0.0f));
+            const int thighR = addBone("ThighR", pelvis, glm::vec3(0.2f, 0.0f, 0.0f));
+            const int calfR  = addBone("CalfR",  thighR, glm::vec3(0.0f, -0.45f, 0.0f));
+            addBone("FootR", calfR, glm::vec3(0.0f, -0.45f, 0.0f));
+            skel->ComputeInverseBindMatrices();
+            return skel;
+        };
+
+        auto skel = makeBipedSkeleton();
+        std::vector<size_t> evalOrder;
+        ANIMATION_CHECK(skel->BuildEvaluationOrder(evalOrder), "Build FootIK biped evaluation order");
+
+        FootIKConfig cfg;
+        cfg.Enabled = true;
+        cfg.PelvisBoneName = "Pelvis";
+        cfg.MaxPelvisStepDown = 0.4f;
+        cfg.MaxPelvisStepUp = 0.1f;
+        cfg.PelvisSmoothSpeed = 200.0f;
+        cfg.FootSmoothSpeed = 200.0f;
+        cfg.MaxReachRatio = 0.995f;
+
+        TwoBoneIKChainConfig leftChain;
+        leftChain.Id = "foot_l"; leftChain.Label = "LeftFoot";
+        leftChain.HipBoneName = "ThighL"; leftChain.KneeBoneName = "CalfL"; leftChain.AnkleBoneName = "FootL";
+        leftChain.PoleOffsetLocal = glm::vec3(0.0f, 0.0f, 1.0f);
+        leftChain.FootSoleHeight = 0.1f;
+        leftChain.MaxSlopeRadians = glm::radians(50.0f);
+
+        TwoBoneIKChainConfig rightChain = leftChain;
+        rightChain.Id = "foot_r"; rightChain.Label = "RightFoot";
+        rightChain.HipBoneName = "ThighR"; rightChain.KneeBoneName = "CalfR"; rightChain.AnkleBoneName = "FootR";
+        cfg.Feet = { leftChain, rightChain };
+
+        struct MockGroundState {
+            bool HasLeft = true, HasRight = true;
+            float LeftY = 0.0f, RightY = 0.0f;
+            glm::vec3 LeftNormal{ 0.0f, 1.0f, 0.0f };
+            glm::vec3 RightNormal{ 0.0f, 1.0f, 0.0f };
+        } ground;
+
+        AnimationIKSolver::ContactTraceFn traceFn = [&](const TwoBoneIKChainConfig& chain,
+                                                        const glm::vec3&,
+                                                        const glm::vec3&,
+                                                        float,
+                                                        FootContactSample& outSample) -> bool {
+            const bool isLeft = (chain.Id == "foot_l");
+            const bool hasHit = isLeft ? ground.HasLeft : ground.HasRight;
+            if (!hasHit) return false;
+            outSample.HasHit = true;
+            outSample.ContactWorldPoint = glm::vec3(0.0f, isLeft ? ground.LeftY : ground.RightY, 0.0f);
+            outSample.ContactWorldNormal = isLeft ? ground.LeftNormal : ground.RightNormal;
+            return true;
+        };
+
+        auto resetPoseToBind = [&](AnimationPose& pose) {
+            pose.Transforms.resize(skel->GetBoneCount());
+            for (size_t i = 0; i < skel->GetBoneCount(); ++i) {
+                const auto& b = skel->GetBones()[i];
+                pose.Transforms[i].Translation = b.BindTranslation;
+                pose.Transforms[i].Rotation = b.BindRotation;
+                pose.Transforms[i].Scale = b.BindScale;
+            }
+        };
+
+        FootIKRuntimeState state;
+        AnimationPose pose;
+        std::vector<glm::mat4> globals;
+        std::string diag;
+
+        // a) Flat ground at Y=0: no pelvis shift, ankles remain near Y=0.1
+        resetPoseToBind(pose);
+        ANIMATION_CHECK(AnimationIKSolver::SolveFootIK(pose, *skel, evalOrder, glm::mat4(1.0f), traceFn, cfg, 0.0f, state, &diag),
+                        "SolveFootIK flat ground succeeds");
+        ANIMATION_CHECK(pose.ComputeGlobalMatricesWithOrder(*skel, evalOrder, globals), "Compute globals flat");
+        ANIMATION_CHECK(AnimationTests::Near(state.SmoothedPelvisOffsetY, 0.0f, 1e-4f), "Zero pelvis offset on flat ground");
+        ANIMATION_CHECK(AnimationTests::Near(globals[3][3].y, 0.1f, 1e-3f) && AnimationTests::Near(globals[6][3].y, 0.1f, 1e-3f),
+                        "Both ankles rest at bind height on flat ground");
+
+        // b) Step down: Left = -0.25, Right = 0.0. Right leg must flex forward (+Z knee bend from straight bind pose!)
+        ground.LeftY = -0.25f;
+        ground.RightY = 0.0f;
+        state.ContinuityValid = false; // snap on test step
+        resetPoseToBind(pose);
+        ANIMATION_CHECK(AnimationIKSolver::SolveFootIK(pose, *skel, evalOrder, glm::mat4(1.0f), traceFn, cfg, 0.0f, state, &diag),
+                        "SolveFootIK uneven stair step succeeds");
+        ANIMATION_CHECK(pose.ComputeGlobalMatricesWithOrder(*skel, evalOrder, globals), "Compute globals step");
+        ANIMATION_CHECK(AnimationTests::Near(state.SmoothedPelvisOffsetY, -0.25f, 1e-3f), "Pelvis drops -0.25m to reach lower step");
+        ANIMATION_CHECK(AnimationTests::Near(globals[3][3].y, -0.15f, 5e-3f), "Lowered left ankle meets Y=-0.25 + 0.1 sole height");
+        ANIMATION_CHECK(AnimationTests::Near(globals[6][3].y, 0.1f, 5e-3f), "Right ankle stays planted on Y=0 step");
+        ANIMATION_CHECK(globals[5][3].z > 0.05f, "Straight-leg singularity uses PoleOffsetLocal (+Z forward knee bend)");
+
+        // c) Excessive drop beyond MaxPelvisStepDown (L = -1.5, R = 0.0): clamped cleanly without NaN
+        ground.LeftY = -1.5f;
+        state.ContinuityValid = false;
+        resetPoseToBind(pose);
+        ANIMATION_CHECK(AnimationIKSolver::SolveFootIK(pose, *skel, evalOrder, glm::mat4(1.0f), traceFn, cfg, 0.0f, state, &diag),
+                        "SolveFootIK clamps unreachable target cleanly");
+        ANIMATION_CHECK(AnimationTests::Near(state.SmoothedPelvisOffsetY, -cfg.MaxPelvisStepDown, 1e-4f),
+                        "Pelvis drop strictly clamped by MaxPelvisStepDown");
+        ANIMATION_CHECK(pose.ComputeGlobalMatricesWithOrder(*skel, evalOrder, globals), "Compute globals clamped");
+        const float leftLimbReach = glm::length(glm::vec3(globals[3][3]) - glm::vec3(globals[1][3]));
+        ANIMATION_CHECK(std::isfinite(leftLimbReach) && leftLimbReach <= 0.90f * cfg.MaxReachRatio + 1e-3f,
+                        "Unreachable foot target clamped within MaxReachRatio limb length");
+
+        // d) Steep non-walkable slope (~75 deg) rejected cleanly
+        ground.LeftY = 0.0f;
+        ground.RightY = -0.2f;
+        ground.RightNormal = glm::normalize(glm::vec3(std::sin(glm::radians(75.0f)), std::cos(glm::radians(75.0f)), 0.0f));
+        state.ContinuityValid = false;
+        resetPoseToBind(pose);
+        ANIMATION_CHECK(AnimationIKSolver::SolveFootIK(pose, *skel, evalOrder, glm::mat4(1.0f), traceFn, cfg, 0.0f, state, &diag),
+                        "SolveFootIK ignores non-walkable steep contact");
+        ANIMATION_CHECK(state.LastContacts[1].HasHit && !state.LastContacts[1].Walkable,
+                        "Steep 75-degree slope flagged as non-walkable");
+
+        // e) Airborne miss smooths offsets back toward zero without spikes
+        ground.HasLeft = false;
+        ground.HasRight = false;
+        ground.RightNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+        state.SmoothedPelvisOffsetY = -0.3f;
+        state.ContinuityValid = true;
+        resetPoseToBind(pose);
+        ANIMATION_CHECK(AnimationIKSolver::SolveFootIK(pose, *skel, evalOrder, glm::mat4(1.0f), traceFn, cfg, 1.0f / 60.0f, state, &diag),
+                        "SolveFootIK airborne transition succeeds");
+        ANIMATION_CHECK(state.SmoothedPelvisOffsetY > -0.3f && state.SmoothedPelvisOffsetY < 0.0f,
+                        "Airborne miss smoothly relaxes pelvis offset toward zero");
+
+        // f) Invalid hierarchy diagnostic returns false and leaves input pose untouched
+        FootIKConfig badCfg = cfg;
+        badCfg.Feet = { leftChain };
+        badCfg.Feet[0].HipBoneName = "Pelvis";
+        badCfg.Feet[0].KneeBoneName = "Pelvis"; // invalid self/non-ancestor knee
+        badCfg.Feet[0].AnkleBoneName = "FootL";
+        FootIKRuntimeState badState;
+        AnimationPose untouchedPose;
+        resetPoseToBind(untouchedPose);
+        ANIMATION_CHECK(!AnimationIKSolver::SolveFootIK(untouchedPose, *skel, evalOrder, glm::mat4(1.0f), traceFn, badCfg, 1.0f / 60.0f, badState, &diag),
+                        "Invalid IK hierarchy fails safely");
+        ANIMATION_CHECK(!diag.empty(), "Invalid IK hierarchy reports diagnostic");
+        ANIMATION_CHECK(AnimationTests::Near(untouchedPose.Transforms[3].Translation, skel->GetBones()[3].BindTranslation),
+                        "Failed IK solve preserves original input pose");
+
+        // g) Steady-state zero-allocation check (warm up 1 tick then measure 60 ticks)
+        ground.HasLeft = true; ground.HasRight = true;
+        ground.LeftY = -0.15f; ground.RightY = 0.0f;
+        resetPoseToBind(pose);
+        AnimationIKSolver::SolveFootIK(pose, *skel, evalOrder, glm::mat4(1.0f), traceFn, cfg, 1.0f / 60.0f, state, &diag);
+        g_SteadyAllocCount.store(0, std::memory_order_relaxed);
+        g_TrackSteadyAllocs.store(true, std::memory_order_release);
+        for (int tick = 0; tick < 60; ++tick) {
+            resetPoseToBind(pose);
+            AnimationIKSolver::SolveFootIK(pose, *skel, evalOrder, glm::mat4(1.0f), traceFn, cfg, 1.0f / 60.0f, state, &diag);
+        }
+        g_TrackSteadyAllocs.store(false, std::memory_order_release);
+        ANIMATION_CHECK(g_SteadyAllocCount.load(std::memory_order_relaxed) == 0,
+                        "Zero steady-state heap allocations during Foot IK solving");
+
+        return true;
+    }
+
 }
 
 int main() {
@@ -1039,6 +1219,7 @@ int main() {
     if (!TestCompiledProgramAnyStateConditionGroupsAndLayers()) return 1;
     if (!TestFlyweightSharingLayoutHashAndZeroAllocSteadyState()) return 1;
     if (!TestGameplayEventTraversalArbitrationAndOverflow()) return 1;
+    if (!TestTwoBoneFootIKAndBoundedPelvisSolver()) return 1;
     std::cout << "AxleAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
     return 0;
 }

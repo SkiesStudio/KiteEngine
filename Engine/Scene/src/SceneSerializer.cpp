@@ -415,6 +415,8 @@ namespace Axle {
                 ss << "      IsUnique: " << (ac.IsUnique ? "true" : "false") << "\n";
                 ss << "      Playing: " << (ac.Playing ? "true" : "false") << "\n";
                 ss << "      PlaybackSpeed: " << ac.PlaybackSpeed << "\n";
+                ss << "      ApplyRootMotion: " << (ac.ApplyRootMotion ? "true" : "false") << "\n";
+                ss << "      AllowSceneEventDispatch: " << (ac.AllowSceneEventDispatch ? "true" : "false") << "\n";
                 ss << "      Speed: " << ac.Speed << "\n";
                 ss << "      IsGrounded: " << (ac.IsGrounded ? "true" : "false") << "\n";
                 ss << "      VerticalVelocity: " << ac.VerticalVelocity << "\n";
@@ -444,6 +446,7 @@ namespace Axle {
                 ss << "      Mass: " << ccc.Settings.Mass << "\n";
                 ss << "      MaxSlopeAngle: " << ccc.Settings.MaxSlopeAngle << "\n";
                 ss << "      StepOffset: " << ccc.Settings.StepOffset << "\n";
+                ss << "      ConsumeRootMotion: " << (ccc.ConsumeRootMotion ? "true" : "false") << "\n";
             }
 
             // ParticleEmitterComponent
@@ -539,6 +542,16 @@ namespace Axle {
                 ss << "      HeavyLandingThreshold: " << cvfx.Config.HeavyLandingThreshold << "\n";
                 ss << "      NormalLandingCount: " << cvfx.Config.NormalLandingCount << "\n";
                 ss << "      HeavyLandingCount: " << cvfx.Config.HeavyLandingCount << "\n";
+            }
+
+            // BoneSocketComponent
+            if (entity.HasComponent<BoneSocketComponent>()) {
+                WriteBoneSocketComponentLines(ss, entity.GetComponent<BoneSocketComponent>());
+            }
+
+            // FootIKComponent
+            if (entity.HasComponent<FootIKComponent>()) {
+                WriteFootIKComponentLines(ss, entity.GetComponent<FootIKComponent>());
             }
 
             // UICanvasComponent
@@ -653,6 +666,8 @@ namespace Axle {
             CharacterController,
             ParticleEmitter,
             CharacterVFX,
+            BoneSocket,
+            FootIK,
             UICanvas,
             Custom
         };
@@ -873,6 +888,18 @@ namespace Axle {
                 currentSection = ComponentSection::CharacterVFX;
                 if (!currentEntity.HasComponent<CharacterVFXComponent>()) {
                     currentEntity.AddComponent<CharacterVFXComponent>();
+                }
+            } else if (trimmed == "BoneSocketComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::BoneSocket;
+                if (!currentEntity.HasComponent<BoneSocketComponent>()) {
+                    currentEntity.AddComponent<BoneSocketComponent>();
+                }
+            } else if (trimmed == "FootIKComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::FootIK;
+                if (!currentEntity.HasComponent<FootIKComponent>()) {
+                    currentEntity.AddComponent<FootIKComponent>();
                 }
             } else if (trimmed == "UICanvasComponent:") {
                 flushCustomSection();
@@ -1452,6 +1479,10 @@ namespace Axle {
                             ac.Playing = (Trim(trimmed.substr(8)) == "true");
                         } else if (trimmed.rfind("PlaybackSpeed:", 0) == 0) {
                             ac.PlaybackSpeed = std::stof(Trim(trimmed.substr(14)));
+                        } else if (trimmed.rfind("ApplyRootMotion:", 0) == 0) {
+                            ac.ApplyRootMotion = (Trim(trimmed.substr(16)) == "true");
+                        } else if (trimmed.rfind("AllowSceneEventDispatch:", 0) == 0) {
+                            ac.AllowSceneEventDispatch = (Trim(trimmed.substr(24)) == "true");
                         } else if (trimmed.rfind("Speed:", 0) == 0) {
                             ac.Speed = std::stof(Trim(trimmed.substr(6)));
                             ac.FloatOverrides["Speed"] = ac.Speed;
@@ -1513,6 +1544,8 @@ namespace Axle {
                             ccc.Settings.MaxSlopeAngle = std::stof(Trim(trimmed.substr(14)));
                         } else if (trimmed.rfind("StepOffset:", 0) == 0) {
                             ccc.Settings.StepOffset = std::stof(Trim(trimmed.substr(11)));
+                        } else if (trimmed.rfind("ConsumeRootMotion:", 0) == 0) {
+                            ccc.ConsumeRootMotion = (Trim(trimmed.substr(18)) == "true");
                         }
                         break;
                     }
@@ -1727,6 +1760,20 @@ namespace Axle {
                         } else if (trimmed.rfind("HeavyLandingCount:", 0) == 0) {
                             try { cvfx.Config.HeavyLandingCount = std::stoul(Trim(trimmed.substr(18))); } catch (...) {}
                         }
+                        break;
+                    }
+                    case ComponentSection::BoneSocket: {
+                        if (!currentEntity.HasComponent<BoneSocketComponent>()) {
+                            currentEntity.AddComponent<BoneSocketComponent>();
+                        }
+                        ReadBoneSocketComponentLine(trimmed, currentEntity.GetComponent<BoneSocketComponent>());
+                        break;
+                    }
+                    case ComponentSection::FootIK: {
+                        if (!currentEntity.HasComponent<FootIKComponent>()) {
+                            currentEntity.AddComponent<FootIKComponent>();
+                        }
+                        ReadFootIKComponentLine(trimmed, currentEntity.GetComponent<FootIKComponent>());
                         break;
                     }
                     case ComponentSection::UICanvas: {

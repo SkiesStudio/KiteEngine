@@ -49,6 +49,12 @@ namespace Axle {
         SkeletalMeshComponent SkeletalMesh;
         bool HasAnimator = false;
         AnimatorComponent Animator;
+        bool HasCharacterController = false;
+        CharacterControllerComponent CharacterController;
+        bool HasBoneSocket = false;
+        BoneSocketComponent BoneSocket;
+        bool HasFootIK = false;
+        FootIKComponent FootIK;
         std::vector<UnknownComponentSection> PassiveSections;
         std::vector<AssemblyNode> Children;
     };

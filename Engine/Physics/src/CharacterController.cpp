@@ -247,6 +247,10 @@ namespace Axle {
         return m_Character ? m_Character->GetGroundBodyID() : BodyID();
     }
 
+    BodyID CharacterController::GetInnerBodyID() const {
+        return m_Character ? m_Character->GetInnerBodyID() : BodyID();
+    }
+
     void CharacterController::SetMaxSlopeAngle(float radians) {
         m_Settings.MaxSlopeAngle = radians;
         if (m_Character) {

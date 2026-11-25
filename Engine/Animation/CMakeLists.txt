@@ -7,6 +7,7 @@ add_library(AxleAnimation STATIC
     src/CompiledControllerProgram.cpp
     src/AnimationStateMachine.cpp
     src/Animator.cpp
+    src/AnimationIK.cpp
     src/SkeletalMesh.cpp
     src/SkeletalMeshImporter.cpp
     src/GltfSkeletalImporter.cpp

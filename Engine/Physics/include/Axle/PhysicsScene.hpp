@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <memory>
+#include <span>
 
 namespace JPH {
     class DebugRenderer;
@@ -177,7 +178,8 @@ namespace Axle {
                      RayCastHit& outHit,
                      u32 layerMask = 0xFFFFFFFFu,
                      bool ignoreTriggers = true,
-                     BodyID ignoreBody = BodyID()) const;
+                     BodyID ignoreBody = BodyID(),
+                     std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
         bool SphereCast(const glm::vec3& origin,
                         f32 radius,
@@ -186,7 +188,8 @@ namespace Axle {
                         RayCastHit& outHit,
                         u32 layerMask = 0xFFFFFFFFu,
                         bool ignoreTriggers = true,
-                        BodyID ignoreBody = BodyID()) const;
+                        BodyID ignoreBody = BodyID(),
+                        std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
         // Scene statistics
         u32 GetNumBodies() const;

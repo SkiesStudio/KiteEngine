@@ -431,6 +431,18 @@ namespace Axle {
         return m_Program ? m_InstanceState.GetLastRootMotionDelta() : s_Empty;
     }
 
+    bool AnimationStateMachine::ApplyPostEvaluationModifier(
+        const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier) {
+        if (!modifier) return false;
+        if (m_Program) return m_InstanceState.ApplyPostEvaluationModifier(modifier);
+        if (!m_ResourceRig) return false;
+        std::vector<size_t> order;
+        if (!m_ResourceRig->BuildEvaluationOrder(order)) return false;
+        if (!modifier(m_CurrentPose, *m_ResourceRig, order)) return false;
+        return m_CurrentPose.ComputeGlobalMatricesWithOrder(*m_ResourceRig, order, m_GlobalMatrices) &&
+               m_CurrentPose.ComputeSkinningMatrices(*m_ResourceRig, m_SkinningMatrices);
+    }
+
     const AnimationPose& AnimationStateMachine::GetCurrentPose() const {
         return m_Program ? m_InstanceState.GetCurrentPose() : m_CurrentPose;
     }

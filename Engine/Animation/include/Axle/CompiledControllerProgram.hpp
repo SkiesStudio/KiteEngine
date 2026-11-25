@@ -8,6 +8,7 @@
 #include <Axle/Skeleton.hpp>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -243,6 +244,9 @@ namespace Axle {
 
         /// Advance simulation by fixedDt, evaluate transitions/events/layers/actions, and commit pose/matrices.
         void StepFixed(float fixedDt);
+
+        /// Applies a bounded post-evaluation local-pose modifier (e.g. Two-Bone Foot IK) and recomputes global + skinning matrices.
+        bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
 
         const AnimationPose& GetCurrentPose() const { return m_FinalLocalPose; }
         const std::vector<glm::mat4>& GetGlobalMatrices() const { return m_GlobalMatrices; }

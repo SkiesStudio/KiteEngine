@@ -13,6 +13,7 @@ namespace Axle {
 
     class SceneCommandBuffer;
     class PhysicsScene;
+    struct AnimationEventBufferComponent;
 
     struct CollisionInfo {
         Entity OtherEntity;
@@ -56,6 +57,17 @@ namespace Axle {
         const std::string& GetName() const { return m_Entity.GetName(); }
         glm::mat4 GetWorldTransform() const { return m_Entity.GetWorldTransform(); }
         glm::mat4 RecomputeWorldTransform() { return m_Entity.RecomputeWorldTransform(); }
+
+        // Non-virtual ABI-safe animation event helpers (preserves vtable layout and AXLE_SCRIPT_ABI_VERSION)
+        template<typename TBuffer = AnimationEventBufferComponent>
+        bool HasAnimationEvents() const {
+            return m_Entity.HasComponent<TBuffer>() && !m_Entity.GetComponent<TBuffer>().Events.empty();
+        }
+
+        template<typename TBuffer = AnimationEventBufferComponent>
+        const TBuffer* GetAnimationEvents() const {
+            return m_Entity.HasComponent<TBuffer>() ? &m_Entity.GetComponent<TBuffer>() : nullptr;
+        }
 
         // Unified Actor State, Layer & GameplayTag Helpers
         void SetEnabled(bool enabled) { m_Entity.SetEnabled(enabled); }

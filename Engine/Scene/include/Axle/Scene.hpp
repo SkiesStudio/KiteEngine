@@ -185,6 +185,12 @@ namespace Axle {
 
         std::shared_ptr<void>& GetExtractionMaterialCacheSlot() const { return m_ExtractionMaterialCache; }
 
+        void SetIsPreviewScene(bool isPreview) { m_IsPreviewScene = isPreview; }
+        bool IsPreviewScene() const { return m_IsPreviewScene; }
+
+        uint64_t NextFixedTickIndex() { return ++m_SimulationTickCounter; }
+        uint64_t GetFixedTickIndex() const { return m_SimulationTickCounter; }
+
     private:
         bool RunExtensionPhase(ExtensionPhase phase, float dt);
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
@@ -199,7 +205,9 @@ namespace Axle {
         bool m_PhaseTracingEnabled = false;
         bool m_RuntimeActive = false;
         bool m_SimulationFaulted = false;
+        bool m_IsPreviewScene = false;
         float m_ExtensionFixedDelta = 0;
+        uint64_t m_SimulationTickCounter = 0;
         std::unordered_set<entt::entity> m_PendingPhysicsEntities;
         std::vector<SimulationPhase> m_PhaseTrace;
 

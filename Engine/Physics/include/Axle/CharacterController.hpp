@@ -73,6 +73,7 @@ namespace Axle {
         glm::vec3 GetGroundPosition() const;
         glm::vec3 GetGroundVelocity() const;
         BodyID GetGroundBodyID() const;
+        BodyID GetInnerBodyID() const;
 
         // Settings configuration
         const CharacterControllerSettings& GetSettings() const { return m_Settings; }

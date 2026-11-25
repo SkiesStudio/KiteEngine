@@ -134,10 +134,37 @@ namespace Axle {
             [](const ComponentCopyContext& ctx) {
                 const auto& srcAc = ctx.SrcRegistry.get<AnimatorComponent>(ctx.SrcEntity);
                 auto& dstAc = ctx.DstRegistry.emplace_or_replace<AnimatorComponent>(ctx.DstEntity, srcAc);
+                dstAc.LastTickIndex = 0;
                 if (dstAc.AnimatorInstance) {
                     dstAc.AnimatorInstance->Reset();
                     dstAc.AnimatorInstance->Update(0.0f);
                 }
+            }
+        ));
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<BoneSocketComponent, void(*)(const ComponentCopyContext&)>>(
+            "BoneSocketComponent",
+            [](const ComponentCopyContext& ctx) {
+                auto bscCopy = ctx.SrcRegistry.get<BoneSocketComponent>(ctx.SrcEntity);
+                bscCopy.TargetSceneInstanceId = 0;
+                bscCopy.BindingDiagnostic.clear();
+                bscCopy.HasValidWorldTransform = false;
+                if (bscCopy.TargetEntityUUID != 0) {
+                    const auto it = ctx.UUIDMap.find(bscCopy.TargetEntityUUID);
+                    if (it != ctx.UUIDMap.end() && ctx.DstRegistry.valid(it->second) && ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+                        bscCopy.TargetEntityUUID = ctx.DstRegistry.get<IDComponent>(it->second).ID;
+                    }
+                }
+                ctx.DstRegistry.emplace_or_replace<BoneSocketComponent>(ctx.DstEntity, std::move(bscCopy));
+            }
+        ));
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<FootIKComponent, void(*)(const ComponentCopyContext&)>>(
+            "FootIKComponent",
+            [](const ComponentCopyContext& ctx) {
+                auto ikCopy = ctx.SrcRegistry.get<FootIKComponent>(ctx.SrcEntity);
+                ikCopy.AdditionalIgnoredBodies.clear();
+                ikCopy.RuntimeState.Reset();
+                ikCopy.Diagnostic.clear();
+                ctx.DstRegistry.emplace_or_replace<FootIKComponent>(ctx.DstEntity, std::move(ikCopy));
             }
         ));
 
@@ -147,6 +174,8 @@ namespace Axle {
             [](const ComponentCopyContext& ctx) {
                 auto cccCopy = ctx.SrcRegistry.get<CharacterControllerComponent>(ctx.SrcEntity);
                 cccCopy.RuntimeController.reset();
+                cccCopy.PurgePendingRootMotion();
+                cccCopy.RootMotionDiagnostic.clear();
                 ctx.DstRegistry.emplace_or_replace<CharacterControllerComponent>(ctx.DstEntity, cccCopy);
             }
         ));

@@ -540,22 +540,34 @@ namespace Axle {
 
         class QueryBodyFilter final : public JPH::BodyFilter {
         public:
-            QueryBodyFilter(bool ignoreTriggers, BodyID ignoreBody)
-                : m_IgnoreTriggers(ignoreTriggers), m_IgnoreBody(ignoreBody) {}
+            QueryBodyFilter(bool ignoreTriggers,
+                            BodyID ignoreBody,
+                            std::span<const BodyID> additionalIgnoredBodies = {})
+                : m_IgnoreTriggers(ignoreTriggers),
+                  m_IgnoreBody(ignoreBody),
+                  m_AdditionalIgnoredBodies(additionalIgnoredBodies) {}
 
             bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
-                return m_IgnoreBody.IsInvalid() || inBodyID != m_IgnoreBody;
+                return !IsIgnoredBody(inBodyID);
             }
 
             bool ShouldCollideLocked(const JPH::Body& inBody) const override {
                 if (m_IgnoreTriggers && inBody.IsSensor()) return false;
-                if (!m_IgnoreBody.IsInvalid() && inBody.GetID() == m_IgnoreBody) return false;
-                return true;
+                return !IsIgnoredBody(inBody.GetID());
             }
 
         private:
+            bool IsIgnoredBody(const JPH::BodyID& id) const {
+                if (!m_IgnoreBody.IsInvalid() && id == m_IgnoreBody) return true;
+                for (const BodyID& ignored : m_AdditionalIgnoredBodies) {
+                    if (!ignored.IsInvalid() && id == ignored) return true;
+                }
+                return false;
+            }
+
             bool m_IgnoreTriggers = true;
             BodyID m_IgnoreBody{};
+            std::span<const BodyID> m_AdditionalIgnoredBodies;
         };
     }
 
@@ -565,14 +577,15 @@ namespace Axle {
                                RayCastHit &outHit,
                                u32 layerMask,
                                bool ignoreTriggers,
-                               BodyID ignoreBody) const {
+                               BodyID ignoreBody,
+                               std::span<const BodyID> additionalIgnoredBodies) const {
         if (maxDistance <= 0.0f) return false;
         const glm::vec3 normDir =
             (glm::length(direction) > 0.0001f) ? glm::normalize(direction) : glm::vec3(0.0f, -1.0f, 0.0f);
         JPH::RRayCast ray(ToJolt(origin), ToJolt(normDir * maxDistance));
         JPH::RayCastResult hit;
         const GameLayerMaskFilter layerFilter(layerMask);
-        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody);
+        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody, additionalIgnoredBodies);
 
         if (m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit, {}, layerFilter, bodyFilter)) {
             outHit.HitBodyID = hit.mBodyID;
@@ -595,7 +608,8 @@ namespace Axle {
                                   RayCastHit& outHit,
                                   u32 layerMask,
                                   bool ignoreTriggers,
-                                  BodyID ignoreBody) const {
+                                  BodyID ignoreBody,
+                                  std::span<const BodyID> additionalIgnoredBodies) const {
         if (maxDistance <= 0.0f) return false;
         const float dirLen = glm::length(direction);
         if (!std::isfinite(dirLen) || dirLen <= 1e-4f) return false;
@@ -604,7 +618,7 @@ namespace Axle {
 
         const JPH::SphereShape sphere(clampedRadius);
         const JPH::RVec3 baseOffset = ToJolt(origin);
-        const JPH::RMat44 startTransform = JPH::RMat44::sTranslation(JPH::RVec3::sZero());
+        const JPH::RMat44 startTransform = JPH::RMat44::sTranslation(baseOffset);
         const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
             &sphere, JPH::Vec3::sReplicate(1.0f), startTransform, ToJolt(normDir * maxDistance));
 
@@ -615,7 +629,7 @@ namespace Axle {
 
         JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
         const GameLayerMaskFilter layerFilter(layerMask);
-        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody);
+        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody, additionalIgnoredBodies);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CastShape(
             shapeCast, settings, baseOffset, collector, {}, layerFilter, bodyFilter);

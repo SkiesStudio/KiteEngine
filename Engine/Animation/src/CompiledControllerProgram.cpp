@@ -1547,6 +1547,21 @@ namespace Axle {
         ComposeBaseAndLayersZeroAlloc();
     }
 
+    bool AnimatorInstanceState::ApplyPostEvaluationModifier(
+        const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier) {
+        if (!modifier || !m_Program || !m_Program->Rig) return false;
+        const auto& rig = *m_Program->Rig;
+        if (!modifier(m_FinalLocalPose, rig, m_Program->EvalOrder)) return false;
+        if (!m_FinalLocalPose.ComputeSkinningMatricesScratch(rig, m_Program->EvalOrder, m_ScratchGlobalTemp, m_SkinningMatrices)) {
+            return false;
+        }
+        const size_t boneCount = rig.GetBoneCount();
+        for (size_t i = 0; i < boneCount; ++i) {
+            m_GlobalMatrices[i] = m_ScratchGlobalTemp[i];
+        }
+        return true;
+    }
+
     bool AnimatorInstanceState::SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const {
         if (!m_Program || !m_Program->Rig || !std::isfinite(timeSeconds)) return false;
         const int32_t idx = m_Program->FindStateIndex(stateName);

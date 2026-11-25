@@ -146,6 +146,7 @@ namespace Axle {
         bool DidEventsOverflow() const;
         RootMotionDelta ConsumeRootMotionDelta();
         const RootMotionDelta& GetLastRootMotionDelta() const;
+        bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
 
         // Update animation clock, evaluate transitions and blend poses
         void Update(float dt, const Skeleton& skeleton);

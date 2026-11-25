@@ -5,6 +5,7 @@
 #include <Axle/AnimationStateMachine.hpp>
 #include <memory>
 #include <vector>
+#include <functional>
 #include <cstdint>
 
 namespace Axle {
@@ -60,6 +61,7 @@ namespace Axle {
         bool DidEventsOverflow() const;
         RootMotionDelta ConsumeRootMotionDelta();
         const RootMotionDelta& GetLastRootMotionDelta() const;
+        bool ApplyPostEvaluationModifier(const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier);
 
         // Update animation logic, evaluate state transitions and bone palettes
         void Update(float dt);

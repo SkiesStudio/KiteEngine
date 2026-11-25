@@ -34,6 +34,15 @@ namespace Axle {
         // Synchronize entity active state and collision layer with character simulation
         static void SyncEntityState(SceneData& scene, entt::entity entityID);
         static void SyncEntityLayer(SceneData& scene, entt::entity entityID, u8 newLayer);
+
+        // Post-pose topological BoneSocket resolution
+        static void ResolveBoneSockets(SceneData& scene);
+
+        // Root motion / IK / event buffer continuity & purge hooks
+        static void NotifyCharacterTeleported(SceneData& scene, entt::entity entityID);
+        static void NotifyControllerRebound(SceneData& scene, entt::entity entityID);
+        static void NotifyAnimatorRemoved(SceneData& scene, entt::entity entityID);
+        static void OnRuntimePause(SceneData& scene, bool paused);
     };
 
 }

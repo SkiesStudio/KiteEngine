@@ -377,6 +377,8 @@ namespace Axle {
                 fout << "      IsUnique: " << (ac.IsUnique ? "true" : "false") << "\n";
                 fout << "      Playing: " << (ac.Playing ? "true" : "false") << "\n";
                 fout << "      PlaybackSpeed: " << ac.PlaybackSpeed << "\n";
+                fout << "      ApplyRootMotion: " << (ac.ApplyRootMotion ? "true" : "false") << "\n";
+                fout << "      AllowSceneEventDispatch: " << (ac.AllowSceneEventDispatch ? "true" : "false") << "\n";
                 fout << "      Speed: " << ac.Speed << "\n";
                 fout << "      IsGrounded: " << (ac.IsGrounded ? "true" : "false") << "\n";
                 fout << "      VerticalVelocity: " << ac.VerticalVelocity << "\n";
@@ -390,6 +392,33 @@ namespace Axle {
                 for (const auto& [param, val] : ac.BoolOverrides) {
                     fout << "      BoolOverride: " << param << " " << (val ? "true" : "false") << "\n";
                 }
+            }
+
+            // CharacterControllerComponent
+            if (entity.HasComponent<CharacterControllerComponent>()) {
+                const auto& ccc = entity.GetComponent<CharacterControllerComponent>();
+                fout << "    CharacterControllerComponent:\n";
+                fout << "      WalkSpeed: " << ccc.WalkSpeed << "\n";
+                fout << "      RunSpeed: " << ccc.RunSpeed << "\n";
+                fout << "      JumpSpeed: " << ccc.JumpSpeed << "\n";
+                fout << "      TurnSmoothing: " << ccc.TurnSmoothing << "\n";
+                fout << "      OrientRotationToMovement: " << (ccc.OrientRotationToMovement ? "true" : "false") << "\n";
+                fout << "      Radius: " << ccc.Settings.Radius << "\n";
+                fout << "      HalfHeight: " << ccc.Settings.HalfHeight << "\n";
+                fout << "      Mass: " << ccc.Settings.Mass << "\n";
+                fout << "      MaxSlopeAngle: " << ccc.Settings.MaxSlopeAngle << "\n";
+                fout << "      StepOffset: " << ccc.Settings.StepOffset << "\n";
+                fout << "      ConsumeRootMotion: " << (ccc.ConsumeRootMotion ? "true" : "false") << "\n";
+            }
+
+            // BoneSocketComponent
+            if (entity.HasComponent<BoneSocketComponent>()) {
+                WriteBoneSocketComponentLines(fout, entity.GetComponent<BoneSocketComponent>());
+            }
+
+            // FootIKComponent
+            if (entity.HasComponent<FootIKComponent>()) {
+                WriteFootIKComponentLines(fout, entity.GetComponent<FootIKComponent>());
             }
 
             // Custom and passive plugin components
@@ -486,6 +515,15 @@ namespace Axle {
         bool HasAnimator = false;
         AnimatorComponent Animator;
 
+        bool HasCharacterController = false;
+        CharacterControllerComponent CharacterController;
+
+        bool HasBoneSocket = false;
+        BoneSocketComponent BoneSocket;
+
+        bool HasFootIK = false;
+        FootIKComponent FootIK;
+
         bool HasEntityState = false;
         EntityStateComponent EntityState;
         bool HasLayer = false;
@@ -534,6 +572,9 @@ namespace Axle {
         PlanarReflection,
         SkeletalMesh,
         Animator,
+        CharacterController,
+        BoneSocket,
+        FootIK,
         Hierarchy,
         HierarchyChildren,
         Custom
@@ -635,6 +676,9 @@ namespace Axle {
                 if (trimmed == "PlanarReflectionComponent:") { flushCustom(); currentSection = AsmSection::PlanarReflection; current.HasPlanarReflection = true; continue; }
                 if (trimmed == "SkeletalMeshComponent:") { flushCustom(); currentSection = AsmSection::SkeletalMesh; current.HasSkeletalMesh = true; continue; }
                 if (trimmed == "AnimatorComponent:") { flushCustom(); currentSection = AsmSection::Animator; current.HasAnimator = true; continue; }
+                if (trimmed == "CharacterControllerComponent:") { flushCustom(); currentSection = AsmSection::CharacterController; current.HasCharacterController = true; continue; }
+                if (trimmed == "BoneSocketComponent:") { flushCustom(); currentSection = AsmSection::BoneSocket; current.HasBoneSocket = true; continue; }
+                if (trimmed == "FootIKComponent:") { flushCustom(); currentSection = AsmSection::FootIK; current.HasFootIK = true; continue; }
                 if (trimmed == "HierarchyComponent:") { flushCustom(); currentSection = AsmSection::Hierarchy; current.HasHierarchy = true; continue; }
             }
             if (indent == 6 && currentSection == AsmSection::Hierarchy && trimmed == "Children:") { currentSection = AsmSection::HierarchyChildren; continue; }
@@ -951,6 +995,10 @@ namespace Axle {
                         current.Animator.Playing = (Trim(trimmed.substr(8)) == "true");
                     } else if (trimmed.rfind("PlaybackSpeed:", 0) == 0) {
                         current.Animator.PlaybackSpeed = std::stof(Trim(trimmed.substr(14)));
+                    } else if (trimmed.rfind("ApplyRootMotion:", 0) == 0) {
+                        current.Animator.ApplyRootMotion = (Trim(trimmed.substr(16)) == "true");
+                    } else if (trimmed.rfind("AllowSceneEventDispatch:", 0) == 0) {
+                        current.Animator.AllowSceneEventDispatch = (Trim(trimmed.substr(24)) == "true");
                     } else if (trimmed.rfind("Speed:", 0) == 0) {
                         current.Animator.Speed = std::stof(Trim(trimmed.substr(6)));
                         current.Animator.FloatOverrides["Speed"] = current.Animator.Speed;
@@ -985,6 +1033,41 @@ namespace Axle {
                             current.Animator.BoolOverrides[pName] = pVal;
                         }
                     }
+                    break;
+                }
+                case AsmSection::CharacterController: {
+                    auto& ccc = current.CharacterController;
+                    if (trimmed.rfind("WalkSpeed:", 0) == 0) {
+                        ccc.WalkSpeed = std::stof(Trim(trimmed.substr(10)));
+                    } else if (trimmed.rfind("RunSpeed:", 0) == 0) {
+                        ccc.RunSpeed = std::stof(Trim(trimmed.substr(9)));
+                    } else if (trimmed.rfind("JumpSpeed:", 0) == 0) {
+                        ccc.JumpSpeed = std::stof(Trim(trimmed.substr(10)));
+                    } else if (trimmed.rfind("TurnSmoothing:", 0) == 0) {
+                        ccc.TurnSmoothing = std::stof(Trim(trimmed.substr(14)));
+                    } else if (trimmed.rfind("OrientRotationToMovement:", 0) == 0) {
+                        ccc.OrientRotationToMovement = (Trim(trimmed.substr(25)) == "true");
+                    } else if (trimmed.rfind("Radius:", 0) == 0) {
+                        ccc.Settings.Radius = std::stof(Trim(trimmed.substr(7)));
+                    } else if (trimmed.rfind("HalfHeight:", 0) == 0) {
+                        ccc.Settings.HalfHeight = std::stof(Trim(trimmed.substr(11)));
+                    } else if (trimmed.rfind("Mass:", 0) == 0) {
+                        ccc.Settings.Mass = std::stof(Trim(trimmed.substr(5)));
+                    } else if (trimmed.rfind("MaxSlopeAngle:", 0) == 0) {
+                        ccc.Settings.MaxSlopeAngle = std::stof(Trim(trimmed.substr(14)));
+                    } else if (trimmed.rfind("StepOffset:", 0) == 0) {
+                        ccc.Settings.StepOffset = std::stof(Trim(trimmed.substr(11)));
+                    } else if (trimmed.rfind("ConsumeRootMotion:", 0) == 0) {
+                        ccc.ConsumeRootMotion = (Trim(trimmed.substr(18)) == "true");
+                    }
+                    break;
+                }
+                case AsmSection::BoneSocket: {
+                    ReadBoneSocketComponentLine(trimmed, current.BoneSocket);
+                    break;
+                }
+                case AsmSection::FootIK: {
+                    ReadFootIKComponentLine(trimmed, current.FootIK);
                     break;
                 }
                 case AsmSection::Hierarchy: {
@@ -1264,6 +1347,28 @@ namespace Axle {
             if (raw.HasAnimator) {
                 entity.AddComponent<AnimatorComponent>(raw.Animator);
             }
+
+            // CharacterControllerComponent
+            if (raw.HasCharacterController) {
+                entity.AddComponent<CharacterControllerComponent>(raw.CharacterController);
+            }
+
+            // BoneSocketComponent (remap target UUID within instantiated assembly)
+            if (raw.HasBoneSocket) {
+                BoneSocketComponent socket = raw.BoneSocket;
+                if (socket.TargetEntityUUID != 0) {
+                    const auto targetIt = oldToEntity.find(socket.TargetEntityUUID);
+                    if (targetIt != oldToEntity.end()) {
+                        socket.TargetEntityUUID = targetIt->second.GetUUID();
+                    }
+                }
+                entity.AddComponent<BoneSocketComponent>(std::move(socket));
+            }
+
+            // FootIKComponent
+            if (raw.HasFootIK) {
+                entity.AddComponent<FootIKComponent>(raw.FootIK);
+            }
         }
 
         // Remap EntityRef UUID fields inside deserialized ScriptStackComponents & CameraFollowComponents
@@ -1467,6 +1572,12 @@ namespace Axle {
             node.SkeletalMesh = raw.SkeletalMesh;
             node.HasAnimator = raw.HasAnimator;
             node.Animator = raw.Animator;
+            node.HasCharacterController = raw.HasCharacterController;
+            node.CharacterController = raw.CharacterController;
+            node.HasBoneSocket = raw.HasBoneSocket;
+            node.BoneSocket = raw.BoneSocket;
+            node.HasFootIK = raw.HasFootIK;
+            node.FootIK = raw.FootIK;
             node.PassiveSections = raw.PassiveSections;
             node.AuthoredUUID = raw.OldUUID;
             nodeMap[raw.OldUUID] = node;
@@ -1609,6 +1720,8 @@ namespace Axle {
             out << "      IsUnique: " << (node.Animator.IsUnique ? "true" : "false") << "\n";
             out << "      Playing: " << (node.Animator.Playing ? "true" : "false") << "\n";
             out << "      PlaybackSpeed: " << node.Animator.PlaybackSpeed << "\n";
+            out << "      ApplyRootMotion: " << (node.Animator.ApplyRootMotion ? "true" : "false") << "\n";
+            out << "      AllowSceneEventDispatch: " << (node.Animator.AllowSceneEventDispatch ? "true" : "false") << "\n";
             out << "      Speed: " << node.Animator.Speed << "\n";
             out << "      IsGrounded: " << (node.Animator.IsGrounded ? "true" : "false") << "\n";
             out << "      VerticalVelocity: " << node.Animator.VerticalVelocity << "\n";
@@ -1622,6 +1735,28 @@ namespace Axle {
             for (const auto& [param, val] : node.Animator.BoolOverrides) {
                 out << "      BoolOverride: " << param << " " << (val ? "true" : "false") << "\n";
             }
+        }
+
+        if (node.HasCharacterController) {
+            const auto& ccc = node.CharacterController;
+            out << "    CharacterControllerComponent:\n";
+            out << "      WalkSpeed: " << ccc.WalkSpeed << "\n";
+            out << "      RunSpeed: " << ccc.RunSpeed << "\n";
+            out << "      JumpSpeed: " << ccc.JumpSpeed << "\n";
+            out << "      TurnSmoothing: " << ccc.TurnSmoothing << "\n";
+            out << "      OrientRotationToMovement: " << (ccc.OrientRotationToMovement ? "true" : "false") << "\n";
+            out << "      Radius: " << ccc.Settings.Radius << "\n";
+            out << "      HalfHeight: " << ccc.Settings.HalfHeight << "\n";
+            out << "      Mass: " << ccc.Settings.Mass << "\n";
+            out << "      MaxSlopeAngle: " << ccc.Settings.MaxSlopeAngle << "\n";
+            out << "      StepOffset: " << ccc.Settings.StepOffset << "\n";
+            out << "      ConsumeRootMotion: " << (ccc.ConsumeRootMotion ? "true" : "false") << "\n";
+        }
+        if (node.HasBoneSocket) {
+            WriteBoneSocketComponentLines(out, node.BoneSocket);
+        }
+        if (node.HasFootIK) {
+            WriteFootIKComponentLines(out, node.FootIK);
         }
 
         for (const auto& sec : node.PassiveSections) {

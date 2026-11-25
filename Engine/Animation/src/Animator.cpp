@@ -77,6 +77,17 @@ namespace Axle {
         return m_StateMachine ? m_StateMachine->GetLastRootMotionDelta() : s_Empty;
     }
 
+    bool Animator::ApplyPostEvaluationModifier(
+        const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier) {
+        if (m_StateMachine) return m_StateMachine->ApplyPostEvaluationModifier(modifier);
+        if (!modifier || !m_Skeleton) return false;
+        std::vector<size_t> order;
+        if (!m_Skeleton->BuildEvaluationOrder(order)) return false;
+        if (!modifier(m_FallbackPose, *m_Skeleton, order)) return false;
+        return m_FallbackPose.ComputeGlobalMatricesWithOrder(*m_Skeleton, order, m_FallbackGlobalMatrices) &&
+               m_FallbackPose.ComputeSkinningMatrices(*m_Skeleton, m_FallbackSkinningMatrices);
+    }
+
     void Animator::SetFloat(const std::string& name, float value) {
         if (m_StateMachine) {
             m_StateMachine->SetFloat(name, value);

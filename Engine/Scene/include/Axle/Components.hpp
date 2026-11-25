@@ -17,6 +17,7 @@
 #include <Axle/AudioListener.hpp>
 #include <Axle/SkeletalMesh.hpp>
 #include <Axle/Animator.hpp>
+#include <Axle/AnimationIK.hpp>
 #include <Axle/CharacterController.hpp>
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/ParticleEmitter.hpp>
@@ -1764,6 +1765,9 @@ namespace Axle {
         // Animation playback state
         bool Playing = true;
         float PlaybackSpeed = 1.0f;
+        bool ApplyRootMotion = false;
+        bool AllowSceneEventDispatch = true;
+        uint64_t LastTickIndex = 0;
 
         // Common state machine parameters (cached buffer for ECS serialization and live scripting)
         float Speed = 0.0f;
@@ -1786,6 +1790,9 @@ namespace Axle {
               InlineFallbackData(other.InlineFallbackData),
               Playing(other.Playing),
               PlaybackSpeed(other.PlaybackSpeed),
+              ApplyRootMotion(other.ApplyRootMotion),
+              AllowSceneEventDispatch(other.AllowSceneEventDispatch),
+              LastTickIndex(0),
               Speed(other.Speed),
               IsGrounded(other.IsGrounded),
               VerticalVelocity(other.VerticalVelocity),
@@ -1805,6 +1812,9 @@ namespace Axle {
                 InlineFallbackData = other.InlineFallbackData;
                 Playing = other.Playing;
                 PlaybackSpeed = other.PlaybackSpeed;
+                ApplyRootMotion = other.ApplyRootMotion;
+                AllowSceneEventDispatch = other.AllowSceneEventDispatch;
+                LastTickIndex = 0;
                 Speed = other.Speed;
                 IsGrounded = other.IsGrounded;
                 VerticalVelocity = other.VerticalVelocity;
@@ -1892,6 +1902,15 @@ namespace Axle {
         }
     };
 
+    struct PendingRootMotionRequest {
+        bool Valid = false;
+        glm::vec3 LocalTranslation{ 0.0f };
+        float YawDeltaRadians = 0.0f;
+        float SourceDt = 0.0f;
+        uint64_t SourceTick = 0;
+        uint32_t AnimatorGeneration = 0;
+    };
+
     struct CharacterControllerComponent {
         // Controller Configuration & Physics Settings
         CharacterControllerSettings Settings;
@@ -1908,6 +1927,9 @@ namespace Axle {
         float JumpSpeed = 6.0f;               // Vertical jump impulse speed (m/s)
         float TurnSmoothing = 12.0f;          // Smooth yaw rotation rate (s^-1)
         bool OrientRotationToMovement = true; // Automatically align yaw towards MoveDirection
+        bool ConsumeRootMotion = true;        // Opt-in consumption of 1-tick deferred Animator RootMotionDelta
+        PendingRootMotionRequest PendingRootMotion;
+        std::string RootMotionDiagnostic;
 
         // Live Telemetry (Synchronized per physics/render step)
         bool IsGrounded = true;
@@ -1919,20 +1941,33 @@ namespace Axle {
 
         CharacterControllerComponent() = default;
 
+        void PurgePendingRootMotion() {
+            PendingRootMotion = {};
+        }
+
         void InitRuntime(PhysicsScene& scene, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) {
+            PurgePendingRootMotion();
+            RootMotionDiagnostic.clear();
             RuntimeController = std::make_shared<CharacterController>(scene, position, rotation, Settings);
         }
 
         void StopRuntime() {
             RuntimeController.reset();
+            PurgePendingRootMotion();
+            RootMotionDiagnostic.clear();
         }
 
-        void Update(float dt) {
+        void Update(float dt, const glm::vec3* overrideHorizontalVelocity = nullptr) {
             if (!RuntimeController) return;
 
             // 1. Calculate target horizontal velocity
-            float targetSpeed = IsRunning ? RunSpeed : WalkSpeed;
-            glm::vec3 targetVel = MoveDirection * targetSpeed;
+            glm::vec3 targetVel(0.0f);
+            if (overrideHorizontalVelocity) {
+                targetVel = *overrideHorizontalVelocity;
+            } else {
+                float targetSpeed = IsRunning ? RunSpeed : WalkSpeed;
+                targetVel = MoveDirection * targetSpeed;
+            }
             targetVel.y = 0.0f;
 
             RuntimeController->SetTargetVelocity(targetVel);
@@ -2372,6 +2407,60 @@ namespace Axle {
             if (Enabled && RuntimeVFX) {
                 RuntimeVFX->Update(ts, characterPos, characterRot, linearVelocity, isGrounded, currentSpeed, groundNormal);
             }
+        }
+    };
+
+    struct BoneSocketComponent {
+        bool Enabled = true;
+        std::string SocketId;
+        std::string SocketName = "Socket";
+        UUID TargetEntityUUID = 0; // 0 = resolve via parent entity with SkeletalMeshComponent/AnimatorComponent
+        uint64_t TargetSceneInstanceId = 0; // Transient cross-scene guard (0 = infer owner scene)
+        std::string BoneName;
+        glm::vec3 LocalPosition{ 0.0f };
+        glm::quat LocalRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec3 LocalScale{ 1.0f };
+        glm::vec3 AttachmentOffsetPosition{ 0.0f };
+        glm::quat AttachmentOffsetRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec3 AttachmentOffsetScale{ 1.0f };
+        bool InheritScale = true;
+        glm::mat4 LastValidWorldTransform{ 1.0f };
+        bool HasValidWorldTransform = false;
+        std::string BindingDiagnostic;
+
+        glm::mat4 GetJointFromSocket() const {
+            const float rotLenSq = glm::dot(LocalRotation, LocalRotation);
+            const glm::quat q = rotLenSq > 1e-8f ? glm::normalize(LocalRotation) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            return glm::translate(glm::mat4(1.0f), LocalPosition)
+                * glm::mat4_cast(q)
+                * glm::scale(glm::mat4(1.0f), LocalScale);
+        }
+
+        glm::mat4 GetSocketFromAttachment() const {
+            const float rotLenSq = glm::dot(AttachmentOffsetRotation, AttachmentOffsetRotation);
+            const glm::quat q = rotLenSq > 1e-8f ? glm::normalize(AttachmentOffsetRotation) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            return glm::translate(glm::mat4(1.0f), AttachmentOffsetPosition)
+                * glm::mat4_cast(q)
+                * glm::scale(glm::mat4(1.0f), AttachmentOffsetScale);
+        }
+    };
+
+    struct FootIKComponent {
+        bool Enabled = true;
+        FootIKConfig Config;
+        std::vector<BodyID> AdditionalIgnoredBodies;
+        FootIKRuntimeState RuntimeState;
+        std::string Diagnostic;
+    };
+
+    struct AnimationEventBufferComponent {
+        std::vector<AnimationEventOccurrence> Events;
+        uint64_t TickIndex = 0;
+        bool Overflowed = false;
+
+        void Clear() {
+            Events.clear();
+            Overflowed = false;
         }
     };
 
