@@ -49,6 +49,25 @@ namespace Axle {
         glm::mat4 GetWorldTransform() const { return m_Entity.GetWorldTransform(); }
         glm::mat4 RecomputeWorldTransform() { return m_Entity.RecomputeWorldTransform(); }
 
+        // Unified Actor State, Layer & GameplayTag Helpers
+        void SetEnabled(bool enabled) { m_Entity.SetEnabled(enabled); }
+        bool IsEnabledSelf() const { return m_Entity.IsEnabledSelf(); }
+        bool IsEnabledInHierarchy() const { return m_Entity.IsEnabledInHierarchy(); }
+        void SetVisible(bool visible) { m_Entity.SetVisible(visible); }
+        bool IsVisibleSelf() const { return m_Entity.IsVisibleSelf(); }
+        bool IsVisibleInHierarchy() const { return m_Entity.IsVisibleInHierarchy(); }
+        void SetHiddenInGame(bool hiddenInGame) { m_Entity.SetHiddenInGame(hiddenInGame); }
+        bool IsHiddenInGame() const { return m_Entity.IsHiddenInGame(); }
+        void SetEditorOnly(bool editorOnly) { m_Entity.SetEditorOnly(editorOnly); }
+        bool IsEditorOnly() const { return m_Entity.IsEditorOnly(); }
+        void SetLayer(u8 layer) { m_Entity.SetLayer(layer); }
+        u8 GetLayer() const { return m_Entity.GetLayer(); }
+        bool AddGameplayTag(const std::string& tag) { return m_Entity.AddGameplayTag(tag); }
+        bool RemoveGameplayTag(std::string_view tag) { return m_Entity.RemoveGameplayTag(tag); }
+        bool HasGameplayTag(std::string_view tag, bool includeSubtags = false) const { return m_Entity.HasGameplayTag(tag, includeSubtags); }
+        std::vector<Entity> FindEntitiesByGameplayTag(std::string_view tag, bool includeSubtags = false) const;
+        std::vector<Entity> FindEntitiesInLayer(u8 layer) const;
+
         // Gameplay SDK Helpers (deferred mutations, sibling scripts, prefab spawning)
         SceneCommandBuffer& GetCommandBuffer();
         PhysicsScene* GetPhysicsScene() const;

@@ -11,7 +11,8 @@ namespace Axle {
                                              const glm::vec3& position,
                                              const glm::quat& rotation,
                                              const CharacterControllerSettings& settings)
-        : m_Scene(scene), m_Settings(settings) {
+        : m_Scene(scene), m_Settings(settings), m_EnabledInSimulation(settings.StartEnabled) {
+        m_Settings.LayerIndex &= 31u;
         CreateJoltCharacter(position, rotation);
     }
 
@@ -48,12 +49,18 @@ namespace Axle {
 
         if (m_Settings.EnableInnerBody) {
             charSettings.mInnerBodyShape = shapeResult.Get();
-            charSettings.mInnerBodyLayer = Layers::MOVING;
+            charSettings.mInnerBodyLayer = Layers::Make(true, m_Settings.LayerIndex);
         }
 
         m_ContactListener = std::make_unique<CharacterContactListenerImpl>();
         m_Character = new JPH::CharacterVirtual(&charSettings, ToJolt(position), ToJolt(rotation), 0, &m_Scene.GetSystem());
         m_Character->SetListener(m_ContactListener.get());
+        if (!m_EnabledInSimulation && m_Character && !m_Character->GetInnerBodyID().IsInvalid()) {
+            auto& bi = m_Scene.GetBodyInterface();
+            if (bi.IsAdded(m_Character->GetInnerBodyID())) {
+                bi.RemoveBody(m_Character->GetInnerBodyID());
+            }
+        }
     }
 
     void CharacterController::SetTargetVelocity(const glm::vec3& horizontalVelocity) {
@@ -67,7 +74,7 @@ namespace Axle {
     }
 
     void CharacterController::Update(float dt) {
-        if (!m_Character || dt <= 0.0f) return;
+        if (!m_EnabledInSimulation || !m_Character || dt <= 0.0f) return;
 
         auto groundState = m_Character->GetGroundState();
         JPH::Vec3 groundVelocity = m_Character->GetGroundVelocity();
@@ -121,13 +128,14 @@ namespace Axle {
         JPH::TempAllocator& activeAllocator = allocator ? *allocator : fallbackAllocator;
 
         auto& physicsSystem = m_Scene.GetSystem();
+        const JPH::ObjectLayer moveLayer = Layers::Make(true, m_Settings.LayerIndex);
 
         m_Character->ExtendedUpdate(
             dt,
             ToJolt(m_Settings.Gravity),
             updateSettings,
-            physicsSystem.GetDefaultBroadPhaseLayerFilter(Layers::MOVING),
-            physicsSystem.GetDefaultLayerFilter(Layers::MOVING),
+            physicsSystem.GetDefaultBroadPhaseLayerFilter(moveLayer),
+            physicsSystem.GetDefaultLayerFilter(moveLayer),
             { },
             { },
             activeAllocator
@@ -216,6 +224,26 @@ namespace Axle {
 
     void CharacterController::SetStickToFloorStepDown(float stepDown) {
         m_Settings.StickToFloorStepDown = stepDown;
+    }
+
+    void CharacterController::SetEnabledInSimulation(bool enabled) {
+        m_EnabledInSimulation = enabled;
+        if (!m_Character || m_Character->GetInnerBodyID().IsInvalid()) return;
+        auto& bi = m_Scene.GetBodyInterface();
+        const BodyID innerID = m_Character->GetInnerBodyID();
+        const bool isAdded = bi.IsAdded(innerID);
+        if (enabled && !isAdded) {
+            bi.AddBody(innerID, JPH::EActivation::Activate);
+        } else if (!enabled && isAdded) {
+            bi.RemoveBody(innerID);
+        }
+    }
+
+    void CharacterController::SetLayerIndex(u8 layerIndex) {
+        m_Settings.LayerIndex = static_cast<u8>(layerIndex > 31 ? 31 : layerIndex);
+        if (!m_Character || m_Character->GetInnerBodyID().IsInvalid()) return;
+        m_Scene.GetBodyInterface().SetObjectLayer(
+            m_Character->GetInnerBodyID(), Layers::Make(true, m_Settings.LayerIndex));
     }
 
 }

@@ -1,6 +1,6 @@
 #pragma once
 #include <Axle/Types.hpp>
-#include <string>
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -58,6 +58,23 @@ namespace Axle {
 
     struct ProjectConfig {
         static constexpr int CurrentSchemaVersion = 1;
+        static constexpr size_t NumPhysicsLayers = 32;
+
+        static std::array<std::string, NumPhysicsLayers> MakeDefaultLayerNames() {
+            std::array<std::string, NumPhysicsLayers> names{};
+            names[0] = "Default";
+            for (size_t i = 1; i < NumPhysicsLayers; ++i) {
+                names[i] = "Layer " + std::to_string(i);
+            }
+            return names;
+        }
+
+        static std::array<u32, NumPhysicsLayers> MakeDefaultLayerCollisionMatrix() {
+            std::array<u32, NumPhysicsLayers> matrix{};
+            matrix.fill(0xFFFFFFFFu);
+            return matrix;
+        }
+
         int SchemaVersion = CurrentSchemaVersion;
         std::string Name = "Untitled";
         std::filesystem::path StartScene;
@@ -68,6 +85,8 @@ namespace Axle {
         std::string RuntimeSnapshot; // Set only in a compiled product's packaged configuration.
         ProjectRenderSettings RenderSettings{};
         bool HasAuthoredRenderSettings = false;
+        std::array<std::string, NumPhysicsLayers> LayerNames = MakeDefaultLayerNames();
+        std::array<u32, NumPhysicsLayers> LayerCollisionMatrix = MakeDefaultLayerCollisionMatrix();
     };
 
     class Project {

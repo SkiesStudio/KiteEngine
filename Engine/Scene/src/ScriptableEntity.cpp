@@ -118,4 +118,14 @@ namespace Axle {
         }
     }
 
+    std::vector<Entity> ScriptableEntity::FindEntitiesByGameplayTag(std::string_view tag, bool includeSubtags) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        return m_Entity.GetSceneData()->FindEntitiesByGameplayTag(tag, includeSubtags);
+    }
+
+    std::vector<Entity> ScriptableEntity::FindEntitiesInLayer(u8 layer) const {
+        if (!m_Entity || !m_Entity.GetSceneData()) return {};
+        return m_Entity.GetSceneData()->FindEntitiesInLayer(layer);
+    }
+
 }

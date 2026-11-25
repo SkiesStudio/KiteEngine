@@ -1240,6 +1240,15 @@ endif()
 list(APPEND AXLE_TEST_TARGETS AxleScriptPersistenceAndReflectionTests)
 add_test(NAME ScriptPersistenceAndReflectionUnitTests COMMAND $<TARGET_FILE:AxleScriptPersistenceAndReflectionTests>)
 set_tests_properties(ScriptPersistenceAndReflectionUnitTests PROPERTIES LABELS "script;scene;cpu" TIMEOUT 30)
+
+add_executable(AxleActorGameplayTests EXCLUDE_FROM_ALL src/Test_ActorGameplayUnit.cpp)
+target_link_libraries(AxleActorGameplayTests PRIVATE Axle::Core Axle::SceneData Axle::Scene Axle::Physics Axle::Project)
+if(MSVC)
+    target_compile_options(AxleActorGameplayTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleActorGameplayTests)
+add_test(NAME ActorGameplayUnitTests COMMAND $<TARGET_FILE:AxleActorGameplayTests>)
+set_tests_properties(ActorGameplayUnitTests PROPERTIES LABELS "scene;physics;cpu" TIMEOUT 30)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

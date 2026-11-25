@@ -1,6 +1,7 @@
 #include "LocalShadowPersistence.hpp"
 #include "LightingComponentPersistence.hpp"
 #include "ScriptStackPersistence.hpp"
+#include "ActorStatePersistence.hpp"
 #include <Axle/Path.hpp>
 #include <cwctype>
 #include <map>
@@ -145,6 +146,8 @@ namespace Axle {
                 ss << "    TagComponent:\n";
                 ss << "      Tag: " << tc.Tag << "\n";
             }
+
+            WriteEntityActorStateYaml(ss, entity);
 
             // TransformComponent
             if (entity.HasComponent<TransformComponent>()) {
@@ -596,6 +599,9 @@ namespace Axle {
         enum class ComponentSection {
             None,
             Tag,
+            EntityState,
+            Layer,
+            GameplayTags,
             Transform,
             Mesh,
             Material,
@@ -677,6 +683,18 @@ namespace Axle {
             } else if (trimmed == "TagComponent:") {
                 flushCustomSection();
                 currentSection = ComponentSection::Tag;
+            } else if (trimmed == "EntityStateComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::EntityState;
+            } else if (trimmed == "LayerComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::Layer;
+            } else if (trimmed == "GameplayTagComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::GameplayTags;
+                if (!currentEntity.HasComponent<GameplayTagComponent>()) {
+                    currentEntity.AddComponent<GameplayTagComponent>();
+                }
             } else if (trimmed == "TransformComponent:") {
                 flushCustomSection();
                 currentSection = ComponentSection::Transform;
@@ -820,6 +838,27 @@ namespace Axle {
                         if (trimmed.rfind("Tag:", 0) == 0) {
                             currentEntity.GetComponent<TagComponent>().Tag = Trim(trimmed.substr(4));
                         }
+                        break;
+                    }
+                    case ComponentSection::EntityState: {
+                        if (!currentEntity.HasComponent<EntityStateComponent>()) {
+                            currentEntity.AddComponent<EntityStateComponent>();
+                        }
+                        ReadEntityStateField(trimmed, currentEntity.GetComponent<EntityStateComponent>());
+                        break;
+                    }
+                    case ComponentSection::Layer: {
+                        if (!currentEntity.HasComponent<LayerComponent>()) {
+                            currentEntity.AddComponent<LayerComponent>();
+                        }
+                        ReadLayerField(trimmed, currentEntity.GetComponent<LayerComponent>());
+                        break;
+                    }
+                    case ComponentSection::GameplayTags: {
+                        if (!currentEntity.HasComponent<GameplayTagComponent>()) {
+                            currentEntity.AddComponent<GameplayTagComponent>();
+                        }
+                        ReadGameplayTagLine(trimmed, currentEntity.GetComponent<GameplayTagComponent>());
                         break;
                     }
                     case ComponentSection::Transform: {
@@ -1753,6 +1792,7 @@ namespace Axle {
             if (material.MaterialAsset) material.SyncToAsset();
         }
 
+        m_Scene->PropagateEntityState();
         m_Scene->UpdateWorldTransforms();
         return true;
     }

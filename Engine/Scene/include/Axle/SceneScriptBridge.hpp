@@ -30,6 +30,9 @@ namespace Axle {
 
         // Clean up single entity script on destruction
         static void TeardownEntityScript(SceneData& scene, entt::entity entityID);
+
+        // Synchronize entity active state with script lifecycle (OnEnable/OnDisable/lazy OnCreate)
+        static void SyncEntityState(SceneData& scene, entt::entity entityID);
     };
 
 }

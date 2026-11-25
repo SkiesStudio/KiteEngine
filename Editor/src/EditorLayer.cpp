@@ -131,6 +131,9 @@ void EditorLayer::OnAttach() {
 
     // Connect Editor Panels
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_SceneHierarchyPanel.SetMeshes(m_CubeMesh, m_SphereMesh, m_CylinderMesh, m_ConeMesh, m_PlaneMesh);
     m_SceneHierarchyPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
@@ -658,6 +661,11 @@ void EditorLayer::OnScenePlay() {
     std::shared_ptr<Axle::Scene> candidate;
     try {
         candidatePhysics = std::make_unique<Axle::PhysicsScene>();
+        if (auto proj = Axle::Project::GetActive()) {
+            Axle::LayerCollisionMatrix matrix;
+            matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
+            candidatePhysics->SetLayerCollisionMatrix(matrix);
+        }
         candidate = Axle::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
         Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Axle::Application::Get().GetWindow().GetNativeWindow()));
@@ -689,6 +697,9 @@ void EditorLayer::OnScenePlay() {
 
     // Update panel contexts to point to the active runtime scene
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_SceneHierarchyPanel.SetSelectedEntity({});
 
@@ -886,6 +897,9 @@ void EditorLayer::NewScene() {
     m_CurrentScenePath.clear();
 
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
     m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
@@ -935,6 +949,11 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
     // 3. Create a fresh PhysicsScene; rendering remains owned by the view service
     m_Scene->Clear();
     m_PhysicsScene = std::make_unique<Axle::PhysicsScene>();
+    if (auto proj = Axle::Project::GetActive()) {
+        Axle::LayerCollisionMatrix matrix;
+        matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
+        m_PhysicsScene->SetLayerCollisionMatrix(matrix);
+    }
 
     Axle::SceneSerializer serializer(m_Scene.get(), m_PhysicsScene.get());
     serializer.SetContext(m_SerializerContext);
@@ -955,6 +974,9 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
 
 
         m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
         m_UIPalettePanel.SetContext(m_Scene.get());
         m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
         m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
@@ -1227,6 +1249,9 @@ void EditorLayer::OnSceneStop() {
 
     // Restore panel contexts to pristine EditorScene
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_SceneHierarchyPanel.SetSelectedEntity({});
 
@@ -1765,6 +1790,7 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
     if (!shouldRenderCanvasUI) return;
 
     auto canvasView = m_Scene->GetRegistry().view<Axle::UICanvasComponent>();
+    const bool isRuntime = (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause);
     struct CanvasItem {
         int32_t SortOrder;
         Axle::UICanvasComponent* Comp;
@@ -1772,6 +1798,7 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
     };
     std::vector<CanvasItem> sortedCanvases;
     for (auto ent : canvasView) {
+        if (!Axle::IsEntityVisible(m_Scene->GetRegistry(), ent, isRuntime)) continue;
         auto& comp = canvasView.get<Axle::UICanvasComponent>(ent);
         if (comp.Visible && (comp.Document || !comp.AssetPath.empty())) {
             sortedCanvases.push_back({ comp.SortOrder, &comp, ent });
@@ -3631,12 +3658,14 @@ void EditorLayer::OnImGuiRender() {
             insideViewport ? (mouseY * (targetSize.y / std::max(1.0f, viewportBounds.y))) : -100000.0f);
 
         auto canvasView = m_Scene->GetRegistry().view<Axle::UICanvasComponent>();
+        const bool isRuntime = (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause);
         struct CanvasInputItem {
             int32_t SortOrder;
             Axle::UICanvasComponent* Comp;
         };
         std::vector<CanvasInputItem> sortedCanvases;
         for (auto ent : canvasView) {
+            if (!Axle::IsEntityVisible(m_Scene->GetRegistry(), ent, isRuntime)) continue;
             auto& comp = canvasView.get<Axle::UICanvasComponent>(ent);
             if (comp.Visible && comp.Document && comp.Document->GetRootNode()) {
                 sortedCanvases.push_back({ comp.SortOrder, &comp });

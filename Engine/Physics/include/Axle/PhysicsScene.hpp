@@ -48,6 +48,9 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
     };
 
     struct SphereBodyProps {
@@ -59,6 +62,9 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
     };
 
     struct CylinderBodyProps {
@@ -71,6 +77,9 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
     };
 
     struct ConeBodyProps {
@@ -83,6 +92,9 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
     };
 
     struct PlaneBodyProps {
@@ -92,6 +104,9 @@ namespace Axle {
         f32 HalfExtent = 100.0f;
         f32 Friction = 0.6f;
         f32 Restitution = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
     };
 
     class PhysicsScene {
@@ -135,6 +150,11 @@ namespace Axle {
         void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
 
         bool IsBodyValid(BodyID bodyID) const;
+        bool IsBodyInSimulation(BodyID bodyID) const { return IsBodyValid(bodyID); }
+        void SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
+        void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
+        void SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix);
+        const LayerCollisionMatrix& GetLayerCollisionMatrix() const { return m_LayerMatrix; }
         bool IsActive(BodyID bodyID) const;
         void ActivateBody(BodyID bodyID);
         void DeactivateBody(BodyID bodyID);
@@ -176,6 +196,7 @@ namespace Axle {
         std::unique_ptr<JobSystemEnkiTS> m_JobSystem;
 
         // Broadphase and collision filters
+        LayerCollisionMatrix m_LayerMatrix;
         BPLayerInterfaceImpl m_BPLayerInterface;
         ObjectVsBroadPhaseLayerFilterImpl m_ObjectVsBPFilter;
         ObjectLayerPairFilterImpl m_ObjectLayerFilter;

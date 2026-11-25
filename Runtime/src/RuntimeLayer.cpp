@@ -146,6 +146,13 @@ namespace Axle {
         });
         m_SimulationDriver.Reset();
         m_SimulationDriver.Resume();
+        if (m_PhysicsScene) {
+            if (auto proj = Project::GetActive()) {
+                LayerCollisionMatrix matrix;
+                matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
+                m_PhysicsScene->SetLayerCollisionMatrix(matrix);
+            }
+        }
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         if (!m_Scene->IsRuntimeActive()) throw std::runtime_error("Runtime simulation startup failed");
         AXLE_INFO("Runtime: Simulation lifecycle started successfully.");
@@ -270,6 +277,7 @@ namespace Axle {
         };
         std::vector<CanvasItem> sortedCanvases;
         for (auto ent : canvasView) {
+            if (!Axle::IsEntityVisible(m_Scene->GetRegistry(), ent, true)) continue;
             auto& comp = canvasView.get<UICanvasComponent>(ent);
             if (comp.Visible && (comp.Document || !comp.AssetPath.empty())) {
                 sortedCanvases.push_back({ comp.SortOrder, &comp, ent });

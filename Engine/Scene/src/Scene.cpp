@@ -126,6 +126,7 @@ namespace Axle {
                 cloneHierarchy.InheritTransform = hierarchy.InheritTransform;
                 cloneHierarchy.InheritScale = hierarchy.InheritScale;
             }
+            PropagateEntityState(created.front().GetUUID());
             auto* physics = physicsScene ? physicsScene : m_RuntimePhysicsScene;
             if (physics) for (auto clone : created) ScenePhysicsBridge::CreateBodyForEntity(*this, clone, physics);
             if (!transaction.Commit()) { rollback(); StopAfterExtensionFailure(); return {}; }
@@ -233,6 +234,7 @@ namespace Axle {
     bool Scene::GetPrimaryDirectionalLight(DirectionalLightComponent& outLight) const {
         auto view = m_Registry.view<DirectionalLightComponent>();
         for (auto entity : view) {
+            if (!IsEntityVisible(m_Registry, entity, m_RuntimeActive)) continue;
             outLight = view.get<DirectionalLightComponent>(entity);
             return true;
         }
@@ -242,6 +244,7 @@ namespace Axle {
     bool Scene::GetPrimarySkybox(SkyboxComponent& outSkybox) const {
         auto view = m_Registry.view<SkyboxComponent>();
         for (auto entity : view) {
+            if (!IsEntityVisible(m_Registry, entity, m_RuntimeActive)) continue;
             outSkybox = view.get<SkyboxComponent>(entity);
             return true;
         }
@@ -251,12 +254,14 @@ namespace Axle {
     Entity Scene::GetPrimaryCameraEntity() {
         auto view = m_Registry.view<CameraComponent>();
         for (auto entityID : view) {
+            if (!IsEntityActive(m_Registry, entityID, m_RuntimeActive)) continue;
             const auto& cam = view.get<CameraComponent>(entityID);
             if (cam.Primary) {
                 return Entity{ entityID, this };
             }
         }
         for (auto entityID : view) {
+            if (!IsEntityActive(m_Registry, entityID, m_RuntimeActive)) continue;
             return Entity{ entityID, this };
         }
         return Entity{};
@@ -300,6 +305,7 @@ namespace Axle {
         std::vector<std::string> extensionErrors;
         if (!ExtensionsReady(extensionErrors)) { m_SimulationFaulted = true; return; }
         m_SimulationFaulted = false;
+        PropagateEntityState();
         UpdateWorldTransforms();
         m_RuntimeActive = true;
         m_RuntimePhysicsScene = physicsScene;
@@ -451,6 +457,22 @@ namespace Axle {
         auto pending = std::move(m_PendingPhysicsEntities);
         m_PendingPhysicsEntities.clear();
         for (auto entity : pending) ScenePhysicsBridge::CreateBodyForEntity(*this, entity, m_RuntimePhysicsScene);
+    }
+
+    void Scene::OnEntityEffectiveStateChanged(Entity entity) {
+        if (!entity || entity.GetSceneData() != this) return;
+        const entt::entity handle = static_cast<entt::entity>(entity);
+        ScenePhysicsBridge::SyncEntityState(*this, handle, m_RuntimePhysicsScene);
+        SceneCharacterBridge::SyncEntityState(*this, handle);
+        SceneAudioBridge::SyncEntityState(*this, handle);
+        SceneScriptBridge::SyncEntityState(*this, handle);
+    }
+
+    void Scene::OnEntityLayerChanged(Entity entity, u8 newLayer) {
+        if (!entity || entity.GetSceneData() != this) return;
+        const entt::entity handle = static_cast<entt::entity>(entity);
+        ScenePhysicsBridge::SyncEntityLayer(*this, handle, m_RuntimePhysicsScene, newLayer);
+        SceneCharacterBridge::SyncEntityLayer(*this, handle, newLayer);
     }
 
 }

@@ -177,8 +177,15 @@ namespace Axle {
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
-            ImGui::BeginChild("##EntityHeaderBanner", ImVec2(0.0f, 58.0f), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::BeginChild("##EntityHeaderBanner", ImVec2(0.0f, 84.0f), true, ImGuiWindowFlags_NoScrollbar);
             {
+                bool enabledSelf = entity.IsEnabledSelf();
+                if (ImGui::Checkbox("##EnabledSelf", &enabledSelf)) {
+                    entity.SetEnabled(enabledSelf);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Active in Hierarchy");
+
+                ImGui::SameLine(0.0f, 6.0f);
                 const ImVec2 iconPos = ImGui::GetCursorScreenPos();
                 ImGui::Dummy(ImVec2(22.0f, 22.0f));
                 UIIcons::DrawEntityVectorIcon(ImGui::GetWindowDrawList(), iconPos, 20.0f, entity);
@@ -195,6 +202,40 @@ namespace Axle {
                 ImGui::SameLine(0.0f, 6.0f);
                 EditorWidgets::CategoryBadge(entityKind, kindColor, false);
 
+                bool visibleSelf = entity.IsVisibleSelf();
+                if (ImGui::Checkbox("Visible", &visibleSelf)) {
+                    entity.SetVisible(visibleSelf);
+                }
+                ImGui::SameLine();
+                bool hiddenInGame = entity.IsHiddenInGame();
+                if (ImGui::Checkbox("HiddenInGame", &hiddenInGame)) {
+                    entity.SetHiddenInGame(hiddenInGame);
+                }
+                ImGui::SameLine();
+                bool editorOnly = entity.IsEditorOnly();
+                if (ImGui::Checkbox("EditorOnly", &editorOnly)) {
+                    entity.SetEditorOnly(editorOnly);
+                }
+
+                const u8 currentLayer = entity.GetLayer();
+                const std::string layerLabelStr = m_LayerNames[currentLayer].empty()
+                    ? ("Layer " + std::to_string(currentLayer))
+                    : m_LayerNames[currentLayer];
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(110.0f);
+                if (ImGui::BeginCombo("##ActorLayer", layerLabelStr.c_str())) {
+                    for (u8 i = 0; i <= LayerComponent::MaxLayerIndex; ++i) {
+                        const std::string itemText = std::to_string(i) + ": " +
+                            (m_LayerNames[i].empty() ? ("Layer " + std::to_string(i)) : m_LayerNames[i]);
+                        const bool isSelected = (currentLayer == i);
+                        if (ImGui::Selectable(itemText.c_str(), isSelected)) {
+                            entity.SetLayer(i);
+                        }
+                        if (isSelected) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+
                 if (entity.HasComponent<IDComponent>()) {
                     const uint64_t uuid = static_cast<uint64_t>(entity.GetComponent<IDComponent>().ID);
                     ImGui::TextColored(EditorTheme::TextMuted, "Entity ID: %llu", static_cast<unsigned long long>(uuid));
@@ -203,6 +244,41 @@ namespace Axle {
             ImGui::EndChild();
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
+
+            {
+                char tagInputBuf[128] = "";
+                std::string pendingRemoveTag;
+                if (entity.HasComponent<GameplayTagComponent>()) {
+                    const auto& gtc = entity.GetComponent<GameplayTagComponent>();
+                    if (!gtc.Tags.empty()) {
+                        ImGui::TextColored(EditorTheme::TextMuted, "Tags:");
+                        for (size_t ti = 0; ti < gtc.Tags.size(); ++ti) {
+                            ImGui::SameLine();
+                            ImGui::PushID(static_cast<int>(ti));
+                            const std::string btnLabel = gtc.Tags[ti] + " x";
+                            if (ImGui::SmallButton(btnLabel.c_str())) {
+                                pendingRemoveTag = gtc.Tags[ti];
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                }
+                if (!pendingRemoveTag.empty()) {
+                    entity.RemoveGameplayTag(pendingRemoveTag);
+                }
+                ImGui::SetNextItemWidth(140.0f);
+                const bool enterPressed = ImGui::InputTextWithHint("##AddGameplayTagInput", "Add gameplay tag...",
+                    tagInputBuf, sizeof(tagInputBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SameLine();
+                if (enterPressed || ImGui::SmallButton("+ Tag")) {
+                    std::string trimmedTag(tagInputBuf);
+                    const size_t f = trimmedTag.find_first_not_of(" \t\r\n");
+                    const size_t l = trimmedTag.find_last_not_of(" \t\r\n");
+                    if (f != std::string::npos) {
+                        entity.AddGameplayTag(trimmedTag.substr(f, l - f + 1));
+                    }
+                }
+            }
 
             if (entity.HasComponent<HierarchyComponent>()) {
                 auto& hc = entity.GetComponent<HierarchyComponent>();

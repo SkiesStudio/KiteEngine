@@ -70,5 +70,17 @@ namespace Axle {
             "PassiveExtensionComponent", [](const ComponentCopyContext& ctx) {
                 ctx.DstRegistry.emplace_or_replace<PassiveExtensionComponent>(ctx.DstEntity, ctx.SrcRegistry.get<PassiveExtensionComponent>(ctx.SrcEntity));
             }));
+        RegisterCodec(std::make_unique<FunctionalComponentCodec<EntityStateComponent, void(*)(const ComponentCopyContext&)>>(
+            "EntityStateComponent", [](const ComponentCopyContext& ctx) {
+                ctx.DstRegistry.emplace_or_replace<EntityStateComponent>(ctx.DstEntity, ctx.SrcRegistry.get<EntityStateComponent>(ctx.SrcEntity));
+            }));
+        RegisterCodec(std::make_unique<FunctionalComponentCodec<LayerComponent, void(*)(const ComponentCopyContext&)>>(
+            "LayerComponent", [](const ComponentCopyContext& ctx) {
+                ctx.DstRegistry.emplace_or_replace<LayerComponent>(ctx.DstEntity, ctx.SrcRegistry.get<LayerComponent>(ctx.SrcEntity));
+            }));
+        RegisterCodec(std::make_unique<FunctionalComponentCodec<GameplayTagComponent, void(*)(const ComponentCopyContext&)>>(
+            "GameplayTagComponent", [](const ComponentCopyContext& ctx) {
+                ctx.DstRegistry.emplace_or_replace<GameplayTagComponent>(ctx.DstEntity, ctx.SrcRegistry.get<GameplayTagComponent>(ctx.SrcEntity));
+            }));
     }
 }

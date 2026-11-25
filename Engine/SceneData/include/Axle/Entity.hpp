@@ -101,6 +101,23 @@ namespace Axle {
         glm::mat4 GetWorldTransform() const;
         glm::mat4 RecomputeWorldTransform();
 
+        // Unified Actor State, Layer & GameplayTags
+        void SetEnabled(bool enabled);
+        bool IsEnabledSelf() const;
+        bool IsEnabledInHierarchy() const;
+        void SetVisible(bool visible);
+        bool IsVisibleSelf() const;
+        bool IsVisibleInHierarchy() const;
+        void SetHiddenInGame(bool hiddenInGame);
+        bool IsHiddenInGame() const;
+        void SetEditorOnly(bool editorOnly);
+        bool IsEditorOnly() const;
+        void SetLayer(u8 layer);
+        u8 GetLayer() const;
+        bool AddGameplayTag(const std::string& tag);
+        bool RemoveGameplayTag(std::string_view tag);
+        bool HasGameplayTag(std::string_view tag, bool includeSubtags = false) const;
+
     private:
         entt::entity m_EntityHandle{ entt::null };
         SceneData* m_Scene = nullptr;

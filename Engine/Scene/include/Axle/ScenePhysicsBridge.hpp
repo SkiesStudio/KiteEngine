@@ -24,6 +24,10 @@ namespace Axle {
 
         // Create body in PhysicsScene for entity if it has RigidBody3D and CollisionShape3D
         static void CreateBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+
+        // Synchronize entity active state and collision layer with Jolt PhysicsScene
+        static void SyncEntityState(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        static void SyncEntityLayer(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene, u8 newLayer);
     };
 
 }

@@ -365,8 +365,10 @@ namespace Axle {
             return false;
         }
         const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
         const auto view = registry.view<TransformComponent, MeshInstance3D>();
         for (const auto entity : view) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& mc = view.get<MeshInstance3D>(entity);
             if (mc.AssetPath.empty() && !mc.VAO && !mc.RHIMeshAsset && !mc.Source) continue;
             if (registry.all_of<MaterialComponent>(entity)) {
@@ -394,8 +396,11 @@ namespace Axle {
     }
 
     std::optional<RenderVolumetricFog> ExtractVolumetricFog(const Scene& scene) {
-        const auto view = scene.GetRegistry().view<VolumetricFogComponent>();
+        const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
+        const auto view = registry.view<VolumetricFogComponent>();
         for (const auto entity : view) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& fog = view.get<VolumetricFogComponent>(entity);
             if (!fog.Enabled) continue;
             RenderVolumetricFog result;
@@ -412,8 +417,11 @@ namespace Axle {
     }
 
     std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene) {
-        const auto view = scene.GetRegistry().view<TransformComponent, DDGIProbeGridComponent>();
+        const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
+        const auto view = registry.view<TransformComponent, DDGIProbeGridComponent>();
         for (const auto entity : view) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& ddgi = view.get<DDGIProbeGridComponent>(entity);
             if (!ddgi.Enabled) continue;
             const glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -493,6 +501,7 @@ namespace Axle {
         RenderWorld world;
         if (!scene.CanMutate()) { world.ErrorMessage = "Extraction requires the scene owner boundary"; return world; }
         const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
 
         // 1. Camera extraction
         if (options.CameraOverride) {
@@ -508,6 +517,7 @@ namespace Axle {
             // Find primary camera entity in scene
             auto cameraView = registry.view<TransformComponent, CameraComponent>();
             for (auto entity : cameraView) {
+                if (!IsEntityActive(registry, entity, isRuntime)) continue;
                 const auto& cam = cameraView.get<CameraComponent>(entity);
                 const auto& tc = cameraView.get<TransformComponent>(entity);
                 glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -531,6 +541,7 @@ namespace Axle {
         auto dirLightView = registry.view<DirectionalLightComponent>();
         bool primaryDirFound = false;
         for (auto entity : dirLightView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& dl = dirLightView.get<DirectionalLightComponent>(entity);
             RenderDirectionalLight rdl;
             rdl.Color = dl.Color;
@@ -561,6 +572,7 @@ namespace Axle {
         // 3. Point Lights extraction
         auto pointLightView = registry.view<TransformComponent, PointLightComponent>();
         for (auto entity : pointLightView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& pl = pointLightView.get<PointLightComponent>(entity);
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
             RenderPointLight rpl;
@@ -577,6 +589,7 @@ namespace Axle {
         // 4. Spot Lights extraction
         auto spotLightView = registry.view<TransformComponent, SpotLightComponent>();
         for (auto entity : spotLightView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& sl = spotLightView.get<SpotLightComponent>(entity);
             if (!sl.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -596,6 +609,7 @@ namespace Axle {
         // 4.1. Reflection Probes extraction
         auto probeView = registry.view<TransformComponent, ReflectionProbeComponent>();
         for (auto entity : probeView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& probe = probeView.get<ReflectionProbeComponent>(entity);
             if (!probe.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -627,6 +641,7 @@ namespace Axle {
         // 4.1b. Planar Reflectors extraction (M15-U5-46)
         auto planarView = registry.view<TransformComponent, PlanarReflectionComponent>();
         for (auto entity : planarView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& pr = planarView.get<PlanarReflectionComponent>(entity);
             if (!pr.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -681,6 +696,7 @@ namespace Axle {
         // 4.2. Rect Lights extraction
         auto rectLightView = registry.view<TransformComponent, RectLightComponent>();
         for (auto entity : rectLightView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& rl = rectLightView.get<RectLightComponent>(entity);
             if (!rl.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -721,6 +737,7 @@ namespace Axle {
         // 5. Skybox extraction
         auto skyboxView = registry.view<SkyboxComponent>();
         for (auto entity : skyboxView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& sc = skyboxView.get<SkyboxComponent>(entity);
             world.Skybox.Authored = true;
             world.Skybox.EnvironmentLighting = sc.EnvironmentLighting;
@@ -752,6 +769,7 @@ namespace Axle {
         // 6. Mesh instances extraction
         auto meshView = registry.view<TransformComponent, MeshInstance3D>();
         for (auto entity : meshView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& mc = meshView.get<MeshInstance3D>(entity);
             // An empty component has no geometry assignment. It must not abort
             // otherwise valid meshes; nonempty missing references still fail.
@@ -841,6 +859,7 @@ namespace Axle {
 
         // Preserve supported GL skinning as immutable pose/geometry references.
         for (auto entity : registry.view<TransformComponent, SkeletalMeshComponent>()) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& mesh = registry.get<SkeletalMeshComponent>(entity);
             if (!mesh.Visible || !mesh.Mesh) continue;
             RenderSkinInstance skin;
@@ -857,6 +876,7 @@ namespace Axle {
             world.Particles.push_back(std::move(batch));
         };
         for (auto entity : registry.view<TransformComponent, ParticleEmitterComponent>()) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
             if (!emitter.Visible) continue;
             const auto owner = scene.GetWorldTransform(entity);
@@ -877,6 +897,7 @@ namespace Axle {
             }
         }
         for (auto entity : registry.view<CharacterVFXComponent>()) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& vfx = registry.get<CharacterVFXComponent>(entity);
             if (!vfx.Enabled || !vfx.RuntimeVFX) continue;
             appendSystem(vfx.RuntimeVFX->GetFootstepSystem());

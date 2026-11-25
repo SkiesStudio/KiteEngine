@@ -869,8 +869,17 @@ namespace Axle {
         }
 
         // UE5 Outliner Tree Node: chevron well + spaced crisp vector icon + name
+        const bool nodeActive = IsEntityActive(m_Scene->GetRegistry(), entity, false);
+        const bool nodeVisible = IsEntityVisible(m_Scene->GetRegistry(), entity, false);
+        const bool dimNode = !nodeActive || !nodeVisible;
+        if (dimNode) {
+            ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextMuted);
+        }
         ImVec2 rowStart = ImGui::GetCursorScreenPos();
         bool opened = ImGui::TreeNodeEx((void*)(uint64_t)(uint32_t)entity, flags, "     %s", tag.c_str());
+        if (dimNode) {
+            ImGui::PopStyleColor();
+        }
 
         const float iconSize = 13.0f;
         const float textOffsetX = ImGui::GetTreeNodeToLabelSpacing();

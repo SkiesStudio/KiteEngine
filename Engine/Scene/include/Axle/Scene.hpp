@@ -55,9 +55,12 @@ namespace Axle {
         void DestroyEntity(Entity entity) override;
         void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene) override { DestroyEntity(entity, physicsScene); }
         Scene* GetRuntimeScene() override { return this; }
+        bool IsRuntimeSimulationActive() const override { return m_RuntimeActive; }
         void BeforeComponentRemove(entt::entity entity, entt::id_type type) override;
         void AfterComponentAdd(entt::entity entity, entt::id_type type) override;
         void OnCommandsApplied() override;
+        void OnEntityEffectiveStateChanged(Entity entity) override;
+        void OnEntityLayerChanged(Entity entity, u8 newLayer) override;
 
         // Entity duplication with optional PhysicsScene creation
         Entity DuplicateEntity(Entity entity, PhysicsScene* physicsScene);

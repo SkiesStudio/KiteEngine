@@ -11,6 +11,7 @@ namespace Axle {
         auto& registry = scene.GetRegistry();
         auto audioSourceView = registry.view<AudioSourceComponent>();
         for (auto entityID : audioSourceView) {
+            if (!IsEntityActive(registry, entityID, true)) continue;
             auto& asc = audioSourceView.get<AudioSourceComponent>(entityID);
             if (!asc.AssetPath.empty()) {
                 if (asc.PlayOnAwake) {
@@ -22,11 +23,13 @@ namespace Axle {
 
     void SceneAudioBridge::OnUpdate(SceneData& scene, Timestep /*ts*/, PhysicsScene* physicsScene) {
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
 
         // 1. Locate primary audio listener
         Entity listenerEntity{};
         auto listenerView = registry.view<AudioListenerComponent>();
         for (auto entityID : listenerView) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             const auto& alc = listenerView.get<AudioListenerComponent>(entityID);
             if (alc.Active) {
                 listenerEntity = Entity{ entityID, &scene };
@@ -38,6 +41,7 @@ namespace Axle {
         if (!listenerEntity) {
             auto camView = registry.view<CameraComponent>();
             for (auto entityID : camView) {
+                if (!IsEntityActive(registry, entityID, isRuntime)) continue;
                 const auto& cam = camView.get<CameraComponent>(entityID);
                 if (cam.Primary) {
                     listenerEntity = Entity{ entityID, &scene };
@@ -46,6 +50,7 @@ namespace Axle {
             }
             if (!listenerEntity) {
                 for (auto entityID : camView) {
+                    if (!IsEntityActive(registry, entityID, isRuntime)) continue;
                     listenerEntity = Entity{ entityID, &scene };
                     break;
                 }
@@ -75,6 +80,7 @@ namespace Axle {
         // Synchronize 3D spatial audio sources
         auto audioSyncView = registry.view<AudioSourceComponent, TransformComponent>();
         for (auto entityID : audioSyncView) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& asc = audioSyncView.get<AudioSourceComponent>(entityID);
             if (!asc.Source || !asc.Spatialized) continue;
 
@@ -104,6 +110,18 @@ namespace Axle {
             auto& asc = registry.get<AudioSourceComponent>(entityID);
             asc.Stop();
             asc.Source = nullptr;
+        }
+    }
+
+    void SceneAudioBridge::SyncEntityState(SceneData& scene, entt::entity entityID) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<AudioSourceComponent>(entityID)) return;
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        if (!IsEntityActive(registry, entityID, isRuntime)) {
+            auto& asc = registry.get<AudioSourceComponent>(entityID);
+            if (asc.IsPlaying()) {
+                asc.Pause();
+            }
         }
     }
 

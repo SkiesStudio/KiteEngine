@@ -31,6 +31,8 @@ namespace Axle {
         float PredictiveContactDistance = 0.1f;
         float PenetrationRecoverySpeed = 1.0f;
         bool EnableInnerBody = true;     // Create proxy rigid body in moving layer
+        u8 LayerIndex = 0;               // Game layer (0..31)
+        bool StartEnabled = true;        // Whether controller starts active in simulation
     };
 
     class CharacterController {
@@ -78,6 +80,10 @@ namespace Axle {
         void SetMaxSlopeAngle(float radians);
         void SetStepOffset(float stepOffset);
         void SetStickToFloorStepDown(float stepDown);
+        void SetEnabledInSimulation(bool enabled);
+        bool IsEnabledInSimulation() const { return m_EnabledInSimulation; }
+        void SetLayerIndex(u8 layerIndex);
+        u8 GetLayerIndex() const { return m_Settings.LayerIndex; }
 
         // Raw Jolt CharacterVirtual
         JPH::CharacterVirtual* GetJoltCharacter() { return m_Character.GetPtr(); }
@@ -90,6 +96,7 @@ namespace Axle {
         PhysicsScene& m_Scene;
         CharacterControllerSettings m_Settings;
         JPH::Ref<JPH::CharacterVirtual> m_Character;
+        bool m_EnabledInSimulation = true;
 
         glm::vec3 m_TargetHorizontalVelocity{ 0.0f };
         float m_VerticalVelocity = 0.0f;

@@ -21,6 +21,9 @@ namespace Axle {
 
         // Clean up entity audio on destruction
         static void TeardownEntityAudio(SceneData& scene, entt::entity entityID);
+
+        // Synchronize entity active state with audio playback
+        static void SyncEntityState(SceneData& scene, entt::entity entityID);
     };
 
 }

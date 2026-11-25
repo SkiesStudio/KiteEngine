@@ -118,6 +118,14 @@ namespace Axle {
         fout << "  ScriptDirectory: " << PathToUtf8(scriptDir) << "\n";
         fout << "  RHIBackend: " << config.RHIBackend << "\n";
         AppendRenderSettingsYaml(fout, config.RenderSettings);
+        fout << "  LayerNames:\n";
+        for (size_t i = 0; i < ProjectConfig::NumPhysicsLayers; ++i) {
+            fout << "    " << i << ": " << config.LayerNames[i] << "\n";
+        }
+        fout << "  LayerCollisionMatrix:\n";
+        for (size_t i = 0; i < ProjectConfig::NumPhysicsLayers; ++i) {
+            fout << "    " << i << ": " << config.LayerCollisionMatrix[i] << "\n";
+        }
         fout << "  Plugins:\n";
         for (const auto& id : config.SelectedPlugins) fout << "    - " << id << "\n";
 
@@ -146,6 +154,8 @@ namespace Axle {
         bool inProjectSection = false;
         bool inPlugins = false;
         bool inRenderSettings = false;
+        bool inLayerNames = false;
+        bool inLayerMatrix = false;
         bool sawSchema = false;
         std::vector<std::string> selectedPlugins;
 
@@ -159,6 +169,8 @@ namespace Axle {
                 inProjectSection = true;
                 inPlugins = false;
                 inRenderSettings = false;
+                inLayerNames = false;
+                inLayerMatrix = false;
                 continue;
             }
 
@@ -166,10 +178,24 @@ namespace Axle {
                 if (trimmed == "Plugins:") {
                     inPlugins = true;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                 } else if (trimmed == "RenderSettings:") {
                     inRenderSettings = true;
                     inPlugins = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                     parsedConfig.HasAuthoredRenderSettings = true;
+                } else if (trimmed == "LayerNames:") {
+                    inLayerNames = true;
+                    inLayerMatrix = false;
+                    inPlugins = false;
+                    inRenderSettings = false;
+                } else if (trimmed == "LayerCollisionMatrix:") {
+                    inLayerMatrix = true;
+                    inLayerNames = false;
+                    inPlugins = false;
+                    inRenderSettings = false;
                 } else if (inPlugins && trimmed.rfind("- ", 0) == 0) {
                     const auto id = Trim(trimmed.substr(2));
                     if (id.empty() || std::find(selectedPlugins.begin(), selectedPlugins.end(), id) != selectedPlugins.end()) {
@@ -183,30 +209,64 @@ namespace Axle {
                     sawSchema = true;
                     inPlugins = false;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                 } else if (trimmed.rfind("Name:", 0) == 0) {
                     inPlugins = false;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                     parsedConfig.Name = Trim(trimmed.substr(5));
                 } else if (trimmed.rfind("StartScene:", 0) == 0) {
                     inPlugins = false;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                     parsedConfig.StartScene = PathFromUtf8(Trim(trimmed.substr(11)));
                 } else if (trimmed.rfind("AssetDirectory:", 0) == 0) {
                     inPlugins = false;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                     parsedConfig.AssetDirectory = PathFromUtf8(Trim(trimmed.substr(15)));
                 } else if (trimmed.rfind("ScriptDirectory:", 0) == 0) {
                     inPlugins = false;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                     parsedConfig.ScriptDirectory = PathFromUtf8(Trim(trimmed.substr(16)));
                 } else if (trimmed.rfind("RHIBackend:", 0) == 0) {
                     parsedConfig.RHIBackend = Trim(trimmed.substr(11));
                     inPlugins = false;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
                 } else if (trimmed.rfind("RuntimeSnapshot:", 0) == 0) {
                     parsedConfig.RuntimeSnapshot = Trim(trimmed.substr(16));
                     inPlugins = false;
                     inRenderSettings = false;
+                    inLayerNames = false;
+                    inLayerMatrix = false;
+                } else if (inLayerNames) {
+                    const auto colon = trimmed.find(':');
+                    if (colon != std::string::npos) {
+                        try {
+                            const size_t idx = std::stoull(Trim(trimmed.substr(0, colon)));
+                            if (idx < ProjectConfig::NumPhysicsLayers) {
+                                parsedConfig.LayerNames[idx] = Trim(trimmed.substr(colon + 1));
+                            }
+                        } catch (...) {}
+                    }
+                } else if (inLayerMatrix) {
+                    const auto colon = trimmed.find(':');
+                    if (colon != std::string::npos) {
+                        try {
+                            const size_t idx = std::stoull(Trim(trimmed.substr(0, colon)));
+                            if (idx < ProjectConfig::NumPhysicsLayers) {
+                                parsedConfig.LayerCollisionMatrix[idx] = static_cast<u32>(std::stoul(Trim(trimmed.substr(colon + 1))));
+                            }
+                        } catch (...) {}
+                    }
                 } else if (inRenderSettings) {
                     auto& rs = parsedConfig.RenderSettings;
                     const auto colon = trimmed.find(':');

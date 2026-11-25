@@ -39,6 +39,7 @@ namespace Axle {
         virtual void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene);
         virtual Entity InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition = glm::vec3(0.0f));
         virtual Scene* GetRuntimeScene() { return nullptr; }
+        virtual bool IsRuntimeSimulationActive() const { return false; }
         virtual bool CanMutate() const;
         virtual void BeforeComponentRemove(entt::entity, entt::id_type) {}
         virtual void AfterComponentAdd(entt::entity, entt::id_type) {}
@@ -68,6 +69,25 @@ namespace Axle {
 
         // Reparenting API with cycle check and World Position Stays logic
         void SetParent(Entity child, Entity parent, bool keepWorldPosition = true);
+
+        // Unified Entity State, Layer & GameplayTag mutations and queries
+        void PropagateEntityState(UUID rootId = UUID(0));
+        void SetEntityEnabled(Entity entity, bool enabled);
+        void SetEntityVisible(Entity entity, bool visible);
+        void SetEntityHiddenInGame(Entity entity, bool hiddenInGame);
+        void SetEntityEditorOnly(Entity entity, bool editorOnly);
+        void SetEntityLayer(Entity entity, u8 layer);
+        u8 GetEntityLayer(Entity entity) const;
+        bool IsEntityActiveInHierarchy(Entity entity) const;
+        bool IsEntityVisibleInHierarchy(Entity entity) const;
+        std::vector<Entity> FindEntitiesByGameplayTag(std::string_view tag, bool includeSubtags = false);
+        std::vector<Entity> FindEntitiesInLayer(u8 layer);
+
+    protected:
+        virtual void OnEntityEffectiveStateChanged(Entity entity);
+        virtual void OnEntityLayerChanged(Entity entity, u8 newLayer);
+
+    public:
 
         // Scene Command Buffer & Mutation Boundaries (EJ-09)
         SceneCommandBuffer& GetCommandBuffer();

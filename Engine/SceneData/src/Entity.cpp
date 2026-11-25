@@ -139,4 +139,78 @@ namespace Axle {
         return m_Scene->RecomputeWorldTransform(m_EntityHandle);
     }
 
+    void Entity::SetEnabled(bool enabled) {
+        if (*this && m_Scene) m_Scene->SetEntityEnabled(*this, enabled);
+    }
+
+    bool Entity::IsEnabledSelf() const {
+        if (!*this || !HasComponent<EntityStateComponent>()) return static_cast<bool>(*this);
+        return GetComponent<EntityStateComponent>().EnabledSelf;
+    }
+
+    bool Entity::IsEnabledInHierarchy() const {
+        if (!*this || !m_Scene) return false;
+        return m_Scene->IsEntityActiveInHierarchy(*this);
+    }
+
+    void Entity::SetVisible(bool visible) {
+        if (*this && m_Scene) m_Scene->SetEntityVisible(*this, visible);
+    }
+
+    bool Entity::IsVisibleSelf() const {
+        if (!*this || !HasComponent<EntityStateComponent>()) return static_cast<bool>(*this);
+        return GetComponent<EntityStateComponent>().VisibleSelf;
+    }
+
+    bool Entity::IsVisibleInHierarchy() const {
+        if (!*this || !m_Scene) return false;
+        return m_Scene->IsEntityVisibleInHierarchy(*this);
+    }
+
+    void Entity::SetHiddenInGame(bool hiddenInGame) {
+        if (*this && m_Scene) m_Scene->SetEntityHiddenInGame(*this, hiddenInGame);
+    }
+
+    bool Entity::IsHiddenInGame() const {
+        if (!*this || !HasComponent<EntityStateComponent>()) return false;
+        return GetComponent<EntityStateComponent>().HiddenInGame;
+    }
+
+    void Entity::SetEditorOnly(bool editorOnly) {
+        if (*this && m_Scene) m_Scene->SetEntityEditorOnly(*this, editorOnly);
+    }
+
+    bool Entity::IsEditorOnly() const {
+        if (!*this || !HasComponent<EntityStateComponent>()) return false;
+        return GetComponent<EntityStateComponent>().EditorOnly;
+    }
+
+    void Entity::SetLayer(u8 layer) {
+        if (*this && m_Scene) m_Scene->SetEntityLayer(*this, layer);
+    }
+
+    u8 Entity::GetLayer() const {
+        if (!*this || !m_Scene) return 0;
+        return m_Scene->GetEntityLayer(*this);
+    }
+
+    bool Entity::AddGameplayTag(const std::string& tag) {
+        if (!*this || !m_Scene || !m_Scene->CanMutate()) return false;
+        auto& gtc = HasComponent<GameplayTagComponent>()
+            ? GetComponent<GameplayTagComponent>()
+            : AddComponent<GameplayTagComponent>();
+        return gtc.AddTag(tag);
+    }
+
+    bool Entity::RemoveGameplayTag(std::string_view tag) {
+        if (!*this || !m_Scene || !m_Scene->CanMutate() || !HasComponent<GameplayTagComponent>()) return false;
+        return GetComponent<GameplayTagComponent>().RemoveTag(tag);
+    }
+
+    bool Entity::HasGameplayTag(std::string_view tag, bool includeSubtags) const {
+        if (!*this || !HasComponent<GameplayTagComponent>()) return false;
+        const auto& gtc = GetComponent<GameplayTagComponent>();
+        return includeSubtags ? gtc.HasTagPrefix(tag) : gtc.HasTag(tag);
+    }
+
 }

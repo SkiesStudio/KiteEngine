@@ -56,8 +56,11 @@ namespace Axle {
     }
 
     static bool GetPrimaryDirectionalLightInternal(const SceneData& scene, DirectionalLightComponent& outLight) {
-        auto view = scene.GetRegistry().view<DirectionalLightComponent>();
+        const auto& reg = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        auto view = reg.view<DirectionalLightComponent>();
         for (auto entity : view) {
+            if (!IsEntityVisible(reg, entity, isRuntime)) continue;
             outLight = view.get<DirectionalLightComponent>(entity);
             return true;
         }
@@ -65,8 +68,11 @@ namespace Axle {
     }
 
     static bool GetPrimarySkyboxInternal(const SceneData& scene, SkyboxComponent& outSkybox) {
-        auto view = scene.GetRegistry().view<SkyboxComponent>();
+        const auto& reg = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        auto view = reg.view<SkyboxComponent>();
         for (auto entity : view) {
+            if (!IsEntityVisible(reg, entity, isRuntime)) continue;
             outSkybox = view.get<SkyboxComponent>(entity);
             return true;
         }
@@ -135,10 +141,12 @@ namespace Axle {
         shader.SetFloat3("u_SkyGroundColor", skyGround);
 
         // 4. Upload dynamic Point Lights
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
         auto pointLightView = registry.view<PointLightComponent, TransformComponent>();
         int numPointLights = 0;
         for (auto entity : pointLightView) {
             if (numPointLights >= 4) break;
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& plc = pointLightView.get<PointLightComponent>(entity);
             if (plc.Intensity <= 0.0f) continue;
             glm::mat4 worldTransform = scene.GetWorldTransform(entity);
@@ -158,6 +166,7 @@ namespace Axle {
         int numSpotLights = 0;
         for (auto entity : spotLightView) {
             if (numSpotLights >= 4) break;
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& slc = spotLightView.get<SpotLightComponent>(entity);
             if (!slc.Enabled || slc.Intensity <= 0.0f) continue;
             glm::mat4 worldTransform = scene.GetWorldTransform(entity);
@@ -203,6 +212,7 @@ namespace Axle {
         // 6. Render all entities with MeshInstance3D and TransformComponent
         auto renderView = registry.view<MeshInstance3D, TransformComponent>();
         for (auto entity : renderView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             auto& mesh = registry.get<MeshInstance3D>(entity);
             if (!mesh.VAO) ResolveMeshResources(mesh);
             if (mesh.VAO) {
@@ -231,8 +241,10 @@ namespace Axle {
         shadowShader.SetMat4("u_LightSpaceMatrix", lightSpaceMatrix);
 
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
         auto renderView = registry.view<MeshInstance3D, TransformComponent>();
         for (auto entity : renderView) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             auto& mesh = registry.get<MeshInstance3D>(entity);
             if (!mesh.VAO) ResolveMeshResources(mesh);
             if (mesh.VAO) {
@@ -262,7 +274,9 @@ namespace Axle {
             shader->SetFloat3("u_CameraPos", camera.GetPosition());
         }
 
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
         for (auto entity : view) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& smc = view.get<SkeletalMeshComponent>(entity);
             if (!smc.Visible || !smc.Mesh || !smc.Mesh->GetVAO()) continue;
             if (shadowPass && !smc.CastShadows) continue;
@@ -293,10 +307,12 @@ namespace Axle {
     void SceneRenderBridge::RenderParticles(SceneData& scene, ParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
                                             const std::shared_ptr<Framebuffer>& targetFBO) {
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
         auto view = registry.view<ParticleEmitterComponent, TransformComponent>();
 
         bool hasParticles = false;
         for (auto entityID : view) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
             auto& pec = view.get<ParticleEmitterComponent>(entityID);
             if (!pec.Visible) continue;
             for (const auto& stack : pec.EmitterStacks) {
@@ -310,6 +326,7 @@ namespace Axle {
         if (!hasParticles) {
             auto cvfxView = registry.view<CharacterVFXComponent>();
             for (auto entityID : cvfxView) {
+                if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
                 auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
                 if (cvfx.Enabled && cvfx.RuntimeVFX && cvfx.RuntimeVFX->GetTotalActiveParticles() > 0) {
                     hasParticles = true;
@@ -324,6 +341,7 @@ namespace Axle {
 
         // 1. Render standalone ParticleEmitterComponents
         for (auto entityID : view) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
             auto& pec = view.get<ParticleEmitterComponent>(entityID);
             if (!pec.Visible) continue;
             for (const auto& stack : pec.EmitterStacks) {
@@ -338,6 +356,7 @@ namespace Axle {
         // 2. Render Character VFX particle systems
         auto cvfxView = registry.view<CharacterVFXComponent>();
         for (auto entityID : cvfxView) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
             auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
             if (!cvfx.Enabled || !cvfx.RuntimeVFX) continue;
 
@@ -358,10 +377,12 @@ namespace Axle {
                                             RHI::RHICommandBuffer& cmd, MaterialTextureCache* textures) {
         (void)camera;
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
         auto view = registry.view<ParticleEmitterComponent, TransformComponent>();
 
         bool hasParticles = false;
         for (auto entityID : view) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
             auto& pec = view.get<ParticleEmitterComponent>(entityID);
             if (!pec.Visible) continue;
             for (const auto& stack : pec.EmitterStacks) {
@@ -375,6 +396,7 @@ namespace Axle {
         if (!hasParticles) {
             auto cvfxView = registry.view<CharacterVFXComponent>();
             for (auto entityID : cvfxView) {
+                if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
                 auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
                 if (cvfx.Enabled && cvfx.RuntimeVFX && cvfx.RuntimeVFX->GetTotalActiveParticles() > 0) {
                     hasParticles = true;
@@ -387,6 +409,7 @@ namespace Axle {
 
         // 1. Render standalone ParticleEmitterComponents
         for (auto entityID : view) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
             auto& pec = view.get<ParticleEmitterComponent>(entityID);
             if (!pec.Visible) continue;
             for (const auto& stack : pec.EmitterStacks) {
