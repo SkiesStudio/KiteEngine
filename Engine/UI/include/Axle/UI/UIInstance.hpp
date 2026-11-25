@@ -103,6 +103,19 @@ namespace Axle {
         glm::vec2 ScrollContentSize{ 0.0f, 0.0f };
     };
 
+    struct UIPointerInput {
+        glm::vec2 LogicalPos{ 0.0f, 0.0f };
+        bool MouseDown = false;
+        bool MouseJustPressed = false;
+        bool MouseJustReleased = false;
+        float WheelDeltaY = 0.0f;
+    };
+
+    struct QueuedUIAction {
+        UINodeUID SourceNodeUID = kInvalidNodeUID;
+        std::string ActionName;
+    };
+
     /// @brief Per-scene / per-preview isolated UI runtime state referencing an immutable UIDocumentDef.
     class UIInstance {
     public:
@@ -127,14 +140,21 @@ namespace Axle {
         const std::shared_ptr<UIFont>& GetDefaultFont() const noexcept { return m_DefaultFont; }
         void SetDefaultFont(std::shared_ptr<UIFont> font) { m_DefaultFont = std::move(font); }
 
+        UINodeUID GetCapturedNodeUID() const noexcept { return m_CapturedNodeUID; }
+        UINodeUID GetFocusedNodeUID() const noexcept { return m_FocusedNodeUID; }
+        void SetFocusedNodeUID(UINodeUID uid);
+
         void MarkLayoutDirty() noexcept { m_LayoutDirty = true; }
         bool IsLayoutDirty() const noexcept { return m_LayoutDirty; }
 
         void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
         void UpdateLayout(const UICanvasMapping& mapping, bool force = false);
         void EvaluateBindings(const UIDataContext& context);
+        bool ProcessPointer(const UIPointerInput& input, std::vector<QueuedUIAction>* outActions = nullptr);
+        bool ProcessWheel(const glm::vec2& logicalPos, float wheelDeltaY);
         bool ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context);
         bool NavigateFocus(std::string_view direction);
+        bool ActivateFocusedButton(std::vector<QueuedUIAction>* outActions);
         bool ActivateFocusedButton(const UIDataContext& context);
         void Render(Canvas2D& canvas);
         void ClearInteractionState();
@@ -144,9 +164,12 @@ namespace Axle {
             UIBindingDef Def{};
             UIDataValue LastValue{};
             bool HasEvaluated = false;
+            std::string LastEvaluatedText;
         };
 
         void RebuildFromDefinition();
+        void SanitizeCaptureAndFocus();
+        UINodeUID HitTestTopmostNode(const glm::vec2& logicalPos) const;
 
         std::shared_ptr<const UIDocumentDef> m_Definition;
         UINodeUID m_RootUID = kInvalidNodeUID;

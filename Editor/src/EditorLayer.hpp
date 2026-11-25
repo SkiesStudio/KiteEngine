@@ -33,6 +33,7 @@
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include <Axle/UI/Canvas2D.hpp>
+#include <Axle/SceneUISystem.hpp>
 #include <imgui.h>
 #include <ImGuizmo.h>
 #include <memory>
@@ -282,6 +283,7 @@ private:
     float m_UI2DSnapPercent = 5.0f;
     bool m_ShowUIOverlay = true; // Live Canvas UI overlay preview in Viewport (Edit & Play modes)
     Axle::Canvas2D m_EditorCanvas;
+    std::vector<Axle::PendingSceneUIAction> m_PendingPlayUIActions;
     bool m_PrevPlayMouseDown = false;
     bool m_PlayUIConsumedMouse = false;
     bool m_PendingStopFromScript = false;

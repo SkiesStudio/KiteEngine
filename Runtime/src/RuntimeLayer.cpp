@@ -205,20 +205,6 @@ namespace Axle {
             m_F11KeyWasPressed = false;
         }
 
-        if (Input::IsKeyPressed(KeyCode::Escape)) {
-            if (!m_EscapeKeyWasPressed) {
-                m_IsPaused = !m_IsPaused;
-                m_SimulationDriver.SetPaused(m_IsPaused);
-                AXLE_INFO("Runtime: Simulation {0}", m_IsPaused ? "PAUSED" : "RESUMED");
-                if (m_IsPaused) {
-                    Input::SetCursorMode(CursorMode::Normal);
-                }
-                m_EscapeKeyWasPressed = true;
-            }
-        } else {
-            m_EscapeKeyWasPressed = false;
-        }
-
         // 2. Shared Simulation Driver Execution (EJ-14) & CameraDirector dispatch
         const float aspect = (m_WindowHeight > 0)
             ? (static_cast<float>(m_WindowWidth) / static_cast<float>(m_WindowHeight))
@@ -276,89 +262,48 @@ namespace Axle {
     void RuntimeLayer::RenderUI() {
         if (!m_Scene) return;
 
-        auto& uiCtx = m_Scene->GetUIDataContext();
-
         const glm::vec2 viewportSize(static_cast<float>(m_WindowWidth), static_cast<float>(m_WindowHeight));
         if (viewportSize.x <= 0.0f || viewportSize.y <= 0.0f) return;
 
-        // Process mouse input for interactive UI
         auto [mx, my] = Input::GetMousePosition();
-        bool isDown = Input::IsMouseButtonPressed(MouseCode::Button0);
-        bool isClicked = isDown && !m_PrevMouseDown;
+        const bool isDown = Input::IsMouseButtonPressed(MouseCode::Button0);
+        const bool isJustPressed = isDown && !m_PrevMouseDown;
+        const bool isJustReleased = !isDown && m_PrevMouseDown;
         m_PrevMouseDown = isDown;
 
-        // Collect and sort canvas components
-        auto canvasView = m_Scene->GetRegistry().view<UICanvasComponent>();
-        struct CanvasItem {
-            int32_t SortOrder;
-            UICanvasComponent* Comp;
-            entt::entity EntityHandle;
-        };
-        std::vector<CanvasItem> sortedCanvases;
-        for (auto ent : canvasView) {
-            if (!Axle::IsEntityVisible(m_Scene->GetRegistry(), ent, true)) continue;
-            auto& comp = canvasView.get<UICanvasComponent>(ent);
-            if (comp.Visible && (comp.Document || !comp.AssetPath.empty())) {
-                sortedCanvases.push_back({ comp.SortOrder, &comp, ent });
-            }
+        const bool upNow = Input::IsKeyPressed(KeyCode::Up);
+        const bool downNow = Input::IsKeyPressed(KeyCode::Down);
+        const bool leftNow = Input::IsKeyPressed(KeyCode::Left);
+        const bool rightNow = Input::IsKeyPressed(KeyCode::Right);
+        const bool activateNow = Input::IsKeyPressed(KeyCode::Enter) || Input::IsKeyPressed(KeyCode::Space);
+
+        SceneUIPointerState uiInput;
+        uiInput.ViewportPos = { mx, my };
+        uiInput.PointerInsideViewport = (mx >= 0.0f && mx < viewportSize.x && my >= 0.0f && my < viewportSize.y);
+        uiInput.MouseDown = isDown;
+        uiInput.MouseJustPressed = isJustPressed;
+        uiInput.MouseJustReleased = isJustReleased;
+        uiInput.WheelDeltaY = Input::GetMouseScrollY();
+        uiInput.NavUp = upNow && !m_PrevNavUp;
+        uiInput.NavDown = downNow && !m_PrevNavDown;
+        uiInput.NavLeft = leftNow && !m_PrevNavLeft;
+        uiInput.NavRight = rightNow && !m_PrevNavRight;
+        uiInput.NavActivate = activateNow && !m_PrevNavActivate;
+
+        m_PrevNavUp = upNow;
+        m_PrevNavDown = downNow;
+        m_PrevNavLeft = leftNow;
+        m_PrevNavRight = rightNow;
+        m_PrevNavActivate = activateNow;
+
+        const auto uiResult = SceneUISystem::ProcessInputAndQueueActions(
+            *m_Scene, uiInput, viewportSize, 1.0f, m_PendingUIActions, true, false);
+        Input::SetGameplayInputBlocked(uiResult.ConsumedPointer || uiResult.HandledKeyboardNav);
+        SceneUISystem::DrainUIActions(*m_Scene, m_PendingUIActions);
+
+        if (!SceneUISystem::EvaluateAndRender(*m_Scene, m_Canvas, viewportSize, 1.0f, true, false)) {
+            return;
         }
-        std::sort(sortedCanvases.begin(), sortedCanvases.end(), [](const CanvasItem& a, const CanvasItem& b) {
-            return a.SortOrder < b.SortOrder;
-        });
-
-        // Reverse iterate for hit testing (topmost first, active in both paused & unpaused gameplay)
-        bool uiConsumedInput = false;
-        for (auto it = sortedCanvases.rbegin(); it != sortedCanvases.rend(); ++it) {
-            auto* comp = it->Comp;
-            if (comp->Document) {
-                if (comp->Document->ProcessInput(glm::vec2(mx, my) / comp->Document->GetComputedDPIScale(), isDown, isClicked, uiCtx)) {
-                    uiConsumedInput = true;
-                    break;
-                }
-            }
-        }
-        Input::SetGameplayInputBlocked(uiConsumedInput);
-
-        m_Canvas.BeginCanvas(viewportSize);
-
-        for (auto& item : sortedCanvases) {
-            auto* comp = item.Comp;
-            if (!comp->Document && !comp->AssetPath.empty()) {
-                comp->Document = std::make_shared<UIDocument>();
-                comp->Document->LoadFromFile(comp->AssetPath);
-            } else if (comp->Document && !comp->AssetPath.empty()) {
-                comp->Document->CheckAndHotReload();
-            }
-            if (!comp->Document) continue;
-
-            Axle::Entity canvasEntity{ item.EntityHandle, m_Scene.get() };
-            Axle::Entity targetEntity = comp->GetDataSourceEntity(m_Scene.get(), canvasEntity);
-
-            Axle::UIDataContext scopedCtx(&uiCtx);
-            if (targetEntity) {
-                if (targetEntity.HasComponent<Axle::ScriptStackComponent>()) {
-                    auto& stack = targetEntity.GetComponent<Axle::ScriptStackComponent>();
-                    for (auto& slot : stack.Slots) {
-                        if (!slot.Enabled) continue;
-                        if (slot.FloatFields.empty() && slot.IntFields.empty() && !slot.ScriptName.empty()) {
-                            slot.Bind(slot.ScriptName, false);
-                        }
-                        slot.SyncFieldsFromInstance();
-                        for (const auto& [name, val] : slot.FloatFields) scopedCtx.SetFloat(name, val);
-                        for (const auto& [name, val] : slot.IntFields) scopedCtx.SetInt(name, val);
-                        for (const auto& [name, val] : slot.BoolFields) scopedCtx.SetBool(name, val);
-                        for (const auto& [name, val] : slot.StringFields) scopedCtx.SetString(name, val);
-                    }
-                }
-            }
-
-            comp->Document->EvaluateBindings(scopedCtx);
-            comp->Document->UpdateLayout(viewportSize);
-            m_Canvas.SetDPIScale(comp->Document->GetComputedDPIScale());
-            comp->Document->Render(m_Canvas);
-        }
-
-        m_Canvas.EndCanvas();
         auto* target = RHI::RHIDevice::Get().IsNativeReady() ? RenderService::Get().GetDefaultMainColorTarget() : nullptr;
         if (!m_Canvas.Submit(target)) throw std::runtime_error("Runtime Canvas submission failed");
     }

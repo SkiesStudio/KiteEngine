@@ -13,11 +13,13 @@
 #include <Axle/KeyCodes.hpp>
 #include <Axle/UI/Canvas2D.hpp>
 #include <Axle/UI/UIDocument.hpp>
+#include <Axle/SceneUISystem.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include "RuntimeComposition.hpp"
 
 #include <memory>
 #include <filesystem>
+#include <vector>
 
 namespace Axle {
 
@@ -53,9 +55,14 @@ namespace Axle {
         PerspectiveCamera m_Camera;
         bool m_HadDirectorCamera = false;
         Canvas2D m_Canvas;
+        std::vector<PendingSceneUIAction> m_PendingUIActions;
         bool m_IsPaused = false;
         bool m_PrevMouseDown = false;
-        bool m_EscapeKeyWasPressed = false;
+        bool m_PrevNavUp = false;
+        bool m_PrevNavDown = false;
+        bool m_PrevNavLeft = false;
+        bool m_PrevNavRight = false;
+        bool m_PrevNavActivate = false;
         bool m_F11KeyWasPressed = false;
         u32 m_WindowWidth = 1280;
         u32 m_WindowHeight = 720;

@@ -168,6 +168,10 @@ namespace Axle {
                 if (nullCoalesce != std::string_view::npos) {
                     outBinding.SourceKey = std::string(TrimView(inner.substr(0, nullCoalesce)));
                     outBinding.DefaultValue = std::string(TrimView(inner.substr(nullCoalesce + 2)));
+                    if (!outBinding.DefaultValue.empty() && propName != "text") {
+                        outApplyInitialString = true;
+                        outInitialString = outBinding.DefaultValue;
+                    }
                 } else {
                     outBinding.SourceKey = std::string(inner);
                 }
@@ -238,6 +242,7 @@ namespace Axle {
                 return FailAt(outError, "Malformed escaped string for '" + key + "'", prop.Source, node.UID);
             }
 
+            bool bindingAppliedInitial = false;
             if (isString) {
                 UIBindingDef binding;
                 bool applyInitial = false;
@@ -247,8 +252,10 @@ namespace Axle {
                     doc.Bindings.push_back(std::move(binding));
                     if (!applyInitial) return true;
                     strVal = std::move(initialStr);
+                    bindingAppliedInitial = true;
                 }
             }
+            const std::string_view effectiveRaw = bindingAppliedInitial ? std::string_view(strVal) : std::string_view(prop.RawValue);
 
             // Common properties
             if (key == "id" || key == "name") {
@@ -265,25 +272,25 @@ namespace Axle {
                               node.UID);
             }
             if (key == "visible") {
-                if (!ParseStrictBool(prop.RawValue, node.Visible)) {
+                if (!ParseStrictBool(effectiveRaw, node.Visible)) {
                     return FailAt(outError, "'visible' expects true or false", prop.Source, node.UID);
                 }
                 return true;
             }
             if (key == "enabled") {
-                if (!ParseStrictBool(prop.RawValue, node.Enabled)) {
+                if (!ParseStrictBool(effectiveRaw, node.Enabled)) {
                     return FailAt(outError, "'enabled' expects true or false", prop.Source, node.UID);
                 }
                 return true;
             }
             if (key == "raycastTarget") {
-                if (!ParseStrictBool(prop.RawValue, node.RaycastTarget)) {
+                if (!ParseStrictBool(effectiveRaw, node.RaycastTarget)) {
                     return FailAt(outError, "'raycastTarget' expects true or false", prop.Source, node.UID);
                 }
                 return true;
             }
             if (key == "clipChildren") {
-                if (!ParseStrictBool(prop.RawValue, node.ClipChildren)) {
+                if (!ParseStrictBool(effectiveRaw, node.ClipChildren)) {
                     return FailAt(outError, "'clipChildren' expects true or false", prop.Source, node.UID);
                 }
                 return true;
@@ -503,7 +510,7 @@ namespace Axle {
                 case UINodeType::ProgressBar:
                     if (key == "value") {
                         float v = 0.0f;
-                        if (!ParseStrictFloat(prop.RawValue, v)) return FailAt(outError, "Invalid ProgressBar value", prop.Source, node.UID);
+                        if (!ParseStrictFloat(effectiveRaw, v)) return FailAt(outError, "Invalid ProgressBar value", prop.Source, node.UID);
                         node.ProgressValue = std::clamp(v, 0.0f, 1.0f);
                         return true;
                     }
@@ -524,7 +531,7 @@ namespace Axle {
                 case UINodeType::RadialGauge:
                     if (key == "value") {
                         float v = 0.0f;
-                        if (!ParseStrictFloat(prop.RawValue, v)) return FailAt(outError, "Invalid RadialGauge value", prop.Source, node.UID);
+                        if (!ParseStrictFloat(effectiveRaw, v)) return FailAt(outError, "Invalid RadialGauge value", prop.Source, node.UID);
                         node.GaugeValue = std::clamp(v, 0.0f, 1.0f);
                         return true;
                     }

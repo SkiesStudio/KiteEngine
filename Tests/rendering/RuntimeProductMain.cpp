@@ -141,6 +141,7 @@ public:
         const auto center=at(width/2,height/2),sprite=at(width*68/320,height*20/240);
         Require(pixels[center]>pixels[center+1]+30&&pixels[center]>pixels[center+2]+30,"Runtime material geometry pixels");
         if(Frames==1) {
+            Require(!Player->IsPaused(),"Runtime does not hardcode Escape pause in shipping engine loop");
             FoggedCenterRed=pixels[center];
             auto fog=Player->GetScene()->GetRegistry().view<VolumetricFogComponent>();
             Require(fog.size()==1&&fog.get<VolumetricFogComponent>(*fog.begin()).Enabled,"authored fog loaded at Runtime");
@@ -150,6 +151,9 @@ public:
             if(Native) Require(pixels[center]>FoggedCenterRed+8,"Runtime enabled fog attenuates scene pixels and authoring disables it live");
             else Require(pixels[center]==FoggedCenterRed,"OpenGL preserves scene pixels with unsupported fog requested");
             std::cout<<"U6E_RUNTIME_FOG_CENTER enabled="<<unsigned(FoggedCenterRed)<<" disabled="<<unsigned(pixels[center])<<'\n';
+            Require(Clicks==0,"Press alone captures UI button without triggering before release");
+            Player->GetScene()->RequestPause(true);
+            Require(Player->IsPaused(),"Authored RequestPause(true) pauses simulation");
         }
         Require(pixels[sprite+2]>245&&pixels[sprite]<8&&pixels[sprite+1]<8,"Runtime authored HUD sprite, including cooked VFS and DPI");
         size_t strokes=0,green=0;
@@ -160,8 +164,11 @@ public:
         }
         Require(strokes>5,"Runtime font has actual glyph coverage");Require(green>5,"Runtime authored effect produces actual green particle pixels");
         if(Frames==1||Frames==3) {std::ofstream image(Output/("frame"+std::to_string(Frames)+".rgba"),std::ios::binary);image.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());Require(bool(image),"Runtime capture");}
-        if(Frames==2)Require(Clicks==1,"Runtime UI input before resize");
-        if(Frames==4)Require(Clicks==2,"Runtime UI input maps physical pixels through DPI after resize");
+        if(Frames==3) {
+            Require(Clicks==1,"Runtime UI press-capture release-inside before/across resize");
+            Player->GetScene()->RequestPause(false);
+            Require(!Player->IsPaused(),"Authored RequestPause(false) resumes simulation");
+        }
         const auto receiverBlue=at(width/4,height*3/5)+2;
         if(Frames==4) {
             DDGIReceiverBlue=pixels[receiverBlue];
@@ -170,6 +177,7 @@ public:
             grids.get<DDGIProbeGridComponent>(*grids.begin()).Enabled=false;
         }
         if(Frames==5) {
+            Require(Clicks==2,"Runtime UI second click maps physical pixels through DPI after resize");
             Require(!Player->IsPaused(),"Runtime resumes through its actual input/simulation path");
             std::cout<<"U7_RUNTIME_DDGI_BLUE enabled="<<unsigned(DDGIReceiverBlue)<<" disabled="<<unsigned(pixels[receiverBlue])<<'\n';
             if(Native) Require(DDGIReceiverBlue>pixels[receiverBlue]+8,"Runtime authored DDGI lights a receiver and disables live");

@@ -9,37 +9,139 @@
 namespace Axle {
 
     namespace {
-        void ApplyBoundProperty(UINodeInstance& node, std::string_view propName, const UIDataValue& value) {
+        std::string TrimViewCopy(std::string_view sv) {
+            while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+            while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+            return std::string(sv);
+        }
+
+        std::string FormatUIDataValue(const UIDataValue& value) {
+            std::string rep;
+            std::visit([&](auto&& arg) {
+                using T = std::decay_t<decltype(arg)>;
+                if constexpr (std::is_same_v<T, float>) {
+                    char buf[32];
+                    snprintf(buf, sizeof(buf), "%.1f", arg);
+                    rep = buf;
+                } else if constexpr (std::is_same_v<T, int32_t>) {
+                    rep = std::to_string(arg);
+                } else if constexpr (std::is_same_v<T, bool>) {
+                    rep = arg ? "true" : "false";
+                } else if constexpr (std::is_same_v<T, std::string>) {
+                    rep = arg;
+                } else if constexpr (std::is_same_v<T, glm::vec4>) {
+                    char buf[16];
+                    auto toByte = [](float c) -> unsigned {
+                        return static_cast<unsigned>(std::clamp(std::round(c * 255.0f), 0.0f, 255.0f));
+                    };
+                    snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", toByte(arg.r), toByte(arg.g), toByte(arg.b), toByte(arg.a));
+                    rep = buf;
+                }
+            }, value);
+            return rep;
+        }
+
+        UIDataValue ParseFallbackUIDataValue(std::string_view propName, std::string_view rawFallback) {
+            const std::string trimmed = TrimViewCopy(rawFallback);
+            if (propName == "visible" || propName == "enabled") {
+                return (trimmed == "true" || trimmed == "1");
+            }
+            if (propName == "value" || propName == "width" || propName == "height") {
+                char* endPtr = nullptr;
+                const float parsed = std::strtof(trimmed.c_str(), &endPtr);
+                if (endPtr && endPtr != trimmed.c_str()) return parsed;
+            }
+            if (propName.find("Color") != std::string_view::npos || propName == "color") {
+                if (!trimmed.empty() && trimmed.front() == '#') {
+                    return UINode::ParseHexColor(trimmed);
+                }
+            }
+            return trimmed;
+        }
+
+        bool EvalConditionTruthiness(const UIDataValue& val) {
+            bool cond = false;
+            std::visit([&](auto&& arg) {
+                using T = std::decay_t<decltype(arg)>;
+                if constexpr (std::is_same_v<T, bool>) cond = arg;
+                else if constexpr (std::is_same_v<T, int32_t>) cond = (arg != 0);
+                else if constexpr (std::is_same_v<T, float>) cond = (arg > 0.0f);
+                else if constexpr (std::is_same_v<T, std::string>) cond = (arg == "true" || arg == "1");
+            }, val);
+            return cond;
+        }
+
+        float ExtractFloatOr(const UIDataValue& value, float fallback) {
+            if (const auto* f = std::get_if<float>(&value)) return std::isfinite(*f) ? *f : fallback;
+            if (const auto* i = std::get_if<int32_t>(&value)) return static_cast<float>(*i);
+            if (const auto* b = std::get_if<bool>(&value)) return *b ? 1.0f : 0.0f;
+            if (const auto* s = std::get_if<std::string>(&value)) {
+                char* endPtr = nullptr;
+                const float parsed = std::strtof(s->c_str(), &endPtr);
+                if (endPtr && endPtr != s->c_str() && std::isfinite(parsed)) return parsed;
+            }
+            return fallback;
+        }
+
+        bool ApplyBoundProperty(UINodeInstance& node, std::string_view propName, const UIDataValue& value) {
             if (propName == "visible") {
-                if (const auto* b = std::get_if<bool>(&value)) node.Visible = *b;
-                else if (const auto* i = std::get_if<int32_t>(&value)) node.Visible = (*i != 0);
-                else if (const auto* f = std::get_if<float>(&value)) node.Visible = (*f != 0.0f);
-                else if (const auto* s = std::get_if<std::string>(&value)) node.Visible = (*s == "true" || *s == "1");
-                return;
+                bool nextVisible = node.Visible;
+                if (const auto* b = std::get_if<bool>(&value)) nextVisible = *b;
+                else if (const auto* i = std::get_if<int32_t>(&value)) nextVisible = (*i != 0);
+                else if (const auto* f = std::get_if<float>(&value)) nextVisible = (*f != 0.0f);
+                else if (const auto* s = std::get_if<std::string>(&value)) nextVisible = (*s == "true" || *s == "1");
+                if (nextVisible == node.Visible) return false;
+                node.Visible = nextVisible;
+                if (!node.Visible) {
+                    node.IsHovered = false;
+                    node.IsPressed = false;
+                    node.IsFocused = false;
+                }
+                return true;
             }
             if (propName == "enabled") {
-                if (const auto* b = std::get_if<bool>(&value)) node.Enabled = *b;
-                else if (const auto* i = std::get_if<int32_t>(&value)) node.Enabled = (*i != 0);
-                return;
+                bool nextEnabled = node.Enabled;
+                if (const auto* b = std::get_if<bool>(&value)) nextEnabled = *b;
+                else if (const auto* i = std::get_if<int32_t>(&value)) nextEnabled = (*i != 0);
+                else if (const auto* f = std::get_if<float>(&value)) nextEnabled = (*f != 0.0f);
+                else if (const auto* s = std::get_if<std::string>(&value)) nextEnabled = (*s == "true" || *s == "1");
+                if (nextEnabled == node.Enabled) return false;
+                node.Enabled = nextEnabled;
+                if (!node.Enabled) {
+                    node.IsHovered = false;
+                    node.IsPressed = false;
+                    node.IsFocused = false;
+                }
+                return true;
             }
             if (propName == "text") {
-                if (const auto* s = std::get_if<std::string>(&value)) node.Text = *s;
-                else if (const auto* i = std::get_if<int32_t>(&value)) node.Text = std::to_string(*i);
-                else if (const auto* f = std::get_if<float>(&value)) {
-                    char buf[32]; snprintf(buf, sizeof(buf), "%.1f", *f); node.Text = buf;
-                } else if (const auto* b = std::get_if<bool>(&value)) node.Text = *b ? "true" : "false";
-                return;
+                const std::string nextText = FormatUIDataValue(value);
+                if (nextText == node.Text) return false;
+                node.Text = nextText;
+                return node.AutoSize;
             }
             if (propName == "value") {
-                float v = 0.0f;
-                if (const auto* f = std::get_if<float>(&value)) v = *f;
-                else if (const auto* i = std::get_if<int32_t>(&value)) v = static_cast<float>(*i);
-                else if (const auto* b = std::get_if<bool>(&value)) v = *b ? 1.0f : 0.0f;
-                node.ProgressValue = std::clamp(v, 0.0f, 1.0f);
-                node.GaugeValue = std::clamp(v, 0.0f, 1.0f);
-                return;
+                const float v = std::clamp(ExtractFloatOr(value, node.ProgressValue), 0.0f, 1.0f);
+                node.ProgressValue = v;
+                node.GaugeValue = v;
+                return false;
             }
-            if (propName == "color" || propName == "backgroundColor" || propName == "fillColor" || propName == "tintColor") {
+            if (propName == "width") {
+                const float w = std::max(0.0f, ExtractFloatOr(value, node.Transform.SizeDelta.x));
+                if (std::abs(w - node.Transform.SizeDelta.x) <= 1e-4f) return false;
+                node.Transform.SizeDelta.x = w;
+                return true;
+            }
+            if (propName == "height") {
+                const float h = std::max(0.0f, ExtractFloatOr(value, node.Transform.SizeDelta.y));
+                if (std::abs(h - node.Transform.SizeDelta.y) <= 1e-4f) return false;
+                node.Transform.SizeDelta.y = h;
+                return true;
+            }
+            if (propName == "color" || propName == "backgroundColor" || propName == "fillColor" ||
+                propName == "tintColor" || propName == "borderColor" || propName == "normalColor" ||
+                propName == "hoverColor" || propName == "pressedColor" || propName == "disabledColor" ||
+                propName == "gaugeColor" || propName == "trackColor" || propName == "thresholdColor") {
                 glm::vec4 col(1.0f);
                 if (const auto* v = std::get_if<glm::vec4>(&value)) col = *v;
                 else if (const auto* s = std::get_if<std::string>(&value)) col = UINode::ParseHexColor(*s);
@@ -49,13 +151,31 @@ namespace Axle {
                     node.BackgroundColor = col;
                 } else if (propName == "tintColor") {
                     node.TintColor = col;
+                } else if (propName == "borderColor") {
+                    node.Style.BorderColor = col;
+                } else if (propName == "normalColor") {
+                    node.NormalColor = col;
+                } else if (propName == "hoverColor") {
+                    node.HoverColor = col;
+                } else if (propName == "pressedColor") {
+                    node.PressedColor = col;
+                } else if (propName == "disabledColor") {
+                    node.DisabledColor = col;
+                } else if (propName == "gaugeColor") {
+                    node.GaugeColor = col;
+                } else if (propName == "trackColor") {
+                    node.TrackColor = col;
+                } else if (propName == "thresholdColor") {
+                    node.ThresholdColor = col;
                 } else {
                     node.Style.BackgroundColor = col;
                     node.TextColor = col;
                     node.GaugeColor = col;
                     node.NormalColor = col;
                 }
+                return false;
             }
+            return false;
         }
     } // namespace
 
@@ -309,94 +429,310 @@ namespace Axle {
     }
 
     void UIInstance::EvaluateBindings(const UIDataContext& context) {
+        bool layoutInvalidated = false;
         for (auto& state : m_BindingStates) {
             UINodeInstance* target = FindNode(state.Def.TargetNodeUID);
             if (!target) continue;
-            const UIDataValue* val = context.Get(state.Def.SourceKey);
-            if (!val) continue;
-            if (state.HasEvaluated && (*val == state.LastValue)) continue;
 
-            state.LastValue = *val;
+            if (state.Def.Type == UIBindingType::Interpolated) {
+                std::string result;
+                const std::string& tmpl = state.Def.TemplateText;
+                result.reserve(tmpl.size() + 32);
+                size_t cursor = 0;
+                while (cursor < tmpl.size()) {
+                    const size_t openPos = tmpl.find('{', cursor);
+                    if (openPos == std::string::npos) {
+                        result.append(tmpl, cursor, tmpl.size() - cursor);
+                        break;
+                    }
+                    result.append(tmpl, cursor, openPos - cursor);
+                    const size_t closePos = tmpl.find('}', openPos + 1);
+                    if (closePos == std::string::npos) {
+                        result.append(tmpl, openPos, tmpl.size() - openPos);
+                        break;
+                    }
+                    const std::string_view tokenView(tmpl.data() + openPos + 1, closePos - openPos - 1);
+                    const size_t nullCoalesce = tokenView.find("??");
+                    const std::string key = TrimViewCopy(
+                        nullCoalesce != std::string_view::npos ? tokenView.substr(0, nullCoalesce) : tokenView);
+                    const UIDataValue* resolved = !key.empty() ? context.Get(key) : nullptr;
+                    if (resolved) {
+                        result += FormatUIDataValue(*resolved);
+                    } else if (nullCoalesce != std::string_view::npos) {
+                        result += TrimViewCopy(tokenView.substr(nullCoalesce + 2));
+                    } else if (!state.Def.DefaultValue.empty()) {
+                        result += state.Def.DefaultValue;
+                    } else {
+                        result.append(tmpl, openPos, closePos - openPos + 1);
+                    }
+                    cursor = closePos + 1;
+                }
+
+                if (state.HasEvaluated && result == state.LastEvaluatedText) continue;
+                state.LastEvaluatedText = result;
+                state.HasEvaluated = true;
+                if (ApplyBoundProperty(*target, state.Def.PropertyName, result)) {
+                    layoutInvalidated = true;
+                }
+                continue;
+            }
+
+            const UIDataValue* ctxVal = context.Get(state.Def.SourceKey);
+            UIDataValue effectiveVal;
+            if (ctxVal) {
+                effectiveVal = *ctxVal;
+            } else if (!state.Def.DefaultValue.empty()) {
+                effectiveVal = ParseFallbackUIDataValue(state.Def.PropertyName, state.Def.DefaultValue);
+            } else if (state.Def.Type == UIBindingType::Ternary) {
+                effectiveVal = false;
+            } else {
+                continue;
+            }
+
+            if (state.HasEvaluated && effectiveVal == state.LastValue) continue;
+            state.LastValue = effectiveVal;
             state.HasEvaluated = true;
 
             if (state.Def.Type == UIBindingType::Direct) {
-                ApplyBoundProperty(*target, state.Def.PropertyName, *val);
-            } else if (state.Def.Type == UIBindingType::Interpolated) {
-                std::string result = state.Def.TemplateText;
-                const std::string placeholder = "{" + state.Def.SourceKey + "}";
-                const size_t pos = result.find(placeholder);
-                if (pos != std::string::npos) {
-                    std::string rep;
-                    std::visit([&](auto&& arg) {
-                        using T = std::decay_t<decltype(arg)>;
-                        if constexpr (std::is_same_v<T, float>) {
-                            char buf[32]; snprintf(buf, sizeof(buf), "%.1f", arg); rep = buf;
-                        } else if constexpr (std::is_same_v<T, int32_t>) {
-                            rep = std::to_string(arg);
-                        } else if constexpr (std::is_same_v<T, bool>) {
-                            rep = arg ? "true" : "false";
-                        } else if constexpr (std::is_same_v<T, std::string>) {
-                            rep = arg;
-                        }
-                    }, *val);
-                    result.replace(pos, placeholder.length(), rep);
-                    ApplyBoundProperty(*target, state.Def.PropertyName, result);
+                if (ApplyBoundProperty(*target, state.Def.PropertyName, effectiveVal)) {
+                    layoutInvalidated = true;
                 }
             } else if (state.Def.Type == UIBindingType::Ternary) {
-                bool cond = false;
-                std::visit([&](auto&& arg) {
-                    using T = std::decay_t<decltype(arg)>;
-                    if constexpr (std::is_same_v<T, bool>) cond = arg;
-                    else if constexpr (std::is_same_v<T, int32_t>) cond = (arg != 0);
-                    else if constexpr (std::is_same_v<T, float>) cond = (arg > 0.0f);
-                    else if constexpr (std::is_same_v<T, std::string>) cond = (arg == "true" || arg == "1");
-                }, *val);
-                ApplyBoundProperty(*target, state.Def.PropertyName, cond ? state.Def.TrueValue : state.Def.FalseValue);
-            }
-
-            if (state.Def.PropertyName == "text" || state.Def.PropertyName == "visible") {
-                MarkLayoutDirty();
+                const bool cond = EvalConditionTruthiness(effectiveVal);
+                const std::string& branch = cond ? state.Def.TrueValue : state.Def.FalseValue;
+                UIDataValue converted = ParseFallbackUIDataValue(state.Def.PropertyName, branch);
+                if (ApplyBoundProperty(*target, state.Def.PropertyName, converted)) {
+                    layoutInvalidated = true;
+                }
             }
         }
+
+        if (layoutInvalidated) {
+            MarkLayoutDirty();
+        }
+        SanitizeCaptureAndFocus();
+    }
+
+    void UIInstance::SanitizeCaptureAndFocus() {
+        for (auto& node : m_Nodes) {
+            if (!node.VisibleInHierarchy || !node.Visible || !node.EnabledInHierarchy || !node.Enabled) {
+                node.IsHovered = false;
+                node.IsPressed = false;
+            }
+            if (!node.Visible || !node.Enabled || !node.VisibleInHierarchy || !node.EnabledInHierarchy) {
+                node.IsFocused = false;
+            }
+        }
+        if (m_CapturedNodeUID != kInvalidNodeUID) {
+            UINodeInstance* cap = FindNode(m_CapturedNodeUID);
+            if (!cap || !cap->VisibleInHierarchy || !cap->Visible || !cap->EnabledInHierarchy || !cap->Enabled) {
+                if (cap) cap->IsPressed = false;
+                m_CapturedNodeUID = kInvalidNodeUID;
+            }
+        }
+        if (m_FocusedNodeUID != kInvalidNodeUID) {
+            UINodeInstance* foc = FindNode(m_FocusedNodeUID);
+            if (!foc || !foc->VisibleInHierarchy || !foc->Visible || !foc->EnabledInHierarchy || !foc->Enabled) {
+                if (foc) foc->IsFocused = false;
+                m_FocusedNodeUID = kInvalidNodeUID;
+            }
+        }
+    }
+
+    void UIInstance::SetFocusedNodeUID(UINodeUID uid) {
+        if (m_FocusedNodeUID == uid) return;
+        if (auto* prev = FindNode(m_FocusedNodeUID)) {
+            prev->IsFocused = false;
+        }
+        m_FocusedNodeUID = kInvalidNodeUID;
+        if (auto* next = FindNode(uid)) {
+            if (next->Type == UINodeType::Button &&
+                next->VisibleInHierarchy && next->Visible &&
+                next->EnabledInHierarchy && next->Enabled) {
+                next->IsFocused = true;
+                m_FocusedNodeUID = next->UID;
+            }
+        }
+    }
+
+    UINodeUID UIInstance::HitTestTopmostNode(const glm::vec2& logicalPos) const {
+        for (auto it = m_DisplayOrder.rbegin(); it != m_DisplayOrder.rend(); ++it) {
+            const size_t idx = *it;
+            if (idx >= m_Nodes.size()) continue;
+            const UINodeInstance& node = m_Nodes[idx];
+            if (node.UID == m_RootUID) continue;
+            if (!node.VisibleInHierarchy || !node.Visible) continue;
+            if (!node.RaycastTarget) continue;
+
+            if (node.HasClipRect) {
+                if (node.EffectiveClipRect.Width <= 0.0f || node.EffectiveClipRect.Height <= 0.0f ||
+                    !node.EffectiveClipRect.Contains(logicalPos)) {
+                    continue;
+                }
+            }
+            if (UILayoutEngine::ContainsPointOBB(node.ComputedRect, node.Transform, logicalPos)) {
+                return node.UID;
+            }
+        }
+        return kInvalidNodeUID;
+    }
+
+    bool UIInstance::ProcessWheel(const glm::vec2& logicalPos, float wheelDeltaY) {
+        if (std::abs(wheelDeltaY) <= 1e-4f) return false;
+        if (m_LayoutDirty && m_LastMapping.IsValid) {
+            UpdateLayout(m_LastMapping, true);
+        }
+        SanitizeCaptureAndFocus();
+
+        UINodeInstance* targetScroller = nullptr;
+        const UINodeUID topHitUID = HitTestTopmostNode(logicalPos);
+        if (topHitUID != kInvalidNodeUID) {
+            // Walk ancestor chain from topmost hit node so an enclosing ScrollView scrolls,
+            // while an unrelated foreground RaycastTarget overlay blocks wheel scroll underneath it.
+            UINodeUID cursor = topHitUID;
+            while (cursor != kInvalidNodeUID) {
+                UINodeInstance* curNode = FindNode(cursor);
+                if (!curNode) break;
+                if (curNode->Type == UINodeType::ScrollView &&
+                    curNode->VisibleInHierarchy && curNode->Visible &&
+                    curNode->EnabledInHierarchy && curNode->Enabled &&
+                    (curNode->VerticalScroll || curNode->HorizontalScroll)) {
+                    targetScroller = curNode;
+                    break;
+                }
+                cursor = curNode->ParentUID;
+            }
+            if (!targetScroller) {
+                // Topmost blocking RaycastTarget is NOT inside a ScrollView
+                return false;
+            }
+        } else {
+            // Fallback for non-raycast children inside a ScrollView
+            for (auto it = m_DisplayOrder.rbegin(); it != m_DisplayOrder.rend(); ++it) {
+                const size_t idx = *it;
+                if (idx >= m_Nodes.size()) continue;
+                UINodeInstance& node = m_Nodes[idx];
+                if (node.Type != UINodeType::ScrollView) continue;
+                if (!node.VisibleInHierarchy || !node.Visible || !node.EnabledInHierarchy || !node.Enabled) continue;
+                if (node.HasClipRect && !node.EffectiveClipRect.Contains(logicalPos)) continue;
+                if (UILayoutEngine::ContainsPointOBB(node.ComputedRect, node.Transform, logicalPos)) {
+                    targetScroller = &node;
+                    break;
+                }
+            }
+        }
+
+        if (!targetScroller) return false;
+
+        const UIRect inner = UILayoutEngine::InsetRect(targetScroller->ComputedRect, targetScroller->Padding);
+        bool scrolled = false;
+        if (targetScroller->VerticalScroll) {
+            const float maxY = std::max(0.0f, targetScroller->ScrollContentSize.y - inner.Height);
+            const float nextY = std::clamp(targetScroller->ScrollOffset.y - wheelDeltaY * targetScroller->ScrollSensitivity, 0.0f, maxY);
+            if (std::abs(nextY - targetScroller->ScrollOffset.y) > 1e-4f) {
+                targetScroller->ScrollOffset.y = nextY;
+                scrolled = true;
+            }
+        } else if (targetScroller->HorizontalScroll) {
+            const float maxX = std::max(0.0f, targetScroller->ScrollContentSize.x - inner.Width);
+            const float nextX = std::clamp(targetScroller->ScrollOffset.x - wheelDeltaY * targetScroller->ScrollSensitivity, 0.0f, maxX);
+            if (std::abs(nextX - targetScroller->ScrollOffset.x) > 1e-4f) {
+                targetScroller->ScrollOffset.x = nextX;
+                scrolled = true;
+            }
+        }
+        if (scrolled) {
+            MarkLayoutDirty();
+            if (m_LastMapping.IsValid) UpdateLayout(m_LastMapping, true);
+        }
+        return true;
+    }
+
+    bool UIInstance::ProcessPointer(const UIPointerInput& input, std::vector<QueuedUIAction>* outActions) {
+        if (m_LayoutDirty && m_LastMapping.IsValid) {
+            UpdateLayout(m_LastMapping, true);
+        }
+        SanitizeCaptureAndFocus();
+
+        for (auto& node : m_Nodes) {
+            node.IsHovered = false;
+        }
+
+        const UINodeUID hitUID = HitTestTopmostNode(input.LogicalPos);
+        UINodeInstance* hitNode = FindNode(hitUID);
+        const bool hitEnabledButton = hitNode && hitNode->Type == UINodeType::Button &&
+                                      hitNode->EnabledInHierarchy && hitNode->Enabled;
+
+        if (hitEnabledButton && (m_CapturedNodeUID == kInvalidNodeUID || m_CapturedNodeUID == hitUID)) {
+            hitNode->IsHovered = true;
+        }
+
+        if (input.MouseJustPressed) {
+            if (hitEnabledButton) {
+                if (auto* prevCap = FindNode(m_CapturedNodeUID)) prevCap->IsPressed = false;
+                m_CapturedNodeUID = hitUID;
+                hitNode->IsPressed = true;
+                SetFocusedNodeUID(hitUID);
+            }
+        } else if (input.MouseDown) {
+            if (m_CapturedNodeUID != kInvalidNodeUID) {
+                if (auto* cap = FindNode(m_CapturedNodeUID)) {
+                    cap->IsPressed = (hitUID == m_CapturedNodeUID) &&
+                                     cap->VisibleInHierarchy && cap->Visible &&
+                                     cap->EnabledInHierarchy && cap->Enabled;
+                }
+            }
+        }
+
+        if (input.MouseJustReleased && m_CapturedNodeUID != kInvalidNodeUID) {
+            if (auto* cap = FindNode(m_CapturedNodeUID)) {
+                const bool releasedInside = (hitUID == m_CapturedNodeUID) &&
+                                            cap->VisibleInHierarchy && cap->Visible &&
+                                            cap->EnabledInHierarchy && cap->Enabled;
+                if (releasedInside && outActions && !cap->OnClickAction.empty()) {
+                    outActions->push_back(QueuedUIAction{ cap->UID, cap->OnClickAction });
+                }
+                cap->IsPressed = false;
+            }
+            m_CapturedNodeUID = kInvalidNodeUID;
+        }
+
+        bool wheelConsumed = false;
+        if (std::abs(input.WheelDeltaY) > 1e-4f) {
+            wheelConsumed = ProcessWheel(input.LogicalPos, input.WheelDeltaY);
+        }
+
+        return (hitUID != kInvalidNodeUID) || (m_CapturedNodeUID != kInvalidNodeUID) || wheelConsumed;
     }
 
     bool UIInstance::ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context) {
         if (m_LayoutDirty && m_LastMapping.IsValid) {
             UpdateLayout(m_LastMapping, true);
         }
-        bool handled = false;
-        for (auto it = m_DisplayOrder.rbegin(); it != m_DisplayOrder.rend(); ++it) {
-            const size_t idx = *it;
-            if (idx >= m_Nodes.size()) continue;
-            UINodeInstance& node = m_Nodes[idx];
-            if (node.Type != UINodeType::Button) continue;
+        SanitizeCaptureAndFocus();
 
-            if (!node.VisibleInHierarchy || !node.EnabledInHierarchy) {
-                node.IsHovered = false;
-                node.IsPressed = false;
-                continue;
-            }
-
-            const bool insideClip = !node.HasClipRect ||
-                (node.EffectiveClipRect.Width > 0.0f &&
-                 node.EffectiveClipRect.Height > 0.0f &&
-                 node.EffectiveClipRect.Contains(mousePos));
-            const bool insideOBB = insideClip &&
-                UILayoutEngine::ContainsPointOBB(node.ComputedRect, node.Transform, mousePos);
-
-            if (!handled && insideOBB) {
-                node.IsHovered = true;
-                node.IsPressed = mouseDown;
-                if (mouseClicked && !node.OnClickAction.empty()) {
-                    context.TriggerAction(node.OnClickAction);
-                }
-                handled = true;
-            } else {
-                node.IsHovered = false;
-                node.IsPressed = false;
-            }
+        for (auto& node : m_Nodes) {
+            node.IsHovered = false;
+            node.IsPressed = false;
         }
-        return handled;
+
+        const UINodeUID hitUID = HitTestTopmostNode(mousePos);
+        if (hitUID == kInvalidNodeUID) return false;
+
+        UINodeInstance* hitNode = FindNode(hitUID);
+        if (hitNode && hitNode->Type == UINodeType::Button &&
+            hitNode->EnabledInHierarchy && hitNode->Enabled) {
+            hitNode->IsHovered = true;
+            hitNode->IsPressed = mouseDown;
+            if (mouseClicked) {
+                SetFocusedNodeUID(hitUID);
+                if (!hitNode->OnClickAction.empty()) {
+                    context.TriggerAction(hitNode->OnClickAction);
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     bool UIInstance::NavigateFocus(std::string_view direction) {
@@ -422,10 +758,10 @@ namespace Axle {
         }
 
         std::string targetID;
-        if (direction == "Up") targetID = currentFocus->NavUp;
-        else if (direction == "Down") targetID = currentFocus->NavDown;
-        else if (direction == "Left") targetID = currentFocus->NavLeft;
-        else if (direction == "Right") targetID = currentFocus->NavRight;
+        if (direction == "Up" || direction == "up") targetID = currentFocus->NavUp;
+        else if (direction == "Down" || direction == "down") targetID = currentFocus->NavDown;
+        else if (direction == "Left" || direction == "left") targetID = currentFocus->NavLeft;
+        else if (direction == "Right" || direction == "right") targetID = currentFocus->NavRight;
         if (targetID.empty()) return false;
 
         UINodeInstance* target = FindNodeByID(targetID);
@@ -440,19 +776,39 @@ namespace Axle {
         return false;
     }
 
-    bool UIInstance::ActivateFocusedButton(const UIDataContext& context) {
-        for (const auto& node : m_Nodes) {
-            if (node.Type == UINodeType::Button &&
-                node.VisibleInHierarchy && node.Visible &&
-                node.EnabledInHierarchy && node.Enabled &&
-                node.IsFocused) {
-                if (!node.OnClickAction.empty()) {
-                    return context.TriggerAction(node.OnClickAction);
+    bool UIInstance::ActivateFocusedButton(std::vector<QueuedUIAction>* outActions) {
+        SanitizeCaptureAndFocus();
+        UINodeInstance* target = FindNode(m_FocusedNodeUID);
+        if (!target) {
+            for (auto& node : m_Nodes) {
+                if (node.Type == UINodeType::Button &&
+                    node.VisibleInHierarchy && node.Visible &&
+                    node.EnabledInHierarchy && node.Enabled &&
+                    node.IsFocused) {
+                    target = &node;
+                    m_FocusedNodeUID = node.UID;
+                    break;
                 }
-                return true;
             }
         }
-        return false;
+        if (!target || target->Type != UINodeType::Button ||
+            !target->VisibleInHierarchy || !target->Visible ||
+            !target->EnabledInHierarchy || !target->Enabled) {
+            return false;
+        }
+        if (outActions && !target->OnClickAction.empty()) {
+            outActions->push_back(QueuedUIAction{ target->UID, target->OnClickAction });
+        }
+        return true;
+    }
+
+    bool UIInstance::ActivateFocusedButton(const UIDataContext& context) {
+        std::vector<QueuedUIAction> actions;
+        if (!ActivateFocusedButton(&actions)) return false;
+        if (!actions.empty()) {
+            return context.TriggerAction(actions[0].ActionName);
+        }
+        return true;
     }
 
 } // namespace Axle

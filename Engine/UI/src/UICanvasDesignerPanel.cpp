@@ -1160,30 +1160,25 @@ namespace Axle {
             const ImVec2 mp = ImGui::GetIO().MousePos;
             const glm::vec2 logicalMouse = mapping.ViewportToLogical({ mp.x, mp.y });
             const bool mouseDown = isCanvasHovered && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-            const bool mouseClicked = isCanvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-            m_PreviewInstance->ProcessInput(logicalMouse, mouseDown, mouseClicked, m_MockContext);
-            if (isCanvasHovered && std::abs(ImGui::GetIO().MouseWheel) > 0.0f) {
-                for (const size_t idx : m_PreviewInstance->GetDisplayOrder()) {
-                    const UINodeUID rootUID = m_PreviewInstance->GetRootUID();
-                    (void)rootUID;
-                    // Scroll offset adjustment for hovered ScrollView in interactive preview
-                    if (const auto& def = m_Session.Document(); idx < def.Nodes.size()) {
-                        const auto& nodeDef = def.Nodes[idx];
-                        if (nodeDef.Type == UINodeType::ScrollView) {
-                            if (auto* rt = m_PreviewInstance->FindNode(nodeDef.UID)) {
-                                if (rt->VisibleInHierarchy && rt->ComputedRect.Contains(logicalMouse)) {
-                                    const float maxY = std::max(0.0f, rt->ScrollContentSize.y - rt->ComputedRect.Height);
-                                    rt->ScrollOffset.y = std::clamp(
-                                        rt->ScrollOffset.y - ImGui::GetIO().MouseWheel * nodeDef.ScrollSensitivity,
-                                        0.0f, maxY);
-                                }
-                            }
-                        }
-                    }
-                }
+            const bool mouseJustPressed = isCanvasHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+            const bool mouseJustReleased = !mouseDown && m_PrevMouseDown;
+            m_PrevMouseDown = mouseDown;
+
+            UIPointerInput ptrInput;
+            ptrInput.LogicalPos = logicalMouse;
+            ptrInput.MouseDown = mouseDown;
+            ptrInput.MouseJustPressed = mouseJustPressed;
+            ptrInput.MouseJustReleased = mouseJustReleased;
+            ptrInput.WheelDeltaY = isCanvasHovered ? ImGui::GetIO().MouseWheel : 0.0f;
+
+            std::vector<QueuedUIAction> previewActions;
+            m_PreviewInstance->ProcessPointer(ptrInput, &previewActions);
+            for (const auto& act : previewActions) {
+                m_MockContext.TriggerAction(act.ActionName);
             }
             m_Gizmo.DrawCanvasBoundsOutline(mapping, drawList);
         } else {
+            m_PrevMouseDown = false;
             m_Gizmo.DrawCanvasBoundsOutline(mapping, drawList);
 
             const UINodeUID primaryUID = PrimarySelectedUID();
