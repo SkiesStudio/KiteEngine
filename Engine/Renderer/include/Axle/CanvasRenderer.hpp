@@ -3,8 +3,10 @@
 #include <glm/glm.hpp>
 #include <memory>
 #include <span>
+#include <string>
 namespace Axle {
     namespace RHI { class RHITexture; }
+    inline constexpr uint32_t kCanvasRuntimeTargetFlag = 0x80000000u;
     struct alignas(16) CanvasVertex {
         glm::vec2 ScreenPos{ 0.0f };      // [0..7]   Screen-space coords (pixels)
         glm::vec2 UV{ 0.0f };             // [8..15]  Normalized quad UV [0..1] or atlas UV
@@ -27,6 +29,7 @@ namespace Axle {
         std::span<const glm::vec4> Clips; // x, y, width, height in physical pixels.
         bool ClearTarget = false;
         glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+        std::span<const std::string> RuntimeTargets{};
     };
     struct CanvasSubmission {
         bool Success = false;

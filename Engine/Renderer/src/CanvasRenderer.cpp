@@ -1,5 +1,6 @@
 #include <Axle/CanvasRenderer.hpp>
 #include <Axle/ImageTextureCache.hpp>
+#include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Shader.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/RHI/RHIDescriptorRing.hpp>
@@ -121,11 +122,30 @@ namespace Axle {
                 if (!descriptorPool || !descriptorPool->IsValid()) return {};
                 state.Images.clear(); state.Images.push_back(RHIMaterial::GetDefaultWhiteTexture());
                 for (const auto& source:canvas.Images) { auto image=ImageTextureCache::GetNative(source); if(!image)return {}; state.Images.push_back(std::move(image)); }
+                std::vector<std::shared_ptr<RHITexture>> runtimeImages;
+                runtimeImages.reserve(canvas.RuntimeTargets.size());
+                for (const auto& rtId : canvas.RuntimeTargets) {
+                    auto rt = RuntimeRenderTargetRegistry::Get().FindNativeColor(rtId);
+                    if (!rt || !rt->IsValid() || rt.get() == target) {
+                        runtimeImages.push_back(RHIMaterial::GetDefaultWhiteTexture());
+                    } else {
+                        state.Images.push_back(rt);
+                        runtimeImages.push_back(std::move(rt));
+                    }
+                }
                 for(size_t q=0;q<quads;++q) {
                     const auto index=vertices[q*4].TextureIndex;
-                    if(index>=state.Images.size() || !state.Images[index])return {};
+                    RHITexture* boundTex = nullptr;
+                    if (index & kCanvasRuntimeTargetFlag) {
+                        const uint32_t rtIdx = index & ~kCanvasRuntimeTargetFlag;
+                        if (rtIdx >= runtimeImages.size() || !runtimeImages[rtIdx]) return {};
+                        boundTex = runtimeImages[rtIdx].get();
+                    } else {
+                        if (index >= state.Images.size() || !state.Images[index]) return {};
+                        boundTex = state.Images[index].get();
+                    }
                     auto* set=descriptorPool->AllocateDescriptorSet(state.Layout,0);
-                    if(!set || !descriptorPool->UpdateTextureRange(set,0,0,{state.Images[index]->GetSRV()}))return {};
+                    if(!set || !descriptorPool->UpdateTextureRange(set,0,0,{boundTex->GetSRV()}))return {};
                     sets.push_back(set);
                 }
             }
@@ -233,6 +253,12 @@ namespace Axle {
         std::vector<std::shared_ptr<Texture2D>> images{Texture2D::GetWhiteTexture()};
         TextureSpecification specification; specification.FlipVertically=false; specification.GenerateMipmaps=false;
         for(const auto& source:canvas.Images){auto image=ImageTextureCache::GetGL(source,specification);if(!image)return {};images.push_back(std::move(image));}
+        std::vector<u32> runtimeGLIds;
+        runtimeGLIds.reserve(canvas.RuntimeTargets.size());
+        for (const auto& rtId : canvas.RuntimeTargets) {
+            const u32 glId = RuntimeRenderTargetRegistry::Get().FindGLColorRendererID(rtId);
+            runtimeGLIds.push_back(glId ? glId : Texture2D::GetWhiteTexture()->GetRendererID());
+        }
         glBindVertexArray(state.VAO); glBindBuffer(GL_ARRAY_BUFFER,state.VBO); glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(CanvasVertex),vertices.data(),GL_STREAM_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,state.IBO); glBufferData(GL_ELEMENT_ARRAY_BUFFER,indices.size()*4,indices.data(),GL_STREAM_DRAW);
         const GLint sizes[]={2,2,4,4,2,1,1,2,1,1}; const size_t offsets[]={0,8,16,32,48,56,60,64,72,76};
@@ -245,7 +271,16 @@ namespace Axle {
         glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA); glViewport(0,0,width,height);
         uint32_t draws=0;
         for(size_t q=0;q<quads;++q){auto clip=Clip(canvas.Clips[q],width,height);if(clip.Width<=0||clip.Height<=0)continue;
-            const auto index=vertices[q*4].TextureIndex;if(index>=images.size())continue;images[index]->Bind(0);
+            const auto index=vertices[q*4].TextureIndex;
+            if (index & kCanvasRuntimeTargetFlag) {
+                const uint32_t rtIdx = index & ~kCanvasRuntimeTargetFlag;
+                if (rtIdx >= runtimeGLIds.size()) continue;
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, runtimeGLIds[rtIdx]);
+            } else {
+                if (index >= images.size()) continue;
+                images[index]->Bind(0);
+            }
             glScissor(static_cast<int>(clip.X),static_cast<int>(height-clip.Y-clip.Height),static_cast<int>(clip.Width),static_cast<int>(clip.Height));
             glDrawElements(GL_TRIANGLES,6,GL_UNSIGNED_INT,reinterpret_cast<void*>(q*6*sizeof(uint32_t)));++draws;}
         return {true,draws};

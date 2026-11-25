@@ -1,12 +1,31 @@
 #include <Axle/MaterialTextureCache.hpp>
+#include <Axle/RuntimeRenderTargetRegistry.hpp>
+#include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/ImageSource.hpp>
 #include <Axle/ImageTextureCache.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/Log.hpp>
 
 namespace Axle {
     std::shared_ptr<RHI::RHITexture> MaterialTextureCache::Get(const std::string& path, bool color, std::string* diagnostic) {
         if (diagnostic) diagnostic->clear();
         if (path.empty()) return {};
+        if (RuntimeRenderTargetRegistry::IsRuntimeTargetPath(path)) {
+            const std::string targetId = RuntimeRenderTargetRegistry::NormalizeTargetId(path);
+            if (!m_ActiveTargetId.empty() && targetId == m_ActiveTargetId) {
+                if (m_WarnedSelfSampleTargets.insert(targetId).second) {
+                    AXLE_CORE_WARN("MaterialTextureCache: blocked self-sampling cycle for runtime render target 'rt://{0}'", targetId);
+                }
+                if (diagnostic) {
+                    *diagnostic = "RUNTIME_TARGET_CYCLE_GUARD: rt://" + targetId + " cannot be sampled while rendering into itself";
+                }
+                return RHI::RHIMaterial::GetDefaultWhiteTexture();
+            }
+            if (auto rt = RuntimeRenderTargetRegistry::Get().FindNativeColor(targetId)) {
+                return rt;
+            }
+            return RHI::RHIMaterial::GetDefaultWhiteTexture();
+        }
         ImageDecodeOptions options; options.FlipVertically = true; options.SRGB = color; options.GenerateMips = true;
         const auto source = LoadImageSource(path, options);
         auto texture = ImageTextureCache::GetNative(source);

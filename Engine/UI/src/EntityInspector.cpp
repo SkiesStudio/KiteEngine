@@ -1821,11 +1821,26 @@ namespace Axle {
 
         // Camera Component
         DrawComponent<CameraComponent>("Camera", entity, [&](CameraComponent& cam) {
-            if (EditorWidgets::BeginPropertyGrid("CameraGrid", 0.36f)) {
-                EditorWidgets::PropertyRow("Field of View");
-                if (ImGui::DragFloat("##FOV", &cam.FOV, 0.5f, 10.0f, 150.0f, "%.1f deg")) {
-                    cam.FOV = std::isfinite(cam.FOV) ? std::clamp(cam.FOV, 10.0f, 150.0f) : 45.0f;
+            if (EditorWidgets::BeginPropertyGrid("CameraGrid", 0.38f)) {
+                EditorWidgets::PropertyRow("Projection");
+                int projIdx = (cam.Projection == CameraProjectionType::Orthographic) ? 1 : 0;
+                const char* projItems[] = { "Perspective", "Orthographic" };
+                if (ImGui::Combo("##CameraProjection", &projIdx, projItems, 2)) {
+                    cam.Projection = (projIdx == 1) ? CameraProjectionType::Orthographic : CameraProjectionType::Perspective;
                 }
+
+                if (cam.Projection == CameraProjectionType::Perspective) {
+                    EditorWidgets::PropertyRow("Field of View");
+                    if (ImGui::DragFloat("##FOV", &cam.FOV, 0.5f, 10.0f, 150.0f, "%.1f deg")) {
+                        cam.FOV = std::isfinite(cam.FOV) ? std::clamp(cam.FOV, 10.0f, 150.0f) : 45.0f;
+                    }
+                } else {
+                    EditorWidgets::PropertyRow("Ortho Size");
+                    if (ImGui::DragFloat("##OrthoSize", &cam.OrthoSize, 0.25f, 0.1f, 5000.0f, "%.2f m")) {
+                        cam.OrthoSize = std::isfinite(cam.OrthoSize) ? std::clamp(cam.OrthoSize, 0.1f, 5000.0f) : 10.0f;
+                    }
+                }
+
                 EditorWidgets::PropertyRow("Near Clip");
                 if (ImGui::DragFloat("##NearClip", &cam.NearClip, 0.01f, 0.001f, 10.0f, "%.3f m")) {
                     cam.NearClip = std::isfinite(cam.NearClip) ? std::clamp(cam.NearClip, 0.001f, 10.0f) : 0.1f;
@@ -1835,8 +1850,127 @@ namespace Axle {
                 if (ImGui::DragFloat("##FarClip", &cam.FarClip, 1.0f, 1.0f, 10000.0f, "%.1f m")) {
                     cam.FarClip = std::isfinite(cam.FarClip) ? std::clamp(cam.FarClip, std::max(1.0f, cam.NearClip + 0.1f), 10000.0f) : 1000.0f;
                 }
+
+                EditorWidgets::PropertyRow("Aspect Mode");
+                int aspectIdx = (cam.AspectMode == CameraAspectMode::FixedAspect) ? 1 : 0;
+                const char* aspectItems[] = { "Match Viewport", "Fixed Aspect" };
+                if (ImGui::Combo("##AspectMode", &aspectIdx, aspectItems, 2)) {
+                    cam.AspectMode = (aspectIdx == 1) ? CameraAspectMode::FixedAspect : CameraAspectMode::MatchViewport;
+                }
+                if (cam.AspectMode == CameraAspectMode::FixedAspect) {
+                    EditorWidgets::PropertyRow("Fixed Aspect");
+                    if (ImGui::DragFloat("##FixedAspectRatio", &cam.FixedAspectRatio, 0.02f, 0.1f, 10.0f, "%.3f")) {
+                        cam.FixedAspectRatio = std::isfinite(cam.FixedAspectRatio)
+                            ? std::clamp(cam.FixedAspectRatio, 0.1f, 10.0f)
+                            : (16.0f / 9.0f);
+                    }
+                }
+
                 EditorWidgets::PropertyRow("Primary Camera");
                 ImGui::Checkbox("##Primary", &cam.Primary);
+
+                EditorWidgets::PropertyRow("Priority");
+                ImGui::DragInt("##Priority", &cam.Priority, 1.0f, -1000, 1000);
+
+                EditorWidgets::PropertyRow("Culling Mask");
+                const char* maskPreview = (cam.CullingMask == 0xFFFFFFFFu)
+                    ? "Everything"
+                    : (cam.CullingMask == 0u ? "Nothing" : "Mixed");
+                if (ImGui::BeginCombo("##CullingMask", maskPreview)) {
+                    if (ImGui::Selectable("Everything", cam.CullingMask == 0xFFFFFFFFu)) {
+                        cam.CullingMask = 0xFFFFFFFFu;
+                    }
+                    if (ImGui::Selectable("Nothing", cam.CullingMask == 0u)) {
+                        cam.CullingMask = 0u;
+                    }
+                    ImGui::Separator();
+                    for (uint32_t i = 0; i < 32u; ++i) {
+                        const uint32_t bit = 1u << i;
+                        bool enabled = (cam.CullingMask & bit) != 0u;
+                        const std::string layerLabel = std::to_string(i) + ": " +
+                            (m_LayerNames[i].empty() ? ("Layer " + std::to_string(i)) : m_LayerNames[i]);
+                        if (ImGui::Checkbox(layerLabel.c_str(), &enabled)) {
+                            if (enabled) cam.CullingMask |= bit;
+                            else cam.CullingMask &= ~bit;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+
+                EditorWidgets::PropertyRow("Viewport Rect");
+                if (ImGui::DragFloat4("##ViewportRect", &cam.ViewportRect.x, 0.01f, 0.0f, 1.0f, "%.2f")) {
+                    cam.ViewportRect.x = std::clamp(cam.ViewportRect.x, 0.0f, 1.0f);
+                    cam.ViewportRect.y = std::clamp(cam.ViewportRect.y, 0.0f, 1.0f);
+                    cam.ViewportRect.z = std::clamp(cam.ViewportRect.z, 0.0f, 1.0f - cam.ViewportRect.x);
+                    cam.ViewportRect.w = std::clamp(cam.ViewportRect.w, 0.0f, 1.0f - cam.ViewportRect.y);
+                }
+
+                EditorWidgets::PropertyRow("Clear Mode");
+                int clearIdx = static_cast<int>(cam.ClearMode);
+                const char* clearItems[] = { "Color & Depth", "Depth Only", "Don't Clear" };
+                if (ImGui::Combo("##ClearMode", &clearIdx, clearItems, 3)) {
+                    cam.ClearMode = static_cast<CameraClearMode>(std::clamp(clearIdx, 0, 2));
+                }
+
+                EditorWidgets::PropertyRow("Target Texture Id");
+                char rtBuf[128] = {};
+                std::strncpy(rtBuf, cam.TargetTextureId.c_str(), sizeof(rtBuf) - 1);
+                if (ImGui::InputText("##TargetTextureId", rtBuf, sizeof(rtBuf))) {
+                    cam.TargetTextureId = rtBuf;
+                }
+                if (!cam.TargetTextureId.empty()) {
+                    EditorWidgets::PropertyRow("Target Size");
+                    int dims[2] = {
+                        static_cast<int>(std::clamp<uint32_t>(cam.TargetTextureWidth, 16u, 4096u)),
+                        static_cast<int>(std::clamp<uint32_t>(cam.TargetTextureHeight, 16u, 4096u))
+                    };
+                    if (ImGui::DragInt2("##TargetTexSize", dims, 16.0f, 16, 4096)) {
+                        cam.TargetTextureWidth = static_cast<uint32_t>(std::clamp(dims[0], 16, 4096));
+                        cam.TargetTextureHeight = static_cast<uint32_t>(std::clamp(dims[1], 16, 4096));
+                    }
+                }
+
+                EditorWidgets::PropertyRow("Blend Time");
+                if (ImGui::DragFloat("##BlendTime", &cam.BlendTime, 0.05f, 0.0f, 10.0f, "%.2f s")) {
+                    cam.BlendTime = std::isfinite(cam.BlendTime) ? std::clamp(cam.BlendTime, 0.0f, 10.0f) : 0.5f;
+                }
+                EditorWidgets::PropertyRow("Blend Curve");
+                int curveIdx = static_cast<int>(cam.BlendCurve);
+                const char* curveItems[] = { "Linear", "SmoothStep", "EaseInOut" };
+                if (ImGui::Combo("##BlendCurve", &curveIdx, curveItems, 3)) {
+                    cam.BlendCurve = static_cast<CameraBlendCurve>(std::clamp(curveIdx, 0, 2));
+                }
+
+                EditorWidgets::PropertyRow("Override Post-Process");
+                ImGui::Checkbox("##OverridePostProcess", &cam.OverridePostProcess);
+                if (cam.OverridePostProcess) {
+                    EditorWidgets::PropertyRow("Override Exposure");
+                    ImGui::Checkbox("##OvExposure", &cam.PostProcess.OverrideExposure);
+                    if (cam.PostProcess.OverrideExposure) {
+                        EditorWidgets::PropertyRow("  Exposure");
+                        ImGui::DragFloat("##CamExposure", &cam.PostProcess.Exposure, 0.05f, 0.01f, 32.0f, "%.2f");
+                    }
+                    EditorWidgets::PropertyRow("Override ToneMap");
+                    ImGui::Checkbox("##OvToneMap", &cam.PostProcess.OverrideToneMappingMode);
+                    if (cam.PostProcess.OverrideToneMappingMode) {
+                        EditorWidgets::PropertyRow("  ToneMap Mode");
+                        const char* tmItems[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
+                        int tm = std::clamp(cam.PostProcess.ToneMappingMode, 0, 3);
+                        if (ImGui::Combo("##CamTM", &tm, tmItems, 4)) cam.PostProcess.ToneMappingMode = tm;
+                    }
+                    EditorWidgets::PropertyRow("Override Bloom Int.");
+                    ImGui::Checkbox("##OvBloomInt", &cam.PostProcess.OverrideBloomIntensity);
+                    if (cam.PostProcess.OverrideBloomIntensity) {
+                        EditorWidgets::PropertyRow("  Bloom Intensity");
+                        ImGui::DragFloat("##CamBloomInt", &cam.PostProcess.BloomIntensity, 0.05f, 0.0f, 10.0f, "%.2f");
+                    }
+                    EditorWidgets::PropertyRow("Override Gamma");
+                    ImGui::Checkbox("##OvGamma", &cam.PostProcess.OverrideGamma);
+                    if (cam.PostProcess.OverrideGamma) {
+                        EditorWidgets::PropertyRow("  Gamma");
+                        ImGui::DragFloat("##CamGamma", &cam.PostProcess.Gamma, 0.05f, 0.5f, 4.0f, "%.2f");
+                    }
+                }
                 EditorWidgets::EndPropertyGrid();
             }
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);

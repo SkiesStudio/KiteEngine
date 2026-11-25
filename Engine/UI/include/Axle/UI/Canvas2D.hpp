@@ -35,6 +35,7 @@ namespace Axle {
         void EndCanvas();
         bool Submit(RHI::RHITexture* target = nullptr, bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f));
         uint32_t RegisterImage(const ImageSourceData& image);
+        uint32_t RegisterRuntimeTarget(std::string_view targetId);
         void DrawImage(const UIRect& rect, const std::string& path, const glm::vec4& tint);
         const auto& GetImages() const { return m_Images; }
         const auto& GetQuadClips() const { return m_QuadClips; }
@@ -74,6 +75,7 @@ namespace Axle {
         std::vector<UIRect>   m_ClipStack;
         Canvas2DStats         m_Stats{};
         std::vector<ImageSourceData> m_Images;
+        std::vector<std::string> m_RuntimeTargets;
         std::vector<UIRect> m_QuadClips;
         std::unique_ptr<CanvasRenderer> m_Renderer;
     };

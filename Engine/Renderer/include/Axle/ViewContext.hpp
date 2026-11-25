@@ -61,6 +61,7 @@ namespace Axle {
         uint64_t FeatureGeneration = 0;
         bool CameraCut = false;
         uint64_t SceneInstanceID = 0;
+        uint64_t ViewInstanceKey = 0;
         float DeltaTime = 1.0f / 60.0f;
     };
 

@@ -130,7 +130,7 @@ namespace Axle {
         ViewResetReason reasons = m_HasInput ? ViewResetReason::None : ViewResetReason::Initial;
         if (m_HasInput) {
             if (input.Width != m_Input.Width || input.Height != m_Input.Height) reasons |= ViewResetReason::Resize;
-            if (input.Kind != m_Input.Kind) reasons |= ViewResetReason::ViewSwitch;
+            if (input.Kind != m_Input.Kind || input.ViewInstanceKey != m_Input.ViewInstanceKey) reasons |= ViewResetReason::ViewSwitch;
             if (input.SceneRevision != m_Input.SceneRevision || input.SceneInstanceID != m_Input.SceneInstanceID)
                 reasons |= ViewResetReason::SceneRevision;
             if (input.MaterialGeneration != m_Input.MaterialGeneration) reasons |= ViewResetReason::MaterialGeneration;

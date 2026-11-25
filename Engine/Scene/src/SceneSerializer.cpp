@@ -2,6 +2,7 @@
 #include "LightingComponentPersistence.hpp"
 #include "ScriptStackPersistence.hpp"
 #include "ActorStatePersistence.hpp"
+#include "CameraPersistence.hpp"
 #include <Axle/Path.hpp>
 #include <cwctype>
 #include <map>
@@ -339,12 +340,7 @@ namespace Axle {
 
             // CameraComponent
             if (entity.HasComponent<CameraComponent>()) {
-                auto& cam = entity.GetComponent<CameraComponent>();
-                ss << "    CameraComponent:\n";
-                ss << "      Primary: " << (cam.Primary ? "true" : "false") << "\n";
-                ss << "      FOV: " << cam.FOV << "\n";
-                ss << "      NearClip: " << cam.NearClip << "\n";
-                ss << "      FarClip: " << cam.FarClip << "\n";
+                detail::WriteCameraComponent(ss, entity.GetComponent<CameraComponent>());
             }
 
             // AudioListenerComponent
@@ -1272,16 +1268,7 @@ namespace Axle {
                         if (!currentEntity.HasComponent<CameraComponent>()) {
                             currentEntity.AddComponent<CameraComponent>();
                         }
-                        auto& cam = currentEntity.GetComponent<CameraComponent>();
-                        if (trimmed.rfind("Primary:", 0) == 0) {
-                            cam.Primary = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("FOV:", 0) == 0) {
-                            cam.FOV = std::stof(Trim(trimmed.substr(4)));
-                        } else if (trimmed.rfind("NearClip:", 0) == 0) {
-                            cam.NearClip = std::stof(Trim(trimmed.substr(9)));
-                        } else if (trimmed.rfind("FarClip:", 0) == 0) {
-                            cam.FarClip = std::stof(Trim(trimmed.substr(8)));
-                        }
+                        detail::ReadCameraComponentLine(trimmed, currentEntity.GetComponent<CameraComponent>());
                         break;
                     }
                     case ComponentSection::Material: {

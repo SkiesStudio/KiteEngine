@@ -2,6 +2,7 @@
 #include "LightingComponentPersistence.hpp"
 #include "ScriptStackPersistence.hpp"
 #include "ActorStatePersistence.hpp"
+#include "CameraPersistence.hpp"
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/AnimationSceneBinding.hpp>
@@ -229,12 +230,7 @@ namespace Axle {
 
             // CameraComponent
             if (entity.HasComponent<CameraComponent>()) {
-                auto& cam = entity.GetComponent<CameraComponent>();
-                fout << "    CameraComponent:\n";
-                fout << "      Primary: " << (cam.Primary ? "true" : "false") << "\n";
-                fout << "      FOV: " << cam.FOV << "\n";
-                fout << "      NearClip: " << cam.NearClip << "\n";
-                fout << "      FarClip: " << cam.FarClip << "\n";
+                detail::WriteCameraComponent(fout, entity.GetComponent<CameraComponent>());
             }
 
             // AudioListenerComponent
@@ -752,15 +748,7 @@ namespace Axle {
                     break;
                 }
                 case AsmSection::Camera: {
-                    if (trimmed.rfind("Primary:", 0) == 0) {
-                        current.Camera.Primary = (Trim(trimmed.substr(8)) == "true");
-                    } else if (trimmed.rfind("FOV:", 0) == 0) {
-                        current.Camera.FOV = std::stof(Trim(trimmed.substr(4)));
-                    } else if (trimmed.rfind("NearClip:", 0) == 0) {
-                        current.Camera.NearClip = std::stof(Trim(trimmed.substr(9)));
-                    } else if (trimmed.rfind("FarClip:", 0) == 0) {
-                        current.Camera.FarClip = std::stof(Trim(trimmed.substr(8)));
-                    }
+                    detail::ReadCameraComponentLine(trimmed, current.Camera);
                     break;
                 }
                 case AsmSection::AudioListener: {

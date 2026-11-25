@@ -256,18 +256,35 @@ namespace Axle {
 
     Entity Scene::GetPrimaryCameraEntity() {
         auto view = m_Registry.view<CameraComponent>();
+        entt::entity bestEntity = entt::null;
+        int bestPriority = std::numeric_limits<int>::min();
+        bool bestPrimary = false;
+        uint64_t bestUUID = std::numeric_limits<uint64_t>::max();
         for (auto entityID : view) {
             if (!IsEntityActive(m_Registry, entityID, m_RuntimeActive)) continue;
             const auto& cam = view.get<CameraComponent>(entityID);
-            if (cam.Primary) {
-                return Entity{ entityID, this };
+            if (!cam.TargetTextureId.empty()) continue;
+            const uint64_t uuid = m_Registry.all_of<IDComponent>(entityID)
+                ? static_cast<uint64_t>(m_Registry.get<IDComponent>(entityID).ID)
+                : static_cast<uint64_t>(static_cast<uint32_t>(entityID));
+            bool better = false;
+            if (bestEntity == entt::null) {
+                better = true;
+            } else if (cam.Primary != bestPrimary) {
+                better = cam.Primary;
+            } else if (cam.Priority != bestPriority) {
+                better = (cam.Priority > bestPriority);
+            } else {
+                better = (uuid < bestUUID);
+            }
+            if (better) {
+                bestEntity = entityID;
+                bestPrimary = cam.Primary;
+                bestPriority = cam.Priority;
+                bestUUID = uuid;
             }
         }
-        for (auto entityID : view) {
-            if (!IsEntityActive(m_Registry, entityID, m_RuntimeActive)) continue;
-            return Entity{ entityID, this };
-        }
-        return Entity{};
+        return bestEntity != entt::null ? Entity{ bestEntity, this } : Entity{};
     }
 
     void Scene::RenderGeometryPass(const PerspectiveCamera& camera, Shader& shader,

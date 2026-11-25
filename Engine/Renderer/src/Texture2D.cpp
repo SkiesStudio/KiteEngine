@@ -74,7 +74,7 @@ namespace Axle {
     }
 
     Texture2D::Texture2D(u32 rendererID, u32 width, u32 height)
-        : m_RendererID(rendererID), m_Width(width), m_Height(height), m_IsLoaded(true) {
+        : m_RendererID(rendererID), m_Width(width), m_Height(height), m_IsLoaded(true), m_OwnsTexture(false) {
         m_Specification.Width = width;
         m_Specification.Height = height;
         m_ContextGeneration = Window::GetContextGeneration();
@@ -85,7 +85,7 @@ namespace Axle {
     }
 
     Texture2D::~Texture2D() {
-        if (GetRendererID()) {
+        if (m_OwnsTexture && GetRendererID()) {
             glDeleteTextures(1, &m_RendererID);
             m_RendererID = 0;
         }

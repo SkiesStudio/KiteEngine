@@ -494,7 +494,7 @@ namespace Axle {
         const ViewContext& ActiveViewContext() const;
         RHI::RHICommandBuffer& Commands() { return *ActiveViewContext().Commands(); }
 
-        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Thumbnail);
+        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Count) - 1;
         static constexpr uint32_t MaxGPUTimestampQueries = 128;
 
         RHI::RHIDevice* m_Device = nullptr;
@@ -515,7 +515,7 @@ namespace Axle {
         RHI::RHITexture* m_ExternalDepthTarget = nullptr;
         RenderTransientCache m_TransientCache;
         RenderTransientBorrowScope m_TransientScope;
-        std::array<uint64_t, 4> m_TransientGenerationByView{};
+        std::array<uint64_t, static_cast<size_t>(RenderViewKind::Count)> m_TransientGenerationByView{};
         uint32_t m_LastFullResCopyCount = 0;
 
         std::unique_ptr<Passes::EnvironmentCoordinator> m_EnvironmentCoordinator;
@@ -575,6 +575,15 @@ namespace Axle {
 
         ViewContext m_ViewContext;
         std::array<ViewContext, SecondaryViewCount> m_SecondaryViewContexts;
+        std::unordered_map<uint64_t, std::unique_ptr<ViewContext>> m_KeyedViewContexts;
+        std::unordered_map<uint64_t, ImplicitViewTarget> m_KeyedImplicitViews;
+        struct SubRectScratch {
+            std::shared_ptr<RHI::RHITexture> Color;
+            std::shared_ptr<RHI::RHITexture> Depth;
+            uint64_t DeviceEpoch = 0;
+        };
+        std::unordered_map<uint64_t, SubRectScratch> m_SubRectScratches;
+        RHI::RHIFrameContext m_SubRectCopyFrame;
         ViewContext* m_ProductViewContext = &m_ViewContext;
         RHI::RHICompletionToken m_LastProductViewCompletion;
         ViewContext m_CaptureViewContext;

@@ -12,6 +12,10 @@ namespace Axle {
         const std::unordered_set<uint32_t>* SelectedEntities = nullptr;
         bool ResolveResources = true; // Compatibility field; GPU resolution belongs to RenderService.
         bool UpdateTransforms = true;
+        float FallbackAspectRatio = 16.0f / 9.0f;
+        uint32_t CullingMask = 0xFFFFFFFFu;
+        std::optional<bool> IsGameplayViewOverride;
+        std::string SkipTargetTextureId;
     };
 
     bool ResolveRenderWorldResources(RenderWorld& world);

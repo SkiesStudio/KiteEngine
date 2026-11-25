@@ -5,6 +5,50 @@
 
 namespace Axle {
 
+    namespace {
+        glm::vec3 ExtractYXZEulerDegrees(const glm::mat3& basis) {
+            const float sinPitch = std::clamp(-basis[2][1], -1.0f, 1.0f);
+            const float pitchRad = std::asin(sinPitch);
+            const float cosPitch = std::cos(pitchRad);
+            float yawRad = 0.0f;
+            float rollRad = 0.0f;
+            if (std::abs(cosPitch) > 1e-4f) {
+                yawRad = std::atan2(basis[2][0], basis[2][2]);
+                rollRad = std::atan2(basis[0][1], basis[1][1]);
+            } else {
+                yawRad = std::atan2(-basis[0][2], basis[0][0]);
+                rollRad = 0.0f;
+            }
+            return glm::degrees(glm::vec3(pitchRad, yawRad, rollRad));
+        }
+
+        glm::mat3 OrthonormalizeBasis(const glm::mat3& raw) {
+            auto safeNorm = [](const glm::vec3& v, const glm::vec3& fallback) {
+                const float lenSq = glm::dot(v, v);
+                if (!std::isfinite(lenSq) || lenSq <= 1e-12f) return fallback;
+                return v * (1.0f / std::sqrt(lenSq));
+            };
+
+            const glm::vec3 zAxis = safeNorm(raw[2], glm::vec3(0.0f, 0.0f, 1.0f));
+            glm::vec3 upProj = raw[1] - zAxis * glm::dot(raw[1], zAxis);
+            if (!std::isfinite(glm::dot(upProj, upProj)) || glm::dot(upProj, upProj) <= 1e-12f) {
+                const glm::vec3 xCrossZ = glm::cross(zAxis, raw[0]);
+                if (std::isfinite(glm::dot(xCrossZ, xCrossZ)) && glm::dot(xCrossZ, xCrossZ) > 1e-12f) {
+                    upProj = xCrossZ;
+                } else {
+                    const glm::vec3 fallbackUp = (std::abs(zAxis.y) < 0.99f)
+                        ? glm::vec3(0.0f, 1.0f, 0.0f)
+                        : glm::vec3(1.0f, 0.0f, 0.0f);
+                    upProj = fallbackUp - zAxis * glm::dot(fallbackUp, zAxis);
+                }
+            }
+            glm::vec3 yAxis = safeNorm(upProj, glm::vec3(0.0f, 1.0f, 0.0f));
+            const glm::vec3 xAxis = safeNorm(glm::cross(yAxis, zAxis), glm::vec3(1.0f, 0.0f, 0.0f));
+            yAxis = safeNorm(glm::cross(zAxis, xAxis), yAxis);
+            return glm::mat3(xAxis, yAxis, zAxis);
+        }
+    }
+
     PerspectiveCamera::PerspectiveCamera(f32 fovDegrees, f32 aspectRatio, f32 nearClip, f32 farClip) {
         SetPerspective(fovDegrees, aspectRatio, nearClip, farClip);
         RecalculateViewMatrix();
@@ -73,21 +117,31 @@ namespace Axle {
         RecalculateViewMatrix();
     }
 
-    void PerspectiveCamera::SetWorldTransform(const glm::mat4& transform) {
-        m_Position = glm::vec3(transform[3]);
-        m_ViewMatrix = glm::inverse(transform);
+    void PerspectiveCamera::SetOrientation(const glm::quat& orientation) {
+        const float lenSq = glm::dot(orientation, orientation);
+        m_Orientation = (std::isfinite(lenSq) && lenSq > 1e-12f)
+            ? glm::normalize(orientation)
+            : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::mat3 basis = OrthonormalizeBasis(glm::mat3_cast(m_Orientation));
+        m_Orientation = glm::normalize(glm::quat_cast(basis));
+        m_Rotation = ExtractYXZEulerDegrees(basis);
+        const glm::mat3 rotT = glm::transpose(basis);
+        m_ViewMatrix = glm::mat4(rotT);
+        m_ViewMatrix[3] = glm::vec4(-(rotT * m_Position), 1.0f);
         m_ViewProjectionMatrix = m_ProjectionMatrix * m_ViewMatrix;
         m_ViewProjectionMatrixZO = m_ProjectionMatrixZO * m_ViewMatrix;
+    }
 
-        // Cleanly extract pitch and yaw from camera forward vector (-Z in local camera space)
-        glm::vec3 fwd = -glm::vec3(transform[2]);
-        float len = glm::length(fwd);
-        if (len > 1e-4f) {
-            fwd /= len;
-            f32 pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-            f32 yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-            m_Rotation = glm::vec3(pitch, yaw, 0.0f);
-        }
+    void PerspectiveCamera::SetWorldTransform(const glm::mat4& transform) {
+        m_Position = glm::vec3(transform[3]);
+        const glm::mat3 basis = OrthonormalizeBasis(glm::mat3(transform));
+        m_Orientation = glm::normalize(glm::quat_cast(basis));
+        m_Rotation = ExtractYXZEulerDegrees(basis);
+        const glm::mat3 rotT = glm::transpose(basis);
+        m_ViewMatrix = glm::mat4(rotT);
+        m_ViewMatrix[3] = glm::vec4(-(rotT * m_Position), 1.0f);
+        m_ViewProjectionMatrix = m_ProjectionMatrix * m_ViewMatrix;
+        m_ViewProjectionMatrixZO = m_ProjectionMatrixZO * m_ViewMatrix;
     }
 
     void PerspectiveCamera::SetViewMatrix(const glm::mat4& viewMatrix, const glm::vec3& position) {
@@ -95,17 +149,20 @@ namespace Axle {
         m_ViewMatrix = viewMatrix;
         m_ViewProjectionMatrix = m_ProjectionMatrix * m_ViewMatrix;
         m_ViewProjectionMatrixZO = m_ProjectionMatrixZO * m_ViewMatrix;
+        const glm::mat3 basis = OrthonormalizeBasis(glm::transpose(glm::mat3(viewMatrix)));
+        m_Orientation = glm::normalize(glm::quat_cast(basis));
+        m_Rotation = ExtractYXZEulerDegrees(basis);
     }
 
     void PerspectiveCamera::RecalculateViewMatrix() {
-        // Build camera world transform
-        glm::mat4 transform = glm::translate(glm::mat4(1.0f), m_Position)
-            * glm::rotate(glm::mat4(1.0f), glm::radians(m_Rotation.y), glm::vec3(0.0f, 1.0f, 0.0f))
+        const glm::mat4 rotMat = glm::rotate(glm::mat4(1.0f), glm::radians(m_Rotation.y), glm::vec3(0.0f, 1.0f, 0.0f))
             * glm::rotate(glm::mat4(1.0f), glm::radians(m_Rotation.x), glm::vec3(1.0f, 0.0f, 0.0f))
             * glm::rotate(glm::mat4(1.0f), glm::radians(m_Rotation.z), glm::vec3(0.0f, 0.0f, 1.0f));
-
-        // View matrix is the inverse of camera's world transform
-        m_ViewMatrix = glm::inverse(transform);
+        const glm::mat3 basis = OrthonormalizeBasis(glm::mat3(rotMat));
+        m_Orientation = glm::normalize(glm::quat_cast(basis));
+        const glm::mat3 rotT = glm::transpose(basis);
+        m_ViewMatrix = glm::mat4(rotT);
+        m_ViewMatrix[3] = glm::vec4(-(rotT * m_Position), 1.0f);
         m_ViewProjectionMatrix = m_ProjectionMatrix * m_ViewMatrix;
         m_ViewProjectionMatrixZO = m_ProjectionMatrixZO * m_ViewMatrix;
     }

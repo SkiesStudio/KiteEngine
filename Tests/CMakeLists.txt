@@ -1249,6 +1249,21 @@ endif()
 list(APPEND AXLE_TEST_TARGETS AxleActorGameplayTests)
 add_test(NAME ActorGameplayUnitTests COMMAND $<TARGET_FILE:AxleActorGameplayTests>)
 set_tests_properties(ActorGameplayUnitTests PROPERTIES LABELS "scene;physics;cpu" TIMEOUT 30)
+
+add_executable(AxleCameraFoundationTests EXCLUDE_FROM_ALL src/Test_CameraFoundationUnit.cpp)
+target_include_directories(AxleCameraFoundationTests PRIVATE rendering)
+target_link_libraries(AxleCameraFoundationTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Scene)
+if(MSVC)
+    target_compile_options(AxleCameraFoundationTests PRIVATE /bigobj /FS)
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleCameraFoundationTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleCameraFoundationTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCameraFoundationTests>/dxil.dll")
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleCameraFoundationTests)
+add_test(NAME CameraFoundationUnitTests COMMAND $<TARGET_FILE:AxleCameraFoundationTests>)
+set_tests_properties(CameraFoundationUnitTests PROPERTIES LABELS "renderer;scene;cpu" TIMEOUT 30)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

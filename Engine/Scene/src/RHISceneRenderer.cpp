@@ -27,6 +27,7 @@
 #include <Axle/RHIParticleRenderer.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
 #include <Axle/RHIObjectPicker.hpp>
+#include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
@@ -337,6 +338,9 @@ namespace Axle {
         m_IntermediateHDRTarget = nullptr;
         m_ActiveViewTargets.reset();
         for (auto& implicit : m_ImplicitViews) implicit = {};
+        m_KeyedImplicitViews.clear();
+        m_SubRectScratches.clear();
+        m_SubRectCopyFrame = RHIFrameContext{};
 
         m_CustomProgramCache.Clear();
         m_OpaqueSceneColor = nullptr;
@@ -370,6 +374,10 @@ namespace Axle {
         m_CaptureViewContext.Shutdown();
         m_ViewContext.Shutdown();
         for (auto& context : m_SecondaryViewContexts) context.Shutdown();
+        for (auto& [key, ctx] : m_KeyedViewContexts) {
+            if (ctx) ctx->Shutdown();
+        }
+        m_KeyedViewContexts.clear();
         m_ProductViewContext = &m_ViewContext;
         m_LastProductViewCompletion = {};
         m_LastCompletion = {};
@@ -984,11 +992,161 @@ namespace Axle {
         } restoreOverrides{m_ActiveViewOverrides, m_ActiveViewOverrides};
         m_ActiveViewOverrides = overrides;
 
+        const std::string effectiveSkipTarget = (overrides && !overrides->SkipTargetTextureId.empty())
+            ? RuntimeRenderTargetRegistry::NormalizeTargetId(overrides->SkipTargetTextureId)
+            : world.SkipTargetTextureId;
+        MaterialTextureCache::ScopedActiveTarget activeTargetGuard(m_MaterialTextures, effectiveSkipTarget);
+
         const size_t viewIndex = static_cast<size_t>(viewKind);
         if (viewIndex > SecondaryViewCount) return;
 
         auto& planarSession = m_CaptureCoordinator->GetPlanarSession();
         auto& captureSession = m_CaptureCoordinator->GetCaptureSession();
+        const bool isSubCapture = captureSession.Active || planarSession.Active;
+        const glm::vec4 viewportRect = (!isSubCapture && overrides)
+            ? overrides->ViewportRect : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+        const ViewClearMode clearMode = (!isSubCapture && overrides)
+            ? overrides->ClearMode : ViewClearMode::ClearColorAndDepth;
+        const uint64_t viewInstanceKey = (!isSubCapture && overrides)
+            ? overrides->ViewInstanceKey : 0u;
+        const ViewPixelRect pixelRect = ResolveViewportPixelRect(viewportRect, width, height);
+        if (!isSubCapture && pixelRect.IsEmpty()) {
+            m_LastRenderSucceeded = true;
+            m_LastCompletion = {};
+            return;
+        }
+
+        if (!m_Initialized || !m_Device || !m_Device->CanSubmit() || !colorTarget || !colorRTV || width == 0 || height == 0) {
+            return;
+        }
+
+        if (!isSubCapture && !pixelRect.IsFullTarget(width, height) && clearMode == ViewClearMode::ClearColorAndDepth) {
+            const uint64_t rectSignature =
+                (static_cast<uint64_t>(pixelRect.X) << 48u) ^
+                (static_cast<uint64_t>(pixelRect.Y) << 32u) ^
+                (static_cast<uint64_t>(pixelRect.Width) << 16u) ^
+                static_cast<uint64_t>(pixelRect.Height);
+            const uint64_t scratchKey = (static_cast<uint64_t>(viewKind) << 56u) ^
+                (viewInstanceKey != 0 ? viewInstanceKey : rectSignature);
+            const uint64_t epoch = m_Device->GetEpoch();
+            const RHITextureFormat colorFmt = FromNRIFormat(m_CurrentColorFormat);
+            const RHITextureFormat depthFmt = FromNRIFormat(m_CurrentDepthFormat);
+            const bool wantDepth = (depthTarget != nullptr);
+            if (m_SubRectScratches.size() >= 32u && m_SubRectScratches.find(scratchKey) == m_SubRectScratches.end()) {
+                m_SubRectScratches.clear();
+            }
+            auto& scratch = m_SubRectScratches[scratchKey];
+            const bool colorValid = scratch.Color && scratch.Color->IsValid() &&
+                scratch.DeviceEpoch == epoch &&
+                scratch.Color->GetWidth() == pixelRect.Width &&
+                scratch.Color->GetHeight() == pixelRect.Height &&
+                scratch.Color->GetFormat() == colorFmt;
+            const bool depthValid = !wantDepth
+                ? (!scratch.Depth)
+                : (scratch.Depth && scratch.Depth->IsValid() &&
+                   scratch.DeviceEpoch == epoch &&
+                   scratch.Depth->GetWidth() == pixelRect.Width &&
+                   scratch.Depth->GetHeight() == pixelRect.Height &&
+                   scratch.Depth->GetFormat() == depthFmt);
+            if (!colorValid || !depthValid) {
+                scratch = {};
+                RHITextureDesc cDesc = RHITextureDesc::RenderTarget2D(
+                    pixelRect.Width, pixelRect.Height, colorFmt, "SubRectScratch_Color");
+                cDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment |
+                    RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                auto colorTex = std::make_shared<RHITexture>();
+                if (!colorTex->Init(cDesc)) return;
+                std::shared_ptr<RHITexture> depthTex;
+                if (wantDepth) {
+                    RHITextureDesc dDesc = RHITextureDesc::DepthStencil2D(
+                        pixelRect.Width, pixelRect.Height, depthFmt, "SubRectScratch_Depth");
+                    depthTex = std::make_shared<RHITexture>();
+                    if (!depthTex->Init(dDesc)) return;
+                }
+                scratch.Color = std::move(colorTex);
+                scratch.Depth = std::move(depthTex);
+                scratch.DeviceEpoch = epoch;
+            }
+            RenderViewOverrides subOverrides = overrides ? *overrides : RenderViewOverrides{};
+            subOverrides.ViewportRect = { 0.0f, 0.0f, 1.0f, 1.0f };
+            subOverrides.ClearMode = ViewClearMode::ClearColorAndDepth;
+            subOverrides.ViewInstanceKey = scratchKey;
+            subOverrides.SkipTargetTextureId = effectiveSkipTarget;
+            RenderWorldView(world, camera, scratch.Color.get(), wantDepth ? scratch.Depth.get() : nullptr,
+                            requestedSettings, physicsScene, nullptr, cameraCut, viewKind, deltaTime, &subOverrides);
+            if (!m_LastRenderSucceeded) return;
+            if (m_SubRectCopyFrame.GetSlotCount() == 0) {
+                if (!m_SubRectCopyFrame.Init(4096, 4096, 3)) {
+                    m_LastRenderSucceeded = false;
+                    m_LastCompletion = {};
+                    return;
+                }
+            }
+            if (!m_SubRectCopyFrame.Begin()) {
+                m_LastRenderSucceeded = false;
+                m_LastCompletion = {};
+                return;
+            }
+            auto* copyCmd = m_SubRectCopyFrame.GetCommands();
+            if (!copyCmd) {
+                m_SubRectCopyFrame.Abandon();
+                m_LastRenderSucceeded = false;
+                m_LastCompletion = {};
+                return;
+            }
+            const auto dimW = static_cast<nri::Dim_t>(pixelRect.Width);
+            const auto dimH = static_cast<nri::Dim_t>(pixelRect.Height);
+            const auto targetLease = m_Device->GetResources().AcquireNative(colorTarget);
+            const auto targetState = targetLease
+                ? m_Device->GetResources().GetTextureState(targetLease.GetHandle(), 0, 0, nri::PlaneBits::COLOR)
+                : std::nullopt;
+            if (!targetState.has_value() || targetState->layout == nri::Layout::UNDEFINED) {
+                copyCmd->TransitionTexture(colorTarget, RHIResourceLayout::Undefined, RHIResourceLayout::ColorAttachment);
+                nri::AttachmentDesc initColor{};
+                initColor.descriptor = colorRTV;
+                initColor.loadOp = nri::LoadOp::CLEAR;
+                initColor.storeOp = nri::StoreOp::STORE;
+                initColor.clearValue.color.f = {
+                    requestedSettings.ClearColor.r,
+                    requestedSettings.ClearColor.g,
+                    requestedSettings.ClearColor.b,
+                    requestedSettings.ClearColor.a
+                };
+                nri::RenderingDesc initDesc{};
+                initDesc.colors = &initColor;
+                initDesc.colorNum = 1;
+                copyCmd->BeginRendering(initDesc);
+                copyCmd->EndRendering();
+            }
+            nri::TextureRegionDesc srcRegion{};
+            srcRegion.x = 0; srcRegion.y = 0; srcRegion.z = 0;
+            srcRegion.width = dimW; srcRegion.height = dimH; srcRegion.depth = 1;
+            srcRegion.planes = nri::PlaneBits::COLOR;
+            nri::TextureRegionDesc dstRegion{};
+            dstRegion.x = static_cast<nri::Dim_t>(pixelRect.X);
+            dstRegion.y = static_cast<nri::Dim_t>(pixelRect.Y);
+            dstRegion.z = 0;
+            dstRegion.width = dimW; dstRegion.height = dimH; dstRegion.depth = 1;
+            dstRegion.planes = nri::PlaneBits::COLOR;
+            copyCmd->CopyTexture(*colorTarget, &dstRegion, *scratch.Color->GetNative(), &srcRegion);
+            copyCmd->TransitionTexture(colorTarget, RHIResourceLayout::CopyDest, RHIResourceLayout::ShaderResource);
+            copyCmd->TransitionTexture(scratch.Color->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+            if (!m_SubRectCopyFrame.End() || !m_SubRectCopyFrame.Submit()) {
+                m_SubRectCopyFrame.Abandon();
+                m_LastRenderSucceeded = false;
+                m_LastCompletion = {};
+                return;
+            }
+            m_LastCompletion = m_SubRectCopyFrame.GetCompletion();
+            m_LastProductViewCompletion = m_LastCompletion;
+            m_LastRenderSucceeded = static_cast<bool>(m_LastCompletion);
+            return;
+        }
+
+        const bool useKeyedViewSlot = !isSubCapture && viewInstanceKey != 0 &&
+            (viewKind == RenderViewKind::CameraPiP || viewKind == RenderViewKind::SecondaryCamera);
+        const uint64_t keyedSlotId = (static_cast<uint64_t>(viewKind) << 56u) ^ viewInstanceKey;
+
         if (planarSession.Active) {
             m_CaptureCoordinator->GetPlanarRenderSucceeded() = false;
             m_CaptureCoordinator->GetPlanarLastCompletion() = {};
@@ -999,7 +1157,21 @@ namespace Axle {
             ConsumeReadyGPUTimestamps();
             m_LastRenderSucceeded = false;
             m_LastCompletion = {};
-            auto* nextContext = viewIndex == 0 ? &m_ViewContext : &m_SecondaryViewContexts[viewIndex - 1];
+            ViewContext* nextContext = nullptr;
+            if (useKeyedViewSlot) {
+                if (m_KeyedViewContexts.size() >= 32u && m_KeyedViewContexts.find(keyedSlotId) == m_KeyedViewContexts.end()) {
+                    for (auto& [k, ctx] : m_KeyedViewContexts) {
+                        if (ctx) ctx->Shutdown();
+                    }
+                    m_KeyedViewContexts.clear();
+                    m_KeyedImplicitViews.clear();
+                }
+                auto& entry = m_KeyedViewContexts[keyedSlotId];
+                if (!entry) entry = std::make_unique<ViewContext>();
+                nextContext = entry.get();
+            } else {
+                nextContext = viewIndex == 0 ? &m_ViewContext : &m_SecondaryViewContexts[viewIndex - 1];
+            }
             m_ProductViewContext = nextContext;
             if (!m_ProductViewContext->Init()) return;
             if (viewIndex != 0) {
@@ -1007,14 +1179,28 @@ namespace Axle {
             }
         }
 
-        if (!m_Initialized || !m_Device || !m_Device->CanSubmit() || !colorTarget || !colorRTV || width == 0 || height == 0) {
-            return;
+        SceneRenderSettings effectiveRequestedSettings = requestedSettings;
+        if (!isSubCapture && clearMode != ViewClearMode::ClearColorAndDepth) {
+            // Non-destructive overlay onto existing color target must bypass MSAA/HDR/post chains
+            // so forward and debug passes draw directly into the preserved color target.
+            effectiveRequestedSettings.MSAASamples = 1;
+            effectiveRequestedSettings.EnableToneMapping = false;
+            effectiveRequestedSettings.EnableFXAA = false;
+            effectiveRequestedSettings.EnableTAA = false;
+            effectiveRequestedSettings.EnableBloom = false;
+            effectiveRequestedSettings.EnableAutoExposure = false;
+            effectiveRequestedSettings.EnableGTAO = false;
+            effectiveRequestedSettings.EnableContactShadows = false;
+            effectiveRequestedSettings.EnableSSR = false;
+            effectiveRequestedSettings.EnablePlanarReflections = false;
+            effectiveRequestedSettings.EnableVolumetricFog = false;
+            effectiveRequestedSettings.EnableSubsurfaceScattering = false;
+            effectiveRequestedSettings.EnableSkybox = false;
         }
         const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
-        const bool isSubCapture = captureSession.Active || planarSession.Active;
         const auto* fog = world.VolumetricFog ? &*world.VolumetricFog : nullptr;
         SceneRenderSettings settings = ViewTargetContract::ResolveEffectiveSettings(
-            backendPolicy.ResolveSettings(requestedSettings), isSubCapture, depthTarget != nullptr, fog);
+            backendPolicy.ResolveSettings(effectiveRequestedSettings), isSubCapture, depthTarget != nullptr, fog);
         m_DrawListBuilder->BeginView(true);
 
         const bool useMSAA = (settings.MSAASamples > 1);
@@ -1041,7 +1227,7 @@ namespace Axle {
             AXLE_CORE_ERROR("View frame acquisition failed: {0}", world.ErrorMessage);
             return;
         }
-        auto& implicit = m_ImplicitViews[viewIndex];
+        auto& implicit = useKeyedViewSlot ? m_KeyedImplicitViews[keyedSlotId] : m_ImplicitViews[viewIndex];
         if (viewTargets) {
             const RHIViewTargetDesc expected =
                 ViewTargetContract::DeriveExpectedViewTargetDesc(targetDesc, viewTargets->GetDesc());
@@ -1083,6 +1269,9 @@ namespace Axle {
             };
             resetSharedHistory(m_ViewContext);
             for (auto& secondary : m_SecondaryViewContexts) resetSharedHistory(secondary);
+            for (auto& [k, keyedCtx] : m_KeyedViewContexts) {
+                if (keyedCtx) resetSharedHistory(*keyedCtx);
+            }
         }
         ViewContextInput viewInput;
         viewInput.Kind = viewKind;
@@ -1096,6 +1285,7 @@ namespace Axle {
             (static_cast<uint64_t>(m_CurrentDepthFormat) * 0xbf58476d1ce4e5b9ull);
         viewInput.SceneRevision = world.ViewSceneRevision.value_or(world.SceneRevision);
         viewInput.SceneInstanceID = world.SceneInstanceID;
+        viewInput.ViewInstanceKey = viewInstanceKey;
         viewInput.CameraCut = cameraCut;
         viewInput.DeltaTime = (std::isfinite(deltaTime) && deltaTime > 0.0f) ? deltaTime : 0.0f;
         viewInput.MaterialGeneration = viewCtx.GetInput().MaterialGeneration;
@@ -1252,7 +1442,8 @@ namespace Axle {
             sceneDepthDSV, sceneTargetFormat, activePipeline,
             projZO, viewProjZO, unjitteredViewProjZO, giFrame,
             {passCapabilities.NativeRHI, passCapabilities.Compute,
-             passCapabilities.StorageTextures, passCapabilities.Timestamps, passCapabilities.RayTracing}
+             passCapabilities.StorageTextures, passCapabilities.Timestamps, passCapabilities.RayTracing},
+            clearMode, pixelRect
         });
     }
 

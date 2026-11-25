@@ -2,6 +2,7 @@
 #include <Axle/UI/UIFont.hpp>
 #include <Axle/CanvasRenderer.hpp>
 #include <Axle/ImageTextureCache.hpp>
+#include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
 #include <cmath>
@@ -25,7 +26,7 @@ namespace Axle {
         m_Vertices.clear();
         m_Indices.clear();
         m_ClipStack.clear();
-        m_Images.clear(); m_QuadClips.clear();
+        m_Images.clear(); m_RuntimeTargets.clear(); m_QuadClips.clear();
         m_Stats = Canvas2DStats{};
         m_Renderer.reset();
         m_Initialized = false;
@@ -37,7 +38,7 @@ namespace Axle {
         m_Vertices.clear();
         m_Indices.clear();
         m_ClipStack.clear();
-        m_Images.clear(); m_QuadClips.clear();
+        m_Images.clear(); m_RuntimeTargets.clear(); m_QuadClips.clear();
         m_Stats = Canvas2DStats{};
     }
 
@@ -57,7 +58,7 @@ namespace Axle {
         std::vector<glm::vec4> clips;
         clips.reserve(m_QuadClips.size());
         for (const auto& clip : m_QuadClips) clips.emplace_back(clip.X,clip.Y,clip.Width,clip.Height);
-        const auto draws = m_Renderer->Submit({m_ViewportSize,m_Vertices,m_Indices,m_Images,clips,clearTarget,clearColor},target);
+        const auto draws = m_Renderer->Submit({m_ViewportSize,m_Vertices,m_Indices,m_Images,clips,clearTarget,clearColor,m_RuntimeTargets},target);
         if (!draws.Success) return false;
         m_Stats.DrawCalls = draws.DrawCalls; return true;
     }
@@ -67,7 +68,22 @@ namespace Axle {
             if (m_Images[i].SourceKey==image.SourceKey && m_Images[i].Revision==image.Revision) return static_cast<uint32_t>(i+1);
         m_Images.push_back(image); return static_cast<uint32_t>(m_Images.size());
     }
+    uint32_t Canvas2D::RegisterRuntimeTarget(std::string_view targetId) {
+        const std::string normalized = RuntimeRenderTargetRegistry::NormalizeTargetId(targetId);
+        if (normalized.empty()) return 0;
+        for (size_t i = 0; i < m_RuntimeTargets.size(); ++i) {
+            if (m_RuntimeTargets[i] == normalized) {
+                return kCanvasRuntimeTargetFlag | static_cast<uint32_t>(i);
+            }
+        }
+        m_RuntimeTargets.push_back(normalized);
+        return kCanvasRuntimeTargetFlag | static_cast<uint32_t>(m_RuntimeTargets.size() - 1);
+    }
     void Canvas2D::DrawImage(const UIRect& rect, const std::string& path, const glm::vec4& tint) {
+        if (RuntimeRenderTargetRegistry::IsRuntimeTargetPath(path)) {
+            DrawSprite(rect, RegisterRuntimeTarget(path), tint);
+            return;
+        }
         DrawSprite(rect,RegisterImage(ImageTextureCache::Resolve(path,{})),tint);
     }
 

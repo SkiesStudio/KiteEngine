@@ -26,5 +26,7 @@ namespace Axle {
         const glm::mat4& unjitteredViewProjZO;
         const GIFrame& giFrame;
         RenderPassCapabilities capabilities;
+        ViewClearMode clearMode;
+        ViewPixelRect viewportPixelRect;
     };
 }
