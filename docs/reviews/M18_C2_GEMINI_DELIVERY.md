@@ -4,7 +4,7 @@
 **Role:** Implementer (`Gemini`) per [WORKING_PROTOCOL.md](../agents/WORKING_PROTOCOL.md)  
 **Plan & Architecture:** [PLAN.md](../milestones/MILESTONE_18_CANVAS2D/PLAN.md), [ARCHITECTURE.md](../milestones/MILESTONE_18_CANVAS2D/ARCHITECTURE.md)  
 **Design Baseline:** `1ddebdd0` (`docs(m18): finalize AF-01 handle, OBB/scissor, vendor, and test migration details`)  
-**Frozen Implementation Head (`M18-C2`):** `f1e14862` (`f1e1486250d0a216a4eddf5540afe33abb8c0f32`)  
+**Frozen Implementation Head (`M18-C2`):** `cc6cb45e` (`cc6cb45e81c2eea771788cf0fc307e04b7c3bcfb`)  
 **Scope Status:** **Batches A, B, and Stage-1 Batch C (`M18-A1`..`M18-C2`) DELIVERED & VERIFIED**; consolidated independent Codex closure (**`M18-C3`**) remains **OPEN**.
 
 ---
@@ -20,8 +20,9 @@
 | `M18-C1` | `5e93c283` | `M18-C1: Cross-platform TrueType fonts, UI resource diagnostics, and completion-stamped batched CanvasRenderer` | `26 files (+7949/-351)` — `ThirdParty/stb/stb_truetype.h` + `stb_rect_pack.h` UTF-8 `.ttf`/`.otf` rasterizer via VFS + `Roboto-Medium.ttf` default, `CanvasRenderPacket`/`UICanvasPacketBuilder`, run-length `(Texture, ScissorRect)` `CanvasRenderer`, completion-stamped `HostUpload` ring buffers, straight-alpha parity & diagnostics. |
 | `M18-C2` | `23ae8a6c` | `M18-C2: Packaged HUD fixture, export UI validation, and native verification` | `31 files (+1157/-6)` — `SceneUISystem::ValidateProjectCanvasAssets` (loose + mounted `.axlepak`) wired into Editor `--export`/`--cook`, `StartExportGame`, and Runtime `--check-content`; canonical `Tests/Fixtures/M18/` HUD showcase; `AxleCanvas2DExportValidationTests`; Runtime `--ui-verify-sequence`/`--capture-frame`; Editor `--capture-plan` UI Designer & Play commands; 10 archived native captures. |
 | `M18-C2 (Tab UI)` | `f1e14862` | `M18-C2: Dock UI Canvas Studio as multi-tab WorkspaceTab alongside Scene and Material Graph` | `13 files (+309/-60)` — User-requested promotion of `UICanvasDesignerPanel` from floating/dockable window to full-workspace multi-tab `WorkspaceTabKind::CanvasStudio` (`CatUI`, `AXLE_ICON_LAYOUT_GRID`), adding `UICanvasDesignerPanel::RenderWorkspaceView`, per-instance bind inputs, fixed full-width `Selectable` Palette drawer, Play-switch back to `Scene`, `+` domain menu & `View` menu routing, `PluginWorkflow` + `PluginWorkflowProbe` tab alignment, and `TestMultiTabCanvasWorkspaceViewIsolation` in `AxleCanvasDesignerUnitTests`. |
+| `M18-C2 (VP Header)` | `cc6cb45e` | `M18-C2: Move Scene Viewport gizmo/mode/FX strip into header above viewport` | `10 files (+83/-65)` — User-requested relocation of the floating gizmo/snap and 2D/UI/Wire/Fly/RenderFX HUD strips + camera pilot banner from overlaying inside the Scene Viewport into a dedicated header strip (`RenderViewportHeaderBar`) above the Viewport image so scene & Canvas2D HUD overlays remain unobstructed. |
 
-*(Report and exchange metadata live in the subsequent documentation commit referencing `f1e14862` without mutating any compiled C++ or fixture sources.)*
+*(Report and exchange metadata live in the subsequent documentation commit referencing `cc6cb45e` without mutating any compiled C++ or fixture sources.)*
 
 ---
 
@@ -30,8 +31,8 @@
 | Requirement | Plan Target | Implementer Disposition | Verification Evidence |
 | --- | --- | --- | --- |
 | `M18-01` | Clean-Slate Authoring Document & Session (`A1`) | **DELIVERED / PASS** | `check_architecture.py` PASS (`689` files, `26` CMake); `Canvas2DDocumentUnitTests`, `Canvas2DAndUIBridgeUnitTests`, `AxleTests --step88..91, --step96..97, --step99` PASS (Debug & Release). |
-| `M18-02` | Unified `UICanvasMapping` & Responsive Layout (`A2`) | **DELIVERED / PASS** | `Canvas2DLayoutUnitTests`, `AxleTests --step88, --step92, --step94` PASS (Debug & Release); Canvas Workspace Tab Designer `16:9` (`1172x659`), `21:9` (`1172x494`), and `9:16` (`460x819`) native GPU captures verified across D3D12 & Vulkan. |
-| `M18-03` | Unified Visual Canvas Studio (`B1`) | **DELIVERED / PASS** | `CanvasDesignerUnitTests` (incl. `TestMultiTabCanvasWorkspaceViewIsolation`), `AxleTests --step93..97` PASS (Debug & Release); native Editor `--capture-plan` Canvas Workspace Tab Studio & Designer preview captures (`0` errors on D3D12 Debug & Vulkan Release). |
+| `M18-02` | Unified `UICanvasMapping` & Responsive Layout (`A2`) | **DELIVERED / PASS** | `Canvas2DLayoutUnitTests`, `AxleTests --step88, --step92, --step94` PASS (Debug & Release); Canvas Workspace Tab Designer `16:9` (`1812x1019`), `21:9` (`1812x764`), and `9:16` (`663x1179`) native GPU captures verified across D3D12 & Vulkan. |
+| `M18-03` | Unified Visual Canvas Studio (`B1`) | **DELIVERED / PASS** | `CanvasDesignerUnitTests` (incl. `TestMultiTabCanvasWorkspaceViewIsolation`), `AxleTests --step93..97` PASS (Debug & Release); native Editor `--capture-plan` Canvas Workspace Tab Studio & Scene header bar captures (`0` errors on D3D12 Debug & Vulkan Release). |
 | `M18-04` | Core Controls, Clipping, Scroll & Focus Matrix (`B1–B2`) | **DELIVERED / PASS** | `Canvas2DInputAndBindingUnitTests` + `CanvasDesignerUnitTests` PASS (Debug & Release); Editor Play & detached Runtime pointer click + `NavDown` / `NavActivate` verified against `Tests/Fixtures/M18/assets/ui/TacticalHUD.axleasset` (`Panel`, `Text`, `Image`, `Button`, `ProgressBar`, `RadialGauge`, `Row`, `Column`, `ScrollView`). |
 | `M18-05` | Live Data Bindings & Deferred Scene Actions (`B2`) | **DELIVERED / PASS** | `Canvas2DInputAndBindingUnitTests`, `Canvas2DAndUIBridgeUnitTests`, `JobsECS_ReloadCommit`, `AxleEditor --verify-simulation`, `AxleRuntime --verify-simulation` PASS; live `HudTelemetryScript` `Hud.Status`/`Hud.Shield`/`Hud.Thrust`/`Hud.BoostCount` + `Hud.TriggerBoost`/`Hud.ResetBoost` verified in Editor Play & packaged Runtime. |
 | `M18-C1` / `M18-06` | Cross-Platform Fonts, Batched Ring Renderer & Parity (`C1`) | **DELIVERED / PASS** | `Canvas2DFontAndPacketUnitTests`, `AxleTests --step85..87`, `AxleRenderServiceTests` (`vulkan`/`dx12`/`gl` `canvas` Debug & Release, `6/6`), `AxleRuntimeRenderTests` (`vulkan`/`dx12` Debug & Release, `gl` Debug `cooked`, `5/5`) PASS with `0` `[NRI Error]`; D3D12 vs Vulkan screenshot parity verified. |
@@ -61,16 +62,16 @@ Location: [M18_HUDShowcase.axleproj](../../Tests/Fixtures/M18/M18_HUDShowcase.ax
 
 ---
 
-## 4. Verification Matrix Observed Through Frozen `f1e14862` Code
+## 4. Verification Matrix Observed Through Frozen `cc6cb45e` Code
 
-### 4.1. Post-Edit Full Suite on Canvas Studio Tab Update (`f1e14862`, `task-2085`, Watchdog Exit `0`, `224.61s`)
+### 4.1. Post-Edit Full Suite on Scene Viewport Header Update (`cc6cb45e`, `task-2163`, Watchdog Exit `0`, `236.78s`)
 
-*(Only Editor / `UICanvasDesignerPanel` / `Test_CanvasDesignerUnit.cpp` / Editor captures changed between `23ae8a6c` and `f1e14862`; `Engine/Core`, `Platform`, `Renderer`, `UI2D`, `Scene`, `Runtime`, and `Tests/Fixtures/M18/` remained byte-identical to `23ae8a6c`.)*
+*(Only `Editor/src/EditorLayer.{hpp,cpp}` and refreshed `docs/reviews/assets/m18/` Editor captures changed between `f1e14862` and `cc6cb45e`; `Engine/Core`, `Platform`, `Renderer`, `UI2D`, `Scene`, `Runtime`, and `Tests/Fixtures/M18/` remained byte-identical to `23ae8a6c`.)*
 
 - `python scripts/check_architecture.py` -> `Files scanned: 689; CMake files: 26`, `AXLE_ARCH_CHECK PASS`
-- `cmake --build build --config Debug` & `Release` (9 affected targets: `AxleCanvasDesignerUnitTests`, `AxleCanvas2DExportValidationTests`, `AxleCanvas2DFontAndPacketTests`, `AxleCanvas2DLayoutUnitTests`, `AxleCanvas2DInputAndBindingTests`, `AxleCanvas2DDocumentUnitTests`, `AxleCanvas2DAndUIBridgeTests`, `AxleTests`, `AxleEditor`) -> both exit `0`.
-- `ctest --test-dir build -C Debug -R "Canvas|Plugin|Architecture|JobsECS_ReloadCommit" --output-on-failure` -> **`30/30` PASSED** (`48.55s`)
-- `ctest --test-dir build -C Release -R "Canvas|Plugin|Architecture|JobsECS_ReloadCommit" --output-on-failure` -> **`30/30` PASSED** (`46.75s`)
+- `cmake --build build --config Debug` & `Release` (9 targets: `AxleCanvasDesignerUnitTests`, `AxleCanvas2DExportValidationTests`, `AxleCanvas2DFontAndPacketTests`, `AxleCanvas2DLayoutUnitTests`, `AxleCanvas2DInputAndBindingTests`, `AxleCanvas2DDocumentUnitTests`, `AxleCanvas2DAndUIBridgeTests`, `AxleTests`, `AxleEditor`) -> both exit `0`.
+- `ctest --test-dir build -C Debug -R "Canvas|Plugin|Architecture|JobsECS_ReloadCommit" --output-on-failure` -> **`30/30` PASSED** (`51.74s`)
+- `ctest --test-dir build -C Release -R "Canvas|Plugin|Architecture|JobsECS_ReloadCommit" --output-on-failure` -> **`30/30` PASSED** (`53.43s`)
 - `build/Editor/Debug/AxleEditor.exe --verify-simulation` -> **PASS (`exit 0`)**
 - `build/Tests/{Debug,Release}/AxleTests.exe --step85..97, --step99` -> **`28/28` PASS (`ALL REQUESTED TESTS PASSED (100%)`)**
 
@@ -88,37 +89,39 @@ Location: [M18_HUDShowcase.axleproj](../../Tests/Fixtures/M18/M18_HUDShowcase.ax
 - **Negative CLI `--cook` Fixture Checks:**
   - Missing required font (`fonts/HudRoboto.ttf` removed): failed (`exit 1`) with `UI Canvas preflight failed: ui/TacticalHUD.axleasset: missing required Font dependency 'fonts/HudRoboto.ttf' (node UID 6)`.
   - `optional: true` font removed: emitted deduplicated `SceneUISystem` warning diagnostics and cooked cleanly (`exit 0`).
-- **Refreshed Native Editor `--capture-plan` on `f1e14862` (`M18_HUDShowcase.axleproj`, `task-2085`):**
-  - **Strict D3D12 Debug (`--no-fallback --rhi-validation`):** `VISUAL_CONSOLE infos=194 warnings=0 errors=0 okViews=228 failedViews=0`, `0` `[NRI Error]`, `ui_click_node btn_boost` (`consumed=true drained=1`), `ui_nav Down/Activate` on `btn_reset` (`handled=true drained=1`).
-  - **Strict Vulkan Release (`--no-fallback --rhi-validation`):** `VISUAL_CONSOLE infos=194 warnings=10 errors=0 okViews=1093 failedViews=0`, `0` `[NRI Error]`, identical click/nav action verification.
+- **Refreshed Native Editor `--capture-plan` on `cc6cb45e` (`M18_HUDShowcase.axleproj`, `task-2163`):**
+  - **Strict D3D12 Debug (`--no-fallback --rhi-validation`):** `VISUAL_CONSOLE infos=195 warnings=0 errors=0 okViews=257 failedViews=0`, `0` `[NRI Error]`, `ui_click_node btn_boost` (`consumed=true drained=1`), `ui_nav Down/Activate` on `btn_reset` (`handled=true drained=1`).
+  - **Strict Vulkan Release (`--no-fallback --rhi-validation`):** `VISUAL_CONSOLE infos=195 warnings=10 errors=0 okViews=1111 failedViews=0`, `0` `[NRI Error]`, identical click/nav action verification.
 
 ### 4.3. Multi-Backend Parity & Declared OpenGL Compatibility Scope
 
 | Comparison | Resolution | Mean Abs RGB | Max RGB Diff | Changed Pixels | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `runtime_hud_dx12` vs `runtime_hud_vulkan` (`23ae8a6c`) | `1920x1009` | `0.0006` | `12` | `3012 / 1937280` | 3D edge AA + Canvas2D font subpixel parity |
-| `editor_studio_16x9` (D3D12 vs Vulkan, `f1e14862`) | `1920x1009` | `0.0490` | `175` | `3658 / 1937280` | Status FPS/timing readout + subpixel text AA |
-| `designer_16x9` (D3D12 vs Vulkan, `f1e14862`) | `1172x659` | `0.0000` | `0` | `0 / 772348` | Exact pixel match |
-| `designer_21x9` (D3D12 vs Vulkan, `f1e14862`) | `1172x494` | `0.0000` | `0` | `0 / 578968` | Exact pixel match |
-| `designer_9x16` (D3D12 vs Vulkan, `f1e14862`) | `460x819` | `0.0002` | `1` | `112 / 376740` | Portrait responsive sub-LSB parity |
-| `play_hud_boosted` (D3D12 vs Vulkan, `f1e14862`) | `1103x610` | `0.0005` | `8` | `955 / 672830` | Play viewport parity |
-| `play_hud_before` vs `play_hud_boosted` (`f1e14862`) | `1103x610` | `0.9151` | `255` | `8410 / 672830` | Visible `BOOST [1]` + shield/thrust bar/gauge update |
-| `play_hud_boosted` vs `play_hud_after` (`f1e14862`) | `1103x610` | `1.0676` | `255` | `13619 / 672830` | Visible `STANDBY_RESET` update via keyboard activation |
+| `editor_studio_16x9` (D3D12 vs Vulkan, `cc6cb45e`) | `2560x1369` | `0.0296` | `175` | `3759 / 3504640` | Status FPS/timing readout + subpixel text AA |
+| `editor_scene_16x9` (D3D12 vs Vulkan, `cc6cb45e`) | `2560x1369` | `0.6647` | `209` | `35507 / 3504640` | Scene header bar above unobstructed 3D + HUD viewport |
+| `designer_16x9` (D3D12 vs Vulkan, `cc6cb45e`) | `1812x1019` | `0.0000` | `0` | `0 / 1846428` | Exact pixel match |
+| `designer_21x9` (D3D12 vs Vulkan, `cc6cb45e`) | `1812x764` | `0.0000` | `0` | `0 / 1384368` | Exact pixel match |
+| `designer_9x16` (D3D12 vs Vulkan, `cc6cb45e`) | `663x1179` | `0.0000` | `0` | `0 / 781677` | Exact pixel match |
+| `play_hud_boosted` (D3D12 vs Vulkan, `cc6cb45e`) | `1472x836` | `0.0006` | `18` | `1954 / 1230592` | Play viewport parity |
+| `play_hud_before` vs `play_hud_boosted` (`cc6cb45e`) | `1472x836` | `0.9182` | `255` | `15121 / 1230592` | Visible `BOOST [1]` + shield/thrust bar/gauge update |
+| `play_hud_boosted` vs `play_hud_after` (`cc6cb45e`) | `1472x836` | `1.0629` | `255` | `24479 / 1230592` | Visible `STANDBY_RESET` update via keyboard activation |
 | `runtime_hud_dx12` vs `runtime_hud_gl` (`23ae8a6c`) | `1920x1009` | `10.6994` | `89` | `1911213 / 1937280` | **Declared OpenGL scope:** GL fallback renders Canvas2D overlay + interactive actions accurately; underlying 3D skybox/tonemapping output differs from strict D3D12/Vulkan PBR. |
 
 ---
 
 ## 5. Archived Visual Captures (`docs/reviews/assets/m18/`)
 
-| Studio / Designer (`16:9`, `21:9`, `9:16`) | Editor Play Sequence (`Before -> Boosted -> Reset`) | Detached Runtime Backends (`DX12`, `Vulkan`, `GL`) |
+| Studio / Scene / Designer (`16:9`, `21:9`, `9:16`) | Editor Play Sequence (`Before -> Boosted -> Reset`) | Detached Runtime Backends (`DX12`, `Vulkan`, `GL`) |
 | --- | --- | --- |
 | [editor_studio_16x9.png](assets/m18/editor_studio_16x9.png) | [play_hud_before.png](assets/m18/play_hud_before.png) | [runtime_hud_dx12.png](assets/m18/runtime_hud_dx12.png) |
-| [designer_16x9.png](assets/m18/designer_16x9.png) | [play_hud_boosted.png](assets/m18/play_hud_boosted.png) | [runtime_hud_vulkan.png](assets/m18/runtime_hud_vulkan.png) |
-| [designer_21x9.png](assets/m18/designer_21x9.png) | [play_hud_after.png](assets/m18/play_hud_after.png) | [runtime_hud_gl.png](assets/m18/runtime_hud_gl.png) |
+| [editor_scene_16x9.png](assets/m18/editor_scene_16x9.png) | [play_hud_boosted.png](assets/m18/play_hud_boosted.png) | [runtime_hud_vulkan.png](assets/m18/runtime_hud_vulkan.png) |
+| [designer_16x9.png](assets/m18/designer_16x9.png) | [play_hud_after.png](assets/m18/play_hud_after.png) | [runtime_hud_gl.png](assets/m18/runtime_hud_gl.png) |
+| [designer_21x9.png](assets/m18/designer_21x9.png) | — | — |
 | [designer_9x16.png](assets/m18/designer_9x16.png) | — | — |
 
 ---
 
 ## 6. Open Gate & Next Step
 
-- **`M18-C3` (Consolidated Independent Codex Closure):** Source edits by Gemini are frozen at `f1e14862`. Independent Codex review, any Codex-directed repairs/separate-context rechecks, and final closure sign-off under `docs/reviews/` remain **OPEN**.
+- **`M18-C3` (Consolidated Independent Codex Closure):** Source edits by Gemini are frozen at `cc6cb45e`. Independent Codex review, any Codex-directed repairs/separate-context rechecks, and final closure sign-off under `docs/reviews/` remain **OPEN**.
