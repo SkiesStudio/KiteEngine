@@ -3061,6 +3061,22 @@ namespace Axle {
             ImGui::DragInt("Sort Order", &uic.SortOrder, 1, -100, 100);
             ImGui::Checkbox("Visible", &uic.Visible);
 
+            char rtBuf[128]{};
+            std::strncpy(rtBuf, uic.RenderTargetId.c_str(), sizeof(rtBuf) - 1);
+            if (ImGui::InputText("Render Target ID", rtBuf, sizeof(rtBuf))) {
+                uic.RenderTargetId = rtBuf;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Leave empty for main viewport overlay, or set e.g. 'rt://minimap' for offscreen RTT output.");
+            }
+
+            if (m_OnOpenUICanvasDesignerCallback && !uic.AssetPath.empty()) {
+                if (EditorWidgets::AccentButton(AXLE_ICON_PALETTE " Open in Canvas Designer",
+                                                EditorTheme::CatUI, ImVec2(ImGui::GetContentRegionAvail().x, 26.0f))) {
+                    m_OnOpenUICanvasDesignerCallback(uic.AssetPath);
+                }
+            }
+
             ImGui::Spacing();
             ImGui::Separator();
 

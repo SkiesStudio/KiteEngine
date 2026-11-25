@@ -61,9 +61,6 @@ namespace Axle {
         Entity GetSelectedEntity() const { return m_SelectedEntity; }
         void SetSelectedEntity(Entity entity);
 
-        UINode* GetSelectedUINode() const { return m_SelectedUINode; }
-        void SetSelectedUINode(UINode* node) { m_SelectedUINode = node; }
-
         void SetSelectedAsset(const std::filesystem::path& assetPath);
         const std::filesystem::path& GetSelectedAsset() const { return m_SelectedAsset; }
         void ClearSelectedAsset();
@@ -103,14 +100,11 @@ namespace Axle {
         void DrawAddComponentPopup(Entity entity);
         void DrawAssetProperties(const std::filesystem::path& path);
         void DrawMaterialAssetProperties(const std::filesystem::path& path);
-        void DrawUINodeTree(UINode* node, UICanvasComponent& uic);
-        void DrawUINodeProperties(UINode* node, UICanvasComponent& uic);
 
     private:
         Scene* m_Scene = nullptr;
         PhysicsScene* m_PhysicsScene = nullptr;
         Entity m_SelectedEntity{};
-        UINode* m_SelectedUINode = nullptr;
         std::filesystem::path m_SelectedAsset;
         InspectorMode m_InspectorMode = InspectorMode::Entity;
         AssetPreviewPanel* m_AssetPreviewPanel = nullptr;

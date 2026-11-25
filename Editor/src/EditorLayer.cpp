@@ -149,6 +149,10 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     m_ContentBrowserPanel.SetImGuiLayer(imguiLayer);
     m_UICanvasDesignerPanel.SetImGuiLayer(imguiLayer);
+    m_UICanvasDesignerPanel.SetOnSavedCallback([this](const std::filesystem::path& savedPath,
+                                                      const std::shared_ptr<const Axle::UIDocumentDef>& def) {
+        SyncSavedCanvasToEditorScene(savedPath, def);
+    });
     m_EditorCanvas.Init();
 
     m_ContentBrowserPanel.SetOpenUICanvasCallback([this](const std::filesystem::path& path) {
@@ -1307,12 +1311,14 @@ void EditorLayer::Set2DViewMode(bool enabled) {
     if (!m_CameraController) return;
     m_CameraController->Set2DMode(enabled);
 
-    // Synchronize 2D UI grid snapping settings
-    auto& gizmoSettings = Axle::RectTransformGizmo::Get().GetSettings();
-    gizmoSettings.SnapToGrid = m_UI2DSnapEnabled;
-    gizmoSettings.SnapIsPercentage = m_UI2DSnapIsPercentage;
-    gizmoSettings.SnapIncrement = m_UI2DSnapPixel;
-    gizmoSettings.SnapPercent = m_UI2DSnapPercent;
+    // Synchronize 2D UI grid snapping settings onto instanced viewport & studio gizmos
+    for (auto* gizmo : { &m_Viewport2DGizmo, &m_UICanvasDesignerPanel.GetGizmo() }) {
+        auto& gizmoSettings = gizmo->GetSettings();
+        gizmoSettings.SnapToGrid = m_UI2DSnapEnabled;
+        gizmoSettings.SnapIsPercentage = m_UI2DSnapIsPercentage;
+        gizmoSettings.SnapIncrement = m_UI2DSnapPixel;
+        gizmoSettings.SnapPercent = m_UI2DSnapPercent;
+    }
 
     if (enabled) {
         AXLE_INFO("[Editor] Viewport 2D UI Edit Mode enabled (orthogonal projection locked facing canvas plane)");
@@ -1912,10 +1918,9 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
             if ((!comp->Document || !comp->Document->GetRootNode()) && !comp->AssetPath.empty()) {
                 if (!comp->Document) comp->Document = std::make_shared<Axle::UIDocument>();
                 const auto targetPath = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(comp->AssetPath));
-                m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
                 comp->Document->LoadFromFile(Axle::PathToUtf8(targetPath));
             } else if (comp->Document && !comp->AssetPath.empty() && comp->Document->CheckAndHotReload()) {
-                m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
+                // Reloaded transitional preview document cleanly without side-channel UI node selection.
             }
         }
 
@@ -1939,8 +1944,17 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
                 }
             }
 
+            Axle::UICanvasMappingDesc mapDesc;
+            if (const auto* rootCanvas = dynamic_cast<const Axle::UICanvasNode*>(comp->Document->GetRootNode())) {
+                mapDesc.ReferenceResolution = rootCanvas->ReferenceResolution;
+                mapDesc.ScaleMode = rootCanvas->ScaleMode;
+                mapDesc.MatchWidthOrHeight = rootCanvas->MatchWidthOrHeight;
+            }
+            mapDesc.ViewportSize = targetSize;
+            mapDesc.DPIScale = 1.0f;
+            const auto sceneMapping = Axle::UICanvasMapping::Build(mapDesc);
             comp->Document->EvaluateBindings(scopedCtx);
-            comp->Document->UpdateLayout(targetSize);
+            comp->Document->UpdateLayout(sceneMapping);
             m_EditorCanvas.SetDPIScale(comp->Document->GetComputedDPIScale());
             comp->Document->Render(m_EditorCanvas);
             anyRendered = true;
@@ -3345,38 +3359,61 @@ void EditorLayer::OnImGuiRender() {
             }
         }
 
-        // Drop Stock UI Widget into Viewport Canvas (Phase 34 Step 7.4)
+        // Drop Stock UI Widget into Viewport Canvas -> open/route into Studio Session (M18-B1)
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(Axle::UIPalettePanel::DRAG_DROP_PAYLOAD_ID)) {
             const char* widgetTypeName = static_cast<const char*>(payload->Data);
             if (widgetTypeName && m_Scene) {
                 Axle::Entity canvasEntity = Axle::UIPalettePanel::GetOrCreateCanvasEntity(m_Scene.get());
                 if (canvasEntity && canvasEntity.HasComponent<Axle::UICanvasComponent>()) {
                     auto& canvasComp = canvasEntity.GetComponent<Axle::UICanvasComponent>();
-                    if (canvasComp.Document) {
-                        glm::vec2 canvasRes(1920.0f, 1080.0f);
-                        if (auto* rootCanvas = dynamic_cast<Axle::UICanvasNode*>(canvasComp.Document->GetRootNode())) {
-                            canvasRes = rootCanvas->ReferenceResolution;
+                    glm::vec2 refRes(1920.0f, 1080.0f);
+                    Axle::UICanvasScaleMode scaleMode = Axle::UICanvasScaleMode::ScaleWithScreenSize;
+                    float matchWH = 0.5f;
+                    if (canvasComp.Definition) {
+                        if (const auto* rootDef = canvasComp.Definition->FindNode(canvasComp.Definition->RootUID)) {
+                            refRes = rootDef->ReferenceResolution;
+                            scaleMode = rootDef->ScaleMode;
+                            matchWH = rootDef->MatchWidthOrHeight;
                         }
-
-                        ImVec2 mousePos = ImGui::GetMousePos();
-                        glm::vec2 canvasPos = Axle::UIPalettePanel::ScreenToCanvas(
-                            glm::vec2(mousePos.x, mousePos.y),
-                            glm::vec2(viewportMin.x, viewportMin.y),
-                            glm::vec2(viewportBounds.x, viewportBounds.y),
-                            canvasRes
-                        );
-
-                        Axle::UINode* spawnedNode = Axle::UIPalettePanel::SpawnWidgetByName(
-                            canvasComp.Document.get(),
-                            widgetTypeName,
-                            canvasComp.Document->GetRootNode(),
-                            canvasPos
-                        );
-                        if (spawnedNode) {
-                            m_SceneHierarchyPanel.SetSelectedEntity(canvasEntity);
-                            AXLE_INFO("Dropped UI Widget '{0}' into Viewport Canvas at ({1:.1f}, {2:.1f})",
-                                widgetTypeName, canvasPos.x, canvasPos.y);
+                    } else if (canvasComp.Document && canvasComp.Document->GetRootNode()) {
+                        if (const auto* rootCanvas = dynamic_cast<const Axle::UICanvasNode*>(canvasComp.Document->GetRootNode())) {
+                            refRes = rootCanvas->ReferenceResolution;
                         }
+                    }
+
+                    const Axle::UICanvasMapping sceneMap = Axle::UICanvasMapping::Build({
+                        .ReferenceResolution = refRes,
+                        .ScaleMode = scaleMode,
+                        .MatchWidthOrHeight = matchWH,
+                        .ViewportOrigin = { viewportMin.x, viewportMin.y },
+                        .ViewportSize = { viewportBounds.x, viewportBounds.y },
+                        .DPIScale = 1.0f
+                    });
+                    const ImVec2 mousePos = ImGui::GetMousePos();
+                    const glm::vec2 canvasPos = sceneMap.ViewportToLogical({ mousePos.x, mousePos.y });
+
+                    if (!canvasComp.AssetPath.empty()) {
+                        const auto resolvedPath = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(canvasComp.AssetPath));
+                        if (m_UICanvasDesignerPanel.GetCurrentPath().lexically_normal() != resolvedPath.lexically_normal()) {
+                            m_UICanvasDesignerPanel.OpenDocument(resolvedPath);
+                        }
+                    }
+
+                    auto& studioSession = m_UICanvasDesignerPanel.GetSession();
+                    const Axle::UINodeUID rootUID = studioSession.Document().RootUID;
+                    const Axle::UINodeUID spawnedUID = Axle::UIPalettePanel::SpawnWidgetByNameInSession(
+                        studioSession,
+                        widgetTypeName,
+                        rootUID,
+                        canvasPos,
+                        { 0.0f, 0.0f, sceneMap.LogicalSize.x, sceneMap.LogicalSize.y }
+                    );
+                    if (spawnedUID != Axle::kInvalidNodeUID) {
+                        m_UICanvasDesignerPanel.SelectNode(spawnedUID);
+                        m_UICanvasDesignerPanel.SetOpen(true);
+                        m_SceneHierarchyPanel.SetSelectedEntity(canvasEntity);
+                        AXLE_INFO("Routed UI Widget '{0}' into Canvas Studio at ({1:.1f}, {2:.1f})",
+                            widgetTypeName, canvasPos.x, canvasPos.y);
                     }
                 }
             }
@@ -3575,44 +3612,25 @@ void EditorLayer::OnImGuiRender() {
             }
 
 
-            // 4. Interactive 2D Canvas Gizmo Handles (Phase 34 Step 7 - RectTransformGizmo)
+            // 4. Passive 2D Canvas Bounds Outline in Scene Viewport (M18-B1)
             if (selectedEntity.HasComponent<Axle::UICanvasComponent>()) {
-                auto& uic = selectedEntity.GetComponent<Axle::UICanvasComponent>();
-                if (uic.Document && uic.Document->GetRootNode()) {
-                    auto* rootCanvas = dynamic_cast<Axle::UICanvasNode*>(uic.Document->GetRootNode());
-                    Axle::UIRect parentRect{
-                        0.0f, 0.0f,
-                        rootCanvas ? rootCanvas->ReferenceResolution.x : 1920.0f,
-                        rootCanvas ? rootCanvas->ReferenceResolution.y : 1080.0f
-                    };
-
-                    Axle::UINode* selectedUINode = m_SceneHierarchyPanel.GetSelectedUINode();
-                    Axle::RectTransform* targetTransform = nullptr;
-                    if (selectedUINode) {
-                        targetTransform = &selectedUINode->Transform;
-                        if (selectedUINode->Parent) {
-                            parentRect = selectedUINode->Parent->ComputedRect;
-                        }
-                    } else {
-                        targetTransform = &uic.Document->GetRootNode()->Transform;
+                const auto& uic = selectedEntity.GetComponent<Axle::UICanvasComponent>();
+                Axle::UICanvasMappingDesc mapDesc;
+                if (uic.Definition) {
+                    if (const auto* rootDef = uic.Definition->FindNode(uic.Definition->RootUID)) {
+                        mapDesc.ReferenceResolution = rootDef->ReferenceResolution;
+                        mapDesc.ScaleMode = rootDef->ScaleMode;
+                        mapDesc.MatchWidthOrHeight = rootDef->MatchWidthOrHeight;
                     }
-
-                    if (targetTransform) {
-                        bool uiModified = false;
-                        Axle::RectTransformGizmo::Get().DrawGizmo(
-                            parentRect,
-                            *targetTransform,
-                            glm::vec2(viewportMin.x, viewportMin.y),
-                            glm::vec2(viewportBounds.x, viewportBounds.y),
-                            m_ViewportHovered,
-                            &uiModified
-                        );
-                        if (uiModified) {
-                            uic.Document->UpdateLayout(glm::vec2(parentRect.Width, parentRect.Height));
-                            uic.Document->SetDirty(true);
-                        }
+                } else if (uic.Document && uic.Document->GetRootNode()) {
+                    if (const auto* rootCanvas = dynamic_cast<const Axle::UICanvasNode*>(uic.Document->GetRootNode())) {
+                        mapDesc.ReferenceResolution = rootCanvas->ReferenceResolution;
                     }
                 }
+                mapDesc.ViewportOrigin = { viewportMin.x, viewportMin.y };
+                mapDesc.ViewportSize = { viewportBounds.x, viewportBounds.y };
+                mapDesc.DPIScale = 1.0f;
+                m_Viewport2DGizmo.DrawCanvasBoundsOutline(Axle::UICanvasMapping::Build(mapDesc));
             }
         }
     }
@@ -3620,7 +3638,7 @@ void EditorLayer::OnImGuiRender() {
     // 5. Viewport Mouse Picking (Click on 3D meshes to select entity; suppressed during Alt+LMB Orbit)
     const bool altOrbitHeld = Axle::Input::IsKeyPressed(Axle::KeyCode::LeftAlt) || Axle::Input::IsKeyPressed(Axle::KeyCode::RightAlt);
     if (m_ViewportHovered && !m_PlayUIConsumedMouse && !altOrbitHeld && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        bool over2DGizmo = Axle::RectTransformGizmo::Get().IsOver() || Axle::RectTransformGizmo::Get().IsUsing();
+        bool over2DGizmo = m_Viewport2DGizmo.IsOver() || m_Viewport2DGizmo.IsUsing();
         AXLE_INFO("[PICK] Left click detected in Viewport. Hovered=true, IsOverGizmo={}, IsUsingGizmo={}, Over2DGizmo={}, RMBPressed={}",
             ImGuizmo::IsOver(), ImGuizmo::IsUsing(), over2DGizmo, Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight));
         if (!ImGuizmo::IsOver() && !ImGuizmo::IsUsing() && !over2DGizmo && !Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight)) {
@@ -6060,5 +6078,42 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
 
     if (pendingCloseTabID != 0) {
         RequestCloseWorkspaceTab(pendingCloseTabID);
+    }
+}
+
+void EditorLayer::SyncSavedCanvasToEditorScene(const std::filesystem::path& savedPath,
+                                               const std::shared_ptr<const Axle::UIDocumentDef>& def) {
+    if (!m_EditorScene || !def) return;
+    std::error_code ec;
+    const auto canonicalSaved = std::filesystem::weakly_canonical(savedPath, ec);
+    const std::string normalizedSaved = (ec ? savedPath : canonicalSaved).lexically_normal().generic_string();
+
+    auto view = m_EditorScene->GetRegistry().view<Axle::UICanvasComponent>();
+    for (auto entityId : view) {
+        auto& comp = view.get<Axle::UICanvasComponent>(entityId);
+        bool matches = false;
+        if (def->FileIdentityUUID != 0 && static_cast<uint64_t>(comp.AssetHandle) == def->FileIdentityUUID) {
+            matches = true;
+        } else if (!comp.AssetPath.empty()) {
+            const auto resolved = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(comp.AssetPath));
+            std::error_code rec;
+            const auto canonComp = std::filesystem::weakly_canonical(resolved, rec);
+            const std::string normalizedComp = (rec ? resolved : canonComp).lexically_normal().generic_string();
+            if (normalizedComp == normalizedSaved) {
+                matches = true;
+            }
+        }
+        if (!matches) continue;
+
+        comp.Definition = def;
+        comp.Instance = std::make_shared<Axle::UIInstance>(def);
+        comp.Document = Axle::UIDocument::FromDefinition(def);
+        if (comp.Document) {
+            comp.Document->SetFilePath(Axle::PathToUtf8(savedPath));
+            comp.Document->SetDirty(false);
+        }
+        if (def->FileIdentityUUID != 0) {
+            comp.AssetHandle = Axle::UUID(def->FileIdentityUUID);
+        }
     }
 }

@@ -309,7 +309,10 @@ private:
     Axle::DebugPanel m_DebugPanel;
     Axle::UIPalettePanel m_UIPalettePanel;
     Axle::UICanvasDesignerPanel m_UICanvasDesignerPanel;
+    Axle::RectTransformGizmo m_Viewport2DGizmo;
     Axle::HLSLStudioPanel m_HLSLStudioPanel;
+
+    void SyncSavedCanvasToEditorScene(const std::filesystem::path& savedPath, const std::shared_ptr<const Axle::UIDocumentDef>& def);
 public:
     enum class WorkspaceTabKind : uint8_t {
         Scene = 0,

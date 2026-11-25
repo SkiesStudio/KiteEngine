@@ -1827,7 +1827,16 @@ bool RunTest_Step93_Phase34_Step7_RectTransformGizmo() {
     UIRect parent1080p{ 0.0f, 0.0f, 1920.0f, 1080.0f };
     glm::vec2 vpPos{ 0.0f, 0.0f };
     glm::vec2 vpSize{ 1920.0f, 1080.0f };
-    auto& gizmo = RectTransformGizmo::Get();
+    RectTransformGizmo gizmo;
+    auto buildMap = [&](const glm::vec2& size) {
+        return UICanvasMapping::Build(UICanvasMappingDesc{
+            .ReferenceResolution = { parent1080p.Width, parent1080p.Height },
+            .ScaleMode = UICanvasScaleMode::LetterboxFit,
+            .ViewportOrigin = vpPos,
+            .ViewportSize = size,
+            .DPIScale = 1.0f
+        });
+    };
 
     // [93.1] Testing Canvas-to-Viewport Coordinate Mapping & Letterboxing
     std::cout << "[93.1] Testing Canvas-to-Viewport Coordinate Mapping..." << std::endl;
@@ -1840,14 +1849,14 @@ bool RunTest_Step93_Phase34_Step7_RectTransformGizmo() {
         rt.SizeDelta = { 200.0f, 100.0f };
         rt.AnchoredPosition = { 200.0f, 150.0f }; // Rect: (100, 100) to (300, 200), Pivot: (200, 150)
 
-        Gizmo2DHandle h = gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(100.0f, 100.0f));
+        Gizmo2DHandle h = gizmo.HitTest(buildMap(vpSize), parent1080p, rt, glm::vec2(100.0f, 100.0f));
         assert(h == Gizmo2DHandle::Corner_TL);
 
         // Scaled Viewport (720p: 1280x720)
         glm::vec2 vpSize720{ 1280.0f, 720.0f };
         float scale = 1280.0f / 1920.0f; // 0.666667
         glm::vec2 expectedScreenPos = glm::vec2(100.0f, 100.0f) * scale;
-        h = gizmo.HitTest(parent1080p, rt, vpPos, vpSize720, expectedScreenPos);
+        h = gizmo.HitTest(buildMap(vpSize720), parent1080p, rt, expectedScreenPos);
         assert(h == Gizmo2DHandle::Corner_TL);
 
         std::cout << "  -> 1:1 and scaled 720p viewport canvas mapping: PASS" << std::endl;
@@ -1862,25 +1871,26 @@ bool RunTest_Step93_Phase34_Step7_RectTransformGizmo() {
         rt.Pivot = { 0.5f, 0.5f };
         rt.SizeDelta = { 400.0f, 200.0f };
         rt.AnchoredPosition = { 0.0f, 0.0f };
+        const UICanvasMapping map1080 = buildMap(vpSize);
 
         // Center element: rect is (760, 440) to (1160, 640)
         // 4 Corners:
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(760.0f, 440.0f)) == Gizmo2DHandle::Corner_TL);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(1160.0f, 440.0f)) == Gizmo2DHandle::Corner_TR);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(1160.0f, 640.0f)) == Gizmo2DHandle::Corner_BR);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(760.0f, 640.0f)) == Gizmo2DHandle::Corner_BL);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(760.0f, 440.0f)) == Gizmo2DHandle::Corner_TL);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(1160.0f, 440.0f)) == Gizmo2DHandle::Corner_TR);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(1160.0f, 640.0f)) == Gizmo2DHandle::Corner_BR);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(760.0f, 640.0f)) == Gizmo2DHandle::Corner_BL);
 
         // 4 Edges:
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(960.0f, 440.0f)) == Gizmo2DHandle::Edge_T);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(1160.0f, 540.0f)) == Gizmo2DHandle::Edge_R);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(960.0f, 640.0f)) == Gizmo2DHandle::Edge_B);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(760.0f, 540.0f)) == Gizmo2DHandle::Edge_L);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(960.0f, 440.0f)) == Gizmo2DHandle::Edge_T);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(1160.0f, 540.0f)) == Gizmo2DHandle::Edge_R);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(960.0f, 640.0f)) == Gizmo2DHandle::Edge_B);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(760.0f, 540.0f)) == Gizmo2DHandle::Edge_L);
 
         // Body interior:
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(850.0f, 500.0f)) == Gizmo2DHandle::Body);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(850.0f, 500.0f)) == Gizmo2DHandle::Body);
 
         // Outside:
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(200.0f, 200.0f)) == Gizmo2DHandle::None);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(200.0f, 200.0f)) == Gizmo2DHandle::None);
 
         std::cout << "  -> 4 Corners (TL, TR, BR, BL) hit-tested: PASS" << std::endl;
         std::cout << "  -> 4 Midpoints (T, R, B, L) hit-tested: PASS" << std::endl;
@@ -1899,7 +1909,7 @@ bool RunTest_Step93_Phase34_Step7_RectTransformGizmo() {
 
         UIRect rInitial = rt.ComputeRect(parent1080p);
         glm::vec2 pivotScreen = rt.GetPivotScreenPos(parent1080p);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, pivotScreen) == Gizmo2DHandle::Pivot);
+        assert(gizmo.HitTest(buildMap(vpSize), parent1080p, rt, pivotScreen) == Gizmo2DHandle::Pivot);
 
         // Simulate dragging pivot to (0.8, 0.2)
         rt.Pivot = { 0.8f, 0.2f };
@@ -1925,14 +1935,14 @@ bool RunTest_Step93_Phase34_Step7_RectTransformGizmo() {
         rt.Pivot = { 0.5f, 0.5f };
         rt.SizeDelta = { -40.0f, -40.0f };
         rt.AnchoredPosition = { 0.0f, 0.0f };
+        const UICanvasMapping map1080 = buildMap(vpSize);
 
-        // Anchor screen positions at 1920x1080:
         // aMin = (0.2 * 1920, 0.2 * 1080) = (384, 216)
         // aMax = (0.8 * 1920, 0.8 * 1080) = (1536, 864)
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(384.0f, 216.0f)) == Gizmo2DHandle::Anchor_TL);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(1536.0f, 216.0f)) == Gizmo2DHandle::Anchor_TR);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(1536.0f, 864.0f)) == Gizmo2DHandle::Anchor_BR);
-        assert(gizmo.HitTest(parent1080p, rt, vpPos, vpSize, glm::vec2(384.0f, 864.0f)) == Gizmo2DHandle::Anchor_BL);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(384.0f, 216.0f)) == Gizmo2DHandle::Anchor_TL);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(1536.0f, 216.0f)) == Gizmo2DHandle::Anchor_TR);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(1536.0f, 864.0f)) == Gizmo2DHandle::Anchor_BR);
+        assert(gizmo.HitTest(map1080, parent1080p, rt, glm::vec2(384.0f, 864.0f)) == Gizmo2DHandle::Anchor_BL);
 
         // Simulate Anchor Boundary Splitting (drag Anchor_TL inwards)
         UIRect rInitial = rt.ComputeRect(parent1080p);
@@ -2093,7 +2103,7 @@ bool RunTest_Step94_Phase34_Step7_Viewport2DModeAndGridSnapping() {
     // [94.3] Testing Customizable 2D UI Grid Snapping (Pixel Increments)
     std::cout << "\n[94.3] Testing Customizable 2D UI Grid Snapping (Pixel Increments)..." << std::endl;
     {
-        auto& gizmo = RectTransformGizmo::Get();
+        RectTransformGizmo gizmo;
         auto& settings = gizmo.GetSettings();
         settings.SnapToGrid = true;
         settings.SnapIsPercentage = false;
@@ -2131,7 +2141,7 @@ bool RunTest_Step94_Phase34_Step7_Viewport2DModeAndGridSnapping() {
     // [94.4] Testing Customizable 2D UI Grid Snapping (Percentage Increments)
     std::cout << "\n[94.4] Testing Customizable 2D UI Grid Snapping (Percentage Increments)..." << std::endl;
     {
-        auto& gizmo = RectTransformGizmo::Get();
+        RectTransformGizmo gizmo;
         auto& settings = gizmo.GetSettings();
         settings.SnapToGrid = true;
         settings.SnapIsPercentage = true;
@@ -2193,11 +2203,11 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
     std::cout << "[95.1] Verifying Stock UI Widget Descriptors..." << std::endl;
     {
         const auto& widgets = UIPalettePanel::GetStockWidgets();
-        assert(widgets.size() == 7);
+        assert(widgets.size() == 10);
 
-        // Verify all 7 primitives exist with non-empty descriptors
-        bool hasCanvas = false, hasPanel = false, hasText = false;
-        bool hasImage = false, hasButton = false, hasProgressBar = false, hasRadialGauge = false;
+        // Verify all 10 primitives exist with non-empty descriptors
+        bool hasCanvas = false, hasPanel = false, hasRow = false, hasColumn = false, hasScrollView = false;
+        bool hasText = false, hasImage = false, hasButton = false, hasProgressBar = false, hasRadialGauge = false;
 
         for (const auto& w : widgets) {
             assert(!w.Name.empty());
@@ -2215,6 +2225,15 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
                 assert(w.Name == "Panel");
                 assert(w.Category == "Containers");
                 assert(w.DefaultSize == glm::vec2(300.0f, 200.0f));
+            } else if (w.Type == UIWidgetType::Row) {
+                hasRow = true;
+                assert(w.Name == "Row" && w.Category == "Containers");
+            } else if (w.Type == UIWidgetType::Column) {
+                hasColumn = true;
+                assert(w.Name == "Column" && w.Category == "Containers");
+            } else if (w.Type == UIWidgetType::ScrollView) {
+                hasScrollView = true;
+                assert(w.Name == "ScrollView" && w.Category == "Containers");
             } else if (w.Type == UIWidgetType::Text) {
                 hasText = true;
                 assert(w.Name == "Text");
@@ -2243,7 +2262,8 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
             }
         }
 
-        assert(hasCanvas && hasPanel && hasText && hasImage && hasButton && hasProgressBar && hasRadialGauge);
+        assert(hasCanvas && hasPanel && hasRow && hasColumn && hasScrollView &&
+               hasText && hasImage && hasButton && hasProgressBar && hasRadialGauge);
         assert(std::string_view(UIPalettePanel::DRAG_DROP_PAYLOAD_ID) == "AXLE_UI_WIDGET_TYPE");
         std::cout << "  -> Stock UI widget catalog validation (7 primitives, categories, default sizes): PASS" << std::endl;
     }

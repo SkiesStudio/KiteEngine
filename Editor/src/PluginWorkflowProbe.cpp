@@ -84,24 +84,28 @@ void EditorLayer::VerifyPluginWorkflow() {
     saveAction = [&] { if (m_DocumentGuard.Check("probe-save", "Probe saving new UI documents", saveAction)) proceeded = true; };
     saveAction(); Require(m_DocumentGuard.Resolve(DocumentGuard::Choice::Save) && proceeded, "Save All failed for a new pathless UI Canvas");
     Require(std::filesystem::exists(firstPath) && std::filesystem::exists(secondPath), "Save All did not persist both UI documents");
-    m_SceneHierarchyPanel.SetSelectedUINode(firstCanvas.Document->GetRootNode());
+    m_UICanvasDesignerPanel.OpenDocument(firstPath);
+    const auto reloadTargetUID = m_UICanvasDesignerPanel.CreateNode(UINodeType::Text, m_UICanvasDesignerPanel.Document().RootUID, "ephemeral_txt");
+    m_UICanvasDesignerPanel.SelectNode(reloadTargetUID);
+    Require(m_UICanvasDesignerPanel.PrimarySelectedUID() == reloadTargetUID, "Designer failed to select created UINodeUID");
     Require(FileSystem::WriteIdentifiedTextFile(firstPath,"Canvas { Text { text: \"Reloaded source\" } }"), "Could not update UI source");
     std::filesystem::last_write_time(firstPath,std::filesystem::last_write_time(firstPath)+std::chrono::seconds(2));
-    Require(Application::Get().Run(2) && !m_SceneHierarchyPanel.GetSelectedUINode(), "UI hot reload retained a dangling selected node");
+    Require(Application::Get().Run(2) && m_UICanvasDesignerPanel.ReloadDocument() &&
+            m_UICanvasDesignerPanel.Document().FindNode(reloadTargetUID) == nullptr,
+            "UI reload retained a stale node UID selection");
     const auto beforeConflict = FileSystem::ReadTextFile(firstPath);
     secondCanvas.Document->SetFilePath(PathToUtf8(firstPath)); firstCanvas.Document->SetDirty(); secondCanvas.Document->SetDirty();
     Require(!SaveScene() && FileSystem::ReadTextFile(firstPath) == beforeConflict, "Direct scene Save overwrote conflicting UI buffers");
     firstCanvas.Document->SetDirty(false); secondCanvas.Document->SetDirty(false);
-    // A selected node in an unsaved canvas must be released before its arena.
+    // An unsaved canvas must restore cleanly on discard.
     auto pathless = edit->CreateEntity("Pathless selected UI"); auto& newCanvas = pathless.AddComponent<UICanvasComponent>();
     newCanvas.Document = std::make_shared<UIDocument>();
     Require(UIParser::ParseSource("Canvas { Text { text: \"discard\" } }", *newCanvas.Document, &error), "Could not create discard fixture");
     m_SceneSavedData = SerializeEditorScene(); newCanvas.Document->SetDirty();
-    m_SceneHierarchyPanel.SetSelectedUINode(newCanvas.Document->GetRootNode());
     std::function<void()> discardAction;
     discardAction = [&] { m_DocumentGuard.Check("probe-discard", "Probe pathless UI discard", discardAction); };
     discardAction(); Require(m_DocumentGuard.Resolve(DocumentGuard::Choice::Discard), "Pathless UI discard failed");
-    Require(!m_SceneHierarchyPanel.GetSelectedUINode() && !newCanvas.Document->IsDirty(), "Discard left a dangling selected UI node");
+    Require(!newCanvas.Document->IsDirty(), "Discard left UI canvas dirty");
     edit->DestroyEntity(pathless); edit->DestroyEntity(second); edit->DestroyEntity(canvas);
     m_SceneSavedData = SerializeEditorScene();
     OpenScene(sourceScene);

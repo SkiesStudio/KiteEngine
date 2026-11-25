@@ -370,55 +370,9 @@ namespace Axle {
             ImGui::EndMenu();
         }
 
-        if (ImGui::BeginMenu("UI")) {
-            if (ImGui::MenuItem("Canvas")) {
-                Entity canvasEntity = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                m_SelectedEntity = canvasEntity;
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Panel")) {
-                Entity canvas = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                if (canvas && canvas.HasComponent<UICanvasComponent>()) {
-                    UIPalettePanel::SpawnWidget(canvas.GetComponent<UICanvasComponent>().Document.get(), UIWidgetType::Panel);
-                    m_SelectedEntity = canvas;
-                }
-            }
-            if (ImGui::MenuItem("Text")) {
-                Entity canvas = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                if (canvas && canvas.HasComponent<UICanvasComponent>()) {
-                    UIPalettePanel::SpawnWidget(canvas.GetComponent<UICanvasComponent>().Document.get(), UIWidgetType::Text);
-                    m_SelectedEntity = canvas;
-                }
-            }
-            if (ImGui::MenuItem("Image")) {
-                Entity canvas = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                if (canvas && canvas.HasComponent<UICanvasComponent>()) {
-                    UIPalettePanel::SpawnWidget(canvas.GetComponent<UICanvasComponent>().Document.get(), UIWidgetType::Image);
-                    m_SelectedEntity = canvas;
-                }
-            }
-            if (ImGui::MenuItem("Button")) {
-                Entity canvas = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                if (canvas && canvas.HasComponent<UICanvasComponent>()) {
-                    UIPalettePanel::SpawnWidget(canvas.GetComponent<UICanvasComponent>().Document.get(), UIWidgetType::Button);
-                    m_SelectedEntity = canvas;
-                }
-            }
-            if (ImGui::MenuItem("ProgressBar")) {
-                Entity canvas = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                if (canvas && canvas.HasComponent<UICanvasComponent>()) {
-                    UIPalettePanel::SpawnWidget(canvas.GetComponent<UICanvasComponent>().Document.get(), UIWidgetType::ProgressBar);
-                    m_SelectedEntity = canvas;
-                }
-            }
-            if (ImGui::MenuItem("RadialGauge")) {
-                Entity canvas = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                if (canvas && canvas.HasComponent<UICanvasComponent>()) {
-                    UIPalettePanel::SpawnWidget(canvas.GetComponent<UICanvasComponent>().Document.get(), UIWidgetType::RadialGauge);
-                    m_SelectedEntity = canvas;
-                }
-            }
-            ImGui::EndMenu();
+        if (ImGui::MenuItem("Canvas")) {
+            Entity canvasEntity = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
+            m_SelectedEntity = canvasEntity;
         }
 
         if (ImGui::MenuItem("Camera")) {
@@ -535,21 +489,6 @@ namespace Axle {
                             draggedEntity.Unparent();
                             m_SelectedEntity = draggedEntity;
                             AXLE_INFO("Unparented Entity '{0}' to Root via Tree Drag & Drop", draggedEntity.GetName());
-                        }
-                    }
-
-                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(UIPalettePanel::DRAG_DROP_PAYLOAD_ID)) {
-                        const char* widgetTypeName = static_cast<const char*>(payload->Data);
-                        auto canvasEntity = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
-                        if (canvasEntity && canvasEntity.HasComponent<UICanvasComponent>()) {
-                            auto& uic = canvasEntity.GetComponent<UICanvasComponent>();
-                            if (!uic.Document) {
-                                uic.Document = std::make_shared<UIDocument>();
-                                uic.Document->CreateNode<UICanvasNode>(nullptr);
-                            }
-                            UIPalettePanel::SpawnWidgetByName(uic.Document.get(), widgetTypeName);
-                            m_SelectedEntity = canvasEntity;
-                            AXLE_INFO("Spawned UI Widget '{0}' under Root Canvas via Hierarchy Drag & Drop", widgetTypeName);
                         }
                     }
 
@@ -693,19 +632,11 @@ namespace Axle {
                 }
 
                 if (m_InspectorMode == InspectorMode::Entity && hasEntity) {
-                    if (m_SelectedUINode && m_SelectedEntity.HasComponent<UICanvasComponent>()) {
-                        DrawUINodeProperties(m_SelectedUINode, m_SelectedEntity.GetComponent<UICanvasComponent>());
-                    } else {
-                        DrawComponents(m_SelectedEntity);
-                    }
+                    DrawComponents(m_SelectedEntity);
                 } else if (m_InspectorMode == InspectorMode::Asset && hasAsset) {
                     DrawAssetProperties(m_SelectedAsset);
                 } else if (hasEntity) {
-                    if (m_SelectedUINode && m_SelectedEntity.HasComponent<UICanvasComponent>()) {
-                        DrawUINodeProperties(m_SelectedUINode, m_SelectedEntity.GetComponent<UICanvasComponent>());
-                    } else {
-                        DrawComponents(m_SelectedEntity);
-                    }
+                    DrawComponents(m_SelectedEntity);
                 } else if (hasAsset) {
                     DrawAssetProperties(m_SelectedAsset);
                 } else {
@@ -888,7 +819,6 @@ namespace Axle {
 
         if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
             m_SelectedEntity = entity;
-            m_SelectedUINode = nullptr;
             m_SelectedAsset.clear();
         }
 
@@ -950,24 +880,6 @@ namespace Axle {
                         AXLE_INFO("Applied Material '{0}' to Entity '{1}' via Tree Drag & Drop", p.stem().string(), tag);
                     }
                 }
-            }
-
-            // 3. Drop Stock UI Widget onto Entity (Phase 34 Step 7.4)
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(UIPalettePanel::DRAG_DROP_PAYLOAD_ID)) {
-                const char* widgetTypeName = static_cast<const char*>(payload->Data);
-                if (!entity.HasComponent<UICanvasComponent>()) {
-                    auto& uic = entity.AddComponent<UICanvasComponent>();
-                    uic.Document = std::make_shared<UIDocument>();
-                    uic.Document->CreateNode<UICanvasNode>(nullptr);
-                }
-                auto& uic = entity.GetComponent<UICanvasComponent>();
-                if (!uic.Document) {
-                    uic.Document = std::make_shared<UIDocument>();
-                    uic.Document->CreateNode<UICanvasNode>(nullptr);
-                }
-                UIPalettePanel::SpawnWidgetByName(uic.Document.get(), widgetTypeName);
-                m_SelectedEntity = entity;
-                AXLE_INFO("Spawned UI Widget '{0}' under Entity '{1}' via Tree Drag & Drop", widgetTypeName, tag);
             }
             ImGui::EndDragDropTarget();
         }
@@ -1126,148 +1038,6 @@ namespace Axle {
 
         if (entityDeleted) {
             m_EntitiesToDestroy.push_back(entity);
-        }
-    }
-
-    void SceneHierarchyPanel::DrawUINodeTree(UINode* uiNode, UICanvasComponent& uic) {
-        if (!uiNode) return;
-
-        bool isSelected = (m_SelectedUINode == uiNode);
-        bool hasChildren = !uiNode->Children.empty();
-
-        ImGuiTreeNodeFlags flags = (isSelected ? ImGuiTreeNodeFlags_Selected : 0)
-                                 | ImGuiTreeNodeFlags_OpenOnArrow
-                                 | ImGuiTreeNodeFlags_SpanAvailWidth;
-
-        if (!hasChildren) {
-            flags |= ImGuiTreeNodeFlags_Leaf;
-        } else {
-            flags |= ImGuiTreeNodeFlags_DefaultOpen;
-        }
-
-        std::string nodeLabel = uiNode->ID.empty() ? std::string(uiNode->GetTypeName()) : uiNode->ID;
-        ImGui::PushStyleColor(ImGuiCol_Text, isSelected ? ImVec4(0.35f, 0.85f, 1.0f, 1.0f) : ImVec4(0.85f, 0.90f, 0.95f, 1.0f));
-        bool opened = ImGui::TreeNodeEx((void*)uiNode, flags, "  %s [%s]", nodeLabel.c_str(), uiNode->GetTypeName().data());
-        ImGui::PopStyleColor();
-
-        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-            m_SelectedUINode = uiNode;
-            m_SelectedAsset.clear();
-        }
-
-        if (opened) {
-            for (UINode* child : uiNode->Children) {
-                DrawUINodeTree(child, uic);
-            }
-            ImGui::TreePop();
-        }
-    }
-
-    void SceneHierarchyPanel::DrawUINodeProperties(UINode* node, UICanvasComponent& uic) {
-        if (!node) return;
-
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.35f, 0.5f, 1.0f));
-        if (ImGui::Button("<- Back to Canvas Entity", ImVec2(ImGui::GetContentRegionAvail().x, 24.0f))) {
-            m_SelectedUINode = nullptr;
-            ImGui::PopStyleColor();
-            return;
-        }
-        ImGui::PopStyleColor();
-
-        if (m_OnOpenUICanvasDesignerCallback && !uic.AssetPath.empty()) {
-            if (EditorWidgets::AccentButton(AXLE_ICON_PALETTE " Open in UI Canvas Designer",
-                                            EditorTheme::CatUI, ImVec2(ImGui::GetContentRegionAvail().x, 26.0f))) {
-                m_OnOpenUICanvasDesignerCallback(uic.AssetPath);
-            }
-        }
-
-        ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "UI Node: %s [%s]", node->ID.c_str(), node->GetTypeName().data());
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        bool dirty = false;
-
-        char idBuf[128];
-        std::strncpy(idBuf, node->ID.c_str(), sizeof(idBuf) - 1);
-        idBuf[sizeof(idBuf) - 1] = '\0';
-        if (ImGui::InputText("ID", idBuf, sizeof(idBuf))) {
-            node->ID = idBuf;
-            dirty = true;
-        }
-
-        if (ImGui::Checkbox("Visible", &node->Visible)) {
-            dirty = true;
-        }
-
-        if (ImGui::DragFloat2("Anchor Min", glm::value_ptr(node->Transform.AnchorMin), 0.01f, 0.0f, 1.0f)) {
-            dirty = true;
-        }
-        if (ImGui::DragFloat2("Anchor Max", glm::value_ptr(node->Transform.AnchorMax), 0.01f, 0.0f, 1.0f)) {
-            dirty = true;
-        }
-        if (ImGui::DragFloat2("Pivot", glm::value_ptr(node->Transform.Pivot), 0.01f, 0.0f, 1.0f)) {
-            dirty = true;
-        }
-        if (ImGui::DragFloat2("Anchored Position", glm::value_ptr(node->Transform.AnchoredPosition), 1.0f)) {
-            dirty = true;
-        }
-        if (ImGui::DragFloat2("Size Delta", glm::value_ptr(node->Transform.SizeDelta), 1.0f, -3840.0f, 3840.0f)) {
-            dirty = true;
-        }
-
-        // Widget-specific properties
-        if (auto* rn = dynamic_cast<UIRectangleNode*>(node)) {
-            ImGui::Separator();
-            ImGui::TextDisabled("Rectangle Styling:");
-            if (ImGui::ColorEdit4("Background Color", glm::value_ptr(rn->Style.BackgroundColor))) dirty = true;
-            if (ImGui::DragFloat("Corner Radius", &rn->Style.CornerRadius, 0.5f, 0.0f, 100.0f)) dirty = true;
-            if (ImGui::DragFloat("Border Width", &rn->Style.BorderWidth, 0.2f, 0.0f, 20.0f)) dirty = true;
-            if (ImGui::ColorEdit4("Border Color", glm::value_ptr(rn->Style.BorderColor))) dirty = true;
-        }
-        else if (auto* tn = dynamic_cast<UITextNode*>(node)) {
-            ImGui::Separator();
-            ImGui::TextDisabled("Text Properties:");
-            char textBuf[256];
-            std::strncpy(textBuf, tn->Text.c_str(), sizeof(textBuf) - 1);
-            textBuf[sizeof(textBuf) - 1] = '\0';
-            if (ImGui::InputText("Text Content", textBuf, sizeof(textBuf))) {
-                tn->Text = textBuf;
-                dirty = true;
-            }
-            if (ImGui::DragFloat("Font Size", &tn->FontSize, 1.0f, 8.0f, 120.0f)) dirty = true;
-            if (ImGui::ColorEdit4("Text Color", glm::value_ptr(tn->Color))) dirty = true;
-        }
-        else if (auto* rg = dynamic_cast<UIRadialGaugeNode*>(node)) {
-            ImGui::Separator();
-            ImGui::TextDisabled("Radial Gauge Properties:");
-            if (ImGui::SliderFloat("Gauge Value", &rg->Value, 0.0f, 1.0f)) dirty = true;
-            if (ImGui::DragFloat("Start Angle", &rg->StartAngle, 1.0f, -360.0f, 360.0f)) dirty = true;
-            if (ImGui::DragFloat("End Angle", &rg->EndAngle, 1.0f, -360.0f, 360.0f)) dirty = true;
-            if (ImGui::DragFloat("Thickness", &rg->Thickness, 0.5f, 1.0f, 40.0f)) dirty = true;
-            if (ImGui::ColorEdit4("Active Color", glm::value_ptr(rg->Color))) dirty = true;
-            if (ImGui::ColorEdit4("Track Color", glm::value_ptr(rg->TrackColor))) dirty = true;
-            if (ImGui::Checkbox("Show Ticks", &rg->ShowTicks)) dirty = true;
-            if (rg->ShowTicks) {
-                if (ImGui::DragInt("Tick Count", &rg->TickCount, 1.0f, 1, 64)) dirty = true;
-            }
-            if (ImGui::SliderFloat("Threshold Value", &rg->ThresholdValue, 0.0f, 1.0f)) dirty = true;
-            if (rg->ThresholdValue < 1.0f) {
-                if (ImGui::ColorEdit4("Threshold Color", glm::value_ptr(rg->ThresholdColor))) dirty = true;
-            }
-        }
-        else if (auto* pb = dynamic_cast<UIProgressBarNode*>(node)) {
-            ImGui::Separator();
-            ImGui::TextDisabled("Progress Bar Properties:");
-            if (ImGui::SliderFloat("Progress Value", &pb->Value, 0.0f, 1.0f)) dirty = true;
-            if (ImGui::ColorEdit4("Fill Color", glm::value_ptr(pb->FillColor))) dirty = true;
-            if (ImGui::ColorEdit4("Background Color", glm::value_ptr(pb->BackgroundColor))) dirty = true;
-            if (ImGui::DragFloat("Corner Radius", &pb->CornerRadius, 0.5f, 0.0f, 50.0f)) dirty = true;
-        }
-
-        if (dirty && uic.Document) {
-            uic.Document->MarkLayoutDirty();
-            uic.Document->SetDirty(true);
         }
     }
 

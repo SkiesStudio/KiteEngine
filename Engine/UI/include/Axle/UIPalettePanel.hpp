@@ -2,6 +2,8 @@
 #include <Axle/Types.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
+#include <Axle/UI/UICanvasMapping.hpp>
+#include <Axle/UI/UICanvasSession.hpp>
 #include <Axle/UI/UIDocument.hpp>
 #include <Axle/UI/UITypes.hpp>
 #include <imgui.h>
@@ -14,6 +16,9 @@ namespace Axle {
     enum class UIWidgetType : uint32_t {
         Canvas = 0,
         Panel,
+        Row,
+        Column,
+        ScrollView,
         Text,
         Image,
         Button,
@@ -42,24 +47,34 @@ namespace Axle {
         void SetContext(Scene* scene);
         void OnImGuiRender(bool* pOpen = nullptr);
 
-        /// @brief Get static list of stock widget descriptors
+        /// @brief Get static list of stock widget descriptors across all M18 primitives
         static const std::vector<UIWidgetDescriptor>& GetStockWidgets();
 
-        /// @brief Spawn stock widget node into a target document
-        /// @param doc Target UIDocument
-        /// @param type Widget primitive type
-        /// @param parent Parent node (defaults to doc->GetRootNode())
-        /// @param canvasPos Optional drop position in canvas coordinates
-        /// @return Pointer to newly spawned UINode
-        static UINode* SpawnWidget(UIDocument* doc, UIWidgetType type, UINode* parent = nullptr, const glm::vec2& canvasPos = { -1.0f, -1.0f });
+        /// @brief Spawn stock widget cleanly into a transaction-safe UICanvasSession
+        static UINodeUID SpawnWidgetInSession(
+            UICanvasSession& session,
+            UIWidgetType type,
+            UINodeUID parentUID = kInvalidNodeUID,
+            const glm::vec2& canvasPos = { -1.0f, -1.0f },
+            const UIRect& parentRect = { 0.0f, 0.0f, 1920.0f, 1080.0f }
+        );
 
-        /// @brief Spawn stock widget by name string ("Canvas", "Panel", "Text", "Image", "Button", "ProgressBar", "RadialGauge")
+        /// @brief Spawn stock widget by name into a transaction-safe UICanvasSession
+        static UINodeUID SpawnWidgetByNameInSession(
+            UICanvasSession& session,
+            std::string_view typeName,
+            UINodeUID parentUID = kInvalidNodeUID,
+            const glm::vec2& canvasPos = { -1.0f, -1.0f },
+            const UIRect& parentRect = { 0.0f, 0.0f, 1920.0f, 1080.0f }
+        );
+
+        /// @brief Transitional bridge factory spawning into a UIDocument
+        static UINode* SpawnWidget(UIDocument* doc, UIWidgetType type, UINode* parent = nullptr, const glm::vec2& canvasPos = { -1.0f, -1.0f });
         static UINode* SpawnWidgetByName(UIDocument* doc, std::string_view typeName, UINode* parent = nullptr, const glm::vec2& canvasPos = { -1.0f, -1.0f });
 
-        /// @brief Resolve active or auto-create a UICanvasComponent entity in the scene
         static Entity GetOrCreateCanvasEntity(Scene* scene);
 
-        /// @brief Convert screen coordinate in Viewport to Canvas local coordinates
+        /// @brief Convert screen coordinate in Viewport to Canvas local coordinates via UICanvasMapping
         static glm::vec2 ScreenToCanvas(const glm::vec2& screenPos, const glm::vec2& viewportMin, const glm::vec2& viewportSize, const glm::vec2& canvasRes);
 
     private:

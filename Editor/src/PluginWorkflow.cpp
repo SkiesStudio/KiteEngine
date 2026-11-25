@@ -104,8 +104,7 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
                 std::filesystem::create_directories(path.parent_path());
                 if (!document->SaveToFile(PathToUtf8(path))) return false;
                 scene->GetRegistry().get<UICanvasComponent>(id).AssetPath = reference; return true;
-            }, [this, document, path, newDocument](std::string& error) {
-                m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
+            }, [document, path, newDocument](std::string& error) {
                 if (newDocument) { *document = UIDocument{}; return true; }
                 return document->LoadFromFile(PathToUtf8(path));
             }});
@@ -116,7 +115,7 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         [this](std::string&) { return SaveScene(); },
         [this](std::string& error) {
             if (!m_EditorScene) return true;
-            m_SceneHierarchyPanel.SetSelectedEntity({}); m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
+            m_SceneHierarchyPanel.SetSelectedEntity({});
             Axle::SceneSerializer serializer(m_EditorScene.get(), EditorPhysics());
             serializer.SetContext(m_SerializerContext);
             if (!serializer.DeserializeFromString(m_SceneSavedData)) { error = "Could not restore the saved scene"; return false; }
@@ -232,7 +231,6 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
         const auto relative = std::filesystem::weakly_canonical(path).lexically_relative(std::filesystem::weakly_canonical(oldAssets));
         return relative.empty() || relative.is_absolute() || *relative.begin() == ".." ? path : newAssets / relative;
     };
-    m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
     if (m_EditorScene) for (auto id : m_EditorScene->GetRegistry().view<Axle::UICanvasComponent>()) {
         auto document = m_EditorScene->GetRegistry().get<Axle::UICanvasComponent>(id).Document;
         if (document) document->SetFilePath(Axle::PathToUtf8(rebase(Axle::PathFromUtf8(document->GetFilePath()))));
