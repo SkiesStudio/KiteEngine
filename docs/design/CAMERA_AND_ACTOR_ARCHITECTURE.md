@@ -261,7 +261,7 @@ Replace the 4-field `CameraComponent` ([`Components.hpp`](../../Engine/Scene/inc
 | `BlendTime` / `BlendCurve` | `float = 0.0f`, `CameraBlendCurve::SmoothStep` | Default transition duration when this camera becomes active via `CameraDirector`. |
 | `OverridePostProcess` | `bool = false` + `CameraPostProcessOverrides` | Overrides **existing** `SceneRenderSettings` fields (`Exposure`, `ToneMappingMode`, `EnableBloom`, `BloomIntensity`, `BloomTint`, `Gamma`, `WhitePoint`) atop Project/Scene settings. |
 
-**Required Renderer & Math Plumbing (`M17-D1a`):**
+**Required Renderer & Math Plumbing (`M17-D1`):**
 - **Scale-Safe, Roll-Preserving `PerspectiveCamera::SetWorldTransform`:** Orthonormalize the local basis `(Right, Up, -Forward)` to strip any entity/parent scale before building `m_ViewMatrix`, store `glm::quat m_Orientation`, and extract full `(Pitch, Yaw, Roll)` in `Y * X * Z` order so `GetRotation()` and `SetWorldTransform()` round-trip faithfully.
 - **`SceneExtractionOptions`:** Add `float FallbackAspectRatio`, `uint32_t CullingMask = 0xFFFFFFFFu`, and `bool IsGameplayView = false`.
 - **Multi-View `ViewRequest` & `RenderService` / `RHISceneRenderer` / OpenGL Support:**
@@ -271,7 +271,7 @@ Replace the 4-field `CameraComponent` ([`Components.hpp`](../../Engine/Scene/inc
 - **`RuntimeRenderTargetRegistry`:** Device-epoch-safe registry mapping `TargetTextureId` -> managed offscreen target (`RHITexture` color + depth on D3D12/Vulkan; `Framebuffer` color texture on OpenGL) with explicit descriptor metadata (fixed resolution default `512×512` or viewport-relative scale, color format `RGBA8`/`RGBA16F`), automatic reclamation/reallocation on `DeviceEpoch` reset, scene unload, or zero-owner retirement, and wired into both `MaterialTextureCache` (3D displays/mirrors) and `CanvasRenderer` / `UIImageNode` (2D minimaps/HUD feeds).
   - **Strict Pass Ordering & Cycle Guard:** All enabled cameras rendering to a `TargetTextureId` execute **before** the Main camera and `Canvas2D` overlay pass so 3D screens and 2D minimaps sample same-frame finalized textures (with valid `ShaderResource` layout on Vulkan, zero `Undefined`-layout reads). A camera rendering to `TargetTextureId` automatically skips sampling that same RT during its own pass.
 
-### 5.3. Layer 2 — Camera Rig & `CameraDirector` Blend Manager (`M17-D1b`)
+### 5.3. Layer 2 — Camera Rig & `CameraDirector` Blend Manager (`M17-D2`)
 
 1. **`SpringArmComponent` (Engine-Native Camera Boom):**
    - Attached to a pivot entity (`TransformComponent`), driving its child socket offset before final world-transform propagation.
@@ -287,7 +287,7 @@ Replace the 4-field `CameraComponent` ([`Components.hpp`](../../Engine/Scene/inc
    - **Multi-View Dispatch & Host Cutover:** Collects secondary enabled cameras owning a `TargetTextureId` (rendered **first**, before Main) and custom `ViewportRect` overlays (rendered **after** Main in ascending `(Priority, EntityUUID)` order), dispatching ordered `ViewRequest` passes through `RenderService`. Both **`RuntimeLayer::OnUpdate`** and **`EditorLayer` Play Mode** migrate off manual `Scene::GetPrimaryCameraEntity()` setup onto `CameraDirector` so Editor Play and Shipping Runtime resolve identical cameras, blends, post-process overrides, and secondary views.
    - **Audio Sync:** `SceneAudioBridge` uses the active `CameraDirector` blended pose as the `AudioListener` fallback whenever no enabled `AudioListenerComponent` overrides it.
 
-### 5.4. Layer 3 — UE5-Style Editor Camera Authoring UX (`M17-D2`)
+### 5.4. Layer 3 — UE5-Style Editor Camera Authoring UX (`M17-E1`)
 
 ```mermaid
 stateDiagram-v2
