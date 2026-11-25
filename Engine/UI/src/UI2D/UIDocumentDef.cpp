@@ -72,11 +72,14 @@ namespace Axle {
         UINodeDef def;
         def.UID = uid;
         def.Type = type;
+        def.Transform.AnchorMin = { 0.0f, 0.0f };
+        def.Transform.AnchorMax = { 0.0f, 0.0f };
+        def.Transform.Pivot = { 0.0f, 0.0f };
+        def.Transform.AnchoredPosition = { 0.0f, 0.0f };
+        def.Transform.SizeDelta = { 100.0f, 100.0f };
 
         switch (type) {
             case UINodeType::Canvas:
-                def.Anchor = UIAnchor::StretchAll;
-                def.Size = { 1920.0f, 1080.0f };
                 def.Transform.AnchorMin = { 0.0f, 0.0f };
                 def.Transform.AnchorMax = { 1.0f, 1.0f };
                 def.Transform.Pivot = { 0.5f, 0.5f };
@@ -88,6 +91,7 @@ namespace Axle {
                 def.RaycastTarget = true;
                 break;
             case UINodeType::Text:
+                def.Transform.SizeDelta = { 0.0f, 0.0f };
                 def.RaycastTarget = false;
                 break;
             case UINodeType::Image:
@@ -102,11 +106,10 @@ namespace Axle {
                 break;
             case UINodeType::Row:
             case UINodeType::Column:
-                def.Size = { 0.0f, 0.0f };
+                def.Transform.SizeDelta = { 0.0f, 0.0f };
                 def.RaycastTarget = false;
                 break;
             case UINodeType::ScrollView:
-                def.Size = { 320.0f, 240.0f };
                 def.Transform.SizeDelta = { 320.0f, 240.0f };
                 def.ClipChildren = true;
                 def.RaycastTarget = true;
@@ -178,8 +181,7 @@ namespace Axle {
                 return fail("Duplicate symbolic UI node id '" + node.ID + "'", node.UID);
             }
 
-            if (!IsFiniteVec2(node.Position) || !IsFiniteVec2(node.Size) ||
-                !IsFiniteVec4(node.Margin) || !IsFiniteVec4(node.Padding) ||
+            if (!IsFiniteVec4(node.Margin) || !IsFiniteVec4(node.Padding) ||
                 !IsFiniteVec2(node.MinSize) || !IsFiniteVec2(node.MaxSize) ||
                 !IsFiniteVec2(node.Transform.AnchorMin) || !IsFiniteVec2(node.Transform.AnchorMax) ||
                 !IsFiniteVec2(node.Transform.Pivot) || !IsFiniteVec2(node.Transform.AnchoredPosition) ||

@@ -143,32 +143,39 @@ namespace {
         canvas->ReferenceResolution = { 1280.0f, 720.0f };
 
         auto* parentPanel = doc.CreateNode<Axle::UIRectangleNode>(canvas);
-        parentPanel->Position = { 100.0f, 100.0f };
-        parentPanel->Size = { 300.0f, 200.0f };
+        parentPanel->Transform.AnchoredPosition = { 100.0f, 100.0f };
+        parentPanel->Transform.SizeDelta = { 300.0f, 200.0f };
         parentPanel->Visible = false;
 
         auto* childBtn = doc.CreateNode<Axle::UIButtonNode>(parentPanel);
         childBtn->ID = "ChildBtn";
-        childBtn->Position = { 120.0f, 120.0f };
-        childBtn->Size = { 160.0f, 48.0f };
+        childBtn->Transform.AnchoredPosition = { 120.0f, 120.0f };
+        childBtn->Transform.SizeDelta = { 160.0f, 48.0f };
         childBtn->Visible = true;
         childBtn->OnClickAction = "Btn.Click";
 
         doc.UpdateLayout({ 1280.0f, 720.0f });
+
+        // Compute visible button center first while temporarily visible, then test hidden ancestor
+        parentPanel->Visible = true;
+        doc.UpdateLayout({ 1280.0f, 720.0f }, true);
+        const glm::vec2 btnCenter(childBtn->ComputedRect.X + childBtn->ComputedRect.Width * 0.5f,
+                                  childBtn->ComputedRect.Y + childBtn->ComputedRect.Height * 0.5f);
+        parentPanel->Visible = false;
+        doc.UpdateLayout({ 1280.0f, 720.0f }, true);
 
         int clicks = 0;
         Axle::UIDataContext ctx;
         ctx.RegisterAction("Btn.Click", [&]() { ++clicks; });
 
         // Hidden ancestor must prevent hover, press, click, and focus navigation
-        const glm::vec2 btnCenter(childBtn->ComputedRect.X + childBtn->ComputedRect.Width * 0.5f,
-                                  childBtn->ComputedRect.Y + childBtn->ComputedRect.Height * 0.5f);
         CHECK(!doc.ProcessInput(btnCenter, true, true, ctx), "Hidden parent must block child button hit-testing");
         CHECK(clicks == 0 && !childBtn->IsHovered && !childBtn->IsPressed, "Hidden parent must not fire action or hover");
         CHECK(!doc.NavigateFocus("Down"), "Hidden parent must exclude child button from focus navigation");
 
         // Making ancestor visible restores interactive input
         parentPanel->Visible = true;
+        doc.UpdateLayout({ 1280.0f, 720.0f }, true);
         CHECK(doc.ProcessInput(btnCenter, true, true, ctx), "Visible parent allows child button hit-testing");
         CHECK(clicks == 1 && childBtn->IsHovered && childBtn->IsPressed, "Visible parent triggers action and sets hover/press");
         return true;
@@ -184,8 +191,11 @@ Canvas {
     referenceResolution: [1920, 1080]
     RadialGauge {
         id: "generic_gauge"
-        position: [100, 100]
-        size: [180, 180]
+        anchorMin: [0, 0]
+        anchorMax: [0, 0]
+        pivot: [0, 0]
+        anchoredPosition: [100, 100]
+        sizeDelta: [180, 180]
         value: 0.85
         showTicks: true
         tickCount: 12

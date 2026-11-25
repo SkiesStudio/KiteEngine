@@ -12,6 +12,13 @@ namespace Axle {
 
     class UINode {
     public:
+        UINode() {
+            Transform.AnchorMin = { 0.0f, 0.0f };
+            Transform.AnchorMax = { 0.0f, 0.0f };
+            Transform.Pivot = { 0.0f, 0.0f };
+            Transform.AnchoredPosition = { 0.0f, 0.0f };
+            Transform.SizeDelta = { 100.0f, 100.0f };
+        }
         virtual ~UINode() = default;
         virtual std::string_view GetTypeName() const = 0;
 
@@ -20,9 +27,6 @@ namespace Axle {
         UINode* Parent = nullptr;
         std::vector<UINode*> Children;
 
-        UIAnchor  Anchor   = UIAnchor::TopLeft;
-        glm::vec2 Position{ 0.0f, 0.0f };
-        glm::vec2 Size{ 100.0f, 100.0f };
         glm::vec4 Margin{ 0.0f };  // x: Left, y: Top, z: Right, w: Bottom
         glm::vec4 Padding{ 0.0f }; // x: Left, y: Top, z: Right, w: Bottom
         glm::vec2 MinSize{ 0.0f, 0.0f };
@@ -34,19 +38,17 @@ namespace Axle {
         bool      ClipChildren  = false;
         bool      Optional = false;
 
-        // Geometric RectTransform (legacy dual UseRectTransform removed in M18-A2)
-        bool          UseRectTransform = false;
         RectTransform Transform{};
-
-        void SetUseRectTransform(bool enable);
-        void SyncTransformFromLegacy();
-        void SyncLegacyFromTransform();
 
         glm::vec2 DesiredSize{ 0.0f };
         UIRect    ComputedRect{};
+        UIRect    EffectiveClipRect{};
+        bool      HasClipRect = false;
+        glm::vec2 WorldCorners[4]{};
+        bool      VisibleInHierarchy = true;
+        bool      EnabledInHierarchy = true;
+        uint32_t  DisplayOrder = 0;
 
-        virtual glm::vec2 OnMeasure(const std::shared_ptr<UIFont>& defaultFont);
-        virtual void OnArrange(const UIRect& parentRect);
         virtual void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) = 0;
 
         virtual bool SetProperty(std::string_view propName, std::string_view strVal);
@@ -64,8 +66,6 @@ namespace Axle {
     class UICanvasNode : public UINode {
     public:
         UICanvasNode() {
-            Size = ReferenceResolution;
-            Anchor = UIAnchor::StretchAll;
             RaycastTarget = false;
             Transform.AnchorMin = { 0.0f, 0.0f };
             Transform.AnchorMax = { 1.0f, 1.0f };
@@ -95,7 +95,10 @@ namespace Axle {
 
     class UITextNode : public UINode {
     public:
-        UITextNode() { RaycastTarget = false; }
+        UITextNode() {
+            Transform.SizeDelta = { 0.0f, 0.0f };
+            RaycastTarget = false;
+        }
         std::string_view GetTypeName() const override { return "Text"; }
         std::string Text = "";
         std::string FontPath = "";
@@ -104,7 +107,6 @@ namespace Axle {
         bool AutoSize = true;
         UITextAlign TextAlign = UITextAlign::Left;
 
-        glm::vec2 OnMeasure(const std::shared_ptr<UIFont>& defaultFont) override;
         bool SetProperty(std::string_view propName, std::string_view strVal) override;
         bool SetPropertyFloat(std::string_view propName, float val) override;
         bool SetPropertyBool(std::string_view propName, bool val) override;
@@ -163,15 +165,13 @@ namespace Axle {
     class UIBoxContainerNode : public UINode {
     public:
         explicit UIBoxContainerNode(bool vertical = true) : IsVertical(vertical) {
-            Size = glm::vec2(0.0f);
+            Transform.SizeDelta = glm::vec2(0.0f);
             RaycastTarget = false;
         }
         std::string_view GetTypeName() const override { return IsVertical ? "Column" : "Row"; }
         bool IsVertical = true;
         float Spacing = 4.0f;
 
-        glm::vec2 OnMeasure(const std::shared_ptr<UIFont>& defaultFont) override;
-        void OnArrange(const UIRect& parentRect) override;
         bool SetPropertyFloat(std::string_view propName, float val) override;
         void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override {}
     };
@@ -179,7 +179,6 @@ namespace Axle {
     class UIScrollViewNode : public UIRectangleNode {
     public:
         UIScrollViewNode() {
-            Size = { 320.0f, 240.0f };
             Transform.SizeDelta = { 320.0f, 240.0f };
             ClipChildren = true;
             RaycastTarget = true;
@@ -191,6 +190,7 @@ namespace Axle {
         bool ShowScrollbar = true;
         float ScrollSensitivity = 24.0f;
         glm::vec2 ScrollOffset{ 0.0f, 0.0f };
+        glm::vec2 ScrollContentSize{ 0.0f, 0.0f };
 
         bool SetPropertyBool(std::string_view propName, bool val) override;
         bool SetPropertyFloat(std::string_view propName, float val) override;

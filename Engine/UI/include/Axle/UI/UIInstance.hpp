@@ -1,5 +1,6 @@
 #pragma once
 #include <Axle/UI/UITypes.hpp>
+#include <Axle/UI/UICanvasMapping.hpp>
 #include <Axle/UI/RectTransform.hpp>
 #include <Axle/UI/UIDocumentDef.hpp>
 #include <Axle/UI/UIDataContext.hpp>
@@ -32,10 +33,6 @@ namespace Axle {
         bool ClipChildren = false;
         int32_t ZIndex = 0;
 
-        bool UseRectTransform = false;
-        UIAnchor Anchor = UIAnchor::TopLeft;
-        glm::vec2 Position{ 0.0f, 0.0f };
-        glm::vec2 Size{ 100.0f, 100.0f };
         glm::vec4 Margin{ 0.0f };
         glm::vec4 Padding{ 0.0f };
         glm::vec2 MinSize{ 0.0f, 0.0f };
@@ -94,8 +91,11 @@ namespace Axle {
         glm::vec2 DesiredSize{ 0.0f, 0.0f };
         UIRect ComputedRect{};
         UIRect EffectiveClipRect{};
+        bool HasClipRect = false;
+        glm::vec2 WorldCorners[4]{};
         bool VisibleInHierarchy = true;
         bool EnabledInHierarchy = true;
+        uint32_t DisplayOrder = 0;
         bool IsHovered = false;
         bool IsPressed = false;
         bool IsFocused = false;
@@ -121,7 +121,9 @@ namespace Axle {
 
         UINodeUID GetRootUID() const noexcept { return m_RootUID; }
         size_t GetNodeCount() const noexcept { return m_Nodes.size(); }
-        float GetComputedDPIScale() const noexcept { return m_ComputedDPIScale; }
+        float GetComputedDPIScale() const noexcept { return m_LastMapping.IsValid ? m_LastMapping.LogicalToPhysicalScale : 1.0f; }
+        const UICanvasMapping& GetLastMapping() const noexcept { return m_LastMapping; }
+        const std::vector<size_t>& GetDisplayOrder() const noexcept { return m_DisplayOrder; }
         const std::shared_ptr<UIFont>& GetDefaultFont() const noexcept { return m_DefaultFont; }
         void SetDefaultFont(std::shared_ptr<UIFont> font) { m_DefaultFont = std::move(font); }
 
@@ -129,6 +131,7 @@ namespace Axle {
         bool IsLayoutDirty() const noexcept { return m_LayoutDirty; }
 
         void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
+        void UpdateLayout(const UICanvasMapping& mapping, bool force = false);
         void EvaluateBindings(const UIDataContext& context);
         bool ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context);
         bool NavigateFocus(std::string_view direction);
@@ -144,21 +147,17 @@ namespace Axle {
         };
 
         void RebuildFromDefinition();
-        glm::vec2 MeasureRecursive(UINodeInstance& node);
-        void ArrangeRecursive(UINodeInstance& node, const UIRect& parentRect);
-        void RenderRecursive(const UINodeInstance& node, Canvas2D& canvas);
-        bool IsVisibleInHierarchy(const UINodeInstance& node) const;
 
         std::shared_ptr<const UIDocumentDef> m_Definition;
         UINodeUID m_RootUID = kInvalidNodeUID;
         std::vector<UINodeInstance> m_Nodes;
         std::unordered_map<UINodeUID, size_t> m_UIDToIndex;
         std::unordered_map<std::string, size_t> m_IDToIndex;
+        std::vector<size_t> m_DisplayOrder;
         std::vector<BindingRuntimeState> m_BindingStates;
         std::shared_ptr<UIFont> m_DefaultFont;
 
-        float m_ComputedDPIScale = 1.0f;
-        glm::vec2 m_LastLayoutViewportSize{ 0.0f, 0.0f };
+        UICanvasMapping m_LastMapping{};
         bool m_LayoutDirty = true;
         UINodeUID m_CapturedNodeUID = kInvalidNodeUID;
         UINodeUID m_FocusedNodeUID = kInvalidNodeUID;

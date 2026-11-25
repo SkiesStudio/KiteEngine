@@ -156,7 +156,6 @@ namespace Axle {
             case UIWidgetType::Panel: {
                 auto* p = doc->CreateNode<UIRectangleNode>(targetParent);
                 p->ID = "Panel_" + suffix;
-                p->SetUseRectTransform(true);
                 p->Transform.AnchorMin = { 0.5f, 0.5f };
                 p->Transform.AnchorMax = { 0.5f, 0.5f };
                 p->Transform.Pivot = { 0.5f, 0.5f };
@@ -171,7 +170,6 @@ namespace Axle {
             case UIWidgetType::Text: {
                 auto* t = doc->CreateNode<UITextNode>(targetParent);
                 t->ID = "Text_" + suffix;
-                t->SetUseRectTransform(true);
                 t->Transform.AnchorMin = { 0.5f, 0.5f };
                 t->Transform.AnchorMax = { 0.5f, 0.5f };
                 t->Transform.Pivot = { 0.5f, 0.5f };
@@ -186,7 +184,6 @@ namespace Axle {
             case UIWidgetType::Image: {
                 auto* img = doc->CreateNode<UIImageNode>(targetParent);
                 img->ID = "Image_" + suffix;
-                img->SetUseRectTransform(true);
                 img->Transform.AnchorMin = { 0.5f, 0.5f };
                 img->Transform.AnchorMax = { 0.5f, 0.5f };
                 img->Transform.Pivot = { 0.5f, 0.5f };
@@ -198,7 +195,6 @@ namespace Axle {
             case UIWidgetType::Button: {
                 auto* b = doc->CreateNode<UIButtonNode>(targetParent);
                 b->ID = "Button_" + suffix;
-                b->SetUseRectTransform(true);
                 b->Transform.AnchorMin = { 0.5f, 0.5f };
                 b->Transform.AnchorMax = { 0.5f, 0.5f };
                 b->Transform.Pivot = { 0.5f, 0.5f };
@@ -212,7 +208,6 @@ namespace Axle {
 
                 auto* label = doc->CreateNode<UITextNode>(b);
                 label->ID = b->ID + "_Label";
-                label->SetUseRectTransform(true);
                 label->Transform.AnchorMin = { 0.5f, 0.5f };
                 label->Transform.AnchorMax = { 0.5f, 0.5f };
                 label->Transform.Pivot = { 0.5f, 0.5f };
@@ -227,7 +222,6 @@ namespace Axle {
             case UIWidgetType::ProgressBar: {
                 auto* bar = doc->CreateNode<UIProgressBarNode>(targetParent);
                 bar->ID = "ProgressBar_" + suffix;
-                bar->SetUseRectTransform(true);
                 bar->Transform.AnchorMin = { 0.5f, 0.5f };
                 bar->Transform.AnchorMax = { 0.5f, 0.5f };
                 bar->Transform.Pivot = { 0.5f, 0.5f };
@@ -242,7 +236,6 @@ namespace Axle {
             case UIWidgetType::RadialGauge: {
                 auto* gauge = doc->CreateNode<UIRadialGaugeNode>(targetParent);
                 gauge->ID = "RadialGauge_" + suffix;
-                gauge->SetUseRectTransform(true);
                 gauge->Transform.AnchorMin = { 0.5f, 0.5f };
                 gauge->Transform.AnchorMax = { 0.5f, 0.5f };
                 gauge->Transform.Pivot = { 0.5f, 0.5f };

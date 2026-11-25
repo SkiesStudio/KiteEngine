@@ -183,7 +183,6 @@ namespace Axle {
         const UINodeUID rootUID = def.AllocateNodeUID();
         UINodeDef root = UINodeDef::CreateDefault(UINodeType::Canvas, rootUID);
         root.ID = std::move(rootId);
-        root.UseRectTransform = true;
         root.ReferenceResolution = refResolution;
         def.RootUID = rootUID;
         def.Nodes.push_back(std::move(root));
@@ -399,7 +398,6 @@ namespace Axle {
         UINodeDef created = UINodeDef::CreateDefault(type, newUID);
         created.ID = std::move(id);
         created.ParentUID = targetParent;
-        created.UseRectTransform = true;
 
         const size_t idx = insertIndex.has_value() ? std::min(*insertIndex, parent->ChildUIDs.size()) : parent->ChildUIDs.size();
         parent->ChildUIDs.insert(parent->ChildUIDs.begin() + static_cast<ptrdiff_t>(idx), newUID);
@@ -570,7 +568,6 @@ namespace Axle {
 
     bool UICanvasSession::SetNodeTransform(UINodeUID nodeUID, const RectTransform& transform, UIValidationDiagnostic* error) {
         return SetNodeProperty(nodeUID, [&](UINodeDef& node) {
-            node.UseRectTransform = true;
             node.Transform = transform;
         }, "Transform Node", error);
     }

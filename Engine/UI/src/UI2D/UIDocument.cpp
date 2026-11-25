@@ -1,4 +1,5 @@
 #include <Axle/UI/UIDocument.hpp>
+#include <Axle/UI/UILayoutEngine.hpp>
 #include <Axle/UI/UIParser.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
@@ -23,10 +24,11 @@ namespace Axle {
         m_NodeArena.clear();
         m_IDMap.clear();
         m_UIDMap.clear();
+        m_DisplayOrder.clear();
         m_Bindings.clear();
         m_NextNodeUID = 1;
         m_LayoutDirty = true;
-        m_LastLayoutViewportSize = { 0.0f, 0.0f };
+        m_LastMapping = UICanvasMapping{};
     }
 
     void UIDocument::RebuildIDMap() {
@@ -91,10 +93,6 @@ namespace Axle {
             d.RaycastTarget = node->RaycastTarget;
             d.ClipChildren = node->ClipChildren;
             d.ZIndex = node->ZIndex;
-            d.UseRectTransform = node->UseRectTransform;
-            d.Anchor = node->Anchor;
-            d.Position = node->Position;
-            d.Size = node->Size;
             d.Margin = node->Margin;
             d.Padding = node->Padding;
             d.MinSize = node->MinSize;
@@ -295,10 +293,6 @@ namespace Axle {
             created->RaycastTarget = src.RaycastTarget;
             created->ClipChildren = src.ClipChildren;
             created->ZIndex = src.ZIndex;
-            created->UseRectTransform = src.UseRectTransform;
-            created->Anchor = src.Anchor;
-            created->Position = src.Position;
-            created->Size = src.Size;
             created->Margin = src.Margin;
             created->Padding = src.Padding;
             created->MinSize = src.MinSize;
@@ -364,41 +358,144 @@ namespace Axle {
     }
 
     void UIDocument::UpdateLayout(const glm::vec2& viewportSize, bool force) {
-        if (!m_RootNode) return;
+        UICanvasMappingDesc desc;
+        if (const auto* canvasNode = dynamic_cast<const UICanvasNode*>(m_RootNode)) {
+            desc.ReferenceResolution = canvasNode->ReferenceResolution;
+            desc.ScaleMode = canvasNode->ScaleMode;
+            desc.MatchWidthOrHeight = canvasNode->MatchWidthOrHeight;
+        }
+        desc.ViewportSize = viewportSize;
+        UpdateLayout(UICanvasMapping::Build(desc), force);
+    }
 
-        if (!m_LayoutDirty && !force && viewportSize == m_LastLayoutViewportSize) {
+    void UIDocument::UpdateLayout(const UICanvasMapping& mapping, bool force) {
+        if (!m_RootNode) {
+            m_DisplayOrder.clear();
+            m_LastMapping = mapping;
             return;
         }
 
-        float refW = 1920.0f;
-        float refH = 1080.0f;
-
-        if (auto* canvasNode = dynamic_cast<UICanvasNode*>(m_RootNode)) {
-            if (canvasNode->ReferenceResolution.x > 0.0f) refW = canvasNode->ReferenceResolution.x;
-            if (canvasNode->ReferenceResolution.y > 0.0f) refH = canvasNode->ReferenceResolution.y;
+        const bool sameMapping =
+            m_LastMapping.IsValid == mapping.IsValid &&
+            m_LastMapping.ScaleMode == mapping.ScaleMode &&
+            m_LastMapping.LogicalSize == mapping.LogicalSize &&
+            m_LastMapping.ViewportSize == mapping.ViewportSize &&
+            m_LastMapping.PhysicalSize == mapping.PhysicalSize &&
+            m_LastMapping.ContentOrigin == mapping.ContentOrigin &&
+            std::abs(m_LastMapping.LogicalToPhysicalScale - mapping.LogicalToPhysicalScale) <= 1e-6f &&
+            std::abs(m_LastMapping.MatchWidthOrHeight - mapping.MatchWidthOrHeight) <= 1e-6f;
+        if (!m_LayoutDirty && !force && sameMapping) {
+            return;
         }
 
-        m_ComputedDPIScale = std::min(viewportSize.x / refW, viewportSize.y / refH);
-        if (m_ComputedDPIScale <= 0.0f) m_ComputedDPIScale = 1.0f;
+        std::vector<UINode*> nodePtrs;
+        nodePtrs.reserve(m_NodeArena.size());
+        std::vector<UINodeInstance> instances;
+        instances.reserve(m_NodeArena.size());
+        std::unordered_map<UINodeUID, size_t> uidToIndex;
+        uidToIndex.reserve(m_NodeArena.size());
 
-        m_RootNode->OnMeasure(m_DefaultFont);
-        UIRect rootRect{ 0.0f, 0.0f, refW, refH };
-        m_RootNode->OnArrange(rootRect);
+        for (const auto& up : m_NodeArena) {
+            UINode* n = up.get();
+            if (!n) continue;
+            if (n->UID == kInvalidNodeUID) {
+                n->UID = AllocateNodeUID();
+            }
+            const size_t idx = instances.size();
+            nodePtrs.push_back(n);
+            uidToIndex[n->UID] = idx;
 
+            UINodeInstance inst;
+            inst.UID = n->UID;
+            ParseUINodeType(n->GetTypeName(), inst.Type);
+            inst.ID = n->ID;
+            inst.ParentUID = n->Parent ? n->Parent->UID : kInvalidNodeUID;
+            inst.ChildUIDs.reserve(n->Children.size());
+            for (const UINode* child : n->Children) {
+                if (child) {
+                    if (child->UID == kInvalidNodeUID) {
+                        const_cast<UINode*>(child)->UID = AllocateNodeUID();
+                    }
+                    inst.ChildUIDs.push_back(child->UID);
+                }
+            }
+            inst.Visible = n->Visible;
+            inst.Enabled = n->Enabled;
+            inst.RaycastTarget = n->RaycastTarget;
+            inst.ClipChildren = n->ClipChildren;
+            inst.ZIndex = n->ZIndex;
+            inst.Margin = n->Margin;
+            inst.Padding = n->Padding;
+            inst.MinSize = n->MinSize;
+            inst.MaxSize = n->MaxSize;
+            inst.Transform = n->Transform;
+
+            if (const auto* cn = dynamic_cast<const UICanvasNode*>(n)) {
+                inst.ReferenceResolution = cn->ReferenceResolution;
+                inst.ScaleMode = cn->ScaleMode;
+                inst.MatchWidthOrHeight = cn->MatchWidthOrHeight;
+            } else if (const auto* tn = dynamic_cast<const UITextNode*>(n)) {
+                inst.Text = tn->Text;
+                inst.FontPath = tn->FontPath;
+                inst.FontSize = tn->FontSize;
+                inst.AutoSize = tn->AutoSize;
+            } else if (const auto* bn = dynamic_cast<const UIBoxContainerNode*>(n)) {
+                inst.Spacing = bn->Spacing;
+            } else if (const auto* sv = dynamic_cast<const UIScrollViewNode*>(n)) {
+                inst.HorizontalScroll = sv->HorizontalScroll;
+                inst.VerticalScroll = sv->VerticalScroll;
+                inst.ScrollOffset = sv->ScrollOffset;
+            }
+            instances.push_back(std::move(inst));
+        }
+
+        std::vector<size_t> orderIndices;
+        UILayoutEngine::Solve(instances, m_RootNode->UID, uidToIndex, mapping, m_DefaultFont, orderIndices);
+
+        m_DisplayOrder.clear();
+        m_DisplayOrder.reserve(orderIndices.size());
+        for (size_t i = 0; i < instances.size(); ++i) {
+            UINode* n = nodePtrs[i];
+            const UINodeInstance& inst = instances[i];
+            n->DesiredSize = inst.DesiredSize;
+            n->ComputedRect = inst.ComputedRect;
+            n->EffectiveClipRect = inst.EffectiveClipRect;
+            n->HasClipRect = inst.HasClipRect;
+            for (int c = 0; c < 4; ++c) n->WorldCorners[c] = inst.WorldCorners[c];
+            n->VisibleInHierarchy = inst.VisibleInHierarchy;
+            n->EnabledInHierarchy = inst.EnabledInHierarchy;
+            n->DisplayOrder = inst.DisplayOrder;
+            if (auto* sv = dynamic_cast<UIScrollViewNode*>(n)) {
+                sv->ScrollOffset = inst.ScrollOffset;
+                sv->ScrollContentSize = inst.ScrollContentSize;
+            }
+        }
+        for (size_t idx : orderIndices) {
+            if (idx < nodePtrs.size()) {
+                m_DisplayOrder.push_back(nodePtrs[idx]->UID);
+            }
+        }
+
+        m_LastMapping = mapping;
+        m_ComputedDPIScale = mapping.IsValid ? mapping.LogicalToPhysicalScale : 1.0f;
         m_LayoutDirty = false;
-        m_LastLayoutViewportSize = viewportSize;
     }
 
     void UIDocument::Render(Canvas2D& canvas) {
         if (!m_RootNode) return;
-        RenderRecursive(m_RootNode, canvas);
-    }
-
-    void UIDocument::RenderRecursive(UINode* node, Canvas2D& canvas) {
-        if (!node || !node->Visible) return;
-        node->OnDraw(canvas, m_DefaultFont);
-        for (UINode* child : node->Children) {
-            RenderRecursive(child, canvas);
+        for (UINodeUID uid : m_DisplayOrder) {
+            UINode* node = FindNodeByUID(uid);
+            if (!node || !node->VisibleInHierarchy) continue;
+            if (node->HasClipRect) {
+                if (node->EffectiveClipRect.Width <= 0.0f || node->EffectiveClipRect.Height <= 0.0f) {
+                    continue;
+                }
+                canvas.PushClipRect(node->EffectiveClipRect);
+            }
+            node->OnDraw(canvas, m_DefaultFont);
+            if (node->HasClipRect) {
+                canvas.PopClipRect();
+            }
         }
     }
 
@@ -482,16 +579,26 @@ namespace Axle {
     }
 
     bool UIDocument::ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context) {
+        if (m_LayoutDirty && m_LastMapping.IsValid) {
+            UpdateLayout(m_LastMapping, true);
+        }
         bool handled = false;
-        for (auto it = m_NodeArena.rbegin(); it != m_NodeArena.rend(); ++it) {
-            auto* btn = dynamic_cast<UIButtonNode*>(it->get());
+        for (auto it = m_DisplayOrder.rbegin(); it != m_DisplayOrder.rend(); ++it) {
+            UINode* node = FindNodeByUID(*it);
+            auto* btn = dynamic_cast<UIButtonNode*>(node);
             if (!btn) continue;
-            if (!IsNodeVisibleInHierarchy(btn) || !btn->Enabled) {
+            if (!IsNodeVisibleInHierarchy(btn) || !btn->EnabledInHierarchy) {
                 btn->IsHovered = false;
                 btn->IsPressed = false;
                 continue;
             }
-            if (!handled && btn->ComputedRect.Contains(mousePos)) {
+            const bool insideClip = !btn->HasClipRect ||
+                (btn->EffectiveClipRect.Width > 0.0f &&
+                 btn->EffectiveClipRect.Height > 0.0f &&
+                 btn->EffectiveClipRect.Contains(mousePos));
+            const bool insideOBB = insideClip &&
+                UILayoutEngine::ContainsPointOBB(btn->ComputedRect, btn->Transform, mousePos);
+            if (!handled && insideOBB) {
                 btn->IsHovered = true;
                 btn->IsPressed = mouseDown;
                 if (mouseClicked && !btn->OnClickAction.empty()) {

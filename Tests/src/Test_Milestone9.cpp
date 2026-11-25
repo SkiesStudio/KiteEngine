@@ -915,7 +915,7 @@ Mesh {
         auto* panel = doc.CreateNode<UIRectangleNode>(doc.GetRootNode());
         panel->ID = "background_rect";
         panel->Style.BackgroundColor = glm::vec4(0.1f, 0.12f, 0.16f, 0.95f);
-        panel->Size = glm::vec2(800.0f, 600.0f);
+        panel->Transform.SizeDelta = glm::vec2(800.0f, 600.0f);
 
         assert(UIParser::SaveFile(canvasPath.string(), doc, &err));
 

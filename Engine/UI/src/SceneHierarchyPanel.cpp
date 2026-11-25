@@ -1200,26 +1200,19 @@ namespace Axle {
             dirty = true;
         }
 
-        const char* anchorNames[] = {
-            "TopLeft", "TopCenter", "TopRight",
-            "CenterLeft", "Center", "CenterRight",
-            "BottomLeft", "BottomCenter", "BottomRight",
-            "TopStretch", "BottomStretch", "StretchAll"
-        };
-        int currentAnchor = static_cast<int>(node->Anchor);
-        if (ImGui::Combo("Anchor", &currentAnchor, anchorNames, IM_ARRAYSIZE(anchorNames))) {
-            node->Anchor = static_cast<UIAnchor>(currentAnchor);
-            node->SyncTransformFromLegacy();
+        if (ImGui::DragFloat2("Anchor Min", glm::value_ptr(node->Transform.AnchorMin), 0.01f, 0.0f, 1.0f)) {
             dirty = true;
         }
-
-        if (ImGui::DragFloat2("Position", glm::value_ptr(node->Position), 1.0f)) {
-            node->Transform.AnchoredPosition = node->Position;
+        if (ImGui::DragFloat2("Anchor Max", glm::value_ptr(node->Transform.AnchorMax), 0.01f, 0.0f, 1.0f)) {
             dirty = true;
         }
-
-        if (ImGui::DragFloat2("Size", glm::value_ptr(node->Size), 1.0f, 0.0f, 3840.0f)) {
-            node->Transform.SizeDelta = node->Size;
+        if (ImGui::DragFloat2("Pivot", glm::value_ptr(node->Transform.Pivot), 0.01f, 0.0f, 1.0f)) {
+            dirty = true;
+        }
+        if (ImGui::DragFloat2("Anchored Position", glm::value_ptr(node->Transform.AnchoredPosition), 1.0f)) {
+            dirty = true;
+        }
+        if (ImGui::DragFloat2("Size Delta", glm::value_ptr(node->Transform.SizeDelta), 1.0f, -3840.0f, 3840.0f)) {
             dirty = true;
         }
 

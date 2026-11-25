@@ -65,7 +65,6 @@ namespace {
 
                 ScrollView {
                     id: "feed_scroll"
-                    useRectTransform: true
                     anchorMin: [0.0, 0.0]
                     anchorMax: [0.0, 0.0]
                     pivot: [0.0, 0.0]
@@ -184,6 +183,8 @@ namespace {
         CHECK(!UIParser::ParseDefinition("Canvas {\n  Panel { color: \"not_hex\" }\n}", def, &errDiag), "Invalid hex color rejected");
         CHECK(!UIParser::ParseDefinition("Canvas {\n  Text { id: \"dup\" text: \"a\" }\n  Text { id: \"dup\" text: \"b\" }\n}", def, &errDiag), "Duplicate symbolic ID rejected");
         CHECK(!UIParser::ParseDefinition("Canvas {\n  uid: 5\n  Text { uid: 5 text: \"a\" }\n}", def, &errDiag), "Duplicate UID rejected");
+        CHECK(!UIParser::ParseDefinition("Canvas {\n  Panel { position: [10, 10] size: [100, 40] }\n}", def, &errDiag), "Legacy position/size layout fields rejected");
+        CHECK(!UIParser::ParseDefinition("Canvas {\n  Panel { useRectTransform: true }\n}", def, &errDiag), "Removed useRectTransform flag rejected");
 
         std::string deepSrc = "Canvas { id: \"r\"\n";
         for (int i = 0; i <= 65; ++i) deepSrc += "Panel {\n";
@@ -297,7 +298,6 @@ namespace {
                 }
                 Button {
                     id: "start_btn"
-                    useRectTransform: true
                     anchorMin: [0, 0]
                     anchorMax: [0, 0]
                     pivot: [0, 0]

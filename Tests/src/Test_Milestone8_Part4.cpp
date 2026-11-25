@@ -555,48 +555,49 @@ bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine() {
 
     // 1. TopLeft Anchor
     auto* nTL = doc.CreateNode<UIRectangleNode>(root);
-    nTL->Anchor = UIAnchor::TopLeft;
-    nTL->Position = glm::vec2(20.0f, 30.0f);
-    nTL->Size = glm::vec2(200.0f, 100.0f);
+    nTL->Transform.SetAnchorPreset(UIAnchor::TopLeft);
+    nTL->Transform.AnchoredPosition = glm::vec2(20.0f, 30.0f);
+    nTL->Transform.SizeDelta = glm::vec2(200.0f, 100.0f);
     nTL->Margin = glm::vec4(10.0f, 15.0f, 0.0f, 0.0f);
 
     // 2. TopCenter Anchor
     auto* nTC = doc.CreateNode<UIRectangleNode>(root);
-    nTC->Anchor = UIAnchor::TopCenter;
-    nTC->Position = glm::vec2(5.0f, 0.0f);
-    nTC->Size = glm::vec2(400.0f, 80.0f);
+    nTC->Transform.SetAnchorPreset(UIAnchor::TopCenter);
+    nTC->Transform.AnchoredPosition = glm::vec2(5.0f, 0.0f);
+    nTC->Transform.SizeDelta = glm::vec2(400.0f, 80.0f);
     nTC->Margin = glm::vec4(0.0f, 25.0f, 0.0f, 0.0f);
 
     // 3. TopRight Anchor
     auto* nTR = doc.CreateNode<UIRectangleNode>(root);
-    nTR->Anchor = UIAnchor::TopRight;
-    nTR->Position = glm::vec2(-10.0f, 5.0f);
-    nTR->Size = glm::vec2(300.0f, 120.0f);
+    nTR->Transform.SetAnchorPreset(UIAnchor::TopRight);
+    nTR->Transform.AnchoredPosition = glm::vec2(-10.0f, 5.0f);
+    nTR->Transform.SizeDelta = glm::vec2(300.0f, 120.0f);
     nTR->Margin = glm::vec4(0.0f, 10.0f, 30.0f, 0.0f);
 
     // 4. Center Anchor
     auto* nCenter = doc.CreateNode<UIRectangleNode>(root);
-    nCenter->Anchor = UIAnchor::Center;
-    nCenter->Position = glm::vec2(0.0f, 0.0f);
-    nCenter->Size = glm::vec2(500.0f, 300.0f);
+    nCenter->Transform.SetAnchorPreset(UIAnchor::Center);
+    nCenter->Transform.AnchoredPosition = glm::vec2(0.0f, 0.0f);
+    nCenter->Transform.SizeDelta = glm::vec2(500.0f, 300.0f);
 
     // 5. BottomRight Anchor
     auto* nBR = doc.CreateNode<UIRectangleNode>(root);
-    nBR->Anchor = UIAnchor::BottomRight;
-    nBR->Position = glm::vec2(0.0f, 0.0f);
-    nBR->Size = glm::vec2(250.0f, 150.0f);
+    nBR->Transform.SetAnchorPreset(UIAnchor::BottomRight);
+    nBR->Transform.AnchoredPosition = glm::vec2(0.0f, 0.0f);
+    nBR->Transform.SizeDelta = glm::vec2(250.0f, 150.0f);
     nBR->Margin = glm::vec4(0.0f, 0.0f, 40.0f, 20.0f);
 
     // 6. BottomStretch Anchor
     auto* nBStretch = doc.CreateNode<UIRectangleNode>(root);
-    nBStretch->Anchor = UIAnchor::BottomStretch;
-    nBStretch->Position = glm::vec2(0.0f, 0.0f);
-    nBStretch->Size = glm::vec2(0.0f, 60.0f);
+    nBStretch->Transform.SetAnchorPreset(UIAnchor::BottomStretch);
+    nBStretch->Transform.AnchoredPosition = glm::vec2(0.0f, 0.0f);
+    nBStretch->Transform.SizeDelta = glm::vec2(0.0f, 60.0f);
     nBStretch->Margin = glm::vec4(50.0f, 0.0f, 50.0f, 30.0f);
 
     // 7. StretchAll Anchor
     auto* nStretchAll = doc.CreateNode<UIRectangleNode>(root);
-    nStretchAll->Anchor = UIAnchor::StretchAll;
+    nStretchAll->Transform.SetAnchorPreset(UIAnchor::StretchAll);
+    nStretchAll->Transform.SizeDelta = glm::vec2(0.0f, 0.0f);
     nStretchAll->Margin = glm::vec4(40.0f, 60.0f, 40.0f, 60.0f);
 
     // Run 2-Pass Layout
@@ -657,19 +658,19 @@ bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine() {
     root = doc.CreateNode<UICanvasNode>(nullptr);
 
     auto* col = doc.CreateNode<UIBoxContainerNode>(root, true);
-    col->Anchor = UIAnchor::TopLeft;
-    col->Position = glm::vec2(100.0f, 100.0f);
+    col->Transform.SetAnchorPreset(UIAnchor::TopLeft);
+    col->Transform.AnchoredPosition = glm::vec2(100.0f, 100.0f);
     col->Padding = glm::vec4(10.0f, 10.0f, 10.0f, 10.0f);
     col->Spacing = 8.0f;
 
     auto* item1 = doc.CreateNode<UIRectangleNode>(col);
-    item1->Size = glm::vec2(150.0f, 40.0f);
+    item1->Transform.SizeDelta = glm::vec2(150.0f, 40.0f);
 
     auto* item2 = doc.CreateNode<UIRectangleNode>(col);
-    item2->Size = glm::vec2(180.0f, 50.0f);
+    item2->Transform.SizeDelta = glm::vec2(180.0f, 50.0f);
 
     auto* item3 = doc.CreateNode<UIRectangleNode>(col);
-    item3->Size = glm::vec2(120.0f, 30.0f);
+    item3->Transform.SizeDelta = glm::vec2(120.0f, 30.0f);
 
     doc.UpdateLayout(glm::vec2(1920.0f, 1080.0f));
 
@@ -720,7 +721,7 @@ bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine() {
     root = doc.CreateNode<UICanvasNode>(nullptr);
 
     auto* hudPanel = doc.CreateNode<UIRectangleNode>(root);
-    hudPanel->Size = glm::vec2(400.0f, 200.0f);
+    hudPanel->Transform.SizeDelta = glm::vec2(400.0f, 200.0f);
     hudPanel->Style.BackgroundColor = glm::vec4(0.1f, 0.1f, 0.1f, 0.9f);
 
     auto* hudText = doc.CreateNode<UITextNode>(hudPanel);
@@ -729,15 +730,15 @@ bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine() {
     hudText->Color = glm::vec4(1.0f);
 
     auto* hudGauge = doc.CreateNode<UIRadialGaugeNode>(root);
-    hudGauge->Size = glm::vec2(150.0f, 150.0f);
+    hudGauge->Transform.SizeDelta = glm::vec2(150.0f, 150.0f);
     hudGauge->Value = 0.65f;
 
     auto* hudBar = doc.CreateNode<UIProgressBarNode>(root);
-    hudBar->Size = glm::vec2(200.0f, 20.0f);
+    hudBar->Transform.SizeDelta = glm::vec2(200.0f, 20.0f);
     hudBar->Value = 0.8f;
 
     auto* hudBtn = doc.CreateNode<UIButtonNode>(root);
-    hudBtn->Size = glm::vec2(100.0f, 40.0f);
+    hudBtn->Transform.SizeDelta = glm::vec2(100.0f, 40.0f);
 
     // Also add an invisible node to verify it is NOT drawn
     auto* hiddenNode = doc.CreateNode<UIRectangleNode>(root);
@@ -826,16 +827,23 @@ bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
 
             Rectangle {
                 id: "telemetry_box"
-                anchor: "TopLeft"
+                anchorMin: [0, 0]
+                anchorMax: [0, 0]
+                pivot: [0, 0]
+                anchoredPosition: [0, 0]
+                sizeDelta: [280, 140]
                 margin: [32, 32, 0, 0]
-                size: [280, 140]
                 color: "#0B0E14CC"
                 cornerRadius: 12
                 borderWidth: 2
                 borderColor: "#1E293B"
 
                 Column {
-                    anchor: "TopLeft"
+                    anchorMin: [0, 0]
+                    anchorMax: [0, 0]
+                    pivot: [0, 0]
+                    anchoredPosition: [0, 0]
+                    sizeDelta: [0, 0]
                     margin: [16, 14, 16, 14]
                     spacing: 8
 
@@ -856,16 +864,22 @@ bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
 
             Rectangle {
                 id: "tachometer_cluster"
-                anchor: "BottomRight"
+                anchorMin: [1, 1]
+                anchorMax: [1, 1]
+                pivot: [1, 1]
+                anchoredPosition: [0, 0]
+                sizeDelta: [340, 340]
                 margin: [0, 0, 48, 48]
-                size: [340, 340]
                 color: "#0B0E14D9"
                 cornerRadius: 170
 
                 RadialGauge {
                     id: "rpm_radial_gauge"
-                    anchor: "Center"
-                    size: [304, 304]
+                    anchorMin: [0.5, 0.5]
+                    anchorMax: [0.5, 0.5]
+                    pivot: [0.5, 0.5]
+                    anchoredPosition: [0, 0]
+                    sizeDelta: [304, 304]
                     startAngle: -225.0
                     endAngle: 45.0
                     thickness: 18.0
@@ -876,9 +890,11 @@ bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
 
                 Button {
                     id: "btn_pause"
-                    size: [120, 40]
-                    anchor: "Center"
-                    pos: [0, 60]
+                    anchorMin: [0.5, 0.5]
+                    anchorMax: [0.5, 0.5]
+                    pivot: [0.5, 0.5]
+                    anchoredPosition: [0, 60]
+                    sizeDelta: [120, 40]
                     onClick: "OnPauseGame"
                     navDown: "btn_quit"
                 }
@@ -896,9 +912,9 @@ bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
 
     auto* telemBox = dynamic_cast<UIRectangleNode*>(hudDoc.FindNodeByID("telemetry_box"));
     assert(telemBox != nullptr);
-    assert(telemBox->Anchor == UIAnchor::TopLeft);
+    assert(telemBox->Transform.AnchorMin == glm::vec2(0.0f, 0.0f));
     assert(telemBox->Margin == glm::vec4(32.0f, 32.0f, 0.0f, 0.0f));
-    assert(telemBox->Size == glm::vec2(280.0f, 140.0f));
+    assert(telemBox->Transform.SizeDelta == glm::vec2(280.0f, 140.0f));
     assert(telemBox->Style.CornerRadius == 12.0f);
     assert(telemBox->Style.BorderWidth == 2.0f);
 
@@ -1116,17 +1132,21 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
 
             Button {
                 id: "btn_resume"
-                anchor: "TopLeft"
-                pos: [100, 100]
-                size: [200, 50]
+                anchorMin: [0, 0]
+                anchorMax: [0, 0]
+                pivot: [0, 0]
+                anchoredPosition: [100, 100]
+                sizeDelta: [200, 50]
                 onClick: "OnResume"
                 navDown: "btn_quit"
             }
             Button {
                 id: "btn_quit"
-                anchor: "TopLeft"
-                pos: [100, 200]
-                size: [200, 50]
+                anchorMin: [0, 0]
+                anchorMax: [0, 0]
+                pivot: [0, 0]
+                anchoredPosition: [100, 200]
+                sizeDelta: [200, 50]
                 onClick: "OnQuit"
                 navUp: "btn_resume"
             }
@@ -1769,7 +1789,6 @@ bool RunTest_Step92_Phase34_Step7_RectTransform() {
 
         auto* panel = doc.FindNodeByID("center_panel");
         assert(panel != nullptr);
-        assert(panel->UseRectTransform == true);
         assert(panel->Transform.AnchorMin.x == 0.5f && panel->Transform.AnchorMin.y == 0.5f);
         assert(panel->Transform.SizeDelta.x == 500.0f && panel->Transform.SizeDelta.y == 300.0f);
 
@@ -2244,7 +2263,6 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
         // Spawn Panel
         UINode* panelNode = UIPalettePanel::SpawnWidget(doc.get(), UIWidgetType::Panel, canvasNode);
         assert(panelNode != nullptr);
-        assert(panelNode->UseRectTransform == true);
         assert(panelNode->Transform.SizeDelta == glm::vec2(300.0f, 200.0f));
         assert(panelNode->Transform.Pivot == glm::vec2(0.5f, 0.5f));
         assert(panelNode->Transform.AnchorMin == glm::vec2(0.5f, 0.5f));
@@ -2253,7 +2271,6 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
         // Spawn Text
         UINode* textNode = UIPalettePanel::SpawnWidget(doc.get(), UIWidgetType::Text, canvasNode);
         assert(textNode != nullptr);
-        assert(textNode->UseRectTransform == true);
         assert(textNode->Transform.SizeDelta == glm::vec2(200.0f, 40.0f));
         auto* text = dynamic_cast<UITextNode*>(textNode);
         assert(text != nullptr);
@@ -2262,14 +2279,12 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
         // Spawn Image
         UINode* imgNode = UIPalettePanel::SpawnWidget(doc.get(), UIWidgetType::Image, canvasNode);
         assert(imgNode != nullptr);
-        assert(imgNode->UseRectTransform == true);
         assert(imgNode->Transform.SizeDelta == glm::vec2(128.0f, 128.0f));
 
         // Spawn Button (verifying it auto-creates a child text node)
         size_t nodeCountBeforeBtn = doc->GetNodeCount();
         UINode* btnNode = UIPalettePanel::SpawnWidget(doc.get(), UIWidgetType::Button, canvasNode);
         assert(btnNode != nullptr);
-        assert(btnNode->UseRectTransform == true);
         assert(btnNode->Transform.SizeDelta == glm::vec2(180.0f, 48.0f));
         assert(doc->GetNodeCount() == nodeCountBeforeBtn + 2); // Button + Child Label
         assert(btnNode->Children.size() == 1);
@@ -2280,7 +2295,6 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
         // Spawn ProgressBar
         UINode* barNode = UIPalettePanel::SpawnWidget(doc.get(), UIWidgetType::ProgressBar, canvasNode);
         assert(barNode != nullptr);
-        assert(barNode->UseRectTransform == true);
         assert(barNode->Transform.SizeDelta == glm::vec2(260.0f, 26.0f));
         auto* bar = dynamic_cast<UIProgressBarNode*>(barNode);
         assert(bar != nullptr);
@@ -2289,7 +2303,6 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
         // Spawn RadialGauge
         UINode* gaugeNode = UIPalettePanel::SpawnWidget(doc.get(), UIWidgetType::RadialGauge, canvasNode);
         assert(gaugeNode != nullptr);
-        assert(gaugeNode->UseRectTransform == true);
         assert(gaugeNode->Transform.SizeDelta == glm::vec2(180.0f, 180.0f));
         auto* gauge = dynamic_cast<UIRadialGaugeNode*>(gaugeNode);
         assert(gauge != nullptr);
@@ -2441,7 +2454,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 
         auto* panel = doc->CreateNode<UIRectangleNode>(canvas);
         panel->ID = "main_panel";
-        panel->SetUseRectTransform(true);
         panel->Transform.AnchorMin = glm::vec2(0.5f, 0.5f);
         panel->Transform.AnchorMax = glm::vec2(0.5f, 0.5f);
         panel->Transform.Pivot = glm::vec2(0.5f, 0.5f);
@@ -2454,7 +2466,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 
         auto* title = doc->CreateNode<UITextNode>(panel);
         title->ID = "panel_title";
-        title->SetUseRectTransform(true);
         title->Transform.AnchorMin = glm::vec2(0.5f, 1.0f);
         title->Transform.AnchorMax = glm::vec2(0.5f, 1.0f);
         title->Transform.Pivot = glm::vec2(0.5f, 1.0f);
@@ -2466,7 +2477,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 
         auto* btn = doc->CreateNode<UIButtonNode>(panel);
         btn->ID = "apply_btn";
-        btn->SetUseRectTransform(true);
         btn->Transform.AnchorMin = glm::vec2(0.5f, 0.0f);
         btn->Transform.AnchorMax = glm::vec2(0.5f, 0.0f);
         btn->Transform.Pivot = glm::vec2(0.5f, 0.0f);
@@ -2479,7 +2489,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 
         auto* bar = doc->CreateNode<UIProgressBarNode>(panel);
         bar->ID = "volume_bar";
-        bar->SetUseRectTransform(true);
         bar->Transform.AnchorMin = glm::vec2(0.5f, 0.5f);
         bar->Transform.AnchorMax = glm::vec2(0.5f, 0.5f);
         bar->Transform.SizeDelta = glm::vec2(250.0f, 20.0f);
@@ -2487,7 +2496,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 
         auto* gauge = doc->CreateNode<UIRadialGaugeNode>(panel);
         gauge->ID = "speed_gauge";
-        gauge->SetUseRectTransform(true);
         gauge->Transform.AnchorMin = glm::vec2(0.5f, 0.5f);
         gauge->Transform.AnchorMax = glm::vec2(0.5f, 0.5f);
         gauge->Transform.SizeDelta = glm::vec2(120.0f, 120.0f);
@@ -2500,7 +2508,8 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         assert(serializedOutput.find("id: \"root_canvas\"") != std::string::npos);
         assert(serializedOutput.find("Rectangle {") != std::string::npos);
         assert(serializedOutput.find("id: \"main_panel\"") != std::string::npos);
-        assert(serializedOutput.find("useRectTransform: true") != std::string::npos);
+        assert(serializedOutput.find("useRectTransform") == std::string::npos);
+        assert(serializedOutput.find("anchorMin:") != std::string::npos);
         assert(serializedOutput.find("Text {") != std::string::npos);
         assert(serializedOutput.find("SETTINGS MENU") != std::string::npos);
         assert(serializedOutput.find("Button {") != std::string::npos);
@@ -2532,7 +2541,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         // Verify main_panel
         auto* panel = dynamic_cast<UIRectangleNode*>(doc2->FindNodeByID("main_panel"));
         assert(panel != nullptr);
-        assert(panel->UseRectTransform == true);
         assert(panel->Transform.AnchorMin == glm::vec2(0.5f, 0.5f));
         assert(panel->Transform.AnchorMax == glm::vec2(0.5f, 0.5f));
         assert(panel->Transform.Pivot == glm::vec2(0.5f, 0.5f));
@@ -2619,7 +2627,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         auto doc = std::make_unique<UIDocument>();
         auto* canvas = doc->CreateNode<UICanvasNode>(nullptr);
         auto* panel = doc->CreateNode<UIRectangleNode>(canvas);
-        panel->SetUseRectTransform(true);
         panel->Transform.SizeDelta = glm::vec2(200.0f, 100.0f);
 
         doc->SetDirty(false);
@@ -2660,7 +2667,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         canvasNode->ID = "hud_root";
         auto* panelNode = uic.Document->CreateNode<UIRectangleNode>(canvasNode);
         panelNode->ID = "hud_box";
-        panelNode->SetUseRectTransform(true);
         panelNode->Transform.SizeDelta = glm::vec2(320.0f, 80.0f);
 
         // 2. Serialize Scene (which automatically synchronizes and writes the UI document)
@@ -2694,7 +2700,6 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 
         auto* loadedPanel = loadedUIC.Document->FindNodeByID("hud_box");
         assert(loadedPanel != nullptr);
-        assert(loadedPanel->UseRectTransform == true);
         assert(loadedPanel->Transform.SizeDelta == glm::vec2(320.0f, 80.0f));
 
         // Clean up temporary files

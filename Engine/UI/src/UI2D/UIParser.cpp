@@ -256,13 +256,13 @@ namespace Axle {
                 if (node.ID.empty() || key == "id") node.ID = strVal;
                 return true;
             }
-            if (key == "anchor" || key == "anchors.fill" || key == "anchors.center") {
-                const std::string_view anchorStr = isString ? std::string_view(strVal) : TrimView(prop.RawValue);
-                if (!TryParseUIAnchor(anchorStr, node.Anchor)) {
-                    return FailAt(outError, "Unknown anchor '" + std::string(anchorStr) + "'", prop.Source, node.UID);
-                }
-                node.Transform.SetAnchorPreset(node.Anchor);
-                return true;
+            if (key == "useRectTransform" || key == "anchor" || key == "anchors.fill" || key == "anchors.center" ||
+                key == "position" || key == "pos" || key == "size" ||
+                key == "x" || key == "y" || key == "width" || key == "height") {
+                return FailAt(outError,
+                              "Legacy layout property '" + key + "' was removed; use RectTransform properties (anchorMin, anchorMax, pivot, anchoredPosition, sizeDelta)",
+                              prop.Source,
+                              node.UID);
             }
             if (key == "visible") {
                 if (!ParseStrictBool(prop.RawValue, node.Visible)) {
@@ -286,14 +286,6 @@ namespace Axle {
                 if (!ParseStrictBool(prop.RawValue, node.ClipChildren)) {
                     return FailAt(outError, "'clipChildren' expects true or false", prop.Source, node.UID);
                 }
-                return true;
-            }
-            if (key == "useRectTransform") {
-                bool enable = false;
-                if (!ParseStrictBool(prop.RawValue, enable)) {
-                    return FailAt(outError, "'useRectTransform' expects true or false", prop.Source, node.UID);
-                }
-                node.UseRectTransform = enable;
                 return true;
             }
             if (key == "optional") {
@@ -327,32 +319,22 @@ namespace Axle {
                 return true;
             };
 
-            if (key == "position" || key == "pos") {
-                return parseVec2(node.Position);
-            }
-            if (key == "size") {
-                return parseVec2(node.Size);
-            }
             if (key == "minSize") return parseVec2(node.MinSize);
             if (key == "maxSize") return parseVec2(node.MaxSize);
-            if (key == "anchorMin") { node.UseRectTransform = true; return parseVec2(node.Transform.AnchorMin); }
-            if (key == "anchorMax") { node.UseRectTransform = true; return parseVec2(node.Transform.AnchorMax); }
-            if (key == "pivot") { node.UseRectTransform = true; return parseVec2(node.Transform.Pivot); }
-            if (key == "anchoredPosition" || key == "anchoredPos") { node.UseRectTransform = true; return parseVec2(node.Transform.AnchoredPosition); }
-            if (key == "sizeDelta") { node.UseRectTransform = true; return parseVec2(node.Transform.SizeDelta); }
+            if (key == "anchorMin") return parseVec2(node.Transform.AnchorMin);
+            if (key == "anchorMax") return parseVec2(node.Transform.AnchorMax);
+            if (key == "pivot") return parseVec2(node.Transform.Pivot);
+            if (key == "anchoredPosition" || key == "anchoredPos") return parseVec2(node.Transform.AnchoredPosition);
+            if (key == "sizeDelta") return parseVec2(node.Transform.SizeDelta);
             if (key == "scale") return parseVec2(node.Transform.Scale);
 
-            if (key == "x" || key == "y" || key == "width" || key == "height" || key == "rotation" || key == "zIndex") {
+            if (key == "rotation" || key == "zIndex") {
                 float v = 0.0f;
                 if (!ParseStrictFloat(prop.RawValue, v)) {
                     return FailAt(outError, "'" + key + "' expects a finite number", prop.Source, node.UID);
                 }
-                if (key == "x") node.Position.x = v;
-                else if (key == "y") node.Position.y = v;
-                else if (key == "width") node.Size.x = v;
-                else if (key == "height") node.Size.y = v;
-                else if (key == "rotation") node.Transform.Rotation = v;
-                else if (key == "zIndex") node.ZIndex = static_cast<int32_t>(std::round(v));
+                if (key == "rotation") node.Transform.Rotation = v;
+                else node.ZIndex = static_cast<int32_t>(std::round(v));
                 return true;
             }
             if (key == "margin" || key == "padding") {
@@ -722,8 +704,7 @@ namespace Axle {
                 ss << propInd << "zIndex: " << node.ZIndex << "\n";
             }
 
-            if (node.UseRectTransform) {
-                ss << propInd << "useRectTransform: true\n";
+            if (node.Transform != defaults.Transform) {
                 ss << propInd << "anchorMin: [" << FormatFloat(node.Transform.AnchorMin.x) << ", " << FormatFloat(node.Transform.AnchorMin.y) << "]\n";
                 ss << propInd << "anchorMax: [" << FormatFloat(node.Transform.AnchorMax.x) << ", " << FormatFloat(node.Transform.AnchorMax.y) << "]\n";
                 ss << propInd << "pivot: [" << FormatFloat(node.Transform.Pivot.x) << ", " << FormatFloat(node.Transform.Pivot.y) << "]\n";
@@ -734,12 +715,6 @@ namespace Axle {
                 }
                 if (std::abs(node.Transform.Scale.x - 1.0f) > 1e-4f || std::abs(node.Transform.Scale.y - 1.0f) > 1e-4f) {
                     ss << propInd << "scale: [" << FormatFloat(node.Transform.Scale.x) << ", " << FormatFloat(node.Transform.Scale.y) << "]\n";
-                }
-            } else {
-                ss << propInd << "position: [" << FormatFloat(node.Position.x) << ", " << FormatFloat(node.Position.y) << "]\n";
-                ss << propInd << "size: [" << FormatFloat(node.Size.x) << ", " << FormatFloat(node.Size.y) << "]\n";
-                if (node.Anchor != defaults.Anchor) {
-                    ss << propInd << "anchor: " << BlockText::QuoteString(UIAnchorToString(node.Anchor)) << "\n";
                 }
             }
 

@@ -1,4 +1,5 @@
 #include <Axle/UI/UIInstance.hpp>
+#include <Axle/UI/UILayoutEngine.hpp>
 #include <Axle/UI/UINode.hpp>
 #include <algorithm>
 #include <cmath>
@@ -8,69 +9,6 @@
 namespace Axle {
 
     namespace {
-        UIRect ArrangeNodeRect(const UINodeInstance& node, const UIRect& parentRect) {
-            if (node.UseRectTransform) {
-                return node.Transform.ComputeRect(parentRect);
-            }
-            float w = (node.DesiredSize.x > 0.0f) ? node.DesiredSize.x : node.Size.x;
-            float h = (node.DesiredSize.y > 0.0f) ? node.DesiredSize.y : node.Size.y;
-            float x = parentRect.X + node.Position.x + node.Margin.x;
-            float y = parentRect.Y + node.Position.y + node.Margin.y;
-            switch (node.Anchor) {
-                case UIAnchor::TopLeft:
-                    break;
-                case UIAnchor::TopCenter:
-                    x = parentRect.X + (parentRect.Width - w) * 0.5f + node.Position.x;
-                    y = parentRect.Y + node.Position.y + node.Margin.y;
-                    break;
-                case UIAnchor::TopRight:
-                    x = parentRect.X + parentRect.Width - w - node.Margin.z + node.Position.x;
-                    y = parentRect.Y + node.Position.y + node.Margin.y;
-                    break;
-                case UIAnchor::CenterLeft:
-                    x = parentRect.X + node.Position.x + node.Margin.x;
-                    y = parentRect.Y + (parentRect.Height - h) * 0.5f + node.Position.y;
-                    break;
-                case UIAnchor::Center:
-                    x = parentRect.X + (parentRect.Width - w) * 0.5f + node.Position.x;
-                    y = parentRect.Y + (parentRect.Height - h) * 0.5f + node.Position.y;
-                    break;
-                case UIAnchor::CenterRight:
-                    x = parentRect.X + parentRect.Width - w - node.Margin.z + node.Position.x;
-                    y = parentRect.Y + (parentRect.Height - h) * 0.5f + node.Position.y;
-                    break;
-                case UIAnchor::BottomLeft:
-                    x = parentRect.X + node.Position.x + node.Margin.x;
-                    y = parentRect.Y + parentRect.Height - h - node.Margin.w + node.Position.y;
-                    break;
-                case UIAnchor::BottomCenter:
-                    x = parentRect.X + (parentRect.Width - w) * 0.5f + node.Position.x;
-                    y = parentRect.Y + parentRect.Height - h - node.Margin.w + node.Position.y;
-                    break;
-                case UIAnchor::BottomRight:
-                    x = parentRect.X + parentRect.Width - w - node.Margin.z + node.Position.x;
-                    y = parentRect.Y + parentRect.Height - h - node.Margin.w + node.Position.y;
-                    break;
-                case UIAnchor::TopStretch:
-                    x = parentRect.X + node.Margin.x;
-                    y = parentRect.Y + node.Position.y + node.Margin.y;
-                    w = std::max(0.0f, parentRect.Width - node.Margin.x - node.Margin.z);
-                    break;
-                case UIAnchor::BottomStretch:
-                    x = parentRect.X + node.Margin.x;
-                    y = parentRect.Y + parentRect.Height - h - node.Margin.w + node.Position.y;
-                    w = std::max(0.0f, parentRect.Width - node.Margin.x - node.Margin.z);
-                    break;
-                case UIAnchor::StretchAll:
-                    x = parentRect.X + node.Margin.x;
-                    y = parentRect.Y + node.Margin.y;
-                    w = std::max(0.0f, parentRect.Width - node.Margin.x - node.Margin.z);
-                    h = std::max(0.0f, parentRect.Height - node.Margin.y - node.Margin.w);
-                    break;
-            }
-            return UIRect{ x, y, w, h };
-        }
-
         void ApplyBoundProperty(UINodeInstance& node, std::string_view propName, const UIDataValue& value) {
             if (propName == "visible") {
                 if (const auto* b = std::get_if<bool>(&value)) node.Visible = *b;
@@ -146,10 +84,12 @@ namespace Axle {
         m_Nodes.clear();
         m_UIDToIndex.clear();
         m_IDToIndex.clear();
+        m_DisplayOrder.clear();
         m_BindingStates.clear();
         m_CapturedNodeUID = kInvalidNodeUID;
         m_FocusedNodeUID = kInvalidNodeUID;
         m_LayoutDirty = true;
+        m_LastMapping = UICanvasMapping{};
 
         if (!m_Definition) return;
 
@@ -168,10 +108,6 @@ namespace Axle {
             dst.RaycastTarget = src.RaycastTarget;
             dst.ClipChildren = src.ClipChildren;
             dst.ZIndex = src.ZIndex;
-            dst.UseRectTransform = src.UseRectTransform;
-            dst.Anchor = src.Anchor;
-            dst.Position = src.Position;
-            dst.Size = src.Size;
             dst.Margin = src.Margin;
             dst.Padding = src.Padding;
             dst.MinSize = src.MinSize;
@@ -263,151 +199,111 @@ namespace Axle {
         }
     }
 
-    glm::vec2 UIInstance::MeasureRecursive(UINodeInstance& node) {
-        if (node.Type == UINodeType::Row || node.Type == UINodeType::Column) {
-            float maxChildW = 0.0f, maxChildH = 0.0f;
-            float sumChildW = 0.0f, sumChildH = 0.0f;
-            int activeCount = 0;
-            for (UINodeUID childUID : node.ChildUIDs) {
-                if (auto* child = FindNode(childUID); child && child->Visible) {
-                    const glm::vec2 cSize = MeasureRecursive(*child);
-                    maxChildW = std::max(maxChildW, cSize.x);
-                    maxChildH = std::max(maxChildH, cSize.y);
-                    sumChildW += cSize.x;
-                    sumChildH += cSize.y;
-                    ++activeCount;
+    namespace {
+        bool MappingMatches(const UICanvasMapping& a, const UICanvasMapping& b) noexcept {
+            return a.IsValid == b.IsValid &&
+                   a.ScaleMode == b.ScaleMode &&
+                   a.LogicalSize == b.LogicalSize &&
+                   a.ViewportSize == b.ViewportSize &&
+                   a.PhysicalSize == b.PhysicalSize &&
+                   a.ContentOrigin == b.ContentOrigin &&
+                   std::abs(a.LogicalToPhysicalScale - b.LogicalToPhysicalScale) <= 1e-6f &&
+                   std::abs(a.MatchWidthOrHeight - b.MatchWidthOrHeight) <= 1e-6f;
+        }
+
+        void DrawNodeInstance(const UINodeInstance& node, Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) {
+            switch (node.Type) {
+                case UINodeType::Panel:
+                    canvas.DrawRect(node.ComputedRect, node.Style);
+                    break;
+                case UINodeType::Button: {
+                    UIStyle style = node.Style;
+                    if (!node.EnabledInHierarchy) style.BackgroundColor = node.DisabledColor;
+                    else if (node.IsPressed) style.BackgroundColor = node.PressedColor;
+                    else if (node.IsHovered || node.IsFocused) style.BackgroundColor = node.HoverColor;
+                    else style.BackgroundColor = node.NormalColor;
+                    canvas.DrawRect(node.ComputedRect, style);
+                    break;
                 }
-            }
-            const float spacingTotal = (activeCount > 1) ? static_cast<float>(activeCount - 1) * node.Spacing : 0.0f;
-            if (node.Type == UINodeType::Column) {
-                node.DesiredSize.x = node.Padding.x + node.Padding.z + maxChildW;
-                node.DesiredSize.y = node.Padding.y + node.Padding.w + sumChildH + spacingTotal;
-            } else {
-                node.DesiredSize.x = node.Padding.x + node.Padding.z + sumChildW + spacingTotal;
-                node.DesiredSize.y = node.Padding.y + node.Padding.w + maxChildH;
-            }
-            if (node.Size.x > 0.0f) node.DesiredSize.x = std::max(node.DesiredSize.x, node.Size.x);
-            if (node.Size.y > 0.0f) node.DesiredSize.y = std::max(node.DesiredSize.y, node.Size.y);
-            return node.DesiredSize;
-        }
-
-        if (node.Type == UINodeType::Text) {
-            if (node.AutoSize && m_DefaultFont) {
-                node.DesiredSize = m_DefaultFont->MeasureText(node.Text, node.FontSize);
-            } else if (node.AutoSize && !node.Text.empty()) {
-                node.DesiredSize = glm::vec2(static_cast<float>(node.Text.length()) * node.FontSize * 0.58f, node.FontSize * 1.25f);
-            } else {
-                node.DesiredSize = node.Size;
-            }
-            if (node.Size.x > 0.0f) node.DesiredSize.x = node.Size.x;
-            if (node.Size.y > 0.0f) node.DesiredSize.y = node.Size.y;
-        } else {
-            node.DesiredSize = node.Size;
-        }
-
-        for (UINodeUID childUID : node.ChildUIDs) {
-            if (auto* child = FindNode(childUID); child && child->Visible) {
-                MeasureRecursive(*child);
-            }
-        }
-        return node.DesiredSize;
-    }
-
-    void UIInstance::ArrangeRecursive(UINodeInstance& node, const UIRect& parentRect) {
-        node.ComputedRect = ArrangeNodeRect(node, parentRect);
-        if (node.Type == UINodeType::Row || node.Type == UINodeType::Column) {
-            float currentX = node.ComputedRect.X + node.Padding.x;
-            float currentY = node.ComputedRect.Y + node.Padding.y;
-            for (UINodeUID childUID : node.ChildUIDs) {
-                auto* child = FindNode(childUID);
-                if (!child || !child->Visible) continue;
-                const float cw = (child->DesiredSize.x > 0.0f) ? child->DesiredSize.x : child->Size.x;
-                const float ch = (child->DesiredSize.y > 0.0f) ? child->DesiredSize.y : child->Size.y;
-                ArrangeRecursive(*child, UIRect{ currentX, currentY, cw, ch });
-                if (node.Type == UINodeType::Column) currentY += ch + node.Spacing;
-                else currentX += cw + node.Spacing;
-            }
-            return;
-        }
-        for (UINodeUID childUID : node.ChildUIDs) {
-            if (auto* child = FindNode(childUID); child && child->Visible) {
-                ArrangeRecursive(*child, node.ComputedRect);
+                case UINodeType::Text:
+                    if (!node.Text.empty() && defaultFont) {
+                        canvas.DrawTextString(node.Text, defaultFont, node.ComputedRect, node.FontSize, node.TextColor);
+                    }
+                    break;
+                case UINodeType::Image:
+                    if (!node.TexturePath.empty()) canvas.DrawImage(node.ComputedRect, node.TexturePath, node.TintColor);
+                    else canvas.DrawSprite(node.ComputedRect, node.BindlessTextureIndex, node.TintColor);
+                    break;
+                case UINodeType::ProgressBar: {
+                    canvas.DrawRect(node.ComputedRect, UIStyle{ node.BackgroundColor, glm::vec4(0.0f), node.CornerRadius, 0.0f });
+                    const float fillW = node.ComputedRect.Width * std::clamp(node.ProgressValue, 0.0f, 1.0f);
+                    if (fillW > 0.0f) {
+                        canvas.DrawRect(UIRect{ node.ComputedRect.X, node.ComputedRect.Y, fillW, node.ComputedRect.Height },
+                                        UIStyle{ node.FillColor, glm::vec4(0.0f), node.CornerRadius, 0.0f });
+                    }
+                    break;
+                }
+                case UINodeType::RadialGauge: {
+                    const float clamped = std::clamp(node.GaugeValue, 0.0f, 1.0f);
+                    const glm::vec4 activeColor = (node.ThresholdValue < 1.0f && clamped >= node.ThresholdValue)
+                        ? node.ThresholdColor : node.GaugeColor;
+                    canvas.DrawRadialArc(node.ComputedRect, node.StartAngle, node.EndAngle, clamped, node.Thickness, activeColor, node.TrackColor);
+                    break;
+                }
+                case UINodeType::ScrollView:
+                    if (node.Style.BackgroundColor.a > 0.0f || node.Style.BorderWidth > 0.0f) {
+                        canvas.DrawRect(node.ComputedRect, node.Style);
+                    }
+                    break;
+                case UINodeType::Canvas:
+                case UINodeType::Row:
+                case UINodeType::Column:
+                    break;
             }
         }
-    }
+    } // namespace
 
     void UIInstance::UpdateLayout(const glm::vec2& viewportSize, bool force) {
-        auto* root = FindNode(m_RootUID);
-        if (!root) return;
-        if (!m_LayoutDirty && !force && viewportSize == m_LastLayoutViewportSize) {
+        UICanvasMappingDesc desc;
+        if (const auto* root = FindNode(m_RootUID)) {
+            desc.ReferenceResolution = root->ReferenceResolution;
+            desc.ScaleMode = root->ScaleMode;
+            desc.MatchWidthOrHeight = root->MatchWidthOrHeight;
+        }
+        desc.ViewportSize = viewportSize;
+        UpdateLayout(UICanvasMapping::Build(desc), force);
+    }
+
+    void UIInstance::UpdateLayout(const UICanvasMapping& mapping, bool force) {
+        if (!FindNode(m_RootUID)) {
+            m_DisplayOrder.clear();
+            m_LastMapping = mapping;
             return;
         }
-        const float refW = (root->ReferenceResolution.x > 0.0f) ? root->ReferenceResolution.x : 1920.0f;
-        const float refH = (root->ReferenceResolution.y > 0.0f) ? root->ReferenceResolution.y : 1080.0f;
-        m_ComputedDPIScale = std::min(viewportSize.x / refW, viewportSize.y / refH);
-        if (m_ComputedDPIScale <= 0.0f) m_ComputedDPIScale = 1.0f;
+        if (!m_LayoutDirty && !force && MappingMatches(m_LastMapping, mapping)) {
+            return;
+        }
 
-        MeasureRecursive(*root);
-        ArrangeRecursive(*root, UIRect{ 0.0f, 0.0f, refW, refH });
+        UILayoutEngine::Solve(m_Nodes, m_RootUID, m_UIDToIndex, mapping, m_DefaultFont, m_DisplayOrder);
+        m_LastMapping = mapping;
         m_LayoutDirty = false;
-        m_LastLayoutViewportSize = viewportSize;
     }
 
     void UIInstance::Render(Canvas2D& canvas) {
-        if (const auto* root = FindNode(m_RootUID)) {
-            RenderRecursive(*root, canvas);
-        }
-    }
+        for (size_t idx : m_DisplayOrder) {
+            if (idx >= m_Nodes.size()) continue;
+            const UINodeInstance& node = m_Nodes[idx];
+            if (!node.VisibleInHierarchy) continue;
 
-    void UIInstance::RenderRecursive(const UINodeInstance& node, Canvas2D& canvas) {
-        if (!node.Visible) return;
-        switch (node.Type) {
-            case UINodeType::Panel:
-                canvas.DrawRect(node.ComputedRect, node.Style);
-                break;
-            case UINodeType::Button: {
-                UIStyle style = node.Style;
-                if (!node.Enabled) style.BackgroundColor = node.DisabledColor;
-                else if (node.IsPressed) style.BackgroundColor = node.PressedColor;
-                else if (node.IsHovered || node.IsFocused) style.BackgroundColor = node.HoverColor;
-                else style.BackgroundColor = node.NormalColor;
-                canvas.DrawRect(node.ComputedRect, style);
-                break;
-            }
-            case UINodeType::Text:
-                if (!node.Text.empty() && m_DefaultFont) {
-                    canvas.DrawTextString(node.Text, m_DefaultFont, node.ComputedRect, node.FontSize, node.TextColor);
+            if (node.HasClipRect) {
+                if (node.EffectiveClipRect.Width <= 0.0f || node.EffectiveClipRect.Height <= 0.0f) {
+                    continue;
                 }
-                break;
-            case UINodeType::Image:
-                if (!node.TexturePath.empty()) canvas.DrawImage(node.ComputedRect, node.TexturePath, node.TintColor);
-                else canvas.DrawSprite(node.ComputedRect, node.BindlessTextureIndex, node.TintColor);
-                break;
-            case UINodeType::ProgressBar: {
-                canvas.DrawRect(node.ComputedRect, UIStyle{ node.BackgroundColor, glm::vec4(0.0f), node.CornerRadius, 0.0f });
-                const float fillW = node.ComputedRect.Width * std::clamp(node.ProgressValue, 0.0f, 1.0f);
-                if (fillW > 0.0f) {
-                    canvas.DrawRect(UIRect{ node.ComputedRect.X, node.ComputedRect.Y, fillW, node.ComputedRect.Height },
-                                    UIStyle{ node.FillColor, glm::vec4(0.0f), node.CornerRadius, 0.0f });
-                }
-                break;
+                canvas.PushClipRect(node.EffectiveClipRect);
             }
-            case UINodeType::RadialGauge: {
-                const float clamped = std::clamp(node.GaugeValue, 0.0f, 1.0f);
-                const glm::vec4 activeColor = (node.ThresholdValue < 1.0f && clamped >= node.ThresholdValue)
-                    ? node.ThresholdColor : node.GaugeColor;
-                canvas.DrawRadialArc(node.ComputedRect, node.StartAngle, node.EndAngle, clamped, node.Thickness, activeColor, node.TrackColor);
-                break;
-            }
-            case UINodeType::Canvas:
-            case UINodeType::Row:
-            case UINodeType::Column:
-            case UINodeType::ScrollView:
-                break;
-        }
-        for (UINodeUID childUID : node.ChildUIDs) {
-            if (const auto* child = FindNode(childUID)) {
-                RenderRecursive(*child, canvas);
+            DrawNodeInstance(node, canvas, m_DefaultFont);
+            if (node.HasClipRect) {
+                canvas.PopClipRect();
             }
         }
     }
@@ -464,34 +360,40 @@ namespace Axle {
         }
     }
 
-    bool UIInstance::IsVisibleInHierarchy(const UINodeInstance& node) const {
-        const UINodeInstance* current = &node;
-        while (current) {
-            if (!current->Visible) return false;
-            current = FindNode(current->ParentUID);
-        }
-        return true;
-    }
-
     bool UIInstance::ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context) {
+        if (m_LayoutDirty && m_LastMapping.IsValid) {
+            UpdateLayout(m_LastMapping, true);
+        }
         bool handled = false;
-        for (auto it = m_Nodes.rbegin(); it != m_Nodes.rend(); ++it) {
-            if (it->Type != UINodeType::Button) continue;
-            if (!IsVisibleInHierarchy(*it) || !it->Enabled) {
-                it->IsHovered = false;
-                it->IsPressed = false;
+        for (auto it = m_DisplayOrder.rbegin(); it != m_DisplayOrder.rend(); ++it) {
+            const size_t idx = *it;
+            if (idx >= m_Nodes.size()) continue;
+            UINodeInstance& node = m_Nodes[idx];
+            if (node.Type != UINodeType::Button) continue;
+
+            if (!node.VisibleInHierarchy || !node.EnabledInHierarchy) {
+                node.IsHovered = false;
+                node.IsPressed = false;
                 continue;
             }
-            if (!handled && it->ComputedRect.Contains(mousePos)) {
-                it->IsHovered = true;
-                it->IsPressed = mouseDown;
-                if (mouseClicked && !it->OnClickAction.empty()) {
-                    context.TriggerAction(it->OnClickAction);
+
+            const bool insideClip = !node.HasClipRect ||
+                (node.EffectiveClipRect.Width > 0.0f &&
+                 node.EffectiveClipRect.Height > 0.0f &&
+                 node.EffectiveClipRect.Contains(mousePos));
+            const bool insideOBB = insideClip &&
+                UILayoutEngine::ContainsPointOBB(node.ComputedRect, node.Transform, mousePos);
+
+            if (!handled && insideOBB) {
+                node.IsHovered = true;
+                node.IsPressed = mouseDown;
+                if (mouseClicked && !node.OnClickAction.empty()) {
+                    context.TriggerAction(node.OnClickAction);
                 }
                 handled = true;
             } else {
-                it->IsHovered = false;
-                it->IsPressed = false;
+                node.IsHovered = false;
+                node.IsPressed = false;
             }
         }
         return handled;
@@ -501,7 +403,9 @@ namespace Axle {
         UINodeInstance* currentFocus = nullptr;
         UINodeInstance* firstButton = nullptr;
         for (auto& node : m_Nodes) {
-            if (node.Type != UINodeType::Button || !IsVisibleInHierarchy(node) || !node.Enabled) continue;
+            const bool visible = node.VisibleInHierarchy && node.Visible;
+            const bool enabled = node.EnabledInHierarchy && node.Enabled;
+            if (node.Type != UINodeType::Button || !visible || !enabled) continue;
             if (!firstButton) firstButton = &node;
             if (node.IsFocused) {
                 currentFocus = &node;
@@ -525,7 +429,9 @@ namespace Axle {
         if (targetID.empty()) return false;
 
         UINodeInstance* target = FindNodeByID(targetID);
-        if (target && target->Type == UINodeType::Button && IsVisibleInHierarchy(*target) && target->Enabled) {
+        if (target && target->Type == UINodeType::Button &&
+            target->VisibleInHierarchy && target->Visible &&
+            target->EnabledInHierarchy && target->Enabled) {
             currentFocus->IsFocused = false;
             target->IsFocused = true;
             m_FocusedNodeUID = target->UID;
@@ -536,7 +442,10 @@ namespace Axle {
 
     bool UIInstance::ActivateFocusedButton(const UIDataContext& context) {
         for (const auto& node : m_Nodes) {
-            if (node.Type == UINodeType::Button && IsVisibleInHierarchy(node) && node.Enabled && node.IsFocused) {
+            if (node.Type == UINodeType::Button &&
+                node.VisibleInHierarchy && node.Visible &&
+                node.EnabledInHierarchy && node.Enabled &&
+                node.IsFocused) {
                 if (!node.OnClickAction.empty()) {
                     return context.TriggerAction(node.OnClickAction);
                 }

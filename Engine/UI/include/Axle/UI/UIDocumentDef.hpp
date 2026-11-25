@@ -80,11 +80,7 @@ namespace Axle {
         bool ClipChildren = false;
         int32_t ZIndex = 0;
 
-        // Layout (UseRectTransform kept strictly until M18-A2 deletes legacy layout branch)
-        bool UseRectTransform = false;
-        UIAnchor Anchor = UIAnchor::TopLeft;
-        glm::vec2 Position{ 0.0f, 0.0f };
-        glm::vec2 Size{ 100.0f, 100.0f };
+        // Layout (single unified RectTransform model)
         glm::vec4 Margin{ 0.0f };
         glm::vec4 Padding{ 0.0f };
         glm::vec2 MinSize{ 0.0f, 0.0f };

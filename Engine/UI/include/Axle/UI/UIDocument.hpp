@@ -1,5 +1,6 @@
 #pragma once
 #include <Axle/UI/UINode.hpp>
+#include <Axle/UI/UICanvasMapping.hpp>
 #include <Axle/UI/UIDataContext.hpp>
 #include <Axle/UI/UIDocumentDef.hpp>
 #include <memory>
@@ -63,6 +64,9 @@ namespace Axle {
         void SetFileIdentityUUID(uint64_t uuid) noexcept { m_FileIdentityUUID = uuid; }
 
         void UpdateLayout(const glm::vec2& viewportSize, bool force = false);
+        void UpdateLayout(const UICanvasMapping& mapping, bool force = false);
+        const UICanvasMapping& GetLastMapping() const noexcept { return m_LastMapping; }
+        const std::vector<UINodeUID>& GetDisplayOrder() const noexcept { return m_DisplayOrder; }
         void MarkLayoutDirty() { m_LayoutDirty = true; }
         bool IsLayoutDirty() const { return m_LayoutDirty; }
         void Render(Canvas2D& canvas);
@@ -95,15 +99,13 @@ namespace Axle {
 
     private:
         UINodeUID AllocateNodeUID();
-        void MeasureRecursive(UINode* node);
-        void ArrangeRecursive(UINode* node, const UIRect& parentRect);
-        void RenderRecursive(UINode* node, Canvas2D& canvas);
 
     private:
         UINode* m_RootNode = nullptr;
         std::vector<std::unique_ptr<UINode>> m_NodeArena;
         std::unordered_map<std::string, UINode*> m_IDMap;
         std::unordered_map<UINodeUID, UINode*> m_UIDMap;
+        std::vector<UINodeUID> m_DisplayOrder;
         std::vector<UIPropertyBinding> m_Bindings;
         std::shared_ptr<UIFont> m_DefaultFont;
 
@@ -111,10 +113,10 @@ namespace Axle {
         uint64_t m_FileIdentityUUID = 0;
         std::string m_FilePath;
         std::filesystem::file_time_type m_LastWriteTime{};
+        UICanvasMapping m_LastMapping{};
         float m_ComputedDPIScale = 1.0f;
         bool m_IsDirty = false;
 
-        glm::vec2 m_LastLayoutViewportSize{ 0.0f, 0.0f };
         bool m_LayoutDirty = true;
     };
 

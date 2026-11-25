@@ -71,145 +71,15 @@ namespace Axle {
         return StringToUIAnchor(anchorStr);
     }
 
-    glm::vec2 UINode::OnMeasure(const std::shared_ptr<UIFont>& defaultFont) {
-        DesiredSize = Size;
-        for (UINode* child : Children) {
-            if (child && child->Visible) {
-                child->OnMeasure(defaultFont);
-            }
-        }
-        return DesiredSize;
-    }
-
-    void UINode::OnArrange(const UIRect& parentRect) {
-        if (UseRectTransform) {
-            ComputedRect = Transform.ComputeRect(parentRect);
-            for (UINode* child : Children) {
-                if (child && child->Visible) {
-                    child->OnArrange(ComputedRect);
-                }
-            }
-            return;
-        }
-
-        float w = (DesiredSize.x > 0.0f) ? DesiredSize.x : Size.x;
-        float h = (DesiredSize.y > 0.0f) ? DesiredSize.y : Size.y;
-
-        float x = parentRect.X + Position.x + Margin.x;
-        float y = parentRect.Y + Position.y + Margin.y;
-
-        switch (Anchor) {
-            case UIAnchor::TopLeft:
-                x = parentRect.X + Position.x + Margin.x;
-                y = parentRect.Y + Position.y + Margin.y;
-                break;
-            case UIAnchor::TopCenter:
-                x = parentRect.X + (parentRect.Width - w) * 0.5f + Position.x;
-                y = parentRect.Y + Position.y + Margin.y;
-                break;
-            case UIAnchor::TopRight:
-                x = parentRect.X + parentRect.Width - w - Margin.z + Position.x;
-                y = parentRect.Y + Position.y + Margin.y;
-                break;
-            case UIAnchor::CenterLeft:
-                x = parentRect.X + Position.x + Margin.x;
-                y = parentRect.Y + (parentRect.Height - h) * 0.5f + Position.y;
-                break;
-            case UIAnchor::Center:
-                x = parentRect.X + (parentRect.Width - w) * 0.5f + Position.x;
-                y = parentRect.Y + (parentRect.Height - h) * 0.5f + Position.y;
-                break;
-            case UIAnchor::CenterRight:
-                x = parentRect.X + parentRect.Width - w - Margin.z + Position.x;
-                y = parentRect.Y + (parentRect.Height - h) * 0.5f + Position.y;
-                break;
-            case UIAnchor::BottomLeft:
-                x = parentRect.X + Position.x + Margin.x;
-                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
-                break;
-            case UIAnchor::BottomCenter:
-                x = parentRect.X + (parentRect.Width - w) * 0.5f + Position.x;
-                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
-                break;
-            case UIAnchor::BottomRight:
-                x = parentRect.X + parentRect.Width - w - Margin.z + Position.x;
-                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
-                break;
-            case UIAnchor::TopStretch:
-                x = parentRect.X + Margin.x;
-                y = parentRect.Y + Position.y + Margin.y;
-                w = std::max(0.0f, parentRect.Width - Margin.x - Margin.z);
-                break;
-            case UIAnchor::BottomStretch:
-                x = parentRect.X + Margin.x;
-                y = parentRect.Y + parentRect.Height - h - Margin.w + Position.y;
-                w = std::max(0.0f, parentRect.Width - Margin.x - Margin.z);
-                break;
-            case UIAnchor::StretchAll:
-                x = parentRect.X + Margin.x;
-                y = parentRect.Y + Margin.y;
-                w = std::max(0.0f, parentRect.Width - Margin.x - Margin.z);
-                h = std::max(0.0f, parentRect.Height - Margin.y - Margin.w);
-                break;
-        }
-
-        ComputedRect = UIRect{ x, y, w, h };
-
-        for (UINode* child : Children) {
-            if (child && child->Visible) {
-                child->OnArrange(ComputedRect);
-            }
-        }
-    }
-
-    void UINode::SyncTransformFromLegacy() {
-        Transform.SetAnchorPreset(Anchor, false);
-        Transform.AnchoredPosition = Position;
-        Transform.SizeDelta = Size;
-        if (Anchor == UIAnchor::TopLeft) {
-            Transform.AnchoredPosition = Position + glm::vec2(Margin.x, Margin.y);
-            Transform.Pivot = { 0.0f, 0.0f };
-        } else if (Anchor == UIAnchor::Center) {
-            Transform.AnchoredPosition = Position;
-            Transform.Pivot = { 0.5f, 0.5f };
-        } else if (Anchor == UIAnchor::StretchAll) {
-            Transform.AnchoredPosition = { 0.0f, 0.0f };
-            Transform.SizeDelta = { -(Margin.x + Margin.z), -(Margin.y + Margin.w) };
-        }
-    }
-
-    void UINode::SyncLegacyFromTransform() {
-        Position = Transform.AnchoredPosition;
-        Size = Transform.SizeDelta;
-    }
-
-    void UINode::SetUseRectTransform(bool enable) {
-        if (enable && !UseRectTransform) {
-            SyncTransformFromLegacy();
-        } else if (!enable && UseRectTransform) {
-            SyncLegacyFromTransform();
-        }
-        UseRectTransform = enable;
-    }
-
     bool UINode::SetProperty(std::string_view propName, std::string_view strVal) {
         if (propName == "id" || propName == "name") {
             ID = std::string(strVal);
-            return true;
-        }
-        if (propName == "anchor" || propName == "anchors.fill" || propName == "anchors.center") {
-            Anchor = ParseAnchor(strVal);
-            Transform.SetAnchorPreset(Anchor);
             return true;
         }
         return false;
     }
 
     bool UINode::SetPropertyFloat(std::string_view propName, float val) {
-        if (propName == "x") { Position.x = val; Transform.AnchoredPosition.x = val; return true; }
-        if (propName == "y") { Position.y = val; Transform.AnchoredPosition.y = val; return true; }
-        if (propName == "width") { Size.x = val; Transform.SizeDelta.x = val; return true; }
-        if (propName == "height") { Size.y = val; Transform.SizeDelta.y = val; return true; }
         if (propName == "rotation") { Transform.Rotation = val; return true; }
         if (propName == "zIndex") { ZIndex = static_cast<int32_t>(val); return true; }
         if (propName == "margin") { Margin = glm::vec4(val); return true; }
@@ -223,20 +93,17 @@ namespace Axle {
         if (propName == "raycastTarget") { RaycastTarget = val; return true; }
         if (propName == "clipChildren") { ClipChildren = val; return true; }
         if (propName == "optional") { Optional = val; return true; }
-        if (propName == "useRectTransform") { SetUseRectTransform(val); return true; }
         return false;
     }
 
     bool UINode::SetPropertyVec2(std::string_view propName, const glm::vec2& val) {
-        if (propName == "position" || propName == "pos") { Position = val; Transform.AnchoredPosition = val; return true; }
-        if (propName == "size") { Size = val; Transform.SizeDelta = val; return true; }
         if (propName == "minSize") { MinSize = val; return true; }
         if (propName == "maxSize") { MaxSize = val; return true; }
-        if (propName == "anchorMin") { Transform.AnchorMin = val; UseRectTransform = true; return true; }
-        if (propName == "anchorMax") { Transform.AnchorMax = val; UseRectTransform = true; return true; }
-        if (propName == "pivot") { Transform.Pivot = val; UseRectTransform = true; return true; }
-        if (propName == "anchoredPosition" || propName == "anchoredPos") { Transform.AnchoredPosition = val; UseRectTransform = true; return true; }
-        if (propName == "sizeDelta") { Transform.SizeDelta = val; UseRectTransform = true; return true; }
+        if (propName == "anchorMin") { Transform.AnchorMin = val; return true; }
+        if (propName == "anchorMax") { Transform.AnchorMax = val; return true; }
+        if (propName == "pivot") { Transform.Pivot = val; return true; }
+        if (propName == "anchoredPosition" || propName == "anchoredPos") { Transform.AnchoredPosition = val; return true; }
+        if (propName == "sizeDelta") { Transform.SizeDelta = val; return true; }
         if (propName == "scale") { Transform.Scale = val; return true; }
         return false;
     }
@@ -309,19 +176,6 @@ namespace Axle {
     }
 
     // --- UITextNode ---
-    glm::vec2 UITextNode::OnMeasure(const std::shared_ptr<UIFont>& defaultFont) {
-        if (AutoSize && defaultFont) {
-            DesiredSize = defaultFont->MeasureText(Text, FontSize);
-        } else if (AutoSize && !Text.empty()) {
-            DesiredSize = glm::vec2(static_cast<float>(Text.length()) * FontSize * 0.58f, FontSize * 1.25f);
-        } else {
-            DesiredSize = Size;
-        }
-        if (Size.x > 0.0f) DesiredSize.x = Size.x;
-        if (Size.y > 0.0f) DesiredSize.y = Size.y;
-        return DesiredSize;
-    }
-
     bool UITextNode::SetProperty(std::string_view propName, std::string_view strVal) {
         if (propName == "text") { Text = std::string(strVal); return true; }
         if (propName == "font" || propName == "fontPath") { FontPath = std::string(strVal); return true; }
@@ -481,63 +335,6 @@ namespace Axle {
     }
 
     // --- UIBoxContainerNode (Row / Column) ---
-    glm::vec2 UIBoxContainerNode::OnMeasure(const std::shared_ptr<UIFont>& defaultFont) {
-        float maxChildW = 0.0f;
-        float maxChildH = 0.0f;
-        float sumChildW = 0.0f;
-        float sumChildH = 0.0f;
-        int activeCount = 0;
-
-        for (UINode* child : Children) {
-            if (child && child->Visible) {
-                glm::vec2 cSize = child->OnMeasure(defaultFont);
-                maxChildW = std::max(maxChildW, cSize.x);
-                maxChildH = std::max(maxChildH, cSize.y);
-                sumChildW += cSize.x;
-                sumChildH += cSize.y;
-                activeCount++;
-            }
-        }
-
-        float spacingTotal = (activeCount > 1) ? static_cast<float>(activeCount - 1) * Spacing : 0.0f;
-
-        if (IsVertical) {
-            DesiredSize.x = Padding.x + Padding.z + maxChildW;
-            DesiredSize.y = Padding.y + Padding.w + sumChildH + spacingTotal;
-        } else {
-            DesiredSize.x = Padding.x + Padding.z + sumChildW + spacingTotal;
-            DesiredSize.y = Padding.y + Padding.w + maxChildH;
-        }
-
-        if (Size.x > 0.0f) DesiredSize.x = std::max(DesiredSize.x, Size.x);
-        if (Size.y > 0.0f) DesiredSize.y = std::max(DesiredSize.y, Size.y);
-
-        return DesiredSize;
-    }
-
-    void UIBoxContainerNode::OnArrange(const UIRect& parentRect) {
-        UINode::OnArrange(parentRect);
-
-        float currentX = ComputedRect.X + Padding.x;
-        float currentY = ComputedRect.Y + Padding.y;
-
-        for (UINode* child : Children) {
-            if (!child || !child->Visible) continue;
-
-            float cw = (child->DesiredSize.x > 0.0f) ? child->DesiredSize.x : child->Size.x;
-            float ch = (child->DesiredSize.y > 0.0f) ? child->DesiredSize.y : child->Size.y;
-
-            UIRect slotRect{ currentX, currentY, cw, ch };
-            child->OnArrange(slotRect);
-
-            if (IsVertical) {
-                currentY += ch + Spacing;
-            } else {
-                currentX += cw + Spacing;
-            }
-        }
-    }
-
     bool UIBoxContainerNode::SetPropertyFloat(std::string_view propName, float val) {
         if (propName == "spacing") { Spacing = val; return true; }
         return UINode::SetPropertyFloat(propName, val);

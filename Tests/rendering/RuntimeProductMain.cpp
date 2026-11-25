@@ -65,10 +65,10 @@ static std::filesystem::path Fixture(const std::string& mode,bool cooked) {
     const auto sceneText=serializer.SerializeToString();
     UIDocument document;
     auto* canvas=document.CreateNode<UICanvasNode>(nullptr);canvas->ReferenceResolution={320,240};
-    auto* panel=document.CreateNode<UIRectangleNode>(canvas);panel->Position={8,8};panel->Size={32,32};panel->Style.BackgroundColor={1,0,0,0.5f};
-    auto* image=document.CreateNode<UIImageNode>(canvas);image->Position={56,8};image->Size={24,24};image->TexturePath="hud.tga";
-    auto* text=document.CreateNode<UITextNode>(canvas);text->Position={8,56};text->Text="AX";text->FontSize=32;
-    auto* button=document.CreateNode<UIButtonNode>(canvas);button->ID="click";button->Position={200,180};button->Size={80,32};button->OnClickAction="Probe.Click";
+    auto* panel=document.CreateNode<UIRectangleNode>(canvas);panel->Transform.AnchoredPosition={8,8};panel->Transform.SizeDelta={32,32};panel->Style.BackgroundColor={1,0,0,0.5f};
+    auto* image=document.CreateNode<UIImageNode>(canvas);image->Transform.AnchoredPosition={56,8};image->Transform.SizeDelta={24,24};image->TexturePath="hud.tga";
+    auto* text=document.CreateNode<UITextNode>(canvas);text->Transform.AnchoredPosition={8,56};text->Text="AX";text->FontSize=32;
+    auto* button=document.CreateNode<UIButtonNode>(canvas);button->ID="click";button->Transform.AnchoredPosition={200,180};button->Transform.SizeDelta={80,32};button->OnClickAction="Probe.Click";
     std::string tga(18,'\0');tga[2]=2;tga[12]=1;tga[14]=1;tga[16]=32;tga[17]=0x28;tga.append("\xff\0\0\xff",4);
     const std::string project="Project:\n  SchemaVersion: 1\n  Name: Runtime fixture\n  StartScene: start.axlescene\n  AssetDirectory: assets\n  RHIBackend: Vulkan\n  Plugins:\n";
     if (cooked) {
