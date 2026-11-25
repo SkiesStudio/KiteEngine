@@ -76,8 +76,9 @@ Entities:
       Parent: 0
       InheritTransform: true
       InheritScale: true
-    NativeScriptComponent:
-      ScriptName: RacingHUD
+    ScriptStackComponent:
+      - Slot: 9007001
+        ScriptName: RacingHUD
   - Entity: 1860285437980132939
     TagComponent:
       Tag: Main Camera
@@ -89,8 +90,9 @@ Entities:
       Parent: 0
       InheritTransform: true
       InheritScale: true
-    NativeScriptComponent:
-      ScriptName: VehicleChaseCamera
+    ScriptStackComponent:
+      - Slot: 9007002
+        ScriptName: VehicleChaseCamera
     CameraComponent:
       Primary: true
       FOV: 45.000000
@@ -264,8 +266,9 @@ Entities:
       Parent: 0
       InheritTransform: true
       InheritScale: true
-    NativeScriptComponent:
-      ScriptName: CarController
+    ScriptStackComponent:
+      - Slot: 9007003
+        ScriptName: CarController
     VehicleComponent:
       ChassisMass: 1500.000000
       MaxEngineTorque: 900.000000

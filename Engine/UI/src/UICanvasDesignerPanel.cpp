@@ -1,34 +1,115 @@
 #include <Axle/UICanvasDesignerPanel.hpp>
-#include <Axle/UICanvasImGuiRenderer.hpp>
 #include <Axle/EditorTheme.hpp>
 #include <Axle/EditorIcons.hpp>
 #include <Axle/EditorWidgets.hpp>
 #include <Axle/ImGuiLayer.hpp>
+#include <Axle/RHIViewportDescriptor.hpp>
+#include <Axle/Framebuffer.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/Window.hpp>
 #include <Axle/UI/UIParser.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/PlatformUtils.hpp>
 #include <imgui.h>
+#include <glm/gtc/type_ptr.hpp>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <unordered_set>
 
 namespace Axle {
 
     UICanvasDesignerPanel::UICanvasDesignerPanel() {
         m_Document = std::make_shared<UIDocument>();
-        InitializeMockContext();
+        m_Canvas.Init();
+        RefreshDetectedBindings();
+        SyncMockContext();
     }
 
-    void UICanvasDesignerPanel::InitializeMockContext() {
+    UICanvasDesignerPanel::~UICanvasDesignerPanel() {
+        ShutdownPreview();
+    }
+
+    void UICanvasDesignerPanel::SetImGuiLayer(ImGuiLayer* layer) {
+        if (m_ImGuiLayer == layer) return;
+        if (!layer && m_RHIPreview) {
+            m_RHIPreview->Shutdown();
+            m_RHIPreview.reset();
+        }
+        m_ImGuiLayer = layer;
+    }
+
+    void UICanvasDesignerPanel::ShutdownPreview() {
+        m_Canvas.Shutdown();
+        if (m_RHIPreview) {
+            m_RHIPreview->Shutdown();
+            m_RHIPreview.reset();
+        }
+        m_GLPreviewFBO.reset();
+        m_ImGuiLayer = nullptr;
+    }
+
+    void UICanvasDesignerPanel::RefreshDetectedBindings() {
+        m_DetectedKeys.clear();
+        if (!m_Document) {
+            m_DynamicMockValues.clear();
+            SyncMockContext();
+            return;
+        }
+
+        std::unordered_set<std::string> activeKeys;
+        for (const auto& binding : m_Document->GetBindings()) {
+            if (binding.SourceKey.empty()) continue;
+            if (!activeKeys.insert(binding.SourceKey).second) continue;
+            m_DetectedKeys.push_back(binding.SourceKey);
+
+            if (!m_DynamicMockValues.contains(binding.SourceKey)) {
+                if (binding.Type == UIBindingType::Ternary || binding.PropertyName == "visible") {
+                    m_DynamicMockValues[binding.SourceKey] = false;
+                } else if (binding.PropertyName == "value") {
+                    m_DynamicMockValues[binding.SourceKey] = 0.5f;
+                } else if (binding.PropertyName == "color" || binding.PropertyName == "fillColor" ||
+                           binding.PropertyName == "backgroundColor" || binding.PropertyName == "tintColor") {
+                    m_DynamicMockValues[binding.SourceKey] = glm::vec4(0.22f, 0.74f, 0.97f, 1.0f);
+                } else if (binding.SourceKey.ends_with(".FPS") || binding.SourceKey.ends_with("FPS") ||
+                           binding.SourceKey.ends_with("Count")) {
+                    m_DynamicMockValues[binding.SourceKey] = int32_t(60);
+                } else {
+                    m_DynamicMockValues[binding.SourceKey] = std::string("Sample");
+                }
+            }
+        }
+
+        for (auto it = m_DynamicMockValues.begin(); it != m_DynamicMockValues.end();) {
+            if (!activeKeys.contains(it->first)) {
+                it = m_DynamicMockValues.erase(it);
+            } else {
+                ++it;
+            }
+        }
         SyncMockContext();
     }
 
     void UICanvasDesignerPanel::SyncMockContext() {
-        m_MockContext.Set("Engine.FPS", 144);
-        m_MockContext.Set("Game.IsPaused", false);
+        m_MockContext.Clear();
+        for (const auto& [key, value] : m_DynamicMockValues) {
+            std::visit([&](const auto& arg) {
+                m_MockContext.Set(key, arg);
+            }, value);
+        }
+    }
+
+    bool UICanvasDesignerPanel::SetSourceForTesting(const std::string& source) {
+        if (source.size() >= sizeof(m_TextEditBuffer)) return false;
+        m_TextBuffer = source;
+        std::strncpy(m_TextEditBuffer, source.c_str(), sizeof(m_TextEditBuffer) - 1);
+        m_TextEditBuffer[sizeof(m_TextEditBuffer) - 1] = '\0';
+        RecompileFromBuffer();
+        return !m_HasParseError;
     }
 
     void UICanvasDesignerPanel::OpenDocument(const std::filesystem::path& path) {
@@ -115,10 +196,71 @@ namespace Axle {
             m_HasParseError = false;
             m_ErrorMessage.clear();
             m_StatusMessage = "Parsed successfully (" + std::to_string(m_Document->GetNodeCount()) + " nodes)";
+            RefreshDetectedBindings();
         } else {
             m_HasParseError = true;
             m_ErrorMessage = err;
             m_StatusMessage = "Syntax Error in .axleui source";
+        }
+    }
+
+    void UICanvasDesignerPanel::RenderPreviewTexture(uint32_t width, uint32_t height, void* drawListVoid,
+                                                     float minX, float minY, float maxX, float maxY) {
+        if (!m_Document || !m_Document->GetRootNode() || width == 0 || height == 0 || !drawListVoid) return;
+        auto* drawList = static_cast<ImDrawList*>(drawListVoid);
+
+        const glm::vec2 previewSize(static_cast<float>(width), static_cast<float>(height));
+        m_Document->EvaluateBindings(m_MockContext);
+        m_Document->UpdateLayout(previewSize);
+
+        m_Canvas.Init();
+        m_Canvas.BeginCanvas(previewSize, m_Document->GetComputedDPIScale());
+        m_Document->Render(m_Canvas);
+        m_Canvas.EndCanvas();
+
+        auto& device = RHI::RHIDevice::Get();
+        if (device.IsNativeReady() && m_ImGuiLayer) {
+            if (!m_RHIPreview || !m_RHIPreview->IsValid()) {
+                m_RHIPreview = std::make_unique<RHIViewportDescriptor>();
+                RHIViewportDesc desc;
+                desc.Width = width;
+                desc.Height = height;
+                desc.ColorFormat = RHI::RHITextureFormat::RGBA8_UNORM;
+                desc.EnableDepth = false;
+                desc.DebugName = "UICanvasDesignerPreview";
+                if (!m_RHIPreview->Init(m_ImGuiLayer, desc)) {
+                    m_RHIPreview.reset();
+                    return;
+                }
+            } else if (m_RHIPreview->GetWidth() != width || m_RHIPreview->GetHeight() != height) {
+                if (!m_RHIPreview->Resize(width, height)) return;
+            }
+
+            if (auto* target = m_RHIPreview->GetColorTexture()) {
+                if (m_Canvas.Submit(target, true, glm::vec4(0.0f))) {
+                    const glm::vec2 uv0 = m_RHIPreview->GetUV0();
+                    const glm::vec2 uv1 = m_RHIPreview->GetUV1();
+                    drawList->AddImage(
+                        static_cast<ImTextureID>(static_cast<uintptr_t>(m_RHIPreview->GetImTextureID())),
+                        ImVec2(minX, minY), ImVec2(maxX, maxY),
+                        ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
+                }
+            }
+        } else if (!device.IsNativeReady() && Window::HasActiveContext()) {
+            if (!m_GLPreviewFBO || m_GLPreviewFBO->GetWidth() != width || m_GLPreviewFBO->GetHeight() != height) {
+                m_GLPreviewFBO = Framebuffer::Create({ width, height, 1, false });
+            }
+            if (m_GLPreviewFBO) {
+                m_GLPreviewFBO->Bind();
+                const bool submitted = m_Canvas.Submit(nullptr, true, glm::vec4(0.0f));
+                m_GLPreviewFBO->Unbind();
+                if (submitted) {
+                    drawList->AddImage(
+                        static_cast<ImTextureID>(static_cast<uintptr_t>(m_GLPreviewFBO->GetColorAttachmentRendererID())),
+                        ImVec2(minX, minY), ImVec2(maxX, maxY),
+                        ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+                }
+            }
         }
     }
 
@@ -135,7 +277,6 @@ namespace Axle {
 
         if (ImGui::Begin(windowTitle.c_str(), p_open ? p_open : &m_IsOpen, ImGuiWindowFlags_MenuBar)) {
 
-            // Menu Bar
             if (ImGui::BeginMenuBar()) {
                 if (ImGui::BeginMenu("File")) {
                     if (ImGui::MenuItem("Save", "Ctrl+S")) {
@@ -153,7 +294,6 @@ namespace Axle {
                 ImGui::EndMenuBar();
             }
 
-            // Keyboard shortcut Ctrl+S
             if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
                 SaveDocument();
             }
@@ -187,7 +327,7 @@ namespace Axle {
 
             ImGui::Separator();
 
-            // 2. Dual Split Workspace: Left = Live Canvas Preview, Right = Source Code Editor
+            // 2. Dual Split Workspace: Left = Live GPU Canvas Preview, Right = Dynamic Binding Inspector + Source Code Editor
             float availW = ImGui::GetContentRegionAvail().x;
             float availH = ImGui::GetContentRegionAvail().y;
             float previewW = std::max(360.0f, availW * 0.58f);
@@ -200,7 +340,6 @@ namespace Axle {
                 ImVec2 pSize = ImGui::GetContentRegionAvail();
                 ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-                // Dark checkerboard background for precision transparency inspection
                 drawList->AddRectFilled(pMin, ImVec2(pMin.x + pSize.x, pMin.y + pSize.y), IM_COL32(11, 14, 20, 255));
                 const float checkSize = 18.0f;
                 for (float y = 0; y < pSize.y; y += checkSize) {
@@ -217,7 +356,6 @@ namespace Axle {
                     }
                 }
 
-                // Aspect ratio viewport fitting (16:9 reference resolution)
                 glm::vec2 targetRes(1920.0f, 1080.0f);
                 if (m_ResolutionPreset == 1) targetRes = glm::vec2(3840.0f, 2160.0f);
                 else if (m_ResolutionPreset == 2) targetRes = glm::vec2(1280.0f, 720.0f);
@@ -233,38 +371,69 @@ namespace Axle {
                 ImVec2 cMin(pMin.x + (pSize.x - fitW) * 0.5f, pMin.y + (pSize.y - fitH) * 0.5f);
                 ImVec2 cMax(cMin.x + fitW, cMin.y + fitH);
 
-                // Draw Canvas Boundary Frame
                 drawList->AddRect(cMin, cMax, IM_COL32(56, 189, 248, 120), 2.0f, 0, 1.5f);
 
-                // Render Canvas UI Live Document
-                if (m_Document && m_Document->GetRootNode()) {
-                    m_Document->EvaluateBindings(m_MockContext);
-                    m_Document->UpdateLayout(glm::vec2(fitW, fitH));
-                    UICanvasImGuiRenderer::Render(m_Document.get(), drawList, glm::vec2(cMin.x, cMin.y), glm::vec2(fitW, fitH));
-                }
+                const uint32_t previewPxW = static_cast<uint32_t>(std::max(1.0f, std::floor(fitW)));
+                const uint32_t previewPxH = static_cast<uint32_t>(std::max(1.0f, std::floor(fitH)));
+                RenderPreviewTexture(previewPxW, previewPxH, drawList, cMin.x, cMin.y, cMax.x, cMax.y);
 
-                // Resolution badge in corner
                 char badgeStr[64];
-                std::snprintf(badgeStr, sizeof(badgeStr), "Preview: %.0fx%.0f (Scale: %.2fx)", fitW, fitH, fitW / targetRes.x);
+                std::snprintf(badgeStr, sizeof(badgeStr), "GPU Preview: %.0fx%.0f (Scale: %.2fx)", fitW, fitH, fitW / targetRes.x);
                 drawList->AddText(ImVec2(cMin.x + 8.0f, cMin.y + 8.0f), IM_COL32(148, 163, 184, 180), badgeStr);
             }
             ImGui::EndChild();
 
             ImGui::SameLine();
 
-            // --- Right: Source Code Text Editor ---
+            // --- Right: Auto-Detected Bindings + Source Code Text Editor ---
             ImGui::BeginChild("SourceCodeEditorPanel", ImVec2(editorW, availH), true);
             {
+                if (ImGui::CollapsingHeader("Auto-Detected Bindings", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (m_DetectedKeys.empty()) {
+                        ImGui::TextDisabled("No dynamic {Key} bindings found in document.");
+                    } else {
+                        bool modified = false;
+                        for (const auto& key : m_DetectedKeys) {
+                            auto it = m_DynamicMockValues.find(key);
+                            if (it == m_DynamicMockValues.end()) continue;
+                            ImGui::PushID(key.c_str());
+                            std::visit([&](auto& arg) {
+                                using T = std::decay_t<decltype(arg)>;
+                                if constexpr (std::is_same_v<T, bool>) {
+                                    if (ImGui::Checkbox(key.c_str(), &arg)) modified = true;
+                                } else if constexpr (std::is_same_v<T, float>) {
+                                    if (ImGui::SliderFloat(key.c_str(), &arg, 0.0f, 1.0f)) modified = true;
+                                } else if constexpr (std::is_same_v<T, int32_t>) {
+                                    if (ImGui::DragInt(key.c_str(), &arg, 1.0f)) modified = true;
+                                } else if constexpr (std::is_same_v<T, glm::vec4>) {
+                                    if (ImGui::ColorEdit4(key.c_str(), glm::value_ptr(arg))) modified = true;
+                                } else if constexpr (std::is_same_v<T, std::string>) {
+                                    char buf[256];
+                                    std::strncpy(buf, arg.c_str(), sizeof(buf) - 1);
+                                    buf[sizeof(buf) - 1] = '\0';
+                                    if (ImGui::InputText(key.c_str(), buf, sizeof(buf))) {
+                                        arg = buf;
+                                        modified = true;
+                                    }
+                                }
+                            }, it->second);
+                            ImGui::PopID();
+                        }
+                        if (modified) {
+                            SyncMockContext();
+                        }
+                    }
+                    ImGui::Separator();
+                }
+
                 ImGui::Text(AXLE_ICON_FILE_CODE " .axleui Declarative Source:");
                 ImGui::Separator();
 
-                ImVec2 editSize(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 36.0f);
+                ImVec2 editSize(ImGui::GetContentRegionAvail().x, std::max(120.0f, ImGui::GetContentRegionAvail().y - 36.0f));
                 ImGuiInputTextFlags editFlags = ImGuiInputTextFlags_AllowTabInput;
                 ImFont* codeFont = ImGuiLayer::GetCodeFont();
                 if (codeFont) ImGui::PushFont(codeFont);
-                if (ImGui::InputTextMultiline("##SourceCode", m_TextEditBuffer, sizeof(m_TextEditBuffer), editSize, editFlags)) {
-                    // Auto recompile when typing if desired
-                }
+                ImGui::InputTextMultiline("##SourceCode", m_TextEditBuffer, sizeof(m_TextEditBuffer), editSize, editFlags);
                 if (codeFont) ImGui::PopFont();
 
                 if (EditorWidgets::AccentButton(AXLE_ICON_ZAP " Recompile & Update Preview",

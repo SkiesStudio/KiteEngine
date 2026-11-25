@@ -40,7 +40,6 @@ namespace Axle {
 
     private:
         void LoadProjectAndStartScene();
-        void SetupPauseMenu();
         void RenderUI();
 
     private:

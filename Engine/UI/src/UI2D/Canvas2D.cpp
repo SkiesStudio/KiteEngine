@@ -49,15 +49,15 @@ namespace Axle {
 
         m_Stats.DrawCalls = 0; // Only a successful GPU submission publishes draw counts.
     }
-    bool Canvas2D::Submit(RHI::RHITexture* target) {
+    bool Canvas2D::Submit(RHI::RHITexture* target, bool clearTarget, const glm::vec4& clearColor) {
         m_Stats.DrawCalls = 0;
         if (!m_Initialized) return false;
-        if (m_Vertices.empty()) return true;
+        if (m_Vertices.empty() && !clearTarget) return true;
         if (!m_Renderer) m_Renderer = std::make_unique<CanvasRenderer>();
         std::vector<glm::vec4> clips;
         clips.reserve(m_QuadClips.size());
         for (const auto& clip : m_QuadClips) clips.emplace_back(clip.X,clip.Y,clip.Width,clip.Height);
-        const auto draws = m_Renderer->Submit({m_ViewportSize,m_Vertices,m_Indices,m_Images,clips},target);
+        const auto draws = m_Renderer->Submit({m_ViewportSize,m_Vertices,m_Indices,m_Images,clips,clearTarget,clearColor},target);
         if (!draws.Success) return false;
         m_Stats.DrawCalls = draws.DrawCalls; return true;
     }

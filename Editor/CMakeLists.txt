@@ -75,7 +75,6 @@ target_include_directories(AxleScripts PUBLIC
     src
     src/Scripts
     ${CMAKE_CURRENT_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui
 )
 
 target_compile_definitions(AxleScripts PRIVATE
@@ -89,7 +88,7 @@ target_link_libraries(AxleScripts PRIVATE
     Axle::Renderer
     Axle::Scene
     Axle::Physics
-    Axle::UI
+    Axle::UI2D
 )
 
 # Synchronize engine resources only; project assets are never bundled into Editor

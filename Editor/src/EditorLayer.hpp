@@ -32,6 +32,7 @@
 #include <Axle/RHIViewportDescriptor.hpp>
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/SimulationDriver.hpp>
+#include <Axle/UI/Canvas2D.hpp>
 #include <imgui.h>
 #include <ImGuizmo.h>
 #include <memory>
@@ -138,6 +139,7 @@ private:
     void UnlockCursor();
     void ClearRHIViewport();
     bool IsCursorLocked() const;
+    void RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RHITexture* rhiTarget, const std::shared_ptr<Axle::Framebuffer>& glTarget);
 
 private:
     std::unique_ptr<Axle::PerspectiveCameraController> m_CameraController;
@@ -254,6 +256,10 @@ private:
     float m_UI2DSnapPixel = 10.0f;
     float m_UI2DSnapPercent = 5.0f;
     bool m_ShowUIOverlay = true; // Live Canvas UI overlay preview in Viewport (Edit & Play modes)
+    Axle::Canvas2D m_EditorCanvas;
+    bool m_PrevPlayMouseDown = false;
+    bool m_PlayUIConsumedMouse = false;
+    bool m_PendingStopFromScript = false;
 
     // Scene & Entities (Phase 18.2: Safe Scene State Simulation)
     std::shared_ptr<Axle::Scene> m_Scene;        // Active Scene pointer

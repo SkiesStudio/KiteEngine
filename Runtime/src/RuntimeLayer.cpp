@@ -37,7 +37,6 @@ namespace Axle {
         ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
 #if !defined(AXLE_STATIC_RUNTIME)
         ScriptHotReloadManager::Get().Initialize("AxleScripts.dll");
-        ScriptHotReloadManager::Get().SyncImGuiContext(nullptr);
 #endif
         InitializeCompiledScripts();
         m_Composition = std::make_unique<RuntimeComposition>();
@@ -105,10 +104,15 @@ namespace Axle {
             ctx.PlaneMesh = PrimitiveMesh::CreatePlane();
             ctx.ScriptBinder = [](Entity entity, const std::string& scriptName) {
                 if (!scriptName.empty() && !ScriptRegistry::Has(scriptName)) throw std::runtime_error("Required project script is missing from this player: " + scriptName);
-                if (!entity.HasComponent<NativeScriptComponent>()) {
-                    entity.AddComponent<NativeScriptComponent>().Bind(scriptName);
+                if (!entity.HasComponent<ScriptStackComponent>()) {
+                    entity.AddComponent<ScriptStackComponent>(scriptName);
                 } else {
-                    entity.GetComponent<NativeScriptComponent>().Bind(scriptName);
+                    auto& stack = entity.GetComponent<ScriptStackComponent>();
+                    if (auto* slot = stack.FindScript(scriptName)) {
+                        slot->Bind(scriptName, false);
+                    } else {
+                        stack.AddScript(scriptName);
+                    }
                 }
             };
             serializer.SetContext(ctx);
@@ -131,11 +135,19 @@ namespace Axle {
         std::vector<std::string> extensionErrors;
         if (!m_Scene->ExtensionsReady(extensionErrors))
             throw std::runtime_error(extensionErrors.empty()?"Required plugin data is unavailable in this player":extensionErrors.front());
+        m_Scene->SetRuntimeControl(SceneRuntimeControl{
+            [this](bool paused) {
+                m_IsPaused = paused;
+                m_SimulationDriver.SetPaused(paused);
+                if (paused) Input::SetCursorMode(CursorMode::Normal);
+            },
+            [this]() { return m_IsPaused; },
+            []() { Application::Get().Close(); }
+        });
         m_SimulationDriver.Reset();
         m_SimulationDriver.Resume();
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         if (!m_Scene->IsRuntimeActive()) throw std::runtime_error("Runtime simulation startup failed");
-        SetupPauseMenu();
         AXLE_INFO("Runtime: Simulation lifecycle started successfully.");
     }
 
@@ -235,35 +247,15 @@ namespace Axle {
         RenderUI();
     }
 
-    void RuntimeLayer::SetupPauseMenu() {
-        if (!m_Scene) return;
-
-        auto& uiCtx = m_Scene->GetUIDataContext();
-        uiCtx.Set("Game.IsPaused", m_IsPaused);
-
-        uiCtx.RegisterAction("OnResumeGame", [this]() {
-            m_IsPaused = false;
-            m_SimulationDriver.Resume();
-            Input::SetCursorMode(CursorMode::Normal);
-            AXLE_INFO("Runtime: Game resumed via UI button");
-        });
-
-        uiCtx.RegisterAction("OnQuitGame", []() {
-            AXLE_INFO("Runtime: Quit requested via UI button");
-            Application::Get().Close();
-        });
-    }
-
     void RuntimeLayer::RenderUI() {
         if (!m_Scene) return;
 
         auto& uiCtx = m_Scene->GetUIDataContext();
-        uiCtx.Set("Game.IsPaused", m_IsPaused);
 
         const glm::vec2 viewportSize(static_cast<float>(m_WindowWidth), static_cast<float>(m_WindowHeight));
         if (viewportSize.x <= 0.0f || viewportSize.y <= 0.0f) return;
 
-        // Process mouse input for interactive UI (e.g. Pause Menu)
+        // Process mouse input for interactive UI
         auto [mx, my] = Input::GetMousePosition();
         bool isDown = Input::IsMouseButtonPressed(MouseCode::Button0);
         bool isClicked = isDown && !m_PrevMouseDown;
@@ -279,7 +271,7 @@ namespace Axle {
         std::vector<CanvasItem> sortedCanvases;
         for (auto ent : canvasView) {
             auto& comp = canvasView.get<UICanvasComponent>(ent);
-            if (comp.Visible && !comp.AssetPath.empty()) {
+            if (comp.Visible && (comp.Document || !comp.AssetPath.empty())) {
                 sortedCanvases.push_back({ comp.SortOrder, &comp, ent });
             }
         }
@@ -287,14 +279,12 @@ namespace Axle {
             return a.SortOrder < b.SortOrder;
         });
 
-        // Reverse iterate for hit testing (topmost first)
-        if (m_IsPaused) {
-            for (auto it = sortedCanvases.rbegin(); it != sortedCanvases.rend(); ++it) {
-                auto* comp = it->Comp;
-                if (comp->Document) {
-                    if (comp->Document->ProcessInput(glm::vec2(mx, my) / comp->Document->GetComputedDPIScale(), isDown, isClicked, uiCtx)) {
-                        break;
-                    }
+        // Reverse iterate for hit testing (topmost first, active in both paused & unpaused gameplay)
+        for (auto it = sortedCanvases.rbegin(); it != sortedCanvases.rend(); ++it) {
+            auto* comp = it->Comp;
+            if (comp->Document) {
+                if (comp->Document->ProcessInput(glm::vec2(mx, my) / comp->Document->GetComputedDPIScale(), isDown, isClicked, uiCtx)) {
+                    break;
                 }
             }
         }
@@ -303,28 +293,32 @@ namespace Axle {
 
         for (auto& item : sortedCanvases) {
             auto* comp = item.Comp;
-            if (!comp->Document) {
+            if (!comp->Document && !comp->AssetPath.empty()) {
                 comp->Document = std::make_shared<UIDocument>();
                 comp->Document->LoadFromFile(comp->AssetPath);
-            } else {
+            } else if (comp->Document && !comp->AssetPath.empty()) {
                 comp->Document->CheckAndHotReload();
             }
+            if (!comp->Document) continue;
 
             Axle::Entity canvasEntity{ item.EntityHandle, m_Scene.get() };
             Axle::Entity targetEntity = comp->GetDataSourceEntity(m_Scene.get(), canvasEntity);
 
             Axle::UIDataContext scopedCtx(&uiCtx);
             if (targetEntity) {
-                if (targetEntity.HasComponent<Axle::NativeScriptComponent>()) {
-                    auto& nsc = targetEntity.GetComponent<Axle::NativeScriptComponent>();
-                    if (nsc.FloatFields.empty() && nsc.IntFields.empty() && !nsc.ScriptName.empty()) {
-                        nsc.Bind(nsc.ScriptName);
+                if (targetEntity.HasComponent<Axle::ScriptStackComponent>()) {
+                    auto& stack = targetEntity.GetComponent<Axle::ScriptStackComponent>();
+                    for (auto& slot : stack.Slots) {
+                        if (!slot.Enabled) continue;
+                        if (slot.FloatFields.empty() && slot.IntFields.empty() && !slot.ScriptName.empty()) {
+                            slot.Bind(slot.ScriptName, false);
+                        }
+                        slot.SyncFieldsFromInstance();
+                        for (const auto& [name, val] : slot.FloatFields) scopedCtx.SetFloat(name, val);
+                        for (const auto& [name, val] : slot.IntFields) scopedCtx.SetInt(name, val);
+                        for (const auto& [name, val] : slot.BoolFields) scopedCtx.SetBool(name, val);
+                        for (const auto& [name, val] : slot.StringFields) scopedCtx.SetString(name, val);
                     }
-                    nsc.SyncFieldsFromInstance();
-                    for (const auto& [name, val] : nsc.FloatFields) scopedCtx.SetFloat(name, val);
-                    for (const auto& [name, val] : nsc.IntFields) scopedCtx.SetInt(name, val);
-                    for (const auto& [name, val] : nsc.BoolFields) scopedCtx.SetBool(name, val);
-                    for (const auto& [name, val] : nsc.StringFields) scopedCtx.SetString(name, val);
                 }
             }
 
@@ -356,6 +350,7 @@ namespace Axle {
         m_Canvas.Shutdown();
         RenderService::Get().Shutdown();
         if (m_Scene) {
+            m_Scene->ClearRuntimeControl();
             m_Scene->OnRuntimeStop(m_PhysicsScene.get());
         }
         m_Scene.reset();
@@ -400,11 +395,11 @@ void RuntimeLayer::VerifySimulationContract() {
         actor.GetComponent<TransformComponent>().Translation.y = 20.0f;
         actor.AddComponent<CollisionShape3D>();
         actor.AddComponent<RigidBody3D>().GravityFactor = 0.0f;
-        actor.AddComponent<NativeScriptComponent>().Bind<Probe>();
+        actor.AddComponent<ScriptStackComponent>().AddScript<Probe>();
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         m_SimulationDriver.Reset();
         m_IsPaused = false;
-        auto* instance = static_cast<Probe*>(actor.GetComponent<NativeScriptComponent>().Instance);
+        auto* instance = actor.GetComponent<ScriptStackComponent>().GetScript<Probe>();
         require(instance != nullptr);
         for (int frame = 0; frame < rate; ++frame) OnUpdate(1.0f / rate);
         const float x = actor.GetWorldTransform()[3].x;

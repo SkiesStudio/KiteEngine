@@ -42,22 +42,26 @@ namespace Axle {
                 ctx.DstRegistry.emplace_or_replace<RigidBody3D>(ctx.DstEntity, copy);
             }));
 
-        // Native Script (pure state copy, runtime instance deferred)
-        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<NativeScriptComponent, void(*)(const ComponentCopyContext&)>>(
-            "NativeScriptComponent",
+        // ScriptStackComponent (copy-safe runtime handles, zero raw pointer aliasing, EntityRef UUID remap)
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<ScriptStackComponent, void(*)(const ComponentCopyContext&)>>(
+            "ScriptStackComponent",
             [](const ComponentCopyContext& ctx) {
-                const auto& srcNsc = ctx.SrcRegistry.get<NativeScriptComponent>(ctx.SrcEntity);
-                auto& dstNsc = ctx.DstRegistry.emplace_or_replace<NativeScriptComponent>(ctx.DstEntity);
-                dstNsc.ScriptName = srcNsc.ScriptName;
-                dstNsc.FloatFields = srcNsc.FloatFields;
-                dstNsc.IntFields = srcNsc.IntFields;
-                dstNsc.BoolFields = srcNsc.BoolFields;
-                dstNsc.Vec3Fields = srcNsc.Vec3Fields;
-                dstNsc.StringFields = srcNsc.StringFields;
-                dstNsc.EntityFields = srcNsc.EntityFields;
-                dstNsc.InstantiateScript = srcNsc.InstantiateScript;
-                dstNsc.DestroyScript = srcNsc.DestroyScript;
-                dstNsc.Instance = nullptr;
+                const auto& srcStack = ctx.SrcRegistry.get<ScriptStackComponent>(ctx.SrcEntity);
+                auto& dstStack = ctx.DstRegistry.emplace_or_replace<ScriptStackComponent>(ctx.DstEntity);
+                dstStack.Slots = srcStack.Slots;
+                for (auto& dstSlot : dstStack.Slots) {
+                    dstSlot.Created = false;
+                    dstSlot.ActiveEnabled = false;
+                    for (auto& [fieldName, targetUUID] : dstSlot.EntityFields) {
+                        if (static_cast<u64>(targetUUID) == 0) continue;
+                        auto it = ctx.UUIDMap.find(targetUUID);
+                        if (it != ctx.UUIDMap.end() &&
+                            ctx.DstRegistry.valid(it->second) &&
+                            ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+                            targetUUID = ctx.DstRegistry.get<IDComponent>(it->second).ID;
+                        }
+                    }
+                }
             }
         ));
 

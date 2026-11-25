@@ -1,8 +1,17 @@
 #pragma once
 #include <Axle/Entity.hpp>
 #include <Axle/Timestep.hpp>
+#include <Axle/UI/UIDataContext.hpp>
+#include <filesystem>
+#include <functional>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace Axle {
+
+    class SceneCommandBuffer;
+    class PhysicsScene;
 
     class ScriptableEntity {
     public:
@@ -25,6 +34,8 @@ namespace Axle {
 
         Entity GetEntity() const { return m_Entity; }
         void SetEntity(Entity entity) { m_Entity = entity; }
+        UUID GetSlotID() const { return m_SlotID; }
+        void SetSlotID(UUID slotID) { m_SlotID = slotID; }
 
         // Hierarchy Traversal & Relationship Helpers
         Entity GetParent() const { return m_Entity.GetParent(); }
@@ -38,16 +49,57 @@ namespace Axle {
         glm::mat4 GetWorldTransform() const { return m_Entity.GetWorldTransform(); }
         glm::mat4 RecomputeWorldTransform() { return m_Entity.RecomputeWorldTransform(); }
 
+        // Gameplay SDK Helpers (deferred mutations, sibling scripts, prefab spawning)
+        SceneCommandBuffer& GetCommandBuffer();
+        PhysicsScene* GetPhysicsScene() const;
+        void DestroySelf();
+        Entity InstantiatePrefab(const std::filesystem::path& filepath,
+                                 const glm::vec3& spawnPosition = glm::vec3(0.0f));
+        std::vector<ScriptableEntity*> GetAllScripts() const;
+
+        template<typename T>
+        T* GetScript() const {
+            for (ScriptableEntity* script : GetAllScripts()) {
+                if (auto* cast = dynamic_cast<T*>(script)) {
+                    return cast;
+                }
+            }
+            return nullptr;
+        }
+
+        // Scoped Canvas2D UI Bridge & Host Runtime Control
+        UIDataContext* GetUIDataContext() const;
+
+        template<typename T>
+        void SetUI(std::string_view key, T&& value) {
+            if (auto* ctx = GetUIDataContext()) {
+                ctx->Set(key, std::forward<T>(value));
+            }
+        }
+
+        void RegisterUIAction(std::string_view actionName, std::function<void()> callback);
+        void UnregisterUIActions();
+        void RequestPause(bool paused);
+        bool IsPaused() const;
+        void RequestQuit();
+        float GetUnscaledDeltaTime() const;
+        float GetTimeScale() const;
+        void SetTimeScale(float timeScale);
+        void RequestSceneLoad(const std::filesystem::path& scenePath);
+
         virtual void OnCreate() {}
+        virtual void OnEnable() {}
+        virtual void OnDisable() {}
         virtual void OnUpdate(Timestep ts) {}
         virtual void OnFixedUpdate(Timestep ts) {}
         virtual void OnLateUpdate(Timestep ts) {}
-        virtual void OnImGuiRender() {}
         virtual void OnDestroy() {}
 
     private:
         Entity m_Entity;
+        UUID m_SlotID{ 0 };
         friend class Scene;
+        friend class SceneScriptBridge;
     };
 
 }

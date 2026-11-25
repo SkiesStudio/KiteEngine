@@ -77,7 +77,7 @@ namespace Axle {
                 "RadialGauge",
                 AXLE_ICON_GAUGE,
                 "Gauges",
-                "Circular arc sweep meter for speedometers and tachometer RPM redline dials",
+                "Circular arc sweep meter with optional tick marks and threshold coloring",
                 glm::vec2(180.0f, 180.0f),
                 EditorTheme::CatMesh
             }

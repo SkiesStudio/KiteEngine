@@ -2,10 +2,12 @@
 #include <Axle/Types.hpp>
 #include <Axle/UUID.hpp>
 #include <glm/glm.hpp>
-#include <string>
-#include <vector>
 #include <cstddef>
+#include <cstring>
+#include <string>
 #include <type_traits>
+#include <variant>
+#include <vector>
 
 namespace Axle {
 
@@ -19,44 +21,95 @@ namespace Axle {
         EntityRef
     };
 
+    using ScriptFieldValue = std::variant<std::monostate, float, int, bool, glm::vec3, std::string, UUID>;
+
+    struct ScriptFieldAccessor {
+        alignas(16) std::byte Storage[32]{};
+        void (*Read)(const void* instance, const void* memberStorage, void* outValue) = nullptr;
+        void (*Write)(void* instance, const void* memberStorage, const void* inValue) = nullptr;
+
+        bool IsValid() const noexcept { return Read != nullptr && Write != nullptr; }
+    };
+
     struct ScriptField {
         std::string Name;
         ScriptFieldType Type = ScriptFieldType::None;
-        size_t Offset = 0;
+        ScriptFieldAccessor Accessor;
+        ScriptFieldValue DefaultValue;
         float Min = 0.0f;
         float Max = 0.0f;
         std::string Tooltip;
 
         template<typename T>
-        const T& GetValue(const void* instance) const {
-            return *reinterpret_cast<const T*>(reinterpret_cast<const char*>(instance) + Offset);
+        T GetValue(const void* instance) const {
+            T value{};
+            if (instance && Accessor.Read) {
+                Accessor.Read(instance, Accessor.Storage, &value);
+            }
+            return value;
         }
 
         template<typename T>
         void SetValue(void* instance, const T& value) const {
-            *reinterpret_cast<T*>(reinterpret_cast<char*>(instance) + Offset) = value;
+            if (instance && Accessor.Write) {
+                Accessor.Write(instance, Accessor.Storage, &value);
+            }
+        }
+
+        template<typename T>
+        T GetDefaultValue(const T& fallback = T{}) const {
+            if (const T* ptr = std::get_if<T>(&DefaultValue)) {
+                return *ptr;
+            }
+            return fallback;
         }
     };
 
     class ScriptFieldRegistry {
     public:
-        template<typename ClassType, typename MemberType>
-        static size_t CalculateOffset(MemberType ClassType::* member) {
-            alignas(ClassType) char buffer[sizeof(ClassType)];
-            ClassType* dummy = reinterpret_cast<ClassType*>(buffer);
-            return reinterpret_cast<size_t>(&(dummy->*member)) - reinterpret_cast<size_t>(dummy);
+        template<typename ClassType, typename MemberType, typename ValueType = MemberType>
+        static ScriptFieldAccessor MakeAccessor(MemberType ClassType::* member) {
+            static_assert(sizeof(member) <= sizeof(ScriptFieldAccessor::Storage),
+                "Pointer-to-member exceeds ScriptFieldAccessor::Storage capacity");
+            ScriptFieldAccessor accessor{};
+            std::memcpy(accessor.Storage, &member, sizeof(member));
+            accessor.Read = [](const void* instance, const void* memberStorage, void* outValue) {
+                if (!instance || !memberStorage || !outValue) return;
+                MemberType ClassType::* ptr{};
+                std::memcpy(&ptr, memberStorage, sizeof(ptr));
+                const auto* obj = static_cast<const ClassType*>(instance);
+                *static_cast<ValueType*>(outValue) = static_cast<ValueType>(obj->*ptr);
+            };
+            accessor.Write = [](void* instance, const void* memberStorage, const void* inValue) {
+                if (!instance || !memberStorage || !inValue) return;
+                MemberType ClassType::* ptr{};
+                std::memcpy(&ptr, memberStorage, sizeof(ptr));
+                auto* obj = static_cast<ClassType*>(instance);
+                obj->*ptr = static_cast<MemberType>(*static_cast<const ValueType*>(inValue));
+            };
+            return accessor;
+        }
+
+        template<typename ClassType, typename MemberType, typename ValueType = MemberType>
+        void RegisterField(const std::string& name, ScriptFieldType type, MemberType ClassType::* member,
+                           float min = 0.0f, float max = 0.0f, const std::string& tooltip = "") {
+            ScriptField field;
+            field.Name = name;
+            field.Type = type;
+            field.Accessor = MakeAccessor<ClassType, MemberType, ValueType>(member);
+            if constexpr (std::is_default_constructible_v<ClassType>) {
+                const ClassType defaultObj{};
+                field.DefaultValue = static_cast<ValueType>(defaultObj.*member);
+            }
+            field.Min = min;
+            field.Max = max;
+            field.Tooltip = tooltip;
+            m_Fields.push_back(std::move(field));
         }
 
         template<typename ClassType>
         void AddField(const std::string& name, float ClassType::* member, float min = 0.0f, float max = 0.0f, const std::string& tooltip = "") {
-            ScriptField field;
-            field.Name = name;
-            field.Type = ScriptFieldType::Float;
-            field.Offset = CalculateOffset(member);
-            field.Min = min;
-            field.Max = max;
-            field.Tooltip = tooltip;
-            m_Fields.push_back(field);
+            RegisterField<ClassType, float, float>(name, ScriptFieldType::Float, member, min, max, tooltip);
         }
 
         template<typename ClassType>
@@ -66,14 +119,8 @@ namespace Axle {
 
         template<typename ClassType>
         void AddField(const std::string& name, int ClassType::* member, int min = 0, int max = 0, const std::string& tooltip = "") {
-            ScriptField field;
-            field.Name = name;
-            field.Type = ScriptFieldType::Int;
-            field.Offset = CalculateOffset(member);
-            field.Min = static_cast<float>(min);
-            field.Max = static_cast<float>(max);
-            field.Tooltip = tooltip;
-            m_Fields.push_back(field);
+            RegisterField<ClassType, int, int>(name, ScriptFieldType::Int, member,
+                static_cast<float>(min), static_cast<float>(max), tooltip);
         }
 
         template<typename ClassType>
@@ -83,52 +130,27 @@ namespace Axle {
 
         template<typename ClassType>
         void AddField(const std::string& name, bool ClassType::* member, const std::string& tooltip = "") {
-            ScriptField field;
-            field.Name = name;
-            field.Type = ScriptFieldType::Bool;
-            field.Offset = CalculateOffset(member);
-            field.Tooltip = tooltip;
-            m_Fields.push_back(field);
+            RegisterField<ClassType, bool, bool>(name, ScriptFieldType::Bool, member, 0.0f, 0.0f, tooltip);
         }
 
         template<typename ClassType>
         void AddField(const std::string& name, glm::vec3 ClassType::* member, const std::string& tooltip = "") {
-            ScriptField field;
-            field.Name = name;
-            field.Type = ScriptFieldType::Vec3;
-            field.Offset = CalculateOffset(member);
-            field.Tooltip = tooltip;
-            m_Fields.push_back(field);
+            RegisterField<ClassType, glm::vec3, glm::vec3>(name, ScriptFieldType::Vec3, member, 0.0f, 0.0f, tooltip);
         }
 
         template<typename ClassType>
         void AddField(const std::string& name, std::string ClassType::* member, const std::string& tooltip = "") {
-            ScriptField field;
-            field.Name = name;
-            field.Type = ScriptFieldType::String;
-            field.Offset = CalculateOffset(member);
-            field.Tooltip = tooltip;
-            m_Fields.push_back(field);
+            RegisterField<ClassType, std::string, std::string>(name, ScriptFieldType::String, member, 0.0f, 0.0f, tooltip);
         }
 
         template<typename ClassType>
         void AddField(const std::string& name, UUID ClassType::* member, const std::string& tooltip = "") {
-            ScriptField field;
-            field.Name = name;
-            field.Type = ScriptFieldType::EntityRef;
-            field.Offset = CalculateOffset(member);
-            field.Tooltip = tooltip;
-            m_Fields.push_back(field);
+            RegisterField<ClassType, UUID, UUID>(name, ScriptFieldType::EntityRef, member, 0.0f, 0.0f, tooltip);
         }
 
         template<typename ClassType>
         void AddField(const std::string& name, u64 ClassType::* member, const std::string& tooltip = "") {
-            ScriptField field;
-            field.Name = name;
-            field.Type = ScriptFieldType::EntityRef;
-            field.Offset = CalculateOffset(member);
-            field.Tooltip = tooltip;
-            m_Fields.push_back(field);
+            RegisterField<ClassType, u64, UUID>(name, ScriptFieldType::EntityRef, member, 0.0f, 0.0f, tooltip);
         }
 
         const std::vector<ScriptField>& GetFields() const { return m_Fields; }
@@ -153,4 +175,3 @@ namespace Axle {
 
 #define AXLE_FIELD_ENTITY(Member, ...) \
     reg.AddField(#Member, &_AxleScriptClass::Member, ##__VA_ARGS__)
-

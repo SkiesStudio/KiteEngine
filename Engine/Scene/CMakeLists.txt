@@ -43,6 +43,7 @@ configure_file(src/CascadeDepthSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/genera
 
 add_library(AxleScene STATIC
     src/Scene.cpp
+    src/ScriptableEntity.cpp
     src/RuntimeEntity.cpp
     src/RuntimeComponentCodec.cpp
     src/ScenePhysicsBridge.cpp

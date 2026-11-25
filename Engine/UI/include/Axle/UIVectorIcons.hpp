@@ -390,7 +390,7 @@ namespace Axle::UIIcons {
             DrawMeshIcon(dl, pos, size);
         } else if (entity.HasComponent<RigidBodyComponent>() || entity.HasComponent<CharacterControllerComponent>()) {
             DrawPhysicsIcon(dl, pos, size);
-        } else if (entity.HasComponent<NativeScriptComponent>()) {
+        } else if (entity.HasComponent<ScriptStackComponent>()) {
             DrawScriptIcon(dl, pos, size);
         } else {
             DrawDefaultEntityIcon(dl, pos, size);

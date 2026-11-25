@@ -32,6 +32,7 @@ namespace Axle {
             if (m_Clock.IsSingleStepPending()) {
                 uint32_t ticks = m_Clock.Advance(rawDt);
                 if (ticks > 0) {
+                    scene.SetFrameTiming(m_Clock.GetFrameUnscaledDelta(), 1.0f);
                     m_InputAdapter.PrepareTickSnapshots(1);
                     m_InputAdapter.ActivateTickContext(0);
                     scene.ExecuteFixedTick(m_Clock.GetFixedTimestep(), physicsScene);
@@ -40,11 +41,14 @@ namespace Axle {
                 }
                 return ticks;
             }
+            const float unscaledDt = (std::isfinite(rawDt) && rawDt >= 0.0f) ? std::min(rawDt, m_Clock.GetMaxAccumulator()) : 0.0f;
+            scene.SetFrameTiming(unscaledDt, 0.0f);
             scene.ExecuteLatePresentationPhase(0.0f, physicsScene);
             return 0;
         }
 
         uint32_t ticks = m_Clock.Advance(rawDt);
+        scene.SetFrameTiming(m_Clock.GetFrameUnscaledDelta(), m_Clock.GetSpeed());
         const float frameDt = m_Clock.GetFrameSimulationDelta();
         if (frameDt <= 0.0f && ticks == 0) {
             m_InputAdapter.DiscardEdges();

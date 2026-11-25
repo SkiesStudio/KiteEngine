@@ -28,16 +28,27 @@ namespace Axle {
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
+    struct SceneRuntimeControl {
+        std::function<void(bool)> SetPaused;
+        std::function<bool()> IsPaused;
+        std::function<void()> RequestQuit;
+        std::function<void(float)> SetTimeScale;
+        std::function<void(const std::filesystem::path&)> RequestSceneLoad;
+    };
+
     class Scene : public SceneData {
     public:
         Scene();
         virtual ~Scene() override;
 
-        // Assembly instantiation (with physics body creation)
+        // Assembly / Prefab instantiation (with physics body creation)
         Entity InstantiateAssembly(const std::filesystem::path& filepath,
                                   PhysicsScene* physicsScene = nullptr,
                                   const glm::vec3& spawnPosition = glm::vec3(0.0f),
                                   const struct SceneSerializerContext* context = nullptr);
+        Entity InstantiatePrefab(const std::filesystem::path& filepath,
+                                 const glm::vec3& spawnPosition = glm::vec3(0.0f)) override;
+        void SetSerializerContext(const struct SceneSerializerContext* context) { m_SerializerContext = context; }
 
         // Entity destruction with optional PhysicsScene cleanup
         void DestroyEntity(Entity entity, PhysicsScene* physicsScene);
@@ -95,7 +106,6 @@ namespace Axle {
         // Simulation runtime lifecycle
         void OnRuntimeStart(PhysicsScene* physicsScene = nullptr);
         void OnUpdateRuntime(Timestep ts, PhysicsScene* physicsScene = nullptr);
-        void OnImGuiRender();
         void OnRuntimeStop(PhysicsScene* physicsScene = nullptr);
 
         // Discrete Simulation Phase Execution (EJ-11)
@@ -136,12 +146,36 @@ namespace Axle {
         UIDataContext& GetUIDataContext() { return m_UIDataContext; }
         const UIDataContext& GetUIDataContext() const { return m_UIDataContext; }
 
+        void SetRuntimeControl(SceneRuntimeControl control) { m_RuntimeControl = std::move(control); }
+        void ClearRuntimeControl() { m_RuntimeControl = {}; }
+        void RequestPause(bool paused) { if (m_RuntimeControl.SetPaused) m_RuntimeControl.SetPaused(paused); }
+        bool IsPaused() const { return m_RuntimeControl.IsPaused ? m_RuntimeControl.IsPaused() : false; }
+        void RequestQuit() { if (m_RuntimeControl.RequestQuit) m_RuntimeControl.RequestQuit(); }
+        void SetTimeScale(float timeScale) {
+            m_TimeScale = timeScale;
+            if (m_RuntimeControl.SetTimeScale) m_RuntimeControl.SetTimeScale(timeScale);
+        }
+        void RequestSceneLoad(const std::filesystem::path& scenePath) {
+            if (m_RuntimeControl.RequestSceneLoad) m_RuntimeControl.RequestSceneLoad(scenePath);
+        }
+
+        void SetFrameTiming(float unscaledDt, float timeScale) {
+            m_UnscaledDeltaTime = unscaledDt;
+            m_TimeScale = timeScale;
+        }
+        float GetUnscaledDeltaTime() const { return m_UnscaledDeltaTime; }
+        float GetTimeScale() const { return m_TimeScale; }
+
         std::shared_ptr<void>& GetExtractionMaterialCacheSlot() const { return m_ExtractionMaterialCache; }
 
     private:
         bool RunExtensionPhase(ExtensionPhase phase, float dt);
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
+        const struct SceneSerializerContext* m_SerializerContext = nullptr;
         UIDataContext m_UIDataContext;
+        SceneRuntimeControl m_RuntimeControl{};
+        float m_UnscaledDeltaTime = 0.0f;
+        float m_TimeScale = 1.0f;
         mutable std::shared_ptr<void> m_ExtractionMaterialCache;
         bool m_PhaseTracingEnabled = false;
         bool m_RuntimeActive = false;

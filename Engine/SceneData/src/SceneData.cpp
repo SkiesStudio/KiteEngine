@@ -73,6 +73,12 @@ namespace Axle {
         return {};
     }
 
+    Entity SceneData::InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition) {
+        (void)filepath;
+        (void)spawnPosition;
+        return {};
+    }
+
     void SceneData::DestroyEntity(Entity entity) {
         if (!CanMutate() || !entity || entity.GetSceneData() != this || !m_Destroying.insert(entity).second) return;
 

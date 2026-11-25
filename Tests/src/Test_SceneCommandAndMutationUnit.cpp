@@ -123,10 +123,8 @@ namespace {
         // Attach script
         MockTestScript::s_DestroyCalls = 0;
         MockTestScript::s_CreateCalls = 0;
-        auto& nsc = entity.AddComponent<Axle::NativeScriptComponent>();
-        nsc.Bind<MockTestScript>();
-        nsc.Instance = nsc.InstantiateScript();
-        nsc.Instance->OnCreate();
+        entity.AddComponent<Axle::ScriptStackComponent>().AddScript<MockTestScript>();
+        scene.OnRuntimeStart(physicsScene.get());
         TEST_ASSERT(MockTestScript::s_CreateCalls.load() == 1, "Script OnCreate must be called");
 
         // Attach physics body
@@ -155,7 +153,7 @@ namespace {
         scene.DestroyEntity(entity, physicsScene.get());
 
         TEST_ASSERT(MockTestScript::s_DestroyCalls.load() == 1, "Script OnDestroy must be called on destruction");
-        TEST_ASSERT(nsc.Instance == nullptr, "Script instance must be nullified");
+        TEST_ASSERT(!entity, "Entity handle must be invalidated after DestroyEntity");
         TEST_ASSERT(!physicsScene->IsBodyValid(savedBodyID), "Physics body must be destroyed from physicsScene");
 
         physicsScene.reset();

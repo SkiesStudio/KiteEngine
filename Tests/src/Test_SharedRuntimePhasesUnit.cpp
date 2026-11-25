@@ -171,8 +171,8 @@ namespace {
 
         auto scene = std::make_shared<Axle::Scene>();
         auto entity = scene->CreateEntity("CountingEntity");
-        auto& nsc = entity.AddComponent<Axle::NativeScriptComponent>();
-        nsc.Bind<PhaseCountingScript>("PhaseCountingScript");
+        auto& stack = entity.AddComponent<Axle::ScriptStackComponent>();
+        stack.AddScript<PhaseCountingScript>("PhaseCountingScript");
 
         // Runtime start invokes OnCreate
         scene->OnRuntimeStart();
@@ -234,20 +234,20 @@ namespace {
         rb.Mass = 10.0f;
         rb.GravityFactor = 0.0f; // Disable gravity to isolate velocity test
 
-        auto& driverNsc = actor.AddComponent<Axle::NativeScriptComponent>();
-        driverNsc.Bind<PhysicsDriverScript>("PhysicsDriverScript");
+        auto& driverStack = actor.AddComponent<Axle::ScriptStackComponent>();
+        auto& driverSlot = driverStack.AddScript<PhysicsDriverScript>("PhysicsDriverScript");
 
         // Create an observer entity (representing camera or telemetry tracker)
         auto observer = scene->CreateEntity("Observer");
-        auto& obsNsc = observer.AddComponent<Axle::NativeScriptComponent>();
-        obsNsc.Bind<PoseObserverScript>("PoseObserverScript");
+        auto& obsStack = observer.AddComponent<Axle::ScriptStackComponent>();
+        auto& obsSlot = obsStack.AddScript<PoseObserverScript>("PoseObserverScript");
 
         // Start runtime to instantiate physics bodies and script instances
         scene->OnRuntimeStart(physicsScene.get());
         Axle::ScenePhysicsBridge::CreateBodyForEntity(*scene, (entt::entity)actor, physicsScene.get());
 
-        auto* driverInstance = dynamic_cast<PhysicsDriverScript*>(driverNsc.Instance);
-        auto* observerInstance = dynamic_cast<PoseObserverScript*>(obsNsc.Instance);
+        auto* driverInstance = dynamic_cast<PhysicsDriverScript*>(driverSlot.GetInstance());
+        auto* observerInstance = dynamic_cast<PoseObserverScript*>(obsSlot.GetInstance());
         assert(driverInstance != nullptr);
         assert(observerInstance != nullptr);
         observerInstance->TargetEntity = actor;
@@ -281,7 +281,7 @@ namespace {
         std::cout << "[RUN] TestScriptABIVersionValidationAndRejection..." << std::endl;
 
         // Verify current engine script ABI version
-        assert(Axle::AXLE_SCRIPT_ABI_VERSION == 4);
+        assert(Axle::AXLE_SCRIPT_ABI_VERSION == 5);
 
         // Verify ScriptHotReloadManager rejects candidate modules lacking Axle_GetScriptABIVersion
         // We test this via a temporary invalid DLL stub or candidate module check

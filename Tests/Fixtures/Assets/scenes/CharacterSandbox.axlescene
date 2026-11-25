@@ -397,8 +397,9 @@ Entities:
       Mass: 75.000000
       MaxSlopeAngle: 50.000000
       StepOffset: 0.350000
-    NativeScriptComponent:
-      ScriptName: ThirdPersonController
+    ScriptStackComponent:
+      - Slot: 9003001
+        ScriptName: ThirdPersonController
     HierarchyComponent:
       Parent: 0
 
@@ -417,7 +418,8 @@ Entities:
       FOV: 65.000000
       NearClip: 0.100000
       FarClip: 1000.000000
-    NativeScriptComponent:
-      ScriptName: ThirdPersonCamera
+    ScriptStackComponent:
+      - Slot: 9003002
+        ScriptName: ThirdPersonCamera
     HierarchyComponent:
       Parent: 0

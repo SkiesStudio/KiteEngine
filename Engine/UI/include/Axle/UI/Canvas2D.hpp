@@ -33,7 +33,7 @@ namespace Axle {
 
         void BeginCanvas(const glm::vec2& viewportSize, float dpiScale = 1.0f);
         void EndCanvas();
-        bool Submit(RHI::RHITexture* target = nullptr);
+        bool Submit(RHI::RHITexture* target = nullptr, bool clearTarget = false, const glm::vec4& clearColor = glm::vec4(0.0f));
         uint32_t RegisterImage(const ImageSourceData& image);
         void DrawImage(const UIRect& rect, const std::string& path, const glm::vec4& tint);
         const auto& GetImages() const { return m_Images; }

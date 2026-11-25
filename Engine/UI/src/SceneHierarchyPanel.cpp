@@ -71,7 +71,7 @@ namespace Axle {
             if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) return "Anim";
             if (entity.HasComponent<MeshInstance3D>()) return "Mesh";
             if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) return "Physics";
-            if (entity.HasComponent<NativeScriptComponent>()) return "Script";
+            if (entity.HasComponent<ScriptStackComponent>()) return "Script";
             return "Actor";
         }
     } // namespace
@@ -917,13 +917,18 @@ namespace Axle {
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
                 if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
                     std::string scriptName = p.stem().string();
-                    if (!entity.HasComponent<NativeScriptComponent>()) {
-                        entity.AddComponent<NativeScriptComponent>(scriptName);
+                    if (!entity.HasComponent<ScriptStackComponent>()) {
+                        entity.AddComponent<ScriptStackComponent>(scriptName);
                     } else {
-                        entity.GetComponent<NativeScriptComponent>().Bind(scriptName);
+                        auto& stack = entity.GetComponent<ScriptStackComponent>();
+                        if (auto* slot = stack.FindScript(scriptName)) {
+                            slot->Bind(scriptName, false);
+                        } else {
+                            stack.AddScript(scriptName);
+                        }
                     }
                     m_SelectedEntity = entity;
-                    AXLE_INFO("Attached Native Script '{0}' to Entity '{1}' via Tree Drag & Drop", scriptName, tag);
+                    AXLE_INFO("Attached Script '{0}' to Entity '{1}' via Tree Drag & Drop", scriptName, tag);
                 } else if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(p.string()) == AssetKind::Material) {
                     MaterialComponent matComp;
                     if (ApplyMaterialAssetToComponent(p, matComp)) {
@@ -1240,6 +1245,14 @@ namespace Axle {
             if (ImGui::DragFloat("Thickness", &rg->Thickness, 0.5f, 1.0f, 40.0f)) dirty = true;
             if (ImGui::ColorEdit4("Active Color", glm::value_ptr(rg->Color))) dirty = true;
             if (ImGui::ColorEdit4("Track Color", glm::value_ptr(rg->TrackColor))) dirty = true;
+            if (ImGui::Checkbox("Show Ticks", &rg->ShowTicks)) dirty = true;
+            if (rg->ShowTicks) {
+                if (ImGui::DragInt("Tick Count", &rg->TickCount, 1.0f, 1, 64)) dirty = true;
+            }
+            if (ImGui::SliderFloat("Threshold Value", &rg->ThresholdValue, 0.0f, 1.0f)) dirty = true;
+            if (rg->ThresholdValue < 1.0f) {
+                if (ImGui::ColorEdit4("Threshold Color", glm::value_ptr(rg->ThresholdColor))) dirty = true;
+            }
         }
         else if (auto* pb = dynamic_cast<UIProgressBarNode*>(node)) {
             ImGui::Separator();

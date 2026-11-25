@@ -112,11 +112,9 @@ void TestSimulationParitySameTickSequence() {
     eRb.Mass = 2.0f;
     eRb.GravityFactor = 1.0f;
     ScenePhysicsBridge::CreateBodyForEntity(*editorScene, (entt::entity)eActor, editorPhysics.get());
-    auto& eNsc = eActor.AddComponent<NativeScriptComponent>();
-    auto* eScript = new ParityCountingScript();
-    eScript->SetEntity(eActor);
-    eNsc.Instance = eScript;
-    eNsc.DestroyScript = [](NativeScriptComponent* nsc) { delete nsc->Instance; nsc->Instance = nullptr; };
+    eActor.AddComponent<ScriptStackComponent>().AddScript<ParityCountingScript>();
+    editorScene->OnRuntimeStart(editorPhysics.get());
+    auto* eScript = eActor.GetComponent<ScriptStackComponent>().GetScript<ParityCountingScript>();
 
     auto rActor = runtimeScene->CreateEntity("DynamicActor");
     rActor.GetComponent<TransformComponent>().Translation = initialPos;
@@ -129,11 +127,9 @@ void TestSimulationParitySameTickSequence() {
     rRb.Mass = 2.0f;
     rRb.GravityFactor = 1.0f;
     ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, (entt::entity)rActor, runtimePhysics.get());
-    auto& rNsc = rActor.AddComponent<NativeScriptComponent>();
-    auto* rScript = new ParityCountingScript();
-    rScript->SetEntity(rActor);
-    rNsc.Instance = rScript;
-    rNsc.DestroyScript = [](NativeScriptComponent* nsc) { delete nsc->Instance; nsc->Instance = nullptr; };
+    rActor.AddComponent<ScriptStackComponent>().AddScript<ParityCountingScript>();
+    runtimeScene->OnRuntimeStart(runtimePhysics.get());
+    auto* rScript = rActor.GetComponent<ScriptStackComponent>().GetScript<ParityCountingScript>();
 
     // Both drivers start active
     editorDriver.Reset();
@@ -179,6 +175,10 @@ void TestSimulationParitySameTickSequence() {
     EXPECT_NEAR(eVel.y, rVel.y, 1e-4f);
     EXPECT_NEAR(eVel.z, rVel.z, 1e-4f);
 
+    // Clean teardown before local unique_ptr<PhysicsScene> destructors run
+    editorScene->OnRuntimeStop(editorPhysics.get());
+    runtimeScene->OnRuntimeStop(runtimePhysics.get());
+
     std::cout << "[PASS] TestSimulationParitySameTickSequence (ticks="
               << editorDriver.GetClock().GetDiagnostics().TotalTicksExecuted
               << " ePos.y=" << ePos.y << " rPos.y=" << rPos.y << ")" << std::endl;
@@ -212,13 +212,11 @@ void TestECSJ05ControlsToTelemetryParity() {
     eRb.Mass = 1.0f;
     eRb.GravityFactor = 1.0f;
     ScenePhysicsBridge::CreateBodyForEntity(*editorScene, (entt::entity)eActor, editorPhysics.get());
-    auto& eNsc = eActor.AddComponent<NativeScriptComponent>();
-    auto* eScript = new ECSJ05TelemetryScript();
-    eScript->SetEntity(eActor);
+    eActor.AddComponent<ScriptStackComponent>().AddScript<ECSJ05TelemetryScript>();
+    editorScene->OnRuntimeStart(editorPhysics.get());
+    auto* eScript = eActor.GetComponent<ScriptStackComponent>().GetScript<ECSJ05TelemetryScript>();
     eScript->Physics = editorPhysics.get();
     eScript->ApplyImpulseOnTick1 = true;
-    eNsc.Instance = eScript;
-    eNsc.DestroyScript = [](NativeScriptComponent* nsc) { delete nsc->Instance; nsc->Instance = nullptr; };
 
     // Setup Runtime entity
     auto rActor = runtimeScene->CreateEntity("ECSJ05_Runtime");
@@ -232,13 +230,11 @@ void TestECSJ05ControlsToTelemetryParity() {
     rRb.Mass = 1.0f;
     rRb.GravityFactor = 1.0f;
     ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, (entt::entity)rActor, runtimePhysics.get());
-    auto& rNsc = rActor.AddComponent<NativeScriptComponent>();
-    auto* rScript = new ECSJ05TelemetryScript();
-    rScript->SetEntity(rActor);
+    rActor.AddComponent<ScriptStackComponent>().AddScript<ECSJ05TelemetryScript>();
+    runtimeScene->OnRuntimeStart(runtimePhysics.get());
+    auto* rScript = rActor.GetComponent<ScriptStackComponent>().GetScript<ECSJ05TelemetryScript>();
     rScript->Physics = runtimePhysics.get();
     rScript->ApplyImpulseOnTick1 = true;
-    rNsc.Instance = rScript;
-    rNsc.DestroyScript = [](NativeScriptComponent* nsc) { delete nsc->Instance; nsc->Instance = nullptr; };
 
     // Advance exactly 1 frame at 60 Hz (1 tick)
     editorDriver.Reset();
@@ -262,6 +258,9 @@ void TestECSJ05ControlsToTelemetryParity() {
 
     // Exact parity between Editor and Runtime: 0-tick latency disparity
     EXPECT_NEAR(eScript->ObservedLatePos.y, rScript->ObservedLatePos.y, 1e-4f);
+
+    editorScene->OnRuntimeStop(editorPhysics.get());
+    runtimeScene->OnRuntimeStop(runtimePhysics.get());
 
     std::cout << "[PASS] TestECSJ05ControlsToTelemetryParity (Editor y="
               << eScript->ObservedLatePos.y << " Runtime y=" << rScript->ObservedLatePos.y << ")" << std::endl;

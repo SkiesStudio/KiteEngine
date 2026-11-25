@@ -6,6 +6,7 @@
 #include <Axle/SceneData.hpp>
 
 #include <entt/entt.hpp>
+#include <filesystem>
 #include <vector>
 #include <functional>
 #include <mutex>
@@ -46,6 +47,11 @@ namespace Axle {
         /// Defer entity creation.
         void CreateEntity(const std::string& name = "Entity", const std::function<void(Entity)>& onCreated = {});
         void CreateEntityWithUUID(UUID uuid, const std::string& name = "Entity", const std::function<void(Entity)>& onCreated = {});
+
+        /// Defer prefab instantiation on the owner thread via Scene::InstantiatePrefab.
+        void InstantiatePrefab(const std::filesystem::path& filepath,
+                               const glm::vec3& spawnPosition = glm::vec3(0.0f),
+                               const std::function<void(Entity)>& onSpawned = {});
 
         /// Defer component addition / replacement.
         template<typename Component, typename... Args>

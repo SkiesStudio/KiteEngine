@@ -31,7 +31,7 @@ void ValidateCompiledRuntimeContent(const std::filesystem::path& assets) {
         if (!SceneDataDocument::Deserialize(text, document)) throw std::runtime_error("Invalid cooked scene document");
         for (auto entity : document.GetRegistry().view<PassiveExtensionComponent>())
             for (const auto& section : document.GetRegistry().get<PassiveExtensionComponent>(entity).Sections) {
-                if (section.SectionName != "NativeScriptComponent") continue;
+                if (section.SectionName != "ScriptStackComponent") continue;
                 for (const auto& line : section.Lines) {
                     const auto first = line.find_first_not_of(" \t\r\n");
                     if (first == std::string::npos || line.compare(first, 11, "ScriptName:") != 0) continue;

@@ -1,7 +1,7 @@
 #include "TestCommon.hpp"
 #include <Axle/UI/UITypes.hpp>
 #include <Axle/UI/RectTransform.hpp>
-#include <Axle/UI/RectTransformGizmo.hpp>
+#include <Axle/RectTransformGizmo.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/PerspectiveCameraController.hpp>
 #include <Axle/UIPalettePanel.hpp>
@@ -1463,18 +1463,18 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
 
     auto scene = std::make_shared<Scene>();
     auto hudEntity = scene->CreateEntity("RacingHUD_Entity");
-    auto& nsc = hudEntity.AddComponent<NativeScriptComponent>("MockHUDController");
-    nsc.Bind<MockHUDController>();
-    nsc.Instance = nsc.InstantiateScript();
-    nsc.Instance->SetEntity(hudEntity);
-    nsc.Instance->OnCreate();
+    auto& stack = hudEntity.AddComponent<ScriptStackComponent>();
+    auto& slot = stack.AddScript<MockHUDController>("MockHUDController");
+    slot.Runtime = ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
+    slot.GetInstance()->SetEntity(hudEntity);
+    slot.GetInstance()->OnCreate();
 
     assert(hudEntity.HasComponent<UICanvasComponent>() == true);
     auto& uic = hudEntity.GetComponent<UICanvasComponent>();
     assert(uic.Visible == true);
 
     // Tick update
-    auto* hudInstance = static_cast<MockHUDController*>(nsc.Instance);
+    auto* hudInstance = static_cast<MockHUDController*>(slot.GetInstance());
     hudInstance->OnUpdate(0.016f);
 
     assert(scene->GetUIDataContext().Has("Vehicle.SpeedKmh") == true);
@@ -1485,11 +1485,10 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
     hudInstance->OnUpdate(0.016f);
     assert(uic.Visible == false);
 
-    nsc.Instance->OnDestroy();
-    delete nsc.Instance;
-    nsc.Instance = nullptr;
+    hudInstance->OnDestroy();
+    slot.DestroyInstance();
 
-    std::cout << "  -> NativeScriptComponent attached UICanvasComponent to entity: PASS" << std::endl;
+    std::cout << "  -> ScriptStackComponent attached UICanvasComponent to entity: PASS" << std::endl;
     std::cout << "  -> OnUpdate published telemetry to Scene UIDataContext: PASS" << std::endl;
     std::cout << "  -> Visibility toggle synced with UICanvasComponent: PASS" << std::endl;
 
@@ -2796,21 +2795,22 @@ bool RunTest_Step97_Phase34_Step8_ScopedMVVMDataSourceAndInspectorUX() {
     {
         auto scene = std::make_shared<Scene>();
         Entity carEntity = scene->CreateEntity("Car");
-        auto& nsc = carEntity.AddComponent<NativeScriptComponent>("CarController");
-        nsc.FloatFields["Horsepower"] = 550.0f;
-        nsc.FloatFields["SteerSpeed"] = 4.5f;
-        nsc.IntFields["Cylinders"] = 8;
-        nsc.BoolFields["AllWheelDrive"] = true;
-        nsc.StringFields["Drivetrain"] = "AWD-Turbo";
+        auto& stack = carEntity.AddComponent<ScriptStackComponent>("RotatorScript");
+        auto& slot = *stack.PrimarySlot();
+        slot.FloatFields["Horsepower"] = 550.0f;
+        slot.FloatFields["SteerSpeed"] = 4.5f;
+        slot.IntFields["Cylinders"] = 8;
+        slot.BoolFields["AllWheelDrive"] = true;
+        slot.StringFields["Drivetrain"] = "AWD-Turbo";
 
         UIDataContext globalCtx;
         globalCtx.SetInt("Engine.FPS", 60);
 
         UIDataContext scopedCtx(&globalCtx);
-        for (const auto& [k, v] : nsc.FloatFields) scopedCtx.SetFloat(k, v);
-        for (const auto& [k, v] : nsc.IntFields) scopedCtx.SetInt(k, v);
-        for (const auto& [k, v] : nsc.BoolFields) scopedCtx.SetBool(k, v);
-        for (const auto& [k, v] : nsc.StringFields) scopedCtx.SetString(k, v);
+        for (const auto& [k, v] : slot.FloatFields) scopedCtx.SetFloat(k, v);
+        for (const auto& [k, v] : slot.IntFields) scopedCtx.SetInt(k, v);
+        for (const auto& [k, v] : slot.BoolFields) scopedCtx.SetBool(k, v);
+        for (const auto& [k, v] : slot.StringFields) scopedCtx.SetString(k, v);
 
         assert(scopedCtx.Get("Horsepower") != nullptr && std::get<float>(*scopedCtx.Get("Horsepower")) == 550.0f);
         assert(scopedCtx.Get("Cylinders") != nullptr && std::get<int32_t>(*scopedCtx.Get("Cylinders")) == 8);

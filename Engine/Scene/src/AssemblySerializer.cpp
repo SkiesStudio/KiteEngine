@@ -1,5 +1,6 @@
 #include "LocalShadowPersistence.hpp"
 #include "LightingComponentPersistence.hpp"
+#include "ScriptStackPersistence.hpp"
 #include <Axle/Path.hpp>
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/AssemblySerializer.hpp>
@@ -199,11 +200,9 @@ namespace Axle {
                 WriteMaterialComponent(fout,entity.GetComponent<MaterialComponent>());
             }
 
-            // NativeScriptComponent
-            if (entity.HasComponent<NativeScriptComponent>()) {
-                auto& nsc = entity.GetComponent<NativeScriptComponent>();
-                fout << "    NativeScriptComponent:\n";
-                fout << "      ScriptName: " << nsc.ScriptName << "\n";
+            // ScriptStackComponent
+            if (entity.HasComponent<ScriptStackComponent>()) {
+                WriteScriptStackComponent(fout, entity.GetComponent<ScriptStackComponent>());
             }
 
             // HierarchyComponent
@@ -433,8 +432,8 @@ namespace Axle {
         bool HasMaterial = false;
         MaterialComponent Material;
 
-        bool HasNativeScript = false;
-        std::string ScriptName;
+        bool HasScriptStack = false;
+        std::vector<ScriptSlot> ScriptSlots;
 
         bool HasCamera = false;
         CameraComponent Camera;
@@ -490,7 +489,7 @@ namespace Axle {
         CollisionShape,
         RigidBody,
         Material,
-        NativeScript,
+        ScriptStack,
         Camera,
         AudioListener,
         AudioSource,
@@ -518,8 +517,10 @@ namespace Axle {
         AsmSection currentSection = AsmSection::None;
         std::string currentCustomSectionName;
         std::vector<std::string> customSectionLines;
+        ScriptStackParserState scriptParserState;
 
         auto flushCustom = [&]() {
+            scriptParserState.Reset();
             if (currentSection == AsmSection::Custom && !currentCustomSectionName.empty()) {
                 current.PassiveSections.push_back({currentCustomSectionName, customSectionLines});
                 customSectionLines.clear();
@@ -563,10 +564,13 @@ namespace Axle {
 
             if (!inEntity) continue;
 
-            // Opaque plugin payloads are indentation-scoped, including nested
-            // names that happen to match built-in components or hierarchy keys.
+            // Opaque plugin payloads and nested ScriptStack sub-blocks are indentation-scoped.
             if (currentSection == AsmSection::Custom && indent > 4) {
                 customSectionLines.push_back(line);
+                continue;
+            }
+            if (currentSection == AsmSection::ScriptStack && indent > 4) {
+                ReadScriptStackComponentLine(line, trimmed, current.ScriptSlots, scriptParserState);
                 continue;
             }
 
@@ -583,7 +587,7 @@ namespace Axle {
                 if (trimmed == "CollisionShape3D:" || trimmed == "CollisionShape:") { flushCustom(); currentSection = AsmSection::CollisionShape; current.HasCollisionShape = true; continue; }
                 if (trimmed == "RigidBody3D:" || trimmed == "RigidBodyComponent:") { flushCustom(); currentSection = AsmSection::RigidBody; current.HasRigidBody = true; continue; }
                 if (trimmed == "MaterialComponent:") { flushCustom(); currentSection = AsmSection::Material; current.HasMaterial = true; continue; }
-                if (trimmed == "NativeScriptComponent:") { flushCustom(); currentSection = AsmSection::NativeScript; current.HasNativeScript = true; continue; }
+                if (trimmed == "ScriptStackComponent:") { flushCustom(); currentSection = AsmSection::ScriptStack; current.HasScriptStack = true; continue; }
                 if (trimmed == "CameraComponent:") { flushCustom(); currentSection = AsmSection::Camera; current.HasCamera = true; continue; }
                 if (trimmed == "AudioListenerComponent:") { flushCustom(); currentSection = AsmSection::AudioListener; current.HasAudioListener = true; continue; }
                 if (trimmed == "AudioSourceComponent:") { flushCustom(); currentSection = AsmSection::AudioSource; current.HasAudioSource = true; continue; }
@@ -698,10 +702,8 @@ namespace Axle {
                     ReadMaterialComponentLine(current.Material,trimmed);
                     break;
                 }
-                case AsmSection::NativeScript: {
-                    if (trimmed.rfind("ScriptName:", 0) == 0) {
-                        current.ScriptName = Trim(trimmed.substr(11));
-                    }
+                case AsmSection::ScriptStack: {
+                    ReadScriptStackComponentLine(line, trimmed, current.ScriptSlots, scriptParserState);
                     break;
                 }
                 case AsmSection::Camera: {
@@ -1085,9 +1087,10 @@ namespace Axle {
                 }
             }
 
-            // NativeScriptComponent
-            if (raw.HasNativeScript && !raw.ScriptName.empty()) {
-                entity.AddComponent<NativeScriptComponent>(raw.ScriptName);
+            // ScriptStackComponent (EntityRef UUIDs remapped once oldToEntity is populated below)
+            if (raw.HasScriptStack) {
+                auto& stack = entity.AddComponent<ScriptStackComponent>();
+                stack.Slots = raw.ScriptSlots;
             }
 
             // CameraComponent
@@ -1150,6 +1153,28 @@ namespace Axle {
             // AnimatorComponent
             if (raw.HasAnimator) {
                 entity.AddComponent<AnimatorComponent>(raw.Animator);
+            }
+        }
+
+        // Remap EntityRef UUID fields inside deserialized ScriptStackComponents and bind slots
+        for (const auto& [oldId, ent] : oldToEntity) {
+            (void)oldId;
+            Entity mutEntity = ent;
+            if (!mutEntity.HasComponent<ScriptStackComponent>()) continue;
+            auto& stack = mutEntity.GetComponent<ScriptStackComponent>();
+            for (auto& slot : stack.Slots) {
+                for (auto& [fieldName, targetId] : slot.EntityFields) {
+                    (void)fieldName;
+                    if (static_cast<u64>(targetId) == 0) continue;
+                    auto it = oldToEntity.find(targetId);
+                    if (it != oldToEntity.end()) {
+                        targetId = it->second.GetUUID();
+                    }
+                }
+                slot.Bind(slot.ScriptName, false);
+                if (context && context->ScriptBinder && !slot.ScriptName.empty()) {
+                    context->ScriptBinder(mutEntity, slot.ScriptName);
+                }
             }
         }
 

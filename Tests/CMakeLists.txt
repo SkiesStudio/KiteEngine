@@ -197,7 +197,6 @@ add_custom_target(AxleTestResources
 
 # Demo scripts belong to fixture tests, not the production Editor/Runtime module.
 file(GLOB AXLE_FIXTURE_SCRIPT_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/Assets/scripts/*.hpp")
-list(FILTER AXLE_FIXTURE_SCRIPT_HEADERS EXCLUDE REGEX "CarController|RacingHUD|VehicleChaseCamera")
 set(AXLE_FIXTURE_INCLUDES "// Generated test-fixture script includes\n")
 foreach(script IN LISTS AXLE_FIXTURE_SCRIPT_HEADERS)
     string(APPEND AXLE_FIXTURE_INCLUDES "#include \"${script}\"\n")
@@ -207,7 +206,7 @@ add_library(AxleTestScripts SHARED EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/Editor/
 set_target_properties(AxleTestScripts PROPERTIES OUTPUT_NAME AxleScripts)
 target_include_directories(AxleTestScripts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" Fixtures/Assets/scripts)
 target_compile_definitions(AxleTestScripts PRIVATE AXLE_SCRIPTS_DLL AXLE_SCRIPT_BUILD_DLL)
-target_link_libraries(AxleTestScripts PRIVATE Axle::Scene Axle::UI)
+target_link_libraries(AxleTestScripts PRIVATE Axle::Scene)
 add_dependencies(AxleTestScripts AxleTestResources)
 add_custom_command(TARGET AxleTestScripts POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:AxleTestScripts>" "${AXLE_TEST_WORKSPACE}/$<TARGET_FILE_NAME:AxleTestScripts>"
@@ -994,7 +993,7 @@ add_executable(AxleOpt0203ReviewTests EXCLUDE_FROM_ALL src/Test_Opt0203Review.cp
 if(WIN32)
     foreach(variant A B BadABI BadBuild BadExports BadMetadata ThrowBind)
         add_library(AxleReviewScript${variant} SHARED EXCLUDE_FROM_ALL src/ReviewScriptModule.cpp)
-        target_link_libraries(AxleReviewScript${variant} PRIVATE Axle::SceneData Axle::Platform)
+        target_link_libraries(AxleReviewScript${variant} PRIVATE Axle::Scene Axle::Platform)
         target_include_directories(AxleReviewScript${variant} PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Scene/include")
         target_compile_definitions(AxleReviewScript${variant} PRIVATE AXLE_SCRIPT_BUILD_DLL)
     endforeach()
@@ -1217,6 +1216,26 @@ add_dependencies(AxleProjectScriptBoundaryTests AxleRuntimeScripts)
 add_custom_command(TARGET AxleProjectScriptBoundaryTests POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:AxleRuntimeHost>" "$<TARGET_FILE_DIR:AxleProjectScriptBoundaryTests>" VERBATIM)
 add_test(NAME ProjectScriptBoundaryTests COMMAND $<TARGET_FILE:AxleProjectScriptBoundaryTests> $<TARGET_FILE:AxleRuntimeScripts>)
 set_tests_properties(ProjectScriptBoundaryTests PROPERTIES LABELS "script;scene;cpu")
+
+if(TARGET Axle::UI)
+    add_executable(AxleCanvas2DAndUIBridgeTests EXCLUDE_FROM_ALL src/Test_Canvas2DAndUIBridgeUnit.cpp)
+    target_link_libraries(AxleCanvas2DAndUIBridgeTests PRIVATE Axle::Core Axle::Scene Axle::UI2D Axle::UI)
+    if(MSVC)
+        target_compile_options(AxleCanvas2DAndUIBridgeTests PRIVATE /bigobj /FS)
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleCanvas2DAndUIBridgeTests)
+    add_test(NAME Canvas2DAndUIBridgeUnitTests COMMAND $<TARGET_FILE:AxleCanvas2DAndUIBridgeTests>)
+    set_tests_properties(Canvas2DAndUIBridgeUnitTests PROPERTIES LABELS "ui;scene;cpu" TIMEOUT 30)
+endif()
+
+add_executable(AxleScriptPersistenceAndReflectionTests EXCLUDE_FROM_ALL src/Test_ScriptPersistenceAndReflectionUnit.cpp)
+target_link_libraries(AxleScriptPersistenceAndReflectionTests PRIVATE Axle::Core Axle::SceneData Axle::Scene Axle::Physics)
+if(MSVC)
+    target_compile_options(AxleScriptPersistenceAndReflectionTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleScriptPersistenceAndReflectionTests)
+add_test(NAME ScriptPersistenceAndReflectionUnitTests COMMAND $<TARGET_FILE:AxleScriptPersistenceAndReflectionTests>)
+set_tests_properties(ScriptPersistenceAndReflectionUnitTests PROPERTIES LABELS "script;scene;cpu" TIMEOUT 30)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

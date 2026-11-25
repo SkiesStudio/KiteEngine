@@ -332,8 +332,8 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
 
     // Test Script live binding
     if (Axle::ScriptRegistry::Has("ReflectionDemoScript")) {
-        if (!targetEntity.HasComponent<Axle::NativeScriptComponent>()) {
-            targetEntity.AddComponent<Axle::NativeScriptComponent>();
+        if (!targetEntity.HasComponent<Axle::ScriptStackComponent>()) {
+            targetEntity.AddComponent<Axle::ScriptStackComponent>();
         }
         bool bound = Axle::ScriptRegistry::BindByName(targetEntity, "ReflectionDemoScript");
         if (!bound) {
@@ -395,12 +395,13 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     // 3. Scripted Entity referencing CarChassis via UUID
     Axle::Entity scriptEntity = editorScene->CreateEntity("GameManager");
     Axle::UUID scriptUUID = scriptEntity.GetUUID();
-    auto& nsc = scriptEntity.AddComponent<Axle::NativeScriptComponent>("ReflectionDemoScript");
-    nsc.FloatFields["m_MoveSpeed"] = 55.0f;
-    nsc.IntFields["m_AmmoCount"] = 999;
-    nsc.BoolFields["m_IsInvulnerable"] = true;
-    nsc.Vec3Fields["m_TargetPoint"] = glm::vec3(10.0f, 20.0f, 30.0f);
-    nsc.EntityFields["TargetEntity"] = parentUUID;
+    auto& stack = scriptEntity.AddComponent<Axle::ScriptStackComponent>("ReflectionDemoScript");
+    auto& slot = *stack.PrimarySlot();
+    slot.FloatFields["m_MoveSpeed"] = 55.0f;
+    slot.IntFields["m_AmmoCount"] = 999;
+    slot.BoolFields["m_IsInvulnerable"] = true;
+    slot.Vec3Fields["m_TargetPoint"] = glm::vec3(10.0f, 20.0f, 30.0f);
+    slot.EntityFields["TargetEntity"] = parentUUID;
 
     // 4. Directional Light & Skybox
     Axle::Entity sunEntity = editorScene->CreateEntity("Sun");
@@ -433,12 +434,13 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     assert(rtParent.GetComponent<Axle::HierarchyComponent>().Children[0] == (entt::entity)rtChild);
 
     // Verify Script Field values and UUID entity reference preserved
-    auto& rtNsc = rtScript.GetComponent<Axle::NativeScriptComponent>();
-    assert(rtNsc.FloatFields["m_MoveSpeed"] == 55.0f);
-    assert(rtNsc.IntFields["m_AmmoCount"] == 999);
-    assert(rtNsc.BoolFields["m_IsInvulnerable"] == true);
-    assert(rtNsc.EntityFields["TargetEntity"] == parentUUID);
-    Axle::Entity rtTarget = runtimeScene->GetEntityByUUID(rtNsc.EntityFields["TargetEntity"]);
+    auto& rtStack = rtScript.GetComponent<Axle::ScriptStackComponent>();
+    auto& rtSlot = *rtStack.PrimarySlot();
+    assert(rtSlot.FloatFields["m_MoveSpeed"] == 55.0f);
+    assert(rtSlot.IntFields["m_AmmoCount"] == 999);
+    assert(rtSlot.BoolFields["m_IsInvulnerable"] == true);
+    assert(rtSlot.EntityFields["TargetEntity"] == parentUUID);
+    Axle::Entity rtTarget = runtimeScene->GetEntityByUUID(rtSlot.EntityFields["TargetEntity"]);
     assert(rtTarget && rtTarget == rtParent);
     std::cout << "  -> PASS: Scene::Copy successfully cloned scene, preserved UUIDs & remapped hierarchy." << std::endl;
 
@@ -573,14 +575,15 @@ bool RunTest_Step19_Phase18_DecoupledAxleScriptsModule() {
     std::cout << "\n[19.5] Testing Dynamic Script Instantiation & Field Synchronization..." << std::endl;
     std::shared_ptr<Axle::Scene> testScene = std::make_shared<Axle::Scene>();
     Axle::Entity testEntity = testScene->CreateEntity("RotatingBeacon");
-    auto& nsc = testEntity.AddComponent<Axle::NativeScriptComponent>("RotatorScript");
-    nsc.FloatFields["RotationSpeed"] = 180.0f;
-    nsc.Vec3Fields["Axis"] = glm::vec3(0.0f, 0.0f, 1.0f);
-    nsc.BoolFields["Enabled"] = true;
+    auto& stack = testEntity.AddComponent<Axle::ScriptStackComponent>("RotatorScript");
+    auto& slot = *stack.PrimarySlot();
+    slot.FloatFields["RotationSpeed"] = 180.0f;
+    slot.Vec3Fields["Axis"] = glm::vec3(0.0f, 0.0f, 1.0f);
+    slot.BoolFields["Enabled"] = true;
 
     // Start scene runtime (automatically instantiates script, binds Entity, syncs fields, calls OnCreate)
     testScene->OnRuntimeStart();
-    assert(nsc.Instance != nullptr);
+    assert(slot.GetInstance() != nullptr);
 
     // Update scene runtime (calls OnUpdate with delta time)
     testScene->OnUpdateRuntime(0.1f);
@@ -647,29 +650,31 @@ bool RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation() {
     
     // Entity 1: BeaconAlpha
     auto beaconAlpha = scene->CreateEntity("BeaconAlpha");
-    auto& nscAlpha = beaconAlpha.AddComponent<Axle::NativeScriptComponent>("RotatorScript");
-    nscAlpha.FloatFields["RotationSpeed"] = 45.0f;
-    nscAlpha.Vec3Fields["Axis"] = glm::vec3(1.0f, 0.0f, 0.0f);
-    nscAlpha.BoolFields["Enabled"] = true;
+    auto& stackAlpha = beaconAlpha.AddComponent<Axle::ScriptStackComponent>("RotatorScript");
+    auto& slotAlpha = *stackAlpha.PrimarySlot();
+    slotAlpha.FloatFields["RotationSpeed"] = 45.0f;
+    slotAlpha.Vec3Fields["Axis"] = glm::vec3(1.0f, 0.0f, 0.0f);
+    slotAlpha.BoolFields["Enabled"] = true;
 
     // Entity 2: BeaconBeta
     auto beaconBeta = scene->CreateEntity("BeaconBeta");
-    auto& nscBeta = beaconBeta.AddComponent<Axle::NativeScriptComponent>("RotatorScript");
-    nscBeta.FloatFields["RotationSpeed"] = -120.0f;
-    nscBeta.Vec3Fields["Axis"] = glm::vec3(0.0f, 1.0f, 0.0f);
-    nscBeta.BoolFields["Enabled"] = false;
+    auto& stackBeta = beaconBeta.AddComponent<Axle::ScriptStackComponent>("RotatorScript");
+    auto& slotBeta = *stackBeta.PrimarySlot();
+    slotBeta.FloatFields["RotationSpeed"] = -120.0f;
+    slotBeta.Vec3Fields["Axis"] = glm::vec3(0.0f, 1.0f, 0.0f);
+    slotBeta.BoolFields["Enabled"] = false;
 
     // Start simulation / edit state
     scene->OnRuntimeStart();
-    assert(nscAlpha.Instance != nullptr);
-    assert(nscBeta.Instance != nullptr);
+    assert(slotAlpha.GetInstance() != nullptr);
+    assert(slotBeta.GetInstance() == nullptr); // Disabled slot does not instantiate in M17-B1
 
     // Modify a field dynamically in memory to simulate active game modifications
-    nscAlpha.FloatFields["RotationSpeed"] = 888.8f;
-    nscAlpha.SyncFieldsToInstance();
+    slotAlpha.FloatFields["RotationSpeed"] = 888.8f;
+    slotAlpha.SyncFieldsToInstance();
 
-    std::cout << "  -> Pre-reload BeaconAlpha RotationSpeed: " << nscAlpha.FloatFields["RotationSpeed"] << std::endl;
-    std::cout << "  -> Pre-reload BeaconBeta RotationSpeed:  " << nscBeta.FloatFields["RotationSpeed"] << std::endl;
+    std::cout << "  -> Pre-reload BeaconAlpha RotationSpeed: " << slotAlpha.FloatFields["RotationSpeed"] << std::endl;
+    std::cout << "  -> Pre-reload BeaconBeta RotationSpeed:  " << slotBeta.FloatFields["RotationSpeed"] << std::endl;
     std::cout << "  -> PASS: Entities populated and runtime instances active." << std::endl;
 
     std::cout << "\n[20.4] Triggering Hot-Reload with Active Scene State Preservation..." << std::endl;
@@ -680,12 +685,12 @@ bool RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation() {
     assert(reloadManager.GetCurrentRuntimeDllPath() != runtimeDll);
 
     std::cout << "\n[20.5] Verifying State Preservation across Reload..." << std::endl;
-    assert(nscAlpha.Instance != nullptr);
-    assert(nscBeta.Instance != nullptr);
-    assert(std::abs(nscAlpha.FloatFields["RotationSpeed"] - 888.8f) < 0.001f);
-    assert(std::abs(nscBeta.FloatFields["RotationSpeed"] - (-120.0f)) < 0.001f);
-    assert(nscBeta.BoolFields["Enabled"] == false);
-    assert(nscBeta.Vec3Fields["Axis"].y == 1.0f);
+    assert(slotAlpha.GetInstance() != nullptr);
+    assert(slotBeta.GetInstance() == nullptr);
+    assert(std::abs(slotAlpha.FloatFields["RotationSpeed"] - 888.8f) < 0.001f);
+    assert(std::abs(slotBeta.FloatFields["RotationSpeed"] - (-120.0f)) < 0.001f);
+    assert(slotBeta.BoolFields["Enabled"] == false);
+    assert(slotBeta.Vec3Fields["Axis"].y == 1.0f);
     std::cout << "  -> PASS: All modified fields preserved 100% with fresh class instances!" << std::endl;
 
     std::cout << "\n[20.6] Shutting down and cleaning shadow copies..." << std::endl;

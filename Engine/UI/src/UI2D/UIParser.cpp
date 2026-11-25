@@ -533,6 +533,14 @@ namespace Axle {
             ss << propInd << "thickness: " << FormatFloat(gauge->Thickness) << "\n";
             ss << propInd << "color: \"" << UINode::ToHexColor(gauge->Color) << "\"\n";
             ss << propInd << "trackColor: \"" << UINode::ToHexColor(gauge->TrackColor) << "\"\n";
+            if (gauge->ShowTicks) {
+                ss << propInd << "showTicks: true\n";
+                ss << propInd << "tickCount: " << gauge->TickCount << "\n";
+            }
+            if (gauge->ThresholdValue < 1.0f) {
+                ss << propInd << "thresholdValue: " << FormatFloat(gauge->ThresholdValue) << "\n";
+                ss << propInd << "thresholdColor: \"" << UINode::ToHexColor(gauge->ThresholdColor) << "\"\n";
+            }
         } else if (auto* box = dynamic_cast<const UIBoxContainerNode*>(node)) {
             if (box->Spacing > 0.0f) {
                 ss << propInd << "spacing: " << FormatFloat(box->Spacing) << "\n";

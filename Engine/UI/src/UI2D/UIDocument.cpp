@@ -161,13 +161,26 @@ namespace Axle {
         }
     }
 
+    static bool IsNodeVisibleInHierarchy(const UINode* node) {
+        while (node) {
+            if (!node->Visible) return false;
+            node = node->Parent;
+        }
+        return true;
+    }
+
     bool UIDocument::ProcessInput(const glm::vec2& mousePos, bool mouseDown, bool mouseClicked, const UIDataContext& context) {
         bool handled = false;
 
         // Traverse in reverse order for topmost hit-testing
         for (auto it = m_NodeArena.rbegin(); it != m_NodeArena.rend(); ++it) {
             auto* btn = dynamic_cast<UIButtonNode*>(it->get());
-            if (!btn || !btn->Visible) continue;
+            if (!btn) continue;
+            if (!IsNodeVisibleInHierarchy(btn)) {
+                btn->IsHovered = false;
+                btn->IsPressed = false;
+                continue;
+            }
 
             if (!handled && btn->ComputedRect.Contains(mousePos)) {
                 btn->IsHovered = true;
@@ -192,7 +205,7 @@ namespace Axle {
 
         for (const auto& node : m_NodeArena) {
             auto* btn = dynamic_cast<UIButtonNode*>(node.get());
-            if (!btn || !btn->Visible) continue;
+            if (!btn || !IsNodeVisibleInHierarchy(btn)) continue;
             if (!firstButton) firstButton = btn;
             if (btn->IsFocused) {
                 currentFocus = btn;
@@ -218,7 +231,7 @@ namespace Axle {
 
         UINode* targetNode = FindNodeByID(targetID);
         auto* targetBtn = dynamic_cast<UIButtonNode*>(targetNode);
-        if (targetBtn && targetBtn->Visible) {
+        if (targetBtn && IsNodeVisibleInHierarchy(targetBtn)) {
             currentFocus->IsFocused = false;
             targetBtn->IsFocused = true;
             return true;
@@ -230,7 +243,7 @@ namespace Axle {
     bool UIDocument::ActivateFocusedButton(const UIDataContext& context) {
         for (const auto& node : m_NodeArena) {
             auto* btn = dynamic_cast<UIButtonNode*>(node.get());
-            if (btn && btn->Visible && btn->IsFocused) {
+            if (btn && IsNodeVisibleInHierarchy(btn) && btn->IsFocused) {
                 if (!btn->OnClickAction.empty()) {
                     return context.TriggerAction(btn->OnClickAction);
                 }

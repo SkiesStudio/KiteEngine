@@ -100,6 +100,23 @@ namespace Axle {
         });
     }
 
+    void SceneCommandBuffer::InstantiatePrefab(const std::filesystem::path& filepath,
+                                               const glm::vec3& spawnPosition,
+                                               const std::function<void(Entity)>& onSpawned) {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_Commands.push_back([filepath, spawnPosition, onSpawned](SceneData& scene, ExecutionContext& ctx) {
+            Entity entity = scene.InstantiatePrefab(filepath, spawnPosition);
+            if (entity) {
+                if (onSpawned) {
+                    onSpawned(entity);
+                }
+                ctx.ExecutedCount++;
+            } else {
+                ctx.RejectedCount++;
+            }
+        });
+    }
+
     void SceneCommandBuffer::Custom(std::function<void(SceneData&)> command) {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_Commands.push_back([command = std::move(command)](SceneData& scene, ExecutionContext& ctx) {

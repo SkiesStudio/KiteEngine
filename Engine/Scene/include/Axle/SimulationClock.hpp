@@ -31,6 +31,7 @@ namespace Axle {
         // Core tick step calculation
         uint32_t Advance(float rawDt);
         float GetFrameSimulationDelta() const { return m_FrameSimulationDelta; }
+        float GetFrameUnscaledDelta() const { return m_FrameUnscaledDelta; }
 
         // Control APIs
         void Pause();
@@ -71,6 +72,7 @@ namespace Axle {
         float m_MaxAccumulator = 0.25f; // Maximum wall interval admitted per frame
         static constexpr uint32_t MaxTicksPerFrame = 8;
         float m_FrameSimulationDelta = 0.0f;
+        float m_FrameUnscaledDelta = 0.0f;
         float m_Speed = 1.0f;
         bool m_IsPaused = false;
         bool m_SingleStepRequested = false;

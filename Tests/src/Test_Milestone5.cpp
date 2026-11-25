@@ -623,8 +623,8 @@ bool RunTest_Step26_CarTestSceneSimulate() {
     if (!std::filesystem::exists(dllPath)) dllPath = "AxleScripts.dll";
     bool initOK = Axle::ScriptHotReloadManager::Get().Initialize(dllPath);
     std::cout << "[26.0] ScriptHotReloadManager::Initialize result: " << initOK << std::endl;
-    const auto* meta = Axle::ScriptRegistry::GetMetadata("CarController");
-    std::cout << "[26.0] ScriptRegistry::GetMetadata('CarController'): " << (meta ? "FOUND" : "NULL") << std::endl;
+    const auto* meta = Axle::ScriptRegistry::GetMetadata("RotatorScript");
+    std::cout << "[26.0] ScriptRegistry::GetMetadata('RotatorScript'): " << (meta ? "FOUND" : "NULL") << std::endl;
 
     auto scene = std::make_shared<Axle::Scene>();
     auto physicsScene = std::make_unique<Axle::PhysicsScene>();

@@ -157,7 +157,7 @@ bool RunTest_Step9_Phase15_DeferredAndRecursiveLifecycle() {
     auto carRoot = scene->CreateEntity("CarRoot");
     carRoot.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(10.0f, 2.0f, 5.0f);
     carRoot.AddComponent<Axle::PointLightComponent>(glm::vec3(1.0f, 0.9f, 0.8f), 3.0f, 20.0f);
-    carRoot.AddComponent<Axle::NativeScriptComponent>("CarPlayerScript");
+    carRoot.AddComponent<Axle::ScriptStackComponent>("CarPlayerScript");
 
     auto wheelFL = scene->CreateEntity("Wheel_FL");
     wheelFL.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-1.0f, -0.5f, 1.5f);
@@ -185,7 +185,7 @@ bool RunTest_Step9_Phase15_DeferredAndRecursiveLifecycle() {
 
     // Verify component cloning
     if (!duplicatedCar.HasComponent<Axle::PointLightComponent>() ||
-        !duplicatedCar.HasComponent<Axle::NativeScriptComponent>()) {
+        !duplicatedCar.HasComponent<Axle::ScriptStackComponent>()) {
         std::cerr << "FAIL: Duplicated car missing components!" << std::endl;
         return false;
     }
@@ -332,10 +332,10 @@ bool RunTest_Step10_Phase16_StructuredComponentWidgets() {
     
     // Add optional components
     entity.AddComponent<Axle::PointLightComponent>();
-    entity.AddComponent<Axle::NativeScriptComponent>();
+    entity.AddComponent<Axle::ScriptStackComponent>();
     
     if (!entity.HasComponent<Axle::PointLightComponent>() ||
-        !entity.HasComponent<Axle::NativeScriptComponent>()) {
+        !entity.HasComponent<Axle::ScriptStackComponent>()) {
         std::cerr << "FAIL: Failed to attach optional components!" << std::endl;
         return false;
     }
@@ -348,33 +348,35 @@ bool RunTest_Step10_Phase16_StructuredComponentWidgets() {
     }
     std::cout << "  -> PASS: PointLightComponent cleanly removed." << std::endl;
 
-    // Test NativeScriptComponent removal with instance cleanup callback
-    auto& nsc = entity.GetComponent<Axle::NativeScriptComponent>();
-    nsc.Bind<CarPlayerScript>();
-    if (nsc.InstantiateScript) {
-        nsc.Instance = nsc.InstantiateScript();
+    // Test ScriptStackComponent removal with instance cleanup callback
+    auto& stack = entity.GetComponent<Axle::ScriptStackComponent>();
+    auto& slot = stack.AddScript<CarPlayerScript>();
+    if (slot.InstantiateScript) {
+        slot.Runtime = Axle::ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
     }
-    if (!nsc.Instance) {
+    if (!slot.GetInstance()) {
         std::cerr << "FAIL: Failed to instantiate CarPlayerScript instance!" << std::endl;
         return false;
     }
 
     bool scriptDestroyedCallbackFired = false;
-    auto onRemoveScript = [&](Axle::NativeScriptComponent& comp) {
-        if (comp.Instance && comp.DestroyScript) {
-            comp.DestroyScript(&comp);
-            scriptDestroyedCallbackFired = true;
+    auto onRemoveScript = [&](Axle::ScriptStackComponent& comp) {
+        for (auto& s : comp.Slots) {
+            if (s.GetInstance()) {
+                s.DestroyInstance();
+                scriptDestroyedCallbackFired = true;
+            }
         }
     };
 
-    onRemoveScript(nsc);
-    entity.RemoveComponent<Axle::NativeScriptComponent>();
+    onRemoveScript(stack);
+    entity.RemoveComponent<Axle::ScriptStackComponent>();
 
-    if (!scriptDestroyedCallbackFired || entity.HasComponent<Axle::NativeScriptComponent>()) {
-        std::cerr << "FAIL: NativeScriptComponent cleanup callback failed or component not removed!" << std::endl;
+    if (!scriptDestroyedCallbackFired || entity.HasComponent<Axle::ScriptStackComponent>()) {
+        std::cerr << "FAIL: ScriptStackComponent cleanup callback failed or component not removed!" << std::endl;
         return false;
     }
-    std::cout << "  -> PASS: NativeScriptComponent onRemove callback fired and memory released." << std::endl;
+    std::cout << "  -> PASS: ScriptStackComponent onRemove callback fired and memory released." << std::endl;
 
     std::cout << ">>> STEP 10 PASSED: Phase 16.1 Structured Component Widgets verified! <<<\n" << std::endl;
     return true;
@@ -435,26 +437,20 @@ bool RunTest_Step11_Phase16_CategorizedComponentPopup() {
 
         // Scripts
         items.push_back({
-            "Scripts", "Native Script Component", "Generic C++ script container",
-            ent.HasComponent<Axle::NativeScriptComponent>(), true,
-            [ent]() mutable { ent.AddComponent<Axle::NativeScriptComponent>(); }
+            "Scripts", "Script Stack Component", "Generic C++ script container",
+            ent.HasComponent<Axle::ScriptStackComponent>(), true,
+            [ent]() mutable { ent.AddComponent<Axle::ScriptStackComponent>(); }
         });
 
         const auto& registeredScripts = Axle::ScriptRegistry::GetScripts();
         for (const auto& [scriptName, scriptMeta] : registeredScripts) {
-            bool hasScript = ent.HasComponent<Axle::NativeScriptComponent>() &&
-                             ent.GetComponent<Axle::NativeScriptComponent>().ScriptName == scriptName;
+            bool hasScript = ent.HasComponent<Axle::ScriptStackComponent>() &&
+                             ent.GetComponent<Axle::ScriptStackComponent>().FindScript(scriptName) != nullptr;
             items.push_back({
                 "Scripts", "Script: " + scriptName, "Directly attach registered script '" + scriptName + "'",
                 hasScript, true,
                 [ent, sName = scriptName]() mutable {
-                    if (!ent.HasComponent<Axle::NativeScriptComponent>()) {
-                        auto& nsc = ent.AddComponent<Axle::NativeScriptComponent>(sName);
-                        nsc.Bind(sName);
-                    } else {
-                        auto& nsc = ent.GetComponent<Axle::NativeScriptComponent>();
-                        nsc.Bind(sName);
-                    }
+                    Axle::ScriptRegistry::BindByName(ent, sName);
                 }
             });
         }
@@ -550,8 +546,8 @@ bool RunTest_Step11_Phase16_CategorizedComponentPopup() {
 
     // Attach CarPlayerScript directly (Scripts)
     carScriptResults[0].OnAdd();
-    if (!entity.HasComponent<Axle::NativeScriptComponent>() ||
-        entity.GetComponent<Axle::NativeScriptComponent>().ScriptName != "CarPlayerScript") {
+    if (!entity.HasComponent<Axle::ScriptStackComponent>() ||
+        entity.GetComponent<Axle::ScriptStackComponent>().FindScript("CarPlayerScript") == nullptr) {
         std::cerr << "FAIL: Direct Script attachment from popup action failed!" << std::endl;
         return false;
     }
@@ -666,35 +662,35 @@ bool RunTest_Step12_Phase16_ScriptReflectionMacro() {
     std::cout << "  -> PASS: Scene::GetEntityByUUID resolved valid entity correctly." << std::endl;
 
     // -----------------------------------------------------------------
-    // [12.3] NativeScriptComponent Bidirectional Memory Sync
+    // [12.3] ScriptStackComponent Bidirectional Memory Sync
     // -----------------------------------------------------------------
     std::cout << "[12.3] Verifying Bidirectional Instance Sync with Entity Reference..." << std::endl;
-    auto& nsc = followerEntity.AddComponent<Axle::NativeScriptComponent>("ReflectionDemoScript");
-    nsc.Bind("ReflectionDemoScript");
+    auto& stack = followerEntity.AddComponent<Axle::ScriptStackComponent>("ReflectionDemoScript");
+    auto& slot = *stack.PrimarySlot();
 
     // Check defaults populated
-    if (nsc.FloatFields["Speed"] != 25.5f ||
-        nsc.IntFields["Ammo"] != 42 ||
-        nsc.BoolFields["Invincible"] != true ||
-        nsc.StringFields["PlayerName"] != "CyberPhantom" ||
-        nsc.EntityFields["FollowTarget"] != 9988776655ULL) {
+    if (slot.FloatFields["Speed"] != 25.5f ||
+        slot.IntFields["Ammo"] != 42 ||
+        slot.BoolFields["Invincible"] != true ||
+        slot.StringFields["PlayerName"] != "CyberPhantom" ||
+        slot.EntityFields["FollowTarget"] != 9988776655ULL) {
         std::cerr << "FAIL: Default field buffers not populated correctly in Bind()!" << std::endl;
         return false;
     }
 
     // Assign leaderUUID into EntityFields buffer
-    nsc.EntityFields["FollowTarget"] = leaderUUID;
-    nsc.FloatFields["Speed"] = 80.0f;
+    slot.EntityFields["FollowTarget"] = leaderUUID;
+    slot.FloatFields["Speed"] = 80.0f;
 
     // Instantiate and sync to instance
-    nsc.Instance = nsc.InstantiateScript();
-    if (!nsc.Instance) {
+    slot.Runtime = Axle::ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
+    if (!slot.GetInstance()) {
         std::cerr << "FAIL: InstantiateScript failed!" << std::endl;
         return false;
     }
-    nsc.SyncFieldsToInstance();
+    slot.SyncFieldsToInstance();
 
-    auto* scriptInstance = static_cast<ReflectionDemoScript*>(nsc.Instance);
+    auto* scriptInstance = static_cast<ReflectionDemoScript*>(slot.GetInstance());
     if (scriptInstance->FollowTarget != leaderUUID || scriptInstance->Speed != 80.0f) {
         std::cerr << "FAIL: SyncFieldsToInstance failed to update script instance!" << std::endl;
         return false;
@@ -707,18 +703,18 @@ bool RunTest_Step12_Phase16_ScriptReflectionMacro() {
     scriptInstance->PlayerName = "ValkyrieCommander";
     scriptInstance->FollowTarget = 1122334455ULL;
 
-    nsc.SyncFieldsFromInstance();
-    if (nsc.IntFields["Ammo"] != 999 ||
-        nsc.StringFields["PlayerName"] != "ValkyrieCommander" ||
-        nsc.EntityFields["FollowTarget"] != 1122334455ULL) {
+    slot.SyncFieldsFromInstance();
+    if (slot.IntFields["Ammo"] != 999 ||
+        slot.StringFields["PlayerName"] != "ValkyrieCommander" ||
+        slot.EntityFields["FollowTarget"] != 1122334455ULL) {
         std::cerr << "FAIL: SyncFieldsFromInstance failed to read back updated values!" << std::endl;
         return false;
     }
-    std::cout << "  -> Read-back Ammo:         " << nsc.IntFields["Ammo"] << std::endl;
-    std::cout << "  -> Read-back PlayerName:   " << nsc.StringFields["PlayerName"] << std::endl;
-    std::cout << "  -> Read-back FollowTarget: " << (uint64_t)nsc.EntityFields["FollowTarget"] << std::endl;
+    std::cout << "  -> Read-back Ammo:         " << slot.IntFields["Ammo"] << std::endl;
+    std::cout << "  -> Read-back PlayerName:   " << slot.StringFields["PlayerName"] << std::endl;
+    std::cout << "  -> Read-back FollowTarget: " << (uint64_t)slot.EntityFields["FollowTarget"] << std::endl;
 
-    nsc.DestroyScript(&nsc);
+    slot.DestroyInstance();
     std::cout << "  -> PASS: Bidirectional sync with Entity Reference verified." << std::endl;
 
     std::cout << ">>> STEP 12 PASSED: Phase 16.3 C++ Script Reflection Macro verified! <<<\n" << std::endl;
