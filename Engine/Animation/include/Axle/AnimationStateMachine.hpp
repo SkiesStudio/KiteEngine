@@ -1,9 +1,11 @@
 #pragma once
 #include <Axle/AnimationClip.hpp>
 #include <Axle/BlendSpace1D.hpp>
+#include <Axle/BlendSpace2D.hpp>
 #include <Axle/AnimationPose.hpp>
 #include <Axle/Skeleton.hpp>
 #include <Axle/AnimationDefinition.hpp>
+#include <Axle/CompiledControllerProgram.hpp>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -18,7 +20,8 @@ namespace Axle {
         AnimationNodeType Type = AnimationNodeType::Clip;
         std::shared_ptr<AnimationClip> Clip;
         std::shared_ptr<BlendSpace1D> BlendSpace;
-        std::string BlendParameterName = "Speed"; // Used if Type == BlendSpace1D
+        std::shared_ptr<BlendSpace2D> Blend2D;
+        std::string BlendParameterName = "Speed"; // Used if Type == BlendSpace1D or X axis of 2D
         bool Loop = true;
         float SpeedMultiplier = 1.0f;
         AnimationId Id;
@@ -28,7 +31,9 @@ namespace Axle {
         std::vector<std::string> BlendMotionRefs;
 
         void Sample(float time, float blendParam, const Skeleton& skeleton, AnimationPose& outPose) const;
+        void Sample2D(float time, glm::vec2 blendParams, const Skeleton& skeleton, AnimationPose& outPose) const;
         float GetDuration(float blendParam = 0.0f) const;
+        float GetDuration2D(glm::vec2 blendParams) const;
     };
 
     using TransitionConditionOperator = ConditionOperator;
@@ -56,6 +61,10 @@ namespace Axle {
         std::vector<TransitionRule> Rules;
         std::vector<ConditionDefinition> PureConditions;
         AnimationId Id;
+        bool IsAnyState = false;
+        bool CanTransitionToSelf = false;
+        bool AllowInterruption = false;
+        std::vector<ConditionGroupDefinition> ConditionGroups;
         std::function<bool()> Condition; // Legacy optional condition predicate
         std::function<bool(const AnimationStateMachine&)> InstanceCondition; // Instance-aware condition predicate
     };
@@ -79,9 +88,9 @@ namespace Axle {
         const AnimationState* FindState(const std::string& name) const;
 
         bool SetEntryState(const std::string& stateName);
-        float GetCurrentStateTime() const { return m_CurrentStateTime; }
+        float GetCurrentStateTime() const { return m_Program ? m_InstanceState.GetCurrentStateTime() : m_CurrentStateTime; }
         void SetCurrentState(const std::string& stateName, float transitionDuration = 0.0f);
-        const std::string& GetCurrentStateName() const { return m_CurrentStateName; }
+        const std::string& GetCurrentStateName() const { return m_Program ? m_InstanceState.GetCurrentStateName() : m_CurrentStateName; }
         const std::string& GetInitialStateName() const { return m_InitialStateName; }
 
         const std::unordered_map<std::string, AnimationState>& GetStates() const { return m_States; }
@@ -91,7 +100,7 @@ namespace Axle {
         const std::unordered_map<std::string, int32_t>& GetIntParameters() const { return m_IntParams; }
         const std::unordered_map<std::string, bool>& GetBoolParameters() const { return m_BoolParams; }
 
-        bool IsTransitioning() const { return m_IsTransitioning; }
+        bool IsTransitioning() const { return m_Program ? m_InstanceState.IsTransitioning() : m_IsTransitioning; }
         float GetTransitionProgress() const;
 
         // Parameters
@@ -119,15 +128,31 @@ namespace Axle {
         // Reset state machine to initial state and clear transient triggers
         void Reset();
 
-        // Deep-clone definition with independent instance state
+        // Deep-clone definition with independent instance state (flyweight share when compiled program bound)
         std::shared_ptr<AnimationStateMachine> Clone(std::string* diagnostic = nullptr) const;
+
+        // Attach shared immutable compiled program (eliminates per-instance Skeleton/Clip deep cloning).
+        void BindCompiledProgram(std::shared_ptr<const CompiledControllerProgram> program);
+        bool HasCompiledProgram() const { return m_Program != nullptr; }
+        const std::shared_ptr<const CompiledControllerProgram>& GetCompiledProgram() const { return m_Program; }
+        const AnimatorInstanceState& GetInstanceState() const { return m_InstanceState; }
+
+        ActionCommandResult TriggerAction(const std::string& nameOrId);
+        ActionCommandResult CancelAction(uint64_t handle);
+        bool IsActionActive(uint64_t handle = 0) const;
+        bool SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const;
+        const std::vector<AnimationEventOccurrence>& GetCommittedEvents() const;
+        void ClearCommittedEvents();
+        bool DidEventsOverflow() const;
+        RootMotionDelta ConsumeRootMotionDelta();
+        const RootMotionDelta& GetLastRootMotionDelta() const;
 
         // Update animation clock, evaluate transitions and blend poses
         void Update(float dt, const Skeleton& skeleton);
 
-        const AnimationPose& GetCurrentPose() const { return m_CurrentPose; }
-        const std::vector<glm::mat4>& GetGlobalMatrices() const { return m_GlobalMatrices; }
-        const std::vector<glm::mat4>& GetSkinningMatrices() const { return m_SkinningMatrices; }
+        const AnimationPose& GetCurrentPose() const;
+        const std::vector<glm::mat4>& GetGlobalMatrices() const;
+        const std::vector<glm::mat4>& GetSkinningMatrices() const;
 
     private:
         bool CheckTransitions();
@@ -135,6 +160,8 @@ namespace Axle {
 
     private:
         std::shared_ptr<const Skeleton> m_ResourceRig;
+        std::shared_ptr<const CompiledControllerProgram> m_Program;
+        AnimatorInstanceState m_InstanceState;
         AnimationId m_DefinitionId = GenerateAnimationId();
         std::shared_ptr<const AnimatorControllerDefinition> m_SourceDefinition;
         std::string m_Name;

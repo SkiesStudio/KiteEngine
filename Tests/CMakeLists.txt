@@ -419,7 +419,7 @@ add_test(NAME AnimationCoreTests COMMAND $<TARGET_FILE:AxleAnimationCoreTests>)
 set_tests_properties(AnimationCoreTests PROPERTIES LABELS "animation;cpu")
 
 # Animation foundations run without application/window/graphics initialization.
-add_executable(AxleAnimationUnitTests EXCLUDE_FROM_ALL src/AnimationUnitTestMain.cpp src/Test_AnimationCorrections.cpp src/Test_AnimationAssetCorrections.cpp src/Test_AnimationImporterCorrections.cpp src/Test_AnimationControllerCorrections.cpp src/Test_AnimationSceneCorrections.cpp src/Test_AnimationPackageCorrections.cpp src/Test_AnimationBakeValidation.cpp src/Test_AnimationDocumentUnit.cpp src/Test_AnimationBatch2.cpp)
+add_executable(AxleAnimationUnitTests EXCLUDE_FROM_ALL src/AnimationUnitTestMain.cpp src/Test_AnimationCorrections.cpp src/Test_AnimationAssetCorrections.cpp src/Test_AnimationImporterCorrections.cpp src/Test_AnimationControllerCorrections.cpp src/Test_AnimationSceneCorrections.cpp src/Test_AnimationPackageCorrections.cpp src/Test_AnimationBakeValidation.cpp src/Test_AnimationDocumentUnit.cpp src/Test_AnimationBatch2.cpp src/Test_AnimationBatch3.cpp)
 target_include_directories(AxleAnimationUnitTests PRIVATE src "${CMAKE_SOURCE_DIR}/ThirdParty/ufbx")
 target_compile_definitions(AxleAnimationUnitTests PRIVATE AXLE_ANIMATION_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(AxleAnimationUnitTests PRIVATE Axle::Animation Axle::Scene)

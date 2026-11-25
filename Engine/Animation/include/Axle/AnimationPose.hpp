@@ -37,6 +37,8 @@ namespace Axle {
 
         // Blends two poses with factor [0..1]: 0.0 = 100% a, 1.0 = 100% b
         static bool Blend(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
+        // Zero-allocation blend when outPose is pre-sized to match a.
+        static bool BlendInPlace(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
 
         // Transient rig binding; the caller owns the rig for the lifetime of a sampled pose.
         void BindSkeleton(const Skeleton& skeleton) { m_SkeletonBinding = &skeleton; }
@@ -47,9 +49,14 @@ namespace Axle {
 
         // Compute forward kinematics hierarchical global matrices
         bool ComputeGlobalMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outGlobalMatrices) const;
+        bool ComputeGlobalMatricesWithOrder(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
+                                            std::vector<glm::mat4>& outGlobalMatrices) const;
 
         // Compute final skinning palette matrices for GPU upload: Global[i] * InverseBindMatrix[i]
         bool ComputeSkinningMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outSkinningMatrices) const;
+        bool ComputeSkinningMatricesScratch(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
+                                            std::vector<glm::mat4>& scratchGlobals,
+                                            std::vector<glm::mat4>& outSkinningMatrices) const;
     private:
         const Skeleton* m_SkeletonBinding = nullptr;
     };

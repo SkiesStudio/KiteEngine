@@ -67,6 +67,19 @@ void EnumerateAnimatorControllerDependencies(const AnimatorControllerDefinition&
             }
         }
     }
+    for (const auto& layer : def.Layers) {
+        if (IsExternalAssetRef(layer.ClipRef)) {
+            outEdges.push_back({ "layers[" + layer.Id + "].clipRef", layer.ClipRef, AnimationDependencyKind::AnimationClip, true });
+        }
+        if (IsExternalAssetRef(layer.ReferencePoseClipRef)) {
+            outEdges.push_back({ "layers[" + layer.Id + "].referencePoseClipRef", layer.ReferencePoseClipRef, AnimationDependencyKind::AnimationClip, true });
+        }
+    }
+    for (const auto& action : def.Actions) {
+        if (IsExternalAssetRef(action.ClipRef)) {
+            outEdges.push_back({ "actions[" + action.Id + "].clipRef", action.ClipRef, AnimationDependencyKind::AnimationClip, true });
+        }
+    }
 }
 
 std::string ResolveAnimationReference(const std::string& reference, const std::string& owner) {

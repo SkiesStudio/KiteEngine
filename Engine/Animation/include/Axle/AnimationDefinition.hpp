@@ -31,6 +31,7 @@ namespace Axle {
         std::string Name;
         AnimatorParameterType Type = AnimatorParameterType::Float;
         ParameterDefault Default = 0.0f;
+        float DampingSeconds = 0.0f;
 
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
@@ -56,6 +57,13 @@ namespace Axle {
         bool Validate(const ParameterDefinition* paramDef = nullptr, std::vector<std::string>* outErrors = nullptr) const;
     };
 
+    struct ConditionGroupDefinition {
+        std::vector<ConditionDefinition> Conditions;
+
+        bool Validate(const std::unordered_map<AnimationId, ParameterDefinition>& params,
+                      std::vector<std::string>* outErrors = nullptr) const;
+    };
+
     struct TransitionDefinition {
         AnimationId Id;
         AnimationId FromState;
@@ -65,6 +73,10 @@ namespace Axle {
         bool HasExitTime = false;
         float ExitPhase = 1.0f;
         int32_t Priority = 0;
+        bool IsAnyState = false;
+        bool CanTransitionToSelf = false;
+        bool AllowInterruption = false;
+        std::vector<ConditionGroupDefinition> ConditionGroups;
 
         bool Validate(const std::unordered_map<AnimationId, struct StateDefinition>& states,
                       const std::unordered_map<AnimationId, ParameterDefinition>& params,
@@ -77,7 +89,12 @@ namespace Axle {
         BlendSpace2D = 2
     };
 
-    struct BlendClipDefinition { float Value = 0; std::string ClipRef; };
+    struct BlendClipDefinition {
+        float Value = 0.0f;
+        std::string ClipRef;
+        AnimationId Id;
+        glm::vec2 Position{ 0.0f, 0.0f };
+    };
 
     struct StateDefinition {
         AnimationId Id;
@@ -135,6 +152,58 @@ namespace Axle {
 
     struct InlineAnimationClip { std::string Reference; AnimationClipDefinition Clip; };
 
+    struct AvatarMaskWeight {
+        std::string BoneName;
+        float Weight = 1.0f;
+    };
+
+    struct AvatarMaskDefinition {
+        AnimationId Id;
+        std::string Name;
+        bool DefaultIncluded = false;
+        std::vector<AvatarMaskWeight> BoneWeights;
+
+        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    enum class AnimationLayerMode : uint32_t {
+        Override = 0,
+        Additive = 1
+    };
+
+    struct AnimationLayerDefinition {
+        AnimationId Id;
+        std::string Name;
+        AnimationLayerMode Mode = AnimationLayerMode::Override;
+        float DefaultWeight = 1.0f;
+        std::string WeightParameter;
+        std::string MaskId;
+        std::string ClipRef;
+        std::string ReferencePoseClipRef;
+        float SpeedMultiplier = 1.0f;
+        bool Loop = true;
+        bool EmitGameplayEvents = false;
+
+        bool Validate(const struct AnimatorControllerDefinition& owner,
+                      std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    struct OneShotActionDefinition {
+        AnimationId Id;
+        std::string Name;
+        std::string ClipRef;
+        std::string LayerId;
+        std::string MaskId;
+        int32_t Priority = 0;
+        float FadeInSeconds = 0.1f;
+        float FadeOutSeconds = 0.15f;
+        float SpeedMultiplier = 1.0f;
+        bool EmitGameplayEvents = true;
+
+        bool Validate(const struct AnimatorControllerDefinition& owner,
+                      std::vector<std::string>* outErrors = nullptr) const;
+    };
+
     struct AnimatorControllerDefinition {
         uint32_t SchemaVersion = 1;
         AnimationId Id;
@@ -148,12 +217,20 @@ namespace Axle {
         std::vector<ParameterDefinition> Parameters;
         std::vector<StateDefinition> States;
         std::vector<TransitionDefinition> Transitions;
+        std::vector<AvatarMaskDefinition> Masks;
+        std::vector<AnimationLayerDefinition> Layers;
+        std::vector<OneShotActionDefinition> Actions;
+        uint64_t LayoutRevision = 1;
 
         const ParameterDefinition* FindParameter(const AnimationId& id) const;
         const ParameterDefinition* FindParameterByName(const std::string& name) const;
         const StateDefinition* FindState(const AnimationId& id) const;
         const StateDefinition* FindStateByName(const std::string& name) const;
+        const AvatarMaskDefinition* FindMask(const AnimationId& id) const;
+        const AnimationLayerDefinition* FindLayer(const AnimationId& id) const;
+        const OneShotActionDefinition* FindAction(const std::string& idOrName) const;
 
+        uint64_t ComputeSemanticHash() const;
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 

@@ -188,10 +188,10 @@ static bool TestImmutableSkeletalResourcePublication() {
     auto& ac2 = entity2.AddComponent<AnimatorComponent>(makeController(publishedMesh->GetSkeleton()));
 
     ANIMATION_CHECK(ac1.AnimatorInstance != ac2.AnimatorInstance, "Entities have independent Animator instances");
-    ANIMATION_CHECK(ac1.AnimatorInstance->GetSkeleton() != ac2.AnimatorInstance->GetSkeleton(),
-        "Entities have independent Animator runtime skeletons");
-    ANIMATION_CHECK(ac1.AnimatorInstance->GetSkeleton().get() != publishedMesh->GetSkeleton().get(),
-        "Animator runtime skeleton is decoupled from published mesh skeleton");
+    ANIMATION_CHECK(ac1.AnimatorInstance->GetSkeleton() == ac2.AnimatorInstance->GetSkeleton(),
+        "Entities share immutable compiled Skeleton flyweight pointer");
+    ANIMATION_CHECK(ac1.AnimatorInstance->GetSkeleton().get() == publishedMesh->GetSkeleton().get(),
+        "Animator shares immutable Skeleton flyweight with published mesh");
 
     // Test parameter & trigger isolation
     ac1.AnimatorInstance->SetFloat("Speed", 5.0f);
@@ -214,8 +214,8 @@ static bool TestImmutableSkeletalResourcePublication() {
     auto& ac3 = entity3.GetComponent<AnimatorComponent>();
     ANIMATION_CHECK(ac3.AnimatorInstance && ac3.AnimatorInstance != ac1.AnimatorInstance,
         "Duplicated entity receives independent cloned AnimatorInstance");
-    ANIMATION_CHECK(ac3.AnimatorInstance->GetSkeleton() != ac1.AnimatorInstance->GetSkeleton(),
-        "Duplicated entity receives independent cloned Skeleton");
+    ANIMATION_CHECK(ac3.AnimatorInstance->GetSkeleton() == ac1.AnimatorInstance->GetSkeleton(),
+        "Duplicated entity shares immutable Skeleton flyweight");
 
     auto sceneCopy = Scene::Copy(scene);
     Entity copiedEnt1;
@@ -226,8 +226,8 @@ static bool TestImmutableSkeletalResourcePublication() {
     auto& copiedAc = copiedEnt1.GetComponent<AnimatorComponent>();
     ANIMATION_CHECK(copiedAc.AnimatorInstance && copiedAc.AnimatorInstance != ac1.AnimatorInstance,
         "Scene::Copy creates independent AnimatorInstance");
-    ANIMATION_CHECK(copiedAc.AnimatorInstance->GetSkeleton() != ac1.AnimatorInstance->GetSkeleton(),
-        "Scene::Copy creates independent runtime Skeleton");
+    ANIMATION_CHECK(copiedAc.AnimatorInstance->GetSkeleton() == ac1.AnimatorInstance->GetSkeleton(),
+        "Scene::Copy shares immutable Skeleton flyweight");
 
     // 5. Failed replacement keeps last-good resource and diagnostic; builder destruction safety
     SkeletalMeshData badDraft = draft;

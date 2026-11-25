@@ -168,7 +168,8 @@ namespace Axle {
         return a.Id == b.Id &&
                a.Name == b.Name &&
                a.Type == b.Type &&
-               a.Default == b.Default;
+               a.Default == b.Default &&
+               AreEqual(a.DampingSeconds, b.DampingSeconds);
     }
 
     inline bool operator==(const ConditionDefinition& a, const ConditionDefinition& b) {
@@ -177,9 +178,15 @@ namespace Axle {
                a.Operand == b.Operand;
     }
 
+    inline bool operator==(const ConditionGroupDefinition& a, const ConditionGroupDefinition& b) {
+        return a.Conditions == b.Conditions;
+    }
+
     inline bool operator==(const BlendClipDefinition& a, const BlendClipDefinition& b) {
-        return a.Value == b.Value &&
-               a.ClipRef == b.ClipRef;
+        return AreEqual(a.Value, b.Value) &&
+               a.ClipRef == b.ClipRef &&
+               a.Id == b.Id &&
+               AreEqual(a.Position, b.Position);
     }
 
     inline bool operator==(const StateDefinition& a, const StateDefinition& b) {
@@ -200,10 +207,46 @@ namespace Axle {
                a.FromState == b.FromState &&
                a.ToState == b.ToState &&
                a.AllConditions == b.AllConditions &&
-               a.CrossfadeSeconds == b.CrossfadeSeconds &&
+               AreEqual(a.CrossfadeSeconds, b.CrossfadeSeconds) &&
                a.HasExitTime == b.HasExitTime &&
-               a.ExitPhase == b.ExitPhase &&
-               a.Priority == b.Priority;
+               AreEqual(a.ExitPhase, b.ExitPhase) &&
+               a.Priority == b.Priority &&
+               a.IsAnyState == b.IsAnyState &&
+               a.CanTransitionToSelf == b.CanTransitionToSelf &&
+               a.AllowInterruption == b.AllowInterruption &&
+               a.ConditionGroups == b.ConditionGroups;
+    }
+
+    inline bool operator==(const AvatarMaskWeight& a, const AvatarMaskWeight& b) {
+        return a.BoneName == b.BoneName && AreEqual(a.Weight, b.Weight);
+    }
+
+    inline bool operator==(const AvatarMaskDefinition& a, const AvatarMaskDefinition& b) {
+        return a.Id == b.Id && a.Name == b.Name &&
+               a.DefaultIncluded == b.DefaultIncluded &&
+               a.BoneWeights == b.BoneWeights;
+    }
+
+    inline bool operator==(const AnimationLayerDefinition& a, const AnimationLayerDefinition& b) {
+        return a.Id == b.Id && a.Name == b.Name && a.Mode == b.Mode &&
+               AreEqual(a.DefaultWeight, b.DefaultWeight) &&
+               a.WeightParameter == b.WeightParameter &&
+               a.MaskId == b.MaskId &&
+               a.ClipRef == b.ClipRef &&
+               a.ReferencePoseClipRef == b.ReferencePoseClipRef &&
+               AreEqual(a.SpeedMultiplier, b.SpeedMultiplier) &&
+               a.Loop == b.Loop &&
+               a.EmitGameplayEvents == b.EmitGameplayEvents;
+    }
+
+    inline bool operator==(const OneShotActionDefinition& a, const OneShotActionDefinition& b) {
+        return a.Id == b.Id && a.Name == b.Name && a.ClipRef == b.ClipRef &&
+               a.LayerId == b.LayerId && a.MaskId == b.MaskId &&
+               a.Priority == b.Priority &&
+               AreEqual(a.FadeInSeconds, b.FadeInSeconds) &&
+               AreEqual(a.FadeOutSeconds, b.FadeOutSeconds) &&
+               AreEqual(a.SpeedMultiplier, b.SpeedMultiplier) &&
+               a.EmitGameplayEvents == b.EmitGameplayEvents;
     }
 
     inline bool operator==(const InlineAnimationClip& a, const InlineAnimationClip& b) {
@@ -237,7 +280,11 @@ namespace Axle {
                a.InlineClips == b.InlineClips &&
                a.Parameters == b.Parameters &&
                a.States == b.States &&
-               a.Transitions == b.Transitions;
+               a.Transitions == b.Transitions &&
+               a.Masks == b.Masks &&
+               a.Layers == b.Layers &&
+               a.Actions == b.Actions &&
+               a.LayoutRevision == b.LayoutRevision;
     }
 
     // --- Path Relocation Helper ---
@@ -312,7 +359,7 @@ namespace Axle {
             bytes += s.Id.capacity() + s.Name.capacity() + s.MotionAssetRef.capacity() + s.BlendParameterX.capacity() + s.BlendParameterY.capacity();
             bytes += s.BlendPoints.capacity() * sizeof(BlendClipDefinition);
             for (const auto& bp : s.BlendPoints) {
-                bytes += bp.ClipRef.capacity();
+                bytes += bp.ClipRef.capacity() + bp.Id.capacity();
             }
         }
         bytes += def.Transitions.capacity() * sizeof(TransitionDefinition);
@@ -322,6 +369,27 @@ namespace Axle {
             for (const auto& c : t.AllConditions) {
                 bytes += c.Parameter.capacity();
             }
+            bytes += t.ConditionGroups.capacity() * sizeof(ConditionGroupDefinition);
+            for (const auto& g : t.ConditionGroups) {
+                bytes += g.Conditions.capacity() * sizeof(ConditionDefinition);
+                for (const auto& c : g.Conditions) {
+                    bytes += c.Parameter.capacity();
+                }
+            }
+        }
+        bytes += def.Masks.capacity() * sizeof(AvatarMaskDefinition);
+        for (const auto& m : def.Masks) {
+            bytes += m.Id.capacity() + m.Name.capacity() + m.BoneWeights.capacity() * sizeof(AvatarMaskWeight);
+            for (const auto& bw : m.BoneWeights) bytes += bw.BoneName.capacity();
+        }
+        bytes += def.Layers.capacity() * sizeof(AnimationLayerDefinition);
+        for (const auto& l : def.Layers) {
+            bytes += l.Id.capacity() + l.Name.capacity() + l.WeightParameter.capacity() +
+                     l.MaskId.capacity() + l.ClipRef.capacity() + l.ReferencePoseClipRef.capacity();
+        }
+        bytes += def.Actions.capacity() * sizeof(OneShotActionDefinition);
+        for (const auto& a : def.Actions) {
+            bytes += a.Id.capacity() + a.Name.capacity() + a.ClipRef.capacity() + a.LayerId.capacity() + a.MaskId.capacity();
         }
         bytes += def.InlineClips.capacity() * sizeof(InlineAnimationClip);
         for (const auto& ic : def.InlineClips) {

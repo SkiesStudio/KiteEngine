@@ -6,17 +6,58 @@
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationStateMachine.hpp>
 #include <Axle/AssetDSL.hpp>
+#include <Axle/BlendSpace1D.hpp>
+#include <Axle/BlendSpace2D.hpp>
+#include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/GeometryTangents.hpp>
 #include <Axle/SkeletalMesh.hpp>
 #include <Axle/SkeletalMeshImporter.hpp>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <vector>
+
+namespace {
+    std::atomic<bool> g_TrackSteadyAllocs{ false };
+    std::atomic<size_t> g_SteadyAllocCount{ 0 };
+}
+
+void* operator new(std::size_t size) {
+    if (g_TrackSteadyAllocs.load(std::memory_order_relaxed)) {
+        g_SteadyAllocCount.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (size == 0) size = 1;
+    void* p = std::malloc(size);
+    if (!p) throw std::bad_alloc();
+    return p;
+}
+
+void* operator new[](std::size_t size) {
+    return ::operator new(size);
+}
+
+void operator delete(void* ptr) noexcept {
+    std::free(ptr);
+}
+
+void operator delete(void* ptr, std::size_t) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr, std::size_t) noexcept {
+    std::free(ptr);
+}
 
 namespace {
 
@@ -523,6 +564,469 @@ namespace {
         return true;
     }
 
+    static std::shared_ptr<Axle::Skeleton> BuildBatch3TestRig() {
+        using namespace Axle;
+        auto rig = std::make_shared<Skeleton>("Batch3Rig");
+        Bone root;
+        root.ID = 0; root.Name = "Root"; root.ParentID = -1;
+        root.HasExplicitBindTRS = true;
+        root.BindTranslation = glm::vec3(0.0f);
+        root.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        root.BindScale = glm::vec3(1.0f);
+        root.LocalTransform = glm::mat4(1.0f);
+        root.InverseBindMatrix = glm::mat4(1.0f);
+        rig->AddBone(root);
+
+        Bone spine;
+        spine.ID = 1; spine.Name = "Spine"; spine.ParentID = 0;
+        spine.HasExplicitBindTRS = true;
+        spine.BindTranslation = glm::vec3(0.0f, 1.0f, 0.0f);
+        spine.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        spine.BindScale = glm::vec3(1.0f);
+        spine.LocalTransform = glm::translate(glm::mat4(1.0f), spine.BindTranslation);
+        spine.InverseBindMatrix = glm::inverse(spine.LocalTransform);
+        rig->AddBone(spine);
+
+        Bone arm;
+        arm.ID = 2; arm.Name = "UpperArm"; arm.ParentID = 1;
+        arm.HasExplicitBindTRS = true;
+        arm.BindTranslation = glm::vec3(0.5f, 0.5f, 0.0f);
+        arm.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        arm.BindScale = glm::vec3(1.0f);
+        arm.LocalTransform = glm::translate(glm::mat4(1.0f), arm.BindTranslation);
+        arm.InverseBindMatrix = glm::inverse(arm.LocalTransform * spine.LocalTransform);
+        rig->AddBone(arm);
+
+        rig->RebuildDerivedData();
+        return rig;
+    }
+
+    static std::shared_ptr<Axle::AnimationClip> MakeLinearBoneClip(
+        const char* name, float duration, const char* boneName,
+        glm::vec3 startPos, glm::vec3 endPos,
+        glm::quat startRot = glm::quat(1, 0, 0, 0),
+        glm::quat endRot = glm::quat(1, 0, 0, 0),
+        glm::vec3 startScale = glm::vec3(1.0f),
+        glm::vec3 endScale = glm::vec3(1.0f)) {
+        using namespace Axle;
+        auto clip = std::make_shared<AnimationClip>(name, duration, 30.0f);
+        AnimationChannel ch;
+        ch.BoneName = boneName;
+        ch.Positions = { { 0.0f, startPos }, { duration, endPos } };
+        ch.Rotations = { { 0.0f, glm::normalize(startRot) }, { duration, glm::normalize(endRot) } };
+        ch.Scales = { { 0.0f, startScale }, { duration, endScale } };
+        clip->AddChannel(ch);
+        return clip;
+    }
+
+    bool TestBlendSpace2DTriangulationAndSyncMarkers() {
+        using namespace Axle;
+        auto rig = BuildBatch3TestRig();
+
+        // Duplicate rejection & non-finite rejection.
+        auto clipA = MakeLinearBoneClip("Idle", 1.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 1, 0));
+        auto clipB = MakeLinearBoneClip("Fwd", 1.0f, "Spine", glm::vec3(0, 1, 1), glm::vec3(0, 1, 1));
+        auto clipC = MakeLinearBoneClip("Right", 1.0f, "Spine", glm::vec3(1, 1, 0), glm::vec3(1, 1, 0));
+        auto clipD = MakeLinearBoneClip("BackLeft", 1.0f, "Spine", glm::vec3(-1, 1, -1), glm::vec3(-1, 1, -1));
+
+        BlendSpace2D bs("Locomotion2D");
+        std::string diag;
+        ANIMATION_CHECK(bs.AddPoint(glm::vec2(0.0f, 0.0f), clipA, "p0", &diag), "Add point 0");
+        ANIMATION_CHECK(!bs.AddPoint(glm::vec2(0.0f, 0.0f), clipB, "dup", &diag) && !diag.empty(),
+                        "BlendSpace2D rejects duplicate 2D coordinate");
+        ANIMATION_CHECK(bs.AddPoint(glm::vec2(0.0f, 1.0f), clipB, "p1", &diag), "Add point 1");
+        ANIMATION_CHECK(bs.AddPoint(glm::vec2(1.0f, 0.0f), clipC, "p2", &diag), "Add point 2");
+        ANIMATION_CHECK(bs.AddPoint(glm::vec2(-1.0f, -1.0f), clipD, "p3", &diag), "Add point 3");
+        ANIMATION_CHECK(!bs.IsCollinear() && !bs.GetTriangles().empty(), "2D Delaunay triangulation built");
+
+        auto verifyWeights = [&](glm::vec2 q) {
+            const auto w = bs.EvaluateWeights(q);
+            float sum = 0.0f;
+            for (const auto& sw : w) {
+                if (!std::isfinite(sw.Weight) || sw.Weight < 0.0f) return false;
+                sum += sw.Weight;
+            }
+            return !w.empty() && std::abs(sum - 1.0f) < 1e-4f;
+        };
+        ANIMATION_CHECK(verifyWeights(glm::vec2(0.25f, 0.25f)), "Interior triangle barycentric weights sum to 1");
+        ANIMATION_CHECK(verifyWeights(glm::vec2(5.0f, 2.0f)), "Exterior hull projection weights remain finite and normalized to 1");
+
+        // Pose verification at exact interior blend point (0.25, 0.25) -> 0.5*Idle + 0.25*Fwd + 0.25*Right => Spine z=0.25, x=0.25
+        AnimationPose outPose;
+        bs.SamplePose(glm::vec2(0.25f, 0.25f), 0.0f, true, *rig, outPose, true);
+        ANIMATION_CHECK(AnimationTests::Near(outPose.Transforms[1].Translation.x, 0.25f, 1e-4f) &&
+                        AnimationTests::Near(outPose.Transforms[1].Translation.z, 0.25f, 1e-4f),
+                        "2D barycentric pose blend matches analytic coordinates");
+
+        // Collinear handling: 3 points along Y = 2X
+        BlendSpace2D col("Collinear2D");
+        col.AddPoint(glm::vec2(0.0f, 0.0f), clipA);
+        col.AddPoint(glm::vec2(1.0f, 2.0f), clipB);
+        col.AddPoint(glm::vec2(2.0f, 4.0f), clipC);
+        ANIMATION_CHECK(col.IsCollinear(), "Collinear points trigger stable line projection");
+        const auto cw = col.EvaluateWeights(glm::vec2(0.5f, 1.0f));
+        ANIMATION_CHECK(cw.size() == 2 && AnimationTests::Near(cw[0].Weight, 0.5f, 1e-4f) &&
+                        AnimationTests::Near(cw[1].Weight, 0.5f, 1e-4f),
+                        "Collinear segment midpoint yields exact 0.5/0.5 weights");
+
+        // SyncMarker phase alignment: two clips of differing duration & skewed marker times.
+        auto walkClip = MakeLinearBoneClip("Walk", 2.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 1, 2));
+        walkClip->SetSyncMarkers({ { "m1", "LeftFoot", 0.2f }, { "m2", "RightFoot", 1.4f } });
+        auto runClip = MakeLinearBoneClip("Run", 1.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 1, 4));
+        runClip->SetSyncMarkers({ { "m3", "LeftFoot", 0.5f }, { "m4", "RightFoot", 0.9f } });
+
+        const AnimationClip* clipsPtr[2] = { walkClip.get(), runClip.get() };
+        const float eqWeights[2] = { 0.5f, 0.5f };
+        float outTimes[2]{};
+        float blendedDur = 0.0f;
+        // Walk segFracs: [0.2->1.4]=1.2/2=0.6, [1.4->2.2]=0.8/2=0.4. Run segFracs: [0.5->0.9]=0.4, [0.9->1.5]=0.6.
+        // Average segFracs: seg0=0.5, seg1=0.5 -> at phase 0.5 BOTH clips must hit RightFoot (1.4s and 0.9s)!
+        BlendSpace2D::ComputeSyncAlignedTimes(clipsPtr, eqWeights, 2, 0.5, true, true, outTimes, blendedDur);
+        ANIMATION_CHECK(AnimationTests::Near(outTimes[0], 1.4f, 1e-3f) &&
+                        AnimationTests::Near(outTimes[1], 0.9f, 1e-3f),
+                        "SyncMarker alignment aligns asymmetric LeftFoot/RightFoot phases at marker seam");
+        BlendSpace2D::ComputeSyncAlignedTimes(clipsPtr, eqWeights, 2, 0.0, true, true, outTimes, blendedDur);
+        ANIMATION_CHECK(AnimationTests::Near(outTimes[0], 0.2f, 1e-3f) &&
+                        AnimationTests::Near(outTimes[1], 0.5f, 1e-3f),
+                        "SyncMarker phase 0 aligns both clips on first common marker");
+
+        // Incompatible markers -> deterministic normalized phase fallback (Walk=2.0 -> 1.0, Run=1.0 -> 0.5 at phase=0.5)
+        auto unalignedClip = MakeLinearBoneClip("Sprint", 1.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 1, 6));
+        unalignedClip->SetSyncMarkers({ { "x1", "Other", 0.25f } });
+        const AnimationClip* fallbackPtr[2] = { walkClip.get(), unalignedClip.get() };
+        BlendSpace2D::ComputeSyncAlignedTimes(fallbackPtr, eqWeights, 2, 0.5, true, true, outTimes, blendedDur);
+        ANIMATION_CHECK(AnimationTests::Near(outTimes[0], 1.0f, 1e-4f) &&
+                        AnimationTests::Near(outTimes[1], 0.5f, 1e-4f),
+                        "Incompatible marker sequences fall back to normalized phase deterministically");
+        return true;
+    }
+
+    bool TestCompiledProgramAnyStateConditionGroupsAndLayers() {
+        using namespace Axle;
+        auto rig = BuildBatch3TestRig();
+
+        AnimationClipDefinition idleDef;
+        idleDef.Id = "idle"; idleDef.Name = "Idle"; idleDef.Duration = 1.0f; idleDef.FrameRate = 30.0f;
+        {
+            AnimationChannel ch; ch.BoneName = "Root";
+            ch.Positions = { { 0.0f, glm::vec3(0, 0, 0) }, { 1.0f, glm::vec3(0, 0, 0) } };
+            idleDef.Channels.push_back(ch);
+            AnimationChannel chArm; chArm.BoneName = "UpperArm";
+            chArm.Positions = { { 0.0f, glm::vec3(0.5f, 0.5f, 0.0f) }, { 1.0f, glm::vec3(0.5f, 0.5f, 0.0f) } };
+            idleDef.Channels.push_back(chArm);
+        }
+
+        AnimationClipDefinition walkDef;
+        walkDef.Id = "walk"; walkDef.Name = "Walk"; walkDef.Duration = 1.0f; walkDef.FrameRate = 30.0f;
+        walkDef.RootMotion.Mode = RootMotionMode::RootBone;
+        walkDef.RootMotion.ExtractTranslationZ = true;
+        {
+            AnimationChannel ch; ch.BoneName = "Root";
+            ch.Positions = { { 0.0f, glm::vec3(0, 0, 0) }, { 1.0f, glm::vec3(0, 0, 4.0f) } };
+            walkDef.Channels.push_back(ch);
+            AnimationChannel chSpine; chSpine.BoneName = "Spine";
+            chSpine.Positions = { { 0.0f, glm::vec3(0, 2.0f, 0) }, { 1.0f, glm::vec3(0, 2.0f, 0) } };
+            walkDef.Channels.push_back(chSpine);
+        }
+
+        AnimationClipDefinition jumpDef;
+        jumpDef.Id = "jump"; jumpDef.Name = "Jump"; jumpDef.Duration = 1.0f; jumpDef.FrameRate = 30.0f;
+        {
+            AnimationChannel ch; ch.BoneName = "Spine";
+            ch.Positions = { { 0.0f, glm::vec3(0, 3.0f, 0) }, { 1.0f, glm::vec3(0, 3.0f, 0) } };
+            jumpDef.Channels.push_back(ch);
+        }
+
+        AnimationClipDefinition additiveRefDef;
+        additiveRefDef.Id = "add_ref"; additiveRefDef.Name = "AddRef"; additiveRefDef.Duration = 1.0f; additiveRefDef.FrameRate = 30.0f;
+        {
+            AnimationChannel ch; ch.BoneName = "UpperArm";
+            ch.Positions = { { 0.0f, glm::vec3(0.5f, 0.5f, 0.0f) }, { 1.0f, glm::vec3(0.5f, 0.5f, 0.0f) } };
+            additiveRefDef.Channels.push_back(ch);
+        }
+
+        AnimationClipDefinition additiveClipDef;
+        additiveClipDef.Id = "add_clip"; additiveClipDef.Name = "AddLean"; additiveClipDef.Duration = 1.0f; additiveClipDef.FrameRate = 30.0f;
+        {
+            AnimationChannel ch; ch.BoneName = "UpperArm";
+            ch.Positions = { { 0.0f, glm::vec3(1.5f, 0.5f, 0.0f) }, { 1.0f, glm::vec3(1.5f, 0.5f, 0.0f) } };
+            additiveClipDef.Channels.push_back(ch);
+        }
+
+        AnimationClipDefinition reloadClipDef;
+        reloadClipDef.Id = "reload_clip"; reloadClipDef.Name = "Reload"; reloadClipDef.Duration = 0.5f; reloadClipDef.FrameRate = 30.0f;
+        reloadClipDef.Events = { { "ev-reload", "MagazineOut", 0.25f, "mag", 1.0f, 7 } };
+        {
+            AnimationChannel ch; ch.BoneName = "UpperArm";
+            ch.Positions = { { 0.0f, glm::vec3(2.5f, 0.5f, 0.0f) }, { 0.5f, glm::vec3(2.5f, 0.5f, 0.0f) } };
+            reloadClipDef.Channels.push_back(ch);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "ctrl-b3"; ctrl.Name = "CombatCtrl";
+        ctrl.EntryStateId = "s-idle";
+        ctrl.InlineClips = {
+            { "inline:idle", idleDef }, { "inline:walk", walkDef }, { "inline:jump", jumpDef },
+            { "inline:add_ref", additiveRefDef }, { "inline:add_clip", additiveClipDef },
+            { "inline:reload", reloadClipDef }
+        };
+        ctrl.Parameters = {
+            { "p-speed", "Speed", AnimatorParameterType::Float, 0.0f, 0.2f },
+            { "p-grounded", "Grounded", AnimatorParameterType::Bool, true, 0.0f },
+            { "p-jump", "JumpTrigger", AnimatorParameterType::Trigger, false, 0.0f },
+            { "p-addw", "AdditiveWeight", AnimatorParameterType::Float, 1.0f, 0.0f }
+        };
+        ctrl.States = {
+            { "s-idle", "Idle", AnimationNodeType::Clip, "inline:idle", 1.0f, true },
+            { "s-walk", "Walk", AnimationNodeType::Clip, "inline:walk", 1.0f, true },
+            { "s-jump", "Jump", AnimationNodeType::Clip, "inline:jump", 1.0f, false }
+        };
+
+        // Transition OR-of-AND: (Speed > 5 && Grounded) OR (JumpTrigger) -> Walk
+        TransitionDefinition trWalk;
+        trWalk.Id = "tr-walk"; trWalk.FromState = "s-idle"; trWalk.ToState = "s-walk";
+        trWalk.CrossfadeSeconds = 0.2f; trWalk.Priority = 1;
+        trWalk.ConditionGroups = {
+            { { { "p-speed", ConditionOperator::Greater, 5.0f }, { "p-grounded", ConditionOperator::IsTrue, true } } },
+            { { { "p-jump", ConditionOperator::Triggered, false } } }
+        };
+
+        // AnyState transition with AllowInterruption & Priority 10 -> Jump when !Grounded
+        TransitionDefinition trAnyJump;
+        trAnyJump.Id = "tr-any-jump"; trAnyJump.ToState = "s-jump";
+        trAnyJump.IsAnyState = true; trAnyJump.CanTransitionToSelf = false; trAnyJump.AllowInterruption = true;
+        trAnyJump.CrossfadeSeconds = 0.05f; trAnyJump.Priority = 10;
+        trAnyJump.ConditionGroups = { { { { "p-grounded", ConditionOperator::IsFalse, false } } } };
+        ctrl.Transitions = { trWalk, trAnyJump };
+
+        // UpperArm AvatarMask + Additive Layer + High/Low OneShotActions
+        AvatarMaskDefinition armMask;
+        armMask.Id = "mask-arm"; armMask.Name = "ArmOnly"; armMask.DefaultIncluded = false;
+        armMask.BoneWeights = { { "UpperArm", 1.0f } };
+        ctrl.Masks.push_back(armMask);
+
+        AnimationLayerDefinition addLayer;
+        addLayer.Id = "layer-add"; addLayer.Name = "UpperAdditive";
+        addLayer.Mode = AnimationLayerMode::Additive;
+        addLayer.DefaultWeight = 1.0f;
+        addLayer.WeightParameter = "p-addw";
+        addLayer.MaskId = "mask-arm";
+        addLayer.ClipRef = "inline:add_clip";
+        addLayer.ReferencePoseClipRef = "inline:add_ref";
+        ctrl.Layers.push_back(addLayer);
+
+        AnimationLayerDefinition upperLayer;
+        upperLayer.Id = "layer-upper"; upperLayer.Name = "UpperOverride";
+        upperLayer.Mode = AnimationLayerMode::Override;
+        upperLayer.DefaultWeight = 1.0f;
+        upperLayer.MaskId = "mask-arm";
+        ctrl.Layers.push_back(upperLayer);
+
+        OneShotActionDefinition lowAction;
+        lowAction.Id = "act-low"; lowAction.Name = "LowWave"; lowAction.ClipRef = "inline:add_clip";
+        lowAction.LayerId = "layer-upper"; lowAction.Priority = 1;
+        lowAction.FadeInSeconds = 0.0f; lowAction.FadeOutSeconds = 0.05f;
+
+        OneShotActionDefinition highReload;
+        highReload.Id = "act-reload"; highReload.Name = "Reload"; highReload.ClipRef = "inline:reload";
+        highReload.LayerId = "layer-upper"; highReload.Priority = 5;
+        highReload.FadeInSeconds = 0.0f; highReload.FadeOutSeconds = 0.05f; highReload.EmitGameplayEvents = true;
+        ctrl.Actions = { lowAction, highReload };
+
+        std::string diag;
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", &diag);
+        ANIMATION_CHECK(sm && diag.empty(), "Compiled controller with AnyState, ConditionGroups, Mask, Layer & Actions");
+        Animator animator(rig);
+        animator.SetStateMachine(sm);
+
+        // Verify pure group 0 matches without consuming Group 1 JumpTrigger (since JumpTrigger wasn't set anyway).
+        animator.SetTrigger("JumpTrigger");
+        // Both Group 0 is false (Speed=0) and Group 1 is true (JumpTrigger) -> Group 1 wins and consumes trigger.
+        animator.Update(0.05f);
+        ANIMATION_CHECK(animator.IsTransitioning() && !animator.PeekTrigger("JumpTrigger"),
+                        "OR-of-AND group wins and atomically consumes winning Trigger");
+
+        // During ongoing crossfade Idle->Walk, AnyState with AllowInterruption preempts smoothly to Jump!
+        animator.SetBool("Grounded", false);
+        animator.Update(0.02f);
+        ANIMATION_CHECK(animator.IsTransitioning(), "Interruptible AnyState transition preempts crossfade");
+        animator.Update(0.1f);
+        ANIMATION_CHECK(animator.GetCurrentStateName() == "Jump", "Completed AnyState transition landed in Jump");
+
+        // AnyState retrigger guard: Jump -> Jump must NOT re-trigger while CanTransitionToSelf == false!
+        animator.Update(0.05f);
+        ANIMATION_CHECK(!animator.IsTransitioning() && animator.GetCurrentStateName() == "Jump",
+                        "AnyState retrigger guard prevents self loop");
+
+        // Restore Grounded -> go to Walk and check RootMotion compensation + Additive layer (+1.0 on UpperArm.x = 1.5)!
+        animator.SetBool("Grounded", true);
+        sm->SetCurrentState("Walk", 0.0f);
+        animator.Update(0.25f);
+        const auto rmDelta = animator.ConsumeRootMotionDelta();
+        ANIMATION_CHECK(AnimationTests::Near(rmDelta.LocalTranslation.z, 1.0f, 1e-3f) && rmDelta.HasMotion,
+                        "Walk extracted +1.0m Z root motion delta over 0.25s");
+        ANIMATION_CHECK(AnimationTests::Near(animator.GetCurrentPose().Transforms[0].Translation.z, 0.0f, 1e-4f),
+                        "Root motion channel compensated to bind pose on visual Root joint");
+        ANIMATION_CHECK(AnimationTests::Near(animator.GetCurrentPose().Transforms[1].Translation.y, 2.0f, 1e-4f),
+                        "Spine masked out of ArmOnly layer stays driven by Walk base motion");
+        ANIMATION_CHECK(AnimationTests::Near(animator.GetCurrentPose().Transforms[2].Translation.x, 1.5f, 1e-4f),
+                        "Additive layer shifts UpperArm (+1.0 on X -> 1.5)");
+
+        // One-shot action commands: priority arbitration, generation cancel, and gameplay event emission.
+        auto rLow = animator.TriggerAction("LowWave");
+        ANIMATION_CHECK(rLow.Status == ActionCommandStatus::Accepted, "LowWave accepted");
+        auto rReject = animator.TriggerAction("LowWave");
+        ANIMATION_CHECK(rReject.Status == ActionCommandStatus::RejectedLowerOrEqualPriority &&
+                        animator.IsActionActive(rLow.PlaybackHandle),
+                        "Equal priority action rejected while active");
+        auto rHigh = animator.TriggerAction("Reload");
+        ANIMATION_CHECK(rHigh.Status == ActionCommandStatus::Accepted && rHigh.PlaybackHandle != rLow.PlaybackHandle,
+                        "Higher priority Reload interrupts LowWave cleanly");
+        animator.Update(0.3f); // Crosses 0.25s MagazineOut event and drives UpperArm to 2.5
+        ANIMATION_CHECK(AnimationTests::Near(animator.GetCurrentPose().Transforms[2].Translation.x, 2.5f, 1e-3f),
+                        "Active Reload action overrides masked UpperArm pose");
+        const auto& events = animator.GetCommittedEvents();
+        ANIMATION_CHECK(events.size() == 1 && events[0].EventName == "MagazineOut" && events[0].FromAction,
+                        "Active Reload emitted MagazineOut gameplay event once");
+        auto cancelWrong = animator.CancelAction(rLow.PlaybackHandle);
+        ANIMATION_CHECK(cancelWrong.Status == ActionCommandStatus::RejectedNotFound, "Stale/interrupted action handle rejected on cancel");
+        auto cancelOk = animator.CancelAction(rHigh.PlaybackHandle);
+        ANIMATION_CHECK(cancelOk.Status == ActionCommandStatus::Cancelled, "Active Reload cancelled cleanly");
+        return true;
+    }
+
+    bool TestFlyweightSharingLayoutHashAndZeroAllocSteadyState() {
+        using namespace Axle;
+        auto rig = BuildBatch3TestRig();
+
+        AnimationClipDefinition c1, c2;
+        c1.Id = "c1"; c1.Name = "W1"; c1.Duration = 1.0f;
+        c1.SyncMarkers = { { "m1", "Foot", 0.2f } };
+        c1.Channels = { MakeLinearBoneClip("W1", 1.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 2, 0))->GetChannels()[0] };
+        c2.Id = "c2"; c2.Name = "W2"; c2.Duration = 2.0f;
+        c2.SyncMarkers = { { "m2", "Foot", 0.4f } };
+        c2.Channels = { MakeLinearBoneClip("W2", 2.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 3, 0))->GetChannels()[0] };
+
+        AnimatorControllerDefinition def;
+        def.Id = "flyweight-ctrl"; def.Name = "FlyCtrl"; def.EntryStateId = "s-2d";
+        def.InlineClips = { { "inline:w1", c1 }, { "inline:w2", c2 } };
+        def.Parameters = { { "px", "X", AnimatorParameterType::Float, 0.5f }, { "py", "Y", AnimatorParameterType::Float, 0.0f } };
+        StateDefinition st;
+        st.Id = "s-2d"; st.Name = "Move2D"; st.NodeType = AnimationNodeType::BlendSpace2D;
+        st.BlendParameterX = "px"; st.BlendParameterY = "py";
+        st.GraphPosition = glm::vec2(10.0f, 20.0f);
+        st.BlendPoints = {
+            { 0.0f, "inline:w1", "p0", glm::vec2(0.0f, 0.0f) },
+            { 1.0f, "inline:w2", "p1", glm::vec2(1.0f, 0.0f) },
+            { 2.0f, "inline:w1", "p2", glm::vec2(0.0f, 1.0f) }
+        };
+        def.States = { st };
+
+        const uint64_t hashBefore = def.ComputeSemanticHash();
+        auto defLayoutEdited = def;
+        defLayoutEdited.States[0].GraphPosition = glm::vec2(450.0f, -120.0f);
+        defLayoutEdited.LayoutRevision += 1;
+        ANIMATION_CHECK(hashBefore == defLayoutEdited.ComputeSemanticHash(),
+                        "Layout-only GraphPosition and LayoutRevision edits preserve compiled SemanticRevision");
+
+        AnimationProgramCache::Get().Clear();
+        std::string diag;
+        auto sm1 = AnimationAssetCodec::CompileStateMachineFromDefinition(def, rig, "virtual/flyctrl.axleasset", &diag);
+        auto sm2 = AnimationAssetCodec::CompileStateMachineFromDefinition(defLayoutEdited, rig, "virtual/flyctrl.axleasset", &diag);
+        ANIMATION_CHECK(sm1 && sm2 && sm1->GetCompiledProgram() != nullptr &&
+                        sm1->GetCompiledProgram().get() == sm2->GetCompiledProgram().get(),
+                        "AnimationProgramCache shares immutable CompiledControllerProgram across layout-only edits");
+
+        Animator animA(rig);
+        animA.SetStateMachine(sm1);
+        auto animB = animA.Clone(&diag);
+        ANIMATION_CHECK(animB && animA.GetSkeleton().get() == animB->GetSkeleton().get() &&
+                        animA.GetCompiledProgram().get() == animB->GetCompiledProgram().get(),
+                        "Animator::Clone shares immutable Skeleton and CompiledControllerProgram pointers");
+
+        // Measure actual steady-state heap allocations during 120 Update(fixedDt) ticks!
+        animA.Update(1.0f / 60.0f); // Warm up
+        g_SteadyAllocCount.store(0, std::memory_order_relaxed);
+        g_TrackSteadyAllocs.store(true, std::memory_order_release);
+        for (int frame = 0; frame < 120; ++frame) {
+            animA.Update(1.0f / 60.0f);
+        }
+        g_TrackSteadyAllocs.store(false, std::memory_order_release);
+        const size_t steadyAllocs = g_SteadyAllocCount.load(std::memory_order_relaxed);
+        ANIMATION_CHECK(steadyAllocs == 0, "Zero steady-state heap allocations across 120 ticks of 2D BlendSpace + SyncMarkers");
+        return true;
+    }
+
+    bool TestGameplayEventTraversalArbitrationAndOverflow() {
+        using namespace Axle;
+        auto rig = BuildBatch3TestRig();
+
+        AnimationClipDefinition evClip;
+        evClip.Id = "evc"; evClip.Name = "EvClip"; evClip.Duration = 1.0f;
+        evClip.Channels = { MakeLinearBoneClip("EvClip", 1.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 1, 0))->GetChannels()[0] };
+        evClip.Events = {
+            { "e0", "OnStart", 0.0f },
+            { "e1", "OnMid", 0.5f },
+            { "e2", "OnEnd", 1.0f }
+        };
+
+        AnimationClipDefinition evClipB = evClip;
+        evClipB.Id = "evcb"; evClipB.Name = "EvClipB";
+        evClipB.Events = { { "eb", "Secondary", 0.5f } };
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "ev-ctrl"; ctrl.Name = "EvCtrl"; ctrl.EntryStateId = "s-blend";
+        ctrl.InlineClips = { { "inline:a", evClip }, { "inline:b", evClipB } };
+        ctrl.Parameters = { { "px", "Blend", AnimatorParameterType::Float, 0.25f } };
+        StateDefinition bsState;
+        bsState.Id = "s-blend"; bsState.Name = "Blend"; bsState.NodeType = AnimationNodeType::BlendSpace1D;
+        bsState.BlendParameterX = "px"; bsState.Loop = true;
+        bsState.BlendPoints = { { 0.0f, "inline:a" }, { 1.0f, "inline:b" } };
+        ctrl.States = { bsState };
+
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig);
+        ANIMATION_CHECK(sm != nullptr, "Compiled event arbitration controller");
+
+        // Zero dt & scrub produce ZERO events
+        sm->Update(0.0f, *rig);
+        ANIMATION_CHECK(sm->GetCommittedEvents().empty(), "Zero-dt update produces no gameplay events");
+        AnimationPose scrubPose;
+        ANIMATION_CHECK(sm->SampleStateAtTime("Blend", 0.5f, scrubPose) && sm->GetCommittedEvents().empty(),
+                        "Side-effect-free SampleStateAtTime leaves event queue empty");
+
+        // Step across loop seam [0.8 -> 1.2]: at Blend=0.25 clip A dominates (0.75 vs 0.25) -> Secondary suppressed!
+        sm->Update(0.6f, *rig); // Fires OnStart(0) and OnMid(0.5)
+        ANIMATION_CHECK(sm->GetCommittedEvents().size() == 2 &&
+                        sm->GetCommittedEvents()[0].EventName == "OnStart" &&
+                        sm->GetCommittedEvents()[1].EventName == "OnMid",
+                        "First tick emits Start and Mid from dominant blend clip only");
+
+        sm->Update(0.6f, *rig); // 0.6 -> 1.2 crosses seam: OnEnd(1.0) BEFORE OnStart(0.0 of loop 1)!
+        const auto& seamEv = sm->GetCommittedEvents();
+        ANIMATION_CHECK(seamEv.size() == 2 && seamEv[0].EventName == "OnEnd" && seamEv[0].LoopIndex == 0 &&
+                        seamEv[1].EventName == "OnStart" && seamEv[1].LoopIndex == 1,
+                        "Loop seam dispatches outgoing terminal marker before incoming t=0 marker");
+
+        // Overflow bound test: 80 events in 1 tick capped cleanly at MaxQueuedEventsPerTick (64)
+        AnimationClipDefinition floodClip;
+        floodClip.Id = "flood"; floodClip.Name = "Flood"; floodClip.Duration = 1.0f;
+        floodClip.Channels = evClip.Channels;
+        for (int i = 0; i < 80; ++i) {
+            floodClip.Events.push_back({ "ef-" + std::to_string(i), "Tick", 0.01f * static_cast<float>(i + 1) });
+        }
+        AnimatorControllerDefinition floodCtrl;
+        floodCtrl.Id = "flood-c"; floodCtrl.Name = "FloodCtrl"; floodCtrl.EntryStateId = "s-f";
+        floodCtrl.InlineClips = { { "inline:flood", floodClip } };
+        floodCtrl.States = { { "s-f", "Flood", AnimationNodeType::Clip, "inline:flood", 1.0f, false } };
+        auto smFlood = AnimationAssetCodec::CompileStateMachineFromDefinition(floodCtrl, rig);
+        ANIMATION_CHECK(smFlood != nullptr, "Compiled flood test controller");
+        smFlood->Update(0.95f, *rig);
+        ANIMATION_CHECK(smFlood->DidEventsOverflow() &&
+                        smFlood->GetCommittedEvents().size() == AnimatorInstanceState::MaxQueuedEventsPerTick,
+                        "Event buffer bounds queue on overflow cleanly without crashing");
+        return true;
+    }
+
 }
 
 int main() {
@@ -531,6 +1035,10 @@ int main() {
     if (!TestGeometryCodecV3AndMaterialSlots()) return 1;
     if (!TestClipSyncMarkersRootMotionAndKeySampling()) return 1;
     if (!TestMeshlessFbxAndGltfImportAndDependencies()) return 1;
+    if (!TestBlendSpace2DTriangulationAndSyncMarkers()) return 1;
+    if (!TestCompiledProgramAnyStateConditionGroupsAndLayers()) return 1;
+    if (!TestFlyweightSharingLayoutHashAndZeroAllocSteadyState()) return 1;
+    if (!TestGameplayEventTraversalArbitrationAndOverflow()) return 1;
     std::cout << "AxleAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
     return 0;
 }

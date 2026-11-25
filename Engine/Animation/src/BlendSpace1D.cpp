@@ -20,83 +20,118 @@ namespace Axle {
         m_Points.clear();
     }
 
-    float BlendSpace1D::GetBlendedDuration(float parameter) const {
-        if (m_Points.empty()) return 1.0f;
-        if (m_Points.size() == 1 || parameter <= m_Points.front().Value) {
-            return m_Points.front().Clip->GetDuration();
+    size_t BlendSpace1D::EvaluateWeights(float parameter, BlendSampleWeight* outWeights, size_t maxOut) const {
+        if (!outWeights || maxOut == 0 || m_Points.empty()) return 0;
+        if (!std::isfinite(parameter) || m_Points.size() == 1 || parameter <= m_Points.front().Value) {
+            outWeights[0] = { 0u, 1.0f };
+            return 1;
         }
         if (parameter >= m_Points.back().Value) {
-            return m_Points.back().Clip->GetDuration();
+            outWeights[0] = { static_cast<uint32_t>(m_Points.size() - 1), 1.0f };
+            return 1;
         }
 
         for (size_t i = 0; i < m_Points.size() - 1; ++i) {
-            float v0 = m_Points[i].Value;
-            float v1 = m_Points[i + 1].Value;
+            const float v0 = m_Points[i].Value;
+            const float v1 = m_Points[i + 1].Value;
             if (parameter <= v1) {
-                float range = v1 - v0;
-                float factor = (range > 1e-6f) ? (parameter - v0) / range : 0.0f;
-                float d0 = m_Points[i].Clip->GetDuration();
-                float d1 = m_Points[i + 1].Clip->GetDuration();
-                return std::lerp(d0, d1, factor);
+                const float range = v1 - v0;
+                const float factor = (range > 1e-6f) ? std::clamp((parameter - v0) / range, 0.0f, 1.0f) : 0.0f;
+                size_t written = 0;
+                if (1.0f - factor > 1e-6f && written < maxOut) {
+                    outWeights[written++] = { static_cast<uint32_t>(i), 1.0f - factor };
+                }
+                if (factor > 1e-6f && written < maxOut) {
+                    outWeights[written++] = { static_cast<uint32_t>(i + 1), factor };
+                }
+                if (written == 0) {
+                    outWeights[0] = { static_cast<uint32_t>(i), 1.0f };
+                    written = 1;
+                }
+                return written;
             }
         }
-        return m_Points.back().Clip->GetDuration();
+        outWeights[0] = { static_cast<uint32_t>(m_Points.size() - 1), 1.0f };
+        return 1;
     }
 
-    void BlendSpace1D::SamplePose(float parameter, float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop) const {
+    float BlendSpace1D::GetBlendedDuration(float parameter) const {
+        if (m_Points.empty()) return 1.0f;
+        std::array<BlendSampleWeight, 2> weights{};
+        const size_t n = EvaluateWeights(parameter, weights.data(), weights.size());
+        if (n == 0) return 1.0f;
+        float total = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            total += weights[i].Weight * (m_Points[weights[i].PointIndex].Clip ? m_Points[weights[i].PointIndex].Clip->GetDuration() : 1.0f);
+        }
+        return total;
+    }
+
+    void BlendSpace1D::SamplePoseScratch(float parameter, float normalizedPhaseOrTime, bool inputIsPhase,
+                                         const Skeleton& skeleton,
+                                         const std::vector<const std::vector<int>*>& boneChannelMaps,
+                                         const std::vector<BoneTransform>& bindPose,
+                                         AnimationPose& scratch0, AnimationPose& scratch1,
+                                         AnimationPose& outPose, bool loop,
+                                         float* outDominantWeight, uint32_t* outDominantPointIndex) const {
+        if (outDominantWeight) *outDominantWeight = 0.0f;
+        if (outDominantPointIndex) *outDominantPointIndex = 0;
+
         if (m_Points.empty()) {
             outPose.InitFromSkeletonBindPose(skeleton);
             return;
         }
 
-        if (m_Points.size() == 1 || parameter <= m_Points.front().Value) {
-            m_Points.front().Clip->SamplePose(time, skeleton, outPose, loop);
+        std::array<BlendSampleWeight, 2> weights{};
+        const size_t count = EvaluateWeights(parameter, weights.data(), weights.size());
+        if (count == 0) {
+            outPose.InitFromSkeletonBindPose(skeleton);
             return;
         }
 
-        if (parameter >= m_Points.back().Value) {
-            m_Points.back().Clip->SamplePose(time, skeleton, outPose, loop);
-            return;
-        }
-
-        // Find bounding pair
-        for (size_t i = 0; i < m_Points.size() - 1; ++i) {
-            float v0 = m_Points[i].Value;
-            float v1 = m_Points[i + 1].Value;
-
-            if (parameter <= v1) {
-                float range = v1 - v0;
-                float factor = (range > 1e-6f) ? (parameter - v0) / range : 0.0f;
-
-                const auto& clip0 = m_Points[i].Clip;
-                const auto& clip1 = m_Points[i + 1].Clip;
-
-                float dur0 = clip0->GetDuration();
-                float dur1 = clip1->GetDuration();
-                float blendDuration = std::lerp(dur0, dur1, factor);
-
-                // Compute phase-matched cycle position
-                float phase = 0.0f;
-                if (blendDuration > 1e-6f) {
-                    phase = std::fmod(time, blendDuration) / blendDuration;
-                    if (phase < 0.0f) phase += 1.0f;
-                }
-
-                float t0 = loop ? (phase * dur0) : std::clamp(time, 0.0f, dur0);
-                float t1 = loop ? (phase * dur1) : std::clamp(time, 0.0f, dur1);
-
-                AnimationPose pose0(skeleton.GetBoneCount());
-                AnimationPose pose1(skeleton.GetBoneCount());
-
-                clip0->SamplePose(t0, skeleton, pose0, loop);
-                clip1->SamplePose(t1, skeleton, pose1, loop);
-
-                AnimationPose::Blend(pose0, pose1, factor, outPose);
-                return;
+        std::array<const AnimationClip*, 2> clips{};
+        std::array<float, 2> wArr{};
+        std::array<float, 2> times{};
+        for (size_t i = 0; i < count; ++i) {
+            const uint32_t pIdx = weights[i].PointIndex;
+            clips[i] = m_Points[pIdx].Clip.get();
+            wArr[i] = weights[i].Weight;
+            if (outDominantWeight && weights[i].Weight > *outDominantWeight) {
+                *outDominantWeight = weights[i].Weight;
+                if (outDominantPointIndex) *outDominantPointIndex = pIdx;
             }
         }
 
-        m_Points.back().Clip->SamplePose(time, skeleton, outPose, loop);
+        float blendedDur = 1.0f;
+        BlendSpace2D::ComputeSyncAlignedTimes(clips.data(), wArr.data(), count,
+                                              static_cast<double>(normalizedPhaseOrTime), inputIsPhase, loop,
+                                              times.data(), blendedDur);
+
+        auto sampleIdx = [&](size_t slot, AnimationPose& dst) {
+            const uint32_t pIdx = weights[slot].PointIndex;
+            if (pIdx < boneChannelMaps.size() && boneChannelMaps[pIdx] && !bindPose.empty()) {
+                clips[slot]->SamplePosePrebound(times[slot], skeleton, *boneChannelMaps[pIdx], bindPose, dst, loop);
+            } else {
+                clips[slot]->SamplePose(times[slot], skeleton, dst, loop);
+            }
+        };
+
+        if (count == 1) {
+            sampleIdx(0, outPose);
+            return;
+        }
+
+        sampleIdx(0, scratch0);
+        sampleIdx(1, scratch1);
+        AnimationPose::BlendInPlace(scratch0, scratch1, wArr[1], outPose);
+    }
+
+    void BlendSpace1D::SamplePose(float parameter, float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop) const {
+        AnimationPose s0(skeleton.GetBoneCount());
+        AnimationPose s1(skeleton.GetBoneCount());
+        std::vector<const std::vector<int>*> emptyMaps;
+        std::vector<BoneTransform> emptyBind;
+        SamplePoseScratch(parameter, time, false, skeleton, emptyMaps, emptyBind, s0, s1, outPose, loop);
     }
 
 }

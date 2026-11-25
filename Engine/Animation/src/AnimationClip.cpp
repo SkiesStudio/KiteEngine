@@ -240,6 +240,54 @@ namespace Axle {
         return wrapped;
     }
 
+    void AnimationClip::BuildBoneChannelMap(const Skeleton& skeleton, std::vector<int>& outBoneToChannel) const {
+        const size_t boneCount = skeleton.GetBoneCount();
+        outBoneToChannel.assign(boneCount, -1);
+        for (size_t i = 0; i < boneCount; ++i) {
+            const Bone& bone = skeleton.GetBones()[i];
+            auto it = m_BoneChannelMap.find(bone.Name);
+            if (it != m_BoneChannelMap.end()) {
+                outBoneToChannel[i] = static_cast<int>(it->second);
+                continue;
+            }
+            if (bone.ID >= 0) {
+                for (size_t c = 0; c < m_Channels.size(); ++c) {
+                    if (m_Channels[c].BoneIndex == bone.ID) {
+                        outBoneToChannel[i] = static_cast<int>(c);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    bool AnimationClip::SamplePosePrebound(float time, const Skeleton& skeleton,
+                                             const std::vector<int>& boneToChannel,
+                                             const std::vector<BoneTransform>& bindPose,
+                                             AnimationPose& outPose, bool loop) const {
+        const size_t boneCount = skeleton.GetBoneCount();
+        if (!std::isfinite(time) || boneCount == 0 ||
+            boneToChannel.size() != boneCount || bindPose.size() != boneCount) {
+            return false;
+        }
+        if (outPose.Transforms.size() != boneCount) {
+            outPose.Transforms.resize(boneCount);
+        }
+        const float animTime = WrapTime(time, loop);
+        for (size_t i = 0; i < boneCount; ++i) {
+            const int chIdx = boneToChannel[i];
+            const BoneTransform sampled = (chIdx >= 0 && static_cast<size_t>(chIdx) < m_Channels.size())
+                ? m_Channels[static_cast<size_t>(chIdx)].EvaluateBoneTransform(animTime, bindPose[i])
+                : bindPose[i];
+            if (!sampled.IsValid()) {
+                return false;
+            }
+            outPose.Transforms[i] = sampled;
+        }
+        outPose.BindSkeleton(skeleton);
+        return true;
+    }
+
     bool AnimationClip::SamplePose(float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop) const {
         if (!std::isfinite(time) || !skeleton.IsValid() || !Validate(&skeleton)) {
             return false;

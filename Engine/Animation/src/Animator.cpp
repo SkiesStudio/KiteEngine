@@ -3,7 +3,7 @@
 namespace Axle {
 
     Animator::Animator(std::shared_ptr<const Skeleton> skeleton)
-        : m_Skeleton(skeleton ? std::make_shared<Skeleton>(*skeleton) : nullptr) {
+        : m_Skeleton(std::move(skeleton)) {
         if (m_Skeleton) {
             m_FallbackPose.InitFromSkeletonBindPose(*m_Skeleton);
             m_FallbackPose.ComputeGlobalMatrices(*m_Skeleton, m_FallbackGlobalMatrices);
@@ -12,7 +12,7 @@ namespace Axle {
     }
 
     void Animator::SetSkeleton(std::shared_ptr<const Skeleton> skeleton) {
-        m_Skeleton = skeleton ? std::make_shared<Skeleton>(*skeleton) : nullptr;
+        m_Skeleton = std::move(skeleton);
         if (m_Skeleton) {
             m_FallbackPose.InitFromSkeletonBindPose(*m_Skeleton);
             m_FallbackPose.ComputeGlobalMatrices(*m_Skeleton, m_FallbackGlobalMatrices);
@@ -22,7 +22,59 @@ namespace Axle {
 
     void Animator::SetStateMachine(std::shared_ptr<AnimationStateMachine> stateMachine) {
         m_StateMachine = std::move(stateMachine);
-        if (m_StateMachine && m_Skeleton) { m_StateMachine->SetResourceRig(m_Skeleton); m_StateMachine->Update(0, *m_Skeleton); }
+        if (m_StateMachine && m_Skeleton && !m_StateMachine->HasCompiledProgram()) {
+            m_StateMachine->SetResourceRig(m_Skeleton);
+            m_StateMachine->Update(0, *m_Skeleton);
+        }
+    }
+
+    const std::shared_ptr<const CompiledControllerProgram>& Animator::GetCompiledProgram() const {
+        static const std::shared_ptr<const CompiledControllerProgram> s_Empty;
+        return m_StateMachine ? m_StateMachine->GetCompiledProgram() : s_Empty;
+    }
+
+    uint32_t Animator::GetInstanceGeneration() const {
+        return m_StateMachine ? m_StateMachine->GetInstanceState().GetGeneration() : 1u;
+    }
+
+    ActionCommandResult Animator::TriggerAction(const std::string& nameOrId) {
+        return m_StateMachine ? m_StateMachine->TriggerAction(nameOrId)
+                              : ActionCommandResult{ ActionCommandStatus::RejectedInvalidState, 0, 0, -1, "No active state machine" };
+    }
+
+    ActionCommandResult Animator::CancelAction(uint64_t handle) {
+        return m_StateMachine ? m_StateMachine->CancelAction(handle)
+                              : ActionCommandResult{ ActionCommandStatus::RejectedInvalidState, 0, 0, -1, "No active state machine" };
+    }
+
+    bool Animator::IsActionActive(uint64_t handle) const {
+        return m_StateMachine ? m_StateMachine->IsActionActive(handle) : false;
+    }
+
+    bool Animator::SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const {
+        return m_StateMachine ? m_StateMachine->SampleStateAtTime(stateName, timeSeconds, outPose) : false;
+    }
+
+    const std::vector<AnimationEventOccurrence>& Animator::GetCommittedEvents() const {
+        static const std::vector<AnimationEventOccurrence> s_Empty;
+        return m_StateMachine ? m_StateMachine->GetCommittedEvents() : s_Empty;
+    }
+
+    void Animator::ClearCommittedEvents() {
+        if (m_StateMachine) m_StateMachine->ClearCommittedEvents();
+    }
+
+    bool Animator::DidEventsOverflow() const {
+        return m_StateMachine ? m_StateMachine->DidEventsOverflow() : false;
+    }
+
+    RootMotionDelta Animator::ConsumeRootMotionDelta() {
+        return m_StateMachine ? m_StateMachine->ConsumeRootMotionDelta() : RootMotionDelta{};
+    }
+
+    const RootMotionDelta& Animator::GetLastRootMotionDelta() const {
+        static const RootMotionDelta s_Empty;
+        return m_StateMachine ? m_StateMachine->GetLastRootMotionDelta() : s_Empty;
     }
 
     void Animator::SetFloat(const std::string& name, float value) {
@@ -99,12 +151,15 @@ namespace Axle {
     }
 
     std::shared_ptr<Animator> Animator::Clone(std::string* diagnostic) const {
-        auto clone = std::make_shared<Animator>(m_Skeleton ? std::make_shared<Skeleton>(*m_Skeleton) : nullptr);
+        // Share the immutable Skeleton flyweight; only runtime state machine cursors/parameters are copied.
+        auto clone = std::make_shared<Animator>(m_Skeleton);
         if (m_StateMachine) {
             auto stateMachine = m_StateMachine->Clone(diagnostic);
             if (!stateMachine) return nullptr;
             clone->SetStateMachine(std::move(stateMachine));
-            if (clone->m_Skeleton) clone->Update(0);
+            if (clone->m_Skeleton && !clone->m_StateMachine->HasCompiledProgram()) {
+                clone->Update(0);
+            }
         }
         if (diagnostic) diagnostic->clear();
         return clone;

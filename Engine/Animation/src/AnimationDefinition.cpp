@@ -73,6 +73,10 @@ namespace Axle {
                 break;
         }
 
+        if (!IsFinite(DampingSeconds) || DampingSeconds < 0.0f) {
+            ReportError("DampingSeconds must be non-negative and finite");
+        }
+
         return valid;
     }
 
@@ -153,6 +157,24 @@ namespace Axle {
         return valid;
     }
 
+    // --- ConditionGroupDefinition ---
+
+    bool ConditionGroupDefinition::Validate(const std::unordered_map<AnimationId, ParameterDefinition>& params,
+                                            std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        for (const auto& cond : Conditions) {
+            const ParameterDefinition* pDef = nullptr;
+            auto it = params.find(cond.Parameter);
+            if (it != params.end()) {
+                pDef = &it->second;
+            }
+            if (!cond.Validate(pDef, outErrors)) {
+                valid = false;
+            }
+        }
+        return valid;
+    }
+
     // --- TransitionDefinition ---
 
     bool TransitionDefinition::Validate(const std::unordered_map<AnimationId, StateDefinition>& states,
@@ -167,10 +189,14 @@ namespace Axle {
         if (Id.empty()) {
             ReportError("Transition ID cannot be empty");
         }
-        if (FromState.empty()) {
-            ReportError("FromState ID cannot be empty");
-        } else if (states.find(FromState) == states.end()) {
-            ReportError("FromState '" + FromState + "' not found in controller states");
+        if (!IsAnyState) {
+            if (FromState.empty()) {
+                ReportError("FromState ID cannot be empty");
+            } else if (states.find(FromState) == states.end()) {
+                ReportError("FromState '" + FromState + "' not found in controller states");
+            }
+        } else if (!FromState.empty() && states.find(FromState) == states.end()) {
+            ReportError("AnyState optional FromState '" + FromState + "' not found in controller states");
         }
 
         if (ToState.empty()) {
@@ -194,6 +220,11 @@ namespace Axle {
                 pDef = &it->second;
             }
             if (!cond.Validate(pDef, outErrors)) {
+                valid = false;
+            }
+        }
+        for (const auto& group : ConditionGroups) {
+            if (!group.Validate(params, outErrors)) {
                 valid = false;
             }
         }
@@ -225,16 +256,139 @@ namespace Axle {
 
         if (NodeType != AnimationNodeType::Clip && NodeType != AnimationNodeType::BlendSpace1D && NodeType != AnimationNodeType::BlendSpace2D)
             ReportError("Unknown motion node type");
-        std::unordered_set<float> sampleValues;
-        for (const auto& point : BlendPoints) {
-            if (!IsFinite(point.Value) || point.ClipRef.empty() || !sampleValues.insert(point.Value).second)
-                ReportError("Invalid or duplicate blend sample");
+
+        std::unordered_set<std::string> pointIds;
+        if (NodeType == AnimationNodeType::BlendSpace2D) {
+            for (size_t i = 0; i < BlendPoints.size(); ++i) {
+                const auto& point = BlendPoints[i];
+                if (!IsFinite(point.Position) || point.ClipRef.empty()) {
+                    ReportError("Invalid 2D blend sample");
+                }
+                if (!point.Id.empty() && !pointIds.insert(point.Id).second) {
+                    ReportError("Duplicate 2D blend point ID '" + point.Id + "'");
+                }
+                for (size_t j = 0; j < i; ++j) {
+                    const glm::vec2 diff = point.Position - BlendPoints[j].Position;
+                    if (glm::dot(diff, diff) < 1e-10f) {
+                        ReportError("Duplicate 2D blend point coordinate");
+                        break;
+                    }
+                }
+            }
+        } else {
+            std::unordered_set<float> sampleValues;
+            for (const auto& point : BlendPoints) {
+                if (!IsFinite(point.Value) || point.ClipRef.empty() || !sampleValues.insert(point.Value).second)
+                    ReportError("Invalid or duplicate blend sample");
+                if (!point.Id.empty() && !pointIds.insert(point.Id).second) {
+                    ReportError("Duplicate blend point ID '" + point.Id + "'");
+                }
+            }
         }
 
         return valid;
     }
 
+    // --- AvatarMaskDefinition ---
+
+    bool AvatarMaskDefinition::Validate(std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        auto ReportError = [&](const std::string& err) {
+            valid = false;
+            if (outErrors) outErrors->push_back("AvatarMask '" + Name + "' (" + Id + "): " + err);
+        };
+        if (Id.empty()) ReportError("Mask ID cannot be empty");
+        if (Name.empty()) ReportError("Mask Name cannot be empty");
+        std::unordered_set<std::string> bones;
+        for (const auto& entry : BoneWeights) {
+            if (entry.BoneName.empty()) ReportError("Mask bone entry cannot have empty name");
+            else if (!bones.insert(entry.BoneName).second) ReportError("Duplicate bone weight entry '" + entry.BoneName + "'");
+            if (!IsFinite(entry.Weight) || entry.Weight < 0.0f || entry.Weight > 1.0f) {
+                ReportError("Mask bone weight must be finite and within [0,1]");
+            }
+        }
+        return valid;
+    }
+
+    // --- AnimationLayerDefinition ---
+
+    bool AnimationLayerDefinition::Validate(const AnimatorControllerDefinition& owner, std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        auto ReportError = [&](const std::string& err) {
+            valid = false;
+            if (outErrors) outErrors->push_back("AnimationLayer '" + Name + "' (" + Id + "): " + err);
+        };
+        if (Id.empty()) ReportError("Layer ID cannot be empty");
+        if (Name.empty()) ReportError("Layer Name cannot be empty");
+        if (Mode != AnimationLayerMode::Override && Mode != AnimationLayerMode::Additive) {
+            ReportError("Unsupported layer mode");
+        }
+        if (!IsFinite(DefaultWeight) || DefaultWeight < 0.0f || DefaultWeight > 1.0f) {
+            ReportError("Layer DefaultWeight must be finite within [0,1]");
+        }
+        if (!IsFinite(SpeedMultiplier) || SpeedMultiplier < 0.0f) {
+            ReportError("Layer SpeedMultiplier must be finite and non-negative");
+        }
+        if (!WeightParameter.empty()) {
+            const auto* param = owner.FindParameter(WeightParameter);
+            if (!param) param = owner.FindParameterByName(WeightParameter);
+            if (!param) {
+                ReportError("Layer WeightParameter '" + WeightParameter + "' not found in controller");
+            } else if (param->Type != AnimatorParameterType::Float) {
+                ReportError("Layer WeightParameter '" + WeightParameter + "' must be Float");
+            }
+        }
+        if (!MaskId.empty() && !owner.FindMask(MaskId)) {
+            ReportError("Layer MaskId '" + MaskId + "' not found in controller masks");
+        }
+        return valid;
+    }
+
+    // --- OneShotActionDefinition ---
+
+    bool OneShotActionDefinition::Validate(const AnimatorControllerDefinition& owner, std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        auto ReportError = [&](const std::string& err) {
+            valid = false;
+            if (outErrors) outErrors->push_back("OneShotAction '" + Name + "' (" + Id + "): " + err);
+        };
+        if (Id.empty()) ReportError("Action ID cannot be empty");
+        if (Name.empty()) ReportError("Action Name cannot be empty");
+        if (ClipRef.empty()) ReportError("Action ClipRef cannot be empty");
+        if (!IsFinite(FadeInSeconds) || FadeInSeconds < 0.0f) ReportError("Action FadeInSeconds must be finite >= 0");
+        if (!IsFinite(FadeOutSeconds) || FadeOutSeconds < 0.0f) ReportError("Action FadeOutSeconds must be finite >= 0");
+        if (!IsFinite(SpeedMultiplier) || SpeedMultiplier < 0.0f) ReportError("Action SpeedMultiplier must be finite >= 0");
+        if (!LayerId.empty() && !owner.FindLayer(LayerId)) {
+            ReportError("Action LayerId '" + LayerId + "' not found in controller layers");
+        }
+        if (!MaskId.empty() && !owner.FindMask(MaskId)) {
+            ReportError("Action MaskId '" + MaskId + "' not found in controller masks");
+        }
+        return valid;
+    }
+
     // --- AnimatorControllerDefinition ---
+
+    const AvatarMaskDefinition* AnimatorControllerDefinition::FindMask(const AnimationId& id) const {
+        for (const auto& m : Masks) {
+            if (m.Id == id) return &m;
+        }
+        return nullptr;
+    }
+
+    const AnimationLayerDefinition* AnimatorControllerDefinition::FindLayer(const AnimationId& id) const {
+        for (const auto& l : Layers) {
+            if (l.Id == id) return &l;
+        }
+        return nullptr;
+    }
+
+    const OneShotActionDefinition* AnimatorControllerDefinition::FindAction(const std::string& idOrName) const {
+        for (const auto& a : Actions) {
+            if (a.Id == idOrName || a.Name == idOrName) return &a;
+        }
+        return nullptr;
+    }
 
     const ParameterDefinition* AnimatorControllerDefinition::FindParameter(const AnimationId& id) const {
         for (const auto& param : Parameters) {
@@ -354,6 +508,43 @@ namespace Axle {
             }
 
             if (!trans.Validate(stateMap, paramMap, outErrors)) {
+                valid = false;
+            }
+        }
+
+        // Validate masks
+        std::unordered_set<AnimationId> maskIds;
+        for (const auto& mask : Masks) {
+            if (!maskIds.insert(mask.Id).second) {
+                ReportError("Duplicate mask ID '" + mask.Id + "'");
+            }
+            if (!mask.Validate(outErrors)) {
+                valid = false;
+            }
+        }
+
+        // Validate layers
+        std::unordered_set<AnimationId> layerIds;
+        for (const auto& layer : Layers) {
+            if (!layerIds.insert(layer.Id).second) {
+                ReportError("Duplicate layer ID '" + layer.Id + "'");
+            }
+            if (!layer.Validate(*this, outErrors)) {
+                valid = false;
+            }
+        }
+
+        // Validate one-shot actions
+        std::unordered_set<AnimationId> actionIds;
+        std::unordered_set<std::string> actionNames;
+        for (const auto& action : Actions) {
+            if (!actionIds.insert(action.Id).second) {
+                ReportError("Duplicate action ID '" + action.Id + "'");
+            }
+            if (!actionNames.insert(action.Name).second) {
+                ReportError("Duplicate action Name '" + action.Name + "'");
+            }
+            if (!action.Validate(*this, outErrors)) {
                 valid = false;
             }
         }
@@ -505,6 +696,148 @@ namespace Axle {
         std::stringstream ss;
         ss << std::hex << std::setw(16) << std::setfill('0') << hash;
         return ss.str();
+    }
+
+    uint64_t AnimatorControllerDefinition::ComputeSemanticHash() const {
+        uint64_t hash = 14695981039346656037ULL;
+        const auto hashStr = [&](const std::string& s) {
+            const size_t len = s.size();
+            hash = FNV1a64(&len, sizeof(len), hash);
+            if (len > 0) hash = FNV1a64(s.data(), len, hash);
+        };
+        const auto hashDouble = [&](double v) {
+            const int64_t q = std::isfinite(v) ? int64_t(std::llround(std::clamp(v, -1e12, 1e12) * 1000000.0)) : INT64_MIN;
+            hash = FNV1a64(&q, sizeof(q), hash);
+        };
+        const auto hashPod = [&](const auto& pod) {
+            hash = FNV1a64(&pod, sizeof(pod), hash);
+        };
+
+        hashPod(SchemaVersion);
+        hashStr(Id);
+        hashStr(Name);
+        hashStr(SkeletonRef);
+        hashStr(CompatibilitySignature);
+        hashStr(EntryStateId);
+
+        const size_t paramCount = Parameters.size();
+        hashPod(paramCount);
+        for (const auto& p : Parameters) {
+            hashStr(p.Id);
+            hashStr(p.Name);
+            hashPod(p.Type);
+            const size_t idx = p.Default.index();
+            hashPod(idx);
+            if (idx == 0) hashDouble(std::get<float>(p.Default));
+            else if (idx == 1) hashPod(std::get<int32_t>(p.Default));
+            else if (idx == 2) hashPod(std::get<bool>(p.Default));
+            hashDouble(p.DampingSeconds);
+        }
+
+        // Deliberately skip State.GraphPosition and Controller.LayoutRevision so layout-only edits preserve semantic identity.
+        const size_t stateCount = States.size();
+        hashPod(stateCount);
+        for (const auto& s : States) {
+            hashStr(s.Id);
+            hashStr(s.Name);
+            hashPod(s.NodeType);
+            hashStr(s.MotionAssetRef);
+            hashDouble(s.SpeedMultiplier);
+            hashPod(s.Loop);
+            hashStr(s.BlendParameterX);
+            hashStr(s.BlendParameterY);
+            const size_t bpCount = s.BlendPoints.size();
+            hashPod(bpCount);
+            for (const auto& bp : s.BlendPoints) {
+                hashDouble(bp.Value);
+                hashStr(bp.ClipRef);
+                hashStr(bp.Id);
+                hashDouble(bp.Position.x);
+                hashDouble(bp.Position.y);
+            }
+        }
+
+        const auto hashCondition = [&](const ConditionDefinition& c) {
+            hashStr(c.Parameter);
+            hashPod(c.Operator);
+            const size_t idx = c.Operand.index();
+            hashPod(idx);
+            if (idx == 0) hashDouble(std::get<float>(c.Operand));
+            else if (idx == 1) hashPod(std::get<int32_t>(c.Operand));
+            else if (idx == 2) hashPod(std::get<bool>(c.Operand));
+        };
+
+        const size_t transCount = Transitions.size();
+        hashPod(transCount);
+        for (const auto& t : Transitions) {
+            hashStr(t.Id);
+            hashStr(t.FromState);
+            hashStr(t.ToState);
+            hashDouble(t.CrossfadeSeconds);
+            hashPod(t.HasExitTime);
+            hashDouble(t.ExitPhase);
+            hashPod(t.Priority);
+            hashPod(t.IsAnyState);
+            hashPod(t.CanTransitionToSelf);
+            hashPod(t.AllowInterruption);
+            const size_t cCount = t.AllConditions.size();
+            hashPod(cCount);
+            for (const auto& c : t.AllConditions) hashCondition(c);
+            const size_t gCount = t.ConditionGroups.size();
+            hashPod(gCount);
+            for (const auto& g : t.ConditionGroups) {
+                const size_t gcCount = g.Conditions.size();
+                hashPod(gcCount);
+                for (const auto& c : g.Conditions) hashCondition(c);
+            }
+        }
+
+        const size_t maskCount = Masks.size();
+        hashPod(maskCount);
+        for (const auto& m : Masks) {
+            hashStr(m.Id);
+            hashStr(m.Name);
+            hashPod(m.DefaultIncluded);
+            const size_t bwCount = m.BoneWeights.size();
+            hashPod(bwCount);
+            for (const auto& bw : m.BoneWeights) {
+                hashStr(bw.BoneName);
+                hashDouble(bw.Weight);
+            }
+        }
+
+        const size_t layerCount = Layers.size();
+        hashPod(layerCount);
+        for (const auto& l : Layers) {
+            hashStr(l.Id);
+            hashStr(l.Name);
+            hashPod(l.Mode);
+            hashDouble(l.DefaultWeight);
+            hashStr(l.WeightParameter);
+            hashStr(l.MaskId);
+            hashStr(l.ClipRef);
+            hashStr(l.ReferencePoseClipRef);
+            hashDouble(l.SpeedMultiplier);
+            hashPod(l.Loop);
+            hashPod(l.EmitGameplayEvents);
+        }
+
+        const size_t actionCount = Actions.size();
+        hashPod(actionCount);
+        for (const auto& a : Actions) {
+            hashStr(a.Id);
+            hashStr(a.Name);
+            hashStr(a.ClipRef);
+            hashStr(a.LayerId);
+            hashStr(a.MaskId);
+            hashPod(a.Priority);
+            hashDouble(a.FadeInSeconds);
+            hashDouble(a.FadeOutSeconds);
+            hashDouble(a.SpeedMultiplier);
+            hashPod(a.EmitGameplayEvents);
+        }
+
+        return hash;
     }
 
     bool SkeletonDefinition::Validate(std::vector<std::string>* outErrors) const {

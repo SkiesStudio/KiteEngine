@@ -15,11 +15,13 @@ namespace Axle {
         explicit Animator(std::shared_ptr<const Skeleton> skeleton);
 
         void SetSkeleton(std::shared_ptr<const Skeleton> skeleton);
-        const std::shared_ptr<Skeleton>& GetSkeleton() const { return m_Skeleton; }
+        const std::shared_ptr<const Skeleton>& GetSkeleton() const { return m_Skeleton; }
 
         void SetStateMachine(std::shared_ptr<AnimationStateMachine> stateMachine);
         const std::shared_ptr<AnimationStateMachine>& GetStateMachine() const { return m_StateMachine; }
         std::shared_ptr<AnimationStateMachine>& GetStateMachine() { return m_StateMachine; }
+        const std::shared_ptr<const CompiledControllerProgram>& GetCompiledProgram() const;
+        uint32_t GetInstanceGeneration() const;
 
         // Convenience parameter setters passing through to state machine
         void SetFloat(const std::string& name, float value);
@@ -48,6 +50,17 @@ namespace Axle {
         // Create independent runtime clone
         std::shared_ptr<Animator> Clone(std::string* diagnostic = nullptr) const;
 
+        // One-shot action commands & committed fixed-tick events / root motion
+        ActionCommandResult TriggerAction(const std::string& nameOrId);
+        ActionCommandResult CancelAction(uint64_t handle);
+        bool IsActionActive(uint64_t handle = 0) const;
+        bool SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const;
+        const std::vector<AnimationEventOccurrence>& GetCommittedEvents() const;
+        void ClearCommittedEvents();
+        bool DidEventsOverflow() const;
+        RootMotionDelta ConsumeRootMotionDelta();
+        const RootMotionDelta& GetLastRootMotionDelta() const;
+
         // Update animation logic, evaluate state transitions and bone palettes
         void Update(float dt);
 
@@ -56,7 +69,7 @@ namespace Axle {
         const std::vector<glm::mat4>& GetSkinningMatrices() const;
 
     private:
-        std::shared_ptr<Skeleton> m_Skeleton;
+        std::shared_ptr<const Skeleton> m_Skeleton;
         std::shared_ptr<AnimationStateMachine> m_StateMachine;
 
         AnimationPose m_FallbackPose;

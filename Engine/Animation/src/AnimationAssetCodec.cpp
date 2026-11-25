@@ -553,6 +553,54 @@ namespace Axle {
         return AnimationNodeType(255);
     }
 
+    static std::string LayerModeToString(AnimationLayerMode mode) {
+        switch (mode) {
+            case AnimationLayerMode::Override: return "Override";
+            case AnimationLayerMode::Additive: return "Additive";
+            default: return "Override";
+        }
+    }
+
+    static AnimationLayerMode StringToLayerMode(std::string_view str) {
+        if (str == "Additive") return AnimationLayerMode::Additive;
+        return AnimationLayerMode::Override;
+    }
+
+    static std::shared_ptr<AssetBlock> EncodeConditionBlock(const ConditionDefinition& c) {
+        auto cBlock = std::make_shared<AssetBlock>();
+        cBlock->Type = "Condition";
+        cBlock->SetString("parameter", c.Parameter);
+        cBlock->SetString("operator", OperatorToString(c.Operator));
+        if (c.Operand.index() == 0) {
+            cBlock->SetString("operandType", "Float");
+            SetPreciseNumber(*cBlock, "operand", std::get<float>(c.Operand));
+        } else if (c.Operand.index() == 1) {
+            cBlock->SetString("operandType", "Int");
+            cBlock->SetInt("operand", std::get<int32_t>(c.Operand));
+        } else if (c.Operand.index() == 2) {
+            cBlock->SetString("operandType", "Bool");
+            cBlock->SetBool("operand", std::get<bool>(c.Operand));
+        }
+        return cBlock;
+    }
+
+    static ConditionDefinition DecodeConditionBlock(const std::shared_ptr<AssetBlock>& cChild) {
+        ConditionDefinition c;
+        c.Parameter = cChild->GetString("parameter");
+        c.Operator = StringToOperator(cChild->GetString("operator"));
+        if (cChild->HasProperty("operand")) {
+            const auto* prop = cChild->GetProperty("operand");
+            if (cChild->GetString("operandType") == "Bool" || prop->RawValue == "true" || prop->RawValue == "false") {
+                c.Operand = prop->AsBool();
+            } else if (cChild->GetString("operandType") == "Float" || prop->RawValue.find('.') != std::string::npos) {
+                c.Operand = prop->AsFloat();
+            } else {
+                c.Operand = prop->AsInt();
+            }
+        }
+        return c;
+    }
+
     bool AnimationAssetCodec::EncodeAnimatorController(const AnimatorControllerDefinition& def, AssetDocument& outDoc) {
         if (!def.Validate()) return false;
         outDoc.Kind = AssetKind::AnimatorController;
@@ -564,6 +612,7 @@ namespace Axle {
         root->SetString("skeletonRef", def.SkeletonRef);
         root->SetString("signature", def.CompatibilitySignature);
         root->SetString("entryStateId", def.EntryStateId);
+        if (def.LayoutRevision != 1) root->SetUInt("layoutRevision", static_cast<uint32_t>(def.LayoutRevision));
 
         // Parameters
         for (const auto& p : def.Parameters) {
@@ -579,6 +628,7 @@ namespace Axle {
             } else if (p.Type == AnimatorParameterType::Bool && p.Default.index() == 2) {
                 pBlock->SetBool("default", std::get<bool>(p.Default));
             }
+            if (p.DampingSeconds > 0.0f) SetPreciseNumber(*pBlock, "dampingSeconds", p.DampingSeconds);
             root->Children.push_back(pBlock);
         }
 
@@ -597,7 +647,13 @@ namespace Axle {
             SetPreciseNumber(*sBlock, "graphPosition", s.GraphPosition);
             for (const auto& point : s.BlendPoints) {
                 auto block = std::make_shared<AssetBlock>(); block->Type = "BlendPoint";
-                SetPreciseNumber(*block, "value", point.Value); block->SetString("clip", point.ClipRef); sBlock->Children.push_back(block);
+                if (!point.Id.empty()) block->SetString("id", point.Id);
+                SetPreciseNumber(*block, "value", point.Value);
+                if (s.NodeType == AnimationNodeType::BlendSpace2D || point.Position != glm::vec2(0.0f)) {
+                    SetPreciseNumber(*block, "position", point.Position);
+                }
+                block->SetString("clip", point.ClipRef);
+                sBlock->Children.push_back(block);
             }
             root->Children.push_back(sBlock);
         }
@@ -607,31 +663,80 @@ namespace Axle {
             auto tBlock = std::make_shared<AssetBlock>();
             tBlock->Type = "Transition";
             tBlock->SetString("id", t.Id);
-            tBlock->SetString("fromState", t.FromState);
+            if (!t.FromState.empty()) tBlock->SetString("fromState", t.FromState);
             tBlock->SetString("toState", t.ToState);
             SetPreciseNumber(*tBlock, "crossfadeSeconds", t.CrossfadeSeconds);
             tBlock->SetBool("hasExitTime", t.HasExitTime);
             SetPreciseNumber(*tBlock, "exitPhase", t.ExitPhase);
             tBlock->SetInt("priority", t.Priority);
+            if (t.IsAnyState) tBlock->SetBool("isAnyState", true);
+            if (t.CanTransitionToSelf) tBlock->SetBool("canTransitionToSelf", true);
+            if (t.AllowInterruption) tBlock->SetBool("allowInterruption", true);
 
             for (const auto& c : t.AllConditions) {
-                auto cBlock = std::make_shared<AssetBlock>();
-                cBlock->Type = "Condition";
-                cBlock->SetString("parameter", c.Parameter);
-                cBlock->SetString("operator", OperatorToString(c.Operator));
-                if (c.Operand.index() == 0) {
-                    cBlock->SetString("operandType", "Float");
-                    SetPreciseNumber(*cBlock, "operand", std::get<float>(c.Operand));
-                } else if (c.Operand.index() == 1) {
-                    cBlock->SetString("operandType", "Int");
-                    cBlock->SetInt("operand", std::get<int32_t>(c.Operand));
-                } else if (c.Operand.index() == 2) {
-                    cBlock->SetString("operandType", "Bool");
-                    cBlock->SetBool("operand", std::get<bool>(c.Operand));
+                tBlock->Children.push_back(EncodeConditionBlock(c));
+            }
+            for (const auto& group : t.ConditionGroups) {
+                auto gBlock = std::make_shared<AssetBlock>();
+                gBlock->Type = "ConditionGroup";
+                for (const auto& c : group.Conditions) {
+                    gBlock->Children.push_back(EncodeConditionBlock(c));
                 }
-                tBlock->Children.push_back(cBlock);
+                tBlock->Children.push_back(gBlock);
             }
             root->Children.push_back(tBlock);
+        }
+
+        // AvatarMasks
+        for (const auto& m : def.Masks) {
+            auto mBlock = std::make_shared<AssetBlock>();
+            mBlock->Type = "AvatarMask";
+            mBlock->SetString("id", m.Id);
+            mBlock->SetString("name", m.Name);
+            mBlock->SetBool("defaultIncluded", m.DefaultIncluded);
+            for (const auto& bw : m.BoneWeights) {
+                auto bBlock = std::make_shared<AssetBlock>();
+                bBlock->Type = "MaskBone";
+                bBlock->SetString("bone", bw.BoneName);
+                SetPreciseNumber(*bBlock, "weight", bw.Weight);
+                mBlock->Children.push_back(bBlock);
+            }
+            root->Children.push_back(mBlock);
+        }
+
+        // Layers
+        for (const auto& l : def.Layers) {
+            auto lBlock = std::make_shared<AssetBlock>();
+            lBlock->Type = "Layer";
+            lBlock->SetString("id", l.Id);
+            lBlock->SetString("name", l.Name);
+            lBlock->SetString("mode", LayerModeToString(l.Mode));
+            SetPreciseNumber(*lBlock, "defaultWeight", l.DefaultWeight);
+            if (!l.WeightParameter.empty()) lBlock->SetString("weightParameter", l.WeightParameter);
+            if (!l.MaskId.empty()) lBlock->SetString("maskId", l.MaskId);
+            if (!l.ClipRef.empty()) lBlock->SetString("clipRef", l.ClipRef);
+            if (!l.ReferencePoseClipRef.empty()) lBlock->SetString("referencePoseClipRef", l.ReferencePoseClipRef);
+            SetPreciseNumber(*lBlock, "speedMultiplier", l.SpeedMultiplier);
+            lBlock->SetBool("loop", l.Loop);
+            if (l.EmitGameplayEvents) lBlock->SetBool("emitGameplayEvents", true);
+            root->Children.push_back(lBlock);
+        }
+
+        // One-shot Actions
+        for (const auto& a : def.Actions) {
+            auto aBlock = std::make_shared<AssetBlock>();
+            aBlock->Type = "Action";
+            aBlock->SetString("id", a.Id);
+            aBlock->SetString("name", a.Name);
+            aBlock->SetString("clipRef", a.ClipRef);
+            if (!a.LayerId.empty()) aBlock->SetString("layerId", a.LayerId);
+            if (!a.MaskId.empty()) aBlock->SetString("maskId", a.MaskId);
+            aBlock->SetInt("priority", a.Priority);
+            SetPreciseNumber(*aBlock, "fadeInSeconds", a.FadeInSeconds);
+            SetPreciseNumber(*aBlock, "fadeOutSeconds", a.FadeOutSeconds);
+            SetPreciseNumber(*aBlock, "speedMultiplier", a.SpeedMultiplier);
+            aBlock->SetBool("emitGameplayEvents", a.EmitGameplayEvents);
+            root->Children.push_back(aBlock);
         }
 
         if (def.SkeletonFallback) {
@@ -661,10 +766,14 @@ namespace Axle {
         candidate.SkeletonRef = doc.Root->GetString("skeletonRef");
         candidate.CompatibilitySignature = doc.Root->GetString("signature");
         candidate.EntryStateId = doc.Root->GetString("entryStateId");
+        candidate.LayoutRevision = doc.Root->GetUInt("layoutRevision", 1);
 
         candidate.Parameters.clear();
         candidate.States.clear();
         candidate.Transitions.clear();
+        candidate.Masks.clear();
+        candidate.Layers.clear();
+        candidate.Actions.clear();
 
         for (const auto& child : doc.Root->Children) {
             if (child->Type == "Parameter") {
@@ -681,6 +790,7 @@ namespace Axle {
                 } else {
                     p.Default = false;
                 }
+                p.DampingSeconds = child->GetFloat("dampingSeconds", 0.0f);
                 candidate.Parameters.push_back(p);
             } else if (child->Type == "State") {
                 StateDefinition s;
@@ -693,8 +803,16 @@ namespace Axle {
                 s.BlendParameterX = child->GetString("blendParameterX");
                 s.BlendParameterY = child->GetString("blendParameterY");
                 s.GraphPosition = child->GetVec2("graphPosition", glm::vec2(0.0f));
-                for (const auto& point : child->Children) if (point->Type == "BlendPoint")
-                    s.BlendPoints.push_back({point->GetFloat("value"), point->GetString("clip")});
+                for (const auto& point : child->Children) {
+                    if (point->Type == "BlendPoint") {
+                        BlendClipDefinition bp;
+                        bp.Value = point->GetFloat("value", 0.0f);
+                        bp.ClipRef = point->GetString("clip");
+                        bp.Id = point->GetString("id");
+                        bp.Position = point->GetVec2("position", glm::vec2(bp.Value, 0.0f));
+                        s.BlendPoints.push_back(std::move(bp));
+                    }
+                }
                 candidate.States.push_back(s);
             } else if (child->Type == "Skeleton") {
                 AssetDocument nested; nested.Kind = AssetKind::Skeleton; nested.Root = child;
@@ -714,28 +832,62 @@ namespace Axle {
                 t.HasExitTime = child->GetBool("hasExitTime", false);
                 t.ExitPhase = child->GetFloat("exitPhase", 1.0f);
                 t.Priority = child->GetInt("priority", 0);
+                t.IsAnyState = child->GetBool("isAnyState", false);
+                t.CanTransitionToSelf = child->GetBool("canTransitionToSelf", false);
+                t.AllowInterruption = child->GetBool("allowInterruption", false);
 
                 for (const auto& cChild : child->Children) {
                     if (cChild->Type == "Condition") {
-                        ConditionDefinition c;
-                        c.Parameter = cChild->GetString("parameter");
-                        c.Operator = StringToOperator(cChild->GetString("operator"));
-                        // Identify operand type from parameter if possible, or probe property
-                        if (cChild->HasProperty("operand")) {
-                            const auto* prop = cChild->GetProperty("operand");
-                            // If raw value is true/false
-                            if (cChild->GetString("operandType") == "Bool" || prop->RawValue == "true" || prop->RawValue == "false") {
-                                c.Operand = prop->AsBool();
-                            } else if (cChild->GetString("operandType") == "Float" || prop->RawValue.find('.') != std::string::npos) {
-                                c.Operand = prop->AsFloat();
-                            } else {
-                                c.Operand = prop->AsInt();
+                        t.AllConditions.push_back(DecodeConditionBlock(cChild));
+                    } else if (cChild->Type == "ConditionGroup") {
+                        ConditionGroupDefinition g;
+                        for (const auto& gc : cChild->Children) {
+                            if (gc->Type == "Condition") {
+                                g.Conditions.push_back(DecodeConditionBlock(gc));
                             }
                         }
-                        t.AllConditions.push_back(c);
+                        t.ConditionGroups.push_back(std::move(g));
                     }
                 }
                 candidate.Transitions.push_back(t);
+            } else if (child->Type == "AvatarMask") {
+                AvatarMaskDefinition m;
+                m.Id = child->GetString("id");
+                m.Name = child->GetString("name");
+                m.DefaultIncluded = child->GetBool("defaultIncluded", false);
+                for (const auto& bChild : child->Children) {
+                    if (bChild->Type == "MaskBone") {
+                        m.BoneWeights.push_back({ bChild->GetString("bone"), bChild->GetFloat("weight", 1.0f) });
+                    }
+                }
+                candidate.Masks.push_back(std::move(m));
+            } else if (child->Type == "Layer") {
+                AnimationLayerDefinition l;
+                l.Id = child->GetString("id");
+                l.Name = child->GetString("name");
+                l.Mode = StringToLayerMode(child->GetString("mode", "Override"));
+                l.DefaultWeight = child->GetFloat("defaultWeight", 1.0f);
+                l.WeightParameter = child->GetString("weightParameter");
+                l.MaskId = child->GetString("maskId");
+                l.ClipRef = child->GetString("clipRef");
+                l.ReferencePoseClipRef = child->GetString("referencePoseClipRef");
+                l.SpeedMultiplier = child->GetFloat("speedMultiplier", 1.0f);
+                l.Loop = child->GetBool("loop", true);
+                l.EmitGameplayEvents = child->GetBool("emitGameplayEvents", false);
+                candidate.Layers.push_back(std::move(l));
+            } else if (child->Type == "Action") {
+                OneShotActionDefinition a;
+                a.Id = child->GetString("id");
+                a.Name = child->GetString("name");
+                a.ClipRef = child->GetString("clipRef");
+                a.LayerId = child->GetString("layerId");
+                a.MaskId = child->GetString("maskId");
+                a.Priority = child->GetInt("priority", 0);
+                a.FadeInSeconds = child->GetFloat("fadeInSeconds", 0.1f);
+                a.FadeOutSeconds = child->GetFloat("fadeOutSeconds", 0.15f);
+                a.SpeedMultiplier = child->GetFloat("speedMultiplier", 1.0f);
+                a.EmitGameplayEvents = child->GetBool("emitGameplayEvents", true);
+                candidate.Actions.push_back(std::move(a));
             }
         }
 

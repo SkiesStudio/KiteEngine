@@ -58,6 +58,16 @@ namespace Axle {
             } else {
                 outPose.InitFromSkeletonBindPose(skeleton);
             }
+        } else if (Type == AnimationNodeType::BlendSpace2D) {
+            Sample2D(time, glm::vec2(blendParam, 0.0f), skeleton, outPose);
+        }
+    }
+
+    void AnimationState::Sample2D(float time, glm::vec2 blendParams, const Skeleton& skeleton, AnimationPose& outPose) const {
+        if (Blend2D) {
+            Blend2D->SamplePose(blendParams, time, false, skeleton, outPose, Loop);
+        } else {
+            outPose.InitFromSkeletonBindPose(skeleton);
         }
     }
 
@@ -66,8 +76,14 @@ namespace Axle {
             return Clip ? Clip->GetDuration() : 1.0f;
         } else if (Type == AnimationNodeType::BlendSpace1D) {
             return BlendSpace ? BlendSpace->GetBlendedDuration(blendParam) : 1.0f;
+        } else if (Type == AnimationNodeType::BlendSpace2D) {
+            return Blend2D ? Blend2D->GetBlendedDuration(glm::vec2(blendParam, 0.0f)) : 1.0f;
         }
         return 1.0f;
+    }
+
+    float AnimationState::GetDuration2D(glm::vec2 blendParams) const {
+        return Blend2D ? Blend2D->GetBlendedDuration(blendParams) : GetDuration(blendParams.x);
     }
 
     void AnimationStateMachine::AddState(const AnimationState& state) {
@@ -104,6 +120,10 @@ namespace Axle {
     }
 
     void AnimationStateMachine::SetCurrentState(const std::string& stateName, float transitionDuration) {
+        if (m_Program) {
+            m_InstanceState.SetCurrentState(stateName, transitionDuration);
+            return;
+        }
         if (!std::isfinite(transitionDuration) || transitionDuration < 0) return;
         if (m_States.find(stateName) == m_States.end()) return;
 
@@ -123,6 +143,7 @@ namespace Axle {
     }
 
     float AnimationStateMachine::GetTransitionProgress() const {
+        if (m_Program) return m_InstanceState.GetTransitionProgress();
         if (!m_IsTransitioning || m_TransitionDuration <= 0.0f) return 1.0f;
         return std::clamp(m_TransitionElapsed / m_TransitionDuration, 0.0f, 1.0f);
     }
@@ -135,49 +156,90 @@ namespace Axle {
 
     void AnimationStateMachine::SetFloat(const std::string& key, float value) {
         if (key.empty() || !ValidateParameterType(key, AnimatorParameterType::Float) || !std::isfinite(value)) return;
-        m_FloatParams[ResolveParamId(key)] = value;
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            m_InstanceState.SetFloat(resolved, value);
+            return;
+        }
+        m_FloatParams[resolved] = value;
     }
 
     float AnimationStateMachine::GetFloat(const std::string& key, float fallback) const {
         if (!ValidateParameterType(key, AnimatorParameterType::Float)) return fallback;
-        const auto it = m_FloatParams.find(ResolveParamId(key));
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            return m_InstanceState.GetFloat(resolved, fallback);
+        }
+        const auto it = m_FloatParams.find(resolved);
         return it == m_FloatParams.end() ? fallback : it->second;
     }
 
     void AnimationStateMachine::SetInt(const std::string& key, int32_t value) {
         if (key.empty() || !ValidateParameterType(key, AnimatorParameterType::Int)) return;
-        m_IntParams[ResolveParamId(key)] = value;
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            m_InstanceState.SetInt(resolved, value);
+            return;
+        }
+        m_IntParams[resolved] = value;
     }
 
     int32_t AnimationStateMachine::GetInt(const std::string& key, int32_t fallback) const {
         if (!ValidateParameterType(key, AnimatorParameterType::Int)) return fallback;
-        const auto it = m_IntParams.find(ResolveParamId(key));
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            return m_InstanceState.GetInt(resolved, fallback);
+        }
+        const auto it = m_IntParams.find(resolved);
         return it == m_IntParams.end() ? fallback : it->second;
     }
 
     void AnimationStateMachine::SetBool(const std::string& key, bool value) {
         if (key.empty() || !ValidateParameterType(key, AnimatorParameterType::Bool)) return;
-        m_BoolParams[ResolveParamId(key)] = value;
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            m_InstanceState.SetBool(resolved, value);
+            return;
+        }
+        m_BoolParams[resolved] = value;
     }
 
     bool AnimationStateMachine::GetBool(const std::string& key, bool fallback) const {
         if (!ValidateParameterType(key, AnimatorParameterType::Bool)) return fallback;
-        const auto it = m_BoolParams.find(ResolveParamId(key));
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            return m_InstanceState.GetBool(resolved, fallback);
+        }
+        const auto it = m_BoolParams.find(resolved);
         return it == m_BoolParams.end() ? fallback : it->second;
     }
 
     void AnimationStateMachine::SetTrigger(const std::string& key) {
-        if (!key.empty() && ValidateParameterType(key, AnimatorParameterType::Trigger))
-            m_TriggerParams[ResolveParamId(key)] = true;
+        if (key.empty() || !ValidateParameterType(key, AnimatorParameterType::Trigger)) return;
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            m_InstanceState.SetTrigger(resolved);
+            return;
+        }
+        m_TriggerParams[resolved] = true;
     }
     bool AnimationStateMachine::PeekTrigger(const std::string& key) const {
         if (!ValidateParameterType(key, AnimatorParameterType::Trigger)) return false;
-        const auto it = m_TriggerParams.find(ResolveParamId(key));
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            return m_InstanceState.PeekTrigger(resolved);
+        }
+        const auto it = m_TriggerParams.find(resolved);
         return it != m_TriggerParams.end() && it->second;
     }
     bool AnimationStateMachine::CheckAndConsumeTrigger(const std::string& key) {
+        if (!ValidateParameterType(key, AnimatorParameterType::Trigger)) return false;
+        const auto resolved = ResolveParamId(key);
+        if (m_Program && m_Program->FindParameterIndex(resolved) >= 0) {
+            return m_InstanceState.CheckAndConsumeTrigger(resolved);
+        }
         if (!PeekTrigger(key)) return false;
-        m_TriggerParams[ResolveParamId(key)] = false;
+        m_TriggerParams[resolved] = false;
         return true;
     }
 
@@ -299,6 +361,14 @@ namespace Axle {
     }
 
     void AnimationStateMachine::Reset() {
+        if (m_Program) {
+            m_InstanceState.Reset(true);
+            if (!m_InitialStateName.empty() && m_InstanceState.GetCurrentStateName() != m_InitialStateName) {
+                m_InstanceState.SetCurrentState(m_InitialStateName, 0.0f);
+            }
+            m_InstanceState.EvaluateCurrentPose();
+            return;
+        }
         m_CurrentStateName = m_InitialStateName;
         m_CurrentStateTime = 0.0f;
         m_IsTransitioning = false;
@@ -306,6 +376,71 @@ namespace Axle {
         m_TransitionElapsed = 0.0f;
         m_TargetStateTime = 0.0f;
         m_TriggerParams.clear();
+    }
+
+    void AnimationStateMachine::BindCompiledProgram(std::shared_ptr<const CompiledControllerProgram> program) {
+        m_Program = std::move(program);
+        if (m_Program) {
+            m_ResourceRig = m_Program->Rig;
+            m_SourceDefinition = m_Program->SourceDefinition;
+            m_InstanceState.Initialize(m_Program);
+        }
+    }
+
+    ActionCommandResult AnimationStateMachine::TriggerAction(const std::string& nameOrId) {
+        if (m_Program) return m_InstanceState.TriggerAction(nameOrId);
+        return { ActionCommandStatus::RejectedInvalidState, 0, 0, -1, "Controller is not compiled" };
+    }
+
+    ActionCommandResult AnimationStateMachine::CancelAction(uint64_t handle) {
+        if (m_Program) return m_InstanceState.CancelAction(handle);
+        return { ActionCommandStatus::RejectedInvalidState, 0, 0, -1, "Controller is not compiled" };
+    }
+
+    bool AnimationStateMachine::IsActionActive(uint64_t handle) const {
+        return m_Program ? m_InstanceState.IsActionActive(handle) : false;
+    }
+
+    bool AnimationStateMachine::SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const {
+        if (m_Program) return m_InstanceState.SampleStateAtTime(stateName, timeSeconds, outPose);
+        const auto* state = FindState(stateName);
+        if (!state || !m_ResourceRig) return false;
+        state->Sample(timeSeconds, GetFloat(state->BlendParameterName, 0.0f), *m_ResourceRig, outPose);
+        return true;
+    }
+
+    const std::vector<AnimationEventOccurrence>& AnimationStateMachine::GetCommittedEvents() const {
+        static const std::vector<AnimationEventOccurrence> s_Empty;
+        return m_Program ? m_InstanceState.GetCommittedEvents() : s_Empty;
+    }
+
+    void AnimationStateMachine::ClearCommittedEvents() {
+        if (m_Program) m_InstanceState.ClearCommittedEvents();
+    }
+
+    bool AnimationStateMachine::DidEventsOverflow() const {
+        return m_Program ? m_InstanceState.DidEventsOverflow() : false;
+    }
+
+    RootMotionDelta AnimationStateMachine::ConsumeRootMotionDelta() {
+        return m_Program ? m_InstanceState.ConsumeRootMotionDelta() : RootMotionDelta{};
+    }
+
+    const RootMotionDelta& AnimationStateMachine::GetLastRootMotionDelta() const {
+        static const RootMotionDelta s_Empty;
+        return m_Program ? m_InstanceState.GetLastRootMotionDelta() : s_Empty;
+    }
+
+    const AnimationPose& AnimationStateMachine::GetCurrentPose() const {
+        return m_Program ? m_InstanceState.GetCurrentPose() : m_CurrentPose;
+    }
+
+    const std::vector<glm::mat4>& AnimationStateMachine::GetGlobalMatrices() const {
+        return m_Program ? m_InstanceState.GetGlobalMatrices() : m_GlobalMatrices;
+    }
+
+    const std::vector<glm::mat4>& AnimationStateMachine::GetSkinningMatrices() const {
+        return m_Program ? m_InstanceState.GetSkinningMatrices() : m_SkinningMatrices;
     }
 
     std::shared_ptr<AnimationStateMachine> AnimationStateMachine::Clone(std::string* diagnostic) const {
@@ -318,6 +453,20 @@ namespace Axle {
         clone->m_DefinitionId = m_DefinitionId;
         clone->m_SourceDefinition = m_SourceDefinition;
         clone->m_InitialStateName = m_InitialStateName;
+        clone->m_DeclaredParameters = m_DeclaredParameters;
+        clone->m_NameToIdMap = m_NameToIdMap;
+
+        if (m_Program) {
+            // Production compiled path: share immutable CompiledControllerProgram, Skeleton, and Clips (zero deep copy).
+            clone->m_Program = m_Program;
+            clone->m_ResourceRig = m_Program->Rig;
+            clone->m_States = m_States;
+            clone->m_Transitions = m_Transitions;
+            clone->m_InstanceState = m_InstanceState.CloneLightweight();
+            return clone;
+        }
+
+        // Manual uncompiled legacy path: isolate mutable runtime clip objects for legacy API callers.
         clone->m_States = m_States;
         clone->m_Transitions = m_Transitions;
         std::unordered_map<const AnimationClip*, std::shared_ptr<AnimationClip>> clips;
@@ -336,9 +485,6 @@ namespace Axle {
             }
         }
 
-        clone->m_DeclaredParameters = m_DeclaredParameters;
-        clone->m_NameToIdMap = m_NameToIdMap;
-
         // Snapshot clocks and persistent values; pending triggers never cross instance boundaries.
         clone->m_FloatParams = m_FloatParams;
         clone->m_IntParams = m_IntParams;
@@ -354,7 +500,7 @@ namespace Axle {
         clone->m_TransitionElapsed = m_TransitionElapsed;
 
         const auto* sourceRig = m_ResourceRig ? m_ResourceRig.get() : m_CurrentPose.GetSkeletonBinding();
-        clone->m_ResourceRig = sourceRig ? std::make_shared<Skeleton>(*sourceRig) : nullptr;
+        clone->m_ResourceRig = sourceRig ? std::make_shared<const Skeleton>(*sourceRig) : nullptr;
         clone->m_CurrentPose = m_CurrentPose;
         if (clone->m_ResourceRig) clone->m_CurrentPose.BindSkeleton(*clone->m_ResourceRig);
         clone->m_GlobalMatrices = m_GlobalMatrices;
@@ -452,6 +598,10 @@ namespace Axle {
     }
 
     void AnimationStateMachine::Update(float dt, const Skeleton& skeleton) {
+        if (m_Program) {
+            m_InstanceState.StepFixed(dt);
+            return;
+        }
         if (m_CurrentStateName.empty() || m_States.empty()) {
             m_CurrentPose.InitFromSkeletonBindPose(skeleton);
             m_CurrentPose.ComputeGlobalMatrices(skeleton, m_GlobalMatrices);

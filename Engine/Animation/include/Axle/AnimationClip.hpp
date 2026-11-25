@@ -116,6 +116,15 @@ namespace Axle {
         // Wrap or clamp time to clip duration
         float WrapTime(float time, bool loop = true) const;
 
+        // Build fast direct boneIndex -> channelIndex lookup table for a target skeleton.
+        void BuildBoneChannelMap(const Skeleton& skeleton, std::vector<int>& outBoneToChannel) const;
+
+        // Sample local bone poses using pre-validated rig binding (zero steady-state heap allocation).
+        bool SamplePosePrebound(float time, const Skeleton& skeleton,
+                                const std::vector<int>& boneToChannel,
+                                const std::vector<BoneTransform>& bindPose,
+                                AnimationPose& outPose, bool loop = true) const;
+
         // Sample local bone poses at time t for a given skeleton (into raw matrices or AnimationPose)
         bool SamplePose(float time, const Skeleton& skeleton, std::vector<glm::mat4>& outLocalTransforms, bool loop = true) const;
         bool SamplePose(float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop = true) const;

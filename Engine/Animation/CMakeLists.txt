@@ -3,6 +3,8 @@ add_library(AxleAnimation STATIC
     src/AnimationClip.cpp
     src/AnimationPose.cpp
     src/BlendSpace1D.cpp
+    src/BlendSpace2D.cpp
+    src/CompiledControllerProgram.cpp
     src/AnimationStateMachine.cpp
     src/Animator.cpp
     src/SkeletalMesh.cpp
