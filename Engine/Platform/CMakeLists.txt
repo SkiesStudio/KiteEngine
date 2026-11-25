@@ -3,6 +3,7 @@ add_library(AxlePlatform STATIC
     src/LayerStack.cpp
     src/Window.cpp
     src/Input.cpp
+    src/InputActionMap.cpp
     src/FontRasterizer.cpp
     src/PlatformUtils.cpp
 )

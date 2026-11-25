@@ -1,6 +1,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/Input.hpp>
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/SceneAudioBridge.hpp>
@@ -147,6 +148,7 @@ namespace Axle {
         SceneCharacterBridge::OnRuntimeStop(*this);
         m_RuntimePhysicsScene = nullptr;
         m_RuntimeControl = {};
+        m_EventBus.Clear();
         m_ExtractionMaterialCache.reset();
 
         ClearData();
@@ -227,6 +229,7 @@ namespace Axle {
         }
 
         newScene->m_UIDataContext.CopyValuesOnly(other->m_UIDataContext);
+        newScene->PropagateEntityState();
         newScene->UpdateWorldTransforms();
         return newScene;
     }
@@ -312,6 +315,16 @@ namespace Axle {
         if (physicsScene) {
             for (auto entity : m_Registry.view<RigidBody3D>()) ScenePhysicsBridge::CreateBodyForEntity(*this, entity, physicsScene);
         }
+        // Auto-possess valid pawns configured on PlayerControllerComponent
+        for (auto entityID : m_Registry.view<PlayerControllerComponent>()) {
+            auto& pcc = m_Registry.get<PlayerControllerComponent>(entityID);
+            if (pcc.AutoPossessOnStart && static_cast<u64>(pcc.PossessedPawnUUID) != 0) {
+                Entity pawn = GetEntityByUUID(pcc.PossessedPawnUUID);
+                if (pawn) {
+                    PossessPawn(Entity{ entityID, this }, pawn);
+                }
+            }
+        }
         SceneScriptBridge::OnRuntimeStart(*this);
         SceneCharacterBridge::OnRuntimeStart(*this, physicsScene);
         SceneAudioBridge::OnRuntimeStart(*this);
@@ -326,6 +339,7 @@ namespace Axle {
         if (!CanMutate() || m_SimulationFaulted) return;
         RecordPhase(SimulationPhase::FrameScripts);
         SceneScriptBridge::OnUpdate(*this, dt);
+        m_EventBus.Drain(4);
         RunExtensionPhase(ExtensionPhase::Frame, dt.GetSeconds());
     }
 
@@ -335,6 +349,7 @@ namespace Axle {
         RecordPhase(SimulationPhase::FixedControls);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         GetCommandBuffer().Execute(*this);
+        UpdatePlayerControllers();
         SceneScriptBridge::OnFixedUpdate(*this, fixedDt);
         SceneCharacterBridge::OnFixedUpdate(*this, fixedDt, ps);
         RunExtensionPhase(ExtensionPhase::FixedControls, fixedDt.GetSeconds());
@@ -356,6 +371,8 @@ namespace Axle {
         ScenePhysicsBridge::SynchronizeTransforms(*this, ps);
         UpdateWorldTransformsParallel(64);
         SceneCharacterBridge::OnPostStepSync(*this, ps);
+        ScenePhysicsBridge::DispatchContactEvents(*this, ps);
+        m_EventBus.Drain(4);
         RunExtensionPhase(ExtensionPhase::PostPhysics, m_ExtensionFixedDelta);
         GetCommandBuffer().Execute(*this);
     }
@@ -374,6 +391,7 @@ namespace Axle {
         RecordPhase(SimulationPhase::LatePresentation);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         SceneScriptBridge::OnLateUpdate(*this, dt);
+        m_EventBus.Drain(4);
         if (!RunExtensionPhase(ExtensionPhase::Late, dt.GetSeconds())) return;
         UpdateWorldTransformsParallel(64);
         SceneAudioBridge::OnUpdate(*this, dt, ps);
@@ -421,7 +439,84 @@ namespace Axle {
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);
+        m_EventBus.Clear();
         m_RuntimePhysicsScene = nullptr;
+    }
+
+    void Scene::PossessPawn(Entity controller, Entity pawn) {
+        if (!CanMutate() || !controller || controller.GetSceneData() != this) return;
+        auto& pcc = controller.HasComponent<PlayerControllerComponent>()
+            ? controller.GetComponent<PlayerControllerComponent>()
+            : controller.AddComponent<PlayerControllerComponent>();
+        if (static_cast<u64>(pcc.PossessedPawnUUID) != 0 && pawn && pcc.PossessedPawnUUID != pawn.GetUUID()) {
+            UnpossessPawn(controller);
+        }
+        if (!pawn || pawn.GetSceneData() != this) {
+            pcc.PossessedPawnUUID = UUID(0);
+            return;
+        }
+        pcc.PossessedPawnUUID = pawn.GetUUID();
+        if (!pawn.HasComponent<PawnControlInputComponent>()) {
+            pawn.AddComponent<PawnControlInputComponent>();
+        } else {
+            pawn.GetComponent<PawnControlInputComponent>().ResetTransient();
+        }
+    }
+
+    void Scene::UnpossessPawn(Entity controller) {
+        if (!CanMutate() || !controller || controller.GetSceneData() != this) return;
+        if (!controller.HasComponent<PlayerControllerComponent>()) return;
+        auto& pcc = controller.GetComponent<PlayerControllerComponent>();
+        if (static_cast<u64>(pcc.PossessedPawnUUID) != 0) {
+            Entity pawn = GetEntityByUUID(pcc.PossessedPawnUUID);
+            if (pawn && pawn.HasComponent<PawnControlInputComponent>()) {
+                pawn.GetComponent<PawnControlInputComponent>().ResetTransient();
+            }
+        }
+        pcc.PossessedPawnUUID = UUID(0);
+    }
+
+    Entity Scene::GetPossessedPawn(Entity controller) const {
+        if (!controller || controller.GetSceneData() != this || !controller.HasComponent<PlayerControllerComponent>()) {
+            return {};
+        }
+        const auto& pcc = controller.GetComponent<PlayerControllerComponent>();
+        if (static_cast<u64>(pcc.PossessedPawnUUID) == 0) return {};
+        return const_cast<Scene*>(this)->GetEntityByUUID(pcc.PossessedPawnUUID);
+    }
+
+    void Scene::UpdatePlayerControllers() {
+        auto view = m_Registry.view<PlayerControllerComponent>();
+        for (auto entityID : view) {
+            if (!IsEntityActive(m_Registry, entityID, m_RuntimeActive)) continue;
+            auto& pcc = view.get<PlayerControllerComponent>(entityID);
+            if (!pcc.ConsumeInput || static_cast<u64>(pcc.PossessedPawnUUID) == 0) continue;
+
+            Entity pawn = GetEntityByUUID(pcc.PossessedPawnUUID);
+            if (!pawn || !IsEntityActive(m_Registry, static_cast<entt::entity>(pawn), m_RuntimeActive)) continue;
+
+            const auto [moveX, moveY] = Input::GetAxis2D("Move", pcc.PlayerIndex);
+            const auto [lookX, lookY] = Input::GetAxis2D("Look", pcc.PlayerIndex);
+            pcc.ControlEulerDeg.y += lookX * pcc.LookSensitivity;
+            pcc.ControlEulerDeg.x = std::clamp(pcc.ControlEulerDeg.x - lookY * pcc.LookSensitivity,
+                                               pcc.MinPitchDeg, pcc.MaxPitchDeg);
+
+            auto& pawnInput = pawn.HasComponent<PawnControlInputComponent>()
+                ? pawn.GetComponent<PawnControlInputComponent>()
+                : pawn.AddComponent<PawnControlInputComponent>();
+            pawnInput.MoveAxis = glm::vec2(moveX, moveY);
+            pawnInput.LookDelta = glm::vec2(lookX, lookY);
+            pawnInput.ControlEulerDeg = pcc.ControlEulerDeg;
+            pawnInput.SprintHeld = Input::IsActionPressed("Sprint", pcc.PlayerIndex);
+            if (Input::IsActionJustPressed("Jump", pcc.PlayerIndex)) {
+                pawnInput.JumpRequested = true;
+            }
+            pawnInput.ActionMask = 0;
+            if (pawnInput.JumpRequested) pawnInput.ActionMask |= 1u << 0;
+            if (pawnInput.SprintHeld) pawnInput.ActionMask |= 1u << 1;
+            if (Input::IsActionPressed("Fire", pcc.PlayerIndex)) pawnInput.ActionMask |= 1u << 2;
+            if (Input::IsActionJustPressed("Interact", pcc.PlayerIndex)) pawnInput.ActionMask |= 1u << 3;
+        }
     }
 
     void Scene::OnPreScriptReload() {

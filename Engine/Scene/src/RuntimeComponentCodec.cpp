@@ -31,7 +31,6 @@ namespace Axle {
         RegisterSimpleCodec<DDGIProbeGridComponent>(m_Codecs, "DDGIProbeGridComponent");
         RegisterSimpleCodec<CameraComponent>(m_Codecs, "CameraComponent");
         RegisterSimpleCodec<SkyboxComponent>(m_Codecs, "SkyboxComponent");
-        RegisterSimpleCodec<AssemblyComponent>(m_Codecs, "AssemblyComponent");
 
         // Physics
         RegisterSimpleCodec<CollisionShape3D>(m_Codecs, "CollisionShape3D");

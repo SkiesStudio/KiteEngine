@@ -39,6 +39,7 @@ namespace Axle {
         m_PhysicsSystem.Init(settings.MaxBodies, settings.NumBodyMutexes, settings.MaxBodyPairs,
                              settings.MaxContactConstraints, m_BPLayerInterface, m_ObjectVsBPFilter,
                              m_ObjectLayerFilter);
+        m_PhysicsSystem.SetContactListener(&m_ContactCollector);
 
         SetGravity(settings.Gravity);
 
@@ -51,6 +52,8 @@ namespace Axle {
             AXLE_CORE_ERROR("PhysicsScene destruction requires an owner-thread boundary");
             std::terminate();
         }
+        m_PhysicsSystem.SetContactListener(nullptr);
+        m_ContactCollector.Clear();
         if (m_JobSystem) {
             m_JobSystem->Shutdown();
         }
@@ -123,6 +126,7 @@ namespace Axle {
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
         bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -174,6 +178,7 @@ namespace Axle {
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
         bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -225,6 +230,7 @@ namespace Axle {
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
         bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -277,6 +283,7 @@ namespace Axle {
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
         bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -332,6 +339,7 @@ namespace Axle {
         bodySettings.mFriction = props.Friction;
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
 
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         BodyID bodyID;
@@ -361,6 +369,7 @@ namespace Axle {
     void PhysicsScene::DestroyBody(BodyID bodyID) {
         if (bodyID.IsInvalid())
             return;
+        m_ContactCollector.NotifyBodyRemoved(bodyID);
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         if (bi.IsAdded(bodyID)) {
             bi.RemoveBody(bodyID);
@@ -376,8 +385,13 @@ namespace Axle {
         if (inSimulation && !isAdded) {
             bi.AddBody(bodyID, activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
         } else if (!inSimulation && isAdded) {
+            m_ContactCollector.NotifyBodyRemoved(bodyID);
             bi.RemoveBody(bodyID);
         }
+    }
+
+    void PhysicsScene::DrainContactEvents(std::vector<PhysicsContactEvent> &outEvents) {
+        m_ContactCollector.DrainAndReconcile(m_PhysicsSystem, outEvents);
     }
 
     void PhysicsScene::SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic) {

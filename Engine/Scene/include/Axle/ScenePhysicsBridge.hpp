@@ -28,6 +28,9 @@ namespace Axle {
         // Synchronize entity active state and collision layer with Jolt PhysicsScene
         static void SyncEntityState(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
         static void SyncEntityLayer(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene, u8 newLayer);
+
+        // Drain queued contact/trigger events from PhysicsScene and dispatch deterministically
+        static void DispatchContactEvents(SceneData& scene, PhysicsScene* physicsScene);
     };
 
 }

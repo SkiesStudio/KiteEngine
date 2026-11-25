@@ -61,12 +61,16 @@ namespace Axle {
             auto* runtimeScene = scene.GetRuntimeScene();
             if (!runtimeScene) return;
             auto& uiCtx = runtimeScene->GetUIDataContext();
+            auto& bus = runtimeScene->GetEventBus();
             if (static_cast<u64>(slotID) != 0) {
                 uiCtx.UnregisterActionsByOwner(slotID);
+                bus.UnsubscribeByOwner(slotID);
             }
             auto& registry = scene.GetRegistry();
             if (registry.valid(entityID) && registry.all_of<IDComponent>(entityID)) {
-                uiCtx.UnregisterActionsByOwner(registry.get<IDComponent>(entityID).ID);
+                const UUID entUUID = registry.get<IDComponent>(entityID).ID;
+                uiCtx.UnregisterActionsByOwner(entUUID);
+                bus.UnsubscribeByOwner(entUUID);
             }
         }
 
@@ -212,6 +216,7 @@ namespace Axle {
         }
         if (auto* runtimeScene = scene.GetRuntimeScene()) {
             runtimeScene->GetUIDataContext().ClearOwnedActions();
+            runtimeScene->GetEventBus().Clear();
         }
     }
 
@@ -241,9 +246,10 @@ namespace Axle {
             slot->InstantiateScript = nullptr;
             slot->DestroyScript = nullptr;
         }
-        // Strict pre-FreeLibrary barrier: drop every script-owned UI callback even for non-slot registrations.
+        // Strict pre-FreeLibrary barrier: drop every script-owned UI callback and event bus listener.
         if (auto* runtimeScene = scene.GetRuntimeScene()) {
             runtimeScene->GetUIDataContext().ClearOwnedActions();
+            runtimeScene->GetEventBus().Clear();
         }
     }
 

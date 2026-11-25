@@ -298,17 +298,17 @@ namespace Axle {
             ImGui::Spacing();
         }
 
-        // Assembly Component Indicator Banner
-        if (entity.HasComponent<AssemblyComponent>()) {
-            auto& ac = entity.GetComponent<AssemblyComponent>();
+        // Prefab Instance Identity Banner
+        if (entity.HasComponent<PrefabInstanceComponent>()) {
+            auto& pic = entity.GetComponent<PrefabInstanceComponent>();
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.2f, 1.0f));
-            ImGui::Text("[Assembly Prefab]");
+            ImGui::Text("[Prefab Instance]");
             ImGui::PopStyleColor();
             ImGui::SameLine();
-            ImGui::TextDisabled("(%s)", std::filesystem::path(ac.AssetPath).filename().string().c_str());
+            ImGui::TextDisabled("(%s)", std::filesystem::path(pic.SourceAssetPath).filename().string().c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton("Unpack")) {
-                entity.RemoveComponent<AssemblyComponent>();
+                entity.RemoveComponent<PrefabInstanceComponent>();
             }
             ImGui::Separator();
         }
@@ -2805,6 +2805,33 @@ namespace Axle {
             m_CustomComponentDrawer(entity);
         }
 
+        DrawComponent<PlayerControllerComponent>("Player Controller", entity, [&](PlayerControllerComponent& pcc) {
+            if (EditorWidgets::BeginPropertyGrid("PlayerControllerGrid", 0.35f)) {
+                EditorWidgets::PropertyRow("Auto Possess", "Possess target pawn when runtime starts");
+                ImGui::Checkbox("##AutoPossess", &pcc.AutoPossessOnStart);
+
+                EditorWidgets::PropertyRow("Consume Input", "Route InputActionMap into possessed pawn");
+                ImGui::Checkbox("##ConsumeInput", &pcc.ConsumeInput);
+
+                EditorWidgets::PropertyRow("Look Sensitivity", "Mouse look degrees per pixel");
+                ImGui::DragFloat("##LookSens", &pcc.LookSensitivity, 0.01f, 0.01f, 5.0f, "%.2f");
+
+                EditorWidgets::PropertyRow("Possessed Pawn", "Entity UUID of possessed pawn");
+                if (static_cast<u64>(pcc.PossessedPawnUUID) != 0 && m_Scene) {
+                    Entity pawn = m_Scene->GetEntityByUUID(pcc.PossessedPawnUUID);
+                    const std::string pawnName = pawn ? pawn.GetName() : "<Missing>";
+                    ImGui::Text("%s (%llu)", pawnName.c_str(), static_cast<unsigned long long>(static_cast<u64>(pcc.PossessedPawnUUID)));
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Clear##Pawn")) {
+                        m_Scene->UnpossessPawn(entity);
+                    }
+                } else {
+                    ImGui::TextDisabled("None");
+                }
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true);
+
         // --- UNITY STYLE ADD COMPONENT BUTTON ---
         ImGui::Spacing();
         ImGui::Separator();
@@ -3000,6 +3027,11 @@ namespace Axle {
                     stack.AddScript(registered.begin()->first);
                 }
             }
+        });
+        items.push_back({
+            "Scripts", "PlayerControllerComponent", "Routes InputActionMap into a possessed pawn entity",
+            entity.HasComponent<PlayerControllerComponent>(), true,
+            [&]() { entity.AddComponent<PlayerControllerComponent>(); }
         });
 
         const auto& registeredScripts = ScriptRegistry::GetScripts();

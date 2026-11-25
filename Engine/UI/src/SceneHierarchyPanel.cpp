@@ -1089,9 +1089,9 @@ namespace Axle {
                 }
                 AssemblySerializer::Serialize(outPath, entity, m_PhysicsScene);
             }
-            if (entity.HasComponent<AssemblyComponent>()) {
-                if (ImGui::MenuItem("Unpack Assembly")) {
-                    entity.RemoveComponent<AssemblyComponent>();
+            if (entity.HasComponent<PrefabInstanceComponent>()) {
+                if (ImGui::MenuItem("Unpack Prefab")) {
+                    entity.RemoveComponent<PrefabInstanceComponent>();
                 }
             }
             ImGui::Separator();

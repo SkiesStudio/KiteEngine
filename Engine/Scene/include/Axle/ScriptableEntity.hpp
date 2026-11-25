@@ -1,5 +1,6 @@
 #pragma once
 #include <Axle/Entity.hpp>
+#include <Axle/SceneEventBus.hpp>
 #include <Axle/Timestep.hpp>
 #include <Axle/UI/UIDataContext.hpp>
 #include <filesystem>
@@ -12,6 +13,13 @@ namespace Axle {
 
     class SceneCommandBuffer;
     class PhysicsScene;
+
+    struct CollisionInfo {
+        Entity OtherEntity;
+        glm::vec3 ContactPoint{ 0.0f };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        float Impulse = 0.0f;
+    };
 
     class ScriptableEntity {
     public:
@@ -68,6 +76,14 @@ namespace Axle {
         std::vector<Entity> FindEntitiesByGameplayTag(std::string_view tag, bool includeSubtags = false) const;
         std::vector<Entity> FindEntitiesInLayer(u8 layer) const;
 
+        // Owner-Scoped Gameplay Event Bus & Possession Helpers
+        u64 SubscribeEvent(std::string eventName, SceneEventBus::CallbackFn callback);
+        bool UnsubscribeEvent(u64 subscriptionId);
+        void PublishEvent(SceneEvent event);
+        void PossessPawn(Entity pawn);
+        void UnpossessPawn();
+        Entity GetPossessedPawn() const;
+
         // Gameplay SDK Helpers (deferred mutations, sibling scripts, prefab spawning)
         SceneCommandBuffer& GetCommandBuffer();
         PhysicsScene* GetPhysicsScene() const;
@@ -112,6 +128,12 @@ namespace Axle {
         virtual void OnUpdate(Timestep ts) {}
         virtual void OnFixedUpdate(Timestep ts) {}
         virtual void OnLateUpdate(Timestep ts) {}
+        virtual void OnCollisionEnter(const CollisionInfo& collision) { (void)collision; }
+        virtual void OnCollisionStay(const CollisionInfo& collision) { (void)collision; }
+        virtual void OnCollisionExit(const CollisionInfo& collision) { (void)collision; }
+        virtual void OnTriggerEnter(Entity other) { (void)other; }
+        virtual void OnTriggerStay(Entity other) { (void)other; }
+        virtual void OnTriggerExit(Entity other) { (void)other; }
         virtual void OnDestroy() {}
 
     private:

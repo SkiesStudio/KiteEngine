@@ -19,6 +19,9 @@ namespace Axle {
                 const auto& tc = ccView.get<TransformComponent>(entityID);
                 ccc.Settings.LayerIndex = GetEntityLayerIndex(registry, entityID);
                 ccc.Settings.StartEnabled = IsEntityActive(registry, entityID, true);
+                ccc.Settings.UserData = registry.all_of<IDComponent>(entityID)
+                    ? static_cast<u64>(registry.get<IDComponent>(entityID).ID)
+                    : 0;
                 ccc.InitRuntime(*physicsScene, tc.Translation, tc.Rotation);
             }
         }
@@ -49,6 +52,20 @@ namespace Axle {
             if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
             auto& tc = ccView.get<TransformComponent>(entityID);
+
+            if (auto* pawnInput = registry.try_get<PawnControlInputComponent>(entityID)) {
+                const float yawRad = glm::radians(pawnInput->ControlEulerDeg.y);
+                const glm::vec3 forward(std::sin(yawRad), 0.0f, std::cos(yawRad));
+                const glm::vec3 right(std::cos(yawRad), 0.0f, -std::sin(yawRad));
+                glm::vec3 wish = right * pawnInput->MoveAxis.x + forward * pawnInput->MoveAxis.y;
+                if (glm::length(wish) > 1.0f) wish = glm::normalize(wish);
+                ccc.MoveDirection = wish;
+                ccc.IsRunning = pawnInput->SprintHeld;
+                if (pawnInput->JumpRequested) {
+                    ccc.JumpRequested = true;
+                    pawnInput->JumpRequested = false;
+                }
+            }
 
             ccc.Update(fixedDt.GetSeconds());
 

@@ -485,6 +485,10 @@ namespace Axle {
         LayerComponent Layer;
         bool HasGameplayTags = false;
         GameplayTagComponent GameplayTags;
+        bool HasPlayerController = false;
+        PlayerControllerComponent PlayerController;
+        bool HasPrefabInstance = false;
+        PrefabInstanceComponent PrefabInstance;
 
         bool HasHierarchy = false;
         u64 ParentOldUUID = 0;
@@ -498,6 +502,8 @@ namespace Axle {
         EntityState,
         Layer,
         GameplayTags,
+        PlayerController,
+        PrefabInstance,
         Transform,
         Mesh,
         CollisionShape,
@@ -594,6 +600,8 @@ namespace Axle {
                 if (trimmed == "EntityStateComponent:") { flushCustom(); currentSection = AsmSection::EntityState; current.HasEntityState = true; continue; }
                 if (trimmed == "LayerComponent:") { flushCustom(); currentSection = AsmSection::Layer; current.HasLayer = true; continue; }
                 if (trimmed == "GameplayTagComponent:") { flushCustom(); currentSection = AsmSection::GameplayTags; current.HasGameplayTags = true; continue; }
+                if (trimmed == "PlayerControllerComponent:") { flushCustom(); currentSection = AsmSection::PlayerController; current.HasPlayerController = true; continue; }
+                if (trimmed == "PrefabInstanceComponent:") { flushCustom(); currentSection = AsmSection::PrefabInstance; current.HasPrefabInstance = true; continue; }
                 if (trimmed == "DirectionalLightComponent:") { flushCustom(); currentSection = AsmSection::DirectionalLight; current.HasDirectionalLight = true; continue; }
                 if (trimmed == "SkyboxComponent:") { flushCustom(); currentSection = AsmSection::Skybox; current.HasSkybox = true; continue; }
                 if (trimmed == "ReflectionProbeComponent:") { flushCustom(); currentSection = AsmSection::ReflectionProbe; current.HasReflectionProbe = true; continue; }
@@ -642,6 +650,14 @@ namespace Axle {
                 }
                 case AsmSection::GameplayTags: {
                     ReadGameplayTagLine(trimmed, current.GameplayTags);
+                    break;
+                }
+                case AsmSection::PlayerController: {
+                    ReadPlayerControllerField(trimmed, current.PlayerController);
+                    break;
+                }
+                case AsmSection::PrefabInstance: {
+                    ReadPrefabInstanceField(trimmed, current.PrefabInstance);
                     break;
                 }
                 case AsmSection::Transform: {
@@ -1077,6 +1093,21 @@ namespace Axle {
             if (raw.HasGameplayTags) {
                 entity.AddOrReplaceComponent<GameplayTagComponent>(raw.GameplayTags);
             }
+            if (raw.HasPlayerController) {
+                auto pc = raw.PlayerController;
+                if (static_cast<u64>(pc.PossessedPawnUUID) != 0) {
+                    auto it = oldToNewUUID.find(static_cast<u64>(pc.PossessedPawnUUID));
+                    if (it != oldToNewUUID.end()) {
+                        pc.PossessedPawnUUID = UUID(it->second);
+                    }
+                }
+                entity.AddOrReplaceComponent<PlayerControllerComponent>(pc);
+            }
+            entity.AddOrReplaceComponent<PrefabInstanceComponent>(
+                PathToUtf8(filepath),
+                UUID(rawEntities[rootIndex].OldUUID),
+                UUID(raw.OldUUID),
+                (i == rootIndex));
 
             // TransformComponent: newly created entities do not have TransformComponent yet
             auto& tc = entity.HasComponent<TransformComponent>() ?
@@ -1278,8 +1309,6 @@ namespace Axle {
 
         Entity rootEntity = oldToEntity[rawEntities[rootIndex].OldUUID];
 
-        // Attach AssemblyComponent on Root Entity for source tracking
-        rootEntity.AddComponent<AssemblyComponent>(PathToUtf8(filepath), rawEntities[rootIndex].OldUUID);
         if (!transaction.Commit()) { targetScene->StopAfterExtensionFailure(); return {}; }
         rollback.Committed = true;
 

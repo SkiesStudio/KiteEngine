@@ -6,6 +6,38 @@ namespace Axle {
         m_TickInputContext.IsKeyJustPressedFn = [](KeyCode key) { return s_ActiveAdapter && s_ActiveAdapter->GetCurrentSnapshot().IsKeyJustPressed(key); };
         m_TickInputContext.IsKeyJustReleasedFn = [](KeyCode key) { return s_ActiveAdapter && s_ActiveAdapter->GetCurrentSnapshot().IsKeyJustReleased(key); };
         m_TickInputContext.IsMouseButtonJustPressedFn = [](MouseCode button) { return s_ActiveAdapter && s_ActiveAdapter->GetCurrentSnapshot().IsMouseButtonJustPressed(button); };
+        m_TickInputContext.IsMouseButtonJustReleasedFn = [](MouseCode button) { return s_ActiveAdapter && s_ActiveAdapter->GetCurrentSnapshot().IsMouseButtonJustReleased(button); };
+        m_TickInputContext.GetMouseDeltaFn = []() -> std::pair<f32, f32> {
+            return s_ActiveAdapter ? s_ActiveAdapter->GetCurrentSnapshot().MouseDelta : std::pair<f32, f32>{ 0.0f, 0.0f };
+        };
+        m_TickInputContext.IsGameplayInputBlockedFn = []() -> bool {
+            auto* host = s_ActiveAdapter ? s_ActiveAdapter->m_PreviousInputContext : nullptr;
+            if (host && host->IsGameplayInputBlockedFn) return host->IsGameplayInputBlockedFn();
+            return Input::GetLocalGameplayInputBlocked();
+        };
+        m_TickInputContext.SetGameplayInputBlockedFn = [](bool blocked) {
+            auto* host = s_ActiveAdapter ? s_ActiveAdapter->m_PreviousInputContext : nullptr;
+            if (host && host->SetGameplayInputBlockedFn) {
+                host->SetGameplayInputBlockedFn(blocked);
+                return;
+            }
+            Input::SetLocalGameplayInputBlocked(blocked);
+        };
+        m_TickInputContext.IsActionPressedFn = [](const char* actionName, u8 playerIndex) -> bool {
+            return Input::GetActionMap().IsActionPressed(actionName ? actionName : "", &s_ActiveAdapter->m_TickInputContext, playerIndex);
+        };
+        m_TickInputContext.IsActionJustPressedFn = [](const char* actionName, u8 playerIndex) -> bool {
+            return Input::GetActionMap().IsActionJustPressed(actionName ? actionName : "", &s_ActiveAdapter->m_TickInputContext, playerIndex);
+        };
+        m_TickInputContext.IsActionJustReleasedFn = [](const char* actionName, u8 playerIndex) -> bool {
+            return Input::GetActionMap().IsActionJustReleased(actionName ? actionName : "", &s_ActiveAdapter->m_TickInputContext, playerIndex);
+        };
+        m_TickInputContext.GetAxis1DFn = [](const char* axisName, u8 playerIndex) -> f32 {
+            return Input::GetActionMap().GetAxis1D(axisName ? axisName : "", &s_ActiveAdapter->m_TickInputContext, playerIndex);
+        };
+        m_TickInputContext.GetAxis2DFn = [](const char* axisName, u8 playerIndex) -> std::pair<f32, f32> {
+            return Input::GetActionMap().GetAxis2D(axisName ? axisName : "", &s_ActiveAdapter->m_TickInputContext, playerIndex);
+        };
         m_TickInputContext.Window = nullptr;
         m_TickInputContext.IsKeyPressedFn = [](KeyCode key) -> bool {
             if (s_ActiveAdapter) {
@@ -33,6 +65,13 @@ namespace Axle {
         };
         m_TickInputContext.SetCursorModeFn = [](CursorMode mode) {
             auto* host = s_ActiveAdapter ? s_ActiveAdapter->m_PreviousInputContext : nullptr;
+            const CursorMode prev = (host && host->GetCursorModeFn) ? host->GetCursorModeFn() : CursorMode::Normal;
+            if (s_ActiveAdapter && mode != prev && (mode == CursorMode::Locked || prev == CursorMode::Locked)) {
+                s_ActiveAdapter->m_PendingMouseDelta = { 0.0f, 0.0f };
+                s_ActiveAdapter->m_CurrentHardwareState.MouseDelta = { 0.0f, 0.0f };
+                s_ActiveAdapter->m_SuppressNextMouseDelta = true;
+                s_ActiveAdapter->m_LastCursorMode = mode;
+            }
             if (host && host->SetCursorModeFn) host->SetCursorModeFn(mode);
         };
         m_TickInputContext.GetCursorModeFn = []() -> CursorMode {
@@ -80,9 +119,27 @@ namespace Axle {
                 else InjectMouseButtonRelease(button);
             }
         }
-        // Sample mouse coordinates if available
+        // Sample mouse coordinates and cursor-lock-safe deltas
+        const CursorMode curMode = (host && host->GetCursorModeFn) ? host->GetCursorModeFn() : CursorMode::Normal;
+        if (curMode != m_LastCursorMode && (curMode == CursorMode::Locked || m_LastCursorMode == CursorMode::Locked)) {
+            m_PendingMouseDelta = { 0.0f, 0.0f };
+            m_CurrentHardwareState.MouseDelta = { 0.0f, 0.0f };
+            m_SuppressNextMouseDelta = true;
+        }
+        m_LastCursorMode = curMode;
+
         auto [mx, my] = Input::GetMousePosition();
         m_CurrentHardwareState.MousePosition = { mx, my };
+        if (!m_HasLastMousePos || m_SuppressNextMouseDelta) {
+            m_LastMousePos = { mx, my };
+            m_HasLastMousePos = true;
+            m_SuppressNextMouseDelta = false;
+        } else {
+            m_PendingMouseDelta.first += (mx - m_LastMousePos.first);
+            m_PendingMouseDelta.second += (my - m_LastMousePos.second);
+            m_LastMousePos = { mx, my };
+        }
+
         m_CurrentHardwareState.MouseScrollY = Input::GetMouseScrollY();
         m_PendingScroll += m_CurrentHardwareState.MouseScrollY;
         if (m_SuppressHardwareEdges) {
@@ -121,6 +178,22 @@ namespace Axle {
 
     void SimulationInputAdapter::SetMousePosition(float x, float y) {
         m_CurrentHardwareState.MousePosition = { x, y };
+        if (!m_HasLastMousePos || m_SuppressNextMouseDelta) {
+            m_LastMousePos = { x, y };
+            m_HasLastMousePos = true;
+            m_SuppressNextMouseDelta = false;
+            return;
+        }
+        m_PendingMouseDelta.first += (x - m_LastMousePos.first);
+        m_PendingMouseDelta.second += (y - m_LastMousePos.second);
+        m_LastMousePos = { x, y };
+        m_CurrentHardwareState.MouseDelta = m_PendingMouseDelta;
+    }
+
+    void SimulationInputAdapter::InjectMouseDelta(float dx, float dy) {
+        m_PendingMouseDelta.first += dx;
+        m_PendingMouseDelta.second += dy;
+        m_CurrentHardwareState.MouseDelta = m_PendingMouseDelta;
     }
 
     void SimulationInputAdapter::SetMouseScrollY(float scrollY) {
@@ -140,7 +213,9 @@ namespace Axle {
         // Tick 0 consumes all pending latched triggers
         m_TickSnapshots[0] = m_CurrentHardwareState;
         m_TickSnapshots[0].MouseScrollY = m_PendingScroll;
+        m_TickSnapshots[0].MouseDelta = m_PendingMouseDelta;
         m_PendingScroll = 0.0f;
+        m_PendingMouseDelta = { 0.0f, 0.0f };
         m_TickSnapshots[0].KeysJustPressed = m_LatchedPresses;
         m_TickSnapshots[0].KeysJustReleased = m_LatchedReleases;
         m_TickSnapshots[0].MouseButtonsJustPressed = m_LatchedMousePresses;
@@ -151,6 +226,7 @@ namespace Axle {
         m_LatchedMousePresses.clear();
         m_LatchedMouseReleases.clear();
         m_CurrentHardwareState.MouseScrollY = 0.0f;
+        m_CurrentHardwareState.MouseDelta = { 0.0f, 0.0f };
 
         // Ticks 1 .. N (catch-up ticks in same frame): keys remain held, but edge triggers are empty
         for (uint32_t i = 1; i < tickCount; ++i) {
@@ -160,6 +236,7 @@ namespace Axle {
             m_TickSnapshots[i].MouseButtonsJustPressed.clear();
             m_TickSnapshots[i].MouseButtonsJustReleased.clear();
             m_TickSnapshots[i].MouseScrollY = 0.0f;
+            m_TickSnapshots[i].MouseDelta = { 0.0f, 0.0f };
         }
         m_ActiveSnapshotIndex = 0;
     }
@@ -199,6 +276,7 @@ namespace Axle {
 
     void SimulationInputAdapter::DiscardEdges() {
         m_PendingScroll = 0.0f;
+        m_PendingMouseDelta = { 0.0f, 0.0f };
         m_LatchedPresses.clear();
         m_LatchedReleases.clear();
         m_LatchedMousePresses.clear();
@@ -210,6 +288,7 @@ namespace Axle {
         m_CurrentHardwareState.MouseButtonsJustReleased.clear();
 
         m_CurrentHardwareState.MouseScrollY = 0.0f;
+        m_CurrentHardwareState.MouseDelta = { 0.0f, 0.0f };
     }
 
     const SimulationInputSnapshot& SimulationInputAdapter::GetCurrentSnapshot() const {

@@ -126,6 +126,22 @@ namespace Axle {
         for (size_t i = 0; i < ProjectConfig::NumPhysicsLayers; ++i) {
             fout << "    " << i << ": " << config.LayerCollisionMatrix[i] << "\n";
         }
+        if (!config.InputActions.empty() || !config.InputAxes.empty()) {
+            fout << "  InputBindings:\n";
+            for (const auto& action : config.InputActions) {
+                fout << "    Action: " << action.Name << "\n";
+                for (const auto& b : action.Bindings) {
+                    fout << "      Binding: " << static_cast<int>(b.Device) << " " << b.Code << "\n";
+                }
+            }
+            for (const auto& axis : config.InputAxes) {
+                fout << "    Axis: " << axis.Name << " " << axis.Deadzone << "\n";
+                for (const auto& b : axis.Bindings) {
+                    fout << "      AxisBinding: " << static_cast<int>(b.Device) << " " << b.PositiveCode << " "
+                         << b.NegativeCode << " " << b.ScaleX << " " << b.ScaleY << " " << b.Scale << "\n";
+                }
+            }
+        }
         fout << "  Plugins:\n";
         for (const auto& id : config.SelectedPlugins) fout << "    - " << id << "\n";
 
@@ -156,6 +172,7 @@ namespace Axle {
         bool inRenderSettings = false;
         bool inLayerNames = false;
         bool inLayerMatrix = false;
+        bool inInputBindings = false;
         bool sawSchema = false;
         std::vector<std::string> selectedPlugins;
 
@@ -194,8 +211,51 @@ namespace Axle {
                 } else if (trimmed == "LayerCollisionMatrix:") {
                     inLayerMatrix = true;
                     inLayerNames = false;
+                    inInputBindings = false;
                     inPlugins = false;
                     inRenderSettings = false;
+                } else if (trimmed == "InputBindings:") {
+                    inInputBindings = true;
+                    inLayerMatrix = false;
+                    inLayerNames = false;
+                    inPlugins = false;
+                    inRenderSettings = false;
+                } else if (inInputBindings) {
+                    if (trimmed.rfind("Action:", 0) == 0) {
+                        ProjectConfig::InputActionData act;
+                        act.Name = Trim(trimmed.substr(7));
+                        if (!act.Name.empty()) parsedConfig.InputActions.push_back(std::move(act));
+                    } else if (trimmed.rfind("Binding:", 0) == 0 && !parsedConfig.InputActions.empty()) {
+                        std::istringstream iss(Trim(trimmed.substr(8)));
+                        int dev = 0;
+                        int code = 0;
+                        if (iss >> dev >> code) {
+                            parsedConfig.InputActions.back().Bindings.push_back(
+                                ProjectConfig::InputActionBindingData{ static_cast<u8>(dev), code });
+                        }
+                    } else if (trimmed.rfind("Axis:", 0) == 0) {
+                        std::istringstream iss(Trim(trimmed.substr(5)));
+                        ProjectConfig::InputAxisData ax;
+                        if (iss >> ax.Name) {
+                            iss >> ax.Deadzone;
+                            parsedConfig.InputAxes.push_back(std::move(ax));
+                        }
+                    } else if (trimmed.rfind("AxisBinding:", 0) == 0 && !parsedConfig.InputAxes.empty()) {
+                        std::istringstream iss(Trim(trimmed.substr(12)));
+                        int dev = 0;
+                        int pos = 0;
+                        int neg = 0;
+                        float sx = 1.0f, sy = 0.0f, sc = 1.0f;
+                        if (iss >> dev >> pos >> neg >> sx >> sy >> sc) {
+                            parsedConfig.InputAxes.back().Bindings.push_back(
+                                ProjectConfig::InputAxisBindingData{ static_cast<u8>(dev), pos, neg, sx, sy, sc });
+                        }
+                    } else if (trimmed.rfind("SchemaVersion:", 0) == 0 || trimmed.rfind("Name:", 0) == 0 ||
+                               trimmed.rfind("StartScene:", 0) == 0 || trimmed.rfind("AssetDirectory:", 0) == 0 ||
+                               trimmed.rfind("ScriptDirectory:", 0) == 0 || trimmed.rfind("RHIBackend:", 0) == 0 ||
+                               trimmed.rfind("RuntimeSnapshot:", 0) == 0) {
+                        inInputBindings = false;
+                    }
                 } else if (inPlugins && trimmed.rfind("- ", 0) == 0) {
                     const auto id = Trim(trimmed.substr(2));
                     if (id.empty() || std::find(selectedPlugins.begin(), selectedPlugins.end(), id) != selectedPlugins.end()) {

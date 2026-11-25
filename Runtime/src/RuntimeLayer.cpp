@@ -151,6 +151,33 @@ namespace Axle {
                 LayerCollisionMatrix matrix;
                 matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
                 m_PhysicsScene->SetLayerCollisionMatrix(matrix);
+                const auto& cfg = proj->GetConfig();
+                if (!cfg.InputActions.empty() || !cfg.InputAxes.empty()) {
+                    auto& actionMap = Input::GetActionMap();
+                    actionMap.Clear();
+                    for (const auto& a : cfg.InputActions) {
+                        InputActionDefinition def;
+                        def.Name = a.Name;
+                        for (const auto& b : a.Bindings) {
+                            def.Bindings.push_back(InputActionBinding{ static_cast<InputBindingDevice>(b.Device), b.Code });
+                        }
+                        actionMap.RegisterAction(std::move(def));
+                    }
+                    for (const auto& ax : cfg.InputAxes) {
+                        InputAxisDefinition def;
+                        def.Name = ax.Name;
+                        def.Deadzone = ax.Deadzone;
+                        for (const auto& b : ax.Bindings) {
+                            def.Bindings.push_back(InputAxisBinding{
+                                static_cast<InputBindingDevice>(b.Device),
+                                b.PositiveCode, b.NegativeCode, { b.ScaleX, b.ScaleY }, b.Scale
+                            });
+                        }
+                        actionMap.RegisterAxis(std::move(def));
+                    }
+                } else {
+                    Input::GetActionMap().LoadDefaultBindings();
+                }
             }
         }
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
@@ -288,14 +315,17 @@ namespace Axle {
         });
 
         // Reverse iterate for hit testing (topmost first, active in both paused & unpaused gameplay)
+        bool uiConsumedInput = false;
         for (auto it = sortedCanvases.rbegin(); it != sortedCanvases.rend(); ++it) {
             auto* comp = it->Comp;
             if (comp->Document) {
                 if (comp->Document->ProcessInput(glm::vec2(mx, my) / comp->Document->GetComputedDPIScale(), isDown, isClicked, uiCtx)) {
+                    uiConsumedInput = true;
                     break;
                 }
             }
         }
+        Input::SetGameplayInputBlocked(uiConsumedInput);
 
         m_Canvas.BeginCanvas(viewportSize);
 

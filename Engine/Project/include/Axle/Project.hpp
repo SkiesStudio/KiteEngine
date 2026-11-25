@@ -87,6 +87,30 @@ namespace Axle {
         bool HasAuthoredRenderSettings = false;
         std::array<std::string, NumPhysicsLayers> LayerNames = MakeDefaultLayerNames();
         std::array<u32, NumPhysicsLayers> LayerCollisionMatrix = MakeDefaultLayerCollisionMatrix();
+
+        struct InputActionBindingData {
+            u8 Device = 0; // 0 = Keyboard, 1 = MouseButton, 2 = MouseAxis
+            int Code = 0;
+        };
+        struct InputActionData {
+            std::string Name;
+            std::vector<InputActionBindingData> Bindings;
+        };
+        struct InputAxisBindingData {
+            u8 Device = 0;
+            int PositiveCode = 0;
+            int NegativeCode = 0;
+            float ScaleX = 1.0f;
+            float ScaleY = 0.0f;
+            float Scale = 1.0f;
+        };
+        struct InputAxisData {
+            std::string Name;
+            float Deadzone = 0.01f;
+            std::vector<InputAxisBindingData> Bindings;
+        };
+        std::vector<InputActionData> InputActions;
+        std::vector<InputAxisData> InputAxes;
     };
 
     class Project {

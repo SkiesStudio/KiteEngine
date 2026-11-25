@@ -128,4 +128,53 @@ namespace Axle {
         return m_Entity.GetSceneData()->FindEntitiesInLayer(layer);
     }
 
+    u64 ScriptableEntity::SubscribeEvent(std::string eventName, SceneEventBus::CallbackFn callback) {
+        if (!m_Entity || !m_Entity.GetScene()) return 0;
+        if (auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene()) {
+            const UUID ownerId = (static_cast<u64>(m_SlotID) != 0) ? m_SlotID : m_Entity.GetUUID();
+            return runtimeScene->GetEventBus().Subscribe(std::move(eventName), ownerId, std::move(callback));
+        }
+        return 0;
+    }
+
+    bool ScriptableEntity::UnsubscribeEvent(u64 subscriptionId) {
+        if (!m_Entity || !m_Entity.GetScene()) return false;
+        if (auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene()) {
+            return runtimeScene->GetEventBus().Unsubscribe(subscriptionId);
+        }
+        return false;
+    }
+
+    void ScriptableEntity::PublishEvent(SceneEvent event) {
+        if (!m_Entity || !m_Entity.GetScene()) return;
+        if (auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene()) {
+            if (static_cast<u64>(event.SenderUUID) == 0) {
+                event.SenderUUID = m_Entity.GetUUID();
+            }
+            runtimeScene->GetEventBus().Publish(std::move(event));
+        }
+    }
+
+    void ScriptableEntity::PossessPawn(Entity pawn) {
+        if (!m_Entity || !m_Entity.GetScene()) return;
+        if (auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene()) {
+            runtimeScene->PossessPawn(m_Entity, pawn);
+        }
+    }
+
+    void ScriptableEntity::UnpossessPawn() {
+        if (!m_Entity || !m_Entity.GetScene()) return;
+        if (auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene()) {
+            runtimeScene->UnpossessPawn(m_Entity);
+        }
+    }
+
+    Entity ScriptableEntity::GetPossessedPawn() const {
+        if (!m_Entity || !m_Entity.GetScene()) return {};
+        if (auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene()) {
+            return runtimeScene->GetPossessedPawn(m_Entity);
+        }
+        return {};
+    }
+
 }

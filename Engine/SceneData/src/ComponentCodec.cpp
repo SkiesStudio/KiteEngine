@@ -82,5 +82,28 @@ namespace Axle {
             "GameplayTagComponent", [](const ComponentCopyContext& ctx) {
                 ctx.DstRegistry.emplace_or_replace<GameplayTagComponent>(ctx.DstEntity, ctx.SrcRegistry.get<GameplayTagComponent>(ctx.SrcEntity));
             }));
+        RegisterCodec(std::make_unique<FunctionalComponentCodec<PawnControlInputComponent, void(*)(const ComponentCopyContext&)>>(
+            "PawnControlInputComponent", [](const ComponentCopyContext& ctx) {
+                auto copy = ctx.SrcRegistry.get<PawnControlInputComponent>(ctx.SrcEntity);
+                copy.ResetTransient();
+                ctx.DstRegistry.emplace_or_replace<PawnControlInputComponent>(ctx.DstEntity, copy);
+            }));
+        RegisterCodec(std::make_unique<FunctionalComponentCodec<PlayerControllerComponent, void(*)(const ComponentCopyContext&)>>(
+            "PlayerControllerComponent", [](const ComponentCopyContext& ctx) {
+                auto copy = ctx.SrcRegistry.get<PlayerControllerComponent>(ctx.SrcEntity);
+                if (static_cast<u64>(copy.PossessedPawnUUID) != 0) {
+                    auto it = ctx.UUIDMap.find(copy.PossessedPawnUUID);
+                    if (it != ctx.UUIDMap.end() &&
+                        ctx.DstRegistry.valid(it->second) &&
+                        ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+                        copy.PossessedPawnUUID = ctx.DstRegistry.get<IDComponent>(it->second).ID;
+                    }
+                }
+                ctx.DstRegistry.emplace_or_replace<PlayerControllerComponent>(ctx.DstEntity, copy);
+            }));
+        RegisterCodec(std::make_unique<FunctionalComponentCodec<PrefabInstanceComponent, void(*)(const ComponentCopyContext&)>>(
+            "PrefabInstanceComponent", [](const ComponentCopyContext& ctx) {
+                ctx.DstRegistry.emplace_or_replace<PrefabInstanceComponent>(ctx.DstEntity, ctx.SrcRegistry.get<PrefabInstanceComponent>(ctx.SrcEntity));
+            }));
     }
 }

@@ -177,4 +177,52 @@ namespace Axle {
         }
         return 0;
     }
+
+    /**
+     * @brief Pure-data movement & action buffer populated by PlayerControllerComponent.
+     */
+    struct PawnControlInputComponent {
+        glm::vec2 MoveAxis{ 0.0f };
+        glm::vec2 LookDelta{ 0.0f };
+        glm::vec3 ControlEulerDeg{ 0.0f };
+        bool JumpRequested = false;
+        bool SprintHeld = false;
+        u32 ActionMask = 0;
+
+        void ResetTransient() {
+            MoveAxis = glm::vec2(0.0f);
+            LookDelta = glm::vec2(0.0f);
+            JumpRequested = false;
+            SprintHeld = false;
+            ActionMask = 0;
+        }
+    };
+
+    /**
+     * @brief Player controller routing InputActionMap into a possessed Pawn entity.
+     */
+    struct PlayerControllerComponent {
+        UUID PossessedPawnUUID{ 0 };
+        bool AutoPossessOnStart = true;
+        u8 PlayerIndex = 0;
+        float LookSensitivity = 0.15f;
+        float MinPitchDeg = -85.0f;
+        float MaxPitchDeg = 85.0f;
+        bool ConsumeInput = true;
+        glm::vec3 ControlEulerDeg{ 0.0f };
+    };
+
+    /**
+     * @brief Prefab instance provenance tracking (source asset & node identity for M21 variants).
+     */
+    struct PrefabInstanceComponent {
+        std::string SourceAssetPath;
+        UUID SourceUUID{ 0 };
+        UUID InstanceNodeUUID{ 0 };
+        bool IsRoot = false;
+
+        PrefabInstanceComponent() = default;
+        PrefabInstanceComponent(std::string sourcePath, UUID sourceUUID = UUID(0), UUID instanceNodeUUID = UUID(0), bool isRoot = false)
+            : SourceAssetPath(std::move(sourcePath)), SourceUUID(sourceUUID), InstanceNodeUUID(instanceNodeUUID), IsRoot(isRoot) {}
+    };
 }

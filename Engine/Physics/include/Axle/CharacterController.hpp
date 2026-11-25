@@ -33,6 +33,7 @@ namespace Axle {
         bool EnableInnerBody = true;     // Create proxy rigid body in moving layer
         u8 LayerIndex = 0;               // Game layer (0..31)
         bool StartEnabled = true;        // Whether controller starts active in simulation
+        u64 UserData = 0;                // Entity UUID bound for contact attribution
     };
 
     class CharacterController {
@@ -103,18 +104,20 @@ namespace Axle {
         bool m_JumpRequested = false;
         float m_PendingJumpSpeed = 0.0f;
 
-        // Contact listener for dynamic body pushback
+        // Contact listener for dynamic body pushback and contact attribution
         class CharacterContactListenerImpl : public JPH::CharacterContactListener {
         public:
+            explicit CharacterContactListenerImpl(CharacterController* owner = nullptr)
+                : m_Owner(owner) {}
+
             virtual void OnContactAdded(const JPH::CharacterVirtual* inCharacter,
                                         const JPH::BodyID& inBodyID2,
                                         const JPH::SubShapeID& inSubShapeID2,
                                         JPH::RVec3Arg inContactPosition,
                                         JPH::Vec3Arg inContactNormal,
-                                        JPH::CharacterContactSettings& ioSettings) override {
-                ioSettings.mCanPushCharacter = true;
-                ioSettings.mCanReceiveImpulses = true;
-            }
+                                        JPH::CharacterContactSettings& ioSettings) override;
+        private:
+            CharacterController* m_Owner = nullptr;
         };
 
         std::unique_ptr<CharacterContactListenerImpl> m_ContactListener;

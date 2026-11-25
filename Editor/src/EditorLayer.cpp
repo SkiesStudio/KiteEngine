@@ -382,6 +382,7 @@ bool EditorLayer::IsCursorLocked() const {
 void EditorLayer::UnlockCursor() {
     if (Axle::Input::GetCursorMode() == Axle::CursorMode::Locked || m_CursorCaptured) {
         Axle::Input::SetCursorMode(Axle::CursorMode::Normal);
+        Axle::Input::ResetMouseDeltaSuppression();
         if (m_CursorCaptured) {
             Axle::Application::Get().GetWindow().SetCursorPosition(m_PreCaptureMousePos.x, m_PreCaptureMousePos.y);
             m_CursorCaptured = false;
@@ -662,9 +663,36 @@ void EditorLayer::OnScenePlay() {
     try {
         candidatePhysics = std::make_unique<Axle::PhysicsScene>();
         if (auto proj = Axle::Project::GetActive()) {
+            const auto& cfg = proj->GetConfig();
             Axle::LayerCollisionMatrix matrix;
-            matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
+            matrix.Rows = cfg.LayerCollisionMatrix;
             candidatePhysics->SetLayerCollisionMatrix(matrix);
+            if (!cfg.InputActions.empty() || !cfg.InputAxes.empty()) {
+                auto& actionMap = Axle::Input::GetActionMap();
+                actionMap.Clear();
+                for (const auto& a : cfg.InputActions) {
+                    Axle::InputActionDefinition def;
+                    def.Name = a.Name;
+                    for (const auto& b : a.Bindings) {
+                        def.Bindings.push_back(Axle::InputActionBinding{ static_cast<Axle::InputBindingDevice>(b.Device), b.Code });
+                    }
+                    actionMap.RegisterAction(std::move(def));
+                }
+                for (const auto& ax : cfg.InputAxes) {
+                    Axle::InputAxisDefinition def;
+                    def.Name = ax.Name;
+                    def.Deadzone = ax.Deadzone;
+                    for (const auto& b : ax.Bindings) {
+                        def.Bindings.push_back(Axle::InputAxisBinding{
+                            static_cast<Axle::InputBindingDevice>(b.Device),
+                            b.PositiveCode, b.NegativeCode, { b.ScaleX, b.ScaleY }, b.Scale
+                        });
+                    }
+                    actionMap.RegisterAxis(std::move(def));
+                }
+            } else {
+                Axle::Input::GetActionMap().LoadDefaultBindings();
+            }
         }
         candidate = Axle::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
@@ -1222,6 +1250,7 @@ void EditorLayer::OnSceneStop() {
     if (m_SceneState == SceneState::Edit) return;
 
     UnlockCursor();
+    Axle::Input::SetGameplayInputBlocked(false);
     m_PendingStopFromScript = false;
     m_PlayUIConsumedMouse = false;
     m_PrevPlayMouseDown = false;
@@ -3684,8 +3713,14 @@ void EditorLayer::OnImGuiRender() {
                 break;
             }
         }
+        const bool blockGameplay = !m_ViewportFocused || ImGui::GetIO().WantTextInput || m_PlayUIConsumedMouse;
+        Axle::Input::SetGameplayInputBlocked(blockGameplay);
+        if (!m_ViewportFocused && !m_UseEditorCameraInPlay && IsCursorLocked()) {
+            UnlockCursor();
+        }
     } else {
         m_PrevPlayMouseDown = false;
+        Axle::Input::SetGameplayInputBlocked(false);
     }
 
     // UE5 Viewport Floating HUD Pills (Tools, Snap, Modes, Camera, Render FX)

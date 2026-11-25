@@ -4,6 +4,7 @@
 #include <Axle/Timestep.hpp>
 #include <Axle/PhysicsLayers.hpp>
 #include <Axle/PhysicsMath.hpp>
+#include <Axle/PhysicsContactCollector.hpp>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -51,6 +52,7 @@ namespace Axle {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct SphereBodyProps {
@@ -65,6 +67,7 @@ namespace Axle {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct CylinderBodyProps {
@@ -80,6 +83,7 @@ namespace Axle {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct ConeBodyProps {
@@ -95,6 +99,7 @@ namespace Axle {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct PlaneBodyProps {
@@ -107,6 +112,7 @@ namespace Axle {
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     class PhysicsScene {
@@ -155,6 +161,10 @@ namespace Axle {
         void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
         void SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix);
         const LayerCollisionMatrix& GetLayerCollisionMatrix() const { return m_LayerMatrix; }
+
+        void DrainContactEvents(std::vector<PhysicsContactEvent>& outEvents);
+        PhysicsContactCollector& GetContactCollector() { return m_ContactCollector; }
+        const PhysicsContactCollector& GetContactCollector() const { return m_ContactCollector; }
         bool IsActive(BodyID bodyID) const;
         void ActivateBody(BodyID bodyID);
         void DeactivateBody(BodyID bodyID);
@@ -200,6 +210,7 @@ namespace Axle {
         BPLayerInterfaceImpl m_BPLayerInterface;
         ObjectVsBroadPhaseLayerFilterImpl m_ObjectVsBPFilter;
         ObjectLayerPairFilterImpl m_ObjectLayerFilter;
+        PhysicsContactCollector m_ContactCollector;
 
         // Main Physics System
         JPH::PhysicsSystem m_PhysicsSystem;

@@ -5,7 +5,15 @@ namespace Axle {
 
     static InputContext s_LocalContext;
     static f32 s_MouseScrollY = 0.0f;
+    static std::pair<f32, f32> s_MouseDelta{ 0.0f, 0.0f };
+    static f32 s_LastMouseX = 0.0f;
+    static f32 s_LastMouseY = 0.0f;
+    static bool s_HasLastMousePos = false;
+    static bool s_SuppressNextMouseDelta = false;
+    static CursorMode s_LastSetCursorMode = CursorMode::Normal;
     static bool s_ViewportHovered = true;
+    static bool s_GameplayInputBlocked = false;
+    static InputActionMap s_ActionMap;
 
     void Input::SetContext(GLFWwindow* window) {
         s_WindowContext = window;
@@ -31,6 +39,11 @@ namespace Axle {
             return s_MouseScrollY;
         };
         s_LocalContext.SetCursorModeFn = [](CursorMode mode) {
+            if (mode != s_LastSetCursorMode && (mode == CursorMode::Locked || s_LastSetCursorMode == CursorMode::Locked)) {
+                s_MouseDelta = { 0.0f, 0.0f };
+                s_SuppressNextMouseDelta = true;
+            }
+            s_LastSetCursorMode = mode;
             if (!s_LocalContext.Window) return;
             int glfwMode = GLFW_CURSOR_NORMAL;
             if (mode == CursorMode::Hidden) glfwMode = GLFW_CURSOR_HIDDEN;
@@ -48,6 +61,11 @@ namespace Axle {
             return CursorMode::Normal;
         };
         s_LocalContext.SetCursorPositionFn = [](f32 x, f32 y) {
+            s_LastMouseX = x;
+            s_LastMouseY = y;
+            s_HasLastMousePos = true;
+            s_MouseDelta = { 0.0f, 0.0f };
+            s_SuppressNextMouseDelta = true;
             if (!s_LocalContext.Window) return;
             glfwSetCursorPos(s_LocalContext.Window, static_cast<double>(x), static_cast<double>(y));
         };
@@ -56,6 +74,30 @@ namespace Axle {
         };
         s_LocalContext.SetViewportHoveredFn = [](bool hovered) {
             s_ViewportHovered = hovered;
+        };
+        s_LocalContext.GetMouseDeltaFn = []() -> std::pair<f32, f32> {
+            return s_MouseDelta;
+        };
+        s_LocalContext.IsGameplayInputBlockedFn = []() -> bool {
+            return s_GameplayInputBlocked;
+        };
+        s_LocalContext.SetGameplayInputBlockedFn = [](bool blocked) {
+            s_GameplayInputBlocked = blocked;
+        };
+        s_LocalContext.IsActionPressedFn = [](const char* actionName, u8 playerIndex) -> bool {
+            return s_ActionMap.IsActionPressed(actionName ? actionName : "", Input::GetInputContext(), playerIndex);
+        };
+        s_LocalContext.IsActionJustPressedFn = [](const char* actionName, u8 playerIndex) -> bool {
+            return s_ActionMap.IsActionJustPressed(actionName ? actionName : "", Input::GetInputContext(), playerIndex);
+        };
+        s_LocalContext.IsActionJustReleasedFn = [](const char* actionName, u8 playerIndex) -> bool {
+            return s_ActionMap.IsActionJustReleased(actionName ? actionName : "", Input::GetInputContext(), playerIndex);
+        };
+        s_LocalContext.GetAxis1DFn = [](const char* axisName, u8 playerIndex) -> f32 {
+            return s_ActionMap.GetAxis1D(axisName ? axisName : "", Input::GetInputContext(), playerIndex);
+        };
+        s_LocalContext.GetAxis2DFn = [](const char* axisName, u8 playerIndex) -> std::pair<f32, f32> {
+            return s_ActionMap.GetAxis2D(axisName ? axisName : "", Input::GetInputContext(), playerIndex);
         };
 
         s_SharedContext = &s_LocalContext;
@@ -103,6 +145,40 @@ namespace Axle {
     bool Input::IsMouseButtonJustPressed(MouseCode button) {
         return s_SharedContext && s_SharedContext->IsMouseButtonJustPressedFn && s_SharedContext->IsMouseButtonJustPressedFn(button);
     }
+    bool Input::IsMouseButtonJustReleased(MouseCode button) {
+        return s_SharedContext && s_SharedContext->IsMouseButtonJustReleasedFn && s_SharedContext->IsMouseButtonJustReleasedFn(button);
+    }
+
+    std::pair<f32, f32> Input::GetMouseDelta() {
+        if (s_SharedContext && s_SharedContext->GetMouseDeltaFn) {
+            return s_SharedContext->GetMouseDeltaFn();
+        }
+        return s_MouseDelta;
+    }
+
+    void Input::SetMouseDelta(f32 dx, f32 dy) {
+        s_MouseDelta = { dx, dy };
+    }
+
+    void Input::UpdateMousePositionForDelta(f32 x, f32 y) {
+        if (!s_HasLastMousePos || s_SuppressNextMouseDelta) {
+            s_LastMouseX = x;
+            s_LastMouseY = y;
+            s_HasLastMousePos = true;
+            s_SuppressNextMouseDelta = false;
+            s_MouseDelta = { 0.0f, 0.0f };
+            return;
+        }
+        s_MouseDelta.first += (x - s_LastMouseX);
+        s_MouseDelta.second += (y - s_LastMouseY);
+        s_LastMouseX = x;
+        s_LastMouseY = y;
+    }
+
+    void Input::ResetMouseDeltaSuppression() {
+        s_MouseDelta = { 0.0f, 0.0f };
+        s_SuppressNextMouseDelta = true;
+    }
 
     std::pair<f32, f32> Input::GetMousePosition() {
         if (s_SharedContext && s_SharedContext->GetMousePositionFn) {
@@ -134,6 +210,12 @@ namespace Axle {
     }
 
     void Input::SetCursorMode(CursorMode mode) {
+        const CursorMode prev = GetCursorMode();
+        if (mode != prev && (mode == CursorMode::Locked || prev == CursorMode::Locked)) {
+            s_MouseDelta = { 0.0f, 0.0f };
+            s_SuppressNextMouseDelta = true;
+        }
+        s_LastSetCursorMode = mode;
         if (s_SharedContext && s_SharedContext->SetCursorModeFn) {
             s_SharedContext->SetCursorModeFn(mode);
             return;
@@ -181,6 +263,78 @@ namespace Axle {
             return;
         }
         s_ViewportHovered = hovered;
+    }
+
+    void Input::SetGameplayInputBlocked(bool blocked) {
+        s_GameplayInputBlocked = blocked;
+        if (s_SharedContext && s_SharedContext->SetGameplayInputBlockedFn) {
+            s_SharedContext->SetGameplayInputBlockedFn(blocked);
+            return;
+        }
+    }
+
+    bool Input::IsGameplayInputBlocked() {
+        if (s_SharedContext && s_SharedContext->IsGameplayInputBlockedFn) {
+            return s_SharedContext->IsGameplayInputBlockedFn();
+        }
+        return s_GameplayInputBlocked;
+    }
+
+    void Input::SetLocalGameplayInputBlocked(bool blocked) {
+        s_GameplayInputBlocked = blocked;
+    }
+
+    bool Input::GetLocalGameplayInputBlocked() {
+        return s_GameplayInputBlocked;
+    }
+
+    InputActionMap& Input::GetActionMap() {
+        return s_ActionMap;
+    }
+
+    bool Input::IsActionPressed(std::string_view actionName, u8 playerIndex) {
+        const std::string key(actionName);
+        const InputContext* ctx = GetInputContext();
+        if (ctx && ctx->IsActionPressedFn) {
+            return ctx->IsActionPressedFn(key.c_str(), playerIndex);
+        }
+        return s_ActionMap.IsActionPressed(key, ctx, playerIndex);
+    }
+
+    bool Input::IsActionJustPressed(std::string_view actionName, u8 playerIndex) {
+        const std::string key(actionName);
+        const InputContext* ctx = GetInputContext();
+        if (ctx && ctx->IsActionJustPressedFn) {
+            return ctx->IsActionJustPressedFn(key.c_str(), playerIndex);
+        }
+        return s_ActionMap.IsActionJustPressed(key, ctx, playerIndex);
+    }
+
+    bool Input::IsActionJustReleased(std::string_view actionName, u8 playerIndex) {
+        const std::string key(actionName);
+        const InputContext* ctx = GetInputContext();
+        if (ctx && ctx->IsActionJustReleasedFn) {
+            return ctx->IsActionJustReleasedFn(key.c_str(), playerIndex);
+        }
+        return s_ActionMap.IsActionJustReleased(key, ctx, playerIndex);
+    }
+
+    f32 Input::GetAxis1D(std::string_view axisName, u8 playerIndex) {
+        const std::string key(axisName);
+        const InputContext* ctx = GetInputContext();
+        if (ctx && ctx->GetAxis1DFn) {
+            return ctx->GetAxis1DFn(key.c_str(), playerIndex);
+        }
+        return s_ActionMap.GetAxis1D(key, ctx, playerIndex);
+    }
+
+    std::pair<f32, f32> Input::GetAxis2D(std::string_view axisName, u8 playerIndex) {
+        const std::string key(axisName);
+        const InputContext* ctx = GetInputContext();
+        if (ctx && ctx->GetAxis2DFn) {
+            return ctx->GetAxis2DFn(key.c_str(), playerIndex);
+        }
+        return s_ActionMap.GetAxis2D(key, ctx, playerIndex);
     }
 
 }

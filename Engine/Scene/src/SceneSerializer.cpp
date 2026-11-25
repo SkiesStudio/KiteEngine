@@ -602,6 +602,8 @@ namespace Axle {
             EntityState,
             Layer,
             GameplayTags,
+            PlayerController,
+            PrefabInstance,
             Transform,
             Mesh,
             Material,
@@ -694,6 +696,18 @@ namespace Axle {
                 currentSection = ComponentSection::GameplayTags;
                 if (!currentEntity.HasComponent<GameplayTagComponent>()) {
                     currentEntity.AddComponent<GameplayTagComponent>();
+                }
+            } else if (trimmed == "PlayerControllerComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::PlayerController;
+                if (!currentEntity.HasComponent<PlayerControllerComponent>()) {
+                    currentEntity.AddComponent<PlayerControllerComponent>();
+                }
+            } else if (trimmed == "PrefabInstanceComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::PrefabInstance;
+                if (!currentEntity.HasComponent<PrefabInstanceComponent>()) {
+                    currentEntity.AddComponent<PrefabInstanceComponent>();
                 }
             } else if (trimmed == "TransformComponent:") {
                 flushCustomSection();
@@ -859,6 +873,20 @@ namespace Axle {
                             currentEntity.AddComponent<GameplayTagComponent>();
                         }
                         ReadGameplayTagLine(trimmed, currentEntity.GetComponent<GameplayTagComponent>());
+                        break;
+                    }
+                    case ComponentSection::PlayerController: {
+                        if (!currentEntity.HasComponent<PlayerControllerComponent>()) {
+                            currentEntity.AddComponent<PlayerControllerComponent>();
+                        }
+                        ReadPlayerControllerField(trimmed, currentEntity.GetComponent<PlayerControllerComponent>());
+                        break;
+                    }
+                    case ComponentSection::PrefabInstance: {
+                        if (!currentEntity.HasComponent<PrefabInstanceComponent>()) {
+                            currentEntity.AddComponent<PrefabInstanceComponent>();
+                        }
+                        ReadPrefabInstanceField(trimmed, currentEntity.GetComponent<PrefabInstanceComponent>());
                         break;
                     }
                     case ComponentSection::Transform: {
