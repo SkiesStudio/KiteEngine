@@ -1,6 +1,10 @@
 #pragma once
 #include <Axle/Entity.hpp>
 #include <Axle/Timestep.hpp>
+#include <Axle/UI/UIDataContext.hpp>
+#include <functional>
+#include <string_view>
+#include <utility>
 
 namespace Axle {
 
@@ -37,6 +41,22 @@ namespace Axle {
         const std::string& GetName() const { return m_Entity.GetName(); }
         glm::mat4 GetWorldTransform() const { return m_Entity.GetWorldTransform(); }
         glm::mat4 RecomputeWorldTransform() { return m_Entity.RecomputeWorldTransform(); }
+
+        // Scoped Canvas2D UI Bridge & Host Runtime Control
+        UIDataContext* GetUIDataContext() const;
+
+        template<typename T>
+        void SetUI(std::string_view key, T&& value) {
+            if (auto* ctx = GetUIDataContext()) {
+                ctx->Set(key, std::forward<T>(value));
+            }
+        }
+
+        void RegisterUIAction(std::string_view actionName, std::function<void()> callback);
+        void UnregisterUIActions();
+        void RequestPause(bool paused);
+        bool IsPaused() const;
+        void RequestQuit();
 
         virtual void OnCreate() {}
         virtual void OnUpdate(Timestep ts) {}

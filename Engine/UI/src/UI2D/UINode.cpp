@@ -399,6 +399,7 @@ namespace Axle {
     bool UIRadialGaugeNode::SetProperty(std::string_view propName, std::string_view strVal) {
         if (propName == "color" || propName == "fillColor") { Color = ParseHexColor(strVal); return true; }
         if (propName == "trackColor") { TrackColor = ParseHexColor(strVal); return true; }
+        if (propName == "thresholdColor") { ThresholdColor = ParseHexColor(strVal); return true; }
         return UINode::SetProperty(propName, strVal);
     }
 
@@ -407,19 +408,59 @@ namespace Axle {
         if (propName == "startAngle") { StartAngle = val; return true; }
         if (propName == "endAngle") { EndAngle = val; return true; }
         if (propName == "thickness") { Thickness = val; return true; }
+        if (propName == "tickCount") { TickCount = std::max(1, static_cast<int32_t>(std::round(val))); return true; }
+        if (propName == "thresholdValue") { ThresholdValue = std::clamp(val, 0.0f, 1.0f); return true; }
         return UINode::SetPropertyFloat(propName, val);
+    }
+
+    bool UIRadialGaugeNode::SetPropertyBool(std::string_view propName, bool val) {
+        if (propName == "showTicks") { ShowTicks = val; return true; }
+        return UINode::SetPropertyBool(propName, val);
     }
 
     bool UIRadialGaugeNode::SetPropertyVec4(std::string_view propName, const glm::vec4& val) {
         if (propName == "color" || propName == "fillColor") { Color = val; return true; }
         if (propName == "trackColor") { TrackColor = val; return true; }
+        if (propName == "thresholdColor") { ThresholdColor = val; return true; }
         return UINode::SetPropertyVec4(propName, val);
     }
 
     void UIRadialGaugeNode::OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) {
         (void)defaultFont;
         if (!Visible) return;
-        canvas.DrawRadialArc(ComputedRect, StartAngle, EndAngle, Value, Thickness, Color, TrackColor);
+        const float clampedVal = std::clamp(Value, 0.0f, 1.0f);
+        const glm::vec4 activeColor = (ThresholdValue < 1.0f && clampedVal >= ThresholdValue) ? ThresholdColor : Color;
+        canvas.DrawRadialArc(ComputedRect, StartAngle, EndAngle, clampedVal, Thickness, activeColor, TrackColor);
+
+        if (ShowTicks && TickCount > 0) {
+            const float cx = ComputedRect.X + ComputedRect.Width * 0.5f;
+            const float cy = ComputedRect.Y + ComputedRect.Height * 0.5f;
+            const float outerR = std::min(ComputedRect.Width, ComputedRect.Height) * 0.5f;
+            const float tickRadius = std::max(2.0f, outerR - Thickness * 0.5f);
+            const float startRad = glm::radians(StartAngle);
+            const float endRad = glm::radians(EndAngle);
+            const float twoPi = 6.28318530718f;
+            float totalSpan = std::fmod(std::fmod(endRad - startRad, twoPi) + twoPi, twoPi);
+            if (totalSpan <= 0.0001f) totalSpan = twoPi;
+
+            for (int32_t i = 0; i <= TickCount; ++i) {
+                const float frac = static_cast<float>(i) / static_cast<float>(TickCount);
+                const float angle = startRad + totalSpan * frac;
+                const bool isMajor = (i % 2 == 0);
+                const float tickSize = isMajor ? 4.0f : 2.5f;
+                const float px = cx + std::cos(angle) * tickRadius - tickSize * 0.5f;
+                const float py = cy + std::sin(angle) * tickRadius - tickSize * 0.5f;
+                const glm::vec4 tickCol = (ThresholdValue < 1.0f && frac >= ThresholdValue)
+                    ? ThresholdColor
+                    : (isMajor ? glm::vec4(0.89f, 0.91f, 0.94f, 0.70f) : glm::vec4(0.58f, 0.64f, 0.72f, 0.45f));
+                canvas.DrawRect(UIRect{ px, py, tickSize, tickSize }, UIStyle{
+                    .BackgroundColor = tickCol,
+                    .BorderColor = glm::vec4(0.0f),
+                    .CornerRadius = tickSize * 0.5f,
+                    .BorderWidth = 0.0f
+                });
+            }
+        }
     }
 
     // --- UIBoxContainerNode (Row / Column) ---

@@ -33,7 +33,6 @@
 #include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/RectTransformGizmo.hpp>
 #include <Axle/UI/UIDocument.hpp>
-#include <Axle/UICanvasImGuiRenderer.hpp>
 #include <Axle/UIVectorIcons.hpp>
 #include <Axle/EditorTheme.hpp>
 #include <Axle/EditorIcons.hpp>
@@ -162,6 +161,8 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetImGuiLayer(imguiLayer);
     m_ContentBrowserPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     m_ContentBrowserPanel.SetImGuiLayer(imguiLayer);
+    m_UICanvasDesignerPanel.SetImGuiLayer(imguiLayer);
+    m_EditorCanvas.Init();
 
     m_ContentBrowserPanel.SetOpenUICanvasCallback([this](const std::filesystem::path& path) {
         OpenUICanvasDesigner(path);
@@ -431,6 +432,8 @@ void EditorLayer::OnDetach() {
     m_AssemblyEditorPanel.ShutdownPreview();
     m_VFXEditorPanel.SetSceneContext(nullptr);
     m_VFXEditorPanel.ShutdownRHI();
+    m_UICanvasDesignerPanel.ShutdownPreview();
+    m_EditorCanvas.Shutdown();
     ShutdownWorkspaceTabs();
     m_ImGuiLayer = nullptr;
 
@@ -668,6 +671,18 @@ void EditorLayer::OnScenePlay() {
         candidate = Axle::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
         Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Axle::Application::Get().GetWindow().GetNativeWindow()));
+        candidate->SetRuntimeControl(Axle::SceneRuntimeControl{
+            [this](bool paused) {
+                if (paused) {
+                    OnScenePause();
+                } else if (m_SceneState == SceneState::Pause) {
+                    m_SceneState = SceneState::Play;
+                    m_SimulationDriver.Resume();
+                }
+            },
+            [this]() { return m_SceneState == SceneState::Pause; },
+            [this]() { m_PendingStopFromScript = true; }
+        });
         candidate->OnRuntimeStart(candidatePhysics.get());
         if (!candidate->IsRuntimeActive() || candidate->IsSimulationFaulted()) {
             candidate->OnRuntimeStop(candidatePhysics.get()); candidate->Clear();
@@ -1134,11 +1149,15 @@ void EditorLayer::OnSceneStop() {
     if (m_SceneState == SceneState::Edit) return;
 
     UnlockCursor();
+    m_PendingStopFromScript = false;
+    m_PlayUIConsumedMouse = false;
+    m_PrevPlayMouseDown = false;
 
     m_SceneState = SceneState::Edit;
     m_SimulationDriver.Reset();
 
     if (m_RuntimeScene) {
+        m_RuntimeScene->ClearRuntimeControl();
         m_RuntimeScene->Clear();
         m_RuntimeScene.reset();
     }
@@ -1236,6 +1255,10 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_CloseAfterWork = false; RequestClose();
     }
     if (WorkFrozen()) { UnlockCursor(); return; }
+    if (m_PendingStopFromScript) {
+        m_PendingStopFromScript = false;
+        OnSceneStop();
+    }
     if (m_PluginSession) m_PluginSession->ResumeJobs();
     Axle::ScriptCompiler::Get().PollCompletion();
     m_LastDeltaTime = ts.GetSeconds();
@@ -1656,9 +1679,116 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         ++m_SuccessfulViewCount;
         m_LastViewCamera = viewCamera;
         m_PendingViewCameraCut = false;
+
+        if (m_Scene && (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause)) {
+            const int32_t measuredFps = static_cast<int32_t>(std::round(1.0f / std::max(ts.GetSeconds(), 1e-4f)));
+            m_Scene->GetUIDataContext().Set("Engine.FPS", measuredFps);
+        }
+
+        if (m_RHIViewport && m_RHIViewport->IsValid()) {
+            const glm::vec2 targetSize(static_cast<float>(m_RHIViewport->GetWidth()), static_cast<float>(m_RHIViewport->GetHeight()));
+            RenderSceneCanvasUI(targetSize, m_RHIViewport->GetColorTexture(), nullptr);
+        } else if (m_Framebuffer) {
+            const glm::vec2 targetSize(static_cast<float>(m_Framebuffer->GetWidth()), static_cast<float>(m_Framebuffer->GetHeight()));
+            RenderSceneCanvasUI(targetSize, nullptr, m_Framebuffer);
+        }
     }
     } // !materialWorkspaceActive || SceneState::Play
 
+}
+
+void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RHITexture* rhiTarget,
+                                      const std::shared_ptr<Axle::Framebuffer>& glTarget) {
+    if (!m_Scene || targetSize.x <= 0.0f || targetSize.y <= 0.0f) return;
+
+    bool isCanvasEntitySelected = false;
+    auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
+    if (selEnt && selEnt.HasComponent<Axle::UICanvasComponent>()) {
+        isCanvasEntitySelected = true;
+    }
+
+    const bool is2D = m_CameraController ? m_CameraController->Is2DMode() : false;
+    const bool shouldRenderCanvasUI =
+        (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause) ||
+        (m_SceneState == SceneState::Edit && (m_ShowUIOverlay || isCanvasEntitySelected || is2D));
+    if (!shouldRenderCanvasUI) return;
+
+    auto canvasView = m_Scene->GetRegistry().view<Axle::UICanvasComponent>();
+    struct CanvasItem {
+        int32_t SortOrder;
+        Axle::UICanvasComponent* Comp;
+        entt::entity EntityHandle;
+    };
+    std::vector<CanvasItem> sortedCanvases;
+    for (auto ent : canvasView) {
+        auto& comp = canvasView.get<Axle::UICanvasComponent>(ent);
+        if (comp.Visible && (comp.Document || !comp.AssetPath.empty())) {
+            sortedCanvases.push_back({ comp.SortOrder, &comp, ent });
+        }
+    }
+    if (sortedCanvases.empty()) return;
+
+    std::sort(sortedCanvases.begin(), sortedCanvases.end(), [](const CanvasItem& a, const CanvasItem& b) {
+        return a.SortOrder < b.SortOrder;
+    });
+
+    auto& uiCtx = m_Scene->GetUIDataContext();
+    m_EditorCanvas.Init();
+    m_EditorCanvas.BeginCanvas(targetSize);
+    bool anyRendered = false;
+
+    for (auto& item : sortedCanvases) {
+        auto* comp = item.Comp;
+        if (!WorkFrozen()) {
+            if ((!comp->Document || !comp->Document->GetRootNode()) && !comp->AssetPath.empty()) {
+                if (!comp->Document) comp->Document = std::make_shared<Axle::UIDocument>();
+                const auto targetPath = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(comp->AssetPath));
+                m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
+                comp->Document->LoadFromFile(Axle::PathToUtf8(targetPath));
+            } else if (comp->Document && !comp->AssetPath.empty() && comp->Document->CheckAndHotReload()) {
+                m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
+            }
+        }
+
+        if (comp->Document && comp->Document->GetRootNode()) {
+            Axle::Entity canvasEntity{ item.EntityHandle, m_Scene.get() };
+            Axle::Entity targetEntity = comp->GetDataSourceEntity(m_Scene.get(), canvasEntity);
+
+            Axle::UIDataContext scopedCtx(&uiCtx);
+            if (targetEntity && targetEntity.HasComponent<Axle::NativeScriptComponent>()) {
+                auto& nsc = targetEntity.GetComponent<Axle::NativeScriptComponent>();
+                if (nsc.FloatFields.empty() && nsc.IntFields.empty() && !nsc.ScriptName.empty()) {
+                    nsc.Bind(nsc.ScriptName);
+                }
+                nsc.SyncFieldsFromInstance();
+                for (const auto& [name, val] : nsc.FloatFields) scopedCtx.SetFloat(name, val);
+                for (const auto& [name, val] : nsc.IntFields) scopedCtx.SetInt(name, val);
+                for (const auto& [name, val] : nsc.BoolFields) scopedCtx.SetBool(name, val);
+                for (const auto& [name, val] : nsc.StringFields) scopedCtx.SetString(name, val);
+            }
+
+            comp->Document->EvaluateBindings(scopedCtx);
+            comp->Document->UpdateLayout(targetSize);
+            m_EditorCanvas.SetDPIScale(comp->Document->GetComputedDPIScale());
+            comp->Document->Render(m_EditorCanvas);
+            anyRendered = true;
+        }
+    }
+
+    m_EditorCanvas.EndCanvas();
+    if (!anyRendered) return;
+
+    if (rhiTarget) {
+        if (!m_EditorCanvas.Submit(rhiTarget, false)) {
+            AXLE_ERROR("Editor GPU Canvas2D submission failed");
+        }
+    } else if (glTarget) {
+        glTarget->Bind();
+        if (!m_EditorCanvas.Submit(nullptr, false)) {
+            AXLE_ERROR("Editor OpenGL Canvas2D submission failed");
+        }
+        glTarget->Unbind();
+    }
 }
 
 bool EditorLayer::IsViewportFogEnabled() const {
@@ -3286,7 +3416,7 @@ void EditorLayer::OnImGuiRender() {
     }
 
     // 5. Viewport Mouse Picking (Click on 3D meshes to select entity)
-    if (m_ViewportHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (m_ViewportHovered && !m_PlayUIConsumedMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         bool over2DGizmo = Axle::RectTransformGizmo::Get().IsOver() || Axle::RectTransformGizmo::Get().IsUsing();
         AXLE_INFO("[PICK] Left click detected in Viewport. Hovered=true, IsOverGizmo={}, IsUsingGizmo={}, Over2DGizmo={}, RMBPressed={}",
             ImGuizmo::IsOver(), ImGuizmo::IsUsing(), over2DGizmo, Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight));
@@ -3421,77 +3551,58 @@ void EditorLayer::OnImGuiRender() {
         }
     }
 
-    // Render Declarative Canvas UI (in Play mode OR in Edit mode when UI Preview is enabled)
-    bool isCanvasEntitySelected = false;
-    if (m_Scene) {
-        auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
-        if (selEnt && selEnt.HasComponent<Axle::UICanvasComponent>()) {
-            isCanvasEntitySelected = true;
+    // Process interactive Canvas2D UI input during Play / Pause modes
+    m_PlayUIConsumedMouse = false;
+    if (m_Scene && (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause)) {
+        const bool isDown = m_ViewportHovered && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        const bool isClicked = isDown && !m_PrevPlayMouseDown;
+        m_PrevPlayMouseDown = isDown;
+
+        const ImVec2 mousePos = ImGui::GetMousePos();
+        const float mouseX = mousePos.x - viewportMin.x;
+        const float mouseY = mousePos.y - viewportMin.y;
+        const bool insideViewport = m_ViewportHovered &&
+            mouseX >= 0.0f && mouseX < viewportBounds.x &&
+            mouseY >= 0.0f && mouseY < viewportBounds.y;
+
+        glm::vec2 targetSize(std::max(1.0f, viewportBounds.x), std::max(1.0f, viewportBounds.y));
+        if (m_RHIViewport && m_RHIViewport->IsValid()) {
+            targetSize = glm::vec2(static_cast<float>(m_RHIViewport->GetWidth()), static_cast<float>(m_RHIViewport->GetHeight()));
+        } else if (m_Framebuffer) {
+            targetSize = glm::vec2(static_cast<float>(m_Framebuffer->GetWidth()), static_cast<float>(m_Framebuffer->GetHeight()));
         }
-    }
 
-    bool is2D = m_CameraController ? m_CameraController->Is2DMode() : false;
-    bool shouldRenderCanvasUI = m_Scene && (
-        (m_SceneState == SceneState::Play) ||
-        (m_SceneState == SceneState::Edit && (m_ShowUIOverlay || isCanvasEntitySelected || is2D))
-    );
+        const glm::vec2 scaledMouse(
+            insideViewport ? (mouseX * (targetSize.x / std::max(1.0f, viewportBounds.x))) : -100000.0f,
+            insideViewport ? (mouseY * (targetSize.y / std::max(1.0f, viewportBounds.y))) : -100000.0f);
 
-    if (shouldRenderCanvasUI) {
         auto canvasView = m_Scene->GetRegistry().view<Axle::UICanvasComponent>();
-        bool renderedCanvasUI = false;
-        auto& uiCtx = m_Scene->GetUIDataContext();
-
-        // In Edit Mode, inject live mock runtime metrics
-        if (m_SceneState == SceneState::Edit) {
-            uiCtx.Set("Engine.FPS", 60);
-
-        }
-
-        ImDrawList* drawList = ImGui::GetWindowDrawList();
-        const glm::vec2 vMin(viewportMin.x, viewportMin.y);
-        const glm::vec2 vSize(viewportBounds.x, viewportBounds.y);
-
+        struct CanvasInputItem {
+            int32_t SortOrder;
+            Axle::UICanvasComponent* Comp;
+        };
+        std::vector<CanvasInputItem> sortedCanvases;
         for (auto ent : canvasView) {
             auto& comp = canvasView.get<Axle::UICanvasComponent>(ent);
-            if (comp.Visible && !comp.AssetPath.empty()) {
-                if (!WorkFrozen()) {
-                    if (!comp.Document || !comp.Document->GetRootNode()) {
-                        if (!comp.Document) comp.Document = std::make_shared<Axle::UIDocument>();
-                        const auto targetPath = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(comp.AssetPath));
-                        m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
-                        comp.Document->LoadFromFile(Axle::PathToUtf8(targetPath));
-                    } else if (comp.Document->CheckAndHotReload()) {
-                        m_SceneHierarchyPanel.SetSelectedUINode(nullptr);
-                    }
-                }
-
-                if (comp.Document && comp.Document->GetRootNode()) {
-                    Axle::Entity canvasEntity{ ent, m_Scene.get() };
-                    Axle::Entity targetEntity = comp.GetDataSourceEntity(m_Scene.get(), canvasEntity);
-
-                    Axle::UIDataContext scopedCtx(&uiCtx);
-                    if (targetEntity) {
-                        if (targetEntity.HasComponent<Axle::NativeScriptComponent>()) {
-                            auto& nsc = targetEntity.GetComponent<Axle::NativeScriptComponent>();
-                            if (nsc.FloatFields.empty() && nsc.IntFields.empty() && !nsc.ScriptName.empty()) {
-                                nsc.Bind(nsc.ScriptName);
-                            }
-                            nsc.SyncFieldsFromInstance();
-                            for (const auto& [name, val] : nsc.FloatFields) scopedCtx.SetFloat(name, val);
-                            for (const auto& [name, val] : nsc.IntFields) scopedCtx.SetInt(name, val);
-                            for (const auto& [name, val] : nsc.BoolFields) scopedCtx.SetBool(name, val);
-                            for (const auto& [name, val] : nsc.StringFields) scopedCtx.SetString(name, val);
-                        }
-                    }
-
-                    comp.Document->EvaluateBindings(scopedCtx);
-                    comp.Document->UpdateLayout(vSize);
-                    Axle::UICanvasImGuiRenderer::Render(comp.Document.get(), drawList, vMin, vSize);
-                    renderedCanvasUI = true;
-                }
+            if (comp.Visible && comp.Document && comp.Document->GetRootNode()) {
+                sortedCanvases.push_back({ comp.SortOrder, &comp });
             }
         }
+        std::sort(sortedCanvases.begin(), sortedCanvases.end(), [](const CanvasInputItem& a, const CanvasInputItem& b) {
+            return a.SortOrder < b.SortOrder;
+        });
 
+        auto& uiCtx = m_Scene->GetUIDataContext();
+        for (auto it = sortedCanvases.rbegin(); it != sortedCanvases.rend(); ++it) {
+            auto* doc = it->Comp->Document.get();
+            const float dpiScale = std::max(1e-4f, doc->GetComputedDPIScale());
+            if (doc->ProcessInput(scaledMouse / dpiScale, isDown, isClicked, uiCtx)) {
+                m_PlayUIConsumedMouse = insideViewport;
+                break;
+            }
+        }
+    } else {
+        m_PrevPlayMouseDown = false;
     }
 
     // UE5 Viewport Floating HUD Pills (Tools, Snap, Modes, Camera, Render FX)

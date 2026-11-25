@@ -130,9 +130,14 @@ namespace Axle {
         float Thickness  = 18.0f;
         glm::vec4 Color{ 0.0f, 0.96f, 0.83f, 1.0f };
         glm::vec4 TrackColor{ 0.12f, 0.16f, 0.23f, 0.6f };
+        bool ShowTicks = false;
+        int32_t TickCount = 16;
+        float ThresholdValue = 1.0f;
+        glm::vec4 ThresholdColor{ 0.94f, 0.27f, 0.27f, 1.0f };
 
         bool SetProperty(std::string_view propName, std::string_view strVal) override;
         bool SetPropertyFloat(std::string_view propName, float val) override;
+        bool SetPropertyBool(std::string_view propName, bool val) override;
         bool SetPropertyVec4(std::string_view propName, const glm::vec4& val) override;
         void OnDraw(Canvas2D& canvas, const std::shared_ptr<UIFont>& defaultFont) override;
     };

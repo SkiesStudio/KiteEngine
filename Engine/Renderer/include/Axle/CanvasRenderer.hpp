@@ -25,6 +25,8 @@ namespace Axle {
         std::span<const uint32_t> Indices;
         std::span<const ImageSourceData> Images;
         std::span<const glm::vec4> Clips; // x, y, width, height in physical pixels.
+        bool ClearTarget = false;
+        glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 0.0f };
     };
     struct CanvasSubmission {
         bool Success = false;

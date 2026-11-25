@@ -1240,6 +1240,14 @@ namespace Axle {
             if (ImGui::DragFloat("Thickness", &rg->Thickness, 0.5f, 1.0f, 40.0f)) dirty = true;
             if (ImGui::ColorEdit4("Active Color", glm::value_ptr(rg->Color))) dirty = true;
             if (ImGui::ColorEdit4("Track Color", glm::value_ptr(rg->TrackColor))) dirty = true;
+            if (ImGui::Checkbox("Show Ticks", &rg->ShowTicks)) dirty = true;
+            if (rg->ShowTicks) {
+                if (ImGui::DragInt("Tick Count", &rg->TickCount, 1.0f, 1, 64)) dirty = true;
+            }
+            if (ImGui::SliderFloat("Threshold Value", &rg->ThresholdValue, 0.0f, 1.0f)) dirty = true;
+            if (rg->ThresholdValue < 1.0f) {
+                if (ImGui::ColorEdit4("Threshold Color", glm::value_ptr(rg->ThresholdColor))) dirty = true;
+            }
         }
         else if (auto* pb = dynamic_cast<UIProgressBarNode*>(node)) {
             ImGui::Separator();

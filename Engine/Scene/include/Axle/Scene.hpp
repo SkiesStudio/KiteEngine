@@ -28,6 +28,12 @@ namespace Axle {
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
+    struct SceneRuntimeControl {
+        std::function<void(bool)> SetPaused;
+        std::function<bool()> IsPaused;
+        std::function<void()> RequestQuit;
+    };
+
     class Scene : public SceneData {
     public:
         Scene();
@@ -135,12 +141,19 @@ namespace Axle {
         UIDataContext& GetUIDataContext() { return m_UIDataContext; }
         const UIDataContext& GetUIDataContext() const { return m_UIDataContext; }
 
+        void SetRuntimeControl(SceneRuntimeControl control) { m_RuntimeControl = std::move(control); }
+        void ClearRuntimeControl() { m_RuntimeControl = {}; }
+        void RequestPause(bool paused) { if (m_RuntimeControl.SetPaused) m_RuntimeControl.SetPaused(paused); }
+        bool IsPaused() const { return m_RuntimeControl.IsPaused ? m_RuntimeControl.IsPaused() : false; }
+        void RequestQuit() { if (m_RuntimeControl.RequestQuit) m_RuntimeControl.RequestQuit(); }
+
         std::shared_ptr<void>& GetExtractionMaterialCacheSlot() const { return m_ExtractionMaterialCache; }
 
     private:
         bool RunExtensionPhase(ExtensionPhase phase, float dt);
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
         UIDataContext m_UIDataContext;
+        SceneRuntimeControl m_RuntimeControl{};
         mutable std::shared_ptr<void> m_ExtractionMaterialCache;
         bool m_PhaseTracingEnabled = false;
         bool m_RuntimeActive = false;

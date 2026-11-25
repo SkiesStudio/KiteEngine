@@ -141,6 +141,7 @@ namespace Axle {
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
         m_RuntimePhysicsScene = nullptr;
+        m_RuntimeControl = {};
         m_ExtractionMaterialCache.reset();
 
         ClearData();

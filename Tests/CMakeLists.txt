@@ -1194,6 +1194,17 @@ add_dependencies(AxleProjectScriptBoundaryTests AxleRuntimeScripts)
 add_custom_command(TARGET AxleProjectScriptBoundaryTests POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:AxleRuntimeHost>" "$<TARGET_FILE_DIR:AxleProjectScriptBoundaryTests>" VERBATIM)
 add_test(NAME ProjectScriptBoundaryTests COMMAND $<TARGET_FILE:AxleProjectScriptBoundaryTests> $<TARGET_FILE:AxleRuntimeScripts>)
 set_tests_properties(ProjectScriptBoundaryTests PROPERTIES LABELS "script;scene;cpu")
+
+if(TARGET Axle::UI)
+    add_executable(AxleCanvas2DAndUIBridgeTests EXCLUDE_FROM_ALL src/Test_Canvas2DAndUIBridgeUnit.cpp)
+    target_link_libraries(AxleCanvas2DAndUIBridgeTests PRIVATE Axle::Core Axle::Scene Axle::UI2D Axle::UI)
+    if(MSVC)
+        target_compile_options(AxleCanvas2DAndUIBridgeTests PRIVATE /bigobj /FS)
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleCanvas2DAndUIBridgeTests)
+    add_test(NAME Canvas2DAndUIBridgeUnitTests COMMAND $<TARGET_FILE:AxleCanvas2DAndUIBridgeTests>)
+    set_tests_properties(Canvas2DAndUIBridgeUnitTests PROPERTIES LABELS "ui;scene;cpu" TIMEOUT 30)
+endif()
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

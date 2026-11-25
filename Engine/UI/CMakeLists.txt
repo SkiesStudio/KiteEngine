@@ -50,7 +50,6 @@ add_library(AxleUI STATIC
     src/RHIViewportDescriptor.cpp
     src/RectTransformGizmo.cpp
     src/UIPalettePanel.cpp
-    src/UICanvasImGuiRenderer.cpp
     src/UICanvasDesignerPanel.cpp
     src/HLSLStudioPanel.cpp
     src/CustomShaderPicker.cpp

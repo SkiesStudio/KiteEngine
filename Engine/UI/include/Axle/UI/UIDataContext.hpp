@@ -1,4 +1,5 @@
 #pragma once
+#include <Axle/UUID.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -57,14 +58,33 @@ namespace Axle {
             return m_ParentContext ? m_ParentContext->Get(key) : nullptr;
         }
 
-        void RegisterAction(std::string_view actionName, std::function<void()> callback) {
-            m_Actions[std::string(actionName)] = std::move(callback);
+        void RegisterAction(std::string_view actionName, std::function<void()> callback, UUID ownerId = UUID(0)) {
+            m_Actions[std::string(actionName)] = ActionEntry{ std::move(callback), ownerId };
+        }
+
+        bool UnregisterAction(std::string_view actionName) {
+            return m_Actions.erase(std::string(actionName)) > 0;
+        }
+
+        size_t UnregisterActionsByOwner(UUID ownerId) {
+            if (static_cast<uint64_t>(ownerId) == 0) return 0;
+            size_t removed = 0;
+            for (auto it = m_Actions.begin(); it != m_Actions.end();) {
+                if (it->second.OwnerId == ownerId) {
+                    it = m_Actions.erase(it);
+                    ++removed;
+                } else {
+                    ++it;
+                }
+            }
+            return removed;
         }
 
         bool TriggerAction(std::string_view actionName) const {
             auto it = m_Actions.find(std::string(actionName));
-            if (it != m_Actions.end() && it->second) {
-                it->second();
+            if (it != m_Actions.end() && it->second.Callback) {
+                auto cb = it->second.Callback;
+                cb();
                 return true;
             }
             return m_ParentContext ? m_ParentContext->TriggerAction(actionName) : false;
@@ -76,9 +96,13 @@ namespace Axle {
         }
 
     private:
+        struct ActionEntry {
+            std::function<void()> Callback;
+            UUID OwnerId = UUID(0);
+        };
         const UIDataContext* m_ParentContext = nullptr;
         std::unordered_map<std::string, UIDataValue> m_Values;
-        std::unordered_map<std::string, std::function<void()>> m_Actions;
+        std::unordered_map<std::string, ActionEntry> m_Actions;
     };
 
 } // namespace Axle

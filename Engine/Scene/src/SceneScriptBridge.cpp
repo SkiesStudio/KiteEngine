@@ -1,4 +1,5 @@
 #include <Axle/SceneScriptBridge.hpp>
+#include <Axle/Scene.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
@@ -63,6 +64,15 @@ namespace Axle {
         }
     }
 
+    static void UnregisterOwnerUIActions(SceneData& scene, entt::entity entityID) {
+        auto* runtimeScene = scene.GetRuntimeScene();
+        if (!runtimeScene) return;
+        auto& registry = scene.GetRegistry();
+        if (registry.valid(entityID) && registry.all_of<IDComponent>(entityID)) {
+            runtimeScene->GetUIDataContext().UnregisterActionsByOwner(registry.get<IDComponent>(entityID).ID);
+        }
+    }
+
     void SceneScriptBridge::OnRuntimeStop(SceneData& scene) {
         auto& registry = scene.GetRegistry();
         auto view = registry.view<NativeScriptComponent>();
@@ -73,6 +83,7 @@ namespace Axle {
                 nsc.DestroyScript(&nsc);
                 nsc.Instance = nullptr;
             }
+            UnregisterOwnerUIActions(scene, entityID);
         }
     }
 
@@ -91,6 +102,7 @@ namespace Axle {
                 }
                 nsc.Instance = nullptr;
             }
+            UnregisterOwnerUIActions(scene, entityID);
             nsc.InstantiateScript = nullptr;
             nsc.DestroyScript = nullptr;
         }
@@ -130,6 +142,7 @@ namespace Axle {
                 nsc.DestroyScript(&nsc);
                 nsc.Instance = nullptr;
             }
+            UnregisterOwnerUIActions(scene, entityID);
         }
     }
 
