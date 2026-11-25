@@ -132,7 +132,7 @@ private:
     void ResetSimulation();
     void RenderToolbar(float yPos);
     void RenderWorkspaceTabBar(float yPos, float height);
-    void RenderViewportFloatingHud(const ImVec2& viewportMin, const ImVec2& viewportMax);
+    void RenderViewportHeaderBar();
     void RenderFXPopup();
     bool IsViewportFogEnabled() const;
     bool IsViewportDDGIEnabled() const;

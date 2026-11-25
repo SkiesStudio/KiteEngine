@@ -2123,25 +2123,29 @@ void EditorLayer::RenderToolbar(float yPos) {
     ImGui::PopStyleVar(2);
 }
 
-void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImVec2& viewportMax) {
-    const float vpW = viewportMax.x - viewportMin.x;
-    const float vpH = viewportMax.y - viewportMin.y;
-    if (vpW < 140.0f || vpH < 72.0f) {
+void EditorLayer::RenderViewportHeaderBar() {
+    const float availW = ImGui::GetContentRegionAvail().x;
+    const ImVec2 barStart = ImGui::GetCursorScreenPos();
+    if (availW < 140.0f) {
         m_ViewportHudLeftRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
 
     const bool is2DMode = m_CameraController ? m_CameraController->Is2DMode() : false;
-    const float margin = 10.0f;
+    const float padX = 8.0f;
+    const float padY = 5.0f;
     const float rowH = 24.0f;
 
-    ImGui::PushClipRect(viewportMin, viewportMax, true);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImDrawListSplitter barSplitter;
+    barSplitter.Split(dl, 2);
+    barSplitter.SetCurrentChannel(dl, 1);
 
-    // --- Top-Left Floating HUD Pill: Transform Gizmos, Coordinate Space, Snap ---
-    ImGui::SetCursorScreenPos(ImVec2(viewportMin.x + margin, viewportMin.y + margin));
-    ImDrawListSplitter leftSplitter;
-    Axle::EditorWidgets::BeginFloatingHudPill(leftSplitter, ImVec2(5.0f, 4.0f));
+    // --- Left Header Cluster: Transform Gizmos, Coordinate Space, Snap ---
+    ImGui::SetCursorScreenPos(ImVec2(barStart.x + padX, barStart.y + padY));
+    ImGui::BeginGroup();
     {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
         if (Axle::EditorWidgets::HudIconButton("##HudToolSelect", nullptr, m_GizmoType == -1 && !is2DMode,
@@ -2198,24 +2202,21 @@ void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImV
         }
         ImGui::PopStyleVar();
     }
-    Axle::EditorWidgets::EndFloatingHudPill(leftSplitter, ImVec2(5.0f, 4.0f), 6.0f);
+    ImGui::EndGroup();
     const ImVec2 lMin = ImGui::GetItemRectMin();
     const ImVec2 lMax = ImGui::GetItemRectMax();
     m_ViewportHudLeftRect = ImVec4(lMin.x, lMin.y, lMax.x, lMax.y);
 
-    // --- Top-Right Floating HUD Pill: Viewport Modes (2D/UI/Wire), Camera Switch, Render FX ---
-    const float desiredRightX = viewportMax.x - margin - m_ViewportHudRightWidth;
-    float rightPosX = desiredRightX;
-    float rightPosY = viewportMin.y + margin;
-    if (desiredRightX < lMax.x + 8.0f) {
-        // Wrap gracefully below left pill on narrow viewports so buttons never overlap or clip
-        rightPosX = std::max(viewportMin.x + margin, viewportMax.x - margin - m_ViewportHudRightWidth);
-        rightPosY = lMax.y + 6.0f;
-    }
+    // --- Right Header Cluster: Viewport Modes (2D/UI/Wire), Camera Switch, Render FX ---
+    const float desiredRightX = barStart.x + availW - padX - m_ViewportHudRightWidth;
+    const bool wrapped = (desiredRightX < lMax.x + 10.0f);
+    const float rightPosX = wrapped
+        ? std::max(barStart.x + padX, barStart.x + availW - padX - m_ViewportHudRightWidth)
+        : desiredRightX;
+    const float rightPosY = wrapped ? (lMax.y + 4.0f) : (barStart.y + padY);
 
     ImGui::SetCursorScreenPos(ImVec2(rightPosX, rightPosY));
-    ImDrawListSplitter rightSplitter;
-    Axle::EditorWidgets::BeginFloatingHudPill(rightSplitter, ImVec2(5.0f, 4.0f));
+    ImGui::BeginGroup();
     {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
         if (Axle::EditorWidgets::HudIconButton("##Hud2DMode", "2D", is2DMode,
@@ -2270,25 +2271,24 @@ void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImV
         }
         ImGui::PopStyleVar();
     }
-    Axle::EditorWidgets::EndFloatingHudPill(rightSplitter, ImVec2(5.0f, 4.0f), 6.0f);
+    ImGui::EndGroup();
     const ImVec2 rMin = ImGui::GetItemRectMin();
     const ImVec2 rMax = ImGui::GetItemRectMax();
     m_ViewportHudRightRect = ImVec4(rMin.x, rMin.y, rMax.x, rMax.y);
     m_ViewportHudRightWidth = std::max(180.0f, rMax.x - rMin.x);
 
-    // Top-center floating Pilot indicator & Eject pill when piloting a Scene Camera
+    // Center Pilot indicator & Eject button when piloting a Scene Camera
     m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    if (m_SceneState == SceneState::Edit && IsPilotingCamera() && m_Scene &&
+    if (!wrapped && m_SceneState == SceneState::Edit && IsPilotingCamera() && m_Scene &&
         m_Scene->GetRegistry().valid(m_PilotedCameraEntity)) {
         Axle::Entity piloted{ m_PilotedCameraEntity, m_Scene.get() };
         const std::string banner = std::string(AXLE_ICON_VIDEO " Piloting: ") + piloted.GetName();
         const float textW = ImGui::CalcTextSize(banner.c_str()).x;
-        const float pillW = textW + 76.0f;
-        const float pillX = std::max(lMax.x + 8.0f, std::min(rMin.x - pillW - 8.0f, (viewportMin.x + viewportMax.x - pillW) * 0.5f));
+        const float pillW = textW + 64.0f;
+        const float pillX = std::max(lMax.x + 8.0f, std::min(rMin.x - pillW - 8.0f, barStart.x + (availW - pillW) * 0.5f));
         if (pillX + pillW < rMin.x - 4.0f) {
-            ImGui::SetCursorScreenPos(ImVec2(pillX, viewportMin.y + margin));
-            ImDrawListSplitter pilotSplitter;
-            Axle::EditorWidgets::BeginFloatingHudPill(pilotSplitter, ImVec2(8.0f, 4.0f));
+            ImGui::SetCursorScreenPos(ImVec2(pillX, barStart.y + padY));
+            ImGui::BeginGroup();
             {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(ImVec4(0.45f, 0.80f, 1.0f, 1.0f), "%s", banner.c_str());
@@ -2298,14 +2298,26 @@ void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImV
                     StopPilotingCamera();
                 }
             }
-            Axle::EditorWidgets::EndFloatingHudPill(pilotSplitter, ImVec2(8.0f, 4.0f), 6.0f);
+            ImGui::EndGroup();
             const ImVec2 pMin = ImGui::GetItemRectMin();
             const ImVec2 pMax = ImGui::GetItemRectMax();
             m_ViewportHudPilotRect = ImVec4(pMin.x, pMin.y, pMax.x, pMax.y);
         }
     }
 
-    ImGui::PopClipRect();
+    const float barBottomY = std::max(lMax.y, rMax.y) + padY;
+    barSplitter.SetCurrentChannel(dl, 0);
+    dl->AddRectFilled(barStart, ImVec2(barStart.x + availW, barBottomY),
+                      Axle::EditorTheme::ToU32(Axle::EditorTheme::BgElevated));
+    dl->AddLine(ImVec2(barStart.x, barBottomY - 1.0f), ImVec2(barStart.x + availW, barBottomY - 1.0f),
+                Axle::EditorTheme::ToU32(Axle::EditorTheme::SeparatorLine), 1.0f);
+    barSplitter.Merge(dl);
+
+    // Advance cursor cleanly below the header bar so Viewport Image starts right beneath it
+    ImGui::SetCursorScreenPos(ImVec2(barStart.x, barBottomY));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    ImGui::PopStyleVar();
 
     RenderFXPopup();
 }
@@ -2882,36 +2894,8 @@ void EditorLayer::OnImGuiRender() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("Scene");
 
-    const ImVec2 mousePosNow = ImGui::GetMousePos();
-    auto pointInHudRect = [&](const ImVec4& rect) {
-        return rect.z > rect.x && rect.w > rect.y &&
-               mousePosNow.x >= rect.x && mousePosNow.x <= rect.z &&
-               mousePosNow.y >= rect.y && mousePosNow.y <= rect.w;
-    };
-    const bool overViewportHud = pointInHudRect(m_ViewportHudLeftRect) ||
-                                 pointInHudRect(m_ViewportHudRightRect) ||
-                                 pointInHudRect(m_ViewportHudPilotRect) ||
-                                 pointInHudRect(m_CameraPiPRect) ||
-                                 ImGui::IsPopupOpen("RenderFXPopup");
-
-    m_ViewportFocused = ImGui::IsWindowFocused();
-    m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
-    Axle::Input::SetViewportHovered(m_ViewportHovered);
-
-    // Viewport Mouse-Wheel (2D Ortho Zoom, 3D RMB+Wheel Fly Speed, or 3D Dolly)
-    if (m_ViewportHovered && m_CameraController) {
-        const float wheel = ImGui::GetIO().MouseWheel;
-        if (wheel != 0.0f) {
-            if (m_CameraController->Is2DMode()) {
-                const float zoomFactor = (wheel > 0.0f) ? 0.88f : 1.14f;
-                m_CameraController->SetOrthographicSize(std::clamp(m_CameraController->GetOrthographicSize() * zoomFactor, 1.0f, 2000.0f));
-            } else if (Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight)) {
-                m_CameraController->AdjustMoveSpeedByScroll(wheel);
-            } else {
-                m_CameraController->DollyByScroll(wheel);
-            }
-        }
-    }
+    // Dedicated Gizmo / Mode / Render FX strip positioned above the Viewport Image
+    RenderViewportHeaderBar();
 
     ImVec2 viewportSize = ImGui::GetContentRegionAvail();
     if (viewportSize.x > 0.0f && viewportSize.y > 0.0f &&
@@ -2945,6 +2929,41 @@ void EditorLayer::OnImGuiRender() {
     ImVec2 viewportMin = ImGui::GetItemRectMin();
     ImVec2 viewportMax = ImGui::GetItemRectMax();
     ImVec2 viewportBounds = ImGui::GetItemRectSize();
+
+    const ImVec2 mousePosNow = ImGui::GetMousePos();
+    auto pointInHudRect = [&](const ImVec4& rect) {
+        return rect.z > rect.x && rect.w > rect.y &&
+               mousePosNow.x >= rect.x && mousePosNow.x <= rect.z &&
+               mousePosNow.y >= rect.y && mousePosNow.y <= rect.w;
+    };
+    const bool inViewportImage =
+        mousePosNow.x >= viewportMin.x && mousePosNow.x <= viewportMax.x &&
+        mousePosNow.y >= viewportMin.y && mousePosNow.y <= viewportMax.y;
+    const bool overViewportHud = !inViewportImage ||
+                                 pointInHudRect(m_ViewportHudLeftRect) ||
+                                 pointInHudRect(m_ViewportHudRightRect) ||
+                                 pointInHudRect(m_ViewportHudPilotRect) ||
+                                 pointInHudRect(m_CameraPiPRect) ||
+                                 ImGui::IsPopupOpen("RenderFXPopup");
+
+    m_ViewportFocused = ImGui::IsWindowFocused();
+    m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
+    Axle::Input::SetViewportHovered(m_ViewportHovered);
+
+    // Viewport Mouse-Wheel (2D Ortho Zoom, 3D RMB+Wheel Fly Speed, or 3D Dolly)
+    if (m_ViewportHovered && m_CameraController) {
+        const float wheel = ImGui::GetIO().MouseWheel;
+        if (wheel != 0.0f) {
+            if (m_CameraController->Is2DMode()) {
+                const float zoomFactor = (wheel > 0.0f) ? 0.88f : 1.14f;
+                m_CameraController->SetOrthographicSize(std::clamp(m_CameraController->GetOrthographicSize() * zoomFactor, 1.0f, 2000.0f));
+            } else if (Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight)) {
+                m_CameraController->AdjustMoveSpeedByScroll(wheel);
+            } else {
+                m_CameraController->DollyByScroll(wheel);
+            }
+        }
+    }
 
 
 
@@ -3774,8 +3793,7 @@ void EditorLayer::OnImGuiRender() {
         Axle::Input::SetGameplayInputBlocked(false);
     }
 
-    // UE5 Viewport Floating HUD Pills & Collapsible Camera PiP Preview Inset
-    RenderViewportFloatingHud(viewportMin, viewportMax);
+    // Collapsible Camera PiP Preview Inset
     RenderCameraPiPOverlay(viewportMin, viewportMax);
 
     ImGui::End();
