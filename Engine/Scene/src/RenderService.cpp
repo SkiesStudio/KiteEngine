@@ -1,4 +1,5 @@
 #include <Axle/RenderService.hpp>
+#include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
@@ -109,6 +110,8 @@ namespace Axle {
             return;
         }
         if (m_Initialized.load(std::memory_order_acquire)) SetState(RenderServiceState::Draining);
+        if (m_RHIRenderer) RuntimeRenderTargetRegistry::Get().ReleaseAllNative();
+        if (m_GLRenderer) RuntimeRenderTargetRegistry::Get().ReleaseAllGL();
         m_DefaultMainTargets.reset(); m_GLMeshes.clear(); m_ResolvedGLMaterials.clear(); m_NativeSourceMeshes.clear();
         m_RHIRenderer.reset(); m_GLRenderer.reset();
         m_LastRenderResult = {};
@@ -253,6 +256,12 @@ namespace Axle {
         overrides.ReflectionCaptureSource = request.ReflectionCaptureSource;
         overrides.ExtraDebugLines = &request.ExtraDebugLines;
         overrides.MaterialGraphGenerationOverride = materialGraphOverride;
+        overrides.ViewportRect = request.ViewportRect;
+        overrides.ClearMode = request.ClearMode;
+        overrides.ViewInstanceKey = request.ViewInstanceKey;
+        overrides.SkipTargetTextureId = !request.SkipTargetTextureId.empty()
+            ? RuntimeRenderTargetRegistry::NormalizeTargetId(request.SkipTargetTextureId)
+            : sourceWorld.SkipTargetTextureId;
 
         std::optional<RenderWorld> localPrepared;
         auto ensureMutablePrepared = [&]() -> RenderWorld& {
@@ -344,29 +353,54 @@ namespace Axle {
                     if (m_GLMeshes.size() >= 256) m_GLMeshes.clear();
                     m_GLMeshes[meshKey(mesh)] = mesh.GLMesh;
                 }
-                if (mesh.Material.MaterialAsset && glMaterialMissingLoadedMap(*mesh.Material.MaterialAsset)) {
+                auto hasRuntimeTargetMap = [](const Material& m) {
+                    return RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetAlbedoPath()) ||
+                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetNormalPath()) ||
+                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetRoughnessPath()) ||
+                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetMetallicPath()) ||
+                           RuntimeRenderTargetRegistry::IsRuntimeTargetPath(m.GetORMPath());
+                };
+                if (mesh.Material.MaterialAsset && (glMaterialMissingLoadedMap(*mesh.Material.MaterialAsset) || hasRuntimeTargetMap(*mesh.Material.MaterialAsset))) {
+                    const bool usesRT = hasRuntimeTargetMap(*mesh.Material.MaterialAsset);
                     const uint64_t key = computeGLMatKey(*mesh.Material.MaterialAsset);
-                    auto it = m_ResolvedGLMaterials.find(key);
+                    auto it = usesRT ? m_ResolvedGLMaterials.end() : m_ResolvedGLMaterials.find(key);
                     if (it == m_ResolvedGLMaterials.end() || !it->second.Resolved) {
                         auto material = std::make_shared<Material>(*mesh.Material.MaterialAsset);
                         auto load = [&](const std::string& path, bool srgb) {
+                            if (RuntimeRenderTargetRegistry::IsRuntimeTargetPath(path)) {
+                                const std::string rtId = RuntimeRenderTargetRegistry::NormalizeTargetId(path);
+                                if (!overrides.SkipTargetTextureId.empty() && rtId == overrides.SkipTargetTextureId) {
+                                    return Texture2D::GetWhiteTexture();
+                                }
+                                u32 rtW = 0, rtH = 0;
+                                const u32 rtGLId = RuntimeRenderTargetRegistry::Get().FindGLColorRendererID(rtId, &rtW, &rtH);
+                                return (rtGLId != 0 && rtW > 0 && rtH > 0)
+                                    ? Texture2D::CreateFromRendererID(rtGLId, rtW, rtH)
+                                    : Texture2D::GetWhiteTexture();
+                            }
                             TextureSpecification specification; specification.sRGB = srgb; specification.FlipVertically = false;
                             return ImageTextureCache::GetGL(LoadImageSource(path, {}), specification);
                         };
-                        if (material->IsAlbedoMapEnabled() && !material->GetAlbedoMap() && !material->GetAlbedoPath().empty())
+                        if (material->IsAlbedoMapEnabled() && (!material->GetAlbedoMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetAlbedoPath())) && !material->GetAlbedoPath().empty())
                             material->SetAlbedoTexture(load(material->GetAlbedoPath(), true), material->GetAlbedoPath());
-                        if (material->IsNormalMapEnabled() && !material->GetNormalMap() && !material->GetNormalPath().empty())
+                        if (material->IsNormalMapEnabled() && (!material->GetNormalMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetNormalPath())) && !material->GetNormalPath().empty())
                             material->SetNormalTexture(load(material->GetNormalPath(), false), material->GetNormalPath());
-                        if (material->IsRoughnessMapEnabled() && !material->GetRoughnessMap() && !material->GetRoughnessPath().empty())
+                        if (material->IsRoughnessMapEnabled() && (!material->GetRoughnessMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetRoughnessPath())) && !material->GetRoughnessPath().empty())
                             material->SetRoughnessTexture(load(material->GetRoughnessPath(), false), material->GetRoughnessPath());
-                        if (material->IsMetallicMapEnabled() && !material->GetMetallicMap() && !material->GetMetallicPath().empty())
+                        if (material->IsMetallicMapEnabled() && (!material->GetMetallicMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetMetallicPath())) && !material->GetMetallicPath().empty())
                             material->SetMetallicTexture(load(material->GetMetallicPath(), false), material->GetMetallicPath());
-                        if (material->IsORMMapEnabled() && !material->GetORMMap() && !material->GetORMPath().empty())
+                        if (material->IsORMMapEnabled() && (!material->GetORMMap() || RuntimeRenderTargetRegistry::IsRuntimeTargetPath(material->GetORMPath())) && !material->GetORMPath().empty())
                             material->SetORMTexture(load(material->GetORMPath(), false), material->GetORMPath());
-                        if (m_ResolvedGLMaterials.size() >= 1024) m_ResolvedGLMaterials.clear();
-                        it = m_ResolvedGLMaterials.insert_or_assign(key, ResolvedGLMaterialEntry{std::move(material)}).first;
+                        if (usesRT) {
+                            ensureMutablePrepared().Meshes[i].Material.MaterialAsset = std::move(material);
+                        } else {
+                            if (m_ResolvedGLMaterials.size() >= 1024) m_ResolvedGLMaterials.clear();
+                            it = m_ResolvedGLMaterials.insert_or_assign(key, ResolvedGLMaterialEntry{std::move(material)}).first;
+                            ensureMutablePrepared().Meshes[i].Material.MaterialAsset = it->second.Resolved;
+                        }
+                    } else {
+                        ensureMutablePrepared().Meshes[i].Material.MaterialAsset = it->second.Resolved;
                     }
-                    ensureMutablePrepared().Meshes[i].Material.MaterialAsset = it->second.Resolved;
                 }
             }
         }
@@ -447,6 +481,11 @@ namespace Axle {
                 }
                 targets = m_DefaultMainTargets;
                 color = targets->Get(RHI::RHIViewTarget::Color); depth = targets->Get(RHI::RHIViewTarget::Depth);
+            } else if (!color && !targets && request.Kind == RenderViewKind::SecondaryCamera &&
+                       m_DefaultMainTargets && m_DefaultMainTargets->IsValid()) {
+                // Draw secondary overlay/split-screen directly into Main's color/depth with its own keyed policy
+                color = m_DefaultMainTargets->Get(RHI::RHIViewTarget::Color);
+                depth = m_DefaultMainTargets->Get(RHI::RHIViewTarget::Depth);
             }
             if (!color || !color->IsValid() || !color->GetRTV() || color->GetHandle().Epoch != m_Epoch ||
                 color->GetWidth() != request.Width || color->GetHeight() != request.Height || color->GetDesc().SampleCount != 1)
@@ -547,9 +586,16 @@ namespace Axle {
     }
 
     RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request) {
+        const ViewPixelRect pixelRect = ResolveViewportPixelRect(request.ViewportRect, request.Width, request.Height);
         SceneExtractionOptions options;
         options.CameraOverride = &request.Camera;
         options.UpdateTransforms = !request.TransformsCurrent;
+        options.FallbackAspectRatio = (pixelRect.Height > 0)
+            ? (static_cast<float>(pixelRect.Width) / static_cast<float>(pixelRect.Height))
+            : (request.Height > 0 ? static_cast<float>(request.Width) / static_cast<float>(request.Height) : (16.0f / 9.0f));
+        options.CullingMask = request.CullingMask;
+        options.IsGameplayViewOverride = request.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
+        options.SkipTargetTextureId = request.SkipTargetTextureId;
         auto world = ExtractRenderWorld(scene, options);
         auto result = RenderViewInternal(nullptr, &world, request);
         if (result.Success && m_RHIRenderer) m_RHIRenderer->PublishMaterialFeedback(scene, world);
@@ -558,9 +604,16 @@ namespace Axle {
 
     RenderResult RenderService::RenderView(Scene& scene, const ViewRequest& request,
                                            const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration) {
+        const ViewPixelRect pixelRect = ResolveViewportPixelRect(request.ViewportRect, request.Width, request.Height);
         SceneExtractionOptions options;
         options.CameraOverride = &request.Camera;
         options.UpdateTransforms = !request.TransformsCurrent;
+        options.FallbackAspectRatio = (pixelRect.Height > 0)
+            ? (static_cast<float>(pixelRect.Width) / static_cast<float>(pixelRect.Height))
+            : (request.Height > 0 ? static_cast<float>(request.Width) / static_cast<float>(request.Height) : (16.0f / 9.0f));
+        options.CullingMask = request.CullingMask;
+        options.IsGameplayViewOverride = request.IsGameplayView ? std::optional<bool>(true) : std::nullopt;
+        options.SkipTargetTextureId = request.SkipTargetTextureId;
         auto world = ExtractRenderWorld(scene, options);
         auto result = RenderViewInternal(nullptr, &world, request,
                                          std::static_pointer_cast<const void>(studioPreviewGeneration));

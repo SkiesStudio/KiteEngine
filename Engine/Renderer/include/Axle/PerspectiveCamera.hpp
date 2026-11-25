@@ -1,6 +1,7 @@
 #pragma once
 #include <Axle/Types.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 namespace Axle {
 
@@ -23,11 +24,13 @@ namespace Axle {
 
         void SetPosition(const glm::vec3& position);
         void SetRotation(const glm::vec3& rotation); // Euler angles (Pitch, Yaw, Roll) in degrees
+        void SetOrientation(const glm::quat& orientation);
         void SetWorldTransform(const glm::mat4& transform);
         void SetViewMatrix(const glm::mat4& viewMatrix, const glm::vec3& position);
 
         const glm::vec3& GetPosition() const { return m_Position; }
         const glm::vec3& GetRotation() const { return m_Rotation; }
+        const glm::quat& GetOrientation() const { return m_Orientation; }
 
         const glm::mat4& GetProjectionMatrix() const { return m_ProjectionMatrix; }
         const glm::mat4& GetViewMatrix() const { return m_ViewMatrix; }
@@ -62,6 +65,7 @@ namespace Axle {
 
         glm::vec3 m_Position{ 0.0f, 0.0f, 3.5f };
         glm::vec3 m_Rotation{ 0.0f, 0.0f, 0.0f }; // Degrees
+        glm::quat m_Orientation{ 1.0f, 0.0f, 0.0f, 0.0f };
 
         float m_FOV = 45.0f;
         float m_OrthographicSize = 10.0f;

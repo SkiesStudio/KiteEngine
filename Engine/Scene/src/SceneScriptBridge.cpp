@@ -61,24 +61,32 @@ namespace Axle {
             auto* runtimeScene = scene.GetRuntimeScene();
             if (!runtimeScene) return;
             auto& uiCtx = runtimeScene->GetUIDataContext();
+            auto& bus = runtimeScene->GetEventBus();
             if (static_cast<u64>(slotID) != 0) {
                 uiCtx.UnregisterActionsByOwner(slotID);
+                bus.UnsubscribeByOwner(slotID);
             }
             auto& registry = scene.GetRegistry();
             if (registry.valid(entityID) && registry.all_of<IDComponent>(entityID)) {
-                uiCtx.UnregisterActionsByOwner(registry.get<IDComponent>(entityID).ID);
+                const UUID entUUID = registry.get<IDComponent>(entityID).ID;
+                uiCtx.UnregisterActionsByOwner(entUUID);
+                bus.UnsubscribeByOwner(entUUID);
             }
         }
 
         void EnsureRuntimeSlotsInitialized(SceneData& scene) {
             auto& registry = scene.GetRegistry();
+            auto* runtimeScene = scene.GetRuntimeScene();
+            const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
             const auto ordered = CollectOrderedSlots(registry);
             for (const auto& ref : ordered) {
                 auto* slot = ResolveSlot(registry, ref);
                 if (!slot) continue;
 
+                const bool entityActive = IsEntityActive(registry, ref.EntityHandle, isRuntime);
+
                 if (!slot->Runtime && slot->InstantiateScript) {
-                    if (!slot->Enabled) {
+                    if (!slot->Enabled || !entityActive) {
                         continue;
                     }
                     ScriptableEntity* raw = slot->InstantiateScript();
@@ -91,7 +99,7 @@ namespace Axle {
                         slot = ResolveSlot(registry, ref);
                         if (!slot) continue;
                         slot->Created = true;
-                        if (slot->Enabled && slot->GetInstance()) {
+                        if (slot->Enabled && IsEntityActive(registry, ref.EntityHandle, isRuntime) && slot->GetInstance()) {
                             slot->ActiveEnabled = true;
                             slot->GetInstance()->OnEnable();
                         }
@@ -102,7 +110,7 @@ namespace Axle {
                 if (auto* instance = slot->GetInstance()) {
                     instance->SetEntity(Entity{ ref.EntityHandle, &scene });
                     instance->SetSlotID(slot->SlotID);
-                    if (!slot->Created) {
+                    if (!slot->Created && entityActive) {
                         slot->SyncFieldsToInstance();
                         slot->Created = true;
                         instance->OnCreate();
@@ -110,10 +118,11 @@ namespace Axle {
                         if (!slot || !slot->Runtime) continue;
                         instance = slot->GetInstance();
                     }
-                    if (slot->Enabled && !slot->ActiveEnabled) {
+                    const bool shouldRun = slot->Enabled && IsEntityActive(registry, ref.EntityHandle, isRuntime);
+                    if (shouldRun && !slot->ActiveEnabled) {
                         slot->ActiveEnabled = true;
                         instance->OnEnable();
-                    } else if (!slot->Enabled && slot->ActiveEnabled) {
+                    } else if (!shouldRun && slot->ActiveEnabled) {
                         slot->ActiveEnabled = false;
                         instance->OnDisable();
                     }
@@ -135,10 +144,11 @@ namespace Axle {
         SceneData::IterationScope iteration(scene);
         ScriptHotReloadManager::Get().SyncInputContext();
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
         const auto ordered = CollectOrderedSlots(registry);
         for (const auto& ref : ordered) {
             auto* slot = ResolveSlot(registry, ref);
-            if (!slot || !slot->Enabled) continue;
+            if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, isRuntime)) continue;
             if (auto* instance = slot->GetInstance()) {
                 instance->OnUpdate(ts);
             }
@@ -153,10 +163,11 @@ namespace Axle {
         SceneData::IterationScope iteration(scene);
         ScriptHotReloadManager::Get().SyncInputContext();
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
         const auto ordered = CollectOrderedSlots(registry);
         for (const auto& ref : ordered) {
             auto* slot = ResolveSlot(registry, ref);
-            if (!slot || !slot->Enabled) continue;
+            if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, isRuntime)) continue;
             if (auto* instance = slot->GetInstance()) {
                 instance->OnFixedUpdate(ts);
             }
@@ -171,10 +182,11 @@ namespace Axle {
         SceneData::IterationScope iteration(scene);
         ScriptHotReloadManager::Get().SyncInputContext();
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
         const auto ordered = CollectOrderedSlots(registry);
         for (const auto& ref : ordered) {
             auto* slot = ResolveSlot(registry, ref);
-            if (!slot || !slot->Enabled) continue;
+            if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, isRuntime)) continue;
             if (auto* instance = slot->GetInstance()) {
                 instance->OnLateUpdate(ts);
             }
@@ -204,6 +216,7 @@ namespace Axle {
         }
         if (auto* runtimeScene = scene.GetRuntimeScene()) {
             runtimeScene->GetUIDataContext().ClearOwnedActions();
+            runtimeScene->GetEventBus().Clear();
         }
     }
 
@@ -233,9 +246,10 @@ namespace Axle {
             slot->InstantiateScript = nullptr;
             slot->DestroyScript = nullptr;
         }
-        // Strict pre-FreeLibrary barrier: drop every script-owned UI callback even for non-slot registrations.
+        // Strict pre-FreeLibrary barrier: drop every script-owned UI callback and event bus listener.
         if (auto* runtimeScene = scene.GetRuntimeScene()) {
             runtimeScene->GetUIDataContext().ClearOwnedActions();
+            runtimeScene->GetEventBus().Clear();
         }
     }
 
@@ -247,7 +261,7 @@ namespace Axle {
             if (!slot) continue;
             if (!slot->ScriptName.empty() && ScriptRegistry::Has(slot->ScriptName)) {
                 slot->Bind(slot->ScriptName, false);
-                if (isRuntimeActive && slot->Enabled && slot->InstantiateScript) {
+                if (isRuntimeActive && slot->Enabled && IsEntityActive(registry, ref.EntityHandle, true) && slot->InstantiateScript) {
                     ScriptableEntity* raw = slot->InstantiateScript();
                     if (raw) {
                         slot->Runtime = ScriptRuntimeHandle(raw, slot->DestroyScript);
@@ -258,7 +272,7 @@ namespace Axle {
                         slot = ResolveSlot(registry, ref);
                         if (!slot) continue;
                         slot->Created = true;
-                        if (slot->Enabled && slot->GetInstance()) {
+                        if (slot->Enabled && IsEntityActive(registry, ref.EntityHandle, true) && slot->GetInstance()) {
                             slot->ActiveEnabled = true;
                             slot->GetInstance()->OnEnable();
                         }
@@ -289,6 +303,56 @@ namespace Axle {
                     slot.DestroyInstance();
                 }
                 UnregisterSlotAndEntityUIActions(scene, entityID, slot.SlotID);
+            }
+        }
+    }
+
+    void SceneScriptBridge::SyncEntityState(SceneData& scene, entt::entity entityID) {
+        auto* runtimeScene = scene.GetRuntimeScene();
+        if (!runtimeScene || !runtimeScene->IsRuntimeActive()) return;
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<ScriptStackComponent>(entityID)) return;
+
+        const bool entityActive = IsEntityActive(registry, entityID, true);
+        std::vector<UUID> slotIDs;
+        {
+            const auto& stack = registry.get<ScriptStackComponent>(entityID);
+            slotIDs.reserve(stack.Slots.size());
+            for (const auto& s : stack.Slots) slotIDs.push_back(s.SlotID);
+        }
+
+        for (const UUID slotID : slotIDs) {
+            const OrderedSlotRef slotRef{ 0, 0, static_cast<u64>(slotID), entityID };
+            auto* slot = ResolveSlot(registry, slotRef);
+            if (!slot) continue;
+            if (!slot->Runtime && slot->InstantiateScript) {
+                if (!slot->Enabled || !entityActive) continue;
+                ScriptableEntity* raw = slot->InstantiateScript();
+                if (raw) {
+                    slot->Runtime = ScriptRuntimeHandle(raw, slot->DestroyScript);
+                    raw->SetEntity(Entity{ entityID, &scene });
+                    raw->SetSlotID(slot->SlotID);
+                    slot->SyncFieldsToInstance();
+                    raw->OnCreate();
+                    slot = ResolveSlot(registry, slotRef);
+                    if (!slot) continue;
+                    slot->Created = true;
+                    if (slot->Enabled && IsEntityActive(registry, entityID, true) && slot->GetInstance()) {
+                        slot->ActiveEnabled = true;
+                        slot->GetInstance()->OnEnable();
+                    }
+                }
+                continue;
+            }
+            if (auto* instance = slot->GetInstance()) {
+                const bool shouldRun = slot->Enabled && IsEntityActive(registry, entityID, true);
+                if (shouldRun && !slot->ActiveEnabled) {
+                    slot->ActiveEnabled = true;
+                    instance->OnEnable();
+                } else if (!shouldRun && slot->ActiveEnabled) {
+                    slot->ActiveEnabled = false;
+                    instance->OnDisable();
+                }
             }
         }
     }

@@ -177,8 +177,15 @@ namespace Axle {
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
             ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
-            ImGui::BeginChild("##EntityHeaderBanner", ImVec2(0.0f, 58.0f), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::BeginChild("##EntityHeaderBanner", ImVec2(0.0f, 84.0f), true, ImGuiWindowFlags_NoScrollbar);
             {
+                bool enabledSelf = entity.IsEnabledSelf();
+                if (ImGui::Checkbox("##EnabledSelf", &enabledSelf)) {
+                    entity.SetEnabled(enabledSelf);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Active in Hierarchy");
+
+                ImGui::SameLine(0.0f, 6.0f);
                 const ImVec2 iconPos = ImGui::GetCursorScreenPos();
                 ImGui::Dummy(ImVec2(22.0f, 22.0f));
                 UIIcons::DrawEntityVectorIcon(ImGui::GetWindowDrawList(), iconPos, 20.0f, entity);
@@ -195,6 +202,40 @@ namespace Axle {
                 ImGui::SameLine(0.0f, 6.0f);
                 EditorWidgets::CategoryBadge(entityKind, kindColor, false);
 
+                bool visibleSelf = entity.IsVisibleSelf();
+                if (ImGui::Checkbox("Visible", &visibleSelf)) {
+                    entity.SetVisible(visibleSelf);
+                }
+                ImGui::SameLine();
+                bool hiddenInGame = entity.IsHiddenInGame();
+                if (ImGui::Checkbox("HiddenInGame", &hiddenInGame)) {
+                    entity.SetHiddenInGame(hiddenInGame);
+                }
+                ImGui::SameLine();
+                bool editorOnly = entity.IsEditorOnly();
+                if (ImGui::Checkbox("EditorOnly", &editorOnly)) {
+                    entity.SetEditorOnly(editorOnly);
+                }
+
+                const u8 currentLayer = entity.GetLayer();
+                const std::string layerLabelStr = m_LayerNames[currentLayer].empty()
+                    ? ("Layer " + std::to_string(currentLayer))
+                    : m_LayerNames[currentLayer];
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(110.0f);
+                if (ImGui::BeginCombo("##ActorLayer", layerLabelStr.c_str())) {
+                    for (u8 i = 0; i <= LayerComponent::MaxLayerIndex; ++i) {
+                        const std::string itemText = std::to_string(i) + ": " +
+                            (m_LayerNames[i].empty() ? ("Layer " + std::to_string(i)) : m_LayerNames[i]);
+                        const bool isSelected = (currentLayer == i);
+                        if (ImGui::Selectable(itemText.c_str(), isSelected)) {
+                            entity.SetLayer(i);
+                        }
+                        if (isSelected) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+
                 if (entity.HasComponent<IDComponent>()) {
                     const uint64_t uuid = static_cast<uint64_t>(entity.GetComponent<IDComponent>().ID);
                     ImGui::TextColored(EditorTheme::TextMuted, "Entity ID: %llu", static_cast<unsigned long long>(uuid));
@@ -203,6 +244,41 @@ namespace Axle {
             ImGui::EndChild();
             ImGui::PopStyleVar();
             ImGui::PopStyleColor();
+
+            {
+                char tagInputBuf[128] = "";
+                std::string pendingRemoveTag;
+                if (entity.HasComponent<GameplayTagComponent>()) {
+                    const auto& gtc = entity.GetComponent<GameplayTagComponent>();
+                    if (!gtc.Tags.empty()) {
+                        ImGui::TextColored(EditorTheme::TextMuted, "Tags:");
+                        for (size_t ti = 0; ti < gtc.Tags.size(); ++ti) {
+                            ImGui::SameLine();
+                            ImGui::PushID(static_cast<int>(ti));
+                            const std::string btnLabel = gtc.Tags[ti] + " x";
+                            if (ImGui::SmallButton(btnLabel.c_str())) {
+                                pendingRemoveTag = gtc.Tags[ti];
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                }
+                if (!pendingRemoveTag.empty()) {
+                    entity.RemoveGameplayTag(pendingRemoveTag);
+                }
+                ImGui::SetNextItemWidth(140.0f);
+                const bool enterPressed = ImGui::InputTextWithHint("##AddGameplayTagInput", "Add gameplay tag...",
+                    tagInputBuf, sizeof(tagInputBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+                ImGui::SameLine();
+                if (enterPressed || ImGui::SmallButton("+ Tag")) {
+                    std::string trimmedTag(tagInputBuf);
+                    const size_t f = trimmedTag.find_first_not_of(" \t\r\n");
+                    const size_t l = trimmedTag.find_last_not_of(" \t\r\n");
+                    if (f != std::string::npos) {
+                        entity.AddGameplayTag(trimmedTag.substr(f, l - f + 1));
+                    }
+                }
+            }
 
             if (entity.HasComponent<HierarchyComponent>()) {
                 auto& hc = entity.GetComponent<HierarchyComponent>();
@@ -222,17 +298,17 @@ namespace Axle {
             ImGui::Spacing();
         }
 
-        // Assembly Component Indicator Banner
-        if (entity.HasComponent<AssemblyComponent>()) {
-            auto& ac = entity.GetComponent<AssemblyComponent>();
+        // Prefab Instance Identity Banner
+        if (entity.HasComponent<PrefabInstanceComponent>()) {
+            auto& pic = entity.GetComponent<PrefabInstanceComponent>();
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.2f, 1.0f));
-            ImGui::Text("[Assembly Prefab]");
+            ImGui::Text("[Prefab Instance]");
             ImGui::PopStyleColor();
             ImGui::SameLine();
-            ImGui::TextDisabled("(%s)", std::filesystem::path(ac.AssetPath).filename().string().c_str());
+            ImGui::TextDisabled("(%s)", std::filesystem::path(pic.SourceAssetPath).filename().string().c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton("Unpack")) {
-                entity.RemoveComponent<AssemblyComponent>();
+                entity.RemoveComponent<PrefabInstanceComponent>();
             }
             ImGui::Separator();
         }
@@ -1745,11 +1821,41 @@ namespace Axle {
 
         // Camera Component
         DrawComponent<CameraComponent>("Camera", entity, [&](CameraComponent& cam) {
-            if (EditorWidgets::BeginPropertyGrid("CameraGrid", 0.36f)) {
-                EditorWidgets::PropertyRow("Field of View");
-                if (ImGui::DragFloat("##FOV", &cam.FOV, 0.5f, 10.0f, 150.0f, "%.1f deg")) {
-                    cam.FOV = std::isfinite(cam.FOV) ? std::clamp(cam.FOV, 10.0f, 150.0f) : 45.0f;
+            if (m_TogglePilotCameraCallback) {
+                const bool isPiloting = m_IsPilotingCameraCallback && m_IsPilotingCameraCallback(entity);
+                const char* pilotLabel = isPiloting ? (AXLE_ICON_EYE " Eject Camera Pilot") : (AXLE_ICON_VIDEO " Pilot Selected Camera");
+                if (isPiloting) {
+                    if (EditorWidgets::AccentButton(pilotLabel, EditorTheme::AccentBlue, ImVec2(-1.0f, 24.0f))) {
+                        m_TogglePilotCameraCallback(entity);
+                    }
+                } else if (ImGui::Button(pilotLabel, ImVec2(-1.0f, 24.0f))) {
+                    m_TogglePilotCameraCallback(entity);
                 }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetTooltip("Look through and position this camera directly with viewport navigation (writes parent-local Transform).");
+                }
+                ImGui::Spacing();
+            }
+            if (EditorWidgets::BeginPropertyGrid("CameraGrid", 0.38f)) {
+                EditorWidgets::PropertyRow("Projection");
+                int projIdx = (cam.Projection == CameraProjectionType::Orthographic) ? 1 : 0;
+                const char* projItems[] = { "Perspective", "Orthographic" };
+                if (ImGui::Combo("##CameraProjection", &projIdx, projItems, 2)) {
+                    cam.Projection = (projIdx == 1) ? CameraProjectionType::Orthographic : CameraProjectionType::Perspective;
+                }
+
+                if (cam.Projection == CameraProjectionType::Perspective) {
+                    EditorWidgets::PropertyRow("Field of View");
+                    if (ImGui::DragFloat("##FOV", &cam.FOV, 0.5f, 10.0f, 150.0f, "%.1f deg")) {
+                        cam.FOV = std::isfinite(cam.FOV) ? std::clamp(cam.FOV, 10.0f, 150.0f) : 45.0f;
+                    }
+                } else {
+                    EditorWidgets::PropertyRow("Ortho Size");
+                    if (ImGui::DragFloat("##OrthoSize", &cam.OrthoSize, 0.25f, 0.1f, 5000.0f, "%.2f m")) {
+                        cam.OrthoSize = std::isfinite(cam.OrthoSize) ? std::clamp(cam.OrthoSize, 0.1f, 5000.0f) : 10.0f;
+                    }
+                }
+
                 EditorWidgets::PropertyRow("Near Clip");
                 if (ImGui::DragFloat("##NearClip", &cam.NearClip, 0.01f, 0.001f, 10.0f, "%.3f m")) {
                     cam.NearClip = std::isfinite(cam.NearClip) ? std::clamp(cam.NearClip, 0.001f, 10.0f) : 0.1f;
@@ -1759,8 +1865,282 @@ namespace Axle {
                 if (ImGui::DragFloat("##FarClip", &cam.FarClip, 1.0f, 1.0f, 10000.0f, "%.1f m")) {
                     cam.FarClip = std::isfinite(cam.FarClip) ? std::clamp(cam.FarClip, std::max(1.0f, cam.NearClip + 0.1f), 10000.0f) : 1000.0f;
                 }
+
+                EditorWidgets::PropertyRow("Aspect Mode");
+                int aspectIdx = (cam.AspectMode == CameraAspectMode::FixedAspect) ? 1 : 0;
+                const char* aspectItems[] = { "Match Viewport", "Fixed Aspect" };
+                if (ImGui::Combo("##AspectMode", &aspectIdx, aspectItems, 2)) {
+                    cam.AspectMode = (aspectIdx == 1) ? CameraAspectMode::FixedAspect : CameraAspectMode::MatchViewport;
+                }
+                if (cam.AspectMode == CameraAspectMode::FixedAspect) {
+                    EditorWidgets::PropertyRow("Fixed Aspect");
+                    if (ImGui::DragFloat("##FixedAspectRatio", &cam.FixedAspectRatio, 0.02f, 0.1f, 10.0f, "%.3f")) {
+                        cam.FixedAspectRatio = std::isfinite(cam.FixedAspectRatio)
+                            ? std::clamp(cam.FixedAspectRatio, 0.1f, 10.0f)
+                            : (16.0f / 9.0f);
+                    }
+                }
+
                 EditorWidgets::PropertyRow("Primary Camera");
                 ImGui::Checkbox("##Primary", &cam.Primary);
+
+                EditorWidgets::PropertyRow("Priority");
+                ImGui::DragInt("##Priority", &cam.Priority, 1.0f, -1000, 1000);
+
+                EditorWidgets::PropertyRow("Culling Mask");
+                const char* maskPreview = (cam.CullingMask == 0xFFFFFFFFu)
+                    ? "Everything"
+                    : (cam.CullingMask == 0u ? "Nothing" : "Mixed");
+                if (ImGui::BeginCombo("##CullingMask", maskPreview)) {
+                    if (ImGui::Selectable("Everything", cam.CullingMask == 0xFFFFFFFFu)) {
+                        cam.CullingMask = 0xFFFFFFFFu;
+                    }
+                    if (ImGui::Selectable("Nothing", cam.CullingMask == 0u)) {
+                        cam.CullingMask = 0u;
+                    }
+                    ImGui::Separator();
+                    for (uint32_t i = 0; i < 32u; ++i) {
+                        const uint32_t bit = 1u << i;
+                        bool enabled = (cam.CullingMask & bit) != 0u;
+                        const std::string layerLabel = std::to_string(i) + ": " +
+                            (m_LayerNames[i].empty() ? ("Layer " + std::to_string(i)) : m_LayerNames[i]);
+                        if (ImGui::Checkbox(layerLabel.c_str(), &enabled)) {
+                            if (enabled) cam.CullingMask |= bit;
+                            else cam.CullingMask &= ~bit;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+
+                EditorWidgets::PropertyRow("Viewport Rect");
+                if (ImGui::DragFloat4("##ViewportRect", &cam.ViewportRect.x, 0.01f, 0.0f, 1.0f, "%.2f")) {
+                    cam.ViewportRect.x = std::clamp(cam.ViewportRect.x, 0.0f, 1.0f);
+                    cam.ViewportRect.y = std::clamp(cam.ViewportRect.y, 0.0f, 1.0f);
+                    cam.ViewportRect.z = std::clamp(cam.ViewportRect.z, 0.0f, 1.0f - cam.ViewportRect.x);
+                    cam.ViewportRect.w = std::clamp(cam.ViewportRect.w, 0.0f, 1.0f - cam.ViewportRect.y);
+                }
+
+                EditorWidgets::PropertyRow("Clear Mode");
+                int clearIdx = static_cast<int>(cam.ClearMode);
+                const char* clearItems[] = { "Color & Depth", "Depth Only", "Don't Clear" };
+                if (ImGui::Combo("##ClearMode", &clearIdx, clearItems, 3)) {
+                    cam.ClearMode = static_cast<CameraClearMode>(std::clamp(clearIdx, 0, 2));
+                }
+
+                EditorWidgets::PropertyRow("Target Texture Id");
+                char rtBuf[128] = {};
+                std::strncpy(rtBuf, cam.TargetTextureId.c_str(), sizeof(rtBuf) - 1);
+                if (ImGui::InputText("##TargetTextureId", rtBuf, sizeof(rtBuf))) {
+                    cam.TargetTextureId = rtBuf;
+                }
+                if (!cam.TargetTextureId.empty()) {
+                    EditorWidgets::PropertyRow("Target Size");
+                    int dims[2] = {
+                        static_cast<int>(std::clamp<uint32_t>(cam.TargetTextureWidth, 16u, 4096u)),
+                        static_cast<int>(std::clamp<uint32_t>(cam.TargetTextureHeight, 16u, 4096u))
+                    };
+                    if (ImGui::DragInt2("##TargetTexSize", dims, 16.0f, 16, 4096)) {
+                        cam.TargetTextureWidth = static_cast<uint32_t>(std::clamp(dims[0], 16, 4096));
+                        cam.TargetTextureHeight = static_cast<uint32_t>(std::clamp(dims[1], 16, 4096));
+                    }
+                }
+
+                EditorWidgets::PropertyRow("Blend Time");
+                if (ImGui::DragFloat("##BlendTime", &cam.BlendTime, 0.05f, 0.0f, 10.0f, "%.2f s")) {
+                    cam.BlendTime = std::isfinite(cam.BlendTime) ? std::clamp(cam.BlendTime, 0.0f, 10.0f) : 0.5f;
+                }
+                EditorWidgets::PropertyRow("Blend Curve");
+                int curveIdx = static_cast<int>(cam.BlendCurve);
+                const char* curveItems[] = { "Linear", "SmoothStep", "EaseInOut" };
+                if (ImGui::Combo("##BlendCurve", &curveIdx, curveItems, 3)) {
+                    cam.BlendCurve = static_cast<CameraBlendCurve>(std::clamp(curveIdx, 0, 2));
+                }
+
+                EditorWidgets::PropertyRow("Override Post-Process");
+                ImGui::Checkbox("##OverridePostProcess", &cam.OverridePostProcess);
+                if (cam.OverridePostProcess) {
+                    EditorWidgets::PropertyRow("Override Exposure");
+                    ImGui::Checkbox("##OvExposure", &cam.PostProcess.OverrideExposure);
+                    if (cam.PostProcess.OverrideExposure) {
+                        EditorWidgets::PropertyRow("  Exposure");
+                        ImGui::DragFloat("##CamExposure", &cam.PostProcess.Exposure, 0.05f, 0.01f, 32.0f, "%.2f");
+                    }
+                    EditorWidgets::PropertyRow("Override ToneMap");
+                    ImGui::Checkbox("##OvToneMap", &cam.PostProcess.OverrideToneMappingMode);
+                    if (cam.PostProcess.OverrideToneMappingMode) {
+                        EditorWidgets::PropertyRow("  ToneMap Mode");
+                        const char* tmItems[] = { "ACES Filmic", "Reinhard", "Uncharted 2", "Linear Bypass" };
+                        int tm = std::clamp(cam.PostProcess.ToneMappingMode, 0, 3);
+                        if (ImGui::Combo("##CamTM", &tm, tmItems, 4)) cam.PostProcess.ToneMappingMode = tm;
+                    }
+                    EditorWidgets::PropertyRow("Override Bloom Int.");
+                    ImGui::Checkbox("##OvBloomInt", &cam.PostProcess.OverrideBloomIntensity);
+                    if (cam.PostProcess.OverrideBloomIntensity) {
+                        EditorWidgets::PropertyRow("  Bloom Intensity");
+                        ImGui::DragFloat("##CamBloomInt", &cam.PostProcess.BloomIntensity, 0.05f, 0.0f, 10.0f, "%.2f");
+                    }
+                    EditorWidgets::PropertyRow("Override Gamma");
+                    ImGui::Checkbox("##OvGamma", &cam.PostProcess.OverrideGamma);
+                    if (cam.PostProcess.OverrideGamma) {
+                        EditorWidgets::PropertyRow("  Gamma");
+                        ImGui::DragFloat("##CamGamma", &cam.PostProcess.Gamma, 0.05f, 0.5f, 4.0f, "%.2f");
+                    }
+                }
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
+
+        // Spring Arm Component (UE5 Camera Boom)
+        DrawComponent<SpringArmComponent>("Spring Arm", entity, [&](SpringArmComponent& arm) {
+            if (EditorWidgets::BeginPropertyGrid("SpringArmGrid", 0.38f)) {
+                EditorWidgets::PropertyRow("Target Length");
+                if (ImGui::DragFloat("##ArmLen", &arm.TargetLength, 0.1f, 0.0f, 100.0f, "%.2f m")) {
+                    arm.TargetLength = std::isfinite(arm.TargetLength) ? std::max(0.0f, arm.TargetLength) : 5.0f;
+                    arm.MinLength = std::min(arm.MinLength, arm.TargetLength);
+                }
+                EditorWidgets::PropertyRow("Min Length");
+                if (ImGui::DragFloat("##ArmMinLen", &arm.MinLength, 0.05f, 0.0f, 50.0f, "%.2f m")) {
+                    arm.MinLength = std::isfinite(arm.MinLength) ? std::clamp(arm.MinLength, 0.0f, arm.TargetLength) : 0.5f;
+                }
+                EditorWidgets::PropertyRow("Probe Radius");
+                if (ImGui::DragFloat("##ArmProbeRadius", &arm.ProbeRadius, 0.02f, 0.01f, 5.0f, "%.2f m")) {
+                    arm.ProbeRadius = std::isfinite(arm.ProbeRadius) ? std::clamp(arm.ProbeRadius, 0.01f, 5.0f) : 0.25f;
+                }
+                EditorWidgets::PropertyRow("Target Offset");
+                ImGui::DragFloat3("##ArmTargetOffset", glm::value_ptr(arm.TargetOffset), 0.05f, -50.0f, 50.0f, "%.2f");
+                EditorWidgets::PropertyRow("Socket Offset");
+                ImGui::DragFloat3("##ArmSocketOffset", glm::value_ptr(arm.SocketOffset), 0.05f, -50.0f, 50.0f, "%.2f");
+                EditorWidgets::PropertyRow("Position Lag");
+                if (ImGui::DragFloat("##ArmPosLag", &arm.PositionLagSpeed, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    arm.PositionLagSpeed = std::isfinite(arm.PositionLagSpeed) ? std::max(0.0f, arm.PositionLagSpeed) : 12.0f;
+                }
+                EditorWidgets::PropertyRow("Rotation Lag");
+                if (ImGui::DragFloat("##ArmRotLag", &arm.RotationLagSpeed, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    arm.RotationLagSpeed = std::isfinite(arm.RotationLagSpeed) ? std::max(0.0f, arm.RotationLagSpeed) : 16.0f;
+                }
+                EditorWidgets::PropertyRow("Extend Rate");
+                if (ImGui::DragFloat("##ArmExtendRate", &arm.ExtendRate, 0.1f, 0.0f, 100.0f, "%.2f m/s")) {
+                    arm.ExtendRate = std::isfinite(arm.ExtendRate) ? std::max(0.0f, arm.ExtendRate) : 4.0f;
+                }
+                EditorWidgets::PropertyRow("Collision Test");
+                ImGui::Checkbox("##ArmColTest", &arm.DoCollisionTest);
+                EditorWidgets::PropertyRow("Collision Mask");
+                const char* maskPreview = (arm.CollisionLayerMask == 0xFFFFFFFFu)
+                    ? "Everything"
+                    : (arm.CollisionLayerMask == 0u ? "Nothing" : "Mixed");
+                if (ImGui::BeginCombo("##ArmColMask", maskPreview)) {
+                    if (ImGui::Selectable("Everything", arm.CollisionLayerMask == 0xFFFFFFFFu)) {
+                        arm.CollisionLayerMask = 0xFFFFFFFFu;
+                    }
+                    if (ImGui::Selectable("Nothing", arm.CollisionLayerMask == 0u)) {
+                        arm.CollisionLayerMask = 0u;
+                    }
+                    ImGui::Separator();
+                    for (uint32_t i = 0; i < 32u; ++i) {
+                        const uint32_t bit = 1u << i;
+                        bool enabled = (arm.CollisionLayerMask & bit) != 0u;
+                        const std::string layerLabel = std::to_string(i) + ": " +
+                            (m_LayerNames[i].empty() ? ("Layer " + std::to_string(i)) : m_LayerNames[i]);
+                        if (ImGui::Checkbox(layerLabel.c_str(), &enabled)) {
+                            if (enabled) arm.CollisionLayerMask |= bit;
+                            else arm.CollisionLayerMask &= ~bit;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                EditorWidgets::PropertyRow("Pawn Control Rot");
+                ImGui::Checkbox("##ArmPawnRot", &arm.UsePawnControlRotation);
+                EditorWidgets::PropertyRow("Inherit Pitch");
+                ImGui::Checkbox("##ArmInhPitch", &arm.InheritPitch);
+                EditorWidgets::PropertyRow("Inherit Yaw");
+                ImGui::Checkbox("##ArmInhYaw", &arm.InheritYaw);
+                EditorWidgets::PropertyRow("Inherit Roll");
+                ImGui::Checkbox("##ArmInhRoll", &arm.InheritRoll);
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
+
+        // Camera Follow Component
+        DrawComponent<CameraFollowComponent>("Camera Follow", entity, [&](CameraFollowComponent& follow) {
+            if (EditorWidgets::BeginPropertyGrid("CameraFollowGrid", 0.38f)) {
+                auto drawEntityPicker = [&](const char* label, const char* id, UUID& targetUUID) {
+                    EditorWidgets::PropertyRow(label);
+                    std::string preview = "None";
+                    if (static_cast<u64>(targetUUID) != 0 && m_Scene) {
+                        Entity target = m_Scene->GetEntityByUUID(targetUUID);
+                        preview = target ? target.GetName() : ("Missing (" + std::to_string(static_cast<u64>(targetUUID)) + ")");
+                    }
+                    if (ImGui::BeginCombo(id, preview.c_str())) {
+                        if (ImGui::Selectable("None", static_cast<u64>(targetUUID) == 0)) {
+                            targetUUID = UUID(0);
+                        }
+                        if (m_Scene) {
+                            auto view = m_Scene->GetRegistry().view<IDComponent>();
+                            for (auto e : view) {
+                                if (e == static_cast<entt::entity>(entity)) continue;
+                                Entity candidate{ e, m_Scene };
+                                const UUID cid = candidate.GetUUID();
+                                const bool selected = (cid == targetUUID);
+                                const std::string itemLabel = candidate.GetName() + "##" + std::to_string(static_cast<u64>(cid));
+                                if (ImGui::Selectable(itemLabel.c_str(), selected)) {
+                                    targetUUID = cid;
+                                }
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                };
+                drawEntityPicker("Follow Target", "##FollowTarget", follow.FollowTarget);
+                drawEntityPicker("Look-At Target", "##LookAtTarget", follow.LookAtTarget);
+                EditorWidgets::PropertyRow("Offset");
+                ImGui::DragFloat3("##FollowOffset", glm::value_ptr(follow.Offset), 0.1f, -500.0f, 500.0f, "%.2f");
+                EditorWidgets::PropertyRow("Look-At Offset");
+                ImGui::DragFloat3("##LookAtOffset", glm::value_ptr(follow.LookAtOffset), 0.1f, -500.0f, 500.0f, "%.2f");
+                EditorWidgets::PropertyRow("Deadzone Extents");
+                if (ImGui::DragFloat3("##Deadzone", glm::value_ptr(follow.DeadzoneExtents), 0.05f, 0.0f, 50.0f, "%.2f")) {
+                    follow.DeadzoneExtents = glm::max(follow.DeadzoneExtents, glm::vec3(0.0f));
+                }
+                EditorWidgets::PropertyRow("Follow Damping");
+                if (ImGui::DragFloat("##FollowDamp", &follow.FollowDamping, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    follow.FollowDamping = std::isfinite(follow.FollowDamping) ? std::max(0.0f, follow.FollowDamping) : 8.0f;
+                }
+                EditorWidgets::PropertyRow("Look-At Damping");
+                if (ImGui::DragFloat("##LookAtDamp", &follow.LookAtDamping, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    follow.LookAtDamping = std::isfinite(follow.LookAtDamping) ? std::max(0.0f, follow.LookAtDamping) : 10.0f;
+                }
+                EditorWidgets::PropertyRow("Offset In Target Space");
+                ImGui::Checkbox("##OffsetInTargetSpace", &follow.OffsetInTargetSpace);
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
+
+        // Camera Shake Component (Trauma-based Procedural Noise)
+        DrawComponent<CameraShakeComponent>("Camera Shake", entity, [&](CameraShakeComponent& shake) {
+            if (EditorWidgets::BeginPropertyGrid("CameraShakeGrid", 0.38f)) {
+                EditorWidgets::PropertyRow("Trauma");
+                ImGui::SliderFloat("##ShakeTrauma", &shake.Trauma, 0.0f, 1.0f, "%.2f");
+                EditorWidgets::PropertyRow("Decay Rate");
+                if (ImGui::DragFloat("##ShakeDecay", &shake.DecayRate, 0.05f, 0.0f, 20.0f, "%.2f /s")) {
+                    shake.DecayRate = std::isfinite(shake.DecayRate) ? std::max(0.0f, shake.DecayRate) : 1.5f;
+                }
+                EditorWidgets::PropertyRow("Frequency");
+                if (ImGui::DragFloat("##ShakeFreq", &shake.Frequency, 0.5f, 0.5f, 100.0f, "%.1f Hz")) {
+                    shake.Frequency = std::isfinite(shake.Frequency) ? std::clamp(shake.Frequency, 0.5f, 100.0f) : 18.0f;
+                }
+                EditorWidgets::PropertyRow("Max Translation");
+                if (ImGui::DragFloat("##ShakeTrans", &shake.MaxTranslation, 0.01f, 0.0f, 10.0f, "%.2f m")) {
+                    shake.MaxTranslation = std::isfinite(shake.MaxTranslation) ? std::max(0.0f, shake.MaxTranslation) : 0.15f;
+                }
+                EditorWidgets::PropertyRow("Max Rotation");
+                if (ImGui::DragFloat("##ShakeRot", &shake.MaxRotationDeg, 0.1f, 0.0f, 45.0f, "%.1f deg")) {
+                    shake.MaxRotationDeg = std::isfinite(shake.MaxRotationDeg) ? std::max(0.0f, shake.MaxRotationDeg) : 2.5f;
+                }
+                EditorWidgets::PropertyRow("Max FOV Delta");
+                ImGui::DragFloat("##ShakeFov", &shake.MaxFovDelta, 0.1f, -30.0f, 30.0f, "%.1f deg");
+                EditorWidgets::PropertyRow("Test Impulse");
+                if (ImGui::Button("Pulse Trauma (+0.5)##ShakeTest")) {
+                    shake.AddTrauma(0.5f);
+                }
                 EditorWidgets::EndPropertyGrid();
             }
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
@@ -1931,7 +2311,7 @@ namespace Axle {
                             std::string ext = p.extension().string();
                             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                             if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
-                                std::string scriptName = p.stem().string();
+                                std::string scriptName = ScriptRegistry::ResolveScriptNameFromSourceFile(p);
                                 slot.Bind(scriptName, false);
                                 AXLE_INFO("Bound Script '{0}' to Entity via Inspector drop", scriptName);
                             }
@@ -2729,6 +3109,33 @@ namespace Axle {
             m_CustomComponentDrawer(entity);
         }
 
+        DrawComponent<PlayerControllerComponent>("Player Controller", entity, [&](PlayerControllerComponent& pcc) {
+            if (EditorWidgets::BeginPropertyGrid("PlayerControllerGrid", 0.35f)) {
+                EditorWidgets::PropertyRow("Auto Possess", "Possess target pawn when runtime starts");
+                ImGui::Checkbox("##AutoPossess", &pcc.AutoPossessOnStart);
+
+                EditorWidgets::PropertyRow("Consume Input", "Route InputActionMap into possessed pawn");
+                ImGui::Checkbox("##ConsumeInput", &pcc.ConsumeInput);
+
+                EditorWidgets::PropertyRow("Look Sensitivity", "Mouse look degrees per pixel");
+                ImGui::DragFloat("##LookSens", &pcc.LookSensitivity, 0.01f, 0.01f, 5.0f, "%.2f");
+
+                EditorWidgets::PropertyRow("Possessed Pawn", "Entity UUID of possessed pawn");
+                if (static_cast<u64>(pcc.PossessedPawnUUID) != 0 && m_Scene) {
+                    Entity pawn = m_Scene->GetEntityByUUID(pcc.PossessedPawnUUID);
+                    const std::string pawnName = pawn ? pawn.GetName() : "<Missing>";
+                    ImGui::Text("%s (%llu)", pawnName.c_str(), static_cast<unsigned long long>(static_cast<u64>(pcc.PossessedPawnUUID)));
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Clear##Pawn")) {
+                        m_Scene->UnpossessPawn(entity);
+                    }
+                } else {
+                    ImGui::TextDisabled("None");
+                }
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true);
+
         // --- UNITY STYLE ADD COMPONENT BUTTON ---
         ImGui::Spacing();
         ImGui::Separator();
@@ -2833,6 +3240,21 @@ namespace Axle {
             [&]() { entity.AddComponent<CameraComponent>(); }
         });
         items.push_back({
+            "Rendering", "SpringArmComponent", "UE5-style collision-aware spring arm camera boom",
+            entity.HasComponent<SpringArmComponent>(), true,
+            [&]() { entity.AddComponent<SpringArmComponent>(); }
+        });
+        items.push_back({
+            "Rendering", "CameraFollowComponent", "Smooth camera follow & look-at target rig with deadzone",
+            entity.HasComponent<CameraFollowComponent>(), true,
+            [&]() { entity.AddComponent<CameraFollowComponent>(); }
+        });
+        items.push_back({
+            "Rendering", "CameraShakeComponent", "Trauma-based procedural camera shake synthesizer",
+            entity.HasComponent<CameraShakeComponent>(), true,
+            [&]() { entity.AddComponent<CameraShakeComponent>(); }
+        });
+        items.push_back({
             "Rendering", "VolumetricFogComponent", "Exponential height-falloff 3D froxel volumetric fog & scattering media",
             entity.HasComponent<VolumetricFogComponent>(), true,
             [&]() { entity.AddComponent<VolumetricFogComponent>(); }
@@ -2924,6 +3346,11 @@ namespace Axle {
                     stack.AddScript(registered.begin()->first);
                 }
             }
+        });
+        items.push_back({
+            "Scripts", "PlayerControllerComponent", "Routes InputActionMap into a possessed pawn entity",
+            entity.HasComponent<PlayerControllerComponent>(), true,
+            [&]() { entity.AddComponent<PlayerControllerComponent>(); }
         });
 
         const auto& registeredScripts = ScriptRegistry::GetScripts();

@@ -51,6 +51,7 @@ add_library(AxleScene STATIC
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp
     src/SceneRenderBridge.cpp
+    src/CameraDirector.cpp
     src/SceneExtraction.cpp
     src/RenderService.cpp
     src/RenderRollout.cpp
@@ -64,7 +65,6 @@ add_library(AxleScene STATIC
     src/MaterialComponentCodec.cpp
     src/ScriptRegistry.cpp
     src/ScriptHotReloadManager.cpp
-    src/ScriptCompiler.cpp
     src/SceneRenderer.cpp
     src/MaterialTextureCache.cpp
     src/RHISceneRenderer.cpp

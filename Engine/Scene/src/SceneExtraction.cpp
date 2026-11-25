@@ -1,5 +1,6 @@
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/SceneRenderSettings.hpp>
+#include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/RenderParticleData.hpp>
@@ -365,8 +366,10 @@ namespace Axle {
             return false;
         }
         const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
         const auto view = registry.view<TransformComponent, MeshInstance3D>();
         for (const auto entity : view) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& mc = view.get<MeshInstance3D>(entity);
             if (mc.AssetPath.empty() && !mc.VAO && !mc.RHIMeshAsset && !mc.Source) continue;
             if (registry.all_of<MaterialComponent>(entity)) {
@@ -394,8 +397,11 @@ namespace Axle {
     }
 
     std::optional<RenderVolumetricFog> ExtractVolumetricFog(const Scene& scene) {
-        const auto view = scene.GetRegistry().view<VolumetricFogComponent>();
+        const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
+        const auto view = registry.view<VolumetricFogComponent>();
         for (const auto entity : view) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& fog = view.get<VolumetricFogComponent>(entity);
             if (!fog.Enabled) continue;
             RenderVolumetricFog result;
@@ -412,8 +418,11 @@ namespace Axle {
     }
 
     std::optional<RenderDDGIProbeGrid> ExtractDDGIProbeGrid(const Scene& scene) {
-        const auto view = scene.GetRegistry().view<TransformComponent, DDGIProbeGridComponent>();
+        const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
+        const auto view = registry.view<TransformComponent, DDGIProbeGridComponent>();
         for (const auto entity : view) {
+            if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& ddgi = view.get<DDGIProbeGridComponent>(entity);
             if (!ddgi.Enabled) continue;
             const glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -489,10 +498,19 @@ namespace Axle {
         return true;
     }
 
+    static bool PassesCullingMask(const entt::registry& registry, entt::entity entity, uint32_t cullingMask) {
+        if (cullingMask == 0xFFFFFFFFu) return true;
+        const uint8_t layer = GetEntityLayerIndex(registry, entity);
+        return (cullingMask & (1u << (layer & 31u))) != 0u;
+    }
+
     static RenderWorld ExtractInternal(const Scene& scene, const SceneExtractionOptions& options) {
         RenderWorld world;
         if (!scene.CanMutate()) { world.ErrorMessage = "Extraction requires the scene owner boundary"; return world; }
         const auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeActive();
+        const bool isGameplayView = options.IsGameplayViewOverride.value_or(isRuntime);
+        world.SkipTargetTextureId = RuntimeRenderTargetRegistry::NormalizeTargetId(options.SkipTargetTextureId);
 
         // 1. Camera extraction
         if (options.CameraOverride) {
@@ -505,25 +523,49 @@ namespace Axle {
             world.Camera.FOV = options.CameraOverride->GetFOV();
             world.Camera.AspectRatio = options.CameraOverride->GetAspectRatio();
         } else {
-            // Find primary camera entity in scene
+            // Find highest-priority active scene camera (tie-break Primary, then lowest UUID)
             auto cameraView = registry.view<TransformComponent, CameraComponent>();
+            entt::entity bestEntity = entt::null;
+            int bestPriority = std::numeric_limits<int>::min();
+            bool bestPrimary = false;
+            uint64_t bestUUID = std::numeric_limits<uint64_t>::max();
             for (auto entity : cameraView) {
+                if (!IsEntityActive(registry, entity, isRuntime)) continue;
                 const auto& cam = cameraView.get<CameraComponent>(entity);
-                const auto& tc = cameraView.get<TransformComponent>(entity);
-                glm::mat4 worldMat = scene.GetWorldTransform(entity);
-                glm::vec3 pos = glm::vec3(worldMat[3]);
-                glm::vec3 forward = glm::normalize(glm::mat3(worldMat) * glm::vec3(0.0f, 0.0f, -1.0f));
-                glm::vec3 up = glm::normalize(glm::mat3(worldMat) * glm::vec3(0.0f, 1.0f, 0.0f));
-
-                world.Camera.Position = pos;
-                world.Camera.ViewMatrix = glm::lookAt(pos, pos + forward, up);
-                world.Camera.NearClip = cam.NearClip;
-                world.Camera.FarClip = cam.FarClip;
-                world.Camera.FOV = cam.FOV;
-                world.Camera.AspectRatio = 16.0f / 9.0f;
-                world.Camera.ProjectionMatrix = glm::perspective(glm::radians(cam.FOV), world.Camera.AspectRatio, cam.NearClip, cam.FarClip);
-                world.Camera.ViewProjectionMatrix = world.Camera.ProjectionMatrix * world.Camera.ViewMatrix;
-                if (cam.Primary) break; // Prefer primary camera
+                if (!cam.TargetTextureId.empty()) continue;
+                const uint64_t uuid = registry.all_of<IDComponent>(entity)
+                    ? static_cast<uint64_t>(registry.get<IDComponent>(entity).ID)
+                    : static_cast<uint64_t>(static_cast<uint32_t>(entity));
+                bool better = false;
+                if (bestEntity == entt::null) {
+                    better = true;
+                } else if (cam.Priority != bestPriority) {
+                    better = (cam.Priority > bestPriority);
+                } else if (cam.Primary != bestPrimary) {
+                    better = cam.Primary;
+                } else {
+                    better = (uuid < bestUUID);
+                }
+                if (better) {
+                    bestEntity = entity;
+                    bestPriority = cam.Priority;
+                    bestPrimary = cam.Primary;
+                    bestUUID = uuid;
+                }
+            }
+            if (bestEntity != entt::null) {
+                const auto& cam = cameraView.get<CameraComponent>(bestEntity);
+                PerspectiveCamera extractedCam;
+                cam.ApplyToCamera(extractedCam, options.FallbackAspectRatio);
+                extractedCam.SetWorldTransform(scene.GetWorldTransform(bestEntity));
+                world.Camera.Position = extractedCam.GetPosition();
+                world.Camera.ViewMatrix = extractedCam.GetViewMatrix();
+                world.Camera.ProjectionMatrix = extractedCam.GetProjectionMatrix();
+                world.Camera.ViewProjectionMatrix = extractedCam.GetViewProjectionMatrix();
+                world.Camera.NearClip = extractedCam.GetNearClip();
+                world.Camera.FarClip = extractedCam.GetFarClip();
+                world.Camera.FOV = extractedCam.GetFOV();
+                world.Camera.AspectRatio = extractedCam.GetAspectRatio();
             }
         }
 
@@ -531,6 +573,7 @@ namespace Axle {
         auto dirLightView = registry.view<DirectionalLightComponent>();
         bool primaryDirFound = false;
         for (auto entity : dirLightView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& dl = dirLightView.get<DirectionalLightComponent>(entity);
             RenderDirectionalLight rdl;
             rdl.Color = dl.Color;
@@ -561,6 +604,7 @@ namespace Axle {
         // 3. Point Lights extraction
         auto pointLightView = registry.view<TransformComponent, PointLightComponent>();
         for (auto entity : pointLightView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& pl = pointLightView.get<PointLightComponent>(entity);
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
             RenderPointLight rpl;
@@ -577,6 +621,7 @@ namespace Axle {
         // 4. Spot Lights extraction
         auto spotLightView = registry.view<TransformComponent, SpotLightComponent>();
         for (auto entity : spotLightView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& sl = spotLightView.get<SpotLightComponent>(entity);
             if (!sl.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -596,6 +641,7 @@ namespace Axle {
         // 4.1. Reflection Probes extraction
         auto probeView = registry.view<TransformComponent, ReflectionProbeComponent>();
         for (auto entity : probeView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& probe = probeView.get<ReflectionProbeComponent>(entity);
             if (!probe.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -627,6 +673,7 @@ namespace Axle {
         // 4.1b. Planar Reflectors extraction (M15-U5-46)
         auto planarView = registry.view<TransformComponent, PlanarReflectionComponent>();
         for (auto entity : planarView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& pr = planarView.get<PlanarReflectionComponent>(entity);
             if (!pr.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -681,6 +728,7 @@ namespace Axle {
         // 4.2. Rect Lights extraction
         auto rectLightView = registry.view<TransformComponent, RectLightComponent>();
         for (auto entity : rectLightView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& rl = rectLightView.get<RectLightComponent>(entity);
             if (!rl.Enabled) continue;
             glm::mat4 worldMat = scene.GetWorldTransform(entity);
@@ -721,6 +769,7 @@ namespace Axle {
         // 5. Skybox extraction
         auto skyboxView = registry.view<SkyboxComponent>();
         for (auto entity : skyboxView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& sc = skyboxView.get<SkyboxComponent>(entity);
             world.Skybox.Authored = true;
             world.Skybox.EnvironmentLighting = sc.EnvironmentLighting;
@@ -752,6 +801,8 @@ namespace Axle {
         // 6. Mesh instances extraction
         auto meshView = registry.view<TransformComponent, MeshInstance3D>();
         for (auto entity : meshView) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& mc = meshView.get<MeshInstance3D>(entity);
             // An empty component has no geometry assignment. It must not abort
             // otherwise valid meshes; nonempty missing references still fail.
@@ -841,6 +892,8 @@ namespace Axle {
 
         // Preserve supported GL skinning as immutable pose/geometry references.
         for (auto entity : registry.view<TransformComponent, SkeletalMeshComponent>()) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& mesh = registry.get<SkeletalMeshComponent>(entity);
             if (!mesh.Visible || !mesh.Mesh) continue;
             RenderSkinInstance skin;
@@ -857,6 +910,8 @@ namespace Axle {
             world.Particles.push_back(std::move(batch));
         };
         for (auto entity : registry.view<TransformComponent, ParticleEmitterComponent>()) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
             if (!emitter.Visible) continue;
             const auto owner = scene.GetWorldTransform(entity);
@@ -877,6 +932,8 @@ namespace Axle {
             }
         }
         for (auto entity : registry.view<CharacterVFXComponent>()) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& vfx = registry.get<CharacterVFXComponent>(entity);
             if (!vfx.Enabled || !vfx.RuntimeVFX) continue;
             appendSystem(vfx.RuntimeVFX->GetFootstepSystem());

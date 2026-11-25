@@ -146,6 +146,40 @@ namespace Axle {
         });
         m_SimulationDriver.Reset();
         m_SimulationDriver.Resume();
+        if (m_PhysicsScene) {
+            if (auto proj = Project::GetActive()) {
+                LayerCollisionMatrix matrix;
+                matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
+                m_PhysicsScene->SetLayerCollisionMatrix(matrix);
+                const auto& cfg = proj->GetConfig();
+                if (!cfg.InputActions.empty() || !cfg.InputAxes.empty()) {
+                    auto& actionMap = Input::GetActionMap();
+                    actionMap.Clear();
+                    for (const auto& a : cfg.InputActions) {
+                        InputActionDefinition def;
+                        def.Name = a.Name;
+                        for (const auto& b : a.Bindings) {
+                            def.Bindings.push_back(InputActionBinding{ static_cast<InputBindingDevice>(b.Device), b.Code });
+                        }
+                        actionMap.RegisterAction(std::move(def));
+                    }
+                    for (const auto& ax : cfg.InputAxes) {
+                        InputAxisDefinition def;
+                        def.Name = ax.Name;
+                        def.Deadzone = ax.Deadzone;
+                        for (const auto& b : ax.Bindings) {
+                            def.Bindings.push_back(InputAxisBinding{
+                                static_cast<InputBindingDevice>(b.Device),
+                                b.PositiveCode, b.NegativeCode, { b.ScaleX, b.ScaleY }, b.Scale
+                            });
+                        }
+                        actionMap.RegisterAxis(std::move(def));
+                    }
+                } else {
+                    Input::GetActionMap().LoadDefaultBindings();
+                }
+            }
+        }
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         if (!m_Scene->IsRuntimeActive()) throw std::runtime_error("Runtime simulation startup failed");
         AXLE_INFO("Runtime: Simulation lifecycle started successfully.");
@@ -185,28 +219,19 @@ namespace Axle {
             m_EscapeKeyWasPressed = false;
         }
 
-        // 2. Shared Simulation Driver Execution (EJ-14)
+        // 2. Shared Simulation Driver Execution (EJ-14) & CameraDirector dispatch
+        const float aspect = (m_WindowHeight > 0)
+            ? (static_cast<float>(m_WindowWidth) / static_cast<float>(m_WindowHeight))
+            : (16.0f / 9.0f);
+        m_Camera.SetProjection(45.0f, aspect, 0.1f, 1000.0f);
+
         m_SimulationDriver.SetPaused(m_IsPaused);
         if (m_Scene) {
+            m_Scene->GetCameraDirector().SetDefaultViewportAspect(aspect);
             m_SimulationDriver.AdvanceFrame(ts.GetSeconds(), *m_Scene, m_PhysicsScene.get());
         }
 
-        // 3. Resolve Primary Game Camera
-        PerspectiveCamera activeCamera = m_Camera;
-        entt::entity viewCamera = entt::null;
-        if (m_Scene) {
-            Entity camEntity = m_Scene->GetPrimaryCameraEntity();
-            if (camEntity && camEntity.HasComponent<CameraComponent>()) {
-                viewCamera = static_cast<entt::entity>(camEntity);
-                const auto& camComp = camEntity.GetComponent<CameraComponent>();
-                glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-                const float aspect = (m_WindowHeight > 0) ? (static_cast<float>(m_WindowWidth) / static_cast<float>(m_WindowHeight)) : (16.0f / 9.0f);
-                activeCamera.SetProjection(camComp.FOV, aspect, camComp.NearClip, camComp.FarClip);
-                activeCamera.SetWorldTransform(worldMat);
-            }
-        }
-
-        // 4. Render Scene via unified RenderService
+        // 3. Render Scene via CameraDirector & unified RenderService
         if (m_Scene) {
             const auto authoredFog = ExtractVolumetricFog(*m_Scene);
             const auto authoredDDGI = ExtractDDGIProbeGrid(*m_Scene);
@@ -225,22 +250,23 @@ namespace Axle {
                 std::nullopt);
             settings.ShowPhysicsDebug = false;
 
-            ViewRequest request;
-            request.Kind = RenderViewKind::Main;
-            request.Width = m_WindowWidth;
-            request.Height = m_WindowHeight;
-            request.Camera = activeCamera;
-            request.Settings = settings;
-            request.PhysicsScene = m_PhysicsScene.get();
-            request.GLTargetFBO = nullptr;
-            request.Name = "RuntimeGameView";
-            request.CameraCut = viewCamera != m_LastViewCamera;
-            request.TransformsCurrent = true;
-            request.DeltaTime = ts.GetSeconds();
+            auto& director = m_Scene->GetCameraDirector();
+            const bool hasDirectorCam = director.HasActiveCamera();
+            CameraDirector::ViewDispatchParams dispatch;
+            dispatch.Width = m_WindowWidth;
+            dispatch.Height = m_WindowHeight;
+            dispatch.BaseSettings = settings;
+            dispatch.Physics = m_PhysicsScene.get();
+            dispatch.MainGLTargetFBO = nullptr;
+            dispatch.IsGameplayView = true;
+            dispatch.TransformsCurrent = true;
+            dispatch.DeltaTime = ts.GetSeconds();
+            dispatch.MainCameraOverride = hasDirectorCam ? nullptr : &m_Camera;
+            dispatch.ForceMainCameraCut = (hasDirectorCam != m_HadDirectorCamera);
 
-            const auto result = RenderService::Get().RenderView(*m_Scene, request);
+            const auto result = director.SubmitViews(*m_Scene, dispatch);
             if (!result.Success) throw std::runtime_error("Runtime view failed: " + result.ErrorMessage);
-            m_LastViewCamera = viewCamera;
+            m_HadDirectorCamera = hasDirectorCam;
         }
 
         // 5. Render In-Game UI & HUD via Hardware Canvas2D (Zero-ImGui Shipping Runtime)
@@ -270,6 +296,7 @@ namespace Axle {
         };
         std::vector<CanvasItem> sortedCanvases;
         for (auto ent : canvasView) {
+            if (!Axle::IsEntityVisible(m_Scene->GetRegistry(), ent, true)) continue;
             auto& comp = canvasView.get<UICanvasComponent>(ent);
             if (comp.Visible && (comp.Document || !comp.AssetPath.empty())) {
                 sortedCanvases.push_back({ comp.SortOrder, &comp, ent });
@@ -280,14 +307,17 @@ namespace Axle {
         });
 
         // Reverse iterate for hit testing (topmost first, active in both paused & unpaused gameplay)
+        bool uiConsumedInput = false;
         for (auto it = sortedCanvases.rbegin(); it != sortedCanvases.rend(); ++it) {
             auto* comp = it->Comp;
             if (comp->Document) {
                 if (comp->Document->ProcessInput(glm::vec2(mx, my) / comp->Document->GetComputedDPIScale(), isDown, isClicked, uiCtx)) {
+                    uiConsumedInput = true;
                     break;
                 }
             }
         }
+        Input::SetGameplayInputBlocked(uiConsumedInput);
 
         m_Canvas.BeginCanvas(viewportSize);
 

@@ -30,6 +30,7 @@ struct RuntimeProductSnapshot {
     std::vector<std::string> Selection;
     std::string Identity, SourceIdentity, PackagedProject;
     std::filesystem::path AssetRoot;
+    std::filesystem::path ScriptRoot;
 };
 namespace {
 std::atomic_bool building{false};
@@ -205,10 +206,13 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         const auto& config = project->GetConfig();
         const auto projectRoot = request.ProjectPath.parent_path();
         const auto assets = config.AssetDirectory.is_absolute() ? config.AssetDirectory : projectRoot / config.AssetDirectory;
+        const auto scriptsRel = config.ScriptDirectory.empty() ? std::filesystem::path("Scripts") : config.ScriptDirectory;
+        if (scriptsRel.is_absolute() || !Within(projectRoot / scriptsRel, projectRoot)) throw std::runtime_error("Script directory must be relative to the project root");
         if (config.StartScene.is_absolute() || (!config.StartScene.empty() && !Within(assets / config.StartScene, assets))) throw std::runtime_error("Startup scene must be relative to the asset root");
         if (!config.StartScene.empty() && !std::filesystem::is_regular_file(assets / config.StartScene)) throw std::runtime_error("Required startup scene is missing");
         auto snapshot = std::make_shared<RuntimeProductSnapshot>();
         snapshot->AssetRoot = std::filesystem::weakly_canonical(assets);
+        snapshot->ScriptRoot = std::filesystem::weakly_canonical(projectRoot / scriptsRel);
         const auto catalog = Plugin::Discover({{request.EngineSourceDirectory / "Plugins", projectRoot / "Plugins"}, {projectRoot / "Plugins"}});
         const auto resolution = Plugin::Resolve(catalog, config.SelectedPlugins, Plugin::ProductKind::Runtime);
         snapshot->Plan = Plugin::CreateBuildPlan(resolution, Plugin::ProductKind::Runtime, request.Configuration, "source-static", "source-toolchain");
@@ -217,7 +221,7 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         snapshot->Files.push_back({request.EngineSourceDirectory / "CMakeLists.txt", "source/CMakeLists.txt", Read(request.EngineSourceDirectory / "CMakeLists.txt")});
         for (const auto* name : {"Engine", "Runtime", "ThirdParty"}) AddTree(*snapshot, request.EngineSourceDirectory / name, std::filesystem::path("source") / name, true);
         AddTree(*snapshot, assets, "project/assets", true);
-        AddTree(*snapshot, projectRoot / "Scripts", "project/Scripts", false);
+        AddTree(*snapshot, projectRoot / scriptsRel, "project/Scripts", false);
         snapshot->Files.push_back({request.ProjectPath, "project/Authored.axleproj", Read(request.ProjectPath)});
         for (const auto& input : snapshot->Plan.Inputs) {
             const auto owner = std::find_if(resolution.Plugins.begin(), resolution.Plugins.end(), [&](const auto& plugin) { return Within(input.Path, plugin.Root); });
@@ -355,7 +359,7 @@ bool BindRuntimeExport(const RuntimeBuildRequest& request, const RuntimeBuildRes
         const auto output = std::filesystem::weakly_canonical(settings.OutputDirectory.is_absolute() ? settings.OutputDirectory : request.ProjectPath.parent_path() / settings.OutputDirectory);
         const std::vector<std::filesystem::path> protectedRoots{
             request.Snapshot->AssetRoot, request.ProjectPath,
-            request.ProjectPath.parent_path() / "Scripts", request.ProjectPath.parent_path() / "Plugins",
+            request.Snapshot->ScriptRoot, request.ProjectPath.parent_path() / "Plugins",
             request.EngineSourceDirectory / "Engine", request.EngineSourceDirectory / "Runtime",
             request.EngineSourceDirectory / "ThirdParty", request.EngineSourceDirectory / "Plugins",
             request.EngineSourceDirectory / "build/p", request.EngineSourceDirectory / "build/r"};

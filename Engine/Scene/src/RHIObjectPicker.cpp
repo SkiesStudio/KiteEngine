@@ -257,9 +257,11 @@ namespace Axle {
 
         if (scene) {
             auto& registry = scene->GetRegistry();
+            const bool isRuntime = (scene->GetRuntimeScene() != nullptr && scene->GetRuntimeScene()->IsRuntimeActive());
             auto meshView = registry.view<TransformComponent, MeshInstance3D>();
 
             for (auto entityID : meshView) {
+                if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
                 const auto& tc = meshView.get<TransformComponent>(entityID);
                 const auto& mc = meshView.get<MeshInstance3D>(entityID);
 

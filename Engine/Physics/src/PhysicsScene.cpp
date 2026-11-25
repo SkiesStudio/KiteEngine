@@ -10,7 +10,11 @@
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 
 #include <thread>
@@ -20,7 +24,8 @@
 
 namespace Axle {
 
-    PhysicsScene::PhysicsScene(const PhysicsSettings &settings) : m_Settings(settings) {
+    PhysicsScene::PhysicsScene(const PhysicsSettings &settings)
+        : m_Settings(settings), m_ObjectLayerFilter(&m_LayerMatrix) {
 
         // Ensure core Jolt physics engine is initialized
         if (!PhysicsEngine::IsInitialized()) {
@@ -38,6 +43,7 @@ namespace Axle {
         m_PhysicsSystem.Init(settings.MaxBodies, settings.NumBodyMutexes, settings.MaxBodyPairs,
                              settings.MaxContactConstraints, m_BPLayerInterface, m_ObjectVsBPFilter,
                              m_ObjectLayerFilter);
+        m_PhysicsSystem.SetContactListener(&m_ContactCollector);
 
         SetGravity(settings.Gravity);
 
@@ -50,6 +56,8 @@ namespace Axle {
             AXLE_CORE_ERROR("PhysicsScene destruction requires an owner-thread boundary");
             std::terminate();
         }
+        m_PhysicsSystem.SetContactListener(nullptr);
+        m_ContactCollector.Clear();
         if (m_JobSystem) {
             m_JobSystem->Shutdown();
         }
@@ -57,7 +65,16 @@ namespace Axle {
         m_PhysicsSystem.GetBodies(bodyIDs);
         if (!bodyIDs.empty()) {
             auto &bi = m_PhysicsSystem.GetBodyInterface();
-            bi.RemoveBodies(bodyIDs.data(), static_cast<int>(bodyIDs.size()));
+            JPH::BodyIDVector addedIDs;
+            addedIDs.reserve(bodyIDs.size());
+            for (const auto &id : bodyIDs) {
+                if (bi.IsAdded(id)) {
+                    addedIDs.push_back(id);
+                }
+            }
+            if (!addedIDs.empty()) {
+                bi.RemoveBodies(addedIDs.data(), static_cast<int>(addedIDs.size()));
+            }
             bi.DestroyBodies(bodyIDs.data(), static_cast<int>(bodyIDs.size()));
         }
         AXLE_CORE_INFO("PhysicsScene destroyed");
@@ -105,23 +122,32 @@ namespace Axle {
 
         const JPH::EMotionType motionType =
             props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = props.IsDynamic ? Layers::MOVING : Layers::NON_MOVING;
+        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
 
         JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
                                                ToJolt(props.Rotation), motionType, layer);
         bodySettings.mFriction = props.Friction;
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
+        bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         }
 
-        const JPH::EActivation activation =
-            props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-        const BodyID bodyID = m_PhysicsSystem.GetBodyInterface().CreateAndAddBody(bodySettings, activation);
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        BodyID bodyID;
+        if (props.StartInSimulation) {
+            const JPH::EActivation activation =
+                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
+            bodyID = bi.CreateAndAddBody(bodySettings, activation);
+        } else {
+            JPH::Body *created = bi.CreateBody(bodySettings);
+            if (created) bodyID = created->GetID();
+        }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create and add Box body to physics system!");
+            AXLE_CORE_ERROR("Failed to create Box body in physics system!");
         }
         return bodyID;
     }
@@ -148,23 +174,32 @@ namespace Axle {
 
         const JPH::EMotionType motionType =
             props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = props.IsDynamic ? Layers::MOVING : Layers::NON_MOVING;
+        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
 
         JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
                                                ToJolt(props.Rotation), motionType, layer);
         bodySettings.mFriction = props.Friction;
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
+        bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         }
 
-        const JPH::EActivation activation =
-            props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-        const BodyID bodyID = m_PhysicsSystem.GetBodyInterface().CreateAndAddBody(bodySettings, activation);
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        BodyID bodyID;
+        if (props.StartInSimulation) {
+            const JPH::EActivation activation =
+                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
+            bodyID = bi.CreateAndAddBody(bodySettings, activation);
+        } else {
+            JPH::Body *created = bi.CreateBody(bodySettings);
+            if (created) bodyID = created->GetID();
+        }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create and add Sphere body to physics system!");
+            AXLE_CORE_ERROR("Failed to create Sphere body in physics system!");
         }
         return bodyID;
     }
@@ -191,23 +226,32 @@ namespace Axle {
 
         const JPH::EMotionType motionType =
             props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = props.IsDynamic ? Layers::MOVING : Layers::NON_MOVING;
+        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
 
         JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
                                                ToJolt(props.Rotation), motionType, layer);
         bodySettings.mFriction = props.Friction;
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
+        bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         }
 
-        const JPH::EActivation activation =
-            props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-        const BodyID bodyID = m_PhysicsSystem.GetBodyInterface().CreateAndAddBody(bodySettings, activation);
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        BodyID bodyID;
+        if (props.StartInSimulation) {
+            const JPH::EActivation activation =
+                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
+            bodyID = bi.CreateAndAddBody(bodySettings, activation);
+        } else {
+            JPH::Body *created = bi.CreateBody(bodySettings);
+            if (created) bodyID = created->GetID();
+        }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create and add Cylinder body to physics system!");
+            AXLE_CORE_ERROR("Failed to create Cylinder body in physics system!");
         }
         return bodyID;
     }
@@ -235,23 +279,32 @@ namespace Axle {
 
         const JPH::EMotionType motionType =
             props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = props.IsDynamic ? Layers::MOVING : Layers::NON_MOVING;
+        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
 
         JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
                                                ToJolt(props.Rotation), motionType, layer);
         bodySettings.mFriction = props.Friction;
         bodySettings.mRestitution = props.Restitution;
         bodySettings.mAllowSleeping = props.AllowSleeping;
+        bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
         if (props.Mass > 0.0f && props.IsDynamic) {
             bodySettings.mMassPropertiesOverride.mMass = props.Mass;
             bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
         }
 
-        const JPH::EActivation activation =
-            props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-        const BodyID bodyID = m_PhysicsSystem.GetBodyInterface().CreateAndAddBody(bodySettings, activation);
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        BodyID bodyID;
+        if (props.StartInSimulation) {
+            const JPH::EActivation activation =
+                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
+            bodyID = bi.CreateAndAddBody(bodySettings, activation);
+        } else {
+            JPH::Body *created = bi.CreateBody(bodySettings);
+            if (created) bodyID = created->GetID();
+        }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create and add Cone body to physics system!");
+            AXLE_CORE_ERROR("Failed to create Cone body in physics system!");
         }
         return bodyID;
     }
@@ -286,14 +339,22 @@ namespace Axle {
 
         JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
                                                ToJolt(props.Rotation), JPH::EMotionType::Static,
-                                               Layers::NON_MOVING);
+                                               Layers::Make(false, props.LayerIndex));
         bodySettings.mFriction = props.Friction;
         bodySettings.mRestitution = props.Restitution;
+        bodySettings.mIsSensor = props.IsSensor;
+        bodySettings.mUserData = props.UserData;
 
-        const BodyID bodyID =
-            m_PhysicsSystem.GetBodyInterface().CreateAndAddBody(bodySettings, JPH::EActivation::DontActivate);
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        BodyID bodyID;
+        if (props.StartInSimulation) {
+            bodyID = bi.CreateAndAddBody(bodySettings, JPH::EActivation::DontActivate);
+        } else {
+            JPH::Body *created = bi.CreateBody(bodySettings);
+            if (created) bodyID = created->GetID();
+        }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create and add Plane body to physics system!");
+            AXLE_CORE_ERROR("Failed to create Plane body in physics system!");
         }
         return bodyID;
     }
@@ -312,9 +373,40 @@ namespace Axle {
     void PhysicsScene::DestroyBody(BodyID bodyID) {
         if (bodyID.IsInvalid())
             return;
+        m_ContactCollector.NotifyBodyRemoved(bodyID);
         auto &bi = m_PhysicsSystem.GetBodyInterface();
-        bi.RemoveBody(bodyID);
+        if (bi.IsAdded(bodyID)) {
+            bi.RemoveBody(bodyID);
+        }
         bi.DestroyBody(bodyID);
+    }
+
+    void PhysicsScene::SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate) {
+        if (bodyID.IsInvalid())
+            return;
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        const bool isAdded = bi.IsAdded(bodyID);
+        if (inSimulation && !isAdded) {
+            bi.AddBody(bodyID, activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        } else if (!inSimulation && isAdded) {
+            m_ContactCollector.NotifyBodyRemoved(bodyID);
+            bi.RemoveBody(bodyID);
+        }
+    }
+
+    void PhysicsScene::DrainContactEvents(std::vector<PhysicsContactEvent> &outEvents) {
+        m_ContactCollector.DrainAndReconcile(m_PhysicsSystem, outEvents);
+    }
+
+    void PhysicsScene::SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic) {
+        if (bodyID.IsInvalid())
+            return;
+        m_PhysicsSystem.GetBodyInterface().SetObjectLayer(bodyID, Layers::Make(isDynamic, layerIndex));
+    }
+
+    void PhysicsScene::SetLayerCollisionMatrix(const LayerCollisionMatrix &matrix) {
+        m_LayerMatrix = matrix;
+        m_PhysicsSystem.OptimizeBroadPhase();
     }
 
     void PhysicsScene::OptimizeBroadPhase() {
@@ -432,16 +524,60 @@ namespace Axle {
         }
     }
 
-    bool PhysicsScene::CastRay(const glm::vec3 &origin, const glm::vec3 &direction, f32 maxDistance,
-                               RayCastHit &outHit) const {
+    namespace {
+        class GameLayerMaskFilter final : public JPH::ObjectLayerFilter {
+        public:
+            explicit GameLayerMaskFilter(u32 layerMask) : m_LayerMask(layerMask) {}
+
+            bool ShouldCollide(JPH::ObjectLayer inLayer) const override {
+                const u8 gameLayer = Layers::GetGameLayer(inLayer);
+                return (m_LayerMask & (1u << gameLayer)) != 0u;
+            }
+
+        private:
+            u32 m_LayerMask = 0xFFFFFFFFu;
+        };
+
+        class QueryBodyFilter final : public JPH::BodyFilter {
+        public:
+            QueryBodyFilter(bool ignoreTriggers, BodyID ignoreBody)
+                : m_IgnoreTriggers(ignoreTriggers), m_IgnoreBody(ignoreBody) {}
+
+            bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+                return m_IgnoreBody.IsInvalid() || inBodyID != m_IgnoreBody;
+            }
+
+            bool ShouldCollideLocked(const JPH::Body& inBody) const override {
+                if (m_IgnoreTriggers && inBody.IsSensor()) return false;
+                if (!m_IgnoreBody.IsInvalid() && inBody.GetID() == m_IgnoreBody) return false;
+                return true;
+            }
+
+        private:
+            bool m_IgnoreTriggers = true;
+            BodyID m_IgnoreBody{};
+        };
+    }
+
+    bool PhysicsScene::CastRay(const glm::vec3 &origin,
+                               const glm::vec3 &direction,
+                               f32 maxDistance,
+                               RayCastHit &outHit,
+                               u32 layerMask,
+                               bool ignoreTriggers,
+                               BodyID ignoreBody) const {
+        if (maxDistance <= 0.0f) return false;
         const glm::vec3 normDir =
             (glm::length(direction) > 0.0001f) ? glm::normalize(direction) : glm::vec3(0.0f, -1.0f, 0.0f);
         JPH::RRayCast ray(ToJolt(origin), ToJolt(normDir * maxDistance));
         JPH::RayCastResult hit;
+        const GameLayerMaskFilter layerFilter(layerMask);
+        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody);
 
-        if (m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit)) {
+        if (m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit, {}, layerFilter, bodyFilter)) {
             outHit.HitBodyID = hit.mBodyID;
-            outHit.Distance = maxDistance * hit.mFraction;
+            outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
+            outHit.Distance = maxDistance * outHit.Fraction;
             outHit.Position = origin + normDir * outHit.Distance;
             outHit.Normal =
                 ToGlm(m_PhysicsSystem.GetBodyInterface()
@@ -450,6 +586,54 @@ namespace Axle {
             return true;
         }
         return false;
+    }
+
+    bool PhysicsScene::SphereCast(const glm::vec3& origin,
+                                  f32 radius,
+                                  const glm::vec3& direction,
+                                  f32 maxDistance,
+                                  RayCastHit& outHit,
+                                  u32 layerMask,
+                                  bool ignoreTriggers,
+                                  BodyID ignoreBody) const {
+        if (maxDistance <= 0.0f) return false;
+        const float dirLen = glm::length(direction);
+        if (!std::isfinite(dirLen) || dirLen <= 1e-4f) return false;
+        const glm::vec3 normDir = direction / dirLen;
+        const float clampedRadius = std::clamp(std::isfinite(radius) ? radius : 0.25f, 0.01f, 50.0f);
+
+        const JPH::SphereShape sphere(clampedRadius);
+        const JPH::RVec3 baseOffset = ToJolt(origin);
+        const JPH::RMat44 startTransform = JPH::RMat44::sTranslation(JPH::RVec3::sZero());
+        const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
+            &sphere, JPH::Vec3::sReplicate(1.0f), startTransform, ToJolt(normDir * maxDistance));
+
+        JPH::ShapeCastSettings settings;
+        settings.mBackFaceModeTriangles = JPH::EBackFaceMode::IgnoreBackFaces;
+        settings.mBackFaceModeConvex = JPH::EBackFaceMode::IgnoreBackFaces;
+        settings.mReturnDeepestPoint = true;
+
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        const GameLayerMaskFilter layerFilter(layerMask);
+        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody);
+
+        m_PhysicsSystem.GetNarrowPhaseQuery().CastShape(
+            shapeCast, settings, baseOffset, collector, {}, layerFilter, bodyFilter);
+
+        if (!collector.HadHit()) return false;
+
+        const JPH::ShapeCastResult& hit = collector.mHit;
+        outHit.HitBodyID = hit.mBodyID2;
+        outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
+        outHit.Distance = maxDistance * outHit.Fraction;
+        outHit.Position = origin + ToGlm(hit.mContactPointOn2);
+        const float penLenSq = hit.mPenetrationAxis.LengthSq();
+        if (penLenSq > 1e-12f) {
+            outHit.Normal = glm::normalize(-ToGlm(hit.mPenetrationAxis));
+        } else {
+            outHit.Normal = -normDir;
+        }
+        return true;
     }
 
 } // namespace Axle

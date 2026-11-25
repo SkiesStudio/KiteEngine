@@ -229,6 +229,7 @@ target_link_libraries(AxleTests PRIVATE
     Axle::UI2D
     Axle::Physics
     Axle::Scene
+    Axle::ScriptTooling
     Axle::Project
     Axle::Spline
     Axle::Terrain
@@ -929,6 +930,7 @@ target_link_libraries(AxleJobsECSTests PRIVATE
     Axle::Core
     Axle::Physics
     Axle::Scene
+    Axle::ScriptTooling
 )
 
 if (MSVC)
@@ -1199,11 +1201,13 @@ if (TARGET AxleTerrainRuntime)
     set_tests_properties(TerrainPluginTests PROPERTIES LABELS "plugin;terrain;physics;cpu")
 endif()
 add_executable(AxleProjectScriptBoundaryTests EXCLUDE_FROM_ALL src/Test_ProjectScriptBoundary.cpp)
-target_include_directories(AxleProjectScriptBoundaryTests PRIVATE src "${CMAKE_SOURCE_DIR}/Runtime/src")
+target_include_directories(AxleProjectScriptBoundaryTests PRIVATE src "${CMAKE_SOURCE_DIR}/Runtime/src" "${CMAKE_BINARY_DIR}/Editor/generated/$<CONFIG>")
 target_link_libraries(AxleProjectScriptBoundaryTests PRIVATE
     Axle::RuntimePlayer
     Axle::Project
     Axle::Scene
+    Axle::ScriptTooling
+    Axle::UI
     Axle::Physics
     Axle::Core
     Axle::Platform
@@ -1215,7 +1219,7 @@ list(APPEND AXLE_TEST_TARGETS AxleProjectScriptBoundaryTests)
 add_dependencies(AxleProjectScriptBoundaryTests AxleRuntimeScripts)
 add_custom_command(TARGET AxleProjectScriptBoundaryTests POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:AxleRuntimeHost>" "$<TARGET_FILE_DIR:AxleProjectScriptBoundaryTests>" VERBATIM)
 add_test(NAME ProjectScriptBoundaryTests COMMAND $<TARGET_FILE:AxleProjectScriptBoundaryTests> $<TARGET_FILE:AxleRuntimeScripts>)
-set_tests_properties(ProjectScriptBoundaryTests PROPERTIES LABELS "script;scene;cpu")
+set_tests_properties(ProjectScriptBoundaryTests PROPERTIES LABELS "script;scene;cpu" TIMEOUT 120)
 
 if(TARGET Axle::UI)
     add_executable(AxleCanvas2DAndUIBridgeTests EXCLUDE_FROM_ALL src/Test_Canvas2DAndUIBridgeUnit.cpp)
@@ -1236,6 +1240,61 @@ endif()
 list(APPEND AXLE_TEST_TARGETS AxleScriptPersistenceAndReflectionTests)
 add_test(NAME ScriptPersistenceAndReflectionUnitTests COMMAND $<TARGET_FILE:AxleScriptPersistenceAndReflectionTests>)
 set_tests_properties(ScriptPersistenceAndReflectionUnitTests PROPERTIES LABELS "script;scene;cpu" TIMEOUT 30)
+
+add_executable(AxleActorGameplayTests EXCLUDE_FROM_ALL src/Test_ActorGameplayUnit.cpp)
+target_link_libraries(AxleActorGameplayTests PRIVATE Axle::Core Axle::SceneData Axle::Scene Axle::Physics Axle::Project)
+if(MSVC)
+    target_compile_options(AxleActorGameplayTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleActorGameplayTests)
+add_test(NAME ActorGameplayUnitTests COMMAND $<TARGET_FILE:AxleActorGameplayTests>)
+set_tests_properties(ActorGameplayUnitTests PROPERTIES LABELS "scene;physics;cpu" TIMEOUT 30)
+
+add_executable(AxleCameraFoundationTests EXCLUDE_FROM_ALL src/Test_CameraFoundationUnit.cpp)
+target_include_directories(AxleCameraFoundationTests PRIVATE rendering)
+target_link_libraries(AxleCameraFoundationTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Scene)
+if(MSVC)
+    target_compile_options(AxleCameraFoundationTests PRIVATE /bigobj /FS)
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleCameraFoundationTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleCameraFoundationTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCameraFoundationTests>/dxil.dll")
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleCameraFoundationTests)
+add_test(NAME CameraFoundationUnitTests COMMAND $<TARGET_FILE:AxleCameraFoundationTests>)
+set_tests_properties(CameraFoundationUnitTests PROPERTIES LABELS "renderer;scene;cpu" TIMEOUT 30)
+
+add_executable(AxleCameraDirectorTests EXCLUDE_FROM_ALL src/Test_CameraDirectorUnit.cpp)
+target_include_directories(AxleCameraDirectorTests PRIVATE rendering)
+target_link_libraries(AxleCameraDirectorTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Physics Axle::Audio Axle::Scene)
+if(MSVC)
+    target_compile_options(AxleCameraDirectorTests PRIVATE /bigobj /FS)
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleCameraDirectorTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleCameraDirectorTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCameraDirectorTests>/dxil.dll")
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleCameraDirectorTests)
+add_test(NAME CameraDirectorUnitTests COMMAND $<TARGET_FILE:AxleCameraDirectorTests>)
+set_tests_properties(CameraDirectorUnitTests PROPERTIES LABELS "scene;physics;renderer;cpu" TIMEOUT 30)
+
+add_executable(AxleEditorCameraUXTests EXCLUDE_FROM_ALL src/Test_EditorCameraUXUnit.cpp)
+target_include_directories(AxleEditorCameraUXTests PRIVATE rendering)
+target_link_libraries(AxleEditorCameraUXTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Scene)
+if(MSVC)
+    target_compile_options(AxleEditorCameraUXTests PRIVATE /bigobj /FS)
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleEditorCameraUXTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleEditorCameraUXTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleEditorCameraUXTests>/dxil.dll")
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleEditorCameraUXTests)
+add_test(NAME EditorCameraUXUnitTests COMMAND $<TARGET_FILE:AxleEditorCameraUXTests>)
+set_tests_properties(EditorCameraUXUnitTests PROPERTIES LABELS "renderer;scene;cpu" TIMEOUT 30)
+
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

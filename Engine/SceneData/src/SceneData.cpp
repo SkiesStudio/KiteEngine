@@ -40,6 +40,8 @@ namespace Axle {
         entity.AddComponent<TagComponent>(name.empty() ? "Entity" : name);
         entity.AddComponent<TransformComponent>();
         entity.AddComponent<HierarchyComponent>();
+        entity.AddComponent<EntityStateComponent>();
+        entity.AddComponent<LayerComponent>();
         ++m_SceneGeneration;
         return entity;
     }
@@ -166,6 +168,7 @@ namespace Axle {
         m_SceneGeneration++;
         m_TransformRevision++;
         m_EffectiveTransformRevision++;
+        PropagateEntityState(newEntity.GetUUID());
         return newEntity;
     }
 
@@ -304,6 +307,9 @@ namespace Axle {
         }
 
         RecomputeWorldTransform(childID);
+        if (m_Registry.valid(childID) && m_Registry.all_of<IDComponent>(childID)) {
+            PropagateEntityState(m_Registry.get<IDComponent>(childID).ID);
+        }
     }
 
     SceneCommandBuffer& SceneData::GetCommandBuffer() {
@@ -382,9 +388,176 @@ namespace Axle {
             }
         }
 
+        newScene->PropagateEntityState();
         newScene->UpdateWorldTransforms();
         return newScene;
     }
+
+    void SceneData::PropagateEntityState(UUID rootId) {
+        std::unordered_set<entt::entity> visited;
+        auto propagateNode = [&](auto& self, entt::entity id, bool parentEnabled, bool parentVisible) -> void {
+            if (id == entt::null || !m_Registry.valid(id) || !visited.insert(id).second) return;
+
+            bool effectiveEnabled = parentEnabled;
+            bool effectiveVisible = parentVisible;
+            if (m_Registry.all_of<EntityStateComponent>(id)) {
+                auto& state = m_Registry.get<EntityStateComponent>(id);
+                const bool prevEnabled = state.EnabledInHierarchy;
+                const bool prevVisible = state.VisibleInHierarchy;
+                state.EnabledInHierarchy = parentEnabled && state.EnabledSelf;
+                state.VisibleInHierarchy = parentVisible && state.VisibleSelf;
+                effectiveEnabled = state.EnabledInHierarchy;
+                effectiveVisible = state.VisibleInHierarchy;
+                if (prevEnabled != state.EnabledInHierarchy || prevVisible != state.VisibleInHierarchy) {
+                    OnEntityEffectiveStateChanged(Entity{ id, this });
+                }
+            }
+
+            if (m_Registry.all_of<HierarchyComponent>(id)) {
+                const auto childrenCopy = m_Registry.get<HierarchyComponent>(id).Children;
+                for (entt::entity childID : childrenCopy) {
+                    self(self, childID, effectiveEnabled, effectiveVisible);
+                }
+            }
+        };
+
+        if (rootId == UUID(0)) {
+            std::vector<entt::entity> roots;
+            auto view = m_Registry.view<IDComponent>();
+            for (auto entityID : view) {
+                bool isRoot = true;
+                if (m_Registry.all_of<HierarchyComponent>(entityID)) {
+                    const entt::entity p = m_Registry.get<HierarchyComponent>(entityID).Parent;
+                    if (p != entt::null && m_Registry.valid(p)) isRoot = false;
+                }
+                if (isRoot) roots.push_back(entityID);
+            }
+            for (entt::entity r : roots) {
+                propagateNode(propagateNode, r, true, true);
+            }
+            return;
+        }
+
+        Entity rootEntity = GetEntityByUUID(rootId);
+        if (!rootEntity) return;
+        const entt::entity rootHandle = static_cast<entt::entity>(rootEntity);
+        bool parentEnabled = true;
+        bool parentVisible = true;
+        if (m_Registry.all_of<HierarchyComponent>(rootHandle)) {
+            const entt::entity parentID = m_Registry.get<HierarchyComponent>(rootHandle).Parent;
+            if (parentID != entt::null && m_Registry.valid(parentID) && m_Registry.all_of<EntityStateComponent>(parentID)) {
+                const auto& pState = m_Registry.get<EntityStateComponent>(parentID);
+                parentEnabled = pState.EnabledInHierarchy;
+                parentVisible = pState.VisibleInHierarchy;
+            }
+        }
+        propagateNode(propagateNode, rootHandle, parentEnabled, parentVisible);
+    }
+
+    void SceneData::SetEntityEnabled(Entity entity, bool enabled) {
+        if (!CanMutate() || !entity || entity.GetSceneData() != this) return;
+        auto& state = entity.HasComponent<EntityStateComponent>()
+            ? entity.GetComponent<EntityStateComponent>()
+            : entity.AddComponent<EntityStateComponent>();
+        if (state.EnabledSelf == enabled) return;
+        state.EnabledSelf = enabled;
+        ++m_SceneGeneration;
+        PropagateEntityState(entity.GetUUID());
+    }
+
+    void SceneData::SetEntityVisible(Entity entity, bool visible) {
+        if (!CanMutate() || !entity || entity.GetSceneData() != this) return;
+        auto& state = entity.HasComponent<EntityStateComponent>()
+            ? entity.GetComponent<EntityStateComponent>()
+            : entity.AddComponent<EntityStateComponent>();
+        if (state.VisibleSelf == visible) return;
+        state.VisibleSelf = visible;
+        ++m_SceneGeneration;
+        PropagateEntityState(entity.GetUUID());
+    }
+
+    void SceneData::SetEntityHiddenInGame(Entity entity, bool hiddenInGame) {
+        if (!CanMutate() || !entity || entity.GetSceneData() != this) return;
+        auto& state = entity.HasComponent<EntityStateComponent>()
+            ? entity.GetComponent<EntityStateComponent>()
+            : entity.AddComponent<EntityStateComponent>();
+        if (state.HiddenInGame == hiddenInGame) return;
+        state.HiddenInGame = hiddenInGame;
+        ++m_SceneGeneration;
+        OnEntityEffectiveStateChanged(entity);
+    }
+
+    void SceneData::SetEntityEditorOnly(Entity entity, bool editorOnly) {
+        if (!CanMutate() || !entity || entity.GetSceneData() != this) return;
+        auto& state = entity.HasComponent<EntityStateComponent>()
+            ? entity.GetComponent<EntityStateComponent>()
+            : entity.AddComponent<EntityStateComponent>();
+        if (state.EditorOnly == editorOnly) return;
+        state.EditorOnly = editorOnly;
+        ++m_SceneGeneration;
+        OnEntityEffectiveStateChanged(entity);
+    }
+
+    void SceneData::SetEntityLayer(Entity entity, u8 layer) {
+        if (!CanMutate() || !entity || entity.GetSceneData() != this) return;
+        const u8 clamped = LayerComponent::ClampLayer(layer);
+        auto& lc = entity.HasComponent<LayerComponent>()
+            ? entity.GetComponent<LayerComponent>()
+            : entity.AddComponent<LayerComponent>();
+        if (lc.Layer == clamped) return;
+        lc.Layer = clamped;
+        ++m_SceneGeneration;
+        OnEntityLayerChanged(entity, clamped);
+    }
+
+    u8 SceneData::GetEntityLayer(Entity entity) const {
+        if (!entity || entity.GetSceneData() != this || !entity.HasComponent<LayerComponent>()) return 0;
+        return LayerComponent::ClampLayer(entity.GetComponent<LayerComponent>().Layer);
+    }
+
+    bool SceneData::IsEntityActiveInHierarchy(Entity entity) const {
+        if (!entity || entity.GetSceneData() != this) return false;
+        if (!entity.HasComponent<EntityStateComponent>()) return true;
+        return entity.GetComponent<EntityStateComponent>().EnabledInHierarchy;
+    }
+
+    bool SceneData::IsEntityVisibleInHierarchy(Entity entity) const {
+        if (!entity || entity.GetSceneData() != this) return false;
+        if (!entity.HasComponent<EntityStateComponent>()) return true;
+        const auto& state = entity.GetComponent<EntityStateComponent>();
+        return state.EnabledInHierarchy && state.VisibleInHierarchy;
+    }
+
+    std::vector<Entity> SceneData::FindEntitiesByGameplayTag(std::string_view tag, bool includeSubtags) {
+        std::vector<Entity> matches;
+        if (tag.empty()) return matches;
+        auto view = m_Registry.view<GameplayTagComponent>();
+        for (auto entityID : view) {
+            const auto& gtc = view.get<GameplayTagComponent>(entityID);
+            if (includeSubtags ? gtc.HasTagPrefix(tag) : gtc.HasTag(tag)) {
+                matches.emplace_back(entityID, this);
+            }
+        }
+        return matches;
+    }
+
+    std::vector<Entity> SceneData::FindEntitiesInLayer(u8 layer) {
+        std::vector<Entity> matches;
+        const u8 clamped = LayerComponent::ClampLayer(layer);
+        auto view = m_Registry.view<IDComponent>();
+        for (auto entityID : view) {
+            const u8 entityLayer = m_Registry.all_of<LayerComponent>(entityID)
+                ? LayerComponent::ClampLayer(m_Registry.get<LayerComponent>(entityID).Layer)
+                : 0;
+            if (entityLayer == clamped) {
+                matches.emplace_back(entityID, this);
+            }
+        }
+        return matches;
+    }
+
+    void SceneData::OnEntityEffectiveStateChanged(Entity entity) { (void)entity; }
+    void SceneData::OnEntityLayerChanged(Entity entity, u8 newLayer) { (void)entity; (void)newLayer; }
 
     void SceneData::StorePassiveSection(Entity entity, const std::string& sectionName, const std::vector<std::string>& lines) {
         if (!CanMutate() || !entity || entity.GetSceneData() != this) return;

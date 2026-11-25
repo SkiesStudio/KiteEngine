@@ -31,6 +31,9 @@ namespace Axle {
         float PredictiveContactDistance = 0.1f;
         float PenetrationRecoverySpeed = 1.0f;
         bool EnableInnerBody = true;     // Create proxy rigid body in moving layer
+        u8 LayerIndex = 0;               // Game layer (0..31)
+        bool StartEnabled = true;        // Whether controller starts active in simulation
+        u64 UserData = 0;                // Entity UUID bound for contact attribution
     };
 
     class CharacterController {
@@ -78,6 +81,10 @@ namespace Axle {
         void SetMaxSlopeAngle(float radians);
         void SetStepOffset(float stepOffset);
         void SetStickToFloorStepDown(float stepDown);
+        void SetEnabledInSimulation(bool enabled);
+        bool IsEnabledInSimulation() const { return m_EnabledInSimulation; }
+        void SetLayerIndex(u8 layerIndex);
+        u8 GetLayerIndex() const { return m_Settings.LayerIndex; }
 
         // Raw Jolt CharacterVirtual
         JPH::CharacterVirtual* GetJoltCharacter() { return m_Character.GetPtr(); }
@@ -90,24 +97,27 @@ namespace Axle {
         PhysicsScene& m_Scene;
         CharacterControllerSettings m_Settings;
         JPH::Ref<JPH::CharacterVirtual> m_Character;
+        bool m_EnabledInSimulation = true;
 
         glm::vec3 m_TargetHorizontalVelocity{ 0.0f };
         float m_VerticalVelocity = 0.0f;
         bool m_JumpRequested = false;
         float m_PendingJumpSpeed = 0.0f;
 
-        // Contact listener for dynamic body pushback
+        // Contact listener for dynamic body pushback and contact attribution
         class CharacterContactListenerImpl : public JPH::CharacterContactListener {
         public:
+            explicit CharacterContactListenerImpl(CharacterController* owner = nullptr)
+                : m_Owner(owner) {}
+
             virtual void OnContactAdded(const JPH::CharacterVirtual* inCharacter,
                                         const JPH::BodyID& inBodyID2,
                                         const JPH::SubShapeID& inSubShapeID2,
                                         JPH::RVec3Arg inContactPosition,
                                         JPH::Vec3Arg inContactNormal,
-                                        JPH::CharacterContactSettings& ioSettings) override {
-                ioSettings.mCanPushCharacter = true;
-                ioSettings.mCanReceiveImpulses = true;
-            }
+                                        JPH::CharacterContactSettings& ioSettings) override;
+        private:
+            CharacterController* m_Owner = nullptr;
         };
 
         std::unique_ptr<CharacterContactListenerImpl> m_ContactListener;

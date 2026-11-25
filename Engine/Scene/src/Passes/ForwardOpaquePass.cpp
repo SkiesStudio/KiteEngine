@@ -881,9 +881,11 @@ namespace Axle::Passes {
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
 
-        std::vector<RenderGraph::Use> opaqueUses{{f.SceneColor, Layout::ColorAttachment, Access::Write, Load::Clear}};
+        const Load colorLoad = f.PreserveColor ? Load::Load : Load::Clear;
+        const Load depthLoad = f.PreserveDepth ? Load::Load : Load::Clear;
+        std::vector<RenderGraph::Use> opaqueUses{{f.SceneColor, Layout::ColorAttachment, Access::Write, colorLoad}};
         if (f.SceneDepthDSV) {
-            opaqueUses.push_back({f.SceneDepth, Layout::DepthStencilWrite, Access::Write, Load::Clear});
+            opaqueUses.push_back({f.SceneDepth, Layout::DepthStencilWrite, Access::Write, depthLoad});
         }
         if (f.UseSSR || f.UsePlanarResolve) {
             opaqueUses.push_back({f.ReflectionEnvironment, Layout::ColorAttachment, Access::Write, Load::Clear});
@@ -948,7 +950,7 @@ namespace Axle::Passes {
         const auto viewTargets = fs.ViewTargets;
         nri::AttachmentDesc colorAttachment{};
         colorAttachment.descriptor = f.SceneTargetRTV;
-        colorAttachment.loadOp = nri::LoadOp::CLEAR;
+        colorAttachment.loadOp = f.PreserveColor ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
         colorAttachment.storeOp = nri::StoreOp::STORE;
         colorAttachment.clearValue.color.f = {
             context.Settings->ClearColor.r,
@@ -959,7 +961,7 @@ namespace Axle::Passes {
         nri::AttachmentDesc depthAttachment{};
         if (f.SceneDepthDSV) {
             depthAttachment.descriptor = f.SceneDepthDSV;
-            depthAttachment.loadOp = nri::LoadOp::CLEAR;
+            depthAttachment.loadOp = f.PreserveDepth ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
             depthAttachment.storeOp = nri::StoreOp::STORE;
             depthAttachment.clearValue.depthStencil.depth = 1.0f;
             depthAttachment.clearValue.depthStencil.stencil = 0;
@@ -999,9 +1001,31 @@ namespace Axle::Passes {
             opaqueRendering.depth = depthAttachment;
         }
 
+        const ViewPixelRect vpRect = f.ViewportPixelRect.IsEmpty()
+            ? ViewPixelRect{0u, 0u, f.Width, f.Height}
+            : f.ViewportPixelRect;
+        const nri::Rect scissorRect{
+            static_cast<int16_t>(vpRect.X),
+            static_cast<int16_t>(vpRect.Y),
+            static_cast<nri::Dim_t>(vpRect.Width),
+            static_cast<nri::Dim_t>(vpRect.Height)
+        };
+
         m_Recorder.BeginRendering(opaqueRendering);
-        commands.SetViewport({0.0f, 0.0f, static_cast<float>(f.Width), static_cast<float>(f.Height), 0.0f, 1.0f});
-        commands.SetScissor({0, 0, static_cast<nri::Dim_t>(f.Width), static_cast<nri::Dim_t>(f.Height)});
+        if (f.ClearDepthSubRect && f.SceneDepthDSV) {
+            nri::ClearAttachmentDesc clearDepth{};
+            clearDepth.planes = nri::PlaneBits::DEPTH;
+            clearDepth.value.depthStencil.depth = 1.0f;
+            clearDepth.value.depthStencil.stencil = 0;
+            commands.ClearAttachments(&clearDepth, 1, &scissorRect, 1);
+        }
+        commands.SetViewport({
+            static_cast<float>(vpRect.X),
+            static_cast<float>(vpRect.Y),
+            static_cast<float>(vpRect.Width),
+            static_cast<float>(vpRect.Height),
+            0.0f, 1.0f});
+        commands.SetScissor(scissorRect);
         if (!reflectionMRT && !sssMRT) commands.SetPipeline(f.ActivePipeline);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
 

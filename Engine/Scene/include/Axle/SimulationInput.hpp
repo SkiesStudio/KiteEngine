@@ -18,6 +18,7 @@ namespace Axle {
         std::unordered_set<MouseCode> MouseButtonsJustReleased;
 
         std::pair<float, float> MousePosition{ 0.0f, 0.0f };
+        std::pair<float, float> MouseDelta{ 0.0f, 0.0f };
         float MouseScrollY = 0.0f;
 
         bool IsKeyDown(KeyCode key) const {
@@ -59,6 +60,7 @@ namespace Axle {
         void InjectMouseButtonPress(MouseCode button);
         void InjectMouseButtonRelease(MouseCode button);
         void SetMousePosition(float x, float y);
+        void InjectMouseDelta(float dx, float dy);
         void SetMouseScrollY(float scrollY);
 
         // Prepares snapshots for the fixed ticks in the current frame
@@ -94,6 +96,11 @@ namespace Axle {
         SimulationInputAdapter* m_PreviousAdapter = nullptr;
         bool m_SuppressHardwareEdges = false;
         float m_PendingScroll = 0.0f;
+        std::pair<float, float> m_PendingMouseDelta{ 0.0f, 0.0f };
+        std::pair<float, float> m_LastMousePos{ 0.0f, 0.0f };
+        bool m_HasLastMousePos = false;
+        bool m_SuppressNextMouseDelta = false;
+        CursorMode m_LastCursorMode = CursorMode::Normal;
         InputContext m_TickInputContext;
 
         inline static SimulationInputAdapter* s_ActiveAdapter = nullptr;

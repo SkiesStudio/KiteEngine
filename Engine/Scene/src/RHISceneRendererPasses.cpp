@@ -84,7 +84,8 @@ namespace Axle {
             colorTarget, colorRTV, useMSAA, useToneMap, useFXAA,
             activeSampleCount, sceneTargetTexture, sceneTargetRTV, sceneDepthTexture,
             sceneDepthDSV, sceneTargetFormat, activePipeline,
-            projZO, viewProjZO, unjitteredViewProjZO, giFrame, capabilities
+            projZO, viewProjZO, unjitteredViewProjZO, giFrame, capabilities,
+            clearMode, viewportPixelRect
         ] = inputs;
 
         ViewContext& viewCtx = ActiveViewContext();
@@ -105,11 +106,17 @@ namespace Axle {
         const auto jitterX = view.Jitter.x;
         const auto jitterY = view.Jitter.y;
 
+        const bool preserveColor = (clearMode != ViewClearMode::ClearColorAndDepth);
+        const bool preserveDepth = (clearMode == ViewClearMode::DontClear) ||
+            (clearMode == ViewClearMode::ClearDepthOnly && !viewportPixelRect.IsFullTarget(width, height));
+        const bool clearDepthSubRect = (clearMode == ViewClearMode::ClearDepthOnly &&
+            !viewportPixelRect.IsFullTarget(width, height));
+
         using Graph = RenderGraph;
         Graph graph;
-        const auto sceneColor = graph.Import("SceneColor", sceneTargetTexture);
-        const auto sceneDepth = graph.Import("SceneDepth", sceneDepthTexture);
-        const auto output = graph.Import("Output", colorTarget);
+        const auto sceneColor = graph.Import("SceneColor", sceneTargetTexture, preserveColor);
+        const auto sceneDepth = graph.Import("SceneDepth", sceneDepthTexture, preserveDepth);
+        const auto output = graph.Import("Output", colorTarget, preserveColor);
 
         const auto& capSession = m_CaptureCoordinator->GetCaptureSession();
         const auto& planarSession = m_CaptureCoordinator->GetPlanarSession();
@@ -1171,6 +1178,7 @@ namespace Axle {
             forwardOutSlot.Res, sceneDepth, reflectionEnvironment, reflectionResponse,
             sssDiffuseRes, sssControlRes, sssCrispRes, ddgiOutput, ddgiDistanceOutput, output,
             sceneTargetFormat, m_CurrentDepthFormat, activeSampleCount, width, height,
+            viewportPixelRect, preserveColor, preserveDepth, clearDepthSubRect,
             useSSR, usePlanarResolve, useSSS, useDDGI, useSurfaceNormal,
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady
         });
@@ -1247,7 +1255,7 @@ namespace Axle {
             baseSceneColorRes, sceneDepth, opaqueColor, opaqueDepth, fogIntegrated, fogResolved,
             ddgiOutput, ddgiDistanceOutput,
             baseSceneTargetTexture, baseSceneTargetRTV, sceneDepthTexture, sceneDepthDSV,
-            m_OpaqueSceneColor, m_OpaqueSceneDepth, width, height, refractionNeedsDepthCopy
+            m_OpaqueSceneColor, m_OpaqueSceneDepth, width, height, viewportPixelRect, refractionNeedsDepthCopy
         });
 
         const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((settings.ShowPhysicsDebug && physicsScene) || HasAnyDebugLines(world));
@@ -1257,7 +1265,7 @@ namespace Axle {
             allowCaptureParticlesAndOverlays,
             useMSAA, copyParticleDepth, useFog, useReactive, useToneMap, useFXAA,
             deferPhysicsDebugOverlay, hasPhysicsDebug,
-            activeSampleCount, width, height, sceneTargetFormat, m_CurrentDepthFormat,
+            activeSampleCount, width, height, viewportPixelRect, sceneTargetFormat, m_CurrentDepthFormat,
             baseSceneColorRes, sceneDepth, particleDepthImage, fogIntegrated, fogResolved,
             useToneMap ? hdr : (useFXAA ? fxaa : output),
             baseSceneTargetRTV, sceneDepthDSV, colorTarget, sceneDepthTexture,
@@ -1305,7 +1313,7 @@ namespace Axle {
         });
 
         m_SkyboxAndResolvePass->PhysicsDebugOverlayStage().SetFrameInputs({
-            deferPhysicsDebugOverlay, width, height, m_CurrentColorFormat, m_CurrentDepthFormat,
+            deferPhysicsDebugOverlay, width, height, viewportPixelRect, m_CurrentColorFormat, m_CurrentDepthFormat,
             output, sceneDepth, colorRTV, sceneDepthDSV,
             physicsScene, m_ActiveViewOverrides, m_PhysicsDebugRenderer.get(),
             &fs, &m_LastDrawCallCount

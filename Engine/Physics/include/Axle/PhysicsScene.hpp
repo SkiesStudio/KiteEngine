@@ -4,6 +4,7 @@
 #include <Axle/Timestep.hpp>
 #include <Axle/PhysicsLayers.hpp>
 #include <Axle/PhysicsMath.hpp>
+#include <Axle/PhysicsContactCollector.hpp>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -37,6 +38,7 @@ namespace Axle {
         glm::vec3 Position{ 0.0f };
         glm::vec3 Normal{0.0f, 1.0f, 0.0f};
         f32 Distance = 0.0f;
+        f32 Fraction = 0.0f;
     };
 
     struct BoxBodyProps {
@@ -48,6 +50,10 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct SphereBodyProps {
@@ -59,6 +65,10 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct CylinderBodyProps {
@@ -71,6 +81,10 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct ConeBodyProps {
@@ -83,6 +97,10 @@ namespace Axle {
         f32 Restitution = 0.0f;
         bool AllowSleeping = true;
         f32 Mass = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     struct PlaneBodyProps {
@@ -92,6 +110,10 @@ namespace Axle {
         f32 HalfExtent = 100.0f;
         f32 Friction = 0.6f;
         f32 Restitution = 0.0f;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
+        u64 UserData = 0;
     };
 
     class PhysicsScene {
@@ -135,12 +157,36 @@ namespace Axle {
         void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
 
         bool IsBodyValid(BodyID bodyID) const;
+        bool IsBodyInSimulation(BodyID bodyID) const { return IsBodyValid(bodyID); }
+        void SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
+        void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
+        void SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix);
+        const LayerCollisionMatrix& GetLayerCollisionMatrix() const { return m_LayerMatrix; }
+
+        void DrainContactEvents(std::vector<PhysicsContactEvent>& outEvents);
+        PhysicsContactCollector& GetContactCollector() { return m_ContactCollector; }
+        const PhysicsContactCollector& GetContactCollector() const { return m_ContactCollector; }
         bool IsActive(BodyID bodyID) const;
         void ActivateBody(BodyID bodyID);
         void DeactivateBody(BodyID bodyID);
 
-        // Raycasting
-        bool CastRay(const glm::vec3& origin, const glm::vec3& direction, f32 maxDistance, RayCastHit& outHit) const;
+        // Raycasting & Shape Queries
+        bool CastRay(const glm::vec3& origin,
+                     const glm::vec3& direction,
+                     f32 maxDistance,
+                     RayCastHit& outHit,
+                     u32 layerMask = 0xFFFFFFFFu,
+                     bool ignoreTriggers = true,
+                     BodyID ignoreBody = BodyID()) const;
+
+        bool SphereCast(const glm::vec3& origin,
+                        f32 radius,
+                        const glm::vec3& direction,
+                        f32 maxDistance,
+                        RayCastHit& outHit,
+                        u32 layerMask = 0xFFFFFFFFu,
+                        bool ignoreTriggers = true,
+                        BodyID ignoreBody = BodyID()) const;
 
         // Scene statistics
         u32 GetNumBodies() const;
@@ -176,9 +222,11 @@ namespace Axle {
         std::unique_ptr<JobSystemEnkiTS> m_JobSystem;
 
         // Broadphase and collision filters
+        LayerCollisionMatrix m_LayerMatrix;
         BPLayerInterfaceImpl m_BPLayerInterface;
         ObjectVsBroadPhaseLayerFilterImpl m_ObjectVsBPFilter;
         ObjectLayerPairFilterImpl m_ObjectLayerFilter;
+        PhysicsContactCollector m_ContactCollector;
 
         // Main Physics System
         JPH::PhysicsSystem m_PhysicsSystem;

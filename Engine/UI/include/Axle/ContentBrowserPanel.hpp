@@ -17,6 +17,8 @@ namespace Axle {
         ~ContentBrowserPanel();
 
         void SetRootPath(const std::filesystem::path& rootPath);
+        void SetScriptsDirectory(const std::filesystem::path& scriptsDir) { m_ScriptsDirectory = scriptsDir; }
+        const std::filesystem::path& GetScriptsDirectory() const { return m_ScriptsDirectory; }
         const std::filesystem::path& GetCurrentPath() const { return m_CurrentDirectory; }
         bool IsWindowHovered() const { return m_IsHovered; }
 
@@ -59,6 +61,7 @@ namespace Axle {
 
     private:
         std::filesystem::path m_RootDirectory;
+        std::filesystem::path m_ScriptsDirectory;
         std::filesystem::path m_CurrentDirectory;
         std::filesystem::path m_SelectedEntry;
 

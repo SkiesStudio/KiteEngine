@@ -11,6 +11,7 @@
 #include <Axle/MaterialGraph.hpp>
 #include <Axle/MaterialGraphSession.hpp>
 #include <Axle/FileSystem.hpp>
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -40,6 +41,7 @@ namespace Axle {
         void SetImGuiLayer(ImGuiLayer* layer);
 
         void SetContext(Scene* scene, PhysicsScene* physicsScene = nullptr);
+        void SetLayerNames(const std::array<std::string, 32>& layerNames) { m_LayerNames = layerNames; }
         void SetMeshes(
             std::shared_ptr<VertexArray> cube,
             std::shared_ptr<VertexArray> sphere,
@@ -80,6 +82,10 @@ namespace Axle {
         }
         void SetCustomComponentDrawer(std::function<void(Entity)> callback) { m_CustomComponentDrawer = callback; }
         void SetCustomAddComponentDrawer(std::function<void(Entity)> callback) { m_CustomAddComponentDrawer = callback; }
+        void SetCameraPilotCallbacks(std::function<bool(Entity)> isPiloting, std::function<void(Entity)> togglePilot) {
+            m_IsPilotingCameraCallback = std::move(isPiloting);
+            m_TogglePilotCameraCallback = std::move(togglePilot);
+        }
 
         void StopAudioPreview();
 
@@ -157,6 +163,8 @@ namespace Axle {
         std::function<void(const std::filesystem::path&, const MaterialComponent*)> m_OnOpenFlatMaterialInStudioCallback;
         std::function<void(Entity)> m_CustomComponentDrawer;
         std::function<void(Entity)> m_CustomAddComponentDrawer;
+        std::function<bool(Entity)> m_IsPilotingCameraCallback;
+        std::function<void(Entity)> m_TogglePilotCameraCallback;
 
         std::shared_ptr<VertexArray> m_CubeMesh;
         std::shared_ptr<VertexArray> m_SphereMesh;
@@ -165,6 +173,12 @@ namespace Axle {
         std::shared_ptr<VertexArray> m_PlaneMesh;
         SceneRenderSettings m_ActiveRenderSettings;
         bool m_HasActiveRenderSettings = false;
+        std::array<std::string, 32> m_LayerNames = []() {
+            std::array<std::string, 32> names{};
+            names[0] = "Default";
+            for (size_t i = 1; i < 32; ++i) names[i] = "Layer " + std::to_string(i);
+            return names;
+        }();
     };
 
 }

@@ -17,6 +17,11 @@ namespace Axle {
             for (auto entityID : ccView) {
                 auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
                 const auto& tc = ccView.get<TransformComponent>(entityID);
+                ccc.Settings.LayerIndex = GetEntityLayerIndex(registry, entityID);
+                ccc.Settings.StartEnabled = IsEntityActive(registry, entityID, true);
+                ccc.Settings.UserData = registry.all_of<IDComponent>(entityID)
+                    ? static_cast<u64>(registry.get<IDComponent>(entityID).ID)
+                    : 0;
                 ccc.InitRuntime(*physicsScene, tc.Translation, tc.Rotation);
             }
         }
@@ -39,12 +44,28 @@ namespace Axle {
 
     void SceneCharacterBridge::OnFixedUpdate(SceneData& scene, Timestep fixedDt, PhysicsScene* /*physicsScene*/) {
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
 
         // Kinematic Character Controller Pre-Physics Updates
         auto ccView = registry.view<CharacterControllerComponent, TransformComponent>();
         for (auto entityID : ccView) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
             auto& tc = ccView.get<TransformComponent>(entityID);
+
+            if (auto* pawnInput = registry.try_get<PawnControlInputComponent>(entityID)) {
+                const float yawRad = glm::radians(pawnInput->ControlEulerDeg.y);
+                const glm::vec3 forward(std::sin(yawRad), 0.0f, std::cos(yawRad));
+                const glm::vec3 right(std::cos(yawRad), 0.0f, -std::sin(yawRad));
+                glm::vec3 wish = right * pawnInput->MoveAxis.x + forward * pawnInput->MoveAxis.y;
+                if (glm::length(wish) > 1.0f) wish = glm::normalize(wish);
+                ccc.MoveDirection = wish;
+                ccc.IsRunning = pawnInput->SprintHeld;
+                if (pawnInput->JumpRequested) {
+                    ccc.JumpRequested = true;
+                    pawnInput->JumpRequested = false;
+                }
+            }
 
             ccc.Update(fixedDt.GetSeconds());
 
@@ -61,10 +82,12 @@ namespace Axle {
 
     void SceneCharacterBridge::OnPostStepSync(SceneData& scene, PhysicsScene* /*physicsScene*/) {
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
 
         // Telemetry readback and synchronization with Animator and VFX
         auto ccView = registry.view<CharacterControllerComponent, TransformComponent>();
         for (auto entityID : ccView) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             const auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
             const auto& tc = ccView.get<TransformComponent>(entityID);
 
@@ -88,10 +111,12 @@ namespace Axle {
 
     void SceneCharacterBridge::UpdateAnimationAndVFX(SceneData& scene, Timestep fixedDt, PhysicsScene* physicsScene) {
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
 
         // 1. Standalone or Character-Attached Animator Component Updates
         auto animView = registry.view<AnimatorComponent>();
         for (auto entityID : animView) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& ac = animView.get<AnimatorComponent>(entityID);
             ac.Update(fixedDt.GetSeconds());
         }
@@ -99,6 +124,7 @@ namespace Axle {
         // 2. Particle Emitter System Updates
         auto particleUpdateView = registry.view<ParticleEmitterComponent, TransformComponent>();
         for (auto entityID : particleUpdateView) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& pec = particleUpdateView.get<ParticleEmitterComponent>(entityID);
             if (!pec.Active) continue;
 
@@ -165,6 +191,30 @@ namespace Axle {
             auto& pec = registry.get<ParticleEmitterComponent>(entityID);
             pec.Reset();
             pec.BindPhysicsScene(nullptr);
+        }
+    }
+
+    void SceneCharacterBridge::SyncEntityState(SceneData& scene, entt::entity entityID) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID)) return;
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        const bool active = IsEntityActive(registry, entityID, isRuntime);
+        if (registry.all_of<CharacterControllerComponent>(entityID)) {
+            auto& ccc = registry.get<CharacterControllerComponent>(entityID);
+            ccc.Settings.StartEnabled = active;
+            if (ccc.RuntimeController) {
+                ccc.RuntimeController->SetEnabledInSimulation(active);
+            }
+        }
+    }
+
+    void SceneCharacterBridge::SyncEntityLayer(SceneData& scene, entt::entity entityID, u8 newLayer) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<CharacterControllerComponent>(entityID)) return;
+        auto& ccc = registry.get<CharacterControllerComponent>(entityID);
+        ccc.Settings.LayerIndex = LayerComponent::ClampLayer(newLayer);
+        if (ccc.RuntimeController) {
+            ccc.RuntimeController->SetLayerIndex(ccc.Settings.LayerIndex);
         }
     }
 

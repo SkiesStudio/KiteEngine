@@ -486,6 +486,20 @@ namespace Axle::Passes {
             renderDesc.depth = depthAtt;
         }
         m_Recorder.BeginRendering(renderDesc);
+        const ViewPixelRect vpRect = b.ViewportPixelRect.IsEmpty()
+            ? ViewPixelRect{0u, 0u, b.Width, b.Height}
+            : b.ViewportPixelRect;
+        commands.SetViewport({
+            static_cast<float>(vpRect.X),
+            static_cast<float>(vpRect.Y),
+            static_cast<float>(vpRect.Width),
+            static_cast<float>(vpRect.Height),
+            0.0f, 1.0f});
+        commands.SetScissor({
+            static_cast<int16_t>(vpRect.X),
+            static_cast<int16_t>(vpRect.Y),
+            static_cast<nri::Dim_t>(vpRect.Width),
+            static_cast<nri::Dim_t>(vpRect.Height)});
 
         if (context.Settings->EnableParticles && b.ParticleRenderer && !context.World->Particles.empty()) {
             b.ParticleRenderer->ResetMetrics();
@@ -630,8 +644,20 @@ namespace Axle::Passes {
         dbgRender.colorNum = 1;
         dbgRender.depth = dbgDepth;
         m_Recorder.BeginRendering(dbgRender);
-        context.Commands->SetViewport({0.0f, 0.0f, static_cast<float>(b.Width), static_cast<float>(b.Height), 0.0f, 1.0f});
-        context.Commands->SetScissor({0, 0, static_cast<nri::Dim_t>(b.Width), static_cast<nri::Dim_t>(b.Height)});
+        const ViewPixelRect vpRect = b.ViewportPixelRect.IsEmpty()
+            ? ViewPixelRect{0u, 0u, b.Width, b.Height}
+            : b.ViewportPixelRect;
+        context.Commands->SetViewport({
+            static_cast<float>(vpRect.X),
+            static_cast<float>(vpRect.Y),
+            static_cast<float>(vpRect.Width),
+            static_cast<float>(vpRect.Height),
+            0.0f, 1.0f});
+        context.Commands->SetScissor({
+            static_cast<int16_t>(vpRect.X),
+            static_cast<int16_t>(vpRect.Y),
+            static_cast<nri::Dim_t>(vpRect.Width),
+            static_cast<nri::Dim_t>(vpRect.Height)});
 
         const glm::mat4 unjitteredVP = context.Camera->GetProjectionMatrixZO() * context.Camera->GetViewMatrix();
         b.PhysicsDebugRenderer->Begin(

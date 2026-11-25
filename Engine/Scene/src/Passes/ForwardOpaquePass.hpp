@@ -71,6 +71,10 @@ namespace Axle::Passes {
         uint8_t SampleCount = 1;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        ViewPixelRect ViewportPixelRect{};
+        bool PreserveColor = false;
+        bool PreserveDepth = false;
+        bool ClearDepthSubRect = false;
         bool UseSSR = false;
         bool UsePlanarResolve = false;
         bool UseSSS = false;

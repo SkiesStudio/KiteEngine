@@ -326,7 +326,7 @@ namespace Axle::Passes {
         CustomProgramCache* m_CustomProgramCache = nullptr;
 
         static constexpr uint32_t MaxCapturePrefilterMips = 5u;
-        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Thumbnail);
+        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Count) - 1;
         static constexpr size_t kPlanarScratchSlots = 3u;
         CaptureHostFrameRefs m_HostRefs{};
         bool m_Initialized = false;

@@ -869,8 +869,17 @@ namespace Axle {
         }
 
         // UE5 Outliner Tree Node: chevron well + spaced crisp vector icon + name
+        const bool nodeActive = IsEntityActive(m_Scene->GetRegistry(), entity, false);
+        const bool nodeVisible = IsEntityVisible(m_Scene->GetRegistry(), entity, false);
+        const bool dimNode = !nodeActive || !nodeVisible;
+        if (dimNode) {
+            ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextMuted);
+        }
         ImVec2 rowStart = ImGui::GetCursorScreenPos();
         bool opened = ImGui::TreeNodeEx((void*)(uint64_t)(uint32_t)entity, flags, "     %s", tag.c_str());
+        if (dimNode) {
+            ImGui::PopStyleColor();
+        }
 
         const float iconSize = 13.0f;
         const float textOffsetX = ImGui::GetTreeNodeToLabelSpacing();
@@ -916,7 +925,7 @@ namespace Axle {
                 std::string ext = p.extension().string();
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
                 if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
-                    std::string scriptName = p.stem().string();
+                    std::string scriptName = ScriptRegistry::ResolveScriptNameFromSourceFile(p);
                     if (!entity.HasComponent<ScriptStackComponent>()) {
                         entity.AddComponent<ScriptStackComponent>(scriptName);
                     } else {
@@ -1080,9 +1089,9 @@ namespace Axle {
                 }
                 AssemblySerializer::Serialize(outPath, entity, m_PhysicsScene);
             }
-            if (entity.HasComponent<AssemblyComponent>()) {
-                if (ImGui::MenuItem("Unpack Assembly")) {
-                    entity.RemoveComponent<AssemblyComponent>();
+            if (entity.HasComponent<PrefabInstanceComponent>()) {
+                if (ImGui::MenuItem("Unpack Prefab")) {
+                    entity.RemoveComponent<PrefabInstanceComponent>();
                 }
             }
             ImGui::Separator();

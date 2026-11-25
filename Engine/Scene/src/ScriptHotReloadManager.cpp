@@ -78,6 +78,7 @@ namespace Axle {
             AXLE_ERROR("Script module initialization rejected outside an idle owner-thread boundary");
             return false;
         }
+        m_StrictProjectMode = false;
         m_SourceDllPath = ResolveSourceDllPath(sourceDllPath);
         AXLE_INFO("ScriptHotReloadManager: Resolved source DLL: '{0}'", m_SourceDllPath.string());
 
@@ -97,6 +98,41 @@ namespace Axle {
         if (!std::filesystem::exists(m_SourceDllPath)) {
             AXLE_WARN("ScriptHotReloadManager: Source DLL '{0}' does not exist on disk yet. Ready for first build.", m_SourceDllPath.string());
             return false;
+        }
+
+        HotReloadResult result = Reload(nullptr, false);
+        return result.Success;
+    }
+
+    bool ScriptHotReloadManager::SwitchProjectModule(const std::filesystem::path& projectDllPath) {
+        if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_Reloading) {
+            AXLE_ERROR("Project script module switch rejected outside an idle owner-thread boundary");
+            return false;
+        }
+
+        Shutdown();
+        m_StrictProjectMode = true;
+        m_SourceDllPath = projectDllPath.empty()
+            ? std::filesystem::path{}
+            : std::filesystem::absolute(projectDllPath).lexically_normal();
+
+        if (!m_SourceDllPath.empty() && m_SourceDllPath.has_parent_path() &&
+            std::filesystem::exists(m_SourceDllPath.parent_path())) {
+            std::error_code ec;
+            for (const auto& entry : std::filesystem::directory_iterator(m_SourceDllPath.parent_path(), ec)) {
+                if (entry.is_regular_file()) {
+                    std::string filename = entry.path().filename().string();
+                    if (filename.rfind("AxleScripts_Runtime_", 0) == 0) {
+                        std::filesystem::remove(entry.path(), ec);
+                    }
+                }
+            }
+        }
+
+        if (m_SourceDllPath.empty() || !std::filesystem::exists(m_SourceDllPath)) {
+            AXLE_INFO("ScriptHotReloadManager: Switched project to clean uncompiled state (target: '{0}')",
+                m_SourceDllPath.empty() ? "<none>" : m_SourceDllPath.string());
+            return true;
         }
 
         HotReloadResult result = Reload(nullptr, false);
@@ -128,11 +164,11 @@ namespace Axle {
         }
 
         // Verify source DLL exists
-        if (!std::filesystem::exists(m_SourceDllPath)) {
+        if (!m_StrictProjectMode && !std::filesystem::exists(m_SourceDllPath)) {
             m_SourceDllPath = ResolveSourceDllPath(m_SourceDllPath);
         }
 
-        if (!std::filesystem::exists(m_SourceDllPath)) {
+        if (m_SourceDllPath.empty() || !std::filesystem::exists(m_SourceDllPath)) {
             result.Success = false;
             result.Message = "Source DLL not found: " + m_SourceDllPath.string();
             AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);

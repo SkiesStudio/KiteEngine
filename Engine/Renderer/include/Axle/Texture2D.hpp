@@ -81,6 +81,7 @@ namespace Axle {
         u32 m_Width = 0;
         u32 m_Height = 0;
         bool m_IsLoaded = false;
+        bool m_OwnsTexture = true;
         u32 m_InternalFormat = 0; // GLenum
         u32 m_DataFormat = 0;     // GLenum
     };

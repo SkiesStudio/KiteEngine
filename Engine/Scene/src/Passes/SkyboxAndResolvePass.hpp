@@ -44,6 +44,7 @@ namespace Axle::Passes {
         uint8_t SampleCount = 1;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        ViewPixelRect ViewportPixelRect{};
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
         RenderGraph::Resource SceneColor{};
@@ -72,6 +73,7 @@ namespace Axle::Passes {
         bool Enabled = false;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        ViewPixelRect ViewportPixelRect{};
         nri::Format ColorFormat = nri::Format::RGBA8_UNORM;
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
         RenderGraph::Resource Output{};

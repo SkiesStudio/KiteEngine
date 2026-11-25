@@ -6,8 +6,10 @@
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/SceneData.hpp>
+#include <Axle/SceneEventBus.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/ScenePhase.hpp>
+#include <Axle/CameraDirector.hpp>
 #include <Axle/UI/UIDataContext.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -55,9 +57,12 @@ namespace Axle {
         void DestroyEntity(Entity entity) override;
         void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene) override { DestroyEntity(entity, physicsScene); }
         Scene* GetRuntimeScene() override { return this; }
+        bool IsRuntimeSimulationActive() const override { return m_RuntimeActive; }
         void BeforeComponentRemove(entt::entity entity, entt::id_type type) override;
         void AfterComponentAdd(entt::entity entity, entt::id_type type) override;
         void OnCommandsApplied() override;
+        void OnEntityEffectiveStateChanged(Entity entity) override;
+        void OnEntityLayerChanged(Entity entity, u8 newLayer) override;
 
         // Entity duplication with optional PhysicsScene creation
         Entity DuplicateEntity(Entity entity, PhysicsScene* physicsScene);
@@ -146,6 +151,18 @@ namespace Axle {
         UIDataContext& GetUIDataContext() { return m_UIDataContext; }
         const UIDataContext& GetUIDataContext() const { return m_UIDataContext; }
 
+        SceneEventBus& GetEventBus() { return m_EventBus; }
+        const SceneEventBus& GetEventBus() const { return m_EventBus; }
+
+        CameraDirector& GetCameraDirector() { return m_CameraDirector; }
+        const CameraDirector& GetCameraDirector() const { return m_CameraDirector; }
+
+        // Possession & Controller Routing (PlayerControllerComponent -> PawnControlInputComponent)
+        void PossessPawn(Entity controller, Entity pawn);
+        void UnpossessPawn(Entity controller);
+        Entity GetPossessedPawn(Entity controller) const;
+        void UpdatePlayerControllers();
+
         void SetRuntimeControl(SceneRuntimeControl control) { m_RuntimeControl = std::move(control); }
         void ClearRuntimeControl() { m_RuntimeControl = {}; }
         void RequestPause(bool paused) { if (m_RuntimeControl.SetPaused) m_RuntimeControl.SetPaused(paused); }
@@ -173,6 +190,8 @@ namespace Axle {
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
         const struct SceneSerializerContext* m_SerializerContext = nullptr;
         UIDataContext m_UIDataContext;
+        SceneEventBus m_EventBus;
+        CameraDirector m_CameraDirector;
         SceneRuntimeControl m_RuntimeControl{};
         float m_UnscaledDeltaTime = 0.0f;
         float m_TimeScale = 1.0f;

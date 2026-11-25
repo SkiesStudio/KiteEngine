@@ -1,6 +1,9 @@
 #include "LocalShadowPersistence.hpp"
 #include "LightingComponentPersistence.hpp"
 #include "ScriptStackPersistence.hpp"
+#include "ActorStatePersistence.hpp"
+#include "CameraPersistence.hpp"
+#include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/AssemblySerializer.hpp>
@@ -121,6 +124,8 @@ namespace Axle {
                 fout << "      Tag: " << entity.GetComponent<TagComponent>().Tag << "\n";
             }
 
+            WriteEntityActorStateYaml(fout, entity);
+
             // TransformComponent (local coordinates)
             if (entity.HasComponent<TransformComponent>()) {
                 auto& tc = entity.GetComponent<TransformComponent>();
@@ -225,12 +230,16 @@ namespace Axle {
 
             // CameraComponent
             if (entity.HasComponent<CameraComponent>()) {
-                auto& cam = entity.GetComponent<CameraComponent>();
-                fout << "    CameraComponent:\n";
-                fout << "      Primary: " << (cam.Primary ? "true" : "false") << "\n";
-                fout << "      FOV: " << cam.FOV << "\n";
-                fout << "      NearClip: " << cam.NearClip << "\n";
-                fout << "      FarClip: " << cam.FarClip << "\n";
+                detail::WriteCameraComponent(fout, entity.GetComponent<CameraComponent>());
+            }
+            if (entity.HasComponent<SpringArmComponent>()) {
+                detail::WriteSpringArmComponent(fout, entity.GetComponent<SpringArmComponent>());
+            }
+            if (entity.HasComponent<CameraFollowComponent>()) {
+                detail::WriteCameraFollowComponent(fout, entity.GetComponent<CameraFollowComponent>());
+            }
+            if (entity.HasComponent<CameraShakeComponent>()) {
+                detail::WriteCameraShakeComponent(fout, entity.GetComponent<CameraShakeComponent>());
             }
 
             // AudioListenerComponent
@@ -437,6 +446,12 @@ namespace Axle {
 
         bool HasCamera = false;
         CameraComponent Camera;
+        bool HasSpringArm = false;
+        SpringArmComponent SpringArm;
+        bool HasCameraFollow = false;
+        CameraFollowComponent CameraFollow;
+        bool HasCameraShake = false;
+        CameraShakeComponent CameraShake;
         bool HasDirectionalLight = false;
         DirectionalLightComponent DirectionalLight;
         bool HasSkybox = false;
@@ -475,6 +490,17 @@ namespace Axle {
         bool HasAnimator = false;
         AnimatorComponent Animator;
 
+        bool HasEntityState = false;
+        EntityStateComponent EntityState;
+        bool HasLayer = false;
+        LayerComponent Layer;
+        bool HasGameplayTags = false;
+        GameplayTagComponent GameplayTags;
+        bool HasPlayerController = false;
+        PlayerControllerComponent PlayerController;
+        bool HasPrefabInstance = false;
+        PrefabInstanceComponent PrefabInstance;
+
         bool HasHierarchy = false;
         u64 ParentOldUUID = 0;
         std::vector<u64> ChildrenOldUUIDs;
@@ -484,6 +510,11 @@ namespace Axle {
     enum class AsmSection {
         None,
         Tag,
+        EntityState,
+        Layer,
+        GameplayTags,
+        PlayerController,
+        PrefabInstance,
         Transform,
         Mesh,
         CollisionShape,
@@ -491,6 +522,9 @@ namespace Axle {
         Material,
         ScriptStack,
         Camera,
+        SpringArm,
+        CameraFollow,
+        CameraShake,
         AudioListener,
         AudioSource,
         PointLight,
@@ -577,6 +611,11 @@ namespace Axle {
             // Section markers
             if (indent == 4) {
                 if (trimmed == "TagComponent:") { flushCustom(); currentSection = AsmSection::Tag; continue; }
+                if (trimmed == "EntityStateComponent:") { flushCustom(); currentSection = AsmSection::EntityState; current.HasEntityState = true; continue; }
+                if (trimmed == "LayerComponent:") { flushCustom(); currentSection = AsmSection::Layer; current.HasLayer = true; continue; }
+                if (trimmed == "GameplayTagComponent:") { flushCustom(); currentSection = AsmSection::GameplayTags; current.HasGameplayTags = true; continue; }
+                if (trimmed == "PlayerControllerComponent:") { flushCustom(); currentSection = AsmSection::PlayerController; current.HasPlayerController = true; continue; }
+                if (trimmed == "PrefabInstanceComponent:") { flushCustom(); currentSection = AsmSection::PrefabInstance; current.HasPrefabInstance = true; continue; }
                 if (trimmed == "DirectionalLightComponent:") { flushCustom(); currentSection = AsmSection::DirectionalLight; current.HasDirectionalLight = true; continue; }
                 if (trimmed == "SkyboxComponent:") { flushCustom(); currentSection = AsmSection::Skybox; current.HasSkybox = true; continue; }
                 if (trimmed == "ReflectionProbeComponent:") { flushCustom(); currentSection = AsmSection::ReflectionProbe; current.HasReflectionProbe = true; continue; }
@@ -589,6 +628,9 @@ namespace Axle {
                 if (trimmed == "MaterialComponent:") { flushCustom(); currentSection = AsmSection::Material; current.HasMaterial = true; continue; }
                 if (trimmed == "ScriptStackComponent:") { flushCustom(); currentSection = AsmSection::ScriptStack; current.HasScriptStack = true; continue; }
                 if (trimmed == "CameraComponent:") { flushCustom(); currentSection = AsmSection::Camera; current.HasCamera = true; continue; }
+                if (trimmed == "SpringArmComponent:") { flushCustom(); currentSection = AsmSection::SpringArm; current.HasSpringArm = true; continue; }
+                if (trimmed == "CameraFollowComponent:") { flushCustom(); currentSection = AsmSection::CameraFollow; current.HasCameraFollow = true; continue; }
+                if (trimmed == "CameraShakeComponent:") { flushCustom(); currentSection = AsmSection::CameraShake; current.HasCameraShake = true; continue; }
                 if (trimmed == "AudioListenerComponent:") { flushCustom(); currentSection = AsmSection::AudioListener; current.HasAudioListener = true; continue; }
                 if (trimmed == "AudioSourceComponent:") { flushCustom(); currentSection = AsmSection::AudioSource; current.HasAudioSource = true; continue; }
                 if (trimmed == "PointLightComponent:") { flushCustom(); currentSection = AsmSection::PointLight; current.HasPointLight = true; continue; }
@@ -613,6 +655,26 @@ namespace Axle {
                     if (trimmed.rfind("Tag:", 0) == 0) {
                         current.Tag = Trim(trimmed.substr(4));
                     }
+                    break;
+                }
+                case AsmSection::EntityState: {
+                    ReadEntityStateField(trimmed, current.EntityState);
+                    break;
+                }
+                case AsmSection::Layer: {
+                    ReadLayerField(trimmed, current.Layer);
+                    break;
+                }
+                case AsmSection::GameplayTags: {
+                    ReadGameplayTagLine(trimmed, current.GameplayTags);
+                    break;
+                }
+                case AsmSection::PlayerController: {
+                    ReadPlayerControllerField(trimmed, current.PlayerController);
+                    break;
+                }
+                case AsmSection::PrefabInstance: {
+                    ReadPrefabInstanceField(trimmed, current.PrefabInstance);
                     break;
                 }
                 case AsmSection::Transform: {
@@ -707,15 +769,19 @@ namespace Axle {
                     break;
                 }
                 case AsmSection::Camera: {
-                    if (trimmed.rfind("Primary:", 0) == 0) {
-                        current.Camera.Primary = (Trim(trimmed.substr(8)) == "true");
-                    } else if (trimmed.rfind("FOV:", 0) == 0) {
-                        current.Camera.FOV = std::stof(Trim(trimmed.substr(4)));
-                    } else if (trimmed.rfind("NearClip:", 0) == 0) {
-                        current.Camera.NearClip = std::stof(Trim(trimmed.substr(9)));
-                    } else if (trimmed.rfind("FarClip:", 0) == 0) {
-                        current.Camera.FarClip = std::stof(Trim(trimmed.substr(8)));
-                    }
+                    detail::ReadCameraComponentLine(trimmed, current.Camera);
+                    break;
+                }
+                case AsmSection::SpringArm: {
+                    detail::ReadSpringArmComponentLine(trimmed, current.SpringArm);
+                    break;
+                }
+                case AsmSection::CameraFollow: {
+                    detail::ReadCameraFollowComponentLine(trimmed, current.CameraFollow);
+                    break;
+                }
+                case AsmSection::CameraShake: {
+                    detail::ReadCameraShakeComponentLine(trimmed, current.CameraShake);
                     break;
                 }
                 case AsmSection::AudioListener: {
@@ -1039,6 +1105,31 @@ namespace Axle {
             rollback.Created.push_back(entity);
             oldToEntity[raw.OldUUID] = entity;
 
+            if (raw.HasEntityState) {
+                entity.AddOrReplaceComponent<EntityStateComponent>(raw.EntityState);
+            }
+            if (raw.HasLayer) {
+                entity.AddOrReplaceComponent<LayerComponent>(raw.Layer);
+            }
+            if (raw.HasGameplayTags) {
+                entity.AddOrReplaceComponent<GameplayTagComponent>(raw.GameplayTags);
+            }
+            if (raw.HasPlayerController) {
+                auto pc = raw.PlayerController;
+                if (static_cast<u64>(pc.PossessedPawnUUID) != 0) {
+                    auto it = oldToNewUUID.find(static_cast<u64>(pc.PossessedPawnUUID));
+                    if (it != oldToNewUUID.end()) {
+                        pc.PossessedPawnUUID = UUID(it->second);
+                    }
+                }
+                entity.AddOrReplaceComponent<PlayerControllerComponent>(pc);
+            }
+            entity.AddOrReplaceComponent<PrefabInstanceComponent>(
+                PathToUtf8(filepath),
+                UUID(rawEntities[rootIndex].OldUUID),
+                UUID(raw.OldUUID),
+                (i == rootIndex));
+
             // TransformComponent: newly created entities do not have TransformComponent yet
             auto& tc = entity.HasComponent<TransformComponent>() ?
                        entity.GetComponent<TransformComponent>() :
@@ -1096,6 +1187,15 @@ namespace Axle {
             // CameraComponent
             if (raw.HasCamera) {
                 entity.AddComponent<CameraComponent>(raw.Camera);
+            }
+            if (raw.HasSpringArm) {
+                entity.AddComponent<SpringArmComponent>(raw.SpringArm);
+            }
+            if (raw.HasCameraFollow) {
+                entity.AddComponent<CameraFollowComponent>(raw.CameraFollow);
+            }
+            if (raw.HasCameraShake) {
+                entity.AddComponent<CameraShakeComponent>(raw.CameraShake);
             }
 
             // AudioListenerComponent
@@ -1156,10 +1256,23 @@ namespace Axle {
             }
         }
 
-        // Remap EntityRef UUID fields inside deserialized ScriptStackComponents and bind slots
+        // Remap EntityRef UUID fields inside deserialized ScriptStackComponents & CameraFollowComponents
         for (const auto& [oldId, ent] : oldToEntity) {
             (void)oldId;
             Entity mutEntity = ent;
+            if (mutEntity.HasComponent<CameraFollowComponent>()) {
+                auto& follow = mutEntity.GetComponent<CameraFollowComponent>();
+                auto remapRef = [&](UUID& ref) {
+                    if (static_cast<u64>(ref) == 0) return;
+                    auto it = oldToEntity.find(ref);
+                    if (it != oldToEntity.end()) {
+                        ref = it->second.GetUUID();
+                    }
+                };
+                remapRef(follow.FollowTarget);
+                remapRef(follow.LookAtTarget);
+                follow.HasFocusState = false;
+            }
             if (!mutEntity.HasComponent<ScriptStackComponent>()) continue;
             auto& stack = mutEntity.GetComponent<ScriptStackComponent>();
             for (auto& slot : stack.Slots) {
@@ -1225,105 +1338,20 @@ namespace Axle {
             }
         }
 
-        // Ensure all world transforms are evaluated after assembling hierarchy
+        // Ensure all world transforms and entity state are evaluated after assembling hierarchy
+        targetScene->PropagateEntityState();
         targetScene->UpdateWorldTransforms();
 
         // Pass 3: Physics scene integration
         if (physicsScene) {
-            for (size_t i = 0; i < rawEntities.size(); ++i) {
-                const auto& raw = rawEntities[i];
+            for (const auto& raw : rawEntities) {
                 Entity entity = oldToEntity[raw.OldUUID];
-
-                if (entity.HasComponent<RigidBody3D>() && entity.HasComponent<CollisionShape3D>()) {
-                    auto& rb = entity.GetComponent<RigidBody3D>();
-                    auto& cs = entity.GetComponent<CollisionShape3D>();
-
-                    glm::mat4 worldMat = targetScene->GetWorldTransform((entt::entity)entity);
-                    glm::vec3 worldPos = glm::vec3(worldMat[3]);
-                    glm::quat worldRot = glm::quat_cast(worldMat);
-
-                    // Spawn position including local collision offset
-                    glm::vec3 spawnPos = worldPos + worldRot * cs.Offset;
-                    bool isDyn = (rb.MotionType == BodyMotionType::Dynamic);
-
-                    BodyID bodyId;
-                    switch (cs.ShapeType) {
-                        case CollisionShapeType::Sphere: {
-                            SphereBodyProps props;
-                            props.Position = spawnPos;
-                            props.Rotation = worldRot;
-                            props.Radius = cs.Radius;
-                            props.IsDynamic = isDyn;
-                            props.Friction = cs.Friction;
-                            props.Restitution = cs.Restitution;
-                            bodyId = physicsScene->CreateSphere(props);
-                            break;
-                        }
-                        case CollisionShapeType::Cylinder: {
-                            CylinderBodyProps props;
-                            props.Position = spawnPos;
-                            props.Rotation = worldRot;
-                            props.HalfHeight = cs.HalfHeight;
-                            props.Radius = cs.Radius;
-                            props.IsDynamic = isDyn;
-                            props.Friction = cs.Friction;
-                            props.Restitution = cs.Restitution;
-                            bodyId = physicsScene->CreateCylinder(props);
-                            break;
-                        }
-                        case CollisionShapeType::Cone: {
-                            ConeBodyProps props;
-                            props.Position = spawnPos;
-                            props.Rotation = worldRot;
-                            props.HalfHeight = cs.HalfHeight;
-                            props.Radius = cs.Radius;
-                            props.IsDynamic = isDyn;
-                            props.Friction = cs.Friction;
-                            props.Restitution = cs.Restitution;
-                            bodyId = physicsScene->CreateCone(props);
-                            break;
-                        }
-                        case CollisionShapeType::Plane: {
-                            BoxBodyProps props;
-                            props.Position = spawnPos;
-                            props.Rotation = worldRot;
-                            props.HalfExtent = cs.HalfExtent;
-                            props.IsDynamic = false;
-                            props.Friction = cs.Friction;
-                            props.Restitution = cs.Restitution;
-                            bodyId = physicsScene->CreateBox(props);
-                            break;
-                        }
-                        case CollisionShapeType::Box:
-                        default: {
-                            BoxBodyProps props;
-                            props.Position = spawnPos;
-                            props.Rotation = worldRot;
-                            props.HalfExtent = cs.HalfExtent;
-                            props.IsDynamic = isDyn;
-                            props.Friction = cs.Friction;
-                            props.Restitution = cs.Restitution;
-                            bodyId = physicsScene->CreateBox(props);
-                            break;
-                        }
-                    }
-
-                    rb.RuntimeBodyID = bodyId;
-                    if (physicsScene && !bodyId.IsInvalid()) {
-                        if (isDyn) {
-                            physicsScene->GetBodyInterface().SetGravityFactor(bodyId, rb.GravityFactor);
-                        }
-                        physicsScene->GetBodyInterface().SetFriction(bodyId, cs.Friction);
-                        physicsScene->GetBodyInterface().SetRestitution(bodyId, cs.Restitution);
-                    }
-                }
+                ScenePhysicsBridge::CreateBodyForEntity(*targetScene, static_cast<entt::entity>(entity), physicsScene);
             }
         }
 
         Entity rootEntity = oldToEntity[rawEntities[rootIndex].OldUUID];
 
-        // Attach AssemblyComponent on Root Entity for source tracking
-        rootEntity.AddComponent<AssemblyComponent>(PathToUtf8(filepath), rawEntities[rootIndex].OldUUID);
         if (!transaction.Commit()) { targetScene->StopAfterExtensionFailure(); return {}; }
         rollback.Committed = true;
 

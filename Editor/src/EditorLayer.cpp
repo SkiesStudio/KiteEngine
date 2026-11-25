@@ -4,6 +4,7 @@
 #include <chrono>
 #include <Axle/TextureDescriptor.hpp>
 #include "EditorLayer.hpp"
+#include "RuntimeBuildConfig.hpp"
 #include <Axle/ProjectRenderSettingsSync.hpp>
 #include <Axle/Application.hpp>
 #include <Axle/Input.hpp>
@@ -65,23 +66,6 @@ void EditorLayer::OnAttach() {
     Axle::AudioEngine::Init();
 
     auto& window = Axle::Application::Get().GetWindow();
-    Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
-
-    // Initialize Script Hot-Reload Manager and load AxleScripts.dll
-    Axle::ScriptHotReloadManager::Get().Initialize("AxleScripts.dll");
-
-    // Phase 13 Step 1 Verification
-    const auto& scripts = Axle::ScriptRegistry::GetScripts();
-    AXLE_INFO("--- [Phase 13 Step 1] ScriptRegistry Verification ---");
-    AXLE_INFO("Registered scripts count: {0}", scripts.size());
-    for (const auto& [name, meta] : scripts) {
-        AXLE_INFO("  Script: '{0}' ({1} reflected fields):", name, meta.Fields.size());
-        for (const auto& f : meta.Fields) {
-            AXLE_INFO("    - Field '{0}' (Type: {1}, Min: {2}, Max: {3})", f.Name, (int)f.Type, f.Min, f.Max);
-        }
-    }
-    AXLE_INFO("-----------------------------------------------------");
-
     Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
 
     // 1. Perspective Camera
@@ -147,6 +131,9 @@ void EditorLayer::OnAttach() {
 
     // Connect Editor Panels
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_SceneHierarchyPanel.SetMeshes(m_CubeMesh, m_SphereMesh, m_CylinderMesh, m_ConeMesh, m_PlaneMesh);
     m_SceneHierarchyPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
@@ -175,6 +162,12 @@ void EditorLayer::OnAttach() {
         m_VFXEditorPanel.SetOpen(true);
         m_VFXEditorPanel.OpenEntityEffect(entity);
     });
+    m_SceneHierarchyPanel.SetCameraPilotCallbacks(
+        [this](Axle::Entity entity) { return IsPilotingEntity(entity); },
+        [this](Axle::Entity entity) {
+            if (IsPilotingEntity(entity)) StopPilotingCamera();
+            else StartPilotingCamera(entity);
+        });
     m_ContentBrowserPanel.SetOpenVFXCallback([this](const std::filesystem::path& path) {
         OpenVFXDocument(path);
     });
@@ -359,6 +352,7 @@ void EditorLayer::OnAttach() {
 
     if (!m_CurrentProjectPath.empty()) OpenProject(m_CurrentProjectPath);
     else {
+        SyncProjectScriptEnvironment();
         NewScene();
         ApplyProjectRenderSettingsToEditor();
     }
@@ -394,6 +388,7 @@ bool EditorLayer::IsCursorLocked() const {
 void EditorLayer::UnlockCursor() {
     if (Axle::Input::GetCursorMode() == Axle::CursorMode::Locked || m_CursorCaptured) {
         Axle::Input::SetCursorMode(Axle::CursorMode::Normal);
+        Axle::Input::ResetMouseDeltaSuppression();
         if (m_CursorCaptured) {
             Axle::Application::Get().GetWindow().SetCursorPosition(m_PreCaptureMousePos.x, m_PreCaptureMousePos.y);
             m_CursorCaptured = false;
@@ -428,6 +423,7 @@ void EditorLayer::OnDetach() {
     AXLE_INFO("EditorLayer::OnDetach -> [3/14] Detach and clear panel contexts");
     m_SceneHierarchyPanel.SetSelectedEntity({});
     m_SceneHierarchyPanel.ClearSelectedAsset();
+    StopPilotingCamera();
     m_SceneHierarchyPanel.StopAudioPreview();
     m_SceneHierarchyPanel.SetContext(nullptr, nullptr);
     m_UIPalettePanel.SetContext(nullptr);
@@ -467,6 +463,11 @@ void EditorLayer::OnDetach() {
     }
 
     AXLE_INFO("EditorLayer::OnDetach -> [10/14] Shutdown Renderers & Viewport");
+    if (m_CameraPiPRHIViewport) {
+        m_CameraPiPRHIViewport->Shutdown();
+        m_CameraPiPRHIViewport.reset();
+    }
+    m_CameraPiPFramebuffer.reset();
     if (m_RHIViewport) {
         m_RHIViewport->Shutdown();
         m_RHIViewport.reset();
@@ -659,6 +660,7 @@ void EditorLayer::OnScenePlay() {
         m_ConsolePanel.Clear();
     }
 
+    StopPilotingCamera();
     m_SceneHierarchyPanel.StopAudioPreview();
 
     CompileAndHotReloadAssets(false);
@@ -673,6 +675,38 @@ void EditorLayer::OnScenePlay() {
     std::shared_ptr<Axle::Scene> candidate;
     try {
         candidatePhysics = std::make_unique<Axle::PhysicsScene>();
+        if (auto proj = Axle::Project::GetActive()) {
+            const auto& cfg = proj->GetConfig();
+            Axle::LayerCollisionMatrix matrix;
+            matrix.Rows = cfg.LayerCollisionMatrix;
+            candidatePhysics->SetLayerCollisionMatrix(matrix);
+            if (!cfg.InputActions.empty() || !cfg.InputAxes.empty()) {
+                auto& actionMap = Axle::Input::GetActionMap();
+                actionMap.Clear();
+                for (const auto& a : cfg.InputActions) {
+                    Axle::InputActionDefinition def;
+                    def.Name = a.Name;
+                    for (const auto& b : a.Bindings) {
+                        def.Bindings.push_back(Axle::InputActionBinding{ static_cast<Axle::InputBindingDevice>(b.Device), b.Code });
+                    }
+                    actionMap.RegisterAction(std::move(def));
+                }
+                for (const auto& ax : cfg.InputAxes) {
+                    Axle::InputAxisDefinition def;
+                    def.Name = ax.Name;
+                    def.Deadzone = ax.Deadzone;
+                    for (const auto& b : ax.Bindings) {
+                        def.Bindings.push_back(Axle::InputAxisBinding{
+                            static_cast<Axle::InputBindingDevice>(b.Device),
+                            b.PositiveCode, b.NegativeCode, { b.ScaleX, b.ScaleY }, b.Scale
+                        });
+                    }
+                    actionMap.RegisterAxis(std::move(def));
+                }
+            } else {
+                Axle::Input::GetActionMap().LoadDefaultBindings();
+            }
+        }
         candidate = Axle::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
         Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Axle::Application::Get().GetWindow().GetNativeWindow()));
@@ -704,6 +738,9 @@ void EditorLayer::OnScenePlay() {
 
     // Update panel contexts to point to the active runtime scene
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_SceneHierarchyPanel.SetSelectedEntity({});
 
@@ -754,20 +791,81 @@ void EditorLayer::CompileAndHotReloadAssets(bool forceRebakeAll) {
         result.RecompiledCount, result.UpToDateCount, entitiesUpdated);
 }
 
+void EditorLayer::SyncProjectScriptEnvironment() {
+    m_CompileOwner.Invalidate();
+    Axle::ScriptCompiler::Get().Cancel();
+    Axle::ScriptCompiler::Get().WaitForCompletion();
+    m_CompileOwner.Reset();
+
+    if (auto activeProject = Axle::Project::GetActive()) {
+        const auto scriptsDir = Axle::Project::GetScriptDirectory();
+        const auto intermediateDir = Axle::Project::GetScriptIntermediateDirectory();
+        m_ContentBrowserPanel.SetScriptsDirectory(scriptsDir);
+
+        const std::filesystem::path targetDll =
+            intermediateDir / "bin" / AXLE_RUNTIME_CONFIGURATION / "AxleScripts.dll";
+        Axle::ScriptHotReloadManager::Get().SwitchProjectModule(targetDll);
+    } else {
+        m_ContentBrowserPanel.SetScriptsDirectory({});
+        Axle::ScriptHotReloadManager::Get().SwitchProjectModule({});
+    }
+
+    if (auto* nativeWindow = Axle::Application::Get().GetWindow().GetNativeWindow()) {
+        Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(nativeWindow));
+    }
+}
+
 void EditorLayer::TriggerScriptCompilationAndReload() {
     if (WorkFrozen()) return;
-    if (Axle::ScriptCompiler::Get().IsCompiling()) {
+    auto& compiler = Axle::ScriptCompiler::Get();
+    if (compiler.IsCompiling()) {
         return;
     }
 
+    const auto runtimeReq = Axle::GetRuntimeBuildRequest();
+    const auto scriptsDir = Axle::Project::GetScriptDirectory();
+    std::error_code ec;
+    std::filesystem::create_directories(scriptsDir, ec);
+
+    std::filesystem::path intermediateDir = Axle::Project::GetScriptIntermediateDirectory();
+    if (intermediateDir.empty()) {
+        intermediateDir = scriptsDir.parent_path() / "Intermediate" / "Scripts";
+    }
+
+    Axle::CompileRequest request = compiler.CreateRequest(m_CompileOwner.GetToken());
+    request.ProjectScriptsDirectory = scriptsDir;
+    request.IntermediateBuildDirectory = intermediateDir;
+    request.EngineSourceDirectory = runtimeReq.EngineSourceDirectory;
+    request.EngineBuildDirectory = Axle::PathFromUtf8(AXLE_RUNTIME_BUILD_DIRECTORY);
+    request.CMakeExecutable = runtimeReq.CMake;
+    request.Generator = runtimeReq.Generator;
+    request.GeneratorToolset = runtimeReq.GeneratorToolset;
+    request.GeneratorInstance = runtimeReq.GeneratorInstance;
+    request.WindowsSDK = runtimeReq.WindowsSDK;
+    request.BuildConfig = AXLE_RUNTIME_CONFIGURATION;
+    request.Target = "AxleScripts";
+
     m_ScriptCompileStatusText = "Compiling...";
     m_ScriptCompileStatusColor = ImVec4(0.95f, 0.75f, 0.15f, 1.0f);
-    AXLE_INFO("Editor: Starting background script compilation for 'AxleScripts'...");
+    AXLE_INFO("Editor: Starting background script compilation from '{0}' into '{1}' ({2})...",
+        Axle::PathToUtf8(scriptsDir), Axle::PathToUtf8(intermediateDir), request.BuildConfig);
 
-    Axle::ScriptCompiler::Get().CompileAsync(m_CompileOwner.GetToken(), [this](const Axle::CompilationResult& result) {
+    compiler.CompileAsync(request, [this](const Axle::CompilationResult& result) {
         if (WorkFrozen()) return;
         if (result.Success) {
-            auto reloadResult = Axle::ScriptHotReloadManager::Get().Reload(m_Scene, m_SceneState == SceneState::Play);
+            Axle::HotReloadResult reloadResult;
+            if (!result.OutputDllPath.empty() &&
+                Axle::ScriptHotReloadManager::Get().GetSourceDllPath() != result.OutputDllPath) {
+                if (Axle::ScriptHotReloadManager::Get().SwitchProjectModule(result.OutputDllPath)) {
+                    reloadResult.Success = true;
+                    reloadResult.ScriptCount = Axle::ScriptHotReloadManager::Get().GetLoadedScriptCount();
+                } else {
+                    reloadResult.Success = false;
+                    reloadResult.Message = "Failed to switch project script module after compile";
+                }
+            } else {
+                reloadResult = Axle::ScriptHotReloadManager::Get().Reload(m_Scene, m_SceneState == SceneState::Play);
+            }
             if (reloadResult.Success) {
                 char buf[64];
                 snprintf(buf, sizeof(buf), "[OK] Reloaded in %.2fs", result.DurationSeconds);
@@ -812,7 +910,7 @@ void EditorLayer::OpenInVisualStudio() {
 }
 
 void EditorLayer::OpenScriptsDirectory() {
-    std::filesystem::path scriptsDir = Axle::Project::GetAssetDirectory() / "scripts";
+    std::filesystem::path scriptsDir = Axle::Project::GetScriptDirectory();
     if (!std::filesystem::exists(scriptsDir)) {
         std::filesystem::create_directories(scriptsDir);
     }
@@ -828,6 +926,7 @@ void EditorLayer::NewScene() {
     Axle::ScriptCompiler::Get().Cancel();
     Axle::ScriptCompiler::Get().WaitForCompletion();
     m_CompileOwner.Reset();
+    StopPilotingCamera();
     if (m_SceneState != SceneState::Edit) {
         OnSceneStop();
     }
@@ -840,6 +939,9 @@ void EditorLayer::NewScene() {
     m_CurrentScenePath.clear();
 
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
     m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
@@ -875,6 +977,7 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
         return;
     }
 
+    StopPilotingCamera();
     if (m_SceneState != SceneState::Edit) {
         OnSceneStop();
     }
@@ -889,6 +992,11 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
     // 3. Create a fresh PhysicsScene; rendering remains owned by the view service
     m_Scene->Clear();
     m_PhysicsScene = std::make_unique<Axle::PhysicsScene>();
+    if (auto proj = Axle::Project::GetActive()) {
+        Axle::LayerCollisionMatrix matrix;
+        matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
+        m_PhysicsScene->SetLayerCollisionMatrix(matrix);
+    }
 
     Axle::SceneSerializer serializer(m_Scene.get(), m_PhysicsScene.get());
     serializer.SetContext(m_SerializerContext);
@@ -909,6 +1017,9 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
 
 
         m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
         m_UIPalettePanel.SetContext(m_Scene.get());
         m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
         m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
@@ -997,7 +1108,9 @@ void EditorLayer::NewProject() {
     auto project = Axle::Project::New(projectDir);
     project->GetConfig().Name = Axle::PathToUtf8(target.stem());
     project->GetConfig().AssetDirectory = "assets";
+    project->GetConfig().ScriptDirectory = "Scripts";
     project->GetConfig().StartScene.clear();
+    std::filesystem::create_directories(projectDir / project->GetConfig().ScriptDirectory);
 
     if (!m_Attaching) {
         Axle::ProjectSerializer serializer(project);
@@ -1011,6 +1124,7 @@ void EditorLayer::NewProject() {
         return;
     }
     m_CurrentProjectPath = target;
+    SyncProjectScriptEnvironment();
 
     // Create new scene in project's scenes directory
     NewScene();
@@ -1051,14 +1165,10 @@ void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
 
     auto project = Axle::Project::Load(target);
     if (project) {
-        m_CompileOwner.Invalidate();
-        Axle::ScriptCompiler::Get().Cancel();
-        Axle::ScriptCompiler::Get().WaitForCompletion();
-        m_CompileOwner.Reset();
-
         m_CurrentProjectPath = target;
         Axle::AssetManager::SetAssetDirectory(Axle::Project::GetAssetDirectory());
         m_ContentBrowserPanel.SetRootPath(Axle::Project::GetAssetDirectory());
+        SyncProjectScriptEnvironment();
         m_PluginsPanel.SetActiveProject(project, m_CurrentProjectPath);
         ApplyProjectRenderSettingsToEditor();
 
@@ -1128,6 +1238,7 @@ void EditorLayer::SaveProjectAs() {
         }
         Axle::AssetManager::SetAssetDirectory(Axle::Project::GetAssetDirectory());
         m_ContentBrowserPanel.SetRootPath(Axle::Project::GetAssetDirectory());
+        SyncProjectScriptEnvironment();
         m_CompileNotificationMessage = "Saved project: " + project->GetConfig().Name;
         m_CompileNotificationTimer = 3.5f;
         UpdateWindowTitle();
@@ -1154,6 +1265,7 @@ void EditorLayer::OnSceneStop() {
     if (m_SceneState == SceneState::Edit) return;
 
     UnlockCursor();
+    Axle::Input::SetGameplayInputBlocked(false);
     m_PendingStopFromScript = false;
     m_PlayUIConsumedMouse = false;
     m_PrevPlayMouseDown = false;
@@ -1181,6 +1293,9 @@ void EditorLayer::OnSceneStop() {
 
     // Restore panel contexts to pristine EditorScene
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
+    if (auto proj = Axle::Project::GetActive()) {
+        m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
+    }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_SceneHierarchyPanel.SetSelectedEntity({});
 
@@ -1443,7 +1558,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_RKeyWasPressed = false;
     }
 
-    // Gizmo Hotkeys (Q: Select, W: Move, E: Rotate) when in Scene workspace, not holding RMB, not typing in UI, and not playing
+    // Gizmo Hotkeys (Q: Select, W: Move, E: Rotate, F: Frame Selected) when in Scene workspace
     if (!materialWorkspaceActive && !isHoldingRMB && !ImGui::GetIO().WantTextInput && m_SceneState != SceneState::Play) {
         if (Axle::Input::IsKeyPressed(Axle::KeyCode::Q)) {
             m_GizmoType = -1;
@@ -1454,21 +1569,30 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         }
     }
 
+    if (!materialWorkspaceActive && (m_ViewportHovered || m_ViewportFocused) &&
+        !ImGui::GetIO().WantTextInput && !ImGuizmo::IsUsing() && m_SceneState != SceneState::Play &&
+        !isCtrlDown && Axle::Input::IsKeyPressed(Axle::KeyCode::F)) {
+        if (!m_FKeyWasPressed) {
+            if (m_Scene && m_CameraController) {
+                if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity(); selected && !IsPilotingEntity(selected)) {
+                    glm::vec3 center(0.0f);
+                    float radius = 1.0f;
+                    if (ComputeEntitySelectionBounds(selected, center, radius)) {
+                        m_CameraController->FrameTarget(center, radius);
+                    }
+                }
+            }
+            m_FKeyWasPressed = true;
+        }
+    } else {
+        m_FKeyWasPressed = false;
+    }
+
     if (Axle::Input::IsKeyPressed(Axle::KeyCode::F2)) {
         if (!m_F2KeyWasPressed) {
             m_UseEditorCameraInPlay = !m_UseEditorCameraInPlay;
-            if (m_SceneState == SceneState::Play && m_UseEditorCameraInPlay && m_Scene) {
-                auto camEntity = m_Scene->GetPrimaryCameraEntity();
-                if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-                    glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-                    glm::vec3 camPos = glm::vec3(worldMat[3]);
-                    glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-                    float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-                    float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-                    m_CameraController->SetPosition(camPos);
-                    m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-                    m_PendingViewCameraCut = true;
-                }
+            if (m_UseEditorCameraInPlay) {
+                SnapEditorCameraToGameplayView();
             }
             m_F2KeyWasPressed = true;
         }
@@ -1510,6 +1634,10 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_SimulationDriver.SetPaused(m_SceneState == SceneState::Pause);
         m_SimulationDriver.SetSpeed(m_SimulationSpeed);
         if (m_Scene) {
+            const float simAspect = (m_ViewportHeight > 0)
+                ? (static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight))
+                : (16.0f / 9.0f);
+            m_Scene->GetCameraDirector().SetDefaultViewportAspect(simAspect);
             m_SimulationDriver.AdvanceFrame(ts.GetSeconds(), *m_Scene, m_PhysicsScene.get());
         }
     } else if (m_Scene) {
@@ -1542,34 +1670,34 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             const bool isManipulatingGizmo = (m_SceneState == SceneState::Edit) && ImGuizmo::IsUsing();
             if (!isManipulatingGizmo) {
                 m_CameraController->OnUpdate(ts);
+                if (m_SceneState == SceneState::Edit && IsPilotingCamera()) {
+                    SyncPilotedCameraFromController();
+                }
             }
         }
     }
 
 
     // ----------------------------------------------------
-    // Active Camera Selection: Game View (Primary Camera) vs Editor Camera (Phase 20.4)
+    // Active Camera Selection & CameraDirector Synchronization (M17-D2)
     // ----------------------------------------------------
-    Axle::PerspectiveCamera activeCamera = m_CameraController->GetCamera();
-    bool usingEditorCamera = (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay);
-    m_ActiveCameraIsSceneCamera = false;
-    entt::entity viewCamera = entt::null;
-
-    if (!usingEditorCamera && m_Scene) {
-        Axle::Entity camEntity = m_Scene->GetPrimaryCameraEntity();
-        if (camEntity && camEntity.HasComponent<Axle::CameraComponent>()) {
-            m_ActiveCameraIsSceneCamera = true;
-            viewCamera = static_cast<entt::entity>(camEntity);
-            const auto& camComp = camEntity.GetComponent<Axle::CameraComponent>();
-            glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-
-            const float aspect = (m_ViewportHeight > 0) ? (static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight)) : (16.0f / 9.0f);
-            activeCamera.SetProjection(camComp.FOV, aspect, camComp.NearClip, camComp.FarClip);
-            activeCamera.SetWorldTransform(worldMat);
-        } else {
-            usingEditorCamera = true;
+    const float viewportAspect = (m_ViewportHeight > 0)
+        ? (static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight))
+        : (16.0f / 9.0f);
+    if (m_Scene) {
+        m_Scene->GetCameraDirector().SetDefaultViewportAspect(viewportAspect);
+        if (m_SceneState != SceneState::Play) {
+            m_Scene->UpdateWorldTransforms();
+            m_Scene->GetCameraDirector().Evaluate(*m_Scene, 0.0f, viewportAspect);
+        } else if (std::abs(m_Scene->GetCameraDirector().GetActivePose().AspectRatio - viewportAspect) > 1e-4f) {
+            // Re-evaluate without advancing blend elapsed if viewport resized this frame
+            m_Scene->GetCameraDirector().Evaluate(*m_Scene, 0.0f, viewportAspect);
         }
     }
+
+    const bool hasDirectorCam = m_Scene && m_Scene->GetCameraDirector().HasActiveCamera();
+    bool usingEditorCamera = (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay || !hasDirectorCam);
+    m_ActiveCameraIsSceneCamera = !usingEditorCamera && hasDirectorCam;
 
     // ----------------------------------------------------
     // Multi-Pass Scene Rendering (OpenGL vs Direct3D 12 / Vulkan)
@@ -1595,14 +1723,39 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     PropagateRenderSettingsToWorkspaceTabs(renderSettings);
 
     if (!materialWorkspaceActive || m_SceneState == SceneState::Play) {
-    Axle::ViewRequest request;
-    request.Kind = Axle::RenderViewKind::Main; request.Width = m_ViewportWidth; request.Height = m_ViewportHeight;
-    request.Camera = activeCamera; request.Settings = renderSettings; request.PhysicsScene = m_PhysicsScene.get();
-    request.Name = "Editor main view";
-    request.CameraCut = m_PendingViewCameraCut || viewCamera != m_LastViewCamera;
-    request.TransformsCurrent = true;
-    request.DeltaTime = ts.GetSeconds();
+    Axle::PerspectiveCamera pilotOverrideCamera;
+    bool usingPilotOverride = false;
+    if (m_SceneState == SceneState::Edit && IsPilotingCamera() && m_Scene &&
+        m_Scene->GetRegistry().valid(m_PilotedCameraEntity) &&
+        m_Scene->GetRegistry().all_of<Axle::TransformComponent>(m_PilotedCameraEntity)) {
+        const auto& camCtrl = m_CameraController->GetCamera();
+        if (m_Scene->GetRegistry().all_of<Axle::CameraComponent>(m_PilotedCameraEntity)) {
+            const auto& pilotComp = m_Scene->GetRegistry().get<Axle::CameraComponent>(m_PilotedCameraEntity);
+            pilotComp.ApplyToCamera(pilotOverrideCamera, viewportAspect);
+        } else {
+            pilotOverrideCamera = camCtrl;
+        }
+        pilotOverrideCamera.SetPosition(camCtrl.GetPosition());
+        pilotOverrideCamera.SetOrientation(camCtrl.GetOrientation());
+        usingPilotOverride = true;
+    }
+
+    Axle::CameraDirector::ViewDispatchParams dispatch;
+    dispatch.Width = m_ViewportWidth;
+    dispatch.Height = m_ViewportHeight;
+    dispatch.BaseSettings = renderSettings;
+    dispatch.Physics = m_PhysicsScene.get();
+    dispatch.IsGameplayView = (m_SceneState == SceneState::Play);
+    dispatch.TransformsCurrent = true;
+    dispatch.DeltaTime = ts.GetSeconds();
+    dispatch.MainCameraOverride = usingPilotOverride
+        ? &pilotOverrideCamera
+        : (usingEditorCamera ? &m_CameraController->GetCamera() : nullptr);
+    dispatch.ForceMainCameraCut = m_PendingViewCameraCut || (usingEditorCamera != m_LastViewUsedOverride);
+
+    std::vector<Axle::RenderDebugLine> extraDebugLines;
     if (m_SceneState != SceneState::Play && m_Scene) {
+        AppendCameraAndRigGizmos(extraDebugLines, viewportAspect);
         if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
             selected && m_Scene->GetRegistry().valid((entt::entity)selected) &&
             selected.HasComponent<Axle::ReflectionProbeComponent>()) {
@@ -1620,7 +1773,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             const glm::vec4 blendCol(0.95f, 0.72f, 0.25f, 0.75f);
             const glm::vec4 crossCol(1.0f, 0.95f, 0.4f, 1.0f);
             auto emitLine = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& c) {
-                request.ExtraDebugLines.push_back(Axle::RenderDebugLine{nullptr, a, b, c});
+                extraDebugLines.push_back(Axle::RenderDebugLine{nullptr, a, b, c});
             };
             emitLine(center - ax * 0.25f, center + ax * 0.25f, crossCol);
             emitLine(center - ay * 0.25f, center + ay * 0.25f, crossCol);
@@ -1663,6 +1816,9 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             }
         }
     }
+    if (!extraDebugLines.empty()) {
+        dispatch.MainExtraDebugLines = &extraDebugLines;
+    }
     if (m_RHIViewport && m_RHIViewport->IsValid()) {
         const bool wantsSSS = m_Scene &&
             Axle::SceneRequiresSubsurfacePass(*m_Scene, renderSettings, renderSettings.MSAASamples);
@@ -1672,17 +1828,20 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             AXLE_ERROR("Editor view failed: viewport target configuration failed");
             return;
         }
-        request.ColorTarget = m_RHIViewport->GetColorTexture(); request.DepthTarget = m_RHIViewport->GetDepthTexture();
-        request.ViewTargets = m_RHIViewport->GetTargets();
-    } else request.GLTargetFBO = m_Framebuffer;
-    const auto result = Axle::RenderService::Get().RenderView(*m_Scene, request);
+        dispatch.MainColorTarget = m_RHIViewport->GetColorTexture();
+        dispatch.MainDepthTarget = m_RHIViewport->GetDepthTexture();
+        dispatch.MainViewTargets = m_RHIViewport->GetTargets();
+    } else {
+        dispatch.MainGLTargetFBO = m_Framebuffer;
+    }
+    const auto result = m_Scene->GetCameraDirector().SubmitViews(*m_Scene, dispatch);
     m_LastMainViewFallbacks = result.Fallbacks;
     if (!result.Success) {
         ++m_FailedViewCount;
         AXLE_ERROR("Editor view failed: {0}", result.ErrorMessage);
     } else {
         ++m_SuccessfulViewCount;
-        m_LastViewCamera = viewCamera;
+        m_LastViewUsedOverride = usingEditorCamera;
         m_PendingViewCameraCut = false;
 
         if (m_Scene && (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause)) {
@@ -1697,6 +1856,9 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             const glm::vec2 targetSize(static_cast<float>(m_Framebuffer->GetWidth()), static_cast<float>(m_Framebuffer->GetHeight()));
             RenderSceneCanvasUI(targetSize, nullptr, m_Framebuffer);
         }
+
+        RenderSelectedCameraPiP(renderSettings, authoredFog ? &*authoredFog : nullptr,
+                                authoredDDGI ? &*authoredDDGI : nullptr, ts.GetSeconds());
     }
     } // !materialWorkspaceActive || SceneState::Play
 
@@ -1719,6 +1881,7 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
     if (!shouldRenderCanvasUI) return;
 
     auto canvasView = m_Scene->GetRegistry().view<Axle::UICanvasComponent>();
+    const bool isRuntime = (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause);
     struct CanvasItem {
         int32_t SortOrder;
         Axle::UICanvasComponent* Comp;
@@ -1726,6 +1889,7 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
     };
     std::vector<CanvasItem> sortedCanvases;
     for (auto ent : canvasView) {
+        if (!Axle::IsEntityVisible(m_Scene->GetRegistry(), ent, isRuntime)) continue;
         auto& comp = canvasView.get<Axle::UICanvasComponent>(ent);
         if (comp.Visible && (comp.Document || !comp.AssetPath.empty())) {
             sortedCanvases.push_back({ comp.SortOrder, &comp, ent });
@@ -2132,18 +2296,20 @@ void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImV
         if (Axle::EditorWidgets::HudIconButton("##HudCamSwitch", camLabel, gameCamActive,
                 "Switch between Free-Fly and Gameplay Camera [C / F2]", {}, ImVec2(62.0f, rowH))) {
             m_UseEditorCameraInPlay = !m_UseEditorCameraInPlay;
-            if (m_SceneState == SceneState::Play && m_UseEditorCameraInPlay && m_Scene) {
-                auto camEntity = m_Scene->GetPrimaryCameraEntity();
-                if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-                    glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-                    glm::vec3 camPos = glm::vec3(worldMat[3]);
-                    glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-                    float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-                    float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-                    m_CameraController->SetPosition(camPos);
-                    m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-                    m_PendingViewCameraCut = true;
-                }
+            if (m_UseEditorCameraInPlay) {
+                SnapEditorCameraToGameplayView();
+            }
+        }
+
+        if (!is2DMode && !gameCamActive && m_CameraController) {
+            ImGui::SameLine(0.0f, 3.0f);
+            float camSpeed = m_CameraController->GetMoveSpeed();
+            ImGui::SetNextItemWidth(64.0f);
+            if (ImGui::DragFloat("##HudFlySpeed", &camSpeed, 0.25f, 0.5f, 100.0f, "%.1f m/s")) {
+                m_CameraController->SetMoveSpeed(camSpeed);
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetTooltip("Viewport Camera Fly Speed (RMB + Scroll Wheel)");
             }
         }
 
@@ -2163,6 +2329,35 @@ void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImV
     const ImVec2 rMax = ImGui::GetItemRectMax();
     m_ViewportHudRightRect = ImVec4(rMin.x, rMin.y, rMax.x, rMax.y);
     m_ViewportHudRightWidth = std::max(180.0f, rMax.x - rMin.x);
+
+    // Top-center floating Pilot indicator & Eject pill when piloting a Scene Camera
+    m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (m_SceneState == SceneState::Edit && IsPilotingCamera() && m_Scene &&
+        m_Scene->GetRegistry().valid(m_PilotedCameraEntity)) {
+        Axle::Entity piloted{ m_PilotedCameraEntity, m_Scene.get() };
+        const std::string banner = std::string(AXLE_ICON_VIDEO " Piloting: ") + piloted.GetName();
+        const float textW = ImGui::CalcTextSize(banner.c_str()).x;
+        const float pillW = textW + 76.0f;
+        const float pillX = std::max(lMax.x + 8.0f, std::min(rMin.x - pillW - 8.0f, (viewportMin.x + viewportMax.x - pillW) * 0.5f));
+        if (pillX + pillW < rMin.x - 4.0f) {
+            ImGui::SetCursorScreenPos(ImVec2(pillX, viewportMin.y + margin));
+            ImDrawListSplitter pilotSplitter;
+            Axle::EditorWidgets::BeginFloatingHudPill(pilotSplitter, ImVec2(8.0f, 4.0f));
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ImVec4(0.45f, 0.80f, 1.0f, 1.0f), "%s", banner.c_str());
+                ImGui::SameLine(0.0f, 6.0f);
+                if (Axle::EditorWidgets::HudIconButton("##HudPilotEject", "Eject", true,
+                        "Stop piloting this camera and keep current pose", {}, ImVec2(48.0f, rowH))) {
+                    StopPilotingCamera();
+                }
+            }
+            Axle::EditorWidgets::EndFloatingHudPill(pilotSplitter, ImVec2(8.0f, 4.0f), 6.0f);
+            const ImVec2 pMin = ImGui::GetItemRectMin();
+            const ImVec2 pMax = ImGui::GetItemRectMax();
+            m_ViewportHudPilotRect = ImVec4(pMin.x, pMin.y, pMax.x, pMax.y);
+        }
+    }
 
     ImGui::PopClipRect();
 
@@ -2599,19 +2794,7 @@ void EditorLayer::OnImGuiRender() {
             }
             if (ImGui::MenuItem("Eject Free-Fly Camera", "F2", !isGameCam)) {
                 m_UseEditorCameraInPlay = true;
-                if (m_SceneState == SceneState::Play && m_Scene) {
-                    auto camEntity = m_Scene->GetPrimaryCameraEntity();
-                    if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-                        glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-                        glm::vec3 camPos = glm::vec3(worldMat[3]);
-                        glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-                        float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-                        float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-                        m_CameraController->SetPosition(camPos);
-                        m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-                        m_PendingViewCameraCut = true;
-                    }
-                }
+                SnapEditorCameraToGameplayView();
             }
             ImGui::EndMenu();
         }
@@ -2751,18 +2934,26 @@ void EditorLayer::OnImGuiRender() {
     };
     const bool overViewportHud = pointInHudRect(m_ViewportHudLeftRect) ||
                                  pointInHudRect(m_ViewportHudRightRect) ||
+                                 pointInHudRect(m_ViewportHudPilotRect) ||
+                                 pointInHudRect(m_CameraPiPRect) ||
                                  ImGui::IsPopupOpen("RenderFXPopup");
 
     m_ViewportFocused = ImGui::IsWindowFocused();
     m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
     Axle::Input::SetViewportHovered(m_ViewportHovered);
 
-    // 2D Viewport scroll zoom
-    if (m_ViewportHovered && m_CameraController && m_CameraController->Is2DMode()) {
-        float wheel = ImGui::GetIO().MouseWheel;
+    // Viewport Mouse-Wheel (2D Ortho Zoom, 3D RMB+Wheel Fly Speed, or 3D Dolly)
+    if (m_ViewportHovered && m_CameraController) {
+        const float wheel = ImGui::GetIO().MouseWheel;
         if (wheel != 0.0f) {
-            float zoomFactor = (wheel > 0.0f) ? 0.88f : 1.14f;
-            m_CameraController->SetOrthographicSize(std::clamp(m_CameraController->GetOrthographicSize() * zoomFactor, 1.0f, 2000.0f));
+            if (m_CameraController->Is2DMode()) {
+                const float zoomFactor = (wheel > 0.0f) ? 0.88f : 1.14f;
+                m_CameraController->SetOrthographicSize(std::clamp(m_CameraController->GetOrthographicSize() * zoomFactor, 1.0f, 2000.0f));
+            } else if (Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight)) {
+                m_CameraController->AdjustMoveSpeedByScroll(wheel);
+            } else {
+                m_CameraController->DollyByScroll(wheel);
+            }
         }
     }
 
@@ -3111,7 +3302,7 @@ void EditorLayer::OnImGuiRender() {
                 }
             } else if (ext == ".hpp" || ext == ".cpp") {
                 // Drop Script into Viewport onto an Entity under the cursor
-                std::string scriptName = Axle::PathToUtf8(assetPath.stem());
+                std::string scriptName = Axle::ScriptRegistry::ResolveScriptNameFromSourceFile(assetPath);
                 if (Axle::ScriptRegistry::Has(scriptName)) {
                     ImVec2 mousePos = ImGui::GetMousePos();
                     float mouseX = mousePos.x - viewportMin.x;
@@ -3203,9 +3394,12 @@ void EditorLayer::OnImGuiRender() {
                                 ? m_CameraController->GetCamera().GetProjectionMatrix()
                                 : m_CameraController->GetCamera().GetProjectionMatrixZO();
 
-    // 1. 3D Transform Gizmo Manipulation for Selected Entity (Active in Edit & Pause modes, suppressed in 2D mode)
+    // 1. 3D Transform Gizmo Manipulation for Selected Entity (Active in Edit & Pause modes, suppressed in 2D mode & while piloting selected)
     if (m_SceneState != SceneState::Play && !Is2DViewMode()) {
         auto selectedEntity = m_SceneHierarchyPanel.GetSelectedEntity();
+        if (IsPilotingEntity(selectedEntity)) {
+            selectedEntity = {};
+        }
         if (selectedEntity && selectedEntity.HasComponent<Axle::TransformComponent>() && m_GizmoType != -1) {
             auto& tc = selectedEntity.GetComponent<Axle::TransformComponent>();
             glm::mat4 worldTransform = m_Scene->GetWorldTransform(selectedEntity);
@@ -3423,8 +3617,9 @@ void EditorLayer::OnImGuiRender() {
         }
     }
 
-    // 5. Viewport Mouse Picking (Click on 3D meshes to select entity)
-    if (m_ViewportHovered && !m_PlayUIConsumedMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    // 5. Viewport Mouse Picking (Click on 3D meshes to select entity; suppressed during Alt+LMB Orbit)
+    const bool altOrbitHeld = Axle::Input::IsKeyPressed(Axle::KeyCode::LeftAlt) || Axle::Input::IsKeyPressed(Axle::KeyCode::RightAlt);
+    if (m_ViewportHovered && !m_PlayUIConsumedMouse && !altOrbitHeld && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         bool over2DGizmo = Axle::RectTransformGizmo::Get().IsOver() || Axle::RectTransformGizmo::Get().IsUsing();
         AXLE_INFO("[PICK] Left click detected in Viewport. Hovered=true, IsOverGizmo={}, IsUsingGizmo={}, Over2DGizmo={}, RMBPressed={}",
             ImGuizmo::IsOver(), ImGuizmo::IsUsing(), over2DGizmo, Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight));
@@ -3585,12 +3780,14 @@ void EditorLayer::OnImGuiRender() {
             insideViewport ? (mouseY * (targetSize.y / std::max(1.0f, viewportBounds.y))) : -100000.0f);
 
         auto canvasView = m_Scene->GetRegistry().view<Axle::UICanvasComponent>();
+        const bool isRuntime = (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause);
         struct CanvasInputItem {
             int32_t SortOrder;
             Axle::UICanvasComponent* Comp;
         };
         std::vector<CanvasInputItem> sortedCanvases;
         for (auto ent : canvasView) {
+            if (!Axle::IsEntityVisible(m_Scene->GetRegistry(), ent, isRuntime)) continue;
             auto& comp = canvasView.get<Axle::UICanvasComponent>(ent);
             if (comp.Visible && comp.Document && comp.Document->GetRootNode()) {
                 sortedCanvases.push_back({ comp.SortOrder, &comp });
@@ -3609,12 +3806,19 @@ void EditorLayer::OnImGuiRender() {
                 break;
             }
         }
+        const bool blockGameplay = !m_ViewportFocused || ImGui::GetIO().WantTextInput || m_PlayUIConsumedMouse;
+        Axle::Input::SetGameplayInputBlocked(blockGameplay);
+        if (!m_ViewportFocused && !m_UseEditorCameraInPlay && IsCursorLocked()) {
+            UnlockCursor();
+        }
     } else {
         m_PrevPlayMouseDown = false;
+        Axle::Input::SetGameplayInputBlocked(false);
     }
 
-    // UE5 Viewport Floating HUD Pills (Tools, Snap, Modes, Camera, Render FX)
+    // UE5 Viewport Floating HUD Pills & Collapsible Camera PiP Preview Inset
     RenderViewportFloatingHud(viewportMin, viewportMax);
+    RenderCameraPiPOverlay(viewportMin, viewportMax);
 
     ImGui::End();
     ImGui::PopStyleVar();
@@ -4772,21 +4976,423 @@ void EditorLayer::SetCameraPose(const glm::vec3& position, const glm::vec3& rota
     if (cameraCut) m_PendingViewCameraCut = true;
 }
 
+void EditorLayer::SnapEditorCameraToGameplayView() {
+    if (m_SceneState != SceneState::Play || !m_Scene || !m_CameraController) return;
+    const auto& director = m_Scene->GetCameraDirector();
+    if (director.HasActiveCamera()) {
+        const auto& cam = director.GetBlendedCamera();
+        m_CameraController->SetPosition(cam.GetPosition());
+        m_CameraController->SetRotation(cam.GetRotation());
+        m_PendingViewCameraCut = true;
+        return;
+    }
+    auto camEntity = m_Scene->GetPrimaryCameraEntity();
+    if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
+        const glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
+        Axle::PerspectiveCamera tmp;
+        tmp.SetWorldTransform(worldMat);
+        m_CameraController->SetPosition(tmp.GetPosition());
+        m_CameraController->SetRotation(tmp.GetRotation());
+        m_PendingViewCameraCut = true;
+    }
+}
+
 void EditorLayer::SetGameCameraEjected(bool eject) {
     m_UseEditorCameraInPlay = eject;
-    if (m_SceneState == SceneState::Play && eject && m_Scene && m_CameraController) {
-        auto camEntity = m_Scene->GetPrimaryCameraEntity();
-        if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-            glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-            glm::vec3 camPos = glm::vec3(worldMat[3]);
-            glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-            float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-            float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-            m_CameraController->SetPosition(camPos);
-            m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-            m_PendingViewCameraCut = true;
+    if (eject) {
+        SnapEditorCameraToGameplayView();
+    }
+}
+
+bool EditorLayer::IsPilotingCamera() const {
+    return m_PilotedCameraEntity != entt::null &&
+           m_Scene &&
+           m_Scene->GetRegistry().valid(m_PilotedCameraEntity);
+}
+
+bool EditorLayer::IsPilotingEntity(Axle::Entity entity) const {
+    return entity && IsPilotingCamera() && static_cast<entt::entity>(entity) == m_PilotedCameraEntity;
+}
+
+void EditorLayer::StartPilotingCamera(Axle::Entity entity) {
+    if (m_SceneState != SceneState::Edit || !m_Scene || !m_CameraController || !entity ||
+        !entity.HasComponent<Axle::TransformComponent>()) {
+        return;
+    }
+    if (m_CameraController->Is2DMode()) {
+        Set2DViewMode(false);
+    }
+    const glm::mat4 worldMat = m_Scene->GetWorldTransform(static_cast<entt::entity>(entity));
+    Axle::PerspectiveCamera tmp;
+    tmp.SetWorldTransform(worldMat);
+    m_CameraController->SetPosition(tmp.GetPosition());
+    m_CameraController->SetRotation(tmp.GetRotation());
+    m_PilotedCameraEntity = static_cast<entt::entity>(entity);
+    m_PendingViewCameraCut = true;
+}
+
+void EditorLayer::StopPilotingCamera() {
+    if (m_PilotedCameraEntity != entt::null) {
+        SyncPilotedCameraFromController();
+        m_PilotedCameraEntity = entt::null;
+        m_PendingViewCameraCut = true;
+        UpdateWindowTitle();
+    }
+}
+
+void EditorLayer::SyncPilotedCameraFromController() {
+    if (!IsPilotingCamera() || !m_CameraController) return;
+    auto& reg = m_Scene->GetRegistry();
+    if (!reg.valid(m_PilotedCameraEntity) || !reg.all_of<Axle::TransformComponent>(m_PilotedCameraEntity)) {
+        m_PilotedCameraEntity = entt::null;
+        return;
+    }
+
+    const auto& cam = m_CameraController->GetCamera();
+    const glm::vec3 worldPos = cam.GetPosition();
+    const glm::quat worldRot = cam.GetOrientation();
+
+    auto& tc = reg.get<Axle::TransformComponent>(m_PilotedCameraEntity);
+    glm::vec3 localPos = worldPos;
+    glm::quat localRot = worldRot;
+
+    if (reg.all_of<Axle::HierarchyComponent>(m_PilotedCameraEntity)) {
+        const auto& hc = reg.get<Axle::HierarchyComponent>(m_PilotedCameraEntity);
+        if (hc.InheritTransform && hc.Parent != entt::null && reg.valid(hc.Parent)) {
+            const glm::mat4 parentWorld = m_Scene->GetWorldTransform(hc.Parent);
+            const glm::mat4 invParent = glm::inverse(parentWorld);
+            localPos = glm::vec3(invParent * glm::vec4(worldPos, 1.0f));
+
+            auto safeNorm = [](const glm::vec3& v, const glm::vec3& fb) {
+                const float l = glm::length(v);
+                return (std::isfinite(l) && l > 1e-6f) ? (v / l) : fb;
+            };
+            const glm::vec3 ax = safeNorm(glm::vec3(parentWorld[0]), {1, 0, 0});
+            const glm::vec3 ay = safeNorm(glm::vec3(parentWorld[1]), {0, 1, 0});
+            const glm::vec3 az = safeNorm(glm::cross(ax, ay), {0, 0, 1});
+            const glm::quat parentRot = glm::normalize(glm::quat_cast(glm::mat3(ax, glm::cross(az, ax), az)));
+            localRot = glm::normalize(glm::inverse(parentRot) * worldRot);
         }
     }
+
+    tc.Translation = localPos;
+    tc.Rotation = localRot;
+    m_Scene->UpdateWorldTransforms();
+}
+
+bool EditorLayer::ComputeEntitySelectionBounds(Axle::Entity entity, glm::vec3& outCenter, float& outRadius) const {
+    if (!m_Scene || !entity || !m_Scene->GetRegistry().valid(static_cast<entt::entity>(entity))) return false;
+    auto& reg = m_Scene->GetRegistry();
+
+    glm::vec3 boundsMin(std::numeric_limits<float>::max());
+    glm::vec3 boundsMax(std::numeric_limits<float>::lowest());
+    bool any = false;
+
+    std::function<void(entt::entity, int)> visit = [&](entt::entity e, int depth) {
+        if (depth > 32 || e == entt::null || !reg.valid(e)) return;
+        if (reg.all_of<Axle::TransformComponent>(e)) {
+            const glm::mat4 worldMat = m_Scene->GetWorldTransform(e);
+            const float halfSize = reg.all_of<Axle::MeshInstance3D>(e) ? 0.5f : 0.75f;
+            for (int corner = 0; corner < 8; ++corner) {
+                const glm::vec3 localPt(
+                    (corner & 1) ? halfSize : -halfSize,
+                    (corner & 2) ? halfSize : -halfSize,
+                    (corner & 4) ? halfSize : -halfSize);
+                const glm::vec3 worldPt = glm::vec3(worldMat * glm::vec4(localPt, 1.0f));
+                boundsMin = glm::min(boundsMin, worldPt);
+                boundsMax = glm::max(boundsMax, worldPt);
+                any = true;
+            }
+        }
+        if (reg.all_of<Axle::HierarchyComponent>(e)) {
+            for (entt::entity child : reg.get<Axle::HierarchyComponent>(e).Children) {
+                visit(child, depth + 1);
+            }
+        }
+    };
+
+    visit(static_cast<entt::entity>(entity), 0);
+    if (!any) return false;
+    outCenter = (boundsMin + boundsMax) * 0.5f;
+    outRadius = std::max(0.5f, glm::length(boundsMax - boundsMin) * 0.5f);
+    return true;
+}
+
+void EditorLayer::AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& outLines, float viewportAspect) const {
+    if (!m_Scene) return;
+    auto& reg = m_Scene->GetRegistry();
+    const auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
+    const entt::entity selectedHandle = selected ? static_cast<entt::entity>(selected) : entt::null;
+
+    auto safeAxis = [](const glm::vec3& col, const glm::vec3& fb) {
+        const float len = glm::length(col);
+        return (std::isfinite(len) && len > 1e-5f) ? (col / len) : fb;
+    };
+    auto emitLine = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& col) {
+        outLines.push_back(Axle::RenderDebugLine{nullptr, a, b, col});
+    };
+
+    auto camView = reg.view<Axle::TransformComponent, Axle::CameraComponent>();
+    for (auto ent : camView) {
+        if (ent == m_PilotedCameraEntity) continue;
+        if (!Axle::IsEntityVisible(reg, ent, false)) continue;
+
+        const auto& cam = camView.get<Axle::CameraComponent>(ent);
+        const glm::mat4 worldMat = m_Scene->GetWorldTransform(ent);
+        const glm::vec3 pos = glm::vec3(worldMat[3]);
+        const glm::vec3 right = safeAxis(glm::vec3(worldMat[0]), {1, 0, 0});
+        const glm::vec3 up = safeAxis(glm::vec3(worldMat[1]), {0, 1, 0});
+        const glm::vec3 forward = -safeAxis(glm::vec3(worldMat[2]), {0, 0, 1});
+
+        const bool isSelected = (ent == selectedHandle);
+        const glm::vec4 col = isSelected
+            ? glm::vec4(0.24f, 0.64f, 1.0f, 1.0f)
+            : (cam.Primary ? glm::vec4(0.76f, 0.84f, 0.96f, 0.85f) : glm::vec4(0.52f, 0.57f, 0.64f, 0.60f));
+
+        // 1. Stylized Camera Housing & Lens Icon (around entity origin)
+        const glm::vec3 bw = right * 0.16f;
+        const glm::vec3 bh = up * 0.14f;
+        const glm::vec3 bd = forward * 0.34f;
+        const glm::vec3 b000 = pos - bw - bh - bd, b100 = pos + bw - bh - bd;
+        const glm::vec3 b010 = pos - bw + bh - bd, b110 = pos + bw + bh - bd;
+        const glm::vec3 b001 = pos - bw - bh,      b101 = pos + bw - bh;
+        const glm::vec3 b011 = pos - bw + bh,      b111 = pos + bw + bh;
+        emitLine(b000, b100, col); emitLine(b100, b110, col); emitLine(b110, b010, col); emitLine(b010, b000, col);
+        emitLine(b001, b101, col); emitLine(b101, b111, col); emitLine(b111, b011, col); emitLine(b011, b001, col);
+        emitLine(b000, b001, col); emitLine(b100, b101, col); emitLine(b110, b111, col); emitLine(b010, b011, col);
+
+        // Dual top film reels (classic camera icon silhouette)
+        for (float reelZ : { -0.25f, -0.09f }) {
+            const glm::vec3 rc = pos + forward * reelZ + up * 0.21f;
+            constexpr int kReelSegs = 12;
+            for (int s = 0; s < kReelSegs; ++s) {
+                const float a0 = (6.2831853f * s) / kReelSegs;
+                const float a1 = (6.2831853f * (s + 1)) / kReelSegs;
+                const glm::vec3 p0 = rc + (forward * std::cos(a0) + up * std::sin(a0)) * 0.075f;
+                const glm::vec3 p1 = rc + (forward * std::cos(a1) + up * std::sin(a1)) * 0.075f;
+                emitLine(p0, p1, col);
+            }
+        }
+
+        // Matte box lens hood along +forward
+        const glm::vec3 lw = right * 0.14f, lh = up * 0.11f, ld = forward * 0.16f;
+        const glm::vec3 l0 = pos + ld - lw - lh, l1 = pos + ld + lw - lh;
+        const glm::vec3 l2 = pos + ld + lw + lh, l3 = pos + ld - lw + lh;
+        emitLine(b001, l0, col); emitLine(b101, l1, col); emitLine(b111, l2, col); emitLine(b011, l3, col);
+        emitLine(l0, l1, col);   emitLine(l1, l2, col);   emitLine(l2, l3, col);   emitLine(l3, l0, col);
+
+        // 2. Frustum Wireframe (Perspective pyramid or Orthographic box + Up orientation triangle)
+        const float aspect = cam.ResolveAspectRatio(viewportAspect);
+        const float nDist = std::clamp(cam.NearClip, 0.15f, 5.0f);
+        const float fDist = isSelected ? std::clamp(cam.FarClip, nDist + 0.5f, 18.0f) : std::clamp(cam.FarClip, nDist + 0.5f, 4.0f);
+        float nh = 0.0f, nw = 0.0f, fh = 0.0f, fw = 0.0f;
+        if (cam.Projection == Axle::CameraProjectionType::Orthographic) {
+            nh = fh = cam.OrthoSize * 0.5f;
+            nw = fw = nh * aspect;
+        } else {
+            const float tanHalf = std::tan(glm::radians(std::clamp(cam.FOV, 10.0f, 150.0f) * 0.5f));
+            nh = nDist * tanHalf;
+            nw = nh * aspect;
+            fh = fDist * tanHalf;
+            fw = fh * aspect;
+        }
+        const glm::vec3 nc = pos + forward * nDist;
+        const glm::vec3 fc = pos + forward * fDist;
+        const glm::vec3 n[4] = {
+            nc - right * nw - up * nh, nc + right * nw - up * nh,
+            nc + right * nw + up * nh, nc - right * nw + up * nh
+        };
+        const glm::vec3 f[4] = {
+            fc - right * fw - up * fh, fc + right * fw - up * fh,
+            fc + right * fw + up * fh, fc - right * fw + up * fh
+        };
+        for (int i = 0; i < 4; ++i) {
+            const int j = (i + 1) & 3;
+            emitLine(n[i], n[j], col);
+            emitLine(f[i], f[j], col);
+            emitLine(n[i], f[i], col);
+        }
+        // Up-indicator triangle on near plane top edge
+        if (isSelected) {
+            const glm::vec3 apex = nc + up * (nh * 1.25f);
+            emitLine(nc + up * nh - right * (nw * 0.25f), apex, col);
+            emitLine(nc + up * nh + right * (nw * 0.25f), apex, col);
+        }
+    }
+
+    // Selected SpringArm probe boom visualization
+    if (selectedHandle != entt::null && reg.valid(selectedHandle) &&
+        reg.all_of<Axle::TransformComponent, Axle::SpringArmComponent>(selectedHandle)) {
+        const auto& arm = reg.get<Axle::SpringArmComponent>(selectedHandle);
+        const glm::mat4 worldMat = m_Scene->GetWorldTransform(selectedHandle);
+        const glm::vec3 ax = safeAxis(glm::vec3(worldMat[0]), {1, 0, 0});
+        const glm::vec3 ay = safeAxis(glm::vec3(worldMat[1]), {0, 1, 0});
+        const glm::vec3 az = safeAxis(glm::vec3(worldMat[2]), {0, 0, 1});
+        const glm::vec3 pivot = glm::vec3(worldMat[3]) + arm.TargetOffset;
+        const glm::vec3 endPt = pivot + az * arm.EffectiveLength + ax * arm.SocketOffset.x + ay * arm.SocketOffset.y + az * arm.SocketOffset.z;
+        const glm::vec4 boomCol(1.0f, 0.72f, 0.25f, 0.9f);
+        emitLine(pivot, endPt, boomCol);
+        const float r = std::clamp(arm.ProbeRadius, 0.05f, 1.0f);
+        emitLine(endPt - ax * r, endPt + ax * r, boomCol);
+        emitLine(endPt - ay * r, endPt + ay * r, boomCol);
+        emitLine(endPt - az * r, endPt + az * r, boomCol);
+    }
+}
+
+void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseSettings,
+                                          const Axle::RenderVolumetricFog* authoredFog,
+                                          const Axle::RenderDDGIProbeGrid* authoredDDGI,
+                                          float deltaTime) {
+    m_CameraPiPRenderedThisFrame = false;
+    m_CameraPiPEntity = {};
+    m_CameraPiPLabel.clear();
+
+    if (m_SceneState != SceneState::Edit || !m_Scene) return;
+    auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
+    if (!selected || !m_Scene->GetRegistry().valid(static_cast<entt::entity>(selected)) ||
+        !selected.HasComponent<Axle::CameraComponent>() ||
+        !selected.HasComponent<Axle::TransformComponent>() ||
+        IsPilotingEntity(selected)) {
+        return;
+    }
+
+    m_CameraPiPEntity = selected;
+    m_CameraPiPLabel = selected.GetName();
+    const auto& camComp = selected.GetComponent<Axle::CameraComponent>();
+    m_CameraPiPAspect = camComp.ResolveAspectRatio(16.0f / 9.0f);
+    if (m_CameraPiPCollapsed) return;
+
+    const uint32_t pipW = 320u;
+    const uint32_t pipH = static_cast<uint32_t>(std::clamp(std::lround(static_cast<double>(pipW) / std::max(0.25f, m_CameraPiPAspect)), 120l, 320l));
+    const float pipAspect = static_cast<float>(pipW) / static_cast<float>(pipH);
+
+    Axle::SceneRenderSettings pipSettings = baseSettings;
+    pipSettings.EnableTAA = false;
+    pipSettings.EnableAutoExposure = false;
+    pipSettings.EnableSSR = false;
+    pipSettings.MSAASamples = 1u;
+    pipSettings.ShowPhysicsDebug = false;
+    camComp.ApplyPostProcessOverrides(pipSettings);
+
+    Axle::ViewRequest req;
+    req.Kind = Axle::RenderViewKind::CameraPiP;
+    req.ViewInstanceKey = 0x50495043414D0001ull ^ static_cast<uint64_t>(selected.GetUUID());
+    req.Width = pipW;
+    req.Height = pipH;
+    camComp.ApplyToCamera(req.Camera, pipAspect);
+    req.Camera.SetWorldTransform(m_Scene->GetWorldTransform(static_cast<entt::entity>(selected)));
+    req.Settings = pipSettings;
+    req.CullingMask = camComp.CullingMask;
+    req.IsGameplayView = true;
+    req.SkipTargetTextureId = camComp.TargetTextureId;
+    req.PhysicsScene = m_PhysicsScene.get();
+    req.TransformsCurrent = true;
+    req.CameraCut = true;
+    req.DeltaTime = deltaTime;
+    req.Name = "CameraPiP:" + m_CameraPiPLabel;
+
+    if (m_RHIViewport && m_RHIViewport->IsValid()) {
+        auto* imguiLayer = dynamic_cast<Axle::ImGuiLayer*>(Axle::Application::Get().GetUIContext());
+        if (!imguiLayer) return;
+        if (!m_CameraPiPRHIViewport) {
+            m_CameraPiPRHIViewport = std::make_unique<Axle::RHIViewportDescriptor>();
+            Axle::RHIViewportDesc desc;
+            desc.Width = pipW;
+            desc.Height = pipH;
+            desc.ColorFormat = Axle::RHI::RHITextureFormat::RGBA16_FLOAT;
+            desc.EnableDepth = true;
+            desc.DepthFormat = Axle::RHI::RHITextureFormat::D32_FLOAT;
+            desc.DebugName = "EditorCameraPiP";
+            if (!m_CameraPiPRHIViewport->Init(imguiLayer, desc)) {
+                m_CameraPiPRHIViewport.reset();
+                return;
+            }
+        } else if (m_CameraPiPRHIViewport->GetWidth() != pipW || m_CameraPiPRHIViewport->GetHeight() != pipH) {
+            m_CameraPiPRHIViewport->Resize(pipW, pipH);
+        }
+        const bool wantsSSS = Axle::SceneRequiresSubsurfacePass(*m_Scene, pipSettings, 1u);
+        if (!m_CameraPiPRHIViewport->SetRenderOptions(pipSettings, authoredFog, authoredDDGI, wantsSSS)) {
+            return;
+        }
+        req.ColorTarget = m_CameraPiPRHIViewport->GetColorTexture();
+        req.DepthTarget = m_CameraPiPRHIViewport->GetDepthTexture();
+        req.ViewTargets = m_CameraPiPRHIViewport->GetTargets();
+    } else {
+        if (!m_CameraPiPFramebuffer ||
+            m_CameraPiPFramebuffer->GetWidth() != pipW ||
+            m_CameraPiPFramebuffer->GetHeight() != pipH) {
+            Axle::FramebufferSpecification fbSpec;
+            fbSpec.Width = pipW;
+            fbSpec.Height = pipH;
+            m_CameraPiPFramebuffer = Axle::Framebuffer::Create(fbSpec);
+        }
+        req.GLTargetFBO = m_CameraPiPFramebuffer;
+    }
+
+    const auto res = Axle::RenderService::Get().RenderView(*m_Scene, req);
+    m_CameraPiPRenderedThisFrame = res.Success;
+}
+
+void EditorLayer::RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2& viewportMax) {
+    m_CameraPiPRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (!m_CameraPiPEntity || m_SceneState != SceneState::Edit) return;
+
+    const float vpW = viewportMax.x - viewportMin.x;
+    const float vpH = viewportMax.y - viewportMin.y;
+    if (vpW < 220.0f || vpH < 160.0f) return;
+
+    const float previewW = std::min(256.0f, vpW * 0.34f);
+    const float headerH = 26.0f;
+    const float previewH = m_CameraPiPCollapsed
+        ? 0.0f
+        : std::clamp(previewW / std::max(0.25f, m_CameraPiPAspect), 90.0f, vpH * 0.42f);
+    const float cardW = previewW + 8.0f;
+    const float cardH = headerH + (m_CameraPiPCollapsed ? 6.0f : (previewH + 8.0f));
+    const float margin = 12.0f;
+    const ImVec2 cardMin(viewportMax.x - margin - cardW, viewportMax.y - margin - cardH);
+    const ImVec2 cardMax(cardMin.x + cardW, cardMin.y + cardH);
+    m_CameraPiPRect = ImVec4(cardMin.x, cardMin.y, cardMax.x, cardMax.y);
+
+    ImGui::PushClipRect(viewportMin, viewportMax, true);
+    ImGui::SetCursorScreenPos(cardMin);
+    ImDrawListSplitter splitter;
+    Axle::EditorWidgets::BeginFloatingHudPill(splitter, ImVec2(4.0f, 4.0f));
+    {
+        ImGui::BeginGroup();
+        const float pilotBtnW = 46.0f;
+        const float collapseBtnW = 22.0f;
+        const float labelW = std::max(40.0f, previewW - pilotBtnW - collapseBtnW - 12.0f);
+        ImGui::PushClipRect(cardMin, ImVec2(cardMin.x + labelW + 8.0f, cardMin.y + headerH), true);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted((std::string(AXLE_ICON_VIDEO " ") + m_CameraPiPLabel).c_str());
+        ImGui::PopClipRect();
+
+        ImGui::SameLine(0.0f, 4.0f);
+        ImGui::SetCursorPosX(cardMin.x + 4.0f + previewW - pilotBtnW - collapseBtnW - 4.0f);
+        if (ImGui::SmallButton("Pilot##PiPPilot")) {
+            StartPilotingCamera(m_CameraPiPEntity);
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::SmallButton(m_CameraPiPCollapsed ? "+##PiPToggle" : "-##PiPToggle")) {
+            m_CameraPiPCollapsed = !m_CameraPiPCollapsed;
+        }
+
+        if (!m_CameraPiPCollapsed && m_CameraPiPRenderedThisFrame) {
+            if (m_CameraPiPRHIViewport && m_CameraPiPRHIViewport->IsValid()) {
+                const glm::vec2 uv0 = m_CameraPiPRHIViewport->GetUV0();
+                const glm::vec2 uv1 = m_CameraPiPRHIViewport->GetUV1();
+                ImGui::Image((ImTextureID)(intptr_t)m_CameraPiPRHIViewport->GetImTextureID(),
+                             ImVec2(previewW, previewH), ImVec2(uv0.x, uv0.y), ImVec2(uv1.x, uv1.y));
+            } else if (m_CameraPiPFramebuffer) {
+                const uint32_t texID = m_CameraPiPFramebuffer->GetColorAttachmentRendererID();
+                ImGui::Image(reinterpret_cast<void*>(static_cast<intptr_t>(texID)),
+                             ImVec2(previewW, previewH), ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+            }
+        }
+        ImGui::EndGroup();
+    }
+    Axle::EditorWidgets::EndFloatingHudPill(splitter, ImVec2(4.0f, 4.0f), 6.0f);
+    ImGui::PopClipRect();
 }
 
 bool EditorLayer::SelectEntityByName(const std::string& name) {

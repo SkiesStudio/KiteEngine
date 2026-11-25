@@ -138,8 +138,21 @@ private:
     void RenderStatusBar();
     void UnlockCursor();
     void ClearRHIViewport();
+    void SyncProjectScriptEnvironment();
     bool IsCursorLocked() const;
     void RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RHITexture* rhiTarget, const std::shared_ptr<Axle::Framebuffer>& glTarget);
+    void StartPilotingCamera(Axle::Entity entity);
+    void StopPilotingCamera();
+    bool IsPilotingCamera() const;
+    bool IsPilotingEntity(Axle::Entity entity) const;
+    void SyncPilotedCameraFromController();
+    void AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& outLines, float viewportAspect) const;
+    void RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseSettings,
+                                 const Axle::RenderVolumetricFog* authoredFog,
+                                 const Axle::RenderDDGIProbeGrid* authoredDDGI,
+                                 float deltaTime);
+    void RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2& viewportMax);
+    bool ComputeEntitySelectionBounds(Axle::Entity entity, glm::vec3& outCenter, float& outRadius) const;
 
 private:
     std::unique_ptr<Axle::PerspectiveCameraController> m_CameraController;
@@ -149,6 +162,7 @@ private:
     bool m_ShowPhysicsDebug = false;
     ImVec4 m_ViewportHudLeftRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     ImVec4 m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    ImVec4 m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     float m_ViewportHudRightWidth = 270.0f;
     // Advanced Post-Processing & Lighting Features (Group 1)
     bool m_EnableShadows = true;
@@ -244,11 +258,22 @@ private:
     float m_SnapScale = 0.5f;
 
     // Camera Viewport Mode (Phase 20.4: Game View vs Eject Free-Fly)
+    void SnapEditorCameraToGameplayView();
     bool m_UseEditorCameraInPlay = false;
     bool m_ActiveCameraIsSceneCamera = false;
-    entt::entity m_LastViewCamera = entt::null;
+    bool m_LastViewUsedOverride = true;
     bool m_PendingViewCameraCut = false;
     bool m_F2KeyWasPressed = false;
+    bool m_FKeyWasPressed = false;
+    entt::entity m_PilotedCameraEntity = entt::null;
+    bool m_CameraPiPCollapsed = false;
+    bool m_CameraPiPRenderedThisFrame = false;
+    Axle::Entity m_CameraPiPEntity{};
+    std::string m_CameraPiPLabel;
+    float m_CameraPiPAspect = 16.0f / 9.0f;
+    ImVec4 m_CameraPiPRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    std::unique_ptr<Axle::RHIViewportDescriptor> m_CameraPiPRHIViewport;
+    std::shared_ptr<Axle::Framebuffer> m_CameraPiPFramebuffer;
 
     // Viewport 2D UI Edit Mode & Grid Snapping (Phase 34 Step 7.3)
     bool m_UI2DSnapEnabled = false;

@@ -30,6 +30,10 @@ namespace Axle {
 
         // Clean up entity character controller and VFX on destruction
         static void TeardownEntityCharacter(SceneData& scene, entt::entity entityID);
+
+        // Synchronize entity active state and collision layer with character simulation
+        static void SyncEntityState(SceneData& scene, entt::entity entityID);
+        static void SyncEntityLayer(SceneData& scene, entt::entity entityID, u8 newLayer);
     };
 
 }

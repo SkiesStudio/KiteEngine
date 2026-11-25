@@ -2,6 +2,10 @@
 #include <Axle/SceneData.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/ScriptableEntity.hpp>
+#include <algorithm>
+#include <tuple>
+#include <unordered_set>
 
 namespace Axle {
 
@@ -120,6 +124,13 @@ namespace Axle {
         // Authored collider offsets live in the entity's rotated frame.
         const auto position = glm::vec3(world[3]) + rotation * shape.Offset;
 
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        const bool startInSim = IsEntityActive(registry, entityID, isRuntime);
+        const u8 layerIndex = GetEntityLayerIndex(registry, entityID);
+        const u64 entityUserData = registry.all_of<IDComponent>(entityID)
+            ? static_cast<u64>(registry.get<IDComponent>(entityID).ID)
+            : 0;
+
         BodyID newBodyID{};
         switch (shape.ShapeType) {
             case CollisionShapeType::Box: {
@@ -131,46 +142,242 @@ namespace Axle {
                 bProps.Friction = shape.Friction;
                 bProps.Restitution = shape.Restitution;
                 bProps.Mass = rb.Mass;
+                bProps.LayerIndex = layerIndex;
+                bProps.StartInSimulation = startInSim;
+                bProps.IsSensor = shape.IsTrigger;
+                bProps.UserData = entityUserData;
                 newBodyID = physicsScene->CreateBox(bProps);
                 break;
             }
             case CollisionShapeType::Sphere: {
                 SphereBodyProps sProps;
                 sProps.Position = position;
+                sProps.Rotation = rotation;
                 sProps.Radius = shape.Radius;
                 sProps.IsDynamic = rb.MotionType != BodyMotionType::Static;
                 sProps.Friction = shape.Friction;
                 sProps.Restitution = shape.Restitution;
                 sProps.Mass = rb.Mass;
+                sProps.LayerIndex = layerIndex;
+                sProps.StartInSimulation = startInSim;
+                sProps.IsSensor = shape.IsTrigger;
+                sProps.UserData = entityUserData;
                 newBodyID = physicsScene->CreateSphere(sProps);
                 break;
             }
             case CollisionShapeType::Cylinder: {
                 CylinderBodyProps cProps;
                 cProps.Position = position;
+                cProps.Rotation = rotation;
                 cProps.HalfHeight = shape.HalfHeight;
                 cProps.Radius = shape.Radius;
                 cProps.IsDynamic = rb.MotionType != BodyMotionType::Static;
                 cProps.Friction = shape.Friction;
                 cProps.Restitution = shape.Restitution;
                 cProps.Mass = rb.Mass;
+                cProps.LayerIndex = layerIndex;
+                cProps.StartInSimulation = startInSim;
+                cProps.IsSensor = shape.IsTrigger;
+                cProps.UserData = entityUserData;
                 newBodyID = physicsScene->CreateCylinder(cProps);
                 break;
             }
+            case CollisionShapeType::Plane: {
+                PlaneBodyProps pProps;
+                pProps.Position = position;
+                pProps.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                pProps.Rotation = rotation;
+                pProps.HalfExtent = tc.Scale.x * 0.5f;
+                pProps.Friction = shape.Friction;
+                pProps.Restitution = shape.Restitution;
+                pProps.LayerIndex = layerIndex;
+                pProps.StartInSimulation = startInSim;
+                pProps.IsSensor = shape.IsTrigger;
+                pProps.UserData = entityUserData;
+                newBodyID = physicsScene->CreatePlane(pProps);
+                break;
+            }
+            case CollisionShapeType::Cone: {
+                ConeBodyProps coneProps;
+                coneProps.Position = position;
+                coneProps.Rotation = rotation;
+                coneProps.HalfHeight = shape.HalfHeight;
+                coneProps.Radius = shape.Radius;
+                coneProps.IsDynamic = rb.MotionType != BodyMotionType::Static;
+                coneProps.Friction = shape.Friction;
+                coneProps.Restitution = shape.Restitution;
+                coneProps.Mass = rb.Mass;
+                coneProps.LayerIndex = layerIndex;
+                coneProps.StartInSimulation = startInSim;
+                coneProps.IsSensor = shape.IsTrigger;
+                coneProps.UserData = entityUserData;
+                newBodyID = physicsScene->CreateCone(coneProps);
+                break;
+            }
             default:
-                if (shape.ShapeType == CollisionShapeType::Plane)
-                    newBodyID = physicsScene->CreatePlane(position, glm::vec3(0, 1, 0), tc.Scale.x * 0.5f, shape.Friction, shape.Restitution);
-                else if (shape.ShapeType == CollisionShapeType::Cone)
-                    newBodyID = physicsScene->CreateCone(position, shape.HalfHeight, shape.Radius, rb.MotionType != BodyMotionType::Static, shape.Friction, shape.Restitution, rb.Mass);
                 break;
         }
 
         if (!newBodyID.IsInvalid()) {
             rb.RuntimeBodyID = newBodyID;
-            physicsScene->SetBodyPositionAndRotation(newBodyID, position, rotation);
+            if (startInSim) {
+                physicsScene->SetBodyPositionAndRotation(newBodyID, position, rotation, true);
+            }
             physicsScene->GetBodyInterface().SetGravityFactor(newBodyID, rb.GravityFactor);
-            if (rb.MotionType == BodyMotionType::Kinematic)
-                physicsScene->GetBodyInterface().SetMotionType(newBodyID, JPH::EMotionType::Kinematic, JPH::EActivation::Activate);
+            if (rb.MotionType == BodyMotionType::Kinematic) {
+                physicsScene->GetBodyInterface().SetMotionType(
+                    newBodyID,
+                    JPH::EMotionType::Kinematic,
+                    startInSim ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+            }
+        }
+    }
+
+    void ScenePhysicsBridge::SyncEntityState(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
+        if (!physicsScene) return;
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<RigidBody3D>(entityID)) return;
+
+        auto& rb = registry.get<RigidBody3D>(entityID);
+        if (rb.RuntimeBodyID.IsInvalid()) return;
+
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        const bool active = IsEntityActive(registry, entityID, isRuntime);
+        if (active && !physicsScene->IsBodyInSimulation(rb.RuntimeBodyID) && registry.all_of<TransformComponent>(entityID)) {
+            const auto world = scene.RecomputeWorldTransform(entityID);
+            auto axes = glm::mat3(world);
+            for (int axis = 0; axis < 3; ++axis) {
+                const auto length = glm::length(axes[axis]);
+                axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+            }
+            const auto rotation = glm::normalize(glm::quat_cast(axes));
+            glm::vec3 offset(0.0f);
+            if (registry.all_of<CollisionShape3D>(entityID)) {
+                offset = registry.get<CollisionShape3D>(entityID).Offset;
+            }
+            const glm::vec3 position = glm::vec3(world[3]) + rotation * offset;
+            physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, true, true);
+            physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, position, rotation, true);
+            return;
+        }
+        physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, active, true);
+    }
+
+    void ScenePhysicsBridge::SyncEntityLayer(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene, u8 newLayer) {
+        if (!physicsScene) return;
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<RigidBody3D>(entityID)) return;
+        const auto& rb = registry.get<RigidBody3D>(entityID);
+        if (rb.RuntimeBodyID.IsInvalid()) return;
+        physicsScene->SetBodyLayer(rb.RuntimeBodyID, newLayer, rb.MotionType != BodyMotionType::Static);
+    }
+
+    void ScenePhysicsBridge::DispatchContactEvents(SceneData& scene, PhysicsScene* physicsScene) {
+        if (!physicsScene || !scene.CanMutate()) return;
+
+        std::vector<PhysicsContactEvent> rawEvents;
+        physicsScene->DrainContactEvents(rawEvents);
+        if (rawEvents.empty()) return;
+
+        struct SortedContact {
+            u64 LowUUID = 0;
+            u64 HighUUID = 0;
+            u64 SenderUUID = 0;
+            u64 ReceiverUUID = 0;
+            glm::vec3 Point{ 0.0f };
+            glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+            float Impulse = 0.0f;
+            bool IsTrigger = false;
+            PhysicsContactEventType Type = PhysicsContactEventType::Enter;
+        };
+
+        auto resolveEntity = [&](u64 userData, BodyID bodyID) -> Entity {
+            if (userData != 0) {
+                Entity found = scene.GetEntityByUUID(UUID(userData));
+                if (found) return found;
+            }
+            return FindEntityByBodyID(scene, bodyID);
+        };
+
+        std::vector<SortedContact> dispatches;
+        dispatches.reserve(rawEvents.size() * 2);
+        std::unordered_set<uint64_t> seenPairEvents;
+
+        for (const auto& ev : rawEvents) {
+            Entity entA = resolveEntity(ev.UserDataA, ev.BodyA);
+            Entity entB = resolveEntity(ev.UserDataB, ev.BodyB);
+            const u64 uuidA = entA ? static_cast<u64>(entA.GetUUID()) : ev.UserDataA;
+            const u64 uuidB = entB ? static_cast<u64>(entB.GetUUID()) : ev.UserDataB;
+            if (uuidA == 0 || uuidB == 0 || uuidA == uuidB) continue;
+
+            const u64 low = std::min(uuidA, uuidB);
+            const u64 high = std::max(uuidA, uuidB);
+            const uint64_t dedupHash =
+                (low * 11400714819323198485ull) ^ (high * 14029467366897019727ull) ^
+                (static_cast<uint64_t>(ev.Type) << 1) ^ (ev.IsTrigger ? 1ull : 0ull);
+            if (!seenPairEvents.insert(dedupHash).second) continue;
+
+            if (entA) {
+                dispatches.push_back(SortedContact{
+                    low, high, uuidA, uuidB, ev.ContactPoint, ev.ContactNormal, ev.Impulse, ev.IsTrigger, ev.Type
+                });
+            }
+            if (entB) {
+                dispatches.push_back(SortedContact{
+                    low, high, uuidB, uuidA, ev.ContactPoint, -ev.ContactNormal, ev.Impulse, ev.IsTrigger, ev.Type
+                });
+            }
+        }
+
+        std::sort(dispatches.begin(), dispatches.end(), [](const SortedContact& a, const SortedContact& b) {
+            const auto ta = static_cast<u8>(a.Type);
+            const auto tb = static_cast<u8>(b.Type);
+            return std::tie(a.LowUUID, a.HighUUID, a.SenderUUID, a.IsTrigger, ta) <
+                   std::tie(b.LowUUID, b.HighUUID, b.SenderUUID, b.IsTrigger, tb);
+        });
+
+        SceneData::IterationScope iteration(scene);
+        auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+
+        for (const auto& d : dispatches) {
+            Entity selfEntity = scene.GetEntityByUUID(UUID(d.SenderUUID));
+            if (!selfEntity) continue;
+            const entt::entity handle = static_cast<entt::entity>(selfEntity);
+            if (!registry.all_of<ScriptStackComponent>(handle)) continue;
+            // For Enter/Stay require both active; for Exit (synthetic removal/disable), deliver to surviving active script
+            if (!IsEntityActive(registry, handle, isRuntime)) continue;
+
+            Entity otherEntity = scene.GetEntityByUUID(UUID(d.ReceiverUUID));
+            std::vector<UUID> slotIDs;
+            {
+                const auto& stack = registry.get<ScriptStackComponent>(handle);
+                slotIDs.reserve(stack.Slots.size());
+                for (const auto& s : stack.Slots) slotIDs.push_back(s.SlotID);
+            }
+
+            for (const UUID slotID : slotIDs) {
+                if (!registry.valid(handle) || !registry.all_of<ScriptStackComponent>(handle)) break;
+                auto* slot = registry.get<ScriptStackComponent>(handle).FindSlot(slotID);
+                if (!slot || !slot->Enabled) continue;
+                auto* instance = slot->GetInstance();
+                if (!instance) continue;
+
+                if (d.IsTrigger) {
+                    switch (d.Type) {
+                        case PhysicsContactEventType::Enter: instance->OnTriggerEnter(otherEntity); break;
+                        case PhysicsContactEventType::Stay:  instance->OnTriggerStay(otherEntity); break;
+                        case PhysicsContactEventType::Exit:  instance->OnTriggerExit(otherEntity); break;
+                    }
+                } else {
+                    CollisionInfo info{ otherEntity, d.Point, d.Normal, d.Impulse };
+                    switch (d.Type) {
+                        case PhysicsContactEventType::Enter: instance->OnCollisionEnter(info); break;
+                        case PhysicsContactEventType::Stay:  instance->OnCollisionStay(info); break;
+                        case PhysicsContactEventType::Exit:  instance->OnCollisionExit(info); break;
+                    }
+                }
+            }
         }
     }
 

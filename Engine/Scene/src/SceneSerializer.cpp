@@ -1,6 +1,8 @@
 #include "LocalShadowPersistence.hpp"
 #include "LightingComponentPersistence.hpp"
 #include "ScriptStackPersistence.hpp"
+#include "ActorStatePersistence.hpp"
+#include "CameraPersistence.hpp"
 #include <Axle/Path.hpp>
 #include <cwctype>
 #include <map>
@@ -145,6 +147,8 @@ namespace Axle {
                 ss << "    TagComponent:\n";
                 ss << "      Tag: " << tc.Tag << "\n";
             }
+
+            WriteEntityActorStateYaml(ss, entity);
 
             // TransformComponent
             if (entity.HasComponent<TransformComponent>()) {
@@ -336,12 +340,16 @@ namespace Axle {
 
             // CameraComponent
             if (entity.HasComponent<CameraComponent>()) {
-                auto& cam = entity.GetComponent<CameraComponent>();
-                ss << "    CameraComponent:\n";
-                ss << "      Primary: " << (cam.Primary ? "true" : "false") << "\n";
-                ss << "      FOV: " << cam.FOV << "\n";
-                ss << "      NearClip: " << cam.NearClip << "\n";
-                ss << "      FarClip: " << cam.FarClip << "\n";
+                detail::WriteCameraComponent(ss, entity.GetComponent<CameraComponent>());
+            }
+            if (entity.HasComponent<SpringArmComponent>()) {
+                detail::WriteSpringArmComponent(ss, entity.GetComponent<SpringArmComponent>());
+            }
+            if (entity.HasComponent<CameraFollowComponent>()) {
+                detail::WriteCameraFollowComponent(ss, entity.GetComponent<CameraFollowComponent>());
+            }
+            if (entity.HasComponent<CameraShakeComponent>()) {
+                detail::WriteCameraShakeComponent(ss, entity.GetComponent<CameraShakeComponent>());
             }
 
             // AudioListenerComponent
@@ -596,6 +604,11 @@ namespace Axle {
         enum class ComponentSection {
             None,
             Tag,
+            EntityState,
+            Layer,
+            GameplayTags,
+            PlayerController,
+            PrefabInstance,
             Transform,
             Mesh,
             Material,
@@ -613,6 +626,9 @@ namespace Axle {
             DDGIProbeGrid,
             Skybox,
             Camera,
+            SpringArm,
+            CameraFollow,
+            CameraShake,
             AudioListener,
             AudioSource,
             SkeletalMesh,
@@ -677,6 +693,30 @@ namespace Axle {
             } else if (trimmed == "TagComponent:") {
                 flushCustomSection();
                 currentSection = ComponentSection::Tag;
+            } else if (trimmed == "EntityStateComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::EntityState;
+            } else if (trimmed == "LayerComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::Layer;
+            } else if (trimmed == "GameplayTagComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::GameplayTags;
+                if (!currentEntity.HasComponent<GameplayTagComponent>()) {
+                    currentEntity.AddComponent<GameplayTagComponent>();
+                }
+            } else if (trimmed == "PlayerControllerComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::PlayerController;
+                if (!currentEntity.HasComponent<PlayerControllerComponent>()) {
+                    currentEntity.AddComponent<PlayerControllerComponent>();
+                }
+            } else if (trimmed == "PrefabInstanceComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::PrefabInstance;
+                if (!currentEntity.HasComponent<PrefabInstanceComponent>()) {
+                    currentEntity.AddComponent<PrefabInstanceComponent>();
+                }
             } else if (trimmed == "TransformComponent:") {
                 flushCustomSection();
                 currentSection = ComponentSection::Transform;
@@ -756,6 +796,24 @@ namespace Axle {
                 if (!currentEntity.HasComponent<CameraComponent>()) {
                     currentEntity.AddComponent<CameraComponent>();
                 }
+            } else if (trimmed == "SpringArmComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::SpringArm;
+                if (!currentEntity.HasComponent<SpringArmComponent>()) {
+                    currentEntity.AddComponent<SpringArmComponent>();
+                }
+            } else if (trimmed == "CameraFollowComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::CameraFollow;
+                if (!currentEntity.HasComponent<CameraFollowComponent>()) {
+                    currentEntity.AddComponent<CameraFollowComponent>();
+                }
+            } else if (trimmed == "CameraShakeComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::CameraShake;
+                if (!currentEntity.HasComponent<CameraShakeComponent>()) {
+                    currentEntity.AddComponent<CameraShakeComponent>();
+                }
             } else if (trimmed == "AudioListenerComponent:") {
                 flushCustomSection();
                 currentSection = ComponentSection::AudioListener;
@@ -820,6 +878,41 @@ namespace Axle {
                         if (trimmed.rfind("Tag:", 0) == 0) {
                             currentEntity.GetComponent<TagComponent>().Tag = Trim(trimmed.substr(4));
                         }
+                        break;
+                    }
+                    case ComponentSection::EntityState: {
+                        if (!currentEntity.HasComponent<EntityStateComponent>()) {
+                            currentEntity.AddComponent<EntityStateComponent>();
+                        }
+                        ReadEntityStateField(trimmed, currentEntity.GetComponent<EntityStateComponent>());
+                        break;
+                    }
+                    case ComponentSection::Layer: {
+                        if (!currentEntity.HasComponent<LayerComponent>()) {
+                            currentEntity.AddComponent<LayerComponent>();
+                        }
+                        ReadLayerField(trimmed, currentEntity.GetComponent<LayerComponent>());
+                        break;
+                    }
+                    case ComponentSection::GameplayTags: {
+                        if (!currentEntity.HasComponent<GameplayTagComponent>()) {
+                            currentEntity.AddComponent<GameplayTagComponent>();
+                        }
+                        ReadGameplayTagLine(trimmed, currentEntity.GetComponent<GameplayTagComponent>());
+                        break;
+                    }
+                    case ComponentSection::PlayerController: {
+                        if (!currentEntity.HasComponent<PlayerControllerComponent>()) {
+                            currentEntity.AddComponent<PlayerControllerComponent>();
+                        }
+                        ReadPlayerControllerField(trimmed, currentEntity.GetComponent<PlayerControllerComponent>());
+                        break;
+                    }
+                    case ComponentSection::PrefabInstance: {
+                        if (!currentEntity.HasComponent<PrefabInstanceComponent>()) {
+                            currentEntity.AddComponent<PrefabInstanceComponent>();
+                        }
+                        ReadPrefabInstanceField(trimmed, currentEntity.GetComponent<PrefabInstanceComponent>());
                         break;
                     }
                     case ComponentSection::Transform: {
@@ -1205,16 +1298,28 @@ namespace Axle {
                         if (!currentEntity.HasComponent<CameraComponent>()) {
                             currentEntity.AddComponent<CameraComponent>();
                         }
-                        auto& cam = currentEntity.GetComponent<CameraComponent>();
-                        if (trimmed.rfind("Primary:", 0) == 0) {
-                            cam.Primary = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("FOV:", 0) == 0) {
-                            cam.FOV = std::stof(Trim(trimmed.substr(4)));
-                        } else if (trimmed.rfind("NearClip:", 0) == 0) {
-                            cam.NearClip = std::stof(Trim(trimmed.substr(9)));
-                        } else if (trimmed.rfind("FarClip:", 0) == 0) {
-                            cam.FarClip = std::stof(Trim(trimmed.substr(8)));
+                        detail::ReadCameraComponentLine(trimmed, currentEntity.GetComponent<CameraComponent>());
+                        break;
+                    }
+                    case ComponentSection::SpringArm: {
+                        if (!currentEntity.HasComponent<SpringArmComponent>()) {
+                            currentEntity.AddComponent<SpringArmComponent>();
                         }
+                        detail::ReadSpringArmComponentLine(trimmed, currentEntity.GetComponent<SpringArmComponent>());
+                        break;
+                    }
+                    case ComponentSection::CameraFollow: {
+                        if (!currentEntity.HasComponent<CameraFollowComponent>()) {
+                            currentEntity.AddComponent<CameraFollowComponent>();
+                        }
+                        detail::ReadCameraFollowComponentLine(trimmed, currentEntity.GetComponent<CameraFollowComponent>());
+                        break;
+                    }
+                    case ComponentSection::CameraShake: {
+                        if (!currentEntity.HasComponent<CameraShakeComponent>()) {
+                            currentEntity.AddComponent<CameraShakeComponent>();
+                        }
+                        detail::ReadCameraShakeComponentLine(trimmed, currentEntity.GetComponent<CameraShakeComponent>());
                         break;
                     }
                     case ComponentSection::Material: {
@@ -1753,6 +1858,7 @@ namespace Axle {
             if (material.MaterialAsset) material.SyncToAsset();
         }
 
+        m_Scene->PropagateEntityState();
         m_Scene->UpdateWorldTransforms();
         return true;
     }

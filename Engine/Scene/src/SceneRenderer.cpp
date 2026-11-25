@@ -203,9 +203,28 @@ namespace Axle {
             RenderCommand::BindDefaultFramebuffer();
         }
 
-        RenderCommand::SetViewport(0, 0, renderWidth, renderHeight);
-        RenderCommand::SetClearColor(settings.ClearColor);
-        RenderCommand::Clear();
+        const glm::vec4 viewportRect = overrides ? overrides->ViewportRect : glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+        const ViewClearMode clearMode = overrides ? overrides->ClearMode : ViewClearMode::ClearColorAndDepth;
+        const ViewPixelRect pixelRect = ResolveViewportPixelRect(viewportRect, renderWidth, renderHeight);
+        if (pixelRect.IsEmpty()) {
+            if (targetFBO) targetFBO->Unbind();
+            return;
+        }
+        const u32 glY = (renderHeight >= pixelRect.Y + pixelRect.Height)
+            ? (renderHeight - (pixelRect.Y + pixelRect.Height))
+            : 0u;
+        const bool isSubRect = !pixelRect.IsFullTarget(renderWidth, renderHeight);
+        RenderCommand::SetViewport(pixelRect.X, glY, pixelRect.Width, pixelRect.Height);
+        if (isSubRect) {
+            RenderCommand::SetScissorEnabled(true);
+            RenderCommand::SetScissor(pixelRect.X, glY, pixelRect.Width, pixelRect.Height);
+        }
+        if (clearMode == ViewClearMode::ClearColorAndDepth) {
+            RenderCommand::SetClearColor(settings.ClearColor);
+            RenderCommand::Clear();
+        } else if (clearMode == ViewClearMode::ClearDepthOnly) {
+            RenderCommand::ClearDepth();
+        }
 
         Texture2D::GetWhiteTexture()->Bind(0);
         if (m_ShadowMap) {
@@ -380,7 +399,7 @@ namespace Axle {
         };
         renderSkins(false, m_LightSpaceMatrix);
         // 4. Skybox pass
-        if (settings.EnableSkybox && m_Skybox && world.Skybox.Enabled) {
+        if (clearMode == ViewClearMode::ClearColorAndDepth && settings.EnableSkybox && m_Skybox && world.Skybox.Enabled) {
             m_Skybox->SetMode(world.Skybox.Type == 1 ? SkyboxMode::HDRCubemap : SkyboxMode::ProceduralAtmospheric);
             m_Skybox->SetHDRIntensity(world.Skybox.Intensity); m_Skybox->SetExposure(world.Skybox.Exposure);
             m_Skybox->SetToneMapping(settings.ToneMappingMode,settings.Gamma);
@@ -433,6 +452,10 @@ namespace Axle {
         }
 
         // 6. Cleanup
+        if (isSubRect) {
+            RenderCommand::SetScissorEnabled(false);
+        }
+        RenderCommand::SetViewport(0, 0, renderWidth, renderHeight);
         Texture2D::GetWhiteTexture()->Unbind(0);
         if (m_ShadowMap) {
             m_ShadowMap->UnbindTexture(1);

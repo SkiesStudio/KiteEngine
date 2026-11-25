@@ -108,6 +108,7 @@ add_library(AxleRenderer STATIC
     src/RenderBackendPolicy.cpp
     src/RenderQualityPreset.cpp
     src/ViewContext.cpp
+    src/RuntimeRenderTargetRegistry.cpp
 )
 add_library(Axle::Renderer ALIAS AxleRenderer)
 

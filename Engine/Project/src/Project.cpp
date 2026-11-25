@@ -31,6 +31,22 @@ namespace Axle {
         return GetAssetDirectory() / path;
     }
 
+    std::filesystem::path Project::GetScriptDirectory() {
+        if (s_ActiveProject) {
+            const auto& configured = s_ActiveProject->m_Config.ScriptDirectory;
+            const auto rel = configured.empty() ? std::filesystem::path("Scripts") : configured;
+            return (rel.is_absolute() ? rel : (s_ActiveProject->m_ProjectDirectory / rel)).lexically_normal();
+        }
+        return (std::filesystem::current_path() / "Scripts").lexically_normal();
+    }
+
+    std::filesystem::path Project::GetScriptIntermediateDirectory() {
+        if (s_ActiveProject) {
+            return (s_ActiveProject->m_ProjectDirectory / "Intermediate" / "Scripts").lexically_normal();
+        }
+        return {};
+    }
+
     void Project::SetActive(std::shared_ptr<Project> project) {
         s_ActiveProject = project;
         if (project) {
@@ -44,6 +60,7 @@ namespace Axle {
         auto project = std::make_shared<Project>();
         project->m_Config.Name = "Untitled Project";
         project->m_Config.AssetDirectory = "assets";
+        project->m_Config.ScriptDirectory = "Scripts";
         project->m_Config.StartScene.clear();
         project->m_ProjectDirectory = std::filesystem::absolute(directory.empty() ? std::filesystem::current_path() : directory);
         return project;
@@ -87,6 +104,22 @@ namespace Axle {
                 AXLE_WARN("Project: Save As requires an empty plugin destination outside its source tree"); return false;
             }
         }
+        const auto oldScripts = GetScriptDirectory();
+        const auto scriptRel = s_ActiveProject->m_Config.ScriptDirectory.empty()
+            ? std::filesystem::path("Scripts") : s_ActiveProject->m_Config.ScriptDirectory;
+        const auto newScripts = scriptRel.is_absolute() ? oldScripts : (target.parent_path() / scriptRel);
+        if (oldScripts.lexically_normal() != newScripts.lexically_normal() && std::filesystem::exists(oldScripts)) {
+            const auto relativeDestination = std::filesystem::weakly_canonical(newScripts)
+                .lexically_relative(std::filesystem::weakly_canonical(oldScripts));
+            if (!relativeDestination.empty() && *relativeDestination.begin() != "..") {
+                AXLE_WARN("Project: Save As cannot copy scripts into their own subtree: {0}", PathToUtf8(newScripts));
+                return false;
+            }
+            if (std::filesystem::exists(newScripts) && !std::filesystem::is_empty(newScripts)) {
+                AXLE_WARN("Project: Save As requires an empty destination script directory: {0}", PathToUtf8(newScripts));
+                return false;
+            }
+        }
         std::error_code error;
         if (oldAssets.lexically_normal() != newAssets.lexically_normal() && std::filesystem::exists(oldAssets)) {
             const auto relativeDestination = std::filesystem::weakly_canonical(newAssets)
@@ -110,6 +143,11 @@ namespace Axle {
             std::filesystem::create_directories(newPlugins.parent_path(), error);
             std::filesystem::copy(oldPlugins, newPlugins, std::filesystem::copy_options::recursive, error);
             if (error) { AXLE_ERROR("Project: Failed to preserve project plugins on Save As: {0}", error.message()); return false; }
+        }
+        if (oldScripts.lexically_normal() != newScripts.lexically_normal() && std::filesystem::exists(oldScripts)) {
+            std::filesystem::create_directories(newScripts.parent_path(), error);
+            std::filesystem::copy(oldScripts, newScripts, std::filesystem::copy_options::recursive, error);
+            if (error) { AXLE_ERROR("Project: Failed to preserve project scripts on Save As: {0}", error.message()); return false; }
         }
         ProjectSerializer serializer(s_ActiveProject);
         if (serializer.Serialize(target)) {

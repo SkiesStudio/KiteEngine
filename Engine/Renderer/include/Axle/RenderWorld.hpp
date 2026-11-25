@@ -307,6 +307,7 @@ namespace Axle {
             SceneInstanceID = 0;
             SceneLifetimeEpoch = 0;
             ReflectionCaptureSource.reset();
+            SkipTargetTextureId.clear();
             TotalEntities = 0;
         }
 
@@ -350,6 +351,7 @@ namespace Axle {
         };
         // A scene-matched product view can sample the source scene's published probe cubemaps.
         std::optional<SceneIdentity> ReflectionCaptureSource;
+        std::string SkipTargetTextureId;
         uint32_t TotalEntities = 0;
         // Extracted scenes keep view resets tied to structural edits, separate from pose publication.
         std::optional<uint64_t> ViewSceneRevision;

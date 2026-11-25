@@ -51,18 +51,36 @@ endif()
 
 if(NOT AXLE_BUILD_EDITOR)
     set(scriptRegistration "#include <Axle/ScriptRegistry.hpp>\n")
+    set(scriptForceDecls "")
+    set(scriptForceCalls "")
     set(projectScripts)
     if(AXLE_RUNTIME_SCRIPTS_ROOT)
-        file(GLOB_RECURSE projectScripts CONFIGURE_DEPENDS "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.hpp" "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.cpp")
+        target_include_directories(AxleRuntimePlayer PRIVATE "${AXLE_RUNTIME_SCRIPTS_ROOT}")
+        target_include_directories(AxleRuntime PRIVATE "${AXLE_RUNTIME_SCRIPTS_ROOT}")
+        file(GLOB_RECURSE projectScripts CONFIGURE_DEPENDS
+            "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.hpp"
+            "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.h"
+            "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.cpp")
+        list(SORT projectScripts)
     endif()
     foreach(script IN LISTS projectScripts)
-        if(script MATCHES "\\.hpp$")
+        file(READ "${script}" scriptText)
+        string(REGEX REPLACE "//[^\n]*" "" scriptText "${scriptText}")
+        string(REGEX MATCHALL "AXLE_REGISTER_SCRIPT\\([A-Za-z_][A-Za-z0-9_]*\\)" scriptMacros "${scriptText}")
+        foreach(macro IN LISTS scriptMacros)
+            if(macro MATCHES "AXLE_REGISTER_SCRIPT\\(([A-Za-z_][A-Za-z0-9_]*)\\)")
+                set(scriptClass "${CMAKE_MATCH_1}")
+                string(APPEND scriptForceDecls "namespace Axle::CompiledScripts { extern void (* const ForceRegister_${scriptClass})(); }\n")
+                string(APPEND scriptForceCalls "        if (::Axle::CompiledScripts::ForceRegister_${scriptClass}) { ::Axle::CompiledScripts::ForceRegister_${scriptClass}(); }\n")
+            endif()
+        endforeach()
+        if(script MATCHES "\\.(hpp|h)$")
             string(APPEND scriptRegistration "#include \"${script}\"\n")
         else()
-            target_sources(AxleRuntime PRIVATE "${script}")
+            target_sources(AxleRuntimePlayer PRIVATE "${script}")
         endif()
     endforeach()
-    string(APPEND scriptRegistration "namespace Axle { void InitializeCompiledScripts() {} }\n")
+    string(APPEND scriptRegistration "${scriptForceDecls}namespace Axle {\n    void InitializeCompiledScripts() {\n${scriptForceCalls}    }\n}\n")
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp" CONTENT "${scriptRegistration}")
     target_sources(AxleRuntimePlayer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp")
     target_compile_definitions(AxleRuntimePlayer PUBLIC AXLE_SHIPPING)
@@ -84,9 +102,16 @@ set_target_properties(AxleRuntimeScripts PROPERTIES OUTPUT_NAME AxleScripts
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/AutoScripts.inc"
     CONTENT "// Empty shipping baseline; project scripts are compiled by their declared build.\n")
-target_include_directories(AxleRuntimeScripts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated" "${CMAKE_SOURCE_DIR}/Engine/Scene/include")
-target_compile_definitions(AxleRuntimeScripts PRIVATE AXLE_SCRIPT_BUILD_DLL AXLE_SHIPPING)
-target_link_libraries(AxleRuntimeScripts PRIVATE Axle::SceneData Axle::Platform)
+target_include_directories(AxleRuntimeScripts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(AxleRuntimeScripts PRIVATE AXLE_SCRIPTS_DLL AXLE_SCRIPT_BUILD_DLL AXLE_SHIPPING)
+target_link_libraries(AxleRuntimeScripts PRIVATE
+    Axle::Core
+    Axle::Platform
+    Axle::Renderer
+    Axle::Scene
+    Axle::Physics
+    Axle::UI2D
+)
 add_dependencies(AxleRuntime AxleRuntimeScripts)
 
 # Stage engine resources and scripts only; project assets are supplied by export

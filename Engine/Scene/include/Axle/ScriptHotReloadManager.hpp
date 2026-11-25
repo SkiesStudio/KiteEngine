@@ -36,6 +36,8 @@ namespace Axle {
          * If empty, auto-detects AxleScripts.dll relative to executable.
          */
         bool Initialize(const std::filesystem::path& sourceDllPath = {});
+        bool SwitchProjectModule(const std::filesystem::path& projectDllPath);
+        bool IsStrictProjectMode() const { return m_StrictProjectMode; }
 
         /**
          * @brief Perform complete hot-reload:
@@ -85,6 +87,7 @@ namespace Axle {
         std::weak_ptr<Scene> m_ActiveScene;
         std::vector<Scene*> m_Scenes;
         bool m_Reloading = false;
+        bool m_StrictProjectMode = false;
     };
 
 }

@@ -25,6 +25,18 @@ namespace Axle {
                    static_cast<GLsizei>(width), static_cast<GLsizei>(height));
     }
 
+    void RenderCommand::SetScissor(u32 x, u32 y, u32 width, u32 height) {
+        if (!glad_glScissor) return;
+        glScissor(static_cast<GLint>(x), static_cast<GLint>(y),
+                  static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+    }
+
+    void RenderCommand::SetScissorEnabled(bool enabled) {
+        if (!glad_glEnable || !glad_glDisable) return;
+        if (enabled) glEnable(GL_SCISSOR_TEST);
+        else glDisable(GL_SCISSOR_TEST);
+    }
+
     void RenderCommand::SetClearColor(const glm::vec4& color) {
         if (!glad_glClearColor) return;
         glClearColor(color.r, color.g, color.b, color.a);
@@ -36,6 +48,14 @@ namespace Axle {
         if (glad_glDepthFunc) glDepthFunc(GL_LESS);
         if (glad_glDepthMask) glDepthMask(GL_TRUE);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+
+    void RenderCommand::ClearDepth() {
+        if (!glad_glClear) return;
+        if (glad_glEnable) glEnable(GL_DEPTH_TEST);
+        if (glad_glDepthFunc) glDepthFunc(GL_LESS);
+        if (glad_glDepthMask) glDepthMask(GL_TRUE);
+        glClear(GL_DEPTH_BUFFER_BIT);
     }
 
     void RenderCommand::BindDefaultFramebuffer() {

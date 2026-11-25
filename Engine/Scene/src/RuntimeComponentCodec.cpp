@@ -30,8 +30,46 @@ namespace Axle {
         RegisterSimpleCodec<VolumetricFogComponent>(m_Codecs, "VolumetricFogComponent");
         RegisterSimpleCodec<DDGIProbeGridComponent>(m_Codecs, "DDGIProbeGridComponent");
         RegisterSimpleCodec<CameraComponent>(m_Codecs, "CameraComponent");
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<SpringArmComponent, void(*)(const ComponentCopyContext&)>>(
+            "SpringArmComponent",
+            [](const ComponentCopyContext& ctx) {
+                auto copy = ctx.SrcRegistry.get<SpringArmComponent>(ctx.SrcEntity);
+                copy.EffectiveLength = copy.TargetLength;
+                copy.SmoothedWorldOrigin = glm::vec3(0.0f);
+                copy.SmoothedWorldRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                copy.HasSmoothedState = false;
+                ctx.DstRegistry.emplace_or_replace<SpringArmComponent>(ctx.DstEntity, copy);
+            }));
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<CameraFollowComponent, void(*)(const ComponentCopyContext&)>>(
+            "CameraFollowComponent",
+            [](const ComponentCopyContext& ctx) {
+                auto copy = ctx.SrcRegistry.get<CameraFollowComponent>(ctx.SrcEntity);
+                auto remapTarget = [&](UUID& id) {
+                    if (static_cast<u64>(id) == 0) return;
+                    auto it = ctx.UUIDMap.find(id);
+                    if (it != ctx.UUIDMap.end() &&
+                        ctx.DstRegistry.valid(it->second) &&
+                        ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+                        id = ctx.DstRegistry.get<IDComponent>(it->second).ID;
+                    }
+                };
+                remapTarget(copy.FollowTarget);
+                remapTarget(copy.LookAtTarget);
+                copy.CurrentFocusPoint = glm::vec3(0.0f);
+                copy.HasFocusState = false;
+                ctx.DstRegistry.emplace_or_replace<CameraFollowComponent>(ctx.DstEntity, copy);
+            }));
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<CameraShakeComponent, void(*)(const ComponentCopyContext&)>>(
+            "CameraShakeComponent",
+            [](const ComponentCopyContext& ctx) {
+                auto copy = ctx.SrcRegistry.get<CameraShakeComponent>(ctx.SrcEntity);
+                copy.Phase = 0.0f;
+                copy.CurrentOffset = glm::vec3(0.0f);
+                copy.CurrentRotationDeg = glm::vec3(0.0f);
+                copy.CurrentFovDelta = 0.0f;
+                ctx.DstRegistry.emplace_or_replace<CameraShakeComponent>(ctx.DstEntity, copy);
+            }));
         RegisterSimpleCodec<SkyboxComponent>(m_Codecs, "SkyboxComponent");
-        RegisterSimpleCodec<AssemblyComponent>(m_Codecs, "AssemblyComponent");
 
         // Physics
         RegisterSimpleCodec<CollisionShape3D>(m_Codecs, "CollisionShape3D");
