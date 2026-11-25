@@ -8,6 +8,7 @@
 #include <Axle/SceneScriptBridge.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
 #include <Axle/SceneRenderBridge.hpp>
+#include <Axle/CameraDirector.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/ScriptableEntity.hpp>
@@ -150,6 +151,7 @@ namespace Axle {
         m_RuntimeControl = {};
         m_EventBus.Clear();
         m_ExtractionMaterialCache.reset();
+        m_CameraDirector.Reset();
 
         ClearData();
     }
@@ -270,10 +272,10 @@ namespace Axle {
             bool better = false;
             if (bestEntity == entt::null) {
                 better = true;
-            } else if (cam.Primary != bestPrimary) {
-                better = cam.Primary;
             } else if (cam.Priority != bestPriority) {
                 better = (cam.Priority > bestPriority);
+            } else if (cam.Primary != bestPrimary) {
+                better = cam.Primary;
             } else {
                 better = (uuid < bestUUID);
             }
@@ -327,6 +329,8 @@ namespace Axle {
         m_SimulationFaulted = false;
         PropagateEntityState();
         UpdateWorldTransforms();
+        CameraRigSystem::ResetState(*this);
+        m_CameraDirector.Reset();
         m_RuntimeActive = true;
         m_RuntimePhysicsScene = physicsScene;
         if (physicsScene) {
@@ -411,6 +415,9 @@ namespace Axle {
         m_EventBus.Drain(4);
         if (!RunExtensionPhase(ExtensionPhase::Late, dt.GetSeconds())) return;
         UpdateWorldTransformsParallel(64);
+        CameraRigSystem::Update(*this, dt.GetSeconds(), ps);
+        UpdateWorldTransformsParallel(64);
+        m_CameraDirector.Evaluate(*this, dt.GetSeconds());
         SceneAudioBridge::OnUpdate(*this, dt, ps);
     }
 
@@ -457,6 +464,8 @@ namespace Axle {
         SceneCharacterBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);
         m_EventBus.Clear();
+        CameraRigSystem::ResetState(*this);
+        m_CameraDirector.Reset();
         m_RuntimePhysicsScene = nullptr;
     }
 

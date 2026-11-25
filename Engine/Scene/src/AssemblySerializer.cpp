@@ -232,6 +232,15 @@ namespace Axle {
             if (entity.HasComponent<CameraComponent>()) {
                 detail::WriteCameraComponent(fout, entity.GetComponent<CameraComponent>());
             }
+            if (entity.HasComponent<SpringArmComponent>()) {
+                detail::WriteSpringArmComponent(fout, entity.GetComponent<SpringArmComponent>());
+            }
+            if (entity.HasComponent<CameraFollowComponent>()) {
+                detail::WriteCameraFollowComponent(fout, entity.GetComponent<CameraFollowComponent>());
+            }
+            if (entity.HasComponent<CameraShakeComponent>()) {
+                detail::WriteCameraShakeComponent(fout, entity.GetComponent<CameraShakeComponent>());
+            }
 
             // AudioListenerComponent
             if (entity.HasComponent<AudioListenerComponent>()) {
@@ -437,6 +446,12 @@ namespace Axle {
 
         bool HasCamera = false;
         CameraComponent Camera;
+        bool HasSpringArm = false;
+        SpringArmComponent SpringArm;
+        bool HasCameraFollow = false;
+        CameraFollowComponent CameraFollow;
+        bool HasCameraShake = false;
+        CameraShakeComponent CameraShake;
         bool HasDirectionalLight = false;
         DirectionalLightComponent DirectionalLight;
         bool HasSkybox = false;
@@ -507,6 +522,9 @@ namespace Axle {
         Material,
         ScriptStack,
         Camera,
+        SpringArm,
+        CameraFollow,
+        CameraShake,
         AudioListener,
         AudioSource,
         PointLight,
@@ -610,6 +628,9 @@ namespace Axle {
                 if (trimmed == "MaterialComponent:") { flushCustom(); currentSection = AsmSection::Material; current.HasMaterial = true; continue; }
                 if (trimmed == "ScriptStackComponent:") { flushCustom(); currentSection = AsmSection::ScriptStack; current.HasScriptStack = true; continue; }
                 if (trimmed == "CameraComponent:") { flushCustom(); currentSection = AsmSection::Camera; current.HasCamera = true; continue; }
+                if (trimmed == "SpringArmComponent:") { flushCustom(); currentSection = AsmSection::SpringArm; current.HasSpringArm = true; continue; }
+                if (trimmed == "CameraFollowComponent:") { flushCustom(); currentSection = AsmSection::CameraFollow; current.HasCameraFollow = true; continue; }
+                if (trimmed == "CameraShakeComponent:") { flushCustom(); currentSection = AsmSection::CameraShake; current.HasCameraShake = true; continue; }
                 if (trimmed == "AudioListenerComponent:") { flushCustom(); currentSection = AsmSection::AudioListener; current.HasAudioListener = true; continue; }
                 if (trimmed == "AudioSourceComponent:") { flushCustom(); currentSection = AsmSection::AudioSource; current.HasAudioSource = true; continue; }
                 if (trimmed == "PointLightComponent:") { flushCustom(); currentSection = AsmSection::PointLight; current.HasPointLight = true; continue; }
@@ -749,6 +770,18 @@ namespace Axle {
                 }
                 case AsmSection::Camera: {
                     detail::ReadCameraComponentLine(trimmed, current.Camera);
+                    break;
+                }
+                case AsmSection::SpringArm: {
+                    detail::ReadSpringArmComponentLine(trimmed, current.SpringArm);
+                    break;
+                }
+                case AsmSection::CameraFollow: {
+                    detail::ReadCameraFollowComponentLine(trimmed, current.CameraFollow);
+                    break;
+                }
+                case AsmSection::CameraShake: {
+                    detail::ReadCameraShakeComponentLine(trimmed, current.CameraShake);
                     break;
                 }
                 case AsmSection::AudioListener: {
@@ -1155,6 +1188,15 @@ namespace Axle {
             if (raw.HasCamera) {
                 entity.AddComponent<CameraComponent>(raw.Camera);
             }
+            if (raw.HasSpringArm) {
+                entity.AddComponent<SpringArmComponent>(raw.SpringArm);
+            }
+            if (raw.HasCameraFollow) {
+                entity.AddComponent<CameraFollowComponent>(raw.CameraFollow);
+            }
+            if (raw.HasCameraShake) {
+                entity.AddComponent<CameraShakeComponent>(raw.CameraShake);
+            }
 
             // AudioListenerComponent
             if (raw.HasAudioListener) {
@@ -1214,10 +1256,23 @@ namespace Axle {
             }
         }
 
-        // Remap EntityRef UUID fields inside deserialized ScriptStackComponents and bind slots
+        // Remap EntityRef UUID fields inside deserialized ScriptStackComponents & CameraFollowComponents
         for (const auto& [oldId, ent] : oldToEntity) {
             (void)oldId;
             Entity mutEntity = ent;
+            if (mutEntity.HasComponent<CameraFollowComponent>()) {
+                auto& follow = mutEntity.GetComponent<CameraFollowComponent>();
+                auto remapRef = [&](UUID& ref) {
+                    if (static_cast<u64>(ref) == 0) return;
+                    auto it = oldToEntity.find(ref);
+                    if (it != oldToEntity.end()) {
+                        ref = it->second.GetUUID();
+                    }
+                };
+                remapRef(follow.FollowTarget);
+                remapRef(follow.LookAtTarget);
+                follow.HasFocusState = false;
+            }
             if (!mutEntity.HasComponent<ScriptStackComponent>()) continue;
             auto& stack = mutEntity.GetComponent<ScriptStackComponent>();
             for (auto& slot : stack.Slots) {

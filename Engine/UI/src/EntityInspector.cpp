@@ -1975,6 +1975,161 @@ namespace Axle {
             }
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
 
+        // Spring Arm Component (UE5 Camera Boom)
+        DrawComponent<SpringArmComponent>("Spring Arm", entity, [&](SpringArmComponent& arm) {
+            if (EditorWidgets::BeginPropertyGrid("SpringArmGrid", 0.38f)) {
+                EditorWidgets::PropertyRow("Target Length");
+                if (ImGui::DragFloat("##ArmLen", &arm.TargetLength, 0.1f, 0.0f, 100.0f, "%.2f m")) {
+                    arm.TargetLength = std::isfinite(arm.TargetLength) ? std::max(0.0f, arm.TargetLength) : 5.0f;
+                    arm.MinLength = std::min(arm.MinLength, arm.TargetLength);
+                }
+                EditorWidgets::PropertyRow("Min Length");
+                if (ImGui::DragFloat("##ArmMinLen", &arm.MinLength, 0.05f, 0.0f, 50.0f, "%.2f m")) {
+                    arm.MinLength = std::isfinite(arm.MinLength) ? std::clamp(arm.MinLength, 0.0f, arm.TargetLength) : 0.5f;
+                }
+                EditorWidgets::PropertyRow("Probe Radius");
+                if (ImGui::DragFloat("##ArmProbeRadius", &arm.ProbeRadius, 0.02f, 0.01f, 5.0f, "%.2f m")) {
+                    arm.ProbeRadius = std::isfinite(arm.ProbeRadius) ? std::clamp(arm.ProbeRadius, 0.01f, 5.0f) : 0.25f;
+                }
+                EditorWidgets::PropertyRow("Target Offset");
+                ImGui::DragFloat3("##ArmTargetOffset", glm::value_ptr(arm.TargetOffset), 0.05f, -50.0f, 50.0f, "%.2f");
+                EditorWidgets::PropertyRow("Socket Offset");
+                ImGui::DragFloat3("##ArmSocketOffset", glm::value_ptr(arm.SocketOffset), 0.05f, -50.0f, 50.0f, "%.2f");
+                EditorWidgets::PropertyRow("Position Lag");
+                if (ImGui::DragFloat("##ArmPosLag", &arm.PositionLagSpeed, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    arm.PositionLagSpeed = std::isfinite(arm.PositionLagSpeed) ? std::max(0.0f, arm.PositionLagSpeed) : 12.0f;
+                }
+                EditorWidgets::PropertyRow("Rotation Lag");
+                if (ImGui::DragFloat("##ArmRotLag", &arm.RotationLagSpeed, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    arm.RotationLagSpeed = std::isfinite(arm.RotationLagSpeed) ? std::max(0.0f, arm.RotationLagSpeed) : 16.0f;
+                }
+                EditorWidgets::PropertyRow("Extend Rate");
+                if (ImGui::DragFloat("##ArmExtendRate", &arm.ExtendRate, 0.1f, 0.0f, 100.0f, "%.2f m/s")) {
+                    arm.ExtendRate = std::isfinite(arm.ExtendRate) ? std::max(0.0f, arm.ExtendRate) : 4.0f;
+                }
+                EditorWidgets::PropertyRow("Collision Test");
+                ImGui::Checkbox("##ArmColTest", &arm.DoCollisionTest);
+                EditorWidgets::PropertyRow("Collision Mask");
+                const char* maskPreview = (arm.CollisionLayerMask == 0xFFFFFFFFu)
+                    ? "Everything"
+                    : (arm.CollisionLayerMask == 0u ? "Nothing" : "Mixed");
+                if (ImGui::BeginCombo("##ArmColMask", maskPreview)) {
+                    if (ImGui::Selectable("Everything", arm.CollisionLayerMask == 0xFFFFFFFFu)) {
+                        arm.CollisionLayerMask = 0xFFFFFFFFu;
+                    }
+                    if (ImGui::Selectable("Nothing", arm.CollisionLayerMask == 0u)) {
+                        arm.CollisionLayerMask = 0u;
+                    }
+                    ImGui::Separator();
+                    for (uint32_t i = 0; i < 32u; ++i) {
+                        const uint32_t bit = 1u << i;
+                        bool enabled = (arm.CollisionLayerMask & bit) != 0u;
+                        const std::string layerLabel = std::to_string(i) + ": " +
+                            (m_LayerNames[i].empty() ? ("Layer " + std::to_string(i)) : m_LayerNames[i]);
+                        if (ImGui::Checkbox(layerLabel.c_str(), &enabled)) {
+                            if (enabled) arm.CollisionLayerMask |= bit;
+                            else arm.CollisionLayerMask &= ~bit;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                EditorWidgets::PropertyRow("Pawn Control Rot");
+                ImGui::Checkbox("##ArmPawnRot", &arm.UsePawnControlRotation);
+                EditorWidgets::PropertyRow("Inherit Pitch");
+                ImGui::Checkbox("##ArmInhPitch", &arm.InheritPitch);
+                EditorWidgets::PropertyRow("Inherit Yaw");
+                ImGui::Checkbox("##ArmInhYaw", &arm.InheritYaw);
+                EditorWidgets::PropertyRow("Inherit Roll");
+                ImGui::Checkbox("##ArmInhRoll", &arm.InheritRoll);
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
+
+        // Camera Follow Component
+        DrawComponent<CameraFollowComponent>("Camera Follow", entity, [&](CameraFollowComponent& follow) {
+            if (EditorWidgets::BeginPropertyGrid("CameraFollowGrid", 0.38f)) {
+                auto drawEntityPicker = [&](const char* label, const char* id, UUID& targetUUID) {
+                    EditorWidgets::PropertyRow(label);
+                    std::string preview = "None";
+                    if (static_cast<u64>(targetUUID) != 0 && m_Scene) {
+                        Entity target = m_Scene->GetEntityByUUID(targetUUID);
+                        preview = target ? target.GetName() : ("Missing (" + std::to_string(static_cast<u64>(targetUUID)) + ")");
+                    }
+                    if (ImGui::BeginCombo(id, preview.c_str())) {
+                        if (ImGui::Selectable("None", static_cast<u64>(targetUUID) == 0)) {
+                            targetUUID = UUID(0);
+                        }
+                        if (m_Scene) {
+                            auto view = m_Scene->GetRegistry().view<IDComponent>();
+                            for (auto e : view) {
+                                if (e == static_cast<entt::entity>(entity)) continue;
+                                Entity candidate{ e, m_Scene };
+                                const UUID cid = candidate.GetUUID();
+                                const bool selected = (cid == targetUUID);
+                                const std::string itemLabel = candidate.GetName() + "##" + std::to_string(static_cast<u64>(cid));
+                                if (ImGui::Selectable(itemLabel.c_str(), selected)) {
+                                    targetUUID = cid;
+                                }
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                };
+                drawEntityPicker("Follow Target", "##FollowTarget", follow.FollowTarget);
+                drawEntityPicker("Look-At Target", "##LookAtTarget", follow.LookAtTarget);
+                EditorWidgets::PropertyRow("Offset");
+                ImGui::DragFloat3("##FollowOffset", glm::value_ptr(follow.Offset), 0.1f, -500.0f, 500.0f, "%.2f");
+                EditorWidgets::PropertyRow("Look-At Offset");
+                ImGui::DragFloat3("##LookAtOffset", glm::value_ptr(follow.LookAtOffset), 0.1f, -500.0f, 500.0f, "%.2f");
+                EditorWidgets::PropertyRow("Deadzone Extents");
+                if (ImGui::DragFloat3("##Deadzone", glm::value_ptr(follow.DeadzoneExtents), 0.05f, 0.0f, 50.0f, "%.2f")) {
+                    follow.DeadzoneExtents = glm::max(follow.DeadzoneExtents, glm::vec3(0.0f));
+                }
+                EditorWidgets::PropertyRow("Follow Damping");
+                if (ImGui::DragFloat("##FollowDamp", &follow.FollowDamping, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    follow.FollowDamping = std::isfinite(follow.FollowDamping) ? std::max(0.0f, follow.FollowDamping) : 8.0f;
+                }
+                EditorWidgets::PropertyRow("Look-At Damping");
+                if (ImGui::DragFloat("##LookAtDamp", &follow.LookAtDamping, 0.25f, 0.0f, 100.0f, "%.1f")) {
+                    follow.LookAtDamping = std::isfinite(follow.LookAtDamping) ? std::max(0.0f, follow.LookAtDamping) : 10.0f;
+                }
+                EditorWidgets::PropertyRow("Offset In Target Space");
+                ImGui::Checkbox("##OffsetInTargetSpace", &follow.OffsetInTargetSpace);
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
+
+        // Camera Shake Component (Trauma-based Procedural Noise)
+        DrawComponent<CameraShakeComponent>("Camera Shake", entity, [&](CameraShakeComponent& shake) {
+            if (EditorWidgets::BeginPropertyGrid("CameraShakeGrid", 0.38f)) {
+                EditorWidgets::PropertyRow("Trauma");
+                ImGui::SliderFloat("##ShakeTrauma", &shake.Trauma, 0.0f, 1.0f, "%.2f");
+                EditorWidgets::PropertyRow("Decay Rate");
+                if (ImGui::DragFloat("##ShakeDecay", &shake.DecayRate, 0.05f, 0.0f, 20.0f, "%.2f /s")) {
+                    shake.DecayRate = std::isfinite(shake.DecayRate) ? std::max(0.0f, shake.DecayRate) : 1.5f;
+                }
+                EditorWidgets::PropertyRow("Frequency");
+                if (ImGui::DragFloat("##ShakeFreq", &shake.Frequency, 0.5f, 0.5f, 100.0f, "%.1f Hz")) {
+                    shake.Frequency = std::isfinite(shake.Frequency) ? std::clamp(shake.Frequency, 0.5f, 100.0f) : 18.0f;
+                }
+                EditorWidgets::PropertyRow("Max Translation");
+                if (ImGui::DragFloat("##ShakeTrans", &shake.MaxTranslation, 0.01f, 0.0f, 10.0f, "%.2f m")) {
+                    shake.MaxTranslation = std::isfinite(shake.MaxTranslation) ? std::max(0.0f, shake.MaxTranslation) : 0.15f;
+                }
+                EditorWidgets::PropertyRow("Max Rotation");
+                if (ImGui::DragFloat("##ShakeRot", &shake.MaxRotationDeg, 0.1f, 0.0f, 45.0f, "%.1f deg")) {
+                    shake.MaxRotationDeg = std::isfinite(shake.MaxRotationDeg) ? std::max(0.0f, shake.MaxRotationDeg) : 2.5f;
+                }
+                EditorWidgets::PropertyRow("Max FOV Delta");
+                ImGui::DragFloat("##ShakeFov", &shake.MaxFovDelta, 0.1f, -30.0f, 30.0f, "%.1f deg");
+                EditorWidgets::PropertyRow("Test Impulse");
+                if (ImGui::Button("Pulse Trauma (+0.5)##ShakeTest")) {
+                    shake.AddTrauma(0.5f);
+                }
+                EditorWidgets::EndPropertyGrid();
+            }
+        }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
+
         // Volumetric Fog Component (3D Froxel Atmospheric Media)
         DrawComponent<VolumetricFogComponent>("Volumetric Fog", entity, [&](VolumetricFogComponent& vfc) {
             ImGui::Checkbox("Enabled", &vfc.Enabled);
@@ -3068,6 +3223,21 @@ namespace Axle {
             "Rendering", "CameraComponent", "Perspective/Orthographic scene camera",
             entity.HasComponent<CameraComponent>(), true,
             [&]() { entity.AddComponent<CameraComponent>(); }
+        });
+        items.push_back({
+            "Rendering", "SpringArmComponent", "UE5-style collision-aware spring arm camera boom",
+            entity.HasComponent<SpringArmComponent>(), true,
+            [&]() { entity.AddComponent<SpringArmComponent>(); }
+        });
+        items.push_back({
+            "Rendering", "CameraFollowComponent", "Smooth camera follow & look-at target rig with deadzone",
+            entity.HasComponent<CameraFollowComponent>(), true,
+            [&]() { entity.AddComponent<CameraFollowComponent>(); }
+        });
+        items.push_back({
+            "Rendering", "CameraShakeComponent", "Trauma-based procedural camera shake synthesizer",
+            entity.HasComponent<CameraShakeComponent>(), true,
+            [&]() { entity.AddComponent<CameraShakeComponent>(); }
         });
         items.push_back({
             "Rendering", "VolumetricFogComponent", "Exponential height-falloff 3D froxel volumetric fog & scattering media",

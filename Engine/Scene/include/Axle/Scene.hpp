@@ -9,6 +9,7 @@
 #include <Axle/SceneEventBus.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/ScenePhase.hpp>
+#include <Axle/CameraDirector.hpp>
 #include <Axle/UI/UIDataContext.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -153,6 +154,9 @@ namespace Axle {
         SceneEventBus& GetEventBus() { return m_EventBus; }
         const SceneEventBus& GetEventBus() const { return m_EventBus; }
 
+        CameraDirector& GetCameraDirector() { return m_CameraDirector; }
+        const CameraDirector& GetCameraDirector() const { return m_CameraDirector; }
+
         // Possession & Controller Routing (PlayerControllerComponent -> PawnControlInputComponent)
         void PossessPawn(Entity controller, Entity pawn);
         void UnpossessPawn(Entity controller);
@@ -187,6 +191,7 @@ namespace Axle {
         const struct SceneSerializerContext* m_SerializerContext = nullptr;
         UIDataContext m_UIDataContext;
         SceneEventBus m_EventBus;
+        CameraDirector m_CameraDirector;
         SceneRuntimeControl m_RuntimeControl{};
         float m_UnscaledDeltaTime = 0.0f;
         float m_TimeScale = 1.0f;

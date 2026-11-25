@@ -1469,6 +1469,65 @@ namespace Axle {
         }
     };
 
+    struct SpringArmComponent {
+        float TargetLength = 5.0f;
+        float MinLength = 0.5f;
+        float ProbeRadius = 0.25f;
+        glm::vec3 TargetOffset{ 0.0f, 1.2f, 0.0f };
+        glm::vec3 SocketOffset{ 0.0f, 0.0f, 0.0f };
+        float PositionLagSpeed = 12.0f;
+        float RotationLagSpeed = 16.0f;
+        uint32_t CollisionLayerMask = 0xFFFFFFFFu;
+        bool DoCollisionTest = true;
+        bool UsePawnControlRotation = true;
+        bool InheritPitch = true;
+        bool InheritYaw = true;
+        bool InheritRoll = false;
+        float ExtendRate = 4.0f;
+
+        // Transient runtime state (reset on copy & play start/stop)
+        float EffectiveLength = 5.0f;
+        glm::vec3 SmoothedWorldOrigin{ 0.0f };
+        glm::quat SmoothedWorldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        bool HasSmoothedState = false;
+    };
+
+    struct CameraFollowComponent {
+        UUID FollowTarget{ 0 };
+        UUID LookAtTarget{ 0 };
+        glm::vec3 Offset{ 0.0f, 3.0f, 8.0f };
+        glm::vec3 LookAtOffset{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 DeadzoneExtents{ 0.0f };
+        float FollowDamping = 8.0f;
+        float LookAtDamping = 10.0f;
+        bool OffsetInTargetSpace = false;
+
+        // Transient runtime state
+        glm::vec3 CurrentFocusPoint{ 0.0f };
+        bool HasFocusState = false;
+    };
+
+    struct CameraShakeComponent {
+        float Trauma = 0.0f;
+        float DecayRate = 1.5f;
+        float Frequency = 18.0f;
+        float MaxTranslation = 0.15f;
+        float MaxRotationDeg = 2.5f;
+        float MaxFovDelta = 0.0f;
+
+        // Transient runtime state
+        float Phase = 0.0f;
+        glm::vec3 CurrentOffset{ 0.0f };
+        glm::vec3 CurrentRotationDeg{ 0.0f };
+        float CurrentFovDelta = 0.0f;
+
+        void AddTrauma(float amount) {
+            if (std::isfinite(amount) && amount > 0.0f) {
+                Trauma = std::clamp(Trauma + amount, 0.0f, 1.0f);
+            }
+        }
+    };
+
     enum class SkyboxType {
         ProceduralAtmospheric = 0,
         HDRCubemap = 1

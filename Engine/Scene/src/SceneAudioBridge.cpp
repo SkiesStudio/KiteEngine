@@ -1,5 +1,6 @@
 #include <Axle/SceneAudioBridge.hpp>
 #include <Axle/SceneData.hpp>
+#include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/AudioListener.hpp>
@@ -37,44 +38,51 @@ namespace Axle {
             }
         }
 
-        // Fallback: Primary Camera
-        if (!listenerEntity) {
-            auto camView = registry.view<CameraComponent>();
-            for (auto entityID : camView) {
-                if (!IsEntityActive(registry, entityID, isRuntime)) continue;
-                const auto& cam = camView.get<CameraComponent>(entityID);
-                if (cam.Primary) {
-                    listenerEntity = Entity{ entityID, &scene };
-                    break;
-                }
-            }
+        // Prefer explicit active AudioListenerComponent; else CameraDirector blended pose; else raw primary CameraComponent
+        Scene* runtimeScene = scene.GetRuntimeScene();
+        if (!listenerEntity && runtimeScene && runtimeScene->GetCameraDirector().HasActiveCamera()) {
+            const auto& pose = runtimeScene->GetCameraDirector().GetActivePose();
+            AudioListener::SetPosition(pose.Position);
+            AudioListener::SetOrientation(pose.Forward, pose.Up);
+            AudioListener::SetVelocity(pose.Velocity);
+        } else {
             if (!listenerEntity) {
+                auto camView = registry.view<CameraComponent>();
                 for (auto entityID : camView) {
                     if (!IsEntityActive(registry, entityID, isRuntime)) continue;
-                    listenerEntity = Entity{ entityID, &scene };
-                    break;
+                    const auto& cam = camView.get<CameraComponent>(entityID);
+                    if (cam.Primary) {
+                        listenerEntity = Entity{ entityID, &scene };
+                        break;
+                    }
                 }
-            }
-        }
-
-        // Synchronize listener pose
-        if (listenerEntity && listenerEntity.HasComponent<TransformComponent>()) {
-            glm::mat4 listenerMat = scene.GetWorldTransform(listenerEntity);
-            glm::vec3 listenerPos = glm::vec3(listenerMat[3]);
-            glm::vec3 listenerForward = -glm::normalize(glm::vec3(listenerMat[2]));
-            glm::vec3 listenerUp = glm::normalize(glm::vec3(listenerMat[1]));
-            glm::vec3 listenerVel(0.0f);
-
-            if (physicsScene && listenerEntity.HasComponent<RigidBody3D>()) {
-                const auto& rb = listenerEntity.GetComponent<RigidBody3D>();
-                if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                    listenerVel = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
+                if (!listenerEntity) {
+                    for (auto entityID : camView) {
+                        if (!IsEntityActive(registry, entityID, isRuntime)) continue;
+                        listenerEntity = Entity{ entityID, &scene };
+                        break;
+                    }
                 }
             }
 
-            AudioListener::SetPosition(listenerPos);
-            AudioListener::SetOrientation(listenerForward, listenerUp);
-            AudioListener::SetVelocity(listenerVel);
+            if (listenerEntity && listenerEntity.HasComponent<TransformComponent>()) {
+                glm::mat4 listenerMat = scene.GetWorldTransform(listenerEntity);
+                glm::vec3 listenerPos = glm::vec3(listenerMat[3]);
+                glm::vec3 listenerForward = -glm::normalize(glm::vec3(listenerMat[2]));
+                glm::vec3 listenerUp = glm::normalize(glm::vec3(listenerMat[1]));
+                glm::vec3 listenerVel(0.0f);
+
+                if (physicsScene && listenerEntity.HasComponent<RigidBody3D>()) {
+                    const auto& rb = listenerEntity.GetComponent<RigidBody3D>();
+                    if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyValid(rb.RuntimeBodyID)) {
+                        listenerVel = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
+                    }
+                }
+
+                AudioListener::SetPosition(listenerPos);
+                AudioListener::SetOrientation(listenerForward, listenerUp);
+                AudioListener::SetVelocity(listenerVel);
+            }
         }
 
         // Synchronize 3D spatial audio sources

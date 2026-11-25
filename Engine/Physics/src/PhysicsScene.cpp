@@ -10,7 +10,11 @@
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 
 #include <thread>
@@ -520,16 +524,60 @@ namespace Axle {
         }
     }
 
-    bool PhysicsScene::CastRay(const glm::vec3 &origin, const glm::vec3 &direction, f32 maxDistance,
-                               RayCastHit &outHit) const {
+    namespace {
+        class GameLayerMaskFilter final : public JPH::ObjectLayerFilter {
+        public:
+            explicit GameLayerMaskFilter(u32 layerMask) : m_LayerMask(layerMask) {}
+
+            bool ShouldCollide(JPH::ObjectLayer inLayer) const override {
+                const u8 gameLayer = Layers::GetGameLayer(inLayer);
+                return (m_LayerMask & (1u << gameLayer)) != 0u;
+            }
+
+        private:
+            u32 m_LayerMask = 0xFFFFFFFFu;
+        };
+
+        class QueryBodyFilter final : public JPH::BodyFilter {
+        public:
+            QueryBodyFilter(bool ignoreTriggers, BodyID ignoreBody)
+                : m_IgnoreTriggers(ignoreTriggers), m_IgnoreBody(ignoreBody) {}
+
+            bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+                return m_IgnoreBody.IsInvalid() || inBodyID != m_IgnoreBody;
+            }
+
+            bool ShouldCollideLocked(const JPH::Body& inBody) const override {
+                if (m_IgnoreTriggers && inBody.IsSensor()) return false;
+                if (!m_IgnoreBody.IsInvalid() && inBody.GetID() == m_IgnoreBody) return false;
+                return true;
+            }
+
+        private:
+            bool m_IgnoreTriggers = true;
+            BodyID m_IgnoreBody{};
+        };
+    }
+
+    bool PhysicsScene::CastRay(const glm::vec3 &origin,
+                               const glm::vec3 &direction,
+                               f32 maxDistance,
+                               RayCastHit &outHit,
+                               u32 layerMask,
+                               bool ignoreTriggers,
+                               BodyID ignoreBody) const {
+        if (maxDistance <= 0.0f) return false;
         const glm::vec3 normDir =
             (glm::length(direction) > 0.0001f) ? glm::normalize(direction) : glm::vec3(0.0f, -1.0f, 0.0f);
         JPH::RRayCast ray(ToJolt(origin), ToJolt(normDir * maxDistance));
         JPH::RayCastResult hit;
+        const GameLayerMaskFilter layerFilter(layerMask);
+        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody);
 
-        if (m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit)) {
+        if (m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit, {}, layerFilter, bodyFilter)) {
             outHit.HitBodyID = hit.mBodyID;
-            outHit.Distance = maxDistance * hit.mFraction;
+            outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
+            outHit.Distance = maxDistance * outHit.Fraction;
             outHit.Position = origin + normDir * outHit.Distance;
             outHit.Normal =
                 ToGlm(m_PhysicsSystem.GetBodyInterface()
@@ -538,6 +586,54 @@ namespace Axle {
             return true;
         }
         return false;
+    }
+
+    bool PhysicsScene::SphereCast(const glm::vec3& origin,
+                                  f32 radius,
+                                  const glm::vec3& direction,
+                                  f32 maxDistance,
+                                  RayCastHit& outHit,
+                                  u32 layerMask,
+                                  bool ignoreTriggers,
+                                  BodyID ignoreBody) const {
+        if (maxDistance <= 0.0f) return false;
+        const float dirLen = glm::length(direction);
+        if (!std::isfinite(dirLen) || dirLen <= 1e-4f) return false;
+        const glm::vec3 normDir = direction / dirLen;
+        const float clampedRadius = std::clamp(std::isfinite(radius) ? radius : 0.25f, 0.01f, 50.0f);
+
+        const JPH::SphereShape sphere(clampedRadius);
+        const JPH::RVec3 baseOffset = ToJolt(origin);
+        const JPH::RMat44 startTransform = JPH::RMat44::sTranslation(JPH::RVec3::sZero());
+        const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
+            &sphere, JPH::Vec3::sReplicate(1.0f), startTransform, ToJolt(normDir * maxDistance));
+
+        JPH::ShapeCastSettings settings;
+        settings.mBackFaceModeTriangles = JPH::EBackFaceMode::IgnoreBackFaces;
+        settings.mBackFaceModeConvex = JPH::EBackFaceMode::IgnoreBackFaces;
+        settings.mReturnDeepestPoint = true;
+
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        const GameLayerMaskFilter layerFilter(layerMask);
+        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody);
+
+        m_PhysicsSystem.GetNarrowPhaseQuery().CastShape(
+            shapeCast, settings, baseOffset, collector, {}, layerFilter, bodyFilter);
+
+        if (!collector.HadHit()) return false;
+
+        const JPH::ShapeCastResult& hit = collector.mHit;
+        outHit.HitBodyID = hit.mBodyID2;
+        outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
+        outHit.Distance = maxDistance * outHit.Fraction;
+        outHit.Position = origin + ToGlm(hit.mContactPointOn2);
+        const float penLenSq = hit.mPenetrationAxis.LengthSq();
+        if (penLenSq > 1e-12f) {
+            outHit.Normal = glm::normalize(-ToGlm(hit.mPenetrationAxis));
+        } else {
+            outHit.Normal = -normDir;
+        }
+        return true;
     }
 
 } // namespace Axle

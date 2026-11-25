@@ -342,6 +342,15 @@ namespace Axle {
             if (entity.HasComponent<CameraComponent>()) {
                 detail::WriteCameraComponent(ss, entity.GetComponent<CameraComponent>());
             }
+            if (entity.HasComponent<SpringArmComponent>()) {
+                detail::WriteSpringArmComponent(ss, entity.GetComponent<SpringArmComponent>());
+            }
+            if (entity.HasComponent<CameraFollowComponent>()) {
+                detail::WriteCameraFollowComponent(ss, entity.GetComponent<CameraFollowComponent>());
+            }
+            if (entity.HasComponent<CameraShakeComponent>()) {
+                detail::WriteCameraShakeComponent(ss, entity.GetComponent<CameraShakeComponent>());
+            }
 
             // AudioListenerComponent
             if (entity.HasComponent<AudioListenerComponent>()) {
@@ -617,6 +626,9 @@ namespace Axle {
             DDGIProbeGrid,
             Skybox,
             Camera,
+            SpringArm,
+            CameraFollow,
+            CameraShake,
             AudioListener,
             AudioSource,
             SkeletalMesh,
@@ -783,6 +795,24 @@ namespace Axle {
                 currentSection = ComponentSection::Camera;
                 if (!currentEntity.HasComponent<CameraComponent>()) {
                     currentEntity.AddComponent<CameraComponent>();
+                }
+            } else if (trimmed == "SpringArmComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::SpringArm;
+                if (!currentEntity.HasComponent<SpringArmComponent>()) {
+                    currentEntity.AddComponent<SpringArmComponent>();
+                }
+            } else if (trimmed == "CameraFollowComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::CameraFollow;
+                if (!currentEntity.HasComponent<CameraFollowComponent>()) {
+                    currentEntity.AddComponent<CameraFollowComponent>();
+                }
+            } else if (trimmed == "CameraShakeComponent:") {
+                flushCustomSection();
+                currentSection = ComponentSection::CameraShake;
+                if (!currentEntity.HasComponent<CameraShakeComponent>()) {
+                    currentEntity.AddComponent<CameraShakeComponent>();
                 }
             } else if (trimmed == "AudioListenerComponent:") {
                 flushCustomSection();
@@ -1269,6 +1299,27 @@ namespace Axle {
                             currentEntity.AddComponent<CameraComponent>();
                         }
                         detail::ReadCameraComponentLine(trimmed, currentEntity.GetComponent<CameraComponent>());
+                        break;
+                    }
+                    case ComponentSection::SpringArm: {
+                        if (!currentEntity.HasComponent<SpringArmComponent>()) {
+                            currentEntity.AddComponent<SpringArmComponent>();
+                        }
+                        detail::ReadSpringArmComponentLine(trimmed, currentEntity.GetComponent<SpringArmComponent>());
+                        break;
+                    }
+                    case ComponentSection::CameraFollow: {
+                        if (!currentEntity.HasComponent<CameraFollowComponent>()) {
+                            currentEntity.AddComponent<CameraFollowComponent>();
+                        }
+                        detail::ReadCameraFollowComponentLine(trimmed, currentEntity.GetComponent<CameraFollowComponent>());
+                        break;
+                    }
+                    case ComponentSection::CameraShake: {
+                        if (!currentEntity.HasComponent<CameraShakeComponent>()) {
+                            currentEntity.AddComponent<CameraShakeComponent>();
+                        }
+                        detail::ReadCameraShakeComponentLine(trimmed, currentEntity.GetComponent<CameraShakeComponent>());
                         break;
                     }
                     case ComponentSection::Material: {

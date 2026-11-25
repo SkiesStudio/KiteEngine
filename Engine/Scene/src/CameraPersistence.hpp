@@ -166,4 +166,121 @@ namespace Axle::detail {
         }
     }
 
+    inline void WriteSpringArmComponent(std::ostream& out, const SpringArmComponent& arm) {
+        out << "    SpringArmComponent:\n";
+        out << "      TargetLength: " << arm.TargetLength << "\n";
+        out << "      MinLength: " << arm.MinLength << "\n";
+        out << "      ProbeRadius: " << arm.ProbeRadius << "\n";
+        out << "      TargetOffset: [" << arm.TargetOffset.x << ", " << arm.TargetOffset.y << ", " << arm.TargetOffset.z << "]\n";
+        out << "      SocketOffset: [" << arm.SocketOffset.x << ", " << arm.SocketOffset.y << ", " << arm.SocketOffset.z << "]\n";
+        out << "      PositionLagSpeed: " << arm.PositionLagSpeed << "\n";
+        out << "      RotationLagSpeed: " << arm.RotationLagSpeed << "\n";
+        out << "      CollisionLayerMask: " << arm.CollisionLayerMask << "\n";
+        out << "      DoCollisionTest: " << (arm.DoCollisionTest ? "true" : "false") << "\n";
+        out << "      UsePawnControlRotation: " << (arm.UsePawnControlRotation ? "true" : "false") << "\n";
+        out << "      InheritPitch: " << (arm.InheritPitch ? "true" : "false") << "\n";
+        out << "      InheritYaw: " << (arm.InheritYaw ? "true" : "false") << "\n";
+        out << "      InheritRoll: " << (arm.InheritRoll ? "true" : "false") << "\n";
+        out << "      ExtendRate: " << arm.ExtendRate << "\n";
+    }
+
+    inline void ReadSpringArmComponentLine(std::string_view trimmed, SpringArmComponent& arm) {
+        auto valAfter = [&](std::string_view prefix) -> std::string_view {
+            return TrimCameraYaml(trimmed.substr(prefix.size()));
+        };
+        if (trimmed.rfind("TargetLength:", 0) == 0) {
+            try { arm.TargetLength = std::max(0.0f, std::stof(std::string(valAfter("TargetLength:")))); arm.EffectiveLength = arm.TargetLength; } catch (...) {}
+        } else if (trimmed.rfind("MinLength:", 0) == 0) {
+            try { arm.MinLength = std::max(0.0f, std::stof(std::string(valAfter("MinLength:")))); } catch (...) {}
+        } else if (trimmed.rfind("ProbeRadius:", 0) == 0) {
+            try { arm.ProbeRadius = std::clamp(std::stof(std::string(valAfter("ProbeRadius:"))), 0.01f, 50.0f); } catch (...) {}
+        } else if (trimmed.rfind("TargetOffset:", 0) == 0) {
+            arm.TargetOffset = ParseCameraVec3(valAfter("TargetOffset:"), arm.TargetOffset);
+        } else if (trimmed.rfind("SocketOffset:", 0) == 0) {
+            arm.SocketOffset = ParseCameraVec3(valAfter("SocketOffset:"), arm.SocketOffset);
+        } else if (trimmed.rfind("PositionLagSpeed:", 0) == 0) {
+            try { arm.PositionLagSpeed = std::max(0.0f, std::stof(std::string(valAfter("PositionLagSpeed:")))); } catch (...) {}
+        } else if (trimmed.rfind("RotationLagSpeed:", 0) == 0) {
+            try { arm.RotationLagSpeed = std::max(0.0f, std::stof(std::string(valAfter("RotationLagSpeed:")))); } catch (...) {}
+        } else if (trimmed.rfind("CollisionLayerMask:", 0) == 0) {
+            try { arm.CollisionLayerMask = static_cast<uint32_t>(std::stoul(std::string(valAfter("CollisionLayerMask:")))); } catch (...) {}
+        } else if (trimmed.rfind("DoCollisionTest:", 0) == 0) {
+            arm.DoCollisionTest = (valAfter("DoCollisionTest:") == "true");
+        } else if (trimmed.rfind("UsePawnControlRotation:", 0) == 0) {
+            arm.UsePawnControlRotation = (valAfter("UsePawnControlRotation:") == "true");
+        } else if (trimmed.rfind("InheritPitch:", 0) == 0) {
+            arm.InheritPitch = (valAfter("InheritPitch:") == "true");
+        } else if (trimmed.rfind("InheritYaw:", 0) == 0) {
+            arm.InheritYaw = (valAfter("InheritYaw:") == "true");
+        } else if (trimmed.rfind("InheritRoll:", 0) == 0) {
+            arm.InheritRoll = (valAfter("InheritRoll:") == "true");
+        } else if (trimmed.rfind("ExtendRate:", 0) == 0) {
+            try { arm.ExtendRate = std::max(0.0f, std::stof(std::string(valAfter("ExtendRate:")))); } catch (...) {}
+        }
+    }
+
+    inline void WriteCameraFollowComponent(std::ostream& out, const CameraFollowComponent& follow) {
+        out << "    CameraFollowComponent:\n";
+        out << "      FollowTarget: " << static_cast<uint64_t>(follow.FollowTarget) << "\n";
+        out << "      LookAtTarget: " << static_cast<uint64_t>(follow.LookAtTarget) << "\n";
+        out << "      Offset: [" << follow.Offset.x << ", " << follow.Offset.y << ", " << follow.Offset.z << "]\n";
+        out << "      LookAtOffset: [" << follow.LookAtOffset.x << ", " << follow.LookAtOffset.y << ", " << follow.LookAtOffset.z << "]\n";
+        out << "      DeadzoneExtents: [" << follow.DeadzoneExtents.x << ", " << follow.DeadzoneExtents.y << ", " << follow.DeadzoneExtents.z << "]\n";
+        out << "      FollowDamping: " << follow.FollowDamping << "\n";
+        out << "      LookAtDamping: " << follow.LookAtDamping << "\n";
+        out << "      OffsetInTargetSpace: " << (follow.OffsetInTargetSpace ? "true" : "false") << "\n";
+    }
+
+    inline void ReadCameraFollowComponentLine(std::string_view trimmed, CameraFollowComponent& follow) {
+        auto valAfter = [&](std::string_view prefix) -> std::string_view {
+            return TrimCameraYaml(trimmed.substr(prefix.size()));
+        };
+        if (trimmed.rfind("FollowTarget:", 0) == 0) {
+            try { follow.FollowTarget = UUID(std::stoull(std::string(valAfter("FollowTarget:")))); } catch (...) {}
+        } else if (trimmed.rfind("LookAtTarget:", 0) == 0) {
+            try { follow.LookAtTarget = UUID(std::stoull(std::string(valAfter("LookAtTarget:")))); } catch (...) {}
+        } else if (trimmed.rfind("Offset:", 0) == 0) {
+            follow.Offset = ParseCameraVec3(valAfter("Offset:"), follow.Offset);
+        } else if (trimmed.rfind("LookAtOffset:", 0) == 0) {
+            follow.LookAtOffset = ParseCameraVec3(valAfter("LookAtOffset:"), follow.LookAtOffset);
+        } else if (trimmed.rfind("DeadzoneExtents:", 0) == 0) {
+            follow.DeadzoneExtents = ParseCameraVec3(valAfter("DeadzoneExtents:"), follow.DeadzoneExtents);
+        } else if (trimmed.rfind("FollowDamping:", 0) == 0) {
+            try { follow.FollowDamping = std::max(0.0f, std::stof(std::string(valAfter("FollowDamping:")))); } catch (...) {}
+        } else if (trimmed.rfind("LookAtDamping:", 0) == 0) {
+            try { follow.LookAtDamping = std::max(0.0f, std::stof(std::string(valAfter("LookAtDamping:")))); } catch (...) {}
+        } else if (trimmed.rfind("OffsetInTargetSpace:", 0) == 0) {
+            follow.OffsetInTargetSpace = (valAfter("OffsetInTargetSpace:") == "true");
+        }
+    }
+
+    inline void WriteCameraShakeComponent(std::ostream& out, const CameraShakeComponent& shake) {
+        out << "    CameraShakeComponent:\n";
+        out << "      Trauma: " << shake.Trauma << "\n";
+        out << "      DecayRate: " << shake.DecayRate << "\n";
+        out << "      Frequency: " << shake.Frequency << "\n";
+        out << "      MaxTranslation: " << shake.MaxTranslation << "\n";
+        out << "      MaxRotationDeg: " << shake.MaxRotationDeg << "\n";
+        out << "      MaxFovDelta: " << shake.MaxFovDelta << "\n";
+    }
+
+    inline void ReadCameraShakeComponentLine(std::string_view trimmed, CameraShakeComponent& shake) {
+        auto valAfter = [&](std::string_view prefix) -> std::string_view {
+            return TrimCameraYaml(trimmed.substr(prefix.size()));
+        };
+        if (trimmed.rfind("Trauma:", 0) == 0) {
+            try { shake.Trauma = std::clamp(std::stof(std::string(valAfter("Trauma:"))), 0.0f, 1.0f); } catch (...) {}
+        } else if (trimmed.rfind("DecayRate:", 0) == 0) {
+            try { shake.DecayRate = std::max(0.0f, std::stof(std::string(valAfter("DecayRate:")))); } catch (...) {}
+        } else if (trimmed.rfind("Frequency:", 0) == 0) {
+            try { shake.Frequency = std::max(0.1f, std::stof(std::string(valAfter("Frequency:")))); } catch (...) {}
+        } else if (trimmed.rfind("MaxTranslation:", 0) == 0) {
+            try { shake.MaxTranslation = std::max(0.0f, std::stof(std::string(valAfter("MaxTranslation:")))); } catch (...) {}
+        } else if (trimmed.rfind("MaxRotationDeg:", 0) == 0) {
+            try { shake.MaxRotationDeg = std::max(0.0f, std::stof(std::string(valAfter("MaxRotationDeg:")))); } catch (...) {}
+        } else if (trimmed.rfind("MaxFovDelta:", 0) == 0) {
+            try { shake.MaxFovDelta = std::stof(std::string(valAfter("MaxFovDelta:"))); } catch (...) {}
+        }
+    }
+
 }

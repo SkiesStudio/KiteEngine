@@ -1557,18 +1557,8 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     if (Axle::Input::IsKeyPressed(Axle::KeyCode::F2)) {
         if (!m_F2KeyWasPressed) {
             m_UseEditorCameraInPlay = !m_UseEditorCameraInPlay;
-            if (m_SceneState == SceneState::Play && m_UseEditorCameraInPlay && m_Scene) {
-                auto camEntity = m_Scene->GetPrimaryCameraEntity();
-                if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-                    glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-                    glm::vec3 camPos = glm::vec3(worldMat[3]);
-                    glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-                    float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-                    float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-                    m_CameraController->SetPosition(camPos);
-                    m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-                    m_PendingViewCameraCut = true;
-                }
+            if (m_UseEditorCameraInPlay) {
+                SnapEditorCameraToGameplayView();
             }
             m_F2KeyWasPressed = true;
         }
@@ -1610,6 +1600,10 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_SimulationDriver.SetPaused(m_SceneState == SceneState::Pause);
         m_SimulationDriver.SetSpeed(m_SimulationSpeed);
         if (m_Scene) {
+            const float simAspect = (m_ViewportHeight > 0)
+                ? (static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight))
+                : (16.0f / 9.0f);
+            m_Scene->GetCameraDirector().SetDefaultViewportAspect(simAspect);
             m_SimulationDriver.AdvanceFrame(ts.GetSeconds(), *m_Scene, m_PhysicsScene.get());
         }
     } else if (m_Scene) {
@@ -1648,28 +1642,25 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
 
 
     // ----------------------------------------------------
-    // Active Camera Selection: Game View (Primary Camera) vs Editor Camera (Phase 20.4)
+    // Active Camera Selection & CameraDirector Synchronization (M17-D2)
     // ----------------------------------------------------
-    Axle::PerspectiveCamera activeCamera = m_CameraController->GetCamera();
-    bool usingEditorCamera = (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay);
-    m_ActiveCameraIsSceneCamera = false;
-    entt::entity viewCamera = entt::null;
-
-    if (!usingEditorCamera && m_Scene) {
-        Axle::Entity camEntity = m_Scene->GetPrimaryCameraEntity();
-        if (camEntity && camEntity.HasComponent<Axle::CameraComponent>()) {
-            m_ActiveCameraIsSceneCamera = true;
-            viewCamera = static_cast<entt::entity>(camEntity);
-            const auto& camComp = camEntity.GetComponent<Axle::CameraComponent>();
-            glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-
-            const float aspect = (m_ViewportHeight > 0) ? (static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight)) : (16.0f / 9.0f);
-            activeCamera.SetProjection(camComp.FOV, aspect, camComp.NearClip, camComp.FarClip);
-            activeCamera.SetWorldTransform(worldMat);
-        } else {
-            usingEditorCamera = true;
+    const float viewportAspect = (m_ViewportHeight > 0)
+        ? (static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight))
+        : (16.0f / 9.0f);
+    if (m_Scene) {
+        m_Scene->GetCameraDirector().SetDefaultViewportAspect(viewportAspect);
+        if (m_SceneState != SceneState::Play) {
+            m_Scene->UpdateWorldTransforms();
+            m_Scene->GetCameraDirector().Evaluate(*m_Scene, 0.0f, viewportAspect);
+        } else if (std::abs(m_Scene->GetCameraDirector().GetActivePose().AspectRatio - viewportAspect) > 1e-4f) {
+            // Re-evaluate without advancing blend elapsed if viewport resized this frame
+            m_Scene->GetCameraDirector().Evaluate(*m_Scene, 0.0f, viewportAspect);
         }
     }
+
+    const bool hasDirectorCam = m_Scene && m_Scene->GetCameraDirector().HasActiveCamera();
+    bool usingEditorCamera = (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay || !hasDirectorCam);
+    m_ActiveCameraIsSceneCamera = !usingEditorCamera && hasDirectorCam;
 
     // ----------------------------------------------------
     // Multi-Pass Scene Rendering (OpenGL vs Direct3D 12 / Vulkan)
@@ -1695,13 +1686,18 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     PropagateRenderSettingsToWorkspaceTabs(renderSettings);
 
     if (!materialWorkspaceActive || m_SceneState == SceneState::Play) {
-    Axle::ViewRequest request;
-    request.Kind = Axle::RenderViewKind::Main; request.Width = m_ViewportWidth; request.Height = m_ViewportHeight;
-    request.Camera = activeCamera; request.Settings = renderSettings; request.PhysicsScene = m_PhysicsScene.get();
-    request.Name = "Editor main view";
-    request.CameraCut = m_PendingViewCameraCut || viewCamera != m_LastViewCamera;
-    request.TransformsCurrent = true;
-    request.DeltaTime = ts.GetSeconds();
+    Axle::CameraDirector::ViewDispatchParams dispatch;
+    dispatch.Width = m_ViewportWidth;
+    dispatch.Height = m_ViewportHeight;
+    dispatch.BaseSettings = renderSettings;
+    dispatch.Physics = m_PhysicsScene.get();
+    dispatch.IsGameplayView = (m_SceneState == SceneState::Play);
+    dispatch.TransformsCurrent = true;
+    dispatch.DeltaTime = ts.GetSeconds();
+    dispatch.MainCameraOverride = usingEditorCamera ? &m_CameraController->GetCamera() : nullptr;
+    dispatch.ForceMainCameraCut = m_PendingViewCameraCut || (usingEditorCamera != m_LastViewUsedOverride);
+
+    std::vector<Axle::RenderDebugLine> extraDebugLines;
     if (m_SceneState != SceneState::Play && m_Scene) {
         if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
             selected && m_Scene->GetRegistry().valid((entt::entity)selected) &&
@@ -1720,7 +1716,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             const glm::vec4 blendCol(0.95f, 0.72f, 0.25f, 0.75f);
             const glm::vec4 crossCol(1.0f, 0.95f, 0.4f, 1.0f);
             auto emitLine = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& c) {
-                request.ExtraDebugLines.push_back(Axle::RenderDebugLine{nullptr, a, b, c});
+                extraDebugLines.push_back(Axle::RenderDebugLine{nullptr, a, b, c});
             };
             emitLine(center - ax * 0.25f, center + ax * 0.25f, crossCol);
             emitLine(center - ay * 0.25f, center + ay * 0.25f, crossCol);
@@ -1763,6 +1759,9 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             }
         }
     }
+    if (!extraDebugLines.empty()) {
+        dispatch.MainExtraDebugLines = &extraDebugLines;
+    }
     if (m_RHIViewport && m_RHIViewport->IsValid()) {
         const bool wantsSSS = m_Scene &&
             Axle::SceneRequiresSubsurfacePass(*m_Scene, renderSettings, renderSettings.MSAASamples);
@@ -1772,17 +1771,20 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             AXLE_ERROR("Editor view failed: viewport target configuration failed");
             return;
         }
-        request.ColorTarget = m_RHIViewport->GetColorTexture(); request.DepthTarget = m_RHIViewport->GetDepthTexture();
-        request.ViewTargets = m_RHIViewport->GetTargets();
-    } else request.GLTargetFBO = m_Framebuffer;
-    const auto result = Axle::RenderService::Get().RenderView(*m_Scene, request);
+        dispatch.MainColorTarget = m_RHIViewport->GetColorTexture();
+        dispatch.MainDepthTarget = m_RHIViewport->GetDepthTexture();
+        dispatch.MainViewTargets = m_RHIViewport->GetTargets();
+    } else {
+        dispatch.MainGLTargetFBO = m_Framebuffer;
+    }
+    const auto result = m_Scene->GetCameraDirector().SubmitViews(*m_Scene, dispatch);
     m_LastMainViewFallbacks = result.Fallbacks;
     if (!result.Success) {
         ++m_FailedViewCount;
         AXLE_ERROR("Editor view failed: {0}", result.ErrorMessage);
     } else {
         ++m_SuccessfulViewCount;
-        m_LastViewCamera = viewCamera;
+        m_LastViewUsedOverride = usingEditorCamera;
         m_PendingViewCameraCut = false;
 
         if (m_Scene && (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause)) {
@@ -2234,18 +2236,8 @@ void EditorLayer::RenderViewportFloatingHud(const ImVec2& viewportMin, const ImV
         if (Axle::EditorWidgets::HudIconButton("##HudCamSwitch", camLabel, gameCamActive,
                 "Switch between Free-Fly and Gameplay Camera [C / F2]", {}, ImVec2(62.0f, rowH))) {
             m_UseEditorCameraInPlay = !m_UseEditorCameraInPlay;
-            if (m_SceneState == SceneState::Play && m_UseEditorCameraInPlay && m_Scene) {
-                auto camEntity = m_Scene->GetPrimaryCameraEntity();
-                if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-                    glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-                    glm::vec3 camPos = glm::vec3(worldMat[3]);
-                    glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-                    float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-                    float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-                    m_CameraController->SetPosition(camPos);
-                    m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-                    m_PendingViewCameraCut = true;
-                }
+            if (m_UseEditorCameraInPlay) {
+                SnapEditorCameraToGameplayView();
             }
         }
 
@@ -2701,19 +2693,7 @@ void EditorLayer::OnImGuiRender() {
             }
             if (ImGui::MenuItem("Eject Free-Fly Camera", "F2", !isGameCam)) {
                 m_UseEditorCameraInPlay = true;
-                if (m_SceneState == SceneState::Play && m_Scene) {
-                    auto camEntity = m_Scene->GetPrimaryCameraEntity();
-                    if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-                        glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-                        glm::vec3 camPos = glm::vec3(worldMat[3]);
-                        glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-                        float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-                        float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-                        m_CameraController->SetPosition(camPos);
-                        m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-                        m_PendingViewCameraCut = true;
-                    }
-                }
+                SnapEditorCameraToGameplayView();
             }
             ImGui::EndMenu();
         }
@@ -4882,20 +4862,31 @@ void EditorLayer::SetCameraPose(const glm::vec3& position, const glm::vec3& rota
     if (cameraCut) m_PendingViewCameraCut = true;
 }
 
+void EditorLayer::SnapEditorCameraToGameplayView() {
+    if (m_SceneState != SceneState::Play || !m_Scene || !m_CameraController) return;
+    const auto& director = m_Scene->GetCameraDirector();
+    if (director.HasActiveCamera()) {
+        const auto& cam = director.GetBlendedCamera();
+        m_CameraController->SetPosition(cam.GetPosition());
+        m_CameraController->SetRotation(cam.GetRotation());
+        m_PendingViewCameraCut = true;
+        return;
+    }
+    auto camEntity = m_Scene->GetPrimaryCameraEntity();
+    if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
+        const glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
+        Axle::PerspectiveCamera tmp;
+        tmp.SetWorldTransform(worldMat);
+        m_CameraController->SetPosition(tmp.GetPosition());
+        m_CameraController->SetRotation(tmp.GetRotation());
+        m_PendingViewCameraCut = true;
+    }
+}
+
 void EditorLayer::SetGameCameraEjected(bool eject) {
     m_UseEditorCameraInPlay = eject;
-    if (m_SceneState == SceneState::Play && eject && m_Scene && m_CameraController) {
-        auto camEntity = m_Scene->GetPrimaryCameraEntity();
-        if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
-            glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-            glm::vec3 camPos = glm::vec3(worldMat[3]);
-            glm::vec3 fwd = -glm::normalize(glm::vec3(worldMat[2]));
-            float pitch = glm::degrees(std::asin(std::clamp(fwd.y, -0.999f, 0.999f)));
-            float yaw = glm::degrees(std::atan2(-fwd.x, -fwd.z));
-            m_CameraController->SetPosition(camPos);
-            m_CameraController->SetRotation(glm::vec3(pitch, yaw, 0.0f));
-            m_PendingViewCameraCut = true;
-        }
+    if (eject) {
+        SnapEditorCameraToGameplayView();
     }
 }
 

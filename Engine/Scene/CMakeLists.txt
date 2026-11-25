@@ -51,6 +51,7 @@ add_library(AxleScene STATIC
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp
     src/SceneRenderBridge.cpp
+    src/CameraDirector.cpp
     src/SceneExtraction.cpp
     src/RenderService.cpp
     src/RenderRollout.cpp

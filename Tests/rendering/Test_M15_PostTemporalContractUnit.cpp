@@ -203,8 +203,13 @@ bool RunM15PostTemporalContractUnitTests() {
         RENDER_CHECK(posAE != std::string::npos && posBloom != std::string::npos && posAE < posBloom &&
                      postPass.find("i.DeltaTime") != std::string::npos,
             "PostProcessPass meters AutoExposure before Bloom using real i.DeltaTime");
-        RENDER_CHECK(editorSrc.find("request.DeltaTime = ts.GetSeconds()") != std::string::npos &&
-                     runtimeSrc.find("request.DeltaTime = ts.GetSeconds()") != std::string::npos,
+        const bool editorWiresDeltaTime =
+            editorSrc.find("request.DeltaTime = ts.GetSeconds()") != std::string::npos ||
+            editorSrc.find("dispatch.DeltaTime = ts.GetSeconds()") != std::string::npos;
+        const bool runtimeWiresDeltaTime =
+            runtimeSrc.find("request.DeltaTime = ts.GetSeconds()") != std::string::npos ||
+            runtimeSrc.find("dispatch.DeltaTime = ts.GetSeconds()") != std::string::npos;
+        RENDER_CHECK(editorWiresDeltaTime && runtimeWiresDeltaTime,
             "EditorLayer and RuntimeLayer pass real frame deltaTime into ViewRequest::DeltaTime");
     }
 

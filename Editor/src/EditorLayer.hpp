@@ -245,9 +245,10 @@ private:
     float m_SnapScale = 0.5f;
 
     // Camera Viewport Mode (Phase 20.4: Game View vs Eject Free-Fly)
+    void SnapEditorCameraToGameplayView();
     bool m_UseEditorCameraInPlay = false;
     bool m_ActiveCameraIsSceneCamera = false;
-    entt::entity m_LastViewCamera = entt::null;
+    bool m_LastViewUsedOverride = true;
     bool m_PendingViewCameraCut = false;
     bool m_F2KeyWasPressed = false;
 

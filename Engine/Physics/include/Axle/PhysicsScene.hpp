@@ -38,6 +38,7 @@ namespace Axle {
         glm::vec3 Position{ 0.0f };
         glm::vec3 Normal{0.0f, 1.0f, 0.0f};
         f32 Distance = 0.0f;
+        f32 Fraction = 0.0f;
     };
 
     struct BoxBodyProps {
@@ -169,8 +170,23 @@ namespace Axle {
         void ActivateBody(BodyID bodyID);
         void DeactivateBody(BodyID bodyID);
 
-        // Raycasting
-        bool CastRay(const glm::vec3& origin, const glm::vec3& direction, f32 maxDistance, RayCastHit& outHit) const;
+        // Raycasting & Shape Queries
+        bool CastRay(const glm::vec3& origin,
+                     const glm::vec3& direction,
+                     f32 maxDistance,
+                     RayCastHit& outHit,
+                     u32 layerMask = 0xFFFFFFFFu,
+                     bool ignoreTriggers = true,
+                     BodyID ignoreBody = BodyID()) const;
+
+        bool SphereCast(const glm::vec3& origin,
+                        f32 radius,
+                        const glm::vec3& direction,
+                        f32 maxDistance,
+                        RayCastHit& outHit,
+                        u32 layerMask = 0xFFFFFFFFu,
+                        bool ignoreTriggers = true,
+                        BodyID ignoreBody = BodyID()) const;
 
         // Scene statistics
         u32 GetNumBodies() const;
