@@ -1,6 +1,6 @@
 # Milestone 17 — Core Systems Overhaul: Scripting, Canvas2D, Actor & Camera Architecture
 
-**Status** — Proposed target for **Phase 46** (Standalone Clean-Slate System Completion track; developed on dedicated parallel worktree `AxleEngine-m17-core` / branch `feat/m17-core-systems` and released checkpoint-by-checkpoint per explicit user authorization). [Execution and acceptance](PLAN.md).
+**Status** — Active target for **Phase 46** (Standalone Clean-Slate System Completion track; 5-Batch / 11-Checkpoint schedule `M17-A`..`M17-E` developed on dedicated parallel worktree `AxleEngine-m17-core` / branch `feat/m17-core-systems` and released checkpoint-by-checkpoint per explicit user authorization). [Execution and acceptance](PLAN.md).
 
 **Primary Specification** — [`CAMERA_AND_ACTOR_ARCHITECTURE.md`](../../design/CAMERA_AND_ACTOR_ARCHITECTURE.md).
 
