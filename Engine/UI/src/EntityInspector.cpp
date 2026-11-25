@@ -1821,6 +1821,21 @@ namespace Axle {
 
         // Camera Component
         DrawComponent<CameraComponent>("Camera", entity, [&](CameraComponent& cam) {
+            if (m_TogglePilotCameraCallback) {
+                const bool isPiloting = m_IsPilotingCameraCallback && m_IsPilotingCameraCallback(entity);
+                const char* pilotLabel = isPiloting ? (AXLE_ICON_EYE " Eject Camera Pilot") : (AXLE_ICON_VIDEO " Pilot Selected Camera");
+                if (isPiloting) {
+                    if (EditorWidgets::AccentButton(pilotLabel, EditorTheme::AccentBlue, ImVec2(-1.0f, 24.0f))) {
+                        m_TogglePilotCameraCallback(entity);
+                    }
+                } else if (ImGui::Button(pilotLabel, ImVec2(-1.0f, 24.0f))) {
+                    m_TogglePilotCameraCallback(entity);
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetTooltip("Look through and position this camera directly with viewport navigation (writes parent-local Transform).");
+                }
+                ImGui::Spacing();
+            }
             if (EditorWidgets::BeginPropertyGrid("CameraGrid", 0.38f)) {
                 EditorWidgets::PropertyRow("Projection");
                 int projIdx = (cam.Projection == CameraProjectionType::Orthographic) ? 1 : 0;

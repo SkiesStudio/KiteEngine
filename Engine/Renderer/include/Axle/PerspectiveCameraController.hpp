@@ -16,11 +16,19 @@ namespace Axle {
         PerspectiveCamera& GetCamera() { return m_Camera; }
         const PerspectiveCamera& GetCamera() const { return m_Camera; }
 
-        void SetMoveSpeed(f32 speed) { m_TranslationSpeed = speed; }
+        void SetMoveSpeed(f32 speed);
+        f32 GetMoveSpeed() const { return m_TranslationSpeed; }
         void SetRotationSpeed(f32 speed) { m_RotationSpeed = speed; }
 
-        void SetPosition(const glm::vec3& position) { m_CameraPosition = position; m_Camera.SetPosition(position); }
-        void SetRotation(const glm::vec3& rotation) { m_CameraRotation = rotation; m_Camera.SetRotation(rotation); }
+        void AdjustMoveSpeedByScroll(f32 wheelDelta);
+        void DollyByScroll(f32 wheelDelta);
+        void SetOrbitFocalPoint(const glm::vec3& point);
+        const glm::vec3& GetOrbitFocalPoint() const { return m_OrbitFocalPoint; }
+        f32 GetOrbitDistance() const { return m_OrbitDistance; }
+        void FrameTarget(const glm::vec3& worldCenter, f32 radius);
+
+        void SetPosition(const glm::vec3& position);
+        void SetRotation(const glm::vec3& rotation);
 
         // Viewport 2D UI Edit Mode (Phase 34 Step 7.3)
         void Set2DMode(bool enabled);
@@ -46,6 +54,10 @@ namespace Axle {
         glm::vec2 m_LastMousePosition{ 0.0f, 0.0f };
         bool m_FirstMouseUpdate = true;
         bool m_WasInteracting = false;
+        bool m_WasOrbiting = false;
+        bool m_HasExplicitOrbitTarget = false;
+        glm::vec3 m_OrbitFocalPoint{ 0.0f, 0.0f, 0.0f };
+        f32 m_OrbitDistance = 12.0f;
 
         // 2D View Mode state
         bool m_Is2DMode = false;

@@ -82,6 +82,10 @@ namespace Axle {
         }
         void SetCustomComponentDrawer(std::function<void(Entity)> callback) { m_CustomComponentDrawer = callback; }
         void SetCustomAddComponentDrawer(std::function<void(Entity)> callback) { m_CustomAddComponentDrawer = callback; }
+        void SetCameraPilotCallbacks(std::function<bool(Entity)> isPiloting, std::function<void(Entity)> togglePilot) {
+            m_IsPilotingCameraCallback = std::move(isPiloting);
+            m_TogglePilotCameraCallback = std::move(togglePilot);
+        }
 
         void StopAudioPreview();
 
@@ -159,6 +163,8 @@ namespace Axle {
         std::function<void(const std::filesystem::path&, const MaterialComponent*)> m_OnOpenFlatMaterialInStudioCallback;
         std::function<void(Entity)> m_CustomComponentDrawer;
         std::function<void(Entity)> m_CustomAddComponentDrawer;
+        std::function<bool(Entity)> m_IsPilotingCameraCallback;
+        std::function<void(Entity)> m_TogglePilotCameraCallback;
 
         std::shared_ptr<VertexArray> m_CubeMesh;
         std::shared_ptr<VertexArray> m_SphereMesh;
