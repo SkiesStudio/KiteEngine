@@ -1,6 +1,6 @@
 ﻿# Milestone 16 — Material Graph Studio and Ray Tracing Plan
 
-**Status** — Execution plan. Implementation starts at the explicitly released package or batch boundary.
+**Status** — **`MAT-A`..`MAT-E` (Material Graph Studio) Accepted (`6b189a10`)**; **Ray Tracing (`RT-01`..`RT-09`) Deferred** per user prioritization (will start only on an explicit later release boundary; M18 Canvas2D proceeds directly atop M17 without waiting for RT).
 **Baseline** — Accepted M15 U11-E source and renderer evidence.
 **Supporting architecture** — [`ARCHITECTURE.md`](ARCHITECTURE.md).
 

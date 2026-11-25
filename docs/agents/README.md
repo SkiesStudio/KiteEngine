@@ -53,7 +53,7 @@ The live exchange determines the current assignment; no plan releases production
 | Plugin implementation details | [Plugin coding reference](../archive/design/deferred/PLUGIN_SYSTEM_IMPLEMENTATION_GUIDE.md) | Proposed algorithms, SDK contracts and real-fixture strategy |
 | Feature status | [ROADMAP](../../ROADMAP.md) | Overall plan; not an automatic release |
 | Core systems overhaul | [M17 Core Systems](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md) | Clean-slate Script/Canvas2D refactor, Actor framework, `SceneEventBus` and 3-layer Camera (`Phase 46`) |
-| In-game UI authoring | [M18 Canvas2D](../milestones/MILESTONE_18_CANVAS2D/PLAN.md) | Visual Canvas Designer, responsive layout, UI bindings and Runtime HUD atop `M17-A2` (`Phase 47`) |
+| In-game UI authoring | [M18 Canvas2D](../milestones/MILESTONE_18_CANVAS2D/PLAN.md) | Clean-slate `.axleasset` Canvas2D refactor (`UIDocumentDef`/`UIInstance`/`UICanvasSession`/`UICanvasMapping`), Visual Canvas Designer, UTF-8 TTF fonts, batched ring `CanvasRenderer` and packaged Runtime HUD atop M17 (`Phase 47`; zero M16 RT dependency) |
 | Animation requirements/dependencies | [M19 Animation](../milestones/MILESTONE_19_ANIMATION/PLAN.md) | Current skeletal authoring and runtime boundary (`Phase 48`) |
 | Latest animation foundation | [Verified corrections](../archive/design/reports/ANIMATION_FOUNDATION_FINAL_CORRECTIONS.md) | Existing accepted foundation evidence |
 | G1 submission | [Gemini delivery](../archive/design/reports/ANIMATION_G1_GEMINI_DELIVERY.md) | Implementer's report; review still required |
