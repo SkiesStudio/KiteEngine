@@ -116,11 +116,15 @@ int RuntimeMain(int argc, char** argv) {
         uint32_t frameLimit = 0;
         bool verifySimulation = false;
         bool checkContent = false;
+        bool verifyUISequence = false;
+        std::filesystem::path captureFramePath;
         auto rhiConfig = Axle::RHI::RHISwitcher::ParseCommandLine(argc, argv);
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--verify-simulation") verifySimulation = true;
             else if (arg == "--check-content") checkContent = true;
+            else if (arg == "--ui-verify-sequence") verifyUISequence = true;
+            else if (arg.rfind("--capture-frame=", 0) == 0) captureFramePath = Axle::PathFromUtf8(arg.substr(16));
             else if (arg.rfind("--frames=", 0) == 0) {
                 size_t consumed = 0; const auto value = std::stoul(arg.substr(9),&consumed);
                 if (consumed != arg.size()-9 || value == 0 || value > 1000000) throw std::invalid_argument("--frames requires an integer from 1 to 1000000");
@@ -185,6 +189,8 @@ int RuntimeMain(int argc, char** argv) {
                 app = std::make_unique<Axle::Application>(spec);
                 app->RegisterService(std::make_shared<PhysicsApplicationService>());
                 layer = std::make_shared<Axle::RuntimeLayer>(projectPath,startup.ProjectDefinition);
+                if (verifyUISequence) layer->SetVerifyUISequence(true);
+                if (!captureFramePath.empty()) layer->SetCaptureFramePath(captureFramePath, frameLimit ? frameLimit : 5u);
                 app->PushLayer(layer);
                 if (api != Axle::GraphicsAPI::OpenGL) {
                     auto presenter=std::make_unique<Axle::RuntimeRenderContext>(app->GetWindow());
@@ -204,6 +210,12 @@ int RuntimeMain(int argc, char** argv) {
         if(!verifySimulation&&nativePresenter) {
             AXLE_INFO("Runtime frames presented: {0}",nativePresenter->GetPresentCount());
             if(frameLimit&&nativePresenter->GetPresentCount()!=frameLimit)throw std::runtime_error("Bounded Runtime loop did not present all frames");
+        }
+        if (verifyUISequence && !layer->WasUISequenceVerified()) {
+            throw std::runtime_error("Runtime UI verification sequence failed: pointer and keyboard actions did not both trigger");
+        }
+        if (!captureFramePath.empty() && !layer->WasCaptureCompleted()) {
+            throw std::runtime_error("Runtime frame capture did not complete");
         }
     } catch (const std::exception& e) {
         AXLE_CRITICAL("Unhandled Runtime Exception: {0}", e.what());

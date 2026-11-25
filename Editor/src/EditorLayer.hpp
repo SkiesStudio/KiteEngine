@@ -354,6 +354,8 @@ private:
 
 public:
     void OpenUICanvasDesigner(const std::filesystem::path& path);
+    Axle::UICanvasDesignerPanel& GetCanvasDesignerPanel() { return m_UICanvasDesignerPanel; }
+    const std::shared_ptr<Axle::Scene>& GetActiveScene() const { return m_Scene; }
     void OpenPluginsPanel() { m_ShowPluginsPanel = true; }
     Axle::PluginsPanel& GetPluginsPanel() { return m_PluginsPanel; }
     const Axle::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }

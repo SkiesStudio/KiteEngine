@@ -169,6 +169,7 @@ void EditorLayer::StartExportGame() {
         if (!m_PluginSession || !m_PluginSession->MatchesDesired()) { error = "Build and restart to activate Desired plugins before exporting"; return false; }
         std::vector<std::string> errors;
         if (m_EditorScene && !m_EditorScene->ExtensionsReady(errors)) { error = errors.empty() ? "Scene plugin data is not ready" : errors.front(); return false; }
+        if (!SceneUISystem::ValidateProjectCanvasAssets(Project::GetAssetDirectory(), error)) { return false; }
         return true;
     };
     settings.ValidatePluginDocument = ValidatePluginAssetDocument;

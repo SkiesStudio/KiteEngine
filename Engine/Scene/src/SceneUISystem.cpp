@@ -1,11 +1,16 @@
 #include <Axle/SceneUISystem.hpp>
+#include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/Package.hpp>
 #include <Axle/Path.hpp>
+#include <Axle/SceneData.hpp>
+#include <Axle/SceneDataDocument.hpp>
 #include <Axle/UI/UIParser.hpp>
 #include <Axle/Log.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 
 namespace Axle {
@@ -134,6 +139,138 @@ namespace Axle {
             outDiagnostics->insert(outDiagnostics->end(), diags.begin(), diags.end());
         }
         return !comp.Instance->HasMissingRequiredResources();
+    }
+
+    bool SceneUISystem::ValidateProjectCanvasAssets(
+        const std::filesystem::path& assetsRoot,
+        std::string& outError,
+        std::vector<UIValidationDiagnostic>* outDiagnostics
+    ) {
+        outError.clear();
+        struct RestoreRoot {
+            std::filesystem::path Previous = FileSystem::GetAssetDirectory();
+            bool Changed = false;
+            ~RestoreRoot() {
+                if (Changed) FileSystem::SetAssetDirectory(Previous);
+            }
+        } restore;
+
+        if (!assetsRoot.empty() && !FileSystem::HasMountedPackage()) {
+            FileSystem::SetAssetDirectory(assetsRoot);
+            restore.Changed = true;
+        }
+
+        struct CandidateDoc {
+            std::filesystem::path ReadPath;
+            std::string VirtualName;
+            bool IsScene = false;
+        };
+        std::vector<CandidateDoc> docs;
+
+        auto lowerExt = [](const std::filesystem::path& p) {
+            std::string ext = PathToUtf8(p.extension());
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return ext;
+        };
+
+        if (const auto* pkg = FileSystem::GetMountedPackage()) {
+            for (const auto& [name, entry] : pkg->GetEntries()) {
+                (void)entry;
+                const auto p = PathFromUtf8(name);
+                const std::string ext = lowerExt(p);
+                if (ext == ".axleasset" || ext == ".axlescene") {
+                    docs.push_back({ p, name, ext == ".axlescene" });
+                }
+            }
+        } else if (!assetsRoot.empty() && std::filesystem::is_directory(assetsRoot)) {
+            std::error_code ec;
+            for (std::filesystem::recursive_directory_iterator it(assetsRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
+                 it != end && !ec; it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                const std::string ext = lowerExt(it->path());
+                if (ext == ".axleasset" || ext == ".axlescene") {
+                    std::error_code relEc;
+                    const auto rel = std::filesystem::relative(it->path(), assetsRoot, relEc);
+                    docs.push_back({ it->path(), PathToUtf8(relEc ? it->path() : rel), ext == ".axlescene" });
+                }
+            }
+        }
+
+        auto checkCanvasAssetRef = [&](const std::string& ownerLabel, const UIDependency& dep) -> bool {
+            if (dep.Kind == UIDependencyKind::RuntimeTarget || dep.AssetRef.empty()) {
+                return true;
+            }
+            const auto rel = PathFromUtf8(dep.AssetRef);
+            const auto resolved = FileSystem::ResolveAssetPath(rel);
+            const bool exists = FileSystem::Exists(resolved) || FileSystem::Exists(rel);
+            if (exists) {
+                return true;
+            }
+            const std::string kindLabel = (dep.Kind == UIDependencyKind::Font) ? "Font"
+                : (dep.Kind == UIDependencyKind::Image ? "Image" : "CanvasTemplate");
+            const std::string msg = ownerLabel + ": missing " + (dep.Required ? "required " : "optional ") +
+                kindLabel + " dependency '" + dep.AssetRef + "' (node UID " + std::to_string(dep.OwnerNodeUID) + ")";
+            if (outDiagnostics) {
+                UIValidationDiagnostic d;
+                d.Message = msg;
+                d.NodeUID = dep.OwnerNodeUID;
+                d.IsWarning = !dep.Required;
+                outDiagnostics->push_back(std::move(d));
+            }
+            if (dep.Required) {
+                outError = msg;
+                return false;
+            }
+            AXLE_CORE_WARN("SceneUISystem: {0}", msg);
+            return true;
+        };
+
+        for (const auto& doc : docs) {
+            const std::string text = FileSystem::ReadTextFile(doc.ReadPath);
+            if (doc.IsScene) {
+                SceneData sceneData;
+                if (!SceneDataDocument::Deserialize(text, sceneData)) continue;
+                for (auto ent : sceneData.GetRegistry().view<PassiveExtensionComponent>()) {
+                    for (const auto& sec : sceneData.GetRegistry().get<PassiveExtensionComponent>(ent).Sections) {
+                        if (sec.SectionName != "UICanvasComponent") continue;
+                        for (const auto& line : sec.Lines) {
+                            const size_t first = line.find_first_not_of(" \t\r\n");
+                            if (first == std::string::npos || line.compare(first, 10, "AssetPath:") != 0) continue;
+                            const size_t valStart = line.find_first_not_of(" \t", first + 10);
+                            if (valStart == std::string::npos) continue;
+                            const size_t valEnd = line.find_last_not_of(" \t\r\n");
+                            const std::string canvasRef = line.substr(valStart, valEnd - valStart + 1);
+                            if (canvasRef.empty()) continue;
+                            const auto rel = PathFromUtf8(canvasRef);
+                            const auto resolved = FileSystem::ResolveAssetPath(rel);
+                            if (!FileSystem::Exists(resolved) && !FileSystem::Exists(rel)) {
+                                outError = doc.VirtualName + ": UICanvasComponent references missing Canvas asset '" + canvasRef + "'";
+                                return false;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if (AssetDSL::PeekAssetKind(text) != AssetKind::Canvas) {
+                continue;
+            }
+
+            UIDocumentDef def;
+            UIValidationDiagnostic diag;
+            if (!UIParser::ParseDefinition(text, def, &diag)) {
+                outError = doc.VirtualName + ": " + diag.Format();
+                if (outDiagnostics) outDiagnostics->push_back(diag);
+                return false;
+            }
+            for (const auto& dep : def.EnumerateDependencies()) {
+                if (!checkCanvasAssetRef(doc.VirtualName, dep)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     std::vector<SceneUISystem::CanvasEntry> SceneUISystem::CollectSortedCanvases(

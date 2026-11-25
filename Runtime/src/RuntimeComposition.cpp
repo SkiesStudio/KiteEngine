@@ -8,6 +8,7 @@
 #include <Axle/Package.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/AssemblySerializer.hpp>
+#include <Axle/SceneUISystem.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <algorithm>
 #include <sstream>
@@ -41,6 +42,10 @@ void ValidateCompiledRuntimeContent(const std::filesystem::path& assets) {
                     if (!name.empty() && !ScriptRegistry::Has(name)) throw std::runtime_error("Required project script is absent from the compiled player: " + name);
                 }
             }
+    }
+    std::string uiErr;
+    if (!SceneUISystem::ValidateProjectCanvasAssets(assets, uiErr)) {
+        throw std::runtime_error(uiErr);
     }
 }
 RuntimeComposition::RuntimeComposition() {

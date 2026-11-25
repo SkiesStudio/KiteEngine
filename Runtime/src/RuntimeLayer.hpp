@@ -40,6 +40,14 @@ namespace Axle {
         const std::shared_ptr<Scene>& GetScene() const { return m_Scene; }
         void VerifySimulationContract();
 
+        void SetVerifyUISequence(bool enabled) { m_VerifyUISequence = enabled; }
+        bool WasUISequenceVerified() const { return m_UISequenceVerified; }
+        void SetCaptureFramePath(std::filesystem::path outputPath, uint32_t targetFrame) {
+            m_CaptureFramePath = std::move(outputPath);
+            m_CaptureTargetFrame = targetFrame;
+        }
+        bool WasCaptureCompleted() const { return m_CaptureCompleted; }
+
     private:
         void LoadProjectAndStartScene();
         void RenderUI();
@@ -66,6 +74,15 @@ namespace Axle {
         bool m_F11KeyWasPressed = false;
         u32 m_WindowWidth = 1280;
         u32 m_WindowHeight = 720;
+        uint32_t m_RenderFrameCount = 0;
+        bool m_VerifyUISequence = false;
+        bool m_UISequenceVerified = false;
+        size_t m_PointerActionsTriggered = 0;
+        size_t m_KeyboardActionsTriggered = 0;
+        std::filesystem::path m_CaptureFramePath;
+        uint32_t m_CaptureTargetFrame = 0;
+        bool m_CaptureRequested = false;
+        bool m_CaptureCompleted = false;
     };
 
 }

@@ -64,6 +64,13 @@ namespace Axle {
             std::vector<UIValidationDiagnostic>* outDiagnostics = nullptr
         );
 
+        /// @brief Validates all Canvas (.axleasset) files under a loose asset tree or mounted .axlepak.
+        static bool ValidateProjectCanvasAssets(
+            const std::filesystem::path& assetsRoot,
+            std::string& outError,
+            std::vector<UIValidationDiagnostic>* outDiagnostics = nullptr
+        );
+
         /// @brief Collects visible UI canvases sorted stably back-to-front by SortOrder then Entity UUID.
         static std::vector<CanvasEntry> CollectSortedCanvases(
             Scene& scene,

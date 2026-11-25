@@ -5,6 +5,10 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/Layer.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
+#include <Axle/SceneUISystem.hpp>
+#include <Axle/ScriptCompiler.hpp>
+#include <Axle/ScriptHotReloadManager.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
@@ -302,6 +306,86 @@ public:
                 AXLE_INFO("VISUAL_CAPTURE_VIEWPORT path={0} {1}", outPath.string(), stats);
                 continue;
             }
+            if (cmd.Op == "designer_capture_preview") {
+                const auto outPath = ResolveOutput(cmd.Args);
+                auto* tex = m_Editor->GetCanvasDesignerPanel().GetRHIPreviewTexture();
+                if (!tex || !tex->IsValid())
+                    throw std::runtime_error("VisualCapture: missing CanvasDesigner RHI preview texture");
+                uint32_t w = 0, h = 0; std::vector<uint8_t> rgba8; std::string stats;
+                if (!CaptureTextureRGBA8(tex, w, h, rgba8, stats))
+                    throw std::runtime_error("VisualCapture: CaptureTextureRGBA8 failed for designer preview " + outPath.string());
+                if (!WritePngRGBA8(outPath, w, h, rgba8))
+                    throw std::runtime_error("VisualCapture: failed writing Designer preview PNG to " + outPath.string());
+                AXLE_INFO("VISUAL_CAPTURE_DESIGNER_PREVIEW path={0} {1}", outPath.string(), stats);
+                continue;
+            }
+            if (cmd.Op == "ui_click_node") {
+                const auto& scene = m_Editor->GetActiveScene();
+                auto* vp = m_Editor->GetRHIViewport();
+                if (!scene || !vp || !vp->IsValid())
+                    throw std::runtime_error("VisualCapture: ui_click_node requires active scene & RHI viewport");
+                const glm::vec2 vpSize(static_cast<float>(vp->GetWidth()), static_cast<float>(vp->GetHeight()));
+                auto canvases = SceneUISystem::CollectSortedCanvases(*scene, vpSize, { 0.0f, 0.0f }, 1.0f, true, false);
+                glm::vec2 clickVpPos{ -1.0f, -1.0f };
+                bool foundNode = false;
+                for (auto& entry : canvases) {
+                    if (!entry.Comp || !entry.Comp->Instance) continue;
+                    entry.Comp->Instance->UpdateLayout(entry.Mapping);
+                    if (const auto* node = entry.Comp->Instance->FindNodeByID(cmd.Args)) {
+                        const glm::vec2 logicalCenter{
+                            node->ComputedRect.X + node->ComputedRect.Width * 0.5f,
+                            node->ComputedRect.Y + node->ComputedRect.Height * 0.5f
+                        };
+                        clickVpPos = entry.Mapping.LogicalToViewport(logicalCenter);
+                        foundNode = true;
+                        break;
+                    }
+                }
+                if (!foundNode)
+                    throw std::runtime_error("VisualCapture: ui_click_node could not find node ID: " + cmd.Args);
+                std::vector<PendingSceneUIAction> queue;
+                SceneUIPointerState pressState;
+                pressState.ViewportPos = clickVpPos;
+                pressState.PointerInsideViewport = true;
+                pressState.MouseDown = true;
+                pressState.MouseJustPressed = true;
+                SceneUISystem::ProcessInputAndQueueActions(*scene, pressState, vpSize, 1.0f, queue, true, false);
+                SceneUIPointerState releaseState;
+                releaseState.ViewportPos = clickVpPos;
+                releaseState.PointerInsideViewport = true;
+                releaseState.MouseDown = false;
+                releaseState.MouseJustReleased = true;
+                const auto res = SceneUISystem::ProcessInputAndQueueActions(*scene, releaseState, vpSize, 1.0f, queue, true, false);
+                const size_t drained = SceneUISystem::DrainUIActions(*scene, queue);
+                AXLE_INFO("VISUAL_CAPTURE_UI_CLICK node={0} consumed={1} drained={2}", cmd.Args, res.ConsumedPointer, drained);
+                if (!res.ConsumedPointer || drained == 0)
+                    throw std::runtime_error("VisualCapture: ui_click_node did not trigger action on " + cmd.Args);
+                m_WaitFrames = 2;
+                return;
+            }
+            if (cmd.Op == "ui_nav") {
+                const auto& scene = m_Editor->GetActiveScene();
+                auto* vp = m_Editor->GetRHIViewport();
+                if (!scene || !vp || !vp->IsValid())
+                    throw std::runtime_error("VisualCapture: ui_nav requires active scene & RHI viewport");
+                const glm::vec2 vpSize(static_cast<float>(vp->GetWidth()), static_cast<float>(vp->GetHeight()));
+                std::vector<PendingSceneUIAction> queue;
+                SceneUIPointerState navState;
+                navState.PointerInsideViewport = true;
+                if (cmd.Args == "Up") navState.NavUp = true;
+                else if (cmd.Args == "Down") navState.NavDown = true;
+                else if (cmd.Args == "Left") navState.NavLeft = true;
+                else if (cmd.Args == "Right") navState.NavRight = true;
+                else if (cmd.Args == "Activate") navState.NavActivate = true;
+                else throw std::runtime_error("VisualCapture: unknown ui_nav arg: " + cmd.Args);
+                const auto res = SceneUISystem::ProcessInputAndQueueActions(*scene, navState, vpSize, 1.0f, queue, true, false);
+                const size_t drained = SceneUISystem::DrainUIActions(*scene, queue);
+                AXLE_INFO("VISUAL_CAPTURE_UI_NAV dir={0} handled={1} drained={2}", cmd.Args, res.HandledKeyboardNav, drained);
+                if (!res.HandledKeyboardNav)
+                    throw std::runtime_error("VisualCapture: ui_nav did not handle " + cmd.Args);
+                m_WaitFrames = 2;
+                return;
+            }
             if (cmd.Op == "assert_no_errors") {
                 size_t infos = 0, warns = 0, errs = 0;
                 m_Editor->GetConsoleCounts(infos, warns, errs);
@@ -336,10 +420,13 @@ private:
     std::filesystem::path m_CapturePath;
     std::shared_ptr<CaptureStatus> m_CaptureStatus;
     unsigned m_CaptureFramesRemaining = 0;
+    bool m_WaitingScriptCompile = false;
     bool& m_Completed;
 
     static bool IsRenderPhaseCommand(const std::string& op) {
-        return op == "wait" || op == "capture_editor" || op == "capture_viewport" || op == "assert_no_errors" || op == "quit";
+        return op == "wait" || op == "capture_editor" || op == "capture_viewport" ||
+               op == "designer_capture_preview" || op == "ui_click_node" || op == "ui_nav" ||
+               op == "assert_no_errors" || op == "quit";
     }
 
     void LoadPlan() {
@@ -362,7 +449,17 @@ private:
     }
 
     void ProcessImmediateCommands() {
-        if (m_Completed || m_WaitFrames > 0 || m_CaptureStatus) return;
+        if (m_Completed) return;
+        if (m_WaitingScriptCompile) {
+            if (ScriptCompiler::Get().IsCompiling()) return;
+            m_WaitingScriptCompile = false;
+            if (auto active = m_Editor->GetActiveScene()) {
+                ScriptHotReloadManager::Get().Reload(active, false);
+            }
+            m_WaitFrames = 2;
+            return;
+        }
+        if (m_WaitFrames > 0 || m_CaptureStatus) return;
         while (m_Cursor < m_Commands.size()) {
             const auto& cmd = m_Commands[m_Cursor];
             if (IsRenderPhaseCommand(cmd.Op)) break;
@@ -528,6 +625,39 @@ private:
                 m_Editor->RequestInspectorScroll(std::stof(cmd.Args));
             } else if (cmd.Op == "telemetry") {
                 m_Editor->SetTelemetryVisible(cmd.Args == "1" || cmd.Args == "true");
+            } else if (cmd.Op == "compile_scripts") {
+                m_Editor->TriggerScriptCompilationAndReload();
+                if (ScriptCompiler::Get().IsCompiling()) {
+                    m_WaitingScriptCompile = true;
+                } else {
+                    m_WaitFrames = 2;
+                }
+                return;
+            } else if (cmd.Op == "open_canvas_designer") {
+                auto p = PathFromUtf8(cmd.Args);
+                if (!p.is_absolute()) {
+                    const auto relAsset = FileSystem::ResolveAssetPath(p);
+                    if (std::filesystem::exists(relAsset)) p = relAsset;
+                    else p = m_PlanPath.parent_path() / p;
+                }
+                m_Editor->OpenUICanvasDesigner(p);
+                m_Editor->GetCanvasDesignerPanel().SetOpen(true);
+                m_Editor->RequestFocusWindow("UI Canvas Designer Studio - " + p.filename().string() + "###UICanvasDesignerStudio");
+                AXLE_INFO("VISUAL_CAPTURE_OPEN_DESIGNER path={0} isOpen={1}", PathToUtf8(p), m_Editor->GetCanvasDesignerPanel().IsOpen());
+                m_WaitFrames = 2;
+                return;
+            } else if (cmd.Op == "designer_preset") {
+                m_Editor->GetCanvasDesignerPanel().SetResolutionPreset(std::stoi(cmd.Args));
+                m_WaitFrames = 2;
+                return;
+            } else if (cmd.Op == "designer_dpi") {
+                m_Editor->GetCanvasDesignerPanel().SetDPIScalePreset(std::stof(cmd.Args));
+                m_WaitFrames = 2;
+                return;
+            } else if (cmd.Op == "designer_trigger") {
+                m_Editor->GetCanvasDesignerPanel().TriggerPreviewActionForTesting(cmd.Args);
+                m_WaitFrames = 1;
+                return;
             } else {
                 throw std::runtime_error("VisualCapture: unknown command: " + cmd.Op);
             }

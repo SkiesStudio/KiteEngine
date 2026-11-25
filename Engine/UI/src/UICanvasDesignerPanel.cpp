@@ -411,6 +411,10 @@ namespace Axle {
         m_PreviewDPIScale = (std::isfinite(dpiScale) && dpiScale > 0.0f) ? std::clamp(dpiScale, 0.5f, 4.0f) : 1.0f;
     }
 
+    RHI::RHITexture* UICanvasDesignerPanel::GetRHIPreviewTexture() const {
+        return m_RHIPreview ? m_RHIPreview->GetColorTexture() : nullptr;
+    }
+
     std::vector<std::string> UICanvasDesignerPanel::DiscoverAssetFiles(std::span<const std::string_view> extensions) {
         std::vector<std::string> results;
         const auto& assetRoot = FileSystem::GetAssetDirectory();

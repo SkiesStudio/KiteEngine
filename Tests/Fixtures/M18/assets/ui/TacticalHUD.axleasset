@@ -1,0 +1,265 @@
+# AxleFileIdentity: 1 8181818181818181
+Canvas {
+    id: "hud_root"
+    referenceResolution: [1920, 1080]
+    scaleMode: "ScaleWithScreenSize"
+    matchWidthOrHeight: 0.5
+
+    Panel {
+        id: "top_hud_bar"
+        anchorMin: [0.0, 0.0]
+        anchorMax: [1.0, 0.0]
+        pivot: [0.0, 0.0]
+        anchoredPosition: [24, 20]
+        sizeDelta: [-48, 84]
+        backgroundColor: "#0D1524E6"
+        borderColor: "#14D9C4CC"
+        borderWidth: 2
+        cornerRadius: 10
+        padding: [16, 12, 16, 12]
+
+        Row {
+            id: "top_row"
+            anchorMin: [0.0, 0.0]
+            anchorMax: [1.0, 1.0]
+            pivot: [0.0, 0.0]
+            anchoredPosition: [0, 0]
+            sizeDelta: [0, 0]
+            spacing: 18
+
+            Image {
+                id: "hud_badge"
+                anchorMin: [0.0, 0.5]
+                anchorMax: [0.0, 0.5]
+                pivot: [0.0, 0.5]
+                anchoredPosition: [0, 0]
+                sizeDelta: [52, 52]
+                texture: "textures/HudBadge.png"
+                tintColor: "#FFFFFFFF"
+            }
+
+            Column {
+                id: "title_stack"
+                anchorMin: [0.0, 0.0]
+                anchorMax: [0.0, 1.0]
+                pivot: [0.0, 0.0]
+                anchoredPosition: [0, 0]
+                sizeDelta: [980, 0]
+                spacing: 4
+
+                Text {
+                    id: "sector_title"
+                    text: "SECTOR Ω — TÍN HIỆU {Hud.Status ?? STANDBY}"
+                    font: "fonts/HudRoboto.ttf"
+                    fontSize: 26
+                    color: "#EBF5FFFF"
+                    autoSize: true
+                }
+
+                Text {
+                    id: "metrics_readout"
+                    text: "SHIELD {Hud.ShieldPct ?? 65}% | THRUST {Hud.ThrustPct ?? 42}%"
+                    font: "fonts/HudRoboto.ttf"
+                    fontSize: 18
+                    color: "#7CE8D8FF"
+                    autoSize: true
+                }
+            }
+        }
+    }
+
+    Image {
+        id: "minimap_feed"
+        anchorMin: [1.0, 0.0]
+        anchorMax: [1.0, 0.0]
+        pivot: [1.0, 0.0]
+        anchoredPosition: [-24, 122]
+        sizeDelta: [150, 150]
+        texture: "rt://minimap"
+        tintColor: "#1E293B88"
+        optional: true
+    }
+
+    ScrollView {
+        id: "event_feed"
+        anchorMin: [0.0, 0.0]
+        anchorMax: [0.0, 0.0]
+        pivot: [0.0, 0.0]
+        anchoredPosition: [24, 122]
+        sizeDelta: [420, 170]
+        clipChildren: true
+        verticalScroll: true
+        horizontalScroll: false
+        showScrollbar: true
+        backgroundColor: "#0B1120D4"
+        borderColor: "#334155FF"
+        borderWidth: 1.5
+        cornerRadius: 8
+        padding: [12, 10, 12, 10]
+
+        Column {
+            id: "feed_rows"
+            anchorMin: [0.0, 0.0]
+            anchorMax: [1.0, 0.0]
+            pivot: [0.0, 0.0]
+            anchoredPosition: [0, 0]
+            sizeDelta: [0, 260]
+            spacing: 8
+
+            Text {
+                id: "feed_row_1"
+                text: "[SYS] Navigation beacon synced"
+                font: "fonts/HudRoboto.ttf"
+                fontSize: 16
+                color: "#CBD5E1FF"
+                autoSize: true
+            }
+
+            Text {
+                id: "feed_row_2"
+                text: "[PWR] Thruster core nominal"
+                font: "fonts/HudRoboto.ttf"
+                fontSize: 16
+                color: "#94A3B8FF"
+                autoSize: true
+            }
+
+            Text {
+                id: "feed_row_3"
+                text: "[SHD] Harmonics balanced — standby"
+                font: "fonts/HudRoboto.ttf"
+                fontSize: 16
+                color: "#94A3B8FF"
+                autoSize: true
+            }
+
+            Text {
+                id: "feed_row_4"
+                text: "[LOG] Additional clipped row"
+                font: "fonts/HudRoboto.ttf"
+                fontSize: 16
+                color: "#64748BFF"
+                autoSize: true
+            }
+        }
+    }
+
+    Column {
+        id: "command_col"
+        anchorMin: [0.0, 1.0]
+        anchorMax: [0.0, 1.0]
+        pivot: [0.0, 1.0]
+        anchoredPosition: [24, -24]
+        sizeDelta: [300, 130]
+        spacing: 12
+
+        Button {
+            id: "btn_boost"
+            anchorMin: [0.0, 0.0]
+            anchorMax: [0.0, 0.0]
+            pivot: [0.0, 0.0]
+            anchoredPosition: [0, 0]
+            sizeDelta: [290, 56]
+            normalColor: "#0F766EE6"
+            hoverColor: "#14B8A6FF"
+            pressedColor: "#0D9488FF"
+            disabledColor: "#1E293BA6"
+            borderColor: "#2DD4BFFF"
+            borderWidth: 2
+            cornerRadius: 8
+            onClick: "Hud.TriggerBoost"
+            navDown: "btn_reset"
+
+            Text {
+                id: "btn_boost_lbl"
+                anchorMin: [0.0, 0.0]
+                anchorMax: [0.0, 0.0]
+                pivot: [0.0, 0.0]
+                anchoredPosition: [18, 14]
+                sizeDelta: [0, 0]
+                text: "BOOST [{Hud.BoostCount ?? 0}]"
+                font: "fonts/HudRoboto.ttf"
+                fontSize: 22
+                color: "#F8FAFCFF"
+                autoSize: true
+            }
+        }
+
+        Button {
+            id: "btn_reset"
+            anchorMin: [0.0, 0.0]
+            anchorMax: [0.0, 0.0]
+            pivot: [0.0, 0.0]
+            anchoredPosition: [0, 0]
+            sizeDelta: [290, 52]
+            normalColor: "#334155E6"
+            hoverColor: "#475569FF"
+            pressedColor: "#1E293BFF"
+            disabledColor: "#1E293BA6"
+            borderColor: "#94A3B8CC"
+            borderWidth: 1.5
+            cornerRadius: 8
+            onClick: "Hud.ResetBoost"
+            navUp: "btn_boost"
+
+            Text {
+                id: "btn_reset_lbl"
+                anchorMin: [0.0, 0.0]
+                anchorMax: [0.0, 0.0]
+                pivot: [0.0, 0.0]
+                anchoredPosition: [18, 13]
+                sizeDelta: [0, 0]
+                text: "RESET TELEMETRY"
+                font: "fonts/HudRoboto.ttf"
+                fontSize: 20
+                color: "#E2E8F0FF"
+                autoSize: true
+            }
+        }
+    }
+
+    Panel {
+        id: "gauge_card"
+        anchorMin: [1.0, 1.0]
+        anchorMax: [1.0, 1.0]
+        pivot: [1.0, 1.0]
+        anchoredPosition: [-24, -24]
+        sizeDelta: [360, 260]
+        backgroundColor: "#101826E0"
+        borderColor: "#38BDF899"
+        borderWidth: 1.5
+        cornerRadius: 12
+
+        RadialGauge {
+            id: "rpm_gauge"
+            anchorMin: [0.5, 0.0]
+            anchorMax: [0.5, 0.0]
+            pivot: [0.5, 0.0]
+            anchoredPosition: [0, 18]
+            sizeDelta: [176, 176]
+            value: "{Hud.Thrust ?? 0.42}"
+            startAngle: -225
+            endAngle: 45
+            thickness: 18
+            color: "#00F5D4FF"
+            trackColor: "#1E293B99"
+            showTicks: true
+            tickCount: 16
+            thresholdValue: 0.85
+            thresholdColor: "#FF3B30FF"
+        }
+
+        ProgressBar {
+            id: "shield_bar"
+            anchorMin: [0.0, 1.0]
+            anchorMax: [1.0, 1.0]
+            pivot: [0.5, 1.0]
+            anchoredPosition: [0, -18]
+            sizeDelta: [-36, 26]
+            value: "{Hud.Shield ?? 0.65}"
+            fillColor: "#14D990FF"
+            backgroundColor: "#1E293BE6"
+            cornerRadius: 6
+        }
+    }
+}

@@ -85,6 +85,7 @@ namespace Axle {
         void SetInteractivePreviewMode(bool interactive) noexcept { m_InteractiveMode = interactive; }
         bool IsInteractivePreviewMode() const noexcept { return m_InteractiveMode; }
         const UICanvasMapping& GetLastPreviewMapping() const noexcept { return m_LastPreviewMapping; }
+        RHI::RHITexture* GetRHIPreviewTexture() const;
 
         static std::vector<std::string> DiscoverAssetFiles(std::span<const std::string_view> extensions);
         static bool InputTextMultilineString(const char* label, std::string& text, float width = -1.0f, float height = -1.0f);

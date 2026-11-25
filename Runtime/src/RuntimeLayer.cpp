@@ -14,8 +14,91 @@
 #include <stdexcept>
 #include <Axle/RenderCommand.hpp>
 #include <Axle/AudioEngine.hpp>
+#include <Axle/ApplicationUI.hpp>
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <cstring>
+#include <fstream>
+
+namespace {
+    uint32_t RuntimeCrc32(const uint8_t* data, size_t size) {
+        uint32_t crc = 0xFFFFFFFFu;
+        for (size_t i = 0; i < size; ++i) {
+            crc ^= data[i];
+            for (int b = 0; b < 8; ++b)
+                crc = (crc & 1u) ? ((crc >> 1u) ^ 0xEDB88320u) : (crc >> 1u);
+        }
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    uint32_t RuntimeAdler32(const uint8_t* data, size_t size) {
+        uint32_t s1 = 1u, s2 = 0u;
+        for (size_t i = 0; i < size; ++i) {
+            s1 = (s1 + data[i]) % 65521u;
+            s2 = (s2 + s1) % 65521u;
+        }
+        return (s2 << 16u) | s1;
+    }
+
+    void RuntimeAppendBE32(std::vector<uint8_t>& out, uint32_t v) {
+        out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    }
+
+    void RuntimeAppendPngChunk(std::vector<uint8_t>& out, const char tag[4], const uint8_t* payload, size_t size) {
+        RuntimeAppendBE32(out, static_cast<uint32_t>(size));
+        const size_t typeOffset = out.size();
+        out.insert(out.end(), tag, tag + 4);
+        if (size) out.insert(out.end(), payload, payload + size);
+        const uint32_t crc = RuntimeCrc32(out.data() + typeOffset, 4 + size);
+        RuntimeAppendBE32(out, crc);
+    }
+
+    bool WriteRuntimePngRGBA8(const std::filesystem::path& path, uint32_t width, uint32_t height, const std::vector<uint8_t>& rgba8) {
+        if (!width || !height || rgba8.size() < size_t(width) * height * 4u) return false;
+        std::error_code ec;
+        if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
+        const size_t stride = size_t(width) * 4u;
+        const size_t rawSize = size_t(height) * (1u + stride);
+        std::vector<uint8_t> raw(rawSize);
+        for (uint32_t y = 0; y < height; ++y) {
+            uint8_t* dst = raw.data() + size_t(y) * (1u + stride);
+            dst[0] = 0;
+            std::memcpy(dst + 1, rgba8.data() + size_t(y) * stride, stride);
+        }
+        std::vector<uint8_t> zlib;
+        zlib.reserve(rawSize + (rawSize / 65535u + 1u) * 5u + 6u);
+        zlib.push_back(0x78u); zlib.push_back(0x01u);
+        size_t offset = 0;
+        while (offset < rawSize) {
+            const size_t block = (std::min<size_t>)(65535u, rawSize - offset);
+            const bool last = (offset + block == rawSize);
+            zlib.push_back(last ? 0x01u : 0x00u);
+            zlib.push_back(static_cast<uint8_t>(block & 0xFFu));
+            zlib.push_back(static_cast<uint8_t>((block >> 8u) & 0xFFu));
+            const uint16_t nlen = static_cast<uint16_t>(~static_cast<uint16_t>(block));
+            zlib.push_back(static_cast<uint8_t>(nlen & 0xFFu));
+            zlib.push_back(static_cast<uint8_t>((nlen >> 8u) & 0xFFu));
+            zlib.insert(zlib.end(), raw.data() + offset, raw.data() + offset + block);
+            offset += block;
+        }
+        RuntimeAppendBE32(zlib, RuntimeAdler32(raw.data(), raw.size()));
+        std::vector<uint8_t> png{ 137u, 80u, 78u, 71u, 13u, 10u, 26u, 10u };
+        std::vector<uint8_t> ihdr;
+        RuntimeAppendBE32(ihdr, width); RuntimeAppendBE32(ihdr, height);
+        ihdr.push_back(8u); ihdr.push_back(6u); ihdr.push_back(0u); ihdr.push_back(0u); ihdr.push_back(0u);
+        RuntimeAppendPngChunk(png, "IHDR", ihdr.data(), ihdr.size());
+        RuntimeAppendPngChunk(png, "IDAT", zlib.data(), zlib.size());
+        RuntimeAppendPngChunk(png, "IEND", nullptr, 0);
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        if (!file) return false;
+        file.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+        file.close();
+        return file.good();
+    }
+} // namespace
 
 namespace Axle {
 
@@ -261,6 +344,7 @@ namespace Axle {
 
     void RuntimeLayer::RenderUI() {
         if (!m_Scene) return;
+        ++m_RenderFrameCount;
 
         const glm::vec2 viewportSize(static_cast<float>(m_WindowWidth), static_cast<float>(m_WindowHeight));
         if (viewportSize.x <= 0.0f || viewportSize.y <= 0.0f) return;
@@ -296,16 +380,92 @@ namespace Axle {
         m_PrevNavRight = rightNow;
         m_PrevNavActivate = activateNow;
 
+        if (m_VerifyUISequence && m_RenderFrameCount == 2) {
+            auto canvases = SceneUISystem::CollectSortedCanvases(*m_Scene, viewportSize, { 0.0f, 0.0f }, 1.0f, true, false);
+            for (auto& entry : canvases) {
+                if (!entry.Comp || !entry.Comp->Instance) continue;
+                entry.Comp->Instance->UpdateLayout(entry.Mapping);
+                const UINodeInstance* targetBtn = entry.Comp->Instance->FindNodeByID("btn_boost");
+                if (!targetBtn) targetBtn = entry.Comp->Instance->FindNodeByID("btn_action");
+                if (targetBtn) {
+                    const glm::vec2 logicalCenter{
+                        targetBtn->ComputedRect.X + targetBtn->ComputedRect.Width * 0.5f,
+                        targetBtn->ComputedRect.Y + targetBtn->ComputedRect.Height * 0.5f
+                    };
+                    const glm::vec2 vpPos = entry.Mapping.LogicalToViewport(logicalCenter);
+                    SceneUIPointerState pressState;
+                    pressState.ViewportPos = vpPos;
+                    pressState.PointerInsideViewport = true;
+                    pressState.MouseDown = true;
+                    pressState.MouseJustPressed = true;
+                    SceneUISystem::ProcessInputAndQueueActions(*m_Scene, pressState, viewportSize, 1.0f, m_PendingUIActions, true, false);
+                    SceneUIPointerState relState;
+                    relState.ViewportPos = vpPos;
+                    relState.PointerInsideViewport = true;
+                    relState.MouseDown = false;
+                    relState.MouseJustReleased = true;
+                    SceneUISystem::ProcessInputAndQueueActions(*m_Scene, relState, viewportSize, 1.0f, m_PendingUIActions, true, false);
+                    m_PointerActionsTriggered = SceneUISystem::DrainUIActions(*m_Scene, m_PendingUIActions);
+                    break;
+                }
+            }
+        } else if (m_VerifyUISequence && m_RenderFrameCount == 3) {
+            SceneUIPointerState navDown;
+            navDown.PointerInsideViewport = true;
+            navDown.NavDown = true;
+            SceneUISystem::ProcessInputAndQueueActions(*m_Scene, navDown, viewportSize, 1.0f, m_PendingUIActions, true, false);
+            SceneUIPointerState navAct;
+            navAct.PointerInsideViewport = true;
+            navAct.NavActivate = true;
+            SceneUISystem::ProcessInputAndQueueActions(*m_Scene, navAct, viewportSize, 1.0f, m_PendingUIActions, true, false);
+            m_KeyboardActionsTriggered = SceneUISystem::DrainUIActions(*m_Scene, m_PendingUIActions);
+            m_UISequenceVerified = (m_PointerActionsTriggered > 0 && m_KeyboardActionsTriggered > 0);
+            if (m_UISequenceVerified) {
+                AXLE_INFO("[RUNTIME_UI_VERIFY] PASS pointer_actions={0} keyboard_actions={1}",
+                          m_PointerActionsTriggered, m_KeyboardActionsTriggered);
+            }
+        }
+
         const auto uiResult = SceneUISystem::ProcessInputAndQueueActions(
             *m_Scene, uiInput, viewportSize, 1.0f, m_PendingUIActions, true, false);
         Input::SetGameplayInputBlocked(uiResult.ConsumedPointer || uiResult.HandledKeyboardNav);
         SceneUISystem::DrainUIActions(*m_Scene, m_PendingUIActions);
 
-        if (!SceneUISystem::EvaluateAndRender(*m_Scene, m_Canvas, viewportSize, 1.0f, true, false)) {
-            return;
-        }
+        const bool hasUI = SceneUISystem::EvaluateAndRender(*m_Scene, m_Canvas, viewportSize, 1.0f, true, false);
         auto* target = RHI::RHIDevice::Get().IsNativeReady() ? RenderService::Get().GetDefaultMainColorTarget() : nullptr;
-        if (!m_Canvas.Submit(target)) throw std::runtime_error("Runtime Canvas submission failed");
+        if (hasUI) {
+            if (!m_Canvas.Submit(target)) throw std::runtime_error("Runtime Canvas submission failed");
+        }
+
+        if (!m_CaptureFramePath.empty() && !m_CaptureCompleted && !m_CaptureRequested &&
+            (m_CaptureTargetFrame == 0 || m_RenderFrameCount >= m_CaptureTargetFrame)) {
+            if (auto* rc = Application::Get().GetRenderContext()) {
+                m_CaptureRequested = true;
+                rc->RequestNextFrameCapture([this](uint32_t w, uint32_t h, const std::vector<uint8_t>& rgba8) {
+                    m_CaptureCompleted = WriteRuntimePngRGBA8(m_CaptureFramePath, w, h, rgba8);
+                    AXLE_INFO("RUNTIME_FRAME_CAPTURED path={0} size={1}x{2} ok={3}",
+                              PathToUtf8(m_CaptureFramePath), w, h, m_CaptureCompleted);
+                });
+            } else if (m_WindowWidth > 0 && m_WindowHeight > 0) {
+                m_CaptureRequested = true;
+                using GlReadPixelsFn = void (APIENTRY *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*);
+                auto* readPixels = reinterpret_cast<GlReadPixelsFn>(glfwGetProcAddress("glReadPixels"));
+                if (readPixels) {
+                    std::vector<uint8_t> raw(size_t(m_WindowWidth) * m_WindowHeight * 4u);
+                    readPixels(0, 0, static_cast<GLsizei>(m_WindowWidth), static_cast<GLsizei>(m_WindowHeight),
+                               GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+                    std::vector<uint8_t> flipped(raw.size());
+                    const size_t stride = size_t(m_WindowWidth) * 4u;
+                    for (uint32_t y = 0; y < m_WindowHeight; ++y) {
+                        std::memcpy(flipped.data() + size_t(y) * stride,
+                                    raw.data() + size_t(m_WindowHeight - 1u - y) * stride, stride);
+                    }
+                    m_CaptureCompleted = WriteRuntimePngRGBA8(m_CaptureFramePath, m_WindowWidth, m_WindowHeight, flipped);
+                }
+                AXLE_INFO("RUNTIME_FRAME_CAPTURED_GL path={0} size={1}x{2} ok={3}",
+                          PathToUtf8(m_CaptureFramePath), m_WindowWidth, m_WindowHeight, m_CaptureCompleted);
+            }
+        }
     }
 
     void RuntimeLayer::OnWindowResize(u32 width, u32 height) {

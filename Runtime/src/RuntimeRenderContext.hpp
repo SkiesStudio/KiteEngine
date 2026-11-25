@@ -7,6 +7,7 @@ namespace Axle {
     public:
         explicit RuntimeRenderContext(const Window& window);
         bool Present(const Window& window) override;
+        void RequestNextFrameCapture(FrameCaptureCallback callback) override { m_Presenter.RequestNextFrameCapture(std::move(callback)); }
         void Shutdown() override;
         uint64_t GetPresentCount() const { return m_Presenter.GetPresentCount(); }
     private:
