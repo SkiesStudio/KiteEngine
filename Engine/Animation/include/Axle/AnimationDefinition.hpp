@@ -2,6 +2,7 @@
 
 #include <Axle/Skeleton.hpp>
 #include <Axle/AnimationClip.hpp>
+#include <Axle/SkeletalMesh.hpp>
 #include <glm/glm.hpp>
 #include <string>
 #include <string_view>
@@ -14,7 +15,6 @@
 
 namespace Axle {
 
-    using AnimationId = std::string;
     AnimationId GenerateAnimationId();
 
     enum class AnimatorParameterType : uint32_t {
@@ -94,17 +94,6 @@ namespace Axle {
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 
-    struct AnimationEventDefinition {
-        AnimationId Id;
-        std::string Name;
-        float Time = 0.0f; // Seconds
-        std::string StringParam;
-        float FloatParam = 0.0f;
-        int32_t IntParam = 0;
-
-        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
-    };
-
     struct AnimationClipDefinition {
         uint32_t SchemaVersion = 1;
         AnimationId Id;
@@ -115,6 +104,8 @@ namespace Axle {
         float FrameRate = 30.0f;
         std::vector<AnimationChannel> Channels;
         std::vector<AnimationEventDefinition> Events;
+        std::vector<SyncMarkerDefinition> SyncMarkers;
+        RootMotionConfig RootMotion;
 
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
@@ -137,7 +128,7 @@ namespace Axle {
         std::string SkeletonRef;
         std::string GeometryRef;
         std::string SourceImportPath;
-        std::vector<std::string> MaterialSlots;
+        std::vector<SkeletalMaterialSlot> MaterialSlots;
 
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };

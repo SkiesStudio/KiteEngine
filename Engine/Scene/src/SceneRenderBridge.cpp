@@ -1,4 +1,5 @@
 #include <Axle/SceneRenderBridge.hpp>
+#include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/MeshResourceResolver.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Entity.hpp>
@@ -278,7 +279,8 @@ namespace Axle {
         for (auto entity : view) {
             if (!IsEntityVisible(registry, entity, isRuntime)) continue;
             const auto& smc = view.get<SkeletalMeshComponent>(entity);
-            if (!smc.Visible || !smc.Mesh || !smc.Mesh->GetVAO()) continue;
+            const auto vao = smc.Visible ? AcquireGLSkeletalMeshVAO(smc.Mesh) : nullptr;
+            if (!smc.Visible || !smc.Mesh || !vao) continue;
             if (shadowPass && !smc.CastShadows) continue;
 
             glm::mat4 worldTransform = scene.GetWorldTransform(entity);
@@ -300,7 +302,7 @@ namespace Axle {
                 skinningPipeline.UploadIdentityPalette(*shader);
             }
 
-            RenderCommand::DrawIndexed(smc.Mesh->GetVAO());
+            RenderCommand::DrawIndexed(vao);
         }
     }
 

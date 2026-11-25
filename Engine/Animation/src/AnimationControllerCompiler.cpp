@@ -45,6 +45,9 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
             }
         }
         auto clip = std::make_shared<AnimationClip>(data.Name, data.Duration, data.FrameRate);
+        clip->SetEvents(data.Events);
+        clip->SetSyncMarkers(data.SyncMarkers);
+        clip->SetRootMotion(data.RootMotion);
         if (!clip->ReplaceChannels(data.Channels, rig.get(), &errors)) { if (diagnostic) *diagnostic = errors.empty() ? "Invalid clip binding" : errors.front(); return nullptr; }
         data.CompatibilitySignature = signature;
         auto it = std::find_if(source.InlineClips.begin(), source.InlineClips.end(), [&](const auto& value) { return value.Reference == reference; });
@@ -120,6 +123,7 @@ AnimatorControllerDefinition AnimationAssetCodec::ExtractDefinitionFromStateMach
         if (data.Id.empty()) data.Id = id;
         data.Name = clip->GetName().empty() ? "Clip" : clip->GetName(); data.Duration = clip->GetDuration(); data.FrameRate = clip->GetTicksPerSecond();
         data.CompatibilitySignature = result.CompatibilitySignature; data.Channels = clip->GetChannels();
+        data.Events = clip->GetEvents(); data.SyncMarkers = clip->GetSyncMarkers(); data.RootMotion = clip->GetRootMotion();
         if (it == result.InlineClips.end()) result.InlineClips.push_back({reference, data}); else it->Clip = data;
         return reference;
     };

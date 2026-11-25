@@ -113,7 +113,6 @@
     ],
     "Animation": [
       "Axle::Core",
-      "Axle::Renderer",
       "Axle::Asset"
     ],
     "VFX": [
@@ -339,6 +338,27 @@
         "Vehicle"
       ],
       "description": "Physics subsystem must not depend directly on rendering, GPU resources, asset DSL, scene, or UI."
+    },
+    {
+      "from": "Animation",
+      "forbidden_to": [
+        "Renderer",
+        "RHI",
+        "Scene",
+        "UI",
+        "UI2D",
+        "Editor",
+        "Runtime",
+        "SceneData",
+        "Plugin",
+        "PluginRuntime",
+        "PluginSDK",
+        "PluginServices",
+        "Physics",
+        "PhysicsDebug",
+        "Vehicle"
+      ],
+      "description": "Animation subsystem must remain pure CPU and must not depend on GPU rendering, RHI, scene, physics, or UI."
     },
     {
       "from": "Scene",
@@ -688,7 +708,14 @@
       "NRD"
     ],
     "Animation": [
-      "imgui.h"
+      "GLFW/",
+      "glad/",
+      "imgui.h",
+      "NRI",
+      "NRD",
+      "Extensions/",
+      "Jolt/",
+      "entt/"
     ],
     "VFX": [
       "imgui.h"

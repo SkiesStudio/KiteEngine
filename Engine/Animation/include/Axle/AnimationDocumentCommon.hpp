@@ -136,6 +136,20 @@ namespace Axle {
                a.IntParam == b.IntParam;
     }
 
+    inline bool operator==(const SyncMarkerDefinition& a, const SyncMarkerDefinition& b) {
+        return a.Id == b.Id &&
+               a.Name == b.Name &&
+               a.Time == b.Time;
+    }
+
+    inline bool operator==(const RootMotionConfig& a, const RootMotionConfig& b) {
+        return a.Mode == b.Mode &&
+               a.LocomotionBone == b.LocomotionBone &&
+               a.ExtractTranslationX == b.ExtractTranslationX &&
+               a.ExtractTranslationZ == b.ExtractTranslationZ &&
+               a.ExtractYaw == b.ExtractYaw;
+    }
+
     inline bool operator==(const AnimationClipDefinition& a, const AnimationClipDefinition& b) {
         return a.SchemaVersion == b.SchemaVersion &&
                a.Id == b.Id &&
@@ -145,7 +159,9 @@ namespace Axle {
                a.Duration == b.Duration &&
                a.FrameRate == b.FrameRate &&
                a.Channels == b.Channels &&
-               a.Events == b.Events;
+               a.Events == b.Events &&
+               a.SyncMarkers == b.SyncMarkers &&
+               a.RootMotion == b.RootMotion;
     }
 
     inline bool operator==(const ParameterDefinition& a, const ParameterDefinition& b) {
@@ -276,6 +292,11 @@ namespace Axle {
         for (const auto& ev : def.Events) {
             bytes += ev.Id.capacity() + ev.Name.capacity() + ev.StringParam.capacity();
         }
+        bytes += def.SyncMarkers.capacity() * sizeof(SyncMarkerDefinition);
+        for (const auto& marker : def.SyncMarkers) {
+            bytes += marker.Id.capacity() + marker.Name.capacity();
+        }
+        bytes += def.RootMotion.LocomotionBone.capacity();
         return bytes;
     }
 

@@ -61,6 +61,7 @@ add_library(AxleScene STATIC
     src/RenderWorkerCapture.cpp
     src/MeshResourceResolver.cpp
     src/AnimationSceneBinding.cpp
+    src/GLSkeletalMeshAdapter.cpp
     src/SceneSerializer.cpp
     src/AssemblySerializer.cpp
     src/MaterialComponentCodec.cpp

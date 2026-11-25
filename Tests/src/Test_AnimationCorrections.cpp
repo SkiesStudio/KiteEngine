@@ -126,11 +126,11 @@ static bool TestImmutableSkeletalResourcePublication() {
     draft.Vertices[2].Position = glm::vec3(0.0f, 1.0f, 0.0f);
     draft.Indices = { 0, 1, 2 };
     for (size_t i = 0; i < draft.Vertices.size(); ++i) {
-        draft.Vertices[i].BoneIDs = glm::ivec4(0, 1, -1, -1);
-        draft.Vertices[i].Weights = glm::vec4(0.5f, 0.5f, 0.0f, 0.0f);
+        draft.Vertices[i].JointIndices = glm::uvec4(0u, 1u, 0u, 0u);
+        draft.Vertices[i].JointWeights = glm::vec4(0.5f, 0.5f, 0.0f, 0.0f);
     }
     draft.Submeshes.push_back({ 0, 3, 0 });
-    draft.MaterialSlots.push_back("DefaultMaterial");
+    draft.MaterialSlots.push_back({"default", "DefaultMaterial", ""});
 
     std::string diagnostic;
     auto publishedMesh = SkeletalMesh::Create(draft, &diagnostic);

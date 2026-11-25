@@ -1,7 +1,6 @@
 #pragma once
 #include <Axle/Types.hpp>
 #include <Axle/Skeleton.hpp>
-#include <Axle/VertexArray.hpp>
 #include <glm/glm.hpp>
 #include <vector>
 #include <memory>
@@ -10,16 +9,28 @@
 
 namespace Axle {
 
+    struct SkeletalMaterialSlot {
+        std::string Id;
+        std::string Name;
+        std::string DefaultMaterialRef;
+
+        bool operator==(const SkeletalMaterialSlot& other) const = default;
+    };
+
+    // Exact 96-byte CPU skinned vertex matching RHI::RHISkinnedVertex3D layout.
     struct SkeletalVertex {
-        glm::vec3 Position{ 0.0f };
-        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
-        glm::vec2 TexCoords{ 0.0f };
-        glm::ivec4 BoneIDs{ -1, -1, -1, -1 };
-        glm::vec4 Weights{ 0.0f };
+        glm::vec3 Position{ 0.0f };                        // 12 bytes [offset 0]
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };              // 12 bytes [offset 12]
+        glm::vec4 Tangent{ 1.0f, 0.0f, 0.0f, 1.0f };       // 16 bytes [offset 24] (xyz = tangent, w = handedness)
+        glm::vec2 TexCoord{ 0.0f };                        //  8 bytes [offset 40]
+        glm::vec4 Color{ 1.0f };                           // 16 bytes [offset 48]
+        glm::uvec4 JointIndices{ 0u };                     // 16 bytes [offset 64]
+        glm::vec4 JointWeights{ 0.0f };                    // 16 bytes [offset 80]
 
         void AddBoneData(int boneID, float weight);
         void NormalizeWeights(int rootBoneIndex = 0);
     };
+    static_assert(sizeof(SkeletalVertex) == 96, "SkeletalVertex must be tightly packed 96 bytes");
 
     struct SkeletalSubmesh {
         uint32_t FirstIndex = 0, IndexCount = 0, MaterialSlot = 0;
@@ -31,11 +42,12 @@ namespace Axle {
         std::vector<u32> Indices;
         std::shared_ptr<const Skeleton> SkeletonRef;
         std::vector<SkeletalSubmesh> Submeshes;
-        std::vector<std::string> MaterialSlots;
+        std::vector<SkeletalMaterialSlot> MaterialSlots;
         glm::vec3 BoundsMin{0}, BoundsMax{0};
         bool Validate(std::string* diagnostic = nullptr) const;
 
         void Normalize(int rootBoneIndex = 0);
+        void ComputeTangents();
     };
 
     class SkeletalMesh {
@@ -60,7 +72,7 @@ namespace Axle {
         std::span<const SkeletalVertex> GetVertices() const { return m_Data.Vertices; }
         std::span<const u32> GetIndices() const { return m_Data.Indices; }
         std::span<const SkeletalSubmesh> GetSubmeshes() const { return m_Data.Submeshes; }
-        std::span<const std::string> GetMaterialSlots() const { return m_Data.MaterialSlots; }
+        std::span<const SkeletalMaterialSlot> GetMaterialSlots() const { return m_Data.MaterialSlots; }
         const glm::vec3& GetBoundsMin() const { return m_Data.BoundsMin; }
         const glm::vec3& GetBoundsMax() const { return m_Data.BoundsMax; }
 
@@ -68,17 +80,12 @@ namespace Axle {
         std::shared_ptr<const Skeleton> GetSkeleton() const { return m_Data.SkeletonRef; }
         size_t GetBoneCount() const { return m_Data.SkeletonRef ? m_Data.SkeletonRef->GetBoneCount() : 0; }
 
-        const std::shared_ptr<VertexArray>& GetVAO() const;
-
         u32 GetIndexCount() const { return static_cast<u32>(m_Data.Indices.size()); }
         u32 GetVertexCount() const { return static_cast<u32>(m_Data.Vertices.size()); }
-
-        void BuildBuffers();
 
     private:
         explicit SkeletalMesh(SkeletalMeshData validatedData);
         SkeletalMeshData m_Data;
-        mutable std::shared_ptr<VertexArray> m_VAO;
     };
 
 }

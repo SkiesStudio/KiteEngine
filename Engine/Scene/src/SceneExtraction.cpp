@@ -1,4 +1,5 @@
 #include <Axle/SceneExtraction.hpp>
+#include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/SceneRenderSettings.hpp>
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
@@ -897,7 +898,7 @@ namespace Axle {
             const auto& mesh = registry.get<SkeletalMeshComponent>(entity);
             if (!mesh.Visible || !mesh.Mesh) continue;
             RenderSkinInstance skin;
-            skin.GLMesh = mesh.Mesh->GetVAO(); skin.WorldTransform = scene.GetWorldTransform(entity);
+            skin.GLMesh = AcquireGLSkeletalMeshVAO(mesh.Mesh); skin.WorldTransform = scene.GetWorldTransform(entity);
             skin.Color = mesh.Color1; skin.CastsShadows = mesh.CastShadows;
             if (auto* animator = registry.try_get<AnimatorComponent>(entity); animator && animator->AnimatorInstance)
                 skin.BoneMatrices = animator->AnimatorInstance->GetSkinningMatrices();

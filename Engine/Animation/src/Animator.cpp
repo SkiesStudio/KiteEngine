@@ -1,6 +1,4 @@
 #include <Axle/Animator.hpp>
-#include <Axle/SkinningPipeline.hpp>
-#include <Axle/Shader.hpp>
 
 namespace Axle {
 
@@ -116,11 +114,6 @@ namespace Axle {
         if (m_StateMachine && m_Skeleton) {
             m_StateMachine->Update(dt, *m_Skeleton);
         }
-    }
-
-    void Animator::UploadToPipeline(SkinningPipeline& pipeline, Shader& shader) const {
-        const auto& matrices = GetSkinningMatrices();
-        pipeline.UploadBonePalette(shader, matrices);
     }
 
     const AnimationPose& Animator::GetCurrentPose() const {

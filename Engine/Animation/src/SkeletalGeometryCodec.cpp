@@ -41,8 +41,12 @@ bool AnimationAssetCodec::EncodeGeometry(const SkeletalMeshData& data, const std
     if (signature.empty() || signature.size() > 1024 || data.Name.size() > 1048576 || data.Submeshes.size() > 4096 || data.MaterialSlots.size() > 4096) {
         if (diagnostic) *diagnostic = "Invalid geometry metadata limits"; return false;
     }
-    for (const auto& slot : data.MaterialSlots) if (slot.size() > 1048576) return false;
-    Writer writer; writer.UInt(Magic); writer.UInt(2); writer.String(signature); writer.String(data.Name);
+    for (const auto& slot : data.MaterialSlots) {
+        if (slot.Id.size() > 1048576 || slot.Name.size() > 1048576 || slot.DefaultMaterialRef.size() > 1048576) {
+            return false;
+        }
+    }
+    Writer writer; writer.UInt(Magic); writer.UInt(3); writer.String(signature); writer.String(data.Name);
     writer.UInt(uint32_t(data.Vertices.size())); writer.UInt(uint32_t(data.Indices.size()));
     writer.UInt(uint32_t(data.Submeshes.size())); writer.UInt(uint32_t(data.MaterialSlots.size()));
     glm::vec3 lo, hi; Bounds(data, lo, hi);
@@ -51,13 +55,19 @@ bool AnimationAssetCodec::EncodeGeometry(const SkeletalMeshData& data, const std
     for (const auto& vertex : data.Vertices) {
         for (int i = 0; i < 3; ++i) writer.Float(vertex.Position[i]);
         for (int i = 0; i < 3; ++i) writer.Float(vertex.Normal[i]);
-        for (int i = 0; i < 2; ++i) writer.Float(vertex.TexCoords[i]);
-        for (int i = 0; i < 4; ++i) writer.UInt(std::bit_cast<uint32_t>(vertex.BoneIDs[i]));
-        for (int i = 0; i < 4; ++i) writer.Float(vertex.Weights[i]);
+        for (int i = 0; i < 4; ++i) writer.Float(vertex.Tangent[i]);
+        for (int i = 0; i < 2; ++i) writer.Float(vertex.TexCoord[i]);
+        for (int i = 0; i < 4; ++i) writer.Float(vertex.Color[i]);
+        for (int i = 0; i < 4; ++i) writer.UInt(vertex.JointIndices[i]);
+        for (int i = 0; i < 4; ++i) writer.Float(vertex.JointWeights[i]);
     }
     for (auto index : data.Indices) writer.UInt(index);
     for (const auto& range : data.Submeshes) { writer.UInt(range.FirstIndex); writer.UInt(range.IndexCount); writer.UInt(range.MaterialSlot); }
-    for (const auto& slot : data.MaterialSlots) writer.String(slot);
+    for (const auto& slot : data.MaterialSlots) {
+        writer.String(slot.Id);
+        writer.String(slot.Name);
+        writer.String(slot.DefaultMaterialRef);
+    }
     bytes = std::move(writer.Bytes); return true;
 }
 
@@ -68,33 +78,41 @@ bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, Skeleta
     Reader reader{bytes};
     if (reader.UInt() != Magic) return fail("Invalid geometry magic");
     const auto version = reader.UInt();
-    if (version != 1 && version != 2) return fail("Unsupported geometry schema");
+    if (version != 3) return fail("Unsupported geometry schema version (expected v3)");
     const auto rig = reader.String();
     if (!reader.Good || rig.empty() || rig.size() > 1024 || (!expectedSignature.empty() && rig != expectedSignature))
         return fail("Missing or incompatible geometry skeleton signature");
     SkeletalMeshData candidate;
-    if (version == 2) candidate.Name = reader.String();
+    candidate.Name = reader.String();
     const auto vertices = reader.UInt(), indices = reader.UInt();
-    const auto submeshes = version == 2 ? reader.UInt() : 0, slots = version == 2 ? reader.UInt() : 0;
+    const auto submeshes = reader.UInt(), slots = reader.UInt();
     if (!reader.Good || vertices == 0 || vertices > 10000000 || indices == 0 || indices > 30000000 || indices % 3 || submeshes > 4096 || slots > 4096)
         return fail("Invalid geometry counts");
     glm::vec3 lo, hi;
     for (int i = 0; i < 3; ++i) lo[i] = reader.Float();
     for (int i = 0; i < 3; ++i) hi[i] = reader.Float();
     for (int i = 0; i < 3; ++i) if (!std::isfinite(lo[i]) || !std::isfinite(hi[i]) || lo[i] > hi[i]) return fail("Invalid geometry bounds");
-    const uint64_t minimum = uint64_t(vertices) * 64 + uint64_t(indices) * 4 + uint64_t(submeshes) * 12 + uint64_t(slots) * 4;
+    const uint64_t minimum = uint64_t(vertices) * sizeof(SkeletalVertex) + uint64_t(indices) * 4 + uint64_t(submeshes) * 12 + uint64_t(slots) * 12;
     if (!reader.Good || minimum > reader.Left()) return fail("Truncated geometry payload");
     candidate.Vertices.resize(vertices); candidate.Indices.resize(indices);
     for (auto& vertex : candidate.Vertices) {
         for (int i = 0; i < 3; ++i) vertex.Position[i] = reader.Float();
         for (int i = 0; i < 3; ++i) vertex.Normal[i] = reader.Float();
-        for (int i = 0; i < 2; ++i) vertex.TexCoords[i] = reader.Float();
-        for (int i = 0; i < 4; ++i) vertex.BoneIDs[i] = std::bit_cast<int32_t>(reader.UInt());
-        for (int i = 0; i < 4; ++i) vertex.Weights[i] = reader.Float();
+        for (int i = 0; i < 4; ++i) vertex.Tangent[i] = reader.Float();
+        for (int i = 0; i < 2; ++i) vertex.TexCoord[i] = reader.Float();
+        for (int i = 0; i < 4; ++i) vertex.Color[i] = reader.Float();
+        for (int i = 0; i < 4; ++i) vertex.JointIndices[i] = reader.UInt();
+        for (int i = 0; i < 4; ++i) vertex.JointWeights[i] = reader.Float();
     }
     for (auto& index : candidate.Indices) index = reader.UInt();
     for (uint32_t i = 0; i < submeshes; ++i) candidate.Submeshes.push_back({reader.UInt(), reader.UInt(), reader.UInt()});
-    for (uint32_t i = 0; i < slots; ++i) candidate.MaterialSlots.push_back(reader.String());
+    for (uint32_t i = 0; i < slots; ++i) {
+        SkeletalMaterialSlot slot;
+        slot.Id = reader.String();
+        slot.Name = reader.String();
+        slot.DefaultMaterialRef = reader.String();
+        candidate.MaterialSlots.push_back(std::move(slot));
+    }
     if (!reader.Good || reader.Left() != 0) return fail("Invalid or trailing geometry payload");
     if (!candidate.Validate(diagnostic)) return false;
     Bounds(candidate, candidate.BoundsMin, candidate.BoundsMax);

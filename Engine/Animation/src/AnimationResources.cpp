@@ -2,6 +2,8 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/SkeletalMeshImporter.hpp>
+#include <algorithm>
+#include <cctype>
 
 namespace Axle {
 std::string ResolveAnimationReference(const std::string& reference, const std::string& owner) {
@@ -58,7 +60,9 @@ std::shared_ptr<SkeletalMesh> LoadAnimationMesh(const std::string& reference, co
         SkeletalMeshData geometry; std::shared_ptr<Skeleton> rig; std::vector<std::shared_ptr<AnimationClip>> clips;
         if (SkeletalMeshImporter::CreateProceduralBiped(geometry, rig, clips)) return SkeletalMesh::Create(std::move(geometry), diagnostic);
     } else if (!path.empty() && FileSystem::Exists(path)) {
-        if (std::filesystem::path(path).extension() == ".axleasset") {
+        std::string ext = std::filesystem::path(path).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".axleasset" || ext == ".skelmesh" || ext == ".skeletalmesh") {
             SkeletalMeshDefinition definition;
             if (!AnimationAssetCodec::LoadSkeletalMesh(path, definition, diagnostic)) return nullptr;
             SkeletonDefinition skeleton;

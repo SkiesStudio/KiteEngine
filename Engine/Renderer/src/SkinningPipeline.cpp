@@ -1,5 +1,7 @@
 #include <Axle/SkinningPipeline.hpp>
 #include <Axle/RenderCommand.hpp>
+#include <Axle/Buffer.hpp>
+#include <Axle/Window.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <algorithm>
@@ -203,6 +205,36 @@ namespace Axle {
         UploadBonePalette(shader, boneMatrices);
 
         RenderCommand::DrawIndexed(vao);
+    }
+
+    std::shared_ptr<VertexArray> SkinningPipeline::CreateSkinnedVAO(const GLSkinnedVertex* vertices, size_t vertexCount,
+                                                                    const uint32_t* indices, size_t indexCount) {
+        if (!vertices || vertexCount == 0 || !indices || indexCount == 0 || !Window::HasActiveContext()) {
+            return nullptr;
+        }
+
+        auto vao = std::make_shared<VertexArray>();
+        BufferLayout layout = {
+            { ShaderDataType::Float3, "a_Position" },
+            { ShaderDataType::Float3, "a_Normal" },
+            { ShaderDataType::Float2, "a_TexCoord" },
+            { ShaderDataType::Int4,   "a_BoneIDs" },
+            { ShaderDataType::Float4, "a_BoneWeights" }
+        };
+
+        auto vb = std::make_shared<VertexBuffer>(
+            vertices,
+            static_cast<u32>(vertexCount * sizeof(GLSkinnedVertex))
+        );
+        vb->SetLayout(layout);
+        vao->AddVertexBuffer(vb);
+
+        auto ib = std::make_shared<IndexBuffer>(
+            indices,
+            static_cast<u32>(indexCount)
+        );
+        vao->SetIndexBuffer(ib);
+        return vao;
     }
 
 }

@@ -9,9 +9,6 @@
 
 namespace Axle {
 
-    class SkinningPipeline;
-    class Shader;
-
     class Animator {
     public:
         Animator() = default;
@@ -53,9 +50,6 @@ namespace Axle {
 
         // Update animation logic, evaluate state transitions and bone palettes
         void Update(float dt);
-
-        // Upload computed skinning palette to active shader via SkinningPipeline
-        void UploadToPipeline(SkinningPipeline& pipeline, Shader& shader) const;
 
         const AnimationPose& GetCurrentPose() const;
         const std::vector<glm::mat4>& GetGlobalMatrices() const;

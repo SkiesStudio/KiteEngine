@@ -29,7 +29,7 @@ bool RunAnimationSceneCorrectionTests() {
     auto rig = std::make_shared<Skeleton>("CustomRig"); Bone bone; bone.Name = "Root"; rig->AddBone(bone);
     SkeletalMeshData data; data.Name = "Triangle"; data.SkeletonRef = rig; data.Vertices.resize(3);
     data.Vertices[1].Position.x = 1; data.Vertices[2].Position.y = 1; data.Indices = {0,1,2};
-    for (auto& vertex : data.Vertices) { vertex.BoneIDs[0] = 0; vertex.Weights[0] = 1; }
+    for (auto& vertex : data.Vertices) { vertex.JointIndices[0] = 0u; vertex.JointWeights[0] = 1.0f; }
     auto& mesh = entity.AddComponent<SkeletalMeshComponent>(); mesh.Mesh = SkeletalMesh::Create(data);
     mesh.AssetPath = "missing-source.gltf";
     auto machine = std::make_shared<AnimationStateMachine>("Keyed");

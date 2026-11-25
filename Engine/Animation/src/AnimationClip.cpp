@@ -176,6 +176,37 @@ namespace Axle {
             }
         }
 
+        std::unordered_set<std::string> seenEventIds;
+        for (const auto& ev : m_Events) {
+            if (!seenEventIds.insert(ev.Id).second) {
+                fail("Duplicate event ID: " + ev.Id);
+            }
+            if (!ev.Validate(m_Duration, errors)) {
+                valid = false;
+            }
+        }
+
+        std::unordered_set<std::string> seenMarkerIds;
+        for (const auto& marker : m_SyncMarkers) {
+            if (!seenMarkerIds.insert(marker.Id).second) {
+                fail("Duplicate sync marker ID: " + marker.Id);
+            }
+            if (!marker.Validate(m_Duration, errors)) {
+                valid = false;
+            }
+        }
+
+        if (!m_RootMotion.Validate(errors)) {
+            valid = false;
+        } else if (skeleton) {
+            if (m_RootMotion.Mode == RootMotionMode::RootBone && skeleton->GetBoneCount() == 0) {
+                fail("RootMotionMode::RootBone requires a non-empty skeleton");
+            }
+            if (m_RootMotion.Mode == RootMotionMode::LocomotionBone && skeleton->FindBoneIndex(m_RootMotion.LocomotionBone) == -1) {
+                fail("RootMotion LocomotionBone not found in skeleton: " + m_RootMotion.LocomotionBone);
+            }
+        }
+
         return valid;
     }
 

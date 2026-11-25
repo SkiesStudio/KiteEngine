@@ -227,7 +227,8 @@ static bool TestCPUSkeletalMeshConstructionWithoutGLContext() {
     ANIMATION_CHECK(mesh, "Validated CPU mesh publishes");
     ANIMATION_CHECK(mesh->GetVertexCount() == 3, "SkeletalMesh vertex count correct on CPU");
     ANIMATION_CHECK(mesh->GetIndexCount() == 3, "SkeletalMesh index count correct on CPU");
-    ANIMATION_CHECK(mesh->GetVAO() == nullptr, "VAO is null when constructed without active OpenGL context");
+    ANIMATION_CHECK(sizeof(Axle::SkeletalVertex) == 96, "SkeletalVertex matches 96-byte CPU/RHI layout");
+    ANIMATION_CHECK(mesh->GetVertices()[0].Tangent == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f), "Default tangent preserved on pure CPU SkeletalMesh");
     return true;
 }
 
@@ -235,8 +236,8 @@ static bool TestVertexInfluencePruningAndMerging() {
     Axle::SkeletalVertex v;
     v.AddBoneData(0, 0.2f);
     v.AddBoneData(0, 0.3f);
-    ANIMATION_CHECK(v.BoneIDs[0] == 0, "Bone ID 0 stored");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(v.Weights[0], 0.5f), "Repeated bone influences merged");
+    ANIMATION_CHECK(v.JointIndices[0] == 0u, "Bone ID 0 stored");
+    ANIMATION_CHECK(Axle::AnimationTests::Near(v.JointWeights[0], 0.5f), "Repeated bone influences merged");
 
     v.AddBoneData(1, 0.1f);
     v.AddBoneData(2, 0.4f);
@@ -245,13 +246,13 @@ static bool TestVertexInfluencePruningAndMerging() {
     v.AddBoneData(4, 0.8f);
 
     v.NormalizeWeights(0);
-    float sum = v.Weights.x + v.Weights.y + v.Weights.z + v.Weights.w;
+    float sum = v.JointWeights.x + v.JointWeights.y + v.JointWeights.z + v.JointWeights.w;
     ANIMATION_CHECK(Axle::AnimationTests::Near(sum, 1.0f), "Weights strictly normalized to 1.0");
 
     Axle::SkeletalVertex unweighted;
     unweighted.NormalizeWeights(2);
-    ANIMATION_CHECK(unweighted.BoneIDs[0] == 2, "Unweighted vertex falls back to root bone");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(unweighted.Weights[0], 1.0f), "Unweighted vertex gets weight 1.0");
+    ANIMATION_CHECK(unweighted.JointIndices == glm::uvec4(2u, 0u, 0u, 0u), "Unweighted vertex falls back to root bone with canonical zero lanes");
+    ANIMATION_CHECK(Axle::AnimationTests::Near(unweighted.JointWeights[0], 1.0f), "Unweighted vertex gets weight 1.0");
     return true;
 }
 
@@ -267,7 +268,7 @@ static bool TestProceduralBipedImportAndCPUNormalization() {
     ANIMATION_CHECK(clips.size() >= 2, "Procedural biped has at least 2 animation clips");
 
     for (const auto& v : meshData.Vertices) {
-        float sum = v.Weights.x + v.Weights.y + v.Weights.z + v.Weights.w;
+        float sum = v.JointWeights.x + v.JointWeights.y + v.JointWeights.z + v.JointWeights.w;
         ANIMATION_CHECK(Axle::AnimationTests::Near(sum, 1.0f), "All imported vertices have normalized influences");
     }
     return true;
@@ -743,8 +744,8 @@ static bool TestCookedGeometryBakeAndTruncatedBinaryRejection() {
     ANIMATION_CHECK(loadedSig == signature, "Baked geometry signature matches");
     ANIMATION_CHECK(loadedData.Vertices.size() == 3, "Loaded geometry has 3 vertices");
     ANIMATION_CHECK(loadedData.Indices.size() == 3, "Loaded geometry has 3 indices");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(loadedData.Vertices[0].Weights[0], 0.7f), "Bone weight 0 preserved");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(loadedData.Vertices[0].Weights[1], 0.3f), "Bone weight 1 preserved");
+    ANIMATION_CHECK(Axle::AnimationTests::Near(loadedData.Vertices[0].JointWeights[0], 0.7f), "Bone weight 0 preserved");
+    ANIMATION_CHECK(Axle::AnimationTests::Near(loadedData.Vertices[0].JointWeights[1], 0.3f), "Bone weight 1 preserved");
 
     // Test truncated binary rejection
     std::string truncFile = (testDir / "truncated.bin").string();

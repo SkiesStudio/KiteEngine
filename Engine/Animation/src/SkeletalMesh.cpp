@@ -1,68 +1,74 @@
 #include <Axle/SkeletalMesh.hpp>
-#include <Axle/Buffer.hpp>
-#include <Axle/Window.hpp>
+#include <Axle/GeometryTangents.hpp>
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 
 namespace Axle {
 
     void SkeletalVertex::AddBoneData(int boneID, float weight) {
         if (weight <= 1e-6f || boneID < 0 || !std::isfinite(weight)) return;
+        const uint32_t joint = static_cast<uint32_t>(boneID);
 
-        // Merge repeated joint influences
+        // Merge repeated joint influences on already active lanes
         for (int i = 0; i < 4; ++i) {
-            if (BoneIDs[i] == boneID) {
-                Weights[i] += weight;
+            if (JointWeights[i] > 0.0f && JointIndices[i] == joint) {
+                JointWeights[i] += weight;
                 return;
             }
         }
 
-        // Try to insert into first empty slot
+        // Insert into first unused lane
         for (int i = 0; i < 4; ++i) {
-            if (BoneIDs[i] < 0 || Weights[i] <= 0.0f) {
-                BoneIDs[i] = boneID;
-                Weights[i] = weight;
+            if (JointWeights[i] <= 0.0f) {
+                JointIndices[i] = joint;
+                JointWeights[i] = weight;
                 return;
             }
         }
 
-        // If all 4 slots are full, replace the slot with the smallest weight if the new weight is greater
+        // Replace the weakest influence if all 4 lanes are active
         int minIdx = 0;
-        float minWeight = Weights[0];
+        float minWeight = JointWeights[0];
         for (int i = 1; i < 4; ++i) {
-            if (Weights[i] < minWeight) {
-                minWeight = Weights[i];
+            if (JointWeights[i] < minWeight) {
+                minWeight = JointWeights[i];
                 minIdx = i;
             }
         }
 
         if (weight > minWeight) {
-            BoneIDs[minIdx] = boneID;
-            Weights[minIdx] = weight;
+            JointIndices[minIdx] = joint;
+            JointWeights[minIdx] = weight;
         }
     }
 
     void SkeletalVertex::NormalizeWeights(int rootBoneIndex) {
         float sum = 0.0f;
         for (int i = 0; i < 4; ++i) {
-            if (BoneIDs[i] >= 0 && std::isfinite(Weights[i]) && Weights[i] > 0.0f) {
-                sum += Weights[i];
+            if (std::isfinite(JointWeights[i]) && JointWeights[i] > 0.0f) {
+                sum += JointWeights[i];
             } else {
-                BoneIDs[i] = -1;
-                Weights[i] = 0.0f;
+                JointIndices[i] = 0u;
+                JointWeights[i] = 0.0f;
             }
         }
 
         if (sum > 1e-6f) {
             for (int i = 0; i < 4; ++i) {
-                if (BoneIDs[i] >= 0) {
-                    Weights[i] /= sum;
+                if (JointWeights[i] > 0.0f) {
+                    JointWeights[i] /= sum;
+                    if (JointWeights[i] <= 0.0f) {
+                        JointIndices[i] = 0u;
+                        JointWeights[i] = 0.0f;
+                    }
                 }
             }
         } else {
-            // Truly unweighted vertex: fallback to root bone with weight 1.0
-            BoneIDs = glm::ivec4(rootBoneIndex >= 0 ? rootBoneIndex : 0, -1, -1, -1);
-            Weights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+            // Truly unweighted vertex: fallback to root joint with canonical zero-weight unused lanes
+            const uint32_t fallback = static_cast<uint32_t>(std::max(0, rootBoneIndex));
+            JointIndices = glm::uvec4(fallback, 0u, 0u, 0u);
+            JointWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
         }
     }
 
@@ -70,6 +76,10 @@ namespace Axle {
         for (auto& v : Vertices) {
             v.NormalizeWeights(rootBoneIndex);
         }
+    }
+
+    void SkeletalMeshData::ComputeTangents() {
+        Geometry::ComputeTriangleMeshTangents(Vertices, Indices);
     }
 
     bool SkeletalMeshData::Validate(std::string* diagnostic) const {
@@ -82,17 +92,36 @@ namespace Axle {
         for (const auto& vertex : Vertices) {
             for (int axis = 0; axis < 3; ++axis)
                 if (!std::isfinite(vertex.Position[axis]) || !std::isfinite(vertex.Normal[axis])) return fail("Nonfinite vertex attributes");
-            if (!std::isfinite(vertex.TexCoords.x) || !std::isfinite(vertex.TexCoords.y) || glm::length(vertex.Normal) < 1e-6f)
-                return fail("Invalid UVs or zero normal");
+            for (int axis = 0; axis < 4; ++axis)
+                if (!std::isfinite(vertex.Tangent[axis]) || !std::isfinite(vertex.Color[axis])) return fail("Nonfinite vertex tangent or color");
+            if (!std::isfinite(vertex.TexCoord.x) || !std::isfinite(vertex.TexCoord.y) ||
+                glm::length(vertex.Normal) < 1e-6f || glm::length(glm::vec3(vertex.Tangent)) < 1e-6f)
+                return fail("Invalid UVs, tangent, or zero normal");
+            if (std::abs(std::abs(vertex.Tangent.w) - 1.0f) > 1e-3f)
+                return fail("Tangent handedness must be +/-1");
             float sum = 0;
             for (int i = 0; i < 4; ++i) {
-                const auto id = vertex.BoneIDs[i]; const float weight = vertex.Weights[i];
-                if (!std::isfinite(weight) || weight < 0 || id < -1 || (id == -1 && weight != 0) || (id >= 0 && size_t(id) >= bones))
-                    return fail("Invalid vertex joint or weight");
-                for (int j = 0; j < i; ++j) if (weight > 0 && vertex.Weights[j] > 0 && id == vertex.BoneIDs[j]) return fail("Duplicate vertex joint influence");
+                const uint32_t id = vertex.JointIndices[i];
+                const float weight = vertex.JointWeights[i];
+                if (!std::isfinite(weight) || weight < 0.0f)
+                    return fail("Invalid vertex joint weight");
+                if (weight == 0.0f && id != 0u)
+                    return fail("Zero-weight joint lane must use index 0");
+                if (weight > 0.0f && size_t(id) >= bones)
+                    return fail("Invalid vertex joint index");
+                for (int j = 0; j < i; ++j)
+                    if (weight > 0.0f && vertex.JointWeights[j] > 0.0f && id == vertex.JointIndices[j])
+                        return fail("Duplicate vertex joint influence");
                 sum += weight;
             }
-            if (std::abs(sum - 1) > 1e-4f) return fail("Vertex weights are not normalized");
+            if (std::abs(sum - 1.0f) > 1e-4f) return fail("Vertex weights are not normalized");
+        }
+        std::unordered_set<std::string> seenSlotIds;
+        for (const auto& slot : MaterialSlots) {
+            if (slot.Id.empty() || slot.Name.empty())
+                return fail("Material slot must define non-empty Id and Name");
+            if (!seenSlotIds.insert(slot.Id).second)
+                return fail("Duplicate material slot Id");
         }
         if (!Submeshes.empty()) {
             uint64_t cursor = 0;
@@ -132,43 +161,6 @@ namespace Axle {
 
     SkeletalMesh::SkeletalMesh(SkeletalMeshData validatedData)
         : m_Data(std::move(validatedData)) {
-        // GPU buffers are created lazily by GetVAO under an active GL context.
-    }
-
-    const std::shared_ptr<VertexArray>& SkeletalMesh::GetVAO() const {
-        if (!m_VAO && Window::HasActiveContext()) {
-            const_cast<SkeletalMesh*>(this)->BuildBuffers();
-        }
-        return m_VAO;
-    }
-
-    void SkeletalMesh::BuildBuffers() {
-        if (m_Data.Vertices.empty() || m_Data.Indices.empty()) return;
-        if (!Window::HasActiveContext()) return;
-
-        // Note: m_Data is already normalized at publication; GPU buffer upload never mutates CPU geometry
-        m_VAO = std::make_shared<VertexArray>();
-
-        BufferLayout layout = {
-            { ShaderDataType::Float3, "a_Position" },
-            { ShaderDataType::Float3, "a_Normal" },
-            { ShaderDataType::Float2, "a_TexCoord" },
-            { ShaderDataType::Int4,   "a_BoneIDs" },
-            { ShaderDataType::Float4, "a_BoneWeights" }
-        };
-
-        auto vb = std::make_shared<VertexBuffer>(
-            m_Data.Vertices.data(),
-            static_cast<u32>(m_Data.Vertices.size() * sizeof(SkeletalVertex))
-        );
-        vb->SetLayout(layout);
-        m_VAO->AddVertexBuffer(vb);
-
-        auto ib = std::make_shared<IndexBuffer>(
-            m_Data.Indices.data(),
-            static_cast<u32>(m_Data.Indices.size())
-        );
-        m_VAO->SetIndexBuffer(ib);
     }
 
 }

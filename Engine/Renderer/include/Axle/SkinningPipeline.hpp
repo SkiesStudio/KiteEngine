@@ -5,8 +5,20 @@
 #include <glm/glm.hpp>
 #include <memory>
 #include <vector>
+#include <cstddef>
+#include <cstdint>
 
 namespace Axle {
+
+    // Legacy 64-byte OpenGL skinned vertex matching SkeletalMesh.vert / SkeletalShadowDepth.vert attributes 0..4.
+    struct GLSkinnedVertex {
+        glm::vec3 Position{ 0.0f };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        glm::vec2 TexCoords{ 0.0f };
+        glm::ivec4 BoneIDs{ -1, -1, -1, -1 };
+        glm::vec4 Weights{ 0.0f };
+    };
+    static_assert(sizeof(GLSkinnedVertex) == 64, "GLSkinnedVertex must match legacy 64-byte GL shader stride");
 
     class SkinningPipeline {
     public:
@@ -33,6 +45,10 @@ namespace Axle {
                            const std::shared_ptr<VertexArray>& vao,
                            const glm::mat4& worldTransform,
                            const std::vector<glm::mat4>& boneMatrices);
+
+        // Create a legacy OpenGL VAO from CPU-packed GLSkinnedVertex data under an active GL context.
+        static std::shared_ptr<VertexArray> CreateSkinnedVAO(const GLSkinnedVertex* vertices, size_t vertexCount,
+                                                             const uint32_t* indices, size_t indexCount);
 
     private:
         void LoadShaders();

@@ -1,5 +1,6 @@
 #include <Axle/SkeletalMeshImporter.hpp>
 #include <Axle/FbxCurveBaker.hpp>
+#include <Axle/GeometryTangents.hpp>
 #include <ufbx.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -98,14 +99,24 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     }
     for (size_t i=0;i<vertices.size();++i) {
         auto& weights = influences[i]; std::stable_sort(weights.begin(),weights.end(),[](const auto& a,const auto& b) { return a.second>b.second; });
-        for (size_t w=0;w<std::min<size_t>(4,weights.size());++w) { vertices[i].BoneIDs[w] = weights[w].first; vertices[i].Weights[w] = weights[w].second; }
+        for (size_t w=0;w<std::min<size_t>(4,weights.size());++w) {
+            vertices[i].AddBoneData(weights[w].first, weights[w].second);
+        }
         vertices[i].NormalizeWeights(0);
     }
     const size_t materialCount = std::max<size_t>(1,mesh->materials.count);
     data.MaterialSlots.resize(materialCount);
-    for (size_t m=0;m<mesh->materials.count;++m) data.MaterialSlots[m] = std::string(mesh->materials[m]->name.data,mesh->materials[m]->name.length);
+    for (size_t m = 0; m < materialCount; ++m) {
+        std::string slotName = (m < mesh->materials.count && mesh->materials[m]->name.length > 0)
+            ? std::string(mesh->materials[m]->name.data, mesh->materials[m]->name.length)
+            : (m == 0 && mesh->materials.count == 0 ? "Default" : "Material_" + std::to_string(m));
+        data.MaterialSlots[m] = { "slot_" + std::to_string(m), std::move(slotName), "" };
+    }
     if (mesh->num_triangles > UINT32_MAX/3) return fail("FBX index limit exceeded");
     std::vector<uint32_t> triangles(std::max<size_t>(3,mesh->max_face_triangles*3));
+    const bool hasAuthoredTangents = mesh->vertex_tangent.exists;
+    bool needsTangentGeneration = !hasAuthoredTangents;
+    const auto tangentBasis = glm::mat3(geometryBind);
     for (size_t material=0;material<materialCount;++material) {
         const auto first = uint32_t(data.Indices.size());
         for (size_t f=0;f<mesh->faces.count;++f) {
@@ -120,12 +131,36 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
                 if (control>=vertices.size() || data.Vertices.size()>=UINT32_MAX) return fail("Invalid FBX corner or vertex limit");
                 auto vertex = vertices[control];
                 if (mesh->vertex_normal.exists) vertex.Normal = glm::normalize(normalBasis*Vector(ufbx_get_vertex_vec3(&mesh->vertex_normal,corner)));
-                if (mesh->vertex_uv.exists) { const auto uv = ufbx_get_vertex_vec2(&mesh->vertex_uv,corner); vertex.TexCoords = {float(uv.x),float(uv.y)}; }
+                if (mesh->vertex_uv.exists) { const auto uv = ufbx_get_vertex_vec2(&mesh->vertex_uv,corner); vertex.TexCoord = {float(uv.x),float(uv.y)}; }
+                if (mesh->vertex_color.exists) {
+                    const auto c = ufbx_get_vertex_vec4(&mesh->vertex_color, corner);
+                    vertex.Color = {float(c.x), float(c.y), float(c.z), float(c.w)};
+                }
+                if (hasAuthoredTangents) {
+                    const glm::vec3 authoredT = tangentBasis * Vector(ufbx_get_vertex_vec3(&mesh->vertex_tangent, corner));
+                    const float authoredLenSq = glm::dot(authoredT, authoredT);
+                    if (!std::isfinite(authoredLenSq) || authoredLenSq <= 1e-10f) {
+                        needsTangentGeneration = true;
+                    } else {
+                        float handedness = (determinant < 0.0f) ? -1.0f : 1.0f;
+                        if (mesh->vertex_bitangent.exists) {
+                            const glm::vec3 authoredB = tangentBasis * Vector(ufbx_get_vertex_vec3(&mesh->vertex_bitangent, corner));
+                            const float bLenSq = glm::dot(authoredB, authoredB);
+                            if (std::isfinite(bLenSq) && bLenSq > 1e-10f) {
+                                handedness = (glm::dot(glm::cross(vertex.Normal, authoredT), authoredB) < 0.0f) ? -1.0f : 1.0f;
+                            }
+                        }
+                        vertex.Tangent = Geometry::OrthogonalizeTangent(vertex.Normal, authoredT, handedness);
+                    }
+                }
                 data.Indices.push_back(uint32_t(data.Vertices.size())); data.Vertices.push_back(vertex);
             }
         }
         const auto count = uint32_t(data.Indices.size())-first;
         if (count) data.Submeshes.push_back({first,count,uint32_t(material)});
+    }
+    if (needsTangentGeneration) {
+        data.ComputeTangents();
     }
     if (!data.Validate(diagnostic)) return false;
     std::vector<std::shared_ptr<AnimationClip>> clips;

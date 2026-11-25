@@ -7,10 +7,48 @@
 #include <vector>
 #include <unordered_map>
 #include <memory>
+#include <cstdint>
 
 namespace Axle {
 
+    using AnimationId = std::string;
+
     enum class AnimationInterpolation : uint32_t { Step = 0, Linear = 1, CubicSpline = 2, StepNext = 3 };
+
+    struct AnimationEventDefinition {
+        AnimationId Id;
+        std::string Name;
+        float Time = 0.0f; // Seconds
+        std::string StringParam;
+        float FloatParam = 0.0f;
+        int32_t IntParam = 0;
+
+        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    struct SyncMarkerDefinition {
+        AnimationId Id;
+        std::string Name;
+        float Time = 0.0f; // Seconds
+
+        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    enum class RootMotionMode : uint32_t {
+        None = 0,
+        RootBone = 1,
+        LocomotionBone = 2
+    };
+
+    struct RootMotionConfig {
+        RootMotionMode Mode = RootMotionMode::None;
+        std::string LocomotionBone;
+        bool ExtractTranslationX = false;
+        bool ExtractTranslationZ = false;
+        bool ExtractYaw = false;
+
+        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+    };
 
     template<typename T>
     struct Keyframe {
@@ -61,6 +99,15 @@ namespace Axle {
         std::vector<AnimationChannel>& GetChannels() { return m_Channels; }
         size_t GetChannelCount() const { return m_Channels.size(); }
 
+        const std::vector<AnimationEventDefinition>& GetEvents() const { return m_Events; }
+        void SetEvents(std::vector<AnimationEventDefinition> events) { m_Events = std::move(events); }
+
+        const std::vector<SyncMarkerDefinition>& GetSyncMarkers() const { return m_SyncMarkers; }
+        void SetSyncMarkers(std::vector<SyncMarkerDefinition> markers) { m_SyncMarkers = std::move(markers); }
+
+        const RootMotionConfig& GetRootMotion() const { return m_RootMotion; }
+        void SetRootMotion(RootMotionConfig config) { m_RootMotion = std::move(config); }
+
         bool Validate(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr) const;
         bool RebuildDerivedData(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr);
         bool ReplaceChannels(std::vector<AnimationChannel> channels, const Skeleton* skeleton = nullptr,
@@ -84,6 +131,9 @@ namespace Axle {
         float m_Duration = 0.0f;
         float m_TicksPerSecond = 30.0f;
         std::vector<AnimationChannel> m_Channels;
+        std::vector<AnimationEventDefinition> m_Events;
+        std::vector<SyncMarkerDefinition> m_SyncMarkers;
+        RootMotionConfig m_RootMotion;
         std::unordered_map<std::string, size_t> m_BoneChannelMap;
     };
 

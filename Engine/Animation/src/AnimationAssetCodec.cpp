@@ -182,7 +182,16 @@ namespace Axle {
         root->SetString("skeletonRef", def.SkeletonRef);
         root->SetString("geometryRef", def.GeometryRef);
         root->SetString("sourceImportPath", def.SourceImportPath);
-        root->SetStringArray("materialSlots", def.MaterialSlots);
+        for (const auto& slot : def.MaterialSlots) {
+            auto slotBlock = std::make_shared<AssetBlock>();
+            slotBlock->Type = "MaterialSlot";
+            slotBlock->SetString("id", slot.Id);
+            slotBlock->SetString("name", slot.Name);
+            if (!slot.DefaultMaterialRef.empty()) {
+                slotBlock->SetString("defaultMaterialRef", slot.DefaultMaterialRef);
+            }
+            root->Children.push_back(slotBlock);
+        }
 
         outDoc.Root = root;
         return true;
@@ -202,9 +211,20 @@ namespace Axle {
         candidate.GeometryRef = doc.Root->GetString("geometryRef");
         candidate.SourceImportPath = doc.Root->GetString("sourceImportPath");
 
-        candidate.MaterialSlots.clear();
         if (doc.Root->HasProperty("materialSlots")) {
-            candidate.MaterialSlots = doc.Root->GetProperty("materialSlots")->AsStringArray();
+            if (outError) *outError = "Legacy string-array materialSlots is not supported; use MaterialSlot blocks";
+            return false;
+        }
+
+        candidate.MaterialSlots.clear();
+        for (const auto& child : doc.Root->Children) {
+            if (child->Type == "MaterialSlot") {
+                SkeletalMaterialSlot slot;
+                slot.Id = child->GetString("id");
+                slot.Name = child->GetString("name");
+                slot.DefaultMaterialRef = child->GetString("defaultMaterialRef");
+                candidate.MaterialSlots.push_back(std::move(slot));
+            }
         }
 
         std::vector<std::string> errors;
@@ -242,6 +262,22 @@ namespace Axle {
     // -------------------------------------------------------------------------
     // Animation Clip Codec
     // -------------------------------------------------------------------------
+
+    static std::string RootMotionModeToString(RootMotionMode mode) {
+        switch (mode) {
+            case RootMotionMode::None: return "None";
+            case RootMotionMode::RootBone: return "RootBone";
+            case RootMotionMode::LocomotionBone: return "LocomotionBone";
+            default: return "Unknown";
+        }
+    }
+
+    static RootMotionMode StringToRootMotionMode(const std::string& str) {
+        if (str == "None") return RootMotionMode::None;
+        if (str == "RootBone") return RootMotionMode::RootBone;
+        if (str == "LocomotionBone") return RootMotionMode::LocomotionBone;
+        return RootMotionMode(255);
+    }
 
     bool AnimationAssetCodec::EncodeAnimationClip(const AnimationClipDefinition& def, AssetDocument& outDoc) {
         if (!def.Validate()) return false;
@@ -308,6 +344,32 @@ namespace Axle {
             root->Children.push_back(evBlock);
         }
 
+        for (const auto& marker : def.SyncMarkers) {
+            auto markerBlock = std::make_shared<AssetBlock>();
+            markerBlock->Type = "SyncMarker";
+            markerBlock->SetString("id", marker.Id);
+            markerBlock->SetString("name", marker.Name);
+            SetPreciseNumber(*markerBlock, "time", marker.Time);
+            root->Children.push_back(markerBlock);
+        }
+
+        if (def.RootMotion.Mode != RootMotionMode::None ||
+            !def.RootMotion.LocomotionBone.empty() ||
+            def.RootMotion.ExtractTranslationX ||
+            def.RootMotion.ExtractTranslationZ ||
+            def.RootMotion.ExtractYaw) {
+            auto rmBlock = std::make_shared<AssetBlock>();
+            rmBlock->Type = "RootMotion";
+            rmBlock->SetString("mode", RootMotionModeToString(def.RootMotion.Mode));
+            if (!def.RootMotion.LocomotionBone.empty()) {
+                rmBlock->SetString("locomotionBone", def.RootMotion.LocomotionBone);
+            }
+            rmBlock->SetBool("extractTranslationX", def.RootMotion.ExtractTranslationX);
+            rmBlock->SetBool("extractTranslationZ", def.RootMotion.ExtractTranslationZ);
+            rmBlock->SetBool("extractYaw", def.RootMotion.ExtractYaw);
+            root->Children.push_back(rmBlock);
+        }
+
         outDoc.Root = root;
         return true;
     }
@@ -329,6 +391,8 @@ namespace Axle {
 
         candidate.Channels.clear();
         candidate.Events.clear();
+        candidate.SyncMarkers.clear();
+        candidate.RootMotion = RootMotionConfig{};
 
         for (const auto& child : doc.Root->Children) {
             if (child->Type == "Channel") {
@@ -374,6 +438,18 @@ namespace Axle {
                 ev.FloatParam = child->GetFloat("floatParam");
                 ev.IntParam = child->GetInt("intParam");
                 candidate.Events.push_back(ev);
+            } else if (child->Type == "SyncMarker") {
+                SyncMarkerDefinition marker;
+                marker.Id = child->GetString("id");
+                marker.Name = child->GetString("name");
+                marker.Time = child->GetFloat("time");
+                candidate.SyncMarkers.push_back(marker);
+            } else if (child->Type == "RootMotion") {
+                candidate.RootMotion.Mode = StringToRootMotionMode(child->GetString("mode", "None"));
+                candidate.RootMotion.LocomotionBone = child->GetString("locomotionBone");
+                candidate.RootMotion.ExtractTranslationX = child->GetBool("extractTranslationX", false);
+                candidate.RootMotion.ExtractTranslationZ = child->GetBool("extractTranslationZ", false);
+                candidate.RootMotion.ExtractYaw = child->GetBool("extractYaw", false);
             }
         }
 

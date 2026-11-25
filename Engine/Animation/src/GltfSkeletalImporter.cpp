@@ -1,4 +1,5 @@
 #include <Axle/SkeletalMeshImporter.hpp>
+#include <Axle/GeometryTangents.hpp>
 #include <cgltf.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -73,19 +74,25 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
     if (!rig->RebuildDerivedData()) return fail("Unsupported or invalid rig transforms");
     std::vector<glm::mat4> globals; rig->ComputeBindPoseGlobalTransforms(globals);
     for (size_t i = skin->joints_count; i < bones.size(); ++i) rig->GetBones()[i].InverseBindMatrix = glm::inverse(globals[i]);
-    for (size_t i = 0; i < raw->materials_count; ++i)
-        geometry.MaterialSlots.push_back(raw->materials[i].name ? raw->materials[i].name : "Material_" + std::to_string(i));
-    geometry.MaterialSlots.push_back("Default");
+    for (size_t i = 0; i < raw->materials_count; ++i) {
+        std::string matName = (raw->materials[i].name && *raw->materials[i].name)
+            ? std::string(raw->materials[i].name)
+            : "Material_" + std::to_string(i);
+        geometry.MaterialSlots.push_back({ "slot_" + std::to_string(i), std::move(matName), "" });
+    }
+    geometry.MaterialSlots.push_back({ "slot_default", "Default", "" });
     for (const auto* mesh : meshes) for (size_t p = 0; p < mesh->primitives_count; ++p) {
         const auto& primitive = mesh->primitives[p];
         if (primitive.type != cgltf_primitive_type_triangles || primitive.targets_count) return fail("Only triangle skin primitives without morph targets are supported");
-        const cgltf_accessor *position = nullptr, *normal = nullptr, *uv = nullptr;
+        const cgltf_accessor *position = nullptr, *normal = nullptr, *tangent = nullptr, *uv = nullptr, *color = nullptr;
         const cgltf_accessor* joints[2]{}; const cgltf_accessor* weights[2]{};
         for (size_t a = 0; a < primitive.attributes_count; ++a) {
             const auto& attribute = primitive.attributes[a];
             if (attribute.type == cgltf_attribute_type_position) position = attribute.data;
             if (attribute.type == cgltf_attribute_type_normal) normal = attribute.data;
+            if (attribute.type == cgltf_attribute_type_tangent) tangent = attribute.data;
             if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == 0) uv = attribute.data;
+            if (attribute.type == cgltf_attribute_type_color && attribute.index == 0) color = attribute.data;
             if (attribute.type == cgltf_attribute_type_joints || attribute.type == cgltf_attribute_type_weights) {
                 if (attribute.index > 1) return fail("At most eight source influences are supported");
                 (attribute.type == cgltf_attribute_type_joints ? joints : weights)[attribute.index] = attribute.data;
@@ -98,7 +105,21 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
             auto& vertex = vertices[v];
             if (!cgltf_accessor_read_float(position, v, &vertex.Position.x, 3)) return fail("Unreadable vertex position");
             if (normal && !cgltf_accessor_read_float(normal, v, &vertex.Normal.x, 3)) return fail("Unreadable vertex normal");
-            if (uv && !cgltf_accessor_read_float(uv, v, &vertex.TexCoords.x, 2)) return fail("Unreadable vertex UV");
+            if (uv && !cgltf_accessor_read_float(uv, v, &vertex.TexCoord.x, 2)) return fail("Unreadable vertex UV");
+            if (color) {
+                if (color->type == cgltf_type_vec3) {
+                    glm::vec3 rgb(1.0f);
+                    if (!cgltf_accessor_read_float(color, v, &rgb.x, 3)) return fail("Unreadable vertex color");
+                    vertex.Color = glm::vec4(rgb, 1.0f);
+                } else if (!cgltf_accessor_read_float(color, v, &vertex.Color.x, 4)) {
+                    return fail("Unreadable vertex color");
+                }
+            }
+            if (tangent) {
+                glm::vec4 t(1.0f, 0.0f, 0.0f, 1.0f);
+                if (!cgltf_accessor_read_float(tangent, v, &t.x, 4)) return fail("Unreadable vertex tangent");
+                vertex.Tangent = Geometry::OrthogonalizeTangent(vertex.Normal, glm::vec3(t), t.w);
+            }
             std::unordered_map<int, float> influences;
             for (int set = 0; set < 2; ++set) if (joints[set]) {
                 cgltf_uint ids[4]{}; cgltf_float values[4]{};
@@ -124,14 +145,29 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         if (normal) {
             geometry.Vertices.insert(geometry.Vertices.end(), vertices.begin(), vertices.end());
             for (auto index : indices) geometry.Indices.push_back(offset + index);
+            if (!tangent) {
+                Geometry::ComputeTriangleMeshTangents(geometry.Vertices.data() + offset, vertices.size(),
+                                                      indices.data(), indices.size());
+            }
         } else {
+            std::vector<uint32_t> sequentialIndices;
+            sequentialIndices.reserve(indices.size());
             for (size_t i = 0; i < indices.size(); i += 3) {
                 auto n = glm::cross(vertices[indices[i+1]].Position - vertices[indices[i]].Position, vertices[indices[i+2]].Position - vertices[indices[i]].Position);
                 n = glm::length(n) > 1e-6f ? glm::normalize(n) : glm::vec3(0, 1, 0);
                 for (int j = 0; j < 3; ++j) {
-                    auto vertex = vertices[indices[i+j]]; vertex.Normal = n;
+                    auto vertex = vertices[indices[i+j]];
+                    vertex.Normal = n;
+                    if (tangent) {
+                        vertex.Tangent = Geometry::OrthogonalizeTangent(n, glm::vec3(vertex.Tangent), vertex.Tangent.w);
+                    }
+                    sequentialIndices.push_back(uint32_t(i + j));
                     geometry.Indices.push_back(uint32_t(geometry.Vertices.size())); geometry.Vertices.push_back(vertex);
                 }
+            }
+            if (!tangent) {
+                Geometry::ComputeTriangleMeshTangents(geometry.Vertices.data() + offset, sequentialIndices.size(),
+                                                      sequentialIndices.data(), sequentialIndices.size());
             }
         }
         geometry.Submeshes.push_back({first, uint32_t(count), primitive.material ? uint32_t(primitive.material - raw->materials) : uint32_t(raw->materials_count)});

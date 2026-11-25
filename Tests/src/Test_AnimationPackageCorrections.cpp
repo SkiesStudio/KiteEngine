@@ -30,7 +30,7 @@ bool RunAnimationPackageCorrectionTests() {
     SkeletalMeshData geometry; geometry.Name = "Triangle"; geometry.SkeletonRef = rig;
     geometry.Vertices.resize(3); geometry.Vertices[1].Position.x = 1; geometry.Vertices[2].Position.y = 1;
     geometry.Indices = {0,1,2};
-    for (auto& vertex : geometry.Vertices) { vertex.BoneIDs[0] = 0; vertex.Weights[0] = 1; }
+    for (auto& vertex : geometry.Vertices) { vertex.JointIndices[0] = 0u; vertex.JointWeights[0] = 1.0f; }
     auto machine = std::make_shared<AnimationStateMachine>("PackagedController");
     AnimationState state; state.Name = "Move"; state.Clip = std::make_shared<AnimationClip>("Move",1);
     AnimationChannel channel; channel.BoneName = "Root"; channel.Positions = {{0,glm::vec3(0)},{1,glm::vec3(2,0,0)}};

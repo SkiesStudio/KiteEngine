@@ -44,8 +44,10 @@ bool RunAnimationImporterCorrectionTests() {
         std::cerr << "FBX fixture: " << error << '\n'; return false;
     }
     ANIMATION_CHECK(mesh.Validate() && mesh.Vertices.size() == 6 && mesh.Indices.size() == 6, "FBX corner attributes survive split vertices");
-    ANIMATION_CHECK(mesh.Vertices[0].TexCoords == glm::vec2(0,0) && mesh.Vertices[3].TexCoords == glm::vec2(0.5f,0.5f), "FBX UV seam preserved at the shared control point");
+    ANIMATION_CHECK(mesh.Vertices[0].TexCoord == glm::vec2(0,0) && mesh.Vertices[3].TexCoord == glm::vec2(0.5f,0.5f), "FBX UV seam preserved at the shared control point");
     ANIMATION_CHECK(mesh.Vertices[0].Normal == glm::vec3(0,0,1), "FBX source normals retained");
+    ANIMATION_CHECK(std::abs(glm::dot(mesh.Vertices[0].Normal, glm::vec3(mesh.Vertices[0].Tangent))) < 1e-4f &&
+                    std::abs(std::abs(mesh.Vertices[0].Tangent.w) - 1.0f) < 1e-4f, "FBX tangent orthogonal and handedness valid");
     ANIMATION_CHECK(rig->GetBoneCount() >= 2 && rig->GetBones()[0].ParentID >= 0, "FBX helper ancestors retained without changing cluster indices");
     std::vector<glm::mat4> bind;
     rig->ComputeBindPoseGlobalTransforms(bind);

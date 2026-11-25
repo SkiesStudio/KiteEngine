@@ -389,6 +389,50 @@ namespace Axle {
         return valid;
     }
 
+    // --- SyncMarkerDefinition ---
+
+    bool SyncMarkerDefinition::Validate(float clipDuration, std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        auto ReportError = [&](const std::string& err) {
+            valid = false;
+            if (outErrors) outErrors->push_back("SyncMarker '" + Name + "' (" + Id + "): " + err);
+        };
+
+        if (Id.empty()) {
+            ReportError("SyncMarker ID cannot be empty");
+        }
+        if (Name.empty()) {
+            ReportError("SyncMarker Name cannot be empty");
+        }
+        if (!IsFinite(Time) || Time < 0.0f) {
+            ReportError("SyncMarker Time must be non-negative and finite");
+        }
+        if (clipDuration > 0.0f && Time > clipDuration) {
+            ReportError("SyncMarker Time exceeds clip duration");
+        }
+
+        return valid;
+    }
+
+    // --- RootMotionConfig ---
+
+    bool RootMotionConfig::Validate(std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        auto ReportError = [&](const std::string& err) {
+            valid = false;
+            if (outErrors) outErrors->push_back("RootMotionConfig: " + err);
+        };
+
+        if (static_cast<uint32_t>(Mode) > static_cast<uint32_t>(RootMotionMode::LocomotionBone)) {
+            ReportError("Unsupported RootMotionMode");
+        }
+        if (Mode == RootMotionMode::LocomotionBone && LocomotionBone.empty()) {
+            ReportError("RootMotionMode::LocomotionBone requires non-empty LocomotionBone name");
+        }
+
+        return valid;
+    }
+
     // --- AnimationClipDefinition ---
 
     bool AnimationClipDefinition::Validate(std::vector<std::string>* outErrors) const {
@@ -414,15 +458,12 @@ namespace Axle {
 
         AnimationClip clip(Name, Duration, FrameRate);
         for (const auto& channel : Channels) clip.AddChannel(channel);
+        clip.SetEvents(Events);
+        clip.SetSyncMarkers(SyncMarkers);
+        clip.SetRootMotion(RootMotion);
         std::vector<std::string> clipErrors;
-        if (!clip.Validate(nullptr, &clipErrors)) for (const auto& error : clipErrors) ReportError(error);
-        std::unordered_set<std::string> eventIds;
-        for (const auto& event : Events) if (!eventIds.insert(event.Id).second) ReportError("Duplicate event ID");
-
-        for (const auto& ev : Events) {
-            if (!ev.Validate(Duration, outErrors)) {
-                valid = false;
-            }
+        if (!clip.Validate(nullptr, &clipErrors)) {
+            for (const auto& error : clipErrors) ReportError(error);
         }
 
         return valid;
@@ -535,6 +576,14 @@ namespace Axle {
         }
         if (SkeletonRef.empty()) {
             ReportError("SkeletonRef cannot be empty");
+        }
+        std::unordered_set<std::string> slotIds;
+        for (const auto& slot : MaterialSlots) {
+            if (slot.Id.empty() || slot.Name.empty()) {
+                ReportError("MaterialSlot must define non-empty Id and Name");
+            } else if (!slotIds.insert(slot.Id).second) {
+                ReportError("Duplicate MaterialSlot Id '" + slot.Id + "'");
+            }
         }
 
         return valid;

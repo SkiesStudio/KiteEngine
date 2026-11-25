@@ -131,7 +131,8 @@ namespace Axle {
                     SkeletalVertex vert;
                     vert.Position = p[idxs[v]];
                     vert.Normal = faces[f].normal;
-                    vert.TexCoords = uvs[v];
+                    vert.TexCoord = uvs[v];
+                    vert.Color = glm::vec4(colorTint, 1.0f);
                     vert.AddBoneData(boneID, 1.0f);
                     outMesh.Vertices.push_back(vert);
                 }
@@ -159,6 +160,11 @@ namespace Axle {
         AddBox(glm::vec3(-0.16f, 0.5f, 0.0f), glm::vec3(0.09f, 0.45f, 0.09f), 6, glm::vec3(0.2f, 0.2f, 0.7f));
         // Right Leg (Bone 7)
         AddBox(glm::vec3(0.16f, 0.5f, 0.0f), glm::vec3(0.09f, 0.45f, 0.09f), 7, glm::vec3(0.2f, 0.2f, 0.7f));
+
+        outMesh.MaterialSlots = { { "slot_default", "Default", "" } };
+        outMesh.Submeshes = { { 0u, static_cast<uint32_t>(outMesh.Indices.size()), 0u } };
+        outMesh.Normalize(0);
+        outMesh.ComputeTangents();
 
         // 3. Create Procedural Animation Clips: "Idle" and "Walk"
         // --- Clip A: "Idle" (Duration: 2.0s) ---

@@ -1,4 +1,5 @@
 #include "TestCommon.hpp"
+#include <Axle/GLSkeletalMeshAdapter.hpp>
 
 // =============================================================================
 // STEP 33 TEST: PHASE 29A SPLINE CURVE & PROCEDURAL TRACK GENERATOR PLUGIN
@@ -807,8 +808,8 @@ bool RunTest_Step36_Phase30_Step1_CoreSkeletalDataStructures() {
     bool found0 = false;
     bool found4 = false;
     for (int k = 0; k < 4; ++k) {
-        if (v.BoneIDs[k] == 0) found0 = true;
-        if (v.BoneIDs[k] == 4) found4 = true;
+        if (v.JointWeights[k] > 0.0f && v.JointIndices[k] == 0u) found0 = true;
+        if (v.JointWeights[k] > 0.0f && v.JointIndices[k] == 4u) found4 = true;
     }
     assert(!found0);
     assert(found4);
@@ -820,7 +821,7 @@ bool RunTest_Step36_Phase30_Step1_CoreSkeletalDataStructures() {
     assert(skeletalMesh);
 
     const auto& normV = skeletalMesh->GetData().Vertices[0];
-    float sumWeights = normV.Weights.x + normV.Weights.y + normV.Weights.z + normV.Weights.w;
+    float sumWeights = normV.JointWeights.x + normV.JointWeights.y + normV.JointWeights.z + normV.JointWeights.w;
     assert(std::abs(sumWeights - 1.0f) < 1e-4f);
     std::cout << "  -> PASS: Vertex bone influences pruned to 4 and strictly normalized to 1.0." << std::endl;
 
@@ -911,13 +912,14 @@ bool RunTest_Step37_Phase30_Step2_GPUSkinningAndShaderPipeline() {
 
     auto bipedMesh = Axle::SkeletalMesh::Create(bipedData);
     assert(bipedMesh);
-    auto vao = bipedMesh->GetVAO();
+    auto vao = Axle::AcquireGLSkeletalMeshVAO(bipedMesh);
     assert(vao != nullptr);
     assert(vao->GetVertexBuffers().size() == 1);
 
     const auto& layout = vao->GetVertexBuffers()[0]->GetLayout();
-    assert(layout.GetStride() == sizeof(Axle::SkeletalVertex));
-    assert(layout.GetStride() == 64); // 12 + 12 + 8 + 16 + 16 = 64 bytes
+    assert(sizeof(Axle::SkeletalVertex) == 96);
+    assert(layout.GetStride() == sizeof(Axle::GLSkinnedVertex));
+    assert(layout.GetStride() == 64); // Legacy GL VAO stride matching GLSkinnedVertex
     assert(layout.GetElements().size() == 5);
 
     const auto& elems = layout.GetElements();
@@ -1188,9 +1190,10 @@ bool RunTest_Step38_Phase30_Step3_AnimationPoseEvaluatorAndBlendingTree() {
     Axle::SkinningPipeline skinningPipeline;
     skinningPipeline.Init();
 
-    animator.UploadToPipeline(skinningPipeline, *skinningPipeline.GetShader());
-    skinningPipeline.RenderSkinned(*skinningPipeline.GetShader(), bipedMesh->GetVAO(), glm::mat4(1.0f), animator.GetSkinningMatrices());
-    skinningPipeline.RenderSkinned(*skinningPipeline.GetShadowShader(), bipedMesh->GetVAO(), glm::mat4(1.0f), animator.GetSkinningMatrices());
+    const auto bipedVao = Axle::AcquireGLSkeletalMeshVAO(bipedMesh);
+    assert(bipedVao != nullptr);
+    skinningPipeline.RenderSkinned(*skinningPipeline.GetShader(), bipedVao, glm::mat4(1.0f), animator.GetSkinningMatrices());
+    skinningPipeline.RenderSkinned(*skinningPipeline.GetShadowShader(), bipedVao, glm::mat4(1.0f), animator.GetSkinningMatrices());
 
     std::cout << "  -> PASS: Animator controller evaluated poses and dispatched GPU skinning draw call." << std::endl;
 
