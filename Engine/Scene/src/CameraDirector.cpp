@@ -944,7 +944,7 @@ namespace Axle {
                 ovReq.CullingMask = ov.CullingMask;
                 ovReq.IsGameplayView = params.IsGameplayView;
                 ovReq.ViewInstanceKey = static_cast<uint64_t>(ov.CameraUUID) ^ 0x4F564C5900000000ull;
-                ovReq.ViewTargets = params.MainViewTargets;
+                ovReq.ViewTargets = nullptr; // Do not alias MainViewTargets onto secondary overlay policies
                 ovReq.ColorTarget = params.MainColorTarget;
                 ovReq.DepthTarget = params.MainDepthTarget;
                 ovReq.GLTargetFBO = params.MainGLTargetFBO;

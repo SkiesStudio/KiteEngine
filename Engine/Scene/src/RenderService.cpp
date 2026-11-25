@@ -481,6 +481,11 @@ namespace Axle {
                 }
                 targets = m_DefaultMainTargets;
                 color = targets->Get(RHI::RHIViewTarget::Color); depth = targets->Get(RHI::RHIViewTarget::Depth);
+            } else if (!color && !targets && request.Kind == RenderViewKind::SecondaryCamera &&
+                       m_DefaultMainTargets && m_DefaultMainTargets->IsValid()) {
+                // Draw secondary overlay/split-screen directly into Main's color/depth with its own keyed policy
+                color = m_DefaultMainTargets->Get(RHI::RHIViewTarget::Color);
+                depth = m_DefaultMainTargets->Get(RHI::RHIViewTarget::Depth);
             }
             if (!color || !color->IsValid() || !color->GetRTV() || color->GetHandle().Epoch != m_Epoch ||
                 color->GetWidth() != request.Width || color->GetHeight() != request.Height || color->GetDesc().SampleCount != 1)
