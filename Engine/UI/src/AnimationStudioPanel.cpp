@@ -114,6 +114,158 @@ namespace {
         return clip;
     }
 
+    void BuildSingleClipPreviewProgramAndAnimator(
+        const AnimationClipDefinition& def,
+        const std::shared_ptr<const Skeleton>& skel,
+        const SkeletonDefinition& skelDef,
+        const std::filesystem::path& skelPath,
+        const std::shared_ptr<const AnimationClip>& runtimeClip,
+        bool looping,
+        std::shared_ptr<const CompiledControllerProgram>& outProgram,
+        std::shared_ptr<Animator>& outAnimator) {
+        outProgram.reset();
+        outAnimator.reset();
+        if (!skel || !runtimeClip) return;
+
+        std::string skelRef = def.SkeletonRef;
+        if (skelRef.empty() && !skelPath.empty()) {
+            if (!FileSystem::MakeAssetReference(skelPath, skelRef)) {
+                skelRef = PathToUtf8(skelPath);
+            }
+        }
+        if (skelRef.empty()) skelRef = "studio_preview_skel";
+
+        AnimatorControllerDefinition singleCtrl;
+        singleCtrl.SchemaVersion = 1;
+        singleCtrl.Id = "studio_clip_preview_ctrl";
+        singleCtrl.Name = "StudioClipPreview";
+        singleCtrl.SkeletonRef = skelRef;
+        singleCtrl.CompatibilitySignature = !skelDef.CompatibilitySignature.empty()
+            ? skelDef.CompatibilitySignature
+            : SkeletonDefinition::ComputeSignature(skel->GetBones());
+
+        StateDefinition st;
+        st.Id = "studio_clip_state";
+        st.Name = "PreviewClip";
+        st.NodeType = AnimationNodeType::Clip;
+        st.MotionAssetRef = "__studio_preview_clip__";
+        st.SpeedMultiplier = 1.0f;
+        st.Loop = looping;
+        singleCtrl.EntryStateId = st.Id;
+        singleCtrl.States.push_back(st);
+
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips;
+        clips["__studio_preview_clip__"] = runtimeClip;
+        std::string diag;
+        outProgram = CompiledControllerProgram::Compile(singleCtrl, skel, clips, &diag);
+        if (!outProgram) return;
+
+        auto sm = std::make_shared<AnimationStateMachine>("StudioClipSM");
+        sm->BindCompiledProgram(outProgram);
+        outAnimator = std::make_shared<Animator>(skel);
+        outAnimator->SetStateMachine(sm);
+    }
+
+    std::string NormalizeRetargetJointName(std::string_view raw) {
+        const size_t colon = raw.rfind(':');
+        if (colon != std::string_view::npos) {
+            raw.remove_prefix(colon + 1);
+        }
+        std::string low;
+        low.reserve(raw.size());
+        for (const char ch : raw) {
+            const unsigned char uc = static_cast<unsigned char>(ch);
+            if (std::isalnum(uc)) {
+                low.push_back(static_cast<char>(std::tolower(uc)));
+            }
+        }
+        if (low.size() > 3 && (low.rfind("src", 0) == 0 || low.rfind("tgt", 0) == 0)) {
+            low.erase(0, 3);
+        } else if (low.size() > 6 && (low.rfind("source", 0) == 0 || low.rfind("target", 0) == 0)) {
+            low.erase(0, 6);
+        }
+        return low;
+    }
+
+    int DetectJointSide(std::string_view raw) {
+        std::string low;
+        low.reserve(raw.size());
+        for (const char ch : raw) {
+            low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+        }
+        if (low.find("left") != std::string::npos || low.ends_with("_l") || low.ends_with(".l") ||
+            low.rfind("l_", 0) == 0 || (low.size() >= 2 && low.back() == 'l' && std::isupper(static_cast<unsigned char>(raw.back())))) {
+            return -1;
+        }
+        if (low.find("right") != std::string::npos || low.ends_with("_r") || low.ends_with(".r") ||
+            low.rfind("r_", 0) == 0 || (low.size() >= 2 && low.back() == 'r' && std::isupper(static_cast<unsigned char>(raw.back())))) {
+            return 1;
+        }
+        return 0;
+    }
+
+    RetargetChainRole InferRetargetChainRole(std::string_view raw) {
+        const std::string norm = NormalizeRetargetJointName(raw);
+        const int side = DetectJointSide(raw);
+        if (norm.find("root") != std::string::npos || norm.find("hips") != std::string::npos ||
+            norm.find("pelvis") != std::string::npos) {
+            return RetargetChainRole::Root;
+        }
+        if (norm.find("spine") != std::string::npos || norm.find("chest") != std::string::npos ||
+            norm.find("torso") != std::string::npos) {
+            return RetargetChainRole::Spine;
+        }
+        if (norm.find("head") != std::string::npos || norm.find("neck") != std::string::npos) {
+            return RetargetChainRole::Head;
+        }
+        if (norm.find("arm") != std::string::npos || norm.find("shoulder") != std::string::npos ||
+            norm.find("clavicle") != std::string::npos || norm.find("hand") != std::string::npos ||
+            norm.find("wrist") != std::string::npos || norm.find("elbow") != std::string::npos) {
+            if (side < 0) return RetargetChainRole::ArmLeft;
+            if (side > 0) return RetargetChainRole::ArmRight;
+            return RetargetChainRole::Auxiliary;
+        }
+        if (norm.find("leg") != std::string::npos || norm.find("thigh") != std::string::npos ||
+            norm.find("calf") != std::string::npos || norm.find("shin") != std::string::npos ||
+            norm.find("foot") != std::string::npos || norm.find("toe") != std::string::npos ||
+            norm.find("knee") != std::string::npos || norm.find("ankle") != std::string::npos) {
+            if (side < 0) return RetargetChainRole::LegLeft;
+            if (side > 0) return RetargetChainRole::LegRight;
+            return RetargetChainRole::Auxiliary;
+        }
+        return RetargetChainRole::Auxiliary;
+    }
+
+    const char* RetargetStrictnessLabel(RetargetTransformStrictness s) noexcept {
+        return s == RetargetTransformStrictness::StrictRotationOnly
+            ? "StrictRotationOnly"
+            : "PreserveTargetOffsets";
+    }
+
+    const char* RetargetRootPolicyLabel(RetargetRootTranslationPolicy p) noexcept {
+        switch (p) {
+            case RetargetRootTranslationPolicy::InPlace:             return "InPlace";
+            case RetargetRootTranslationPolicy::TransferScaled:      return "TransferScaled";
+            case RetargetRootTranslationPolicy::TransferProportional:return "TransferProportional";
+        }
+        return "TransferProportional";
+    }
+
+    const char* RetargetChainRoleLabel(RetargetChainRole r) noexcept {
+        switch (r) {
+            case RetargetChainRole::None:      return "None";
+            case RetargetChainRole::Root:      return "Root";
+            case RetargetChainRole::Spine:     return "Spine";
+            case RetargetChainRole::Head:      return "Head";
+            case RetargetChainRole::ArmLeft:   return "ArmLeft";
+            case RetargetChainRole::ArmRight:  return "ArmRight";
+            case RetargetChainRole::LegLeft:   return "LegLeft";
+            case RetargetChainRole::LegRight:  return "LegRight";
+            case RetargetChainRole::Auxiliary: return "Auxiliary";
+        }
+        return "None";
+    }
+
     void AppendWireAABB(std::vector<RenderDebugLine>& outLines,
                         const glm::mat4& xform,
                         const glm::vec3& bMin,
@@ -448,6 +600,9 @@ namespace {
             if (m_DeferredRelease) m_DeferredRelease(std::move(release));
             else release();
         }
+        m_SourcePreviewProgram.reset();
+        m_SourcePreviewAnimator.reset();
+        m_SourcePreviewSceneDirty = true;
     }
 
     bool AnimationStudioPanel::IsSourcePreviewAllocated() const noexcept {
@@ -474,6 +629,9 @@ namespace {
         m_ClipPreviewProgram.reset();
         m_ClipPreviewAnimator.reset();
         m_ClipPreviewSkeleton.reset();
+        m_RetargetBakedPreviewClip.reset();
+        m_RetargetTargetProgram.reset();
+        m_RetargetTargetAnimator.reset();
     }
 
     void AnimationStudioPanel::Shutdown() {
@@ -513,6 +671,11 @@ namespace {
         } else if (m_Mode == AnimationStudioMode::Clip) {
             m_ClipPreviewRev = 0; // force re-sample clip into preview actor
             UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        } else if (m_Mode == AnimationStudioMode::Retarget) {
+            m_SourcePreviewSceneDirty = true;
+            m_RetargetEvaluatedRev = 0;
+            EvaluateRetargetPreview();
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
         } else if (m_Mode == AnimationStudioMode::Rig) {
             ResetPreviewPose();
         }
@@ -584,7 +747,27 @@ namespace {
 
     void AnimationStudioPanel::NewRetargetDocument(const std::string& name) {
         if (m_RetargetDoc.NewProfile(name) == LifecycleResult::Executed) {
-            m_Mode = AnimationStudioMode::Retarget;
+            if (m_Skeleton && !m_SkeletonPath.empty()) {
+                std::string tgtRef;
+                if (!FileSystem::MakeAssetReference(m_SkeletonPath, tgtRef)) {
+                    tgtRef = PathToUtf8(m_SkeletonPath);
+                }
+                const std::string rootName = m_SkeletonDef.Bones.empty()
+                    ? std::string{}
+                    : m_SkeletonDef.Bones.front().Name;
+                m_RetargetDoc.Modify("Initialize Target Rig", [&](AnimationRetargetProfileDefinition& def) {
+                    def.TargetSkeletonRef = tgtRef;
+                    def.TargetRigSignature = m_RigSignature;
+                    if (def.TargetRootBoneName.empty()) def.TargetRootBoneName = rootName;
+                    return true;
+                });
+            }
+            m_RetargetBakedPreviewClip.reset();
+            m_RetargetTargetProgram.reset();
+            m_RetargetTargetAnimator.reset();
+            m_RetargetEvaluatedRev = 0;
+            m_SourcePreviewSceneDirty = true;
+            SetMode(AnimationStudioMode::Retarget);
         }
     }
 
@@ -622,6 +805,24 @@ namespace {
         m_PreviewFloatCache.clear();
         m_PreviewIntCache.clear();
         m_PreviewBoolCache.clear();
+        m_SourceSkeletonPath.clear();
+        m_SourceMeshPath.clear();
+        m_SourceClipPath.clear();
+        m_LastBakedClipPath.clear();
+        m_CompatibleSourceMeshPaths.clear();
+        m_CompatibleSourceClipPaths.clear();
+        m_SourceSkeletonDef = {};
+        m_SourceSkeleton.reset();
+        m_SourceClipDef = {};
+        m_SourceClipRuntime.reset();
+        m_SourcePreviewProgram.reset();
+        m_SourcePreviewAnimator.reset();
+        m_RetargetBakedPreviewClip.reset();
+        m_RetargetTargetProgram.reset();
+        m_RetargetTargetAnimator.reset();
+        m_RetargetEvaluatedRev = 0;
+        m_SourcePreviewTimeSeconds = 0.0f;
+        m_SourcePreviewSceneDirty = true;
         m_Mode = AnimationStudioMode::Rig;
         m_PreviewSceneDirty = true;
         m_PreviewCameraReset = true;
@@ -677,69 +878,116 @@ namespace {
         }
     }
 
-    void AnimationStudioPanel::DiscoverCompatibleClipPaths() {
-        m_CompatibleClipPaths.clear();
-        const std::filesystem::path assetRoot = FileSystem::GetAssetDirectory();
-        std::vector<std::filesystem::path> scanRoots;
-        if (!assetRoot.empty()) scanRoots.push_back(assetRoot);
-        if (!m_SkeletonPath.empty()) {
-            const auto skelDir = m_SkeletonPath.parent_path();
-            if (!skelDir.empty() && skelDir != assetRoot) scanRoots.push_back(skelDir);
-        }
+    namespace {
+        void ScanCompatibleAnimationAssets(const std::filesystem::path& skelPath,
+                                           const std::string& rigSig,
+                                           AssetKind kind,
+                                           std::vector<std::filesystem::path>& outPaths) {
+            outPaths.clear();
+            const std::filesystem::path assetRoot = FileSystem::GetAssetDirectory();
+            std::vector<std::filesystem::path> scanRoots;
+            if (!assetRoot.empty()) scanRoots.push_back(assetRoot);
+            if (!skelPath.empty()) {
+                const auto skelDir = skelPath.parent_path();
+                if (!skelDir.empty() && skelDir != assetRoot) scanRoots.push_back(skelDir);
+            }
 
-        std::error_code ec;
-        for (const auto& root : scanRoots) {
-            if (!std::filesystem::exists(root, ec)) continue;
-            for (const auto& entry : std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec)) {
-                if (ec || !entry.is_regular_file(ec)) continue;
-                if (entry.path().extension() != ".axleasset") continue;
-                if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path())) != AssetKind::AnimationClip) continue;
+            std::error_code ec;
+            for (const auto& root : scanRoots) {
+                if (!std::filesystem::exists(root, ec)) continue;
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                         root, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                    if (ec || !entry.is_regular_file(ec)) continue;
+                    if (entry.path().extension() != ".axleasset") continue;
+                    if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path())) != kind) continue;
 
-                AnimationClipDefinition clipDef;
-                if (!AnimationAssetCodec::LoadAnimationClip(PathToUtf8(entry.path()), clipDef)) continue;
-                const auto clipSkelPath = ResolveRefToAbsolute(clipDef.SkeletonRef, PathToUtf8(entry.path()));
-                const bool sigMatches = (!m_RigSignature.empty() && !clipDef.CompatibilitySignature.empty() &&
-                                         clipDef.CompatibilitySignature == m_RigSignature);
-                const bool pathMatches = (!m_SkeletonPath.empty() && PathsReferToSameFile(clipSkelPath, m_SkeletonPath));
-                if (sigMatches || pathMatches) {
-                    const bool dup = std::any_of(m_CompatibleClipPaths.begin(), m_CompatibleClipPaths.end(), [&](const auto& existing) {
-                        return PathsReferToSameFile(existing, entry.path());
-                    });
-                    if (!dup) m_CompatibleClipPaths.push_back(entry.path());
+                    std::filesystem::path refSkelPath;
+                    std::string sig;
+                    if (kind == AssetKind::AnimationClip) {
+                        AnimationClipDefinition clipDef;
+                        if (!AnimationAssetCodec::LoadAnimationClip(PathToUtf8(entry.path()), clipDef)) continue;
+                        refSkelPath = ResolveRefToAbsolute(clipDef.SkeletonRef, PathToUtf8(entry.path()));
+                        sig = clipDef.CompatibilitySignature;
+                    } else if (kind == AssetKind::SkeletalMesh) {
+                        SkeletalMeshDefinition meshDef;
+                        if (!AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(entry.path()), meshDef)) continue;
+                        refSkelPath = ResolveRefToAbsolute(meshDef.SkeletonRef, PathToUtf8(entry.path()));
+                    } else {
+                        continue;
+                    }
+
+                    const bool sigMatches = (kind == AssetKind::AnimationClip && !rigSig.empty() && !sig.empty() && sig == rigSig);
+                    const bool pathMatches = (!skelPath.empty() && !refSkelPath.empty() &&
+                                              std::filesystem::weakly_canonical(refSkelPath, ec) == std::filesystem::weakly_canonical(skelPath, ec));
+                    if (sigMatches || pathMatches) {
+                        const bool dup = std::any_of(outPaths.begin(), outPaths.end(), [&](const auto& existing) {
+                            std::error_code de;
+                            return std::filesystem::weakly_canonical(existing, de) == std::filesystem::weakly_canonical(entry.path(), de);
+                        });
+                        if (!dup) outPaths.push_back(entry.path());
+                    }
                 }
             }
+            std::sort(outPaths.begin(), outPaths.end());
         }
-        std::sort(m_CompatibleClipPaths.begin(), m_CompatibleClipPaths.end());
+    }
+
+    void AnimationStudioPanel::DiscoverCompatibleClipPaths() {
+        ScanCompatibleAnimationAssets(m_SkeletonPath, m_RigSignature, AssetKind::AnimationClip, m_CompatibleClipPaths);
     }
 
     void AnimationStudioPanel::DiscoverCompatiblePreviewMeshes() {
-        m_CompatibleMeshPaths.clear();
-        const std::filesystem::path assetRoot = FileSystem::GetAssetDirectory();
-        std::vector<std::filesystem::path> scanRoots;
-        if (!assetRoot.empty()) scanRoots.push_back(assetRoot);
-        if (!m_SkeletonPath.empty()) {
-            const auto skelDir = m_SkeletonPath.parent_path();
-            if (!skelDir.empty() && skelDir != assetRoot) scanRoots.push_back(skelDir);
+        ScanCompatibleAnimationAssets(m_SkeletonPath, m_RigSignature, AssetKind::SkeletalMesh, m_CompatibleMeshPaths);
+    }
+
+    void AnimationStudioPanel::DiscoverCompatibleSourceAssets() {
+        ScanCompatibleAnimationAssets(
+            m_SourceSkeletonPath, m_SourceSkeletonDef.CompatibilitySignature, AssetKind::SkeletalMesh, m_CompatibleSourceMeshPaths);
+        ScanCompatibleAnimationAssets(
+            m_SourceSkeletonPath, m_SourceSkeletonDef.CompatibilitySignature, AssetKind::AnimationClip, m_CompatibleSourceClipPaths);
+    }
+
+    void AnimationStudioPanel::LoadSourceRigFromReference(const std::string& skeletonRef, const std::string& ownerPath) {
+        if (skeletonRef.empty()) return;
+        const std::filesystem::path resolvedSkelPath = ResolveRefToAbsolute(skeletonRef, ownerPath);
+        if (resolvedSkelPath.empty()) return;
+
+        SkeletonDefinition def;
+        std::string err;
+        if (!AnimationAssetCodec::LoadSkeleton(PathToUtf8(resolvedSkelPath), def, &err)) {
+            m_StatusBanner = err.empty() ? "Failed loading source skeleton" : err;
+            m_StatusIsError = true;
+            return;
+        }
+        auto skel = BuildAnimationSkeleton(def, &err);
+        if (!skel) {
+            m_StatusBanner = err.empty() ? "Invalid source skeleton resource" : err;
+            m_StatusIsError = true;
+            return;
         }
 
-        std::error_code ec;
-        for (const auto& root : scanRoots) {
-            if (!std::filesystem::exists(root, ec)) continue;
-            for (const auto& entry : std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec)) {
-                if (ec || !entry.is_regular_file(ec)) continue;
-                if (entry.path().extension() != ".axleasset") continue;
-                if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path())) != AssetKind::SkeletalMesh) continue;
-
-                SkeletalMeshDefinition meshDef;
-                if (!AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(entry.path()), meshDef)) continue;
-                const auto meshSkelPath = ResolveRefToAbsolute(meshDef.SkeletonRef, PathToUtf8(entry.path()));
-                if (!m_SkeletonPath.empty() && PathsReferToSameFile(meshSkelPath, m_SkeletonPath)) {
-                    const bool dup = std::any_of(m_CompatibleMeshPaths.begin(), m_CompatibleMeshPaths.end(), [&](const auto& existing) {
-                        return PathsReferToSameFile(existing, entry.path());
-                    });
-                    if (!dup) m_CompatibleMeshPaths.push_back(entry.path());
-                }
-            }
+        const bool changedRig = (!m_SourceSkeleton) || !PathsReferToSameFile(m_SourceSkeletonPath, resolvedSkelPath);
+        m_SourceSkeletonPath = resolvedSkelPath;
+        m_SourceSkeletonDef = std::move(def);
+        m_SourceSkeleton = std::move(skel);
+        if (changedRig) {
+            m_SourceMeshPath.clear();
+            m_SourceClipPath.clear();
+            m_SourceClipDef = {};
+            m_SourceClipRuntime.reset();
+            m_SourcePreviewProgram.reset();
+            m_SourcePreviewAnimator.reset();
+        }
+        DiscoverCompatibleSourceAssets();
+        if (m_SourceMeshPath.empty() && !m_CompatibleSourceMeshPaths.empty()) {
+            m_SourceMeshPath = m_CompatibleSourceMeshPaths.front();
+        }
+        if (m_SourceClipPath.empty() && !m_CompatibleSourceClipPaths.empty()) {
+            std::string clipErr;
+            SetRetargetSourceClip(m_CompatibleSourceClipPaths.front(), &clipErr);
+        }
+        if (changedRig || !m_SourcePreviewScene) {
+            m_SourcePreviewSceneDirty = true;
         }
     }
 
@@ -888,18 +1136,23 @@ namespace {
                     return false;
                 }
                 m_RetargetDoc = std::move(candidate);
+                m_RetargetBakedPreviewClip.reset();
+                m_RetargetTargetProgram.reset();
+                m_RetargetTargetAnimator.reset();
+                m_RetargetEvaluatedRev = 0;
                 const auto& def = m_RetargetDoc.GetDefinition();
                 LoadRigFromReference(def.TargetSkeletonRef, resolvedStr);
                 if (!def.SourceSkeletonRef.empty()) {
-                    m_SourceSkeletonPath = ResolveRefToAbsolute(def.SourceSkeletonRef, resolvedStr);
-                    if (!m_SourceSkeletonPath.empty()) {
-                        if (AnimationAssetCodec::LoadSkeleton(PathToUtf8(m_SourceSkeletonPath), m_SourceSkeletonDef)) {
-                            m_SourceSkeleton = BuildAnimationSkeleton(m_SourceSkeletonDef);
-                        }
-                    }
+                    LoadSourceRigFromReference(def.SourceSkeletonRef, resolvedStr);
+                }
+                if (m_BakeOutputPathBuf[0] == '\0' && !resolved.empty()) {
+                    const std::filesystem::path defaultOut = resolved.parent_path() / (def.Name + "_BakedClip.axleasset");
+                    std::snprintf(m_BakeOutputPathBuf, sizeof(m_BakeOutputPathBuf), "%s", PathToUtf8(defaultOut).c_str());
                 }
                 SetMode(AnimationStudioMode::Retarget);
                 m_PreviewSceneDirty = true;
+                m_SourcePreviewSceneDirty = true;
+                EvaluateRetargetPreview();
                 m_StatusBanner = "Opened Retarget Profile: " + m_RetargetDoc.GetDefinition().Name;
                 return true;
             }
@@ -1154,21 +1407,65 @@ namespace {
     }
 
     void AnimationStudioPanel::SetPreviewTimeSeconds(float timeSeconds) {
-        const float duration = std::max(0.001f, m_ClipDoc.GetDefinition().Duration);
-        if (m_Looping) {
-            float wrapped = std::fmod(timeSeconds, duration);
-            if (wrapped < 0.0f) wrapped += duration;
-            m_PreviewTimeSeconds = wrapped;
-        } else {
-            m_PreviewTimeSeconds = std::clamp(timeSeconds, 0.0f, duration);
+        auto wrapOrClamp = [&](float t, float duration) {
+            const float d = std::max(0.001f, duration);
+            if (m_Looping) {
+                float wrapped = std::fmod(t, d);
+                if (wrapped < 0.0f) wrapped += d;
+                return wrapped;
+            }
+            return std::clamp(t, 0.0f, d);
+        };
+
+        if (m_Mode == AnimationStudioMode::Retarget) {
+            const AnimationClipDefinition* baked = m_RetargetDoc.GetLastReadyBakedClip();
+            const float tgtDur = baked ? baked->Duration : m_SourceClipDef.Duration;
+            m_PreviewTimeSeconds = wrapOrClamp(timeSeconds, tgtDur);
+            if (m_RetargetSyncPlayback) {
+                const float srcDur = m_SourceClipRuntime ? m_SourceClipDef.Duration : tgtDur;
+                m_SourcePreviewTimeSeconds = wrapOrClamp(timeSeconds, srcDur);
+            }
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+            return;
         }
+
+        const float duration = std::max(0.001f, m_ClipDoc.GetDefinition().Duration);
+        m_PreviewTimeSeconds = wrapOrClamp(timeSeconds, duration);
         if (m_Mode == AnimationStudioMode::Clip) {
             UpdateClipPreviewPose(m_PreviewTimeSeconds);
         }
     }
 
+    void AnimationStudioPanel::SetSourcePreviewTimeSeconds(float timeSeconds) {
+        const float srcDur = std::max(0.001f, m_SourceClipRuntime ? m_SourceClipDef.Duration : 1.0f);
+        if (m_Looping) {
+            float wrapped = std::fmod(timeSeconds, srcDur);
+            if (wrapped < 0.0f) wrapped += srcDur;
+            m_SourcePreviewTimeSeconds = wrapped;
+        } else {
+            m_SourcePreviewTimeSeconds = std::clamp(timeSeconds, 0.0f, srcDur);
+        }
+        if (m_Mode == AnimationStudioMode::Retarget && m_RetargetSyncPlayback) {
+            const AnimationClipDefinition* baked = m_RetargetDoc.GetLastReadyBakedClip();
+            const float tgtDur = std::max(0.001f, baked ? baked->Duration : srcDur);
+            if (m_Looping) {
+                float wrapped = std::fmod(timeSeconds, tgtDur);
+                if (wrapped < 0.0f) wrapped += tgtDur;
+                m_PreviewTimeSeconds = wrapped;
+            } else {
+                m_PreviewTimeSeconds = std::clamp(timeSeconds, 0.0f, tgtDur);
+            }
+        }
+        if (m_Mode == AnimationStudioMode::Retarget) {
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+        }
+    }
+
     void AnimationStudioPanel::StepFrame(int deltaFrames) {
-        const float fps = m_ClipDoc.GetDefinition().FrameRate > 0.0f ? m_ClipDoc.GetDefinition().FrameRate : 30.0f;
+        const float fps = (m_Mode == AnimationStudioMode::Retarget)
+            ? (m_SourceClipDef.FrameRate > 0.0f ? m_SourceClipDef.FrameRate
+               : (m_RetargetDoc.GetDefinition().SampleRate > 0 ? static_cast<float>(m_RetargetDoc.GetDefinition().SampleRate) : 30.0f))
+            : (m_ClipDoc.GetDefinition().FrameRate > 0.0f ? m_ClipDoc.GetDefinition().FrameRate : 30.0f);
         const float dt = static_cast<float>(deltaFrames) / fps;
         if (m_Mode == AnimationStudioMode::Controller) {
             m_Playing = false;
@@ -1181,6 +1478,7 @@ namespace {
 
     void AnimationStudioPanel::ResetPreviewPose() {
         m_PreviewTimeSeconds = 0.0f;
+        m_SourcePreviewTimeSeconds = 0.0f;
         m_Playing = false;
         m_PreviewRecentEvents.clear();
         if (m_PreviewScene && m_PreviewActor && m_PreviewActor.HasComponent<AnimatorComponent>()) {
@@ -1201,6 +1499,8 @@ namespace {
         }
         if (m_Mode == AnimationStudioMode::Clip) {
             UpdateClipPreviewPose(0.0f);
+        } else if (m_Mode == AnimationStudioMode::Retarget) {
+            UpdateRetargetPreviewPoses(0.0f, 0.0f);
         } else {
             SyncPreviewSocketProp();
         }
@@ -1238,6 +1538,11 @@ namespace {
         m_PreviewHeight = std::max(32u, height);
     }
 
+    void AnimationStudioPanel::SetSourcePreviewSize(uint32_t width, uint32_t height) {
+        m_SourcePreviewWidth = std::max(32u, width);
+        m_SourcePreviewHeight = std::max(32u, height);
+    }
+
     void AnimationStudioPanel::SyncPreviewLighting(Scene& targetScene) {
         Entity fill = targetScene.CreateEntity("StudioFillLight");
         auto& dlc2 = fill.AddComponent<DirectionalLightComponent>();
@@ -1257,8 +1562,94 @@ namespace {
         dlc1.AmbientIntensity = 0.35f;
         dlc1.CastShadows = false;
 
-        m_PreviewFillLight = fill;
-        m_PreviewKeyLight = key;
+        if (&targetScene == m_PreviewScene.get()) {
+            m_PreviewFillLight = fill;
+            m_PreviewKeyLight = key;
+        }
+    }
+
+    void AnimationStudioPanel::RebuildSourcePreviewScene() {
+        m_SourcePreviewActor = {};
+        m_SourcePreviewScene = std::make_shared<Scene>();
+        SyncPreviewLighting(*m_SourcePreviewScene);
+
+        if (m_ShowPedestal) {
+            Entity pedestal = m_SourcePreviewScene->CreateEntity("StudioSourcePedestal");
+            auto& tc = pedestal.GetComponent<TransformComponent>();
+            tc.Translation = glm::vec3(0.0f, -0.01f, 0.0f);
+            tc.Scale = glm::vec3(5.0f, 1.0f, 5.0f);
+            auto& mc = pedestal.AddComponent<MeshInstance3D>();
+            mc.AssetPath = "builtin://plane";
+            mc.PatternMode = 1;
+            mc.TileScale = 4.0f;
+            mc.Color1 = glm::vec4(0.14f, 0.16f, 0.20f, 1.0f);
+            mc.Color2 = glm::vec4(0.09f, 0.11f, 0.14f, 1.0f);
+        }
+
+        m_SourcePreviewActor = m_SourcePreviewScene->CreateEntity("SourceRetargetCharacter");
+        auto& skm = m_SourcePreviewActor.AddComponent<SkeletalMeshComponent>();
+        if (!m_SourceMeshPath.empty()) {
+            std::string ref;
+            if (!FileSystem::MakeAssetReference(m_SourceMeshPath, ref)) {
+                ref = PathToUtf8(m_SourceMeshPath);
+            }
+            skm.AssetPath = ref;
+        }
+        if (!m_SourceSkeletonPath.empty()) {
+            std::string skelRef;
+            if (!FileSystem::MakeAssetReference(m_SourceSkeletonPath, skelRef)) {
+                skelRef = PathToUtf8(m_SourceSkeletonPath);
+            }
+            skm.SkeletonPath = skelRef;
+        }
+
+        auto& ac = m_SourcePreviewActor.AddComponent<AnimatorComponent>();
+        ac.Playing = false;
+        ac.ApplyRootMotion = false;
+        ac.AllowSceneEventDispatch = false;
+
+        ResolveAnimationBinding(
+            &skm, &ac,
+            !m_SourceMeshPath.empty() ? PathToUtf8(m_SourceMeshPath) : PathToUtf8(m_SourceSkeletonPath));
+
+        m_SourcePreviewScene->UpdateWorldTransforms();
+
+        m_SourceFocusCenter = glm::vec3(0.0f, 0.9f, 0.0f);
+        m_SourceFocusRadius = 1.6f;
+        if (skm.Mesh) {
+            const glm::vec3 bMin = skm.Mesh->GetBoundsMin();
+            const glm::vec3 bMax = skm.Mesh->GetBoundsMax();
+            m_SourceFocusCenter = 0.5f * (bMin + bMax);
+            m_SourceFocusRadius = std::max(0.5f, glm::length(bMax - bMin) * 0.5f);
+        }
+        m_SourcePreviewSceneDirty = false;
+    }
+
+    std::vector<glm::mat4> AnimationStudioPanel::GetCurrentSourcePreviewGlobalMatrices() const {
+        std::vector<glm::mat4> globals;
+        std::shared_ptr<const Skeleton> skel = m_SourceSkeleton;
+        if (m_SourcePreviewScene && m_SourcePreviewActor && m_SourcePreviewActor.HasComponent<AnimatorComponent>()) {
+            const auto& ac = m_SourcePreviewActor.GetComponent<AnimatorComponent>();
+            if (ac.AnimatorInstance) {
+                if (!skel) skel = ac.AnimatorInstance->GetSkeleton();
+                globals = ac.AnimatorInstance->GetGlobalMatrices();
+            }
+        }
+        if (skel && globals.size() != skel->GetBoneCount()) {
+            skel->ComputeBindPoseGlobalTransforms(globals);
+        }
+        return globals;
+    }
+
+    bool AnimationStudioPanel::GetSourcePreviewPose(AnimationPose& outPose) const {
+        if (m_SourcePreviewScene && m_SourcePreviewActor && m_SourcePreviewActor.HasComponent<AnimatorComponent>()) {
+            const auto& ac = m_SourcePreviewActor.GetComponent<AnimatorComponent>();
+            if (ac.AnimatorInstance) {
+                outPose = ac.AnimatorInstance->GetCurrentPose();
+                return true;
+            }
+        }
+        return false;
     }
 
     void AnimationStudioPanel::RebuildPreviewScene() {
@@ -1387,37 +1778,10 @@ namespace {
             m_ClipPreviewLooping = m_Looping;
             m_ClipPreviewWasInTransaction = inTx;
 
-            std::string skelRef;
-            if (!m_SkeletonPath.empty() && !FileSystem::MakeAssetReference(m_SkeletonPath, skelRef)) {
-                skelRef = PathToUtf8(m_SkeletonPath);
-            }
-            AnimatorControllerDefinition singleCtrl;
-            singleCtrl.SchemaVersion = 1;
-            singleCtrl.Id = "studio_clip_preview_ctrl";
-            singleCtrl.Name = "StudioClipPreview";
-            singleCtrl.SkeletonRef = skelRef;
-            singleCtrl.CompatibilitySignature = m_SkeletonDef.CompatibilitySignature;
-
-            StateDefinition st;
-            st.Id = "studio_clip_state";
-            st.Name = "PreviewClip";
-            st.NodeType = AnimationNodeType::Clip;
-            st.MotionAssetRef = "__studio_preview_clip__";
-            st.SpeedMultiplier = 1.0f;
-            st.Loop = m_Looping;
-            singleCtrl.EntryStateId = st.Id;
-            singleCtrl.States.push_back(st);
-
-            std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips;
-            clips["__studio_preview_clip__"] = m_CompiledPreviewClip;
-            std::string diag;
-            m_ClipPreviewProgram = CompiledControllerProgram::Compile(singleCtrl, m_Skeleton, clips, &diag);
-            if (!m_ClipPreviewProgram) return;
-
-            auto sm = std::make_shared<AnimationStateMachine>("StudioClipSM");
-            sm->BindCompiledProgram(m_ClipPreviewProgram);
-            m_ClipPreviewAnimator = std::make_shared<Animator>(m_Skeleton);
-            m_ClipPreviewAnimator->SetStateMachine(sm);
+            BuildSingleClipPreviewProgramAndAnimator(
+                def, m_Skeleton, m_SkeletonDef, m_SkeletonPath, m_CompiledPreviewClip, m_Looping,
+                m_ClipPreviewProgram, m_ClipPreviewAnimator);
+            if (!m_ClipPreviewAnimator) return;
         }
 
         if (!m_ClipPreviewAnimator) return;
@@ -1430,6 +1794,66 @@ namespace {
         ac.HasPresentationHistory = false;
         ac.AnimatorInstance = m_ClipPreviewAnimator;
         SyncPreviewSocketProp();
+    }
+
+    void AnimationStudioPanel::UpdateRetargetPreviewPoses(float targetTimeSeconds, float sourceTimeSeconds) {
+        if (m_SourceSkeleton) {
+            if (!m_SourcePreviewScene || m_SourcePreviewSceneDirty) {
+                RebuildSourcePreviewScene();
+            }
+            if (m_SourcePreviewScene && m_SourcePreviewActor && m_SourcePreviewActor.HasComponent<AnimatorComponent>()) {
+                if (m_SourceClipRuntime) {
+                    if (!m_SourcePreviewAnimator || m_SourcePreviewAnimator->GetSkeleton() != m_SourceSkeleton) {
+                        BuildSingleClipPreviewProgramAndAnimator(
+                            m_SourceClipDef, m_SourceSkeleton, m_SourceSkeletonDef, m_SourceSkeletonPath,
+                            m_SourceClipRuntime, m_Looping, m_SourcePreviewProgram, m_SourcePreviewAnimator);
+                    }
+                    if (m_SourcePreviewAnimator) {
+                        m_SourcePreviewAnimator->Reset();
+                        m_SourcePreviewAnimator->Update(std::max(0.0f, sourceTimeSeconds));
+                    }
+                }
+                auto& srcAc = m_SourcePreviewActor.GetComponent<AnimatorComponent>();
+                srcAc.AllowSceneEventDispatch = false;
+                srcAc.ApplyRootMotion = false;
+                srcAc.HasPresentationHistory = false;
+                if (m_SourcePreviewAnimator) {
+                    srcAc.AnimatorInstance = m_SourcePreviewAnimator;
+                } else if (srcAc.AnimatorInstance) {
+                    srcAc.AnimatorInstance->Reset();
+                    srcAc.AnimatorInstance->Update(0.0f);
+                }
+            }
+        }
+
+        if (m_Skeleton) {
+            if (!m_PreviewScene || m_PreviewSceneDirty) {
+                RebuildPreviewScene();
+            }
+            if (m_PreviewScene && m_PreviewActor && m_PreviewActor.HasComponent<AnimatorComponent>()) {
+                const AnimationClipDefinition* baked = m_RetargetDoc.GetLastReadyBakedClip();
+                if (baked && (!m_RetargetBakedPreviewClip || !m_RetargetTargetAnimator ||
+                              m_RetargetTargetAnimator->GetSkeleton() != m_Skeleton)) {
+                    m_RetargetBakedPreviewClip = BuildRuntimeClipFromDef(*baked, m_Skeleton);
+                    BuildSingleClipPreviewProgramAndAnimator(
+                        *baked, m_Skeleton, m_SkeletonDef, m_SkeletonPath,
+                        m_RetargetBakedPreviewClip, m_Looping, m_RetargetTargetProgram, m_RetargetTargetAnimator);
+                }
+                auto& tgtAc = m_PreviewActor.GetComponent<AnimatorComponent>();
+                tgtAc.AllowSceneEventDispatch = false;
+                tgtAc.ApplyRootMotion = false;
+                tgtAc.HasPresentationHistory = false;
+                if (m_RetargetTargetAnimator) {
+                    m_RetargetTargetAnimator->Reset();
+                    m_RetargetTargetAnimator->Update(std::max(0.0f, targetTimeSeconds));
+                    tgtAc.AnimatorInstance = m_RetargetTargetAnimator;
+                } else if (tgtAc.AnimatorInstance) {
+                    tgtAc.AnimatorInstance->Reset();
+                    tgtAc.AnimatorInstance->Update(0.0f);
+                }
+                SyncPreviewSocketProp();
+            }
+        }
     }
 
     void AnimationStudioPanel::RecompileControllerForPreview() {
@@ -1566,6 +1990,15 @@ namespace {
                     SyncPreviewSocketProp();
                 }
             }
+        } else if (m_Mode == AnimationStudioMode::Retarget) {
+            if (m_RetargetEvaluatedRev != m_RetargetDoc.GetCurrentRevision()) {
+                EvaluateRetargetPreview();
+            }
+            if (m_Playing && dt > 0.0f) {
+                SetPreviewTimeSeconds(m_PreviewTimeSeconds + dt * m_PlaybackSpeed);
+            } else {
+                UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+            }
         } else if (m_Mode == AnimationStudioMode::Rig) {
             if (ac.AnimatorInstance) {
                 ac.AnimatorInstance->Reset();
@@ -1642,13 +2075,17 @@ namespace {
         }
     }
 
-    PerspectiveCamera AnimationStudioPanel::BuildPreviewCamera(float aspect,
-                                                                   const glm::vec3& center,
-                                                                   float radius) const {
-        const float distance = std::max(0.6f, radius * 2.5f) * m_CameraZoom;
-        const float radYaw = glm::radians(m_CameraYaw);
-        const float radPitch = glm::radians(m_CameraPitch);
-        const glm::vec3 target = center + m_CameraPanOffset;
+    PerspectiveCamera AnimationStudioPanel::BuildOrbitCamera(float aspect,
+                                                                 const glm::vec3& center,
+                                                                 float radius,
+                                                                 float yawDeg,
+                                                                 float pitchDeg,
+                                                                 float zoom,
+                                                                 const glm::vec3& panOffset) const {
+        const float distance = std::max(0.6f, radius * 2.5f) * zoom;
+        const float radYaw = glm::radians(yawDeg);
+        const float radPitch = glm::radians(pitchDeg);
+        const glm::vec3 target = center + panOffset;
         glm::vec3 eye;
         eye.x = target.x + distance * std::cos(radPitch) * std::sin(radYaw);
         eye.y = target.y + distance * std::sin(radPitch);
@@ -1659,52 +2096,85 @@ namespace {
         return cam;
     }
 
-    void AnimationStudioPanel::ComputePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const {
-        if (!m_Skeleton) return;
-        const std::vector<glm::mat4> globals = GetCurrentPreviewGlobalMatrices();
-        const glm::mat4 worldMat = (m_PreviewScene && m_PreviewActor)
-            ? m_PreviewScene->GetWorldTransform(m_PreviewActor)
-            : glm::mat4(1.0f);
+    PerspectiveCamera AnimationStudioPanel::BuildPreviewCamera(float aspect,
+                                                                   const glm::vec3& center,
+                                                                   float radius) const {
+        return BuildOrbitCamera(aspect, center, radius, m_CameraYaw, m_CameraPitch, m_CameraZoom, m_CameraPanOffset);
+    }
 
-        if (m_ShowBones) {
-            const auto& bones = m_Skeleton->GetBones();
-            const float markerRadius = std::clamp(m_PreviewFocusRadius * 0.025f, 0.015f, 0.06f);
-            for (size_t i = 0; i < bones.size() && i < globals.size(); ++i) {
-                const glm::vec3 jointPos = glm::vec3(worldMat * globals[i][3]);
-                const bool selected = (!m_SelectedBoneName.empty() && bones[i].Name == m_SelectedBoneName);
-                const bool hovered = (!m_HoveredBoneName.empty() && bones[i].Name == m_HoveredBoneName);
-                const glm::vec4 col = selected
-                    ? glm::vec4(1.0f, 0.85f, 0.20f, 1.0f)
-                    : (hovered ? glm::vec4(1.0f, 0.95f, 0.65f, 1.0f) : glm::vec4(0.25f, 0.85f, 0.95f, 1.0f));
-                AppendWireCross(outLines, jointPos, selected ? markerRadius * 1.45f : markerRadius, col);
-                const int parentIdx = bones[i].ParentID;
-                if (parentIdx >= 0 && parentIdx < static_cast<int>(globals.size())) {
-                    const glm::vec3 p0 = glm::vec3(worldMat * globals[parentIdx][3]);
-                    if (glm::length(jointPos - p0) > 1e-5f) {
-                        outLines.push_back({ nullptr, p0, jointPos, col });
+    namespace {
+        void AppendSkeletonDebugLines(std::vector<RenderDebugLine>& outLines,
+                                      const Skeleton* skel,
+                                      const Scene* scene,
+                                      Entity actor,
+                                      const std::vector<glm::mat4>& globals,
+                                      float focusRadius,
+                                      bool showBones,
+                                      bool showAABBs,
+                                      const std::string& selectedBone,
+                                      const std::string& hoveredBone,
+                                      const glm::vec4& defaultColor) {
+            if (!skel) return;
+            const glm::mat4 worldMat = (scene && actor) ? scene->GetWorldTransform(actor) : glm::mat4(1.0f);
+            const auto& bones = skel->GetBones();
+
+            if (showBones) {
+                const float markerRadius = std::clamp(focusRadius * 0.025f, 0.015f, 0.06f);
+                for (size_t i = 0; i < bones.size() && i < globals.size(); ++i) {
+                    const glm::vec3 jointPos = glm::vec3(worldMat * globals[i][3]);
+                    const bool selected = (!selectedBone.empty() && bones[i].Name == selectedBone);
+                    const bool hovered = (!hoveredBone.empty() && bones[i].Name == hoveredBone);
+                    const glm::vec4 col = selected
+                        ? glm::vec4(1.0f, 0.85f, 0.20f, 1.0f)
+                        : (hovered ? glm::vec4(1.0f, 0.95f, 0.65f, 1.0f) : defaultColor);
+                    AppendWireCross(outLines, jointPos, selected ? markerRadius * 1.45f : markerRadius, col);
+                    const int parentIdx = bones[i].ParentID;
+                    if (parentIdx >= 0 && parentIdx < static_cast<int>(globals.size())) {
+                        const glm::vec3 p0 = glm::vec3(worldMat * globals[parentIdx][3]);
+                        if (glm::length(jointPos - p0) > 1e-5f) {
+                            outLines.push_back({ nullptr, p0, jointPos, col });
+                        }
+                    }
+                }
+            }
+            if (showAABBs && scene && actor && actor.HasComponent<SkeletalMeshComponent>()) {
+                const auto& skm = actor.GetComponent<SkeletalMeshComponent>();
+                if (skm.Mesh) {
+                    const auto bounds = skm.Mesh->GetJointBounds();
+                    for (size_t i = 0; i < bounds.size() && i < globals.size() && i < bones.size(); ++i) {
+                        if (!bounds[i].Valid) continue;
+                        const bool selected = (!selectedBone.empty() && bones[i].Name == selectedBone);
+                        const glm::vec4 col = selected ? glm::vec4(1.0f, 0.55f, 0.15f, 1.0f) : glm::vec4(0.45f, 0.70f, 0.35f, 0.7f);
+                        AppendWireAABB(outLines, worldMat * globals[i], bounds[i].Min, bounds[i].Max, col);
                     }
                 }
             }
         }
-        if (m_ShowInfluenceAABBs && m_PreviewScene && m_PreviewActor && m_PreviewActor.HasComponent<SkeletalMeshComponent>()) {
-            const auto& skm = m_PreviewActor.GetComponent<SkeletalMeshComponent>();
-            if (skm.Mesh) {
-                const auto bounds = skm.Mesh->GetJointBounds();
-                const auto& bones = m_Skeleton->GetBones();
-                for (size_t i = 0; i < bounds.size() && i < globals.size() && i < bones.size(); ++i) {
-                    if (!bounds[i].Valid) continue;
-                    const bool selected = (!m_SelectedBoneName.empty() && bones[i].Name == m_SelectedBoneName);
-                    const glm::vec4 col = selected ? glm::vec4(1.0f, 0.55f, 0.15f, 1.0f) : glm::vec4(0.45f, 0.70f, 0.35f, 0.7f);
-                    AppendWireAABB(outLines, worldMat * globals[i], bounds[i].Min, bounds[i].Max, col);
-                }
-            }
-        }
+    }
+
+    void AnimationStudioPanel::ComputePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const {
+        if (!m_Skeleton) return;
+        const std::vector<glm::mat4> globals = GetCurrentPreviewGlobalMatrices();
+        AppendSkeletonDebugLines(
+            outLines, m_Skeleton.get(), m_PreviewScene.get(), m_PreviewActor, globals,
+            m_PreviewFocusRadius, m_ShowBones, m_ShowInfluenceAABBs,
+            m_SelectedBoneName, m_HoveredBoneName, glm::vec4(0.25f, 0.85f, 0.95f, 1.0f));
+
         if (m_TestSocketEnabled) {
             glm::mat4 socketWorld(1.0f);
             if (GetPreviewSocketWorldTransform(socketWorld)) {
                 AppendWireTriad(outLines, socketWorld, std::clamp(m_PreviewFocusRadius * 0.12f, 0.08f, 0.25f));
             }
         }
+    }
+
+    void AnimationStudioPanel::ComputeSourcePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const {
+        if (!m_SourceSkeleton) return;
+        const std::vector<glm::mat4> globals = GetCurrentSourcePreviewGlobalMatrices();
+        AppendSkeletonDebugLines(
+            outLines, m_SourceSkeleton.get(), m_SourcePreviewScene.get(), m_SourcePreviewActor, globals,
+            m_SourceFocusRadius, m_ShowBones, m_ShowInfluenceAABBs,
+            {}, {}, glm::vec4(0.95f, 0.65f, 0.25f, 1.0f));
     }
 
     bool AnimationStudioPanel::RenderPreviewToTarget() {
@@ -1775,17 +2245,16 @@ namespace {
         if (m_Mode != AnimationStudioMode::Retarget) {
             return false;
         }
-        if (!m_SourcePreviewScene) {
-            m_SourcePreviewScene = std::make_shared<Scene>();
-            SyncPreviewLighting(*m_SourcePreviewScene);
-            m_SourcePreviewActor = m_SourcePreviewScene->CreateEntity("SourceRetargetCharacter");
-            if (!m_SourceMeshPath.empty()) {
-                auto& skm = m_SourcePreviewActor.AddComponent<SkeletalMeshComponent>();
-                skm.AssetPath = PathToUtf8(m_SourceMeshPath);
-                ResolveAnimationBinding(&skm, nullptr, PathToUtf8(m_SourceMeshPath));
-            }
-            m_SourcePreviewScene->UpdateWorldTransforms();
+        if (m_SourcePreviewSceneDirty || !m_SourcePreviewScene) {
+            RebuildSourcePreviewScene();
         }
+        if (!m_SourcePreviewScene) {
+            m_LastSourcePreviewResult = {};
+            m_LastSourcePreviewResult.ErrorMessage = "Source preview scene unavailable";
+            return false;
+        }
+
+        UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
 
         EnsureSourcePreviewTargets(m_SourcePreviewWidth, m_SourcePreviewHeight);
         const float aspect = static_cast<float>(m_SourcePreviewWidth) / static_cast<float>(std::max(1u, m_SourcePreviewHeight));
@@ -1796,10 +2265,14 @@ namespace {
         request.Kind = RenderViewKind::AssetPreview;
         request.Width = m_SourcePreviewWidth;
         request.Height = m_SourcePreviewHeight;
-        request.Camera = BuildPreviewCamera(aspect, glm::vec3(0.0f, 0.9f, 0.0f), 1.6f);
+        request.Camera = m_RetargetSyncCamera
+            ? BuildOrbitCamera(aspect, m_SourceFocusCenter, m_SourceFocusRadius, m_CameraYaw, m_CameraPitch, m_CameraZoom, m_CameraPanOffset)
+            : BuildOrbitCamera(aspect, m_SourceFocusCenter, m_SourceFocusRadius, m_SourceCameraYaw, m_SourceCameraPitch, m_SourceCameraZoom, m_SourceCameraPanOffset);
         request.CameraCut = true;
+        request.DeltaTime = 1.0f / 60.0f;
         request.Settings = settings;
         request.Name = "AnimationStudioSourcePreview";
+        ComputeSourcePreviewDebugLines(request.ExtraDebugLines);
 
         if (RHI::RHIDevice::Get().IsNativeReady()) {
             if (m_SourcePreviewRHIViewport && m_SourcePreviewRHIViewport->IsValid()) {
@@ -1820,8 +2293,11 @@ namespace {
             return false;
         }
 
-        const RenderResult res = RenderService::Get().RenderView(*m_SourcePreviewScene, request);
-        return res.Success;
+        m_LastSourcePreviewResult = RenderService::Get().RenderView(*m_SourcePreviewScene, request);
+        if (m_LastSourcePreviewResult.Success) {
+            ++m_SourcePreviewRenderCount;
+        }
+        return m_LastSourcePreviewResult.Success;
     }
 
     RHI::RHITexture* AnimationStudioPanel::GetPreviewColorTexture() const {
@@ -3853,6 +4329,507 @@ namespace {
         return model;
     }
 
+    bool AnimationStudioPanel::SetRetargetSourceSkeleton(const std::filesystem::path& skelPath, std::string* outError) {
+        if (outError) outError->clear();
+        const std::filesystem::path resolved = skelPath.is_absolute() ? skelPath : FileSystem::ResolveAssetPath(skelPath);
+        if (resolved.empty() || !FileSystem::Exists(resolved)) {
+            const std::string msg = "Source skeleton file not found.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+        SkeletonDefinition def;
+        std::string err;
+        if (!AnimationAssetCodec::LoadSkeleton(PathToUtf8(resolved), def, &err) || !BuildAnimationSkeleton(def, &err)) {
+            const std::string msg = err.empty() ? "Invalid source skeleton." : err;
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+        LoadSourceRigFromReference(PathToUtf8(resolved), {});
+
+        std::string ref;
+        if (!FileSystem::MakeAssetReference(resolved, ref)) ref = PathToUtf8(resolved);
+        const bool modified = m_RetargetDoc.Modify("Set Source Skeleton", [&](AnimationRetargetProfileDefinition& prof) {
+            prof.SourceSkeletonRef = ref;
+            prof.SourceRigSignature = m_SourceSkeletonDef.CompatibilitySignature;
+            if (!m_SourceSkeletonDef.Bones.empty()) {
+                const bool hasRoot = !prof.SourceRootBoneName.empty() && m_SourceSkeleton &&
+                                     m_SourceSkeleton->FindBoneIndex(prof.SourceRootBoneName) >= 0;
+                if (!hasRoot) prof.SourceRootBoneName = m_SourceSkeletonDef.Bones.front().Name;
+            }
+            return true;
+        }, outError);
+        if (!modified) return false;
+        RefreshRetargetAfterUndoRedo();
+        m_StatusBanner = "Set Source Skeleton: " + m_SourceSkeletonDef.Name;
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::SetRetargetTargetSkeleton(const std::filesystem::path& skelPath, std::string* outError) {
+        if (outError) outError->clear();
+        const std::filesystem::path resolved = skelPath.is_absolute() ? skelPath : FileSystem::ResolveAssetPath(skelPath);
+        if (resolved.empty() || !FileSystem::Exists(resolved)) {
+            const std::string msg = "Target skeleton file not found.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+        SkeletonDefinition def;
+        std::string err;
+        if (!AnimationAssetCodec::LoadSkeleton(PathToUtf8(resolved), def, &err) || !BuildAnimationSkeleton(def, &err)) {
+            const std::string msg = err.empty() ? "Invalid target skeleton." : err;
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+        LoadRigFromReference(PathToUtf8(resolved), {});
+
+        std::string ref;
+        if (!FileSystem::MakeAssetReference(resolved, ref)) ref = PathToUtf8(resolved);
+        const bool modified = m_RetargetDoc.Modify("Set Target Skeleton", [&](AnimationRetargetProfileDefinition& prof) {
+            prof.TargetSkeletonRef = ref;
+            prof.TargetRigSignature = m_RigSignature;
+            if (!m_SkeletonDef.Bones.empty()) {
+                const bool hasRoot = !prof.TargetRootBoneName.empty() && m_Skeleton &&
+                                     m_Skeleton->FindBoneIndex(prof.TargetRootBoneName) >= 0;
+                if (!hasRoot) prof.TargetRootBoneName = m_SkeletonDef.Bones.front().Name;
+            }
+            return true;
+        }, outError);
+        if (!modified) return false;
+        RefreshRetargetAfterUndoRedo();
+        m_StatusBanner = "Set Target Skeleton: " + m_SkeletonDef.Name;
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::SetRetargetSourceClip(const std::filesystem::path& clipPath, std::string* outError) {
+        if (outError) outError->clear();
+        const std::filesystem::path resolved = clipPath.is_absolute() ? clipPath : FileSystem::ResolveAssetPath(clipPath);
+        if (resolved.empty() || !FileSystem::Exists(resolved)) {
+            const std::string msg = "Source animation clip not found.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+        AnimationClipDefinition clipDef;
+        std::string err;
+        if (!AnimationAssetCodec::LoadAnimationClip(PathToUtf8(resolved), clipDef, &err)) {
+            if (outError) *outError = err;
+            m_StatusBanner = err;
+            m_StatusIsError = true;
+            return false;
+        }
+        if (!m_SourceSkeleton && !clipDef.SkeletonRef.empty()) {
+            LoadSourceRigFromReference(clipDef.SkeletonRef, PathToUtf8(resolved));
+        }
+        if (!m_SourceSkeleton) {
+            const std::string msg = "Source skeleton must be bound before assigning a source clip.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+        if (!clipDef.CompatibilitySignature.empty() &&
+            !m_SourceSkeletonDef.CompatibilitySignature.empty() &&
+            clipDef.CompatibilitySignature != m_SourceSkeletonDef.CompatibilitySignature) {
+            const std::string msg = "Source clip CompatibilitySignature does not match bound Source Skeleton.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+
+        m_SourceClipPath = resolved;
+        m_SourceClipDef = std::move(clipDef);
+        m_SourceClipRuntime = BuildRuntimeClipFromDef(m_SourceClipDef, m_SourceSkeleton);
+        m_SourcePreviewProgram.reset();
+        m_SourcePreviewAnimator.reset();
+        m_SourcePreviewTimeSeconds = 0.0f;
+        m_RetargetEvaluatedRev = 0;
+        if (m_Mode == AnimationStudioMode::Retarget) {
+            EvaluateRetargetPreview();
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+        }
+        m_StatusBanner = "Assigned Source Clip: " + m_SourceClipDef.Name;
+        m_StatusIsError = false;
+        return true;
+    }
+
+    void AnimationStudioPanel::SetRetargetSourceMeshPath(const std::filesystem::path& meshPath) {
+        m_SourceMeshPath = meshPath;
+        m_SourcePreviewSceneDirty = true;
+        if (m_Mode == AnimationStudioMode::Retarget) {
+            RebuildSourcePreviewScene();
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+        }
+    }
+
+    bool AnimationStudioPanel::AddRetargetMapping(const RetargetJointMapping& mapping, std::string* outError) {
+        if (!m_RetargetDoc.AddMapping(mapping, outError)) {
+            if (outError && !outError->empty()) {
+                m_StatusBanner = *outError;
+                m_StatusIsError = true;
+            }
+            return false;
+        }
+        RefreshRetargetAfterUndoRedo();
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::UpdateRetargetMapping(const RetargetJointMapping& mapping, std::string* outError) {
+        if (!m_RetargetDoc.UpdateMapping(mapping, outError)) {
+            if (outError && !outError->empty()) {
+                m_StatusBanner = *outError;
+                m_StatusIsError = true;
+            }
+            return false;
+        }
+        RefreshRetargetAfterUndoRedo();
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::RemoveRetargetMapping(const AnimationId& mappingId, std::string* outError) {
+        if (!m_RetargetDoc.RemoveMapping(mappingId, outError)) {
+            if (outError && !outError->empty()) {
+                m_StatusBanner = *outError;
+                m_StatusIsError = true;
+            }
+            return false;
+        }
+        if (m_SelectedMappingId == mappingId) m_SelectedMappingId.clear();
+        RefreshRetargetAfterUndoRedo();
+        m_StatusIsError = false;
+        return true;
+    }
+
+    size_t AnimationStudioPanel::AutoMapRetargetBones(std::string* outError) {
+        if (outError) outError->clear();
+        if (!m_SourceSkeleton || !m_Skeleton) {
+            const std::string msg = "Both Source Skeleton and Target Skeleton must be loaded to auto-map joints.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return 0;
+        }
+
+        const auto& srcBones = m_SourceSkeleton->GetBones();
+        const auto& tgtBones = m_Skeleton->GetBones();
+        std::vector<RetargetJointMapping> generated;
+        std::vector<bool> tgtUsed(tgtBones.size(), false);
+
+        auto tryFindTarget = [&](const std::string& srcName, bool allowSubstring) -> int {
+            const std::string sNorm = NormalizeRetargetJointName(srcName);
+            const int sSide = DetectJointSide(srcName);
+            for (size_t ti = 0; ti < tgtBones.size(); ++ti) {
+                if (tgtUsed[ti]) continue;
+                const std::string tNorm = NormalizeRetargetJointName(tgtBones[ti].Name);
+                const int tSide = DetectJointSide(tgtBones[ti].Name);
+                if (sSide != 0 && tSide != 0 && sSide != tSide) continue;
+                if (sNorm == tNorm && !sNorm.empty()) return static_cast<int>(ti);
+            }
+            if (allowSubstring && !sNorm.empty()) {
+                for (size_t ti = 0; ti < tgtBones.size(); ++ti) {
+                    if (tgtUsed[ti]) continue;
+                    const std::string tNorm = NormalizeRetargetJointName(tgtBones[ti].Name);
+                    const int tSide = DetectJointSide(tgtBones[ti].Name);
+                    if (sSide != tSide) continue;
+                    if (tNorm.find(sNorm) != std::string::npos || sNorm.find(tNorm) != std::string::npos) {
+                        return static_cast<int>(ti);
+                    }
+                }
+            }
+            return -1;
+        };
+
+        for (const auto& sb : srcBones) {
+            int ti = tryFindTarget(sb.Name, false);
+            if (ti < 0) ti = tryFindTarget(sb.Name, true);
+            if (ti >= 0) {
+                tgtUsed[static_cast<size_t>(ti)] = true;
+                RetargetJointMapping m;
+                m.MappingId = GenerateAnimationId();
+                m.SourceBoneName = sb.Name;
+                m.TargetBoneName = tgtBones[static_cast<size_t>(ti)].Name;
+                m.ChainRole = InferRetargetChainRole(m.TargetBoneName);
+                m.Required = true;
+                generated.push_back(std::move(m));
+            }
+        }
+        if (generated.empty()) {
+            const std::string msg = "Auto-map found no matching joints between source and target rigs.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return 0;
+        }
+
+        const bool ok = m_RetargetDoc.Modify("Auto-Map Retarget Bones", [&](AnimationRetargetProfileDefinition& prof) {
+            prof.JointMappings = generated;
+            if (!generated.empty()) {
+                for (const auto& m : prof.JointMappings) {
+                    if (m.ChainRole == RetargetChainRole::Root) {
+                        prof.SourceRootBoneName = m.SourceBoneName;
+                        prof.TargetRootBoneName = m.TargetBoneName;
+                        break;
+                    }
+                }
+            }
+            return true;
+        }, outError);
+        if (!ok) return 0;
+
+        RefreshRetargetAfterUndoRedo();
+        m_StatusBanner = "Auto-mapped " + std::to_string(generated.size()) + " joint pairs.";
+        m_StatusIsError = false;
+        return generated.size();
+    }
+
+    bool AnimationStudioPanel::UpdateRetargetSettings(const std::string& sourceRootBone,
+                                                      const std::string& targetRootBone,
+                                                      const glm::quat& basisRotation,
+                                                      RetargetTransformStrictness strictness,
+                                                      RetargetRootTranslationPolicy rootPolicy,
+                                                      float rootTranslationScale,
+                                                      uint32_t sampleRate,
+                                                      bool useExplicitRefPoses,
+                                                      std::string* outError) {
+        const bool ok = m_RetargetDoc.Modify("Update Retarget Alignment", [&](AnimationRetargetProfileDefinition& prof) {
+            prof.SourceRootBoneName = sourceRootBone;
+            prof.TargetRootBoneName = targetRootBone;
+            prof.SourceToTargetBasisRotation = basisRotation;
+            prof.TransformStrictness = strictness;
+            prof.RootTranslationPolicy = rootPolicy;
+            prof.RootTranslationScale = rootTranslationScale;
+            prof.SampleRate = std::max(1u, sampleRate);
+            prof.UseExplicitReferencePoses = useExplicitRefPoses;
+            return true;
+        }, outError);
+        if (!ok) {
+            if (outError && !outError->empty()) {
+                m_StatusBanner = *outError;
+                m_StatusIsError = true;
+            }
+            return false;
+        }
+        RefreshRetargetAfterUndoRedo();
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::SetRetargetReferencePoseOverride(bool isSource,
+                                                                const std::string& boneName,
+                                                                const BoneTransform& localTransform,
+                                                                std::string* outError) {
+        if (boneName.empty()) {
+            if (outError) *outError = "Bone name cannot be empty.";
+            return false;
+        }
+        const bool ok = m_RetargetDoc.Modify("Set Reference Pose Override", [&](AnimationRetargetProfileDefinition& prof) {
+            auto& entries = isSource ? prof.SourceReferencePose : prof.TargetReferencePose;
+            for (auto& e : entries) {
+                if (e.BoneName == boneName) {
+                    e.LocalTransform = localTransform;
+                    prof.UseExplicitReferencePoses = true;
+                    return true;
+                }
+            }
+            entries.push_back({ boneName, localTransform });
+            prof.UseExplicitReferencePoses = true;
+            return true;
+        }, outError);
+        if (!ok) return false;
+        RefreshRetargetAfterUndoRedo();
+        return true;
+    }
+
+    bool AnimationStudioPanel::ClearRetargetReferencePoseOverrides(bool isSource, std::string* outError) {
+        const bool ok = m_RetargetDoc.Modify("Clear Reference Pose Overrides", [&](AnimationRetargetProfileDefinition& prof) {
+            auto& entries = isSource ? prof.SourceReferencePose : prof.TargetReferencePose;
+            if (entries.empty()) return false;
+            entries.clear();
+            if (prof.SourceReferencePose.empty() && prof.TargetReferencePose.empty()) {
+                prof.UseExplicitReferencePoses = false;
+            }
+            return true;
+        }, outError);
+        if (ok) RefreshRetargetAfterUndoRedo();
+        return ok;
+    }
+
+    bool AnimationStudioPanel::EvaluateRetargetPreview() {
+        m_RetargetEvaluatedRev = m_RetargetDoc.GetCurrentRevision();
+        if (!m_SourceSkeleton || !m_Skeleton || !m_SourceClipRuntime) {
+            return false;
+        }
+        RetargetBakeOptions opts;
+        opts.OutputClipName = m_BakeOutputNameBuf[0] != '\0'
+            ? std::string(m_BakeOutputNameBuf)
+            : (m_SourceClipDef.Name.empty() ? "RetargetedClip" : m_SourceClipDef.Name + "_Retargeted");
+        if (!m_SourceClipPath.empty()) {
+            if (!FileSystem::MakeAssetReference(m_SourceClipPath, opts.SourceClipRef)) {
+                opts.SourceClipRef = PathToUtf8(m_SourceClipPath);
+            }
+        }
+        if (!m_SourceSkeletonPath.empty()) {
+            if (!FileSystem::MakeAssetReference(m_SourceSkeletonPath, opts.SourceSkeletonRef)) {
+                opts.SourceSkeletonRef = PathToUtf8(m_SourceSkeletonPath);
+            }
+        }
+        if (!m_SkeletonPath.empty()) {
+            if (!FileSystem::MakeAssetReference(m_SkeletonPath, opts.TargetSkeletonRef)) {
+                opts.TargetSkeletonRef = PathToUtf8(m_SkeletonPath);
+            }
+        }
+        if (!m_RetargetDoc.GetFilePath().empty()) {
+            const std::filesystem::path profPath = PathFromUtf8(m_RetargetDoc.GetFilePath());
+            if (!FileSystem::MakeAssetReference(profPath, opts.RetargetProfileRef)) {
+                opts.RetargetProfileRef = m_RetargetDoc.GetFilePath();
+            }
+        }
+
+        const bool ok = m_RetargetDoc.EvaluatePreviewBake(m_SourceClipDef, m_SourceSkeletonDef, m_SkeletonDef, opts);
+        if (ok && m_RetargetDoc.GetLastReadyBakedClip()) {
+            m_RetargetBakedPreviewClip.reset();
+            m_RetargetTargetProgram.reset();
+            m_RetargetTargetAnimator.reset();
+        }
+        if (m_Mode == AnimationStudioMode::Retarget) {
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+        }
+        return ok;
+    }
+
+    RetargetBakeResult AnimationStudioPanel::BakeRetargetTargetClip(const std::filesystem::path& outputPath,
+                                                                    const std::string& outputClipName,
+                                                                    std::string* outError) {
+        if (outError) outError->clear();
+        RetargetBakeResult failRes;
+        if (!m_SourceSkeleton || !m_Skeleton || !m_SourceClipRuntime) {
+            failRes.Errors.push_back("Assign Source Skeleton, Target Skeleton, and Source Clip before baking.");
+            if (outError) *outError = failRes.Errors.front();
+            m_StatusBanner = failRes.Errors.front();
+            m_StatusIsError = true;
+            return failRes;
+        }
+        if (outputPath.empty()) {
+            failRes.Errors.push_back("Output target clip path cannot be empty.");
+            if (outError) *outError = failRes.Errors.front();
+            m_StatusBanner = failRes.Errors.front();
+            m_StatusIsError = true;
+            return failRes;
+        }
+
+        RetargetBakeOptions opts;
+        opts.OutputClipName = !outputClipName.empty()
+            ? outputClipName
+            : (m_SourceClipDef.Name.empty() ? PathToUtf8(outputPath.stem()) : m_SourceClipDef.Name + "_Retargeted");
+        if (!m_SourceClipPath.empty()) {
+            if (!FileSystem::MakeAssetReference(m_SourceClipPath, opts.SourceClipRef)) {
+                opts.SourceClipRef = PathToUtf8(m_SourceClipPath);
+            }
+        }
+        if (!m_SourceSkeletonPath.empty()) {
+            if (!FileSystem::MakeAssetReference(m_SourceSkeletonPath, opts.SourceSkeletonRef)) {
+                opts.SourceSkeletonRef = PathToUtf8(m_SourceSkeletonPath);
+            }
+        }
+        if (!m_SkeletonPath.empty()) {
+            if (!FileSystem::MakeAssetReference(m_SkeletonPath, opts.TargetSkeletonRef)) {
+                opts.TargetSkeletonRef = PathToUtf8(m_SkeletonPath);
+            }
+        }
+        if (!m_RetargetDoc.GetFilePath().empty()) {
+            const std::filesystem::path profPath = PathFromUtf8(m_RetargetDoc.GetFilePath());
+            if (!FileSystem::MakeAssetReference(profPath, opts.RetargetProfileRef)) {
+                opts.RetargetProfileRef = m_RetargetDoc.GetFilePath();
+            }
+        }
+
+        const std::filesystem::path absOut = outputPath.is_absolute()
+            ? outputPath
+            : (FileSystem::GetAssetDirectory() / outputPath);
+        RetargetBakeResult res = m_RetargetDoc.BakeAndPublish(
+            PathToUtf8(absOut), m_SourceClipDef, m_SourceSkeletonDef, m_SkeletonDef, opts);
+        if (!res.Success) {
+            const std::string msg = res.Errors.empty() ? "Retarget bake failed." : res.Errors.front();
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return res;
+        }
+
+        m_LastBakedClipPath = absOut;
+        std::snprintf(m_BakeOutputPathBuf, sizeof(m_BakeOutputPathBuf), "%s", PathToUtf8(absOut).c_str());
+        AssetManager::GetOrCreateMetadata(absOut);
+        DiscoverCompatibleClipPaths();
+        m_RetargetBakedPreviewClip.reset();
+        m_RetargetTargetProgram.reset();
+        m_RetargetTargetAnimator.reset();
+        if (m_Mode == AnimationStudioMode::Retarget) {
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+        }
+        NotifyPublished(absOut);
+        m_StatusBanner = "Baked Target Clip: " + PathToUtf8(absOut.filename());
+        m_StatusIsError = false;
+        return res;
+    }
+
+    bool AnimationStudioPanel::OpenBakedRetargetClipInClipMode(std::string* outError) {
+        if (m_LastBakedClipPath.empty() || !FileSystem::Exists(m_LastBakedClipPath)) {
+            const std::string msg = "No baked target clip on disk yet.";
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        }
+        const bool ok = OpenAsset(m_LastBakedClipPath, outError);
+        if (ok && m_OnOpenClip) {
+            m_OnOpenClip(m_LastBakedClipPath);
+        }
+        return ok;
+    }
+
+    bool AnimationStudioPanel::ReloadRetargetDocument(bool discardDirty, std::string* outError) {
+        if (m_RetargetDoc.GetFilePath().empty()) {
+            m_RetargetDoc.NewProfile("NewRetargetProfile");
+            RefreshRetargetAfterUndoRedo();
+            return true;
+        }
+        const LifecycleResult res = m_RetargetDoc.Reload(outError);
+        if (res == LifecycleResult::PendingConfirmation) {
+            if (!discardDirty) {
+                if (outError) *outError = "Retarget profile has unsaved changes.";
+                return false;
+            }
+            if (m_RetargetDoc.ConfirmDiscardAndProceed(outError) != LifecycleResult::Executed) {
+                m_RetargetDoc.CancelPendingAction();
+                return false;
+            }
+        } else if (res != LifecycleResult::Executed) {
+            return false;
+        }
+        RefreshRetargetAfterUndoRedo();
+        return true;
+    }
+
+    void AnimationStudioPanel::RefreshRetargetAfterUndoRedo() {
+        m_RetargetEvaluatedRev = 0;
+        if (m_Mode == AnimationStudioMode::Retarget) {
+            EvaluateRetargetPreview();
+            UpdateRetargetPreviewPoses(m_PreviewTimeSeconds, m_SourcePreviewTimeSeconds);
+        }
+    }
+
     void AnimationStudioPanel::RenderToolbar() {
         ImGui::BeginGroup();
 
@@ -3887,8 +4864,8 @@ namespace {
                 UpdateClipPreviewPose(m_PreviewTimeSeconds);
             } else if (m_Mode == AnimationStudioMode::Controller && m_ControllerDoc.Undo()) {
                 RefreshControllerAfterUndoRedo();
-            } else if (m_Mode == AnimationStudioMode::Retarget) {
-                m_RetargetDoc.Undo();
+            } else if (m_Mode == AnimationStudioMode::Retarget && m_RetargetDoc.Undo()) {
+                RefreshRetargetAfterUndoRedo();
             }
         }
         ImGui::EndDisabled();
@@ -3902,8 +4879,8 @@ namespace {
                 UpdateClipPreviewPose(m_PreviewTimeSeconds);
             } else if (m_Mode == AnimationStudioMode::Controller && m_ControllerDoc.Redo()) {
                 RefreshControllerAfterUndoRedo();
-            } else if (m_Mode == AnimationStudioMode::Retarget) {
-                m_RetargetDoc.Redo();
+            } else if (m_Mode == AnimationStudioMode::Retarget && m_RetargetDoc.Redo()) {
+                RefreshRetargetAfterUndoRedo();
             }
         }
         ImGui::EndDisabled();
@@ -4004,7 +4981,11 @@ namespace {
         ImGui::SetNextItemWidth(70.0f);
         ImGui::SliderFloat("Speed", &m_PlaybackSpeed, 0.0f, 3.0f, "%.2fx");
         ImGui::SameLine();
-        const float duration = std::max(0.001f, m_ClipDoc.GetDefinition().Duration);
+        const float duration = (m_Mode == AnimationStudioMode::Retarget)
+            ? std::max(0.001f, m_RetargetDoc.GetLastReadyBakedClip()
+                                   ? m_RetargetDoc.GetLastReadyBakedClip()->Duration
+                                   : (m_SourceClipRuntime ? m_SourceClipDef.Duration : 1.0f))
+            : std::max(0.001f, m_ClipDoc.GetDefinition().Duration);
         ImGui::SetNextItemWidth(140.0f);
         float t = m_PreviewTimeSeconds;
         if (ImGui::SliderFloat("##AnimTimeScrub", &t, 0.0f, duration, "%.3fs")) {
@@ -5745,15 +6726,303 @@ namespace {
         ImGui::EndChild();
     }
 
+    void AnimationStudioPanel::RenderSourcePreviewPane(float width, float height) {
+        ImGui::BeginChild("##AnimSourcePreviewPane", ImVec2(width, height), true);
+        {
+            ImGui::TextColored(EditorTheme::CatAnimation, "Source Rig Preview");
+            ImGui::SameLine();
+            std::string curSrcMesh = m_SourceMeshPath.empty() ? "<None>" : PathToUtf8(m_SourceMeshPath.filename());
+            ImGui::SetNextItemWidth(130.0f);
+            if (ImGui::BeginCombo("##RetargetSrcMeshCombo", curSrcMesh.c_str())) {
+                for (const auto& candidate : m_CompatibleSourceMeshPaths) {
+                    const bool selected = PathsReferToSameFile(candidate, m_SourceMeshPath);
+                    if (ImGui::Selectable(PathToUtf8(candidate.filename()).c_str(), selected)) {
+                        SetRetargetSourceMeshPath(candidate);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            ImGui::Checkbox("Sync Play", &m_RetargetSyncPlayback);
+            ImGui::SameLine();
+            ImGui::Checkbox("Sync Cam", &m_RetargetSyncCamera);
+
+            ImVec2 viewSize = ImGui::GetContentRegionAvail();
+            viewSize.y = std::max(64.0f, viewSize.y - 34.0f);
+            if (viewSize.x >= 32.0f && viewSize.y >= 32.0f) {
+                SetSourcePreviewSize(static_cast<uint32_t>(viewSize.x), static_cast<uint32_t>(viewSize.y));
+                RenderSourcePreviewToTarget();
+
+                if (RHI::RHIDevice::Get().IsNativeReady() &&
+                    m_SourcePreviewRHIViewport && m_SourcePreviewRHIViewport->GetImTextureID()) {
+                    ImGui::Image((ImTextureID)m_SourcePreviewRHIViewport->GetImTextureID(), viewSize);
+                } else if (m_SourcePreviewFramebuffer) {
+                    ImTextureID texID = (ImTextureID)(intptr_t)m_SourcePreviewFramebuffer->GetColorAttachmentRendererID();
+                    if (m_DeferredRelease) m_DeferredRelease([owner = m_SourcePreviewFramebuffer] {});
+                    ImGui::Image(texID, viewSize, ImVec2(0, 1), ImVec2(1, 0));
+                } else {
+                    ImGui::Dummy(viewSize);
+                }
+
+                if (!m_RetargetSyncCamera && ImGui::IsItemHovered()) {
+                    const ImGuiIO& io = ImGui::GetIO();
+                    const bool altDrag = io.KeyAlt && ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+                    if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || altDrag) {
+                        const ImGuiMouseButton btn = altDrag ? ImGuiMouseButton_Left : ImGuiMouseButton_Right;
+                        const ImVec2 delta = ImGui::GetMouseDragDelta(btn);
+                        ImGui::ResetMouseDragDelta(btn);
+                        m_SourceCameraYaw += delta.x * 0.45f;
+                        m_SourceCameraPitch = std::clamp(m_SourceCameraPitch + delta.y * 0.45f, -85.0f, 85.0f);
+                    }
+                    const float wheel = io.MouseWheel;
+                    if (std::abs(wheel) > 1e-3f) {
+                        m_SourceCameraZoom = std::clamp(m_SourceCameraZoom * (1.0f - wheel * 0.1f), 0.2f, 5.0f);
+                    }
+                }
+            }
+
+            const float srcDur = std::max(0.001f, m_SourceClipRuntime ? m_SourceClipDef.Duration : 1.0f);
+            float srcT = m_SourcePreviewTimeSeconds;
+            ImGui::SetNextItemWidth(std::max(120.0f, width - 85.0f));
+            if (ImGui::SliderFloat("##SrcTimeScrub", &srcT, 0.0f, srcDur, "Src %.3fs")) {
+                m_Playing = false;
+                SetSourcePreviewTimeSeconds(srcT);
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("%.2fs", srcDur);
+        }
+        ImGui::EndChild();
+    }
+
+    void AnimationStudioPanel::RenderRetargetSetupTab() {
+        const auto& def = m_RetargetDoc.GetDefinition();
+        ImGui::Text("Profile: %s", def.Name.c_str());
+        ImGui::TextDisabled("Source Skel: %s", m_SourceSkeletonPath.empty() ? "<Unassigned>" : PathToUtf8(m_SourceSkeletonPath.filename()).c_str());
+        ImGui::TextDisabled("Target Skel: %s", m_SkeletonPath.empty() ? "<Unassigned>" : PathToUtf8(m_SkeletonPath.filename()).c_str());
+
+        if (ImGui::Button("Pick Source Skeleton...")) {
+            const auto dir = !m_SourceSkeletonPath.empty() ? m_SourceSkeletonPath.parent_path() : FileSystem::GetAssetDirectory();
+            const std::string picked = FileDialogs::OpenFile("Skeleton Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(dir).c_str());
+            if (!picked.empty()) SetRetargetSourceSkeleton(PathFromUtf8(picked));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Pick Target Skeleton...")) {
+            const auto dir = !m_SkeletonPath.empty() ? m_SkeletonPath.parent_path() : FileSystem::GetAssetDirectory();
+            const std::string picked = FileDialogs::OpenFile("Skeleton Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(dir).c_str());
+            if (!picked.empty()) SetRetargetTargetSkeleton(PathFromUtf8(picked));
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("Source Clip:");
+        ImGui::SameLine();
+        const std::string clipLabel = m_SourceClipPath.empty() ? "<Select Clip>" : PathToUtf8(m_SourceClipPath.filename());
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::BeginCombo("##RetargetSrcClipCombo", clipLabel.c_str())) {
+            for (const auto& candidate : m_CompatibleSourceClipPaths) {
+                const bool selected = PathsReferToSameFile(candidate, m_SourceClipPath);
+                if (ImGui::Selectable(PathToUtf8(candidate.filename()).c_str(), selected)) {
+                    SetRetargetSourceClip(candidate);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Browse Clip...")) {
+            const auto dir = !m_SourceClipPath.empty() ? m_SourceClipPath.parent_path() : FileSystem::GetAssetDirectory();
+            const std::string picked = FileDialogs::OpenFile("Clip Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(dir).c_str());
+            if (!picked.empty()) SetRetargetSourceClip(PathFromUtf8(picked));
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("Target Clip Bake & Atomic Rebake:");
+        ImGui::InputText("Clip Name##RetargetBakeName", m_BakeOutputNameBuf, sizeof(m_BakeOutputNameBuf));
+        ImGui::InputText("Output Path##RetargetBakeOut", m_BakeOutputPathBuf, sizeof(m_BakeOutputPathBuf));
+        if (ImGui::Button("Bake / Rebake Target Clip")) {
+            if (m_BakeOutputPathBuf[0] != '\0') {
+                BakeRetargetTargetClip(PathFromUtf8(m_BakeOutputPathBuf), m_BakeOutputNameBuf);
+            }
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_LastBakedClipPath.empty());
+        if (ImGui::Button("Open Baked Clip")) {
+            OpenBakedRetargetClipInClipMode();
+        }
+        ImGui::EndDisabled();
+        if (!m_LastBakedClipPath.empty()) {
+            ImGui::TextColored(EditorTheme::PlayGreen, "Last Baked: %s", PathToUtf8(m_LastBakedClipPath.filename()).c_str());
+        }
+    }
+
+    void AnimationStudioPanel::RenderRetargetMappingsTab() {
+        const auto& def = m_RetargetDoc.GetDefinition();
+        if (ImGui::Button("Auto-Map Joints")) {
+            AutoMapRetargetBones();
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%zu mappings)", def.JointMappings.size());
+
+        if (m_SourceSkeleton && m_Skeleton &&
+            !m_SourceSkeleton->GetBones().empty() && !m_Skeleton->GetBones().empty()) {
+            const auto& srcBones = m_SourceSkeleton->GetBones();
+            const auto& tgtBones = m_Skeleton->GetBones();
+            m_NewMapSourceIdx = std::clamp(m_NewMapSourceIdx, 0, static_cast<int>(srcBones.size()) - 1);
+            m_NewMapTargetIdx = std::clamp(m_NewMapTargetIdx, 0, static_cast<int>(tgtBones.size()) - 1);
+            ImGui::SetNextItemWidth(110.0f);
+            if (ImGui::BeginCombo("##NewMapSrc", srcBones[m_NewMapSourceIdx].Name.c_str())) {
+                for (int i = 0; i < static_cast<int>(srcBones.size()); ++i) {
+                    if (ImGui::Selectable(srcBones[i].Name.c_str(), i == m_NewMapSourceIdx)) m_NewMapSourceIdx = i;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(110.0f);
+            if (ImGui::BeginCombo("##NewMapTgt", tgtBones[m_NewMapTargetIdx].Name.c_str())) {
+                for (int i = 0; i < static_cast<int>(tgtBones.size()); ++i) {
+                    if (ImGui::Selectable(tgtBones[i].Name.c_str(), i == m_NewMapTargetIdx)) m_NewMapTargetIdx = i;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            ImGui::Checkbox("Req##NewMapReq", &m_NewMapRequired);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("+ Map")) {
+                RetargetJointMapping m;
+                m.MappingId = GenerateAnimationId();
+                m.SourceBoneName = srcBones[m_NewMapSourceIdx].Name;
+                m.TargetBoneName = tgtBones[m_NewMapTargetIdx].Name;
+                m.ChainRole = InferRetargetChainRole(m.TargetBoneName);
+                m.Required = m_NewMapRequired;
+                AddRetargetMapping(m);
+            }
+        }
+
+        ImGui::Separator();
+        ImGui::BeginChild("##RetargetMappingList", ImVec2(0.0f, 0.0f), false);
+        for (const auto& m : def.JointMappings) {
+            ImGui::PushID(m.MappingId.c_str());
+            const bool selected = (m_SelectedMappingId == m.MappingId);
+            std::string row = m.SourceBoneName + " -> " + m.TargetBoneName + " [" + RetargetChainRoleLabel(m.ChainRole) + "]";
+            if (ImGui::Selectable(row.c_str(), selected, 0, ImVec2(std::max(100.0f, ImGui::GetContentRegionAvail().x - 28.0f), 0.0f))) {
+                m_SelectedMappingId = m.MappingId;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("X")) {
+                RemoveRetargetMapping(m.MappingId);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+    }
+
+    void AnimationStudioPanel::RenderRetargetAlignmentTab() {
+        const auto& def = m_RetargetDoc.GetDefinition();
+        int strictIdx = static_cast<int>(def.TransformStrictness);
+        const char* strictItems[] = { "StrictRotationOnly", "PreserveTargetOffsets" };
+        if (ImGui::Combo("Strictness", &strictIdx, strictItems, 2)) {
+            UpdateRetargetSettings(def.SourceRootBoneName, def.TargetRootBoneName, def.SourceToTargetBasisRotation,
+                                   static_cast<RetargetTransformStrictness>(strictIdx),
+                                   def.RootTranslationPolicy, def.RootTranslationScale,
+                                   def.SampleRate, def.UseExplicitReferencePoses);
+        }
+
+        int policyIdx = static_cast<int>(def.RootTranslationPolicy);
+        const char* policyItems[] = { "InPlace", "TransferScaled", "TransferProportional" };
+        if (ImGui::Combo("Root Policy", &policyIdx, policyItems, 3)) {
+            UpdateRetargetSettings(def.SourceRootBoneName, def.TargetRootBoneName, def.SourceToTargetBasisRotation,
+                                   def.TransformStrictness, static_cast<RetargetRootTranslationPolicy>(policyIdx),
+                                   def.RootTranslationScale, def.SampleRate, def.UseExplicitReferencePoses);
+        }
+
+        float scale = def.RootTranslationScale;
+        if (ImGui::DragFloat("Root Scale", &scale, 0.02f, 0.01f, 10.0f)) {
+            UpdateRetargetSettings(def.SourceRootBoneName, def.TargetRootBoneName, def.SourceToTargetBasisRotation,
+                                   def.TransformStrictness, def.RootTranslationPolicy,
+                                   std::max(0.01f, scale), def.SampleRate, def.UseExplicitReferencePoses);
+        }
+
+        int sampleRate = static_cast<int>(def.SampleRate);
+        if (ImGui::DragInt("Sample Rate (Hz)", &sampleRate, 1.0f, 5, 120)) {
+            UpdateRetargetSettings(def.SourceRootBoneName, def.TargetRootBoneName, def.SourceToTargetBasisRotation,
+                                   def.TransformStrictness, def.RootTranslationPolicy,
+                                   def.RootTranslationScale, static_cast<uint32_t>(std::max(5, sampleRate)), def.UseExplicitReferencePoses);
+        }
+
+        glm::vec3 basisEuler = glm::degrees(glm::eulerAngles(def.SourceToTargetBasisRotation));
+        if (ImGui::DragFloat3("Basis Rot (deg)", &basisEuler.x, 1.0f, -180.0f, 180.0f)) {
+            const glm::quat q = glm::normalize(glm::quat(glm::radians(basisEuler)));
+            UpdateRetargetSettings(def.SourceRootBoneName, def.TargetRootBoneName, q,
+                                   def.TransformStrictness, def.RootTranslationPolicy,
+                                   def.RootTranslationScale, def.SampleRate, def.UseExplicitReferencePoses);
+        }
+
+        bool explicitRef = def.UseExplicitReferencePoses;
+        if (ImGui::Checkbox("Use Explicit Reference Poses", &explicitRef)) {
+            UpdateRetargetSettings(def.SourceRootBoneName, def.TargetRootBoneName, def.SourceToTargetBasisRotation,
+                                   def.TransformStrictness, def.RootTranslationPolicy,
+                                   def.RootTranslationScale, def.SampleRate, explicitRef);
+        }
+        ImGui::TextDisabled("Ref Overrides: Src=%zu, Tgt=%zu",
+                            def.SourceReferencePose.size(), def.TargetReferencePose.size());
+        if (ImGui::SmallButton("Clear Src Ref")) ClearRetargetReferencePoseOverrides(true);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear Tgt Ref")) ClearRetargetReferencePoseOverrides(false);
+    }
+
+    void AnimationStudioPanel::RenderRetargetDiagnosticsTab() {
+        const auto& errs = m_RetargetDoc.GetLastBakeErrors();
+        const auto& diags = m_RetargetDoc.GetLastBakeDiagnostics();
+        const auto* ready = m_RetargetDoc.GetLastReadyBakedClip();
+        if (ready) {
+            ImGui::TextColored(EditorTheme::PlayGreen, "Preview Ready: %s (%zu ch, %zu curves, %zu events)",
+                               ready->Name.c_str(), ready->Channels.size(), ready->Curves.size(), ready->Events.size());
+        } else {
+            ImGui::TextDisabled("Preview not baked yet.");
+        }
+        ImGui::Separator();
+        if (errs.empty()) {
+            ImGui::TextColored(EditorTheme::PlayGreen, "Validation Errors: 0");
+        } else {
+            for (const auto& e : errs) {
+                ImGui::TextColored(EditorTheme::StopRed, "[Error] %s", e.c_str());
+            }
+        }
+        for (const auto& d : diags) {
+            ImGui::TextColored(EditorTheme::WarningAmber, "[Info] %s", d.c_str());
+        }
+    }
+
     void AnimationStudioPanel::RenderRetargetMode(float height) {
         ImGui::BeginChild("##AnimRetargetInspector", ImVec2(0.0f, height), true);
-        const auto& def = m_RetargetDoc.GetDefinition();
-        ImGui::TextColored(EditorTheme::CatAnimation, "Offline Retargeting");
+        struct TabDef { RetargetAuthoringTab Tab; const char* Label; };
+        const TabDef tabs[] = {
+            { RetargetAuthoringTab::Setup,       "Setup" },
+            { RetargetAuthoringTab::Mappings,    "Mappings" },
+            { RetargetAuthoringTab::Alignment,   "Alignment" },
+            { RetargetAuthoringTab::Diagnostics, "Diag" }
+        };
+        for (size_t i = 0; i < 4; ++i) {
+            if (i > 0) ImGui::SameLine(0.0f, 3.0f);
+            const bool active = (m_RetargetTab == tabs[i].Tab);
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::CatAnimation);
+            if (ImGui::SmallButton((std::string(tabs[i].Label) + "##RetargetTab").c_str())) {
+                m_RetargetTab = tabs[i].Tab;
+            }
+            if (active) ImGui::PopStyleColor();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reload##Retarget")) {
+            ReloadRetargetDocument(false);
+        }
         ImGui::Separator();
-        ImGui::Text("Profile: %s", def.Name.c_str());
-        ImGui::Text("Mappings: %zu", def.JointMappings.size());
-        ImGui::TextDisabled("Source Skeleton: %s", def.SourceSkeletonRef.empty() ? "<Unassigned>" : def.SourceSkeletonRef.c_str());
-        ImGui::TextDisabled("Target Skeleton: %s", def.TargetSkeletonRef.empty() ? "<Unassigned>" : def.TargetSkeletonRef.c_str());
+
+        switch (m_RetargetTab) {
+            case RetargetAuthoringTab::Setup:       RenderRetargetSetupTab(); break;
+            case RetargetAuthoringTab::Mappings:    RenderRetargetMappingsTab(); break;
+            case RetargetAuthoringTab::Alignment:   RenderRetargetAlignmentTab(); break;
+            case RetargetAuthoringTab::Diagnostics: RenderRetargetDiagnosticsTab(); break;
+        }
         ImGui::EndChild();
     }
 
@@ -5771,8 +7040,8 @@ namespace {
                     UpdateClipPreviewPose(m_PreviewTimeSeconds);
                 } else if (m_Mode == AnimationStudioMode::Controller && m_ControllerDoc.Undo()) {
                     RefreshControllerAfterUndoRedo();
-                } else if (m_Mode == AnimationStudioMode::Retarget) {
-                    m_RetargetDoc.Undo();
+                } else if (m_Mode == AnimationStudioMode::Retarget && m_RetargetDoc.Undo()) {
+                    RefreshRetargetAfterUndoRedo();
                 }
             } else if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z)))) {
                 if (m_Mode == AnimationStudioMode::Clip && m_ClipDoc.Redo()) {
@@ -5781,8 +7050,8 @@ namespace {
                     UpdateClipPreviewPose(m_PreviewTimeSeconds);
                 } else if (m_Mode == AnimationStudioMode::Controller && m_ControllerDoc.Redo()) {
                     RefreshControllerAfterUndoRedo();
-                } else if (m_Mode == AnimationStudioMode::Retarget) {
-                    m_RetargetDoc.Redo();
+                } else if (m_Mode == AnimationStudioMode::Retarget && m_RetargetDoc.Redo()) {
+                    RefreshRetargetAfterUndoRedo();
                 }
             } else if (m_Mode == AnimationStudioMode::Clip) {
                 if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C)) {
@@ -5889,6 +7158,20 @@ namespace {
             RenderControllerFSMGraphPane(centerW, availH);
             ImGui::SameLine();
             RenderControllerAuthoringPane(availH);
+        } else if (m_Mode == AnimationStudioMode::Retarget && availW >= 820.0f && availH >= 280.0f) {
+            const float dualW = std::clamp(availW * 0.33f, 240.0f, 460.0f);
+            RenderSourcePreviewPane(dualW, availH);
+            ImGui::SameLine();
+            RenderSharedPreviewPane(dualW, availH);
+            ImGui::SameLine();
+            RenderRetargetMode(availH);
+        } else if (m_Mode == AnimationStudioMode::Retarget) {
+            const float topH = std::max(140.0f, availH * 0.50f);
+            const float halfW = std::max(140.0f, (availW - 8.0f) * 0.5f);
+            RenderSourcePreviewPane(halfW, topH);
+            ImGui::SameLine();
+            RenderSharedPreviewPane(halfW, topH);
+            RenderRetargetMode(std::max(100.0f, availH - topH - 6.0f));
         } else {
             RenderSharedPreviewPane(previewW, availH);
             ImGui::SameLine();

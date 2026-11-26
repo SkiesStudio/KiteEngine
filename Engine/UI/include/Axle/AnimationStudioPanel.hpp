@@ -92,6 +92,13 @@ namespace Axle {
         Actions = 4
     };
 
+    enum class RetargetAuthoringTab : uint8_t {
+        Setup = 0,
+        Mappings = 1,
+        Alignment = 2,
+        Diagnostics = 3
+    };
+
     struct ControllerLiveTelemetry {
         bool HasValidProgram = false;
         std::string ActiveStateName;
@@ -326,6 +333,77 @@ namespace Axle {
         const std::vector<std::string>& GetControllerErrorNodeIds() const noexcept { return m_ControllerErrorNodeIds; }
         const std::vector<std::filesystem::path>& GetCompatibleClipPaths() const noexcept { return m_CompatibleClipPaths; }
 
+        // Retarget Mode Authoring, Dual 3D Previews & Atomic Rebake (M19-B2.2)
+        bool SetRetargetSourceSkeleton(const std::filesystem::path& skelPath, std::string* outError = nullptr);
+        bool SetRetargetTargetSkeleton(const std::filesystem::path& skelPath, std::string* outError = nullptr);
+        bool SetRetargetSourceClip(const std::filesystem::path& clipPath, std::string* outError = nullptr);
+        void SetRetargetSourceMeshPath(const std::filesystem::path& meshPath);
+
+        const std::filesystem::path& GetRetargetSourceSkeletonPath() const noexcept { return m_SourceSkeletonPath; }
+        const SkeletonDefinition& GetRetargetSourceSkeletonDefinition() const noexcept { return m_SourceSkeletonDef; }
+        const std::shared_ptr<const Skeleton>& GetRetargetSourceSkeleton() const noexcept { return m_SourceSkeleton; }
+        const std::filesystem::path& GetRetargetSourceMeshPath() const noexcept { return m_SourceMeshPath; }
+        const std::filesystem::path& GetRetargetSourceClipPath() const noexcept { return m_SourceClipPath; }
+        const AnimationClipDefinition& GetRetargetSourceClipDefinition() const noexcept { return m_SourceClipDef; }
+        const std::filesystem::path& GetLastBakedRetargetClipPath() const noexcept { return m_LastBakedClipPath; }
+        const std::vector<std::filesystem::path>& GetCompatibleSourceMeshPaths() const noexcept { return m_CompatibleSourceMeshPaths; }
+        const std::vector<std::filesystem::path>& GetCompatibleSourceClipPaths() const noexcept { return m_CompatibleSourceClipPaths; }
+
+        void SetRetargetSyncPlayback(bool sync) noexcept { m_RetargetSyncPlayback = sync; }
+        bool GetRetargetSyncPlayback() const noexcept { return m_RetargetSyncPlayback; }
+        void SetRetargetSyncCamera(bool sync) noexcept { m_RetargetSyncCamera = sync; }
+        bool GetRetargetSyncCamera() const noexcept { return m_RetargetSyncCamera; }
+        void SetSourcePreviewTimeSeconds(float timeSeconds);
+        float GetSourcePreviewTimeSeconds() const noexcept { return m_SourcePreviewTimeSeconds; }
+        void SetSourcePreviewSize(uint32_t width, uint32_t height);
+        void SetSourcePreviewCameraOrbit(float yawDeg,
+                                         float pitchDeg,
+                                         float zoom,
+                                         const glm::vec3& panOffset = glm::vec3(0.0f)) {
+            m_SourceCameraYaw = yawDeg;
+            m_SourceCameraPitch = pitchDeg;
+            m_SourceCameraZoom = std::clamp(zoom, 0.25f, 4.0f);
+            m_SourceCameraPanOffset = panOffset;
+        }
+        float GetSourceCameraYaw() const noexcept { return m_SourceCameraYaw; }
+        float GetSourceCameraPitch() const noexcept { return m_SourceCameraPitch; }
+        float GetSourceCameraZoom() const noexcept { return m_SourceCameraZoom; }
+        const glm::vec3& GetSourceCameraPanOffset() const noexcept { return m_SourceCameraPanOffset; }
+        bool GetSourcePreviewPose(AnimationPose& outPose) const;
+        const RenderResult& GetLastSourcePreviewRenderResult() const noexcept { return m_LastSourcePreviewResult; }
+        uint64_t GetSourcePreviewRenderCount() const noexcept { return m_SourcePreviewRenderCount; }
+
+        bool AddRetargetMapping(const RetargetJointMapping& mapping, std::string* outError = nullptr);
+        bool UpdateRetargetMapping(const RetargetJointMapping& mapping, std::string* outError = nullptr);
+        bool RemoveRetargetMapping(const AnimationId& mappingId, std::string* outError = nullptr);
+        size_t AutoMapRetargetBones(std::string* outError = nullptr);
+        bool UpdateRetargetSettings(const std::string& sourceRootBone,
+                                    const std::string& targetRootBone,
+                                    const glm::quat& basisRotation,
+                                    RetargetTransformStrictness strictness,
+                                    RetargetRootTranslationPolicy rootPolicy,
+                                    float rootTranslationScale,
+                                    uint32_t sampleRate,
+                                    bool useExplicitRefPoses,
+                                    std::string* outError = nullptr);
+        bool SetRetargetReferencePoseOverride(bool isSource,
+                                              const std::string& boneName,
+                                              const BoneTransform& localTransform,
+                                              std::string* outError = nullptr);
+        bool ClearRetargetReferencePoseOverrides(bool isSource, std::string* outError = nullptr);
+        bool EvaluateRetargetPreview();
+        RetargetBakeResult BakeRetargetTargetClip(const std::filesystem::path& outputPath,
+                                                  const std::string& outputClipName = "",
+                                                  std::string* outError = nullptr);
+        bool OpenBakedRetargetClipInClipMode(std::string* outError = nullptr);
+        bool ReloadRetargetDocument(bool discardDirty = false, std::string* outError = nullptr);
+
+        RetargetAuthoringTab GetRetargetTab() const noexcept { return m_RetargetTab; }
+        void SetRetargetTab(RetargetAuthoringTab tab) noexcept { m_RetargetTab = tab; }
+        const std::vector<std::string>& GetRetargetBakeErrors() const noexcept { return m_RetargetDoc.GetLastBakeErrors(); }
+        const std::vector<std::string>& GetRetargetBakeDiagnostics() const noexcept { return m_RetargetDoc.GetLastBakeDiagnostics(); }
+        const AnimationClipDefinition* GetLastReadyBakedRetargetClip() const noexcept { return m_RetargetDoc.GetLastReadyBakedClip(); }
+
         void SetPreviewSize(uint32_t width, uint32_t height);
         bool RenderPreviewToTarget();
         bool RenderSourcePreviewToTarget();
@@ -372,25 +450,44 @@ namespace Axle {
         void RenderControllerLayersTab();
         void RenderControllerActionsTab();
         void RenderControllerTelemetrySection();
+        void RenderSourcePreviewPane(float width, float height);
         void RenderRetargetMode(float height);
+        void RenderRetargetSetupTab();
+        void RenderRetargetMappingsTab();
+        void RenderRetargetAlignmentTab();
+        void RenderRetargetDiagnosticsTab();
 
         void LoadRigFromReference(const std::string& skeletonRef, const std::string& ownerPath);
+        void LoadSourceRigFromReference(const std::string& skeletonRef, const std::string& ownerPath);
         void DiscoverCompatiblePreviewMeshes();
         void DiscoverCompatibleClipPaths();
+        void DiscoverCompatibleSourceAssets();
         void RebuildPreviewScene();
+        void RebuildSourcePreviewScene();
         void ShutdownPreviewScene();
         void SyncPreviewLighting(Scene& targetScene);
         void SyncPreviewSocketProp();
         void AdvancePreviewPose(float dt);
         void UpdateClipPreviewPose(float timeSeconds);
+        void UpdateRetargetPreviewPoses(float targetTimeSeconds, float sourceTimeSeconds);
         void RecompileControllerForPreview();
         void RefreshControllerAfterUndoRedo();
+        void RefreshRetargetAfterUndoRedo();
         void RepairClipKeySelection();
         void EnsurePrimaryPreviewTargets(uint32_t width, uint32_t height);
         void EnsureSourcePreviewTargets(uint32_t width, uint32_t height);
         PerspectiveCamera BuildPreviewCamera(float aspect, const glm::vec3& center, float radius) const;
+        PerspectiveCamera BuildOrbitCamera(float aspect,
+                                           const glm::vec3& center,
+                                           float radius,
+                                           float yawDeg,
+                                           float pitchDeg,
+                                           float zoom,
+                                           const glm::vec3& panOffset) const;
         void ComputePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const;
+        void ComputeSourcePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const;
         std::vector<glm::mat4> GetCurrentPreviewGlobalMatrices() const;
+        std::vector<glm::mat4> GetCurrentSourcePreviewGlobalMatrices() const;
         void NotifyPublished(const std::filesystem::path& path);
         static bool PathsReferToSameFile(const std::filesystem::path& a, const std::filesystem::path& b);
 
@@ -483,14 +580,44 @@ namespace Axle {
         char m_NewActionNameBuf[128]{ "Reload" };
 
         // Secondary Source Rig Context (only active in Retarget mode)
+        RetargetAuthoringTab m_RetargetTab = RetargetAuthoringTab::Setup;
         std::filesystem::path m_SourceSkeletonPath;
         std::filesystem::path m_SourceMeshPath;
         std::filesystem::path m_SourceClipPath;
+        std::filesystem::path m_LastBakedClipPath;
+        std::vector<std::filesystem::path> m_CompatibleSourceMeshPaths;
+        std::vector<std::filesystem::path> m_CompatibleSourceClipPaths;
         SkeletonDefinition m_SourceSkeletonDef;
         std::shared_ptr<const Skeleton> m_SourceSkeleton;
         AnimationClipDefinition m_SourceClipDef;
         std::shared_ptr<const AnimationClip> m_SourceClipRuntime;
+        std::shared_ptr<const CompiledControllerProgram> m_SourcePreviewProgram;
+        std::shared_ptr<Animator> m_SourcePreviewAnimator;
+        std::shared_ptr<const AnimationClip> m_RetargetBakedPreviewClip;
+        std::shared_ptr<const CompiledControllerProgram> m_RetargetTargetProgram;
+        std::shared_ptr<Animator> m_RetargetTargetAnimator;
+        uint64_t m_RetargetEvaluatedRev = 0;
+        bool m_SourcePreviewSceneDirty = true;
+        bool m_RetargetSyncPlayback = true;
+        bool m_RetargetSyncCamera = true;
         float m_SourcePreviewTimeSeconds = 0.0f;
+        float m_SourceCameraYaw = 35.0f;
+        float m_SourceCameraPitch = 18.0f;
+        float m_SourceCameraZoom = 1.0f;
+        glm::vec3 m_SourceCameraPanOffset{ 0.0f };
+        glm::vec3 m_SourceFocusCenter{ 0.0f, 0.9f, 0.0f };
+        float m_SourceFocusRadius = 1.6f;
+        RenderResult m_LastSourcePreviewResult{};
+        uint64_t m_SourcePreviewRenderCount = 0;
+        char m_BakeOutputPathBuf[512]{};
+        char m_BakeOutputNameBuf[128]{};
+        int m_NewMapSourceIdx = 0;
+        int m_NewMapTargetIdx = 0;
+        int m_NewMapRoleIdx = 0;
+        bool m_NewMapRequired = true;
+        int m_RefPoseBoneIdx = 0;
+        bool m_RefPoseTargetIsSource = true;
+        std::string m_SelectedMappingId;
 
         // Primary Isolated 3D Preview Scene & Render Targets
         Scene* m_HostScene = nullptr;
