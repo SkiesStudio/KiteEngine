@@ -5,6 +5,7 @@
 #include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/ViewRequest.hpp>
+#include <Axle/RenderWorld.hpp>
 #include <Axle/TemporalService.hpp>
 #include <Axle/UUID.hpp>
 #include <Axle/PostProcessService.hpp>
@@ -105,6 +106,13 @@ namespace Axle {
         return { static_cast<uint64_t>(entityID), false };
     }
 
+    struct TemporalSkinHistory {
+        glm::mat4 WorldTransform{ 1.0f };
+        uint32_t InstanceGeneration = 0;
+        uint64_t ContinuityEpoch = 0;
+        std::vector<RenderPackedBoneMatrix3x4> Palette;
+    };
+
     // Owns one view's frame recording, target generation identity, reset state
     // and completion token. Passes may borrow Frame()/Commands() while active;
     // they never submit or recycle the underlying frame themselves.
@@ -164,8 +172,14 @@ namespace Axle {
         void InvalidateExposureHistory();
 
         std::optional<glm::mat4> FindPreviousObjectTransform(uint32_t entityID, UUID stableUUID) const;
+        const TemporalSkinHistory* FindPreviousSkinState(uint32_t entityID,
+                                                         UUID stableUUID,
+                                                         uint32_t instanceGeneration,
+                                                         uint64_t continuityEpoch,
+                                                         size_t jointCount) const;
         void CommitTemporalObjectTransforms(const std::vector<std::pair<TemporalObjectKey, glm::mat4>>& transforms,
-                                            bool valid);
+                                            bool valid,
+                                            std::vector<std::pair<TemporalObjectKey, TemporalSkinHistory>> skinStates = {});
         void InvalidateTemporalObjectTransforms();
         size_t GetCachedTemporalObjectCount() const;
 
@@ -214,8 +228,10 @@ namespace Axle {
             uint64_t SceneInstanceID = 0;
             RenderViewKind Kind = RenderViewKind::Main;
             std::unordered_map<TemporalObjectKey, glm::mat4, TemporalObjectKeyHash> PrevWorldTransforms;
+            std::unordered_map<TemporalObjectKey, TemporalSkinHistory, TemporalObjectKeyHash> PrevSkinStates;
             bool Valid = false;
         };
+        const TemporalObjectCacheEntry* FindValidTemporalObjectCacheEntry() const;
         // Concurrently live view targets retain their own history without being kept alive here.
         using ViewTargetIdentity = std::weak_ptr<RHI::RHIViewTargets>;
         std::map<ViewTargetIdentity, FroxelHistoryEntry, std::owner_less<ViewTargetIdentity>> m_FroxelHistories;

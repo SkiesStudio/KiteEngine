@@ -1138,6 +1138,7 @@ namespace Axle {
         fs.StreamedTransformBytes = &m_LastStreamedTransformBytes;
         fs.DispatchCount = 0;
         fs.Skinning.SkinAllocations.resize(world.Skins.size());
+        fs.Skinning.MotionHistory.assign(world.Skins.size(), {});
         for (size_t skinIdx = 0; skinIdx < world.Skins.size(); ++skinIdx) {
             const auto& skin = world.Skins[skinIdx];
             if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) {
@@ -1151,14 +1152,20 @@ namespace Axle {
             static_assert(std::is_standard_layout_v<RenderPackedBoneMatrix3x4>);
             const std::span<const glm::vec4> currRows(
                 &skin.CurrPalette[0].Row0, skin.CurrPalette.size() * 3u);
-            const std::span<const glm::vec4> prevRows = !skin.PrevPalette.empty()
-                ? std::span<const glm::vec4>(&skin.PrevPalette[0].Row0, skin.PrevPalette.size() * 3u)
+            const TemporalSkinHistory* cachedPrev = (useTAA && temporalSelection.HistoryValid)
+                ? viewCtx.FindPreviousSkinState(skin.EntityID, skin.StableUUID,
+                                                skin.InstanceGeneration, skin.ContinuityEpoch,
+                                                skin.CurrPalette.size())
+                : nullptr;
+            const std::span<const glm::vec4> prevRows = (cachedPrev && !cachedPrev->Palette.empty())
+                ? std::span<const glm::vec4>(&cachedPrev->Palette[0].Row0, cachedPrev->Palette.size() * 3u)
                 : std::span<const glm::vec4>{};
+            const bool hasPrevHistory = (cachedPrev != nullptr);
             std::string skinDiag;
             const auto alloc = m_SkinningPalettePool.AppendActorPalette(
                 currRows, prevRows,
                 static_cast<uint32_t>(skin.CurrPalette.size()),
-                skin.HasMotionHistory, &skinDiag);
+                hasPrevHistory, &skinDiag);
             if (!alloc.Valid) {
                 if (!skinDiag.empty()) {
                     viewCtx.Diagnostics().AddFallback(skinDiag);
@@ -1166,6 +1173,9 @@ namespace Axle {
                 continue;
             }
             fs.Skinning.SkinAllocations[skinIdx] = alloc;
+            fs.Skinning.MotionHistory[skinIdx] = hasPrevHistory
+                ? Passes::ResolvedSkinMotionHistory{ cachedPrev->WorldTransform, true }
+                : Passes::ResolvedSkinMotionHistory{ glm::mat4(0.0f), false };
             fs.Skinning.HasActiveSkins = true;
         }
         const bool skinFlushOk = m_SkinningPalettePool.IsValid() && m_SkinningPalettePool.FlushToGPU();
@@ -1486,8 +1496,10 @@ namespace Axle {
         }
 
         std::vector<std::pair<TemporalObjectKey, glm::mat4>> frameObjectTransforms;
+        std::vector<std::pair<TemporalObjectKey, TemporalSkinHistory>> frameSkinStates;
         if (useTAA) {
             frameObjectTransforms.reserve(world.Meshes.size() + world.Skins.size());
+            frameSkinStates.reserve(world.Skins.size());
             for (const auto& meshInst : world.Meshes) {
                 if (meshInst.NativeView && meshInst.NativeView->IsValid()) {
                     frameObjectTransforms.emplace_back(
@@ -1497,14 +1509,21 @@ namespace Axle {
             }
             for (const auto& skinInst : world.Skins) {
                 if (skinInst.Visible && skinInst.NativeView && skinInst.NativeView->IsValid()) {
-                    frameObjectTransforms.emplace_back(
-                        MakeTemporalObjectKey(skinInst.EntityID, skinInst.StableUUID),
-                        skinInst.WorldTransform);
+                    const TemporalObjectKey objKey = MakeTemporalObjectKey(skinInst.EntityID, skinInst.StableUUID);
+                    frameObjectTransforms.emplace_back(objKey, skinInst.WorldTransform);
+                    if (!skinInst.CurrPalette.empty()) {
+                        TemporalSkinHistory skinHistory{};
+                        skinHistory.WorldTransform = skinInst.WorldTransform;
+                        skinHistory.InstanceGeneration = skinInst.InstanceGeneration;
+                        skinHistory.ContinuityEpoch = skinInst.ContinuityEpoch;
+                        skinHistory.Palette = skinInst.CurrPalette;
+                        frameSkinStates.emplace_back(objKey, std::move(skinHistory));
+                    }
                 }
             }
         }
         viewCtx.Temporal().Commit(viewProjZO, useTAA, unjitteredViewProjZO);
-        viewCtx.CommitTemporalObjectTransforms(frameObjectTransforms, useTAA);
+        viewCtx.CommitTemporalObjectTransforms(frameObjectTransforms, useTAA, std::move(frameSkinStates));
         if (!captureActive && !planarActive) {
             if (useAutoExposure) {
                 viewCtx.CommitExposureHistory({true, true});
@@ -1536,6 +1555,23 @@ namespace Axle {
         m_LastCompletion = viewCtx.GetCompletion();
         m_LastProductViewCompletion = m_LastCompletion;
         m_LastRenderSucceeded = static_cast<bool>(m_LastCompletion);
+        if (m_LastRenderSucceeded && !captureActive && !planarActive && view.Kind == RenderViewKind::Main) {
+            RenderWorld pickSnapshot;
+            pickSnapshot.Camera = world.Camera;
+            pickSnapshot.Meshes = world.Meshes;
+            pickSnapshot.Skins = world.Skins;
+            pickSnapshot.EntityToStableUUID = world.EntityToStableUUID;
+            pickSnapshot.SceneRevision = world.SceneRevision;
+            pickSnapshot.ViewSceneRevision = world.ViewSceneRevision;
+            pickSnapshot.SceneInstanceID = world.SceneInstanceID;
+            pickSnapshot.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
+            m_LastPresentedPickWorld = std::move(pickSnapshot);
+            m_LastPresentedPickCamera = camera;
+            m_LastPresentedPickWidth = width;
+            m_LastPresentedPickHeight = height;
+            m_LastPresentedPickDeviceEpoch = m_Device ? m_Device->GetEpoch() : 0ull;
+            m_HasLastPresentedPickWorld = true;
+        }
         if (m_LastRenderSucceeded && m_ActiveGPUTimestampSlot != static_cast<size_t>(-1)) {
             auto& slot = m_GPUTimestampSlots[m_ActiveGPUTimestampSlot];
             slot.Completion = m_LastCompletion;

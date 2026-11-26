@@ -650,6 +650,11 @@ namespace Axle {
         return m_RHIRenderer && m_RHIRenderer->GetObjectPicker() && m_RHIRenderer->GetObjectPicker()->IsInitialized();
     }
 
+    uint32_t RenderService::PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
+                                       uint32_t width, uint32_t height, uint32_t x, uint32_t y) const {
+        return CanPickEntity() ? m_RHIRenderer->PickEntity(world, camera, width, height, x, y) : RHIObjectPicker::InvalidEntityID;
+    }
+
     uint32_t RenderService::PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
                                        uint32_t width, uint32_t height, uint32_t x, uint32_t y) const {
         return CanPickEntity() ? m_RHIRenderer->PickEntity(scene, camera, width, height, x, y) : RHIObjectPicker::InvalidEntityID;

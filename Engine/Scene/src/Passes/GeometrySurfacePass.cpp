@@ -762,10 +762,14 @@ namespace Axle::Passes {
                 }
                 RHIVelocityObjectConstants objConsts{};
                 objConsts.CurrModel = item.PushConsts.Model;
-                if (i.TemporalSelection.HistoryValid && (!item.IsSkinned || item.HasSkinMotionHistory)) {
-                    objConsts.PrevModel = viewCtx.FindPreviousObjectTransform(
-                        static_cast<uint32_t>(item.DiagnosticEntity), item.StableUUID)
-                        .value_or(item.IsSkinned ? item.PrevWorldTransform : glm::mat4(0.0f));
+                if (i.TemporalSelection.HistoryValid) {
+                    if (item.IsSkinned) {
+                        objConsts.PrevModel = item.HasSkinMotionHistory ? item.PrevWorldTransform : glm::mat4(0.0f);
+                    } else {
+                        objConsts.PrevModel = viewCtx.FindPreviousObjectTransform(
+                            static_cast<uint32_t>(item.DiagnosticEntity), item.StableUUID)
+                            .value_or(glm::mat4(0.0f));
+                    }
                 } else {
                     objConsts.PrevModel = glm::mat4(0.0f);
                 }

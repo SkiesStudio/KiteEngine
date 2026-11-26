@@ -712,6 +712,11 @@ namespace Axle::Passes {
             const float actorSubsurfaceKey = (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
                 ? static_cast<float>(++nextSubsurfaceKey)
                 : 0.0f;
+            const bool hasSkinMotion = alloc.Valid && skinIdx < skinning->MotionHistory.size() &&
+                skinning->MotionHistory[skinIdx].Valid;
+            const glm::mat4 prevSkinWorld = hasSkinMotion
+                ? skinning->MotionHistory[skinIdx].PrevWorldTransform
+                : glm::mat4(0.0f);
 
             for (size_t subIdx = 0; subIdx < submeshCount; ++subIdx) {
                 const RenderMaterialData& subMat = (subIdx < skin.SubmeshMaterials.size())
@@ -728,14 +733,14 @@ namespace Axle::Passes {
                 item.SkinPrevPaletteOffset = alloc.PrevJointOffset;
                 item.SkinJointCount = alloc.JointCount;
                 item.SkinFlags = RHISkinningPalettePool::kSkinFlagEnabled |
-                    (skin.HasMotionHistory ? RHISkinningPalettePool::kSkinFlagHasMotionHistory : 0u);
+                    (hasSkinMotion ? RHISkinningPalettePool::kSkinFlagHasMotionHistory : 0u);
                 item.DiagnosticEntity = entityID;
                 item.SubsurfaceObjectKey = actorSubsurfaceKey;
                 item.StableUUID = skin.StableUUID;
                 item.PushConsts.Model = skin.WorldTransform;
-                item.PrevWorldTransform = skin.PrevWorldTransform;
+                item.PrevWorldTransform = prevSkinWorld;
                 item.ContinuityEpoch = skin.ContinuityEpoch;
-                item.HasSkinMotionHistory = skin.HasMotionHistory;
+                item.HasSkinMotionHistory = hasSkinMotion;
                 item.DistanceSq = distanceSq;
 
                 if (!resolveItemMaterial(skin.EntityID, subMat, skin.WorldTransform, true, item)) {

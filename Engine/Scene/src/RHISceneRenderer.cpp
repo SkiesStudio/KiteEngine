@@ -30,6 +30,7 @@
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneExtraction.hpp>
+#include <Axle/Components.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <cmath>
@@ -354,6 +355,12 @@ namespace Axle {
         m_SubRectCopyFrame = RHIFrameContext{};
 
         m_CustomProgramCache.Clear();
+        m_LastPresentedPickWorld.Clear();
+        m_LastPresentedPickCamera = PerspectiveCamera{};
+        m_LastPresentedPickWidth = 0;
+        m_LastPresentedPickHeight = 0;
+        m_LastPresentedPickDeviceEpoch = 0;
+        m_HasLastPresentedPickWorld = false;
         m_OpaqueSceneColor = nullptr;
         m_OpaqueSceneDepth = nullptr;
         m_ParticleSceneDepth = nullptr;
@@ -1590,11 +1597,77 @@ namespace Axle {
         return true;
     }
 
-    uint32_t RHISceneRenderer::PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
+    uint32_t RHISceneRenderer::PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
                                           uint32_t width, uint32_t height, uint32_t x, uint32_t y) {
         if (!m_ObjectPicker || !m_ObjectPicker->IsInitialized()) {
             return RHIObjectPicker::InvalidEntityID;
         }
-        return m_ObjectPicker->Pick(scene, camera, width, height, x, y);
+        return m_ObjectPicker->Pick(world, camera, width, height, x, y, &m_MaterialTextures);
+    }
+
+    uint32_t RHISceneRenderer::PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
+                                          uint32_t width, uint32_t height, uint32_t x, uint32_t y) {
+        if (!m_ObjectPicker || !m_ObjectPicker->IsInitialized() || !scene) {
+            return RHIObjectPicker::InvalidEntityID;
+        }
+        const uint64_t deviceEpoch = m_Device ? m_Device->GetEpoch() : 0ull;
+        const auto sceneLifetime = scene->GetLifetime();
+        const uint64_t lifetimeEpoch = sceneLifetime ? sceneLifetime->Epoch.load(std::memory_order_relaxed) : 0ull;
+        const uint64_t sceneGen = scene->GetSceneGeneration();
+        const uint64_t transformRev = scene->GetEffectiveTransformRevision();
+
+        auto matNear = [](const glm::mat4& a, const glm::mat4& b) {
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    if (std::abs(a[c][r] - b[c][r]) > 1e-5f) return false;
+                }
+            }
+            return true;
+        };
+
+        const RenderWorld* targetWorld = nullptr;
+        RenderWorld fallbackWorld;
+        if (m_HasLastPresentedPickWorld &&
+            m_LastPresentedPickDeviceEpoch == deviceEpoch &&
+            m_LastPresentedPickWorld.SceneInstanceID == scene->GetInstanceId() &&
+            m_LastPresentedPickWorld.SceneLifetimeEpoch == lifetimeEpoch &&
+            m_LastPresentedPickWorld.ViewSceneRevision.has_value() &&
+            *m_LastPresentedPickWorld.ViewSceneRevision == sceneGen &&
+            m_LastPresentedPickWorld.SceneRevision == transformRev &&
+            m_LastPresentedPickWidth == width &&
+            m_LastPresentedPickHeight == height &&
+            matNear(m_LastPresentedPickCamera.GetViewMatrix(), camera.GetViewMatrix()) &&
+            matNear(m_LastPresentedPickCamera.GetProjectionMatrix(), camera.GetProjectionMatrix())) {
+            targetWorld = &m_LastPresentedPickWorld;
+        } else {
+            SceneExtractionOptions opts;
+            opts.CameraOverride = &camera;
+            opts.UpdateTransforms = true;
+            opts.FallbackAspectRatio = height > 0
+                ? (static_cast<float>(width) / static_cast<float>(height))
+                : 1.0f;
+            fallbackWorld = ExtractRenderWorld(*scene, opts);
+            if (!fallbackWorld.ErrorMessage.empty() || !ResolveRenderWorldResources(fallbackWorld)) {
+                return RHIObjectPicker::InvalidEntityID;
+            }
+            targetWorld = &fallbackWorld;
+        }
+
+        const ObjectPickResult pick = m_ObjectPicker->PickDetailed(*targetWorld, camera, width, height, x, y, &m_MaterialTextures);
+        if (!pick.Valid || pick.EntityID == RHIObjectPicker::InvalidEntityID) {
+            return RHIObjectPicker::InvalidEntityID;
+        }
+        const auto& registry = scene->GetRegistry();
+        const auto ent = static_cast<entt::entity>(pick.EntityID);
+        if (!registry.valid(ent)) {
+            return RHIObjectPicker::InvalidEntityID;
+        }
+        if (pick.StableUUID != 0) {
+            const auto* idComp = registry.try_get<IDComponent>(ent);
+            if (!idComp || idComp->ID != pick.StableUUID) {
+                return RHIObjectPicker::InvalidEntityID;
+            }
+        }
+        return pick.EntityID;
     }
 }

@@ -14,18 +14,50 @@
 struct ObjectConstants_t {
     float4x4 u_ModelViewProjection; // 64 bytes (Offset 0)
     uint     u_EntityID;            // 4 bytes  (Offset 64)
-    uint3    u_Padding;             // 12 bytes (Offset 68)
-    float4   u_Reserved[3];         // 48 bytes (Offset 80..128)
+    uint     u_Flags;               // 4 bytes  (Offset 68: bit0=cutout, bit1=hasAlbedoMap, bit2=authoredUVTransform)
+    float    u_AlphaCutoff;         // 4 bytes  (Offset 72)
+    float    u_BaseAlpha;           // 4 bytes  (Offset 76)
+    float4   u_UVScaleOffset;       // 16 bytes (Offset 80..95)
+    float4   u_TileOffset;          // 16 bytes (Offset 96..111: tileScale, 0, uvOffsetX, uvOffsetY)
+    float4   u_Reserved;            // 16 bytes (Offset 112..127)
 };
 [[vk::push_constant]] ObjectConstants_t ObjectConstants;
 #define u_ModelViewProjection (ObjectConstants.u_ModelViewProjection)
-#define u_EntityID (ObjectConstants.u_EntityID)
+#define u_EntityID            (ObjectConstants.u_EntityID)
+#define u_Flags               (ObjectConstants.u_Flags)
+#define u_AlphaCutoff         (ObjectConstants.u_AlphaCutoff)
+#define u_BaseAlpha           (ObjectConstants.u_BaseAlpha)
+#define u_UVScaleOffset       (ObjectConstants.u_UVScaleOffset)
+#define u_TileOffset          (ObjectConstants.u_TileOffset)
+#define u_Reserved            (ObjectConstants.u_Reserved)
 #else
 cbuffer ObjectConstants : register(b0, space0) {
     float4x4 u_ModelViewProjection; // 64 bytes (Offset 0)
     uint     u_EntityID;            // 4 bytes  (Offset 64)
-    uint3    u_Padding;             // 12 bytes (Offset 68)
-    float4   u_Reserved[3];         // 48 bytes (Offset 80..128)
+    uint     u_Flags;               // 4 bytes  (Offset 68)
+    float    u_AlphaCutoff;         // 4 bytes  (Offset 72)
+    float    u_BaseAlpha;           // 4 bytes  (Offset 76)
+    float4   u_UVScaleOffset;       // 16 bytes (Offset 80..95)
+    float4   u_TileOffset;          // 16 bytes (Offset 96..111)
+    float4   u_Reserved;            // 16 bytes (Offset 112..127)
+};
+#endif
+
+Texture2D u_AlbedoMap : register(t0, space1);
+SamplerState u_Sampler : register(s0, space0);
+
+#ifdef AXLE_SKINNED_VERTEX
+#define AXLE_SKIN_CONSTANTS_REGISTER b1
+#include "SkinningCommon.hlsli"
+
+struct SkinnedVSInput {
+    float3 Position     : POSITION;
+    float3 Normal       : NORMAL;
+    float4 Tangent      : TANGENT;
+    float2 TexCoord     : TEXCOORD0;
+    float4 Color        : COLOR0;
+    uint4  JointIndices : BLENDINDICES0;
+    float4 JointWeights : BLENDWEIGHT0;
 };
 #endif
 
@@ -42,20 +74,41 @@ struct VSInput {
 
 struct VSOutput {
     float4 Position : SV_Position;
+    float2 TexCoord : TEXCOORD0;
 };
 
 // -----------------------------------------------------------------------------
-// Vertex Shader: Transform to Clip-Space
+// Vertex Shaders: Transform Static or Skinned Position to Clip-Space
 // -----------------------------------------------------------------------------
 VSOutput VSMain(VSInput input) {
     VSOutput output;
     output.Position = mul(u_ModelViewProjection, float4(input.Position, 1.0f));
+    output.TexCoord = input.TexCoord;
     return output;
 }
 
+#ifdef AXLE_SKINNED_VERTEX
+VSOutput VSMainSkinned(SkinnedVSInput input) {
+    VSOutput output;
+    float3 skinnedPos = AxleSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
+    output.Position = mul(u_ModelViewProjection, float4(skinnedPos, 1.0f));
+    output.TexCoord = input.TexCoord;
+    return output;
+}
+#endif
+
 // -----------------------------------------------------------------------------
-// Pixel Shader: Return integer Entity ID directly to SV_Target0
+// Pixel Shader: Apply alpha-cutout discard when enabled, then emit picking slot
 // -----------------------------------------------------------------------------
 uint PSMain(VSOutput input) : SV_Target0 {
+    if ((u_Flags & 1u) != 0u) {
+        float2 uv = ((u_Flags & 4u) != 0u)
+            ? (input.TexCoord * u_UVScaleOffset.xy + u_UVScaleOffset.zw)
+            : (input.TexCoord * max(0.01f, u_TileOffset.x) + u_TileOffset.zw);
+        float texAlpha = ((u_Flags & 2u) != 0u) ? u_AlbedoMap.Sample(u_Sampler, uv).a : 1.0f;
+        if (texAlpha * u_BaseAlpha < saturate(u_AlphaCutoff)) {
+            discard;
+        }
+    }
     return u_EntityID;
 }

@@ -256,24 +256,52 @@ namespace Axle {
         m_ExposureHistories.erase(m_TargetIdentity);
     }
 
-    std::optional<glm::mat4> ViewContext::FindPreviousObjectTransform(uint32_t entityID, UUID stableUUID) const {
-        if (!m_Temporal.IsHistoryValid() || m_Input.CameraCut) return std::nullopt;
+    const ViewContext::TemporalObjectCacheEntry* ViewContext::FindValidTemporalObjectCacheEntry() const {
+        if (!m_Temporal.IsHistoryValid() || m_Input.CameraCut) return nullptr;
         const auto it = m_TemporalObjectCaches.find(m_TargetIdentity);
-        if (it == m_TemporalObjectCaches.end()) return std::nullopt;
+        if (it == m_TemporalObjectCaches.end()) return nullptr;
         const auto& entry = it->second;
         if (!entry.Valid || entry.TargetGeneration != m_TargetGeneration ||
             entry.SceneRevision != m_Input.SceneRevision ||
             entry.SceneInstanceID != m_Input.SceneInstanceID || entry.Kind != m_Input.Kind) {
-            return std::nullopt;
+            return nullptr;
         }
+        return &entry;
+    }
+
+    std::optional<glm::mat4> ViewContext::FindPreviousObjectTransform(uint32_t entityID, UUID stableUUID) const {
+        const auto* entry = FindValidTemporalObjectCacheEntry();
+        if (!entry) return std::nullopt;
         const TemporalObjectKey key = MakeTemporalObjectKey(entityID, stableUUID);
-        const auto objIt = entry.PrevWorldTransforms.find(key);
-        if (objIt == entry.PrevWorldTransforms.end()) return std::nullopt;
+        const auto objIt = entry->PrevWorldTransforms.find(key);
+        if (objIt == entry->PrevWorldTransforms.end()) return std::nullopt;
         return objIt->second;
     }
 
+    const TemporalSkinHistory* ViewContext::FindPreviousSkinState(uint32_t entityID,
+                                                                  UUID stableUUID,
+                                                                  uint32_t instanceGeneration,
+                                                                  uint64_t continuityEpoch,
+                                                                  size_t jointCount) const {
+        if (jointCount == 0) return nullptr;
+        const auto* entry = FindValidTemporalObjectCacheEntry();
+        if (!entry) return nullptr;
+        const TemporalObjectKey key = MakeTemporalObjectKey(entityID, stableUUID);
+        const auto skinIt = entry->PrevSkinStates.find(key);
+        if (skinIt == entry->PrevSkinStates.end()) return nullptr;
+        const auto& state = skinIt->second;
+        if (state.InstanceGeneration != instanceGeneration ||
+            state.ContinuityEpoch != continuityEpoch ||
+            state.Palette.size() != jointCount) {
+            return nullptr;
+        }
+        return &state;
+    }
+
     void ViewContext::CommitTemporalObjectTransforms(const std::vector<std::pair<TemporalObjectKey, glm::mat4>>& transforms,
-                                                     bool valid) {
+                                                     bool valid,
+                                                     std::vector<std::pair<TemporalObjectKey, TemporalSkinHistory>> skinStates) {
+        std::erase_if(m_TemporalObjectCaches, [](const auto& kv) { return kv.first.expired(); });
         if (!valid || m_TargetIdentity.expired()) {
             m_TemporalObjectCaches.erase(m_TargetIdentity);
             return;
@@ -287,6 +315,10 @@ namespace Axle {
         entry.PrevWorldTransforms.reserve(transforms.size());
         for (const auto& [key, worldTransform] : transforms) {
             entry.PrevWorldTransforms[key] = worldTransform;
+        }
+        entry.PrevSkinStates.reserve(skinStates.size());
+        for (auto& [key, skinState] : skinStates) {
+            entry.PrevSkinStates.insert_or_assign(key, std::move(skinState));
         }
         m_TemporalObjectCaches.insert_or_assign(m_TargetIdentity, std::move(entry));
     }

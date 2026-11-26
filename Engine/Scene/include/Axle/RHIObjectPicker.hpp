@@ -1,33 +1,60 @@
 #pragma once
 #include <Axle/Types.hpp>
+#include <Axle/UUID.hpp>
 #include <Axle/PerspectiveCamera.hpp>
+#include <Axle/RenderWorld.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/Components.hpp>
 
-#include <memory>
-#include <string>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <limits>
+#include <memory>
+#include <unordered_map>
+#include <vector>
 
 namespace Axle {
 
-    class Scene;
+    class MaterialTextureCache;
 
     // 128-byte Root Constants for GPU Object ID picking
     struct alignas(16) RHIObjectIDPushConstants {
-        glm::mat4 ModelViewProjection{ 1.0f }; // 64 bytes
-        uint32_t EntityID = 0xFFFFFFFF;       // 4 bytes
-        uint32_t Padding[3]{};                // 12 bytes
-        glm::vec4 Reserved[3]{};              // 48 bytes -> Total 128 bytes
+        glm::mat4 ModelViewProjection{ 1.0f };             // 64 bytes (Offset 0)
+        uint32_t EntityID = 0xFFFFFFFFu;                   // 4 bytes  (Offset 64)
+        uint32_t Flags = 0u;                               // 4 bytes  (Offset 68)
+        float AlphaCutoff = 0.5f;                          // 4 bytes  (Offset 72)
+        float BaseAlpha = 1.0f;                            // 4 bytes  (Offset 76)
+        glm::vec4 UVScaleOffset{ 1.0f, 1.0f, 0.0f, 0.0f }; // 16 bytes (Offset 80)
+        glm::vec4 TileOffset{ 1.0f, 0.0f, 0.0f, 0.0f };    // 16 bytes (Offset 96)
+        glm::vec4 Reserved{ 0.0f };                        // 16 bytes (Offset 112)
 
         static constexpr uint32_t GetByteSize() { return sizeof(RHIObjectIDPushConstants); }
     };
     static_assert(sizeof(RHIObjectIDPushConstants) == 128, "RHIObjectIDPushConstants must be 128 bytes!");
+    static_assert(offsetof(RHIObjectIDPushConstants, ModelViewProjection) == 0);
+    static_assert(offsetof(RHIObjectIDPushConstants, EntityID) == 64);
+
+    struct ObjectPickContext {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint64_t SceneInstanceID = 0;
+        uint64_t SceneLifetimeEpoch = 0;
+        uint64_t SceneRevision = 0;
+        uint64_t DeviceEpoch = 0;
+    };
+
+    struct ObjectPickResult {
+        uint32_t EntityID = std::numeric_limits<uint32_t>::max();
+        UUID StableUUID = 0;
+        bool Valid = false;
+    };
 
     class RHIObjectPicker {
     public:
@@ -39,7 +66,7 @@ namespace Axle {
         RHIObjectPicker(const RHIObjectPicker&) = delete;
         RHIObjectPicker& operator=(const RHIObjectPicker&) = delete;
 
-        // Initialize shader compilation, pipeline layout, and graphics pipeline
+        // Initialize shader compilation, pipeline layout, and graphics pipelines
         bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get());
 
         // Release GPU resources
@@ -47,35 +74,62 @@ namespace Axle {
 
         bool IsInitialized() const { return m_Initialized; }
 
-        // Resize picking targets
+        // Resize picking targets (clears prior rendered pick buffer validity)
         void Resize(uint32_t width, uint32_t height);
 
-        // Render entire scene entities into R32_UINT picking texture
-        void RenderPickingPass(const std::shared_ptr<Scene>& scene,
+        // Render presented RenderWorld Meshes + Skins into R32_UINT picking texture
+        void RenderPickingPass(const RenderWorld& world,
                                const PerspectiveCamera& camera,
-                               uint32_t width, uint32_t height);
+                               uint32_t width, uint32_t height,
+                               MaterialTextureCache* textures = nullptr);
 
         // Read back the entity ID at pixel coordinate (x, y)
-        // Returns InvalidEntityID (0xFFFFFFFF) if background or out of bounds
-        uint32_t ReadPixel(uint32_t x, uint32_t y);
+        // Returns InvalidEntityID (0xFFFFFFFF) if background, out of bounds, or stale
+        uint32_t ReadPixel(uint32_t x, uint32_t y) const;
+
+        // Read back with explicit extent/scene/epoch/UUID validation
+        ObjectPickResult ReadPixelValidated(uint32_t x, uint32_t y,
+                                            const ObjectPickContext& expectedContext,
+                                            const std::unordered_map<uint32_t, UUID>* liveEntityUUIDs = nullptr) const;
 
         // Render picking pass and immediately query pixel at (x, y)
-        uint32_t Pick(const std::shared_ptr<Scene>& scene,
+        uint32_t Pick(const RenderWorld& world,
                       const PerspectiveCamera& camera,
                       uint32_t width, uint32_t height,
-                      uint32_t x, uint32_t y);
+                      uint32_t x, uint32_t y,
+                      MaterialTextureCache* textures = nullptr);
+
+        ObjectPickResult PickDetailed(const RenderWorld& world,
+                                      const PerspectiveCamera& camera,
+                                      uint32_t width, uint32_t height,
+                                      uint32_t x, uint32_t y,
+                                      MaterialTextureCache* textures = nullptr);
+
+        const ObjectPickContext& GetLastPickContext() const { return m_LastContext; }
 
         RHI::RHITexture* GetPickingTexture() const { return m_PickingTexture.get(); }
         RHI::RHITexture* GetDepthTexture() const { return m_DepthTexture.get(); }
-        nri::Pipeline* GetPipeline() const { return m_Pipeline; }
+        nri::Pipeline* GetPipeline() const { return m_Pipelines[0]; }
+        nri::Pipeline* GetSkinnedPipeline() const { return m_SkinnedPipelines[0]; }
         const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_PipelineLayout; }
         uint32_t GetDrawCallCount() const { return m_LastDrawCallCount; }
         uint32_t GetRenderedEntityCount() const { return m_LastRenderedEntityCount; }
 
     private:
+        struct PickEntry {
+            uint32_t EntityID = 0;
+            UUID StableUUID = 0;
+        };
+
+        struct AlbedoSetSlot {
+            RHI::RHIResourceHandle BoundSRV;
+            nri::DescriptorSet* Set = nullptr;
+        };
+
         bool CompileShaders(RHI::RHIDevice& device);
         bool CreatePipelineLayout(RHI::RHIDevice& device);
         bool CreateGraphicsPipeline(RHI::RHIDevice& device);
+        bool ReadbackPickingSlot(uint32_t x, uint32_t y, uint32_t& outSlot) const;
 
     private:
         RHI::RHIDevice* m_Device = nullptr;
@@ -84,14 +138,27 @@ namespace Axle {
 
         std::unique_ptr<RHI::RHITexture> m_PickingTexture;
         std::unique_ptr<RHI::RHITexture> m_DepthTexture;
+        RHI::RHIResourceLayout m_PickingTextureLayout = RHI::RHIResourceLayout::ShaderResource;
 
         RHI::RHIPipelineLayout m_PipelineLayout;
-        RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
+        std::array<RHI::RHIResourceRef<nri::Pipeline>, 3> m_Pipelines;
+        std::array<RHI::RHIResourceRef<nri::Pipeline>, 3> m_SkinnedPipelines;
 
         RHI::RHIShaderBytecode m_VertexShader;
+        RHI::RHIShaderBytecode m_SkinnedVertexShader;
         RHI::RHIShaderBytecode m_PixelShader;
 
+        RHI::RHIDescriptorPool m_DescriptorPool;
+        nri::DescriptorSet* m_DefaultAlbedoSet = nullptr;
+        nri::DescriptorSet* m_SkinningPaletteSet = nullptr;
+        RHI::RHIResourceHandle m_BoundSkinningPaletteSRV;
+        std::vector<AlbedoSetSlot> m_AlbedoSlots;
+
+        RHI::RHISkinningPalettePool m_SkinningPalettePool;
         RHI::RHICommandBuffer m_CommandBuffer;
+
+        std::vector<PickEntry> m_LastPickEntries;
+        ObjectPickContext m_LastContext{};
 
         uint32_t m_Width = 0;
         uint32_t m_Height = 0;

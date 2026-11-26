@@ -724,6 +724,9 @@ namespace {
             const bool rigChanged = (ac.PrevTickPose.GetBoneCount() != ac.CurrTickPose.GetBoneCount()) ||
                                     (ac.PrevTickPose.GetSkeletonBinding() != ac.CurrTickPose.GetSkeletonBinding());
             if (!ac.HasPresentationHistory || genChanged || rigChanged) {
+                if (genChanged || rigChanged) {
+                    ++ac.ContinuityEpoch;
+                }
                 ac.PrevTickPose = ac.CurrTickPose;
                 ac.PrevTickCurves = ac.CurrTickCurves;
                 ac.PrevTickWorldTransform = ac.CurrTickWorldTransform;

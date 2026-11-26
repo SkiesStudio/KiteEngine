@@ -58,6 +58,11 @@ namespace Axle::Passes {
         }
     };
 
+    struct ResolvedSkinMotionHistory {
+        glm::mat4 PrevWorldTransform{ 0.0f };
+        bool Valid = false;
+    };
+
     struct SkinningFrameData {
         const RHI::RHIBuffer* PaletteBuffer = nullptr;
         nri::Descriptor* PaletteSRV = nullptr;
@@ -66,6 +71,7 @@ namespace Axle::Passes {
         nri::DescriptorSet* ForwardSkinningSet = nullptr;
         uint64_t PoolSlotGeneration = 0;
         std::vector<RHI::RHISkinPaletteAllocation> SkinAllocations;
+        std::vector<ResolvedSkinMotionHistory> MotionHistory;
         bool HasActiveSkins = false;
     };
 

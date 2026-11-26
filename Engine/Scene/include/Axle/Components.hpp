@@ -1958,6 +1958,10 @@ namespace Axle {
             return AnimatorInstance ? AnimatorInstance->GetCurveValue(name, defaultVal) : defaultVal;
         }
 
+        void NotifyContinuityCut() {
+            NotifyTeleportDiscontinuity();
+        }
+
         void NotifyTeleportDiscontinuity() {
             ++ContinuityEpoch;
             PrevTickPose = CurrTickPose;

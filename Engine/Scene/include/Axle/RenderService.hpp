@@ -91,6 +91,8 @@ namespace Axle {
         void SetViewportSize(uint32_t width, uint32_t height);
         uint32_t GetPhysicsDebugLineCount() const;
         bool CanPickEntity() const;
+        uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
+                            uint32_t width, uint32_t height, uint32_t x, uint32_t y) const;
         uint32_t PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
                             uint32_t width, uint32_t height, uint32_t x, uint32_t y) const;
         void SetUseIBL(bool enabled);

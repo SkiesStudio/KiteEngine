@@ -452,6 +452,8 @@ namespace Axle {
 
         // GPU Integer Object ID Picker
         RHIObjectPicker* GetObjectPicker() const { return m_ObjectPicker.get(); }
+        uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
+                            uint32_t width, uint32_t height, uint32_t x, uint32_t y);
         uint32_t PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
                             uint32_t width, uint32_t height, uint32_t x, uint32_t y);
 
@@ -607,6 +609,13 @@ namespace Axle {
         uint32_t m_LastRenderedEntityCount = 0;
         uint64_t m_LastStreamedTransformBytes = 0;
         DrawBatchStats m_LastDrawBatchStats{};
+
+        RenderWorld m_LastPresentedPickWorld;
+        PerspectiveCamera m_LastPresentedPickCamera;
+        uint32_t m_LastPresentedPickWidth = 0;
+        uint32_t m_LastPresentedPickHeight = 0;
+        uint64_t m_LastPresentedPickDeviceEpoch = 0;
+        bool m_HasLastPresentedPickWorld = false;
 
         bool m_Initialized = false;
     };

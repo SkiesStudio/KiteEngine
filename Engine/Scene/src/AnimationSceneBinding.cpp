@@ -154,6 +154,7 @@ bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* com
         auto candidate = LoadAnimationAnimator(ac.ControllerPath, rig, owner, &ac.BindingDiagnostic);
         if (candidate) {
             ac.AnimatorInstance = std::move(candidate);
+            ac.NotifyContinuityCut();
         } else {
             ac.BindingDiagnostic = AppendOwnerContext(ac.BindingDiagnostic, owner, ac.ControllerPath);
             success = false;

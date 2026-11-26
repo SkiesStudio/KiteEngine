@@ -1,3 +1,8 @@
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationDefinition.hpp>
+#include <Axle/Animator.hpp>
+#include <Axle/Components.hpp>
+#include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Log.hpp>
@@ -7,8 +12,16 @@
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RenderWorld.hpp>
+#include <Axle/RHIMeshRegistry.hpp>
+#include <Axle/RHIObjectPicker.hpp>
 #include <Axle/RHISceneRenderer.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/SceneAnimationSystem.hpp>
+#include <Axle/SceneExtraction.hpp>
 #include <Axle/ScriptHotReloadManager.hpp>
+#include <Axle/SimulationClock.hpp>
+#include <Axle/SkeletalMesh.hpp>
+#include <Axle/Skeleton.hpp>
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
@@ -1370,6 +1383,573 @@ float4 PSMain(PSIn input) : SV_Target0 {
                 SKIN_CHECK(std::isfinite(velX) && std::isfinite(velY) && velX > 0.02f && std::abs(velY) < 0.02f,
                            ("VSMeshSkinned produced non-zero horizontal velocity (vx=" + std::to_string(velX) +
                             ", vy=" + std::to_string(velY) + ")").c_str());
+            }
+
+            // =========================================================================
+            // Sub-test D (M19-02.7): SimulationClock Presentation Lerp,
+            //                        Per-View Velocity History & ContinuityEpoch Cuts
+            // =========================================================================
+            {
+                auto rigD = std::make_shared<Skeleton>("PartDRig");
+                {
+                    Bone rootBone;
+                    rootBone.Name = "Root";
+                    rootBone.ParentID = -1;
+                    rootBone.HasExplicitBindTRS = true;
+                    rootBone.LocalTransform = glm::mat4(1.0f);
+                    rigD->AddBone(rootBone);
+
+                    Bone moverBone;
+                    moverBone.Name = "Mover";
+                    moverBone.ParentID = 0;
+                    moverBone.HasExplicitBindTRS = true;
+                    moverBone.LocalTransform = glm::mat4(1.0f);
+                    rigD->AddBone(moverBone);
+                    rigD->ComputeInverseBindMatrices();
+                }
+
+                SkeletalMeshData meshDataD;
+                meshDataD.Name = "PartDMovingQuad";
+                meshDataD.SkeletonRef = rigD;
+                {
+                    const glm::vec3 corners[4] = {
+                        { -0.85f, -0.85f, 0.0f },
+                        {  0.85f, -0.85f, 0.0f },
+                        {  0.85f,  0.85f, 0.0f },
+                        { -0.85f,  0.85f, 0.0f }
+                    };
+                    const glm::vec2 uvs[4] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+                    for (int c = 0; c < 4; ++c) {
+                        SkeletalVertex v;
+                        v.Position = corners[c];
+                        v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                        v.TexCoord = uvs[c];
+                        v.Color = glm::vec4(1.0f);
+                        v.AddBoneData(1, 1.0f);
+                        v.NormalizeWeights(0);
+                        meshDataD.Vertices.push_back(v);
+                    }
+                    meshDataD.Indices = { 0u, 1u, 2u, 0u, 2u, 3u };
+                    meshDataD.Submeshes = { { 0u, 6u, 0u } };
+                    meshDataD.MaterialSlots = { { "slot_0", "Body", "" } };
+                    meshDataD.ComputeTangents();
+                    meshDataD.ComputeJointInfluenceBounds();
+                }
+                std::string meshDiagD;
+                auto skelMeshD = SkeletalMesh::Create(meshDataD, &meshDiagD);
+                SKIN_CHECK(skelMeshD != nullptr, ("Part D SkeletalMesh::Create failed: " + meshDiagD).c_str());
+
+                AnimationClipDefinition clipDefD;
+                clipDefD.Id = "partd-movex";
+                clipDefD.Name = "MoveX";
+                clipDefD.Duration = 2.0f;
+                clipDefD.FrameRate = 60.0f;
+                {
+                    AnimationChannel ch;
+                    ch.BoneName = "Mover";
+                    ch.Positions = {
+                        { 0.0f, glm::vec3(-1.2f, 0.0f, 0.0f) },
+                        { 2.0f, glm::vec3(+3.6f, 0.0f, 0.0f) }
+                    };
+                    clipDefD.Channels.push_back(ch);
+                }
+                auto clipD = std::make_shared<AnimationClip>(clipDefD.Name, clipDefD.Duration, clipDefD.FrameRate);
+                clipD->ReplaceChannels(clipDefD.Channels, rigD.get());
+
+                AnimatorControllerDefinition ctrlD;
+                ctrlD.Id = "partd-ctrl";
+                ctrlD.Name = "PartDCtrl";
+                ctrlD.EntryStateId = "s-move";
+                ctrlD.States = { { "s-move", "Move", AnimationNodeType::Clip, "inline:movex", 1.0f, true } };
+                std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clipsD{
+                    { "inline:movex", clipD }
+                };
+                auto smD = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrlD, rigD, "", nullptr, &clipsD);
+                SKIN_CHECK(smD != nullptr, "Compiled Part D moving state machine");
+                auto animatorD = std::make_shared<Animator>(rigD);
+                animatorD->SetStateMachine(smD);
+
+                auto sceneD = std::make_shared<Scene>();
+                auto actorD = sceneD->CreateEntity("PartDActor");
+                actorD.AddComponent<SkeletalMeshComponent>(skelMeshD);
+                auto& acD = actorD.AddComponent<AnimatorComponent>(animatorD);
+
+                SimulationClock simClock(0.10f, 0.25f);
+                const uint32_t simSteps = simClock.Advance(0.20f + 0.025f);
+                SKIN_CHECK(simSteps == 2u && std::abs(simClock.GetInterpolationAlpha() - 0.25f) < 1e-4f,
+                           "SimulationClock produced 2 fixed ticks and alpha=0.25 remainder");
+                sceneD->OnRuntimeStart(nullptr);
+                sceneD->ExecuteFixedTick(Timestep(0.25f), nullptr); // t=0.25 => x=-0.60
+                sceneD->ExecuteFixedTick(Timestep(0.25f), nullptr); // t=0.50 => x=0.00 (Prev=-0.60, Curr=0.00)
+
+                RHIMaterialDesc velMatDescD;
+                velMatDescD.Name = "PartDOpaque";
+                velMatDescD.SurfaceType = SurfaceType::Opaque;
+                velMatDescD.CullMode = CullMode::None;
+                velMatDescD.BaseColor = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+                auto velMatD = std::make_shared<RHIMaterial>(velMatDescD);
+
+                auto extractResolvedD = [&](float alpha) -> RenderWorld {
+                    sceneD->SetPresentationAlpha(alpha);
+                    RenderWorld w = ExtractRenderWorld(*sceneD);
+                    if (!w.Skins.empty() && !w.Skins[0].SubmeshMaterials.empty()) {
+                        w.Skins[0].SubmeshMaterials[0].RHIMaterialAsset = velMatD;
+                    }
+                    ResolveRenderWorldResources(w);
+                    return w;
+                };
+
+                const uint64_t tickIndexBeforeExtract = acD.CurrTickIndex;
+                const AnimatorStateSnapshot snapBeforeExtract = acD.AnimatorInstance->CaptureDebugSnapshot();
+                const RenderWorld w025 = extractResolvedD(0.25f);
+                const RenderWorld w075 = extractResolvedD(0.75f);
+                SKIN_CHECK(w025.Skins.size() == 1u && w075.Skins.size() == 1u &&
+                           w025.ViewSceneRevision.has_value() && w075.ViewSceneRevision.has_value() &&
+                           *w025.ViewSceneRevision == *w075.ViewSceneRevision &&
+                           w025.ViewSceneRevision.value() == sceneD->GetSceneGeneration(),
+                           "ViewSceneRevision stays invariant across presentation samples");
+                SKIN_CHECK(acD.CurrTickIndex == tickIndexBeforeExtract &&
+                           std::abs(acD.AnimatorInstance->CaptureDebugSnapshot().StateTimeSeconds - snapBeforeExtract.StateTimeSeconds) < 1e-6f,
+                           "Presentation extraction leaves simulation clocks untouched");
+                const float interpX025 = w025.Skins[0].CurrPalette[1].Row0.w;
+                const float interpX075 = w075.Skins[0].CurrPalette[1].Row0.w;
+                SKIN_CHECK(std::abs(interpX025 - (-0.45f)) < 1e-3f && std::abs(interpX075 - (-0.15f)) < 1e-3f,
+                           ("SimulationClock presentation lerp interpolated exact sub-tick bone positions (0.25->" +
+                            std::to_string(interpX025) + ", 0.75->" + std::to_string(interpX075) + ")").c_str());
+
+                PerspectiveCamera cam0(45.0f, 1.0f, 0.1f, 100.0f);
+                cam0.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 10.0f),
+                                                 glm::vec3(0.0f, 0.0f, 0.0f),
+                                                 glm::vec3(0.0f, 1.0f, 0.0f)),
+                                   glm::vec3(0.0f, 0.0f, 10.0f));
+                PerspectiveCamera cam1(45.0f, 1.0f, 0.1f, 100.0f);
+                cam1.SetViewMatrix(glm::lookAtRH(glm::vec3(0.5f, 0.0f, 10.0f),
+                                                 glm::vec3(0.5f, 0.0f, 0.0f),
+                                                 glm::vec3(0.0f, 1.0f, 0.0f)),
+                                   glm::vec3(0.5f, 0.0f, 10.0f));
+
+                SceneRenderSettings velSettingsD;
+                velSettingsD.EnableSkybox = false;
+                velSettingsD.EnableParticles = false;
+                velSettingsD.EnableToneMapping = false;
+                velSettingsD.EnableShadows = false;
+                velSettingsD.EnableStudioLightLobes = false;
+                velSettingsD.EnableTAA = true;
+
+                auto targetsA = makeViewTargets(velSettingsD);
+                auto targetsB = makeViewTargets(velSettingsD);
+                RHITexture colorRTB, depthRTB;
+                SKIN_CHECK(targetsA != nullptr && targetsB != nullptr &&
+                           colorRTB.Init(RHITextureDesc::RenderTarget2D(kViewSize, kViewSize, RHITextureFormat::RGBA8_UNORM, "PartDColorB")) &&
+                           depthRTB.Init(RHITextureDesc::DepthStencil2D(kViewSize, kViewSize, RHITextureFormat::D32_FLOAT, "PartDDepthB")),
+                           "Created independent View A and View B targets");
+
+                auto computeExpectedVelPx = [&](const PerspectiveCamera& currCam, const PerspectiveCamera& prevCam,
+                                                const glm::vec3& currPt, const glm::vec3& prevPt,
+                                                float& outExpVxPx, float& outExpVyPx) {
+                    auto clipToUV = [](const glm::vec4& clip) -> glm::vec2 {
+                        const glm::vec2 ndc = glm::vec2(clip.x, clip.y) / std::max(std::abs(clip.w), 1e-6f);
+                        return glm::vec2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+                    };
+                    const glm::vec2 currUV = clipToUV(currCam.GetViewProjectionMatrixZO() * glm::vec4(currPt, 1.0f));
+                    const glm::vec2 prevUV = clipToUV(prevCam.GetViewProjectionMatrixZO() * glm::vec4(prevPt, 1.0f));
+                    const glm::vec2 deltaUV = currUV - prevUV;
+                    outExpVxPx = deltaUV.x * static_cast<float>(kViewSize);
+                    outExpVyPx = deltaUV.y * static_cast<float>(kViewSize);
+                };
+
+                auto measureVelPx = [&](RHITexture* velTex, const PerspectiveCamera& cam, const glm::vec3& worldPt,
+                                        float& outVxPx, float& outVyPx) -> bool {
+                    const auto velBytes = readTextureBytes(velTex, 4u);
+                    if (velBytes.size() != kViewSize * kViewSize * 4u) return false;
+                    uint32_t px = 0, py = 0;
+                    if (!projectToPixel(cam, kViewSize, kViewSize, worldPt, px, py)) return false;
+                    const size_t idx = (static_cast<size_t>(py) * kViewSize + px) * 4u;
+                    uint16_t rawVel[2]{};
+                    std::memcpy(rawVel, velBytes.data() + idx, sizeof(rawVel));
+                    const float vx = glm::unpackHalf1x16(rawVel[0]);
+                    const float vy = glm::unpackHalf1x16(rawVel[1]);
+                    if (!std::isfinite(vx) || !std::isfinite(vy)) return false;
+                    outVxPx = vx * static_cast<float>(kViewSize);
+                    outVyPx = vy * static_cast<float>(kViewSize);
+                    return true;
+                };
+
+                // 1) Moving bones + static camera (View A: alpha=0.25 -> alpha=0.75)
+                renderer.RenderWorldView(w025, cam0, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A frame 1 (alpha=0.25) succeeded");
+                renderer.RenderWorldView(w075, cam0, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A frame 2 (alpha=0.75) succeeded");
+                {
+                    float mvx = 0.0f, mvy = 0.0f, evx = 0.0f, evy = 0.0f;
+                    computeExpectedVelPx(cam0, cam0, glm::vec3(-0.15f, 0.0f, 0.0f), glm::vec3(-0.45f, 0.0f, 0.0f), evx, evy);
+                    SKIN_CHECK(measureVelPx(targetsA->GetVelocity(), cam0, glm::vec3(-0.15f, 0.0f, 0.0f), mvx, mvy) &&
+                               evx > 2.0f && std::abs(mvx - evx) <= 0.25f && std::abs(mvy - evy) <= 0.25f,
+                               ("Part D moving-bone velocity within 0.25 px (measured=(" + std::to_string(mvx) + "," + std::to_string(mvy) +
+                                ") expected=(" + std::to_string(evx) + "," + std::to_string(evy) + "))").c_str());
+                }
+
+                // 2) Skipped tick (static presentation pose at alpha=0.75 + static camera)
+                renderer.RenderWorldView(w075, cam0, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A frame 3 (skipped tick) succeeded");
+                {
+                    float mvx = 0.0f, mvy = 0.0f;
+                    SKIN_CHECK(measureVelPx(targetsA->GetVelocity(), cam0, glm::vec3(-0.15f, 0.0f, 0.0f), mvx, mvy) &&
+                               std::abs(mvx) <= 0.25f && std::abs(mvy) <= 0.25f,
+                               ("Part D skipped-tick zero velocity within 0.25 px (measured=(" +
+                                std::to_string(mvx) + "," + std::to_string(mvy) + "))").c_str());
+                }
+
+                // 3) Static pose (alpha=0.75) + moving camera (cam0 -> cam1)
+                renderer.RenderWorldView(w075, cam1, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A frame 4 (moving camera) succeeded");
+                {
+                    float mvx = 0.0f, mvy = 0.0f, evx = 0.0f, evy = 0.0f;
+                    computeExpectedVelPx(cam1, cam0, glm::vec3(-0.15f, 0.0f, 0.0f), glm::vec3(-0.15f, 0.0f, 0.0f), evx, evy);
+                    SKIN_CHECK(measureVelPx(targetsA->GetVelocity(), cam1, glm::vec3(-0.15f, 0.0f, 0.0f), mvx, mvy) &&
+                               std::abs(evx) > 2.0f && std::abs(mvx - evx) <= 0.25f && std::abs(mvy - evy) <= 0.25f,
+                               ("Part D static-pose moving-camera velocity within 0.25 px (measured=(" + std::to_string(mvx) + "," + std::to_string(mvy) +
+                                ") expected=(" + std::to_string(evx) + "," + std::to_string(evy) + "))").c_str());
+                }
+
+                // 4) Independent views (View B remains isolated while View A advances through alpha=0.50 and alpha=0.75)
+                const RenderWorld w050 = extractResolvedD(0.50f);
+                renderer.RenderWorldView(w025, cam0, &colorRTB, &depthRTB, velSettingsD, nullptr, targetsB, false, RenderViewKind::AssetPreview);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View B frame 1 (alpha=0.25) succeeded");
+                renderer.RenderWorldView(w050, cam0, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A intermediate (alpha=0.50) succeeded");
+                renderer.RenderWorldView(w075, cam0, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A intermediate (alpha=0.75) succeeded");
+                renderer.RenderWorldView(w075, cam0, &colorRTB, &depthRTB, velSettingsD, nullptr, targetsB, false, RenderViewKind::AssetPreview);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View B frame 2 (alpha=0.75) succeeded");
+                {
+                    float mvx = 0.0f, mvy = 0.0f, evx = 0.0f, evy = 0.0f;
+                    computeExpectedVelPx(cam0, cam0, glm::vec3(-0.15f, 0.0f, 0.0f), glm::vec3(-0.45f, 0.0f, 0.0f), evx, evy);
+                    SKIN_CHECK(measureVelPx(targetsB->GetVelocity(), cam0, glm::vec3(-0.15f, 0.0f, 0.0f), mvx, mvy) &&
+                               std::abs(mvx - evx) <= 0.25f && std::abs(mvy - evy) <= 0.25f,
+                               ("Part D independent View B velocity preserved (measured=(" + std::to_string(mvx) + "," + std::to_string(mvy) +
+                                ") expected=(" + std::to_string(evx) + "," + std::to_string(evy) + "))").c_str());
+                }
+
+                // 5) 1-frame ContinuityEpoch cut invalidation & smooth recovery on View A
+                acD.NotifyContinuityCut();
+                sceneD->ExecuteFixedTick(Timestep(0.25f), nullptr); // t=0.75 => x=+0.60
+                const RenderWorld wCut = extractResolvedD(1.0f);
+                SKIN_CHECK(std::abs(wCut.Skins[0].CurrPalette[1].Row0.w - (+0.60f)) < 1e-3f,
+                           "Part D post-cut pose reached x=+0.60");
+                renderer.RenderWorldView(wCut, cam0, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A ContinuityEpoch cut frame succeeded");
+                {
+                    float mvx = 0.0f, mvy = 0.0f;
+                    SKIN_CHECK(measureVelPx(targetsA->GetVelocity(), cam0, glm::vec3(+0.60f, 0.0f, 0.0f), mvx, mvy) &&
+                               std::abs(mvx) <= 0.01f && std::abs(mvy) <= 0.01f,
+                               ("Part D ContinuityEpoch invalidated 1 frame of skin motion history cleanly (measured=(" +
+                                std::to_string(mvx) + "," + std::to_string(mvy) + "))").c_str());
+                }
+
+                sceneD->ExecuteFixedTick(Timestep(0.25f), nullptr); // t=1.00 => x=+1.20, same ContinuityEpoch
+                const RenderWorld wRecover = extractResolvedD(1.0f);
+                renderer.RenderWorldView(wRecover, cam0, &colorRT, &depthRT, velSettingsD, nullptr, targetsA, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Part D View A post-cut recovery frame succeeded");
+                {
+                    float mvx = 0.0f, mvy = 0.0f, evx = 0.0f, evy = 0.0f;
+                    computeExpectedVelPx(cam0, cam0, glm::vec3(+1.20f, 0.0f, 0.0f), glm::vec3(+0.60f, 0.0f, 0.0f), evx, evy);
+                    SKIN_CHECK(measureVelPx(targetsA->GetVelocity(), cam0, glm::vec3(+1.20f, 0.0f, 0.0f), mvx, mvy) &&
+                               evx > 2.0f && std::abs(mvx - evx) <= 0.25f && std::abs(mvy - evy) <= 0.25f,
+                               ("Part D recovered accurate velocity on frame after ContinuityEpoch cut (measured=(" +
+                                std::to_string(mvx) + "," + std::to_string(mvy) + ") expected=(" +
+                                std::to_string(evx) + "," + std::to_string(evy) + "))").c_str());
+                }
+            }
+
+            // =========================================================================
+            // Sub-test E (M19-02.8): RenderWorld RHIObjectPicker (Deformed Skin,
+            //                        Cutout Hole, Overlapping Skins, Stale Rejection,
+            //                        and Animation Clock Purity)
+            // =========================================================================
+            {
+                const std::string tagE = (backend == RHIType::Vulkan) ? "vk" : "dx12";
+                const std::filesystem::path cutoutTgaPath = std::filesystem::temp_directory_path() /
+                    ("axle_pick_cutout_" + tagE + ".tga");
+                struct TgaRemover {
+                    std::filesystem::path Path;
+                    ~TgaRemover() {
+                        std::error_code ec;
+                        std::filesystem::remove(Path, ec);
+                    }
+                } tgaRemover{ cutoutTgaPath };
+
+                {
+                    std::vector<uint8_t> tgaBytes(18u + 16u * 16u * 4u, 0u);
+                    tgaBytes[2] = 2u;   // uncompressed true-color
+                    tgaBytes[12] = 16u; // width = 16
+                    tgaBytes[14] = 16u; // height = 16
+                    tgaBytes[16] = 32u; // 32 bpp BGRA
+                    tgaBytes[17] = 0x28u;
+                    for (size_t y = 0; y < 16u; ++y) {
+                        for (size_t x = 0; x < 16u; ++x) {
+                            const size_t dst = 18u + (y * 16u + x) * 4u;
+                            tgaBytes[dst + 0u] = 255u;
+                            tgaBytes[dst + 1u] = 255u;
+                            tgaBytes[dst + 2u] = 255u;
+                            tgaBytes[dst + 3u] = (x < 8u) ? 0u : 255u;
+                        }
+                    }
+                    std::ofstream tgaOut(cutoutTgaPath, std::ios::binary | std::ios::trunc);
+                    tgaOut.write(reinterpret_cast<const char*>(tgaBytes.data()),
+                                 static_cast<std::streamsize>(tgaBytes.size()));
+                    SKIN_CHECK(tgaOut.good(), "Wrote temporary half-cutout TGA texture for picking");
+                }
+
+                auto rigE = std::make_shared<Skeleton>("PartERig");
+                {
+                    Bone rootBone;
+                    rootBone.Name = "Root";
+                    rootBone.ParentID = -1;
+                    rootBone.HasExplicitBindTRS = true;
+                    rootBone.LocalTransform = glm::mat4(1.0f);
+                    rigE->AddBone(rootBone);
+
+                    Bone bone1;
+                    bone1.Name = "Shift";
+                    bone1.ParentID = 0;
+                    bone1.HasExplicitBindTRS = true;
+                    bone1.LocalTransform = glm::mat4(1.0f);
+                    rigE->AddBone(bone1);
+                    rigE->ComputeInverseBindMatrices();
+                }
+
+                SkeletalMeshData meshDataE;
+                meshDataE.Name = "PartEBindLeftQuad";
+                meshDataE.SkeletonRef = rigE;
+                {
+                    // Bind pose sits at x in [-2.85, -1.15]; animation shifts bone 1 by +2.5 -> posed x in [-0.35, +1.35]
+                    const glm::vec3 corners[4] = {
+                        { -2.85f, -0.85f, 0.0f },
+                        { -1.15f, -0.85f, 0.0f },
+                        { -1.15f,  0.85f, 0.0f },
+                        { -2.85f,  0.85f, 0.0f }
+                    };
+                    const glm::vec2 uvs[4] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+                    for (int c = 0; c < 4; ++c) {
+                        SkeletalVertex v;
+                        v.Position = corners[c];
+                        v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                        v.TexCoord = uvs[c];
+                        v.Color = glm::vec4(1.0f);
+                        v.AddBoneData(1, 1.0f);
+                        v.NormalizeWeights(0);
+                        meshDataE.Vertices.push_back(v);
+                    }
+                    meshDataE.Indices = { 0u, 1u, 2u, 0u, 2u, 3u };
+                    meshDataE.Submeshes = { { 0u, 6u, 0u } };
+                    meshDataE.MaterialSlots = { { "slot_0", "Quad", "" } };
+                    meshDataE.ComputeTangents();
+                    meshDataE.ComputeJointInfluenceBounds();
+                }
+                std::string meshDiagE;
+                auto skelMeshE = SkeletalMesh::Create(meshDataE, &meshDiagE);
+                SKIN_CHECK(skelMeshE != nullptr, ("Part E SkeletalMesh::Create failed: " + meshDiagE).c_str());
+
+                AnimationClipDefinition clipShiftDef;
+                clipShiftDef.Id = "parte-shift";
+                clipShiftDef.Name = "ShiftRight";
+                clipShiftDef.Duration = 1.0f;
+                {
+                    AnimationChannel ch;
+                    ch.BoneName = "Shift";
+                    ch.Positions = {
+                        { 0.0f, glm::vec3(+2.5f, 0.0f, 0.0f) },
+                        { 1.0f, glm::vec3(+2.5f, 0.0f, 0.0f) }
+                    };
+                    clipShiftDef.Channels.push_back(ch);
+                }
+                auto clipShift = std::make_shared<AnimationClip>(clipShiftDef.Name, clipShiftDef.Duration, 60.0f);
+                clipShift->ReplaceChannels(clipShiftDef.Channels, rigE.get());
+
+                AnimatorControllerDefinition ctrlE;
+                ctrlE.Id = "parte-ctrl";
+                ctrlE.Name = "PartECtrl";
+                ctrlE.EntryStateId = "s-shift";
+                ctrlE.States = { { "s-shift", "Shift", AnimationNodeType::Clip, "inline:shift", 1.0f, true } };
+                std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clipsE{
+                    { "inline:shift", clipShift }
+                };
+                auto smE = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrlE, rigE, "", nullptr, &clipsE);
+                SKIN_CHECK(smE != nullptr, "Compiled Part E shift controller");
+
+                auto pickScene = std::make_shared<Scene>();
+
+                // 1) Static cube behind Front's old bind pose spot (-2.0, 0, -1.0)
+                Entity staticCube = pickScene->CreateEntity("StaticCube");
+                staticCube.GetComponent<TransformComponent>().Translation = glm::vec3(-2.0f, 0.0f, -1.0f);
+                auto& cubeMesh = staticCube.AddComponent<MeshInstance3D>();
+                cubeMesh.RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
+
+                // 2) Front skinned actor: bind [-2.85, -1.15] -> posed [-0.35, +1.35] with half-cutout texture
+                Entity frontActor = pickScene->CreateEntity("FrontCutoutActor");
+                frontActor.AddComponent<SkeletalMeshComponent>(skelMeshE);
+                auto frontAnim = std::make_shared<Animator>(rigE);
+                frontAnim->SetStateMachine(smE);
+                auto& frontAc = frontActor.AddComponent<AnimatorComponent>(frontAnim);
+                auto& frontMat = frontActor.AddComponent<MaterialComponent>();
+                frontMat.SurfaceType = SurfaceType::Cutout;
+                frontMat.CullMode = CullMode::None;
+                frontMat.AlphaCutoff = 0.5f;
+                frontMat.AlbedoColor = glm::vec4(1.0f);
+                {
+                    const auto u8Path = cutoutTgaPath.generic_u8string();
+                    frontMat.AlbedoPath.assign(reinterpret_cast<const char*>(u8Path.data()), u8Path.size());
+                }
+                frontMat.UseAlbedoMap = true;
+                frontMat.SyncToRHI();
+
+                // 3) Back skinned actor: posed at [-0.35, +1.35], z = -1.5 directly behind Front's posed silhouette
+                Entity backActor = pickScene->CreateEntity("BackOpaqueActor");
+                backActor.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, -1.5f);
+                backActor.AddComponent<SkeletalMeshComponent>(skelMeshE);
+                auto backAnim = std::make_shared<Animator>(rigE);
+                backAnim->SetStateMachine(smE);
+                backActor.AddComponent<AnimatorComponent>(backAnim);
+                auto& backMat = backActor.AddComponent<MaterialComponent>();
+                backMat.SurfaceType = SurfaceType::Opaque;
+                backMat.CullMode = CullMode::None;
+                backMat.AlbedoColor = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+                backMat.SyncToRHI();
+
+                pickScene->OnRuntimeStart(nullptr);
+                pickScene->ExecuteFixedTick(Timestep(0.25f), nullptr);
+                pickScene->SetPresentationAlpha(1.0f);
+
+                PerspectiveCamera pickCam(45.0f, 1.0f, 0.1f, 100.0f);
+                pickCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 10.0f),
+                                                    glm::vec3(0.0f, 0.0f, 0.0f),
+                                                    glm::vec3(0.0f, 1.0f, 0.0f)),
+                                      glm::vec3(0.0f, 0.0f, 10.0f));
+
+                SceneRenderSettings pickSettings;
+                pickSettings.EnableSkybox = false;
+                pickSettings.EnableParticles = false;
+                pickSettings.EnableToneMapping = false;
+                pickSettings.EnableShadows = false;
+                pickSettings.EnableStudioLightLobes = false;
+
+                RenderWorld presentedPickWorld = ExtractRenderWorld(*pickScene);
+                SKIN_CHECK(ResolveRenderWorldResources(presentedPickWorld),
+                           "Resolved native RenderWorld resources for Part E picking");
+                renderer.RenderWorldView(presentedPickWorld, pickCam, &colorRT, &depthRT,
+                                         pickSettings, nullptr, nullptr, false, RenderViewKind::Main);
+                SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Rendered presented Main frame for Part E picking");
+
+                const uint64_t tickBeforePick = frontAc.CurrTickIndex;
+                const AnimatorStateSnapshot snapBeforePick = frontAc.AnimatorInstance->CaptureDebugSnapshot();
+                const glm::vec3 bone1BeforePick = frontAc.CurrTickPose.Transforms[1].Translation;
+
+                uint32_t oldBindX = 0, oldBindY = 0;
+                uint32_t frontOpaqueX = 0, frontOpaqueY = 0;
+                uint32_t frontHoleX = 0, frontHoleY = 0;
+                uint32_t skyX = 0, skyY = 0;
+                SKIN_CHECK(projectToPixel(pickCam, kViewSize, kViewSize, glm::vec3(-2.0f, 0.0f, -0.5f), oldBindX, oldBindY) &&
+                           projectToPixel(pickCam, kViewSize, kViewSize, glm::vec3(+0.9f, 0.0f, 0.0f), frontOpaqueX, frontOpaqueY) &&
+                           projectToPixel(pickCam, kViewSize, kViewSize, glm::vec3(+0.1f, 0.0f, 0.0f), frontHoleX, frontHoleY) &&
+                           projectToPixel(pickCam, kViewSize, kViewSize, glm::vec3(0.0f, +3.2f, 0.0f), skyX, skyY),
+                           "Projected Part E picking sample points");
+
+                const uint32_t cubeID = static_cast<uint32_t>(static_cast<entt::entity>(staticCube));
+                const uint32_t frontID = static_cast<uint32_t>(static_cast<entt::entity>(frontActor));
+                const uint32_t backID = static_cast<uint32_t>(static_cast<entt::entity>(backActor));
+                const UUID frontUUID = frontActor.GetUUID();
+
+                const uint32_t hitBindSpot = renderer.PickEntity(pickScene, pickCam, kViewSize, kViewSize, oldBindX, oldBindY);
+                const uint32_t hitFrontOpaque = renderer.PickEntity(pickScene, pickCam, kViewSize, kViewSize, frontOpaqueX, frontOpaqueY);
+                const uint32_t hitThroughHole = renderer.PickEntity(pickScene, pickCam, kViewSize, kViewSize, frontHoleX, frontHoleY);
+                const uint32_t hitEmpty = renderer.PickEntity(pickScene, pickCam, kViewSize, kViewSize, skyX, skyY);
+
+                SKIN_CHECK(hitBindSpot == cubeID,
+                           ("Old bind-pose coordinate hit StaticCube (" + std::to_string(hitBindSpot) +
+                            " == " + std::to_string(cubeID) + ") instead of shifted skinned mesh").c_str());
+                SKIN_CHECK(hitFrontOpaque == frontID,
+                           ("Posed opaque half hit FrontCutoutActor (" + std::to_string(hitFrontOpaque) +
+                            " == " + std::to_string(frontID) + ")").c_str());
+                SKIN_CHECK(hitThroughHole == backID,
+                           ("Cutout alpha=0 hole discarded Front and hit BackOpaqueActor (" + std::to_string(hitThroughHole) +
+                            " == " + std::to_string(backID) + ")").c_str());
+                SKIN_CHECK(hitEmpty == RHIObjectPicker::InvalidEntityID,
+                           "Empty sky pixel returned InvalidEntityID");
+
+                const AnimatorStateSnapshot snapAfterPick = frontAc.AnimatorInstance->CaptureDebugSnapshot();
+                const glm::vec3 bone1AfterPick = frontAc.CurrTickPose.Transforms[1].Translation;
+                SKIN_CHECK(frontAc.CurrTickIndex == tickBeforePick &&
+                           std::abs(snapAfterPick.StateTimeSeconds - snapBeforePick.StateTimeSeconds) < 1e-6f &&
+                           std::abs(snapAfterPick.NormalizedPhase - snapBeforePick.NormalizedPhase) < 1e-6f &&
+                           glm::length(bone1AfterPick - bone1BeforePick) < 1e-6f,
+                           "GPU picking did not advance or mutate animation clocks/poses");
+
+                // Stale readback validation (resize, scene rev/instance/lifetime, reused/destroyed ID)
+                RHIObjectPicker* picker = renderer.GetObjectPicker();
+                SKIN_CHECK(picker != nullptr, "Retrieved RHIObjectPicker for stale-readback checks");
+                SKIN_CHECK(renderer.PickEntity(presentedPickWorld, pickCam, kViewSize, kViewSize, frontOpaqueX, frontOpaqueY) == frontID,
+                           "Direct PickEntity(RenderWorld) matched FrontCutoutActor");
+                SKIN_CHECK(renderer.PickEntity(pickScene, pickCam, kViewSize, kViewSize, frontOpaqueX, frontOpaqueY) == frontID,
+                           "Scene pick populated picking buffer cleanly for validation");
+
+                const ObjectPickContext validCtx = picker->GetLastPickContext();
+                const ObjectPickResult validRead = picker->ReadPixelValidated(
+                    frontOpaqueX, frontOpaqueY, validCtx, &presentedPickWorld.EntityToStableUUID);
+                SKIN_CHECK(validRead.Valid && validRead.EntityID == frontID && validRead.StableUUID == frontUUID,
+                           "ReadPixelValidated succeeded on matching extent, scene context, and live UUID");
+
+                {
+                    ObjectPickContext badResize = validCtx;
+                    badResize.Width += 16u;
+                    const ObjectPickResult r = picker->ReadPixelValidated(
+                        frontOpaqueX, frontOpaqueY, badResize, &presentedPickWorld.EntityToStableUUID);
+                    SKIN_CHECK(!r.Valid && r.EntityID == RHIObjectPicker::InvalidEntityID,
+                               "ReadPixelValidated rejected stale resize context");
+                }
+                {
+                    ObjectPickContext badRev = validCtx;
+                    badRev.SceneRevision += 1u;
+                    const ObjectPickResult r = picker->ReadPixelValidated(
+                        frontOpaqueX, frontOpaqueY, badRev, &presentedPickWorld.EntityToStableUUID);
+                    SKIN_CHECK(!r.Valid && r.EntityID == RHIObjectPicker::InvalidEntityID,
+                               "ReadPixelValidated rejected stale SceneRevision");
+                }
+                {
+                    ObjectPickContext badInst = validCtx;
+                    badInst.SceneInstanceID += 1u;
+                    const ObjectPickResult r1 = picker->ReadPixelValidated(
+                        frontOpaqueX, frontOpaqueY, badInst, &presentedPickWorld.EntityToStableUUID);
+                    ObjectPickContext badLife = validCtx;
+                    badLife.SceneLifetimeEpoch += 1u;
+                    const ObjectPickResult r2 = picker->ReadPixelValidated(
+                        frontOpaqueX, frontOpaqueY, badLife, &presentedPickWorld.EntityToStableUUID);
+                    SKIN_CHECK(!r1.Valid && !r2.Valid,
+                               "ReadPixelValidated rejected mismatched SceneInstanceID and SceneLifetimeEpoch");
+                }
+                {
+                    auto reusedMap = presentedPickWorld.EntityToStableUUID;
+                    reusedMap[frontID] = UUID(static_cast<uint64_t>(frontUUID) + 99999ull);
+                    const ObjectPickResult rReused = picker->ReadPixelValidated(
+                        frontOpaqueX, frontOpaqueY, validCtx, &reusedMap);
+                    reusedMap.erase(frontID);
+                    const ObjectPickResult rDestroyed = picker->ReadPixelValidated(
+                        frontOpaqueX, frontOpaqueY, validCtx, &reusedMap);
+                    SKIN_CHECK(!rReused.Valid && rReused.EntityID == RHIObjectPicker::InvalidEntityID &&
+                               !rDestroyed.Valid && rDestroyed.EntityID == RHIObjectPicker::InvalidEntityID,
+                               "ReadPixelValidated rejected destroyed and reused EntityID with mismatched UUID");
+                }
+                {
+                    pickScene->DestroyEntity(frontActor);
+                    const uint32_t postDestroyHit = renderer.PickEntity(pickScene, pickCam, kViewSize, kViewSize, frontOpaqueX, frontOpaqueY);
+                    SKIN_CHECK(postDestroyHit == backID,
+                               ("Picking after destroying FrontCutoutActor hits BackOpaqueActor (" +
+                                std::to_string(postDestroyHit) + " == " + std::to_string(backID) + ")").c_str());
+
+                    picker->Resize(kViewSize + 16u, kViewSize + 16u);
+                    SKIN_CHECK(picker->ReadPixel(frontOpaqueX, frontOpaqueY) == RHIObjectPicker::InvalidEntityID,
+                               "Physical Resize invalidated previous rendered picking readback");
+                }
             }
 
             return true;

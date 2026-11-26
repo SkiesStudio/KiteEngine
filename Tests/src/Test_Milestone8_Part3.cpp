@@ -1,4 +1,5 @@
 #include "TestCommon.hpp"
+#include <Axle/SceneExtraction.hpp>
 
 static std::string StagedMeshFixturePath(const char* name) {
     return (std::filesystem::path(AXLE_TEST_WORKSPACE_DIR) / "assets/models" / name).string();
@@ -4246,7 +4247,17 @@ bool RunTest_Step82_GPUObjectIDPicking() {
 
     // [82.5] Render Picking Pass and Validate Single-Click Query
     std::cout << "\n[82.5] Executing GPU Picking Pass and Querying Pixel Readbacks..." << std::endl;
-    picker.RenderPickingPass(scene, camera, width, height);
+    auto extractPickWorld = [&]() {
+        SceneExtractionOptions opts;
+        opts.CameraOverride = &camera;
+        opts.UpdateTransforms = true;
+        opts.FallbackAspectRatio = static_cast<float>(width) / static_cast<float>(height);
+        RenderWorld world = ExtractRenderWorld(*scene, opts);
+        assert(ResolveRenderWorldResources(world));
+        return world;
+    };
+    const RenderWorld pickWorldInitial = extractPickWorld();
+    picker.RenderPickingPass(pickWorldInitial, camera, width, height);
     assert(picker.GetDrawCallCount() == 3);
     assert(picker.GetRenderedEntityCount() == 3);
 
@@ -4297,7 +4308,8 @@ bool RunTest_Step82_GPUObjectIDPicking() {
     assert(picker.GetPickingTexture()->GetHeight() == 600);
 
     // Pick() unified API
-    uint32_t hitRepick = picker.Pick(scene, camera, width, height, screenLeft.x, screenLeft.y);
+    const RenderWorld pickWorldRepick = extractPickWorld();
+    uint32_t hitRepick = picker.Pick(pickWorldRepick, camera, width, height, screenLeft.x, screenLeft.y);
     assert(hitRepick == idLeft);
     std::cout << "  -> Unified Pick() returned ID " << hitRepick << " after resizing. PASS!" << std::endl;
 
