@@ -1,0 +1,122 @@
+#pragma once
+#include <Axle/RHI/RHICommon.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Axle/RHI/RHIStreamer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace Axle::RHI {
+
+    struct RHISkinnedSubmesh {
+        std::string Name = "Submesh";
+        std::string SlotId;
+        uint32_t MaterialSlotIndex = 0;
+        uint32_t IndexOffset = 0;
+        uint32_t IndexCount = 0;
+        uint32_t VertexOffset = 0;
+        uint32_t VertexCount = 0;
+        glm::vec3 BoundingMin{ 0.0f };
+        glm::vec3 BoundingMax{ 0.0f };
+    };
+
+    // Immutable skinned mesh generation captured without GPU work.
+    // Retains independent vertex/index leases that survive wrapper replacement or shutdown.
+    class RHISkinnedMeshView {
+    public:
+        bool IsValid() const { return m_Vertices.IsLive() && m_Indices.IsLive() && m_IndexCount > 0; }
+        uint64_t GetDeviceEpoch() const { return m_Vertices.GetHandle().Epoch; }
+
+        void Bind(RHICommandBuffer& commands) const;
+        void Draw(RHICommandBuffer& commands, uint32_t instances = 1) const;
+        void DrawSubmesh(RHICommandBuffer& commands, uint32_t submeshIndex, uint32_t instances = 1) const;
+
+        uint32_t GetVertexCount() const { return m_VertexCount; }
+        uint32_t GetIndexCount() const { return m_IndexCount; }
+        size_t GetSubmeshCount() const { return m_Submeshes.size(); }
+        const std::vector<RHISkinnedSubmesh>& GetSubmeshes() const { return m_Submeshes; }
+        const glm::vec3& GetBoundingMin() const { return m_BoundingMin; }
+        const glm::vec3& GetBoundingMax() const { return m_BoundingMax; }
+        RHIResourceHandle GetVertexHandle() const { return m_Vertices.GetHandle(); }
+        RHIResourceHandle GetIndexHandle() const { return m_Indices.GetHandle(); }
+        nri::Buffer* GetVertexBufferNative() const { return m_VertexBuffer; }
+        nri::Buffer* GetIndexBufferNative() const { return m_IndexBuffer; }
+
+    private:
+        friend class RHISkinnedMesh;
+        RHIResourceLease m_Vertices;
+        RHIResourceLease m_Indices;
+        nri::Buffer* m_VertexBuffer = nullptr;
+        nri::Buffer* m_IndexBuffer = nullptr;
+        uint32_t m_VertexCount = 0;
+        uint32_t m_IndexCount = 0;
+        std::vector<RHISkinnedSubmesh> m_Submeshes;
+        glm::vec3 m_BoundingMin{ 0.0f };
+        glm::vec3 m_BoundingMax{ 0.0f };
+    };
+
+    class RHISkinnedMesh {
+    public:
+        RHISkinnedMesh() = default;
+        ~RHISkinnedMesh();
+
+        RHISkinnedMesh(const RHISkinnedMesh&) = delete;
+        RHISkinnedMesh& operator=(const RHISkinnedMesh&) = delete;
+
+        RHISkinnedMesh(RHISkinnedMesh&& other) noexcept;
+        RHISkinnedMesh& operator=(RHISkinnedMesh&& other) noexcept;
+
+        // Synchronous VRAM allocation & upload (96-byte RHISkinnedVertex3D, Vertex | SRV).
+        bool Init(std::span<const RHISkinnedVertex3D> vertices,
+                  std::span<const uint32_t> indices,
+                  std::span<const RHISkinnedSubmesh> submeshes = {},
+                  const std::string& debugName = "SkinnedMesh");
+
+        // Staged upload to Device-local VRAM via RHIStreamer.
+        bool StreamUpload(RHIStreamer& streamer,
+                          RHICommandBuffer& cmdBuffer,
+                          std::span<const RHISkinnedVertex3D> vertices,
+                          std::span<const uint32_t> indices,
+                          std::span<const RHISkinnedSubmesh> submeshes = {},
+                          const std::string& debugName = "SkinnedMesh");
+
+        void Shutdown();
+        std::shared_ptr<const RHISkinnedMeshView> CaptureView() const;
+
+        void Bind(RHICommandBuffer& cmdBuffer) const;
+        void Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount = 1) const;
+        void DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount = 1) const;
+
+        bool IsValid() const { return m_VertexBuffer.IsValid() && m_IndexBuffer.IsValid() && m_IndexCount > 0; }
+        uint64_t GetDeviceEpoch() const { return m_VertexBuffer.AcquireLease().GetHandle().Epoch; }
+
+        const RHIBuffer& GetVertexBuffer() const { return m_VertexBuffer; }
+        const RHIBuffer& GetIndexBuffer() const { return m_IndexBuffer; }
+        uint32_t GetVertexCount() const { return m_VertexCount; }
+        uint32_t GetIndexCount() const { return m_IndexCount; }
+        const std::vector<RHISkinnedSubmesh>& GetSubmeshes() const { return m_Submeshes; }
+        size_t GetSubmeshCount() const { return m_Submeshes.size(); }
+        const glm::vec3& GetBoundingMin() const { return m_BoundingMin; }
+        const glm::vec3& GetBoundingMax() const { return m_BoundingMax; }
+        const std::string& GetDebugName() const { return m_DebugName; }
+
+    private:
+        void UpdateBoundingBox(std::span<const RHISkinnedVertex3D> vertices);
+
+        RHIBuffer m_VertexBuffer;
+        RHIBuffer m_IndexBuffer;
+        uint32_t m_VertexCount = 0;
+        uint32_t m_IndexCount = 0;
+        std::vector<RHISkinnedSubmesh> m_Submeshes;
+        glm::vec3 m_BoundingMin{ 0.0f };
+        glm::vec3 m_BoundingMax{ 0.0f };
+        std::string m_DebugName;
+    };
+
+}

@@ -1,5 +1,6 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/RenderWorld.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
@@ -479,6 +480,60 @@ namespace Axle::RenderTests {
         return true;
     }
 
+    static bool Test_M19_A21_RHISkinnedMeshContracts() {
+        using namespace Axle::RHI;
+        static_assert(sizeof(RHISkinnedVertex3D) == 96, "RHISkinnedVertex3D must remain 96 bytes");
+        static_assert(sizeof(RenderPackedBoneMatrix3x4) == 48, "RenderPackedBoneMatrix3x4 must remain 48 bytes");
+
+        RHISkinnedMeshView emptyView;
+        RENDER_CHECK(!emptyView.IsValid(), "Default RHISkinnedMeshView is invalid");
+        RENDER_CHECK(emptyView.GetDeviceEpoch() == 0, "Default RHISkinnedMeshView epoch is 0");
+        RENDER_CHECK(emptyView.GetSubmeshCount() == 0 && emptyView.GetIndexCount() == 0,
+                     "Default RHISkinnedMeshView has zero submeshes and indices");
+
+        RHISkinnedMesh mesh;
+        RENDER_CHECK(!mesh.IsValid(), "Default RHISkinnedMesh is invalid");
+        RENDER_CHECK(!mesh.Init({}, {}, {}, "EmptySkinnedMesh"),
+                     "RHISkinnedMesh::Init rejects empty vertices and indices");
+
+        std::vector<RHISkinnedVertex3D> validVerts(3);
+        validVerts[0].Position = glm::vec3(0.0f, 0.0f, 0.0f);
+        validVerts[1].Position = glm::vec3(1.0f, 0.0f, 0.0f);
+        validVerts[2].Position = glm::vec3(0.0f, 1.0f, 0.0f);
+        std::vector<uint32_t> oobIndices = { 0, 1, 99 };
+        RENDER_CHECK(!mesh.Init(validVerts, oobIndices, {}, "OOBIndexSkinnedMesh"),
+                     "RHISkinnedMesh::Init rejects out-of-bounds vertex index");
+
+        std::vector<RHISkinnedVertex3D> nanVerts = validVerts;
+        nanVerts[1].Position.x = std::numeric_limits<float>::quiet_NaN();
+        std::vector<uint32_t> validIndices = { 0, 1, 2 };
+        RENDER_CHECK(!mesh.Init(nanVerts, validIndices, {}, "NaNSkinnedMesh"),
+                     "RHISkinnedMesh::Init rejects non-finite vertex positions");
+
+        RHISkinnedSubmesh badSub;
+        badSub.SlotId = "slot_0";
+        badSub.IndexOffset = 1;
+        badSub.IndexCount = 3; // 1 + 3 > 3
+        RENDER_CHECK(!mesh.Init(validVerts, validIndices, std::span<const RHISkinnedSubmesh>(&badSub, 1), "OOBSubmesh"),
+                     "RHISkinnedMesh::Init rejects out-of-bounds submesh range");
+
+        // Headless CPU test has no native RHI device initialized; Init must fail gracefully without crashing.
+        RENDER_CHECK(!mesh.Init(validVerts, validIndices, {}, "NoDeviceSkinnedMesh"),
+                     "RHISkinnedMesh::Init returns false cleanly when RHI device is not initialized");
+        RENDER_CHECK(!mesh.CaptureView(),
+                     "Unitialized RHISkinnedMesh::CaptureView returns nullptr");
+
+        RenderSkinInstance skin;
+        RENDER_CHECK(skin.RoutePolicy == SkinningRoutePolicy::VertexShader,
+                     "RenderSkinInstance defaults RoutePolicy to VertexShader");
+        skin.RoutePolicy = SkinningRoutePolicy::ComputePreDeformedVB;
+        RENDER_CHECK(skin.RoutePolicy == SkinningRoutePolicy::ComputePreDeformedVB,
+                     "RenderSkinInstance stores ComputePreDeformedVB policy");
+        RENDER_CHECK(!skin.HasMotionHistory && !skin.HasValidBounds && skin.Visible,
+                     "RenderSkinInstance initializes history/bounds/visibility defaults");
+        return true;
+    }
+
 } // namespace Axle::RenderTests
 
 bool RunRenderWorldExtractionUnitTests() {
@@ -491,6 +546,7 @@ bool RunRenderWorldExtractionUnitTests() {
     if (!Axle::RenderTests::Test_RenderWorldLightsAndSkyboxExtraction()) return false;
     if (!Axle::RenderTests::Test_SkyBackgroundDoesNotImplyLighting()) return false;
     if (!Axle::RenderTests::Test_RenderWorldImmutabilityAndIsolation()) return false;
+    if (!Axle::RenderTests::Test_M19_A21_RHISkinnedMeshContracts()) return false;
     std::cout << "  [RenderWorld] All RenderWorld extraction unit tests passed.\n";
     return true;
 }

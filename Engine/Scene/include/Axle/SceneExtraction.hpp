@@ -16,6 +16,7 @@ namespace Axle {
         uint32_t CullingMask = 0xFFFFFFFFu;
         std::optional<bool> IsGameplayViewOverride;
         std::optional<float> PresentationAlphaOverride;
+        std::optional<SkinningRoutePolicy> SkinningRouteOverride;
         std::string SkipTargetTextureId;
     };
 

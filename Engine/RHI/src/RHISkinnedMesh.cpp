@@ -1,0 +1,306 @@
+#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/Log.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace Axle::RHI {
+
+    static_assert(sizeof(RHISkinnedVertex3D) == 96, "RHISkinnedVertex3D must remain 96 bytes");
+
+    namespace {
+        bool ValidateSkinnedMeshInputs(std::span<const RHISkinnedVertex3D> vertices,
+                                       std::span<const uint32_t> indices,
+                                       std::span<const RHISkinnedSubmesh> submeshes,
+                                       const std::string& debugName) {
+            if (vertices.empty() || indices.empty()) {
+                AXLE_CORE_ERROR("RHISkinnedMesh failed: vertex or index span is empty ('{0}').", debugName);
+                return false;
+            }
+            if (vertices.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max()) ||
+                indices.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max())) {
+                AXLE_CORE_ERROR("RHISkinnedMesh failed: vertex/index count overflow ('{0}').", debugName);
+                return false;
+            }
+            for (const auto& v : vertices) {
+                if (!std::isfinite(v.Position.x) || !std::isfinite(v.Position.y) || !std::isfinite(v.Position.z)) {
+                    AXLE_CORE_ERROR("RHISkinnedMesh failed: non-finite vertex position ('{0}').", debugName);
+                    return false;
+                }
+            }
+            const size_t vertCount = vertices.size();
+            for (uint32_t idx : indices) {
+                if (static_cast<size_t>(idx) >= vertCount) {
+                    AXLE_CORE_ERROR("RHISkinnedMesh failed: index {0} >= vertex count {1} ('{2}').",
+                                    idx, vertCount, debugName);
+                    return false;
+                }
+            }
+            const uint64_t totalIdx = static_cast<uint64_t>(indices.size());
+            const uint64_t totalVerts = static_cast<uint64_t>(vertices.size());
+            for (size_t i = 0; i < submeshes.size(); ++i) {
+                const auto& sub = submeshes[i];
+                if (sub.IndexCount == 0 ||
+                    static_cast<uint64_t>(sub.IndexOffset) + static_cast<uint64_t>(sub.IndexCount) > totalIdx) {
+                    AXLE_CORE_ERROR("RHISkinnedMesh failed: submesh {0} index range out of bounds ('{1}').",
+                                    i, debugName);
+                    return false;
+                }
+                if (static_cast<uint64_t>(sub.VertexOffset) > totalVerts ||
+                    (sub.VertexCount > 0 &&
+                     static_cast<uint64_t>(sub.VertexOffset) + static_cast<uint64_t>(sub.VertexCount) > totalVerts)) {
+                    AXLE_CORE_ERROR("RHISkinnedMesh failed: submesh {0} vertex range out of bounds ('{1}').",
+                                    i, debugName);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void PopulateDefaultSubmeshIfEmpty(std::vector<RHISkinnedSubmesh>& submeshes,
+                                           std::span<const RHISkinnedSubmesh> provided,
+                                           uint32_t vertexCount,
+                                           uint32_t indexCount,
+                                           const glm::vec3& bMin,
+                                           const glm::vec3& bMax,
+                                           const std::string& debugName) {
+            submeshes.assign(provided.begin(), provided.end());
+            if (submeshes.empty()) {
+                RHISkinnedSubmesh def;
+                def.Name = debugName.empty() ? "MainSubmesh" : debugName;
+                def.SlotId = "slot_0";
+                def.MaterialSlotIndex = 0;
+                def.IndexOffset = 0;
+                def.IndexCount = indexCount;
+                def.VertexOffset = 0;
+                def.VertexCount = vertexCount;
+                def.BoundingMin = bMin;
+                def.BoundingMax = bMax;
+                submeshes.push_back(std::move(def));
+            }
+        }
+    } // namespace
+
+    void RHISkinnedMeshView::Bind(RHICommandBuffer& commands) const {
+        if (!IsValid() || !commands.KeepAlive(m_Vertices) || !commands.KeepAlive(m_Indices)) {
+            return;
+        }
+        commands.SetVertexBuffer(0, m_VertexBuffer, 0, sizeof(RHISkinnedVertex3D));
+        commands.SetIndexBuffer(m_IndexBuffer, 0, nri::IndexType::UINT32);
+    }
+
+    void RHISkinnedMeshView::Draw(RHICommandBuffer& commands, uint32_t instances) const {
+        if (!IsValid() || instances == 0) return;
+        commands.DrawIndexed(m_IndexCount, instances, 0, 0, 0);
+    }
+
+    void RHISkinnedMeshView::DrawSubmesh(RHICommandBuffer& commands, uint32_t submeshIndex, uint32_t instances) const {
+        if (!IsValid() || instances == 0 || submeshIndex >= m_Submeshes.size()) return;
+        const auto& sub = m_Submeshes[submeshIndex];
+        commands.DrawIndexed(sub.IndexCount, instances, sub.IndexOffset, static_cast<int32_t>(sub.VertexOffset), 0);
+    }
+
+    RHISkinnedMesh::~RHISkinnedMesh() {
+        Shutdown();
+    }
+
+    RHISkinnedMesh::RHISkinnedMesh(RHISkinnedMesh&& other) noexcept
+        : m_VertexBuffer(std::move(other.m_VertexBuffer))
+        , m_IndexBuffer(std::move(other.m_IndexBuffer))
+        , m_VertexCount(other.m_VertexCount)
+        , m_IndexCount(other.m_IndexCount)
+        , m_Submeshes(std::move(other.m_Submeshes))
+        , m_BoundingMin(other.m_BoundingMin)
+        , m_BoundingMax(other.m_BoundingMax)
+        , m_DebugName(std::move(other.m_DebugName)) {
+        other.m_VertexCount = 0;
+        other.m_IndexCount = 0;
+    }
+
+    RHISkinnedMesh& RHISkinnedMesh::operator=(RHISkinnedMesh&& other) noexcept {
+        if (this != &other) {
+            Shutdown();
+            m_VertexBuffer = std::move(other.m_VertexBuffer);
+            m_IndexBuffer = std::move(other.m_IndexBuffer);
+            m_VertexCount = other.m_VertexCount;
+            m_IndexCount = other.m_IndexCount;
+            m_Submeshes = std::move(other.m_Submeshes);
+            m_BoundingMin = other.m_BoundingMin;
+            m_BoundingMax = other.m_BoundingMax;
+            m_DebugName = std::move(other.m_DebugName);
+            other.m_VertexCount = 0;
+            other.m_IndexCount = 0;
+        }
+        return *this;
+    }
+
+    void RHISkinnedMesh::Shutdown() {
+        m_VertexBuffer.Shutdown();
+        m_IndexBuffer.Shutdown();
+        m_VertexCount = 0;
+        m_IndexCount = 0;
+        m_Submeshes.clear();
+        m_BoundingMin = glm::vec3(0.0f);
+        m_BoundingMax = glm::vec3(0.0f);
+    }
+
+    void RHISkinnedMesh::UpdateBoundingBox(std::span<const RHISkinnedVertex3D> vertices) {
+        if (vertices.empty()) {
+            m_BoundingMin = glm::vec3(0.0f);
+            m_BoundingMax = glm::vec3(0.0f);
+            return;
+        }
+        glm::vec3 bMin(1e9f);
+        glm::vec3 bMax(-1e9f);
+        for (const auto& v : vertices) {
+            bMin = glm::min(bMin, v.Position);
+            bMax = glm::max(bMax, v.Position);
+        }
+        m_BoundingMin = bMin;
+        m_BoundingMax = bMax;
+    }
+
+    bool RHISkinnedMesh::Init(std::span<const RHISkinnedVertex3D> vertices,
+                              std::span<const uint32_t> indices,
+                              std::span<const RHISkinnedSubmesh> submeshes,
+                              const std::string& debugName) {
+        if (!ValidateSkinnedMeshInputs(vertices, indices, submeshes, debugName)) {
+            return false;
+        }
+        if (!RHIDevice::Get().CanCreateResources()) {
+            AXLE_CORE_ERROR("RHISkinnedMesh::Init failed: RHI device is not ready for resource creation ('{0}').",
+                            debugName);
+            return false;
+        }
+
+        RHISkinnedMesh candidate;
+        candidate.m_DebugName = debugName.empty() ? "SkinnedMesh" : debugName;
+        candidate.m_VertexCount = static_cast<uint32_t>(vertices.size());
+        candidate.m_IndexCount = static_cast<uint32_t>(indices.size());
+        candidate.UpdateBoundingBox(vertices);
+
+        const uint64_t vbSize = static_cast<uint64_t>(vertices.size()) * sizeof(RHISkinnedVertex3D);
+        const uint64_t ibSize = static_cast<uint64_t>(indices.size()) * sizeof(uint32_t);
+
+        RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::DeviceUpload, candidate.m_DebugName + "_VB");
+        vbDesc.Usage = RHIBufferUsage::Vertex | RHIBufferUsage::ShaderResource;
+        vbDesc.StructureStride = sizeof(RHISkinnedVertex3D);
+        if (!candidate.m_VertexBuffer.Init(vbDesc, vertices.data())) {
+            AXLE_CORE_ERROR("RHISkinnedMesh::Init failed: VertexBuffer creation failed ('{0}').", candidate.m_DebugName);
+            return false;
+        }
+
+        RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, candidate.m_DebugName + "_IB");
+        if (!candidate.m_IndexBuffer.Init(ibDesc, indices.data())) {
+            AXLE_CORE_ERROR("RHISkinnedMesh::Init failed: IndexBuffer creation failed ('{0}').", candidate.m_DebugName);
+            return false;
+        }
+
+        PopulateDefaultSubmeshIfEmpty(candidate.m_Submeshes, submeshes, candidate.m_VertexCount,
+                                      candidate.m_IndexCount, candidate.m_BoundingMin, candidate.m_BoundingMax,
+                                      candidate.m_DebugName);
+        *this = std::move(candidate);
+        return true;
+    }
+
+    bool RHISkinnedMesh::StreamUpload(RHIStreamer& streamer,
+                                      RHICommandBuffer& cmdBuffer,
+                                      std::span<const RHISkinnedVertex3D> vertices,
+                                      std::span<const uint32_t> indices,
+                                      std::span<const RHISkinnedSubmesh> submeshes,
+                                      const std::string& debugName) {
+        if (!streamer.IsValid() || !cmdBuffer.IsValid() || !cmdBuffer.IsRecording()) {
+            AXLE_CORE_ERROR("RHISkinnedMesh::StreamUpload failed: invalid streamer or non-recording command buffer ('{0}').",
+                            debugName);
+            return false;
+        }
+        if (!ValidateSkinnedMeshInputs(vertices, indices, submeshes, debugName)) {
+            return false;
+        }
+        if (!RHIDevice::Get().CanCreateResources()) {
+            return false;
+        }
+
+        RHISkinnedMesh candidate;
+        candidate.m_DebugName = debugName.empty() ? "SkinnedMesh" : debugName;
+        candidate.m_VertexCount = static_cast<uint32_t>(vertices.size());
+        candidate.m_IndexCount = static_cast<uint32_t>(indices.size());
+        candidate.UpdateBoundingBox(vertices);
+
+        const uint64_t vbSize = static_cast<uint64_t>(vertices.size()) * sizeof(RHISkinnedVertex3D);
+        const uint64_t ibSize = static_cast<uint64_t>(indices.size()) * sizeof(uint32_t);
+
+        RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::Device, candidate.m_DebugName + "_VB");
+        vbDesc.Usage = RHIBufferUsage::Vertex | RHIBufferUsage::ShaderResource;
+        vbDesc.StructureStride = sizeof(RHISkinnedVertex3D);
+        if (!candidate.m_VertexBuffer.Init(vbDesc)) {
+            return false;
+        }
+
+        RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::Device, candidate.m_DebugName + "_IB");
+        if (!candidate.m_IndexBuffer.Init(ibDesc)) {
+            return false;
+        }
+
+        RHICopyBatch copyBatch = streamer.BeginCopyBatch();
+        if (!copyBatch ||
+            !streamer.StreamBufferUpload(copyBatch, candidate.m_VertexBuffer, 0, vertices.data(), vbSize) ||
+            !streamer.StreamBufferUpload(copyBatch, candidate.m_IndexBuffer, 0, indices.data(), ibSize)) {
+            return false;
+        }
+
+        cmdBuffer.TransitionBuffer(candidate.m_VertexBuffer.GetNative(), RHIAccess::None, RHIAccess::CopyDest,
+                                   RHIPipelineStage::AllCommands, RHIPipelineStage::Copy);
+        cmdBuffer.TransitionBuffer(candidate.m_IndexBuffer.GetNative(), RHIAccess::None, RHIAccess::CopyDest,
+                                   RHIPipelineStage::AllCommands, RHIPipelineStage::Copy);
+
+        streamer.CmdCopyStreamedData(cmdBuffer, copyBatch);
+
+        cmdBuffer.TransitionBuffer(candidate.m_VertexBuffer.GetNative(), RHIAccess::CopyDest, RHIAccess::VertexBuffer,
+                                   RHIPipelineStage::Copy, RHIPipelineStage::VertexShader);
+        cmdBuffer.TransitionBuffer(candidate.m_IndexBuffer.GetNative(), RHIAccess::CopyDest, RHIAccess::IndexBuffer,
+                                   RHIPipelineStage::Copy, RHIPipelineStage::IndexInput);
+
+        PopulateDefaultSubmeshIfEmpty(candidate.m_Submeshes, submeshes, candidate.m_VertexCount,
+                                      candidate.m_IndexCount, candidate.m_BoundingMin, candidate.m_BoundingMax,
+                                      candidate.m_DebugName);
+        *this = std::move(candidate);
+        return true;
+    }
+
+    std::shared_ptr<const RHISkinnedMeshView> RHISkinnedMesh::CaptureView() const {
+        if (!IsValid()) return {};
+        auto view = std::make_shared<RHISkinnedMeshView>();
+        view->m_Vertices = m_VertexBuffer.AcquireLease();
+        view->m_Indices = m_IndexBuffer.AcquireLease();
+        view->m_VertexBuffer = m_VertexBuffer.GetNative();
+        view->m_IndexBuffer = m_IndexBuffer.GetNative();
+        view->m_VertexCount = m_VertexCount;
+        view->m_IndexCount = m_IndexCount;
+        view->m_Submeshes = m_Submeshes;
+        view->m_BoundingMin = m_BoundingMin;
+        view->m_BoundingMax = m_BoundingMax;
+        return view;
+    }
+
+    void RHISkinnedMesh::Bind(RHICommandBuffer& cmdBuffer) const {
+        if (!IsValid()) return;
+        cmdBuffer.SetVertexBuffer(0, m_VertexBuffer, 0, sizeof(RHISkinnedVertex3D));
+        cmdBuffer.SetIndexBuffer(m_IndexBuffer, 0, nri::IndexType::UINT32);
+    }
+
+    void RHISkinnedMesh::Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount) const {
+        if (!IsValid() || instanceCount == 0 || m_IndexCount == 0) return;
+        cmdBuffer.DrawIndexed(m_IndexCount, instanceCount, 0, 0, 0);
+    }
+
+    void RHISkinnedMesh::DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount) const {
+        if (!IsValid() || instanceCount == 0 || submeshIndex >= m_Submeshes.size()) return;
+        const auto& sub = m_Submeshes[submeshIndex];
+        cmdBuffer.DrawIndexed(sub.IndexCount, instanceCount, sub.IndexOffset, static_cast<int32_t>(sub.VertexOffset), 0);
+    }
+
+}

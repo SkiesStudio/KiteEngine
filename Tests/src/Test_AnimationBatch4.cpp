@@ -1150,6 +1150,146 @@ namespace {
         return true;
     }
 
+    bool TestM19A21SkinnedExtractionPalettesOverridesAndDeformedBounds() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+        const int footLIdx = rig->FindBoneIndex("FootL");
+        const int handRIdx = rig->FindBoneIndex("HandR");
+        ANIMATION_CHECK(footLIdx >= 0 && handRIdx >= 0, "Biped rig FootL and HandR indices valid");
+
+        SkeletalMeshData meshData;
+        meshData.Name = "TwoSlotHero";
+        meshData.SkeletonRef = rig;
+
+        SkeletalVertex v0, v1, v2, v3, v4, v5;
+        v0.Position = glm::vec3(-0.2f, 0.0f, 0.0f);
+        v1.Position = glm::vec3(0.2f, 0.0f, 0.0f);
+        v2.Position = glm::vec3(0.0f, 0.3f, 0.0f);
+        for (auto* v : { &v0, &v1, &v2 }) {
+            v->Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            v->AddBoneData(footLIdx, 1.0f);
+            v->NormalizeWeights(0);
+        }
+
+        v3.Position = glm::vec3(0.0f, 0.8f, -0.1f);
+        v4.Position = glm::vec3(0.2f, 0.8f, 0.1f);
+        v5.Position = glm::vec3(0.0f, 1.0f, 0.1f);
+        for (auto* v : { &v3, &v4, &v5 }) {
+            v->Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            v->AddBoneData(handRIdx, 1.0f);
+            v->NormalizeWeights(0);
+        }
+
+        meshData.Vertices = { v0, v1, v2, v3, v4, v5 };
+        meshData.Indices = { 0, 1, 2, 3, 4, 5 };
+        meshData.Submeshes = {
+            { 0, 3, 0 },
+            { 3, 3, 1 }
+        };
+        meshData.MaterialSlots = {
+            { "slot_body", "Body", "assets/mat_body_default.axlemat" },
+            { "slot_head", "Head", "assets/mat_head_default.axlemat" }
+        };
+        meshData.ComputeTangents();
+        meshData.ComputeJointInfluenceBounds();
+        std::string meshDiag;
+        auto skelMesh = SkeletalMesh::Create(std::move(meshData), &meshDiag);
+        ANIMATION_CHECK(skelMesh != nullptr, "Created valid 2-submesh SkeletalMesh");
+
+        AnimationClipDefinition stretchDef;
+        stretchDef.Id = "b4-m19-stretch";
+        stretchDef.Name = "StretchHand";
+        stretchDef.Duration = 1.0f;
+        {
+            AnimationChannel handCh;
+            handCh.BoneName = "HandR";
+            handCh.Positions = {
+                { 0.0f, glm::vec3(0.0f, 0.0f, 0.0f) },
+                { 1.0f, glm::vec3(10.0f, 0.0f, 0.0f) }
+            };
+            stretchDef.Channels.push_back(handCh);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m19-a21-ctrl";
+        ctrl.Name = "A21Ctrl";
+        ctrl.EntryStateId = "s-stretch";
+        ctrl.States = { { "s-stretch", "Stretch", AnimationNodeType::Clip, "inline:stretch", 1.0f, false } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:stretch", BuildBatch4Clip(stretchDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled A2.1 stretch controller");
+
+        auto animator = std::make_shared<Animator>(rig);
+        animator->SetStateMachine(sm);
+
+        auto scene = std::make_shared<Scene>();
+        auto hero = scene->CreateEntity("A21Hero");
+        hero.GetComponent<TransformComponent>().Translation = glm::vec3(1.0f, 0.0f, 0.0f);
+        auto& smc = hero.AddComponent<SkeletalMeshComponent>(skelMesh, "assets/hero.axleskmesh");
+        smc.MaterialOverrides["slot_head"] = "assets/mat_head_override.axlemat";
+        auto& ac = hero.AddComponent<AnimatorComponent>(animator);
+
+        scene->OnRuntimeStart(nullptr);
+        scene->ExecuteFixedTick(Timestep(0.5f), nullptr);
+        scene->ExecuteFixedTick(Timestep(0.5f), nullptr);
+
+        SceneExtractionOptions opts;
+        opts.PresentationAlphaOverride = 1.0f;
+        opts.SkinningRouteOverride = SkinningRoutePolicy::ComputePreDeformedVB;
+        const RenderWorld world = ExtractRenderWorld(*scene, opts);
+
+        ANIMATION_CHECK(world.Skins.size() == 1, "Extracted single RenderSkinInstance");
+        const auto& skin = world.Skins[0];
+        ANIMATION_CHECK(skin.EntityID == static_cast<uint32_t>(hero) &&
+                        skin.StableUUID == hero.GetUUID() &&
+                        skin.MeshURI == "assets/hero.axleskmesh" &&
+                        skin.SourceSkinnedMesh.get() == skelMesh.get(),
+                        "RenderSkinInstance identity and opaque SourceSkinnedMesh populated");
+        ANIMATION_CHECK(skin.RoutePolicy == SkinningRoutePolicy::ComputePreDeformedVB,
+                        "SkinningRouteOverride propagates to RenderSkinInstance::RoutePolicy");
+        ANIMATION_CHECK(skin.SubmeshMaterials.size() == 2 &&
+                        skin.SubmeshMaterials[0].MaterialPath == "assets/mat_body_default.axlemat" &&
+                        skin.SubmeshMaterials[1].MaterialPath == "assets/mat_head_override.axlemat",
+                        "SubmeshMaterials resolves DefaultMaterialRef and SlotId MaterialOverrides accurately");
+        ANIMATION_CHECK(skin.HasMotionHistory &&
+                        skin.CurrPalette.size() == rig->GetBoneCount() &&
+                        skin.PrevPalette.size() == rig->GetBoneCount(),
+                        "Steady animation ticks populate HasMotionHistory and packed 48B CurrPalette/PrevPalette");
+
+        // Verify exact row-major 48B packing vs AnimationPose::ComputePackedSkinningMatrices
+        std::vector<glm::mat4> refGlobals;
+        std::vector<PackedBoneMatrix3x4> refPacked;
+        ANIMATION_CHECK(ac.CurrTickPose.ComputePackedSkinningMatrices(*rig, 0, refGlobals, refPacked) &&
+                        refPacked.size() == skin.CurrPalette.size() &&
+                        std::memcmp(refPacked.data(), skin.CurrPalette.data(),
+                                    refPacked.size() * sizeof(RenderPackedBoneMatrix3x4)) == 0,
+                        "Extracted 48B CurrPalette matches ComputePackedSkinningMatrices bit-for-bit");
+
+        // Verify conservative deformed world AABB expands past bind AABB when HandR moves +10m along +X
+        const glm::vec3 bindWorldMaxX = skelMesh->GetBoundsMax() + glm::vec3(1.0f, 0.0f, 0.0f);
+        ANIMATION_CHECK(skin.HasValidBounds && skin.WorldBoundsMax.x > bindWorldMaxX.x + 5.0f,
+                        "Conservative deformed world AABB expands beyond bind pose bounds when bone translates +10m");
+
+        // Verify RenderWorldNeedsResourceResolution detects unresolved native skinned mesh before upload
+        ANIMATION_CHECK(RenderWorldNeedsResourceResolution(world, true, false),
+                        "RenderWorldNeedsResourceResolution returns true before native RHISkinnedMesh resolution");
+
+        // Verify teleport ContinuityEpoch bump + history reset resets PrevPalette == CurrPalette & HasMotionHistory == false
+        const uint64_t epochBeforeTp = skin.ContinuityEpoch;
+        SceneCharacterBridge::NotifyCharacterTeleported(*scene, (entt::entity)hero);
+        const RenderWorld worldTp = ExtractRenderWorld(*scene, opts);
+        ANIMATION_CHECK(worldTp.Skins.size() == 1 &&
+                        !worldTp.Skins[0].HasMotionHistory &&
+                        worldTp.Skins[0].ContinuityEpoch > epochBeforeTp &&
+                        worldTp.Skins[0].PrevPalette.size() == worldTp.Skins[0].CurrPalette.size() &&
+                        std::memcmp(worldTp.Skins[0].PrevPalette.data(), worldTp.Skins[0].CurrPalette.data(),
+                                    worldTp.Skins[0].CurrPalette.size() * sizeof(RenderPackedBoneMatrix3x4)) == 0,
+                        "Teleport resets HasMotionHistory, bumps ContinuityEpoch, and snaps PrevPalette == CurrPalette");
+        return true;
+    }
+
 } // namespace
 
 bool RunAnimationBatch4Tests() {
@@ -1165,5 +1305,6 @@ bool RunAnimationBatch4Tests() {
     if (!TestSimulationClockPresentationLerpAndZeroClockMutation()) return false;
     if (!TestPresentationTeleportDiscontinuitySnap()) return false;
     if (!TestAnimatorComponentHelpersAndRequiresPrePhysicsPoseSerialization()) return false;
+    if (!TestM19A21SkinnedExtractionPalettesOverridesAndDeformedBounds()) return false;
     return true;
 }

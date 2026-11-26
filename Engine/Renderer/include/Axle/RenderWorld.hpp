@@ -21,6 +21,8 @@ namespace Axle {
     namespace RHI {
         class RHIMesh;
         class RHIMeshView;
+        class RHISkinnedMesh;
+        class RHISkinnedMeshView;
         class RHIMaterial;
     }
 
@@ -259,12 +261,44 @@ namespace Axle {
         float EnvironmentRotation = 0.0f;
     };
 
+    enum class SkinningRoutePolicy : uint8_t {
+        VertexShader = 0,
+        ComputePreDeformedVB = 1
+    };
+
+    struct RenderPackedBoneMatrix3x4 {
+        glm::vec4 Row0{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec4 Row1{ 0.0f, 1.0f, 0.0f, 0.0f };
+        glm::vec4 Row2{ 0.0f, 0.0f, 1.0f, 0.0f };
+    };
+    static_assert(sizeof(RenderPackedBoneMatrix3x4) == 48, "RenderPackedBoneMatrix3x4 must be 48 bytes");
+
     struct RenderSkinInstance {
+        uint32_t EntityID = 0;
+        UUID StableUUID = 0;
+        std::string Tag;
+        std::string MeshURI;
+        uint32_t InstanceGeneration = 0;
+        uint64_t ContinuityEpoch = 0;
+        SkinningRoutePolicy RoutePolicy = SkinningRoutePolicy::VertexShader;
+        std::shared_ptr<RHI::RHISkinnedMesh> NativeMesh;
+        std::shared_ptr<const RHI::RHISkinnedMeshView> NativeView;
+        std::shared_ptr<const void> SourceSkinnedMesh;
+        std::vector<RenderMaterialData> SubmeshMaterials;
         std::shared_ptr<VertexArray> GLMesh;
         glm::mat4 WorldTransform{1};
+        glm::mat4 PrevWorldTransform{1};
+        bool HasMotionHistory = false;
         glm::vec4 Color{1};
         std::vector<glm::mat4> BoneMatrices;
+        std::vector<RenderPackedBoneMatrix3x4> CurrPalette;
+        std::vector<RenderPackedBoneMatrix3x4> PrevPalette;
+        glm::vec3 WorldBoundsMin{ 0.0f };
+        glm::vec3 WorldBoundsMax{ 0.0f };
+        bool HasValidBounds = false;
         bool CastsShadows = true;
+        bool Selected = false;
+        bool Visible = true;
     };
     struct RenderDebugLine {
         std::shared_ptr<void> OwnerLease;

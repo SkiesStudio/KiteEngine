@@ -18,9 +18,16 @@
 #include <Axle/ImageTextureCache.hpp>
 #include <Axle/ResolvedSurface.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/SkeletalMesh.hpp>
+#include <Axle/AnimationPose.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
+#include <limits>
+#include <mutex>
 #include <type_traits>
 #include <unordered_map>
 
@@ -461,6 +468,205 @@ namespace Axle {
         batch.MaterialResolved=true;
     }
 
+    namespace {
+        static_assert(sizeof(RenderPackedBoneMatrix3x4) == sizeof(PackedBoneMatrix3x4),
+                      "RenderPackedBoneMatrix3x4 must match PackedBoneMatrix3x4 size (48 bytes)");
+        static_assert(offsetof(RenderPackedBoneMatrix3x4, Row0) == offsetof(PackedBoneMatrix3x4, Row0) &&
+                      offsetof(RenderPackedBoneMatrix3x4, Row1) == offsetof(PackedBoneMatrix3x4, Row1) &&
+                      offsetof(RenderPackedBoneMatrix3x4, Row2) == offsetof(PackedBoneMatrix3x4, Row2),
+                      "RenderPackedBoneMatrix3x4 layout must match PackedBoneMatrix3x4");
+        static_assert(sizeof(SkeletalVertex) == sizeof(RHI::RHISkinnedVertex3D),
+                      "SkeletalVertex must match RHISkinnedVertex3D size (96 bytes)");
+        static_assert(offsetof(SkeletalVertex, Position) == offsetof(RHI::RHISkinnedVertex3D, Position) &&
+                      offsetof(SkeletalVertex, Normal) == offsetof(RHI::RHISkinnedVertex3D, Normal) &&
+                      offsetof(SkeletalVertex, Tangent) == offsetof(RHI::RHISkinnedVertex3D, Tangent) &&
+                      offsetof(SkeletalVertex, TexCoord) == offsetof(RHI::RHISkinnedVertex3D, TexCoord) &&
+                      offsetof(SkeletalVertex, Color) == offsetof(RHI::RHISkinnedVertex3D, Color) &&
+                      offsetof(SkeletalVertex, JointIndices) == offsetof(RHI::RHISkinnedVertex3D, JointIndices) &&
+                      offsetof(SkeletalVertex, JointWeights) == offsetof(RHI::RHISkinnedVertex3D, JointWeights),
+                      "SkeletalVertex layout must match RHISkinnedVertex3D");
+
+        struct SkinnedMeshCacheKey {
+            std::uintptr_t MeshPtr = 0;
+            uint64_t DeviceEpoch = 0;
+            bool operator==(const SkinnedMeshCacheKey&) const = default;
+        };
+
+        struct SkinnedMeshCacheKeyHasher {
+            size_t operator()(const SkinnedMeshCacheKey& k) const noexcept {
+                return static_cast<size_t>(k.MeshPtr) ^ static_cast<size_t>(k.DeviceEpoch * 0x9e3779b97f4a7c15ull);
+            }
+        };
+
+        struct SkinnedMeshCacheEntry {
+            std::weak_ptr<const SkeletalMesh> Owner;
+            uint64_t DeviceEpoch = 0;
+            std::shared_ptr<RHI::RHISkinnedMesh> Mesh;
+        };
+
+        std::mutex g_RHISkinnedMeshCacheMutex;
+        std::unordered_map<SkinnedMeshCacheKey, SkinnedMeshCacheEntry, SkinnedMeshCacheKeyHasher> g_RHISkinnedMeshCache;
+
+        std::shared_ptr<RHI::RHISkinnedMesh> AcquireRHISkinnedMesh(const std::shared_ptr<const SkeletalMesh>& mesh) {
+            if (!mesh || !RHI::RHIDevice::Get().CanCreateResources()) {
+                return nullptr;
+            }
+            const uint64_t deviceEpoch = RHI::RHIDevice::Get().GetEpoch();
+            const SkinnedMeshCacheKey key{ reinterpret_cast<std::uintptr_t>(mesh.get()), deviceEpoch };
+
+            {
+                std::lock_guard<std::mutex> lock(g_RHISkinnedMeshCacheMutex);
+                for (auto it = g_RHISkinnedMeshCache.begin(); it != g_RHISkinnedMeshCache.end(); ) {
+                    if (it->second.Owner.expired() ||
+                        it->second.DeviceEpoch != deviceEpoch ||
+                        !it->second.Mesh ||
+                        !it->second.Mesh->IsValid() ||
+                        it->second.Mesh->GetDeviceEpoch() != deviceEpoch) {
+                        it = g_RHISkinnedMeshCache.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                if (const auto hit = g_RHISkinnedMeshCache.find(key); hit != g_RHISkinnedMeshCache.end()) {
+                    return hit->second.Mesh;
+                }
+            }
+
+            const auto srcVerts = mesh->GetVertices();
+            const auto srcIndices = mesh->GetIndices();
+            if (srcVerts.empty() || srcIndices.empty()) {
+                return nullptr;
+            }
+
+            std::vector<RHI::RHISkinnedVertex3D> rhiVerts(srcVerts.size());
+            std::memcpy(rhiVerts.data(), srcVerts.data(), srcVerts.size() * sizeof(RHI::RHISkinnedVertex3D));
+
+            const auto srcSubmeshes = mesh->GetSubmeshes();
+            const auto srcSlots = mesh->GetMaterialSlots();
+            std::vector<RHI::RHISkinnedSubmesh> rhiSubmeshes;
+            rhiSubmeshes.reserve(srcSubmeshes.size());
+            for (size_t i = 0; i < srcSubmeshes.size(); ++i) {
+                const auto& srcSub = srcSubmeshes[i];
+                RHI::RHISkinnedSubmesh rSub;
+                rSub.MaterialSlotIndex = srcSub.MaterialSlot;
+                if (srcSub.MaterialSlot < srcSlots.size()) {
+                    const auto& slot = srcSlots[srcSub.MaterialSlot];
+                    rSub.SlotId = !slot.Id.empty() ? slot.Id : std::to_string(srcSub.MaterialSlot);
+                    rSub.Name = !slot.Name.empty() ? slot.Name : (!slot.Id.empty() ? slot.Id : ("Submesh_" + std::to_string(i)));
+                } else {
+                    rSub.SlotId = std::to_string(srcSub.MaterialSlot);
+                    rSub.Name = "Submesh_" + std::to_string(i);
+                }
+                rSub.IndexOffset = srcSub.FirstIndex;
+                rSub.IndexCount = srcSub.IndexCount;
+                rSub.VertexOffset = 0;
+                rSub.VertexCount = static_cast<uint32_t>(srcVerts.size());
+
+                glm::vec3 sMin(std::numeric_limits<float>::max());
+                glm::vec3 sMax(std::numeric_limits<float>::lowest());
+                bool hasVert = false;
+                const size_t endIdx = std::min(srcIndices.size(),
+                                               static_cast<size_t>(srcSub.FirstIndex) + static_cast<size_t>(srcSub.IndexCount));
+                for (size_t k = srcSub.FirstIndex; k < endIdx; ++k) {
+                    const uint32_t vIdx = srcIndices[k];
+                    if (vIdx < srcVerts.size()) {
+                        sMin = glm::min(sMin, srcVerts[vIdx].Position);
+                        sMax = glm::max(sMax, srcVerts[vIdx].Position);
+                        hasVert = true;
+                    }
+                }
+                rSub.BoundingMin = hasVert ? sMin : mesh->GetBoundsMin();
+                rSub.BoundingMax = hasVert ? sMax : mesh->GetBoundsMax();
+                rhiSubmeshes.push_back(std::move(rSub));
+            }
+
+            auto uploaded = std::make_shared<RHI::RHISkinnedMesh>();
+            const std::string debugName = mesh->GetData().Name.empty() ? "SkeletalMesh" : mesh->GetData().Name;
+            if (!uploaded->Init(rhiVerts, srcIndices, rhiSubmeshes, debugName)) {
+                return nullptr;
+            }
+
+            std::lock_guard<std::mutex> lock(g_RHISkinnedMeshCacheMutex);
+            if (RHI::RHIDevice::Get().GetEpoch() != deviceEpoch) {
+                return nullptr;
+            }
+            if (const auto hit = g_RHISkinnedMeshCache.find(key);
+                hit != g_RHISkinnedMeshCache.end() && hit->second.Mesh && hit->second.Mesh->IsValid()) {
+                return hit->second.Mesh;
+            }
+            g_RHISkinnedMeshCache[key] = SkinnedMeshCacheEntry{ mesh, deviceEpoch, uploaded };
+            return uploaded;
+        }
+
+        void PackPaletteFromMatrices(const std::vector<glm::mat4>& matrices,
+                                     std::vector<RenderPackedBoneMatrix3x4>& outPalette) {
+            outPalette.resize(matrices.size());
+            for (size_t i = 0; i < matrices.size(); ++i) {
+                const glm::mat4& m = matrices[i];
+                outPalette[i].Row0 = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
+                outPalette[i].Row1 = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
+                outPalette[i].Row2 = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+            }
+        }
+
+        void TransformLocalAABBToWorld(const glm::vec3& localMin,
+                                       const glm::vec3& localMax,
+                                       const glm::mat4& worldTransform,
+                                       glm::vec3& outWorldMin,
+                                       glm::vec3& outWorldMax) {
+            const glm::vec3 center = 0.5f * (localMin + localMax);
+            const glm::vec3 extent = 0.5f * (localMax - localMin);
+            const glm::vec3 worldCenter = glm::vec3(worldTransform * glm::vec4(center, 1.0f));
+            const glm::vec3 worldExtent =
+                glm::abs(glm::vec3(worldTransform[0])) * extent.x +
+                glm::abs(glm::vec3(worldTransform[1])) * extent.y +
+                glm::abs(glm::vec3(worldTransform[2])) * extent.z;
+            outWorldMin = worldCenter - worldExtent;
+            outWorldMax = worldCenter + worldExtent;
+        }
+
+        RenderMaterialData BuildSkinSubmeshMaterialSnapshot(const SkeletalMeshComponent& meshComp,
+                                                            const std::string& matRef) {
+            RenderMaterialData out;
+            out.MaterialPath = matRef;
+            out.AlbedoColor = meshComp.Color1;
+            out.SecondaryColor = meshComp.Color2;
+            out.TileScale = glm::vec2(meshComp.TileScale);
+            out.PatternMode = meshComp.PatternMode;
+            if (matRef.empty()) {
+                return out;
+            }
+            const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(matRef));
+            if (auto loaded = MaterialCache::FindLoadedMaterial(resolved)) {
+                out.MaterialAsset = loaded;
+                out.AlbedoColor = loaded->GetAlbedoColor();
+                out.SecondaryColor = out.AlbedoColor * 0.85f;
+                out.AlbedoPath = loaded->GetAlbedoPath();
+                out.AlbedoMapPath = loaded->GetAlbedoPath();
+                out.NormalMapPath = loaded->GetNormalPath();
+                out.MetallicRoughnessMapPath = loaded->GetRoughnessPath();
+                out.EmissiveMapPath = loaded->GetEmissivePath();
+                out.UseAlbedoMap = loaded->IsAlbedoMapEnabled();
+                out.Roughness = loaded->GetRoughness();
+                out.Metallic = loaded->GetMetallic();
+                out.AO = loaded->GetAO();
+                out.Emission = loaded->GetEmissionIntensity();
+                out.UVScale = loaded->GetUVScale();
+                out.UVOffset = loaded->GetUVOffset();
+                out.UseCustomShader = loaded->GetUseCustomShader();
+                out.CustomShaderPath = loaded->GetCustomShaderPath();
+                out.CustomProperties = loaded->GetCustomProperties();
+                out.SheenEnabled = loaded->GetSheenEnabled();
+                out.SheenColor = loaded->GetSheenColor();
+                out.SheenRoughness = loaded->GetSheenRoughness();
+                out.SubsurfaceEnabled = loaded->GetSubsurfaceEnabled();
+                out.SubsurfaceColor = loaded->GetSubsurfaceColor();
+                out.SubsurfaceRadius = loaded->GetSubsurfaceRadius();
+            }
+            return out;
+        }
+    } // namespace
+
     bool ResolveRenderWorldResources(RenderWorld& world) {
         if (!world.ErrorMessage.empty()) return false;
         for (auto& instance : world.Meshes) {
@@ -474,6 +680,37 @@ namespace Axle {
             if (!ResolveMeshResources(candidate)) { world.ErrorMessage = "Cannot resolve mesh: " + instance.MeshURI; return false; }
             instance.GLMesh = candidate.VAO; instance.NativeMesh = candidate.RHIMeshAsset;
             if(instance.NativeMesh)instance.NativeView=instance.NativeMesh->CaptureView();
+        }
+        for (auto& skin : world.Skins) {
+            const auto sourceMesh = std::static_pointer_cast<const SkeletalMesh>(skin.SourceSkinnedMesh);
+            if (RHI::RHIDevice::Get().IsNativeReady()) {
+                const uint64_t currentEpoch = RHI::RHIDevice::Get().GetEpoch();
+                if (skin.NativeView) {
+                    if (!skin.NativeView->IsValid() || skin.NativeView->GetDeviceEpoch() != currentEpoch) {
+                        skin.NativeMesh.reset();
+                        skin.NativeView.reset();
+                    }
+                }
+                if (sourceMesh && !skin.NativeView) {
+                    skin.NativeMesh = AcquireRHISkinnedMesh(sourceMesh);
+                    if (!skin.NativeMesh || !skin.NativeMesh->IsValid()) {
+                        world.ErrorMessage = "Cannot resolve native skinned mesh: " + skin.MeshURI;
+                        return false;
+                    }
+                    skin.NativeView = skin.NativeMesh->CaptureView();
+                }
+                for (auto& mat : skin.SubmeshMaterials) {
+                    if (!mat.MaterialPath.empty() && !mat.RHIMaterialAsset) {
+                        const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(mat.MaterialPath));
+                        mat.RHIMaterialAsset = MaterialCache::GetRHIMaterial(resolvedPath);
+                        if (!mat.MaterialAsset) {
+                            mat.MaterialAsset = MaterialCache::FindLoadedMaterial(resolvedPath);
+                        }
+                    }
+                }
+            } else if (sourceMesh && !skin.GLMesh) {
+                skin.GLMesh = AcquireGLSkeletalMeshVAO(sourceMesh);
+            }
         }
         for(auto& immutable:world.Particles) {
             auto batch=std::make_shared<RenderParticleData>(*immutable);
@@ -920,17 +1157,61 @@ namespace Axle {
             world.Meshes.push_back(std::move(rmi));
         }
 
-        // Preserve supported GL skinning as immutable pose/geometry references.
+        // Extract skinned instances strictly on CPU (GPU upload occurs in ResolveRenderWorldResources).
         for (auto entity : registry.view<TransformComponent, SkeletalMeshComponent>()) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& mesh = registry.get<SkeletalMeshComponent>(entity);
             if (!mesh.Visible || !mesh.Mesh) continue;
+
             RenderSkinInstance skin;
-            skin.GLMesh = AcquireGLSkeletalMeshVAO(mesh.Mesh);
+            skin.EntityID = static_cast<uint32_t>(entity);
+            if (registry.all_of<IDComponent>(entity)) {
+                skin.StableUUID = registry.get<IDComponent>(entity).ID;
+            }
+            world.EntityToStableUUID[skin.EntityID] = skin.StableUUID;
+            if (registry.all_of<TagComponent>(entity)) {
+                skin.Tag = registry.get<TagComponent>(entity).Tag;
+            }
+            skin.MeshURI = mesh.AssetPath;
+            skin.RoutePolicy = options.SkinningRouteOverride.value_or(SkinningRoutePolicy::VertexShader);
+            skin.SourceSkinnedMesh = mesh.Mesh;
+            skin.Color = mesh.Color1;
+            skin.CastsShadows = mesh.CastShadows;
+            skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
+            skin.Visible = mesh.Visible;
+
+            const auto submeshes = mesh.Mesh->GetSubmeshes();
+            const auto slots = mesh.Mesh->GetMaterialSlots();
+            const size_t submeshCount = std::max<size_t>(1, submeshes.size());
+            skin.SubmeshMaterials.reserve(submeshCount);
+            for (size_t s = 0; s < submeshCount; ++s) {
+                const uint32_t slotIdx = submeshes.empty() ? 0u : submeshes[s].MaterialSlot;
+                const std::string slotId = (slotIdx < slots.size() && !slots[slotIdx].Id.empty())
+                    ? slots[slotIdx].Id
+                    : std::to_string(slotIdx);
+                std::string matRef;
+                if (const auto ovIt = mesh.MaterialOverrides.find(slotId);
+                    ovIt != mesh.MaterialOverrides.end() && !ovIt->second.empty()) {
+                    matRef = ovIt->second;
+                } else if (slotIdx < slots.size()) {
+                    matRef = slots[slotIdx].DefaultMaterialRef;
+                }
+                RenderMaterialData subMat = BuildSkinSubmeshMaterialSnapshot(mesh, matRef);
+                if (matRef.empty() && registry.all_of<MaterialComponent>(entity)) {
+                    MeshInstance3D dummyMc;
+                    dummyMc.TileScale = mesh.TileScale;
+                    dummyMc.PatternMode = mesh.PatternMode;
+                    subMat = BuildMaterialSnapshotUncached(registry.get<MaterialComponent>(entity), dummyMc);
+                }
+                skin.SubmeshMaterials.push_back(std::move(subMat));
+            }
+
             skin.WorldTransform = resolvePresentationEntityWorld(entity);
-            skin.Color = mesh.Color1; skin.CastsShadows = mesh.CastShadows;
             if (auto* animator = registry.try_get<AnimatorComponent>(entity); animator && animator->AnimatorInstance) {
+                skin.InstanceGeneration = animator->AnimatorInstance->GetInstanceGeneration();
+                skin.ContinuityEpoch = animator->ContinuityEpoch;
+
                 AnimationPose presPose;
                 std::vector<glm::mat4> presGlobals;
                 glm::mat4 presWorld = skin.WorldTransform;
@@ -939,8 +1220,61 @@ namespace Axle {
                     skin.WorldTransform = presWorld;
                 } else {
                     skin.BoneMatrices = animator->AnimatorInstance->GetSkinningMatrices();
+                    presGlobals = animator->AnimatorInstance->GetGlobalMatrices();
                 }
+
+                PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
+
+                const auto skel = animator->AnimatorInstance->GetSkeleton();
+                bool historyApplied = false;
+                if (skel && animator->HasPresentationHistory &&
+                    animator->PrevTickPose.GetBoneCount() == skel->GetBoneCount() &&
+                    animator->PoseGeneration == skin.InstanceGeneration) {
+                    std::vector<glm::mat4> prevGlobals;
+                    std::vector<PackedBoneMatrix3x4> packedPrev;
+                    if (animator->PrevTickPose.ComputePackedSkinningMatrices(*skel, animator->ActiveBoneCount,
+                                                                             prevGlobals, packedPrev)) {
+                        skin.PrevPalette.resize(packedPrev.size());
+                        if (!packedPrev.empty()) {
+                            std::memcpy(skin.PrevPalette.data(), packedPrev.data(),
+                                        packedPrev.size() * sizeof(RenderPackedBoneMatrix3x4));
+                        }
+                        skin.PrevWorldTransform = animator->PrevTickWorldTransform;
+                        skin.HasMotionHistory = true;
+                        historyApplied = true;
+                    }
+                }
+                if (!historyApplied) {
+                    skin.PrevPalette = skin.CurrPalette;
+                    skin.PrevWorldTransform = skin.WorldTransform;
+                    skin.HasMotionHistory = false;
+                }
+
+                glm::vec3 localMin = mesh.Mesh->GetBoundsMin();
+                glm::vec3 localMax = mesh.Mesh->GetBoundsMax();
+                if (skel && !mesh.Mesh->GetJointBounds().empty() && !presGlobals.empty()) {
+                    glm::vec3 defMin(0.0f), defMax(0.0f);
+                    if (AnimationPose::ComputeDeformedBounds(*skel, mesh.Mesh->GetJointBounds(),
+                                                             presGlobals, defMin, defMax)) {
+                        localMin = defMin;
+                        localMax = defMax;
+                    }
+                }
+                TransformLocalAABBToWorld(localMin, localMax, skin.WorldTransform,
+                                          skin.WorldBoundsMin, skin.WorldBoundsMax);
+                skin.HasValidBounds = true;
+            } else {
+                const size_t boneCount = std::max<size_t>(1, mesh.Mesh->GetBoneCount());
+                skin.BoneMatrices.assign(boneCount, glm::mat4(1.0f));
+                skin.CurrPalette.assign(boneCount, RenderPackedBoneMatrix3x4{});
+                skin.PrevPalette = skin.CurrPalette;
+                skin.PrevWorldTransform = skin.WorldTransform;
+                skin.HasMotionHistory = false;
+                TransformLocalAABBToWorld(mesh.Mesh->GetBoundsMin(), mesh.Mesh->GetBoundsMax(),
+                                          skin.WorldTransform, skin.WorldBoundsMin, skin.WorldBoundsMax);
+                skin.HasValidBounds = true;
             }
+
             world.Skins.push_back(std::move(skin));
         }
         auto appendSystem = [&](const std::shared_ptr<ParticleSystem>& system) {
@@ -1018,6 +1352,21 @@ namespace Axle {
             }
             if (forOpenGL) {
                 if (!mesh.GLMesh && (!mesh.MeshURI.empty() || mesh.BuiltinId || mesh.Source)) return true;
+            }
+        }
+        for (const auto& skin : world.Skins) {
+            if (forNativeRHI && skin.SourceSkinnedMesh) {
+                if (!skin.NativeMesh || !skin.NativeMesh->IsValid() || !skin.NativeView || !skin.NativeView->IsValid()) {
+                    return true;
+                }
+                for (const auto& mat : skin.SubmeshMaterials) {
+                    if (!mat.MaterialPath.empty() && !mat.RHIMaterialAsset) {
+                        return true;
+                    }
+                }
+            }
+            if (forOpenGL && !skin.GLMesh && skin.SourceSkinnedMesh) {
+                return true;
             }
         }
         for (const auto& particle : world.Particles) {
