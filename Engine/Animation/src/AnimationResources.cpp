@@ -314,8 +314,8 @@ std::string ResolveAnimationReference(const std::string& reference, const std::s
 
 std::shared_ptr<Skeleton> BuildAnimationSkeleton(const SkeletonDefinition& definition, std::string* diagnostic) {
     std::vector<std::string> errors;
-    if (!definition.Validate(&errors) || definition.Bones.size() > 128) {
-        if (diagnostic) *diagnostic = errors.empty() ? "Rig exceeds the 128-joint limit" : errors.front();
+    if (!definition.Validate(&errors) || definition.Bones.size() > Skeleton::MaxSupportedJoints) {
+        if (diagnostic) *diagnostic = errors.empty() ? "Rig exceeds the 1024-joint limit" : errors.front();
         return nullptr;
     }
     auto rig = std::make_shared<Skeleton>(definition.Name);
@@ -389,6 +389,7 @@ std::shared_ptr<const AnimationClip> LoadAnimationClipResource(const std::string
     clip->SetEvents(data.Events);
     clip->SetSyncMarkers(data.SyncMarkers);
     clip->SetRootMotion(data.RootMotion);
+    clip->SetCurves(data.Curves);
     std::vector<std::string> errors;
     if (!clip->ReplaceChannels(data.Channels, rig.get(), &errors)) {
         if (diagnostic) *diagnostic = errors.empty() ? "Invalid clip binding" : errors.front();

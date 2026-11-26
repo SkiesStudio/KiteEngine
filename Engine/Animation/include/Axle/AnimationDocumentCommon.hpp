@@ -201,6 +201,20 @@ namespace Axle {
                a.SampleRate == b.SampleRate;
     }
 
+    inline bool operator==(const Keyframe<float>& a, const Keyframe<float>& b) {
+        return AreEqual(a.TimeStamp, b.TimeStamp) &&
+               AreEqual(a.Value, b.Value) &&
+               AreEqual(a.InTangent, b.InTangent) &&
+               AreEqual(a.OutTangent, b.OutTangent);
+    }
+
+    inline bool operator==(const AnimationFloatCurve& a, const AnimationFloatCurve& b) {
+        return a.Id == b.Id &&
+               a.Name == b.Name &&
+               a.Interpolation == b.Interpolation &&
+               a.Keys == b.Keys;
+    }
+
     inline bool operator==(const AnimationClipDefinition& a, const AnimationClipDefinition& b) {
         return a.SchemaVersion == b.SchemaVersion &&
                a.Id == b.Id &&
@@ -213,6 +227,7 @@ namespace Axle {
                a.Events == b.Events &&
                a.SyncMarkers == b.SyncMarkers &&
                a.RootMotion == b.RootMotion &&
+               a.Curves == b.Curves &&
                a.RetargetProvenance == b.RetargetProvenance;
     }
 
@@ -389,6 +404,10 @@ namespace Axle {
             bytes += marker.Id.capacity() + marker.Name.capacity();
         }
         bytes += def.RootMotion.LocomotionBone.capacity();
+        bytes += def.Curves.capacity() * sizeof(AnimationFloatCurve);
+        for (const auto& curve : def.Curves) {
+            bytes += curve.Id.capacity() + curve.Name.capacity() + curve.Keys.capacity() * sizeof(Keyframe<float>);
+        }
         if (def.RetargetProvenance.has_value()) {
             const auto& prov = *def.RetargetProvenance;
             bytes += sizeof(AnimationRetargetProvenance) + prov.SourceClipRef.capacity() + prov.SourceClipId.capacity() +

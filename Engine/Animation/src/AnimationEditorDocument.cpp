@@ -650,5 +650,52 @@ namespace Axle {
         return Modify("Update Event", mutator);
     }
 
+    bool AnimationEditorDocument::AddCurve(const AnimationFloatCurve& curve) {
+        auto mutator = [&](AnimationClipDefinition& def) {
+            if (curve.Name.empty()) return false;
+            for (const auto& existing : def.Curves) {
+                if (existing.Name == curve.Name || (!curve.Id.empty() && existing.Id == curve.Id)) {
+                    return false;
+                }
+            }
+            def.Curves.push_back(curve);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Add Curve", mutator);
+    }
+
+    bool AnimationEditorDocument::RemoveCurve(const std::string& idOrName) {
+        auto mutator = [&](AnimationClipDefinition& def) {
+            auto it = std::find_if(def.Curves.begin(), def.Curves.end(),
+                [&](const AnimationFloatCurve& c) { return c.Id == idOrName || c.Name == idOrName; });
+            if (it == def.Curves.end()) return false;
+            def.Curves.erase(it);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Remove Curve", mutator);
+    }
+
+    bool AnimationEditorDocument::UpdateCurve(const AnimationFloatCurve& curve) {
+        auto mutator = [&](AnimationClipDefinition& def) {
+            for (auto& existing : def.Curves) {
+                if ((!curve.Id.empty() && existing.Id == curve.Id) || existing.Name == curve.Name) {
+                    existing = curve;
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Update Curve", mutator);
+    }
+
 }
 

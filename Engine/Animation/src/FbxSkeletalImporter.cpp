@@ -22,11 +22,12 @@ glm::vec3 Vector(const ufbx_vec3& value) { return {float(value.x),float(value.y)
 glm::quat Rotation(const ufbx_quat& value) { return {float(value.w),float(value.x),float(value.y),float(value.z)}; }
 
 bool BuildFbxSkeletonFromNodes(const std::string& rigName,
-                               const std::vector<const ufbx_node*>& nodes,
-                               const std::unordered_map<const ufbx_node*, int>& indices,
+                               std::vector<const ufbx_node*>& nodes,
+                               std::unordered_map<const ufbx_node*, int>& indices,
                                const ufbx_skin_deformer* skin,
                                const glm::mat4& inverseGeometryBind,
                                std::shared_ptr<Skeleton>& outRig,
+                               std::vector<int>* outOldToNew,
                                std::string* diagnostic) {
     auto fail = [&](const std::string& message) { if (diagnostic) *diagnostic = message; return false; };
     auto rig = std::make_shared<Skeleton>(rigName);
@@ -68,6 +69,18 @@ bool BuildFbxSkeletonFromNodes(const std::string& rigName,
     if (!rig->RebuildDerivedData(&errors)) {
         return fail(errors.empty() ? "Invalid FBX hierarchy" : errors.front());
     }
+    std::vector<int> oldToNew;
+    if (!Skeleton::SortBonesTopologically(rig->GetBones(), &oldToNew) || !rig->RebuildDerivedData(&errors)) {
+        return fail(errors.empty() ? "Invalid FBX hierarchy topological order" : errors.front());
+    }
+    std::vector<const ufbx_node*> sortedNodes(nodes.size(), nullptr);
+    for (size_t oldIdx = 0; oldIdx < nodes.size(); ++oldIdx) {
+        const int newIdx = oldToNew[oldIdx];
+        sortedNodes[static_cast<size_t>(newIdx)] = nodes[oldIdx];
+        indices[nodes[oldIdx]] = newIdx;
+    }
+    nodes = std::move(sortedNodes);
+    if (outOldToNew) *outOldToNew = std::move(oldToNew);
     outRig = std::move(rig);
     return true;
 }
@@ -87,7 +100,7 @@ bool CollectSkinFbxNodes(const ufbx_skin_deformer* skin,
     for (size_t i = 0; i < outNodes.size(); ++i) {
         auto parent = outNodes[i]->parent;
         if (parent && !outIndices.contains(parent)) {
-            if (outNodes.size() >= 128) return fail("FBX hierarchy exceeds 128 joints including helper nodes");
+            if (outNodes.size() >= Skeleton::MaxSupportedJoints) return fail("FBX hierarchy exceeds 1024 joints including helper nodes");
             outIndices[parent] = int(outNodes.size());
             outNodes.push_back(parent);
         }
@@ -146,7 +159,7 @@ bool CollectMeshlessFbxNodes(const ufbx_scene* source,
     for (size_t q = 0; q < queue.size(); ++q) {
         const auto* current = queue[q];
         if (required.contains(current)) {
-            if (outNodes.size() >= 128) return fail("FBX hierarchy exceeds 128 joints");
+            if (outNodes.size() >= Skeleton::MaxSupportedJoints) return fail("FBX hierarchy exceeds 1024 joints");
             if (!outIndices.contains(current)) {
                 outIndices[current] = int(outNodes.size());
                 outNodes.push_back(current);
@@ -195,7 +208,7 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
         if (mesh || candidate->skin_deformers.count != 1) return fail("Multiple FBX skins/meshes require an explicit selection");
         mesh = candidate; skin = candidate->skin_deformers[0];
     }
-    if (!mesh || !skin || skin->clusters.count == 0 || skin->clusters.count > 128) return fail("FBX requires one nonempty skin with at most 128 joints");
+    if (!mesh || !skin || skin->clusters.count == 0 || skin->clusters.count > Skeleton::MaxSupportedJoints) return fail("FBX requires one nonempty skin with at most 1024 joints");
     if (skin->skinning_method != UFBX_SKINNING_METHOD_LINEAR && skin->skinning_method != UFBX_SKINNING_METHOD_RIGID)
         return fail("FBX dual-quaternion/blended skinning is not supported");
     // Bake the common mesh bind basis once; inverse binds compensate exactly.
@@ -215,7 +228,8 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     std::vector<const ufbx_node*> nodes;
     if (!CollectSkinFbxNodes(skin, nodes, indices, diagnostic)) return false;
     std::shared_ptr<Skeleton> rig;
-    if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, inverseGeometryBind, rig, diagnostic)) return false;
+    std::vector<int> oldToNew;
+    if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, inverseGeometryBind, rig, &oldToNew, diagnostic)) return false;
     SkeletalMeshData data; data.Name = std::string(mesh->name.data,mesh->name.length); data.SkeletonRef = rig;
     if (data.Name.empty()) data.Name = path.stem().string();
     std::vector<SkeletalVertex> vertices(mesh->vertices.count);
@@ -234,9 +248,9 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     for (size_t i=0;i<vertices.size();++i) {
         auto& weights = influences[i]; std::stable_sort(weights.begin(),weights.end(),[](const auto& a,const auto& b) { return a.second>b.second; });
         for (size_t w=0;w<std::min<size_t>(4,weights.size());++w) {
-            vertices[i].AddBoneData(weights[w].first, weights[w].second);
+            vertices[i].AddBoneData(oldToNew[static_cast<size_t>(weights[w].first)], weights[w].second);
         }
-        vertices[i].NormalizeWeights(0);
+        vertices[i].NormalizeWeights(rig->GetRootBoneIndex());
     }
     const size_t materialCount = std::max<size_t>(1,mesh->materials.count);
     data.MaterialSlots.resize(materialCount);
@@ -334,17 +348,17 @@ bool SkeletalMeshImporter::LoadAnimationFBX(const std::filesystem::path& path,
     std::unordered_map<const ufbx_node*, int> indices;
     std::shared_ptr<Skeleton> sourceRig;
     if (skin && skin->clusters.count > 0) {
-        if (skin->clusters.count > 128) return fail("FBX skin exceeds 128 joints");
+        if (skin->clusters.count > Skeleton::MaxSupportedJoints) return fail("FBX skin exceeds 1024 joints");
         const glm::mat4 geometryBind = Matrix(skin->clusters[0]->bind_to_world) * Matrix(skin->clusters[0]->geometry_to_bone);
         const float det = glm::determinant(geometryBind);
         if (!std::isfinite(det) || std::abs(det) < 1e-12f) return fail("Singular FBX mesh bind basis");
         if (!CollectSkinFbxNodes(skin, nodes, indices, diagnostic)) return false;
-        if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, glm::inverse(geometryBind), sourceRig, diagnostic)) {
+        if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, glm::inverse(geometryBind), sourceRig, nullptr, diagnostic)) {
             return false;
         }
     } else {
         if (!CollectMeshlessFbxNodes(source.get(), nodes, indices, diagnostic)) return false;
-        if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, nullptr, glm::mat4(1.0f), sourceRig, diagnostic)) {
+        if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, nullptr, glm::mat4(1.0f), sourceRig, nullptr, diagnostic)) {
             return false;
         }
     }

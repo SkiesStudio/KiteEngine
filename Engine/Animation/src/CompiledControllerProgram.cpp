@@ -91,7 +91,7 @@ namespace Axle {
             return fail(errors.empty() ? "Controller definition validation failed" : errors.front());
         }
         if (!rig || !rig->IsValid() || rig->GetBoneCount() == 0 || rig->GetBoneCount() > MaxSupportedJoints) {
-            return fail("A valid compatible rig (1..128 joints) is required to compile controller");
+            return fail("A valid compatible rig (1..1024 joints) is required to compile controller");
         }
 
         const std::string sig = SkeletonDefinition::ComputeSignature(rig->GetBones());

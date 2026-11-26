@@ -646,6 +646,7 @@ namespace Axle {
         clip.SetEvents(Events);
         clip.SetSyncMarkers(SyncMarkers);
         clip.SetRootMotion(RootMotion);
+        clip.SetCurves(Curves);
         std::vector<std::string> clipErrors;
         if (!clip.Validate(nullptr, &clipErrors)) {
             for (const auto& error : clipErrors) ReportError(error);

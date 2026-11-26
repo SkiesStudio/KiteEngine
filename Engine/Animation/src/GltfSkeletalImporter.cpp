@@ -17,9 +17,10 @@ bool BuildGltfSkeletonFromSkin(const std::string& rigName,
                                const cgltf_skin* skin,
                                std::shared_ptr<Skeleton>& outRig,
                                std::unordered_map<const cgltf_node*, int>& outNodeToBone,
+                               std::vector<int>* outOldToNew,
                                std::string* diagnostic) {
     auto fail = [&](const char* message) { if (diagnostic) *diagnostic = message; return false; };
-    if (!skin || skin->joints_count == 0 || skin->joints_count > 128) return fail("Rig count exceeds import limits");
+    if (!skin || skin->joints_count == 0 || skin->joints_count > Skeleton::MaxSupportedJoints) return fail("Rig count exceeds import limits");
 
     auto rig = std::make_shared<Skeleton>(rigName);
     outNodeToBone.clear();
@@ -54,7 +55,7 @@ bool BuildGltfSkeletonFromSkin(const std::string& rigName,
         for (auto* node = skin->joints[i]->parent; node; node = node->parent) {
             if (!visited.insert(node).second) return fail("Cyclic joint ancestors");
             addNode(node);
-            if (bones.size() > 128) return fail("Rig including helper nodes exceeds 128 joints");
+            if (bones.size() > Skeleton::MaxSupportedJoints) return fail("Rig including helper nodes exceeds 1024 joints");
         }
     }
     for (size_t i = 0; i < bones.size(); ++i) {
@@ -68,6 +69,14 @@ bool BuildGltfSkeletonFromSkin(const std::string& rigName,
     if (!rig->RebuildDerivedData()) return fail("Unsupported or invalid rig transforms");
     std::vector<glm::mat4> globals; rig->ComputeBindPoseGlobalTransforms(globals);
     for (size_t i = skin->joints_count; i < bones.size(); ++i) rig->GetBones()[i].InverseBindMatrix = glm::inverse(globals[i]);
+    std::vector<int> oldToNew;
+    if (!Skeleton::SortBonesTopologically(rig->GetBones(), &oldToNew) || !rig->RebuildDerivedData()) {
+        return fail("Failed to topologically order glTF skeleton");
+    }
+    for (auto& [nodePtr, boneIdx] : outNodeToBone) {
+        boneIdx = oldToNew[static_cast<size_t>(boneIdx)];
+    }
+    if (outOldToNew) *outOldToNew = std::move(oldToNew);
     outRig = std::move(rig);
     return true;
 }
@@ -108,7 +117,7 @@ bool BuildGltfSkeletonFromAnimatedNodes(const std::string& rigName,
                 if (!seen.insert(cur).second) return fail("Cyclic glTF node hierarchy");
                 if (required.contains(cur)) {
                     ordered.push_back(cur);
-                    if (ordered.size() > 128) return fail("glTF animated hierarchy exceeds 128 joints");
+                    if (ordered.size() > Skeleton::MaxSupportedJoints) return fail("glTF animated hierarchy exceeds 1024 joints");
                 }
                 for (size_t c = 0; c < cur->children_count; ++c) {
                     if (cur->children[c]) q.push_back(cur->children[c]);
@@ -235,7 +244,7 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         return fail("Invalid glTF accessors, hierarchy or buffers");
     if (raw->skins_count != 1) return fail("Import requires exactly one skin; select/split multi-skin sources explicitly");
     const auto* skin = &raw->skins[0];
-    if (skin->joints_count == 0 || skin->joints_count > 128 || raw->materials_count > 4095) return fail("Rig/material count exceeds import limits");
+    if (skin->joints_count == 0 || skin->joints_count > Skeleton::MaxSupportedJoints || raw->materials_count > 4095) return fail("Rig/material count exceeds import limits");
     std::vector<const cgltf_mesh*> meshes;
     for (size_t i = 0; i < raw->nodes_count; ++i) {
         const auto& node = raw->nodes[i];
@@ -244,7 +253,8 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
     if (meshes.empty()) return fail("No mesh node is bound to the selected skin");
     std::shared_ptr<Skeleton> rig;
     std::unordered_map<const cgltf_node*, int> nodeToBone;
-    if (!BuildGltfSkeletonFromSkin(path.stem().string(), raw, skin, rig, nodeToBone, diagnostic)) return false;
+    std::vector<int> oldToNew;
+    if (!BuildGltfSkeletonFromSkin(path.stem().string(), raw, skin, rig, nodeToBone, &oldToNew, diagnostic)) return false;
     SkeletalMeshData geometry; geometry.Name = path.stem().string(); geometry.SkeletonRef = rig;
     std::vector<std::shared_ptr<AnimationClip>> clips;
     for (size_t i = 0; i < raw->materials_count; ++i) {
@@ -304,7 +314,7 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
             }
             std::vector<std::pair<int,float>> sorted(influences.begin(), influences.end());
             std::sort(sorted.begin(), sorted.end(), [](auto a, auto b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
-            for (size_t i = 0; i < std::min(size_t(4), sorted.size()); ++i) vertex.AddBoneData(sorted[i].first, sorted[i].second);
+            for (size_t i = 0; i < std::min(size_t(4), sorted.size()); ++i) vertex.AddBoneData(oldToNew[static_cast<size_t>(sorted[i].first)], sorted[i].second);
             vertex.NormalizeWeights(rig->GetRootBoneIndex());
         }
         const size_t count = primitive.indices ? primitive.indices->count : vertices.size();
@@ -370,7 +380,7 @@ bool SkeletalMeshImporter::LoadAnimationGLTF(const std::filesystem::path& path,
     std::shared_ptr<Skeleton> sourceRig;
     std::unordered_map<const cgltf_node*, int> nodeToBone;
     if (raw->skins_count == 1) {
-        if (!BuildGltfSkeletonFromSkin(path.stem().string(), raw, &raw->skins[0], sourceRig, nodeToBone, diagnostic)) {
+        if (!BuildGltfSkeletonFromSkin(path.stem().string(), raw, &raw->skins[0], sourceRig, nodeToBone, nullptr, diagnostic)) {
             return false;
         }
     } else {

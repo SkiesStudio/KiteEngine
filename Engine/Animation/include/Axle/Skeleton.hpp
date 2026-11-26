@@ -9,6 +9,8 @@ namespace Axle {
 
     class Skeleton {
     public:
+        static constexpr size_t MaxSupportedJoints = 1024;
+
         Skeleton() = default;
         explicit Skeleton(std::string name) : m_Name(std::move(name)) {}
 
@@ -30,6 +32,8 @@ namespace Axle {
         int GetRootBoneIndex() const { return m_RootBoneIndex; }
         void SetRootBoneIndex(int index) { m_RootBoneIndex = index; }
         bool IsValid() const;
+        bool IsTopologicallyOrdered() const;
+        static bool SortBonesTopologically(std::vector<Bone>& bones, std::vector<int>* outOldToNew = nullptr);
         bool BuildEvaluationOrder(std::vector<size_t>& order, std::vector<std::string>* errors = nullptr) const;
         bool RebuildDerivedData(std::vector<std::string>* errors = nullptr);
 

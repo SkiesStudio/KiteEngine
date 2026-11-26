@@ -3,9 +3,18 @@
 #include <Axle/Skeleton.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <cstdint>
+#include <span>
 #include <vector>
 
 namespace Axle {
+
+    struct PackedBoneMatrix3x4 {
+        glm::vec4 Row0{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec4 Row1{ 0.0f, 1.0f, 0.0f, 0.0f };
+        glm::vec4 Row2{ 0.0f, 0.0f, 1.0f, 0.0f };
+    };
+    static_assert(sizeof(PackedBoneMatrix3x4) == 48, "PackedBoneMatrix3x4 must be 48 bytes");
 
     struct BoneTransform {
         glm::vec3 Translation{ 0.0f };
@@ -51,12 +60,24 @@ namespace Axle {
         bool ComputeGlobalMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outGlobalMatrices) const;
         bool ComputeGlobalMatricesWithOrder(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
                                             std::vector<glm::mat4>& outGlobalMatrices) const;
+        // Fast linear 0..activeBoneCount-1 forward kinematics (falls back to BuildEvaluationOrder if unsorted)
+        bool ComputeLinearGlobalMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
+                                         std::vector<glm::mat4>& outGlobalMatrices) const;
 
         // Compute final skinning palette matrices for GPU upload: Global[i] * InverseBindMatrix[i]
         bool ComputeSkinningMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outSkinningMatrices) const;
         bool ComputeSkinningMatricesScratch(const Skeleton& skeleton, const std::vector<size_t>& evalOrder,
                                             std::vector<glm::mat4>& scratchGlobals,
                                             std::vector<glm::mat4>& outSkinningMatrices) const;
+        bool ComputePackedSkinningMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
+                                           std::vector<glm::mat4>& scratchGlobals,
+                                           std::vector<PackedBoneMatrix3x4>& outPacked) const;
+
+        static bool ComputeDeformedBounds(const Skeleton& skeleton,
+                                          std::span<const JointLocalBounds> jointBounds,
+                                          std::span<const glm::mat4> globalMatrices,
+                                          glm::vec3& outMin,
+                                          glm::vec3& outMax);
     private:
         const Skeleton* m_SkeletonBinding = nullptr;
     };

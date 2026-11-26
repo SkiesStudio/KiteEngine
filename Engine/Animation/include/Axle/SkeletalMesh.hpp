@@ -36,14 +36,6 @@ namespace Axle {
         uint32_t FirstIndex = 0, IndexCount = 0, MaterialSlot = 0;
     };
 
-    struct JointLocalBounds {
-        glm::vec3 Min{ 0.0f };
-        glm::vec3 Max{ 0.0f };
-        bool Valid = false;
-
-        bool operator==(const JointLocalBounds& other) const = default;
-    };
-
     struct SkeletalMeshData {
         std::string Name;
         std::vector<SkeletalVertex> Vertices;

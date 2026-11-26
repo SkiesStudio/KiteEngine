@@ -371,6 +371,24 @@ namespace Axle {
             root->Children.push_back(rmBlock);
         }
 
+        for (const auto& curve : def.Curves) {
+            auto curveBlock = std::make_shared<AssetBlock>();
+            curveBlock->Type = "FloatCurve";
+            if (!curve.Id.empty()) curveBlock->SetString("id", curve.Id);
+            curveBlock->SetString("name", curve.Name);
+            curveBlock->SetUInt("interpolation", uint32_t(curve.Interpolation));
+            for (const auto& k : curve.Keys) {
+                auto kBlock = std::make_shared<AssetBlock>();
+                kBlock->Type = "FloatKey";
+                SetPreciseNumber(*kBlock, "time", k.TimeStamp);
+                SetPreciseNumber(*kBlock, "val", k.Value);
+                SetPreciseNumber(*kBlock, "inTangent", k.InTangent);
+                SetPreciseNumber(*kBlock, "outTangent", k.OutTangent);
+                curveBlock->Children.push_back(kBlock);
+            }
+            root->Children.push_back(curveBlock);
+        }
+
         if (def.RetargetProvenance.has_value()) {
             const auto& prov = *def.RetargetProvenance;
             auto provBlock = std::make_shared<AssetBlock>();
@@ -468,6 +486,22 @@ namespace Axle {
                 candidate.RootMotion.ExtractTranslationX = child->GetBool("extractTranslationX", false);
                 candidate.RootMotion.ExtractTranslationZ = child->GetBool("extractTranslationZ", false);
                 candidate.RootMotion.ExtractYaw = child->GetBool("extractYaw", false);
+            } else if (child->Type == "FloatCurve") {
+                AnimationFloatCurve curve;
+                curve.Id = child->GetString("id");
+                curve.Name = child->GetString("name");
+                curve.Interpolation = AnimationInterpolation(child->GetUInt("interpolation", 1));
+                for (const auto& kChild : child->Children) {
+                    if (kChild->Type == "FloatKey") {
+                        Keyframe<float> k;
+                        k.TimeStamp = kChild->GetFloat("time");
+                        k.Value = kChild->GetFloat("val");
+                        k.InTangent = kChild->GetVec4("inTangent", glm::vec4(0));
+                        k.OutTangent = kChild->GetVec4("outTangent", glm::vec4(0));
+                        curve.Keys.push_back(k);
+                    }
+                }
+                candidate.Curves.push_back(std::move(curve));
             } else if (child->Type == "RetargetProvenance") {
                 AnimationRetargetProvenance prov;
                 prov.SourceClipRef = child->GetString("sourceClipRef");

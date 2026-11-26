@@ -195,7 +195,7 @@ static bool BakeChannelImpl(
     }
 
     if (!tolerances.Validate(outError)) return false;
-    if (!std::isfinite(timeBegin) || !std::isfinite(timeEnd) || boneName.empty() || boneIndex<0 || boneIndex>=128 ||
+    if (!std::isfinite(timeBegin) || !std::isfinite(timeEnd) || boneName.empty() || boneIndex<0 || boneIndex>=static_cast<int>(Skeleton::MaxSupportedJoints) ||
         remainingKeyBudget>tolerances.MaxTotalKeysPerStack) {
         if (outError) *outError="Invalid FBX channel binding, time range or key budget";
         return false;
@@ -527,7 +527,7 @@ std::shared_ptr<AnimationClip> FbxCurveBaker::BakeAnimStack(
     }
 
     if (!tolerances.Validate(outError)) return nullptr;
-    if (!rig.IsValid() || rig.GetBoneCount()>128 || nodes.empty() || nodes.size()>rig.GetBoneCount()) {
+    if (!rig.IsValid() || rig.GetBoneCount()>Skeleton::MaxSupportedJoints || nodes.empty() || nodes.size()>rig.GetBoneCount()) {
         if (outError) *outError="Invalid FBX node-to-rig binding";
         return nullptr;
     }

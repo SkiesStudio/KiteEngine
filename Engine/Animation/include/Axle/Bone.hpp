@@ -22,4 +22,12 @@ namespace Axle {
         std::vector<int> Children;            // Child bone indices in Skeleton
     };
 
+    struct JointLocalBounds {
+        glm::vec3 Min{ 0.0f };
+        glm::vec3 Max{ 0.0f };
+        bool Valid = false;
+
+        bool operator==(const JointLocalBounds& other) const = default;
+    };
+
 }

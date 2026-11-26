@@ -29,9 +29,15 @@ bool RunAnimationImporterCorrectionTests() {
         if (std::string(name) == "Helper") {
             std::vector<glm::mat4> bind, globals, palette;
             rig->ComputeBindPoseGlobalTransforms(bind); pose.ComputeGlobalMatrices(*rig, globals);
-            ANIMATION_CHECK(rig->GetBoneCount() == 2 && AnimationTests::Near(bind[0][3].x, 11), "Helper above the root remains in the canonical hierarchy");
-            ANIMATION_CHECK(AnimationTests::Near(globals[0][3].x, 10.5f), "Helper transform also affects animated samples");
-            ANIMATION_CHECK(AnimationTests::Near(bind[0] * rig->GetBones()[0].InverseBindMatrix, glm::mat4(1)), "Imported inverse bind uses the same rig basis");
+            const uint32_t skinnedJoint = mesh.Vertices[0].JointIndices[0];
+            ANIMATION_CHECK(rig->GetBoneCount() == 2 && rig->IsTopologicallyOrdered() &&
+                            skinnedJoint < rig->GetBoneCount() &&
+                            rig->GetBones()[skinnedJoint].ParentID == 0 &&
+                            AnimationTests::Near(bind[skinnedJoint][3].x, 11),
+                            "Helper above the root remains in topological canonical hierarchy");
+            ANIMATION_CHECK(AnimationTests::Near(globals[skinnedJoint][3].x, 10.5f), "Helper transform also affects animated samples");
+            ANIMATION_CHECK(AnimationTests::Near(bind[skinnedJoint] * rig->GetBones()[skinnedJoint].InverseBindMatrix, glm::mat4(1)),
+                            "Imported inverse bind uses the same rig basis");
             ANIMATION_CHECK(mesh.Vertices[0].Position.x == 0, "Skinned mesh node transform is not applied twice");
         }
         if (std::string(name) == "Signed") ANIMATION_CHECK(pose.Transforms[0].Scale == glm::vec3(1,-1,1), "Rotation-only animation preserves explicit signed bind scale");
@@ -48,35 +54,43 @@ bool RunAnimationImporterCorrectionTests() {
     ANIMATION_CHECK(mesh.Vertices[0].Normal == glm::vec3(0,0,1), "FBX source normals retained");
     ANIMATION_CHECK(std::abs(glm::dot(mesh.Vertices[0].Normal, glm::vec3(mesh.Vertices[0].Tangent))) < 1e-4f &&
                     std::abs(std::abs(mesh.Vertices[0].Tangent.w) - 1.0f) < 1e-4f, "FBX tangent orthogonal and handedness valid");
-    ANIMATION_CHECK(rig->GetBoneCount() >= 2 && rig->GetBones()[0].ParentID >= 0, "FBX helper ancestors retained without changing cluster indices");
+    const uint32_t fbxSkinnedJoint = mesh.Vertices[0].JointIndices[0];
+    ANIMATION_CHECK(rig->GetBoneCount() >= 2 && rig->IsTopologicallyOrdered() &&
+                    fbxSkinnedJoint < rig->GetBoneCount() &&
+                    rig->GetBones()[fbxSkinnedJoint].ParentID >= 0,
+                    "FBX helper ancestors retained in topological canonical order with remapped cluster weights");
     std::vector<glm::mat4> bind;
     rig->ComputeBindPoseGlobalTransforms(bind);
-    ANIMATION_CHECK(AnimationTests::Near(bind[0][3].x,5) && AnimationTests::Near(bind[0]*rig->GetBones()[0].InverseBindMatrix,glm::mat4(1)), "FBX helper/cluster inverse binds share one basis");
+    ANIMATION_CHECK(AnimationTests::Near(bind[fbxSkinnedJoint][3].x, 5) &&
+                    AnimationTests::Near(bind[fbxSkinnedJoint] * rig->GetBones()[fbxSkinnedJoint].InverseBindMatrix, glm::mat4(1)),
+                    "FBX helper/cluster inverse binds share one basis");
     ANIMATION_CHECK(clips.size() == 1, "FBX source animation retained");
     AnimationPose fbxPose; std::vector<glm::mat4> globals;
     ANIMATION_CHECK(clips[0]->SamplePose(0.5f,*rig,fbxPose,false) && fbxPose.ComputeGlobalMatrices(*rig,globals), "FBX keyed helper hierarchy evaluates");
-    ANIMATION_CHECK(AnimationTests::Near(globals[0][3].x,6), "FBX evaluated motion includes helper transform");
+    ANIMATION_CHECK(AnimationTests::Near(globals[fbxSkinnedJoint][3].x,6), "FBX evaluated motion includes helper transform");
     const auto lastFbxRig = rig; const auto lastFbxVertices = mesh.Vertices.size();
     ANIMATION_CHECK(!SkeletalMeshImporter::LoadFBX(fixtures / "missing.fbx", mesh, rig, clips, &error) && !error.empty(), "Missing FBX returns diagnostics");
     ANIMATION_CHECK(rig == lastFbxRig && mesh.Vertices.size() == lastFbxVertices, "Failed FBX import keeps last good resource");
     ANIMATION_CHECK(SkeletalMeshImporter::LoadFBX(fixtures / "ConvertedSkin.fbx", mesh, rig, clips, &error), "Reflected FBX source basis imports");
     rig->ComputeBindPoseGlobalTransforms(bind);
-    ANIMATION_CHECK(AnimationTests::Near(bind[0]*rig->GetBones()[0].InverseBindMatrix,glm::mat4(1)), "FBX canonical mesh basis compensates inverse binds");
+    const uint32_t convBone = mesh.Vertices[0].JointIndices[0];
+    ANIMATION_CHECK(AnimationTests::Near(bind[convBone] * rig->GetBones()[convBone].InverseBindMatrix, glm::mat4(1)), "FBX canonical mesh basis compensates inverse binds");
     ANIMATION_CHECK(AnimationTests::Near(mesh.Vertices[0].Position.z,-1) && mesh.Vertices[0].Normal.z == -1 && mesh.Vertices[1].Position == glm::vec3(1,1,0), "Reflected FBX converts positions, normals and winding together");
 
     // A2: Test stepped track preservation and exact hold boundary evaluation
     ANIMATION_CHECK(SkeletalMeshImporter::LoadFBX(fixtures / "SteppedSkin.fbx", mesh, rig, clips, &error), "Stepped FBX imports");
     ANIMATION_CHECK(clips.size() == 1, "Stepped FBX clip validated");
-    const auto* steppedChannel = clips[0]->FindChannel(rig->GetBones()[0].Name);
+    const uint32_t stepBone = mesh.Vertices[0].JointIndices[0];
+    const auto* steppedChannel = clips[0]->FindChannel(rig->GetBones()[stepBone].Name);
     ANIMATION_CHECK(steppedChannel != nullptr, "Stepped channel exists");
     ANIMATION_CHECK(steppedChannel->PositionsInterpolation == AnimationInterpolation::Step, "Stepped channel marked as Step interpolation");
     AnimationPose stepPose;
-    ANIMATION_CHECK(clips[0]->SamplePose(0.0f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[0].Translation.x, 2.0f), "Hold start exact value");
-    ANIMATION_CHECK(clips[0]->SamplePose(0.25f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[0].Translation.x, 2.0f), "Hold interior off-grid before step");
-    ANIMATION_CHECK(clips[0]->SamplePose(0.4999f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[0].Translation.x, 2.0f), "Hold just before boundary");
-    ANIMATION_CHECK(clips[0]->SamplePose(0.5000f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[0].Translation.x, 5.0f), "Hold exact boundary switch");
-    ANIMATION_CHECK(clips[0]->SamplePose(0.75f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[0].Translation.x, 5.0f), "Hold interior off-grid after step");
-    ANIMATION_CHECK(clips[0]->SamplePose(1.0f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[0].Translation.x, 8.0f), "Hold clip end value");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.0f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[stepBone].Translation.x, 2.0f), "Hold start exact value");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.25f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[stepBone].Translation.x, 2.0f), "Hold interior off-grid before step");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.4999f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[stepBone].Translation.x, 2.0f), "Hold just before boundary");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.5000f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[stepBone].Translation.x, 5.0f), "Hold exact boundary switch");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.75f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[stepBone].Translation.x, 5.0f), "Hold interior off-grid after step");
+    ANIMATION_CHECK(clips[0]->SamplePose(1.0f, *rig, stepPose, false) && AnimationTests::Near(stepPose.Transforms[stepBone].Translation.x, 8.0f), "Hold clip end value");
 
     // R4-R6: Close steps, CONSTANT_NEXT holds, and final key linear interpolation regressions
     for (const auto& [fixtureName, queryTime] : {
@@ -97,12 +111,14 @@ bool RunAnimationImporterCorrectionTests() {
         ANIMATION_CHECK(sc && sc->anim_stacks.count > 0, (fixtureName + " scene loaded by ufbx").c_str());
         auto* boneNode = ufbx_find_node(sc.get(), "Bone");
         ANIMATION_CHECK(boneNode != nullptr, (fixtureName + " has Bone node").c_str());
+        const int boneIdx = stepRig->FindBoneIndex("Bone");
+        ANIMATION_CHECK(boneIdx >= 0, (fixtureName + " rig contains Bone").c_str());
         const auto expected = ufbx_evaluate_transform(sc->anim_stacks[0]->anim, boneNode,
                                                      sc->anim_stacks[0]->time_begin + queryTime);
         AnimationPose pose;
         ANIMATION_CHECK(stepClips[0]->SamplePose(static_cast<float>(queryTime), *stepRig, pose, false),
                         (fixtureName + " sampled at query time").c_str());
-        float diffX = std::abs(static_cast<float>(expected.translation.x) - pose.Transforms[0].Translation.x);
+        float diffX = std::abs(static_cast<float>(expected.translation.x) - pose.Transforms[boneIdx].Translation.x);
         ANIMATION_CHECK(diffX < 0.0011f, (fixtureName + " hold value matches source at query time").c_str());
     }
 
@@ -114,7 +130,10 @@ bool RunAnimationImporterCorrectionTests() {
     ANIMATION_CHECK(nextSource, "Constant-next reference evaluator loads");
     auto* nextBone = ufbx_find_node(nextSource.get(),"Bone");
     ANIMATION_CHECK(nextBone, "Constant-next reference bone exists");
-    ANIMATION_CHECK(clips[0]->GetChannels()[0].PositionsInterpolation == AnimationInterpolation::StepNext, "Importer retains next-value interpolation explicitly");
+    const int nextBoneIdx = rig->FindBoneIndex("Bone");
+    ANIMATION_CHECK(nextBoneIdx >= 0 && clips[0]->FindChannel(nextBoneIdx) &&
+                    clips[0]->FindChannel(nextBoneIdx)->PositionsInterpolation == AnimationInterpolation::StepNext,
+                    "Importer retains next-value interpolation explicitly");
     AnimationClipDefinition nextDefinition; nextDefinition.Id = "step-next"; nextDefinition.Name = "StepNext";
     nextDefinition.Duration = clips[0]->GetDuration(); nextDefinition.Channels = clips[0]->GetChannels();
     AssetDocument nextDocument, parsedNext; AnimationClipDefinition loadedNext;
@@ -127,8 +146,8 @@ bool RunAnimationImporterCorrectionTests() {
         const auto expected = ufbx_evaluate_transform(nextSource->anim_stacks[0]->anim,nextBone,time);
         AnimationPose before,after;
         ANIMATION_CHECK(clips[0]->SamplePose(float(time),*rig,before,false) && reopenedNext.SamplePose(float(time),*rig,after,false), "Next-value boundary samples before and after reopen");
-        ANIMATION_CHECK(AnimationTests::Near(before.Transforms[0].Translation.x,float(expected.translation.x)) &&
-            AnimationTests::Near(after.Transforms[0].Translation.x,float(expected.translation.x)), "Exact and open-interval source semantics preserved");
+        ANIMATION_CHECK(AnimationTests::Near(before.Transforms[nextBoneIdx].Translation.x,float(expected.translation.x)) &&
+            AnimationTests::Near(after.Transforms[nextBoneIdx].Translation.x,float(expected.translation.x)), "Exact and open-interval source semantics preserved");
     }
     AnimationChannel typedNext; typedNext.BoneName = "Bone";
     typedNext.RotationsInterpolation = typedNext.ScalesInterpolation = AnimationInterpolation::StepNext;
@@ -144,14 +163,15 @@ bool RunAnimationImporterCorrectionTests() {
     // A2: Fast rotation that naive 30 Hz grid would undersample/miss
     ANIMATION_CHECK(SkeletalMeshImporter::LoadFBX(fixtures / "FastRotationSkin.fbx", mesh, rig, clips, &error), "Fast rotation FBX imports");
     ANIMATION_CHECK(clips.size() == 1 && AnimationTests::Near(clips[0]->GetDuration(), 0.1f), "Fast rotation duration 0.1s");
+    const uint32_t rotBoneIdx = mesh.Vertices[0].JointIndices[0];
     AnimationPose rotPose;
     ANIMATION_CHECK(clips[0]->SamplePose(0.05f, *rig, rotPose, false), "Fast rotation samples at peak");
     glm::quat expectedPeak = glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1));
-    float distToPeak = FbxCurveBaker::QuaternionAngularDistance(rotPose.Transforms[0].Rotation, expectedPeak);
+    float distToPeak = FbxCurveBaker::QuaternionAngularDistance(rotPose.Transforms[rotBoneIdx].Rotation, expectedPeak);
     ANIMATION_CHECK(distToPeak < 1e-3f, "Fast rotation peak 90 deg captured accurately");
     ANIMATION_CHECK(clips[0]->SamplePose(0.025f, *rig, rotPose, false), "Off-grid interior sample at 0.025s");
     glm::quat expected45 = glm::angleAxis(glm::radians(45.0f), glm::vec3(0, 0, 1));
-    ANIMATION_CHECK(FbxCurveBaker::QuaternionAngularDistance(rotPose.Transforms[0].Rotation, expected45) < 1e-3f, "Off-grid 0.025s rotation within tolerance");
+    ANIMATION_CHECK(FbxCurveBaker::QuaternionAngularDistance(rotPose.Transforms[rotBoneIdx].Rotation, expected45) < 1e-3f, "Off-grid 0.025s rotation within tolerance");
 
     // R3: 0-to-2160 deg rotation over 1/30s (AliasedSpin.fbx)
     {
@@ -168,6 +188,8 @@ bool RunAnimationImporterCorrectionTests() {
         ANIMATION_CHECK(sc && sc->anim_stacks.count > 0, "AliasedSpin.fbx loaded by ufbx");
         auto* boneNode = ufbx_find_node(sc.get(), "Bone");
         ANIMATION_CHECK(boneNode != nullptr, "AliasedSpin.fbx has Bone node");
+        const int spinBoneIdx = spinRig->FindBoneIndex("Bone");
+        ANIMATION_CHECK(spinBoneIdx >= 0, "AliasedSpin rig has Bone");
         double queryTime = 1.0 / 360.0;
         const auto expected = ufbx_evaluate_transform(sc->anim_stacks[0]->anim, boneNode,
                                                      sc->anim_stacks[0]->time_begin + queryTime);
@@ -178,24 +200,26 @@ bool RunAnimationImporterCorrectionTests() {
                       static_cast<float>(expected.rotation.x),
                       static_cast<float>(expected.rotation.y),
                       static_cast<float>(expected.rotation.z));
-        float dist = FbxCurveBaker::QuaternionAngularDistance(ref, pose.Transforms[0].Rotation);
+        float dist = FbxCurveBaker::QuaternionAngularDistance(ref, pose.Transforms[spinBoneIdx].Rotation);
         ANIMATION_CHECK(dist <= 0.0011f, "AliasedSpin off-probe angular error within declared 0.001 rad tolerance");
     }
 
     // A2: Signed scale and reflection preservation
     ANIMATION_CHECK(SkeletalMeshImporter::LoadFBX(fixtures / "SignedScaleSkin.fbx", mesh, rig, clips, &error), "Signed scale FBX imports");
+    const uint32_t scaleBoneIdx = mesh.Vertices[0].JointIndices[0];
     AnimationPose scalePose;
     ANIMATION_CHECK(clips[0]->SamplePose(1.0f, *rig, scalePose, false), "Sample signed scale at clip end");
-    ANIMATION_CHECK(AnimationTests::Near(scalePose.Transforms[0].Scale.x, -2.0f), "Preserves negative signed scale (-2.0)");
-    ANIMATION_CHECK(clips[0]->SamplePose(0.5f, *rig, scalePose, false) && AnimationTests::Near(scalePose.Transforms[0].Scale.x, -1.5f), "Interior scale sample evaluates");
+    ANIMATION_CHECK(AnimationTests::Near(scalePose.Transforms[scaleBoneIdx].Scale.x, -2.0f), "Preserves negative signed scale (-2.0)");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.5f, *rig, scalePose, false) && AnimationTests::Near(scalePose.Transforms[scaleBoneIdx].Scale.x, -1.5f), "Interior scale sample evaluates");
 
     // A2: Non-zero take start time handling
     ANIMATION_CHECK(SkeletalMeshImporter::LoadFBX(fixtures / "NonZeroTakeStartSkin.fbx", mesh, rig, clips, &error), "Non-zero take start FBX imports");
     ANIMATION_CHECK(AnimationTests::Near(clips[0]->GetDuration(), 1.0f), "Clip duration relative to take bounds");
+    const uint32_t takeBoneIdx = mesh.Vertices[0].JointIndices[0];
     AnimationPose takePose;
-    ANIMATION_CHECK(clips[0]->SamplePose(0.0f, *rig, takePose, false) && AnimationTests::Near(takePose.Transforms[0].Translation.x, 10.0f), "Start local time maps to take start");
-    ANIMATION_CHECK(clips[0]->SamplePose(1.0f, *rig, takePose, false) && AnimationTests::Near(takePose.Transforms[0].Translation.x, 20.0f), "End local time maps to take stop");
-    ANIMATION_CHECK(clips[0]->SamplePose(0.4f, *rig, takePose, false) && AnimationTests::Near(takePose.Transforms[0].Translation.x, 14.0f), "Interior local time maps correctly to source take");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.0f, *rig, takePose, false) && AnimationTests::Near(takePose.Transforms[takeBoneIdx].Translation.x, 10.0f), "Start local time maps to take start");
+    ANIMATION_CHECK(clips[0]->SamplePose(1.0f, *rig, takePose, false) && AnimationTests::Near(takePose.Transforms[takeBoneIdx].Translation.x, 20.0f), "End local time maps to take stop");
+    ANIMATION_CHECK(clips[0]->SamplePose(0.4f, *rig, takePose, false) && AnimationTests::Near(takePose.Transforms[takeBoneIdx].Translation.x, 14.0f), "Interior local time maps correctly to source take");
 
     // A2: Mixed interpolation rejection and last-good preservation
     const auto lastGoodRig = rig;
@@ -273,6 +297,8 @@ bool RunAnimationImporterCorrectionTests() {
         ANIMATION_CHECK(sc && sc->anim_stacks.count > 0, "NonlinearSkin loaded by ufbx");
         auto* boneNode = ufbx_find_node(sc.get(), "Bone");
         ANIMATION_CHECK(boneNode != nullptr, "NonlinearSkin has Bone node");
+        const int nlBoneIdx = nlRig->FindBoneIndex("Bone");
+        ANIMATION_CHECK(nlBoneIdx >= 0, "NonlinearSkin rig has Bone");
 
         // Verify adaptive baking matches continuous ufbx evaluation at off-grid query points
         for (double queryTime : { 0.125, 0.25, 0.375, 0.625, 0.75, 0.875 }) {
@@ -281,12 +307,22 @@ bool RunAnimationImporterCorrectionTests() {
             AnimationPose pose;
             ANIMATION_CHECK(nlClips[0]->SamplePose(static_cast<float>(queryTime), *nlRig, pose, false),
                             "NonlinearSkin sampled at off-grid query time");
-            float diffX = std::abs(static_cast<float>(expected.translation.x) - pose.Transforms[0].Translation.x);
+            float diffX = std::abs(static_cast<float>(expected.translation.x) - pose.Transforms[nlBoneIdx].Translation.x);
             ANIMATION_CHECK(diffX < 0.0011f, "Nonlinear adaptive bake matches continuous ufbx evaluation within tolerance");
         }
 
         // Test that MaxRecursionDepth = 0 on this nonlinear curve fails with precision limit error
-        std::vector<const ufbx_node*> nlNodes = { boneNode };
+        std::vector<const ufbx_node*> nlNodes;
+        for (const auto& bone : nlRig->GetBones()) {
+            const ufbx_node* found = nullptr;
+            for (auto n : sc->nodes) {
+                std::string nName(n->name.data, n->name.length);
+                if (nName.empty()) nName = "FBX_Node_" + std::to_string(n->element_id);
+                if (nName == bone.Name) { found = n; break; }
+            }
+            if (found) nlNodes.push_back(found);
+        }
+        ANIMATION_CHECK(nlNodes.size() == nlRig->GetBoneCount(), "NonlinearSkin nodes mapped to rig");
         FbxBakeTolerances tightTols;
         tightTols.TranslationTolerance = 0.01f; // Macroscopic tolerance (1 cm)
         tightTols.MaxRecursionDepth = 0;        // Refinement forbidden

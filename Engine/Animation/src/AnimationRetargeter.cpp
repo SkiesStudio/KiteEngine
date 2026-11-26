@@ -545,8 +545,9 @@ namespace {
             }
         }
 
-        // Preserve sync markers & gameplay events (remapping declared joint references or failing if unmapped)
+        // Preserve sync markers, float curves, & gameplay events (remapping declared joint references or failing if unmapped)
         baked.SyncMarkers = sourceClip.SyncMarkers;
+        baked.Curves = sourceClip.Curves;
         baked.Events.reserve(sourceClip.Events.size());
         for (const auto& ev : sourceClip.Events) {
             AnimationEventDefinition outEv = ev;

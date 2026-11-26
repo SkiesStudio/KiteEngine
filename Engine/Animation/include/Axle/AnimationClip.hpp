@@ -58,6 +58,27 @@ namespace Axle {
         glm::vec4 InTangent{0}, OutTangent{0}; // xyz vectors, xyzw quaternion derivatives
     };
 
+    struct ChannelKeyCursor {
+        uint32_t PosKey = 0;
+        uint32_t RotKey = 0;
+        uint32_t ScaleKey = 0;
+    };
+
+    struct CurveKeyCursor {
+        uint32_t Key = 0;
+    };
+
+    struct AnimationFloatCurve {
+        AnimationId Id;
+        std::string Name;
+        AnimationInterpolation Interpolation = AnimationInterpolation::Linear;
+        std::vector<Keyframe<float>> Keys;
+
+        float Evaluate(float time) const;
+        float Evaluate(float time, CurveKeyCursor& cursor) const;
+        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+    };
+
     struct AnimationChannel {
         std::string BoneName;
         int BoneIndex = -1; // Cached index in Skeleton
@@ -72,9 +93,13 @@ namespace Axle {
         glm::vec3 InterpolatePosition(float time) const;
         glm::quat InterpolateRotation(float time) const;
         glm::vec3 InterpolateScale(float time) const;
+        glm::vec3 InterpolatePosition(float time, uint32_t& cursor) const;
+        glm::quat InterpolateRotation(float time, uint32_t& cursor) const;
+        glm::vec3 InterpolateScale(float time, uint32_t& cursor) const;
         glm::mat4 EvaluateTransform(float time) const;
         BoneTransform EvaluateBoneTransform(float time) const;
         BoneTransform EvaluateBoneTransform(float time, const BoneTransform& bind) const;
+        BoneTransform EvaluateBoneTransform(float time, const BoneTransform& bind, ChannelKeyCursor& cursor) const;
     };
 
     class AnimationClip {
@@ -108,6 +133,10 @@ namespace Axle {
 
         const RootMotionConfig& GetRootMotion() const { return m_RootMotion; }
         void SetRootMotion(RootMotionConfig config) { m_RootMotion = std::move(config); }
+
+        const std::vector<AnimationFloatCurve>& GetCurves() const { return m_Curves; }
+        void SetCurves(std::vector<AnimationFloatCurve> curves) { m_Curves = std::move(curves); }
+        const AnimationFloatCurve* FindCurve(const std::string& name) const;
 
         bool Validate(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr) const;
         bool RebuildDerivedData(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr);
@@ -144,6 +173,7 @@ namespace Axle {
         std::vector<AnimationEventDefinition> m_Events;
         std::vector<SyncMarkerDefinition> m_SyncMarkers;
         RootMotionConfig m_RootMotion;
+        std::vector<AnimationFloatCurve> m_Curves;
         std::unordered_map<std::string, size_t> m_BoneChannelMap;
     };
 

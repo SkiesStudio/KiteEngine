@@ -612,6 +612,31 @@ static bool TestRelocationPolicy() {
     return true;
 }
 
+static bool TestFloatCurveCommandsAndUndoRedo() {
+    using namespace Axle;
+    AnimationEditorDocument doc;
+    doc.NewClip("CurveDoc");
+    doc.SetClipProperties("CurveDoc", 2.0f, 30.0f, "rig.axleasset");
+
+    AnimationFloatCurve ik;
+    ik.Id = "c-ik";
+    ik.Name = "LeftFootIK";
+    ik.Keys = { { 0.0f, 0.0f }, { 1.0f, 1.0f } };
+    ANIMATION_CHECK(doc.AddCurve(ik) && doc.GetDefinition().Curves.size() == 1, "AddCurve succeeds");
+    ANIMATION_CHECK(!doc.AddCurve(ik), "Duplicate curve name/id rejected");
+
+    ik.Keys.push_back({ 2.0f, 0.25f });
+    ANIMATION_CHECK(doc.UpdateCurve(ik) && doc.GetDefinition().Curves[0].Keys.size() == 3, "UpdateCurve succeeds");
+
+    ANIMATION_CHECK(doc.Undo() && doc.GetDefinition().Curves[0].Keys.size() == 2, "Undo UpdateCurve restores keys");
+    ANIMATION_CHECK(doc.Undo() && doc.GetDefinition().Curves.empty(), "Undo AddCurve empties curves");
+    ANIMATION_CHECK(doc.Redo() && doc.Redo() && doc.GetDefinition().Curves[0].Keys.size() == 3, "Redo restores curves");
+
+    ANIMATION_CHECK(doc.RemoveCurve("c-ik") && doc.GetDefinition().Curves.empty(), "RemoveCurve removes curve");
+    ANIMATION_CHECK(doc.Undo() && doc.GetDefinition().Curves.size() == 1, "Undo RemoveCurve restores curve");
+    return true;
+}
+
 bool RunAnimationDocumentUnitTests() {
     std::cout << "--- Running Animation Document Unit Tests (G1) ---\n";
     ANIMATION_CHECK(TestDocumentRoundTripAndAuthoredPreservation(), "TestDocumentRoundTripAndAuthoredPreservation");
@@ -623,6 +648,7 @@ bool RunAnimationDocumentUnitTests() {
     ANIMATION_CHECK(TestSelectionSurvivesReorderAndRepairsDelete(), "TestSelectionSurvivesReorderAndRepairsDelete");
     ANIMATION_CHECK(TestMalformedMissingWrongKindInputs(), "TestMalformedMissingWrongKindInputs");
     ANIMATION_CHECK(TestRelocationPolicy(), "TestRelocationPolicy");
+    ANIMATION_CHECK(TestFloatCurveCommandsAndUndoRedo(), "TestFloatCurveCommandsAndUndoRedo");
     std::cout << "--- Animation Document Unit Tests PASS ---\n";
     return true;
 }

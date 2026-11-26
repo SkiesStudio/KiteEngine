@@ -196,6 +196,7 @@ namespace Axle {
         std::vector<AnimationEventDefinition> Events;
         std::vector<SyncMarkerDefinition> SyncMarkers;
         RootMotionConfig RootMotion;
+        std::vector<AnimationFloatCurve> Curves;
         std::optional<AnimationRetargetProvenance> RetargetProvenance;
 
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;

@@ -147,7 +147,7 @@ namespace Axle {
     /// Immutable compiled controller table shared across Scene actors, Preview and Runtime.
     class CompiledControllerProgram {
     public:
-        static constexpr size_t MaxSupportedJoints = 128;
+        static constexpr size_t MaxSupportedJoints = Skeleton::MaxSupportedJoints;
 
         AnimationId Id;
         std::string Name;

@@ -88,6 +88,9 @@ namespace Axle {
         bool RemoveEvent(const AnimationId& eventId);
         bool ReorderEvents(size_t fromIndex, size_t toIndex);
         bool UpdateEvent(const AnimationEventDefinition& event);
+        bool AddCurve(const AnimationFloatCurve& curve);
+        bool RemoveCurve(const std::string& idOrName);
+        bool UpdateCurve(const AnimationFloatCurve& curve);
 
     private:
         static AnimationClipDefinition CreateNeutralClip(const std::string& name);

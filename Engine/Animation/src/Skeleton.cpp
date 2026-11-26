@@ -1,5 +1,6 @@
 #include <Axle/Skeleton.hpp>
 #include <Axle/AnimationPose.hpp>
+#include <functional>
 #include <queue>
 #include <unordered_set>
 #include <cmath>
@@ -91,6 +92,99 @@ namespace Axle {
     bool Skeleton::IsValid() const {
         std::vector<size_t> order;
         return BuildEvaluationOrder(order);
+    }
+
+    bool Skeleton::IsTopologicallyOrdered() const {
+        if (m_Bones.empty()) return false;
+        for (size_t i = 0; i < m_Bones.size(); ++i) {
+            if (m_Bones[i].ParentID >= static_cast<int>(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool Skeleton::SortBonesTopologically(std::vector<Bone>& bones, std::vector<int>* outOldToNew) {
+        const size_t n = bones.size();
+        if (n == 0) {
+            if (outOldToNew) outOldToNew->clear();
+            return false;
+        }
+        bool alreadyOrdered = true;
+        std::vector<std::vector<size_t>> children(n);
+        std::vector<unsigned> inDegree(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            const int parent = bones[i].ParentID;
+            if (parent < -1 || parent >= static_cast<int>(n) || parent == static_cast<int>(i)) {
+                return false;
+            }
+            if (parent >= static_cast<int>(i)) {
+                alreadyOrdered = false;
+            }
+            if (parent >= 0) {
+                children[static_cast<size_t>(parent)].push_back(i);
+                inDegree[i] = 1;
+            }
+        }
+
+        if (alreadyOrdered) {
+            if (outOldToNew) {
+                outOldToNew->resize(n);
+                for (size_t i = 0; i < n; ++i) (*outOldToNew)[i] = static_cast<int>(i);
+            }
+            for (size_t i = 0; i < n; ++i) {
+                bones[i].ID = static_cast<int>(i);
+                bones[i].Children.clear();
+            }
+            for (size_t i = 0; i < n; ++i) {
+                if (bones[i].ParentID >= 0) {
+                    bones[static_cast<size_t>(bones[i].ParentID)].Children.push_back(static_cast<int>(i));
+                }
+            }
+            return true;
+        }
+
+        std::priority_queue<size_t, std::vector<size_t>, std::greater<size_t>> ready;
+        for (size_t i = 0; i < n; ++i) {
+            if (inDegree[i] == 0) ready.push(i);
+        }
+
+        std::vector<size_t> order;
+        order.reserve(n);
+        while (!ready.empty()) {
+            const size_t idx = ready.top();
+            ready.pop();
+            order.push_back(idx);
+            for (size_t child : children[idx]) {
+                if (--inDegree[child] == 0) {
+                    ready.push(child);
+                }
+            }
+        }
+        if (order.size() != n) return false;
+
+        std::vector<int> oldToNew(n, -1);
+        for (size_t newIdx = 0; newIdx < n; ++newIdx) {
+            oldToNew[order[newIdx]] = static_cast<int>(newIdx);
+        }
+
+        std::vector<Bone> sorted(n);
+        for (size_t newIdx = 0; newIdx < n; ++newIdx) {
+            sorted[newIdx] = std::move(bones[order[newIdx]]);
+            sorted[newIdx].ID = static_cast<int>(newIdx);
+            const int oldParent = sorted[newIdx].ParentID;
+            sorted[newIdx].ParentID = (oldParent >= 0) ? oldToNew[static_cast<size_t>(oldParent)] : -1;
+            sorted[newIdx].Children.clear();
+        }
+        for (size_t newIdx = 0; newIdx < n; ++newIdx) {
+            const int parent = sorted[newIdx].ParentID;
+            if (parent >= 0) {
+                sorted[static_cast<size_t>(parent)].Children.push_back(static_cast<int>(newIdx));
+            }
+        }
+        bones = std::move(sorted);
+        if (outOldToNew) *outOldToNew = std::move(oldToNew);
+        return true;
     }
 
     bool Skeleton::RebuildDerivedData(std::vector<std::string>* errors) {

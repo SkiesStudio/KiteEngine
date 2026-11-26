@@ -245,6 +245,52 @@ namespace Axle {
         return true;
     }
 
+    bool AnimationPose::ComputeLinearGlobalMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
+                                                    std::vector<glm::mat4>& outGlobalMatrices) const {
+        const size_t totalCount = skeleton.GetBoneCount();
+        if (Transforms.size() != totalCount || totalCount == 0 || (m_SkeletonBinding && m_SkeletonBinding != &skeleton)) {
+            outGlobalMatrices.clear();
+            return false;
+        }
+        const size_t evalCount = (activeBoneCount == 0 || activeBoneCount > totalCount)
+            ? totalCount
+            : static_cast<size_t>(activeBoneCount);
+
+        if (!skeleton.IsTopologicallyOrdered()) {
+            std::vector<size_t> order;
+            if (!skeleton.BuildEvaluationOrder(order)) {
+                outGlobalMatrices.clear();
+                return false;
+            }
+            return ComputeGlobalMatricesWithOrder(skeleton, order, outGlobalMatrices);
+        }
+
+        if (outGlobalMatrices.size() != totalCount) {
+            outGlobalMatrices.resize(totalCount);
+        }
+        const auto& bones = skeleton.GetBones();
+        for (size_t i = 0; i < evalCount; ++i) {
+            if (!Transforms[i].IsValid()) {
+                outGlobalMatrices.clear();
+                return false;
+            }
+            const glm::mat4 localMat = Transforms[i].ToMatrix();
+            const int parentID = bones[i].ParentID;
+            if (parentID >= 0 && parentID < static_cast<int>(i)) {
+                outGlobalMatrices[i] = outGlobalMatrices[parentID] * localMat;
+            } else {
+                outGlobalMatrices[i] = localMat;
+            }
+        }
+        for (size_t i = evalCount; i < totalCount; ++i) {
+            const int parentID = bones[i].ParentID;
+            outGlobalMatrices[i] = (parentID >= 0 && parentID < static_cast<int>(i))
+                ? outGlobalMatrices[parentID] * bones[i].LocalTransform
+                : bones[i].LocalTransform;
+        }
+        return true;
+    }
+
     bool AnimationPose::ComputeSkinningMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outSkinningMatrices) const {
         std::vector<size_t> order;
         if (!skeleton.BuildEvaluationOrder(order)) {
@@ -270,6 +316,69 @@ namespace Axle {
         for (size_t i = 0; i < count; ++i) {
             outSkinningMatrices[i] = scratchGlobals[i] * skeleton.GetBones()[i].InverseBindMatrix;
         }
+        return true;
+    }
+
+    bool AnimationPose::ComputePackedSkinningMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
+                                                      std::vector<glm::mat4>& scratchGlobals,
+                                                      std::vector<PackedBoneMatrix3x4>& outPacked) const {
+        if (!ComputeLinearGlobalMatrices(skeleton, activeBoneCount, scratchGlobals)) {
+            outPacked.clear();
+            return false;
+        }
+        const size_t totalCount = skeleton.GetBoneCount();
+        const size_t packCount = (activeBoneCount == 0 || activeBoneCount > totalCount)
+            ? totalCount
+            : static_cast<size_t>(activeBoneCount);
+        if (outPacked.size() != packCount) {
+            outPacked.resize(packCount);
+        }
+        const auto& bones = skeleton.GetBones();
+        for (size_t i = 0; i < packCount; ++i) {
+            const glm::mat4 m = scratchGlobals[i] * bones[i].InverseBindMatrix;
+            outPacked[i].Row0 = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
+            outPacked[i].Row1 = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
+            outPacked[i].Row2 = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+        }
+        return true;
+    }
+
+    bool AnimationPose::ComputeDeformedBounds(const Skeleton& skeleton,
+                                              std::span<const JointLocalBounds> jointBounds,
+                                              std::span<const glm::mat4> globalMatrices,
+                                              glm::vec3& outMin,
+                                              glm::vec3& outMax) {
+        const size_t count = std::min({ skeleton.GetBoneCount(), jointBounds.size(), globalMatrices.size() });
+        bool hasBounds = false;
+        glm::vec3 bMin(0.0f);
+        glm::vec3 bMax(0.0f);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& jb = jointBounds[i];
+            if (!jb.Valid) continue;
+            const glm::mat4& m = globalMatrices[i];
+            const glm::vec3 center = 0.5f * (jb.Min + jb.Max);
+            const glm::vec3 extent = 0.5f * (jb.Max - jb.Min);
+            const glm::vec3 worldCenter = glm::vec3(m * glm::vec4(center, 1.0f));
+            const glm::vec3 col0 = glm::abs(glm::vec3(m[0]));
+            const glm::vec3 col1 = glm::abs(glm::vec3(m[1]));
+            const glm::vec3 col2 = glm::abs(glm::vec3(m[2]));
+            const glm::vec3 worldExtent = col0 * extent.x + col1 * extent.y + col2 * extent.z;
+            const glm::vec3 jMin = worldCenter - worldExtent;
+            const glm::vec3 jMax = worldCenter + worldExtent;
+            if (!hasBounds) {
+                bMin = jMin;
+                bMax = jMax;
+                hasBounds = true;
+            } else {
+                bMin = glm::min(bMin, jMin);
+                bMax = glm::max(bMax, jMax);
+            }
+        }
+        if (!hasBounds) {
+            return false;
+        }
+        outMin = bMin;
+        outMax = bMax;
         return true;
     }
 

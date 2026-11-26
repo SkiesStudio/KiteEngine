@@ -1530,6 +1530,262 @@ namespace {
         return true;
     }
 
+    bool TestJoint1024LimitTopologicalAndPoseMatrices() {
+        using namespace Axle;
+
+        auto makeChainDef = [](size_t jointCount) {
+            SkeletonDefinition def;
+            def.Id = "chain-" + std::to_string(jointCount);
+            def.Name = def.Id;
+            def.Bones.resize(jointCount);
+            for (size_t i = 0; i < jointCount; ++i) {
+                Bone b;
+                b.ID = static_cast<int>(i);
+                b.Name = "B_" + std::to_string(i);
+                b.ParentID = i == 0 ? -1 : static_cast<int>(i - 1);
+                b.HasExplicitBindTRS = true;
+                b.BindTranslation = glm::vec3(0.1f, 0.0f, 0.0f);
+                b.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                b.BindScale = glm::vec3(1.0f);
+                b.LocalTransform = glm::translate(glm::mat4(1.0f), b.BindTranslation);
+                b.InverseBindMatrix = glm::translate(glm::mat4(1.0f), -glm::vec3(0.1f * static_cast<float>(i + 1), 0.0f, 0.0f));
+                def.Bones[i] = std::move(b);
+            }
+            def.CompatibilitySignature = SkeletonDefinition::ComputeSignature(def.Bones);
+            return def;
+        };
+
+        std::string diag;
+        // 256-joint and 1024-joint skeletons build, validate & compile
+        for (size_t n : { size_t(256), size_t(1024) }) {
+            auto def = makeChainDef(n);
+            auto skel = BuildAnimationSkeleton(def, &diag);
+            ANIMATION_CHECK(skel && skel->GetBoneCount() == n && skel->IsTopologicallyOrdered(),
+                            "Skeleton <= 1024 joints builds and is topologically ordered");
+
+            AnimationPose pose;
+            ANIMATION_CHECK(pose.InitFromSkeletonBindPose(*skel), "Bind pose init on <= 1024 joints");
+            pose.Transforms[0].Translation += glm::vec3(0.0f, 2.0f, 0.0f);
+
+            std::vector<glm::mat4> linearGlobals, refGlobals, refSkin;
+            std::vector<PackedBoneMatrix3x4> packedSkin;
+            ANIMATION_CHECK(pose.ComputeLinearGlobalMatrices(*skel, static_cast<uint32_t>(n), linearGlobals),
+                            "ComputeLinearGlobalMatrices succeeds");
+            ANIMATION_CHECK(pose.ComputeGlobalMatrices(*skel, refGlobals) &&
+                            pose.ComputeSkinningMatrices(*skel, refSkin) &&
+                            pose.ComputePackedSkinningMatrices(*skel, static_cast<uint32_t>(n), linearGlobals, packedSkin),
+                            "ComputePackedSkinningMatrices succeeds");
+            ANIMATION_CHECK(packedSkin.size() == n && sizeof(PackedBoneMatrix3x4) == 48,
+                            "PackedBoneMatrix3x4 is 48 bytes and matches bone count");
+            for (size_t i = 0; i < n; i += (n / 8)) {
+                const glm::mat4& m = refSkin[i];
+                ANIMATION_CHECK(AnimationTests::Near(packedSkin[i].Row0.x, m[0][0]) &&
+                                AnimationTests::Near(packedSkin[i].Row0.w, m[3][0]) &&
+                                AnimationTests::Near(packedSkin[i].Row1.w, m[3][1]) &&
+                                AnimationTests::Near(packedSkin[i].Row2.w, m[3][2]),
+                                "PackedBoneMatrix3x4 rows match mat4 columns");
+            }
+
+            if (n == 256) {
+                AnimatorControllerDefinition ctrl;
+                ctrl.Id = "ctrl-256"; ctrl.Name = "Ctrl256"; ctrl.EntryStateId = "s-idle";
+                ctrl.CompatibilitySignature = def.CompatibilitySignature;
+                ctrl.States = { { "s-idle", "Idle", AnimationNodeType::Clip, "c256", 1.0f, true } };
+                auto clip = std::make_shared<AnimationClip>("Idle256", 1.0f);
+                std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{ { "c256", clip } };
+                auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, skel, "", &diag, &clips);
+                ANIMATION_CHECK(sm != nullptr, "Compiled controller on 256-joint rig succeeds");
+            }
+        }
+
+        // 1025-joint rig must reject across Skeleton, SkeletalMeshData, and CompiledControllerProgram
+        {
+            auto overDef = makeChainDef(1025);
+            ANIMATION_CHECK(!BuildAnimationSkeleton(overDef, &diag) && !diag.empty(),
+                            "BuildAnimationSkeleton rejects 1025-joint rig");
+            auto overRig = std::make_shared<Skeleton>("Over1025");
+            for (const auto& b : overDef.Bones) overRig->AddBone(b);
+            ANIMATION_CHECK(overRig->RebuildDerivedData(), "Raw 1025-joint rig valid as raw graph but over runtime limit");
+
+            SkeletalMeshData badMesh;
+            badMesh.Name = "OverMesh"; badMesh.SkeletonRef = overRig;
+            badMesh.Vertices.resize(3);
+            badMesh.Vertices[1].Position.x = 1.0f; badMesh.Vertices[2].Position.y = 1.0f;
+            for (auto& v : badMesh.Vertices) v.JointWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+            badMesh.Indices = { 0u, 1u, 2u };
+            ANIMATION_CHECK(!SkeletalMesh::Create(badMesh, &diag) && !diag.empty(),
+                            "SkeletalMesh::Create rejects 1025-joint rig");
+
+            AnimatorControllerDefinition ctrl;
+            ctrl.Id = "ctrl-over"; ctrl.Name = "CtrlOver"; ctrl.EntryStateId = "s0";
+            ctrl.States = { { "s0", "Idle", AnimationNodeType::Clip, "c0", 1.0f, true } };
+            auto clip = std::make_shared<AnimationClip>("Idle", 1.0f);
+            std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{ { "c0", clip } };
+            ANIMATION_CHECK(!AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, overRig, "", &diag, &clips) && !diag.empty(),
+                            "CompiledControllerProgram rejects 1025-joint rig");
+        }
+
+        // Reverse child-before-parent chain sorts into parent-before-child + vertex remap + deformed AABB
+        {
+            Bone leaf; leaf.Name = "Leaf"; leaf.ParentID = 1; leaf.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 0));
+            Bone mid; mid.Name = "Mid"; mid.ParentID = 2; mid.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0, 2, 0));
+            Bone root; root.Name = "Root"; root.ParentID = -1; root.LocalTransform = glm::mat4(1.0f);
+            std::vector<Bone> bones = { leaf, mid, root }; // indices: 0=Leaf, 1=Mid, 2=Root
+            Skeleton rawUnsorted("Unsorted");
+            for (const auto& b : bones) rawUnsorted.AddBone(b);
+            ANIMATION_CHECK(rawUnsorted.RebuildDerivedData() && !rawUnsorted.IsTopologicallyOrdered(),
+                            "Child-before-parent rig detected as non-topological");
+
+            std::vector<int> oldToNew;
+            ANIMATION_CHECK(Skeleton::SortBonesTopologically(bones, &oldToNew) && oldToNew.size() == 3,
+                            "SortBonesTopologically succeeds");
+            ANIMATION_CHECK(bones[0].Name == "Root" && bones[1].Name == "Mid" && bones[2].Name == "Leaf",
+                            "Topological sort places Root -> Mid -> Leaf");
+            ANIMATION_CHECK(oldToNew[2] == 0 && oldToNew[1] == 1 && oldToNew[0] == 2,
+                            "oldToNew vertex remapping indices exact");
+
+            auto sortedSkel = std::make_shared<Skeleton>("Sorted");
+            for (const auto& b : bones) sortedSkel->AddBone(b);
+            ANIMATION_CHECK(sortedSkel->RebuildDerivedData() && sortedSkel->IsTopologicallyOrdered(),
+                            "Sorted skeleton IsTopologicallyOrdered == true");
+
+            AnimationPose p; p.InitFromSkeletonBindPose(*sortedSkel);
+            p.Transforms[0].Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+            std::vector<glm::mat4> globalsLin, globalsRef;
+            ANIMATION_CHECK(p.ComputeLinearGlobalMatrices(*sortedSkel, 3, globalsLin) &&
+                            p.ComputeGlobalMatrices(*sortedSkel, globalsRef) &&
+                            AnimationTests::Near(globalsLin[2], globalsRef[2]),
+                            "Linear FK matches reference topological FK under rotated parent");
+
+            std::vector<JointLocalBounds> jBounds(3);
+            jBounds[2] = { glm::vec3(-0.1f, -0.1f, -0.1f), glm::vec3(0.1f, 0.1f, 0.1f), true };
+            glm::vec3 dMin, dMax;
+            ANIMATION_CHECK(AnimationPose::ComputeDeformedBounds(*sortedSkel, jBounds, globalsLin, dMin, dMax),
+                            "ComputeDeformedBounds succeeds");
+            // Root rotated +90 deg Z: Mid=(0,2,0)->(-2,0,0), Leaf=(1,0,0)->(-2,1,0)
+            ANIMATION_CHECK(AnimationTests::Near(0.5f * (dMin + dMax), glm::vec3(-2.0f, 1.0f, 0.0f), 1e-3f),
+                            "Deformed AABB center tracks animated leaf global transform");
+        }
+        return true;
+    }
+
+    bool TestKeyCursorAndFloatCurveValidation() {
+        using namespace Axle;
+
+        // Cursor vs Stateless parity across all 4 interpolation modes + backward seeks + wraps
+        AnimationChannel ch;
+        ch.BoneName = "Root";
+        for (AnimationInterpolation mode : { AnimationInterpolation::Step,
+                                             AnimationInterpolation::StepNext,
+                                             AnimationInterpolation::Linear,
+                                             AnimationInterpolation::CubicSpline }) {
+            ch.PositionsInterpolation = mode;
+            ch.RotationsInterpolation = mode;
+            ch.ScalesInterpolation = mode;
+            ch.Positions = {
+                { 0.0f, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec4(0.0f), glm::vec4(1.0f, 0.5f, 0.0f, 0.0f) },
+                { 0.3f, glm::vec3(1.0f, 2.0f, 0.0f), glm::vec4(0.5f, 0.2f, 0.0f, 0.0f), glm::vec4(-0.5f, 1.0f, 0.0f, 0.0f) },
+                { 0.7f, glm::vec3(3.0f, 1.0f, 2.0f), glm::vec4(0.0f, 1.0f, 0.5f, 0.0f), glm::vec4(1.0f, 0.0f, 0.5f, 0.0f) },
+                { 1.0f, glm::vec3(4.0f, 0.0f, 1.0f), glm::vec4(0.0f), glm::vec4(0.0f) }
+            };
+            ch.Rotations = {
+                { 0.0f, glm::angleAxis(0.0f, glm::vec3(0,1,0)) },
+                { 0.4f, glm::angleAxis(0.8f, glm::vec3(0,1,0)) },
+                { 1.0f, glm::angleAxis(1.6f, glm::vec3(0,1,0)) }
+            };
+            ch.Scales = {
+                { 0.0f, glm::vec3(1.0f) },
+                { 0.5f, glm::vec3(1.5f) },
+                { 1.0f, glm::vec3(2.0f) }
+            };
+
+            AnimationFloatCurve curve;
+            curve.Id = "ik-weight";
+            curve.Name = "IKWeight";
+            curve.Interpolation = mode;
+            curve.Keys = {
+                { 0.0f, 0.0f, glm::vec4(0.0f), glm::vec4(1.0f, 0.0f, 0.0f, 0.0f) },
+                { 0.35f, 0.8f, glm::vec4(0.5f, 0.0f, 0.0f, 0.0f), glm::vec4(-0.2f, 0.0f, 0.0f, 0.0f) },
+                { 0.75f, 0.2f, glm::vec4(0.1f, 0.0f, 0.0f, 0.0f), glm::vec4(0.4f, 0.0f, 0.0f, 0.0f) },
+                { 1.0f, 1.0f }
+            };
+
+            ChannelKeyCursor chCursor;
+            CurveKeyCursor curCursor;
+            const BoneTransform bind;
+            const float sampleTimes[] = {
+                0.0f, 0.05f, 0.15f, 0.3f, 0.35f, 0.52f, 0.7f, 0.88f, 1.0f,
+                0.0f, 0.2f, 0.95f, 0.4f, 0.1f, 0.65f, 0.0f, 0.75f, 1.0f
+            };
+            for (float t : sampleTimes) {
+                const auto xfStateless = ch.EvaluateBoneTransform(t, bind);
+                const auto xfCursor = ch.EvaluateBoneTransform(t, bind, chCursor);
+                ANIMATION_CHECK(xfStateless.Translation == xfCursor.Translation &&
+                                xfStateless.Rotation == xfCursor.Rotation &&
+                                xfStateless.Scale == xfCursor.Scale,
+                                "ChannelKeyCursor bit-exact match with stateless EvaluateBoneTransform");
+                const float fStateless = curve.Evaluate(t);
+                const float fCursor = curve.Evaluate(t, curCursor);
+                ANIMATION_CHECK(fStateless == fCursor, "CurveKeyCursor bit-exact match with stateless Evaluate");
+            }
+        }
+
+        // AnimationFloatCurve DSL round-trip + negative validation + retarget propagation
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "curve-clip"; clipDef.Name = "CurveClip"; clipDef.Duration = 1.0f; clipDef.FrameRate = 30.0f;
+        AnimationChannel rootCh; rootCh.BoneName = "Root";
+        rootCh.Positions = { { 0.0f, glm::vec3(0.0f) }, { 1.0f, glm::vec3(1.0f, 0.0f, 0.0f) } };
+        clipDef.Channels = { rootCh };
+        AnimationFloatCurve ikL;
+        ikL.Id = "curve-ik-l"; ikL.Name = "FootIK_Left"; ikL.Interpolation = AnimationInterpolation::CubicSpline;
+        ikL.Keys = {
+            { 0.0f, 1.0f, glm::vec4(0.0f), glm::vec4(0.25f, 0.0f, 0.0f, 0.0f) },
+            { 1.0f, 0.0f, glm::vec4(-0.5f, 0.0f, 0.0f, 0.0f), glm::vec4(0.0f) }
+        };
+        clipDef.Curves = { ikL };
+
+        AssetDocument encoded, parsed;
+        AnimationClipDefinition decoded;
+        std::string err;
+        ANIMATION_CHECK(AnimationAssetCodec::EncodeAnimationClip(clipDef, encoded) &&
+                        AssetDSL::ParseSource(AssetDSL::SerializeDocument(encoded), parsed) &&
+                        AnimationAssetCodec::DecodeAnimationClip(parsed, decoded, &err),
+                        "AnimationFloatCurve round-trips through AssetDSL");
+        ANIMATION_CHECK(decoded == clipDef && AnimationTests::Near(decoded.Curves[0].Evaluate(0.5f), ikL.Evaluate(0.5f)),
+                        "Decoded FloatCurve preserves keys and tangents");
+
+        // Negative validation
+        auto dupName = clipDef;
+        dupName.Curves.push_back(ikL);
+        dupName.Curves[1].Id = "curve-ik-l-2";
+        ANIMATION_CHECK(!dupName.Validate(), "Duplicate FloatCurve name rejected");
+        auto badKeyRange = clipDef;
+        badKeyRange.Curves[0].Keys[1].TimeStamp = 2.0f;
+        ANIMATION_CHECK(!badKeyRange.Validate(), "Out-of-range FloatCurve timestamp rejected");
+        auto oneCubic = clipDef;
+        oneCubic.Curves[0].Keys.pop_back();
+        ANIMATION_CHECK(!oneCubic.Validate(), "Single-key CubicSpline FloatCurve rejected");
+
+        // Retarget preserves float curves cleanly
+        SkeletonDefinition rigDef;
+        rigDef.Id = "r-src"; rigDef.Name = "SrcRig";
+        Bone bRoot; bRoot.Name = "Root"; bRoot.ParentID = -1;
+        rigDef.Bones = { bRoot };
+        rigDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(rigDef.Bones);
+        clipDef.CompatibilitySignature = rigDef.CompatibilitySignature;
+
+        AnimationRetargetProfileDefinition prof;
+        prof.Id = "prof-1"; prof.Name = "Prof";
+        prof.SourceSkeletonRef = "s.axleasset"; prof.TargetSkeletonRef = "t.axleasset";
+        prof.SourceRigSignature = rigDef.CompatibilitySignature; prof.TargetRigSignature = rigDef.CompatibilitySignature;
+        prof.SourceRootBoneName = "Root"; prof.TargetRootBoneName = "Root";
+        prof.JointMappings = { { "m0", "Root", "", "Root", "", RetargetChainRole::Root, true } };
+        const auto bakedRes = AnimationRetargeter::BakeClip(clipDef, rigDef, rigDef, prof);
+        ANIMATION_CHECK(bakedRes.Success && bakedRes.TargetClip.Curves == clipDef.Curves,
+                        "Retarget bake preserves authored AnimationFloatCurve tracks");
+        return true;
+    }
+
 }
 
 int main() {
@@ -1544,6 +1800,8 @@ int main() {
     if (!TestGameplayEventTraversalArbitrationAndOverflow()) return 1;
     if (!TestTwoBoneFootIKAndBoundedPelvisSolver()) return 1;
     if (!TestOfflineCrossRigRetargetingMathAndValidation()) return 1;
+    if (!TestJoint1024LimitTopologicalAndPoseMatrices()) return 1;
+    if (!TestKeyCursorAndFloatCurveValidation()) return 1;
     std::cout << "AxleAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
     return 0;
 }

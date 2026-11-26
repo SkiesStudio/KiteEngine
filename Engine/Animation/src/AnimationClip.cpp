@@ -11,19 +11,33 @@ namespace Axle {
         template<class T> T Spline(const Keyframe<T>& a, const Keyframe<T>& b, float t, float duration) {
             const auto vector = [](const glm::vec4& v) {
                 if constexpr (std::is_same_v<T, glm::quat>) return glm::quat(v.w, v.x, v.y, v.z);
+                else if constexpr (std::is_same_v<T, float>) return v.x;
                 else return glm::vec3(v);
             };
             const float t2 = t*t, t3 = t2*t;
             return a.Value * (2*t3-3*t2+1) + vector(a.OutTangent) * (duration*(t3-2*t2+t)) +
                    b.Value * (-2*t3+3*t2) + vector(b.InTangent) * (duration*(t3-t2));
         }
-        template<class T> T Interpolate(const std::vector<Keyframe<T>>& keys, AnimationInterpolation mode, float time, T fallback) {
-            if (keys.empty()) return fallback;
-            if (keys.size() == 1 || time <= keys.front().TimeStamp) return keys.front().Value;
-            if (time >= keys.back().TimeStamp) return keys.back().Value;
+        template<class T> size_t FindKeySegmentWithCursor(const std::vector<Keyframe<T>>& keys, float time, uint32_t& cursor) {
+            const size_t n = keys.size();
+            uint32_t idx = cursor;
+            if (idx + 1 < n && keys[idx].TimeStamp <= time) {
+                if (time < keys[idx + 1].TimeStamp) {
+                    return idx;
+                }
+                if (idx + 2 < n && time < keys[idx + 2].TimeStamp) {
+                    cursor = idx + 1;
+                    return cursor;
+                }
+            }
             const auto next = std::upper_bound(keys.begin(), keys.end(), time,
                 [](float value, const auto& key) { return value < key.TimeStamp; });
-            const auto& a = *(next-1); const auto& b = *next;
+            idx = static_cast<uint32_t>((next - keys.begin()) - 1);
+            cursor = idx;
+            return idx;
+        }
+        template<class T> T InterpolateSeg(const std::vector<Keyframe<T>>& keys, size_t idx, AnimationInterpolation mode, float time) {
+            const auto& a = keys[idx]; const auto& b = keys[idx + 1];
             if (mode == AnimationInterpolation::Step) return a.Value;
             if (mode == AnimationInterpolation::StepNext) return time == a.TimeStamp ? a.Value : b.Value;
             const float duration = b.TimeStamp - a.TimeStamp;
@@ -35,7 +49,60 @@ namespace Axle {
                 return glm::slerp(first, second, factor);
             } else return glm::mix(a.Value, b.Value, factor);
         }
+        template<class T> T Interpolate(const std::vector<Keyframe<T>>& keys, AnimationInterpolation mode, float time, T fallback) {
+            if (keys.empty()) return fallback;
+            if (keys.size() == 1 || time <= keys.front().TimeStamp) return keys.front().Value;
+            if (time >= keys.back().TimeStamp) return keys.back().Value;
+            const auto next = std::upper_bound(keys.begin(), keys.end(), time,
+                [](float value, const auto& key) { return value < key.TimeStamp; });
+            return InterpolateSeg(keys, static_cast<size_t>((next - keys.begin()) - 1), mode, time);
+        }
+        template<class T> T InterpolateWithCursor(const std::vector<Keyframe<T>>& keys, AnimationInterpolation mode, float time, T fallback, uint32_t& cursor) {
+            if (keys.empty()) { cursor = 0; return fallback; }
+            if (keys.size() == 1 || time <= keys.front().TimeStamp) { cursor = 0; return keys.front().Value; }
+            if (time >= keys.back().TimeStamp) { cursor = static_cast<uint32_t>(keys.size() - 2); return keys.back().Value; }
+            const size_t idx = FindKeySegmentWithCursor(keys, time, cursor);
+            return InterpolateSeg(keys, idx, mode, time);
+        }
     }
+    float AnimationFloatCurve::Evaluate(float time) const {
+        return Interpolate(Keys, Interpolation, time, 0.0f);
+    }
+    float AnimationFloatCurve::Evaluate(float time, CurveKeyCursor& cursor) const {
+        return InterpolateWithCursor(Keys, Interpolation, time, 0.0f, cursor.Key);
+    }
+    bool AnimationFloatCurve::Validate(float clipDuration, std::vector<std::string>* outErrors) const {
+        bool valid = true;
+        auto fail = [&](const std::string& err) {
+            valid = false;
+            if (outErrors) outErrors->push_back("FloatCurve '" + Name + "': " + err);
+        };
+        if (Name.empty()) fail("Name cannot be empty");
+        if (static_cast<uint32_t>(Interpolation) > uint32_t(AnimationInterpolation::StepNext)) {
+            fail("Unknown interpolation mode");
+        }
+        if (Interpolation == AnimationInterpolation::CubicSpline && !Keys.empty() && Keys.size() < 2) {
+            fail("Cubic float curve requires at least two keys");
+        }
+        for (size_t i = 0; i < Keys.size(); ++i) {
+            const float t = Keys[i].TimeStamp;
+            if (!std::isfinite(t) || t < 0.0f || t > clipDuration + 1e-5f) {
+                fail("Invalid float curve timestamp");
+            }
+            if (i > 0 && t <= Keys[i - 1].TimeStamp) {
+                fail("Non-increasing float curve timestamp");
+            }
+            if (!std::isfinite(Keys[i].Value)) {
+                fail("Non-finite float curve value");
+            }
+            if (Interpolation == AnimationInterpolation::CubicSpline &&
+                (!std::isfinite(Keys[i].InTangent.x) || !std::isfinite(Keys[i].OutTangent.x))) {
+                fail("Non-finite float curve tangent");
+            }
+        }
+        return valid;
+    }
+
     glm::vec3 AnimationChannel::InterpolatePosition(float time) const {
         return Interpolate(Positions, PositionsInterpolation, time, glm::vec3(0));
     }
@@ -44,6 +111,16 @@ namespace Axle {
     }
     glm::quat AnimationChannel::InterpolateRotation(float time) const {
         const auto value = Interpolate(Rotations, RotationsInterpolation, time, glm::quat(1,0,0,0));
+        return glm::dot(value, value) > 1e-12f ? glm::normalize(value) : glm::quat(0,0,0,0);
+    }
+    glm::vec3 AnimationChannel::InterpolatePosition(float time, uint32_t& cursor) const {
+        return InterpolateWithCursor(Positions, PositionsInterpolation, time, glm::vec3(0), cursor);
+    }
+    glm::vec3 AnimationChannel::InterpolateScale(float time, uint32_t& cursor) const {
+        return InterpolateWithCursor(Scales, ScalesInterpolation, time, glm::vec3(1), cursor);
+    }
+    glm::quat AnimationChannel::InterpolateRotation(float time, uint32_t& cursor) const {
+        const auto value = InterpolateWithCursor(Rotations, RotationsInterpolation, time, glm::quat(1,0,0,0), cursor);
         return glm::dot(value, value) > 1e-12f ? glm::normalize(value) : glm::quat(0,0,0,0);
     }
 
@@ -57,6 +134,20 @@ namespace Axle {
         }
         if (!Scales.empty()) {
             xform.Scale = InterpolateScale(time);
+        }
+        return xform;
+    }
+
+    BoneTransform AnimationChannel::EvaluateBoneTransform(float time, const BoneTransform& bind, ChannelKeyCursor& cursor) const {
+        BoneTransform xform = bind;
+        if (!Positions.empty()) {
+            xform.Translation = InterpolatePosition(time, cursor.PosKey);
+        }
+        if (!Rotations.empty()) {
+            xform.Rotation = InterpolateRotation(time, cursor.RotKey);
+        }
+        if (!Scales.empty()) {
+            xform.Scale = InterpolateScale(time, cursor.ScaleKey);
         }
         return xform;
     }
@@ -85,6 +176,13 @@ namespace Axle {
         if (boneIndex < 0) return nullptr;
         for (const auto& ch : m_Channels) {
             if (ch.BoneIndex == boneIndex) return &ch;
+        }
+        return nullptr;
+    }
+
+    const AnimationFloatCurve* AnimationClip::FindCurve(const std::string& name) const {
+        for (const auto& curve : m_Curves) {
+            if (curve.Name == name) return &curve;
         }
         return nullptr;
     }
@@ -204,6 +302,20 @@ namespace Axle {
             }
             if (m_RootMotion.Mode == RootMotionMode::LocomotionBone && skeleton->FindBoneIndex(m_RootMotion.LocomotionBone) == -1) {
                 fail("RootMotion LocomotionBone not found in skeleton: " + m_RootMotion.LocomotionBone);
+            }
+        }
+
+        std::unordered_set<std::string> seenCurveNames;
+        std::unordered_set<AnimationId> seenCurveIds;
+        for (const auto& curve : m_Curves) {
+            if (!seenCurveNames.insert(curve.Name).second) {
+                fail("Duplicate float curve name: " + curve.Name);
+            }
+            if (!curve.Id.empty() && !seenCurveIds.insert(curve.Id).second) {
+                fail("Duplicate float curve ID: " + curve.Id);
+            }
+            if (!curve.Validate(m_Duration, errors)) {
+                valid = false;
             }
         }
 

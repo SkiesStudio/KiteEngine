@@ -125,9 +125,9 @@ namespace Axle {
         auto fail = [&](const char* text) { if (diagnostic) *diagnostic = text; return false; };
         if (Vertices.empty() || Vertices.size() > 10000000 || Indices.empty() || Indices.size() > 30000000 || Indices.size() % 3)
             return fail("Invalid geometry vertex/triangle counts");
-        if (SkeletonRef && (!SkeletonRef->IsValid() || SkeletonRef->GetBoneCount() > 128)) return fail("Invalid or oversized rig");
+        if (SkeletonRef && (!SkeletonRef->IsValid() || SkeletonRef->GetBoneCount() > Skeleton::MaxSupportedJoints)) return fail("Invalid or oversized rig");
         for (auto index : Indices) if (index >= Vertices.size()) return fail("Geometry index exceeds vertex count");
-        const size_t bones = SkeletonRef ? SkeletonRef->GetBoneCount() : 128;
+        const size_t bones = SkeletonRef ? SkeletonRef->GetBoneCount() : Skeleton::MaxSupportedJoints;
         for (const auto& vertex : Vertices) {
             for (int axis = 0; axis < 3; ++axis)
                 if (!std::isfinite(vertex.Position[axis]) || !std::isfinite(vertex.Normal[axis])) return fail("Nonfinite vertex attributes");
