@@ -7,6 +7,7 @@
 #include <Axle/SceneAudioBridge.hpp>
 #include <Axle/SceneScriptBridge.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
+#include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/CameraDirector.hpp>
 #include <Axle/MaterialCache.hpp>
@@ -376,6 +377,7 @@ namespace Axle {
         UpdatePlayerControllers();
         SceneScriptBridge::OnFixedUpdate(*this, fixedDt);
         SceneCharacterBridge::OnFixedUpdate(*this, fixedDt, ps);
+        SceneAnimationSystem::PreparePrePhysicsTargetPoses(*this, fixedDt);
         RunExtensionPhase(ExtensionPhase::FixedControls, fixedDt.GetSeconds());
     }
 

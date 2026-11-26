@@ -183,6 +183,11 @@ namespace Axle {
         float GetUnscaledDeltaTime() const { return m_UnscaledDeltaTime; }
         float GetTimeScale() const { return m_TimeScale; }
 
+        void SetPresentationAlpha(float alpha) {
+            m_PresentationAlpha = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
+        }
+        float GetPresentationAlpha() const { return m_PresentationAlpha; }
+
         std::shared_ptr<void>& GetExtractionMaterialCacheSlot() const { return m_ExtractionMaterialCache; }
 
         void SetIsPreviewScene(bool isPreview) { m_IsPreviewScene = isPreview; }
@@ -201,6 +206,7 @@ namespace Axle {
         SceneRuntimeControl m_RuntimeControl{};
         float m_UnscaledDeltaTime = 0.0f;
         float m_TimeScale = 1.0f;
+        float m_PresentationAlpha = 1.0f;
         mutable std::shared_ptr<void> m_ExtractionMaterialCache;
         bool m_PhaseTracingEnabled = false;
         bool m_RuntimeActive = false;

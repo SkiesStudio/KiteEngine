@@ -12,6 +12,7 @@
 #include <Axle/Path.hpp>
 #include <Axle/MeshResourceResolver.hpp>
 #include <Axle/SceneRenderBridge.hpp>
+#include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/ImageSource.hpp>
 #include <Axle/ImageTextureCache.hpp>
@@ -511,6 +512,7 @@ namespace Axle {
         const auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeActive();
         const bool isGameplayView = options.IsGameplayViewOverride.value_or(isRuntime);
+        const float presentationAlpha = options.PresentationAlphaOverride.value_or(scene.GetPresentationAlpha());
         world.SkipTargetTextureId = RuntimeRenderTargetRegistry::NormalizeTargetId(options.SkipTargetTextureId);
 
         // 1. Camera extraction
@@ -800,6 +802,33 @@ namespace Axle {
         }
 
         // 6. Mesh instances extraction
+        auto resolvePresentationEntityWorld = [&](entt::entity e) -> glm::mat4 {
+            if (const auto* bsc = registry.try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
+                glm::mat4 socketWorld(1.0f);
+                if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, e, presentationAlpha, socketWorld)) {
+                    return socketWorld;
+                }
+            }
+            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
+                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
+                if (const auto* parentSocket = registry.try_get<BoneSocketComponent>(hc->Parent); parentSocket && parentSocket->Enabled) {
+                    glm::mat4 parentWorld(1.0f);
+                    if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, hc->Parent, presentationAlpha, parentWorld)) {
+                        return InheritedParentTransform(parentWorld, *hc) * registry.get<TransformComponent>(e).GetTransform();
+                    }
+                }
+            }
+            if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
+                AnimationPose unusedPose;
+                std::vector<glm::mat4> unusedGlobals, unusedSkin;
+                glm::mat4 interpWorld(1.0f);
+                if (SceneAnimationSystem::SamplePresentationPose(scene, e, presentationAlpha, unusedPose, unusedGlobals, unusedSkin, &interpWorld)) {
+                    return interpWorld;
+                }
+            }
+            return scene.GetWorldTransform(e);
+        };
+
         auto meshView = registry.view<TransformComponent, MeshInstance3D>();
         for (auto entity : meshView) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
@@ -825,7 +854,7 @@ namespace Axle {
             rmi.NativeMesh = mc.RHIMeshAsset;
             if(rmi.NativeMesh)rmi.NativeView=rmi.NativeMesh->CaptureView();
             rmi.Source = mc.Source;
-            rmi.WorldTransform = scene.GetWorldTransform(entity);
+            rmi.WorldTransform = resolvePresentationEntityWorld(entity);
             rmi.Selected = options.SelectedEntities && (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
 
             // Material properties (cached as immutable shared handles per content fingerprint)
@@ -898,10 +927,20 @@ namespace Axle {
             const auto& mesh = registry.get<SkeletalMeshComponent>(entity);
             if (!mesh.Visible || !mesh.Mesh) continue;
             RenderSkinInstance skin;
-            skin.GLMesh = AcquireGLSkeletalMeshVAO(mesh.Mesh); skin.WorldTransform = scene.GetWorldTransform(entity);
+            skin.GLMesh = AcquireGLSkeletalMeshVAO(mesh.Mesh);
+            skin.WorldTransform = resolvePresentationEntityWorld(entity);
             skin.Color = mesh.Color1; skin.CastsShadows = mesh.CastShadows;
-            if (auto* animator = registry.try_get<AnimatorComponent>(entity); animator && animator->AnimatorInstance)
-                skin.BoneMatrices = animator->AnimatorInstance->GetSkinningMatrices();
+            if (auto* animator = registry.try_get<AnimatorComponent>(entity); animator && animator->AnimatorInstance) {
+                AnimationPose presPose;
+                std::vector<glm::mat4> presGlobals;
+                glm::mat4 presWorld = skin.WorldTransform;
+                if (SceneAnimationSystem::SamplePresentationPose(scene, entity, presentationAlpha,
+                                                                 presPose, presGlobals, skin.BoneMatrices, &presWorld)) {
+                    skin.WorldTransform = presWorld;
+                } else {
+                    skin.BoneMatrices = animator->AnimatorInstance->GetSkinningMatrices();
+                }
+            }
             world.Skins.push_back(std::move(skin));
         }
         auto appendSystem = [&](const std::shared_ptr<ParticleSystem>& system) {
@@ -915,7 +954,7 @@ namespace Axle {
             if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
             if (!emitter.Visible) continue;
-            const auto owner = scene.GetWorldTransform(entity);
+            const auto owner = resolvePresentationEntityWorld(entity);
             glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
             auto axes = glm::mat3(owner);
             for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);

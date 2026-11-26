@@ -50,6 +50,7 @@ add_library(AxleScene STATIC
     src/SceneAudioBridge.cpp
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp
+    src/SceneAnimationSystem.cpp
     src/SceneRenderBridge.cpp
     src/SceneUISystem.cpp
     src/CameraDirector.cpp

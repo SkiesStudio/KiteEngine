@@ -37,6 +37,7 @@ namespace Axle {
                     m_InputAdapter.ActivateTickContext(0);
                     scene.ExecuteFixedTick(m_Clock.GetFixedTimestep(), physicsScene);
                     m_InputAdapter.DeactivateTickContext();
+                    scene.SetPresentationAlpha(1.0f);
                     scene.ExecuteLatePresentationPhase(m_Clock.GetFixedTimestep(), physicsScene);
                 }
                 return ticks;
@@ -70,6 +71,7 @@ namespace Axle {
             scene.ExecuteFixedTick(fixedDt, physicsScene);
         }
         m_InputAdapter.DeactivateTickContext();
+        scene.SetPresentationAlpha(m_Clock.GetInterpolationAlpha());
 
         // 4. Late Presentation Phase (LateUpdate camera, spatial audio sync, HUD telemetry)
         scene.ExecuteLatePresentationPhase(frameDt, physicsScene);
@@ -84,6 +86,7 @@ namespace Axle {
         m_InputAdapter.ActivateTickContext(0);
         scene.ExecuteFixedTick(fixedDt, physicsScene);
         m_InputAdapter.DeactivateTickContext();
+        scene.SetPresentationAlpha(1.0f);
     }
 
     void SimulationDriver::Pause() {

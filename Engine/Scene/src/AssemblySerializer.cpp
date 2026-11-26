@@ -379,6 +379,7 @@ namespace Axle {
                 fout << "      PlaybackSpeed: " << ac.PlaybackSpeed << "\n";
                 fout << "      ApplyRootMotion: " << (ac.ApplyRootMotion ? "true" : "false") << "\n";
                 fout << "      AllowSceneEventDispatch: " << (ac.AllowSceneEventDispatch ? "true" : "false") << "\n";
+                fout << "      RequiresPrePhysicsPose: " << (ac.RequiresPrePhysicsPose ? "true" : "false") << "\n";
                 fout << "      Speed: " << ac.Speed << "\n";
                 fout << "      IsGrounded: " << (ac.IsGrounded ? "true" : "false") << "\n";
                 fout << "      VerticalVelocity: " << ac.VerticalVelocity << "\n";
@@ -989,6 +990,8 @@ namespace Axle {
                         current.Animator.ApplyRootMotion = (Trim(trimmed.substr(16)) == "true");
                     } else if (trimmed.rfind("AllowSceneEventDispatch:", 0) == 0) {
                         current.Animator.AllowSceneEventDispatch = (Trim(trimmed.substr(24)) == "true");
+                    } else if (trimmed.rfind("RequiresPrePhysicsPose:", 0) == 0) {
+                        current.Animator.RequiresPrePhysicsPose = (Trim(trimmed.substr(23)) == "true");
                     } else if (trimmed.rfind("Speed:", 0) == 0) {
                         current.Animator.Speed = std::stof(Trim(trimmed.substr(6)));
                         current.Animator.FloatOverrides["Speed"] = current.Animator.Speed;
@@ -1712,6 +1715,7 @@ namespace Axle {
             out << "      PlaybackSpeed: " << node.Animator.PlaybackSpeed << "\n";
             out << "      ApplyRootMotion: " << (node.Animator.ApplyRootMotion ? "true" : "false") << "\n";
             out << "      AllowSceneEventDispatch: " << (node.Animator.AllowSceneEventDispatch ? "true" : "false") << "\n";
+            out << "      RequiresPrePhysicsPose: " << (node.Animator.RequiresPrePhysicsPose ? "true" : "false") << "\n";
             out << "      Speed: " << node.Animator.Speed << "\n";
             out << "      IsGrounded: " << (node.Animator.IsGrounded ? "true" : "false") << "\n";
             out << "      VerticalVelocity: " << node.Animator.VerticalVelocity << "\n";

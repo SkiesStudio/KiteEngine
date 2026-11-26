@@ -1763,7 +1763,25 @@ namespace Axle {
         float PlaybackSpeed = 1.0f;
         bool ApplyRootMotion = false;
         bool AllowSceneEventDispatch = true;
+        bool RequiresPrePhysicsPose = false;
         uint64_t LastTickIndex = 0;
+
+        // Transient fixed-tick double buffer for presentation interpolation (never serialized)
+        AnimationPose PrevTickPose;
+        AnimationPose CurrTickPose;
+        std::vector<float> PrevTickCurves;
+        std::vector<float> CurrTickCurves;
+        glm::mat4 PrevTickWorldTransform{ 1.0f };
+        glm::mat4 CurrTickWorldTransform{ 1.0f };
+        uint64_t PrevTickIndex = 0;
+        uint64_t CurrTickIndex = 0;
+        uint32_t ContinuityEpoch = 1;
+        uint32_t PoseGeneration = 0;
+        bool HasPresentationHistory = false;
+        uint8_t CurrentLOD = 0;
+        uint32_t ActiveBoneCount = 0;
+        bool PrePhysicsPoseEvaluated = false;
+        uint64_t PrePhysicsTickIndex = 0;
 
         // Common state machine parameters (cached buffer for ECS serialization and live scripting)
         float Speed = 0.0f;
@@ -1786,7 +1804,10 @@ namespace Axle {
               PlaybackSpeed(other.PlaybackSpeed),
               ApplyRootMotion(other.ApplyRootMotion),
               AllowSceneEventDispatch(other.AllowSceneEventDispatch),
+              RequiresPrePhysicsPose(other.RequiresPrePhysicsPose),
               LastTickIndex(0),
+              CurrentLOD(other.CurrentLOD),
+              ActiveBoneCount(other.ActiveBoneCount),
               Speed(other.Speed),
               IsGrounded(other.IsGrounded),
               VerticalVelocity(other.VerticalVelocity),
@@ -1806,7 +1827,23 @@ namespace Axle {
                 PlaybackSpeed = other.PlaybackSpeed;
                 ApplyRootMotion = other.ApplyRootMotion;
                 AllowSceneEventDispatch = other.AllowSceneEventDispatch;
+                RequiresPrePhysicsPose = other.RequiresPrePhysicsPose;
                 LastTickIndex = 0;
+                PrevTickPose = AnimationPose{};
+                CurrTickPose = AnimationPose{};
+                PrevTickCurves.clear();
+                CurrTickCurves.clear();
+                PrevTickWorldTransform = glm::mat4(1.0f);
+                CurrTickWorldTransform = glm::mat4(1.0f);
+                PrevTickIndex = 0;
+                CurrTickIndex = 0;
+                ContinuityEpoch = 1;
+                PoseGeneration = 0;
+                HasPresentationHistory = false;
+                CurrentLOD = other.CurrentLOD;
+                ActiveBoneCount = other.ActiveBoneCount;
+                PrePhysicsPoseEvaluated = false;
+                PrePhysicsTickIndex = 0;
                 Speed = other.Speed;
                 IsGrounded = other.IsGrounded;
                 VerticalVelocity = other.VerticalVelocity;
@@ -1891,6 +1928,44 @@ namespace Axle {
             if (Playing && AnimatorInstance) {
                 AnimatorInstance->Update(dt * PlaybackSpeed);
             }
+        }
+
+        ActionCommandResult PlayAction(const std::string& nameOrId) {
+            if (!AnimatorInstance) {
+                ActionCommandResult res;
+                res.Status = ActionCommandStatus::RejectedInvalidState;
+                res.Diagnostic = "AnimatorInstance is null";
+                return res;
+            }
+            return AnimatorInstance->TriggerAction(nameOrId);
+        }
+
+        ActionCommandResult CancelAction(uint64_t handle) {
+            if (!AnimatorInstance) {
+                ActionCommandResult res;
+                res.Status = ActionCommandStatus::RejectedInvalidState;
+                res.Diagnostic = "AnimatorInstance is null";
+                return res;
+            }
+            return AnimatorInstance->CancelAction(handle);
+        }
+
+        bool IsActionActive(uint64_t handle = 0) const {
+            return AnimatorInstance ? AnimatorInstance->IsActionActive(handle) : false;
+        }
+
+        float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const {
+            return AnimatorInstance ? AnimatorInstance->GetCurveValue(name, defaultVal) : defaultVal;
+        }
+
+        void NotifyTeleportDiscontinuity() {
+            ++ContinuityEpoch;
+            PrevTickPose = CurrTickPose;
+            PrevTickCurves = CurrTickCurves;
+            PrevTickWorldTransform = CurrTickWorldTransform;
+            PrevTickIndex = CurrTickIndex;
+            HasPresentationHistory = false;
+            PrePhysicsPoseEvaluated = false;
         }
     };
 

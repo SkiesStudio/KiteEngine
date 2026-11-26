@@ -417,6 +417,7 @@ namespace Axle {
                 ss << "      PlaybackSpeed: " << ac.PlaybackSpeed << "\n";
                 ss << "      ApplyRootMotion: " << (ac.ApplyRootMotion ? "true" : "false") << "\n";
                 ss << "      AllowSceneEventDispatch: " << (ac.AllowSceneEventDispatch ? "true" : "false") << "\n";
+                ss << "      RequiresPrePhysicsPose: " << (ac.RequiresPrePhysicsPose ? "true" : "false") << "\n";
                 ss << "      Speed: " << ac.Speed << "\n";
                 ss << "      IsGrounded: " << (ac.IsGrounded ? "true" : "false") << "\n";
                 ss << "      VerticalVelocity: " << ac.VerticalVelocity << "\n";
@@ -1473,6 +1474,8 @@ namespace Axle {
                             ac.ApplyRootMotion = (Trim(trimmed.substr(16)) == "true");
                         } else if (trimmed.rfind("AllowSceneEventDispatch:", 0) == 0) {
                             ac.AllowSceneEventDispatch = (Trim(trimmed.substr(24)) == "true");
+                        } else if (trimmed.rfind("RequiresPrePhysicsPose:", 0) == 0) {
+                            ac.RequiresPrePhysicsPose = (Trim(trimmed.substr(23)) == "true");
                         } else if (trimmed.rfind("Speed:", 0) == 0) {
                             ac.Speed = std::stof(Trim(trimmed.substr(6)));
                             ac.FloatOverrides["Speed"] = ac.Speed;

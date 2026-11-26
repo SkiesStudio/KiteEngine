@@ -15,6 +15,7 @@ namespace Axle {
         float FallbackAspectRatio = 16.0f / 9.0f;
         uint32_t CullingMask = 0xFFFFFFFFu;
         std::optional<bool> IsGameplayViewOverride;
+        std::optional<float> PresentationAlphaOverride;
         std::string SkipTargetTextureId;
     };
 

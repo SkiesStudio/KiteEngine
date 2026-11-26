@@ -12,8 +12,11 @@
 #include <Axle/PhysicsLayers.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/Scene.hpp>
+#include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
+#include <Axle/SceneExtraction.hpp>
 #include <Axle/SceneSerializer.hpp>
+#include <Axle/SimulationDriver.hpp>
 #include <Axle/ScriptModule.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <chrono>
@@ -60,6 +63,7 @@ namespace {
         clip->SetEvents(def.Events);
         clip->SetSyncMarkers(def.SyncMarkers);
         clip->SetRootMotion(def.RootMotion);
+        clip->SetCurves(def.Curves);
         clip->ReplaceChannels(def.Channels, rig);
         return clip;
     }
@@ -648,6 +652,506 @@ namespace {
 
 } // namespace
 
+#include <Axle/SceneSerializer.hpp>
+#include <Axle/AssemblySerializer.hpp>
+#include <cstring>
+#include <filesystem>
+
+namespace {
+
+    std::shared_ptr<const Axle::SkeletalMesh> BuildMinimalBatch4SkinnedMesh(
+        const std::shared_ptr<const Axle::Skeleton>& rig) {
+        using namespace Axle;
+        const int footLIdx = rig ? rig->FindBoneIndex("FootL") : -1;
+        SkeletalMeshData data;
+        data.Name = "Batch4MinimalHero";
+        data.SkeletonRef = rig;
+
+        SkeletalVertex v0, v1, v2;
+        v0.Position = glm::vec3(-0.2f, 0.0f, 0.0f);
+        v1.Position = glm::vec3(0.2f, 0.0f, 0.0f);
+        v2.Position = glm::vec3(0.0f, 0.3f, 0.0f);
+        for (auto* v : { &v0, &v1, &v2 }) {
+            v->Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            v->AddBoneData(footLIdx >= 0 ? footLIdx : 0, 1.0f);
+            v->NormalizeWeights(0);
+        }
+        data.Vertices = { v0, v1, v2 };
+        data.Indices = { 0, 1, 2 };
+        data.Submeshes = { { 0, 3, 0 } };
+        data.MaterialSlots = { { "slot_body", "Body", "assets/mat_body.axlemat" } };
+        data.ComputeTangents();
+        data.ComputeJointInfluenceBounds();
+        std::string diag;
+        return SkeletalMesh::Create(std::move(data), &diag);
+    }
+
+    bool TestParallelAnimationEvaluationAndDeterministicEventOrder() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m19-par-walk";
+        clipDef.Name = "ParWalk";
+        clipDef.Duration = 1.0f;
+        clipDef.FrameRate = 60.0f;
+        {
+            AnimationChannel thigh;
+            thigh.BoneName = "ThighL";
+            thigh.Rotations = {
+                { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+                { 1.0f, glm::angleAxis(glm::radians(60.0f), glm::vec3(1.0f, 0.0f, 0.0f)) }
+            };
+            clipDef.Channels.push_back(thigh);
+
+            AnimationEventDefinition evt;
+            evt.Id = "evt-step";
+            evt.Name = "Step";
+            evt.Time = 0.25f;
+            evt.StringParam = "left";
+            evt.FloatParam = 1.5f;
+            evt.IntParam = 7;
+            evt.JointRef = "FootL";
+            clipDef.Events.push_back(evt);
+
+            AnimationFloatCurve curve;
+            curve.Id = "cur-pow";
+            curve.Name = "Power";
+            curve.Interpolation = AnimationInterpolation::Linear;
+            curve.Keys = { { 0.0f, 0.0f }, { 1.0f, 2.0f } };
+            clipDef.Curves.push_back(curve);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m19-par-ctrl";
+        ctrl.Name = "ParCtrl";
+        ctrl.EntryStateId = "s-walk";
+        ctrl.States = { { "s-walk", "Walk", AnimationNodeType::Clip, "inline:walk", 1.0f, true } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:walk", BuildBatch4Clip(clipDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled M19 parallel test controller");
+
+        auto protoAnimator = std::make_shared<Animator>(rig);
+        protoAnimator->SetStateMachine(sm);
+
+        auto scene = std::make_shared<Scene>();
+        constexpr int kActors = 40;
+        std::vector<UUID> expectedOrder;
+        std::vector<std::shared_ptr<Animator>> serialRefs;
+        expectedOrder.reserve(kActors);
+        serialRefs.reserve(kActors);
+
+        for (int i = 0; i < kActors; ++i) {
+            auto e = scene->CreateEntity("ParActor_" + std::to_string(i));
+            expectedOrder.push_back(e.GetUUID());
+            auto cloneA = protoAnimator->Clone();
+            auto cloneRef = protoAnimator->Clone();
+            e.AddComponent<AnimatorComponent>(cloneA);
+            serialRefs.push_back(cloneRef);
+        }
+
+        std::vector<UUID> observedOrder;
+        observedOrder.reserve(kActors);
+        scene->GetEventBus().Subscribe("Step", UUID(999999ull), [&](const SceneEvent& ev) {
+            observedOrder.push_back(ev.SenderUUID);
+        });
+
+        scene->OnRuntimeStart(nullptr);
+        const float dt = 1.0f / 60.0f;
+        PoseEvalScratch refScratch;
+        for (int step = 0; step < 18; ++step) {
+            scene->ExecuteFixedTick(Timestep(dt), nullptr);
+            for (int i = 0; i < kActors; ++i) {
+                serialRefs[i]->UpdateAndPrune(dt, refScratch, 0);
+                serialRefs[i]->ExecuteActiveOps(refScratch, 0);
+            }
+        }
+        scene->GetEventBus().Drain();
+
+        ANIMATION_CHECK(observedOrder.size() == static_cast<size_t>(kActors),
+                        "All 40 parallel actors emitted the committed animation event once");
+        ANIMATION_CHECK(observedOrder == expectedOrder,
+                        "Parallel SceneEventBus dispatch order is strictly ascending by entity");
+
+        for (int i = 0; i < kActors; ++i) {
+            auto e = scene->GetEntityByUUID(expectedOrder[i]);
+            ANIMATION_CHECK(e, "Parallel actor entity lookup valid");
+            const auto& ac = e.GetComponent<AnimatorComponent>();
+            const auto& parPose = ac.AnimatorInstance->GetCurrentPose().Transforms;
+            const auto& refPose = serialRefs[i]->GetCurrentPose().Transforms;
+            const auto& parMats = ac.AnimatorInstance->GetSkinningMatrices();
+            const auto& refMats = serialRefs[i]->GetSkinningMatrices();
+            ANIMATION_CHECK(parPose.size() == refPose.size() && parMats.size() == refMats.size(),
+                            "Parallel vs serial pose/matrix count match");
+            ANIMATION_CHECK(std::memcmp(parPose.data(), refPose.data(), parPose.size() * sizeof(BoneTransform)) == 0,
+                            "Parallel pose evaluation matches serial reference bit-for-bit");
+            ANIMATION_CHECK(std::memcmp(parMats.data(), refMats.data(), parMats.size() * sizeof(glm::mat4)) == 0,
+                            "Parallel skinning matrices match serial reference bit-for-bit");
+            ANIMATION_CHECK(AnimationTests::Near(ac.GetCurveValue("Power"), serialRefs[i]->GetCurveValue("Power"), 1e-6f),
+                            "Parallel float curve matches serial reference");
+        }
+        return true;
+    }
+
+    bool TestPrePhysicsTargetPoseOptInGateAndNoDoubleStep() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m19-prephys";
+        clipDef.Name = "PrePhys";
+        clipDef.Duration = 1.0f;
+        {
+            AnimationChannel thigh;
+            thigh.BoneName = "ThighL";
+            thigh.Rotations = {
+                { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+                { 1.0f, glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)) }
+            };
+            clipDef.Channels.push_back(thigh);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m19-pp-ctrl";
+        ctrl.Name = "PrePhysCtrl";
+        ctrl.EntryStateId = "s-idle";
+        ctrl.States = { { "s-idle", "Idle", AnimationNodeType::Clip, "inline:pp", 1.0f, true } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:pp", BuildBatch4Clip(clipDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled PrePhysics test controller");
+
+        auto animOptOut = std::make_shared<Animator>(rig);
+        animOptOut->SetStateMachine(sm);
+        auto animOptIn = animOptOut->Clone();
+
+        auto scene = std::make_shared<Scene>();
+        auto eOut = scene->CreateEntity("OptOutActor");
+        auto& acOut = eOut.AddComponent<AnimatorComponent>(animOptOut);
+        acOut.RequiresPrePhysicsPose = false;
+
+        auto eIn = scene->CreateEntity("OptInActor");
+        auto& acIn = eIn.AddComponent<AnimatorComponent>(animOptIn);
+        acIn.RequiresPrePhysicsPose = true;
+
+        scene->OnRuntimeStart(nullptr);
+        const float timeBeforeControls = acIn.AnimatorInstance->GetStateMachine()->GetCurrentStateTime();
+        scene->ExecuteFixedControlsPhase(Timestep(0.25f), nullptr);
+
+        ANIMATION_CHECK(!acOut.PrePhysicsPoseEvaluated,
+                        "Gate 1 skips actors with RequiresPrePhysicsPose == false");
+        ANIMATION_CHECK(acIn.PrePhysicsPoseEvaluated,
+                        "Gate 1 evaluates actors with RequiresPrePhysicsPose == true");
+        ANIMATION_CHECK(AnimationTests::Near(acIn.AnimatorInstance->GetStateMachine()->GetCurrentStateTime(), timeBeforeControls, 1e-6f),
+                        "Gate 1 evaluates pre-physics pose at dt=0 without advancing clip clock");
+
+        // Now run 1 complete fixed tick (FixedControls + AnimationVFX) and verify zero double-stepping.
+        scene->ExecuteFixedTick(Timestep(0.25f), nullptr);
+        ANIMATION_CHECK(AnimationTests::Near(acIn.AnimatorInstance->GetStateMachine()->GetCurrentStateTime(), 0.25f, 1e-5f) &&
+                        AnimationTests::Near(acOut.AnimatorInstance->GetStateMachine()->GetCurrentStateTime(), 0.25f, 1e-5f),
+                        "PrePhysics opt-in actor advances clip time by exact 1x fixedDt without double-step");
+        const auto& poseIn = acIn.AnimatorInstance->GetCurrentPose().Transforms;
+        const auto& poseOut = acOut.AnimatorInstance->GetCurrentPose().Transforms;
+        ANIMATION_CHECK(std::memcmp(poseIn.data(), poseOut.data(), poseIn.size() * sizeof(BoneTransform)) == 0,
+                        "PrePhysics opt-in actor final tick pose matches opt-out actor identically");
+        return true;
+    }
+
+    bool TestSimulationClockPresentationLerpAndZeroClockMutation() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+        auto skelMesh = BuildMinimalBatch4SkinnedMesh(rig);
+        ANIMATION_CHECK(skelMesh != nullptr, "Built minimal skinned mesh for presentation test");
+
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m19-pres";
+        clipDef.Name = "PresClip";
+        clipDef.Duration = 1.0f;
+        {
+            AnimationChannel thigh;
+            thigh.BoneName = "ThighL";
+            thigh.Rotations = {
+                { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+                { 1.0f, glm::angleAxis(glm::radians(80.0f), glm::vec3(1.0f, 0.0f, 0.0f)) }
+            };
+            clipDef.Channels.push_back(thigh);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m19-pres-ctrl";
+        ctrl.Name = "PresCtrl";
+        ctrl.EntryStateId = "s-pres";
+        ctrl.States = { { "s-pres", "Pres", AnimationNodeType::Clip, "inline:pres", 1.0f, true } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:pres", BuildBatch4Clip(clipDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled presentation lerp controller");
+
+        auto animator = std::make_shared<Animator>(rig);
+        animator->SetStateMachine(sm);
+
+        auto scene = std::make_shared<Scene>();
+        auto hero = scene->CreateEntity("PresHero");
+        hero.AddComponent<SkeletalMeshComponent>(skelMesh);
+        auto& ac = hero.AddComponent<AnimatorComponent>(animator);
+
+        auto prop = scene->CreateEntity("PresSocketProp");
+        auto& bsc = prop.AddComponent<BoneSocketComponent>();
+        bsc.TargetEntityUUID = hero.GetUUID();
+        bsc.BoneName = "FootL";
+        MeshInstance3D propMesh;
+        propMesh.AssetPath = "builtin://cube";
+        prop.AddComponent<MeshInstance3D>(propMesh);
+
+        SimulationDriver driver(0.10f);
+        scene->OnRuntimeStart(nullptr);
+
+        // Tick 1 at X = 0.0f
+        hero.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+        driver.ExecuteFixedTick(0.10f, *scene, nullptr);
+
+        // Tick 2 via AdvanceFrame(0.125f): advances 1 tick at X = 10.0f and leaves accumulator = 0.025s (alpha = 0.25)
+        hero.GetComponent<TransformComponent>().Translation = glm::vec3(10.0f, 0.0f, 0.0f);
+        scene->UpdateWorldTransforms();
+        const uint32_t ticks = driver.AdvanceFrame(0.125f, *scene, nullptr);
+        ANIMATION_CHECK(ticks == 1, "AdvanceFrame executed 1 fixed tick");
+        ANIMATION_CHECK(AnimationTests::Near(scene->GetPresentationAlpha(), 0.25f, 1e-4f),
+                        "SimulationDriver publishes fractional clock alpha to Scene presentation alpha");
+
+        const float clockTimeBefore = animator->GetStateMachine()->GetCurrentStateTime();
+        const uint64_t tickIndexBefore = ac.CurrTickIndex;
+
+        auto extractAt = [&](float alpha) {
+            SceneExtractionOptions opts;
+            opts.PresentationAlphaOverride = alpha;
+            return ExtractRenderWorld(*scene, opts);
+        };
+
+        const RenderWorld w0 = extractAt(0.0f);
+        const RenderWorld w25 = extractAt(0.25f);
+        const RenderWorld w50 = extractAt(0.50f);
+        const RenderWorld w10 = extractAt(1.0f);
+
+        ANIMATION_CHECK(w0.Skins.size() == 1 && w25.Skins.size() == 1 && w50.Skins.size() == 1 && w10.Skins.size() == 1,
+                        "Extracted skinned entity cleanly at all alpha samples");
+        ANIMATION_CHECK(w0.Meshes.size() == 1 && w25.Meshes.size() == 1 && w50.Meshes.size() == 1 && w10.Meshes.size() == 1,
+                        "Extracted socket prop mesh cleanly at all alpha samples");
+
+        ANIMATION_CHECK(AnimationTests::Near(w0.Skins[0].WorldTransform[3].x, 0.0f, 1e-4f) &&
+                        AnimationTests::Near(w25.Skins[0].WorldTransform[3].x, 2.5f, 1e-4f) &&
+                        AnimationTests::Near(w50.Skins[0].WorldTransform[3].x, 5.0f, 1e-4f) &&
+                        AnimationTests::Near(w10.Skins[0].WorldTransform[3].x, 10.0f, 1e-4f),
+                        "Skinned entity presentation world transform interpolates across alpha=0,0.25,0.5,1");
+
+        const int footLIdx = rig->FindBoneIndex("FootL");
+        ANIMATION_CHECK(footLIdx >= 0 && static_cast<size_t>(footLIdx) < w10.Skins[0].BoneMatrices.size(),
+                        "FootL bone matrix present in extracted palette");
+        const float y0 = w0.Skins[0].BoneMatrices[footLIdx][3].y;
+        const float y50 = w50.Skins[0].BoneMatrices[footLIdx][3].y;
+        const float y10 = w10.Skins[0].BoneMatrices[footLIdx][3].y;
+        ANIMATION_CHECK(std::abs(y0 - y10) > 1e-4f &&
+                        y50 > std::min(y0, y10) && y50 < std::max(y0, y10),
+                        "Presentation skinning matrices slerp strictly between PrevTick and CurrTick poses");
+
+        glm::mat4 sock50(1.0f);
+        ANIMATION_CHECK(SceneAnimationSystem::ResolvePresentationSocketTransform(*scene, (entt::entity)prop, 0.5f, sock50),
+                        "ResolvePresentationSocketTransform succeeded at alpha=0.5");
+        ANIMATION_CHECK(AnimationTests::Near(sock50[3].x, w50.Meshes[0].WorldTransform[3].x, 1e-4f) &&
+                        w0.Meshes[0].WorldTransform[3].x < w25.Meshes[0].WorldTransform[3].x &&
+                        w25.Meshes[0].WorldTransform[3].x < w50.Meshes[0].WorldTransform[3].x &&
+                        w50.Meshes[0].WorldTransform[3].x < w10.Meshes[0].WorldTransform[3].x,
+                        "Socket prop presentation world transform interpolates monotonically across alphas");
+
+        ANIMATION_CHECK(animator->GetStateMachine()->GetCurrentStateTime() == clockTimeBefore &&
+                        ac.CurrTickIndex == tickIndexBefore,
+                        "Repeated ExtractRenderWorld calls never mutate simulation clock or tick index");
+
+        driver.Pause();
+        driver.RequestSingleStep();
+        driver.AdvanceFrame(0.016f, *scene, nullptr);
+        ANIMATION_CHECK(AnimationTests::Near(scene->GetPresentationAlpha(), 1.0f, 1e-6f),
+                        "Single-step forces presentation alpha to 1.0");
+        return true;
+    }
+
+    bool TestPresentationTeleportDiscontinuitySnap() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+        auto skelMesh = BuildMinimalBatch4SkinnedMesh(rig);
+
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m19-tp";
+        clipDef.Name = "TeleportClip";
+        clipDef.Duration = 1.0f;
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m19-tp-ctrl";
+        ctrl.Name = "TeleportCtrl";
+        ctrl.EntryStateId = "s-tp";
+        ctrl.States = { { "s-tp", "TP", AnimationNodeType::Clip, "inline:tp", 1.0f, true } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:tp", BuildBatch4Clip(clipDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        auto animator = std::make_shared<Animator>(rig);
+        animator->SetStateMachine(sm);
+
+        auto scene = std::make_shared<Scene>();
+        auto hero = scene->CreateEntity("TeleportHero");
+        hero.AddComponent<SkeletalMeshComponent>(skelMesh);
+        auto& ac = hero.AddComponent<AnimatorComponent>(animator);
+
+        scene->OnRuntimeStart(nullptr);
+        hero.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f);
+        scene->ExecuteFixedTick(Timestep(0.1f), nullptr);
+        hero.GetComponent<TransformComponent>().Translation = glm::vec3(1.0f, 0.0f, 0.0f);
+        scene->ExecuteFixedTick(Timestep(0.1f), nullptr);
+        ANIMATION_CHECK(ac.HasPresentationHistory, "Presentation history established prior to teleport");
+
+        SceneCharacterBridge::NotifyCharacterTeleported(*scene, (entt::entity)hero);
+        ANIMATION_CHECK(!ac.HasPresentationHistory, "NotifyCharacterTeleported invalidates stale presentation history");
+        hero.GetComponent<TransformComponent>().Translation = glm::vec3(50.0f, 0.0f, 0.0f);
+        scene->UpdateWorldTransforms();
+
+        SceneExtractionOptions opts;
+        opts.PresentationAlphaOverride = 0.5f;
+        const RenderWorld world = ExtractRenderWorld(*scene, opts);
+        ANIMATION_CHECK(world.Skins.size() == 1 && AnimationTests::Near(world.Skins[0].WorldTransform[3].x, 50.0f, 1e-4f),
+                        "Post-teleport ExtractRenderWorld snaps immediately to new transform at alpha=0.5");
+
+        AnimationPose outPose;
+        std::vector<glm::mat4> outGlobals, outSkins;
+        glm::mat4 outWorld(1.0f);
+        ANIMATION_CHECK(SceneAnimationSystem::SamplePresentationPose(*scene, (entt::entity)hero, 0.5f,
+                                                                     outPose, outGlobals, outSkins, &outWorld) &&
+                        AnimationTests::Near(outWorld[3].x, 50.0f, 1e-4f),
+                        "SamplePresentationPose snaps directly after teleport discontinuity");
+        return true;
+    }
+
+    bool TestAnimatorComponentHelpersAndRequiresPrePhysicsPoseSerialization() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+
+        AnimationClipDefinition idleDef;
+        idleDef.Id = "b4-m19-idle";
+        idleDef.Name = "Idle";
+        idleDef.Duration = 1.0f;
+        {
+            AnimationFloatCurve wc;
+            wc.Id = "cur-wc";
+            wc.Name = "WeightCurve";
+            wc.Interpolation = AnimationInterpolation::Linear;
+            wc.Keys = { { 0.0f, 0.0f }, { 1.0f, 10.0f } };
+            idleDef.Curves.push_back(wc);
+        }
+
+        AnimationClipDefinition swingDef;
+        swingDef.Id = "b4-m19-swing";
+        swingDef.Name = "Swing";
+        swingDef.Duration = 0.4f;
+        {
+            AnimationChannel ch;
+            ch.BoneName = "ThighL";
+            ch.Rotations = {
+                { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
+                { 0.4f, glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f)) }
+            };
+            swingDef.Channels.push_back(ch);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m19-helper-ctrl";
+        ctrl.Name = "HelperCtrl";
+        ctrl.EntryStateId = "s-idle";
+        ctrl.States = { { "s-idle", "Idle", AnimationNodeType::Clip, "inline:idle", 1.0f, true } };
+        OneShotActionDefinition act;
+        act.Id = "act-swing";
+        act.Name = "Swing";
+        act.ClipRef = "inline:swing";
+        act.FadeInSeconds = 0.05f;
+        act.FadeOutSeconds = 0.1f;
+        act.SpeedMultiplier = 1.0f;
+        act.EmitGameplayEvents = true;
+        act.FadeMode = TransitionBlendMode::Inertialize;
+        ctrl.Actions.push_back(act);
+
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:idle", BuildBatch4Clip(idleDef, rig.get()) },
+            { "inline:swing", BuildBatch4Clip(swingDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled helper & OneShotAction test controller");
+
+        auto animator = std::make_shared<Animator>(rig);
+        animator->SetStateMachine(sm);
+
+        auto scene = std::make_shared<Scene>();
+        auto eTrue = scene->CreateEntity("HelperActor");
+        auto& acTrue = eTrue.AddComponent<AnimatorComponent>(animator);
+        acTrue.RequiresPrePhysicsPose = true;
+
+        auto eFalse = scene->CreateEntity("OptOutActor");
+        auto& acFalse = eFalse.AddComponent<AnimatorComponent>(animator->Clone());
+        acFalse.RequiresPrePhysicsPose = false;
+
+        scene->OnRuntimeStart(nullptr);
+        scene->ExecuteFixedTick(Timestep(0.05f), nullptr);
+        ANIMATION_CHECK(AnimationTests::Near(acTrue.GetCurveValue("WeightCurve"), 0.5f, 1e-4f),
+                        "AnimatorComponent::GetCurveValue tracks clip float curve at t=0.05s");
+
+        const ActionCommandResult playRes = acTrue.PlayAction("Swing");
+        ANIMATION_CHECK(playRes.Status == ActionCommandStatus::Accepted && playRes.PlaybackHandle != 0,
+                        "AnimatorComponent::PlayAction accepted OneShotAction");
+        ANIMATION_CHECK(acTrue.IsActionActive(playRes.PlaybackHandle),
+                        "AnimatorComponent::IsActionActive reports active immediately after trigger");
+
+        scene->ExecuteFixedTick(Timestep(0.05f), nullptr);
+        const ActionCommandResult cancelRes = acTrue.CancelAction(playRes.PlaybackHandle);
+        ANIMATION_CHECK(cancelRes.Status == ActionCommandStatus::Cancelled,
+                        "AnimatorComponent::CancelAction initiates fade-out cleanly");
+        for (int i = 0; i < 8; ++i) {
+            scene->ExecuteFixedTick(Timestep(0.05f), nullptr);
+        }
+        ANIMATION_CHECK(!acTrue.IsActionActive(playRes.PlaybackHandle),
+                        "Canceled OneShotAction completes fade-out and deactivates");
+        ANIMATION_CHECK(AnimationTests::Near(acTrue.GetCurveValue("WeightCurve"), 5.0f, 1e-4f),
+                        "AnimatorComponent::GetCurveValue restores base curve at t=0.50s after action fade-out");
+
+        SceneSerializer serializer(scene.get());
+        const std::string encoded = serializer.SerializeToString();
+        auto decodedScene = std::make_shared<Scene>();
+        SceneSerializer deserializer(decodedScene.get());
+        ANIMATION_CHECK(deserializer.DeserializeFromString(encoded),
+                        "SceneSerializer round-trip deserialize succeeded");
+
+        auto dTrue = decodedScene->GetEntityByUUID(eTrue.GetUUID());
+        auto dFalse = decodedScene->GetEntityByUUID(eFalse.GetUUID());
+        ANIMATION_CHECK(dTrue && dFalse &&
+                        dTrue.HasComponent<AnimatorComponent>() && dFalse.HasComponent<AnimatorComponent>(),
+                        "Deserialized entities contain AnimatorComponent");
+        ANIMATION_CHECK(dTrue.GetComponent<AnimatorComponent>().RequiresPrePhysicsPose == true &&
+                        dFalse.GetComponent<AnimatorComponent>().RequiresPrePhysicsPose == false,
+                        "RequiresPrePhysicsPose round-trips accurately through SceneSerializer");
+
+        const auto tempAssembly = std::filesystem::temp_directory_path() / "axle_m19_a14_assembly_test.axle";
+        std::error_code ec;
+        std::filesystem::remove(tempAssembly, ec);
+        ANIMATION_CHECK(AssemblySerializer::Serialize(tempAssembly, eTrue),
+                        "AssemblySerializer::Serialize succeeded for RequiresPrePhysicsPose entity");
+        const AssemblyData loadedAssembly = AssemblySerializer::LoadAssemblyData(tempAssembly);
+        std::filesystem::remove(tempAssembly, ec);
+        ANIMATION_CHECK(loadedAssembly.IsValid && loadedAssembly.RootNode.HasAnimator &&
+                        loadedAssembly.RootNode.Animator.RequiresPrePhysicsPose == true,
+                        "RequiresPrePhysicsPose round-trips accurately through AssemblySerializer");
+        return true;
+    }
+
+} // namespace
+
 bool RunAnimationBatch4Tests() {
     JobSystemTestGuard jobGuard;
     if (!TestPhysicsQueryFiltersAndSelfIgnore()) return false;
@@ -656,5 +1160,10 @@ bool RunAnimationBatch4Tests() {
     if (!TestCharacterVFXMigratedToAnimationPhaseWithTrueFixedDt()) return false;
     if (!TestRootMotionPipelineArbitrationWallCollisionAndPurge()) return false;
     if (!TestAnimationEventBufferSceneBusPreviewAndScriptABI()) return false;
+    if (!TestParallelAnimationEvaluationAndDeterministicEventOrder()) return false;
+    if (!TestPrePhysicsTargetPoseOptInGateAndNoDoubleStep()) return false;
+    if (!TestSimulationClockPresentationLerpAndZeroClockMutation()) return false;
+    if (!TestPresentationTeleportDiscontinuitySnap()) return false;
+    if (!TestAnimatorComponentHelpersAndRequiresPrePhysicsPoseSerialization()) return false;
     return true;
 }
