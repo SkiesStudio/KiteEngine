@@ -1,98 +1,375 @@
-# Milestone 20 — Visual FX Studio and Particle Architecture
+# Milestone 20 — Visual FX Studio, GPU Particles and Unified Material Architecture
 
-This document defines the target for [M20](PLAN.md). The plan owns implementation order and acceptance evidence.
+**Status** — Frozen Clean-Slate v2 target for **Phase 49** (Pure-CPU `Axle::VFX` Domain, Unified VFX × M16 Material Graph, SM 6.0 `space7` Vertex-Pulling Render ABI, `M20-C1` Native Compute-to-Indirect Foundation, Bounded GPU Compute Simulation & Per-View GPU Sorting, Hybrid `VFXProgramIR` Visual Effect Graph, and Full-Workspace `VFXStudioPanel`). Builds directly atop accepted **M14/M15** stateful `IRenderPass` / descriptor-ring / lighting / fog contracts, accepted **M16 Material Graph Studio (`MAT-E`, `6b189a10`)**, completed **M17 Core Systems (`2661fc38`)** (ABI v5 `SceneEventBus`, 64-layer Jolt `PhysicsScene`, `EntityStateComponent`, `PrefabInstanceComponent`, multi-view `CameraPiP`/`rt://`), **M18 Canvas2D**, and completed **M19 Skeletal Animation (`e549789f` / `0eef2773`)** (`ExecuteAnimationVFXPhase`, `BoneSocketComponent` fixed-tick & presentation lerp). Hardware **M16 Ray Tracing (`RT-01`..`RT-09`) remains deferred** per [`ROADMAP.md`](../../../ROADMAP.md): M20 publishes explicit VFX RT eligibility/omission metadata while live hardware BLAS/TLAS RT execution gates remain `Deferred` until M16 RT activates. [Execution and acceptance plan](PLAN.md).
 
-## 1. Ownership and data flow
+---
 
-| Owner | Owns | Publishes |
-| --- | --- | --- |
-| **Asset and VFS** | Native UUID resolution, schema validation, dependency edges and immutable definition revisions. | Validated definitions and resolved resource identities for loose and mounted content. |
-| **VFX compiler and evaluators** | Parameter sampling, effect programs, playback semantics, CPU/GPU module execution and route validation. | Ready program generations, simulation results and diagnostics. |
-| **Scene VFX service** | Authored ECS bindings, independent effect instances, fixed ticks, commands, physics queries, event delivery and pooled lifetimes. | Committed event traces and render snapshots. |
-| **VFX Studio** | Working documents, authoring transactions, preview transport and inspection. | Draft revisions and validated save/apply operations. Its preview instance has private runtime state. |
-| **Renderer and RHI** | Per-view draw preparation, native resource leases, barriers and command submission. | Draw results and rendering diagnostics. |
+## 1. Product Boundary, Clean-Slate Policy and 6-Layer Module Ownership
+
+### 1.1. Clean-Slate Refactor Mandate (Zero Legacy Shims)
+
+Rather than layering GPU Compute particles and a Node Graph on top of Phase 31/39 prototype adapters, Milestone 20 executes a clean-slate architectural cutover across `Asset`, `VFX`, `Renderer`, `RHI`, `Scene`, `UI`, `Editor`, and `Runtime`:
+
+1. **Single Canonical `.axleasset` Format (`AssetKind::ParticleEmitter`, `SchemaVersion = 3`):**
+   - Permanently purge the legacy `.axle_vfx` and `.vfx` extensions from `AssetTypes.hpp`, `AssetMetadataSerializer.cpp`, `ContentBrowserPanel`, and file dialogs; delete the single-emitter `ParticleEmitterSerializer`; and remove hex-encoded inline scene scalar fallbacks.
+   - Every authored VFX asset is a versioned `.axleasset` with root block `ParticleEmitter { schemaVersion: 3 ... }` and an AF-01 embedded `# AxleFileIdentity: 1 <UUID>` header (zero `.meta` or `.uid` sidecars).
+   - Migrate `MeshSurface` emission off raw disk-only `LoadFromOBJ` onto VFS-resolved native `.axlemesh` and `.skelgeom` v3 triangle CDFs (retaining `.obj` solely as an authoring import helper where needed).
+2. **100% Pure-CPU `Axle::VFX` Domain Isolation (Matching M19 `Axle::Animation`):**
+   - Remove `Axle::Renderer`, `Axle::RHI`, and `glad` from `Engine/VFX/CMakeLists.txt` and lock the boundary in [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json).
+   - `Axle::VFX` links **only `Axle::Core` and `Axle::Asset`**, owning schemas, `VFXAssetCodec`, `VFXStudioDocument` (transactions/undo/redo), `VFXEffectCompiler` (`ModuleStack` & `VisualGraph` -> `VFXProgramIR` -> `CompiledVFXProgram`), `VFXBytecodeVM` (`enkiTS` worker `VFXEvalScratch`), deterministic `VFXParameterSampler`, `VFXRibbonBuilder`, and `EnumerateVFXDependencies()`.
+   - Standalone `AxleVFXCoreTests` links only `Axle::VFX`, ensuring **M21-A2 Headless Asset Linter** and offline cookers validate and compile VFX assets with zero GPU, window, physics, or ImGui linkage.
+3. **Elimination of Split-Brain ECS Components & Hardcoded Character Systems:**
+   - Replace the legacy split-brain `ParticleEmitterComponent` (which mirrored root `Config`/`System`/`TexturePath` against `EmitterStacks[]` via `SyncPrimary()` and mixed authored config with live `std::shared_ptr<ParticleSystem>` / `Texture2D` pointers) with a clean data-first **`VFXComponent`** (`UUID EffectAsset`, `AssetPath`, optional `InlineDefinition`, `VFXParameterOverrides`, `VFXMaterialOverrides`, playback/cull policy, and a transient generation-safe `VFXInstanceHandle`).
+   - Refactor `CharacterVFXComponent` off its two hardcoded internal `ParticleSystem` instances (`m_FootstepSystem`, `m_LandingShockwaveSystem`) into a clean locomotion/landing trigger driver that issues typed spawn/event commands into `SceneVFXSystem` using authored `.axleasset` effects or built-in neutral `CompiledVFXProgram` flyweights.
+4. **Unified VFX × M16 Material Graph Architecture (Zero `ParticleMaterialAdapter` Disk I/O):**
+   - Delete `ParticleMaterialAdapter` (which called `std::filesystem::exists` + `Material::Load` synchronously during `SceneExtraction`, breaking `.axlepak` VFS and rejecting M16 `type: "Graph"` materials).
+   - Every emitter output binds a canonical `.axleasset` `Material` (**both Flat `Material` and M16 `type: "Graph"` `MaterialGraph`**, defaulting to a zero-compile `DefaultParticleMaterial` flyweight when unassigned) plus per-emitter/per-instance `MaterialGraphInstance` overrides.
+   - Extend M16's `BuiltinMaterialNodes` and `MaterialSurface.hlsl` with **8 `Particle*` stage input nodes** (`ParticleColor`, `ParticleAge`, `ParticleVelocity`, `ParticleRandom`, `ParticleCustomData`, `FlipbookUV`, `SoftParticleFade`, `CameraDistanceFade`) that read `space7` particle records in VFX passes and compile to safe neutral constants in non-particle passes (`Static`, `Skinned`, `VisBuffer`, `Decal`)—guaranteeing one unified Material Graph contract across M16, M19, M20, M23, and M24 (`M24-03`).
+5. **SM 6.0 Vertex-Pulling Render ABI (`space7`), Dedicated `VFXTranslucentPass` & Zero-Copy Extraction:**
+   - Delete `RenderParticleData`'s double `ParticlePool` value-copy (`17` `std::vector`s copied twice per frame in `SceneExtraction.cpp`) and retire the legacy `20,000`-particle IA Vertex Buffer limit and 4-point-light `Particle.hlsl`.
+   - Introduce **`RenderVFXSnapshot`** on `RenderWorld` carrying zero-copy ring slices for CPU emitters (`0` steady-state heap allocations) and immutable `VFXGpuRenderHandle` leases for GPU emitters.
+   - Both CPU and GPU emitters render through one **SM 6.0 Vertex-Pulling ABI at `register(t0..t3, space7)`** + 4-DWORD `VFXDrawRootConstants` (strictly within D3D12's 64-DWORD Root Signature limit and orthogonal to M15/M16 `space0..space5` and M19 `space6` skinning).
+   - Decouple particle rendering out of `SkyboxAndResolvePass` into a dedicated stateful **`VFXTranslucentPass`** (`IRenderPass`) sharing scene `MultiLightBuffer` (`space3` -> M23 `ClusterLightGrid`), IBL/Probes (`space2/4`), `FroxelFog` (`space5`), `OpaqueSceneDepth` (Soft Particles), `OpaqueSceneColor` (refraction/distortion), and TAA `ReactiveMask`, while routing **Opaque & Alpha-Cutout Mesh Particles** directly through `ForwardOpaquePass`, `GeometrySurfacePass`, opt-in `ShadowPass`, `VelocityPass`, and `RHIObjectPicker`.
+6. **Native Compute-to-Indirect Foundation (`M20-C1`), GPU Simulation (`M20-C2`) & Hybrid Graph (`M20-C3`):**
+   - Fix `RenderGraph::BeginPass` to emit pre-pass buffer barriers (`ShaderResourceStorage -> ArgumentBuffer | ShaderResourceRead | VertexBuffer | IndexBuffer`) **before** `BeginRendering()`, and add graph-validated indirect draw recording on `RHICommandBuffer` without illegal mid-renderpass `CmdBarrier` calls (`0` Vulkan 1.3 `VUID-vkCmdPipelineBarrier2-renderpass` or D3D12 validation errors). Hand this `RHIIndirectDrawContract` directly to **M23 (`M23-A2`)**.
+   - Deliver bounded GPU Compute particle simulation (`VFXGpuInstancePool`), per-`ViewContext` GPU Radix/Bitonic depth sorting (up to **`131,072` (`128K`)** sorted alpha particles/emitter and **`524,288` (`512K`)** unsorted additive particles/emitter), and indirect submission with **zero synchronous CPU readback**.
+   - Unify Module Stack and Node Graph authoring on **`VFXProgramIR`** with a **2-Tier Hybrid GPU Backend**: instant `0 ms` parameter updates via precompiled `VFXGpuUberCS` for standard module graphs, plus asynchronous background DXC compilation (`VFXGpuCustomGraphCS`) for custom math/expression graphs with deterministic shader keys for **M21-B3 Offline Shader Prewarm**.
+7. **Unified Full-Workspace `WorkspaceTabKind::VFX` (`VFXStudioPanel`):**
+   - Activate `WorkspaceTabKind::VFX` in `EditorLayer` with a multi-tab **`VFXStudioPanel`** (`Stack | Graph | Diagnostics` switcher), retiring the legacy floating `m_ShowVFXEditor` window and integrating `NodeCanvasWidget`, `CurveEditorWidget`, `m_DocumentGuard`, and `TickBackgroundWorkspaceTab` GPU preview throttling.
+
+---
+
+### 1.2. Enforced 6-Level Module Ownership (`scripts/architecture_rules.json`)
+
+| Layer / Module | Owns in M20 | Must Exclude |
+| :--- | :--- | :--- |
+| `Level 0` · `Engine/Core` | `BlockText`, `FileSystem` (VFS `.axlepak` reads, AF-01 `WriteIdentifiedTextFile`/`ReadFileIdentity`, atomic binary/text save), stateless `VFXHashPRNG` (`PCG32`/`Philox4x32` math header shared with HLSL), `UUID` | RHI, Renderer, VFX, Scene, Physics, ImGui |
+| `Level 1` · `Engine/Physics` | M17 64-layer/body-filtered `PhysicsScene::CastRay`, `SphereCast`, and bounded shape queries consumed by `SceneVFXSystem` | VFX, Asset, Renderer, RHI, Scene, ImGui |
+| `Level 1` · `Engine/RHI` | **`RHIIndirectDrawContract` (`M20-C1`)**: `nri::DrawIndexedDesc` / `nri::DrawDesc` / `nri::DispatchDesc` ABI verification, `drawIndirectCount` capability discovery vs `FixedCount` fallback policy, graph-validated `DrawIndexedIndirectPass` (no mid-renderpass barrier), buffer/UAV/argument barriers, `RHIResourceLease` & `DeviceEpoch` tracking, DXC CS/VS/PS compilation & reflection | VFX domain types, Scene, Editor, ImGui |
+| `Level 2` · `Engine/Asset` | `AssetType::ParticleEmitter` / `AssetKind::ParticleEmitter` strictly mapped to `.axleasset` (`ParticleEmitter { ... }`); `.axle_vfx` and `.vfx` purged; `BuiltinMaterialNodes` extended with `Particle*` stage input nodes; `AssetManager::RewritePaths` `*Ref` updates; pre-M21 `AssetCooker` packaging of transitive VFX materials/textures/meshes/shaders | `.axle_vfx`/`.vfx`, Renderer, RHI, Scene, ImGui |
+| `Level 2` · `Engine/VFX` *(Pure-CPU)* | `VFXEffectDefinition` (`SchemaVersion = 3`), `VFXGraphDocument`, `VFXAssetCodec`, `VFXParameterSampler` (Constant, Range, Curve, TwoCurves, Gradient + 1D LUT packer), `VFXEffectCompiler` -> `VFXProgramIR` -> immutable `CompiledVFXProgram` (CPU `VFXOp[]` bytecode + GPU dispatch descriptor / custom HLSL source), `VFXBytecodeVM` + `VFXEvalScratch`, `VFXRibbonBuilder`, `VFXMeshSurfaceSampler` (VFS `.axlemesh`/`.skelgeom` CDF), transactional `VFXStudioDocument`, `EnumerateVFXDependencies()` | **`Renderer`, `RHI`, `glad`, `Scene`, `SceneData`, `Physics`, `UI`, `Editor`, `Runtime`, `<imgui.h>`** |
+| `Level 2` · `Engine/Renderer` | `RenderGraph::BeginPass` pre-pass buffer barrier execution for `pass.Buffers`; immutable `RenderVFXSnapshot`, `RenderVFXDrawPacket`, `VFXRenderParticle` (64B), `VFXRibbonNode` (48B), `VFXEmitterHeader` (128B) contracts on `RenderWorld`; `FilterCaptureWorld` VFX participation filtering | Direct ECS/Scene queries, VFX authoring docs, ImGui |
+| `Level 3` · `Engine/Scene` & `Scene/Passes` | `VFXComponent`, refactored trigger-only `CharacterVFXComponent`, **`SceneVFXSystem`** (flyweight `VFXResourceCache`, `VFXInstancePool`, fixed-tick simulation, bounded Jolt collision service, M19 `BoneSocketComponent` fixed-tick + `SimulationClock` presentation lerp, `SceneEventBus` ABI v5 integration, `VFXSignificanceTier`), **`RHIVFXRuntime`** (`VFXGpuInstancePool`, 1D LUT atlas, async `VFXCompileQueue`, async telemetry readback), **`VFXSimulationPass`**, **`VFXTranslucentPass`**, Opaque/Cutout Mesh Particle routing into `ForwardOpaque`/`GeometrySurface`/`Shadow`/`Velocity`/`ObjectID`, and **`GLVFXCompatibilityAdapter`** | Legacy `SyncPrimary()`, `ParticleMaterialAdapter` disk I/O, `ParticlePool` copies in `RenderWorld`, `<imgui.h>` |
+| `Level 5` · `Engine/UI`, `Editor`, `Runtime` | **`WorkspaceTabKind::VFX` (`VFXStudioPanel` — `Stack \| Graph \| Diagnostics` modes)** reusing `NodeCanvasWidget` & `CurveEditorWidget`, private throttled `m_PreviewScene`, `m_DocumentGuard`, `EntityInspector` & `PrefabInstanceComponent`/`AssemblyEditorPanel` override UI; zero-ImGui detached `AxleRuntime` execution over `.axlepak` | Floating `m_ShowVFXEditor` split-brain state, `.axle_vfx` dialogs, `<imgui.h>` in `Runtime`/`Scripts` |
+
+---
+
+### 1.3. End-to-End Architecture Data Flow
 
 ```mermaid
-flowchart LR
-    Studio[VFX Studio] --> Definition[Versioned effect definition]
-    Definition --> Compile[Effect compiler]
-    Definition --> Export[VFS and export]
-    Compile --> Program[Ready program generation]
-    Program --> Preview[Private preview instance]
-    Program --> Scene[Scene effect instance]
-    Export --> Scene
-    M19[Committed animation events and sockets] --> Scene
-    Preview --> PreviewDraw[Preview render snapshot]
-    Scene --> SceneDraw[Scene render snapshot]
-    PreviewDraw --> Render[Shared particle render passes]
-    SceneDraw --> Render
+flowchart TD
+    Studio["VFXStudioPanel (WorkspaceTabKind::VFX: Stack | Graph | Diagnostics)"]
+    Asset[".axleasset (AssetKind::ParticleEmitter, SchemaVersion 3, AF-01 UUID)"]
+    MatAsset[".axleasset Material (Flat Material or M16 MaterialGraph + Particle* Nodes)"]
+
+    subgraph PureVFX["Engine/VFX (100% Pure-CPU: Core + Asset Only)"]
+        Codec["VFXAssetCodec + VFXStudioDocument (Transactions & Dependency Edges)"]
+        IR["VFXEffectCompiler -> Validated VFXProgramIR + Route Policy"]
+        Prog["Immutable CompiledVFXProgram (CPU Bytecode + GPU Dispatch/HLSL Spec + 1D LUTs)"]
+        Codec --> IR --> Prog
+    end
+
+    subgraph SceneSim["Engine/Scene (SceneVFXSystem — Fixed-Tick & Presentation)"]
+        M19["M19 ExecuteAnimationVFXPhase: Pose VM -> Foot IK -> BoneSockets -> EventBus.Drain(4)"]
+        Pool["VFXInstancePool & Active Instances (Seeds, Overrides, Clocks, Significance Tier)"]
+        CPUVM["CPU Tier: enkiTS Parallel VFXBytecodeVM (VFXEvalScratch, Jolt Raycasts, Birth/Hit/Death Events)"]
+        Bridge["Cross-Route Spawn Queue (Authoritative CPU -> Cosmetic GPU Emitters)"]
+        Extract["SceneExtraction (SimulationClock Socket Lerp -> Zero-Copy RenderVFXSnapshot)"]
+        M19 --> Pool --> CPUVM --> Bridge --> Extract
+    end
+
+    subgraph NativeGPU["Engine/Renderer & Scene/Passes (D3D12 & Vulkan SM 6.0)"]
+        Indirect["M20-C1 RenderGraph Pre-Pass Buffer Barriers & RHIIndirectDrawContract"]
+        GPUSim["M20-C2 VFXSimulationPass: SpawnCS -> UpdateAndCompactCS (UberCS 0ms / Custom DXC CS)"]
+        GPUSort["Per-ViewContext CullAndKeyCS -> GpuSortCS (<=128K Alpha) -> EmitIndirectArgsCS"]
+        Space7["SM 6.0 space7 Vertex-Pulling Buffers (Particles 64B, DrawIndices, Ribbons 48B, Headers 128B)"]
+        OpaquePass["Opaque/Cutout Mesh Particles -> ForwardOpaque, GeometrySurface, Shadow, Velocity, ObjectID"]
+        TransPass["VFXTranslucentPass -> Billboards, Ribbons, Translucent Meshes (MultiLight space3, Fog space5, SoftDepth, ReactiveMask)"]
+        Extract --> GPUSim --> GPUSort --> Indirect --> Space7
+        Extract --> Space7
+        Space7 --> OpaquePass
+        Space7 --> TransPass
+    end
+
+    Studio <--> Codec
+    Asset <--> Codec
+    Prog --> Pool
+    MatAsset --> OpaquePass
+    MatAsset --> TransPass
 ```
 
-A1 cuts over the primary `Config/System` aliases, stack state and per-entry-point tick behavior. An ECS binding stores authored inputs and a runtime handle. An instance owns its clock, seed, overrides, pools, transform history and pending events. A definition carries data suitable for serialization and sharing across instances. Runtime-only fields such as collision callbacks, loaded mesh samplers and GPU buffers belong to the execution or resource layer. Scene cloning and Play entry create fresh instances. Character and plugin entry points that remain supported issue lifecycle and spawn commands through the same service.
+---
 
-## 2. Asset identity, publication and Studio
+### 1.4. Architectural Seams for Downstream Milestones (`M21`–`M25` & `M16 RT`)
 
-Use a versioned native `.axleasset` with `ParticleEmitter` kind, embedded file UUID, stable emitter and parameter IDs, and explicit resource references. Persist seeds, local emitter transforms, enabled and trigger-only settings. Use canonical asset-root-relative paths for raw resources and UUIDs for native assets. Preserve the embedded UUID on save and move. Save As to a new asset creates a new UUID. Discover identities directly from native assets into the in-memory registry and reuse the identity contract in export and mounted Runtime.
+Every downstream milestone consumes an explicit, zero-rewrite seam established in M20:
 
-Use a shared binding codec for Scene and Assembly. A reference binding stores the asset UUID and typed overrides, and an inline binding stores its own authored definition. Make Unique explicitly converts a reference into an inline copy. Apply commits the working copy to an inline binding or applies compatible instance overrides to a reference. Saving changes to a shared definition is an explicit asset operation. Unresolved or rejected references report the owner, UUID and failing field. An already running instance can retain a compatible ready generation after a failed reload. Initial load requires a resolvable, valid definition. Preserve supported current authoring through the cutover and record how each existing entry point is handled.
+| Downstream Milestone | M20 Contract Ready at Closure | Core Rewrite Required? |
+| :--- | :--- | :---: |
+| **M21 Prefab Variants, Cooker & Headless Linter** | Pure-CPU `Axle::VFX` links zero GPU/UI for `M21-A2` CLI linting; `EnumerateVFXDependencies()` separates `RequiredForRuntime` (textures, materials, transitive graph textures, `.axlemesh`/`.skelgeom`, child VFX) from `EditorOnly` layout/comments; `CompiledVFXProgram` emits deterministic offline shader keys for `M21-B3` DXIL/SPIR-V prewarm; `VFXComponent` keyed overrides diff/revert cleanly in `M21-00` Prefab Variants. | **No** |
+| **M22 Simulation Scale & Logic LOD** | `SceneVFXSystem` evaluates `VFXSignificanceTier` (`Critical_Authoritative`, `High`, `Medium`, `Low`, `Dormant`) from `CameraDirector` + `EntityStateComponent`, supporting tick decimation (URO), spawn-rate scaling, offscreen sleep/return policies, and zero-alloc `VFXInstancePool` recycling. | **No** |
+| **M23 Scalable Geometry, Visibility Buffer & Clustered Forward+** | `M20-C1` delivers the exact `RHIIndirectDrawContract` + independent D3D12/Vulkan fixture extended by `M23-A2`; Mesh Particles bind standard 64B `RHIVertex3D` `.axlemesh` views (ready for `M23-B1` discrete autoLODs and `M23-G1` Visibility Buffer); `VFXTranslucentPass` isolates light evaluation behind `EvaluateVFXSceneLighting()` so `M23-F2` switches cleanly from `MultiLightBuffer` to `Clustered Forward+`. | **No** |
+| **M24 Advanced Scene Rendering** | `Particle*` nodes in `MaterialGraph` compile to safe constants in non-particle passes so `M24-03` validates one unified Material Graph compiler across Static, Skinned, VisBuffer, Decals, and VFX; `FilterCaptureWorld` governs Reflection Probe VFX participation (`M24-01`); CPU collision events publish hit position + normal ready to spawn `M24-02` impact decals. | **No** |
+| **M25 Async Render Thread & Master Rollout** | `RenderVFXSnapshot` is 100% immutable after `SceneExtraction` with zero back-pointers into `Scene`/ECS, ready for `M13 Phase 43.3` parallel command recording; `VFXRuntimeTelemetry` exports `cpuAllocs == 0`, CPU/GPU `p50/p95/p99`, VRAM pool high-water marks, and budget drop counters. | **No** |
+| **M16 Deferred Hardware Ray Tracing (`RT-01`..`RT-09`)** | Opaque Mesh Particles expose optional coarse-proxy TLAS eligibility flags; translucent Billboards/Ribbons composite after RT shadow/reflection resolve and publish explicit RT omission diagnostics; live RT hardware checks remain `Deferred` until M16 RT activates. | **No** |
 
-Resolve reads through the mounted VFS or loose asset root using the same codecs. Use one dependency view for load validation, Editor diagnostics and export. Include authored texture/atlas, normal map, material and its dependencies, Mesh Surface source, rendered geometry and child effect references wherever supported. Preserve values of disabled modules in the definition and determine required shipping inputs from the routes and variants being exported. Validate transitive references, then compare the required closure to the produced package. M20 uses the current exporter and provides M21 with the typed dependency and runtime artifact inventory.
+---
 
-Studio edits a detached working copy with transaction-based undo/redo, a saved revision and dirty guards. Validate assets before atomic save and publish scene-bound changes as one commit. The shared evaluator runs Studio, Edit viewport, Play and Runtime instances. Studio may use matching scene collision inputs or an isolated fixture. Preview uses private clocks, pools, events and GPU allocations, and scrubbing exposes a local trace. Editing, scrubbing or closing Studio leaves the active Scene's instance state and event delivery intact.
+## 2. Authored Asset Schema, VFS Publication and `VFXStudioPanel`
 
-## 3. Fixed-tick simulation and gameplay
+### 2.1. Native `.axleasset` Schema (`AssetKind::ParticleEmitter`, `SchemaVersion = 3`)
 
-### Transport and parameters
+Each VFX asset is persisted via `FileSystem::WriteIdentifiedTextFile` with `# AxleFileIdentity: 1 <UUID>` and root block `ParticleEmitter`:
 
-- Process authored changes and gameplay commands at a simulation boundary. Give `Play`, `Pause`, `Resume`, `Stop Emitting`, `Stop and Clear` and reset explicit semantics shared across contexts. A paused instance preserves playback state. Stop Emitting lets existing particles finish. Clear or reset invalidates prior particle handles and queued work. Treat visibility and culling as presentation or declared scalability inputs.
-- Seek by replaying bounded fixed steps from a reproducible starting state. Rewind and prewarm use the same step rules as playback and suppress external gameplay delivery. Surface pending seek when it spans frames. Consume finalized transforms in the fixed tick and publish at most one simulation result per logical tick regardless of view count.
-- Derive random samples from the instance seed, stable emitter ID, particle spawn identity and stable parameter or event ID. Use a distinct domain for emitter-level scheduling and burst samples. Store a birth-sampled random fraction for a two-curve parameter and evaluate its curves over the declared time domain. Validate units, normalized domains and values. Track particle identity independently of its current dense pool slot.
-- Persist public input defaults and instance overrides by stable parameter ID and type. Validate updates before committing them to the instance. Retain compatible overrides when a new program generation is installed. Report invalidated overrides and resolve to the authored default.
-- Keep previous and current emitter transforms and the rate-over-distance remainder across fixed steps. Emit at positions along the movement segment, with a defined teleport/reset rule that avoids bridging the discontinuity. Define start-delay, loop seam, prewarm and remainder behavior. Convert local/world positions and velocities explicitly. Separate emitter motion inheritance from values inherited from a sub-emitter event.
+- **Stable Symbolic & Numeric Identities:**
+  - `EmitterId`, `ParamId`, `EventChannelId`, `NodeId`, and `PinId` are stable non-empty identifiers persisted in the file so reordering emitters, modules, or parameters never invalidates scene overrides, sub-emitter links, or undo history.
+  - At compile time (`VFXEffectCompiler`), all symbolic IDs lower once to dense `uint16_t`/`uint32_t` indices and deterministic 32-bit FNV-1a/PCG salts (`EmitterSalt`, `ParamSalt`).
+- **Top-Level Effect Fields:**
+  - `schemaVersion: 3`, `name`, `authoringMode` (`ModuleStack` | `VisualGraph`), `baseSeed`, `boundsPolicy` (`AuthoredConservative` with explicit local AABB min/max + velocity padding, plus optional `AutoFitInStudio` helper), `warmStartSeconds` (bounded `[0.0, 10.0]`), `looping`, `duration`, `significancePolicy` (`Cosmetic` | `AuthoritativeGameplay`), and `qualityScaling` (`Low` / `Medium` / `High` / `Ultra` spawn & capacity multipliers).
+  - **`ExposedParameters` (Blackboard):** Typed public inputs (`Bool`, `Int`, `Float`, `Vec2`, `Vec3`, `Vec4`, `Color`) with `ParamId`, display name, default value, optional min/max range clamp, and tooltip.
+  - **`Emitters[]`:** Each emitter owns `EmitterId`, `name`, `enabled`, `triggerOnly`, `localTransform` (TRS), `simulationSpace` (`World` | `Local`), `requestedRoute` (`Auto` | `CPU` | `GPU`), `capacity` (validated against tier limits before allocation), `sortLayer` / `sortOrder`, `outputKind` (`Billboard` | `Ribbon` | `Mesh`), `materialRef` (`UUID` + VFS path) + `materialOverrides`, `meshRef` (for `Mesh` output) / `shapeMeshRef` (for `MeshSurface` emission), module blocks (including disabled module values preserved losslessly), and optional `VisualGraph` topology (`Nodes[]`, `Links[]`).
+  - **`EventLinks[]`:** Directed intra-effect links (`SourceEmitterId`, `Trigger`: `Birth | Collision | Death`, `TargetEmitterId`, `SpawnCount`, `InheritPosition`, `InheritVelocity`, `InheritColor`, `Probability`). Cyclic event graphs are rejected at validation/compile time.
+  - **Editor Metadata Separation:** Node canvas coordinates (`GraphPosition`), comment frames, and collapsed group states live in an `EditorLayout` sub-block that **never alters `SemanticRevision`** or triggers GPU shader/LUT recompilation.
 
-### Physics and events
+### 2.2. Scene, `PrefabInstanceComponent` & Assembly Binding
 
-- Scene owns a bounded collision query service. Select floor, authored planes/boxes or scene-geometry queries by the authored collision mode. Declare query filters, per-instance and scene caps, and missing-service behavior. Carry collision space and hit data through explicit inputs and outputs. Measure dropped queries and verify the same selection for every emitter.
-- Within an effect, route child links by stable emitter ID, validate the link graph and reject cycles on publication. Collect Birth, Collision and Death records with instance/emitter/particle identity, position, normal when available and inheritable values. Apply the declared stable order using tick, instance, emitter and spawn identities and event sequence. Bound query, event, spawn and nesting work, and report rejected or dropped work. Drain at the documented commit point so repeat views cannot create new events.
-- Expose game-side spawn at a world transform or socket, typed overrides, event injection, transport commands and subscriptions through generation-safe handles and M17's owner-scoped `SceneEventBus`. Observe the [M19 publication contract](../MILESTONE_19_ANIMATION/ARCHITECTURE.md#4-simulation-physics-and-presentation) for marker and final socket transforms. Deliver external callbacks after Scene commits the tick. Callbacks request mutations through the Scene command boundary. Invalidate retired events and listeners on removal, reset, replacement, scene shutdown or pool return.
-- Route emitters that own authoritative physics queries or gameplay events to CPU. Mixed effects may pass declared CPU-authored spawn commands to cosmetic GPU emitters. Validate supported cross-route event edges before publication. Frame visibility and quality changes leave authoritative gameplay semantics intact.
+`VFXComponent` uses one shared codec across `SceneSerializer`, `PrefabInstanceComponent` (`M17-09` / `M21-00`), and `AssemblySerializer`:
+- **Reference Mode (Default):** Stores `UUID EffectAsset`, canonical root-relative `AssetPath`, `AutoPlay`, `SeedOverride` (`0` = deterministic per-instance hash, non-zero = fixed seed), `VFXParameterOverrides` (`ParamId -> TypedValue`), and per-emitter `VFXMaterialOverrides` (`EmitterId -> MaterialRef / ParamOverrides`).
+- **Inline Mode (`Make Unique`):** Stores an owned `VFXEffectDefinition` directly inside the component block using clean `BlockText` sub-blocks (**zero hex-encoded strings**).
+- **Lifecycle & Reload Rules:**
+  - `Save` preserves the `.axleasset` AF-01 UUID; `Save As` generates a new UUID; `Apply` updates compatible overrides on a Reference binding or commits the working definition to an Inline binding.
+  - `AssetManager::RewritePaths` updates `effectRef`, `materialRef`, `textureRef`, `normalMapRef`, `meshRef`, `shapeMeshRef`, and `childEffectRef` across file moves/renames.
+  - If a live reload fails validation or compilation, running instances **retain their last valid `CompiledVFXProgram` generation** and emit a scoped diagnostic naming the asset UUID, emitter, and failing field; initial load of a missing/corrupt required asset produces zero draws and preserves authored fields intact for Inspector repair.
+  - `Scene::Copy` (Play/Stop entry) and entity duplication share `std::shared_ptr<const CompiledVFXProgram>` flyweights (**zero definition or LUT clones**) while allocating fresh, isolated runtime instances in `SceneVFXSystem`.
 
-## 4. Draw snapshots, materials and views
+### 2.3. `VFXStudioPanel` (`WorkspaceTabKind::VFX`)
 
-Publish compact immutable CPU draw data for live particles or a ready GPU generation with frame lifetime. This contract carries a stable effect/emitter identity, conservative bounds, draw mode, transforms, material/resource generations and the renderer attributes needed by the mode. A draw snapshot can serve several views. Each view owns any culling, depth keys and draw data that depend on that view. Lease all native inputs through submission retirement.
+`EditorLayer` activates `WorkspaceTabKind::VFX` (`std::unique_ptr<Axle::VFXStudioPanel> VFXPanel`), retiring the legacy floating `m_ShowVFXEditor` window:
+- **Multi-Tab & Dirty Guard:** Double-clicking any `ParticleEmitter` `.axleasset` in `ContentBrowserPanel` or clicking `"Open in VFX Studio"` in `EntityInspector` focuses an existing tab for that path or opens a new `WorkspaceTabKind::VFX` tab, fully guarded by `EditorLayer::m_DocumentGuard` (`Save` / `Save All` / `Discard` / `Cancel`).
+- **3-View Mode Switcher (`Stack | Graph | Diagnostics`):**
+  - **`Stack` Mode:** Hierarchical Emitter Columns (UE5 Niagara-style side-by-side or single-selected stack) with module enable toggles, search filter, copy/paste module, inline `CurveEditorWidget` / gradient editor, and asset pickers.
+  - **`Graph` Mode:** Engine-owned `NodeCanvasWidget` displaying typed context blocks (`Emitter Settings` → `Spawn` → `Initialize` → `Update` → `Output`) and typed expression nodes (`Float`..`Float4`, `Matrix`, `Texture2D`, `Curve`), live wire type/cycle/stage validation, and clickable node-level error badges.
+  - **`Diagnostics` Mode:** Full breakdown of `Requested vs Effective Route` per emitter, shader/bytecode instructions, 1D LUT packing preview, dependency closure table, and live CPU/GPU frame budget bars.
+- **Isolated & Background-Throttled 3D Preview:** Uses a private `Scene` (`RenderViewKind::VFXPreview`) with `Play`, `Pause`, `Step (1/60s)`, `Stop (Drain)`, `Stop & Clear`, `Restart`, deterministic `Scrub/Seek` timeline, bounds/velocity/collision wireframe gizmos, and automatic hibernation via `EditorLayer::TickBackgroundWorkspaceTab` when another workspace tab is active. Preview transport never mutates `m_EditorScene` or `m_RuntimeScene`.
 
-- **Billboards.** Preserve camera-facing, axial and velocity alignment and declared alpha, additive, multiply and cutout modes. Use the native material adapter for authored particle inputs.
-- **Ribbons.** Build camera-facing strips from bounded history keyed by stable particle identity and instance generation. Include width, history length and conservative bounds. Define sampling, stretch/wrap UVs, death retirement and reset so a reused dense slot starts with fresh history.
-- **Meshes.** Use indexed instancing with mesh/material leases, per-particle scale and orientation, conservative bounds and per-view transparent depth keys. Specify the compatible native material route for each blend and lighting mode. Mesh Surface is a spawn shape with its own geometry dependency.
-- **Flipbook.** Keep current frame, adjacent frame and blend weight. Define wrap/clamp and atlas boundaries, and blend shader samples in linear space. Document compatible material settings and any feature fallback.
-- **View integration.** Define sort layers and back-to-front depth ordering for order-dependent particles, including overlapping emitters and stable ID ties. Document boundaries with scene transparency, and only reuse a sorted result across views that have equivalent ordering. Use a compatible scene depth view for soft particles and report the effective behavior for MSAA and other unsupported views. Verify particle participation in declared fog, temporal/reactive and capture modes.
+---
 
-## 5. Scalability and diagnostics
+## 3. Fixed-Tick Simulation, Determinism, Physics and M17/M19 Integration
 
-Use authored conservative bounds to drive frustum and distance culling. Define quality tiers and a stable priority rule for cosmetic instance admission, spawn scaling, update frequency and renderer cost. An offscreen cosmetic instance may continue, throttle or suspend according to its tier. Document how its clock, history and bounds behave when it returns. Authoritative CPU simulation continues according to its gameplay contract, with its own query/event limits.
+### 3.1. Stateless Deterministic PRNG & Parameter Sampling (`VFXParameterSampler`)
 
-Bound live particles, instance counts, pool memory, ribbon segments, work queues, per-view sort scratch and GPU dispatch sizes at instance and scene levels. Keep reusable allocations within those limits and invalidate handles when recycling an instance. Surface requested/effective route, backend, revision, culling reason, particle and instance counts, rejected spawns, queries/events dropped and CPU/GPU timings in Studio and Scene/Runtime diagnostics. Scope repeated diagnostics to the responsible instance, generation or route.
+To guarantee identical random distributions across module edits, emitter reordering, pool slot swap-deletes, `Seek` replay, and CPU vs GPU execution, M20 replaces stateful `std::mt19937` stream consumption with a **stateless counter-based hash PRNG (`PCG32` / `Philox4x32`)** shared verbatim between C++ (`Engine/Core`) and HLSL (`VFXRandomCommon.hlsli`):
 
-## 6. GPU simulation and the shared indirect contract
+$$\text{Sample}(u) = \text{HashPRNG}(\text{InstanceSeed}, \text{EmitterSalt}, \text{ParticleUID}, \text{ParamSalt}, \text{SubStreamIndex})$$
 
-Use an effect-independent compute-to-indexed-indirect fixture as the native reference. Verify the ABI, layout/stride/offsets, count buffer limits, zero draws, declared compute-to-argument transitions and overlapping frames on D3D12 and Vulkan. When hardware lacks count-buffer support, a fixed-count mode submits a known bounded range with safe arguments and zero instance counts for unused draws. M23 consumes this contract and fixture and adds geometry-specific policies.
+- **Persistent Particle Identity (`ParticleUID`):** Every spawned particle receives a monotonically increasing 32-bit `ParticleUID` (per emitter instance; reset on `StopAndClear` / `Restart`) stored alongside its attributes, completely independent of its dense `0..AliveCount-1` pool slot.
+- **Supported Parameter Modes (`M20-02`):**
+  1. `Constant` (`T`)
+  2. `UniformRange` (`[Min, Max]` evaluated via `HashPRNG` at birth or per-step)
+  3. `Curve` (piecewise `Step`, `Linear`, or `CubicHermite` over normalized age `[0, 1]` or emitter loop time)
+  4. `RandomBetweenTwoCurves` (birth-sampled interpolation fraction $\alpha \in [0, 1]$ derived from `ParticleUID` + `ParamSalt`, evaluated smoothly between `CurveA(t)` and `CurveB(t)` across lifetime)
+  5. `ColorAlphaGradient` (independent multi-stop linear-RGB stops and alpha stops; baked into shared 1D `RGBA16F` LUT rows (`256` texels/row) for `O(1)` GPU texture/buffer sampling and SIMD CPU lookup).
+- **Instance Overrides:** `VFXParameterOverrides` bind by `ParamId` and exact `VFXValueType`. Incompatible overrides after an asset edit report a structured diagnostic and fall back cleanly to the authored default without crashing or corrupting sibling overrides.
 
-Queue simulation work by logical tick and instance. GPU spawn/update, live/dead management, compaction and argument generation execute independently of view rendering. Run view-dependent sorting after the simulation generation is ready. Alpha routes require a bounded sort with stable ties and safe padding; additive work may skip sorting. Declare compute/graphics and inter-frame dependencies in RenderGraph. Reuse buffers only after their last relevant submission retires. Publish ready generations with resource leases and device-epoch identity. Reset, resize, replacement and shutdown independently retire Preview and Scene work. Shipping frames submit from GPU-authored buffers without synchronous readback.
+### 3.2. Transport, Seek Replay & Emitter Motion (`M20-03`)
 
-| Route | Required M20 support |
-| --- | --- |
-| **D3D12/Vulkan CPU** | Full planned CPU modules, authored and scene collision, authoritative gameplay events, and billboard/ribbon/indexed mesh output. Validate the renderer/material/quality combinations exposed in Studio. |
-| **D3D12/Vulkan GPU** | Bounded rate and burst, lifetime, point and sphere emission, transform and initial velocity, constant acceleration, normalized lifetime curves for size and speed, color/alpha gradients, flipbook, additive and sorted alpha billboards, compaction and indirect submission. |
-| **OpenGL CPU compatibility** | The declared CPU billboard route and its tested module, material, blend and depth subset. Diagnostics identify unsupported output requests. |
+- **Shared Fixed-Step Transport:** Studio Preview, Edit Viewport preview (when opted in), Editor Play, and standalone `AxleRuntime` all step through `SceneVFXSystem::StepInstance(fixedDt)` (`default 1/60s` from `SimulationClock`).
+  - `Play` / `Resume`: advances clocks and enables spawning.
+  - `Pause`: freezes simulation clocks, pools, and GPU simulation updates while preserving current `RenderVFXSnapshot` drawing across camera movement.
+  - `StopEmitting` (*Stop and Drain*): halts new rate/burst/distance emission while existing live particles finish their natural lifetimes and sub-emitter chains.
+  - `StopAndClear` / `Restart`: zeroes live counts, increments `InstanceGeneration` (invalidating old particle/ribbon handles and queued events), and resets accumulators.
+  - **Bounded Deterministic `Seek(targetTime)`:** Replays fixed `fixedDt` steps from a clean `Restart` state (`t = 0`) using bounded per-frame work caps (surfacing `IsSeekPending` if very long seeks span multiple UI frames) while **suppressing external `SceneEventBus` gameplay callbacks**.
+- **Motion & Emission Continuity:**
+  - **Rate-Over-Distance:** Retains `PrevEmitterWorldTRS` and `DistanceRemainder` across fixed ticks, emitting particles evenly interpolated along `[PrevPos, CurrPos]`. If `length(CurrPos - PrevPos) > TeleportThreshold` or `ContinuityEpoch` changes (camera/actor cut, scene teleport), `PrevPos` snaps to `CurrPos` without spawning a bridge of particles across the map.
+  - **Modules:** `StartDelay`, bounded `Prewarm` (capped by `MaxPrewarmSteps`), per-axis local/world `VelocityOverLifetime` & `ForceOverLifetime` curves, `OrbitalVelocity` (around local axis + radial pull), `CurlNoise3D`, `Point/Vortex/Directional` Force Fields, `EmitterVelocityInheritance` (derived from `CurrEmitterPos - PrevEmitterPos`), and distinct `SubEmitterVelocityInheritance` (derived from parent event velocity).
 
-Resolve the effective route using the requested mode, compiled feature requirements and native capability. Automatic CPU fallback requires a validated implementation with matching authoring semantics. A GPU-required route or an unsupported renderer reports a clear failure when capabilities are missing. Keep the mapping by backend, module, output, blend and view in the plan evidence and expose the same decision in Studio and Runtime.
+### 3.3. Bounded Collision, Event Graph, M19 Sockets & `SceneEventBus` (`M20-04`)
 
-## 7. Graph compilation and publication
+- **Scene Collision Service (`CPU_Authoritative` & Analytical GPU Modes):**
+  - **CPU Modes:** `None`, `WorldFloor` (`y = FloorHeight`), `AuthoredPrimitives` (local/world planes, spheres, OBBs), and `ScenePhysics` (queries M17's Jolt `PhysicsScene::CastRay` / `SphereCast` using the entity's 64-layer `LayerMask`, `ignoreTriggers = true`, and optional `ignoreBody` when attached to a character). Enforces per-instance (`MaxQueriesPerInstanceTick`) and per-scene (`MaxQueriesPerSceneTick`) budgets, incrementing `DroppedCollisionQueries` deterministically on overflow and degrading gracefully (`NoCollision` + diagnostic) when `PhysicsScene` is null.
+  - **GPU Modes:** Supports `WorldFloor`, `AuthoredPrimitives` (up to `8` analytical planes/spheres/boxes in `VFXEmitterHeader`), and optional view-space `SceneDepthCollision` (screen-space depth thickness bounce for cosmetic sparks). Authoring `ScenePhysics` (Jolt) automatically classifies the emitter as `CPU_Authoritative`.
+- **Intra-Effect Sub-Emitter Routing & CPU→GPU Bridge:**
+  - Collects `Birth`, `Collision` (with hit position, surface normal, impact speed), and `Death` records ordered deterministically by `(Tick, InstanceOrder, EmitterIndex, ParticleUID, EventSeq)`.
+  - Caps recursion depth (`<= 4` generations/tick), total events/tick, and total child spawns/tick, recording `OverflowEvents` / `OverflowSpawns`.
+  - **Mixed CPU + GPU Effect Bridge:** An effect may combine a `CPU_Authoritative` parent emitter (performing Jolt raycast collisions and firing gameplay events) with a high-density `GPU_Compute` child emitter (e.g., 50,000 GPU sparks on impact): `SceneVFXSystem` writes bounded `VFXGpuSpawnRequest` records into a per-tick `HostUpload` spawn ring consumed by `VFXGpuSpawnCS` in the same frame! (Reverse `GPU -> CPU` gameplay event edges are rejected at compile time with an explicit diagnostic so GPU routes never require readback.)
+- **Exact M17 `SceneEventBus` & M19 `BoneSocketComponent` Ordering:**
+  - Inside `SceneAnimationSystem::ExecuteAnimationVFXPhase` ([SceneAnimationSystem.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/SceneAnimationSystem.cpp#L540)):
+    1. M19 evaluates `CompiledPoseProgram` -> `TwoBoneFootIK` -> commits `PrevTickPose`/`CurrTickPose` -> resolves `BoneSocketComponent` fixed-tick world transforms -> publishes M19 animation gameplay markers onto `SceneEventBus` and calls `m_EventBus.Drain(4)`.
+    2. C++ scripts or `SceneVFXSystem` marker bindings consume each committed M19 marker **exactly once** at the resolved posed socket transform (`SpawnEffectAtSocket`, `TriggerEvent`, `SetParameter`, `StopEffect` via generation-safe `VFXInstanceHandle`, keeping `AXLE_SCRIPT_ABI_VERSION = 5` unchanged).
+    3. `SceneVFXSystem::TickFixed(fixedDt)` advances all active VFX instances, drains internal sub-emitters, publishes external VFX gameplay events (`OnVFXCollision`, `OnVFXFinished`) onto M17's owner-scoped `SceneEventBus`, and calls `m_EventBus.Drain(4)` before `LatePresentation`.
+  - **Presentation Socket Lerp:** During `SceneExtraction`, socket-attached emitters query M19's `SimulationClock::GetInterpolationAlpha()` socket transform: `Local`-space emitters render seamlessly locked to the interpolated hand/weapon bone with zero 1-tick lag, while `World`-space emitters use the interpolated origin for visual gizmos without mutating fixed-tick simulation state.
 
-Graph authoring stores versioned topology, stable node/pin IDs, typed values, exposed inputs, resource references and editor layout. Module and graph authoring feed the same validated effect program. Compile declared spawn, initialization, update and output stages, with acyclic typed data flow and supported-route checks. The initial node set can express each feature in the GPU billboard tier above. Graph diagnostics name the revision, node or field and applicable route.
+---
 
-A compiler job consumes immutable authoring inputs. It may publish only if its document and revision are still current and all required artifacts are ready. Finalize device-bound resources on the renderer's owning thread. Failed or obsolete results leave the most recent compatible ready generation available. A successful revision replacement swaps at a commit boundary and applies the documented parameter/instance reset policy. Closing Studio invalidates pending preview publication.
+## 4. Unified VFX × M16 Material Architecture & SM 6.0 `space7` Render ABI
 
-Export validated runtime programs and required resources for the supported package routes. Detached Runtime resolves them using the same UUIDs, bindings and declared capability policy. Verify that preview recompilation, a missing package dependency and an unsupported route each produce their own observable result.
+### 4.1. Material Binding, Blend Equations & `MaterialGraph` Particle Nodes
 
-The final [M20 evidence matrix](PLAN.md#5-fixture-and-evidence-matrix) exercises these boundaries from Editor authoring through detached Runtime on the supported backends.
+`VFXMaterialBinding` resolves `.axleasset` `Material` assets through a generation-tracked `VFXMaterialCache` (reading strictly via `FileSystem` VFS—never `std::filesystem::exists`):
+
+1. **Default & Flat `Material` Fast-Path (`VFXParticleUber.hlsl`):**
+   - Precompiled at renderer startup (`0 ms` authoring stall) covering `Unlit`, `VolumetricWrap` (two-sided wrap diffuse + forward/back scattering + normal map), and `StandardPBR` across all 5 blend modes:
+     - `AlphaCutout` (`Opaque` depth-write pass or `clip(alpha - cutoff)`)
+     - `AlphaBlend` (`SrcAlpha, OneMinusSrcAlpha`)
+     - `PremultipliedAlpha` (`One, OneMinusSrcAlpha` — enables simultaneous additive fire cores and dark alpha smoke in one sorted emitter!)
+     - `Additive` (`SrcAlpha, One` or `One, One`)
+     - `Multiply` (`DstColor, OneMinusSrcAlpha`)
+2. **M16 `MaterialGraph` (`type: "Graph"`) Particle Variant:**
+   - Extends `MaterialNodeRegistry::Builtins()` (`BuiltinMaterialNodes.cpp`) with 8 particle context nodes:
+     - `ParticleColor` (`Float4`), `ParticleAge` (`Float2`: `NormalizedAge`, `AgeSeconds`), `ParticleVelocity` (`Float4`: `WorldVelocity.xyz`, `Speed`), `ParticleRandom` (`Float4`), `ParticleCustomData` (`Float4`), `FlipbookUV` (`UV0`, `UV1`, `BlendWeight` with linear-space dual-sample helper), `SoftParticleFade` (`DepthDistance` input -> smooth `[0, 1]` fade against `u_OpaqueSceneDepth`), and `CameraDistanceFade` (`NearStart`, `NearEnd`, `FarStart`, `FarEnd`).
+   - Extends `MaterialGraphRuntime::ShaderCode` ([MaterialGraphRuntime.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/MaterialGraphRuntime.hpp#L103)) with `ParticleBillboardVertex`, `ParticleRibbonVertex`, and `ParticleMeshVertex` entry points sharing `VFXVertexPullCommon.hlsli`.
+   - In non-particle passes (`Static`, `Skinned` M19, `VisBuffer` M23, `Decal` M24), `g_AxleParticleContext` initializes to neutral constants (`Color = 1`, `Age = 0`, `Velocity = 0`, `Random = 0`, `Custom = 0`, `SoftFade = 1`), preserving 100% compatibility across every engine pass.
+
+### 4.2. Global HLSL Register Space Allocation (`<= 64 DWORD` D3D12 Root Limit)
+
+| Space | Binding | Owner & Purpose |
+| :---: | :--- | :--- |
+| `space0` | `b0..b10` + **4-DWORD Root Constants** (`VFXDrawRootConstants`) | Existing View/Object/Graph/Refraction/M19 CBVs + 16-byte `VFXDrawRootConstants` (`uint EmitterHeaderIdx; uint BaseParticleOffset; uint BaseIndexOffset; uint RenderFlags;`). Total root footprint stays `<= 58 / 64` DWORDs on D3D12! |
+| `space1` | Graph / Uber Material Textures & Samplers | `DefaultParticleMaterial`, Flat `Material`, or generated `MaterialGraph` texture/sampler set. |
+| `space2` | IBL, Shadow Atlas & Scene Snapshots | `Irradiance`, `Prefilter`, `BRDFLUT`, `CascadeDepth`, `LocalShadows`, **`u_OpaqueSceneColor` (`t5`)**, **`u_OpaqueSceneDepth` (`t6`)** (reused for Soft Particles & Refractive Distortion!). |
+| `space3` | `MultiLightBuffer` (`b0, space3`) | Full scene Directional + 16 Point + 16 Spot + 2 Rect lights (upgrading seamlessly to M23 `ClusterLightGrid` in `M23-F2`). |
+| `space4` | Reflection Probes & DDGI | Local cubemap/octahedral probes & DDGI irradiance volumes for lit Mesh/Volumetric particles. |
+| `space5` | Volumetric `FroxelFog` (`t0, t1, space5`) | Unified aerial perspective & volumetric fog integration matching transparent meshes. |
+| `space6` | M19 `g_SkinBonePalette` | Reserved exclusively for skeletal animation skinning. |
+| **`space7`** | **M20 VFX Vertex-Pulling Buffers** | `t0`: `StructuredBuffer<VFXRenderParticle>` (`64B`)<br>`t1`: `StructuredBuffer<uint> g_VFXDrawIndices` (`4B`)<br>`t2`: `StructuredBuffer<VFXRibbonNode>` (`48B`)<br>`t3`: `StructuredBuffer<VFXEmitterHeader>` (`128B`) |
+
+### 4.3. Exact `space7` C++ / HLSL Binary Struct Layouts (`static_assert` Locked)
+
+```cpp
+// 64 bytes (cache-line aligned) — identical layout written by CPU ring packer and GPU UpdateCS
+struct alignas(16) VFXRenderParticle {
+    glm::vec3 Position;          float SizeX;               // 0..15
+    glm::vec3 Velocity;          float SizeY;               // 16..31
+    uint32_t  ColorRG_Half;      uint32_t ColorBA_Half;     // 32..39 (RGBA16F linear HDR color)
+    float     RotationRadians;   uint32_t ParticleUID;      // 40..47
+    uint32_t  UV0_Half2;         uint32_t UV1_Half2;        // 48..55 (Flipbook current & next cell UV offset/scale key)
+    uint32_t  AgeAndBlend_Half2; float    CustomChannel0;   // 56..63 (half NormalizedAge, half SubFrameWeight, float Custom0)
+};
+static_assert(sizeof(VFXRenderParticle) == 64);
+
+// 48 bytes — camera-facing / axial ribbon control node keyed by (ParticleUID, Generation)
+struct alignas(16) VFXRibbonNode {
+    glm::vec3 Position;          float HalfWidth;           // 0..15
+    glm::vec3 Tangent;           float VCoord;              // 16..31 (cumulative distance or normalized [0..1] V)
+    uint32_t  ColorRG_Half;      uint32_t ColorBA_Half;     // 32..39
+    uint32_t  AgeAndFade_Half2;  uint32_t SegmentFlags;     // 40..47 (Bit 0: StripStart, Bit 1: StripEnd)
+};
+static_assert(sizeof(VFXRibbonNode) == 48);
+
+// 128 bytes — per-emitter draw header uploaded once per visible emitter per view
+struct alignas(16) VFXEmitterHeader {
+    glm::mat4 LocalToWorld;                                 // 0..63
+    glm::vec4 AtlasAndSoftParams;                           // 64..79 (x=Cols, y=Rows, z=InvSoftnessDist, w=AlphaCutoff)
+    glm::vec4 FadeParams;                                   // 80..95 (NearStart, NearEnd, FarStart, FarEnd)
+    glm::vec4 LightingAndStretch;                           // 96..111 (Wrap, Scatter, NormalStrength, VelocityStretch)
+    glm::uvec4 ModeFlags;                                   // 112..127 (Orientation, SimSpace, BlendMode, FlipbookFlags)
+};
+static_assert(sizeof(VFXEmitterHeader) == 128);
+```
+
+### 4.4. Output Geometry & View Integration (`M20-05`, `M20-06`)
+
+- **Billboards:** Bind one shared immutable 6-index `QuadIndexBuffer` (`0,1,2, 2,3,0`); pull `pIdx = g_VFXDrawIndices[BaseIndexOffset + SV_InstanceID]` and `corner = SV_VertexID` (`0..3`). Support `CameraFacing`, `AxialY` / `CustomAxis`, and `VelocityAligned` (with configurable speed stretch). Flipbook atlas UVs clamp within cell half-texel borders when configured and blend `Sample(UV0)` / `Sample(UV1)` strictly in **scene-linear RGB space**.
+- **Ribbons (`M20-05`):** `VFXRibbonBuilder` maintains bounded ring histories keyed by `(ParticleUID, InstanceGeneration)`—never dense pool indices, so slot recycling on death/spawn can never bridge two unrelated trails. Emits continuous triangle-strip index pairs into the frame index ring, computing smooth central-difference tangents, miter-clamped corner widths (preventing acute-turn spikes or zero-area collapses), conservative AABBs, and `Stretch` (`0..1` across live strip) vs `Wrap/Tile` (world-distance UV) coordinates.
+- **Mesh Particles (`M20-06`):** Bind canonical `.axlemesh` 64-byte `RHIVertex3D` buffers (`RHIMeshView` submeshes with `RHIResourceLease` retention until frame completion), transforming vertices by per-particle 3D `Position`, `Rotation` (Euler/Quaternion/Velocity-LookAt), and non-uniform `Scale` pulled from `space7`.
+  - **Opaque & Alpha-Cutout Mesh Particles:** Submitted through `ForwardOpaquePass`, `GeometrySurfacePass` (depth/normals), `VelocityPass`, `RHIObjectPicker` (`ObjectID.hlsl` entity picking), and opt-in `ShadowPass`!
+  - **Translucent Mesh Particles:** Sorted back-to-front per view and rendered in `VFXTranslucentPass`.
+- **Dedicated `VFXTranslucentPass` & View Ordering:**
+  - Scheduled cleanly alongside `TransparentAndRefractionPass` with deterministic composite sort key `(SortLayer, SortOrder, QuantizedViewDepth, EmitterStableOrder, ParticleUID)`.
+  - **Soft Particles & MSAA Policy:** Single-sample views bind `OpaqueSceneDepth` (`ParticleDepthCopy` snapshot before translucent depth-tested draws). When `MSAA > 1` lacks a resolved depth SRV, `VFXTranslucentPass` preserves hardware MSAA depth testing, disables soft-depth fade cleanly without sampling an active writable DSV, and records explicit view fallback diagnostic `vfx_soft_particles_disabled_msaa`.
+  - **TAA & Captures:** Writes motion-reactive opacity into `ReactiveMask` to prevent TAA ghosting on fast sparks/smoke; `FilterCaptureWorld` honors per-emitter `IncludeInReflectionCaptures` (default `false` for high-density ribbons/sparks; frozen single-snapshot across probe faces when `true`).
+
+---
+
+## 5. `M20-C1` Native Indirect Foundation and `M20-C2` GPU Particle Pipeline
+
+### 5.1. `M20-C1` — `RenderGraph` Pre-Pass Buffer Barriers & Shared Indirect Contract
+
+To provide a rock-solid, validation-clean GPU-driven rendering foundation for both **M20 GPU Particles** and **M23 Scalable Geometry (`M23-A2` / `C23-11.2`)**:
+
+1. **`RenderGraph::BeginPass` Buffer Barrier Upgrade ([RenderGraph.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/src/RenderGraph.cpp#L266-L278)):**
+   - Extend `RenderGraph::BeginPass` to iterate `m_Passes[m_ActivePass].Buffers` alongside texture `Uses`, batching and emitting all required `RHIBufferBarrier` transitions (`ShaderResourceStorage -> ArgumentBuffer | ShaderResourceRead | VertexBuffer | IndexBuffer`, `CopyDest -> ...`, and compute `UAV -> UAV` RAW/WAW barriers) **before** `BeginRendering()` opens a dynamic rendering scope.
+2. **Graph-Validated Indirect Recording ([RHICommandBuffer.cpp](file:///d:/WorkSpace/AxleEngine/Engine/RHI/src/RHICommandBuffer.cpp#L507-L560)):**
+   - Add `RHICommandBuffer::RecordDrawIndexedIndirect(const RHIBuffer& argBuffer, uint64_t argOffset, uint32_t maxDrawNum, uint32_t stride, const RHIBuffer* countBuffer, uint64_t countOffset)` that verifies `AccessValidator` registration and retains `RHIResourceLease`s **without** injecting an implicit mid-renderpass `TransitionBuffer` (which violates Vulkan 1.3 `VUID-vkCmdPipelineBarrier2-renderpass` inside `vkCmdBeginRendering`).
+3. **`RHIIndirectCommandBatch` & Capability Policy:**
+   - Locks `sizeof(nri::DrawIndexedDesc) == 20` (`indexNum`, `instanceNum`, `baseIndex`, `baseVertex`, `baseInstance`), `uint32_t` count-buffer ABI (`4-byte` aligned), byte-offset alignment rules, and zero-draw / max-cap clamping on D3D12 and Vulkan.
+   - Exposes `RHIDeviceCapabilities::SupportsDrawIndirectCount`: when supported and enabled, executes hardware count-buffer indirect; when unsupported or force-disabled in tests, executes bounded **Fixed-Count Mode** where Compute pre-zeroes unused draw slots (`instanceNum = 0`) up to `maxDrawNum`.
+   - Shipped with a standalone, VFX-independent native compute-to-indexed-indirect test fixture (`Test_RHIIndirectFoundation.cpp`) directly reusable by M23.
+
+### 5.2. `M20-C2` — Bounded GPU Compute Simulation & Per-View GPU Sorting
+
+Each active GPU emitter owns a `DeviceLocal` **`VFXGpuInstancePool`** (allocated up to validated emitter capacity, leased across frames in flight and retired via `DeviceEpoch` + `RHICompletionToken`):
+
+- **Capacity Tiers:**
+  - **Sorted Translucent (`AlphaBlend`, `PremultipliedAlpha`, `Multiply`):** Up to **`131,072` (`128K`)** particles per emitter (power-of-two padded GPU sort).
+  - **Order-Independent (`Additive`, `AlphaCutout`):** Up to **`524,288` (`512K`)** particles per emitter (bypasses `GpuSortCS` completely).
+- **VRAM Buffers per `VFXGpuInstancePool`:**
+  - `StateBuffer` (`RWStructuredBuffer<VFXGpuParticleState>` — 64B persistent state)
+  - `RenderBuffer` (`RWStructuredBuffer<VFXRenderParticle>` — 64B `space7` output)
+  - `AliveIndicesA` & `AliveIndicesB` (`RWStructuredBuffer<uint>` ping-pong compaction lists)
+  - `DeadFreeList` (`RWStructuredBuffer<uint>` initialized `[Capacity-1 .. 0]`)
+  - `CountersBuffer` (`RWByteAddressBuffer` — `AliveCountCurr`, `AliveCountNext`, `DeadCount`, `SpawnRequested`, `DroppedSpawns`, `DispatchIndirectArgs[3]`).
+- **Two-Phase Compute Execution in `RenderGraph`:**
+  1. **Once Per Logical Simulation Tick (`VFXSimulationPass` — View-Independent):**
+     - `VFXGpuPrepareTickCS`: clamps requested spawns (rate + bursts + CPU→GPU bridge spawns) against `DeadCount`, updates `CountersBuffer` atomically, and writes `DispatchIndirect` thread-group counts for `SpawnCS` and `UpdateCS`.
+     - `VFXGpuSpawnCS` (`DispatchIndirect`): pops indices from `DeadFreeList`, evaluates seeded `VFXHashPRNG` birth shapes/velocities/colors, and appends to `AliveIndicesNext`.
+     - `VFXGpuUpdateAndCompactCS` (`DispatchIndirect`): integrates forces, drag, curl noise, analytical collisions, and 1D Curve/Gradient LUTs; writes live particles to `AliveIndicesNext` + `RenderBuffer` (`t0, space7`), or pushes expired indices back onto `DeadFreeList`.
+  2. **Once Per `ViewContext` (`VFXViewPreparePass` — View-Local Transient Scratch):**
+     - Allocates `ViewDrawIndices` (`t1, space7`), `SortKeysScratch`, and `ViewIndirectArgs` (`nri::DrawIndexedDesc`) from the view's frame-ring allocator so **Main Viewport, `CameraPiP`, and Studio Preview never overwrite each other's sort order**.
+     - `VFXGpuViewCullAndKeyCS`: frustum-culls emitter bounds, projects live particles to view depth, and writes `(SortableDepthKey, StableParticleTie)` pairs.
+     - `VFXGpuSortCS`: executes **GPU Radix / Bitonic Sort** for order-dependent alpha emitters (padded safely with sentinel keys `0xFFFFFFFF` so out-of-range lanes never alias live indices); skipped for `Additive` / `AlphaCutout`.
+     - `VFXGpuEmitIndirectArgsCS`: writes exact `nri::DrawIndexedDesc` (`indexNum = 6` or `mesh.IndexCount`, `instanceNum = VisibleCount`) into `ViewIndirectArgs`, transitioned by `RenderGraph::BeginPass` to `ArgumentBuffer` before `VFXTranslucentPass::RecordDrawIndexedIndirect`.
+- **Zero Synchronous Readback:** Shipping frames never stall CPU on GPU counters. Optional Editor/Benchmark telemetry copies `CountersBuffer` into a 3-slot `Readback` ring buffer read asynchronously after fence completion.
+
+### 5.3. Effective Route Resolution Matrix
+
+| Backend & Requested Mode | Supported Capabilities | Effective Route & Unsupported Fallback Policy |
+| :--- | :--- | :--- |
+| **D3D12 / Vulkan · `CPU` (or `Auto` with Jolt / `SceneEventBus` / Ribbon)** | Full CPU modules, Jolt 64-layer collision, authoritative gameplay events, Billboard + Ribbon + Indexed Mesh (Opaque/Cutout/Translucent), Flat `Material` & M16 `MaterialGraph`. | **`Native_CPU_VertexPull`**. Zero silent feature drops. |
+| **D3D12 / Vulkan · `GPU` (or `Auto` cosmetic high-density)** | Bounded rate/burst/CPU-bridge spawn, Point/Sphere/Box/Cone emission, velocity/accel/drag/curl-noise, 1D Curve/Gradient LUTs, analytical/depth collision, Flipbook, Additive & Sorted Alpha Billboards (plus GPU Mesh instancing where compatible), Flat `Material` & M16 `MaterialGraph`, indirect submission. | **`Native_GPU_ComputeIndirect`**. If `Auto` requests a CPU-only feature (e.g., Jolt raycast), routes cleanly to `Native_CPU_VertexPull` with info diagnostic; if `GPU` is explicitly required and capability/compile fails, emits error diagnostic and produces zero draws (or retains prior ready generation on live edit). |
+| **OpenGL 4.5 · Compatibility** | Declared CPU Billboard tier (`GLVFXCompatibilityAdapter`: Constant/Range/Curve/Gradient, Point/Sphere/Box/Cone, CPU sort, Alpha/Premultiplied/Additive/Multiply/Cutout flat materials, soft-depth FBO copy). | **`OpenGL_CPU_BillboardCompat`**. `GPU`-only emitters, Ribbons, Mesh Particles, or `MaterialGraph` shaders emit explicit `VFX_ROUTE_UNSUPPORTED_OPENGL` diagnostics (auto-downgrading `Auto` emitters only when authoring semantics match). |
+
+---
+
+## 6. `M20-C3` Visual Effect Graph, `VFXProgramIR` and Hybrid Async Compiler
+
+### 6.1. Unified Intermediate Representation (`VFXProgramIR`)
+
+Both **Module Stack** authoring and **Visual Effect Graph** authoring compile into one strongly typed, pure-CPU **`VFXProgramIR`**:
+- **Four Execution Contexts per Emitter:** `SpawnContext` (rate, bursts, distance, event reception) → `InitializeContext` (position, velocity, size, color, lifetime, custom float channels) → `UpdateContext` (forces, noise, curves, collision, kill conditions, event emission) → `OutputContext` (`BillboardOutput`, `RibbonOutput`, `MeshOutput` + `MaterialRef` & `Particle*` channel bindings).
+- **Typed Expression Subgraphs:** Acyclic data-flow nodes (`Constant`, `ExposedParam`, `Add`, `Sub`, `Mul`, `Div`, `Lerp`, `Clamp`, `Sin/Cos`, `Dot/Cross/Normalize`, `SampleCurve`, `SampleGradient`, `CurlNoise3D`, `ParticleAge`, `ParticleRandom`, `EmitterTransform`, `VectorSplit/Combine`).
+- **Static Validation:** Rejects type mismatches, expression cycles, invalid cross-stage reads (e.g., reading `Age` in `SpawnContext` before particle birth), cyclic sub-emitter links, and route violations (`JoltRaycast` inside `GPU`-pinned emitter), reporting exact `(Revision, EmitterId, NodeId, PinId, DiagnosticCode)`.
+
+### 6.2. Two-Tier Hybrid Execution Lowering & Async Publication
+
+1. **CPU Target (`VFXBytecodeVM`):**
+   - Lowers `VFXProgramIR` into a flat `std::vector<VFXOp>` with liveness-allocated SoA register lanes executed across `enkiTS` worker threads on pre-allocated `thread_local VFXEvalScratch` buffers (`< 0.5 ms` compile time, `0` steady-state heap allocations).
+2. **GPU Fast-Path (`VFXGpuUberCS` — `0 ms` Recompile):**
+   - When an emitter's `VFXProgramIR` uses standard parametric modules and 1D Curve/Gradient LUTs without custom arbitrary expression wiring, `VFXEffectCompiler` packs `VFXGpuUberParams` + LUT rows directly—tweak sliders, colors, and curves update live at 60+ FPS with **zero DXC invocation**.
+3. **GPU Custom Expression Path (`VFXGpuCustomGraphCS` — Async DXC Worker):**
+   - When an emitter wires custom math/expression DAGs in `Graph` Mode, `VFXHlslGenerator` emits clean SM 6.0 HLSL (`Spawn` & `Update` functions injected into `VFXComputeTemplate.hlsl`) keyed by canonical structural hash (`GraphPosition` excluded).
+   - `VFXCompileQueue` compiles DXIL / SPIR-V asynchronously on background workers. A candidate `VFXReadyGeneration` publishes **only** if its `(AssetUUID, SemanticRevision, DeviceEpoch)` is still current; native PSO/layout finalization executes on the RHI owner thread.
+   - Stale jobs are discarded; compile errors surface on the offending node in `VFXStudioPanel` while **retaining the last valid ready generation** in both Preview and Scene. Closing `VFXStudioPanel` cancels/invalidates pending preview publications immediately.
+   - Deterministic structural shader hashes + generated HLSL/bytecode descriptors export directly to **M21-B3 Offline Shader Prewarm** and `.axlepak` packaging.
+
+---
+
+## 7. Scalability, Pooling and Observability (`M20-10`)
+
+- **Conservative Bounds & View Culling:** Every emitter declares conservative local bounds (`MinAABB`, `MaxAABB` + max particle size padding), transformed to world space per tick. Frustum and `MaxDrawDistance` culling skip view extraction and per-view GPU sorting/submission cleanly.
+- **`VFXSignificanceTier` (Ready for M22 Logic LOD):**
+  - `AuthoritativeGameplay` emitters continue fixed-step simulation offscreen within their event/collision budgets so gameplay events never depend on camera angle.
+  - `Cosmetic` emitters classify by `CameraDirector` distance and visibility into `High` (60Hz, 1.0x spawn), `Medium` (30Hz, 0.75x spawn), `Low` (15Hz, 0.4x spawn), and `CulledOffscreen` (`PauseAndHold` or `SleepAfterDrain`, with deterministic clock/ribbon-break handling on camera return).
+- **Transient Instance Pooling (`VFXInstancePool`):** Short-lived one-shot effects (`SpawnEffectAtTransform` / `SpawnEffectAtSocket`, e.g., bullet impacts, footsteps, explosions) recycle pre-allocated CPU/GPU pools keyed by `AssetUUID`. Recycling increments `Generation` on `VFXInstanceHandle` so stale gameplay handles fail safely (`false` / no-op), and enforces scene-wide active instance priorities (`Priority DESC, Distance ASC`) when budgets are saturated.
+- **Unified Telemetry (`VFXRuntimeTelemetry`):** Surfaced identically in `VFXStudioPanel` (`Diagnostics` mode & viewport overlay) and Scene/Runtime debug telemetry: `RequestedRoute`, `EffectiveRoute`, `FallbackOrFailureReason`, `ActiveInstances`, `PooledIdleInstances`, `CulledInstances`, `AliveParticles`, `SpawnedThisTick`, `DroppedSpawns`, `CollisionQueriesUsed`, `DroppedCollisionQueries`, `EventsDispatched`, `DroppedEvents`, `CpuTickMicroseconds`, `GpuSimMicroseconds`, `GpuSortMicroseconds`, `GpuRenderMicroseconds`, `CpuPoolBytes`, and `GpuPoolBytes` (`cpuSteadyStateAllocs == 0`).
+
+---
+
+## 8. Critical Architectural Invariants
+
+1. **Pure-CPU `Axle::VFX` Lock:** `Engine/VFX` never includes or links `Renderer`, `RHI`, `glad`, `Scene`, `Physics`, `UI`, or `<imgui.h>`; enforced by `scripts/check_architecture.py` and `AxleVFXCoreTests`.
+2. **Zero Legacy Format or Split-Brain Remnants:** Zero `.axle_vfx`, `.vfx`, hex inline strings, `SyncPrimary()`, `ParticleMaterialAdapter`, or floating `m_ShowVFXEditor` code paths remain in `Engine/`, `Editor/`, or `Runtime/`.
+3. **Zero `ParticlePool` Extraction Copies & Zero Steady-State Heap Allocations:** Steady-state fixed ticks and `SceneExtraction` perform `0` `ParticlePool` deep copies and `0` heap allocations after warm-up across both CPU and GPU emitters.
+4. **Zero Mid-RenderPass Buffer Barriers:** All compute-to-indirect and compute-to-SRV buffer transitions execute in `RenderGraph::BeginPass` outside `BeginRendering()`, producing `0` D3D12/Vulkan validation errors across overlapping frames in flight.
+5. **View-Isolated Sorting & Multi-Camera Safety:** GPU and CPU depth sorting write exclusively to per-`ViewContext` transient index buffers; simultaneous Scene Viewport, `CameraPiP`, `rt://`, and `VFXStudioPanel` Preview renders never corrupt each other.
+6. **Zero Synchronous GPU Readback in Shipping Paths:** GPU particle dispatch and `DrawIndexedIndirect` consume GPU-resident buffers directly; `AXLE_SCRIPT_ABI_VERSION = 5` remains preserved end-to-end.
