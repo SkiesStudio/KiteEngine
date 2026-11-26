@@ -1451,6 +1451,45 @@ namespace Axle {
         if (viewCtx.Diagnostics().IsPassActive()) {
             viewCtx.Diagnostics().EndPass();
         }
+        {
+            RenderSkinningRTDiagnostic skinRTDiag{};
+            const auto summary = world.SummarizeSkinningRouting();
+            skinRTDiag.TotalVisibleSkins = summary.TotalVisibleSkins;
+            skinRTDiag.VertexShaderSkinnedCount = summary.VertexShaderSkinnedCount;
+            skinRTDiag.ComputePreDeformedCount = summary.ComputePreDeformedCount;
+            skinRTDiag.DeferredRTOmittedCount = summary.DeferredRTOmittedCount;
+            skinRTDiag.OmissionReason = summary.OmissionReason;
+            skinRTDiag.PaletteUsedJoints = m_SkinningPalettePool.GetStagedJointCount();
+            skinRTDiag.PaletteCapacityJoints = m_SkinningPalettePool.GetActiveJointCapacity();
+            for (const auto& item : fs.DrawList.OpaqueQueue) {
+                if (item.IsSkinned) ++skinRTDiag.SkinnedDrawCount;
+            }
+            for (const auto& item : fs.DrawList.TransparentQueue) {
+                if (item.IsSkinned) ++skinRTDiag.SkinnedDrawCount;
+            }
+            skinRTDiag.DDGICapturePolicy = useDDGI
+                ? "DDGI_SKINNED_RASTER_CAPTURE_ACTIVE: Opaque/cutout skinned actors are rasterized into DDGI probe captures using active frame skin palettes."
+                : "DDGI_INACTIVE: DDGI probe capture disabled for this view; skinned actors use IBL/SSR diffuse environment.";
+            if (skinRTDiag.ComputePreDeformedCount > 0u) {
+                viewCtx.Diagnostics().AddFallback(
+                    "SKINNING_COMPUTE_ROUTE_FALLBACK: SkinningRoutePolicy::ComputePreDeformedVB is deferred to M16 RT/M23; executing VertexShader skinning.");
+            }
+            viewCtx.Diagnostics().SetSkinningRTDiagnostic(skinRTDiag);
+
+            if (!captureActive && !planarActive && skinRTDiag.DeferredRTOmittedCount > 0u) {
+                const uint64_t currentEpoch = m_Device ? m_Device->GetEpoch() : 0ull;
+                const uint64_t currentRev = viewCtx.GetInput().SceneRevision;
+                if (m_LastLoggedSkinningRTEpoch != currentEpoch || m_LastLoggedSkinningRTRevision != currentRev) {
+                    m_LastLoggedSkinningRTEpoch = currentEpoch;
+                    m_LastLoggedSkinningRTRevision = currentRev;
+                    AXLE_CORE_INFO("Skinned RT/DDGI policy (epoch={}, rev={}): omitted={} (VS={}), ddgi='{}'",
+                                   currentEpoch, currentRev,
+                                   skinRTDiag.DeferredRTOmittedCount,
+                                   skinRTDiag.VertexShaderSkinnedCount,
+                                   skinRTDiag.DDGICapturePolicy);
+                }
+            }
+        }
         fs.ObserveMaterialGenerationOnce();
         graph.EndRecording();
         if (!viewCtx.EndFrameAndSubmit()) {

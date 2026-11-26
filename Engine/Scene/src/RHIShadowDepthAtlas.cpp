@@ -258,6 +258,7 @@ using namespace RHI;
             for (size_t skinIdx=0; skinIdx<world.Skins.size(); ++skinIdx) {
                 const auto& skin=world.Skins[skinIdx];
                 if (!skin.Visible || !skin.CastsShadows || !skin.NativeView || !skin.NativeView->IsValid()) continue;
+                if ((skin.CaptureSurfaceMask & RenderSkinInstance::kSurfaceMaskOpaqueCutout) == 0u) continue;
                 if (skinIdx >= skinning->SkinAllocations.size() || !skinning->SkinAllocations[skinIdx].Valid) continue;
                 std::array<bool,16> visible{};bool any=false;
                 for(size_t v=0;v<m_Views.size();++v) {

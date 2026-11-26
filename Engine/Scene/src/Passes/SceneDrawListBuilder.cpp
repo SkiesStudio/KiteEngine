@@ -749,6 +749,12 @@ namespace Axle::Passes {
 
                 const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
                                             item.SurfaceType == Axle::SurfaceType::Additive);
+                const uint8_t subMask = isTransparent
+                    ? RenderSkinInstance::kSurfaceMaskTransparent
+                    : RenderSkinInstance::kSurfaceMaskOpaqueCutout;
+                if ((skin.CaptureSurfaceMask & subMask) == 0u) {
+                    continue;
+                }
                 if (isTransparent) {
                     ++outList.Stats.TotalTransparentCandidates;
                 } else {

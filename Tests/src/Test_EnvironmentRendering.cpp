@@ -681,18 +681,18 @@ bool RunU11B4CorePassLifecycleTests(RHIDevice& device) {
         forwardPass.SetFrameInputs({
             &fs, color.GetNative(), color.GetRTV(), depth.GetNative(), depth.GetDSV(), forwardPass.GetPipeline(),
             sceneColorRes, sceneDepthRes, {}, {}, {}, {}, {}, {}, {}, sceneColorRes,
-            nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT, 1, 64, 64,
-            false, false, false, false, false, false
+            nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT, 1, 64, 64, ViewPixelRect{0, 0, 64, 64},
+            false, false, false, false, false, false, false, false, false
         });
         transparentPass.SetFrameInputs({
             true, &fs, &forwardPass, &builder,
             sceneColorRes, sceneDepthRes, sceneColorRes, sceneDepthRes, {}, {}, {}, {},
             color.GetNative(), color.GetRTV(), depth.GetNative(), depth.GetDSV(),
-            nullptr, nullptr, 64, 64
+            nullptr, nullptr, 64, 64, ViewPixelRect{0, 0, 64, 64}, true
         });
         skyboxPass.ParticlesAndResolveStage().SetFrameInputs({
             true, true, false, false, false, false, false, false, false, false,
-            1, 64, 64, nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT,
+            1, 64, 64, ViewPixelRect{0, 0, 64, 64}, nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT,
             sceneColorRes, sceneDepthRes, {}, {}, {}, sceneColorRes,
             color.GetRTV(), depth.GetDSV(), color.GetNative(), depth.GetNative(),
             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &fs, nullptr
@@ -781,7 +781,7 @@ bool RunU11B3CorePassLifecycleTests(RHIDevice& device) {
         CHECK(!shadowPass.IsInitialized() && !builder.IsInitialized() && !geoPass.IsInitialized());
         CHECK(shadowPass.Init(device) && shadowPass.IsInitialized());
         CHECK(builder.Init(device) && builder.IsInitialized());
-        CHECK(geoPass.Init(device, minimalForwardLayout, minimalVS) && geoPass.IsInitialized());
+        CHECK(geoPass.Init(device, minimalForwardLayout, minimalVS, minimalVS) && geoPass.IsInitialized());
 
         shadowPass.Shutdown();
         shadowPass.Shutdown();
@@ -793,7 +793,7 @@ bool RunU11B3CorePassLifecycleTests(RHIDevice& device) {
 
         CHECK(shadowPass.Init(device) && shadowPass.IsInitialized());
         CHECK(builder.Init(device) && builder.IsInitialized());
-        CHECK(geoPass.Init(device, minimalForwardLayout, minimalVS) && geoPass.IsInitialized());
+        CHECK(geoPass.Init(device, minimalForwardLayout, minimalVS, minimalVS) && geoPass.IsInitialized());
         shadowPass.Shutdown();
         builder.Shutdown();
         geoPass.Shutdown();
@@ -806,7 +806,7 @@ bool RunU11B3CorePassLifecycleTests(RHIDevice& device) {
         Passes::ShadowPass shadowPass;
         Passes::SceneDrawListBuilder builder;
         Passes::GeometrySurfacePass geoPass;
-        CHECK(shadowPass.Init(device) && builder.Init(device) && geoPass.Init(device, minimalForwardLayout, minimalVS));
+        CHECK(shadowPass.Init(device) && builder.Init(device) && geoPass.Init(device, minimalForwardLayout, minimalVS, minimalVS));
 
         Passes::SceneDrawList emptyDrawList;
         RenderWorld emptyWorld;

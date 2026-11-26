@@ -16,14 +16,14 @@ namespace Axle {
                 caps.SupportsFXAA = true;
                 caps.SupportsCascadedShadows = true;
                 caps.SupportsLocalLightShadows = true;
-                caps.SupportsGPUSkinning = false;
+                caps.SupportsGPUSkinning = true;
                 caps.SupportsCustomHLSLShaders = true;
                 caps.SupportsRefractionCopy = true;
                 caps.SupportsComputeShaders = true;
                 caps.SupportsAsyncCompute = false;
                 caps.SupportsRayTracing = false;
                 caps.SupportsWireframeMode = false;
-                caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute skeletal skinning, wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
+                caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
                 break;
 
             case RendererBackendType::ModernRHI_Vulkan:
@@ -35,14 +35,14 @@ namespace Axle {
                 caps.SupportsFXAA = true;
                 caps.SupportsCascadedShadows = true;
                 caps.SupportsLocalLightShadows = true;
-                caps.SupportsGPUSkinning = false;
+                caps.SupportsGPUSkinning = true;
                 caps.SupportsCustomHLSLShaders = true;
                 caps.SupportsRefractionCopy = true;
                 caps.SupportsComputeShaders = true;
                 caps.SupportsAsyncCompute = false;
                 caps.SupportsRayTracing = false;
                 caps.SupportsWireframeMode = false;
-                caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute skeletal skinning, wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
+                caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
                 break;
 
             case RendererBackendType::OpenGL_Compatibility:

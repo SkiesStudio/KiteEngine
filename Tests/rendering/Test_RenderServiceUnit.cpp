@@ -175,7 +175,7 @@ namespace Axle::RenderTests {
         RENDER_CHECK(d3d12Caps.SupportsFXAA, "D3D12 supports FXAA");
         RENDER_CHECK(d3d12Caps.SupportsCustomHLSLShaders, "D3D12 supports custom HLSL shaders");
         RENDER_CHECK(d3d12Caps.SupportsRefractionCopy, "D3D12 supports refraction copy");
-        RENDER_CHECK(d3d12Caps.SupportsCascadedShadows && !d3d12Caps.SupportsGPUSkinning && !d3d12Caps.SupportsAsyncCompute && !d3d12Caps.AdvancedFeatureDiagnostic.empty(), "D3D12 reports cascaded shadows and remaining deferred scene passes honestly");
+        RENDER_CHECK(d3d12Caps.SupportsCascadedShadows && d3d12Caps.SupportsGPUSkinning && !d3d12Caps.SupportsAsyncCompute && !d3d12Caps.AdvancedFeatureDiagnostic.empty(), "D3D12 reports cascaded shadows, GPU skinning, and remaining deferred scene passes honestly");
 
         auto vkCaps = QueryRendererCapabilities(RendererBackendType::ModernRHI_Vulkan);
         RENDER_CHECK(vkCaps.Backend == RendererBackendType::ModernRHI_Vulkan, "Vulkan backend type");
@@ -183,7 +183,7 @@ namespace Axle::RenderTests {
         RENDER_CHECK(vkCaps.SupportsHDR && vkCaps.SupportsToneMapping, "Vulkan supports HDR & ToneMapping");
         RENDER_CHECK(vkCaps.SupportsFXAA, "Vulkan supports FXAA");
         RENDER_CHECK(vkCaps.SupportsCustomHLSLShaders, "Vulkan supports custom HLSL shaders");
-        RENDER_CHECK(vkCaps.SupportsCascadedShadows && !vkCaps.SupportsGPUSkinning && !vkCaps.SupportsAsyncCompute && !vkCaps.AdvancedFeatureDiagnostic.empty(), "Vulkan reports cascaded shadows and remaining deferred scene passes honestly");
+        RENDER_CHECK(vkCaps.SupportsCascadedShadows && vkCaps.SupportsGPUSkinning && !vkCaps.SupportsAsyncCompute && !vkCaps.AdvancedFeatureDiagnostic.empty(), "Vulkan reports cascaded shadows, GPU skinning, and remaining deferred scene passes honestly");
 
         auto glCaps = QueryRendererCapabilities(RendererBackendType::OpenGL_Compatibility);
         RENDER_CHECK(glCaps.Backend == RendererBackendType::OpenGL_Compatibility, "OpenGL Compatibility backend type");
@@ -209,7 +209,8 @@ namespace Axle::RenderTests {
         RENDER_CHECK(!service.CanPickEntity() && service.GetPhysicsDebugLineCount() == 0,
                      "product-facing viewport/telemetry seams remain safe before backend initialization");
         PerspectiveCamera camera;
-        RENDER_CHECK(service.PickEntity({}, camera, 64, 64, 0, 0) == RHIObjectPicker::InvalidEntityID,
+        RENDER_CHECK(service.PickEntity(std::shared_ptr<Scene>{}, camera, 64, 64, 0, 0) == RHIObjectPicker::InvalidEntityID &&
+                     service.PickEntity(RenderWorld{}, camera, 64, 64, 0, 0) == RHIObjectPicker::InvalidEntityID,
                      "product-facing picking seam returns the explicit invalid ID without a native picker");
         return true;
     }

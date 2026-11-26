@@ -141,6 +141,7 @@ namespace Axle {
                                         const SceneRenderSettings& settings,
                                         const RenderViewOverrides* overrides) {
         m_PhysicsDebugLineCount=0;
+        m_LastSkinningDiagnostic.clear();
         if (!Window::HasActiveContext() || !m_Shader) return;
 
         // 1. Lighting setup from extracted RenderWorld
@@ -179,7 +180,14 @@ namespace Axle {
                     auto shader = m_SkinningPipeline->GetShadowShader(); shader->Bind();
                     shader->SetMat4("u_LightSpaceMatrix", cascadeMatrices[c]);
                     for (const auto& skin : world.Skins) {
-                        if (!skin.GLMesh || !skin.CastsShadows) continue;
+                        if (!skin.Visible || !skin.GLMesh || !skin.CastsShadows) continue;
+                        if (skin.BoneMatrices.size() > SkinningPipeline::MAX_BONES ||
+                            skin.CurrPalette.size() > SkinningPipeline::MAX_BONES) {
+                            const size_t jointCount = std::max(skin.BoneMatrices.size(), skin.CurrPalette.size());
+                            m_LastSkinningDiagnostic = "GL_SKINNING_BONE_LIMIT_CLAMPED: OpenGL compatibility clamps skeletal bone palette from " +
+                                std::to_string(jointCount) + " to " + std::to_string(SkinningPipeline::MAX_BONES) +
+                                " joints; use D3D12 or Vulkan for up to 1024 joints.";
+                        }
                         shader->SetMat4("u_Transform", skin.WorldTransform);
                         if (skin.BoneMatrices.empty()) m_SkinningPipeline->UploadIdentityPalette(*shader);
                         else m_SkinningPipeline->UploadBonePalette(*shader, skin.BoneMatrices);
@@ -390,7 +398,14 @@ namespace Axle {
             if (!cascadeMatrices.empty()) shader->SetMat4Array("u_CascadeLightSpaceMatrices", cascadeMatrices.data(), static_cast<u32>(cascadeMatrices.size()));
             if (!splitDists.empty()) shader->SetFloatArray("u_CascadeSplitDistances", splitDists.data(), static_cast<u32>(splitDists.size()));
             for (const auto& skin : world.Skins) {
-                if (!skin.GLMesh || (shadow && !skin.CastsShadows)) continue;
+                if (!skin.Visible || !skin.GLMesh || (shadow && !skin.CastsShadows)) continue;
+                if (skin.BoneMatrices.size() > SkinningPipeline::MAX_BONES ||
+                    skin.CurrPalette.size() > SkinningPipeline::MAX_BONES) {
+                    const size_t jointCount = std::max(skin.BoneMatrices.size(), skin.CurrPalette.size());
+                    m_LastSkinningDiagnostic = "GL_SKINNING_BONE_LIMIT_CLAMPED: OpenGL compatibility clamps skeletal bone palette from " +
+                        std::to_string(jointCount) + " to " + std::to_string(SkinningPipeline::MAX_BONES) +
+                        " joints; use D3D12 or Vulkan for up to 1024 joints.";
+                }
                 shader->SetMat4("u_Transform", skin.WorldTransform); shader->SetFloat4("u_Color1", skin.Color);
                 if (skin.BoneMatrices.empty()) m_SkinningPipeline->UploadIdentityPalette(*shader);
                 else m_SkinningPipeline->UploadBonePalette(*shader, skin.BoneMatrices);

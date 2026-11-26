@@ -414,12 +414,12 @@ namespace Axle {
         };
         auto collectMeshFeatures = [&](bool& customShader, bool& usesMaterialGraph, bool& refraction, bool& subsurface, bool& absorption) {
             const RHI::RHIType nativeBackend = m_RHIRenderer ? RHI::RHIDevice::Get().GetBackend() : RHI::RHIType::None;
-            for (const auto& mesh : prepared.Meshes) {
-                customShader |= mesh.Material.UseCustomShader || mesh.Material.UseMaterialGraph;
-                usesMaterialGraph |= mesh.Material.UseMaterialGraph;
-                subsurface |= mesh.Material.SubsurfaceEnabled;
-                absorption |= mesh.Material.AbsorptionEnabled || (mesh.Material.Dispersion > 1e-4f);
-                if (mesh.Material.UseMaterialGraph) {
+            auto inspectMaterial = [&](const RenderMaterialData& mat) {
+                customShader |= mat.UseCustomShader || mat.UseMaterialGraph;
+                usesMaterialGraph |= mat.UseMaterialGraph;
+                subsurface |= mat.SubsurfaceEnabled;
+                absorption |= mat.AbsorptionEnabled || (mat.Dispersion > 1e-4f);
+                if (mat.UseMaterialGraph) {
                     bool gRef = false, gSSS = false, gAbs = false;
                     if (materialGraphOverride) {
                         auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(materialGraphOverride);
@@ -430,17 +430,25 @@ namespace Axle {
                         }
                     } else if (m_RHIRenderer) {
                         m_RHIRenderer->GetCustomProgramCache().PeekMaterialGraphFeatures(
-                            mesh.Material.MaterialPath, nativeBackend, gRef, gSSS, gAbs);
+                            mat.MaterialPath, nativeBackend, gRef, gSSS, gAbs);
                     }
                     refraction |= gRef;
                     subsurface |= gSSS;
                     absorption |= gAbs;
                 }
-                if (mesh.Material.RHIMaterialAsset) {
-                    const auto& desc = mesh.Material.RHIMaterialAsset->GetDesc();
+                if (mat.RHIMaterialAsset) {
+                    const auto& desc = mat.RHIMaterialAsset->GetDesc();
                     refraction |= desc.RefractionEnabled;
                     subsurface |= desc.SubsurfaceEnabled;
                     absorption |= desc.AbsorptionEnabled || (desc.Dispersion > 1e-4f);
+                }
+            };
+            for (const auto& mesh : prepared.Meshes) {
+                inspectMaterial(mesh.Material);
+            }
+            for (const auto& skin : prepared.Skins) {
+                for (const auto& subMat : skin.SubmeshMaterials) {
+                    inspectMaterial(subMat);
                 }
             }
         };
@@ -511,7 +519,7 @@ namespace Axle {
             }
             (void)usesMaterialGraph;
             result.UsedFallback = !result.Fallbacks.empty();
-            if (request.Settings.Wireframe || !prepared.Skins.empty())
+            if (request.Settings.Wireframe)
                 result.ErrorMessage = GetActiveCapabilities().AdvancedFeatureDiagnostic;
             const auto& shadowDiagnostic=m_RHIRenderer->GetCascadedShadows().GetDiagnostic();
             if (!shadowDiagnostic.empty()) {
@@ -532,7 +540,16 @@ namespace Axle {
         m_LastBudgetReport = ComputeRenderQualityBudgetReport(request.Width, request.Height, request.Settings, &glPolicy);
         m_GLRenderer->SetViewportSize(request.Width, request.Height);
         m_GLRenderer->RenderWorldView(prepared, request.Camera, request.GLTargetFBO, request.PhysicsScene, nullptr, request.Settings, &overrides);
-        result.Success = true; result.DrawCallCount = static_cast<uint32_t>(prepared.Meshes.size());
+        uint32_t glSkinDraws = 0;
+        size_t glMaxSkinBones = 0;
+        for (const auto& skin : prepared.Skins) {
+            if (skin.Visible && skin.GLMesh) {
+                ++glSkinDraws;
+            }
+            glMaxSkinBones = std::max(glMaxSkinBones, std::max(skin.BoneMatrices.size(), skin.CurrPalette.size()));
+        }
+        result.Success = true;
+        result.DrawCallCount = static_cast<uint32_t>(prepared.Meshes.size()) + glSkinDraws;
         result.RenderedEntityCount = result.DrawCallCount;
         result.ResolvedSettings = resolvedGL;
         // GL executes on the current context; an NRI completion token has no meaning here.
@@ -545,6 +562,15 @@ namespace Axle {
         if (usesMaterialGraph) {
             appendUnique(result.Fallbacks, "OpenGL Compatibility: MaterialGraph requires Direct3D 12 or Vulkan (MG_OPENGL_UNSUPPORTED); built-in fallback used.");
         }
+        std::string glSkinClampDiag = m_GLRenderer->GetLastSkinningDiagnostic();
+        if (glSkinClampDiag.empty() && glMaxSkinBones > SkinningPipeline::MAX_BONES) {
+            glSkinClampDiag = "GL_SKINNING_BONE_LIMIT_CLAMPED: OpenGL compatibility clamps skeletal bone palette from " +
+                std::to_string(glMaxSkinBones) + " to " + std::to_string(SkinningPipeline::MAX_BONES) +
+                " joints; use D3D12 or Vulkan for up to 1024 joints.";
+        }
+        if (!glSkinClampDiag.empty()) {
+            appendUnique(result.Fallbacks, glSkinClampDiag);
+        }
         result.UsedFallback = !result.Fallbacks.empty();
         if (request.Settings.EnableFXAA || request.Settings.EnableToneMapping || request.Settings.MSAASamples > 1 ||
             request.Settings.EnableVolumetricFog || request.Settings.EnableDDGI ||
@@ -554,6 +580,10 @@ namespace Axle {
             request.Settings.EnableTAA || request.Settings.EnableSubsurfaceScattering ||
             customShader || refraction || subsurface || absorption) {
             result.ErrorMessage = GetActiveCapabilities().AdvancedFeatureDiagnostic;
+        }
+        if (!glSkinClampDiag.empty()) {
+            if (!result.ErrorMessage.empty()) result.ErrorMessage += " ";
+            result.ErrorMessage += glSkinClampDiag;
         }
         if (request.Settings.EnableVolumetricFog) {
             if (!result.ErrorMessage.empty()) result.ErrorMessage += " ";
@@ -577,6 +607,18 @@ namespace Axle {
         m_GLDiagnostics.EndPass(result.UsedFallback ? DiagnosticStatus::Fallback : DiagnosticStatus::Success,
                                 0.0, 0.0, DiagnosticValidity::Unavailable, result.DrawCallCount, 0u, result.ErrorMessage);
         for (const auto& f : result.Fallbacks) m_GLDiagnostics.AddFallback(f);
+        {
+            const auto summary = prepared.SummarizeSkinningRouting();
+            RenderSkinningRTDiagnostic rtDiag{};
+            rtDiag.TotalVisibleSkins = summary.TotalVisibleSkins;
+            rtDiag.VertexShaderSkinnedCount = summary.VertexShaderSkinnedCount;
+            rtDiag.ComputePreDeformedCount = summary.ComputePreDeformedCount;
+            rtDiag.DeferredRTOmittedCount = summary.DeferredRTOmittedCount;
+            rtDiag.SkinnedDrawCount = glSkinDraws;
+            rtDiag.OmissionReason = summary.OmissionReason;
+            rtDiag.DDGICapturePolicy = "DDGI_UNSUPPORTED: OpenGL compatibility uses ambient/environment diffuse lighting.";
+            m_GLDiagnostics.SetSkinningRTDiagnostic(std::move(rtDiag));
+        }
         m_GLDiagnostics.SetFrameGPUTime(0.0, DiagnosticValidity::Unavailable);
         m_GLDiagnostics.SetCounters(result.DrawCallCount, 0u);
         return finish(std::move(result));

@@ -361,6 +361,8 @@ namespace Axle {
         m_LastPresentedPickHeight = 0;
         m_LastPresentedPickDeviceEpoch = 0;
         m_HasLastPresentedPickWorld = false;
+        m_LastLoggedSkinningRTEpoch = 0;
+        m_LastLoggedSkinningRTRevision = UINT64_MAX;
         m_OpaqueSceneColor = nullptr;
         m_OpaqueSceneDepth = nullptr;
         m_ParticleSceneDepth = nullptr;

@@ -62,6 +62,7 @@ namespace Axle {
         SkinningPipeline* GetSkinningPipeline() const { return m_SkinningPipeline.get(); }
         u32 GetPhysicsDebugLineCount() const { return m_PhysicsDebugLineCount; }
         ParticleRenderer* GetParticleRenderer() const { return m_ParticleRenderer.get(); }
+        const std::string& GetLastSkinningDiagnostic() const { return m_LastSkinningDiagnostic; }
 
         const glm::mat4& GetLightSpaceMatrix() const { return m_LightSpaceMatrix; }
         const glm::vec3& GetLightDirection() const { return m_LightDir; }
@@ -92,6 +93,7 @@ namespace Axle {
 
         u32 m_ViewportWidth = 1280;
         u32 m_ViewportHeight = 720;
+        std::string m_LastSkinningDiagnostic;
     };
 
 }

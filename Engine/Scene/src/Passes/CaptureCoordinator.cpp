@@ -14,6 +14,7 @@
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -29,6 +30,8 @@ namespace Axle::Passes {
         std::string ProbeKey;
         RenderReflectionProbe Probe{};
         ReflectionCaptureDomainStamps DomainStamps{};
+        uint64_t StructuralSceneRevision = 0;
+        uint64_t StaticGeometryStamp = 0;
         ReflectionCaptureContract::ReflectionCapturePolicy Policy{};
         SceneRenderSettings CaptureSettings{};
         RenderWorld FilteredWorld;
@@ -260,6 +263,60 @@ namespace Axle::Passes {
             }
         }
 
+        void MixSkinCaptureIdentity(uint64_t& geometryHash, uint64_t& materialHash, const RenderSkinInstance& skin) {
+            const auto vertHandle = skin.NativeView ? skin.NativeView->GetVertexHandle() : RHIResourceHandle{};
+            const auto idxHandle = skin.NativeView ? skin.NativeView->GetIndexHandle() : RHIResourceHandle{};
+            MixVal(geometryHash,
+                skin.EntityID,
+                static_cast<uint64_t>(skin.StableUUID),
+                skin.Visible,
+                skin.CastsShadows,
+                skin.CaptureSurfaceMask,
+                static_cast<bool>(skin.GLMesh != nullptr),
+                vertHandle.Epoch, vertHandle.Slot, vertHandle.Generation,
+                idxHandle.Epoch, idxHandle.Slot, idxHandle.Generation,
+                skin.WorldTransform,
+                skin.Color,
+                skin.CurrPalette.size(),
+                skin.BoneMatrices.size());
+            if (!skin.CurrPalette.empty()) {
+                MixBytes(geometryHash, skin.CurrPalette.data(), skin.CurrPalette.size() * sizeof(RenderPackedBoneMatrix3x4));
+            }
+            if (!skin.BoneMatrices.empty()) {
+                MixBytes(geometryHash, skin.BoneMatrices.data(), skin.BoneMatrices.size() * sizeof(glm::mat4));
+            }
+            MixVal(materialHash, skin.SubmeshMaterials.size());
+            for (const auto& subMat : skin.SubmeshMaterials) {
+                const uintptr_t rhiPtr = reinterpret_cast<uintptr_t>(subMat.RHIMaterialAsset.get());
+                const uintptr_t matPtr = reinterpret_cast<uintptr_t>(subMat.MaterialAsset.get());
+                const uint8_t surfaceVal = subMat.RHIMaterialAsset
+                    ? static_cast<uint8_t>(subMat.RHIMaterialAsset->GetSurfaceType())
+                    : static_cast<uint8_t>(SurfaceType::Opaque);
+                MixVal(materialHash,
+                    rhiPtr, matPtr, subMat.ContentRevision, static_cast<uint64_t>(subMat.MaterialUUID),
+                    subMat.AlbedoColor, subMat.Roughness, subMat.Metallic, surfaceVal);
+                MixText(materialHash, subMat.MaterialPath);
+                MixText(materialHash, subMat.AlbedoPath);
+            }
+        }
+
+        uint64_t ComputeStaticMeshGeometryStamp(const RenderWorld& world) {
+            uint64_t h = kFNVOffset;
+            MixVal(h, world.Meshes.size());
+            for (const auto& mesh : world.Meshes) {
+                const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
+                MixVal(h,
+                    mesh.EntityID,
+                    static_cast<uint64_t>(mesh.StableUUID),
+                    mesh.WorldTransform,
+                    mesh.CastsShadows,
+                    mesh.MeshSourceUUID,
+                    builtinVal);
+                MixText(h, mesh.MeshURI);
+            }
+            return h;
+        }
+
         ReflectionCaptureContract::ReflectionCapturePolicy BuildDefaultCapturePolicy(const RenderReflectionProbe& probe) {
             ReflectionCaptureContract::ReflectionCapturePolicy policy;
             policy.Resolution = probe.CaptureResolution;
@@ -325,11 +382,9 @@ namespace Axle::Passes {
                 }
             }
             for (const auto& skin : world.Skins) {
-                MixVal(h, static_cast<bool>(skin.GLMesh != nullptr), skin.WorldTransform,
-                    skin.Color, skin.CastsShadows, skin.BoneMatrices.size());
-                if (!skin.BoneMatrices.empty()) {
-                    MixBytes(h, skin.BoneMatrices.data(), skin.BoneMatrices.size() * sizeof(glm::mat4));
-                }
+                if (excludeEntity != 0 && skin.EntityID == excludeEntity) continue;
+                if (excludeUUID != UUID(0) && skin.StableUUID == excludeUUID) continue;
+                MixSkinCaptureIdentity(h, h, skin);
             }
             return h;
         }
@@ -1485,15 +1540,7 @@ namespace Axle::Passes {
             }
 
             for (const auto& skin : world.Skins) {
-                MixVal(stamps.GeometryStamp,
-                    static_cast<bool>(skin.GLMesh != nullptr),
-                    skin.WorldTransform,
-                    skin.Color,
-                    skin.CastsShadows,
-                    skin.BoneMatrices.size());
-                for (const auto& bone : skin.BoneMatrices) {
-                    MixVal(stamps.GeometryStamp, bone);
-                }
+                MixSkinCaptureIdentity(stamps.GeometryStamp, stamps.MaterialStamp, skin);
             }
 
             stamps.AssetStamp = assetBaseStamp;
@@ -1827,15 +1874,11 @@ namespace Axle::Passes {
             }
 
             for (const auto& skin : world.Skins) {
-                MixVal(stamps.GeometryStamp,
-                    static_cast<bool>(skin.GLMesh != nullptr),
-                    skin.WorldTransform,
-                    skin.Color,
-                    skin.CastsShadows,
-                    skin.BoneMatrices.size());
-                for (const auto& bone : skin.BoneMatrices) {
-                    MixVal(stamps.GeometryStamp, bone);
+                if ((reflector.EntityID != 0 && skin.EntityID == reflector.EntityID) ||
+                    (reflector.StableUUID != UUID(0) && skin.StableUUID == reflector.StableUUID)) {
+                    continue;
                 }
+                MixSkinCaptureIdentity(stamps.GeometryStamp, stamps.MaterialStamp, skin);
             }
 
             stamps.AssetStamp = assetBaseStamp;
@@ -2486,9 +2529,21 @@ namespace Axle::Passes {
             auto pendingIt = m_DynamicViewCache->Pending.find(probeKey);
             if (pendingIt != m_DynamicViewCache->Pending.end()) {
                 const auto& job = pendingIt->second;
+                const uint64_t currentStructuralRev = world.ViewSceneRevision.value_or(world.SceneRevision);
+                const uint64_t currentStaticGeom = ComputeStaticMeshGeometryStamp(world);
+                // Hold one frozen skin pose generation across scheduled cubemap faces while in flight.
                 const bool incompatible = !job ||
                     (job->Policy.Resolution != probe.CaptureResolution) ||
-                    (job->DomainStamps.CombinedStamp != currentStamps.CombinedStamp);
+                    (job->DomainStamps.DeviceEpoch != currentStamps.DeviceEpoch) ||
+                    (job->DomainStamps.SceneInstanceID != currentStamps.SceneInstanceID) ||
+                    (job->DomainStamps.SceneLifetimeEpoch != currentStamps.SceneLifetimeEpoch) ||
+                    (job->DomainStamps.TransformStamp != currentStamps.TransformStamp) ||
+                    (job->DomainStamps.SettingsStamp != currentStamps.SettingsStamp) ||
+                    (job->DomainStamps.LightingStamp != currentStamps.LightingStamp) ||
+                    (job->DomainStamps.MaterialStamp != currentStamps.MaterialStamp) ||
+                    (job->DomainStamps.AssetStamp != currentStamps.AssetStamp) ||
+                    (job->StructuralSceneRevision != currentStructuralRev) ||
+                    (job->StaticGeometryStamp != currentStaticGeom);
                 if (incompatible) {
                     m_DynamicViewCache->Pending.erase(pendingIt);
                     pendingIt = m_DynamicViewCache->Pending.end();
@@ -2668,6 +2723,8 @@ namespace Axle::Passes {
                 newJob->ProbeKey = probeKey;
                 newJob->Probe = probe;
                 newJob->DomainStamps = candidate->CurrentStamps;
+                newJob->StructuralSceneRevision = world.ViewSceneRevision.value_or(world.SceneRevision);
+                newJob->StaticGeometryStamp = ComputeStaticMeshGeometryStamp(world);
                 newJob->Policy = policy;
                 newJob->CaptureSettings = backendPolicy.ResolveSettings(
                     ReflectionCaptureContract::SanitizeCaptureSettings(requestedSettings, policy));

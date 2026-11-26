@@ -4,13 +4,19 @@
 #include <Axle/Components.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/Framebuffer.hpp>
+#include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/MaterialGraph.hpp>
 #include <Axle/MaterialGraphProgram.hpp>
 #include <Axle/PerspectiveCamera.hpp>
+#include <Axle/PrimitiveMesh.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
+#include <Axle/RenderCapabilities.hpp>
+#include <Axle/RenderCommand.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/RenderService.hpp>
 #include <Axle/RenderWorld.hpp>
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/RHIObjectPicker.hpp>
@@ -18,10 +24,13 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/SceneExtraction.hpp>
+#include <Axle/SceneRenderer.hpp>
 #include <Axle/ScriptHotReloadManager.hpp>
 #include <Axle/SimulationClock.hpp>
 #include <Axle/SkeletalMesh.hpp>
 #include <Axle/Skeleton.hpp>
+#include <Axle/SkinningPipeline.hpp>
+#include <Axle/Window.hpp>
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
@@ -36,6 +45,8 @@
 #include <Axle/RHI/RHITexture.hpp>
 #include <Axle/RHI/RHIVertexLayout.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
+#include <glad/glad.h>
+#include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1952,12 +1963,997 @@ float4 PSMain(PSIn input) : SV_Target0 {
                 }
             }
 
+            // =========================================================================
+            // Sub-test F (M19-02.9): Reflection/Planar Skin Filtering, Frozen Probe
+            //                        Pose Generation & Deferred-M16-RT / DDGI Diagnostics
+            // =========================================================================
+            {
+                std::vector<RHIVertex3D> cubeVertsStatic;
+                std::vector<uint32_t> cubeIndicesF;
+                RHIMesh::GenerateCube(2.0f, cubeVertsStatic, cubeIndicesF);
+                std::vector<RHISkinnedVertex3D> cubeSkinVerts;
+                cubeSkinVerts.reserve(cubeVertsStatic.size());
+                for (const auto& sv : cubeVertsStatic) {
+                    RHISkinnedVertex3D v{};
+                    v.Position = sv.Position;
+                    v.Normal = sv.Normal;
+                    v.Tangent = sv.Tangent;
+                    v.TexCoord = sv.TexCoord;
+                    v.Color = sv.Color;
+                    v.JointIndices = glm::uvec4(0u, 0u, 0u, 0u);
+                    v.JointWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+                    cubeSkinVerts.push_back(v);
+                }
+                const std::vector<RHISkinnedSubmesh> cubeSubmeshes = {
+                    { "Cube", "slot_0", 0u, 0u, static_cast<uint32_t>(cubeIndicesF.size()), 0u,
+                      static_cast<uint32_t>(cubeSkinVerts.size()), glm::vec3(-1.0f), glm::vec3(1.0f) }
+                };
+                RHISkinnedMesh cubeSkinMesh;
+                SKIN_CHECK(cubeSkinMesh.Init(cubeSkinVerts, cubeIndicesF, cubeSubmeshes, "SubtestFCube"),
+                           "Sub-test F initialized skinned cube mesh");
+                const auto cubeView = cubeSkinMesh.CaptureView();
+
+                auto makeEmissiveMat = [&](const glm::vec3& rgb, SurfaceType surf = SurfaceType::Opaque) {
+                    RHIMaterialDesc desc;
+                    desc.SurfaceType = surf;
+                    desc.CullMode = CullMode::None;
+                    desc.BaseColor = glm::vec4(rgb, surf == SurfaceType::Transparent ? 0.8f : 1.0f);
+                    desc.EmissiveColor = rgb;
+                    desc.EmissiveIntensity = 4.0f;
+                    return std::make_shared<RHIMaterial>(desc);
+                };
+                auto redEmissiveMat = makeEmissiveMat(glm::vec3(1.0f, 0.0f, 0.0f), SurfaceType::Opaque);
+                auto greenEmissiveMat = makeEmissiveMat(glm::vec3(0.0f, 1.0f, 0.0f), SurfaceType::Opaque);
+                auto blueTranspMat = makeEmissiveMat(glm::vec3(0.0f, 0.0f, 1.0f), SurfaceType::Transparent);
+
+                auto readFaceCenterRGBA16F = [&](RHITexture* tex, uint32_t face, float& outR, float& outG, float& outB) -> bool {
+                    if (!tex || !tex->IsValid()) return false;
+                    const uint32_t w = tex->GetWidth();
+                    const uint32_t h = tex->GetHeight();
+                    RHIBufferDesc rbDesc;
+                    rbDesc.Size = static_cast<uint64_t>(w) * h * 8u;
+                    rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+                    RHIBuffer rb;
+                    RHICommandBuffer cmd;
+                    if (!rb.Init(rbDesc) || !cmd.Init() || !cmd.Begin()) return false;
+                    nri::TextureDataLayoutDesc layout{};
+                    layout.rowPitch = w * 8u;
+                    layout.slicePitch = static_cast<uint64_t>(w) * h * 8u;
+                    nri::TextureRegionDesc region{};
+                    region.width = w;
+                    region.height = h;
+                    region.depth = 1;
+                    region.layerOffset = static_cast<nri::Dim_t>(face);
+                    cmd.ReadbackTextureToBuffer(*rb.GetNative(), layout, *tex->GetNative(), region);
+                    cmd.TransitionTexture(tex->GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+                    if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return false;
+                    const void* ptr = rb.Map();
+                    if (!ptr) return false;
+                    std::vector<uint8_t> bytes(rbDesc.Size);
+                    std::memcpy(bytes.data(), ptr, bytes.size());
+                    rb.Unmap();
+                    const size_t cx = w / 2u;
+                    const size_t cy = h / 2u;
+                    const size_t off = (cy * w + cx) * 8u;
+                    uint16_t rawHalf[4]{};
+                    std::memcpy(rawHalf, bytes.data() + off, sizeof(rawHalf));
+                    outR = glm::unpackHalf1x16(rawHalf[0]);
+                    outG = glm::unpackHalf1x16(rawHalf[1]);
+                    outB = glm::unpackHalf1x16(rawHalf[2]);
+                    return std::isfinite(outR) && std::isfinite(outG) && std::isfinite(outB);
+                };
+
+                // F1: Reflection probe skin exclusion & surface-mask filtering
+                {
+                    RenderWorld capWorld;
+                    capWorld.SceneInstanceID = 90001ull;
+                    capWorld.SceneLifetimeEpoch = 1ull;
+                    capWorld.SceneRevision = 1ull;
+
+                    auto makePosedCubeSkin = [&](uint32_t id, const glm::vec3& pos, const std::shared_ptr<RHIMaterial>& mat) {
+                        RenderSkinInstance s;
+                        s.EntityID = id;
+                        s.StableUUID = UUID(id);
+                        s.NativeView = cubeView;
+                        s.WorldTransform = glm::mat4(1.0f);
+                        s.CurrPalette = { PackMat3x4(glm::translate(glm::mat4(1.0f), pos)) };
+                        s.PrevPalette = s.CurrPalette;
+                        s.WorldBoundsMin = pos - glm::vec3(1.1f);
+                        s.WorldBoundsMax = pos + glm::vec3(1.1f);
+                        s.HasValidBounds = true;
+                        s.CastsShadows = false;
+                        s.Visible = true;
+                        s.SubmeshMaterials = { RenderMaterialData{} };
+                        s.SubmeshMaterials[0].RHIMaterialAsset = mat;
+                        return s;
+                    };
+
+                    // Excluded red at (+1.9,0,0), transparent blue at (+2.4,0,0), included green at (+3.2,0,0)
+                    capWorld.Skins.push_back(makePosedCubeSkin(9001u, glm::vec3(+1.9f, 0.0f, 0.0f), redEmissiveMat));
+                    capWorld.Skins.push_back(makePosedCubeSkin(9003u, glm::vec3(+2.4f, 0.0f, 0.0f), blueTranspMat));
+                    capWorld.Skins.push_back(makePosedCubeSkin(9002u, glm::vec3(+3.2f, 0.0f, 0.0f), greenEmissiveMat));
+
+                    RenderReflectionProbe probe;
+                    probe.EntityID = 9000u;
+                    probe.StableUUID = UUID(9000ull);
+                    probe.Position = glm::vec3(0.0f);
+                    probe.DynamicCapture = true;
+                    probe.CaptureResolution = 64u;
+                    probe.CaptureShadows = false;
+
+                    ReflectionCaptureContract::ReflectionCapturePolicy policy;
+                    policy.Resolution = 64u;
+                    policy.IncludeOpaqueAndCutout = true;
+                    policy.IncludeTransparent = false;
+                    policy.IncludeSkybox = false;
+                    policy.ExcludeEntityID = 9000u;
+                    policy.AdditionalExcludedEntityIDs = { 9001u };
+
+                    SceneRenderSettings capSettings;
+                    capSettings.EnableShadows = false;
+                    capSettings.EnableSkybox = false;
+                    capSettings.EnableParticles = false;
+
+                    const auto capRes = renderer.CaptureDynamicReflectionProbe(capWorld, probe, capSettings, &policy);
+                    SKIN_CHECK(capRes.Success && capRes.CapturedFaces == ReflectionCaptureContract::FaceCount,
+                               "Sub-test F1 CaptureDynamicReflectionProbe succeeded");
+                    const auto gen = renderer.GetDynamicReflectionProbe(probe);
+                    SKIN_CHECK(gen && gen->RawCubemap && gen->RawCubemap->IsValid(),
+                               "Sub-test F1 published RawCubemap");
+                    float r = 0.0f, g = 0.0f, b = 0.0f;
+                    SKIN_CHECK(readFaceCenterRGBA16F(gen->RawCubemap.get(), 0u, r, g, b) &&
+                               g > 0.5f && r < 0.2f && b < 0.2f,
+                               ("Sub-test F1 filtered excluded red & transparent blue skins, leaving included green (r=" +
+                                std::to_string(r) + ",g=" + std::to_string(g) + ",b=" + std::to_string(b) + ")").c_str());
+
+                    // F1b: Planar reflection skin filtering (excludes 9001, includes deformed 9004 green cube)
+                    RenderWorld planarWorld;
+                    planarWorld.SceneInstanceID = 90002ull;
+                    planarWorld.SceneLifetimeEpoch = 1ull;
+                    planarWorld.SceneRevision = 1ull;
+                    planarWorld.Skins.push_back(makePosedCubeSkin(9001u, glm::vec3(0.0f, +1.5f, -3.0f), redEmissiveMat));
+                    planarWorld.Skins.push_back(makePosedCubeSkin(9004u, glm::vec3(0.0f, +1.5f, -3.5f), greenEmissiveMat));
+
+                    RenderPlanarReflector reflector;
+                    reflector.EntityID = 9050u;
+                    reflector.StableUUID = UUID(9050ull);
+                    reflector.Position = glm::vec3(0.0f, 0.0f, 0.0f);
+                    reflector.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    reflector.HalfExtents = glm::vec2(8.0f, 8.0f);
+                    reflector.CaptureShadows = false;
+                    reflector.CaptureSkybox = false;
+
+                    RHITexture planarColor, planarDepth;
+                    SKIN_CHECK(planarColor.Init(RHITextureDesc::RenderTarget2D(64u, 64u, RHITextureFormat::RGBA16_FLOAT, "PlanarSkinColor")) &&
+                               planarDepth.Init(RHITextureDesc::DepthStencil2D(64u, 64u, RHITextureFormat::D32_FLOAT, "PlanarSkinDepth")),
+                               "Created planar reflection capture targets");
+                    PlanarReflectionContract::PlanarReflectionPolicy planarPol;
+                    planarPol.IncludeOpaqueAndCutout = true;
+                    planarPol.IncludeTransparent = false;
+                    planarPol.IncludeSkybox = false;
+                    planarPol.IncludeShadows = false;
+                    planarPol.ExcludeEntityID = 9050u;
+                    planarPol.AdditionalExcludedEntityIDs = { 9001u };
+                    PerspectiveCamera planarMainCam(55.0f, 1.0f, 0.1f, 100.0f);
+                    planarMainCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 1.8f, 3.0f),
+                                                            glm::vec3(0.0f, 0.2f, -3.0f),
+                                                            glm::vec3(0.0f, 1.0f, 0.0f)),
+                                                glm::vec3(0.0f, 1.8f, 3.0f));
+                    const auto planarRes = renderer.CapturePlanarReflection(
+                        planarWorld, planarMainCam, reflector, &planarColor, &planarDepth, capSettings, &planarPol);
+                    SKIN_CHECK(planarRes.Success, "Sub-test F1b CapturePlanarReflection succeeded");
+                    const auto planarBytes = readTextureBytes(&planarColor, 8u);
+                    SKIN_CHECK(planarBytes.size() == 64u * 64u * 8u, "Read planar RGBA16F pixels");
+                    uint32_t planarGreenPx = 0u, planarRedPx = 0u;
+                    for (size_t px = 0; px < 64u * 64u; ++px) {
+                        uint16_t h4[4]{};
+                        std::memcpy(h4, planarBytes.data() + px * 8u, sizeof(h4));
+                        const float pr = glm::unpackHalf1x16(h4[0]);
+                        const float pg = glm::unpackHalf1x16(h4[1]);
+                        if (pg > 0.5f && pr < 0.2f) ++planarGreenPx;
+                        if (pr > 0.5f && pg < 0.2f) ++planarRedPx;
+                    }
+                    SKIN_CHECK(planarGreenPx >= 8u && planarRedPx == 0u,
+                               ("Sub-test F1b planar capture reflected deformed green skin & excluded red skin (green=" +
+                                std::to_string(planarGreenPx) + ", red=" + std::to_string(planarRedPx) + ")").c_str());
+                }
+
+                // F2: Staggered 3-frame probe capture holds 1 frozen pose generation across 6 cubemap faces
+                {
+                    renderer.ClearDynamicReflectionProbes();
+                    auto floorStatic = RHIMesh::CreatePlane(10.0f, 10.0f, 1u, 1u);
+                    SKIN_CHECK(floorStatic != nullptr, "Created static anchor mesh for probe test");
+                    RHIMaterialDesc darkMatDesc;
+                    darkMatDesc.BaseColor = glm::vec4(0.05f, 0.05f, 0.05f, 1.0f);
+                    auto darkMat = std::make_shared<RHIMaterial>(darkMatDesc);
+
+                    RenderReflectionProbe dynProbe;
+                    dynProbe.EntityID = 9020u;
+                    dynProbe.StableUUID = UUID(9020ull);
+                    dynProbe.Position = glm::vec3(0.0f);
+                    dynProbe.DynamicCapture = true;
+                    dynProbe.CaptureResolution = 32u;
+                    dynProbe.CaptureShadows = false;
+                    dynProbe.CaptureMode = ReflectionProbeCaptureMode::Automatic;
+
+                    RenderWorld stagWorld;
+                    stagWorld.SceneInstanceID = 777001ull;
+                    stagWorld.SceneLifetimeEpoch = 1ull;
+                    stagWorld.SceneRevision = 1ull;
+                    stagWorld.ViewSceneRevision = 1ull;
+                    RenderMeshInstance anchorMesh;
+                    anchorMesh.EntityID = 9099u;
+                    anchorMesh.StableUUID = UUID(9099ull);
+                    anchorMesh.NativeView = floorStatic->CaptureView();
+                    anchorMesh.WorldTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -15.0f, 0.0f));
+                    anchorMesh.Material.RHIMaterialAsset = darkMat;
+                    stagWorld.Meshes = { anchorMesh };
+                    stagWorld.ReflectionProbes = { dynProbe };
+
+                    RenderSkinInstance moverSkin;
+                    moverSkin.EntityID = 9010u;
+                    moverSkin.StableUUID = UUID(9010ull);
+                    moverSkin.NativeView = cubeView;
+                    moverSkin.Visible = true;
+                    moverSkin.CastsShadows = false;
+                    moverSkin.HasValidBounds = true;
+                    moverSkin.SubmeshMaterials = { RenderMaterialData{} };
+                    moverSkin.SubmeshMaterials[0].RHIMaterialAsset = redEmissiveMat;
+                    stagWorld.Skins = { moverSkin };
+
+                    SceneRenderSettings stagSettings;
+                    stagSettings.EnableShadows = false;
+                    stagSettings.EnableSkybox = false;
+                    stagSettings.EnableParticles = false;
+                    stagSettings.EnableToneMapping = false;
+                    stagSettings.EnableTAA = false;
+                    stagSettings.ReflectionCaptureMaxProbesPerFrame = 1u;
+                    stagSettings.ReflectionCaptureMaxFacesPerFrame = 2u;
+
+                    PerspectiveCamera mainCamF2(55.0f, 1.0f, 0.1f, 100.0f);
+                    mainCamF2.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 8.0f),
+                                                          glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                            glm::vec3(0.0f, 0.0f, 8.0f));
+                    auto vtF2 = makeViewTargets(stagSettings);
+                    SKIN_CHECK(vtF2 != nullptr, "Created F2 ViewTargets");
+
+                    const glm::vec3 posePerFrame[3] = {
+                        glm::vec3(+2.5f, 0.0f, 0.0f), // Frame 1 (+X, face 0)
+                        glm::vec3(0.0f, +2.5f, 0.0f), // Frame 2 (+Y, face 2)
+                        glm::vec3(0.0f, 0.0f, +2.5f)  // Frame 3 (+Z, face 4)
+                    };
+                    renderer.RequestDynamicReflectionCapture(dynProbe);
+                    for (int frameIdx = 0; frameIdx < 3; ++frameIdx) {
+                        const glm::vec3 p = posePerFrame[frameIdx];
+                        stagWorld.Skins[0].CurrPalette = { PackMat3x4(glm::translate(glm::mat4(1.0f), p)) };
+                        stagWorld.Skins[0].PrevPalette = stagWorld.Skins[0].CurrPalette;
+                        stagWorld.Skins[0].WorldBoundsMin = p - glm::vec3(1.1f);
+                        stagWorld.Skins[0].WorldBoundsMax = p + glm::vec3(1.1f);
+
+                        renderer.RenderWorldView(stagWorld, mainCamF2, &colorRT, &depthRT, stagSettings, nullptr, vtF2, frameIdx == 0);
+                        SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Sub-test F2 staggered Main frame succeeded");
+                        const auto st = renderer.GetDynamicReflectionProbeStatus(dynProbe);
+                        SKIN_CHECK(st.has_value(), "Sub-test F2 status available");
+                        if (frameIdx < 2) {
+                            SKIN_CHECK(st->Pending && st->CompletedFaces == static_cast<uint32_t>((frameIdx + 1) * 2),
+                                       "Sub-test F2 advanced 2 cubemap faces/frame without restarting on pose updates");
+                        } else {
+                            SKIN_CHECK(!st->Pending && st->State == DynamicCaptureLifecycleState::Ready &&
+                                       st->CompletedFaces == ReflectionCaptureContract::FaceCount,
+                                       "Sub-test F2 completed all 6 cubemap faces on frame 3");
+                        }
+                    }
+
+                    const auto finalGen = renderer.GetDynamicReflectionProbe(dynProbe);
+                    SKIN_CHECK(finalGen && finalGen->RawCubemap && finalGen->RawCubemap->IsValid(),
+                               "Sub-test F2 published staggered probe cubemap");
+                    float r0 = 0, g0 = 0, b0 = 0, r2 = 0, g2 = 0, b2 = 0, r4 = 0, g4 = 0, b4 = 0;
+                    SKIN_CHECK(readFaceCenterRGBA16F(finalGen->RawCubemap.get(), 0u, r0, g0, b0) &&
+                               readFaceCenterRGBA16F(finalGen->RawCubemap.get(), 2u, r2, g2, b2) &&
+                               readFaceCenterRGBA16F(finalGen->RawCubemap.get(), 4u, r4, g4, b4) &&
+                               r0 > 0.5f && r2 < 0.1f && r4 < 0.1f,
+                               ("Sub-test F2 held one frozen pose generation across all 6 faces (f0=+X red=" +
+                                std::to_string(r0) + ", f2=+Y red=" + std::to_string(r2) +
+                                ", f4=+Z red=" + std::to_string(r4) + ")").c_str());
+                    renderer.ClearDynamicReflectionProbes();
+                }
+
+                // F3: DDGI + Deferred M16 RT omission diagnostics + ComputePreDeformedVB fallback
+                {
+                    RenderDDGIProbeGrid ddgiGrid{};
+                    ddgiGrid.Enabled = true;
+                    ddgiGrid.GridDimensions = glm::ivec3(4, 2, 4);
+                    ddgiGrid.GridOrigin = glm::vec3(-3.0f, -1.0f, -3.0f);
+                    ddgiGrid.GridSpacing = glm::vec3(2.0f, 2.0f, 2.0f);
+                    ddgiGrid.UpdateFraction = 0.25f;
+                    ddgiGrid.MaxProbesPerFrame = 8;
+
+                    SceneRenderSettings ddgiSettings;
+                    ddgiSettings.EnableDDGI = true;
+                    ddgiSettings.EnableShadows = false;
+                    ddgiSettings.EnableSkybox = false;
+                    ddgiSettings.EnableParticles = false;
+                    ddgiSettings.EnableToneMapping = false;
+                    ddgiSettings.EnableTAA = false;
+
+                    RenderWorld ddgiWorld;
+                    ddgiWorld.SceneInstanceID = 888001ull;
+                    ddgiWorld.SceneLifetimeEpoch = 1ull;
+                    ddgiWorld.SceneRevision = 1ull;
+                    ddgiWorld.ViewSceneRevision = 1ull;
+                    ddgiWorld.DDGIProbeGrid = ddgiGrid;
+                    RenderSkinInstance ddgiSkin;
+                    ddgiSkin.EntityID = 9100u;
+                    ddgiSkin.StableUUID = UUID(9100ull);
+                    ddgiSkin.NativeView = cubeView;
+                    ddgiSkin.CurrPalette = { RenderPackedBoneMatrix3x4{} };
+                    ddgiSkin.PrevPalette = ddgiSkin.CurrPalette;
+                    ddgiSkin.WorldBoundsMin = glm::vec3(-1.1f);
+                    ddgiSkin.WorldBoundsMax = glm::vec3(1.1f);
+                    ddgiSkin.HasValidBounds = true;
+                    ddgiSkin.Visible = true;
+                    ddgiSkin.RoutePolicy = SkinningRoutePolicy::VertexShader;
+                    ddgiSkin.SubmeshMaterials = { RenderMaterialData{} };
+                    ddgiSkin.SubmeshMaterials[0].RHIMaterialAsset = redEmissiveMat;
+                    ddgiWorld.Skins = { ddgiSkin };
+
+                    const auto backendPolicy = RenderBackendPolicy::FromDevice(device.GetCapabilities());
+                    const auto effDDGI = ViewTargetContract::ResolveEffectiveSettings(
+                        backendPolicy.ResolveSettings(ddgiSettings), false, true, nullptr);
+                    ViewTargetContract::ViewTargetPolicyInput tiDDGI{};
+                    tiDDGI.Width = kViewSize;
+                    tiDDGI.Height = kViewSize;
+                    tiDDGI.ColorFormat = RHITextureFormat::RGBA8_UNORM;
+                    tiDDGI.DepthFormat = RHITextureFormat::D32_FLOAT;
+                    tiDDGI.EnableDepth = true;
+                    tiDDGI.OwnPrimary = false;
+                    tiDDGI.IsSubCapture = false;
+                    tiDDGI.WantsSubsurface = false;
+                    tiDDGI.DDGIProbeGrid = &*ddgiWorld.DDGIProbeGrid;
+                    auto vtDDGI = std::make_shared<RHIViewTargets>();
+                    SKIN_CHECK(vtDDGI->Configure(ViewTargetContract::BuildViewTargetDesc(effDDGI, tiDDGI), nullptr, nullptr,
+                                                 FroxelHistoryPolicy::AllowStaticFog),
+                               "Configured DDGI ViewTargets for skinned diagnostics test");
+
+                    PerspectiveCamera ddgiCam(55.0f, 1.0f, 0.1f, 100.0f);
+                    ddgiCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 4.0f),
+                                                        glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                          glm::vec3(0.0f, 0.0f, 4.0f));
+                    renderer.RenderWorldView(ddgiWorld, ddgiCam, &colorRT, &depthRT, ddgiSettings, nullptr, vtDDGI, true);
+                    SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Sub-test F3 DDGI + skinned render succeeded");
+                    const auto rtActive = renderer.GetDiagnostics().GetFrame().SkinningRT;
+                    SKIN_CHECK(rtActive.TotalVisibleSkins == 1u &&
+                               rtActive.VertexShaderSkinnedCount == 1u &&
+                               rtActive.DeferredRTOmittedCount == 1u &&
+                               rtActive.SkinnedDrawCount >= 1u &&
+                               rtActive.PaletteUsedJoints > 0u &&
+                               rtActive.PaletteCapacityJoints >= rtActive.PaletteUsedJoints &&
+                               rtActive.OmissionReason.find("M16_RT_DEFERRED_VS_SKINNING_OMITTED") != std::string::npos &&
+                               rtActive.DDGICapturePolicy.find("DDGI_SKINNED_RASTER_CAPTURE_ACTIVE") != std::string::npos,
+                               "Sub-test F3 published SkinningRT omission diagnostics and active DDGI capture policy");
+
+                    // Now check DDGI inactive + ComputePreDeformedVB route fallback diagnostic
+                    ddgiSettings.EnableDDGI = false;
+                    ddgiWorld.DDGIProbeGrid.reset();
+                    ddgiWorld.Skins[0].RoutePolicy = SkinningRoutePolicy::ComputePreDeformedVB;
+                    auto vtNoDDGI = makeViewTargets(ddgiSettings);
+                    renderer.RenderWorldView(ddgiWorld, ddgiCam, &colorRT, &depthRT, ddgiSettings, nullptr, vtNoDDGI, true);
+                    SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Sub-test F3 ComputePreDeformedVB seam fallback succeeded");
+                    const auto& frameDiag = renderer.GetDiagnostics().GetFrame();
+                    const bool hasComputeFallback = std::any_of(
+                        frameDiag.Fallbacks.begin(), frameDiag.Fallbacks.end(),
+                        [](const std::string& f) { return f.find("SKINNING_COMPUTE_ROUTE_FALLBACK") != std::string::npos; });
+                    SKIN_CHECK(frameDiag.SkinningRT.ComputePreDeformedCount == 1u &&
+                               frameDiag.SkinningRT.DDGICapturePolicy.find("DDGI_INACTIVE") != std::string::npos &&
+                               hasComputeFallback,
+                               "Sub-test F3 reported ComputePreDeformedVB fallback & DDGI_INACTIVE policy");
+                }
+            }
+
+            // =========================================================================
+            // Sub-test G (M19-02.10 Parts 1-3): Palette Pressure, Invalid Packets,
+            //                                   Preview Resize/Replace & RenderService Native
+            // =========================================================================
+            {
+                auto makeSolidMatG = [&](const glm::vec3& rgb) {
+                    RHIMaterialDesc md;
+                    md.SurfaceType = SurfaceType::Opaque;
+                    md.CullMode = CullMode::None;
+                    md.BaseColor = glm::vec4(rgb, 1.0f);
+                    md.EmissiveColor = rgb;
+                    md.EmissiveIntensity = 1.0f;
+                    return std::make_shared<RHIMaterial>(md);
+                };
+                auto redMatG = makeSolidMatG(glm::vec3(1.0f, 0.0f, 0.0f));
+                auto greenMatG = makeSolidMatG(glm::vec3(0.0f, 1.0f, 0.0f));
+                auto blueMatG = makeSolidMatG(glm::vec3(0.0f, 0.0f, 1.0f));
+
+                auto makeBaseSkinG = [&](uint32_t id, const std::shared_ptr<RHIMaterial>& mat0, const std::shared_ptr<RHIMaterial>& mat1) {
+                    RenderSkinInstance s;
+                    s.EntityID = id;
+                    s.StableUUID = UUID(id);
+                    s.NativeView = sharedQuadView;
+                    s.Visible = true;
+                    s.CastsShadows = false;
+                    s.HasValidBounds = true;
+                    s.WorldBoundsMin = glm::vec3(-3.0f, -2.0f, -1.0f);
+                    s.WorldBoundsMax = glm::vec3(+3.0f, +2.0f, +1.0f);
+                    RenderMaterialData m0, m1;
+                    m0.RHIMaterialAsset = mat0;
+                    m1.RHIMaterialAsset = mat1;
+                    s.SubmeshMaterials = { m0, m1 };
+                    return s;
+                };
+
+                // G1: Palette pressure (24 actors x 256 joints = 6,144 joints) + 3 invalid packets
+                {
+                    RenderWorld stressWorld;
+                    stressWorld.SceneRevision = 500ull;
+                    stressWorld.ViewSceneRevision = 500ull;
+
+                    for (uint32_t a = 0; a < 24u; ++a) {
+                        RenderSkinInstance s = makeBaseSkinG(9200u + a, redMatG, redMatG);
+                        s.CurrPalette.assign(256u, RenderPackedBoneMatrix3x4{});
+                        if (a == 0u) {
+                            s.CurrPalette[0] = PackMat3x4(glm::translate(glm::mat4(1.0f), glm::vec3(-1.5f, 0.0f, 0.0f)));
+                            s.CurrPalette[1] = PackMat3x4(glm::translate(glm::mat4(1.0f), glm::vec3(+1.5f, 0.0f, 0.0f)));
+                        }
+                        s.PrevPalette = s.CurrPalette;
+                        stressWorld.Skins.push_back(std::move(s));
+                    }
+                    // Invalid 1: >1024 joints (1025)
+                    {
+                        RenderSkinInstance bad1025 = stressWorld.Skins[0];
+                        bad1025.EntityID = 9301u;
+                        bad1025.CurrPalette.assign(1025u, RenderPackedBoneMatrix3x4{});
+                        bad1025.PrevPalette = bad1025.CurrPalette;
+                        stressWorld.Skins.push_back(std::move(bad1025));
+                    }
+                    // Invalid 2: empty CurrPalette
+                    {
+                        RenderSkinInstance badEmpty = stressWorld.Skins[0];
+                        badEmpty.EntityID = 9302u;
+                        badEmpty.CurrPalette.clear();
+                        badEmpty.PrevPalette.clear();
+                        stressWorld.Skins.push_back(std::move(badEmpty));
+                    }
+                    // Invalid 3: null NativeView
+                    {
+                        RenderSkinInstance badNull = stressWorld.Skins[0];
+                        badNull.EntityID = 9303u;
+                        badNull.NativeView.reset();
+                        stressWorld.Skins.push_back(std::move(badNull));
+                    }
+
+                    PerspectiveCamera stressCam(55.0f, 1.0f, 0.1f, 100.0f);
+                    stressCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 5.0f),
+                                                          glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                            glm::vec3(0.0f, 0.0f, 5.0f));
+                    SceneRenderSettings stressSettings;
+                    stressSettings.EnableShadows = false;
+                    stressSettings.EnableSkybox = false;
+                    stressSettings.EnableParticles = false;
+                    stressSettings.EnableToneMapping = false;
+                    stressSettings.EnableTAA = false;
+                    auto vtStress = makeViewTargets(stressSettings);
+
+                    renderer.RenderWorldView(stressWorld, stressCam, &colorRT, &depthRT, stressSettings, nullptr, vtStress, true);
+                    SKIN_CHECK(renderer.WasLastRenderSuccessful() &&
+                               renderer.GetDiagnostics().GetFrame().SkinningRT.PaletteCapacityJoints >= 6144u,
+                               "Sub-test G1 survived >6K-joint palette growth and 3 invalid packets without error");
+                }
+
+                // G2: AssetPreview resize (128x128 -> 192x160) & mid-flight asset replacement
+                {
+                    RHISkinnedMesh altMesh;
+                    SKIN_CHECK(altMesh.Init(quadVerts, quadIndices, quadSubmeshes, "AltSwapQuad"),
+                               "Sub-test G2 initialized replacement RHISkinnedMesh");
+                    RHITexture prevColorA, prevDepthA, prevColorB, prevDepthB;
+                    SKIN_CHECK(prevColorA.Init(RHITextureDesc::RenderTarget2D(128u, 128u, RHITextureFormat::RGBA8_UNORM, "PrevColA")) &&
+                               prevDepthA.Init(RHITextureDesc::DepthStencil2D(128u, 128u, RHITextureFormat::D32_FLOAT, "PrevDepA")) &&
+                               prevColorB.Init(RHITextureDesc::RenderTarget2D(192u, 160u, RHITextureFormat::RGBA8_UNORM, "PrevColB")) &&
+                               prevDepthB.Init(RHITextureDesc::DepthStencil2D(192u, 160u, RHITextureFormat::D32_FLOAT, "PrevDepB")),
+                               "Sub-test G2 created initial and resized AssetPreview targets");
+
+                    RenderWorld prevWorld;
+                    prevWorld.SceneInstanceID = 666001ull;
+                    prevWorld.SceneLifetimeEpoch = 1ull;
+                    prevWorld.SceneRevision = 1ull;
+                    prevWorld.Skins.push_back(makeBaseSkinG(9401u, redMatG, redMatG));
+                    prevWorld.Skins[0].CurrPalette = {
+                        PackMat3x4(glm::translate(glm::mat4(1.0f), glm::vec3(-1.5f, 0.0f, 0.0f))),
+                        PackMat3x4(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.0f)))
+                    };
+                    prevWorld.Skins[0].PrevPalette = prevWorld.Skins[0].CurrPalette;
+
+                    SceneRenderSettings prevSettings;
+                    prevSettings.EnableShadows = false;
+                    prevSettings.EnableSkybox = false;
+                    prevSettings.EnableParticles = false;
+                    prevSettings.EnableToneMapping = false;
+                    prevSettings.EnableTAA = false;
+                    PerspectiveCamera prevCam(55.0f, 1.0f, 0.1f, 100.0f);
+                    prevCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 4.0f),
+                                                        glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                          glm::vec3(0.0f, 0.0f, 4.0f));
+
+                    renderer.RenderWorldView(prevWorld, prevCam, &prevColorA, &prevDepthA, prevSettings, nullptr, nullptr, true, RenderViewKind::AssetPreview);
+                    SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Sub-test G2 initial AssetPreview render succeeded");
+
+                    // Resize & swap mesh/material mid-flight across overlapping frames
+                    prevWorld.SceneRevision = 2ull;
+                    prevWorld.Skins[0].NativeView = altMesh.CaptureView();
+                    prevWorld.Skins[0].SubmeshMaterials[0].RHIMaterialAsset = blueMatG;
+                    prevWorld.Skins[0].SubmeshMaterials[1].RHIMaterialAsset = blueMatG;
+                    prevCam.SetPerspective(55.0f, 192.0f / 160.0f, 0.1f, 100.0f);
+                    for (int f = 0; f < 4; ++f) {
+                        renderer.RenderWorldView(prevWorld, prevCam, &prevColorB, &prevDepthB, prevSettings, nullptr, nullptr, f == 0, RenderViewKind::AssetPreview);
+                        SKIN_CHECK(renderer.WasLastRenderSuccessful(), "Sub-test G2 resized AssetPreview frame succeeded");
+                    }
+                    const auto prevPx = readTextureBytes(&prevColorB, 4u);
+                    const size_t midIdx = (80u * 192u + 96u) * 4u;
+                    SKIN_CHECK(prevPx.size() == 192u * 160u * 4u &&
+                               prevPx[midIdx + 2u] > 180u && prevPx[midIdx + 0u] < 40u,
+                               "Sub-test G2 resized AssetPreview rendered swapped blue skinned mesh at center");
+                }
+
+                // G3: RenderService::Get() executes native skins cleanly with zero legacy error/fallback
+                {
+                    auto& rs = RenderService::Get();
+                    SKIN_CHECK(rs.Init(), "Sub-test G3 RenderService::Init succeeded on active native device");
+                    const auto activeCaps = rs.GetActiveCapabilities();
+                    SKIN_CHECK(activeCaps.SupportsGPUSkinning,
+                               "Sub-test G3 RenderService reports SupportsGPUSkinning == true");
+
+                    RenderWorld rsWorld;
+                    rsWorld.SceneInstanceID = 555001ull;
+                    rsWorld.SceneLifetimeEpoch = 1ull;
+                    rsWorld.SceneRevision = 1ull;
+                    rsWorld.DirectionalLight = RenderDirectionalLight{};
+                    rsWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+                    rsWorld.DirectionalLight->Intensity = 3.0f;
+                    rsWorld.DirectionalLight->CastsShadows = false;
+                    rsWorld.Skins.push_back(makeBaseSkinG(9501u, greenMatG, blueMatG));
+                    rsWorld.Skins[0].CurrPalette = {
+                        PackMat3x4(glm::translate(glm::mat4(1.0f), glm::vec3(-2.0f, 0.0f, 0.0f))),
+                        PackMat3x4(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.0f)))
+                    };
+                    rsWorld.Skins[0].PrevPalette = rsWorld.Skins[0].CurrPalette;
+
+                    ViewRequest rsReq;
+                    rsReq.Kind = RenderViewKind::Main;
+                    rsReq.Width = kViewSize;
+                    rsReq.Height = kViewSize;
+                    rsReq.Camera.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+                    rsReq.Camera.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 4.5f),
+                                                             glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                               glm::vec3(0.0f, 0.0f, 4.5f));
+                    rsReq.ColorTarget = &colorRT;
+                    rsReq.DepthTarget = &depthRT;
+                    rsReq.Settings.EnableShadows = false;
+                    rsReq.Settings.EnableSkybox = false;
+                    rsReq.Settings.EnableParticles = false;
+                    rsReq.Settings.EnableToneMapping = false;
+                    rsReq.Settings.EnableTAA = false;
+                    rsReq.CameraCut = true;
+
+                    const RenderResult rsRes = rs.RenderView(rsWorld, rsReq);
+                    std::string skinningFallbackMsg;
+                    for (const auto& fb : rsRes.Fallbacks) {
+                        std::string lower = fb;
+                        for (char& ch : lower) {
+                            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        }
+                        if (lower.find("skin") != std::string::npos ||
+                            lower.find("bone") != std::string::npos ||
+                            lower.find("skeletal") != std::string::npos) {
+                            skinningFallbackMsg = fb;
+                            break;
+                        }
+                    }
+                    SKIN_CHECK(rsRes.Success && rsRes.ErrorMessage.empty() && skinningFallbackMsg.empty() && rsRes.DrawCallCount >= 2u,
+                               ("Sub-test G3 RenderService executed native skins with zero blocker/skinning-fallback (err='" +
+                                rsRes.ErrorMessage + "', skinFb='" + skinningFallbackMsg +
+                                "', draws=" + std::to_string(rsRes.DrawCallCount) + ")").c_str());
+
+                    const auto rsPx = readTextureBytes(&colorRT, 4u);
+                    uint32_t centerIdx = (kViewSize / 2u) * kViewSize + (kViewSize / 2u);
+                    SKIN_CHECK(rsPx.size() == kViewSize * kViewSize * 4u &&
+                               rsPx[centerIdx * 4u + 2u] > 180u &&
+                               rsPx[centerIdx * 4u + 2u] > rsPx[centerIdx * 4u + 0u] + 80u &&
+                               rsPx[centerIdx * 4u + 2u] > rsPx[centerIdx * 4u + 1u] + 80u,
+                               ("Sub-test G3 RenderService rendered deformed blue submesh at center (rgb=" +
+                                (rsPx.size() > centerIdx * 4u + 3u
+                                    ? (std::to_string(rsPx[centerIdx * 4u + 0u]) + "," +
+                                       std::to_string(rsPx[centerIdx * 4u + 1u]) + "," +
+                                       std::to_string(rsPx[centerIdx * 4u + 2u]))
+                                    : std::string("empty")) +
+                                ")").c_str());
+                    rs.Shutdown();
+                }
+            }
+
             return true;
         };
         SKIN_CHECK(runSceneRendererSkinnedPasses(), "Live RHISceneRenderer skinned pass suite succeeded");
 
+        // =====================================================================
+        // Sub-test G4 (M19-02.10): RHIDevice Epoch Reset Invalidation & Recovery
+        // =====================================================================
+        {
+            const uint64_t oldEpoch = device.GetEpoch();
+            std::vector<RHISkinnedVertex3D> resetVerts;
+            std::vector<uint32_t> resetIndices = { 0u, 1u, 2u, 0u, 2u, 3u };
+            const glm::vec3 corners[4] = {
+                { -0.85f, -0.85f, 0.0f }, { 0.85f, -0.85f, 0.0f },
+                {  0.85f,  0.85f, 0.0f }, { -0.85f,  0.85f, 0.0f }
+            };
+            for (int c = 0; c < 4; ++c) {
+                RHISkinnedVertex3D v{};
+                v.Position = corners[c];
+                v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                v.Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                v.TexCoord = glm::vec2(0.0f);
+                v.Color = glm::vec4(1.0f);
+                v.JointIndices = glm::uvec4(0u, 0u, 0u, 0u);
+                v.JointWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+                resetVerts.push_back(v);
+            }
+            const std::vector<RHISkinnedSubmesh> resetSubmeshes = {
+                { "ResetQuad", "slot_0", 0u, 0u, 6u, 0u, 4u, glm::vec3(-1.0f), glm::vec3(1.0f) }
+            };
+            {
+                RHISkinnedMesh survivorMesh;
+                SKIN_CHECK(survivorMesh.Init(resetVerts, resetIndices, resetSubmeshes, "EpochSurvivorMesh") &&
+                           survivorMesh.IsValid() && survivorMesh.GetDeviceEpoch() == oldEpoch,
+                           "Sub-test G4 survivor RHISkinnedMesh created on old epoch");
+
+                RHIPipelineCache::Get().Clear();
+                RHIShaderCompiler::Get().Shutdown();
+                device.WaitIdle();
+                device.Shutdown();
+                SKIN_CHECK(!survivorMesh.IsValid(), "Sub-test G4 survivor invalidated upon device Shutdown");
+            }
+
+            SKIN_CHECK(device.Init(devDesc) && device.GetEpoch() > oldEpoch,
+                       "Sub-test G4 re-initialized RHIDevice on incremented Epoch");
+            SKIN_CHECK(RHIShaderCompiler::Get().Init(), "Sub-test G4 re-initialized shader compiler");
+
+            JobSystem::Init(1);
+            struct EpochRecoveryGuard {
+                RHISceneRenderer Renderer;
+                ~EpochRecoveryGuard() {
+                    RHIDevice::Get().WaitIdle();
+                    Renderer.Shutdown();
+                    RHIMaterial::ReleaseDefaultTextures();
+                    ScriptHotReloadManager::Get().Shutdown();
+                    JobSystem::Shutdown();
+                }
+            } recoveryGuard;
+            SKIN_CHECK(recoveryGuard.Renderer.Init(device, false), "Sub-test G4 re-initialized RHISceneRenderer");
+
+            RHISkinnedMesh recoveredMesh;
+            SKIN_CHECK(recoveredMesh.Init(resetVerts, resetIndices, resetSubmeshes, "EpochRecoveredMesh") &&
+                       recoveredMesh.IsValid() && recoveredMesh.GetDeviceEpoch() == device.GetEpoch(),
+                       "Sub-test G4 created fresh RHISkinnedMesh on new epoch");
+
+            RHITexture recColor, recDepth;
+            SKIN_CHECK(recColor.Init(RHITextureDesc::RenderTarget2D(64u, 64u, RHITextureFormat::RGBA8_UNORM, "EpochRecColor")) &&
+                       recDepth.Init(RHITextureDesc::DepthStencil2D(64u, 64u, RHITextureFormat::D32_FLOAT, "EpochRecDepth")),
+                       "Sub-test G4 created new-epoch color & depth targets");
+
+            RHIMaterialDesc recMatDesc;
+            recMatDesc.SurfaceType = SurfaceType::Opaque;
+            recMatDesc.CullMode = CullMode::None;
+            recMatDesc.BaseColor = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+            recMatDesc.EmissiveColor = glm::vec3(1.0f, 0.0f, 0.0f);
+            recMatDesc.EmissiveIntensity = 1.0f;
+            auto recMat = std::make_shared<RHIMaterial>(recMatDesc);
+
+            RenderWorld recWorld;
+            recWorld.SceneInstanceID = 999001ull;
+            recWorld.SceneRevision = 1ull;
+            RenderSkinInstance recSkin;
+            recSkin.EntityID = 9900u;
+            recSkin.StableUUID = UUID(9900ull);
+            recSkin.NativeView = recoveredMesh.CaptureView();
+            recSkin.CurrPalette = { PackMat3x4(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.0f))) };
+            recSkin.PrevPalette = recSkin.CurrPalette;
+            recSkin.WorldBoundsMin = glm::vec3(-1.0f);
+            recSkin.WorldBoundsMax = glm::vec3(1.0f);
+            recSkin.HasValidBounds = true;
+            recSkin.Visible = true;
+            recSkin.SubmeshMaterials = { RenderMaterialData{} };
+            recSkin.SubmeshMaterials[0].RHIMaterialAsset = recMat;
+            recWorld.Skins = { recSkin };
+
+            PerspectiveCamera recCam(55.0f, 1.0f, 0.1f, 100.0f);
+            recCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 3.5f),
+                                               glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                                 glm::vec3(0.0f, 0.0f, 3.5f));
+            SceneRenderSettings recSettings;
+            recSettings.EnableShadows = false;
+            recSettings.EnableSkybox = false;
+            recSettings.EnableParticles = false;
+            recSettings.EnableToneMapping = false;
+            recSettings.EnableTAA = false;
+
+            recoveryGuard.Renderer.RenderWorldView(recWorld, recCam, &recColor, &recDepth, recSettings, nullptr, nullptr, true);
+            SKIN_CHECK(recoveryGuard.Renderer.WasLastRenderSuccessful(), "Sub-test G4 post-epoch render succeeded");
+
+            RHIBufferDesc rbDesc;
+            rbDesc.Size = 64u * 64u * 4u;
+            rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+            RHIBuffer rb;
+            RHICommandBuffer rbCmd;
+            SKIN_CHECK(rb.Init(rbDesc) && rbCmd.Init() && rbCmd.Begin(), "Sub-test G4 readback begin");
+            nri::TextureDataLayoutDesc layout{};
+            layout.rowPitch = 64u * 4u;
+            layout.slicePitch = 64u * 64u * 4u;
+            nri::TextureRegionDesc region{};
+            region.width = 64u;
+            region.height = 64u;
+            region.depth = 1u;
+            rbCmd.ReadbackTextureToBuffer(*rb.GetNative(), layout, *recColor.GetNative(), region);
+            rbCmd.TransitionTexture(recColor.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResource);
+            SKIN_CHECK(rbCmd.End() && rbCmd.Submit() && device.WaitIdle(), "Sub-test G4 readback sync");
+            const uint8_t* ptr = static_cast<const uint8_t*>(rb.Map());
+            SKIN_CHECK(ptr != nullptr, "Sub-test G4 mapped readback buffer");
+            const size_t cIdx = (32u * 64u + 32u) * 4u;
+            SKIN_CHECK(ptr[cIdx + 0u] > 200u && ptr[cIdx + 1u] < 40u && ptr[cIdx + 2u] < 40u,
+                       "Sub-test G4 rendered recovered skinned quad pixels after RHIDevice epoch reset");
+            rb.Unmap();
+        }
+
         SKIN_CHECK(!device.GetFirstError().has_value(),
                    "Zero RHI/NRI/API validation errors reported during skinned GPU test");
+        return true;
+    }
+
+    // =========================================================================
+    // OpenGL Compatibility Adapter & >128-Joint Handling (M19-02.10)
+    // =========================================================================
+    bool RunOpenGLCompatibilitySkinningTests() {
+        WindowProps props;
+        props.Width = 128;
+        props.Height = 128;
+        props.Maximized = false;
+        props.GraphicsBackend = GraphicsAPI::OpenGL;
+        Window window(props);
+        SKIN_CHECK(RenderCommand::Init(reinterpret_cast<GLProcAddressFn>(glfwGetProcAddress)),
+                   "GL test initialized RenderCommand");
+
+        struct GLGuard {
+            ~GLGuard() {
+                RenderService::Get().Shutdown();
+                ClearGLSkeletalMeshVAOCache();
+            }
+        } glGuard;
+
+        auto& rs = RenderService::Get();
+        SKIN_CHECK(rs.Init(), "GL test RenderService::Init succeeded");
+        auto fbo = Framebuffer::Create({ 128u, 128u, 1u, false });
+        SKIN_CHECK(fbo != nullptr, "GL test created offscreen 128x128 Framebuffer");
+
+        auto readGLPixels = [&]() -> std::vector<uint8_t> {
+            fbo->Bind();
+            std::vector<uint8_t> pixels(128u * 128u * 4u, 0u);
+            glReadPixels(0, 0, 128, 128, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            fbo->Unbind();
+            return pixels;
+        };
+
+        auto planeVAO = PrimitiveMesh::CreatePlane();
+        SKIN_CHECK(planeVAO != nullptr, "GL test created receiver floor plane VAO");
+
+        // GL1: <=128-joint deformed skin + cast directional shadow onto floor plane
+        {
+            auto rig2 = std::make_shared<Skeleton>("GLRig2");
+            Bone b0; b0.Name = "Root"; b0.ParentID = -1; b0.HasExplicitBindTRS = true; b0.LocalTransform = glm::mat4(1.0f);
+            Bone b1; b1.Name = "Shift"; b1.ParentID = 0; b1.HasExplicitBindTRS = true; b1.LocalTransform = glm::mat4(1.0f);
+            rig2->AddBone(b0);
+            rig2->AddBone(b1);
+            rig2->ComputeInverseBindMatrices();
+
+            SkeletalMeshData md2;
+            md2.Name = "GLQuad2";
+            md2.SkeletonRef = rig2;
+            const glm::vec3 corners[4] = {
+                { -2.0f, 0.0f, -0.8f }, { -0.4f, 0.0f, -0.8f },
+                { -0.4f, 0.0f, +0.8f }, { -2.0f, 0.0f, +0.8f }
+            };
+            for (int c = 0; c < 4; ++c) {
+                SkeletalVertex v;
+                v.Position = corners[c];
+                v.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                v.TexCoord = glm::vec2(0.0f);
+                v.Color = glm::vec4(1.0f);
+                v.AddBoneData(1u, 1.0f);
+                v.NormalizeWeights(0);
+                md2.Vertices.push_back(v);
+            }
+            md2.Indices = { 0u, 1u, 2u, 0u, 2u, 3u };
+            md2.Submeshes = { { 0u, 6u, 0u } };
+            md2.MaterialSlots = { { "slot_0", "Mat", "" } };
+            md2.ComputeJointInfluenceBounds();
+            auto skel2 = SkeletalMesh::Create(md2);
+            SKIN_CHECK(skel2 != nullptr, "GL1 created 2-bone SkeletalMesh");
+
+            RenderWorld world;
+            world.DirectionalLight = RenderDirectionalLight{};
+            world.DirectionalLight->Direction = glm::normalize(glm::vec3(0.0f, 1.0f, 0.1f));
+            world.DirectionalLight->Intensity = 1.2f;
+            world.DirectionalLight->CastsShadows = true;
+            world.DirectionalLight->MaxShadowDistance = 30.0f;
+
+            RenderMeshInstance floorMesh;
+            floorMesh.EntityID = 10u;
+            floorMesh.GLMesh = planeVAO;
+            floorMesh.WorldTransform = glm::scale(glm::mat4(1.0f), glm::vec3(16.0f, 1.0f, 16.0f));
+            floorMesh.Material.AlbedoColor = glm::vec4(0.85f, 0.85f, 0.85f, 1.0f);
+            floorMesh.Material.PatternMode = 3;
+            floorMesh.CastsShadows = false;
+            world.Meshes = { floorMesh };
+
+            RenderSkinInstance glSkin;
+            glSkin.EntityID = 11u;
+            glSkin.SourceSkinnedMesh = skel2;
+            glSkin.Visible = true;
+            glSkin.CastsShadows = true;
+            glSkin.Color = glm::vec4(1.0f, 0.1f, 0.1f, 1.0f);
+            glSkin.BoneMatrices = {
+                glm::mat4(1.0f),
+                glm::translate(glm::mat4(1.0f), glm::vec3(+1.2f, 1.6f, 0.0f)) // Shift to x in [-0.8, +0.8], y=1.6 above floor!
+            };
+            world.Skins = { glSkin };
+
+            ViewRequest req;
+            req.Width = 128u;
+            req.Height = 128u;
+            req.GLTargetFBO = fbo;
+            req.Camera.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+            req.Camera.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 5.5f, 6.5f),
+                                                   glm::vec3(0.0f, 0.2f, 0.0f),
+                                                   glm::vec3(0.0f, 1.0f, 0.0f)),
+                                     glm::vec3(0.0f, 5.5f, 6.5f));
+            req.Settings.EnableSkybox = false;
+            req.Settings.EnableParticles = false;
+
+            req.Settings.EnableShadows = false;
+            const RenderResult resOff = rs.RenderView(world, req);
+            SKIN_CHECK(resOff.Success && resOff.DrawCallCount >= 2u, "GL1 shadow-off render succeeded");
+            const auto pxOff = readGLPixels();
+
+            req.Settings.EnableShadows = true;
+            const RenderResult resOn = rs.RenderView(world, req);
+            SKIN_CHECK(resOn.Success && resOn.DrawCallCount >= 2u, "GL1 shadow-on render succeeded");
+            const auto pxOn = readGLPixels();
+            SKIN_CHECK(glGetError() == GL_NO_ERROR, "GL1 completed with GL_NO_ERROR");
+
+            glm::uvec3 maxRedDiffPixel(0u);
+            int bestRedScore = -1000;
+            uint32_t redSkinPx = 0u, shadowedFloorPx = 0u;
+            for (size_t i = 0; i < 128u * 128u; ++i) {
+                const size_t o = i * 4u;
+                const int r = pxOn[o + 0u];
+                const int g = pxOn[o + 1u];
+                const int b = pxOn[o + 2u];
+                if (r - std::max(g, b) > bestRedScore) {
+                    bestRedScore = r - std::max(g, b);
+                    maxRedDiffPixel = glm::uvec3(r, g, b);
+                }
+                if (r > 140 && r > std::max(g, b) + 45) {
+                    ++redSkinPx;
+                }
+                const int lumOff = int(pxOff[o + 0u]) + pxOff[o + 1u] + pxOff[o + 2u];
+                const int lumOn = int(pxOn[o + 0u]) + pxOn[o + 1u] + pxOn[o + 2u];
+                if (lumOff > lumOn + 30) {
+                    ++shadowedFloorPx;
+                }
+            }
+            const auto centerP = &pxOn[(64u * 128u + 64u) * 4u];
+            SKIN_CHECK(redSkinPx >= 12u && shadowedFloorPx >= 8u,
+                       ("GL1 deformed skinned quad + shadow darkened receiver floor (redPx=" +
+                        std::to_string(redSkinPx) + ", shadowPx=" + std::to_string(shadowedFloorPx) +
+                        ", bestRedRgb=" + std::to_string(maxRedDiffPixel.x) + "," +
+                        std::to_string(maxRedDiffPixel.y) + "," + std::to_string(maxRedDiffPixel.z) +
+                        ", centerRgb=" + std::to_string(centerP[0]) + "," +
+                        std::to_string(centerP[1]) + "," + std::to_string(centerP[2]) + ")").c_str());
+        }
+
+        // GL2: >128-joint (140 joints) clamped cleanly without origin implosion + fallback diagnostic
+        {
+            auto rig140 = std::make_shared<Skeleton>("GLRig140");
+            for (int b = 0; b < 140; ++b) {
+                Bone bone;
+                bone.Name = "B" + std::to_string(b);
+                bone.ParentID = b - 1;
+                bone.HasExplicitBindTRS = true;
+                bone.LocalTransform = glm::mat4(1.0f);
+                rig140->AddBone(bone);
+            }
+            rig140->ComputeInverseBindMatrices();
+
+            SkeletalMeshData md140;
+            md140.Name = "GLQuad140";
+            md140.SkeletonRef = rig140;
+            const glm::vec3 corners140[4] = {
+                { -1.0f, -1.0f, 0.0f }, { +1.0f, -1.0f, 0.0f },
+                { +1.0f, +1.0f, 0.0f }, { -1.0f, +1.0f, 0.0f }
+            };
+            for (int c = 0; c < 4; ++c) {
+                SkeletalVertex v;
+                v.Position = corners140[c];
+                v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                v.TexCoord = glm::vec2(0.0f);
+                v.Color = glm::vec4(1.0f);
+                v.AddBoneData(1u, 0.5f);
+                v.AddBoneData(135u, 0.5f); // Beyond GL MAX_BONES=128 -> must clamp & renormalize joint 1!
+                v.NormalizeWeights(0);
+                md140.Vertices.push_back(v);
+            }
+            md140.Indices = { 0u, 1u, 2u, 0u, 2u, 3u };
+            md140.Submeshes = { { 0u, 6u, 0u } };
+            md140.MaterialSlots = { { "slot_0", "Mat", "" } };
+            md140.ComputeJointInfluenceBounds();
+            auto skel140 = SkeletalMesh::Create(md140);
+            SKIN_CHECK(skel140 != nullptr, "GL2 created 140-joint SkeletalMesh");
+
+            const auto compat = InspectGLSkeletalMeshCompatibility(*skel140, 140u);
+            SKIN_CHECK(compat.ExceedsLegacyBoneLimit &&
+                       compat.Diagnostic.find("GL_SKINNING_BONE_LIMIT_CLAMPED") != std::string::npos,
+                       "GL2 InspectGLSkeletalMeshCompatibility flagged 140-joint rig");
+
+            RenderWorld world140;
+            world140.DirectionalLight = RenderDirectionalLight{};
+            world140.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+            world140.DirectionalLight->Intensity = 1.2f;
+            world140.DirectionalLight->CastsShadows = false;
+
+            RenderSkinInstance skin140;
+            skin140.EntityID = 21u;
+            skin140.SourceSkinnedMesh = skel140;
+            skin140.Visible = true;
+            skin140.CastsShadows = false;
+            skin140.Color = glm::vec4(0.05f, 1.0f, 0.05f, 1.0f);
+            skin140.BoneMatrices.assign(140u, glm::mat4(1.0f));
+            skin140.BoneMatrices[1] = glm::translate(glm::mat4(1.0f), glm::vec3(+2.0f, 0.0f, 0.0f));
+            skin140.BoneMatrices[135] = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -10.0f, 0.0f));
+            world140.Skins = { skin140 };
+
+            ViewRequest req140;
+            req140.Width = 128u;
+            req140.Height = 128u;
+            req140.GLTargetFBO = fbo;
+            req140.Camera.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+            req140.Camera.SetViewMatrix(glm::lookAtRH(glm::vec3(+2.0f, 0.0f, 4.0f),
+                                                      glm::vec3(+2.0f, 0.0f, 0.0f),
+                                                      glm::vec3(0.0f, 1.0f, 0.0f)),
+                                        glm::vec3(+2.0f, 0.0f, 4.0f));
+            req140.Settings.EnableShadows = false;
+            req140.Settings.EnableSkybox = false;
+            req140.Settings.EnableParticles = false;
+
+            const RenderResult res140 = rs.RenderView(world140, req140);
+            const bool hasClampFb = std::any_of(
+                res140.Fallbacks.begin(), res140.Fallbacks.end(),
+                [](const std::string& f) { return f.find("GL_SKINNING_BONE_LIMIT_CLAMPED") != std::string::npos; });
+            SKIN_CHECK(res140.Success && res140.UsedFallback && hasClampFb &&
+                       res140.ErrorMessage.find("GL_SKINNING_BONE_LIMIT_CLAMPED") != std::string::npos,
+                       "GL2 reported GL_SKINNING_BONE_LIMIT_CLAMPED fallback and diagnostic");
+
+            const auto px140 = readGLPixels();
+            SKIN_CHECK(glGetError() == GL_NO_ERROR, "GL2 completed with GL_NO_ERROR");
+            const size_t midIdx = (64u * 128u + 64u) * 4u;
+            SKIN_CHECK(px140[midIdx + 1u] > 140u &&
+                       px140[midIdx + 1u] > std::max(px140[midIdx + 0u], px140[midIdx + 2u]) + 45u,
+                       ("GL2 clamped 140-joint vertex retained valid renormalized joint-1 green pose without origin implosion (rgb=" +
+                        std::to_string(px140[midIdx + 0u]) + "," +
+                        std::to_string(px140[midIdx + 1u]) + "," +
+                        std::to_string(px140[midIdx + 2u]) + ")").c_str());
+        }
+
+        std::cout << "  [SkinnedGPU] OpenGL Compatibility (>128-joint clamp + deformed shadow parity) PASS\n";
         return true;
     }
 
@@ -1968,6 +2964,11 @@ int main(int argc, char** argv) {
     std::string mode = (argc > 1 && argv[1]) ? argv[1] : "all";
     for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
+    if (mode == "gl" || mode == "opengl") {
+        if (!RunOpenGLCompatibilitySkinningTests()) return 1;
+        std::cout << "[SkinnedGPU] OpenGL PASS\n";
+        return 0;
+    }
     if (!VerifyShaderReflectionDXILAndSPIRV()) {
         return 1;
     }
@@ -1981,6 +2982,6 @@ int main(int argc, char** argv) {
         std::cout << "[SkinnedGPU] Vulkan PASS\n";
         return 0;
     }
-    std::cerr << "Specify 'dx12' or 'vulkan' argument (separate process per backend cleanly resets static RHIDevice).\n";
+    std::cerr << "Specify 'dx12', 'vulkan', or 'gl' argument.\n";
     return 1;
 }

@@ -36,7 +36,11 @@ void main() {
                 totalWeight += weight;
             }
         }
-        if (totalWeight <= 0.0001) {
+        if (totalWeight > 0.0001) {
+            skinnedPos.xyz /= totalWeight;
+            skinnedPos.w = 1.0;
+            skinnedNormal /= totalWeight;
+        } else {
             skinnedPos = vec4(a_Position, 1.0);
             skinnedNormal = a_Normal;
         }

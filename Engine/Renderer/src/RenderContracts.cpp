@@ -15,6 +15,55 @@
 
 namespace Axle {
 
+    namespace {
+        void FilterCaptureSkins(
+            const std::vector<RenderSkinInstance>& sourceSkins,
+            const std::unordered_set<uint64_t>& excludedIds,
+            UUID excludedStableUUID,
+            bool includeOpaqueAndCutout,
+            bool includeTransparent,
+            std::vector<RenderSkinInstance>& outSkins) {
+            const uint8_t allowedMask =
+                (includeOpaqueAndCutout ? RenderSkinInstance::kSurfaceMaskOpaqueCutout : 0u) |
+                (includeTransparent ? RenderSkinInstance::kSurfaceMaskTransparent : 0u);
+            if (allowedMask == 0u || sourceSkins.empty()) {
+                return;
+            }
+            outSkins.reserve(sourceSkins.size());
+            for (const auto& skin : sourceSkins) {
+                if (!skin.Visible) {
+                    continue;
+                }
+                if (excludedStableUUID != UUID(0) && skin.StableUUID == excludedStableUUID) {
+                    continue;
+                }
+                if (skin.EntityID != 0u && excludedIds.count(static_cast<uint64_t>(skin.EntityID)) > 0u) {
+                    continue;
+                }
+                uint8_t presentMask = 0u;
+                if (skin.SubmeshMaterials.empty()) {
+                    presentMask = RenderSkinInstance::kSurfaceMaskOpaqueCutout;
+                } else {
+                    for (const auto& subMat : skin.SubmeshMaterials) {
+                        const ResolvedSurface surface = MaterialResolver::Resolve(subMat);
+                        const bool isTransp =
+                            (surface.Surface == SurfaceType::Transparent || surface.Surface == SurfaceType::Additive);
+                        presentMask |= isTransp
+                            ? RenderSkinInstance::kSurfaceMaskTransparent
+                            : RenderSkinInstance::kSurfaceMaskOpaqueCutout;
+                    }
+                }
+                const uint8_t effectiveMask = static_cast<uint8_t>(skin.CaptureSurfaceMask & allowedMask & presentMask);
+                if (effectiveMask == 0u) {
+                    continue;
+                }
+                RenderSkinInstance filteredSkin = skin;
+                filteredSkin.CaptureSurfaceMask = effectiveMask;
+                outSkins.push_back(std::move(filteredSkin));
+            }
+        }
+    }
+
     // =========================================================================
     // 1. Canonical Vertex Layout Contracts
     // =========================================================================
@@ -573,6 +622,7 @@ namespace Axle {
             out.Skybox.Enabled = policy.IncludeSkybox && sourceWorld.Skybox.Enabled;
             out.EntityToStableUUID = sourceWorld.EntityToStableUUID;
             out.SceneRevision = sourceWorld.SceneRevision;
+            out.ViewSceneRevision = sourceWorld.ViewSceneRevision;
             out.SceneInstanceID = sourceWorld.SceneInstanceID;
             out.SceneLifetimeEpoch = sourceWorld.SceneLifetimeEpoch;
             out.TotalEntities = sourceWorld.TotalEntities;
@@ -616,9 +666,9 @@ namespace Axle {
                 }
             }
 
-            if (policy.IncludeOpaqueAndCutout) {
-                out.Skins = sourceWorld.Skins;
-            }
+            FilterCaptureSkins(
+                sourceWorld.Skins, excludedIds, UUID(0),
+                policy.IncludeOpaqueAndCutout, policy.IncludeTransparent, out.Skins);
 
             out.Meshes.reserve(sourceWorld.Meshes.size());
             for (const auto& mesh : sourceWorld.Meshes) {
@@ -1144,6 +1194,7 @@ namespace Axle {
             out.Skybox.Enabled = policy.IncludeSkybox && reflector.CaptureSkybox && sourceWorld.Skybox.Enabled;
             out.EntityToStableUUID = sourceWorld.EntityToStableUUID;
             out.SceneRevision = sourceWorld.SceneRevision;
+            out.ViewSceneRevision = sourceWorld.ViewSceneRevision;
             out.SceneInstanceID = sourceWorld.SceneInstanceID;
             out.SceneLifetimeEpoch = sourceWorld.SceneLifetimeEpoch;
             out.TotalEntities = sourceWorld.TotalEntities;
@@ -1172,7 +1223,9 @@ namespace Axle {
                 if (id != 0u) excludedIds.insert(id);
             }
 
-            if (policy.IncludeOpaqueAndCutout) out.Skins = sourceWorld.Skins;
+            FilterCaptureSkins(
+                sourceWorld.Skins, excludedIds, reflector.StableUUID,
+                policy.IncludeOpaqueAndCutout, policy.IncludeTransparent, out.Skins);
             out.Meshes.reserve(sourceWorld.Meshes.size());
             for (const auto& mesh : sourceWorld.Meshes) {
                 // EnTT entity index zero is valid; its stable identity still

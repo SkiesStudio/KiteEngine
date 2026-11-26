@@ -31,6 +31,18 @@ namespace Axle {
         std::string Reason;
     };
 
+    struct RenderSkinningRTDiagnostic {
+        uint32_t TotalVisibleSkins = 0;
+        uint32_t VertexShaderSkinnedCount = 0;
+        uint32_t ComputePreDeformedCount = 0;
+        uint32_t DeferredRTOmittedCount = 0;
+        uint32_t SkinnedDrawCount = 0;
+        uint32_t PaletteUsedJoints = 0;
+        uint32_t PaletteCapacityJoints = 0;
+        std::string OmissionReason;
+        std::string DDGICapturePolicy;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t TargetGeneration = 0;
@@ -43,6 +55,7 @@ namespace Axle {
         std::vector<MaterialSurfaceDiagnostic> Materials;
         std::vector<std::string> Fallbacks;
         std::vector<std::string> Errors;
+        RenderSkinningRTDiagnostic SkinningRT{};
     };
 
     class RenderDiagnostics {
@@ -64,6 +77,7 @@ namespace Axle {
         void SetMaterialGeneration(uint64_t generation) { m_Frame.MaterialGeneration = generation; }
         void SetFrameIndex(uint64_t frameIndex) { m_Frame.FrameIndex = frameIndex; }
         void SetTargetGeneration(uint64_t generation) { m_Frame.TargetGeneration = generation; }
+        void SetSkinningRTDiagnostic(RenderSkinningRTDiagnostic diag) { m_Frame.SkinningRT = std::move(diag); }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
         bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }

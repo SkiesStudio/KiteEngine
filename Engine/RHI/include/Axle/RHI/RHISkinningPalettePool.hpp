@@ -87,6 +87,9 @@ namespace Axle::RHI {
         uint64_t GetActiveSlotGeneration() const;
         uint32_t GetSlotCount() const { return static_cast<uint32_t>(m_Slots.size()); }
         uint32_t GetStagedJointCount() const { return static_cast<uint32_t>(m_StagingFloat4s.size() / kFloat4sPerJoint); }
+        uint32_t GetActiveJointCapacity() const {
+            return (m_Initialized && m_ActiveSlot < m_Slots.size()) ? m_Slots[m_ActiveSlot].JointCapacity : 0u;
+        }
         uint32_t GetStagedDrawCount() const { return m_StagedDrawCount; }
         uint64_t GetEpoch() const { return m_DeviceEpoch; }
         const std::vector<glm::vec4>& GetStagedPaletteData() const { return m_StagingFloat4s; }

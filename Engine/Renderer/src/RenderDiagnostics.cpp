@@ -1,5 +1,7 @@
 #include <Axle/RenderDiagnostics.hpp>
+#include <Axle/RenderWorld.hpp>
 #include <Axle/ResolvedSurface.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
 #include <utility>
 
 namespace Axle {
@@ -54,5 +56,28 @@ namespace Axle {
     void RenderDiagnostics::AddMaterial(uint32_t entityID, const ResolvedSurface& surface) {
         m_Frame.Materials.push_back({entityID, surface.Generation, surface.ShaderGeneration,
             surface.Evaluation, surface.UnsupportedFeatures, surface.Valid, surface.Fallback, surface.Diagnostic});
+    }
+
+    RenderSkinningRoutingSummary RenderWorld::SummarizeSkinningRouting() const {
+        RenderSkinningRoutingSummary summary;
+        for (const auto& skin : Skins) {
+            if (!skin.Visible) continue;
+            if (skin.NativeView && !skin.NativeView->IsValid()) continue;
+            if (skin.CurrPalette.empty() && skin.BoneMatrices.empty() && !skin.NativeView && !skin.GLMesh) continue;
+            ++summary.TotalVisibleSkins;
+            if (skin.RoutePolicy == SkinningRoutePolicy::ComputePreDeformedVB) {
+                ++summary.ComputePreDeformedCount;
+            } else {
+                ++summary.VertexShaderSkinnedCount;
+            }
+        }
+        summary.DeferredRTOmittedCount = summary.VertexShaderSkinnedCount;
+        if (summary.DeferredRTOmittedCount > 0u) {
+            summary.OmissionReason =
+                "M16_RT_DEFERRED_VS_SKINNING_OMITTED: M16 hardware ray tracing is deferred; "
+                "VertexShader-skinned deforming instances are omitted from RT acceleration structures "
+                "and shaded via raster/SSR/IBL (ComputePreDeformedVB seam reserved).";
+        }
+        return summary;
     }
 }

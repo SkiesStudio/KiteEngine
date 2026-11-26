@@ -75,7 +75,7 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCascadedShadowRenderingTests>/dxil.dll")
 endif()
 add_executable(AxleSkinnedRenderingTests EXCLUDE_FROM_ALL src/Test_SkinnedRenderingGPU.cpp)
-target_link_libraries(AxleSkinnedRenderingTests PRIVATE Axle::Scene)
+target_link_libraries(AxleSkinnedRenderingTests PRIVATE Axle::Scene glad glfw)
 target_compile_definitions(AxleSkinnedRenderingTests PRIVATE
     AXLE_FORWARD_PBR_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ForwardPBR.hlsl"
     AXLE_SKINNING_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli"

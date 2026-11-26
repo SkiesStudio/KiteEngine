@@ -8,10 +8,15 @@
 #include <Axle/CharacterController.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/Entity.hpp>
+#include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/PhysicsLayers.hpp>
 #include <Axle/PhysicsScene.hpp>
+#include <Axle/RenderCapabilities.hpp>
+#include <Axle/RenderContracts.hpp>
+#include <Axle/RenderWorld.hpp>
 #include <Axle/Scene.hpp>
+#include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
 #include <Axle/SceneExtraction.hpp>
@@ -1290,6 +1295,145 @@ namespace {
         return true;
     }
 
+    bool TestM19A33CaptureFilteringRTAndOpenGLCompatibility() {
+        using namespace Axle;
+        // 1) FilterCaptureWorld for reflection probes & planar reflectors on Skins
+        RenderWorld srcWorld;
+        srcWorld.ViewSceneRevision = 777ull;
+        srcWorld.SceneRevision = 888ull;
+
+        RHI::RHIMaterialDesc opaqueMatDesc;
+        opaqueMatDesc.Name = "CapOpaque";
+        opaqueMatDesc.SurfaceType = SurfaceType::Opaque;
+        opaqueMatDesc.CullMode = CullMode::None;
+        RHI::RHIMaterialDesc transpMatDesc;
+        transpMatDesc.Name = "CapTransp";
+        transpMatDesc.SurfaceType = SurfaceType::Transparent;
+        transpMatDesc.CullMode = CullMode::None;
+
+        RenderMaterialData opaqueMat;
+        opaqueMat.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(opaqueMatDesc);
+        RenderMaterialData transpMat;
+        transpMat.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(transpMatDesc);
+
+        auto makeSkin = [&](uint32_t id, UUID uuid, std::vector<RenderMaterialData> mats, bool visible = true) {
+            RenderSkinInstance s;
+            s.EntityID = id;
+            s.StableUUID = uuid;
+            s.Visible = visible;
+            s.SubmeshMaterials = std::move(mats);
+            s.CurrPalette.resize(1);
+            return s;
+        };
+
+        srcWorld.Skins.push_back(makeSkin(10u, UUID(1010ull), { opaqueMat }));             // excluded primary
+        srcWorld.Skins.push_back(makeSkin(11u, UUID(1011ull), { opaqueMat }));             // excluded additional
+        srcWorld.Skins.push_back(makeSkin(12u, UUID(1012ull), { opaqueMat }));             // included opaque
+        srcWorld.Skins.push_back(makeSkin(13u, UUID(1013ull), { transpMat }));             // included transparent
+        srcWorld.Skins.push_back(makeSkin(14u, UUID(1014ull), { opaqueMat, transpMat }));  // mixed opaque+transparent
+        srcWorld.Skins.push_back(makeSkin(15u, UUID(1015ull), { opaqueMat }, false));      // hidden
+
+        ReflectionCaptureContract::ReflectionCapturePolicy probePol;
+        probePol.ExcludeEntityID = 10u;
+        probePol.AdditionalExcludedEntityIDs = { 11u };
+        probePol.IncludeOpaqueAndCutout = true;
+        probePol.IncludeTransparent = false;
+        const RenderWorld probeOpaqueOnly = ReflectionCaptureContract::FilterCaptureWorld(srcWorld, probePol);
+        ANIMATION_CHECK(probeOpaqueOnly.ViewSceneRevision == srcWorld.ViewSceneRevision,
+                        "Reflection FilterCaptureWorld preserves ViewSceneRevision");
+        ANIMATION_CHECK(probeOpaqueOnly.Skins.size() == 2 &&
+                        probeOpaqueOnly.Skins[0].EntityID == 12u &&
+                        probeOpaqueOnly.Skins[0].CaptureSurfaceMask == RenderSkinInstance::kSurfaceMaskOpaqueCutout &&
+                        probeOpaqueOnly.Skins[1].EntityID == 14u &&
+                        probeOpaqueOnly.Skins[1].CaptureSurfaceMask == RenderSkinInstance::kSurfaceMaskOpaqueCutout,
+                        "Reflection FilterCaptureWorld filters excluded/hidden/transparent skins and masks mixed skins");
+
+        probePol.IncludeOpaqueAndCutout = false;
+        probePol.IncludeTransparent = true;
+        const RenderWorld probeTranspOnly = ReflectionCaptureContract::FilterCaptureWorld(srcWorld, probePol);
+        ANIMATION_CHECK(probeTranspOnly.Skins.size() == 2 &&
+                        probeTranspOnly.Skins[0].EntityID == 13u &&
+                        probeTranspOnly.Skins[0].CaptureSurfaceMask == RenderSkinInstance::kSurfaceMaskTransparent &&
+                        probeTranspOnly.Skins[1].EntityID == 14u &&
+                        probeTranspOnly.Skins[1].CaptureSurfaceMask == RenderSkinInstance::kSurfaceMaskTransparent,
+                        "Reflection FilterCaptureWorld keeps only transparent mask when opaque disabled");
+
+        RenderPlanarReflector reflector;
+        reflector.EntityID = 999u;
+        reflector.StableUUID = UUID(1012ull); // Matches Entity 12 StableUUID -> excluded from planar!
+        PlanarReflectionContract::PlanarReflectionPolicy planarPol;
+        planarPol.ExcludeEntityID = 10u;
+        planarPol.AdditionalExcludedEntityIDs = { 11u };
+        planarPol.IncludeOpaqueAndCutout = true;
+        planarPol.IncludeTransparent = true;
+        const RenderWorld planarFiltered = PlanarReflectionContract::FilterCaptureWorld(srcWorld, reflector, planarPol);
+        ANIMATION_CHECK(planarFiltered.Skins.size() == 2 &&
+                        planarFiltered.Skins[0].EntityID == 13u &&
+                        planarFiltered.Skins[1].EntityID == 14u &&
+                        planarFiltered.Skins[1].CaptureSurfaceMask == RenderSkinInstance::kSurfaceMaskAll,
+                        "Planar FilterCaptureWorld excludes reflector StableUUID and respects combined surface mask");
+
+        // 2) RenderWorld::SummarizeSkinningRouting() deferred M16 RT omission diagnostics
+        RenderWorld rtWorld;
+        RenderSkinInstance vs1; vs1.Visible = true; vs1.CurrPalette.resize(4); vs1.RoutePolicy = SkinningRoutePolicy::VertexShader;
+        RenderSkinInstance vs2; vs2.Visible = true; vs2.CurrPalette.resize(4); vs2.RoutePolicy = SkinningRoutePolicy::VertexShader;
+        RenderSkinInstance cmp; cmp.Visible = true; cmp.CurrPalette.resize(4); cmp.RoutePolicy = SkinningRoutePolicy::ComputePreDeformedVB;
+        RenderSkinInstance inv; inv.Visible = false; inv.CurrPalette.resize(4); inv.RoutePolicy = SkinningRoutePolicy::VertexShader;
+        rtWorld.Skins = { vs1, vs2, cmp, inv };
+        const auto rtSummary = rtWorld.SummarizeSkinningRouting();
+        ANIMATION_CHECK(rtSummary.TotalVisibleSkins == 3u &&
+                        rtSummary.VertexShaderSkinnedCount == 2u &&
+                        rtSummary.ComputePreDeformedCount == 1u &&
+                        rtSummary.DeferredRTOmittedCount == 2u &&
+                        rtSummary.OmissionReason.find("M16_RT_DEFERRED_VS_SKINNING_OMITTED") != std::string::npos,
+                        "SummarizeSkinningRouting tracks VS vs ComputePreDeformedVB counts and M16 RT omission reason");
+
+        // 3) Native capabilities report SupportsGPUSkinning == true
+        const auto dxCaps = QueryRendererCapabilities(RendererBackendType::ModernRHI_D3D12);
+        const auto vkCaps = QueryRendererCapabilities(RendererBackendType::ModernRHI_Vulkan);
+        ANIMATION_CHECK(dxCaps.SupportsGPUSkinning && vkCaps.SupportsGPUSkinning,
+                        "Modern RHI D3D12 and Vulkan capabilities report SupportsGPUSkinning == true");
+
+        // 4) OpenGL >128-joint boundary compatibility inspection
+        auto rig140 = std::make_shared<Skeleton>("Rig140");
+        for (int b = 0; b < 140; ++b) {
+            Bone bone;
+            bone.Name = "B" + std::to_string(b);
+            bone.ParentID = b - 1;
+            bone.HasExplicitBindTRS = true;
+            bone.LocalTransform = glm::mat4(1.0f);
+            rig140->AddBone(bone);
+        }
+        rig140->ComputeInverseBindMatrices();
+        SkeletalMeshData md140;
+        md140.Name = "Mesh140";
+        md140.SkeletonRef = rig140;
+        for (int vIdx = 0; vIdx < 3; ++vIdx) {
+            SkeletalVertex v;
+            v.Position = glm::vec3(static_cast<float>(vIdx), 0.0f, 0.0f);
+            v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            v.TexCoord = glm::vec2(0.0f);
+            v.Color = glm::vec4(1.0f);
+            v.AddBoneData(135u, 1.0f);
+            v.NormalizeWeights(0);
+            md140.Vertices.push_back(v);
+        }
+        md140.Indices = { 0u, 1u, 2u };
+        md140.Submeshes = { { 0u, 3u, 0u } };
+        md140.MaterialSlots = { { "slot_0", "Mat", "" } };
+        md140.ComputeJointInfluenceBounds();
+        std::string meshDiag140;
+        auto skel140 = SkeletalMesh::Create(md140, &meshDiag140);
+        ANIMATION_CHECK(skel140 != nullptr, ("Created 140-joint mesh for GL compat check: " + meshDiag140).c_str());
+        const auto glInfo = InspectGLSkeletalMeshCompatibility(*skel140, 140u);
+        ANIMATION_CHECK(glInfo.SkeletonBoneCount == 140u &&
+                        glInfo.MaxReferencedJoint == 135u &&
+                        glInfo.ExceedsLegacyBoneLimit &&
+                        glInfo.Diagnostic.find("GL_SKINNING_BONE_LIMIT_CLAMPED") != std::string::npos,
+                        "InspectGLSkeletalMeshCompatibility flags >128-joint mesh with GL_SKINNING_BONE_LIMIT_CLAMPED");
+        return true;
+    }
+
 } // namespace
 
 bool RunAnimationBatch4Tests() {
@@ -1306,5 +1450,6 @@ bool RunAnimationBatch4Tests() {
     if (!TestPresentationTeleportDiscontinuitySnap()) return false;
     if (!TestAnimatorComponentHelpersAndRequiresPrePhysicsPoseSerialization()) return false;
     if (!TestM19A21SkinnedExtractionPalettesOverridesAndDeformedBounds()) return false;
+    if (!TestM19A33CaptureFilteringRTAndOpenGLCompatibility()) return false;
     return true;
 }

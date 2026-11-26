@@ -617,6 +617,9 @@ namespace Axle {
         uint64_t m_LastPresentedPickDeviceEpoch = 0;
         bool m_HasLastPresentedPickWorld = false;
 
+        uint64_t m_LastLoggedSkinningRTEpoch = 0;
+        uint64_t m_LastLoggedSkinningRTRevision = UINT64_MAX;
+
         bool m_Initialized = false;
     };
 

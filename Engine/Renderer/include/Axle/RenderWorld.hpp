@@ -273,7 +273,19 @@ namespace Axle {
     };
     static_assert(sizeof(RenderPackedBoneMatrix3x4) == 48, "RenderPackedBoneMatrix3x4 must be 48 bytes");
 
+    struct RenderSkinningRoutingSummary {
+        uint32_t TotalVisibleSkins = 0;
+        uint32_t VertexShaderSkinnedCount = 0;
+        uint32_t ComputePreDeformedCount = 0;
+        uint32_t DeferredRTOmittedCount = 0;
+        std::string OmissionReason;
+    };
+
     struct RenderSkinInstance {
+        static constexpr uint8_t kSurfaceMaskOpaqueCutout = 0x1u;
+        static constexpr uint8_t kSurfaceMaskTransparent = 0x2u;
+        static constexpr uint8_t kSurfaceMaskAll = 0x3u;
+
         uint32_t EntityID = 0;
         UUID StableUUID = 0;
         std::string Tag;
@@ -281,6 +293,7 @@ namespace Axle {
         uint32_t InstanceGeneration = 0;
         uint64_t ContinuityEpoch = 0;
         SkinningRoutePolicy RoutePolicy = SkinningRoutePolicy::VertexShader;
+        uint8_t CaptureSurfaceMask = kSurfaceMaskAll;
         std::shared_ptr<RHI::RHISkinnedMesh> NativeMesh;
         std::shared_ptr<const RHI::RHISkinnedMeshView> NativeView;
         std::shared_ptr<const void> SourceSkinnedMesh;
@@ -356,6 +369,8 @@ namespace Axle {
             if (it != EntityToStableUUID.end()) return it->second;
             return std::nullopt;
         }
+
+        RenderSkinningRoutingSummary SummarizeSkinningRouting() const;
 
     public:
         RenderCamera Camera;
