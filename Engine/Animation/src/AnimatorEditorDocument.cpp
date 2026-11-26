@@ -565,12 +565,24 @@ namespace Axle {
                 [&](const ParameterDefinition& p) { return p.Id == paramId; });
             if (it == def.Parameters.end()) return false;
             def.Parameters.erase(it);
-            // Remove conditions referencing this parameter
+            // Remove conditions and layer WeightParameters referencing this parameter
+            const std::string removedName = it->Name;
             for (auto& t : def.Transitions) {
                 t.AllConditions.erase(
                     std::remove_if(t.AllConditions.begin(), t.AllConditions.end(),
                         [&](const ConditionDefinition& c) { return c.Parameter == paramId; }),
                     t.AllConditions.end());
+                for (auto& g : t.ConditionGroups) {
+                    g.Conditions.erase(
+                        std::remove_if(g.Conditions.begin(), g.Conditions.end(),
+                            [&](const ConditionDefinition& c) { return c.Parameter == paramId; }),
+                        g.Conditions.end());
+                }
+            }
+            for (auto& layer : def.Layers) {
+                if (layer.WeightParameter == paramId || layer.WeightParameter == removedName) {
+                    layer.WeightParameter.clear();
+                }
             }
             RepairSelection(def);
             return true;
@@ -739,6 +751,158 @@ namespace Axle {
             return mutator(m_WorkingCandidate);
         }
         return Modify("Reorder Transitions", mutator);
+    }
+
+    bool AnimatorEditorDocument::AddMask(const AvatarMaskDefinition& mask) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            if (mask.Id.empty() || mask.Name.empty() || def.FindMask(mask.Id)) return false;
+            def.Masks.push_back(mask);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Add AvatarMask", mutator);
+    }
+
+    bool AnimatorEditorDocument::RemoveMask(const AnimationId& maskId) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            auto it = std::find_if(def.Masks.begin(), def.Masks.end(),
+                [&](const AvatarMaskDefinition& m) { return m.Id == maskId; });
+            if (it == def.Masks.end()) return false;
+            def.Masks.erase(it);
+            for (auto& l : def.Layers) {
+                if (l.MaskId == maskId) l.MaskId.clear();
+            }
+            for (auto& a : def.Actions) {
+                if (a.MaskId == maskId) a.MaskId.clear();
+            }
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Remove AvatarMask", mutator);
+    }
+
+    bool AnimatorEditorDocument::UpdateMask(const AvatarMaskDefinition& mask) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            for (auto& m : def.Masks) {
+                if (m.Id == mask.Id) {
+                    m = mask;
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Update AvatarMask", mutator);
+    }
+
+    bool AnimatorEditorDocument::AddLayer(const AnimationLayerDefinition& layer) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            if (layer.Id.empty() || layer.Name.empty() || def.FindLayer(layer.Id)) return false;
+            def.Layers.push_back(layer);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Add Layer", mutator);
+    }
+
+    bool AnimatorEditorDocument::RemoveLayer(const AnimationId& layerId) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            auto it = std::find_if(def.Layers.begin(), def.Layers.end(),
+                [&](const AnimationLayerDefinition& l) { return l.Id == layerId; });
+            if (it == def.Layers.end()) return false;
+            def.Layers.erase(it);
+            for (auto& a : def.Actions) {
+                if (a.LayerId == layerId) a.LayerId.clear();
+            }
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Remove Layer", mutator);
+    }
+
+    bool AnimatorEditorDocument::UpdateLayer(const AnimationLayerDefinition& layer) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            for (auto& l : def.Layers) {
+                if (l.Id == layer.Id) {
+                    l = layer;
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Update Layer", mutator);
+    }
+
+    bool AnimatorEditorDocument::ReorderLayers(size_t fromIndex, size_t toIndex) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            if (fromIndex >= def.Layers.size() || toIndex >= def.Layers.size() || fromIndex == toIndex) return false;
+            auto item = std::move(def.Layers[fromIndex]);
+            def.Layers.erase(def.Layers.begin() + fromIndex);
+            def.Layers.insert(def.Layers.begin() + toIndex, std::move(item));
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Reorder Layers", mutator);
+    }
+
+    bool AnimatorEditorDocument::AddAction(const OneShotActionDefinition& action) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            if (action.Id.empty() || action.Name.empty()) return false;
+            for (const auto& existing : def.Actions) {
+                if (existing.Id == action.Id || existing.Name == action.Name) return false;
+            }
+            def.Actions.push_back(action);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Add OneShot Action", mutator);
+    }
+
+    bool AnimatorEditorDocument::RemoveAction(const AnimationId& actionId) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            auto it = std::find_if(def.Actions.begin(), def.Actions.end(),
+                [&](const OneShotActionDefinition& a) { return a.Id == actionId || a.Name == actionId; });
+            if (it == def.Actions.end()) return false;
+            def.Actions.erase(it);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Remove OneShot Action", mutator);
+    }
+
+    bool AnimatorEditorDocument::UpdateAction(const OneShotActionDefinition& action) {
+        auto mutator = [&](AnimatorControllerDefinition& def) {
+            for (auto& a : def.Actions) {
+                if (a.Id == action.Id) {
+                    a = action;
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Update OneShot Action", mutator);
     }
 
 }

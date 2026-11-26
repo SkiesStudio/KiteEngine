@@ -6,6 +6,7 @@
 #include <Axle/BlendSpace1D.hpp>
 #include <Axle/BlendSpace2D.hpp>
 #include <Axle/Skeleton.hpp>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -377,6 +378,16 @@ namespace Axle {
         const RootMotionDelta& GetLastRootMotionDelta() const { return m_RootMotionDelta; }
         RootMotionDelta ConsumeRootMotionDelta();
         bool HadAdditiveScaleClampWarning() const { return m_AdditiveScaleClampWarning; }
+        uint32_t GetLastActiveOpCount() const noexcept { return m_LastActiveOpCount; }
+        uint32_t GetLastPrunedOpCount() const noexcept { return m_LastPrunedOpCount; }
+        int32_t GetCurrentStateIndex() const noexcept { return m_CurrentStateIndex; }
+        int32_t GetTargetStateIndex() const noexcept { return m_TargetStateIndex; }
+        bool IsInertializing() const noexcept { return m_Inertializer.Active; }
+        float GetInertializeProgress() const noexcept {
+            return (m_Inertializer.Active && m_Inertializer.Duration > 1e-6f)
+                ? std::clamp(m_Inertializer.Elapsed / m_Inertializer.Duration, 0.0f, 1.0f)
+                : 0.0f;
+        }
 
         // Direct numeric snapshots for serializer/inspection backward compat
         const std::vector<float>& GetFloatStorage() const { return m_FloatValues; }

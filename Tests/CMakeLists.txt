@@ -433,6 +433,36 @@ if(TARGET Axle::UI)
     add_test(NAME AnimationStudioB12UnitTests COMMAND $<TARGET_FILE:AxleAnimationStudioB12Tests> cpu)
     set_tests_properties(AnimationStudioB12UnitTests PROPERTIES LABELS "animation;ui;cpu" TIMEOUT 120)
 
+    add_executable(AxleAnimationStudioB21Tests EXCLUDE_FROM_ALL
+        src/Test_AnimationStudioB21.cpp
+        "${CMAKE_SOURCE_DIR}/Editor/src/DocumentGuard.cpp")
+    target_include_directories(AxleAnimationStudioB21Tests PRIVATE
+        src
+        "${CMAKE_SOURCE_DIR}/Editor/src")
+    target_link_libraries(AxleAnimationStudioB21Tests PRIVATE
+        Axle::Core
+        Axle::Asset
+        Axle::Animation
+        Axle::Project
+        Axle::Scene
+        Axle::UI
+        glad
+        glfw)
+    target_compile_definitions(AxleAnimationStudioB21Tests PRIVATE
+        AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>"
+        AXLE_ANIMATION_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/Animation")
+    if(MSVC)
+        target_compile_options(AxleAnimationStudioB21Tests PRIVATE /bigobj /FS)
+    endif()
+    if(WIN32)
+        add_custom_command(TARGET AxleAnimationStudioB21Tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleAnimationStudioB21Tests>/dxcompiler.dll"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleAnimationStudioB21Tests>/dxil.dll")
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleAnimationStudioB21Tests)
+    add_test(NAME AnimationStudioB21UnitTests COMMAND $<TARGET_FILE:AxleAnimationStudioB21Tests> cpu)
+    set_tests_properties(AnimationStudioB21UnitTests PROPERTIES LABELS "animation;ui;cpu" TIMEOUT 120)
+
     add_executable(AxleMaterialGraphStudioGPUTests EXCLUDE_FROM_ALL src/Test_MaterialGraphStudioGPU.cpp)
     target_include_directories(AxleMaterialGraphStudioGPUTests PRIVATE src)
     target_link_libraries(AxleMaterialGraphStudioGPUTests PRIVATE Axle::Core Axle::Asset Axle::Scene Axle::UI glad glfw)

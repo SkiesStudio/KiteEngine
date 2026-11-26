@@ -84,6 +84,30 @@ namespace Axle {
         float ScreenDistancePx = 0.0f;
     };
 
+    enum class ControllerAuthoringTab : uint8_t {
+        Inspector = 0,
+        Parameters = 1,
+        Masks = 2,
+        Layers = 3,
+        Actions = 4
+    };
+
+    struct ControllerLiveTelemetry {
+        bool HasValidProgram = false;
+        std::string ActiveStateName;
+        float NormalizedPhase = 0.0f;
+        bool IsTransitioning = false;
+        float TransitionProgress = 0.0f;
+        bool IsInertializing = false;
+        float InertializeProgress = 0.0f;
+        uint32_t TotalOps = 0;
+        uint32_t ExecutedOps = 0;
+        uint32_t PrunedOps = 0;
+        uint32_t RequiredRegisters = 0;
+        std::vector<std::pair<std::string, float>> CurveValues;
+        size_t RecentEventCount = 0;
+    };
+
     class AnimationStudioPanel {
     public:
         AnimationStudioPanel();
@@ -171,6 +195,20 @@ namespace Axle {
         void ResetPreviewPose();
         void ResetPreviewCamera();
         void FocusPreviewBounds();
+        void SetPreviewCameraOrbit(float yawDeg,
+                                   float pitchDeg,
+                                   float zoom,
+                                   const glm::vec3& panOffset = glm::vec3(0.0f)) {
+            m_CameraYaw = yawDeg;
+            m_CameraPitch = pitchDeg;
+            m_CameraZoom = std::clamp(zoom, 0.25f, 4.0f);
+            m_CameraPanOffset = panOffset;
+            m_PreviewCameraReset = false;
+        }
+        float GetCameraYaw() const noexcept { return m_CameraYaw; }
+        float GetCameraPitch() const noexcept { return m_CameraPitch; }
+        float GetCameraZoom() const noexcept { return m_CameraZoom; }
+        const glm::vec3& GetCameraPanOffset() const noexcept { return m_CameraPanOffset; }
 
         void SetShowBones(bool show) { m_ShowBones = show; }
         bool GetShowBones() const noexcept { return m_ShowBones; }
@@ -237,6 +275,57 @@ namespace Axle {
 
         bool ReloadClipDocument(bool discardDirty = false, std::string* outError = nullptr);
 
+        // Controller Mode Authoring, Directed FSM & Live Pose VM Telemetry (M19-B2.1)
+        bool AddControllerParameter(const ParameterDefinition& param, std::string* outError = nullptr);
+        bool UpdateControllerParameter(const ParameterDefinition& param, std::string* outError = nullptr);
+        bool RemoveControllerParameter(const AnimationId& paramId, std::string* outError = nullptr);
+
+        bool AddControllerState(const StateDefinition& state, std::string* outError = nullptr);
+        bool UpdateControllerState(const StateDefinition& state, std::string* outError = nullptr);
+        bool RemoveControllerState(const AnimationId& stateId, std::string* outError = nullptr);
+        bool SetControllerEntryState(const AnimationId& stateId, std::string* outError = nullptr);
+
+        bool AddControllerTransition(const TransitionDefinition& trans, std::string* outError = nullptr);
+        bool UpdateControllerTransition(const TransitionDefinition& trans, std::string* outError = nullptr);
+        bool RemoveControllerTransition(const AnimationId& transId, std::string* outError = nullptr);
+
+        bool AddControllerMask(const AvatarMaskDefinition& mask, std::string* outError = nullptr);
+        bool UpdateControllerMask(const AvatarMaskDefinition& mask, std::string* outError = nullptr);
+        bool RemoveControllerMask(const AnimationId& maskId, std::string* outError = nullptr);
+
+        bool AddControllerLayer(const AnimationLayerDefinition& layer, std::string* outError = nullptr);
+        bool UpdateControllerLayer(const AnimationLayerDefinition& layer, std::string* outError = nullptr);
+        bool RemoveControllerLayer(const AnimationId& layerId, std::string* outError = nullptr);
+        bool ReorderControllerLayers(size_t fromIndex, size_t toIndex, std::string* outError = nullptr);
+
+        bool AddControllerAction(const OneShotActionDefinition& action, std::string* outError = nullptr);
+        bool UpdateControllerAction(const OneShotActionDefinition& action, std::string* outError = nullptr);
+        bool RemoveControllerAction(const AnimationId& actionId, std::string* outError = nullptr);
+
+        bool MoveControllerStateGraphPositions(const std::vector<std::pair<AnimationId, glm::vec2>>& positions, std::string* outError = nullptr);
+        bool OpenStateClipInClipMode(const AnimationId& stateId, std::string* outError = nullptr);
+        bool ReloadControllerDocument(bool discardDirty = false, std::string* outError = nullptr);
+
+        NodeCanvasModel BuildControllerCanvasModel() const;
+        NodeCanvasWidget& ControllerCanvas() noexcept { return m_ControllerCanvas; }
+        const NodeCanvasWidget& ControllerCanvas() const noexcept { return m_ControllerCanvas; }
+        ControllerAuthoringTab GetControllerTab() const noexcept { return m_ControllerTab; }
+        void SetControllerTab(ControllerAuthoringTab tab) noexcept { m_ControllerTab = tab; }
+        ControllerLiveTelemetry GetControllerTelemetry() const;
+        Animator* GetPreviewControllerAnimator() const noexcept { return m_PreviewControllerAnimator.get(); }
+        const std::shared_ptr<const CompiledControllerProgram>& GetLastValidControllerProgram() const noexcept { return m_LastValidProgram; }
+
+        void SetPreviewControllerParameterFloat(const std::string& name, float value);
+        void SetPreviewControllerParameterInt(const std::string& name, int32_t value);
+        void SetPreviewControllerParameterBool(const std::string& name, bool value);
+        void TriggerPreviewControllerParameter(const std::string& name);
+        ActionCommandResult TriggerPreviewControllerAction(const std::string& name);
+        void StepControllerPreview(float dt);
+
+        const std::vector<std::string>& GetPreviewRecentEvents() const noexcept { return m_PreviewRecentEvents; }
+        const std::vector<std::string>& GetControllerErrorNodeIds() const noexcept { return m_ControllerErrorNodeIds; }
+        const std::vector<std::filesystem::path>& GetCompatibleClipPaths() const noexcept { return m_CompatibleClipPaths; }
+
         void SetPreviewSize(uint32_t width, uint32_t height);
         bool RenderPreviewToTarget();
         bool RenderSourcePreviewToTarget();
@@ -273,10 +362,21 @@ namespace Axle {
         void RenderClipFloatCurveEditor(float height);
         void RenderClipSelectedKeyInspector();
         void RenderControllerMode(float height);
+        void RenderControllerFSMGraphPane(float width, float height);
+        void RenderControllerAuthoringPane(float height);
+        void RenderControllerBlendSpace1DPlot(const StateDefinition& state);
+        void RenderControllerBlendSpace2DPlot(const StateDefinition& state);
+        void RenderControllerParametersTab();
+        void RenderControllerInspectorTab();
+        void RenderControllerMasksTab();
+        void RenderControllerLayersTab();
+        void RenderControllerActionsTab();
+        void RenderControllerTelemetrySection();
         void RenderRetargetMode(float height);
 
         void LoadRigFromReference(const std::string& skeletonRef, const std::string& ownerPath);
         void DiscoverCompatiblePreviewMeshes();
+        void DiscoverCompatibleClipPaths();
         void RebuildPreviewScene();
         void ShutdownPreviewScene();
         void SyncPreviewLighting(Scene& targetScene);
@@ -284,6 +384,7 @@ namespace Axle {
         void AdvancePreviewPose(float dt);
         void UpdateClipPreviewPose(float timeSeconds);
         void RecompileControllerForPreview();
+        void RefreshControllerAfterUndoRedo();
         void RepairClipKeySelection();
         void EnsurePrimaryPreviewTargets(uint32_t width, uint32_t height);
         void EnsureSourcePreviewTargets(uint32_t width, uint32_t height);
@@ -305,6 +406,7 @@ namespace Axle {
         std::string m_RigSignature;
         std::filesystem::path m_PreviewMeshPath;
         std::vector<std::filesystem::path> m_CompatibleMeshPaths;
+        std::vector<std::filesystem::path> m_CompatibleClipPaths;
         std::string m_SelectedBoneName;
         std::string m_HoveredBoneName;
         std::string m_RevealedBoneTrack;
@@ -358,7 +460,27 @@ namespace Axle {
         std::shared_ptr<const CompiledControllerProgram> m_LastValidProgram;
         std::shared_ptr<Animator> m_PreviewControllerAnimator;
         std::vector<std::string> m_ControllerErrors;
+        std::vector<std::string> m_ControllerErrorNodeIds;
         uint64_t m_ControllerCompiledRev = 0;
+
+        // Controller Mode UI & Canvas State
+        NodeCanvasWidget m_ControllerCanvas;
+        ControllerAuthoringTab m_ControllerTab = ControllerAuthoringTab::Inspector;
+        std::vector<AnimationId> m_ControllerCanvasNodeMap; // Canvas NodeID -> AnimationId ("__ANY__" for ID 1)
+        std::vector<AnimationId> m_ControllerCanvasWireMap; // Wire index -> Transition Id
+        std::vector<std::string> m_PreviewRecentEvents;
+        std::string m_SelectedMaskId;
+        std::string m_SelectedLayerId;
+        std::string m_SelectedActionId;
+        bool m_ControllerNodeDragActive = false;
+        std::unordered_map<std::string, float> m_PreviewFloatCache;
+        std::unordered_map<std::string, int32_t> m_PreviewIntCache;
+        std::unordered_map<std::string, bool> m_PreviewBoolCache;
+        char m_NewParamNameBuf[128]{ "Speed" };
+        char m_NewStateNameBuf[128]{ "Locomotion" };
+        char m_NewMaskNameBuf[128]{ "UpperBody" };
+        char m_NewLayerNameBuf[128]{ "Overlay" };
+        char m_NewActionNameBuf[128]{ "Reload" };
 
         // Secondary Source Rig Context (only active in Retarget mode)
         std::filesystem::path m_SourceSkeletonPath;

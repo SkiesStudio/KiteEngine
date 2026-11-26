@@ -38,6 +38,50 @@ namespace {
         return (col & ~(0xFFu << IM_COL32_A_SHIFT)) | (scaled << IM_COL32_A_SHIFT);
     }
 
+    ImVec2 EvalCubicBezier(ImVec2 p1, ImVec2 p2, ImVec2 p3, ImVec2 p4, float t) {
+        const float u = 1.0f - t;
+        const float u2 = u * u;
+        const float t2 = t * t;
+        const float w1 = u2 * u;
+        const float w2 = 3.0f * u2 * t;
+        const float w3 = 3.0f * u * t2;
+        const float w4 = t2 * t;
+        return {
+            w1 * p1.x + w2 * p2.x + w3 * p3.x + w4 * p4.x,
+            w1 * p1.y + w2 * p2.y + w3 * p3.y + w4 * p4.y
+        };
+    }
+
+    ImVec2 EvalCubicBezierTangent(ImVec2 p1, ImVec2 p2, ImVec2 p3, ImVec2 p4, float t) {
+        const float u = 1.0f - t;
+        const float a = 3.0f * u * u;
+        const float b = 6.0f * u * t;
+        const float c = 3.0f * t * t;
+        const ImVec2 raw{
+            a * (p2.x - p1.x) + b * (p3.x - p2.x) + c * (p4.x - p3.x),
+            a * (p2.y - p1.y) + b * (p3.y - p2.y) + c * (p4.y - p3.y)
+        };
+        const float len = std::hypot(raw.x, raw.y);
+        if (len > 1e-4f) {
+            return { raw.x / len, raw.y / len };
+        }
+        return { 1.0f, 0.0f };
+    }
+
+    float PointSegmentDistSq2D(ImVec2 p, ImVec2 a, ImVec2 b) {
+        const ImVec2 ab{ b.x - a.x, b.y - a.y };
+        const float lenSq = ab.x * ab.x + ab.y * ab.y;
+        if (lenSq <= 1e-6f) {
+            const float dx = p.x - a.x;
+            const float dy = p.y - a.y;
+            return dx * dx + dy * dy;
+        }
+        const float t = std::clamp(((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / lenSq, 0.0f, 1.0f);
+        const float cx = a.x + ab.x * t - p.x;
+        const float cy = a.y + ab.y * t - p.y;
+        return cx * cx + cy * cy;
+    }
+
     bool ContainsCaseInsensitive(std::string_view haystack, std::string_view needle) {
         if (needle.empty()) return true;
         auto it = std::search(
@@ -332,23 +376,166 @@ namespace {
         }
     }
 
+    bool NodeCanvasWidget::ComputeWireGeometry(size_t wireIndex, const NodeCanvasModel& model, WireGeometry& outGeom) const {
+        if (wireIndex >= model.Wires.size()) return false;
+        const auto& wire = model.Wires[wireIndex];
+        const auto* fromPin = FindPinLayout(wire.FromNodeID, true, wire.FromPin);
+        const auto* toPin = FindPinLayout(wire.ToNodeID, false, wire.ToPin);
+        if (!fromPin || !toPin) return false;
+
+        ImVec2 p1 = fromPin->ScreenCenter;
+        ImVec2 p4 = toPin->ScreenCenter;
+        const float z = m_View.Zoom;
+
+        if (wire.FromNodeID == wire.ToNodeID) {
+            size_t sameSelfCount = 0;
+            size_t selfRank = 0;
+            for (size_t i = 0; i < model.Wires.size(); ++i) {
+                if (model.Wires[i].FromNodeID == wire.FromNodeID && model.Wires[i].ToNodeID == wire.ToNodeID) {
+                    if (i == wireIndex) selfRank = sameSelfCount;
+                    ++sameSelfCount;
+                }
+            }
+            const float arcLift = (72.0f + static_cast<float>(selfRank) * 24.0f) * z;
+            const float arcOut = 54.0f * z;
+            const ImVec2 p2{ p1.x + arcOut, p1.y - arcLift };
+            const ImVec2 p3{ p4.x - arcOut, p4.y - arcLift };
+            outGeom.P1 = p1;
+            outGeom.P2 = p2;
+            outGeom.P3 = p3;
+            outGeom.P4 = p4;
+            outGeom.Midpoint = EvalCubicBezier(p1, p2, p3, p4, 0.5f);
+            outGeom.MidTangent = EvalCubicBezierTangent(p1, p2, p3, p4, 0.5f);
+            outGeom.Perp = { 0.0f, -1.0f };
+            return true;
+        }
+
+        bool hasReverse = false;
+        size_t sameDirCount = 0;
+        size_t sameDirRank = 0;
+        for (size_t i = 0; i < model.Wires.size(); ++i) {
+            const auto& other = model.Wires[i];
+            if (other.FromNodeID == wire.ToNodeID && other.ToNodeID == wire.FromNodeID) {
+                hasReverse = true;
+            }
+            if (other.FromNodeID == wire.FromNodeID && other.ToNodeID == wire.ToNodeID) {
+                if (i == wireIndex) sameDirRank = sameDirCount;
+                ++sameDirCount;
+            }
+        }
+
+        const ImVec2 delta = SubVec2(p4, p1);
+        const float chordLen = std::hypot(delta.x, delta.y);
+        const ImVec2 perp = (chordLen > 1e-3f)
+            ? ImVec2{ -delta.y / chordLen, delta.x / chordLen }
+            : ImVec2{ 0.0f, 1.0f };
+
+        float signedOffset = 0.0f;
+        if (hasReverse) {
+            signedOffset += 24.0f * z;
+        }
+        if (sameDirCount > 1) {
+            signedOffset += (static_cast<float>(sameDirRank) - 0.5f * static_cast<float>(sameDirCount - 1)) * 18.0f * z;
+        }
+
+        p1 = AddVec2(p1, MulVec2(perp, signedOffset * 0.25f));
+        p4 = AddVec2(p4, MulVec2(perp, signedOffset * 0.25f));
+        const float dx = std::max(45.0f * z, std::abs(p4.x - p1.x) * 0.5f);
+        const ImVec2 p2 = AddVec2({ p1.x + dx, p1.y }, MulVec2(perp, signedOffset));
+        const ImVec2 p3 = AddVec2({ p4.x - dx, p4.y }, MulVec2(perp, signedOffset));
+
+        outGeom.P1 = p1;
+        outGeom.P2 = p2;
+        outGeom.P3 = p3;
+        outGeom.P4 = p4;
+        outGeom.Midpoint = EvalCubicBezier(p1, p2, p3, p4, 0.5f);
+        outGeom.MidTangent = EvalCubicBezierTangent(p1, p2, p3, p4, 0.5f);
+        outGeom.Perp = perp;
+        return true;
+    }
+
+    std::optional<ImVec2> NodeCanvasWidget::GetWireMidpointScreenPos(size_t wireIndex, const NodeCanvasModel& model) const {
+        WireGeometry geom;
+        if (!ComputeWireGeometry(wireIndex, model, geom)) return std::nullopt;
+        return geom.Midpoint;
+    }
+
+    std::optional<size_t> NodeCanvasWidget::HitTestWire(ImVec2 screenPos, const NodeCanvasModel& model, float maxDistPx) const {
+        const float maxSq = maxDistPx * maxDistPx;
+        float bestSq = maxSq;
+        std::optional<size_t> bestIdx;
+        constexpr int kSegments = 16;
+        for (size_t wi = 0; wi < model.Wires.size(); ++wi) {
+            WireGeometry geom;
+            if (!ComputeWireGeometry(wi, model, geom)) continue;
+            ImVec2 prev = geom.P1;
+            for (int s = 1; s <= kSegments; ++s) {
+                const float t = static_cast<float>(s) / static_cast<float>(kSegments);
+                const ImVec2 cur = EvalCubicBezier(geom.P1, geom.P2, geom.P3, geom.P4, t);
+                const float dSq = PointSegmentDistSq2D(screenPos, prev, cur);
+                if (dSq <= bestSq) {
+                    bestSq = dSq;
+                    bestIdx = wi;
+                }
+                prev = cur;
+            }
+        }
+        return bestIdx;
+    }
+
     void NodeCanvasWidget::DrawWires(ImDrawList* drawList, const NodeCanvasModel& model) const {
         const float thickness = std::clamp(2.2f * m_View.Zoom, 1.4f, 4.5f);
-        for (const auto& wire : model.Wires) {
-            const auto* fromPin = FindPinLayout(wire.FromNodeID, true, wire.FromPin);
-            const auto* toPin = FindPinLayout(wire.ToNodeID, false, wire.ToPin);
-            if (!fromPin || !toPin) continue;
+        ImFont* font = ImGui::GetFont();
+        const float labelFontSize = std::clamp(ImGui::GetFontSize() * m_View.Zoom * 0.85f, 7.0f, 18.0f);
 
-            const ImVec2 p1 = fromPin->ScreenCenter;
-            const ImVec2 p4 = toPin->ScreenCenter;
-            const float dx = std::max(45.0f * m_View.Zoom, std::abs(p4.x - p1.x) * 0.5f);
-            const ImVec2 p2{p1.x + dx, p1.y};
-            const ImVec2 p3{p4.x - dx, p4.y};
+        for (size_t wi = 0; wi < model.Wires.size(); ++wi) {
+            const auto& wire = model.Wires[wi];
+            WireGeometry geom;
+            if (!ComputeWireGeometry(wi, model, geom)) continue;
 
-            if (wire.Selected) {
-                drawList->AddBezierCubic(p1, p2, p3, p4, IM_COL32(255, 224, 128, 120), thickness + 3.0f);
+            const bool isSelected = wire.Selected || (m_SelectedWireIndex && *m_SelectedWireIndex == wi);
+            const bool isHovered = (m_HoveredWireIndex && *m_HoveredWireIndex == wi);
+            const bool isFading = (wire.FadeHighlight > 0.0f);
+
+            if (isSelected) {
+                drawList->AddBezierCubic(geom.P1, geom.P2, geom.P3, geom.P4, IM_COL32(255, 224, 128, 130), thickness + 3.5f);
+            } else if (isFading) {
+                drawList->AddBezierCubic(geom.P1, geom.P2, geom.P3, geom.P4, IM_COL32(82, 236, 175, 110), thickness + 3.0f);
+            } else if (isHovered) {
+                drawList->AddBezierCubic(geom.P1, geom.P2, geom.P3, geom.P4, IM_COL32(200, 220, 255, 90), thickness + 2.0f);
             }
-            drawList->AddBezierCubic(p1, p2, p3, p4, wire.Color, thickness);
+
+            const ImU32 strokeCol = isFading
+                ? IM_COL32(88, 240, 175, 255)
+                : (isSelected ? IM_COL32(255, 212, 84, 255) : wire.Color);
+            drawList->AddBezierCubic(geom.P1, geom.P2, geom.P3, geom.P4, strokeCol, thickness);
+
+            if (wire.Directed) {
+                const float arrowLen = std::clamp(10.0f * m_View.Zoom, 6.0f, 16.0f);
+                const float arrowHalfW = arrowLen * 0.55f;
+                const ImVec2 fwd = geom.MidTangent;
+                const ImVec2 right{ -fwd.y, fwd.x };
+                const ImVec2 tip = AddVec2(geom.Midpoint, MulVec2(fwd, arrowLen * 0.55f));
+                const ImVec2 baseCenter = SubVec2(geom.Midpoint, MulVec2(fwd, arrowLen * 0.45f));
+                const ImVec2 b0 = AddVec2(baseCenter, MulVec2(right, arrowHalfW));
+                const ImVec2 b1 = SubVec2(baseCenter, MulVec2(right, arrowHalfW));
+                drawList->AddTriangleFilled(tip, b0, b1, strokeCol);
+            }
+
+            if (isFading) {
+                const float tFade = std::clamp(wire.FadeHighlight, 0.0f, 1.0f);
+                const ImVec2 fadePt = EvalCubicBezier(geom.P1, geom.P2, geom.P3, geom.P4, tFade);
+                drawList->AddCircleFilled(fadePt, std::clamp(5.0f * m_View.Zoom, 3.5f, 8.0f), IM_COL32(255, 240, 130, 255));
+            }
+
+            if (!wire.Label.empty() && m_View.Zoom >= 0.45f) {
+                const ImVec2 txtSize = font->CalcTextSizeA(labelFontSize, FLT_MAX, 0.0f, wire.Label.c_str());
+                const ImVec2 lblCenter = AddVec2(geom.Midpoint, MulVec2(geom.Perp, 12.0f * m_View.Zoom));
+                const ImVec2 bgMin{ lblCenter.x - txtSize.x * 0.5f - 4.0f, lblCenter.y - txtSize.y * 0.5f - 2.0f };
+                const ImVec2 bgMax{ lblCenter.x + txtSize.x * 0.5f + 4.0f, lblCenter.y + txtSize.y * 0.5f + 2.0f };
+                drawList->AddRectFilled(bgMin, bgMax, IM_COL32(18, 22, 28, 210), 3.0f);
+                drawList->AddText(font, labelFontSize, { bgMin.x + 4.0f, bgMin.y + 2.0f }, IM_COL32(226, 232, 240, 240), wire.Label.c_str());
+            }
         }
     }
 
@@ -390,11 +577,24 @@ namespace {
             } else if (layout.Selected) {
                 borderCol = IM_COL32(246, 178, 68, 255);
                 borderThick = std::max(2.0f, 2.4f * z);
+            } else if (node.IsActive) {
+                borderCol = IM_COL32(72, 230, 145, 255);
+                borderThick = std::max(2.0f, 2.4f * z);
             } else if (hovered) {
                 borderCol = IM_COL32(138, 152, 178, 255);
                 borderThick = std::max(1.4f, 1.6f * z);
             }
             drawList->AddRect(layout.ScreenMin, layout.ScreenMax, borderCol, rounding, 0, borderThick);
+
+            if (node.IsActive && node.NormalizedPhase >= 0.0f) {
+                const float phase = std::clamp(node.NormalizedPhase, 0.0f, 1.0f);
+                const float barH = std::max(2.5f, 3.5f * z);
+                const float span = std::max(1.0f, layout.ScreenMax.x - layout.ScreenMin.x);
+                drawList->AddRectFilled(
+                    { layout.ScreenMin.x, headerBottomY - barH },
+                    { layout.ScreenMin.x + span * phase, headerBottomY },
+                    IM_COL32(72, 232, 145, 235));
+            }
 
             drawList->PushClipRect(layout.ScreenMin, layout.ScreenMax, true);
 
@@ -646,6 +846,9 @@ namespace {
                                                    [&](const auto& n) { return n.ID == sid; });
                            }),
             m_SelectedNodeIDs.end());
+        if (m_SelectedWireIndex && *m_SelectedWireIndex >= model.Wires.size()) {
+            m_SelectedWireIndex.reset();
+        }
 
         ImGui::SetNextItemAllowOverlap();
         ImGui::InvisibleButton("##NodeCanvasSurface", canvasSize,
@@ -687,9 +890,10 @@ namespace {
         const ImGuiIO& io = ImGui::GetIO();
         const ImVec2 mousePos = io.MousePos;
 
-        // Hit-test pins and nodes (topmost visual order)
+        // Hit-test pins, nodes, and transition wires (topmost visual order)
         m_HoveredPin.reset();
         m_HoveredNodeID.reset();
+        m_HoveredWireIndex.reset();
         if ((canvasHovered || m_DraggingWire.has_value()) && RectContains(m_CanvasMin, m_CanvasMax, mousePos)) {
             float bestPinDistSq = 1e9f;
             for (auto it = m_Layouts.rbegin(); it != m_Layouts.rend(); ++it) {
@@ -710,6 +914,9 @@ namespace {
                 if (!m_HoveredNodeID && RectContains(it->ScreenMin, it->ScreenMax, mousePos)) {
                     m_HoveredNodeID = it->ID;
                 }
+            }
+            if (!m_HoveredPin && !m_HoveredNodeID) {
+                m_HoveredWireIndex = HitTestWire(mousePos, model, 10.0f);
             }
         }
 
@@ -780,7 +987,14 @@ namespace {
             OpenCreatePopupAtGraphPos(ScreenToGraph(spawnScreen), std::nullopt);
         }
 
-        // Left press on pin (wire drag or Alt+Click disconnect) vs node vs background marquee
+        // Double-click node triggers node action (e.g. FSM State -> Clip Mode jump)
+        if (canvasHovered && !m_HoveredPin && m_HoveredNodeID && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (callbacks.OnNodeDoubleClicked) {
+                callbacks.OnNodeDoubleClicked(*m_HoveredNodeID);
+            }
+        }
+
+        // Left press on pin (wire drag or Alt+Click disconnect) vs node vs wire vs background marquee
         if (canvasActive && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             if (m_HoveredPin) {
                 if (io.KeyAlt) {
@@ -795,6 +1009,7 @@ namespace {
                     m_LastRejectReason.clear();
                 }
             } else if (!io.KeyAlt && m_HoveredNodeID) {
+                m_SelectedWireIndex.reset();
                 const uint64_t clickedID = *m_HoveredNodeID;
                 std::vector<uint64_t> nextSel = m_SelectedNodeIDs;
                 const auto existingIt = std::find(nextSel.begin(), nextSel.end(), clickedID);
@@ -827,7 +1042,16 @@ namespace {
                         }
                     }
                 }
+            } else if (!io.KeyAlt && m_HoveredWireIndex && *m_HoveredWireIndex < model.Wires.size()) {
+                m_SelectedWireIndex = m_HoveredWireIndex;
+                if (!m_SelectedNodeIDs.empty()) {
+                    CommitSelection({}, callbacks);
+                }
+                if (callbacks.OnWireSelected) {
+                    callbacks.OnWireSelected(*m_HoveredWireIndex, model.Wires[*m_HoveredWireIndex]);
+                }
             } else if (!io.KeyAlt) {
+                m_SelectedWireIndex.reset();
                 m_IsBoxSelecting = true;
                 m_BoxAdditive = io.KeyCtrl;
                 m_BoxStartScreen = mousePos;
@@ -954,12 +1178,17 @@ namespace {
             }
         }
 
-        // Keyboard Delete for selected nodes
-        if (!io.WantTextInput && !m_SelectedNodeIDs.empty() && !m_CreatePopupOpen &&
+        // Keyboard Delete for selected nodes or selected wire
+        if (!io.WantTextInput && !m_CreatePopupOpen &&
             (canvasHovered || ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) &&
             ImGui::IsKeyPressed(ImGuiKey_Delete)) {
-            if (callbacks.OnDeleteSelected) {
+            if (!m_SelectedNodeIDs.empty() && callbacks.OnDeleteSelected) {
                 callbacks.OnDeleteSelected(m_SelectedNodeIDs);
+            } else if (m_SelectedWireIndex && *m_SelectedWireIndex < model.Wires.size() && callbacks.OnDeleteWire) {
+                const size_t idx = *m_SelectedWireIndex;
+                const NodeCanvasWire copy = model.Wires[idx];
+                m_SelectedWireIndex.reset();
+                callbacks.OnDeleteWire(idx, copy);
             }
         }
 

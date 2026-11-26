@@ -35,6 +35,9 @@ namespace Axle {
         std::string DiagnosticText;
         std::vector<NodeCanvasPin> Inputs;
         std::vector<NodeCanvasPin> Outputs;
+        bool IsActive = false;
+        float NormalizedPhase = -1.0f;
+        float LiveWeight = 0.0f;
     };
 
     struct NodeCanvasWire {
@@ -44,6 +47,10 @@ namespace Axle {
         std::string ToPin;
         ImU32 Color = IM_COL32(200, 205, 214, 255);
         bool Selected = false;
+        uint64_t WireID = 0;
+        bool Directed = false;
+        float FadeHighlight = 0.0f;
+        std::string Label;
     };
 
     struct NodeCanvasCreateEntry {
@@ -106,6 +113,11 @@ namespace Axle {
         std::function<uint64_t(std::string_view payloadType,
                                std::string_view payloadData,
                                std::array<float, 2> graphPos)> OnDropPayload;
+
+        // Directed FSM wire & node-jump callbacks
+        std::function<void(size_t wireIndex, const NodeCanvasWire& wire)> OnWireSelected;
+        std::function<void(size_t wireIndex, const NodeCanvasWire& wire)> OnDeleteWire;
+        std::function<void(uint64_t nodeID)> OnNodeDoubleClicked;
     };
 
     // Reusable, domain-agnostic node graph canvas built strictly on public Dear ImGui APIs.
@@ -145,6 +157,11 @@ namespace Axle {
         bool IsDraggingWire() const noexcept { return m_DraggingWire.has_value(); }
         bool IsCreatePopupOpen() const noexcept { return m_CreatePopupOpen; }
         std::optional<uint64_t> HoveredNodeID() const noexcept { return m_HoveredNodeID; }
+        std::optional<size_t> HoveredWireIndex() const noexcept { return m_HoveredWireIndex; }
+        std::optional<size_t> SelectedWireIndex() const noexcept { return m_SelectedWireIndex; }
+        void SetSelectedWireIndex(std::optional<size_t> index) { m_SelectedWireIndex = index; }
+        std::optional<ImVec2> GetWireMidpointScreenPos(size_t wireIndex, const NodeCanvasModel& model) const;
+        std::optional<size_t> HitTestWire(ImVec2 screenPos, const NodeCanvasModel& model, float maxDistPx = 10.0f) const;
         const std::string& LastRejectReason() const noexcept { return m_LastRejectReason; }
         void ClearRejectReason() { m_LastRejectReason.clear(); }
 
@@ -200,6 +217,16 @@ namespace Axle {
             ImU32 Color = IM_COL32(200, 205, 214, 255);
         };
 
+        struct WireGeometry {
+            ImVec2 P1{0.0f, 0.0f};
+            ImVec2 P2{0.0f, 0.0f};
+            ImVec2 P3{0.0f, 0.0f};
+            ImVec2 P4{0.0f, 0.0f};
+            ImVec2 Midpoint{0.0f, 0.0f};
+            ImVec2 MidTangent{1.0f, 0.0f};
+            ImVec2 Perp{0.0f, 1.0f};
+        };
+
         void BuildLayouts(const NodeCanvasModel& model);
         void ApplyPendingFocus();
         bool IsNodeSelected(uint64_t nodeID, const NodeCanvasNode& node) const;
@@ -208,6 +235,7 @@ namespace Axle {
                                        const PinLayout& candidate,
                                        const NodeCanvasCallbacks& callbacks,
                                        std::string* outReason = nullptr) const;
+        bool ComputeWireGeometry(size_t wireIndex, const NodeCanvasModel& model, WireGeometry& outGeom) const;
         void DrawGrid(ImDrawList* drawList) const;
         void DrawWires(ImDrawList* drawList, const NodeCanvasModel& model) const;
         void DrawNodes(ImDrawList* drawList, const NodeCanvasModel& model, const NodeCanvasCallbacks& callbacks) const;
@@ -226,6 +254,8 @@ namespace Axle {
         std::vector<uint64_t> m_SelectedNodeIDs;
         std::optional<uint64_t> m_HoveredNodeID;
         std::optional<HoveredPinRef> m_HoveredPin;
+        std::optional<size_t> m_HoveredWireIndex;
+        std::optional<size_t> m_SelectedWireIndex;
         std::optional<uint64_t> m_PendingFocusNodeID;
         float m_PendingFocusZoom = -1.0f;
         bool m_PendingFrameAll = false;

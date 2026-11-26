@@ -98,6 +98,19 @@ namespace Axle {
         bool UpdateTransition(const TransitionDefinition& trans);
         bool ReorderTransitions(size_t fromIndex, size_t toIndex);
 
+        bool AddMask(const AvatarMaskDefinition& mask);
+        bool RemoveMask(const AnimationId& maskId);
+        bool UpdateMask(const AvatarMaskDefinition& mask);
+
+        bool AddLayer(const AnimationLayerDefinition& layer);
+        bool RemoveLayer(const AnimationId& layerId);
+        bool UpdateLayer(const AnimationLayerDefinition& layer);
+        bool ReorderLayers(size_t fromIndex, size_t toIndex);
+
+        bool AddAction(const OneShotActionDefinition& action);
+        bool RemoveAction(const AnimationId& actionId);
+        bool UpdateAction(const OneShotActionDefinition& action);
+
     private:
         static AnimatorControllerDefinition CreateNeutralController(const std::string& name);
         static AnimatorControllerDefinition RelocateDefinition(const AnimatorControllerDefinition& def, const std::string& oldPath, const std::string& newPath);
