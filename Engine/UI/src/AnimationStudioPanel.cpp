@@ -143,6 +143,171 @@ namespace {
         }
     }
 
+    void AppendWireCross(std::vector<RenderDebugLine>& outLines,
+                         const glm::vec3& center,
+                         float halfExtent,
+                         const glm::vec4& color) {
+        outLines.push_back({ nullptr, center - glm::vec3(halfExtent, 0, 0), center + glm::vec3(halfExtent, 0, 0), color });
+        outLines.push_back({ nullptr, center - glm::vec3(0, halfExtent, 0), center + glm::vec3(0, halfExtent, 0), color });
+        outLines.push_back({ nullptr, center - glm::vec3(0, 0, halfExtent), center + glm::vec3(0, 0, halfExtent), color });
+    }
+
+    void AppendWireTriad(std::vector<RenderDebugLine>& outLines,
+                         const glm::mat4& xform,
+                         float axisLen) {
+        const glm::vec3 origin = glm::vec3(xform[3]);
+        const glm::vec3 axX = glm::vec3(xform * glm::vec4(axisLen, 0, 0, 1));
+        const glm::vec3 axY = glm::vec3(xform * glm::vec4(0, axisLen, 0, 1));
+        const glm::vec3 axZ = glm::vec3(xform * glm::vec4(0, 0, axisLen, 1));
+        outLines.push_back({ nullptr, origin, axX, glm::vec4(0.95f, 0.25f, 0.25f, 1.0f) });
+        outLines.push_back({ nullptr, origin, axY, glm::vec4(0.25f, 0.95f, 0.25f, 1.0f) });
+        outLines.push_back({ nullptr, origin, axZ, glm::vec4(0.25f, 0.55f, 0.95f, 1.0f) });
+    }
+
+    struct SegmentDist2D {
+        float DistancePx = 1e9f;
+        float T = 0.0f;
+    };
+
+    SegmentDist2D DistancePointToSegment2D(const glm::vec2& p, const glm::vec2& a, const glm::vec2& b) {
+        const glm::vec2 ab = b - a;
+        const float lenSq = glm::dot(ab, ab);
+        if (!std::isfinite(lenSq) || lenSq <= 1e-8f) {
+            return { glm::length(p - a), 0.0f };
+        }
+        const float t = std::clamp(glm::dot(p - a, ab) / lenSq, 0.0f, 1.0f);
+        const glm::vec2 closest = a + ab * t;
+        return { glm::length(p - closest), t };
+    }
+
+    constexpr float kKeyTimeCollisionEps = 1e-4f;
+
+    bool IsFiniteVec3(const glm::vec3& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    }
+
+    bool IsValidQuat(const glm::quat& q) {
+        return std::isfinite(q.w) && std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) &&
+               glm::dot(q, q) >= 1e-6f;
+    }
+
+    const char* InterpolationLabel(AnimationInterpolation mode) noexcept {
+        switch (mode) {
+            case AnimationInterpolation::Step:        return "Step";
+            case AnimationInterpolation::Linear:      return "Linear";
+            case AnimationInterpolation::CubicSpline: return "CubicSpline";
+            case AnimationInterpolation::StepNext:    return "StepNext";
+        }
+        return "Linear";
+    }
+
+    struct DopeSheetRow {
+        ClipTrackKind Kind = ClipTrackKind::Position;
+        std::string TrackName;
+        std::string Label;
+    };
+
+    std::vector<DopeSheetRow> BuildDopeSheetRows(const AnimationClipDefinition& def) {
+        std::vector<DopeSheetRow> rows;
+        rows.push_back({ ClipTrackKind::Event, "Events", "Events" });
+        rows.push_back({ ClipTrackKind::SyncMarker, "SyncMarkers", "SyncMarkers" });
+        for (const auto& curve : def.Curves) {
+            rows.push_back({ ClipTrackKind::FloatCurve, curve.Name, "Curve: " + curve.Name });
+        }
+        for (const auto& ch : def.Channels) {
+            rows.push_back({ ClipTrackKind::Position, ch.BoneName, ch.BoneName + " [Pos]" });
+            rows.push_back({ ClipTrackKind::Rotation, ch.BoneName, ch.BoneName + " [Rot]" });
+            rows.push_back({ ClipTrackKind::Scale,    ch.BoneName, ch.BoneName + " [Scale]" });
+        }
+        return rows;
+    }
+
+    AnimationChannel* FindMutableChannel(AnimationClipDefinition& def, const std::string& boneName) {
+        for (auto& ch : def.Channels) {
+            if (ch.BoneName == boneName) return &ch;
+        }
+        return nullptr;
+    }
+
+    const AnimationChannel* FindConstChannel(const AnimationClipDefinition& def, const std::string& boneName) {
+        for (const auto& ch : def.Channels) {
+            if (ch.BoneName == boneName) return &ch;
+        }
+        return nullptr;
+    }
+
+    AnimationFloatCurve* FindMutableCurve(AnimationClipDefinition& def, const std::string& curveName) {
+        for (auto& c : def.Curves) {
+            if (c.Name == curveName || c.Id == curveName) return &c;
+        }
+        return nullptr;
+    }
+
+    const AnimationFloatCurve* FindConstCurve(const AnimationClipDefinition& def, const std::string& curveName) {
+        for (const auto& c : def.Curves) {
+            if (c.Name == curveName || c.Id == curveName) return &c;
+        }
+        return nullptr;
+    }
+
+    template<typename T>
+    bool HasTimeCollision(const std::vector<Keyframe<T>>& keys, float t, size_t skipIndex = size_t(-1)) {
+        for (size_t i = 0; i < keys.size(); ++i) {
+            if (i == skipIndex) continue;
+            if (std::abs(keys[i].TimeStamp - t) <= kKeyTimeCollisionEps) return true;
+        }
+        return false;
+    }
+
+    bool TryGetClipKeyTime(const AnimationClipDefinition& def, const ClipKeyRef& ref, float& outTime) {
+        switch (ref.TrackKind) {
+            case ClipTrackKind::Event:
+                if (ref.KeyIndex >= def.Events.size()) return false;
+                outTime = def.Events[ref.KeyIndex].Time;
+                return true;
+            case ClipTrackKind::SyncMarker:
+                if (ref.KeyIndex >= def.SyncMarkers.size()) return false;
+                outTime = def.SyncMarkers[ref.KeyIndex].Time;
+                return true;
+            case ClipTrackKind::FloatCurve: {
+                const auto* c = FindConstCurve(def, ref.TrackName);
+                if (!c || ref.KeyIndex >= c->Keys.size()) return false;
+                outTime = c->Keys[ref.KeyIndex].TimeStamp;
+                return true;
+            }
+            case ClipTrackKind::Position: {
+                const auto* ch = FindConstChannel(def, ref.TrackName);
+                if (!ch || ref.KeyIndex >= ch->Positions.size()) return false;
+                outTime = ch->Positions[ref.KeyIndex].TimeStamp;
+                return true;
+            }
+            case ClipTrackKind::Rotation: {
+                const auto* ch = FindConstChannel(def, ref.TrackName);
+                if (!ch || ref.KeyIndex >= ch->Rotations.size()) return false;
+                outTime = ch->Rotations[ref.KeyIndex].TimeStamp;
+                return true;
+            }
+            case ClipTrackKind::Scale: {
+                const auto* ch = FindConstChannel(def, ref.TrackName);
+                if (!ch || ref.KeyIndex >= ch->Scales.size()) return false;
+                outTime = ch->Scales[ref.KeyIndex].TimeStamp;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    template<typename KeyT>
+    void EraseKeysBySortedIndices(std::vector<KeyT>& vec, std::vector<size_t> indicesDesc) {
+        std::sort(indicesDesc.begin(), indicesDesc.end(), std::greater<size_t>());
+        indicesDesc.erase(std::unique(indicesDesc.begin(), indicesDesc.end()), indicesDesc.end());
+        for (size_t idx : indicesDesc) {
+            if (idx < vec.size()) {
+                vec.erase(vec.begin() + static_cast<ptrdiff_t>(idx));
+            }
+        }
+    }
+
 } // namespace
 
     AnimationStudioPanel::AnimationStudioPanel() {
@@ -247,6 +412,7 @@ namespace {
         m_PreviewKeyLight = {};
         m_PreviewFillLight = {};
         m_PreviewPedestal = {};
+        m_PreviewSocketProp = {};
         if (m_PreviewScene) {
             m_PreviewScene->Clear();
             m_PreviewScene.reset();
@@ -254,6 +420,9 @@ namespace {
         m_PreviewControllerAnimator.reset();
         m_LastValidProgram.reset();
         m_CompiledPreviewClip.reset();
+        m_ClipPreviewProgram.reset();
+        m_ClipPreviewAnimator.reset();
+        m_ClipPreviewSkeleton.reset();
     }
 
     void AnimationStudioPanel::Shutdown() {
@@ -369,17 +538,27 @@ namespace {
     }
 
     void AnimationStudioPanel::ResetToUntitled() {
+        m_ClipDoc.CancelTransaction();
+        m_ClipDragActive = false;
+        m_CurveDragActive = false;
         m_SkeletonPath.clear();
         m_SkeletonDef = {};
+        m_PreviewMeshDef = {};
         m_Skeleton.reset();
         m_RigSignature.clear();
         m_PreviewMeshPath.clear();
         m_CompatibleMeshPaths.clear();
         m_SelectedBoneName.clear();
+        m_HoveredBoneName.clear();
+        m_RevealedBoneTrack.clear();
+        m_SelectedKeys.clear();
         m_ClipDoc.NewClip("NewClip");
         m_ControllerDoc.NewController("NewController");
         m_RetargetDoc.NewProfile("NewRetargetProfile");
         m_CompiledPreviewClip.reset();
+        m_ClipPreviewProgram.reset();
+        m_ClipPreviewAnimator.reset();
+        m_ClipPreviewSkeleton.reset();
         m_LastValidProgram.reset();
         m_PreviewControllerAnimator.reset();
         m_ControllerErrors.clear();
@@ -414,11 +593,20 @@ namespace {
         m_RigSignature = m_SkeletonDef.CompatibilitySignature;
         if (changedRig) {
             m_PreviewMeshPath.clear();
+            m_PreviewMeshDef = {};
             m_SelectedBoneName.clear();
+            m_HoveredBoneName.clear();
+            m_RevealedBoneTrack.clear();
         }
         DiscoverCompatiblePreviewMeshes();
         if (m_PreviewMeshPath.empty() && !m_CompatibleMeshPaths.empty()) {
             m_PreviewMeshPath = m_CompatibleMeshPaths.front();
+        }
+        if (!m_PreviewMeshPath.empty()) {
+            SkeletalMeshDefinition meshDef;
+            if (AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(m_PreviewMeshPath), meshDef)) {
+                m_PreviewMeshDef = std::move(meshDef);
+            }
         }
         m_PreviewSceneDirty = true;
         m_PreviewCameraReset = true;
@@ -494,14 +682,20 @@ namespace {
                 m_Skeleton = std::move(skel);
                 m_RigSignature = m_SkeletonDef.CompatibilitySignature;
                 DiscoverCompatiblePreviewMeshes();
+                m_PreviewMeshDef = {};
                 if (!m_CompatibleMeshPaths.empty()) {
                     m_PreviewMeshPath = m_CompatibleMeshPaths.front();
+                    SkeletalMeshDefinition meshDef;
+                    if (AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(m_PreviewMeshPath), meshDef)) {
+                        m_PreviewMeshDef = std::move(meshDef);
+                    }
                 } else {
                     m_PreviewMeshPath.clear();
                 }
                 SetMode(AnimationStudioMode::Rig);
                 m_PreviewSceneDirty = true;
                 m_PreviewCameraReset = true;
+                RebuildPreviewScene();
                 m_StatusBanner = "Opened Skeleton: " + m_SkeletonDef.Name;
                 return true;
             }
@@ -516,6 +710,7 @@ namespace {
                 }
                 LoadRigFromReference(meshDef.SkeletonRef, resolvedStr);
                 m_PreviewMeshPath = resolved;
+                m_PreviewMeshDef = meshDef;
                 const bool alreadyListed = std::any_of(m_CompatibleMeshPaths.begin(), m_CompatibleMeshPaths.end(), [&](const auto& p) {
                     return PathsReferToSameFile(p, resolved);
                 });
@@ -523,6 +718,7 @@ namespace {
                 SetMode(AnimationStudioMode::Rig);
                 m_PreviewSceneDirty = true;
                 m_PreviewCameraReset = true;
+                RebuildPreviewScene();
                 m_StatusBanner = "Opened Skeletal Mesh: " + meshDef.Name;
                 return true;
             }
@@ -536,6 +732,10 @@ namespace {
                     return false;
                 }
                 m_ClipDoc = std::move(candidate);
+                m_SelectedKeys.clear();
+                m_RevealedBoneTrack.clear();
+                m_ActiveCurveName = m_ClipDoc.GetDefinition().Curves.empty() ? std::string{} : m_ClipDoc.GetDefinition().Curves.front().Name;
+                m_SelectedCurveKeyIndex = -1;
                 LoadRigFromReference(m_ClipDoc.GetDefinition().SkeletonRef, resolvedStr);
                 m_ClipPreviewRev = 0;
                 m_PreviewTimeSeconds = 0.0f;
@@ -597,7 +797,15 @@ namespace {
 
     void AnimationStudioPanel::SetPreviewMeshPath(const std::filesystem::path& meshPath) {
         m_PreviewMeshPath = meshPath;
+        m_PreviewMeshDef = {};
+        if (!meshPath.empty()) {
+            SkeletalMeshDefinition meshDef;
+            if (AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(meshPath), meshDef)) {
+                m_PreviewMeshDef = std::move(meshDef);
+            }
+        }
         m_PreviewSceneDirty = true;
+        RebuildPreviewScene();
     }
 
     std::string AnimationStudioPanel::GetWorkspaceTitle() const {
@@ -662,6 +870,10 @@ namespace {
     }
 
     bool AnimationStudioPanel::DiscardClipChanges(std::string* outError) {
+        if (m_ClipDoc.IsInTransaction()) {
+            CancelKeyDrag();
+            CancelCurveKeyDrag();
+        }
         if (m_ClipDoc.GetFilePath().empty()) {
             std::string skelRef;
             if (!m_SkeletonPath.empty() && !FileSystem::MakeAssetReference(m_SkeletonPath, skelRef)) {
@@ -670,11 +882,23 @@ namespace {
             m_ClipDoc = AnimationEditorDocument{};
             m_ClipDoc.NewClip("NewClip");
             if (!skelRef.empty()) m_ClipDoc.SetClipProperties("NewClip", 1.0f, 30.0f, skelRef, m_RigSignature);
+            m_SelectedKeys.clear();
+            m_SelectedCurveKeyIndex = -1;
             m_ClipPreviewRev = 0;
+            if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
             return true;
         }
         if (m_ClipDoc.Reload(outError) == LifecycleResult::PendingConfirmation) {
-            return m_ClipDoc.ConfirmDiscardAndProceed(outError) == LifecycleResult::Executed;
+            const bool ok = (m_ClipDoc.ConfirmDiscardAndProceed(outError) == LifecycleResult::Executed);
+            if (ok) {
+                RepairClipKeySelection();
+                m_SelectedCurveKeyIndex = -1;
+                m_ClipPreviewRev = 0;
+                if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            } else {
+                m_ClipDoc.CancelPendingAction();
+            }
+            return ok;
         }
         return !m_ClipDoc.IsDirty();
     }
@@ -912,6 +1136,7 @@ namespace {
         m_PreviewKeyLight = {};
         m_PreviewFillLight = {};
         m_PreviewPedestal = {};
+        m_PreviewSocketProp = {};
 
         m_PreviewScene = std::make_shared<Scene>();
         SyncPreviewLighting(*m_PreviewScene);
@@ -954,6 +1179,7 @@ namespace {
         ResolveAnimationBinding(&skm, &ac, !m_PreviewMeshPath.empty() ? PathToUtf8(m_PreviewMeshPath) : PathToUtf8(m_SkeletonPath));
 
         m_PreviewScene->UpdateWorldTransforms();
+        SyncPreviewSocketProp();
         if (m_PreviewCameraReset) {
             FocusPreviewBounds();
             m_PreviewCameraReset = false;
@@ -961,53 +1187,119 @@ namespace {
         m_PreviewSceneDirty = false;
     }
 
+    std::vector<glm::mat4> AnimationStudioPanel::GetCurrentPreviewGlobalMatrices() const {
+        std::vector<glm::mat4> globals;
+        std::shared_ptr<const Skeleton> skel = m_Skeleton;
+        if (m_PreviewScene && m_PreviewActor && m_PreviewActor.HasComponent<AnimatorComponent>()) {
+            const auto& ac = m_PreviewActor.GetComponent<AnimatorComponent>();
+            if (ac.AnimatorInstance) {
+                if (!skel) skel = ac.AnimatorInstance->GetSkeleton();
+                globals = ac.AnimatorInstance->GetGlobalMatrices();
+            }
+        }
+        if (skel && globals.size() != skel->GetBoneCount()) {
+            skel->ComputeBindPoseGlobalTransforms(globals);
+        }
+        return globals;
+    }
+
+    void AnimationStudioPanel::SyncPreviewSocketProp() {
+        if (!m_PreviewScene) return;
+        glm::mat4 socketWorld(1.0f);
+        if (!m_TestSocketEnabled || !GetPreviewSocketWorldTransform(socketWorld)) {
+            if (m_PreviewSocketProp) {
+                m_PreviewScene->DestroyEntity(m_PreviewSocketProp);
+                m_PreviewSocketProp = {};
+            }
+            return;
+        }
+
+        if (!m_PreviewSocketProp) {
+            m_PreviewSocketProp = m_PreviewScene->CreateEntity("StudioSocketProp");
+            auto& mc = m_PreviewSocketProp.AddComponent<MeshInstance3D>();
+            mc.AssetPath = "builtin://cube";
+            mc.PatternMode = 0;
+            mc.Color1 = glm::vec4(0.95f, 0.72f, 0.20f, 1.0f);
+        }
+
+        auto& tc = m_PreviewSocketProp.GetComponent<TransformComponent>();
+        tc.Translation = glm::vec3(socketWorld[3]);
+        const float sx = glm::length(glm::vec3(socketWorld[0]));
+        const float sy = glm::length(glm::vec3(socketWorld[1]));
+        const float sz = glm::length(glm::vec3(socketWorld[2]));
+        tc.Scale = glm::vec3(sx > 1e-6f ? sx : 1e-6f, sy > 1e-6f ? sy : 1e-6f, sz > 1e-6f ? sz : 1e-6f);
+        glm::mat3 rotMat(
+            glm::vec3(socketWorld[0]) / tc.Scale.x,
+            glm::vec3(socketWorld[1]) / tc.Scale.y,
+            glm::vec3(socketWorld[2]) / tc.Scale.z);
+        const glm::quat q = glm::normalize(glm::quat_cast(rotMat));
+        tc.Rotation = glm::degrees(glm::eulerAngles(q));
+        m_PreviewScene->UpdateWorldTransforms();
+    }
+
     void AnimationStudioPanel::UpdateClipPreviewPose(float timeSeconds) {
         if (!m_Skeleton || !m_PreviewScene || !m_PreviewActor) return;
-        const auto& def = m_ClipDoc.GetDefinition();
-        if (!m_CompiledPreviewClip || m_ClipPreviewRev != m_ClipDoc.GetCurrentRevision()) {
+        const AnimationClipDefinition* candidate = m_ClipDoc.IsInTransaction()
+            ? m_ClipDoc.GetTransactionCandidate()
+            : nullptr;
+        const AnimationClipDefinition& def = candidate ? *candidate : m_ClipDoc.GetDefinition();
+        const bool inTx = (candidate != nullptr);
+
+        const bool needRecompile = !m_CompiledPreviewClip || !m_ClipPreviewProgram || !m_ClipPreviewAnimator ||
+                                   m_ClipPreviewSkeleton != m_Skeleton ||
+                                   m_ClipPreviewLooping != m_Looping ||
+                                   inTx || m_ClipPreviewWasInTransaction ||
+                                   m_ClipPreviewRev != m_ClipDoc.GetCurrentRevision();
+        if (needRecompile) {
             m_CompiledPreviewClip = BuildRuntimeClipFromDef(def, m_Skeleton);
             m_ClipPreviewRev = m_ClipDoc.GetCurrentRevision();
+            m_ClipPreviewSkeleton = m_Skeleton;
+            m_ClipPreviewLooping = m_Looping;
+            m_ClipPreviewWasInTransaction = inTx;
+
+            std::string skelRef;
+            if (!m_SkeletonPath.empty() && !FileSystem::MakeAssetReference(m_SkeletonPath, skelRef)) {
+                skelRef = PathToUtf8(m_SkeletonPath);
+            }
+            AnimatorControllerDefinition singleCtrl;
+            singleCtrl.SchemaVersion = 1;
+            singleCtrl.Id = "studio_clip_preview_ctrl";
+            singleCtrl.Name = "StudioClipPreview";
+            singleCtrl.SkeletonRef = skelRef;
+            singleCtrl.CompatibilitySignature = m_SkeletonDef.CompatibilitySignature;
+
+            StateDefinition st;
+            st.Id = "studio_clip_state";
+            st.Name = "PreviewClip";
+            st.NodeType = AnimationNodeType::Clip;
+            st.MotionAssetRef = "__studio_preview_clip__";
+            st.SpeedMultiplier = 1.0f;
+            st.Loop = m_Looping;
+            singleCtrl.EntryStateId = st.Id;
+            singleCtrl.States.push_back(st);
+
+            std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips;
+            clips["__studio_preview_clip__"] = m_CompiledPreviewClip;
+            std::string diag;
+            m_ClipPreviewProgram = CompiledControllerProgram::Compile(singleCtrl, m_Skeleton, clips, &diag);
+            if (!m_ClipPreviewProgram) return;
+
+            auto sm = std::make_shared<AnimationStateMachine>("StudioClipSM");
+            sm->BindCompiledProgram(m_ClipPreviewProgram);
+            m_ClipPreviewAnimator = std::make_shared<Animator>(m_Skeleton);
+            m_ClipPreviewAnimator->SetStateMachine(sm);
         }
 
-        std::string skelRef;
-        if (!m_SkeletonPath.empty() && !FileSystem::MakeAssetReference(m_SkeletonPath, skelRef)) {
-            skelRef = PathToUtf8(m_SkeletonPath);
-        }
-        AnimatorControllerDefinition singleCtrl;
-        singleCtrl.SchemaVersion = 1;
-        singleCtrl.Id = "studio_clip_preview_ctrl";
-        singleCtrl.Name = "StudioClipPreview";
-        singleCtrl.SkeletonRef = skelRef;
-        singleCtrl.CompatibilitySignature = m_SkeletonDef.CompatibilitySignature;
-
-        StateDefinition st;
-        st.Id = "studio_clip_state";
-        st.Name = "PreviewClip";
-        st.NodeType = AnimationNodeType::Clip;
-        st.MotionAssetRef = "__studio_preview_clip__";
-        st.SpeedMultiplier = 1.0f;
-        st.Loop = m_Looping;
-        singleCtrl.EntryStateId = st.Id;
-        singleCtrl.States.push_back(st);
-
-        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips;
-        clips["__studio_preview_clip__"] = m_CompiledPreviewClip;
-        std::string diag;
-        auto program = CompiledControllerProgram::Compile(singleCtrl, m_Skeleton, clips, &diag);
-        if (!program) return;
-
-        auto sm = std::make_shared<AnimationStateMachine>("StudioClipSM");
-        sm->BindCompiledProgram(program);
-        auto anim = std::make_shared<Animator>(m_Skeleton);
-        anim->SetStateMachine(sm);
-        anim->Reset();
-        anim->Update(std::max(0.0f, timeSeconds));
+        if (!m_ClipPreviewAnimator) return;
+        m_ClipPreviewAnimator->Reset();
+        m_ClipPreviewAnimator->Update(std::max(0.0f, timeSeconds));
 
         auto& ac = m_PreviewActor.GetComponent<AnimatorComponent>();
         ac.AllowSceneEventDispatch = false;
         ac.ApplyRootMotion = false;
         ac.HasPresentationHistory = false;
-        ac.AnimatorInstance = std::move(anim);
+        ac.AnimatorInstance = m_ClipPreviewAnimator;
+        SyncPreviewSocketProp();
     }
 
     void AnimationStudioPanel::RecompileControllerForPreview() {
@@ -1066,12 +1358,14 @@ namespace {
                 if (m_Playing && dt > 0.0f) {
                     m_PreviewControllerAnimator->Update(dt * m_PlaybackSpeed);
                 }
+                SyncPreviewSocketProp();
             }
         } else if (m_Mode == AnimationStudioMode::Rig) {
             if (ac.AnimatorInstance) {
                 ac.AnimatorInstance->Reset();
                 ac.AnimatorInstance->Update(0.0f);
             }
+            SyncPreviewSocketProp();
         }
     }
 
@@ -1160,46 +1454,49 @@ namespace {
     }
 
     void AnimationStudioPanel::ComputePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const {
-        if (!m_PreviewScene || !m_PreviewActor) return;
-        std::shared_ptr<const Skeleton> skel = m_Skeleton;
-        std::vector<glm::mat4> globals;
-        if (m_PreviewActor.HasComponent<AnimatorComponent>()) {
-            const auto& ac = m_PreviewActor.GetComponent<AnimatorComponent>();
-            if (ac.AnimatorInstance) {
-                if (!skel) skel = ac.AnimatorInstance->GetSkeleton();
-                globals = ac.AnimatorInstance->GetGlobalMatrices();
-            }
-        }
-        if (!skel) return;
-        if (globals.size() != skel->GetBoneCount()) {
-            skel->ComputeBindPoseGlobalTransforms(globals);
-        }
+        if (!m_Skeleton) return;
+        const std::vector<glm::mat4> globals = GetCurrentPreviewGlobalMatrices();
+        const glm::mat4 worldMat = (m_PreviewScene && m_PreviewActor)
+            ? m_PreviewScene->GetWorldTransform(m_PreviewActor)
+            : glm::mat4(1.0f);
 
-        const glm::mat4 worldMat = m_PreviewScene->GetWorldTransform(m_PreviewActor);
         if (m_ShowBones) {
-            const auto& bones = skel->GetBones();
+            const auto& bones = m_Skeleton->GetBones();
+            const float markerRadius = std::clamp(m_PreviewFocusRadius * 0.025f, 0.015f, 0.06f);
             for (size_t i = 0; i < bones.size() && i < globals.size(); ++i) {
-                const int parentIdx = bones[i].ParentID;
-                if (parentIdx < 0 || parentIdx >= static_cast<int>(globals.size())) continue;
-                const glm::vec3 p0 = glm::vec3(worldMat * globals[parentIdx][3]);
-                const glm::vec3 p1 = glm::vec3(worldMat * globals[i][3]);
+                const glm::vec3 jointPos = glm::vec3(worldMat * globals[i][3]);
                 const bool selected = (!m_SelectedBoneName.empty() && bones[i].Name == m_SelectedBoneName);
-                const glm::vec4 col = selected ? glm::vec4(1.0f, 0.85f, 0.20f, 1.0f) : glm::vec4(0.25f, 0.85f, 0.95f, 1.0f);
-                outLines.push_back({ nullptr, p0, p1, col });
+                const bool hovered = (!m_HoveredBoneName.empty() && bones[i].Name == m_HoveredBoneName);
+                const glm::vec4 col = selected
+                    ? glm::vec4(1.0f, 0.85f, 0.20f, 1.0f)
+                    : (hovered ? glm::vec4(1.0f, 0.95f, 0.65f, 1.0f) : glm::vec4(0.25f, 0.85f, 0.95f, 1.0f));
+                AppendWireCross(outLines, jointPos, selected ? markerRadius * 1.45f : markerRadius, col);
+                const int parentIdx = bones[i].ParentID;
+                if (parentIdx >= 0 && parentIdx < static_cast<int>(globals.size())) {
+                    const glm::vec3 p0 = glm::vec3(worldMat * globals[parentIdx][3]);
+                    if (glm::length(jointPos - p0) > 1e-5f) {
+                        outLines.push_back({ nullptr, p0, jointPos, col });
+                    }
+                }
             }
         }
-        if (m_ShowInfluenceAABBs && m_PreviewActor.HasComponent<SkeletalMeshComponent>()) {
+        if (m_ShowInfluenceAABBs && m_PreviewScene && m_PreviewActor && m_PreviewActor.HasComponent<SkeletalMeshComponent>()) {
             const auto& skm = m_PreviewActor.GetComponent<SkeletalMeshComponent>();
             if (skm.Mesh) {
                 const auto bounds = skm.Mesh->GetJointBounds();
-                const auto& bones = skel->GetBones();
+                const auto& bones = m_Skeleton->GetBones();
                 for (size_t i = 0; i < bounds.size() && i < globals.size() && i < bones.size(); ++i) {
                     if (!bounds[i].Valid) continue;
                     const bool selected = (!m_SelectedBoneName.empty() && bones[i].Name == m_SelectedBoneName);
-                    if (!selected && !m_ShowInfluenceAABBs) continue;
                     const glm::vec4 col = selected ? glm::vec4(1.0f, 0.55f, 0.15f, 1.0f) : glm::vec4(0.45f, 0.70f, 0.35f, 0.7f);
                     AppendWireAABB(outLines, worldMat * globals[i], bounds[i].Min, bounds[i].Max, col);
                 }
+            }
+        }
+        if (m_TestSocketEnabled) {
+            glm::mat4 socketWorld(1.0f);
+            if (GetPreviewSocketWorldTransform(socketWorld)) {
+                AppendWireTriad(outLines, socketWorld, std::clamp(m_PreviewFocusRadius * 0.12f, 0.08f, 0.25f));
             }
         }
     }
@@ -1352,6 +1649,1371 @@ namespace {
         return false;
     }
 
+    void AnimationStudioPanel::SetPreviewSocketTest(bool enabled,
+                                                    const std::string& boneName,
+                                                    const glm::vec3& localPos,
+                                                    const glm::vec3& localRotEulerDeg,
+                                                    const glm::vec3& localScale) {
+        m_TestSocketEnabled = enabled;
+        m_TestSocketBoneName = boneName;
+        m_TestSocketOffset = localPos;
+        m_TestSocketRotEuler = localRotEulerDeg;
+        m_TestSocketScale = localScale;
+        if (m_PreviewSceneDirty || !m_PreviewScene) {
+            RebuildPreviewScene();
+        } else {
+            SyncPreviewSocketProp();
+        }
+    }
+
+    bool AnimationStudioPanel::GetPreviewSocketWorldTransform(glm::mat4& outTransform) const {
+        if (!m_Skeleton || m_TestSocketBoneName.empty()) return false;
+        const int boneIdx = m_Skeleton->FindBoneIndex(m_TestSocketBoneName);
+        if (boneIdx < 0) return false;
+        const std::vector<glm::mat4> globals = GetCurrentPreviewGlobalMatrices();
+        if (static_cast<size_t>(boneIdx) >= globals.size()) return false;
+        const glm::mat4 worldMat = (m_PreviewScene && m_PreviewActor)
+            ? m_PreviewScene->GetWorldTransform(m_PreviewActor)
+            : glm::mat4(1.0f);
+        const glm::mat4 rotMat = glm::mat4_cast(glm::quat(glm::radians(m_TestSocketRotEuler)));
+        const glm::mat4 localOffset = glm::translate(glm::mat4(1.0f), m_TestSocketOffset) * rotMat * glm::scale(glm::mat4(1.0f), m_TestSocketScale);
+        outTransform = worldMat * globals[boneIdx] * localOffset;
+        return true;
+    }
+
+    bool AnimationStudioPanel::ProjectBoneToNormalized(const std::string& boneName, glm::vec2& outNormXY) const {
+        if (!m_Skeleton || boneName.empty()) return false;
+        const int boneIdx = m_Skeleton->FindBoneIndex(boneName);
+        if (boneIdx < 0) return false;
+        const std::vector<glm::mat4> globals = GetCurrentPreviewGlobalMatrices();
+        if (static_cast<size_t>(boneIdx) >= globals.size()) return false;
+
+        const glm::mat4 worldMat = (m_PreviewScene && m_PreviewActor)
+            ? m_PreviewScene->GetWorldTransform(m_PreviewActor)
+            : glm::mat4(1.0f);
+        const glm::vec3 wPos = glm::vec3(worldMat * globals[boneIdx][3]);
+        const float aspect = (m_PreviewHeight > 0)
+            ? (static_cast<float>(m_PreviewWidth) / static_cast<float>(m_PreviewHeight))
+            : 1.0f;
+        const PerspectiveCamera cam = BuildPreviewCamera(aspect, m_PreviewFocusCenter, m_PreviewFocusRadius);
+        const glm::vec4 clip = cam.GetViewProjectionMatrix() * glm::vec4(wPos, 1.0f);
+        if (clip.w <= 1e-5f) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        outNormXY = glm::vec2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+        return true;
+    }
+
+    BonePickResult AnimationStudioPanel::PickPreviewBoneAtNormalized(float normX, float normY, float pickRadiusPx) const {
+        BonePickResult best;
+        if (!m_Skeleton || m_PreviewWidth == 0 || m_PreviewHeight == 0) return best;
+        const std::vector<glm::mat4> globals = GetCurrentPreviewGlobalMatrices();
+        const auto& bones = m_Skeleton->GetBones();
+        if (globals.size() < bones.size()) return best;
+
+        const glm::mat4 worldMat = (m_PreviewScene && m_PreviewActor)
+            ? m_PreviewScene->GetWorldTransform(m_PreviewActor)
+            : glm::mat4(1.0f);
+        const float widthF = static_cast<float>(m_PreviewWidth);
+        const float heightF = static_cast<float>(m_PreviewHeight);
+        const float aspect = widthF / std::max(1.0f, heightF);
+        const PerspectiveCamera cam = BuildPreviewCamera(aspect, m_PreviewFocusCenter, m_PreviewFocusRadius);
+        const glm::mat4 vp = cam.GetViewProjectionMatrix();
+        const glm::vec2 clickPx(normX * widthF, normY * heightF);
+
+        struct ProjectedJoint {
+            bool Visible = false;
+            glm::vec2 ScreenPx{ 0.0f };
+            float Depth = 1e9f;
+        };
+        std::vector<ProjectedJoint> proj(bones.size());
+        for (size_t i = 0; i < bones.size(); ++i) {
+            const glm::vec3 wPos = glm::vec3(worldMat * globals[i][3]);
+            const glm::vec4 clip = vp * glm::vec4(wPos, 1.0f);
+            if (clip.w <= 1e-5f) continue;
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            proj[i].Visible = true;
+            proj[i].ScreenPx = glm::vec2((ndc.x * 0.5f + 0.5f) * widthF, (0.5f - ndc.y * 0.5f) * heightF);
+            proj[i].Depth = ndc.z;
+        }
+
+        float bestScore = pickRadiusPx + 1e3f;
+        float bestDepth = 1e9f;
+        auto consider = [&](int boneIdx, float distPx, float bias, float depth) {
+            if (distPx > pickRadiusPx) return;
+            const float score = distPx + bias;
+            const bool strictlyBetter = (score + 1e-3f < bestScore);
+            const bool tieBreak = (std::abs(score - bestScore) <= 1e-3f &&
+                (depth + 1e-4f < bestDepth || (std::abs(depth - bestDepth) <= 1e-4f && boneIdx > best.BoneIndex)));
+            if (!best.Hit || strictlyBetter || tieBreak) {
+                best.Hit = true;
+                best.BoneIndex = boneIdx;
+                best.BoneName = bones[boneIdx].Name;
+                best.ScreenDistancePx = distPx;
+                bestScore = score;
+                bestDepth = depth;
+            }
+        };
+
+        for (size_t i = 0; i < bones.size(); ++i) {
+            if (!proj[i].Visible) continue;
+            // Exact joint marker test (works for root and zero-length bones without division by zero)
+            const float jointDist = glm::length(clickPx - proj[i].ScreenPx);
+            consider(static_cast<int>(i), jointDist, 0.0f, proj[i].Depth);
+
+            // Parent -> child segment test (weighted slightly behind exact joint center)
+            const int parentIdx = bones[i].ParentID;
+            if (parentIdx >= 0 && static_cast<size_t>(parentIdx) < bones.size() && proj[parentIdx].Visible) {
+                const SegmentDist2D seg = DistancePointToSegment2D(clickPx, proj[parentIdx].ScreenPx, proj[i].ScreenPx);
+                const float interpDepth = glm::mix(proj[parentIdx].Depth, proj[i].Depth, seg.T);
+                const int segOwner = (seg.T < 0.25f) ? parentIdx : static_cast<int>(i);
+                consider(segOwner, seg.DistancePx, 0.75f, interpDepth);
+            }
+        }
+        return best;
+    }
+
+    bool AnimationStudioPanel::PickAndSelectPreviewBoneAtNormalized(float normX, float normY, float pickRadiusPx) {
+        const BonePickResult pick = PickPreviewBoneAtNormalized(normX, normY, pickRadiusPx);
+        if (!pick.Hit) return false;
+        m_SelectedBoneName = pick.BoneName;
+        m_RevealedBoneTrack = pick.BoneName;
+        m_ScrollToSelectedTrack = true;
+        if (m_Mode == AnimationStudioMode::Clip) {
+            m_ClipDoc.SelectChannel(pick.BoneName, AnimationChannelType::Rotation);
+        }
+        return true;
+    }
+
+    float AnimationStudioPanel::SnapTimeIfEnabled(float t) const {
+        if (!m_TimelineSnap) return t;
+        const float fps = m_ClipDoc.GetDefinition().FrameRate > 0.0f ? m_ClipDoc.GetDefinition().FrameRate : 30.0f;
+        return std::round(t * fps) / fps;
+    }
+
+    int AnimationStudioPanel::GetDopeSheetRowCount() const {
+        const auto& def = m_ClipDoc.GetDefinition();
+        return 2 + static_cast<int>(def.Curves.size()) + static_cast<int>(def.Channels.size()) * 3;
+    }
+
+    void AnimationStudioPanel::RepairClipKeySelection() {
+        const auto& def = m_ClipDoc.GetDefinition();
+        std::vector<ClipKeyRef> kept;
+        kept.reserve(m_SelectedKeys.size());
+        float unused = 0.0f;
+        for (const auto& ref : m_SelectedKeys) {
+            if (TryGetClipKeyTime(def, ref, unused)) {
+                kept.push_back(ref);
+            }
+        }
+        m_SelectedKeys = std::move(kept);
+    }
+
+    void AnimationStudioPanel::SelectKey(const ClipKeyRef& ref, bool additive) {
+        if (!additive) {
+            m_SelectedKeys.clear();
+        }
+        if (std::find(m_SelectedKeys.begin(), m_SelectedKeys.end(), ref) == m_SelectedKeys.end()) {
+            m_SelectedKeys.push_back(ref);
+        }
+    }
+
+    void AnimationStudioPanel::SelectKeyRange(ClipTrackKind kind, const std::string& trackName, float tMin, float tMax, bool additive) {
+        if (tMin > tMax) std::swap(tMin, tMax);
+        if (!additive) {
+            m_SelectedKeys.clear();
+        }
+        const auto& def = m_ClipDoc.GetDefinition();
+        auto addIfInRange = [&](size_t idx, float t) {
+            if (t >= tMin - 1e-6f && t <= tMax + 1e-6f) {
+                SelectKey({ kind, trackName, idx }, true);
+            }
+        };
+        switch (kind) {
+            case ClipTrackKind::Event:
+                for (size_t i = 0; i < def.Events.size(); ++i) addIfInRange(i, def.Events[i].Time);
+                break;
+            case ClipTrackKind::SyncMarker:
+                for (size_t i = 0; i < def.SyncMarkers.size(); ++i) addIfInRange(i, def.SyncMarkers[i].Time);
+                break;
+            case ClipTrackKind::FloatCurve:
+                if (const auto* c = FindConstCurve(def, trackName)) {
+                    for (size_t i = 0; i < c->Keys.size(); ++i) addIfInRange(i, c->Keys[i].TimeStamp);
+                }
+                break;
+            case ClipTrackKind::Position:
+                if (const auto* ch = FindConstChannel(def, trackName)) {
+                    for (size_t i = 0; i < ch->Positions.size(); ++i) addIfInRange(i, ch->Positions[i].TimeStamp);
+                }
+                break;
+            case ClipTrackKind::Rotation:
+                if (const auto* ch = FindConstChannel(def, trackName)) {
+                    for (size_t i = 0; i < ch->Rotations.size(); ++i) addIfInRange(i, ch->Rotations[i].TimeStamp);
+                }
+                break;
+            case ClipTrackKind::Scale:
+                if (const auto* ch = FindConstChannel(def, trackName)) {
+                    for (size_t i = 0; i < ch->Scales.size(); ++i) addIfInRange(i, ch->Scales[i].TimeStamp);
+                }
+                break;
+        }
+    }
+
+    void AnimationStudioPanel::SelectKeysInBox(float tMin, float tMax, int rowMin, int rowMax, bool additive) {
+        if (tMin > tMax) std::swap(tMin, tMax);
+        if (rowMin > rowMax) std::swap(rowMin, rowMax);
+        if (!additive) {
+            m_SelectedKeys.clear();
+        }
+        const auto rows = BuildDopeSheetRows(m_ClipDoc.GetDefinition());
+        if (rows.empty()) return;
+        const int r0 = std::clamp(rowMin, 0, static_cast<int>(rows.size()) - 1);
+        const int r1 = std::clamp(rowMax, 0, static_cast<int>(rows.size()) - 1);
+        for (int r = r0; r <= r1; ++r) {
+            SelectKeyRange(rows[r].Kind, rows[r].TrackName, tMin, tMax, true);
+        }
+    }
+
+    bool AnimationStudioPanel::InsertPositionKey(const std::string& boneName, float time, const glm::vec3& value, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (boneName.empty()) return fail("Bone name cannot be empty.");
+        if (!std::isfinite(time) || time < 0.0f || time > m_ClipDoc.GetDefinition().Duration + 1e-5f) {
+            return fail("Position key time is out of range [0, Duration].");
+        }
+        if (!IsFiniteVec3(value)) return fail("Position key contains non-finite values.");
+        if (m_Skeleton && m_Skeleton->FindBoneIndex(boneName) < 0) {
+            return fail("Bone '" + boneName + "' does not exist in active rig.");
+        }
+
+        std::string err;
+        size_t insertedIdx = 0;
+        const bool ok = m_ClipDoc.Modify("Insert Position Key", [&](AnimationClipDefinition& def) {
+            auto* ch = FindMutableChannel(def, boneName);
+            if (!ch) {
+                AnimationChannel newCh;
+                newCh.BoneName = boneName;
+                if (m_Skeleton) newCh.BoneIndex = m_Skeleton->FindBoneIndex(boneName);
+                def.Channels.push_back(std::move(newCh));
+                ch = &def.Channels.back();
+            }
+            if (HasTimeCollision(ch->Positions, time)) {
+                err = "Position key collides with an existing key timestamp.";
+                return false;
+            }
+            Keyframe<glm::vec3> k;
+            k.TimeStamp = std::clamp(time, 0.0f, def.Duration);
+            k.Value = value;
+            auto it = std::upper_bound(ch->Positions.begin(), ch->Positions.end(), k.TimeStamp,
+                [](float t, const Keyframe<glm::vec3>& existing) { return t < existing.TimeStamp; });
+            insertedIdx = static_cast<size_t>(it - ch->Positions.begin());
+            ch->Positions.insert(it, k);
+            if (ch->PositionsInterpolation == AnimationInterpolation::CubicSpline && ch->Positions.size() < 2) {
+                ch->PositionsInterpolation = AnimationInterpolation::Linear;
+            }
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed inserting position key." : err);
+
+        m_SelectedBoneName = boneName;
+        m_RevealedBoneTrack = boneName;
+        SelectKey({ ClipTrackKind::Position, boneName, insertedIdx }, false);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::InsertRotationKey(const std::string& boneName, float time, const glm::quat& value, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (boneName.empty()) return fail("Bone name cannot be empty.");
+        if (!std::isfinite(time) || time < 0.0f || time > m_ClipDoc.GetDefinition().Duration + 1e-5f) {
+            return fail("Rotation key time is out of range [0, Duration].");
+        }
+        if (!IsValidQuat(value)) return fail("Rotation quaternion must be finite and non-zero.");
+        if (m_Skeleton && m_Skeleton->FindBoneIndex(boneName) < 0) {
+            return fail("Bone '" + boneName + "' does not exist in active rig.");
+        }
+
+        const glm::quat normQ = glm::normalize(value);
+        std::string err;
+        size_t insertedIdx = 0;
+        const bool ok = m_ClipDoc.Modify("Insert Rotation Key", [&](AnimationClipDefinition& def) {
+            auto* ch = FindMutableChannel(def, boneName);
+            if (!ch) {
+                AnimationChannel newCh;
+                newCh.BoneName = boneName;
+                if (m_Skeleton) newCh.BoneIndex = m_Skeleton->FindBoneIndex(boneName);
+                def.Channels.push_back(std::move(newCh));
+                ch = &def.Channels.back();
+            }
+            if (HasTimeCollision(ch->Rotations, time)) {
+                err = "Rotation key collides with an existing key timestamp.";
+                return false;
+            }
+            Keyframe<glm::quat> k;
+            k.TimeStamp = std::clamp(time, 0.0f, def.Duration);
+            k.Value = normQ;
+            auto it = std::upper_bound(ch->Rotations.begin(), ch->Rotations.end(), k.TimeStamp,
+                [](float t, const Keyframe<glm::quat>& existing) { return t < existing.TimeStamp; });
+            insertedIdx = static_cast<size_t>(it - ch->Rotations.begin());
+            ch->Rotations.insert(it, k);
+            if (ch->RotationsInterpolation == AnimationInterpolation::CubicSpline && ch->Rotations.size() < 2) {
+                ch->RotationsInterpolation = AnimationInterpolation::Linear;
+            }
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed inserting rotation key." : err);
+
+        m_SelectedBoneName = boneName;
+        m_RevealedBoneTrack = boneName;
+        SelectKey({ ClipTrackKind::Rotation, boneName, insertedIdx }, false);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::InsertScaleKey(const std::string& boneName, float time, const glm::vec3& value, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (boneName.empty()) return fail("Bone name cannot be empty.");
+        if (!std::isfinite(time) || time < 0.0f || time > m_ClipDoc.GetDefinition().Duration + 1e-5f) {
+            return fail("Scale key time is out of range [0, Duration].");
+        }
+        if (!IsFiniteVec3(value)) return fail("Scale key contains non-finite values.");
+        if (m_Skeleton && m_Skeleton->FindBoneIndex(boneName) < 0) {
+            return fail("Bone '" + boneName + "' does not exist in active rig.");
+        }
+
+        std::string err;
+        size_t insertedIdx = 0;
+        const bool ok = m_ClipDoc.Modify("Insert Scale Key", [&](AnimationClipDefinition& def) {
+            auto* ch = FindMutableChannel(def, boneName);
+            if (!ch) {
+                AnimationChannel newCh;
+                newCh.BoneName = boneName;
+                if (m_Skeleton) newCh.BoneIndex = m_Skeleton->FindBoneIndex(boneName);
+                def.Channels.push_back(std::move(newCh));
+                ch = &def.Channels.back();
+            }
+            if (HasTimeCollision(ch->Scales, time)) {
+                err = "Scale key collides with an existing key timestamp.";
+                return false;
+            }
+            Keyframe<glm::vec3> k;
+            k.TimeStamp = std::clamp(time, 0.0f, def.Duration);
+            k.Value = value;
+            auto it = std::upper_bound(ch->Scales.begin(), ch->Scales.end(), k.TimeStamp,
+                [](float t, const Keyframe<glm::vec3>& existing) { return t < existing.TimeStamp; });
+            insertedIdx = static_cast<size_t>(it - ch->Scales.begin());
+            ch->Scales.insert(it, k);
+            if (ch->ScalesInterpolation == AnimationInterpolation::CubicSpline && ch->Scales.size() < 2) {
+                ch->ScalesInterpolation = AnimationInterpolation::Linear;
+            }
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed inserting scale key." : err);
+
+        m_SelectedBoneName = boneName;
+        m_RevealedBoneTrack = boneName;
+        SelectKey({ ClipTrackKind::Scale, boneName, insertedIdx }, false);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::AddFloatCurve(const std::string& name, AnimationInterpolation interp, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (name.empty()) return fail("Float curve name cannot be empty.");
+        AnimationFloatCurve curve;
+        curve.Id = GenerateAnimationId();
+        curve.Name = name;
+        curve.Interpolation = interp;
+        if (!m_ClipDoc.AddCurve(curve)) {
+            return fail("Float curve '" + name + "' already exists or is invalid.");
+        }
+        m_ActiveCurveName = name;
+        m_SelectedCurveKeyIndex = -1;
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::InsertFloatCurveKey(const std::string& curveName, float time, float value, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (curveName.empty()) return fail("Float curve name cannot be empty.");
+        if (!std::isfinite(time) || time < 0.0f || time > m_ClipDoc.GetDefinition().Duration + 1e-5f) {
+            return fail("Float curve key time is out of range [0, Duration].");
+        }
+        if (!std::isfinite(value)) return fail("Float curve key value must be finite.");
+
+        std::string err;
+        size_t insertedIdx = 0;
+        const bool ok = m_ClipDoc.Modify("Insert Float Curve Key", [&](AnimationClipDefinition& def) {
+            auto* curve = FindMutableCurve(def, curveName);
+            if (!curve) {
+                err = "Float curve '" + curveName + "' not found.";
+                return false;
+            }
+            if (HasTimeCollision(curve->Keys, time)) {
+                err = "Float curve key collides with an existing key timestamp.";
+                return false;
+            }
+            Keyframe<float> k;
+            k.TimeStamp = std::clamp(time, 0.0f, def.Duration);
+            k.Value = value;
+            auto it = std::upper_bound(curve->Keys.begin(), curve->Keys.end(), k.TimeStamp,
+                [](float t, const Keyframe<float>& existing) { return t < existing.TimeStamp; });
+            insertedIdx = static_cast<size_t>(it - curve->Keys.begin());
+            curve->Keys.insert(it, k);
+            if (curve->Interpolation == AnimationInterpolation::CubicSpline && curve->Keys.size() < 2) {
+                curve->Interpolation = AnimationInterpolation::Linear;
+            }
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed inserting float curve key." : err);
+
+        m_ActiveCurveName = curveName;
+        m_SelectedCurveKeyIndex = static_cast<int>(insertedIdx);
+        SelectKey({ ClipTrackKind::FloatCurve, curveName, insertedIdx }, false);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::EditFloatCurveKey(const std::string& curveName,
+                                                 size_t keyIndex,
+                                                 float time,
+                                                 float value,
+                                                 float inTangent,
+                                                 float outTangent,
+                                                 std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (!std::isfinite(time) || time < 0.0f || time > m_ClipDoc.GetDefinition().Duration + 1e-5f) {
+            return fail("Float curve key time is out of range [0, Duration].");
+        }
+        if (!std::isfinite(value) || !std::isfinite(inTangent) || !std::isfinite(outTangent)) {
+            return fail("Float curve key value/tangents must be finite.");
+        }
+
+        std::string err;
+        size_t finalIdx = keyIndex;
+        const bool ok = m_ClipDoc.Modify("Edit Float Curve Key", [&](AnimationClipDefinition& def) {
+            auto* curve = FindMutableCurve(def, curveName);
+            if (!curve || keyIndex >= curve->Keys.size()) {
+                err = "Float curve key not found.";
+                return false;
+            }
+            if (HasTimeCollision(curve->Keys, time, keyIndex)) {
+                err = "Float curve key time collides with an existing key.";
+                return false;
+            }
+            Keyframe<float> edited = curve->Keys[keyIndex];
+            edited.TimeStamp = std::clamp(time, 0.0f, def.Duration);
+            edited.Value = value;
+            edited.InTangent.x = inTangent;
+            edited.OutTangent.x = outTangent;
+            curve->Keys.erase(curve->Keys.begin() + static_cast<ptrdiff_t>(keyIndex));
+            auto it = std::upper_bound(curve->Keys.begin(), curve->Keys.end(), edited.TimeStamp,
+                [](float t, const Keyframe<float>& existing) { return t < existing.TimeStamp; });
+            finalIdx = static_cast<size_t>(it - curve->Keys.begin());
+            curve->Keys.insert(it, edited);
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed editing float curve key." : err);
+
+        m_ActiveCurveName = curveName;
+        m_SelectedCurveKeyIndex = static_cast<int>(finalIdx);
+        SelectKey({ ClipTrackKind::FloatCurve, curveName, finalIdx }, false);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::InsertEvent(const AnimationEventDefinition& ev, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        AnimationEventDefinition item = ev;
+        if (item.Id.empty()) item.Id = GenerateAnimationId();
+        if (item.Name.empty()) return fail("Event name cannot be empty.");
+        std::vector<std::string> errs;
+        if (!item.Validate(m_ClipDoc.GetDefinition().Duration, &errs)) {
+            return fail(errs.empty() ? "Invalid animation event." : errs.front());
+        }
+        if (!m_ClipDoc.AddEvent(item)) {
+            return fail("Failed adding event (duplicate ID or invalid state).");
+        }
+        SelectKey({ ClipTrackKind::Event, "Events", m_ClipDoc.GetDefinition().Events.size() - 1 }, false);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::InsertSyncMarker(const SyncMarkerDefinition& marker, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        SyncMarkerDefinition item = marker;
+        if (item.Id.empty()) item.Id = GenerateAnimationId();
+        if (item.Name.empty()) return fail("SyncMarker name cannot be empty.");
+        std::vector<std::string> errs;
+        if (!item.Validate(m_ClipDoc.GetDefinition().Duration, &errs)) {
+            return fail(errs.empty() ? "Invalid sync marker." : errs.front());
+        }
+        if (!m_ClipDoc.AddSyncMarker(item)) {
+            return fail("Failed adding SyncMarker (duplicate ID or invalid state).");
+        }
+        SelectKey({ ClipTrackKind::SyncMarker, "SyncMarkers", m_ClipDoc.GetDefinition().SyncMarkers.size() - 1 }, false);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::EditSelectedVec3Key(const glm::vec3& value, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (m_SelectedKeys.empty()) return fail("No key selected.");
+        if (!IsFiniteVec3(value)) return fail("Edited vector value must be finite.");
+        const ClipKeyRef primary = m_SelectedKeys.front();
+        if (primary.TrackKind != ClipTrackKind::Position && primary.TrackKind != ClipTrackKind::Scale) {
+            return fail("Selected key is not a Position or Scale key.");
+        }
+        std::string err;
+        const bool ok = m_ClipDoc.Modify("Edit Vector Key", [&](AnimationClipDefinition& def) {
+            auto* ch = FindMutableChannel(def, primary.TrackName);
+            if (!ch) return false;
+            auto& vec = (primary.TrackKind == ClipTrackKind::Position) ? ch->Positions : ch->Scales;
+            if (primary.KeyIndex >= vec.size()) return false;
+            vec[primary.KeyIndex].Value = value;
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed editing vector key." : err);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::EditSelectedQuatKey(const glm::quat& value, std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (m_SelectedKeys.empty()) return fail("No key selected.");
+        if (!IsValidQuat(value)) return fail("Edited quaternion must be finite and non-zero.");
+        const ClipKeyRef primary = m_SelectedKeys.front();
+        if (primary.TrackKind != ClipTrackKind::Rotation) return fail("Selected key is not a Rotation key.");
+        const glm::quat normQ = glm::normalize(value);
+        std::string err;
+        const bool ok = m_ClipDoc.Modify("Edit Rotation Key", [&](AnimationClipDefinition& def) {
+            auto* ch = FindMutableChannel(def, primary.TrackName);
+            if (!ch || primary.KeyIndex >= ch->Rotations.size()) return false;
+            ch->Rotations[primary.KeyIndex].Value = normQ;
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed editing rotation key." : err);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::EditSelectedFloatCurveKey(float value, float inTangent, float outTangent, std::string* outError) {
+        if (m_SelectedKeys.empty()) {
+            if (outError) *outError = "No key selected.";
+            return false;
+        }
+        const ClipKeyRef primary = m_SelectedKeys.front();
+        if (primary.TrackKind != ClipTrackKind::FloatCurve) {
+            if (outError) *outError = "Selected key is not a FloatCurve key.";
+            return false;
+        }
+        const auto* curve = FindConstCurve(m_ClipDoc.GetDefinition(), primary.TrackName);
+        if (!curve || primary.KeyIndex >= curve->Keys.size()) {
+            if (outError) *outError = "Selected curve key is invalid.";
+            return false;
+        }
+        return EditFloatCurveKey(primary.TrackName, primary.KeyIndex, curve->Keys[primary.KeyIndex].TimeStamp, value, inTangent, outTangent, outError);
+    }
+
+    bool AnimationStudioPanel::SetTrackInterpolation(const std::string& boneName,
+                                                     ClipTrackKind kind,
+                                                     AnimationInterpolation interp,
+                                                     std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (kind != ClipTrackKind::Position && kind != ClipTrackKind::Rotation && kind != ClipTrackKind::Scale) {
+            return fail("Track interpolation requires Position, Rotation, or Scale track kind.");
+        }
+        std::string err;
+        const bool ok = m_ClipDoc.Modify("Set Track Interpolation", [&](AnimationClipDefinition& def) {
+            auto* ch = FindMutableChannel(def, boneName);
+            if (!ch) {
+                err = "Channel '" + boneName + "' not found.";
+                return false;
+            }
+            if (kind == ClipTrackKind::Position) {
+                if (interp == AnimationInterpolation::CubicSpline && ch->Positions.size() == 1) {
+                    err = "CubicSpline requires at least two position keys.";
+                    return false;
+                }
+                ch->PositionsInterpolation = interp;
+            } else if (kind == ClipTrackKind::Rotation) {
+                if (interp == AnimationInterpolation::CubicSpline && ch->Rotations.size() == 1) {
+                    err = "CubicSpline requires at least two rotation keys.";
+                    return false;
+                }
+                ch->RotationsInterpolation = interp;
+            } else {
+                if (interp == AnimationInterpolation::CubicSpline && ch->Scales.size() == 1) {
+                    err = "CubicSpline requires at least two scale keys.";
+                    return false;
+                }
+                ch->ScalesInterpolation = interp;
+            }
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed setting track interpolation." : err);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::SetFloatCurveInterpolation(const std::string& curveName,
+                                                          AnimationInterpolation interp,
+                                                          std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        std::string err;
+        const bool ok = m_ClipDoc.Modify("Set FloatCurve Interpolation", [&](AnimationClipDefinition& def) {
+            auto* c = FindMutableCurve(def, curveName);
+            if (!c) {
+                err = "Float curve '" + curveName + "' not found.";
+                return false;
+            }
+            if (interp == AnimationInterpolation::CubicSpline && c->Keys.size() == 1) {
+                err = "CubicSpline requires at least two curve keys.";
+                return false;
+            }
+            c->Interpolation = interp;
+            return true;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed setting curve interpolation." : err);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::DeleteSelectedKeys(std::string* outError) {
+        if (m_SelectedKeys.empty()) {
+            if (outError) *outError = "No keys selected to delete.";
+            return false;
+        }
+        std::string err;
+        const bool ok = m_ClipDoc.Modify("Delete Keys", [&](AnimationClipDefinition& def) {
+            std::vector<size_t> eventIdx;
+            std::vector<size_t> markerIdx;
+            std::unordered_map<std::string, std::vector<size_t>> curveIdx;
+            std::unordered_map<std::string, std::vector<size_t>> posIdx, rotIdx, scaleIdx;
+
+            for (const auto& ref : m_SelectedKeys) {
+                switch (ref.TrackKind) {
+                    case ClipTrackKind::Event:      eventIdx.push_back(ref.KeyIndex); break;
+                    case ClipTrackKind::SyncMarker: markerIdx.push_back(ref.KeyIndex); break;
+                    case ClipTrackKind::FloatCurve: curveIdx[ref.TrackName].push_back(ref.KeyIndex); break;
+                    case ClipTrackKind::Position:   posIdx[ref.TrackName].push_back(ref.KeyIndex); break;
+                    case ClipTrackKind::Rotation:   rotIdx[ref.TrackName].push_back(ref.KeyIndex); break;
+                    case ClipTrackKind::Scale:      scaleIdx[ref.TrackName].push_back(ref.KeyIndex); break;
+                }
+            }
+
+            EraseKeysBySortedIndices(def.Events, std::move(eventIdx));
+            EraseKeysBySortedIndices(def.SyncMarkers, std::move(markerIdx));
+            for (auto& [name, indices] : curveIdx) {
+                if (auto* c = FindMutableCurve(def, name)) {
+                    EraseKeysBySortedIndices(c->Keys, std::move(indices));
+                    if (c->Interpolation == AnimationInterpolation::CubicSpline && c->Keys.size() == 1) {
+                        c->Interpolation = AnimationInterpolation::Linear;
+                    }
+                }
+            }
+            for (auto& [bone, indices] : posIdx) {
+                if (auto* ch = FindMutableChannel(def, bone)) {
+                    EraseKeysBySortedIndices(ch->Positions, std::move(indices));
+                    if (ch->PositionsInterpolation == AnimationInterpolation::CubicSpline && ch->Positions.size() == 1) {
+                        ch->PositionsInterpolation = AnimationInterpolation::Linear;
+                    }
+                }
+            }
+            for (auto& [bone, indices] : rotIdx) {
+                if (auto* ch = FindMutableChannel(def, bone)) {
+                    EraseKeysBySortedIndices(ch->Rotations, std::move(indices));
+                    if (ch->RotationsInterpolation == AnimationInterpolation::CubicSpline && ch->Rotations.size() == 1) {
+                        ch->RotationsInterpolation = AnimationInterpolation::Linear;
+                    }
+                }
+            }
+            for (auto& [bone, indices] : scaleIdx) {
+                if (auto* ch = FindMutableChannel(def, bone)) {
+                    EraseKeysBySortedIndices(ch->Scales, std::move(indices));
+                    if (ch->ScalesInterpolation == AnimationInterpolation::CubicSpline && ch->Scales.size() == 1) {
+                        ch->ScalesInterpolation = AnimationInterpolation::Linear;
+                    }
+                }
+            }
+            return true;
+        }, &err);
+        if (!ok) {
+            if (outError) *outError = err;
+            m_StatusBanner = err;
+            m_StatusIsError = true;
+            return false;
+        }
+        m_SelectedKeys.clear();
+        m_SelectedCurveKeyIndex = -1;
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::CopySelectedKeys(std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (m_SelectedKeys.empty()) return fail("Select one or more keys before copying.");
+        const ClipTrackKind kind = m_SelectedKeys.front().TrackKind;
+        for (const auto& ref : m_SelectedKeys) {
+            if (ref.TrackKind != kind) {
+                return fail("Copy requires selected keys of the same track type.");
+            }
+        }
+
+        const auto& def = m_ClipDoc.GetDefinition();
+        ClipKeyClipboard clip;
+        clip.Kind = kind;
+        float minTime = 1e9f;
+
+        for (const auto& ref : m_SelectedKeys) {
+            switch (kind) {
+                case ClipTrackKind::Position: {
+                    const auto* ch = FindConstChannel(def, ref.TrackName);
+                    if (!ch || ref.KeyIndex >= ch->Positions.size()) continue;
+                    const auto& k = ch->Positions[ref.KeyIndex];
+                    clip.Vec3Keys.push_back(k);
+                    minTime = std::min(minTime, k.TimeStamp);
+                    break;
+                }
+                case ClipTrackKind::Scale: {
+                    const auto* ch = FindConstChannel(def, ref.TrackName);
+                    if (!ch || ref.KeyIndex >= ch->Scales.size()) continue;
+                    const auto& k = ch->Scales[ref.KeyIndex];
+                    clip.Vec3Keys.push_back(k);
+                    minTime = std::min(minTime, k.TimeStamp);
+                    break;
+                }
+                case ClipTrackKind::Rotation: {
+                    const auto* ch = FindConstChannel(def, ref.TrackName);
+                    if (!ch || ref.KeyIndex >= ch->Rotations.size()) continue;
+                    const auto& k = ch->Rotations[ref.KeyIndex];
+                    clip.QuatKeys.push_back(k);
+                    minTime = std::min(minTime, k.TimeStamp);
+                    break;
+                }
+                case ClipTrackKind::FloatCurve: {
+                    const auto* c = FindConstCurve(def, ref.TrackName);
+                    if (!c || ref.KeyIndex >= c->Keys.size()) continue;
+                    const auto& k = c->Keys[ref.KeyIndex];
+                    clip.FloatKeys.push_back(k);
+                    minTime = std::min(minTime, k.TimeStamp);
+                    break;
+                }
+                case ClipTrackKind::Event: {
+                    if (ref.KeyIndex >= def.Events.size()) continue;
+                    const auto& ev = def.Events[ref.KeyIndex];
+                    clip.Events.push_back(ev);
+                    minTime = std::min(minTime, ev.Time);
+                    break;
+                }
+                case ClipTrackKind::SyncMarker: {
+                    if (ref.KeyIndex >= def.SyncMarkers.size()) continue;
+                    const auto& mk = def.SyncMarkers[ref.KeyIndex];
+                    clip.SyncMarkers.push_back(mk);
+                    minTime = std::min(minTime, mk.Time);
+                    break;
+                }
+            }
+        }
+
+        if (!clip.HasData()) return fail("No valid keys resolved for copy.");
+        std::sort(clip.Vec3Keys.begin(), clip.Vec3Keys.end(), [](const auto& a, const auto& b) { return a.TimeStamp < b.TimeStamp; });
+        std::sort(clip.QuatKeys.begin(), clip.QuatKeys.end(), [](const auto& a, const auto& b) { return a.TimeStamp < b.TimeStamp; });
+        std::sort(clip.FloatKeys.begin(), clip.FloatKeys.end(), [](const auto& a, const auto& b) { return a.TimeStamp < b.TimeStamp; });
+        std::sort(clip.Events.begin(), clip.Events.end(), [](const auto& a, const auto& b) { return a.Time < b.Time; });
+        std::sort(clip.SyncMarkers.begin(), clip.SyncMarkers.end(), [](const auto& a, const auto& b) { return a.Time < b.Time; });
+        clip.AnchorTime = minTime;
+        m_Clipboard = std::move(clip);
+        m_StatusBanner = "Copied keys to clipboard";
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::PasteKeys(ClipTrackKind targetKind,
+                                         const std::string& targetTrackName,
+                                         float pasteTime,
+                                         std::string* outError) {
+        auto fail = [&](const std::string& msg) {
+            if (outError) *outError = msg;
+            m_StatusBanner = msg;
+            m_StatusIsError = true;
+            return false;
+        };
+        if (!m_Clipboard.HasData()) return fail("Clipboard is empty.");
+        if (m_Clipboard.Kind != targetKind) return fail("Incompatible paste target track type.");
+        if (!std::isfinite(pasteTime) || pasteTime < 0.0f) return fail("Invalid paste time.");
+
+        const float shift = pasteTime - m_Clipboard.AnchorTime;
+        std::string err;
+        std::vector<ClipKeyRef> newSelection;
+
+        const bool ok = m_ClipDoc.Modify("Paste Keys", [&](AnimationClipDefinition& def) {
+            const float dur = def.Duration;
+            auto checkTime = [&](float t) -> bool {
+                if (!std::isfinite(t) || t < -1e-5f || t > dur + 1e-5f) {
+                    err = "Pasted key timestamp exceeds clip duration [0, Duration].";
+                    return false;
+                }
+                return true;
+            };
+
+            if (targetKind == ClipTrackKind::Position || targetKind == ClipTrackKind::Scale) {
+                if (targetTrackName.empty()) { err = "Target bone track name is empty."; return false; }
+                if (m_Skeleton && m_Skeleton->FindBoneIndex(targetTrackName) < 0) {
+                    err = "Target bone '" + targetTrackName + "' not found in active rig.";
+                    return false;
+                }
+                auto* ch = FindMutableChannel(def, targetTrackName);
+                if (!ch) {
+                    AnimationChannel newCh;
+                    newCh.BoneName = targetTrackName;
+                    if (m_Skeleton) newCh.BoneIndex = m_Skeleton->FindBoneIndex(targetTrackName);
+                    def.Channels.push_back(std::move(newCh));
+                    ch = &def.Channels.back();
+                }
+                auto& vec = (targetKind == ClipTrackKind::Position) ? ch->Positions : ch->Scales;
+                for (const auto& src : m_Clipboard.Vec3Keys) {
+                    const float t = std::clamp(src.TimeStamp + shift, 0.0f, dur);
+                    if (!checkTime(src.TimeStamp + shift)) return false;
+                    if (HasTimeCollision(vec, t)) { err = "Pasted key collides with an existing key timestamp."; return false; }
+                    Keyframe<glm::vec3> k = src;
+                    k.TimeStamp = t;
+                    auto it = std::upper_bound(vec.begin(), vec.end(), t, [](float tv, const auto& ex) { return tv < ex.TimeStamp; });
+                    const size_t idx = static_cast<size_t>(it - vec.begin());
+                    vec.insert(it, k);
+                    newSelection.push_back({ targetKind, targetTrackName, idx });
+                }
+                return true;
+            }
+            if (targetKind == ClipTrackKind::Rotation) {
+                if (targetTrackName.empty()) { err = "Target bone track name is empty."; return false; }
+                if (m_Skeleton && m_Skeleton->FindBoneIndex(targetTrackName) < 0) {
+                    err = "Target bone '" + targetTrackName + "' not found in active rig.";
+                    return false;
+                }
+                auto* ch = FindMutableChannel(def, targetTrackName);
+                if (!ch) {
+                    AnimationChannel newCh;
+                    newCh.BoneName = targetTrackName;
+                    if (m_Skeleton) newCh.BoneIndex = m_Skeleton->FindBoneIndex(targetTrackName);
+                    def.Channels.push_back(std::move(newCh));
+                    ch = &def.Channels.back();
+                }
+                for (const auto& src : m_Clipboard.QuatKeys) {
+                    const float t = std::clamp(src.TimeStamp + shift, 0.0f, dur);
+                    if (!checkTime(src.TimeStamp + shift)) return false;
+                    if (HasTimeCollision(ch->Rotations, t)) { err = "Pasted key collides with an existing rotation key."; return false; }
+                    Keyframe<glm::quat> k = src;
+                    k.TimeStamp = t;
+                    auto it = std::upper_bound(ch->Rotations.begin(), ch->Rotations.end(), t, [](float tv, const auto& ex) { return tv < ex.TimeStamp; });
+                    const size_t idx = static_cast<size_t>(it - ch->Rotations.begin());
+                    ch->Rotations.insert(it, k);
+                    newSelection.push_back({ targetKind, targetTrackName, idx });
+                }
+                return true;
+            }
+            if (targetKind == ClipTrackKind::FloatCurve) {
+                auto* curve = FindMutableCurve(def, targetTrackName);
+                if (!curve) { err = "Target float curve '" + targetTrackName + "' not found."; return false; }
+                for (const auto& src : m_Clipboard.FloatKeys) {
+                    const float t = std::clamp(src.TimeStamp + shift, 0.0f, dur);
+                    if (!checkTime(src.TimeStamp + shift)) return false;
+                    if (HasTimeCollision(curve->Keys, t)) { err = "Pasted curve key collides with existing key."; return false; }
+                    Keyframe<float> k = src;
+                    k.TimeStamp = t;
+                    auto it = std::upper_bound(curve->Keys.begin(), curve->Keys.end(), t, [](float tv, const auto& ex) { return tv < ex.TimeStamp; });
+                    const size_t idx = static_cast<size_t>(it - curve->Keys.begin());
+                    curve->Keys.insert(it, k);
+                    newSelection.push_back({ targetKind, targetTrackName, idx });
+                }
+                return true;
+            }
+            if (targetKind == ClipTrackKind::Event) {
+                for (const auto& src : m_Clipboard.Events) {
+                    if (!checkTime(src.Time + shift)) return false;
+                    AnimationEventDefinition ev = src;
+                    ev.Id = GenerateAnimationId();
+                    ev.Time = std::clamp(src.Time + shift, 0.0f, dur);
+                    newSelection.push_back({ ClipTrackKind::Event, "Events", def.Events.size() });
+                    def.Events.push_back(std::move(ev));
+                }
+                return true;
+            }
+            if (targetKind == ClipTrackKind::SyncMarker) {
+                for (const auto& src : m_Clipboard.SyncMarkers) {
+                    if (!checkTime(src.Time + shift)) return false;
+                    SyncMarkerDefinition mk = src;
+                    mk.Id = GenerateAnimationId();
+                    mk.Time = std::clamp(src.Time + shift, 0.0f, dur);
+                    newSelection.push_back({ ClipTrackKind::SyncMarker, "SyncMarkers", def.SyncMarkers.size() });
+                    def.SyncMarkers.push_back(std::move(mk));
+                }
+                return true;
+            }
+            return false;
+        }, &err);
+        if (!ok) return fail(err.empty() ? "Failed pasting keys." : err);
+
+        m_SelectedKeys = std::move(newSelection);
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    bool AnimationStudioPanel::BeginKeyDrag(std::string* outError) {
+        if (m_SelectedKeys.empty()) {
+            if (outError) *outError = "No keys selected for drag.";
+            return false;
+        }
+        if (m_ClipDoc.IsInTransaction()) {
+            if (outError) *outError = "Another clip edit transaction is already active.";
+            return false;
+        }
+        m_ClipDragAnchorDef = m_ClipDoc.GetDefinition();
+        m_ClipDragAnchorSelection = m_SelectedKeys;
+        if (!m_ClipDoc.BeginTransaction()) {
+            if (outError) *outError = "Failed to begin clip drag transaction.";
+            return false;
+        }
+        m_ClipDragActive = true;
+        m_ClipDragHadChange = false;
+        m_ClipDragHasError = false;
+        m_ClipDragError.clear();
+        return true;
+    }
+
+    bool AnimationStudioPanel::UpdateKeyDrag(float deltaTimeSeconds, bool forceFreeMove, std::string* outError) {
+        if (!m_ClipDragActive || !m_ClipDoc.IsInTransaction()) {
+            if (outError) *outError = "No active key drag transaction.";
+            return false;
+        }
+        if (!std::isfinite(deltaTimeSeconds)) {
+            m_ClipDragHasError = true;
+            m_ClipDragError = "Drag delta must be finite.";
+            if (outError) *outError = m_ClipDragError;
+            return false;
+        }
+
+        AnimationClipDefinition cand = m_ClipDragAnchorDef;
+        std::vector<ClipKeyRef> newSelection = m_ClipDragAnchorSelection;
+        const float dur = std::max(0.0f, cand.Duration);
+        const float fps = cand.FrameRate > 0.0f ? cand.FrameRate : 30.0f;
+
+        auto computeTargetTime = [&](float baseTime, float& outTime, std::string& errMsg) -> bool {
+            float t = baseTime + deltaTimeSeconds;
+            if (m_TimelineSnap && !forceFreeMove && std::abs(deltaTimeSeconds) > 1e-6f) {
+                t = std::round(t * fps) / fps;
+            }
+            if (t >= -1e-5f && t < 0.0f) t = 0.0f;
+            if (t <= dur + 1e-5f && t > dur) t = dur;
+            if (!std::isfinite(t) || t < 0.0f || t > dur) {
+                errMsg = "Dragged key time is outside clip duration [0, Duration].";
+                return false;
+            }
+            outTime = t;
+            return true;
+        };
+
+        auto shiftKeyframeTrack = [&](auto& keys, ClipTrackKind kind, const std::string& trackName, std::string& errMsg) -> bool {
+            std::vector<size_t> selAnchorIndices;
+            std::vector<bool> movedMask(keys.size(), false);
+            for (size_t s = 0; s < m_ClipDragAnchorSelection.size(); ++s) {
+                const auto& ref = m_ClipDragAnchorSelection[s];
+                if (ref.TrackKind == kind && ref.TrackName == trackName && ref.KeyIndex < keys.size()) {
+                    movedMask[ref.KeyIndex] = true;
+                    selAnchorIndices.push_back(s);
+                }
+            }
+            if (selAnchorIndices.empty()) return true;
+
+            using KeyValueT = typename std::decay_t<decltype(keys)>::value_type;
+            std::vector<std::pair<size_t, KeyValueT>> tagged;
+            tagged.reserve(keys.size());
+            std::vector<float> unmovedTimes;
+            std::vector<float> movedTimes;
+            for (size_t i = 0; i < keys.size(); ++i) {
+                auto k = keys[i];
+                if (movedMask[i]) {
+                    float newT = k.TimeStamp;
+                    if (!computeTargetTime(k.TimeStamp, newT, errMsg)) return false;
+                    k.TimeStamp = newT;
+                    movedTimes.push_back(newT);
+                } else {
+                    unmovedTimes.push_back(k.TimeStamp);
+                }
+                tagged.emplace_back(i, k);
+            }
+            for (float mt : movedTimes) {
+                for (float ut : unmovedTimes) {
+                    if (std::abs(mt - ut) <= kKeyTimeCollisionEps) {
+                        errMsg = "Dragged key collides with an unselected keyframe.";
+                        return false;
+                    }
+                }
+            }
+            std::sort(movedTimes.begin(), movedTimes.end());
+            for (size_t i = 1; i < movedTimes.size(); ++i) {
+                if (std::abs(movedTimes[i] - movedTimes[i - 1]) <= kKeyTimeCollisionEps) {
+                    errMsg = "Multiple dragged keys collapse onto the same timestamp.";
+                    return false;
+                }
+            }
+
+            std::sort(tagged.begin(), tagged.end(), [](const auto& a, const auto& b) {
+                return a.second.TimeStamp < b.second.TimeStamp;
+            });
+            for (size_t newIdx = 0; newIdx < tagged.size(); ++newIdx) {
+                keys[newIdx] = tagged[newIdx].second;
+                if (movedMask[tagged[newIdx].first]) {
+                    for (size_t s : selAnchorIndices) {
+                        if (m_ClipDragAnchorSelection[s].KeyIndex == tagged[newIdx].first) {
+                            newSelection[s].KeyIndex = newIdx;
+                        }
+                    }
+                }
+            }
+            return true;
+        };
+
+        std::string errMsg;
+        bool ok = true;
+        for (auto& ch : cand.Channels) {
+            if (!shiftKeyframeTrack(ch.Positions, ClipTrackKind::Position, ch.BoneName, errMsg) ||
+                !shiftKeyframeTrack(ch.Rotations, ClipTrackKind::Rotation, ch.BoneName, errMsg) ||
+                !shiftKeyframeTrack(ch.Scales, ClipTrackKind::Scale, ch.BoneName, errMsg)) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) {
+            for (auto& curve : cand.Curves) {
+                if (!shiftKeyframeTrack(curve.Keys, ClipTrackKind::FloatCurve, curve.Name, errMsg)) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (ok) {
+            for (size_t s = 0; s < m_ClipDragAnchorSelection.size(); ++s) {
+                const auto& ref = m_ClipDragAnchorSelection[s];
+                if (ref.TrackKind == ClipTrackKind::Event && ref.KeyIndex < cand.Events.size()) {
+                    float newT = cand.Events[ref.KeyIndex].Time;
+                    if (!computeTargetTime(cand.Events[ref.KeyIndex].Time, newT, errMsg)) { ok = false; break; }
+                    cand.Events[ref.KeyIndex].Time = newT;
+                } else if (ref.TrackKind == ClipTrackKind::SyncMarker && ref.KeyIndex < cand.SyncMarkers.size()) {
+                    float newT = cand.SyncMarkers[ref.KeyIndex].Time;
+                    if (!computeTargetTime(cand.SyncMarkers[ref.KeyIndex].Time, newT, errMsg)) { ok = false; break; }
+                    cand.SyncMarkers[ref.KeyIndex].Time = newT;
+                }
+            }
+        }
+
+        if (!ok) {
+            m_ClipDragHasError = true;
+            m_ClipDragError = errMsg;
+            if (outError) *outError = errMsg;
+            return false;
+        }
+
+        m_ClipDragHasError = false;
+        m_ClipDragError.clear();
+        m_ClipDragHadChange = !(cand == m_ClipDragAnchorDef);
+        if (auto* tx = m_ClipDoc.GetTransactionCandidate()) {
+            *tx = std::move(cand);
+        }
+        m_SelectedKeys = std::move(newSelection);
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        return true;
+    }
+
+    bool AnimationStudioPanel::EndKeyDrag(const std::string& label, std::string* outError) {
+        if (!m_ClipDragActive || !m_ClipDoc.IsInTransaction()) {
+            if (outError) *outError = "No active key drag transaction.";
+            return false;
+        }
+        if (m_ClipDragHasError) {
+            const std::string err = m_ClipDragError.empty() ? "Invalid key drag state." : m_ClipDragError;
+            CancelKeyDrag();
+            if (outError) *outError = err;
+            m_StatusBanner = err;
+            m_StatusIsError = true;
+            return false;
+        }
+        std::string err;
+        const bool committed = m_ClipDoc.CommitTransaction(label, &err);
+        if (!committed) {
+            m_SelectedKeys = m_ClipDragAnchorSelection;
+            m_ClipDoc.CancelTransaction();
+            m_ClipDragActive = false;
+            if (outError) *outError = err;
+            m_StatusBanner = err;
+            m_StatusIsError = true;
+            if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            return false;
+        }
+        m_ClipDragActive = false;
+        m_ClipPreviewRev = 0;
+        RepairClipKeySelection();
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    void AnimationStudioPanel::CancelKeyDrag() {
+        if (m_ClipDragActive) {
+            m_SelectedKeys = m_ClipDragAnchorSelection;
+        }
+        m_ClipDoc.CancelTransaction();
+        m_ClipDragActive = false;
+        m_ClipDragHasError = false;
+        m_ClipDragError.clear();
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+    }
+
+    bool AnimationStudioPanel::BeginCurveKeyDrag(const std::string& curveName, size_t keyIndex, std::string* outError) {
+        const auto* curve = FindConstCurve(m_ClipDoc.GetDefinition(), curveName);
+        if (!curve || keyIndex >= curve->Keys.size()) {
+            if (outError) *outError = "Curve or key index not found for drag.";
+            return false;
+        }
+        if (m_ClipDoc.IsInTransaction()) {
+            if (outError) *outError = "Another clip transaction is already active.";
+            return false;
+        }
+        if (!m_ClipDoc.BeginTransaction()) {
+            if (outError) *outError = "Failed to begin curve drag transaction.";
+            return false;
+        }
+        m_CurveDragActive = true;
+        m_CurveDragName = curveName;
+        m_CurveDragKeyIndex = keyIndex;
+        m_CurveDragHadChange = false;
+        m_CurveDragHasError = false;
+        m_CurveDragError.clear();
+        m_ActiveCurveName = curveName;
+        m_SelectedCurveKeyIndex = static_cast<int>(keyIndex);
+        return true;
+    }
+
+    bool AnimationStudioPanel::UpdateCurveKeyDrag(float newTime, float newValue, bool forceFreeMove, std::string* outError) {
+        if (!m_CurveDragActive || !m_ClipDoc.IsInTransaction()) {
+            if (outError) *outError = "No active curve drag transaction.";
+            return false;
+        }
+        auto* cand = m_ClipDoc.GetTransactionCandidate();
+        if (!cand) return false;
+        auto* curve = FindMutableCurve(*cand, m_CurveDragName);
+        if (!curve || m_CurveDragKeyIndex >= curve->Keys.size()) {
+            m_CurveDragHasError = true;
+            m_CurveDragError = "Curve key missing during drag.";
+            if (outError) *outError = m_CurveDragError;
+            return false;
+        }
+        const float dur = std::max(0.0f, cand->Duration);
+        const float fps = cand->FrameRate > 0.0f ? cand->FrameRate : 30.0f;
+        float t = newTime;
+        if (m_TimelineSnap && !forceFreeMove) {
+            t = std::round(t * fps) / fps;
+        }
+        if (t >= -1e-5f && t < 0.0f) t = 0.0f;
+        if (t <= dur + 1e-5f && t > dur) t = dur;
+        if (!std::isfinite(t) || t < 0.0f || t > dur || !std::isfinite(newValue)) {
+            m_CurveDragHasError = true;
+            m_CurveDragError = "Curve key time or value out of valid bounds.";
+            if (outError) *outError = m_CurveDragError;
+            return false;
+        }
+        if (HasTimeCollision(curve->Keys, t, m_CurveDragKeyIndex)) {
+            m_CurveDragHasError = true;
+            m_CurveDragError = "Curve key time collides with existing key.";
+            if (outError) *outError = m_CurveDragError;
+            return false;
+        }
+
+        Keyframe<float> updated = curve->Keys[m_CurveDragKeyIndex];
+        updated.TimeStamp = t;
+        updated.Value = newValue;
+        curve->Keys.erase(curve->Keys.begin() + static_cast<ptrdiff_t>(m_CurveDragKeyIndex));
+        auto it = std::upper_bound(curve->Keys.begin(), curve->Keys.end(), t, [](float tv, const auto& ex) { return tv < ex.TimeStamp; });
+        m_CurveDragKeyIndex = static_cast<size_t>(it - curve->Keys.begin());
+        curve->Keys.insert(it, updated);
+        m_SelectedCurveKeyIndex = static_cast<int>(m_CurveDragKeyIndex);
+        m_CurveDragHasError = false;
+        m_CurveDragError.clear();
+        m_CurveDragHadChange = true;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        return true;
+    }
+
+    bool AnimationStudioPanel::EndCurveKeyDrag(const std::string& label, std::string* outError) {
+        if (!m_CurveDragActive || !m_ClipDoc.IsInTransaction()) {
+            if (outError) *outError = "No active curve drag transaction.";
+            return false;
+        }
+        if (m_CurveDragHasError) {
+            const std::string err = m_CurveDragError;
+            CancelCurveKeyDrag();
+            if (outError) *outError = err;
+            m_StatusBanner = err;
+            m_StatusIsError = true;
+            return false;
+        }
+        std::string err;
+        const bool ok = m_ClipDoc.CommitTransaction(label, &err);
+        if (!ok) {
+            m_ClipDoc.CancelTransaction();
+            m_CurveDragActive = false;
+            if (outError) *outError = err;
+            m_StatusBanner = err;
+            m_StatusIsError = true;
+            if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            return false;
+        }
+        m_CurveDragActive = false;
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        m_StatusIsError = false;
+        return true;
+    }
+
+    void AnimationStudioPanel::CancelCurveKeyDrag() {
+        m_ClipDoc.CancelTransaction();
+        m_CurveDragActive = false;
+        m_CurveDragHasError = false;
+        m_CurveDragError.clear();
+        m_ClipPreviewRev = 0;
+        if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+    }
+
+    bool AnimationStudioPanel::ReloadClipDocument(bool discardDirty, std::string* outError) {
+        std::string err;
+        const LifecycleResult res = m_ClipDoc.Reload(&err);
+        if (res == LifecycleResult::Executed) {
+            m_SelectedKeys.clear();
+            m_SelectedCurveKeyIndex = -1;
+            m_ClipPreviewRev = 0;
+            if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            m_StatusBanner = "Reloaded Clip: " + m_ClipDoc.GetDefinition().Name;
+            m_StatusIsError = false;
+            return true;
+        }
+        if (res == LifecycleResult::PendingConfirmation) {
+            if (!discardDirty) {
+                err = "Unsaved changes present; confirm discard before reloading.";
+                if (outError) *outError = err;
+                m_StatusBanner = err;
+                m_StatusIsError = true;
+                return false;
+            }
+            const LifecycleResult discardRes = m_ClipDoc.ConfirmDiscardAndProceed(&err);
+            if (discardRes == LifecycleResult::Executed) {
+                m_SelectedKeys.clear();
+                m_SelectedCurveKeyIndex = -1;
+                m_ClipPreviewRev = 0;
+                if (m_Mode == AnimationStudioMode::Clip) UpdateClipPreviewPose(m_PreviewTimeSeconds);
+                m_StatusBanner = "Reloaded Clip: " + m_ClipDoc.GetDefinition().Name;
+                m_StatusIsError = false;
+                return true;
+            }
+            m_ClipDoc.CancelPendingAction();
+        }
+        if (outError) *outError = err.empty() ? "Failed reloading clip from disk." : err;
+        m_StatusBanner = outError ? *outError : err;
+        m_StatusIsError = true;
+        return false;
+    }
+
     void AnimationStudioPanel::RenderToolbar() {
         ImGui::BeginGroup();
 
@@ -1380,7 +3042,11 @@ namespace {
 
         ImGui::BeginDisabled(!canUndo);
         if (ImGui::Button(AXLE_ICON_UNDO "##AnimUndo")) {
-            if (m_Mode == AnimationStudioMode::Clip) m_ClipDoc.Undo();
+            if (m_Mode == AnimationStudioMode::Clip && m_ClipDoc.Undo()) {
+                RepairClipKeySelection();
+                m_ClipPreviewRev = 0;
+                UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            }
             else if (m_Mode == AnimationStudioMode::Controller) m_ControllerDoc.Undo();
             else if (m_Mode == AnimationStudioMode::Retarget) m_RetargetDoc.Undo();
         }
@@ -1389,7 +3055,11 @@ namespace {
 
         ImGui::BeginDisabled(!canRedo);
         if (ImGui::Button(AXLE_ICON_REDO "##AnimRedo")) {
-            if (m_Mode == AnimationStudioMode::Clip) m_ClipDoc.Redo();
+            if (m_Mode == AnimationStudioMode::Clip && m_ClipDoc.Redo()) {
+                RepairClipKeySelection();
+                m_ClipPreviewRev = 0;
+                UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            }
             else if (m_Mode == AnimationStudioMode::Controller) m_ControllerDoc.Redo();
             else if (m_Mode == AnimationStudioMode::Retarget) m_RetargetDoc.Redo();
         }
@@ -1543,25 +3213,71 @@ namespace {
                     if (m_DeferredRelease) m_DeferredRelease([owner = m_PreviewFramebuffer] {});
                     ImGui::Image(texID, viewSize, ImVec2(0, 1), ImVec2(1, 0));
                     drawn = true;
+                } else {
+                    ImGui::Dummy(viewSize);
                 }
-                if (drawn && ImGui::IsItemHovered()) {
-                    if (ImGui::IsMouseDragging(ImGuiMouseButton_Right)) {
-                        const ImVec2 delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Right);
-                        ImGui::ResetMouseDragDelta(ImGuiMouseButton_Right);
+
+                const ImVec2 imgMin = ImGui::GetItemRectMin();
+                const ImVec2 imgMax = ImGui::GetItemRectMax();
+                const ImVec2 imgSize(imgMax.x - imgMin.x, imgMax.y - imgMin.y);
+                const bool hovered = ImGui::IsItemHovered();
+                const ImGuiIO& io = ImGui::GetIO();
+                m_CameraNavigating = false;
+
+                if (hovered) {
+                    const bool altDrag = io.KeyAlt && ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+                    if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || altDrag) {
+                        const ImGuiMouseButton btn = altDrag ? ImGuiMouseButton_Left : ImGuiMouseButton_Right;
+                        const ImVec2 delta = ImGui::GetMouseDragDelta(btn);
+                        ImGui::ResetMouseDragDelta(btn);
                         m_CameraYaw += delta.x * 0.45f;
                         m_CameraPitch = std::clamp(m_CameraPitch + delta.y * 0.45f, -85.0f, 85.0f);
+                        m_CameraNavigating = true;
+                        m_ViewportClickDown = false;
                     }
                     if (ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
                         const ImVec2 delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Middle);
                         ImGui::ResetMouseDragDelta(ImGuiMouseButton_Middle);
                         m_CameraPanOffset.y += delta.y * 0.005f;
+                        m_CameraNavigating = true;
+                        m_ViewportClickDown = false;
                     }
-                    const float wheel = ImGui::GetIO().MouseWheel;
+                    const float wheel = io.MouseWheel;
                     if (std::abs(wheel) > 1e-3f) {
                         m_CameraZoom = std::clamp(m_CameraZoom * (1.0f - wheel * 0.1f), 0.2f, 5.0f);
                     }
-                } else if (!drawn) {
-                    ImGui::Dummy(viewSize);
+                }
+
+                if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt &&
+                    !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+                    m_ViewportClickDown = true;
+                    m_ViewportClickMoved = false;
+                    m_ViewportClickStartPos = io.MousePos;
+                }
+                if (m_ViewportClickDown && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    const float dx = io.MousePos.x - m_ViewportClickStartPos.x;
+                    const float dy = io.MousePos.y - m_ViewportClickStartPos.y;
+                    if (io.KeyAlt || (dx * dx + dy * dy) >= 16.0f) {
+                        m_ViewportClickMoved = true;
+                    }
+                }
+                if (m_ViewportClickDown && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                    if (!m_ViewportClickMoved && !io.KeyAlt && !m_CameraNavigating && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+                        const float nx = (io.MousePos.x - imgMin.x) / imgSize.x;
+                        const float ny = (io.MousePos.y - imgMin.y) / imgSize.y;
+                        PickAndSelectPreviewBoneAtNormalized(nx, ny);
+                    }
+                    m_ViewportClickDown = false;
+                    m_ViewportClickMoved = false;
+                }
+
+                if (hovered && !m_CameraNavigating && imgSize.x > 1.0f && imgSize.y > 1.0f) {
+                    const float nx = (io.MousePos.x - imgMin.x) / imgSize.x;
+                    const float ny = (io.MousePos.y - imgMin.y) / imgSize.y;
+                    const BonePickResult hoverPick = PickPreviewBoneAtNormalized(nx, ny);
+                    m_HoveredBoneName = hoverPick.Hit ? hoverPick.BoneName : std::string{};
+                } else {
+                    m_HoveredBoneName.clear();
                 }
             }
 
@@ -1576,21 +3292,577 @@ namespace {
         ImGui::Separator();
         if (!m_Skeleton) {
             ImGui::TextDisabled("Open a Skeleton or SkeletalMesh .axleasset to inspect joints.");
-        } else {
-            ImGui::Text("Skeleton: %s", m_SkeletonDef.Name.c_str());
-            ImGui::Text("Joints: %zu / %zu", m_Skeleton->GetBoneCount(), Skeleton::MaxSupportedJoints);
-            ImGui::TextDisabled("Signature: %s", m_RigSignature.c_str());
-            ImGui::Separator();
+            ImGui::EndChild();
+            return;
+        }
 
-            const auto& bones = m_Skeleton->GetBones();
-            for (size_t i = 0; i < bones.size(); ++i) {
-                const bool selected = (m_SelectedBoneName == bones[i].Name);
-                const std::string label = "[" + std::to_string(i) + "] " + bones[i].Name + " (parent=" + std::to_string(bones[i].ParentID) + ")";
-                if (ImGui::Selectable(label.c_str(), selected)) {
-                    m_SelectedBoneName = bones[i].Name;
+        const auto& bones = m_Skeleton->GetBones();
+        ImGui::Text("Skeleton: %s  |  Joints: %zu / %zu",
+                    m_SkeletonDef.Name.c_str(), bones.size(), Skeleton::MaxSupportedJoints);
+        ImGui::TextDisabled("Signature: %s", m_RigSignature.c_str());
+
+        ImGui::Checkbox("Show Bones##Rig", &m_ShowBones);
+        ImGui::SameLine();
+        ImGui::Checkbox("Influence AABBs##Rig", &m_ShowInfluenceAABBs);
+
+        EditorWidgets::SearchInput("##RigBoneSearch", m_RigSearchBuf, sizeof(m_RigSearchBuf), "Search joints...");
+
+        std::string searchLower = m_RigSearchBuf;
+        std::transform(searchLower.begin(), searchLower.end(), searchLower.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+        std::vector<std::vector<int>> children(bones.size());
+        std::vector<int> roots;
+        for (size_t i = 0; i < bones.size(); ++i) {
+            const int p = bones[i].ParentID;
+            if (p >= 0 && static_cast<size_t>(p) < bones.size()) {
+                children[p].push_back(static_cast<int>(i));
+            } else {
+                roots.push_back(static_cast<int>(i));
+            }
+        }
+
+        std::vector<uint8_t> subtreeMatches(bones.size(), 1);
+        if (!searchLower.empty()) {
+            std::fill(subtreeMatches.begin(), subtreeMatches.end(), 0);
+            for (int i = static_cast<int>(bones.size()) - 1; i >= 0; --i) {
+                std::string nameLower = bones[i].Name;
+                std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
+                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                bool match = (nameLower.find(searchLower) != std::string::npos);
+                if (!match) {
+                    for (int ch : children[i]) {
+                        if (subtreeMatches[ch]) { match = true; break; }
+                    }
+                }
+                subtreeMatches[i] = match ? 1 : 0;
+            }
+        }
+
+        const float treeH = std::clamp(height * 0.36f, 110.0f, 260.0f);
+        ImGui::BeginChild("##RigJointTree", ImVec2(0.0f, treeH), true);
+        auto drawNode = [&](auto&& self, int boneIdx) -> void {
+            if (boneIdx < 0 || static_cast<size_t>(boneIdx) >= bones.size() || !subtreeMatches[boneIdx]) return;
+            const auto& bone = bones[boneIdx];
+            const bool selected = (!m_SelectedBoneName.empty() && m_SelectedBoneName == bone.Name);
+            const bool hasVisibleChildren = std::any_of(children[boneIdx].begin(), children[boneIdx].end(),
+                [&](int c) { return subtreeMatches[c] != 0; });
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            if (!hasVisibleChildren) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            if (selected) flags |= ImGuiTreeNodeFlags_Selected;
+            if (!searchLower.empty()) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+
+            const std::string label = "[" + std::to_string(boneIdx) + "] " + bone.Name + "##BoneNode_" + std::to_string(boneIdx);
+            const bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
+            if (ImGui::IsItemClicked()) {
+                m_SelectedBoneName = bone.Name;
+            }
+            if (hasVisibleChildren && opened) {
+                for (int ch : children[boneIdx]) self(self, ch);
+                ImGui::TreePop();
+            }
+        };
+        for (int r : roots) drawNode(drawNode, r);
+        ImGui::EndChild();
+
+        // Selected Joint Inspection & Influence AABB
+        if (ImGui::CollapsingHeader("Selected Joint Details", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const int selIdx = m_SelectedBoneName.empty() ? 0 : m_Skeleton->FindBoneIndex(m_SelectedBoneName);
+            if (selIdx >= 0 && static_cast<size_t>(selIdx) < bones.size()) {
+                const auto& b = bones[selIdx];
+                ImGui::Text("Bone: %s  (index=%d, parent=%d, children=%zu)",
+                            b.Name.c_str(), selIdx, b.ParentID, b.Children.size());
+                BoneTransform bind;
+                b.GetBindTransform(bind);
+                ImGui::TextDisabled("Bind Pos: (%.3f, %.3f, %.3f) | Scale: (%.3f, %.3f, %.3f)",
+                                    bind.Translation.x, bind.Translation.y, bind.Translation.z,
+                                    bind.Scale.x, bind.Scale.y, bind.Scale.z);
+                const std::vector<glm::mat4> globals = GetCurrentPreviewGlobalMatrices();
+                if (static_cast<size_t>(selIdx) < globals.size()) {
+                    const glm::vec3 gPos(globals[selIdx][3]);
+                    ImGui::TextDisabled("Posed Model Pos: (%.3f, %.3f, %.3f)", gPos.x, gPos.y, gPos.z);
+                }
+                if (m_PreviewScene && m_PreviewActor && m_PreviewActor.HasComponent<SkeletalMeshComponent>()) {
+                    const auto& skm = m_PreviewActor.GetComponent<SkeletalMeshComponent>();
+                    if (skm.Mesh && static_cast<size_t>(selIdx) < skm.Mesh->GetJointBounds().size()) {
+                        const auto& jb = skm.Mesh->GetJointBounds()[selIdx];
+                        if (jb.Valid) {
+                            ImGui::TextDisabled("Influence AABB: [%.3f,%.3f,%.3f]..[%.3f,%.3f,%.3f]",
+                                                jb.Min.x, jb.Min.y, jb.Min.z, jb.Max.x, jb.Max.y, jb.Max.z);
+                        } else {
+                            ImGui::TextDisabled("Influence AABB: <no weighted vertices>");
+                        }
+                    }
                 }
             }
         }
+
+        // SkeletalMesh Slots
+        if (ImGui::CollapsingHeader("SkeletalMesh & Material Slots", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (m_PreviewMeshPath.empty()) {
+                ImGui::TextDisabled("No preview SkeletalMesh selected.");
+            } else {
+                ImGui::TextDisabled("Geometry: %s", m_PreviewMeshDef.GeometryRef.c_str());
+                ImGui::Text("Material Slots: %zu", m_PreviewMeshDef.MaterialSlots.size());
+                for (size_t s = 0; s < m_PreviewMeshDef.MaterialSlots.size(); ++s) {
+                    const auto& slot = m_PreviewMeshDef.MaterialSlots[s];
+                    ImGui::BulletText("[%zu] %s (id=%s) -> %s",
+                                      s, slot.Name.c_str(), slot.Id.c_str(),
+                                      slot.DefaultMaterialRef.empty() ? "<default>" : slot.DefaultMaterialRef.c_str());
+                }
+            }
+        }
+
+        // Socket Preview Tester
+        if (ImGui::CollapsingHeader("Socket Preview Attachment", ImGuiTreeNodeFlags_DefaultOpen)) {
+            bool changed = ImGui::Checkbox("Enable Socket Prop##RigSock", &m_TestSocketEnabled);
+            if (m_TestSocketBoneName.empty() && !bones.empty()) {
+                m_TestSocketBoneName = !m_SelectedBoneName.empty() ? m_SelectedBoneName : bones.front().Name;
+            }
+            if (ImGui::BeginCombo("Target Bone##RigSock", m_TestSocketBoneName.c_str())) {
+                for (const auto& b : bones) {
+                    const bool sel = (b.Name == m_TestSocketBoneName);
+                    if (ImGui::Selectable(b.Name.c_str(), sel)) {
+                        m_TestSocketBoneName = b.Name;
+                        changed = true;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            changed |= ImGui::DragFloat3("Local Pos##RigSock", glm::value_ptr(m_TestSocketOffset), 0.01f);
+            changed |= ImGui::DragFloat3("Local Rot (deg)##RigSock", glm::value_ptr(m_TestSocketRotEuler), 0.5f);
+            changed |= ImGui::DragFloat3("Local Scale##RigSock", glm::value_ptr(m_TestSocketScale), 0.005f, 0.01f, 2.0f);
+            if (changed) {
+                SyncPreviewSocketProp();
+            }
+        }
+
+        ImGui::EndChild();
+    }
+
+    void AnimationStudioPanel::RenderClipSelectedKeyInspector() {
+        ImGui::TextColored(EditorTheme::CatAnimation, "Selection & Keyframe Details");
+        ImGui::Separator();
+        if (m_SelectedKeys.empty()) {
+            ImGui::TextDisabled("Click a keyframe diamond, FloatCurve point, Event, or SyncMarker.");
+            return;
+        }
+        ImGui::Text("Selected Keys: %zu", m_SelectedKeys.size());
+        if (m_SelectedKeys.size() > 1) {
+            ImGui::TextDisabled("Multi-key selection active. Drag in Dope Sheet, Copy (Ctrl+C), or Delete.");
+            return;
+        }
+
+        const ClipKeyRef ref = m_SelectedKeys.front();
+        const auto& def = m_ClipDoc.GetDefinition();
+
+        if (ref.TrackKind == ClipTrackKind::Position || ref.TrackKind == ClipTrackKind::Scale) {
+            const auto* ch = FindConstChannel(def, ref.TrackName);
+            if (!ch) return;
+            const auto& vec = (ref.TrackKind == ClipTrackKind::Position) ? ch->Positions : ch->Scales;
+            if (ref.KeyIndex >= vec.size()) return;
+            ImGui::Text("%s (%s) @ %.3f s", ref.TrackName.c_str(),
+                        ref.TrackKind == ClipTrackKind::Position ? "Position" : "Scale",
+                        vec[ref.KeyIndex].TimeStamp);
+            glm::vec3 val = vec[ref.KeyIndex].Value;
+            if (ImGui::DragFloat3("Value##SelVec3", glm::value_ptr(val), 0.01f)) {
+                EditSelectedVec3Key(val);
+            }
+        } else if (ref.TrackKind == ClipTrackKind::Rotation) {
+            const auto* ch = FindConstChannel(def, ref.TrackName);
+            if (!ch || ref.KeyIndex >= ch->Rotations.size()) return;
+            ImGui::Text("%s (Rotation) @ %.3f s", ref.TrackName.c_str(), ch->Rotations[ref.KeyIndex].TimeStamp);
+            glm::vec3 eulerDeg = glm::degrees(glm::eulerAngles(ch->Rotations[ref.KeyIndex].Value));
+            if (ImGui::DragFloat3("Euler (deg)##SelRot", glm::value_ptr(eulerDeg), 0.5f)) {
+                EditSelectedQuatKey(glm::quat(glm::radians(eulerDeg)));
+            }
+        } else if (ref.TrackKind == ClipTrackKind::FloatCurve) {
+            const auto* c = FindConstCurve(def, ref.TrackName);
+            if (!c || ref.KeyIndex >= c->Keys.size()) return;
+            const auto& k = c->Keys[ref.KeyIndex];
+            ImGui::Text("Curve %s @ %.3f s", c->Name.c_str(), k.TimeStamp);
+            float t = k.TimeStamp;
+            float v = k.Value;
+            float inT = k.InTangent.x;
+            float outT = k.OutTangent.x;
+            bool edit = ImGui::DragFloat("Time##SelCurveT", &t, 0.01f, 0.0f, std::max(0.001f, def.Duration));
+            edit |= ImGui::DragFloat("Value##SelCurveV", &v, 0.01f);
+            if (c->Interpolation == AnimationInterpolation::CubicSpline) {
+                edit |= ImGui::DragFloat("InTangent##SelCurveIT", &inT, 0.05f);
+                edit |= ImGui::DragFloat("OutTangent##SelCurveOT", &outT, 0.05f);
+            }
+            if (edit) {
+                EditFloatCurveKey(c->Name, ref.KeyIndex, t, v, inT, outT);
+            }
+        } else if (ref.TrackKind == ClipTrackKind::Event) {
+            if (ref.KeyIndex >= def.Events.size()) return;
+            AnimationEventDefinition ev = def.Events[ref.KeyIndex];
+            char nameBuf[128]{};
+            std::snprintf(nameBuf, sizeof(nameBuf), "%s", ev.Name.c_str());
+            char strBuf[128]{};
+            std::snprintf(strBuf, sizeof(strBuf), "%s", ev.StringParam.c_str());
+            char jointBuf[128]{};
+            std::snprintf(jointBuf, sizeof(jointBuf), "%s", ev.JointRef.c_str());
+            bool changed = false;
+            if (ImGui::InputText("Event Name##SelEv", nameBuf, sizeof(nameBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                ev.Name = nameBuf;
+                changed = true;
+            }
+            changed |= ImGui::DragFloat("Time##SelEv", &ev.Time, 0.01f, 0.0f, std::max(0.001f, def.Duration));
+            if (ImGui::InputText("StringParam##SelEv", strBuf, sizeof(strBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                ev.StringParam = strBuf;
+                changed = true;
+            }
+            changed |= ImGui::DragFloat("FloatParam##SelEv", &ev.FloatParam, 0.05f);
+            changed |= ImGui::InputInt("IntParam##SelEv", &ev.IntParam);
+            if (ImGui::InputText("JointRef##SelEv", jointBuf, sizeof(jointBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                ev.JointRef = jointBuf;
+                changed = true;
+            }
+            if (changed) {
+                ev.Time = std::clamp(ev.Time, 0.0f, std::max(0.0f, def.Duration));
+                m_ClipDoc.UpdateEvent(ev);
+                m_ClipPreviewRev = 0;
+            }
+        } else if (ref.TrackKind == ClipTrackKind::SyncMarker) {
+            if (ref.KeyIndex >= def.SyncMarkers.size()) return;
+            SyncMarkerDefinition mk = def.SyncMarkers[ref.KeyIndex];
+            char nameBuf[128]{};
+            std::snprintf(nameBuf, sizeof(nameBuf), "%s", mk.Name.c_str());
+            bool changed = false;
+            if (ImGui::InputText("Marker Name##SelMk", nameBuf, sizeof(nameBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                mk.Name = nameBuf;
+                changed = true;
+            }
+            changed |= ImGui::DragFloat("Time##SelMk", &mk.Time, 0.01f, 0.0f, std::max(0.001f, def.Duration));
+            if (changed) {
+                mk.Time = std::clamp(mk.Time, 0.0f, std::max(0.0f, def.Duration));
+                m_ClipDoc.UpdateSyncMarker(mk);
+                m_ClipPreviewRev = 0;
+            }
+        }
+    }
+
+    void AnimationStudioPanel::RenderClipDopeSheet(float width, float height) {
+        ImGui::BeginChild("##AnimClipDopeSheet", ImVec2(width, height), true);
+        const AnimationClipDefinition* txCand = m_ClipDoc.IsInTransaction()
+            ? const_cast<AnimationEditorDocument&>(m_ClipDoc).GetTransactionCandidate()
+            : nullptr;
+        const AnimationClipDefinition& def = txCand ? *txCand : m_ClipDoc.GetDefinition();
+        const float duration = std::max(0.001f, def.Duration);
+        const float labelColW = 180.0f;
+        const float timelineVisW = std::max(120.0f, ImGui::GetContentRegionAvail().x - labelColW - 8.0f);
+        const float trackW = timelineVisW * std::max(0.25f, m_TimelineZoom);
+        const float rowH = 22.0f;
+        const float rulerH = 22.0f;
+
+        const auto rows = BuildDopeSheetRows(def);
+        const float contentH = rulerH + static_cast<float>(rows.size()) * rowH;
+
+        ImGui::BeginChild("##DopeSheetScroll", ImVec2(0.0f, 0.0f), false, ImGuiWindowFlags_HorizontalScrollbar);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 canvasSize(labelColW + trackW, std::max(contentH, ImGui::GetContentRegionAvail().y));
+
+        // Time ruler background
+        const ImVec2 rulerMin(origin.x + labelColW, origin.y);
+        const ImVec2 rulerMax(origin.x + labelColW + trackW, origin.y + rulerH);
+        dl->AddRectFilled(origin, ImVec2(origin.x + labelColW, origin.y + rulerH), IM_COL32(28, 31, 38, 255));
+        dl->AddText(ImVec2(origin.x + 6.0f, origin.y + 4.0f), IM_COL32(180, 190, 210, 255), "Track");
+        dl->AddRectFilled(rulerMin, rulerMax, IM_COL32(22, 24, 30, 255));
+        for (int tick = 0; tick <= 10; ++tick) {
+            const float f = static_cast<float>(tick) * 0.1f;
+            const float x = rulerMin.x + f * trackW;
+            dl->AddLine(ImVec2(x, rulerMin.y), ImVec2(x, origin.y + canvasSize.y), IM_COL32(42, 46, 56, 150));
+            char tbuf[32];
+            std::snprintf(tbuf, sizeof(tbuf), "%.2fs", f * duration);
+            dl->AddText(ImVec2(x + 2.0f, rulerMin.y + 3.0f), IM_COL32(160, 170, 185, 220), tbuf);
+        }
+
+        // Draw rows & keyframes
+        bool clickedAnyKey = false;
+        const ImGuiIO& io = ImGui::GetIO();
+        for (size_t r = 0; r < rows.size(); ++r) {
+            const float ry0 = origin.y + rulerH + static_cast<float>(r) * rowH;
+            const float ry1 = ry0 + rowH;
+            const float cy = 0.5f * (ry0 + ry1);
+            const bool isRevealed = (!m_RevealedBoneTrack.empty() && rows[r].TrackName == m_RevealedBoneTrack);
+            if (m_ScrollToSelectedTrack && isRevealed && rows[r].Kind == ClipTrackKind::Position) {
+                ImGui::SetCursorScreenPos(ImVec2(origin.x, ry0));
+                ImGui::SetScrollHereY(0.35f);
+                m_ScrollToSelectedTrack = false;
+            }
+
+            const ImU32 labelBg = isRevealed ? IM_COL32(55, 68, 45, 230) : ((r & 1) ? IM_COL32(26, 28, 34, 255) : IM_COL32(30, 33, 40, 255));
+            const ImU32 trackBg = isRevealed ? IM_COL32(38, 46, 36, 220) : ((r & 1) ? IM_COL32(20, 22, 27, 255) : IM_COL32(24, 26, 32, 255));
+            dl->AddRectFilled(ImVec2(origin.x, ry0), ImVec2(origin.x + labelColW, ry1), labelBg);
+            dl->AddRectFilled(ImVec2(rulerMin.x, ry0), ImVec2(rulerMax.x, ry1), trackBg);
+            dl->AddLine(ImVec2(origin.x, ry1), ImVec2(origin.x + labelColW + trackW, ry1), IM_COL32(38, 42, 50, 180));
+            dl->AddText(ImVec2(origin.x + 6.0f, ry0 + 4.0f),
+                        isRevealed ? IM_COL32(255, 225, 110, 255) : IM_COL32(205, 212, 224, 240),
+                        rows[r].Label.c_str());
+
+            auto drawKeyAt = [&](size_t keyIdx, float t, ImU32 baseCol) {
+                const float kx = rulerMin.x + std::clamp(t / duration, 0.0f, 1.0f) * trackW;
+                const ClipKeyRef ref{ rows[r].Kind, rows[r].TrackName, keyIdx };
+                const bool sel = std::find(m_SelectedKeys.begin(), m_SelectedKeys.end(), ref) != m_SelectedKeys.end();
+                const float half = sel ? 5.5f : 4.5f;
+                const ImU32 col = sel ? IM_COL32(255, 210, 60, 255) : baseCol;
+                dl->AddQuadFilled(ImVec2(kx, cy - half), ImVec2(kx + half, cy), ImVec2(kx, cy + half), ImVec2(kx - half, cy), col);
+                dl->AddQuad(ImVec2(kx, cy - half), ImVec2(kx + half, cy), ImVec2(kx, cy + half), ImVec2(kx - half, cy), IM_COL32(12, 14, 18, 255));
+
+                if (!m_ClipDragActive && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    const float dx = io.MousePos.x - kx;
+                    const float dy = io.MousePos.y - cy;
+                    if (dx * dx + dy * dy <= 49.0f) {
+                        clickedAnyKey = true;
+                        if (io.KeyShift && !m_SelectedKeys.empty()) {
+                            float tPrev = t;
+                            TryGetClipKeyTime(def, m_SelectedKeys.back(), tPrev);
+                            SelectKeyRange(rows[r].Kind, rows[r].TrackName, tPrev, t, io.KeyCtrl);
+                        } else {
+                            if (!sel) {
+                                SelectKey(ref, io.KeyCtrl);
+                            }
+                            m_DopeKeyDragging = true;
+                            m_DopeKeyDragStartMouseX = io.MousePos.x;
+                            m_DopeKeyDragLastDelta = 0.0f;
+                        }
+                    }
+                }
+            };
+
+            switch (rows[r].Kind) {
+                case ClipTrackKind::Event:
+                    for (size_t i = 0; i < def.Events.size(); ++i) drawKeyAt(i, def.Events[i].Time, IM_COL32(245, 165, 55, 255));
+                    break;
+                case ClipTrackKind::SyncMarker:
+                    for (size_t i = 0; i < def.SyncMarkers.size(); ++i) drawKeyAt(i, def.SyncMarkers[i].Time, IM_COL32(95, 225, 130, 255));
+                    break;
+                case ClipTrackKind::FloatCurve:
+                    if (const auto* c = FindConstCurve(def, rows[r].TrackName)) {
+                        for (size_t i = 0; i < c->Keys.size(); ++i) drawKeyAt(i, c->Keys[i].TimeStamp, IM_COL32(90, 200, 255, 255));
+                    }
+                    break;
+                case ClipTrackKind::Position:
+                    if (const auto* ch = FindConstChannel(def, rows[r].TrackName)) {
+                        for (size_t i = 0; i < ch->Positions.size(); ++i) drawKeyAt(i, ch->Positions[i].TimeStamp, IM_COL32(235, 105, 105, 255));
+                    }
+                    break;
+                case ClipTrackKind::Rotation:
+                    if (const auto* ch = FindConstChannel(def, rows[r].TrackName)) {
+                        for (size_t i = 0; i < ch->Rotations.size(); ++i) drawKeyAt(i, ch->Rotations[i].TimeStamp, IM_COL32(115, 215, 120, 255));
+                    }
+                    break;
+                case ClipTrackKind::Scale:
+                    if (const auto* ch = FindConstChannel(def, rows[r].TrackName)) {
+                        for (size_t i = 0; i < ch->Scales.size(); ++i) drawKeyAt(i, ch->Scales[i].TimeStamp, IM_COL32(110, 160, 250, 255));
+                    }
+                    break;
+            }
+        }
+
+        // Playhead line
+        const float playheadX = rulerMin.x + std::clamp(m_PreviewTimeSeconds / duration, 0.0f, 1.0f) * trackW;
+        dl->AddLine(ImVec2(playheadX, rulerMin.y), ImVec2(playheadX, origin.y + canvasSize.y), IM_COL32(235, 70, 70, 240), 1.8f);
+
+        // Interactive canvas capture for ruler scrub, box selection, key drag & double-click insert
+        ImGui::SetCursorScreenPos(origin);
+        ImGui::InvisibleButton("##DopeSheetInteractiveCanvas", canvasSize);
+        const bool canvasHovered = ImGui::IsItemHovered();
+
+        if (canvasHovered && io.MousePos.x >= rulerMin.x && io.MousePos.y <= rulerMax.y && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            const float scrubT = std::clamp(((io.MousePos.x - rulerMin.x) / std::max(1.0f, trackW)) * duration, 0.0f, duration);
+            m_Playing = false;
+            SetPreviewTimeSeconds(SnapTimeIfEnabled(scrubT));
+        }
+
+        if (m_DopeKeyDragging && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f)) {
+            if (!m_ClipDragActive) {
+                BeginKeyDrag();
+            }
+            if (m_ClipDragActive) {
+                const float rawDelta = ((io.MousePos.x - m_DopeKeyDragStartMouseX) / std::max(1.0f, trackW)) * duration;
+                if (std::abs(rawDelta - m_DopeKeyDragLastDelta) > 1e-6f) {
+                    UpdateKeyDrag(rawDelta, io.KeyShift);
+                    m_DopeKeyDragLastDelta = rawDelta;
+                }
+            }
+        }
+        if (m_DopeKeyDragging && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            if (m_ClipDragActive) {
+                EndKeyDrag("Move Keyframes");
+            }
+            m_DopeKeyDragging = false;
+        }
+
+        if (canvasHovered && !clickedAnyKey && !m_DopeKeyDragging && io.MousePos.x >= rulerMin.x && io.MousePos.y > rulerMax.y) {
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                m_DopeBoxSelecting = true;
+                m_DopeBoxAnchorScreen = io.MousePos;
+            }
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                const int rowIdx = static_cast<int>((io.MousePos.y - rulerMax.y) / rowH);
+                if (rowIdx >= 0 && rowIdx < static_cast<int>(rows.size())) {
+                    const float tClick = SnapTimeIfEnabled(std::clamp(((io.MousePos.x - rulerMin.x) / std::max(1.0f, trackW)) * duration, 0.0f, duration));
+                    const auto& row = rows[rowIdx];
+                    if (row.Kind == ClipTrackKind::FloatCurve) {
+                        const auto* c = FindConstCurve(def, row.TrackName);
+                        InsertFloatCurveKey(row.TrackName, tClick, c ? c->Evaluate(tClick) : 0.0f);
+                    } else if (row.Kind == ClipTrackKind::Event) {
+                        AnimationEventDefinition ev;
+                        ev.Id = GenerateAnimationId();
+                        ev.Name = m_NewEventNameBuf[0] ? m_NewEventNameBuf : "Event";
+                        ev.Time = tClick;
+                        InsertEvent(ev);
+                    } else if (row.Kind == ClipTrackKind::SyncMarker) {
+                        SyncMarkerDefinition mk;
+                        mk.Id = GenerateAnimationId();
+                        mk.Name = m_NewMarkerNameBuf[0] ? m_NewMarkerNameBuf : "Sync";
+                        mk.Time = tClick;
+                        InsertSyncMarker(mk);
+                    } else if (row.Kind == ClipTrackKind::Position) {
+                        InsertPositionKey(row.TrackName, tClick, glm::vec3(0.0f));
+                    } else if (row.Kind == ClipTrackKind::Rotation) {
+                        InsertRotationKey(row.TrackName, tClick, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                    } else if (row.Kind == ClipTrackKind::Scale) {
+                        InsertScaleKey(row.TrackName, tClick, glm::vec3(1.0f));
+                    }
+                }
+            }
+        }
+
+        if (m_DopeBoxSelecting) {
+            const ImVec2 bMin(std::min(m_DopeBoxAnchorScreen.x, io.MousePos.x), std::min(m_DopeBoxAnchorScreen.y, io.MousePos.y));
+            const ImVec2 bMax(std::max(m_DopeBoxAnchorScreen.x, io.MousePos.x), std::max(m_DopeBoxAnchorScreen.y, io.MousePos.y));
+            dl->AddRectFilled(bMin, bMax, IM_COL32(80, 175, 255, 45));
+            dl->AddRect(bMin, bMax, IM_COL32(80, 175, 255, 200));
+            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                const float t0 = std::clamp(((bMin.x - rulerMin.x) / std::max(1.0f, trackW)) * duration, 0.0f, duration);
+                const float t1 = std::clamp(((bMax.x - rulerMin.x) / std::max(1.0f, trackW)) * duration, 0.0f, duration);
+                const int r0 = static_cast<int>(std::floor((bMin.y - rulerMax.y) / rowH));
+                const int r1 = static_cast<int>(std::floor((bMax.y - rulerMax.y) / rowH));
+                SelectKeysInBox(t0, t1, r0, r1, io.KeyCtrl);
+                m_DopeBoxSelecting = false;
+            }
+        }
+
+        ImGui::EndChild();
+        ImGui::EndChild();
+    }
+
+    void AnimationStudioPanel::RenderClipFloatCurveEditor(float height) {
+        ImGui::BeginChild("##AnimClipFloatCurves", ImVec2(0.0f, height), true);
+        AnimationClipDefinition* txCand = m_ClipDoc.IsInTransaction() ? m_ClipDoc.GetTransactionCandidate() : nullptr;
+        AnimationClipDefinition& activeDef = txCand ? *txCand : const_cast<AnimationClipDefinition&>(m_ClipDoc.GetDefinition());
+
+        ImGui::TextColored(EditorTheme::CatAnimation, "Float Curves");
+        ImGui::SameLine();
+        if (m_ActiveCurveName.empty() && !activeDef.Curves.empty()) {
+            m_ActiveCurveName = activeDef.Curves.front().Name;
+        }
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::BeginCombo("##ActiveCurveSelect", m_ActiveCurveName.empty() ? "<None>" : m_ActiveCurveName.c_str())) {
+            for (const auto& c : activeDef.Curves) {
+                const bool sel = (c.Name == m_ActiveCurveName);
+                if (ImGui::Selectable(c.Name.c_str(), sel)) {
+                    m_ActiveCurveName = c.Name;
+                    m_SelectedCurveKeyIndex = -1;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(110.0f);
+        ImGui::InputText("##NewCurveName", m_NewCurveNameBuf, sizeof(m_NewCurveNameBuf));
+        ImGui::SameLine();
+        if (ImGui::SmallButton("+ Curve")) {
+            AddFloatCurve(m_NewCurveNameBuf[0] ? m_NewCurveNameBuf : "CustomCurve", AnimationInterpolation::Linear);
+        }
+
+        AnimationFloatCurve* liveCurve = m_ActiveCurveName.empty() ? nullptr : FindMutableCurve(activeDef, m_ActiveCurveName);
+        if (!liveCurve) {
+            ImGui::TextDisabled("Create or select a Float Curve to edit keys and tangents.");
+            ImGui::EndChild();
+            return;
+        }
+
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::BeginCombo("##CurveInterp", InterpolationLabel(liveCurve->Interpolation))) {
+            for (auto m : { AnimationInterpolation::Step, AnimationInterpolation::Linear, AnimationInterpolation::CubicSpline, AnimationInterpolation::StepNext }) {
+                if (ImGui::Selectable(InterpolationLabel(m), liveCurve->Interpolation == m)) {
+                    SetFloatCurveInterpolation(liveCurve->Name, m);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("Val@%.2fs = %.3f", m_PreviewTimeSeconds, liveCurve->Evaluate(m_PreviewTimeSeconds));
+
+        AnimationFloatCurve scratchCurve = *liveCurve;
+        AnimationFloatCurve& curveToDraw = m_CurveDragActive ? *liveCurve : scratchCurve;
+        const float canvasH = std::max(70.0f, ImGui::GetContentRegionAvail().y - 8.0f);
+        const int prevSelectedCurveKey = m_SelectedCurveKeyIndex;
+        const AnimationCurveEditResult res = CurveEditorWidget::DrawAnimationFloatCurve(
+            liveCurve->Name.c_str(),
+            curveToDraw,
+            activeDef.Duration,
+            m_PreviewTimeSeconds,
+            canvasH,
+            m_TimelineSnap,
+            activeDef.FrameRate,
+            &m_SelectedCurveKeyIndex);
+
+        if (!res.Diagnostic.empty()) {
+            m_StatusBanner = res.Diagnostic;
+            m_StatusIsError = true;
+        }
+        if ((res.SelectedKeyIndex != prevSelectedCurveKey || res.DragStarted || res.Dragging || res.DragFinished) &&
+            res.SelectedKeyIndex >= 0 && res.SelectedKeyIndex < static_cast<int>(curveToDraw.Keys.size())) {
+            SelectKey({ ClipTrackKind::FloatCurve, liveCurve->Name, static_cast<size_t>(res.SelectedKeyIndex) }, false);
+        }
+        if (res.DragStarted && !m_ClipDoc.IsInTransaction()) {
+            AnimationFloatCurve draggedState = curveToDraw;
+            if (m_ClipDoc.BeginTransaction()) {
+                m_CurveDragActive = true;
+                m_CurveDragName = liveCurve->Name;
+                if (auto* cand = m_ClipDoc.GetTransactionCandidate()) {
+                    if (auto* txC = FindMutableCurve(*cand, m_CurveDragName)) {
+                        *txC = draggedState;
+                    }
+                }
+                UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            }
+        } else if (res.Dragging && m_CurveDragActive && m_ClipDoc.IsInTransaction()) {
+            if (auto* cand = m_ClipDoc.GetTransactionCandidate()) {
+                if (auto* txC = FindMutableCurve(*cand, m_CurveDragName)) {
+                    *txC = curveToDraw;
+                }
+            }
+            UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        }
+        if (res.DragFinished) {
+            if (m_CurveDragActive && m_ClipDoc.IsInTransaction()) {
+                if (auto* cand = m_ClipDoc.GetTransactionCandidate()) {
+                    if (auto* txC = FindMutableCurve(*cand, m_CurveDragName)) {
+                        *txC = curveToDraw;
+                    }
+                }
+                EndCurveKeyDrag("Edit Float Curve Key");
+            } else if (!m_ClipDoc.IsInTransaction()) {
+                m_ClipDoc.Modify("Insert Float Curve Key", [&](AnimationClipDefinition& d) {
+                    if (auto* c = FindMutableCurve(d, liveCurve->Name)) {
+                        *c = curveToDraw;
+                        return true;
+                    }
+                    return false;
+                });
+                m_ClipPreviewRev = 0;
+                UpdateClipPreviewPose(m_PreviewTimeSeconds);
+            }
+        }
+
         ImGui::EndChild();
     }
 
@@ -1598,17 +3870,74 @@ namespace {
         ImGui::BeginChild("##AnimClipInspector", ImVec2(0.0f, height), true);
         const auto& def = m_ClipDoc.GetDefinition();
         ImGui::TextColored(EditorTheme::CatAnimation, "Clip Inspector");
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 62.0f);
+        if (ImGui::SmallButton("Reload")) {
+            ReloadClipDocument(false);
+        }
         ImGui::Separator();
-        ImGui::Text("Name: %s", def.Name.c_str());
-        ImGui::Text("Duration: %.3f s  |  FPS: %.1f", def.Duration, def.FrameRate);
-        ImGui::Text("Channels: %zu  |  Float Curves: %zu", def.Channels.size(), def.Curves.size());
-        ImGui::Text("Events: %zu  |  SyncMarkers: %zu", def.Events.size(), def.SyncMarkers.size());
-        if (ImGui::CollapsingHeader("Float Curves", ImGuiTreeNodeFlags_DefaultOpen)) {
-            for (const auto& curve : def.Curves) {
-                const float val = curve.Evaluate(m_PreviewTimeSeconds);
-                ImGui::BulletText("%s = %.3f (%zu keys)", curve.Name.c_str(), val, curve.Keys.size());
+
+        float dur = def.Duration;
+        float fps = def.FrameRate;
+        ImGui::SetNextItemWidth(90.0f);
+        if (ImGui::DragFloat("Duration (s)", &dur, 0.05f, 0.01f, 3600.0f, "%.3f")) {
+            m_ClipDoc.Modify("Set Clip Duration", [&](AnimationClipDefinition& d) {
+                if (!std::isfinite(dur) || dur <= 0.0f) return false;
+                d.Duration = dur;
+                return true;
+            });
+            m_ClipPreviewRev = 0;
+            UpdateClipPreviewPose(m_PreviewTimeSeconds);
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(70.0f);
+        if (ImGui::DragFloat("FPS", &fps, 1.0f, 1.0f, 240.0f, "%.1f")) {
+            m_ClipDoc.Modify("Set Clip FPS", [&](AnimationClipDefinition& d) {
+                if (!std::isfinite(fps) || fps <= 0.0f) return false;
+                d.FrameRate = fps;
+                return true;
+            });
+        }
+        ImGui::Text("Channels: %zu  |  Float Curves: %zu  |  Events: %zu  |  Markers: %zu",
+                    def.Channels.size(), def.Curves.size(), def.Events.size(), def.SyncMarkers.size());
+
+        // Add Bone Track or Key at Playhead
+        if (m_Skeleton && ImGui::BeginCombo("+ Add Bone Key @ Playhead",
+                                            m_SelectedBoneName.empty() ? "<Choose Bone>" : m_SelectedBoneName.c_str())) {
+            for (const auto& b : m_Skeleton->GetBones()) {
+                if (ImGui::Selectable(b.Name.c_str(), b.Name == m_SelectedBoneName)) {
+                    m_SelectedBoneName = b.Name;
+                    m_RevealedBoneTrack = b.Name;
+                    BoneTransform bind;
+                    b.GetBindTransform(bind);
+                    InsertPositionKey(b.Name, SnapTimeIfEnabled(m_PreviewTimeSeconds), bind.Translation);
+                }
+            }
+            ImGui::EndCombo();
+        }
+
+        // Track Interpolation Settings
+        if (!m_SelectedBoneName.empty()) {
+            if (const auto* ch = FindConstChannel(def, m_SelectedBoneName)) {
+                ImGui::TextDisabled("Active Bone Track: %s", ch->BoneName.c_str());
+                auto drawInterp = [&](const char* lbl, ClipTrackKind tk, AnimationInterpolation cur) {
+                    ImGui::SetNextItemWidth(95.0f);
+                    if (ImGui::BeginCombo(lbl, InterpolationLabel(cur))) {
+                        for (auto m : { AnimationInterpolation::Step, AnimationInterpolation::Linear, AnimationInterpolation::CubicSpline, AnimationInterpolation::StepNext }) {
+                            if (ImGui::Selectable(InterpolationLabel(m), cur == m)) {
+                                SetTrackInterpolation(ch->BoneName, tk, m);
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                };
+                drawInterp("Pos Interp##Trk", ClipTrackKind::Position, ch->PositionsInterpolation);
+                drawInterp("Rot Interp##Trk", ClipTrackKind::Rotation, ch->RotationsInterpolation);
+                drawInterp("Scale Interp##Trk", ClipTrackKind::Scale, ch->ScalesInterpolation);
             }
         }
+
+        ImGui::Separator();
+        RenderClipSelectedKeyInspector();
         ImGui::EndChild();
     }
 
@@ -1655,13 +3984,30 @@ namespace {
             } else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
                 SaveActiveDocument();
             } else if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z)) {
-                if (m_Mode == AnimationStudioMode::Clip) m_ClipDoc.Undo();
+                if (m_Mode == AnimationStudioMode::Clip && m_ClipDoc.Undo()) {
+                    RepairClipKeySelection();
+                    m_ClipPreviewRev = 0;
+                    UpdateClipPreviewPose(m_PreviewTimeSeconds);
+                }
                 else if (m_Mode == AnimationStudioMode::Controller) m_ControllerDoc.Undo();
                 else if (m_Mode == AnimationStudioMode::Retarget) m_RetargetDoc.Undo();
             } else if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Y) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z)))) {
-                if (m_Mode == AnimationStudioMode::Clip) m_ClipDoc.Redo();
+                if (m_Mode == AnimationStudioMode::Clip && m_ClipDoc.Redo()) {
+                    RepairClipKeySelection();
+                    m_ClipPreviewRev = 0;
+                    UpdateClipPreviewPose(m_PreviewTimeSeconds);
+                }
                 else if (m_Mode == AnimationStudioMode::Controller) m_ControllerDoc.Redo();
                 else if (m_Mode == AnimationStudioMode::Retarget) m_RetargetDoc.Redo();
+            } else if (m_Mode == AnimationStudioMode::Clip) {
+                if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C)) {
+                    CopySelectedKeys();
+                } else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V) && m_Clipboard.HasData()) {
+                    const std::string target = !m_SelectedBoneName.empty() ? m_SelectedBoneName : m_ActiveCurveName;
+                    PasteKeys(m_Clipboard.Kind, target, SnapTimeIfEnabled(m_PreviewTimeSeconds));
+                } else if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !m_SelectedKeys.empty()) {
+                    DeleteSelectedKeys();
+                }
             }
         }
 
@@ -1672,14 +4018,84 @@ namespace {
         const float availH = std::max(120.0f, ImGui::GetContentRegionAvail().y);
         const float previewW = std::clamp(availW * 0.56f, 260.0f, std::max(260.0f, availW - 220.0f));
 
-        RenderSharedPreviewPane(previewW, availH);
-        ImGui::SameLine();
+        if (m_Mode == AnimationStudioMode::Clip && availH >= 320.0f) {
+            const float bottomH = std::clamp(availH * 0.42f, 170.0f, 340.0f);
+            const float topH = std::max(110.0f, availH - bottomH - 6.0f);
 
-        switch (m_Mode) {
-            case AnimationStudioMode::Rig:        RenderRigMode(availH); break;
-            case AnimationStudioMode::Clip:       RenderClipMode(availH); break;
-            case AnimationStudioMode::Controller: RenderControllerMode(availH); break;
-            case AnimationStudioMode::Retarget:   RenderRetargetMode(availH); break;
+            RenderSharedPreviewPane(previewW, topH);
+            ImGui::SameLine();
+            RenderClipMode(topH);
+
+            ImGui::BeginChild("##AnimClipTimelineContainer", ImVec2(0.0f, bottomH), true);
+            {
+                const int sub = static_cast<int>(m_ClipSubView);
+                if (ImGui::SmallButton(sub == 0 ? "[Split]" : "Split")) m_ClipSubView = ClipEditorSubView::Split;
+                ImGui::SameLine();
+                if (ImGui::SmallButton(sub == 1 ? "[Dope Sheet]" : "Dope Sheet")) m_ClipSubView = ClipEditorSubView::DopeSheet;
+                ImGui::SameLine();
+                if (ImGui::SmallButton(sub == 2 ? "[Float Curves]" : "Float Curves")) m_ClipSubView = ClipEditorSubView::FloatCurves;
+                ImGui::SameLine();
+                ImGui::Checkbox("Snap##DopeSnap", &m_TimelineSnap);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(80.0f);
+                ImGui::SliderFloat("Zoom##DopeZoom", &m_TimelineZoom, 0.5f, 6.0f, "%.1fx");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ Event##Bar")) {
+                    AnimationEventDefinition ev;
+                    ev.Id = GenerateAnimationId();
+                    ev.Name = m_NewEventNameBuf[0] ? m_NewEventNameBuf : "Event";
+                    ev.Time = SnapTimeIfEnabled(m_PreviewTimeSeconds);
+                    InsertEvent(ev);
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ SyncMarker##Bar")) {
+                    SyncMarkerDefinition mk;
+                    mk.Id = GenerateAnimationId();
+                    mk.Name = m_NewMarkerNameBuf[0] ? m_NewMarkerNameBuf : "Sync";
+                    mk.Time = SnapTimeIfEnabled(m_PreviewTimeSeconds);
+                    InsertSyncMarker(mk);
+                }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(m_SelectedKeys.empty());
+                if (ImGui::SmallButton("Copy")) CopySelectedKeys();
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!m_Clipboard.HasData());
+                if (ImGui::SmallButton("Paste")) {
+                    const std::string target = (m_Clipboard.Kind == ClipTrackKind::FloatCurve)
+                        ? m_ActiveCurveName
+                        : (!m_SelectedKeys.empty() ? m_SelectedKeys.front().TrackName : m_SelectedBoneName);
+                    PasteKeys(m_Clipboard.Kind, target, SnapTimeIfEnabled(m_PreviewTimeSeconds));
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(m_SelectedKeys.empty());
+                if (ImGui::SmallButton("Delete")) DeleteSelectedKeys();
+                ImGui::EndDisabled();
+
+                const float areaH = std::max(80.0f, ImGui::GetContentRegionAvail().y);
+                const float areaW = ImGui::GetContentRegionAvail().x;
+                if (m_ClipSubView == ClipEditorSubView::Split && areaW >= 420.0f) {
+                    RenderClipDopeSheet(areaW * 0.57f, areaH);
+                    ImGui::SameLine();
+                    RenderClipFloatCurveEditor(areaH);
+                } else if (m_ClipSubView == ClipEditorSubView::FloatCurves) {
+                    RenderClipFloatCurveEditor(areaH);
+                } else {
+                    RenderClipDopeSheet(0.0f, areaH);
+                }
+            }
+            ImGui::EndChild();
+        } else {
+            RenderSharedPreviewPane(previewW, availH);
+            ImGui::SameLine();
+
+            switch (m_Mode) {
+                case AnimationStudioMode::Rig:        RenderRigMode(availH); break;
+                case AnimationStudioMode::Clip:       RenderClipMode(availH); break;
+                case AnimationStudioMode::Controller: RenderControllerMode(availH); break;
+                case AnimationStudioMode::Retarget:   RenderRetargetMode(availH); break;
+            }
         }
     }
 

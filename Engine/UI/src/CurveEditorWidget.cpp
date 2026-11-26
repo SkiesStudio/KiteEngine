@@ -13,6 +13,14 @@ namespace Axle {
             int ActiveHandle = -1;
         };
 
+        struct AnimFloatCurveWidgetState {
+            int SelectedKey = -1;
+            int ActiveKey = -1;
+            int ActiveTangent = 0; // 0 = keyframe diamond, -1 = inTangent, +1 = outTangent
+            bool Dragging = false;
+            bool HadMotion = false;
+        };
+
         struct GradientWidgetState {
             int SelectedColorKey = -1;
             int SelectedAlphaKey = -1;
@@ -20,6 +28,7 @@ namespace Axle {
         };
 
         static std::unordered_map<ImGuiID, CurveWidgetState> s_CurveStates;
+        static std::unordered_map<ImGuiID, AnimFloatCurveWidgetState> s_AnimCurveStates;
         static std::unordered_map<ImGuiID, GradientWidgetState> s_GradientStates;
     }
 
@@ -229,6 +238,287 @@ namespace Axle {
 
         ImGui::PopID();
         return modified;
+    }
+
+    AnimationCurveEditResult CurveEditorWidget::DrawAnimationFloatCurve(
+        const char* label,
+        AnimationFloatCurve& curve,
+        float duration,
+        float currentTime,
+        float height,
+        bool snapToFrames,
+        float frameRate,
+        int* inOutSelectedKey) {
+        AnimationCurveEditResult result;
+        const float safeDur = std::max(0.001f, duration);
+        const float safeFps = std::max(1.0f, frameRate);
+        constexpr float kCollisionEps = 1e-4f;
+
+        ImGui::PushID(label);
+        const ImGuiID widgetId = ImGui::GetID("##AnimFloatCurveCanvas");
+        AnimFloatCurveWidgetState& state = s_AnimCurveStates[widgetId];
+        if (inOutSelectedKey) {
+            state.SelectedKey = *inOutSelectedKey;
+        }
+        if (state.SelectedKey >= static_cast<int>(curve.Keys.size())) {
+            state.SelectedKey = curve.Keys.empty() ? -1 : static_cast<int>(curve.Keys.size()) - 1;
+        }
+        if (state.ActiveKey >= static_cast<int>(curve.Keys.size())) {
+            state.ActiveKey = -1;
+            state.Dragging = false;
+            state.HadMotion = false;
+        }
+
+        // Compute Y value bounds across keys with comfortable vertical padding
+        float minVal = 0.0f;
+        float maxVal = 1.0f;
+        if (!curve.Keys.empty()) {
+            minVal = maxVal = curve.Keys.front().Value;
+            for (const auto& k : curve.Keys) {
+                minVal = std::min(minVal, k.Value);
+                maxVal = std::max(maxVal, k.Value);
+            }
+            const float span = maxVal - minVal;
+            if (span < 1e-3f) {
+                minVal -= 0.5f;
+                maxVal += 0.5f;
+            } else {
+                const float pad = span * 0.15f;
+                minVal -= pad;
+                maxVal += pad;
+            }
+        } else {
+            minVal = -0.1f;
+            maxVal = 1.1f;
+        }
+
+        const float width = std::max(80.0f, ImGui::GetContentRegionAvail().x);
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const ImVec2 canvasSize(width, std::max(60.0f, height));
+        const ImVec2 p1(p0.x + canvasSize.x, p0.y + canvasSize.y);
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+        drawList->AddRectFilled(p0, p1, IM_COL32(18, 20, 26, 255), 4.0f);
+        drawList->AddRect(p0, p1, IM_COL32(55, 62, 74, 255), 4.0f);
+
+        auto TimeValueToScreen = [&](float t, float v) -> ImVec2 {
+            const float nx = std::clamp(t / safeDur, 0.0f, 1.0f);
+            const float ny = std::clamp((v - minVal) / std::max(1e-5f, maxVal - minVal), 0.0f, 1.0f);
+            return ImVec2(p0.x + nx * canvasSize.x, p1.y - ny * canvasSize.y);
+        };
+        auto ScreenToTime = [&](float sx) -> float {
+            return std::clamp(((sx - p0.x) / std::max(1.0f, canvasSize.x)) * safeDur, 0.0f, safeDur);
+        };
+        auto ScreenToValue = [&](float sy) -> float {
+            const float ny = (p1.y - sy) / std::max(1.0f, canvasSize.y);
+            return minVal + ny * (maxVal - minVal);
+        };
+
+        // Gridlines (4x4)
+        for (int g = 1; g <= 3; ++g) {
+            const float f = static_cast<float>(g) * 0.25f;
+            const float gx = p0.x + f * canvasSize.x;
+            const float gy = p1.y - f * canvasSize.y;
+            drawList->AddLine(ImVec2(gx, p0.y), ImVec2(gx, p1.y), IM_COL32(36, 40, 48, 180));
+            drawList->AddLine(ImVec2(p0.x, gy), ImVec2(p1.x, gy), IM_COL32(36, 40, 48, 180));
+        }
+
+        // Zero value baseline when inside range
+        if (minVal <= 0.0f && maxVal >= 0.0f) {
+            const float zeroY = TimeValueToScreen(0.0f, 0.0f).y;
+            drawList->AddLine(ImVec2(p0.x, zeroY), ImVec2(p1.x, zeroY), IM_COL32(75, 82, 96, 180), 1.0f);
+        }
+
+        // Evaluated polyline
+        constexpr int kCurveSamples = 96;
+        ImVec2 poly[kCurveSamples + 1];
+        for (int i = 0; i <= kCurveSamples; ++i) {
+            const float t = (static_cast<float>(i) / static_cast<float>(kCurveSamples)) * safeDur;
+            poly[i] = TimeValueToScreen(t, curve.Evaluate(t));
+        }
+        drawList->AddPolyline(poly, kCurveSamples + 1, IM_COL32(70, 200, 255, 255), ImDrawFlags_None, 2.0f);
+
+        // Axis bounds overlay
+        char rangeBuf[64];
+        std::snprintf(rangeBuf, sizeof(rangeBuf), "%.2f", maxVal);
+        drawList->AddText(ImVec2(p0.x + 4.0f, p0.y + 2.0f), IM_COL32(150, 160, 175, 200), rangeBuf);
+        std::snprintf(rangeBuf, sizeof(rangeBuf), "%.2f", minVal);
+        drawList->AddText(ImVec2(p0.x + 4.0f, p1.y - 16.0f), IM_COL32(150, 160, 175, 200), rangeBuf);
+
+        // Playhead
+        const float playheadX = TimeValueToScreen(currentTime, 0.0f).x;
+        drawList->AddLine(ImVec2(playheadX, p0.y), ImVec2(playheadX, p1.y), IM_COL32(235, 75, 75, 220), 1.5f);
+
+        ImGui::InvisibleButton("##AnimFloatCurveCanvas", canvasSize);
+        const bool isHovered = ImGui::IsItemHovered();
+        const ImVec2 mousePos = ImGui::GetIO().MousePos;
+
+        // Tangent handle geometry for selected CubicSpline key
+        const float handleDt = std::max(0.05f, safeDur * 0.12f);
+        auto GetTangentHandlePos = [&](int keyIdx, int dir) -> ImVec2 {
+            const auto& k = curve.Keys[keyIdx];
+            const float slope = (dir < 0) ? k.InTangent.x : k.OutTangent.x;
+            const float ht = (dir < 0) ? std::max(0.0f, k.TimeStamp - handleDt) : std::min(safeDur, k.TimeStamp + handleDt);
+            const float dtUsed = std::abs(ht - k.TimeStamp);
+            const float hv = k.Value + ((dir < 0) ? (-slope * dtUsed) : (slope * dtUsed));
+            return TimeValueToScreen(ht, hv);
+        };
+
+        // Mouse down: hit-test selected key tangent handles first, then keyframe diamonds
+        if (isHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            state.ActiveKey = -1;
+            state.ActiveTangent = 0;
+            state.Dragging = false;
+            state.HadMotion = false;
+
+            if (curve.Interpolation == AnimationInterpolation::CubicSpline &&
+                state.SelectedKey >= 0 && state.SelectedKey < static_cast<int>(curve.Keys.size())) {
+                for (int dir : {-1, 1}) {
+                    const ImVec2 hp = GetTangentHandlePos(state.SelectedKey, dir);
+                    const float dx = hp.x - mousePos.x;
+                    const float dy = hp.y - mousePos.y;
+                    if (dx * dx + dy * dy <= 64.0f) {
+                        state.ActiveKey = state.SelectedKey;
+                        state.ActiveTangent = dir;
+                        break;
+                    }
+                }
+            }
+
+            if (state.ActiveKey == -1) {
+                float bestDistSq = 100.0f;
+                for (size_t i = 0; i < curve.Keys.size(); ++i) {
+                    const ImVec2 kp = TimeValueToScreen(curve.Keys[i].TimeStamp, curve.Keys[i].Value);
+                    const float dx = kp.x - mousePos.x;
+                    const float dy = kp.y - mousePos.y;
+                    const float d2 = dx * dx + dy * dy;
+                    if (d2 <= bestDistSq) {
+                        bestDistSq = d2;
+                        state.ActiveKey = static_cast<int>(i);
+                        state.SelectedKey = static_cast<int>(i);
+                        state.ActiveTangent = 0;
+                    }
+                }
+            }
+        }
+
+        // Mouse drag on selected key or tangent handle
+        if (state.ActiveKey >= 0 && state.ActiveKey < static_cast<int>(curve.Keys.size()) &&
+            ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.5f)) {
+            if (!state.Dragging) {
+                state.Dragging = true;
+                result.DragStarted = true;
+            }
+            auto& key = curve.Keys[state.ActiveKey];
+            if (state.ActiveTangent == 0) {
+                float newT = ScreenToTime(mousePos.x);
+                if (snapToFrames) {
+                    newT = std::round(newT * safeFps) / safeFps;
+                }
+                const float minT = (state.ActiveKey > 0) ? (curve.Keys[state.ActiveKey - 1].TimeStamp + kCollisionEps) : 0.0f;
+                const float maxT = (state.ActiveKey + 1 < static_cast<int>(curve.Keys.size()))
+                    ? (curve.Keys[state.ActiveKey + 1].TimeStamp - kCollisionEps)
+                    : safeDur;
+                newT = (minT <= maxT) ? std::clamp(newT, minT, maxT) : key.TimeStamp;
+                const float newV = ScreenToValue(mousePos.y);
+                if (std::isfinite(newT) && std::isfinite(newV)) {
+                    key.TimeStamp = newT;
+                    key.Value = newV;
+                    state.HadMotion = true;
+                    result.Dragging = true;
+                    result.Modified = true;
+                }
+            } else {
+                const float dtMouse = (state.ActiveTangent < 0)
+                    ? std::max(1e-3f, key.TimeStamp - ScreenToTime(mousePos.x))
+                    : std::max(1e-3f, ScreenToTime(mousePos.x) - key.TimeStamp);
+                const float vMouse = ScreenToValue(mousePos.y);
+                const float slope = (state.ActiveTangent < 0)
+                    ? (key.Value - vMouse) / dtMouse
+                    : (vMouse - key.Value) / dtMouse;
+                if (std::isfinite(slope)) {
+                    if (state.ActiveTangent < 0) key.InTangent.x = std::clamp(slope, -1000.0f, 1000.0f);
+                    else key.OutTangent.x = std::clamp(slope, -1000.0f, 1000.0f);
+                    state.HadMotion = true;
+                    result.Dragging = true;
+                    result.Modified = true;
+                }
+            }
+        }
+
+        // Mouse release closes continuous drag transaction
+        if (state.ActiveKey >= 0 && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            if (state.Dragging && state.HadMotion) {
+                result.DragFinished = true;
+            }
+            state.ActiveKey = -1;
+            state.ActiveTangent = 0;
+            state.Dragging = false;
+            state.HadMotion = false;
+        }
+
+        // Double click canvas to insert a new keyframe (rejecting time collisions)
+        if (isHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && state.ActiveKey == -1) {
+            float insertT = ScreenToTime(mousePos.x);
+            if (snapToFrames) {
+                insertT = std::clamp(std::round(insertT * safeFps) / safeFps, 0.0f, safeDur);
+            }
+            bool collides = false;
+            for (const auto& k : curve.Keys) {
+                if (std::abs(k.TimeStamp - insertT) <= kCollisionEps) {
+                    collides = true;
+                    break;
+                }
+            }
+            if (collides) {
+                result.Diagnostic = "Cannot insert curve key: timestamp collides with existing key.";
+            } else {
+                Keyframe<float> nk;
+                nk.TimeStamp = insertT;
+                nk.Value = curve.Evaluate(insertT);
+                const auto it = std::upper_bound(curve.Keys.begin(), curve.Keys.end(), insertT,
+                    [](float t, const Keyframe<float>& existing) { return t < existing.TimeStamp; });
+                const int insertedIdx = static_cast<int>(it - curve.Keys.begin());
+                curve.Keys.insert(it, nk);
+                state.SelectedKey = insertedIdx;
+                result.Modified = true;
+                result.DragFinished = true;
+            }
+        }
+
+        // Draw tangent handles & keyframe diamonds
+        for (size_t i = 0; i < curve.Keys.size(); ++i) {
+            const ImVec2 kp = TimeValueToScreen(curve.Keys[i].TimeStamp, curve.Keys[i].Value);
+            const bool selected = (static_cast<int>(i) == state.SelectedKey);
+            if (selected && curve.Interpolation == AnimationInterpolation::CubicSpline) {
+                for (int dir : {-1, 1}) {
+                    const ImVec2 hp = GetTangentHandlePos(static_cast<int>(i), dir);
+                    drawList->AddLine(kp, hp, IM_COL32(235, 195, 70, 210), 1.2f);
+                    drawList->AddCircleFilled(hp, 4.0f, IM_COL32(245, 205, 75, 255));
+                }
+            }
+            const float r = selected ? 5.5f : 4.5f;
+            const ImU32 fill = selected ? IM_COL32(255, 215, 70, 255) : IM_COL32(80, 215, 255, 255);
+            drawList->AddQuadFilled(
+                ImVec2(kp.x, kp.y - r),
+                ImVec2(kp.x + r, kp.y),
+                ImVec2(kp.x, kp.y + r),
+                ImVec2(kp.x - r, kp.y),
+                fill);
+            drawList->AddQuad(
+                ImVec2(kp.x, kp.y - r),
+                ImVec2(kp.x + r, kp.y),
+                ImVec2(kp.x, kp.y + r),
+                ImVec2(kp.x - r, kp.y),
+                IM_COL32(15, 18, 22, 240), 1.2f);
+        }
+
+        result.SelectedKeyIndex = state.SelectedKey;
+        if (inOutSelectedKey) {
+            *inOutSelectedKey = state.SelectedKey;
+        }
+        ImGui::PopID();
+        return result;
     }
 
     bool CurveEditorWidget::DrawGradientEditor(const char* label, ColorGradient& gradient, float height) {

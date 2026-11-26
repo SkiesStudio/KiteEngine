@@ -650,6 +650,52 @@ namespace Axle {
         return Modify("Update Event", mutator);
     }
 
+    bool AnimationEditorDocument::AddSyncMarker(const SyncMarkerDefinition& marker) {
+        auto mutator = [&](AnimationClipDefinition& def) {
+            if (marker.Id.empty() || marker.Name.empty()) return false;
+            for (const auto& existing : def.SyncMarkers) {
+                if (existing.Id == marker.Id) return false;
+            }
+            def.SyncMarkers.push_back(marker);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Add SyncMarker", mutator);
+    }
+
+    bool AnimationEditorDocument::RemoveSyncMarker(const AnimationId& markerId) {
+        auto mutator = [&](AnimationClipDefinition& def) {
+            auto it = std::find_if(def.SyncMarkers.begin(), def.SyncMarkers.end(),
+                [&](const SyncMarkerDefinition& m) { return m.Id == markerId; });
+            if (it == def.SyncMarkers.end()) return false;
+            def.SyncMarkers.erase(it);
+            return true;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Remove SyncMarker", mutator);
+    }
+
+    bool AnimationEditorDocument::UpdateSyncMarker(const SyncMarkerDefinition& marker) {
+        auto mutator = [&](AnimationClipDefinition& def) {
+            if (marker.Id.empty() || marker.Name.empty()) return false;
+            for (auto& existing : def.SyncMarkers) {
+                if (existing.Id == marker.Id) {
+                    existing = marker;
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (m_InTransaction) {
+            return mutator(m_WorkingCandidate);
+        }
+        return Modify("Update SyncMarker", mutator);
+    }
+
     bool AnimationEditorDocument::AddCurve(const AnimationFloatCurve& curve) {
         auto mutator = [&](AnimationClipDefinition& def) {
             if (curve.Name.empty()) return false;

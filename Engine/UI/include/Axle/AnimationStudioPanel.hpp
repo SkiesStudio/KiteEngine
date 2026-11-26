@@ -40,6 +40,50 @@ namespace Axle {
         Retarget = 3
     };
 
+    enum class ClipTrackKind : uint8_t {
+        Position = 0,
+        Rotation = 1,
+        Scale = 2,
+        FloatCurve = 3,
+        Event = 4,
+        SyncMarker = 5
+    };
+
+    enum class ClipEditorSubView : uint8_t {
+        Split = 0,
+        DopeSheet = 1,
+        FloatCurves = 2
+    };
+
+    struct ClipKeyRef {
+        ClipTrackKind TrackKind = ClipTrackKind::Position;
+        std::string TrackName;
+        size_t KeyIndex = 0;
+
+        bool operator==(const ClipKeyRef& other) const = default;
+    };
+
+    struct ClipKeyClipboard {
+        ClipTrackKind Kind = ClipTrackKind::Position;
+        float AnchorTime = 0.0f;
+        std::vector<Keyframe<glm::vec3>> Vec3Keys;
+        std::vector<Keyframe<glm::quat>> QuatKeys;
+        std::vector<Keyframe<float>> FloatKeys;
+        std::vector<AnimationEventDefinition> Events;
+        std::vector<SyncMarkerDefinition> SyncMarkers;
+
+        bool HasData() const noexcept {
+            return !Vec3Keys.empty() || !QuatKeys.empty() || !FloatKeys.empty() || !Events.empty() || !SyncMarkers.empty();
+        }
+    };
+
+    struct BonePickResult {
+        bool Hit = false;
+        int BoneIndex = -1;
+        std::string BoneName;
+        float ScreenDistancePx = 0.0f;
+    };
+
     class AnimationStudioPanel {
     public:
         AnimationStudioPanel();
@@ -81,6 +125,7 @@ namespace Axle {
         const std::string& GetRigSignature() const noexcept { return m_RigSignature; }
         const std::shared_ptr<const Skeleton>& GetSkeleton() const noexcept { return m_Skeleton; }
         const SkeletonDefinition& GetSkeletonDefinition() const noexcept { return m_SkeletonDef; }
+        const SkeletalMeshDefinition& GetPreviewMeshDefinition() const noexcept { return m_PreviewMeshDef; }
         const std::filesystem::path& GetPreviewMeshPath() const noexcept { return m_PreviewMeshPath; }
         void SetPreviewMeshPath(const std::filesystem::path& meshPath);
         std::string GetWorkspaceTitle() const;
@@ -133,6 +178,64 @@ namespace Axle {
         bool GetShowInfluenceAABBs() const noexcept { return m_ShowInfluenceAABBs; }
         void SetSelectedBoneName(const std::string& boneName) { m_SelectedBoneName = boneName; }
         const std::string& GetSelectedBoneName() const noexcept { return m_SelectedBoneName; }
+        const std::string& GetRevealedBoneTrack() const noexcept { return m_RevealedBoneTrack; }
+        bool IsCameraNavigating() const noexcept { return m_CameraNavigating; }
+
+        // Rig Mode Socket Preview & Viewport Bone Picking (M19-B1.2)
+        void SetPreviewSocketTest(bool enabled,
+                                  const std::string& boneName,
+                                  const glm::vec3& localPos = { 0.0f, 0.1f, 0.0f },
+                                  const glm::vec3& localRotEulerDeg = { 0.0f, 0.0f, 0.0f },
+                                  const glm::vec3& localScale = { 0.12f, 0.12f, 0.12f });
+        bool IsPreviewSocketTestEnabled() const noexcept { return m_TestSocketEnabled; }
+        bool GetPreviewSocketWorldTransform(glm::mat4& outTransform) const;
+
+        bool ProjectBoneToNormalized(const std::string& boneName, glm::vec2& outNormXY) const;
+        BonePickResult PickPreviewBoneAtNormalized(float normX, float normY, float pickRadiusPx = 14.0f) const;
+        bool PickAndSelectPreviewBoneAtNormalized(float normX, float normY, float pickRadiusPx = 14.0f);
+
+        // Clip Mode Dope Sheet, Float Curve Editor, Clipboard & Single-Command Drag Transactions (M19-B1.2)
+        void SetTimelineSnapEnabled(bool enabled) { m_TimelineSnap = enabled; }
+        bool IsTimelineSnapEnabled() const noexcept { return m_TimelineSnap; }
+        float SnapTimeIfEnabled(float t) const;
+        int GetDopeSheetRowCount() const;
+
+        const std::vector<ClipKeyRef>& GetSelectedKeys() const noexcept { return m_SelectedKeys; }
+        void ClearKeySelection() { m_SelectedKeys.clear(); }
+        void SelectKey(const ClipKeyRef& ref, bool additive = false);
+        void SelectKeyRange(ClipTrackKind kind, const std::string& trackName, float tMin, float tMax, bool additive = false);
+        void SelectKeysInBox(float tMin, float tMax, int rowMin, int rowMax, bool additive = false);
+
+        bool InsertPositionKey(const std::string& boneName, float time, const glm::vec3& value, std::string* outError = nullptr);
+        bool InsertRotationKey(const std::string& boneName, float time, const glm::quat& value, std::string* outError = nullptr);
+        bool InsertScaleKey(const std::string& boneName, float time, const glm::vec3& value, std::string* outError = nullptr);
+        bool AddFloatCurve(const std::string& name, AnimationInterpolation interp = AnimationInterpolation::Linear, std::string* outError = nullptr);
+        bool InsertFloatCurveKey(const std::string& curveName, float time, float value, std::string* outError = nullptr);
+        bool EditFloatCurveKey(const std::string& curveName, size_t keyIndex, float time, float value, float inTangent = 0.0f, float outTangent = 0.0f, std::string* outError = nullptr);
+        bool InsertEvent(const AnimationEventDefinition& ev, std::string* outError = nullptr);
+        bool InsertSyncMarker(const SyncMarkerDefinition& marker, std::string* outError = nullptr);
+        bool EditSelectedVec3Key(const glm::vec3& value, std::string* outError = nullptr);
+        bool EditSelectedQuatKey(const glm::quat& value, std::string* outError = nullptr);
+        bool EditSelectedFloatCurveKey(float value, float inTangent = 0.0f, float outTangent = 0.0f, std::string* outError = nullptr);
+        bool SetTrackInterpolation(const std::string& boneName, ClipTrackKind kind, AnimationInterpolation interp, std::string* outError = nullptr);
+        bool SetFloatCurveInterpolation(const std::string& curveName, AnimationInterpolation interp, std::string* outError = nullptr);
+        bool DeleteSelectedKeys(std::string* outError = nullptr);
+
+        bool CopySelectedKeys(std::string* outError = nullptr);
+        const ClipKeyClipboard& GetClipboard() const noexcept { return m_Clipboard; }
+        bool PasteKeys(ClipTrackKind targetKind, const std::string& targetTrackName, float pasteTime, std::string* outError = nullptr);
+
+        bool BeginKeyDrag(std::string* outError = nullptr);
+        bool UpdateKeyDrag(float deltaTimeSeconds, bool forceFreeMove = false, std::string* outError = nullptr);
+        bool EndKeyDrag(const std::string& label = "Move Keyframes", std::string* outError = nullptr);
+        void CancelKeyDrag();
+
+        bool BeginCurveKeyDrag(const std::string& curveName, size_t keyIndex, std::string* outError = nullptr);
+        bool UpdateCurveKeyDrag(float newTime, float newValue, bool forceFreeMove = false, std::string* outError = nullptr);
+        bool EndCurveKeyDrag(const std::string& label = "Edit Float Curve Key", std::string* outError = nullptr);
+        void CancelCurveKeyDrag();
+
+        bool ReloadClipDocument(bool discardDirty = false, std::string* outError = nullptr);
 
         void SetPreviewSize(uint32_t width, uint32_t height);
         bool RenderPreviewToTarget();
@@ -166,6 +269,9 @@ namespace Axle {
         void RenderTransportBar();
         void RenderRigMode(float height);
         void RenderClipMode(float height);
+        void RenderClipDopeSheet(float width, float height);
+        void RenderClipFloatCurveEditor(float height);
+        void RenderClipSelectedKeyInspector();
         void RenderControllerMode(float height);
         void RenderRetargetMode(float height);
 
@@ -174,13 +280,16 @@ namespace Axle {
         void RebuildPreviewScene();
         void ShutdownPreviewScene();
         void SyncPreviewLighting(Scene& targetScene);
+        void SyncPreviewSocketProp();
         void AdvancePreviewPose(float dt);
         void UpdateClipPreviewPose(float timeSeconds);
         void RecompileControllerForPreview();
+        void RepairClipKeySelection();
         void EnsurePrimaryPreviewTargets(uint32_t width, uint32_t height);
         void EnsureSourcePreviewTargets(uint32_t width, uint32_t height);
         PerspectiveCamera BuildPreviewCamera(float aspect, const glm::vec3& center, float radius) const;
         void ComputePreviewDebugLines(std::vector<RenderDebugLine>& outLines) const;
+        std::vector<glm::mat4> GetCurrentPreviewGlobalMatrices() const;
         void NotifyPublished(const std::filesystem::path& path);
         static bool PathsReferToSameFile(const std::filesystem::path& a, const std::filesystem::path& b);
 
@@ -191,18 +300,60 @@ namespace Axle {
         // Shared Rig Context
         std::filesystem::path m_SkeletonPath;
         SkeletonDefinition m_SkeletonDef;
+        SkeletalMeshDefinition m_PreviewMeshDef;
         std::shared_ptr<const Skeleton> m_Skeleton;
         std::string m_RigSignature;
         std::filesystem::path m_PreviewMeshPath;
         std::vector<std::filesystem::path> m_CompatibleMeshPaths;
         std::string m_SelectedBoneName;
+        std::string m_HoveredBoneName;
+        std::string m_RevealedBoneTrack;
+        bool m_ScrollToSelectedTrack = false;
+        char m_RigSearchBuf[128]{};
 
         // Transactional Documents (M19-B1.1 / B1.2 / B2.1 / B2.2)
         AnimationEditorDocument m_ClipDoc;
         AnimatorEditorDocument m_ControllerDoc;
         RetargetEditorDocument m_RetargetDoc;
         std::shared_ptr<const AnimationClip> m_CompiledPreviewClip;
+        std::shared_ptr<const CompiledControllerProgram> m_ClipPreviewProgram;
+        std::shared_ptr<Animator> m_ClipPreviewAnimator;
+        std::shared_ptr<const Skeleton> m_ClipPreviewSkeleton;
+        bool m_ClipPreviewLooping = true;
         uint64_t m_ClipPreviewRev = 0;
+        bool m_ClipPreviewWasInTransaction = false;
+
+        // Clip Mode Dope Sheet, Curve Editor & Drag Session State
+        ClipEditorSubView m_ClipSubView = ClipEditorSubView::Split;
+        bool m_TimelineSnap = true;
+        float m_TimelineZoom = 1.0f;
+        std::vector<ClipKeyRef> m_SelectedKeys;
+        ClipKeyClipboard m_Clipboard;
+        std::string m_ActiveCurveName;
+        int m_SelectedCurveKeyIndex = -1;
+        char m_NewCurveNameBuf[128]{ "IKWeight" };
+        char m_NewEventNameBuf[128]{ "Footstep" };
+        char m_NewMarkerNameBuf[128]{ "LeftFoot" };
+
+        bool m_ClipDragActive = false;
+        AnimationClipDefinition m_ClipDragAnchorDef;
+        std::vector<ClipKeyRef> m_ClipDragAnchorSelection;
+        bool m_ClipDragHadChange = false;
+        bool m_ClipDragHasError = false;
+        std::string m_ClipDragError;
+
+        bool m_CurveDragActive = false;
+        std::string m_CurveDragName;
+        size_t m_CurveDragKeyIndex = 0;
+        bool m_CurveDragHadChange = false;
+        bool m_CurveDragHasError = false;
+        std::string m_CurveDragError;
+
+        bool m_DopeBoxSelecting = false;
+        ImVec2 m_DopeBoxAnchorScreen{ 0.0f, 0.0f };
+        bool m_DopeKeyDragging = false;
+        float m_DopeKeyDragStartMouseX = 0.0f;
+        float m_DopeKeyDragLastDelta = 0.0f;
 
         std::shared_ptr<const CompiledControllerProgram> m_LastValidProgram;
         std::shared_ptr<Animator> m_PreviewControllerAnimator;
@@ -233,6 +384,7 @@ namespace Axle {
         Entity m_PreviewKeyLight;
         Entity m_PreviewFillLight;
         Entity m_PreviewPedestal;
+        Entity m_PreviewSocketProp;
         std::unique_ptr<RHIViewportDescriptor> m_PreviewRHIViewport;
         std::shared_ptr<RHI::RHIViewTargets> m_HeadlessPreviewTargets;
         std::shared_ptr<Framebuffer> m_PreviewFramebuffer;
@@ -273,6 +425,12 @@ namespace Axle {
         bool m_TestSocketEnabled = false;
         std::string m_TestSocketBoneName;
         glm::vec3 m_TestSocketOffset{ 0.0f, 0.1f, 0.0f };
+        glm::vec3 m_TestSocketRotEuler{ 0.0f, 0.0f, 0.0f };
+        glm::vec3 m_TestSocketScale{ 0.12f, 0.12f, 0.12f };
+        bool m_CameraNavigating = false;
+        bool m_ViewportClickDown = false;
+        bool m_ViewportClickMoved = false;
+        ImVec2 m_ViewportClickStartPos{ 0.0f, 0.0f };
 
         // Status / UI State
         std::string m_StatusBanner;
