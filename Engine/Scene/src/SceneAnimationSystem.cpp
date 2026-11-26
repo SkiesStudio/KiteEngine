@@ -208,16 +208,21 @@ namespace {
         return false;
     }
 
-    std::vector<PoseEvalScratch>& AcquireWorkerScratches(uint32_t& outThreadCount) {
+    std::vector<PoseEvalScratch>& WorkerScratchStorage() {
         static std::vector<PoseEvalScratch> s_WorkerScratches;
+        return s_WorkerScratches;
+    }
+
+    std::vector<PoseEvalScratch>& AcquireWorkerScratches(uint32_t& outThreadCount) {
+        auto& scratches = WorkerScratchStorage();
         const uint32_t totalThreads = JobSystem::IsInitialized()
             ? std::max<uint32_t>(1u, JobSystem::GetTotalThreadCount())
             : 1u;
-        if (s_WorkerScratches.size() < totalThreads) {
-            s_WorkerScratches.resize(totalThreads);
+        if (scratches.size() < totalThreads) {
+            scratches.resize(totalThreads);
         }
         outThreadCount = totalThreads;
-        return s_WorkerScratches;
+        return scratches;
     }
 
     template<typename Func>
@@ -339,7 +344,8 @@ namespace {
         const bool isRuntime = scene.IsRuntimeSimulationActive();
         const float dt = fixedDt.GetSeconds();
 
-        std::vector<entt::entity> optedIn;
+        thread_local std::vector<entt::entity> optedIn;
+        optedIn.clear();
         for (auto entityID : registry.view<AnimatorComponent>()) {
             auto& ac = registry.get<AnimatorComponent>(entityID);
             ac.PrePhysicsPoseEvaluated = false;
@@ -357,8 +363,9 @@ namespace {
         const Scene* runtimeScene = scene.GetRuntimeScene();
         const uint64_t tickIndex = runtimeScene ? runtimeScene->GetFixedTickIndex() : 0;
 
-        RunParallelOrSerialActors(static_cast<uint32_t>(optedIn.size()), [&](uint32_t idx, PoseEvalScratch& scratch) {
-            const entt::entity e = optedIn[idx];
+        const entt::entity* optedInData = optedIn.data();
+        RunParallelOrSerialActors(static_cast<uint32_t>(optedIn.size()), [&, optedInData](uint32_t idx, PoseEvalScratch& scratch) {
+            const entt::entity e = optedInData[idx];
             auto& ac = registry.get<AnimatorComponent>(e);
             if (ac.AnimatorInstance->GetCompiledProgram() != nullptr) {
                 ac.AnimatorInstance->UpdateAndPrune(0.0f, scratch, ac.CurrentLOD);
@@ -374,7 +381,9 @@ namespace {
     void SceneAnimationSystem::ResolveBoneSockets(SceneData& scene) {
         auto& registry = scene.GetRegistry();
         auto socketView = registry.view<BoneSocketComponent>();
-        std::vector<entt::entity> socketEntities;
+        if (socketView.size() == 0) return;
+        thread_local std::vector<entt::entity> socketEntities;
+        socketEntities.clear();
         for (auto entityID : socketView) {
             socketEntities.push_back(entityID);
         }
@@ -542,7 +551,8 @@ namespace {
         }
 
         // Gather all animator entities sorted deterministically by entity ID.
-        std::vector<entt::entity> allAnimators;
+        thread_local std::vector<entt::entity> allAnimators;
+        allAnimators.clear();
         for (auto entityID : registry.view<AnimatorComponent>()) {
             allAnimators.push_back(entityID);
         }
@@ -550,7 +560,8 @@ namespace {
             return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
         });
 
-        std::vector<entt::entity> playableActors;
+        thread_local std::vector<entt::entity> playableActors;
+        playableActors.clear();
         playableActors.reserve(allAnimators.size());
         for (entt::entity entityID : allAnimators) {
             if (!IsEntityActive(registry, entityID, isRuntime)) {
@@ -578,8 +589,9 @@ namespace {
         }
 
         // 1A. Parallel worker-thread Pose Graph VM evaluation across active playable actors
-        RunParallelOrSerialActors(static_cast<uint32_t>(playableActors.size()), [&](uint32_t idx, PoseEvalScratch& scratch) {
-            const entt::entity entityID = playableActors[idx];
+        const entt::entity* playableData = playableActors.data();
+        RunParallelOrSerialActors(static_cast<uint32_t>(playableActors.size()), [&, playableData](uint32_t idx, PoseEvalScratch& scratch) {
+            const entt::entity entityID = playableData[idx];
             auto& ac = registry.get<AnimatorComponent>(entityID);
             if (ac.AnimatorInstance->GetCompiledProgram() != nullptr) {
                 ac.AnimatorInstance->UpdateAndPrune(dt * ac.PlaybackSpeed, scratch, ac.CurrentLOD);
@@ -632,7 +644,8 @@ namespace {
         }
 
         // 2. Two-Bone Foot IK & Bounded Pelvis Offset using filtered PhysicsScene queries
-        std::vector<entt::entity> ikEntities;
+        thread_local std::vector<entt::entity> ikEntities;
+        ikEntities.clear();
         for (auto entityID : registry.view<FootIKComponent, AnimatorComponent>()) {
             ikEntities.push_back(entityID);
         }
@@ -895,6 +908,31 @@ namespace {
         const float clampedAlpha = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
         std::unordered_set<entt::entity> visiting;
         return ResolveSocketTransformRecursive(scene, socketEntity, clampedAlpha, visiting, outWorldTransform);
+    }
+
+    WorkerPoseScratchStats SceneAnimationSystem::GetWorkerScratchStats() {
+        WorkerPoseScratchStats stats{};
+        const auto& scratches = WorkerScratchStorage();
+        stats.ThreadSlotCount = static_cast<uint32_t>(scratches.size());
+        for (const auto& scratch : scratches) {
+            stats.TotalRegisterCount += scratch.Registers.size();
+            for (const auto& reg : scratch.Registers) {
+                const size_t regBones = reg.Pose.Transforms.capacity();
+                stats.TotalBoneCapacity += regBones;
+                stats.EstimatedBytes += regBones * sizeof(BoneTransform) + reg.Curves.capacity() * sizeof(float);
+            }
+            for (const auto& bp : scratch.BlendPoses) {
+                const size_t bpBones = bp.Transforms.capacity();
+                stats.TotalBoneCapacity += bpBones;
+                stats.EstimatedBytes += bpBones * sizeof(BoneTransform);
+            }
+            for (const auto& bc : scratch.BlendCurves) {
+                stats.EstimatedBytes += bc.capacity() * sizeof(float);
+            }
+            stats.EstimatedBytes += scratch.ScratchGlobals.capacity() * sizeof(glm::mat4);
+            stats.EstimatedBytes += scratch.ActiveOps.capacity() * sizeof(uint8_t);
+        }
+        return stats;
     }
 
 }

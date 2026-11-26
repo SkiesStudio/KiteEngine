@@ -115,6 +115,22 @@ if(MSVC)
 endif()
 add_test(NAME AnimationC11ReferenceCookUnitTests COMMAND $<TARGET_FILE:AxleAnimationC11ReferenceTests> cook)
 set_tests_properties(AnimationC11ReferenceCookUnitTests PROPERTIES LABELS "animation;asset;cpu" TIMEOUT 120)
+
+add_executable(AxleAnimationC12BenchmarkTests EXCLUDE_FROM_ALL src/Test_AnimationC12Benchmark.cpp)
+target_link_libraries(AxleAnimationC12BenchmarkTests PRIVATE
+    Axle::Core Axle::Asset Axle::Animation Axle::Physics Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+target_compile_definitions(AxleAnimationC12BenchmarkTests PRIVATE
+    AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(MSVC)
+    target_compile_options(AxleAnimationC12BenchmarkTests PRIVATE /bigobj /FS)
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleAnimationC12BenchmarkTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleAnimationC12BenchmarkTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleAnimationC12BenchmarkTests>/dxil.dll")
+endif()
+add_test(NAME AnimationC12BenchmarkUnitTests COMMAND $<TARGET_FILE:AxleAnimationC12BenchmarkTests> cpu)
+set_tests_properties(AnimationC12BenchmarkUnitTests PROPERTIES LABELS "animation;benchmark;cpu" TIMEOUT 120)
 add_executable(AxleMaterialGraphCompilerTests EXCLUDE_FROM_ALL src/Test_MaterialGraphCompiler.cpp)
 target_link_libraries(AxleMaterialGraphCompilerTests PRIVATE Axle::Asset Axle::Scene)
 target_include_directories(AxleMaterialGraphCompilerTests PRIVATE src)
@@ -1200,7 +1216,7 @@ set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests A
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
 list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests)
-list(APPEND AXLE_TEST_TARGETS AxleLocalShadowRenderingTests AxleLocalShadowTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleMaterialGraphTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests AxleSkinnedRenderingTests AxleDetachedRuntimeAnimationTests AxleAnimationC11ReferenceTests)
+list(APPEND AXLE_TEST_TARGETS AxleLocalShadowRenderingTests AxleLocalShadowTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleMaterialGraphTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests AxleSkinnedRenderingTests AxleDetachedRuntimeAnimationTests AxleAnimationC11ReferenceTests AxleAnimationC12BenchmarkTests)
 list(APPEND AXLE_TEST_TARGETS AxleMaterialGraphCompilerTests AxleMaterialGraphRuntimeTests AxleMaterialGraphResourceTests AxleMaterialGraphSlangTests AxleMaterialGraphOpenGLPolicyTests)
 list(APPEND AXLE_TEST_TARGETS AxleRenderLifetimeStressTests AxleM15U10BaselineScorecard)
 list(APPEND AXLE_TEST_TARGETS AxleRenderAcceptanceTests)

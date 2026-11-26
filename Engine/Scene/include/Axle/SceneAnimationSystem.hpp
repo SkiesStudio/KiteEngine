@@ -11,6 +11,13 @@ namespace Axle {
     class SceneData;
     class PhysicsScene;
 
+    struct WorkerPoseScratchStats {
+        uint32_t ThreadSlotCount = 0;
+        size_t TotalRegisterCount = 0;
+        size_t TotalBoneCapacity = 0;
+        size_t EstimatedBytes = 0;
+    };
+
     class SceneAnimationSystem {
     public:
         // Gate 1 (FixedControls, pre-physics): opt-in zero-cost early-out unless active actors set RequiresPrePhysicsPose.
@@ -21,6 +28,9 @@ namespace Axle {
 
         // Post-pose topological BoneSocket resolution.
         static void ResolveBoneSockets(SceneData& scene);
+
+        // Read-only telemetry for shared worker PoseEvalScratch arenas.
+        static WorkerPoseScratchStats GetWorkerScratchStats();
 
         // Pure read-only presentation interpolation at alpha in [0, 1] without mutating simulation clocks.
         static bool SamplePresentationPose(const SceneData& scene,
