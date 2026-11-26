@@ -28,7 +28,7 @@ Rather than layering GPU Compute particles and a Node Graph on top of Phase 31/3
 5. **SM 6.0 Vertex-Pulling Render ABI (`space7`), Dedicated `VFXTranslucentPass` & Zero-Copy Extraction:**
    - Delete `RenderParticleData`'s double `ParticlePool` value-copy (`17` `std::vector`s copied twice per frame in `SceneExtraction.cpp`) and retire the legacy `20,000`-particle IA Vertex Buffer limit and 4-point-light `Particle.hlsl`.
    - Introduce **`RenderVFXSnapshot`** on `RenderWorld` carrying zero-copy ring slices for CPU emitters (`0` steady-state heap allocations) and immutable `VFXGpuRenderHandle` leases for GPU emitters.
-   - Both CPU and GPU emitters render through one **SM 6.0 Vertex-Pulling ABI at `register(t0..t3, space7)`** + 4-DWORD `VFXDrawRootConstants` (strictly within D3D12's 64-DWORD Root Signature limit and orthogonal to M15/M16 `space0..space5` and M19 `space6` skinning).
+   - Both CPU and GPU emitters render through one **SM 6.0 Vertex-Pulling ABI at `register(t0..t4, space7)`** + a **256B-aligned Dynamic CBV `VFXDrawConstants`** (consuming `0` Vulkan push-constant bytes, `<= 2` D3D12 Root Signature DWORDs on built-in passes, and complying with `MaterialGraphRuntime`'s descriptor-only cbuffer contract; orthogonal to M15/M16 `space0..space5` and M19 `space6` skinning).
    - Decouple particle rendering out of `SkyboxAndResolvePass` into a dedicated stateful **`VFXTranslucentPass`** (`IRenderPass`) sharing scene `MultiLightBuffer` (`space3` -> M23 `ClusterLightGrid`), IBL/Probes (`space2/4`), `FroxelFog` (`space5`), `OpaqueSceneDepth` (Soft Particles), `OpaqueSceneColor` (refraction/distortion), and TAA `ReactiveMask`, while routing **Opaque & Alpha-Cutout Mesh Particles** directly through `ForwardOpaquePass`, `GeometrySurfacePass`, opt-in `ShadowPass`, `VelocityPass`, and `RHIObjectPicker`.
 6. **Native Compute-to-Indirect Foundation (`M20-C1`), GPU Simulation (`M20-C2`) & Hybrid Graph (`M20-C3`):**
    - Fix `RenderGraph::BeginPass` to emit pre-pass buffer barriers (`ShaderResourceStorage -> ArgumentBuffer | ShaderResourceRead | VertexBuffer | IndexBuffer`) **before** `BeginRendering()`, and add graph-validated indirect draw recording on `RHICommandBuffer` without illegal mid-renderpass `CmdBarrier` calls (`0` Vulkan 1.3 `VUID-vkCmdPipelineBarrier2-renderpass` or D3D12 validation errors). Hand this `RHIIndirectDrawContract` directly to **M23 (`M23-A2`)**.
@@ -220,64 +220,68 @@ $$\text{Sample}(u) = \text{HashPRNG}(\text{InstanceSeed}, \text{EmitterSalt}, \t
    - Extends `MaterialGraphRuntime::ShaderCode` ([MaterialGraphRuntime.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/MaterialGraphRuntime.hpp#L103)) with `ParticleBillboardVertex`, `ParticleRibbonVertex`, and `ParticleMeshVertex` entry points sharing `VFXVertexPullCommon.hlsli`.
    - In non-particle passes (`Static`, `Skinned` M19, `VisBuffer` M23, `Decal` M24), `g_AxleParticleContext` initializes to neutral constants (`Color = 1`, `Age = 0`, `Velocity = 0`, `Random = 0`, `Custom = 0`, `SoftFade = 1`), preserving 100% compatibility across every engine pass.
 
-### 4.2. Global HLSL Register Space Allocation (`<= 64 DWORD` D3D12 Root Limit)
+### 4.2. Global HLSL Register Space & Dynamic CBV Contract (`<= 64 DWORD` D3D12 & `<= 128B` Vulkan Push Limit)
+
+Because built-in geometry passes already consume `128 / 128 bytes` of Vulkan's guaranteed `maxPushConstantsSize` (`RHIObjectPushConstants` at `b0, space0`) and `MaterialGraphRuntime` strictly forbids `RootConstants` (`"MG_RELOAD_LAYOUT: Graph cbuffers must use descriptors"`), M20 **never adds push/root constants**. Instead, per-draw offsets pass through a **256B-aligned `VFXDrawConstants` CBV slice** (mirroring M19's `SkinnedDrawConstants`), and `nri::DrawIndexedDesc::baseInstance` is **always `0`** (avoiding SM 6.8 `SV_StartInstanceLocation` and D3D12 vs Vulkan `SV_InstanceID` `baseInstance` divergence):
 
 | Space | Binding | Owner & Purpose |
 | :---: | :--- | :--- |
-| `space0` | `b0..b10` + **4-DWORD Root Constants** (`VFXDrawRootConstants`) | Existing View/Object/Graph/Refraction/M19 CBVs + 16-byte `VFXDrawRootConstants` (`uint EmitterHeaderIdx; uint BaseParticleOffset; uint BaseIndexOffset; uint RenderFlags;`). Total root footprint stays `<= 58 / 64` DWORDs on D3D12! |
+| `space0` | `b0..b10` + **`VFXDrawConstants` Dynamic CBV** (`b11, space0` on `MaterialSurface.hlsl`; dynamic Root CBV on built-in passes) | Carries `{ uint EmitterHeaderIdx; uint BaseParticleOffset; uint BaseIndexOffset; uint RenderFlags; float FrameDeltaSeconds; uint3 Reserved; }` (256B-aligned ring slice). Adds `0` push-constant bytes on Vulkan and only `2` Root Signature DWORDs on D3D12 (`54 + 2 = 56 <= 64` DWORDs; never co-bound with `space6` skinning in the same PSO, keeping active `DescriptorSet` count `<= 7`). |
 | `space1` | Graph / Uber Material Textures & Samplers | `DefaultParticleMaterial`, Flat `Material`, or generated `MaterialGraph` texture/sampler set. |
-| `space2` | IBL, Shadow Atlas & Scene Snapshots | `Irradiance`, `Prefilter`, `BRDFLUT`, `CascadeDepth`, `LocalShadows`, **`u_OpaqueSceneColor` (`t5`)**, **`u_OpaqueSceneDepth` (`t6`)** (reused for Soft Particles & Refractive Distortion!). |
+| `space2` | IBL, Shadow Atlas & Shared Scene Snapshots | `Irradiance`, `Prefilter`, `BRDFLUT`, `CascadeDepth`, `LocalShadows`, **`u_OpaqueSceneColor` (`t5`)**, **`u_OpaqueSceneDepth` (`t6`)** (captured once after opaque + skybox + indirect resolve and shared across `TransparentAndRefractionPass` and `VFXTranslucentPass`). |
 | `space3` | `MultiLightBuffer` (`b0, space3`) | Full scene Directional + 16 Point + 16 Spot + 2 Rect lights (upgrading seamlessly to M23 `ClusterLightGrid` in `M23-F2`). |
 | `space4` | Reflection Probes & DDGI | Local cubemap/octahedral probes & DDGI irradiance volumes for lit Mesh/Volumetric particles. |
-| `space5` | Volumetric `FroxelFog` (`t0, t1, space5`) | Unified aerial perspective & volumetric fog integration matching transparent meshes. |
-| `space6` | M19 `g_SkinBonePalette` | Reserved exclusively for skeletal animation skinning. |
-| **`space7`** | **M20 VFX Vertex-Pulling Buffers** | `t0`: `StructuredBuffer<VFXRenderParticle>` (`64B`)<br>`t1`: `StructuredBuffer<uint> g_VFXDrawIndices` (`4B`)<br>`t2`: `StructuredBuffer<VFXRibbonNode>` (`48B`)<br>`t3`: `StructuredBuffer<VFXEmitterHeader>` (`128B`) |
+| `space5` | Volumetric `FroxelFog` (`t0, t1, space5`) | Unified aerial perspective & volumetric fog integration matching `M15-U6-05.1` transmittance rules. |
+| `space6` | M19 `g_SkinBonePalette` | Reserved exclusively for skeletal animation skinning (`AXLE_SKINNED_VERTEX`). |
+| **`space7`** | **M20 VFX Vertex-Pulling Buffers** (`AXLE_PARTICLE_VERTEX`) | `t0`: `StructuredBuffer<VFXRenderParticle>` (`64B` core hot record)<br>`t1`: `StructuredBuffer<uint> g_VFXDrawIndices` (`4B` per-view visible/sorted indices)<br>`t2`: `StructuredBuffer<VFXRibbonNode>` (`48B` ribbon control nodes)<br>`t3`: `StructuredBuffer<VFXEmitterHeader>` (`128B` per-emitter header)<br>`t4`: `StructuredBuffer<float4> g_VFXCustomData` (`16B` optional `ParticleCustomData` payload; binds a 1-element zero dummy SRV when unused) |
 
 ### 4.3. Exact `space7` C++ / HLSL Binary Struct Layouts (`static_assert` Locked)
 
 ```cpp
-// 64 bytes (cache-line aligned) — identical layout written by CPU ring packer and GPU UpdateCS
+// 64 bytes (1 cache line) — supports BOTH 2D Billboards AND full 3D non-uniform-scale + Quaternion Mesh Particles
 struct alignas(16) VFXRenderParticle {
-    glm::vec3 Position;          float SizeX;               // 0..15
-    glm::vec3 Velocity;          float SizeY;               // 16..31
-    uint32_t  ColorRG_Half;      uint32_t ColorBA_Half;     // 32..39 (RGBA16F linear HDR color)
-    float     RotationRadians;   uint32_t ParticleUID;      // 40..47
-    uint32_t  UV0_Half2;         uint32_t UV1_Half2;        // 48..55 (Flipbook current & next cell UV offset/scale key)
-    uint32_t  AgeAndBlend_Half2; float    CustomChannel0;   // 56..63 (half NormalizedAge, half SubFrameWeight, float Custom0)
+    glm::vec3 Position;          float    ScaleX;                  // 0..15  (World or Local pos + X size/scale)
+    glm::vec3 Velocity;          float    ScaleY;                  // 16..31 (Velocity for align/stretch & VelocityPass + Y size/scale)
+    float     ScaleZ;            uint32_t QuatSnorm16_XY;          // 32..39 (Z scale for 3D Meshes + unit quat XY in snorm16x2)
+    uint32_t  QuatSnorm16_ZW;    uint32_t ParticleUID;             // 40..47 (unit quat ZW in snorm16x2 + persistent 32-bit ParticleUID)
+    uint32_t  ColorRG_Half;      uint32_t ColorBA_Half;            // 48..55 (RGBA16F linear HDR color)
+    uint32_t  FlipbookFrames16;  uint32_t AgeAndSubBlend_Half2;    // 56..63 (uint16 Frame0, uint16 Frame1; half NormalizedAge, half SubFrameWeight)
 };
 static_assert(sizeof(VFXRenderParticle) == 64);
 
 // 48 bytes — camera-facing / axial ribbon control node keyed by (ParticleUID, Generation)
 struct alignas(16) VFXRibbonNode {
-    glm::vec3 Position;          float HalfWidth;           // 0..15
-    glm::vec3 Tangent;           float VCoord;              // 16..31 (cumulative distance or normalized [0..1] V)
-    uint32_t  ColorRG_Half;      uint32_t ColorBA_Half;     // 32..39
-    uint32_t  AgeAndFade_Half2;  uint32_t SegmentFlags;     // 40..47 (Bit 0: StripStart, Bit 1: StripEnd)
+    glm::vec3 Position;          float HalfWidth;                  // 0..15
+    glm::vec3 Tangent;           float VCoord;                     // 16..31 (cumulative world distance or normalized [0..1] V)
+    uint32_t  ColorRG_Half;      uint32_t ColorBA_Half;            // 32..39
+    uint32_t  AgeAndFade_Half2;  uint32_t SegmentFlags;            // 40..47 (Bit 0: StripStart, Bit 1: StripEnd)
 };
 static_assert(sizeof(VFXRibbonNode) == 48);
 
 // 128 bytes — per-emitter draw header uploaded once per visible emitter per view
 struct alignas(16) VFXEmitterHeader {
-    glm::mat4 LocalToWorld;                                 // 0..63
-    glm::vec4 AtlasAndSoftParams;                           // 64..79 (x=Cols, y=Rows, z=InvSoftnessDist, w=AlphaCutoff)
-    glm::vec4 FadeParams;                                   // 80..95 (NearStart, NearEnd, FarStart, FarEnd)
-    glm::vec4 LightingAndStretch;                           // 96..111 (Wrap, Scatter, NormalStrength, VelocityStretch)
-    glm::uvec4 ModeFlags;                                   // 112..127 (Orientation, SimSpace, BlendMode, FlipbookFlags)
+    glm::mat4  LocalToWorld;                                       // 0..63
+    glm::vec4  AtlasAndSoftParams;                                 // 64..79 (x=Cols, y=Rows, z=InvSoftnessDist, w=AlphaCutoff)
+    glm::vec4  FadeParams;                                         // 80..95 (NearStart, NearEnd, FarStart, FarEnd)
+    glm::vec4  LightingAndStretch;                                 // 96..111 (Wrap, Scatter, NormalStrength, VelocityStretch)
+    glm::uvec4 ModeFlags;                                          // 112..127 (Orientation, SimSpace, BlendMode, CustomDataMask_LifetimeBits)
 };
 static_assert(sizeof(VFXEmitterHeader) == 128);
 ```
 
-### 4.4. Output Geometry & View Integration (`M20-05`, `M20-06`)
+### 4.4. Output Geometry, Velocity Reconstruction & View Compositing Order (`M20-05`, `M20-06`)
 
-- **Billboards:** Bind one shared immutable 6-index `QuadIndexBuffer` (`0,1,2, 2,3,0`); pull `pIdx = g_VFXDrawIndices[BaseIndexOffset + SV_InstanceID]` and `corner = SV_VertexID` (`0..3`). Support `CameraFacing`, `AxialY` / `CustomAxis`, and `VelocityAligned` (with configurable speed stretch). Flipbook atlas UVs clamp within cell half-texel borders when configured and blend `Sample(UV0)` / `Sample(UV1)` strictly in **scene-linear RGB space**.
-- **Ribbons (`M20-05`):** `VFXRibbonBuilder` maintains bounded ring histories keyed by `(ParticleUID, InstanceGeneration)`—never dense pool indices, so slot recycling on death/spawn can never bridge two unrelated trails. Emits continuous triangle-strip index pairs into the frame index ring, computing smooth central-difference tangents, miter-clamped corner widths (preventing acute-turn spikes or zero-area collapses), conservative AABBs, and `Stretch` (`0..1` across live strip) vs `Wrap/Tile` (world-distance UV) coordinates.
-- **Mesh Particles (`M20-06`):** Bind canonical `.axlemesh` 64-byte `RHIVertex3D` buffers (`RHIMeshView` submeshes with `RHIResourceLease` retention until frame completion), transforming vertices by per-particle 3D `Position`, `Rotation` (Euler/Quaternion/Velocity-LookAt), and non-uniform `Scale` pulled from `space7`.
-  - **Opaque & Alpha-Cutout Mesh Particles:** Submitted through `ForwardOpaquePass`, `GeometrySurfacePass` (depth/normals), `VelocityPass`, `RHIObjectPicker` (`ObjectID.hlsl` entity picking), and opt-in `ShadowPass`!
+- **Billboards (4-Corner Indexed Quad):** Bind one shared immutable 6-index `QuadIndexBuffer` (`{0, 1, 2, 2, 3, 0}` referencing **4 unique corners `0..3`**—maximizing post-transform vertex cache reuse vs legacy 6-vertex unindexed quads). Pull `pIdx = g_VFXDrawIndices[u_VFXBaseIndexOffset + SV_InstanceID]` and `corner = SV_VertexID & 3u`. Support `CameraFacing`, `AxialY` / `CustomAxis`, and `VelocityAligned` (with speed stretch). Flipbook cell UVs derive in VS from `(Frame0, Frame1, Cols, Rows)` with half-texel border clamping and blend `Sample(UV0)` / `Sample(UV1)` strictly in **scene-linear RGB space**.
+- **Ribbons (`M20-05`):** `VFXRibbonBuilder` maintains bounded ring histories keyed by `(ParticleUID, InstanceGeneration)`—never dense pool indices, so slot recycling on death/spawn can never bridge two unrelated trails. Emits continuous triangle-strip index pairs into the frame index ring, computing smooth central-difference tangents, miter-clamped corner widths (`maxMiter <= 2.0 * HalfWidth` preventing acute-turn spikes or zero-area collapses), conservative AABBs, and `Stretch` (`0..1` across live strip) vs `Wrap/Tile` (world-distance UV) coordinates.
+- **Mesh Particles (`M20-06`) & `VelocityPass` Motion Reconstruction:** Bind canonical `.axlemesh` 64-byte `RHIVertex3D` buffers (`RHIMeshView` submeshes with `RHIResourceLease` retention until frame completion), transforming vertices by per-particle 3D `Position`, decoded unit quaternion `QuatSnorm16`, and 3D non-uniform `ScaleXYZ` pulled from `space7`.
+  - **Opaque & Alpha-Cutout Mesh Particles:** Submitted through `ForwardOpaquePass`, `GeometrySurfacePass` (depth/normals), `VelocityPass` (reconstructing `PrevWorldPos = (ParticleAgeSeconds <= FrameDeltaSeconds) ? CurrWorldPos : (CurrWorldPos - Velocity * FrameDeltaSeconds)` so newly birthed debris never causes 1-frame velocity spikes!), `RHIObjectPicker` (`ObjectID.hlsl` entity picking), and opt-in `ShadowPass`.
   - **Translucent Mesh Particles:** Sorted back-to-front per view and rendered in `VFXTranslucentPass`.
-- **Dedicated `VFXTranslucentPass` & View Ordering:**
-  - Scheduled cleanly alongside `TransparentAndRefractionPass` with deterministic composite sort key `(SortLayer, SortOrder, QuantizedViewDepth, EmitterStableOrder, ParticleUID)`.
-  - **Soft Particles & MSAA Policy:** Single-sample views bind `OpaqueSceneDepth` (`ParticleDepthCopy` snapshot before translucent depth-tested draws). When `MSAA > 1` lacks a resolved depth SRV, `VFXTranslucentPass` preserves hardware MSAA depth testing, disables soft-depth fade cleanly without sampling an active writable DSV, and records explicit view fallback diagnostic `vfx_soft_particles_disabled_msaa`.
-  - **TAA & Captures:** Writes motion-reactive opacity into `ReactiveMask` to prevent TAA ghosting on fast sparks/smoke; `FilterCaptureWorld` honors per-emitter `IncludeInReflectionCaptures` (default `false` for high-density ribbons/sparks; frozen single-snapshot across probe faces when `true`).
+- **Two-Stage Scene Transparency Ordering (`TransparentAndRefractionPass` vs `VFXTranslucentPass`):**
+  - Both passes execute in **scene-linear HDR** prior to `MSAA Resolve`, `Bloom`, `AutoExposure`, `TAA`, and `ToneMapping`, sharing the single post-opaque `OpaqueSceneColor` + `OpaqueSceneDepth` snapshot.
+  - Emitters with **`SortLayer < 0`** (*Behind Scene Transparency*) execute in `VFXTranslucentPass (Pre-Transparent)` before `TransparentAndRefractionPass` so background smoke/fire is properly occluded/tinted by foreground glass meshes (refractive glass continues sampling `OpaqueSceneColor` per M15/M16 policy).
+  - Emitters with **`SortLayer >= 0`** (*Default / Foreground*) execute in `VFXTranslucentPass (Post-Transparent)` after `TransparentAndRefractionPass`, ordered deterministically by `(SortLayer, SortOrder, QuantizedViewDepth, EmitterStableOrder, ParticleUID)`.
+  - **Soft Particles & MSAA Policy:** Single-sample views sample `u_OpaqueSceneDepth` (`t6, space2`). When `MSAA > 1` lacks a resolved depth SRV, `VFXTranslucentPass` preserves hardware MSAA depth testing, disables soft-depth fade cleanly without sampling an active writable DSV, and records explicit view fallback diagnostic `vfx_soft_particles_disabled_msaa`.
+  - **TAA & Captures:** Integrates with `GeometrySurfacePass` (`GeometrySurfaceMode::ReactiveMask`) to write motion-reactive opacity preventing TAA ghosting on sparks/smoke; `FilterCaptureWorld` honors per-emitter `IncludeInReflectionCaptures` (default `false`; frozen single-snapshot across probe faces when `true`).
 
 ---
 
@@ -287,8 +291,9 @@ static_assert(sizeof(VFXEmitterHeader) == 128);
 
 To provide a rock-solid, validation-clean GPU-driven rendering foundation for both **M20 GPU Particles** and **M23 Scalable Geometry (`M23-A2` / `C23-11.2`)**:
 
-1. **`RenderGraph::BeginPass` Buffer Barrier Upgrade ([RenderGraph.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/src/RenderGraph.cpp#L266-L278)):**
-   - Extend `RenderGraph::BeginPass` to iterate `m_Passes[m_ActivePass].Buffers` alongside texture `Uses`, batching and emitting all required `RHIBufferBarrier` transitions (`ShaderResourceStorage -> ArgumentBuffer | ShaderResourceRead | VertexBuffer | IndexBuffer`, `CopyDest -> ...`, and compute `UAV -> UAV` RAW/WAW barriers) **before** `BeginRendering()` opens a dynamic rendering scope.
+1. **`RenderGraph::BeginPass` Buffer Barrier & `UAV -> UAV` Non-Elision Upgrade ([RenderGraph.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/src/RenderGraph.cpp#L266-L278)):**
+   - Extend `RenderGraph::BeginPass` to iterate `m_Passes[m_ActivePass].Buffers` alongside texture `Uses`, batching and emitting all required `RHIBufferBarrier` transitions (`ShaderResourceStorage -> ArgumentBuffer | ShaderResourceRead | VertexBuffer | IndexBuffer`, `CopyDest -> ...`) **before** `BeginRendering()` opens a dynamic rendering scope.
+   - **Mandatory `UAV -> UAV` Barrier Rule:** Consecutive `Write` / `ReadWrite` (`ShaderResourceStorage -> ShaderResourceStorage`) accesses to the same buffer across passes or sequential compute dispatches (`PrepareTickCS -> SpawnCS -> UpdateAndCompactCS -> GpuSortCS`) **must never be elided** by a same-state shortcut; they must emit an explicit `nri::BufferBarrierDesc` (`SHADER_RESOURCE_STORAGE -> SHADER_RESOURCE_STORAGE`, `COMPUTE_SHADER -> COMPUTE_SHADER`) to prevent D3D12/Vulkan RAW/WAW race conditions.
 2. **Graph-Validated Indirect Recording ([RHICommandBuffer.cpp](file:///d:/WorkSpace/AxleEngine/Engine/RHI/src/RHICommandBuffer.cpp#L507-L560)):**
    - Add `RHICommandBuffer::RecordDrawIndexedIndirect(const RHIBuffer& argBuffer, uint64_t argOffset, uint32_t maxDrawNum, uint32_t stride, const RHIBuffer* countBuffer, uint64_t countOffset)` that verifies `AccessValidator` registration and retains `RHIResourceLease`s **without** injecting an implicit mid-renderpass `TransitionBuffer` (which violates Vulkan 1.3 `VUID-vkCmdPipelineBarrier2-renderpass` inside `vkCmdBeginRendering`).
 3. **`RHIIndirectCommandBatch` & Capability Policy:**
@@ -309,16 +314,17 @@ Each active GPU emitter owns a `DeviceLocal` **`VFXGpuInstancePool`** (allocated
   - `AliveIndicesA` & `AliveIndicesB` (`RWStructuredBuffer<uint>` ping-pong compaction lists)
   - `DeadFreeList` (`RWStructuredBuffer<uint>` initialized `[Capacity-1 .. 0]`)
   - `CountersBuffer` (`RWByteAddressBuffer` — `AliveCountCurr`, `AliveCountNext`, `DeadCount`, `SpawnRequested`, `DroppedSpawns`, `DispatchIndirectArgs[3]`).
-- **Two-Phase Compute Execution in `RenderGraph`:**
-  1. **Once Per Logical Simulation Tick (`VFXSimulationPass` — View-Independent):**
+- **Two-Phase Compute Execution & Logical-Tick Idempotence in `RenderGraph`:**
+  1. **Strictly Once Per Logical Simulation Tick (`VFXSimulationPass` — View-Independent & Multi-Camera Safe):**
+     - `RenderVFXSnapshot` carries queued `VFXGpuTickStep` descriptors tagged with monotonic `LogicalTickID`. `RHIVFXRuntime` records `LastExecutedLogicalTickID` on each `VFXGpuInstancePool`: when a high-FPS frame runs `0` fixed steps, when the scene is `Paused`, or when a second/third camera (`CameraPiP`, `rt://`, planar/probe capture) renders the same `RenderWorld` in one frame, `VFXSimulationPass` **skips simulation dispatches completely** so GPU particles never double-step!
      - `VFXGpuPrepareTickCS`: clamps requested spawns (rate + bursts + CPU→GPU bridge spawns) against `DeadCount`, updates `CountersBuffer` atomically, and writes `DispatchIndirect` thread-group counts for `SpawnCS` and `UpdateCS`.
      - `VFXGpuSpawnCS` (`DispatchIndirect`): pops indices from `DeadFreeList`, evaluates seeded `VFXHashPRNG` birth shapes/velocities/colors, and appends to `AliveIndicesNext`.
      - `VFXGpuUpdateAndCompactCS` (`DispatchIndirect`): integrates forces, drag, curl noise, analytical collisions, and 1D Curve/Gradient LUTs; writes live particles to `AliveIndicesNext` + `RenderBuffer` (`t0, space7`), or pushes expired indices back onto `DeadFreeList`.
   2. **Once Per `ViewContext` (`VFXViewPreparePass` — View-Local Transient Scratch):**
      - Allocates `ViewDrawIndices` (`t1, space7`), `SortKeysScratch`, and `ViewIndirectArgs` (`nri::DrawIndexedDesc`) from the view's frame-ring allocator so **Main Viewport, `CameraPiP`, and Studio Preview never overwrite each other's sort order**.
-     - `VFXGpuViewCullAndKeyCS`: frustum-culls emitter bounds, projects live particles to view depth, and writes `(SortableDepthKey, StableParticleTie)` pairs.
-     - `VFXGpuSortCS`: executes **GPU Radix / Bitonic Sort** for order-dependent alpha emitters (padded safely with sentinel keys `0xFFFFFFFF` so out-of-range lanes never alias live indices); skipped for `Additive` / `AlphaCutout`.
-     - `VFXGpuEmitIndirectArgsCS`: writes exact `nri::DrawIndexedDesc` (`indexNum = 6` or `mesh.IndexCount`, `instanceNum = VisibleCount`) into `ViewIndirectArgs`, transitioned by `RenderGraph::BeginPass` to `ArgumentBuffer` before `VFXTranslucentPass::RecordDrawIndexedIndirect`.
+     - `VFXGpuViewCullAndKeyCS`: frustum-culls emitter bounds, projects live particles to view depth, and writes `uint2(FloatFlipBackToFrontDepth32, ParticleUID32)` pairs (padding unused power-of-two tail slots up to $2^k \le 131{,}072$ with sentinel key `0xFFFFFFFFu`).
+     - `VFXGpuSortCS`: executes **Shared-Memory (`groupshared`) Tiled Bitonic Sort** over `uint2` `(Key32, ParticleIdx32)` for order-dependent alpha emitters (merging $k \le 10$ inner stages in LDS to cut global dispatches by ~4x, guaranteeing 100% deterministic SM 6.0 tie-breaking with zero subgroup/wave-size divergence across D3D12 and Vulkan); skipped completely for `Additive` / `AlphaCutout`.
+     - `VFXGpuEmitIndirectArgsCS`: writes exact `nri::DrawIndexedDesc` (`indexNum = 6` or `mesh.IndexCount`, `instanceNum = VisibleCount`, `baseInstance = 0`) into `ViewIndirectArgs`, transitioned by `RenderGraph::BeginPass` to `ArgumentBuffer` before `VFXTranslucentPass::RecordDrawIndexedIndirect`.
 - **Zero Synchronous Readback:** Shipping frames never stall CPU on GPU counters. Optional Editor/Benchmark telemetry copies `CountersBuffer` into a 3-slot `Readback` ring buffer read asynchronously after fence completion.
 
 ### 5.3. Effective Route Resolution Matrix
