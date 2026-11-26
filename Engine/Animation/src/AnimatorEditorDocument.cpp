@@ -21,9 +21,6 @@ namespace Axle {
                 bp.ClipRef = RelocateReferencePath(bp.ClipRef, oldPath, newPath);
             }
         }
-        for (auto& ic : relocated.InlineClips) {
-            ic.Reference = RelocateReferencePath(ic.Reference, oldPath, newPath);
-        }
         for (auto& layer : relocated.Layers) {
             layer.ClipRef = RelocateReferencePath(layer.ClipRef, oldPath, newPath);
             layer.ReferencePoseClipRef = RelocateReferencePath(layer.ReferencePoseClipRef, oldPath, newPath);

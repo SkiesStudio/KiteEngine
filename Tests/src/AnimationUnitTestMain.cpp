@@ -393,11 +393,12 @@ static bool TestAssetDSLAnimationKindsAndTypes() {
     ANIMATION_CHECK(std::string(Axle::AssetTypeToString(Axle::AssetType::AnimationClip)) == "AnimationClip", "AssetTypeToString AnimationClip");
     ANIMATION_CHECK(std::string(Axle::AssetTypeToString(Axle::AssetType::AnimatorController)) == "AnimatorController", "AssetTypeToString AnimatorController");
 
-    // Extension resolution
-    ANIMATION_CHECK(Axle::GetAssetTypeFromPath("hero.skeleton") == Axle::AssetType::Skeleton, "Ext .skeleton resolves");
-    ANIMATION_CHECK(Axle::GetAssetTypeFromPath("hero.skelmesh") == Axle::AssetType::SkeletalMesh, "Ext .skelmesh resolves");
-    ANIMATION_CHECK(Axle::GetAssetTypeFromPath("walk.animclip") == Axle::AssetType::AnimationClip, "Ext .animclip resolves");
-    ANIMATION_CHECK(Axle::GetAssetTypeFromPath("hero.animcontroller") == Axle::AssetType::AnimatorController, "Ext .animcontroller resolves");
+    // Legacy animation extensions are rejected in favor of strict native .axleasset
+    for (const char* legacy : { "hero.skeleton", "hero.skelmesh", "hero.skeletalmesh",
+                                "walk.animclip", "walk.clip", "hero.animcontroller",
+                                "hero.controller", "hero.retarget", "hero.retargetprofile" }) {
+        ANIMATION_CHECK(Axle::GetAssetTypeFromPath(legacy) == Axle::AssetType::None, "Legacy animation extension rejected");
+    }
 
     return true;
 }
@@ -407,7 +408,7 @@ static bool TestAnimationDefinitionsAndValidation() {
     Axle::AnimatorControllerDefinition controller;
     controller.Id = "ctrl_locomotion";
     controller.Name = "LocomotionController";
-    controller.SkeletonRef = "Assets/Characters/Biped.skeleton";
+    controller.SkeletonRef = "Assets/Characters/Biped.axleasset";
 
     Axle::ParameterDefinition pSpeed;
     pSpeed.Id = "param_speed";
@@ -427,14 +428,14 @@ static bool TestAnimationDefinitionsAndValidation() {
     sIdle.Id = "state_idle";
     sIdle.Name = "Idle";
     sIdle.NodeType = Axle::AnimationNodeType::Clip;
-    sIdle.MotionAssetRef = "Assets/Anims/Idle.animclip";
+    sIdle.MotionAssetRef = "Assets/Anims/Idle.axleasset";
     controller.States.push_back(sIdle);
 
     Axle::StateDefinition sWalk;
     sWalk.Id = "state_walk";
     sWalk.Name = "Walk";
     sWalk.NodeType = Axle::AnimationNodeType::Clip;
-    sWalk.MotionAssetRef = "Assets/Anims/Walk.animclip";
+    sWalk.MotionAssetRef = "Assets/Anims/Walk.axleasset";
     controller.States.push_back(sWalk);
 
     controller.EntryStateId = "state_idle";
@@ -573,9 +574,9 @@ static bool TestAnimationCodecRoundTripAndAtomicSave() {
     std::error_code ec;
     std::filesystem::create_directories(testDir, ec);
 
-    std::string skelFile = (testDir / "test.skeleton").string();
-    std::string ctrlFile = (testDir / "test.animcontroller").string();
-    std::string clipFile = (testDir / "test.animclip").string();
+    std::string skelFile = (testDir / "test_skel.axleasset").string();
+    std::string ctrlFile = (testDir / "test_ctrl.axleasset").string();
+    std::string clipFile = (testDir / "test_clip.axleasset").string();
 
     // 1. Skeleton Round Trip
     Axle::SkeletonDefinition skelDef;
@@ -606,7 +607,7 @@ static bool TestAnimationCodecRoundTripAndAtomicSave() {
     Axle::AnimatorControllerDefinition ctrlDef;
     ctrlDef.Id = "ctrl_001";
     ctrlDef.Name = "PlayerLocomotion";
-    ctrlDef.SkeletonRef = "test.skeleton";
+    ctrlDef.SkeletonRef = "test_skel.axleasset";
     ctrlDef.EntryStateId = "st_idle";
 
     Axle::ParameterDefinition pFloat;
@@ -627,14 +628,14 @@ static bool TestAnimationCodecRoundTripAndAtomicSave() {
     stIdle.Id = "st_idle";
     stIdle.Name = "Idle";
     stIdle.NodeType = Axle::AnimationNodeType::Clip;
-    stIdle.MotionAssetRef = "idle.animclip";
+    stIdle.MotionAssetRef = "idle.axleasset";
     ctrlDef.States.push_back(stIdle);
 
     Axle::StateDefinition stWalk;
     stWalk.Id = "st_walk";
     stWalk.Name = "Walk";
     stWalk.NodeType = Axle::AnimationNodeType::Clip;
-    stWalk.MotionAssetRef = "walk.animclip";
+    stWalk.MotionAssetRef = "walk.axleasset";
     ctrlDef.States.push_back(stWalk);
 
     Axle::TransitionDefinition tr;
@@ -1075,16 +1076,44 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     auto animator = std::make_shared<Axle::Animator>(skeleton);
     animator->SetStateMachine(sm);
 
-    // 2. Scene round-trip test
+    // 2. Native .axleasset graph saved into tempDir + Scene round-trip test
+    Axle::SkeletonDefinition skelDef;
+    skelDef.Id = "rt_skel"; skelDef.Name = skeleton->GetName(); skelDef.Bones = skeleton->GetBones();
+    skelDef.CompatibilitySignature = Axle::SkeletonDefinition::ComputeSignature(skelDef.Bones);
+
+    Axle::SkeletalMeshDefinition meshDef;
+    meshDef.Id = "rt_mesh"; meshDef.Name = "UnitMesh";
+    meshDef.SkeletonRef = "unit_skel.axleasset"; meshDef.GeometryRef = "unit_geom.skelgeom";
+    meshDef.MaterialSlots = bipedData.MaterialSlots;
+
+    Axle::AnimationClipDefinition idleClipDef;
+    idleClipDef.Id = "clip_idle"; idleClipDef.Name = "Idle"; idleClipDef.Duration = 1.0f;
+    idleClipDef.CompatibilitySignature = skelDef.CompatibilitySignature;
+    Axle::AnimationChannel idleCh; idleCh.BoneName = skeleton->GetBone(0)->Name;
+    idleCh.Positions = { {0.0f, glm::vec3(0.0f)}, {1.0f, glm::vec3(2.0f, 0.0f, 0.0f)} };
+    idleClipDef.Channels = { idleCh };
+
+    auto ctrlDef = Axle::AnimationAssetCodec::ExtractDefinitionFromStateMachine(*sm, skeleton.get());
+    ctrlDef.SkeletonRef = "unit_skel.axleasset";
+    ctrlDef.States[0].MotionAssetRef = "unit_idle.axleasset";
+    ctrlDef.States[1].MotionAssetRef = "unit_idle.axleasset";
+
+    ANIMATION_CHECK(Axle::AnimationAssetCodec::SaveSkeleton((tempDir / "unit_skel.axleasset").string(), skelDef) &&
+                    Axle::AnimationAssetCodec::BakeSkeletalMeshGeometry((tempDir / "unit_geom.skelgeom").string(), bipedData, skelDef.CompatibilitySignature) &&
+                    Axle::AnimationAssetCodec::SaveSkeletalMesh((tempDir / "unit_mesh.axleasset").string(), meshDef) &&
+                    Axle::AnimationAssetCodec::SaveAnimationClip((tempDir / "unit_idle.axleasset").string(), idleClipDef) &&
+                    Axle::AnimationAssetCodec::SaveAnimatorController((tempDir / "unit_ctrl.axleasset").string(), ctrlDef),
+                    "Save native animation assets into tempDir");
+
     auto sceneA = std::make_shared<Axle::Scene>();
     auto entityA = sceneA->CreateEntity("AnimatedEntity");
     auto& smcA = entityA.AddComponent<Axle::SkeletalMeshComponent>();
-    smcA.AssetPath = "procedural://biped";
+    smcA.AssetPath = "unit_mesh.axleasset";
     smcA.PatternMode = 2;
     smcA.TileScale = 3.5f;
 
     auto& acA = entityA.AddComponent<Axle::AnimatorComponent>();
-    acA.EmbedInlineFallback = true;
+    acA.ControllerPath = "unit_ctrl.axleasset";
     acA.AnimatorInstance = animator;
     acA.Playing = true;
     acA.PlaybackSpeed = 1.25f;
@@ -1111,31 +1140,27 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
         auto& smcB = viewB.get<Axle::SkeletalMeshComponent>(ent);
         auto& acB = viewB.get<Axle::AnimatorComponent>(ent);
 
-        ANIMATION_CHECK(smcB.AssetPath == "procedural://biped", "SkeletalMesh AssetPath preserved");
+        ANIMATION_CHECK(smcB.AssetPath == "unit_mesh.axleasset", "SkeletalMesh AssetPath preserved");
+        ANIMATION_CHECK(smcB.Mesh != nullptr, "SkeletalMesh resolved from native .axleasset");
         ANIMATION_CHECK(smcB.PatternMode == 2, "SkeletalMesh PatternMode preserved");
         ANIMATION_CHECK(std::abs(smcB.TileScale - 3.5f) < 1e-4f, "SkeletalMesh TileScale preserved");
 
         ANIMATION_CHECK(acB.Playing == true, "Animator Playing state preserved");
         ANIMATION_CHECK(std::abs(acB.PlaybackSpeed - 1.25f) < 1e-4f, "Animator PlaybackSpeed preserved");
-        ANIMATION_CHECK(acB.AnimatorInstance != nullptr, "AnimatorInstance reconstructed from inline fallback");
+        ANIMATION_CHECK(acB.AnimatorInstance != nullptr, "AnimatorInstance reconstructed from native .axleasset controller");
         ANIMATION_CHECK(acB.GetFloat("Speed") == 2.5f, "Float parameter override restored");
         ANIMATION_CHECK(acB.GetInt("JumpCount") == 7, "Int parameter override restored");
         ANIMATION_CHECK(acB.GetBool("IsGrounded") == false, "Bool parameter override restored");
     }
     ANIMATION_CHECK(countB == 1, "Exactly one animated entity in deserialized scene");
 
-    // 3. Fallback preserves values when external file missing
+    // 3. Missing external controller leaves explicit diagnostic and preserves overrides cleanly (no inline hex fallback)
     auto sceneC = std::make_shared<Axle::Scene>();
     auto entityC = sceneC->CreateEntity("MissingFileEntity");
     auto& smcC = entityC.AddComponent<Axle::SkeletalMeshComponent>();
-    smcC.AssetPath = "procedural://biped";
+    smcC.AssetPath = "unit_mesh.axleasset";
     auto& acC = entityC.AddComponent<Axle::AnimatorComponent>();
-    acC.EmbedInlineFallback = true;
     acC.ControllerPath = "nonexistent/missing_controller.axleasset";
-    // Embed inline fallback
-    auto def = Axle::AnimationAssetCodec::ExtractDefinitionFromStateMachine(*sm);
-    std::string textDef = Axle::AnimationAssetCodec::EncodeControllerToText(def);
-    acC.InlineFallbackData = Axle::AnimationAssetCodec::HexEncode(textDef);
     acC.SetFloat("Speed", 4.0f);
 
     std::filesystem::path sceneMissingPath = tempDir / "SceneMissing.axle";
@@ -1145,11 +1170,12 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     auto sceneD = std::make_shared<Axle::Scene>();
     Axle::SceneSerializer deserD(sceneD.get());
     bool loadedMissing = deserD.Deserialize(sceneMissingPath);
-    ANIMATION_CHECK(loadedMissing, "Scene deserialized when external controller is missing");
+    ANIMATION_CHECK(loadedMissing, "Scene deserialized cleanly when external controller is missing");
     auto viewD = sceneD->GetRegistry().view<Axle::AnimatorComponent>();
     for (auto ent : viewD) {
         auto& acD = viewD.get<Axle::AnimatorComponent>(ent);
-        ANIMATION_CHECK(acD.AnimatorInstance != nullptr, "AnimatorInstance successfully created from fallback definition");
+        ANIMATION_CHECK(acD.AnimatorInstance == nullptr && !acD.BindingDiagnostic.empty(),
+                        "Missing external controller sets BindingDiagnostic instead of silent hex recovery");
         ANIMATION_CHECK(acD.GetFloat("Speed") == 4.0f, "Parameter override preserved with missing external file");
     }
 

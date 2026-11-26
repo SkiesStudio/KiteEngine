@@ -68,6 +68,18 @@ bool AnimationAssetCodec::EncodeGeometry(const SkeletalMeshData& data, const std
         writer.String(slot.Name);
         writer.String(slot.DefaultMaterialRef);
     }
+    std::vector<JointLocalBounds> computedJointBounds;
+    const std::vector<JointLocalBounds>* jointBoundsPtr = &data.JointBounds;
+    if (jointBoundsPtr->empty() && data.SkeletonRef) {
+        SkeletalMeshData::ComputeJointInfluenceBounds(*data.SkeletonRef, data.Vertices, computedJointBounds);
+        jointBoundsPtr = &computedJointBounds;
+    }
+    writer.UInt(uint32_t(jointBoundsPtr->size()));
+    for (const auto& jb : *jointBoundsPtr) {
+        writer.UInt(jb.Valid ? 1u : 0u);
+        for (int i = 0; i < 3; ++i) writer.Float(jb.Min[i]);
+        for (int i = 0; i < 3; ++i) writer.Float(jb.Max[i]);
+    }
     bytes = std::move(writer.Bytes); return true;
 }
 
@@ -112,6 +124,19 @@ bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, Skeleta
         slot.Name = reader.String();
         slot.DefaultMaterialRef = reader.String();
         candidate.MaterialSlots.push_back(std::move(slot));
+    }
+    const uint32_t jointBoundsCount = reader.UInt();
+    if (!reader.Good || jointBoundsCount > 1024 || uint64_t(jointBoundsCount) * 28 > reader.Left()) {
+        return fail("Invalid or truncated per-joint influence bounds");
+    }
+    candidate.JointBounds.resize(jointBoundsCount);
+    for (uint32_t i = 0; i < jointBoundsCount; ++i) {
+        const uint32_t validFlag = reader.UInt();
+        if (!reader.Good || validFlag > 1u) return fail("Invalid joint bound flag");
+        auto& jb = candidate.JointBounds[i];
+        jb.Valid = (validFlag != 0u);
+        for (int a = 0; a < 3; ++a) jb.Min[a] = reader.Float();
+        for (int a = 0; a < 3; ++a) jb.Max[a] = reader.Float();
     }
     if (!reader.Good || reader.Left() != 0) return fail("Invalid or trailing geometry payload");
     if (!candidate.Validate(diagnostic)) return false;

@@ -108,11 +108,6 @@ namespace Axle {
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") return AssetType::Texture;
         if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") return AssetType::Audio;
         if (ext == ".ttf" || ext == ".otf") return AssetType::Font;
-        if (ext == ".skeleton") return AssetType::Skeleton;
-        if (ext == ".skelmesh" || ext == ".skeletalmesh") return AssetType::SkeletalMesh;
-        if (ext == ".animclip" || ext == ".clip") return AssetType::AnimationClip;
-        if (ext == ".animcontroller" || ext == ".controller") return AssetType::AnimatorController;
-        if (ext == ".retarget" || ext == ".retargetprofile") return AssetType::AnimationRetargetProfile;
 
         return AssetType::None;
     }

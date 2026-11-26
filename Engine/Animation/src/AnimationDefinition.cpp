@@ -435,12 +435,6 @@ namespace Axle {
             ReportError("Unsupported controller schema version");
         }
 
-        if (SkeletonFallback && !SkeletonFallback->Validate(outErrors)) valid = false;
-        std::unordered_set<std::string> inlineIds;
-        for (const auto& clip : InlineClips) {
-            if (!clip.Clip.Validate(outErrors) || clip.Reference.empty() || !inlineIds.insert(clip.Reference).second) valid = false;
-        }
-
         // Validate unique parameter IDs and unique names
         std::unordered_map<AnimationId, ParameterDefinition> paramMap;
         std::unordered_set<std::string> paramNames;

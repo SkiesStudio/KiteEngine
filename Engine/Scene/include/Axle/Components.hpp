@@ -1717,12 +1717,10 @@ namespace Axle {
 
 
     struct SkeletalMeshComponent {
-        std::shared_ptr<SkeletalMesh> Mesh = nullptr;
+        std::shared_ptr<const SkeletalMesh> Mesh = nullptr;
         std::string AssetPath;
         std::string SkeletonPath;
         std::unordered_map<std::string, std::string> MaterialOverrides; // SlotID -> MaterialRef
-        bool EmbedInlineFallback = false;
-        std::string RigFallbackData;
         std::string BindingDiagnostic; // Transient; never serialized.
 
         // Visual pattern & material properties matching MeshInstance3D
@@ -1734,10 +1732,10 @@ namespace Axle {
         bool Visible = true;
 
         SkeletalMeshComponent() = default;
-        explicit SkeletalMeshComponent(const std::shared_ptr<SkeletalMesh>& mesh, const std::string& assetPath = "", const std::string& skeletonPath = "")
+        explicit SkeletalMeshComponent(const std::shared_ptr<const SkeletalMesh>& mesh, const std::string& assetPath = "", const std::string& skeletonPath = "")
             : Mesh(mesh), AssetPath(assetPath), SkeletonPath(skeletonPath) {}
 
-        bool ReplaceMesh(const std::shared_ptr<SkeletalMesh>& newMesh, std::string* diagnostic = nullptr) {
+        bool ReplaceMesh(const std::shared_ptr<const SkeletalMesh>& newMesh, std::string* diagnostic = nullptr) {
             if (!newMesh) {
                 if (diagnostic) *diagnostic = "Cannot replace with null or invalid skeletal mesh";
                 return false;
@@ -1759,8 +1757,6 @@ namespace Axle {
         std::string BindingDiagnostic; // Transient resource/clone failure; not authored data.
         std::string ControllerPath;
         bool IsUnique = false;
-        bool EmbedInlineFallback = false;
-        std::string InlineFallbackData;
 
         // Animation playback state
         bool Playing = true;
@@ -1786,8 +1782,6 @@ namespace Axle {
         AnimatorComponent(const AnimatorComponent& other)
             : ControllerPath(other.ControllerPath),
               IsUnique(other.IsUnique),
-              EmbedInlineFallback(other.EmbedInlineFallback),
-              InlineFallbackData(other.InlineFallbackData),
               Playing(other.Playing),
               PlaybackSpeed(other.PlaybackSpeed),
               ApplyRootMotion(other.ApplyRootMotion),
@@ -1808,8 +1802,6 @@ namespace Axle {
             if (this != &other) {
                 ControllerPath = other.ControllerPath;
                 IsUnique = other.IsUnique;
-                EmbedInlineFallback = other.EmbedInlineFallback;
-                InlineFallbackData = other.InlineFallbackData;
                 Playing = other.Playing;
                 PlaybackSpeed = other.PlaybackSpeed;
                 ApplyRootMotion = other.ApplyRootMotion;

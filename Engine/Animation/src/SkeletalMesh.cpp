@@ -82,6 +82,45 @@ namespace Axle {
         Geometry::ComputeTriangleMeshTangents(Vertices, Indices);
     }
 
+    void SkeletalMeshData::ComputeJointInfluenceBounds(const Skeleton& skeleton,
+                                                       std::span<const SkeletalVertex> vertices,
+                                                       std::vector<JointLocalBounds>& outBounds) {
+        outBounds.clear();
+        const size_t boneCount = skeleton.GetBoneCount();
+        if (boneCount == 0) {
+            return;
+        }
+        outBounds.resize(boneCount);
+        for (const auto& vertex : vertices) {
+            const glm::vec4 pos4(vertex.Position, 1.0f);
+            for (int k = 0; k < 4; ++k) {
+                const float w = vertex.JointWeights[k];
+                const uint32_t j = vertex.JointIndices[k];
+                if (w <= 1e-4f || j >= boneCount) continue;
+                const Bone* bone = skeleton.GetBone(static_cast<int>(j));
+                if (!bone) continue;
+                const glm::vec3 localPos = glm::vec3(bone->InverseBindMatrix * pos4);
+                auto& jb = outBounds[j];
+                if (!jb.Valid) {
+                    jb.Min = localPos;
+                    jb.Max = localPos;
+                    jb.Valid = true;
+                } else {
+                    jb.Min = glm::min(jb.Min, localPos);
+                    jb.Max = glm::max(jb.Max, localPos);
+                }
+            }
+        }
+    }
+
+    void SkeletalMeshData::ComputeJointInfluenceBounds() {
+        JointBounds.clear();
+        if (!SkeletonRef || SkeletonRef->GetBoneCount() == 0) {
+            return;
+        }
+        ComputeJointInfluenceBounds(*SkeletonRef, Vertices, JointBounds);
+    }
+
     bool SkeletalMeshData::Validate(std::string* diagnostic) const {
         auto fail = [&](const char* text) { if (diagnostic) *diagnostic = text; return false; };
         if (Vertices.empty() || Vertices.size() > 10000000 || Indices.empty() || Indices.size() > 30000000 || Indices.size() % 3)
@@ -133,7 +172,35 @@ namespace Axle {
             }
             if (cursor != Indices.size()) return fail("Submeshes do not cover geometry");
         }
+        if (SkeletonRef && !JointBounds.empty() && JointBounds.size() != SkeletonRef->GetBoneCount()) {
+            return fail("Joint influence bounds count must match skeleton bone count");
+        }
+        for (const auto& jb : JointBounds) {
+            if (!jb.Valid) continue;
+            for (int axis = 0; axis < 3; ++axis) {
+                if (!std::isfinite(jb.Min[axis]) || !std::isfinite(jb.Max[axis]) || jb.Min[axis] > jb.Max[axis]) {
+                    return fail("Invalid per-joint local influence bounds");
+                }
+            }
+        }
         return true;
+    }
+
+    namespace {
+        bool PrepareValidatedMeshData(SkeletalMeshData& meshData, std::string* diagnostic) {
+            const int rootIndex = meshData.SkeletonRef ? meshData.SkeletonRef->GetRootBoneIndex() : 0;
+            meshData.Normalize(rootIndex >= 0 ? rootIndex : 0);
+            if (meshData.SkeletonRef && meshData.JointBounds.empty()) {
+                meshData.ComputeJointInfluenceBounds();
+            }
+            if (!meshData.Validate(diagnostic)) return false;
+            meshData.BoundsMin = meshData.BoundsMax = meshData.Vertices.front().Position;
+            for (const auto& vertex : meshData.Vertices) {
+                meshData.BoundsMin = glm::min(meshData.BoundsMin, vertex.Position);
+                meshData.BoundsMax = glm::max(meshData.BoundsMax, vertex.Position);
+            }
+            return true;
+        }
     }
 
     std::shared_ptr<SkeletalMesh> SkeletalMesh::Create(SkeletalMeshData meshData, std::string* diagnostic) {
@@ -147,16 +214,23 @@ namespace Axle {
             }
             meshData.SkeletonRef = std::move(ownedRig);
         }
-        const int rootIndex = meshData.SkeletonRef ? meshData.SkeletonRef->GetRootBoneIndex() : 0;
-        meshData.Normalize(rootIndex >= 0 ? rootIndex : 0);
-        if (!meshData.Validate(diagnostic)) return nullptr;
-        meshData.BoundsMin = meshData.BoundsMax = meshData.Vertices.front().Position;
-        for (const auto& vertex : meshData.Vertices) {
-            meshData.BoundsMin = glm::min(meshData.BoundsMin, vertex.Position);
-            meshData.BoundsMax = glm::max(meshData.BoundsMax, vertex.Position);
-        }
+        if (!PrepareValidatedMeshData(meshData, diagnostic)) return nullptr;
         // Only validated, detached CPU data can reach this private constructor.
         return std::shared_ptr<SkeletalMesh>(new SkeletalMesh(std::move(meshData)));
+    }
+
+    std::shared_ptr<const SkeletalMesh> SkeletalMesh::CreateWithPublishedRig(
+        SkeletalMeshData meshData,
+        std::shared_ptr<const Skeleton> publishedRig,
+        std::string* diagnostic) {
+        if (diagnostic) diagnostic->clear();
+        if (!publishedRig || !publishedRig->IsValid()) {
+            if (diagnostic) *diagnostic = "Invalid published skeletal rig";
+            return nullptr;
+        }
+        meshData.SkeletonRef = std::move(publishedRig);
+        if (!PrepareValidatedMeshData(meshData, diagnostic)) return nullptr;
+        return std::shared_ptr<const SkeletalMesh>(new SkeletalMesh(std::move(meshData)));
     }
 
     SkeletalMesh::SkeletalMesh(SkeletalMeshData validatedData)

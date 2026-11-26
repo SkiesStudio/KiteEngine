@@ -113,8 +113,8 @@ static bool TestDocumentRoundTripAndAuthoredPreservation() {
 
     // 2. Controller round trip with typed parameters, states, blend points, and conditions
     {
-        std::string ctrlPath = (testDir / "Combat.controller").generic_string();
-        std::string ctrlSaveAs = (testDir / "Combat_V2.controller").generic_string();
+        std::string ctrlPath = (testDir / "Combat.axleasset").generic_string();
+        std::string ctrlSaveAs = (testDir / "Combat_V2.axleasset").generic_string();
 
         AnimatorEditorDocument doc;
         ANIMATION_CHECK(doc.SetControllerProperties("CombatController", "../Skeletons/Hero.skel", "SIG_HERO_1"), "Set controller properties");
@@ -513,8 +513,8 @@ static bool TestMalformedMissingWrongKindInputs() {
     auto testDir = CreateTestDir("Malformed");
     std::string missingFile = (testDir / "DoesNotExist.anim").generic_string();
     std::string malformedFile = (testDir / "Corrupt.anim").generic_string();
-    std::string controllerFile = (testDir / "ValidCtrl.controller").generic_string();
-    std::string clipFile = (testDir / "ValidClip.anim").generic_string();
+    std::string controllerFile = (testDir / "ValidCtrl.axleasset").generic_string();
+    std::string clipFile = (testDir / "ValidClip.axleasset").generic_string();
 
     // Write malformed file
     {
@@ -560,7 +560,7 @@ static bool TestMalformedMissingWrongKindInputs() {
     // Test on AnimatorEditorDocument opening clip file
     AnimatorEditorDocument ctrlDoc;
     ctrlDoc.SetControllerProperties("LastGoodController", "Rig");
-    ctrlDoc.SaveAs((testDir / "LastGoodCtrl.controller").generic_string());
+    ctrlDoc.SaveAs((testDir / "LastGoodCtrl.axleasset").generic_string());
     ANIMATION_CHECK(!ctrlDoc.IsDirty(), "Controller doc clean after saving");
     ANIMATION_CHECK(ctrlDoc.OpenController(clipFile, &err) == LifecycleResult::LoadFailed, "Clip file in controller doc fails");
     ANIMATION_CHECK(ctrlDoc.GetDefinition().Name == "LastGoodController", "Controller doc preserved on wrong kind");

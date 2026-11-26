@@ -457,10 +457,6 @@ namespace Axle {
 
     std::shared_ptr<AnimationStateMachine> AnimationStateMachine::Clone(std::string* diagnostic) const {
         if (diagnostic) diagnostic->clear();
-        for (const auto& transition : m_Transitions) if (transition.Condition || transition.InstanceCondition) {
-            if (diagnostic) *diagnostic = "Cannot clone opaque transition predicates; use typed rules or rebuild the predicate for the new owner.";
-            return nullptr;
-        }
         auto clone = std::make_shared<AnimationStateMachine>(m_Name);
         clone->m_DefinitionId = m_DefinitionId;
         clone->m_SourceDefinition = m_SourceDefinition;
@@ -587,16 +583,6 @@ namespace Axle {
             }
             if (!pureCondsPassed) continue;
 
-            // Check instance condition predicate
-            if (trans.InstanceCondition && !trans.InstanceCondition(*this)) {
-                continue;
-            }
-
-            // Legacy condition predicate
-            if (trans.Condition && !trans.Condition()) {
-                continue;
-            }
-
             // Transition condition satisfied! Consume triggers atomically for selected candidate
             for (const auto& tr : triggersToConsume) {
                 CheckAndConsumeTrigger(tr);
@@ -718,9 +704,6 @@ namespace Axle {
                         }
                     }
                     if (!pureCondsPassed) continue;
-
-                    if (trans.InstanceCondition && !trans.InstanceCondition(*this)) continue;
-                    if (trans.Condition && !trans.Condition()) continue;
 
                     float exitThreshold = trans.ExitPhase < 0.9999f ? trans.ExitPhase : trans.ExitTime;
                     exitThreshold = std::clamp(exitThreshold, 0.0f, 1.0f);

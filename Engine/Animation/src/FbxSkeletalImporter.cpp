@@ -296,6 +296,7 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     if (needsTangentGeneration) {
         data.ComputeTangents();
     }
+    data.ComputeJointInfluenceBounds();
     if (!data.Validate(diagnostic)) return false;
     std::vector<std::shared_ptr<AnimationClip>> clips;
     if (!BakeFbxStacks(source.get(), nodes, *rig, clips, diagnostic)) return false;

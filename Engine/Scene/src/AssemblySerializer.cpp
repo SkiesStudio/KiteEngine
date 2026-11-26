@@ -949,11 +949,6 @@ namespace Axle {
                         current.SkeletalMesh.AssetPath = Trim(trimmed.substr(10));
                     } else if (trimmed.rfind("SkeletonPath:", 0) == 0) {
                         current.SkeletalMesh.SkeletonPath = Trim(trimmed.substr(13));
-                    } else if (trimmed.rfind("EmbedInlineFallback:", 0) == 0) {
-                        current.SkeletalMesh.EmbedInlineFallback = (Trim(trimmed.substr(20)) == "true");
-                    } else if (trimmed.rfind("RigFallbackData:", 0) == 0) {
-                        current.SkeletalMesh.RigFallbackData = Trim(trimmed.substr(16));
-                        if (!current.SkeletalMesh.RigFallbackData.empty()) current.SkeletalMesh.EmbedInlineFallback = true;
                     } else if (trimmed.rfind("MaterialOverride:", 0) == 0) {
                         std::string rest = Trim(trimmed.substr(17));
                         auto sp = rest.find(' ');
@@ -986,11 +981,6 @@ namespace Axle {
                         current.Animator.ControllerPath = Trim(trimmed.substr(15));
                     } else if (trimmed.rfind("IsUnique:", 0) == 0) {
                         current.Animator.IsUnique = (Trim(trimmed.substr(9)) == "true");
-                    } else if (trimmed.rfind("EmbedInlineFallback:", 0) == 0) {
-                        current.Animator.EmbedInlineFallback = (Trim(trimmed.substr(20)) == "true");
-                    } else if (trimmed.rfind("InlineFallbackData:", 0) == 0) {
-                        current.Animator.InlineFallbackData = Trim(trimmed.substr(19));
-                        if (!current.Animator.InlineFallbackData.empty()) current.Animator.EmbedInlineFallback = true;
                     } else if (trimmed.rfind("Playing:", 0) == 0) {
                         current.Animator.Playing = (Trim(trimmed.substr(8)) == "true");
                     } else if (trimmed.rfind("PlaybackSpeed:", 0) == 0) {

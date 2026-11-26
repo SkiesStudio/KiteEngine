@@ -184,6 +184,7 @@ namespace Axle {
         outMesh.Submeshes = { { 0u, static_cast<uint32_t>(outMesh.Indices.size()), 0u } };
         outMesh.Normalize(0);
         outMesh.ComputeTangents();
+        outMesh.ComputeJointInfluenceBounds();
 
         // 3. Create Procedural Animation Clips: "Idle" and "Walk"
         // --- Clip A: "Idle" (Duration: 2.0s) ---

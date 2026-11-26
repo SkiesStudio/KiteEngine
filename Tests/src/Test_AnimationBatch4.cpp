@@ -53,6 +53,17 @@ namespace {
         }
     };
 
+    std::shared_ptr<const Axle::AnimationClip> BuildBatch4Clip(
+        const Axle::AnimationClipDefinition& def,
+        const Axle::Skeleton* rig) {
+        auto clip = std::make_shared<Axle::AnimationClip>(def.Name, def.Duration, def.FrameRate);
+        clip->SetEvents(def.Events);
+        clip->SetSyncMarkers(def.SyncMarkers);
+        clip->SetRootMotion(def.RootMotion);
+        clip->ReplaceChannels(def.Channels, rig);
+        return clip;
+    }
+
     std::shared_ptr<Axle::Skeleton> BuildBatch4BipedRig() {
         auto skel = std::make_shared<Axle::Skeleton>("Batch4Rig");
         auto addBone = [&](const char* name, int parent, const glm::vec3& pos) {
@@ -184,9 +195,11 @@ namespace {
         idleDef.Id = "b4-idle"; idleDef.Name = "Idle"; idleDef.Duration = 1.0f;
         AnimatorControllerDefinition ctrl;
         ctrl.Id = "b4-ctrl"; ctrl.Name = "FootIKCtrl"; ctrl.EntryStateId = "s-idle";
-        ctrl.InlineClips = { { "inline:idle", idleDef } };
         ctrl.States = { { "s-idle", "Idle", AnimationNodeType::Clip, "inline:idle", 1.0f, true } };
-        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig);
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:idle", BuildBatch4Clip(idleDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
         ANIMATION_CHECK(sm != nullptr, "Compiled FootIK controller");
 
         auto ps = std::make_unique<PhysicsScene>();
@@ -279,9 +292,11 @@ namespace {
         }
         AnimatorControllerDefinition ctrl;
         ctrl.Id = "b4-sock-ctrl"; ctrl.Name = "SockCtrl"; ctrl.EntryStateId = "s-move";
-        ctrl.InlineClips = { { "inline:hand", handMoveDef } };
         ctrl.States = { { "s-move", "HandMove", AnimationNodeType::Clip, "inline:hand", 1.0f, false } };
-        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig);
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:hand", BuildBatch4Clip(handMoveDef, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
         ANIMATION_CHECK(sm != nullptr, "Compiled hand-socket animation controller");
 
         auto scene = std::make_shared<Scene>();
@@ -467,9 +482,11 @@ namespace {
         }
         AnimatorControllerDefinition ctrl;
         ctrl.Id = "b4-rm-ctrl"; ctrl.Name = "RMCtrl"; ctrl.EntryStateId = "s-rm";
-        ctrl.InlineClips = { { "inline:rm", walkRM } };
         ctrl.States = { { "s-rm", "WalkRM", AnimationNodeType::Clip, "inline:rm", 1.0f, true } };
-        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig);
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:rm", BuildBatch4Clip(walkRM, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
         ANIMATION_CHECK(sm != nullptr, "Compiled root-motion controller");
 
         auto ps = std::make_unique<PhysicsScene>();
@@ -570,9 +587,11 @@ namespace {
 
         AnimatorControllerDefinition ctrl;
         ctrl.Id = "b4-ev-ctrl"; ctrl.Name = "EvCtrl"; ctrl.EntryStateId = "s-ev";
-        ctrl.InlineClips = { { "inline:ev", evClip } };
         ctrl.States = { { "s-ev", "StepClip", AnimationNodeType::Clip, "inline:ev", 1.0f, false } };
-        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig);
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:ev", BuildBatch4Clip(evClip, rig.get()) }
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
         ANIMATION_CHECK(sm != nullptr, "Compiled event controller");
 
         auto scene = std::make_shared<Scene>();

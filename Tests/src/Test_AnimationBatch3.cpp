@@ -142,23 +142,21 @@ bool RunAnimationBatch3Tests() {
                     hasEdgeTarget("anim/AddRef.axleasset") && hasEdgeTarget("anim/Action.axleasset"),
                     "EnumerateAnimatorControllerDependencies includes 2D blend, layer, additive ref, and action clips");
 
-    // 4. Flyweight sharing via AnimationProgramCache + Scene::DuplicateEntity
-    AnimationProgramCache::Get().Clear();
-    SkeletonDefinition loadedSkelDef;
-    ANIMATION_CHECK(AnimationAssetCodec::LoadSkeleton(skelPath, loadedSkelDef, &err), "Load skeleton asset");
-    auto sharedRig = BuildAnimationSkeleton(loadedSkelDef, &err);
-    ANIMATION_CHECK(sharedRig != nullptr, "Build shared rig");
+    // 4. Flyweight sharing via AnimationResourceCache + Scene::DuplicateEntity
+    AnimationResourceCache::Get().Clear();
+    auto sharedRig = LoadAnimationSkeleton(skelPath, "", &err);
+    ANIMATION_CHECK(sharedRig != nullptr, "Load and cache shared rig");
 
     auto scene = std::make_shared<Scene>();
     auto e1 = scene->CreateEntity("Actor1");
     auto e2 = scene->CreateEntity("Actor2");
-    auto anim1 = LoadAnimationAnimator(ctrlPath, "", false, sharedRig, "", &err);
-    auto anim2 = LoadAnimationAnimator(ctrlPath, "", false, sharedRig, "", &err);
+    auto anim1 = LoadAnimationAnimator(ctrlPath, sharedRig, "", &err);
+    auto anim2 = LoadAnimationAnimator(ctrlPath, sharedRig, "", &err);
     ANIMATION_CHECK(anim1 && anim2 && anim1->GetCompiledProgram() != nullptr &&
                     anim1->GetCompiledProgram().get() == anim2->GetCompiledProgram().get() &&
                     anim1->GetSkeleton().get() == anim2->GetSkeleton().get(),
                     "Two actors loading same controller asset share CompiledControllerProgram & Skeleton flyweights");
-    ANIMATION_CHECK(AnimationProgramCache::Get().GetCachedCount() >= 1, "AnimationProgramCache retains active compiled program");
+    ANIMATION_CHECK(AnimationResourceCache::Get().GetCachedCount() >= 1, "AnimationResourceCache retains active compiled program");
 
     e1.AddComponent<AnimatorComponent>(anim1);
     e2.AddComponent<AnimatorComponent>(anim2);

@@ -65,8 +65,6 @@ namespace Axle {
         bool CanTransitionToSelf = false;
         bool AllowInterruption = false;
         std::vector<ConditionGroupDefinition> ConditionGroups;
-        std::function<bool()> Condition; // Legacy optional condition predicate
-        std::function<bool(const AnimationStateMachine&)> InstanceCondition; // Instance-aware condition predicate
     };
 
     class AnimationStateMachine {

@@ -186,8 +186,8 @@ namespace {
         ANIMATION_CHECK(GetAssetTypeFromPath(profilePath) == AssetType::AnimationRetargetProfile,
                         "GetAssetTypeFromPath classifies RetargetProfile by AssetKind");
         ANIMATION_CHECK(AssetMetadataSerializer::IsNativeAsset(profilePath) &&
-                        AssetMetadataSerializer::IsNativeAsset("foo.retargetprofile"),
-                        "AssetMetadataSerializer accepts .axleasset and .retargetprofile native assets");
+                        !AssetMetadataSerializer::IsNativeAsset("foo.retargetprofile"),
+                        "AssetMetadataSerializer accepts .axleasset and rejects removed legacy .retargetprofile");
 
         AnimationRetargetProfileDefinition reloadedProf;
         std::string err;

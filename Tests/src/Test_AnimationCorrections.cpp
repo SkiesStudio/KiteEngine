@@ -66,13 +66,7 @@ static bool TestLoopGatesEntryAndClone() {
     ANIMATION_CHECK(direct.SetEntryState("Walk"), "Explicit authored entry accepted");
     direct.SetCurrentState("Idle"); direct.Reset();
     ANIMATION_CHECK(direct.GetCurrentStateName() == "Walk", "Reset uses explicit entry");
-    AnimationTransition opaque; opaque.FromState = "Idle"; opaque.ToState = "Walk";
-    auto owner = std::make_shared<AnimationStateMachine>(make());
-    std::weak_ptr<AnimationStateMachine> weak = owner;
-    opaque.Condition = [weak] { return weak.lock()->GetBool("Go"); };
-    owner->AddTransition(opaque);
     std::string error;
-    ANIMATION_CHECK(!owner->Clone(&error) && !error.empty(), "Unsafe closure cloning is explicitly rejected");
     auto snapshot = divided.Clone(&error);
     ANIMATION_CHECK(snapshot && error.empty(), "Typed-rule snapshots remain cloneable");
     snapshot->FindState("Idle")->Clip->SetDuration(3);

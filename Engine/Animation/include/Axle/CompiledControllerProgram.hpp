@@ -351,22 +351,4 @@ namespace Axle {
         bool m_AdditiveScaleClampWarning = false;
     };
 
-    /// Flyweight cache for compiled controller programs keyed by (assetKey, semanticRevision, rigSignature).
-    class AnimationProgramCache {
-    public:
-        static AnimationProgramCache& Get();
-
-        std::shared_ptr<const CompiledControllerProgram> Find(const std::string& assetKey,
-                                                              uint64_t semanticRevision,
-                                                              const std::string& rigSignature) const;
-
-        void Store(const std::string& assetKey,
-                   uint64_t semanticRevision,
-                   const std::string& rigSignature,
-                   const std::shared_ptr<const CompiledControllerProgram>& program);
-
-        void Clear();
-        size_t GetCachedCount() const;
-    };
-
 }

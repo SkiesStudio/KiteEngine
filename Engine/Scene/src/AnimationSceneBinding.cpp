@@ -2,7 +2,6 @@
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/Components.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <ostream>
@@ -62,12 +61,11 @@ void EnumerateEntityAnimationDependencies(const SkeletalMeshComponent* mesh,
                                           std::vector<AnimationDependencyEdge>& outEdges) {
     outEdges.clear();
     if (mesh) {
-        const bool meshRequired = !mesh->EmbedInlineFallback && mesh->RigFallbackData.empty();
         if (!mesh->AssetPath.empty() && !mesh->AssetPath.starts_with("procedural://") && !mesh->AssetPath.starts_with("inline:")) {
-            outEdges.push_back({ "SkeletalMeshComponent.AssetPath", mesh->AssetPath, AnimationDependencyKind::SkeletalMesh, meshRequired });
+            outEdges.push_back({ "SkeletalMeshComponent.AssetPath", mesh->AssetPath, AnimationDependencyKind::SkeletalMesh, true });
         }
         if (!mesh->SkeletonPath.empty() && !mesh->SkeletonPath.starts_with("inline:")) {
-            outEdges.push_back({ "SkeletalMeshComponent.SkeletonPath", mesh->SkeletonPath, AnimationDependencyKind::Skeleton, meshRequired });
+            outEdges.push_back({ "SkeletalMeshComponent.SkeletonPath", mesh->SkeletonPath, AnimationDependencyKind::Skeleton, true });
         }
         std::vector<std::string> slotKeys;
         slotKeys.reserve(mesh->MaterialOverrides.size());
@@ -86,8 +84,7 @@ void EnumerateEntityAnimationDependencies(const SkeletalMeshComponent* mesh,
         }
     }
     if (animator && !animator->ControllerPath.empty() && !animator->ControllerPath.starts_with("inline:")) {
-        const bool ctrlRequired = !animator->EmbedInlineFallback && animator->InlineFallbackData.empty();
-        outEdges.push_back({ "AnimatorComponent.ControllerPath", animator->ControllerPath, AnimationDependencyKind::AnimatorController, ctrlRequired });
+        outEdges.push_back({ "AnimatorComponent.ControllerPath", animator->ControllerPath, AnimationDependencyKind::AnimatorController, true });
     }
 }
 
@@ -95,65 +92,20 @@ bool WriteAnimationComponentBindingLines(std::ostream& out,
                                          const SkeletalMeshComponent* mesh,
                                          const AnimatorComponent* animator,
                                          std::string* diagnostic) {
-    std::string rigFallback, controllerFallback;
-    if (!CaptureAnimationBinding(mesh, animator, rigFallback, controllerFallback, diagnostic)) {
+    if (diagnostic) diagnostic->clear();
+    if (animator && !animator->AnimatorInstance && !animator->BindingDiagnostic.empty()) {
+        if (diagnostic) *diagnostic = animator->BindingDiagnostic;
         return false;
     }
-    if (mesh) {
-        if (mesh->EmbedInlineFallback && !rigFallback.empty()) {
-            out << "      EmbedInlineFallback: true\n";
-            out << "      RigFallbackData: " << rigFallback << "\n";
-        }
-        if (!mesh->MaterialOverrides.empty()) {
-            std::vector<std::string> slotKeys;
-            slotKeys.reserve(mesh->MaterialOverrides.size());
-            for (const auto& [slotId, _] : mesh->MaterialOverrides) slotKeys.push_back(slotId);
-            std::sort(slotKeys.begin(), slotKeys.end());
-            for (const auto& slotId : slotKeys) {
-                const auto& matRef = mesh->MaterialOverrides.at(slotId);
-                if (!slotId.empty() && !matRef.empty()) {
-                    out << "      MaterialOverride: " << slotId << " " << matRef << "\n";
-                }
-            }
-        }
-    }
-    if (animator && animator->EmbedInlineFallback && !controllerFallback.empty()) {
-        out << "      EmbedInlineFallback: true\n";
-        out << "      InlineFallbackData: " << controllerFallback << "\n";
-    }
-    return true;
-}
-
-bool CaptureAnimationBinding(const SkeletalMeshComponent* mesh, const AnimatorComponent* animator,
-                             std::string& meshFallback, std::string& controllerFallback, std::string* diagnostic) {
-    meshFallback.clear(); controllerFallback.clear();
-    if (mesh && mesh->EmbedInlineFallback) {
-        if (mesh->Mesh) {
-            auto text = EncodeAnimationRigSnapshot(mesh->Mesh->GetData(), diagnostic);
-            if (text.empty()) return false;
-            meshFallback = AnimationAssetCodec::HexEncode(text);
-        } else if (!mesh->RigFallbackData.empty()) {
-            if (!DecodeAnimationRigSnapshot(AnimationAssetCodec::HexDecode(mesh->RigFallbackData), diagnostic)) return false;
-            meshFallback = mesh->RigFallbackData;
-        }
-    }
-    if (animator) {
-        if (!animator->AnimatorInstance && !animator->BindingDiagnostic.empty()) {
-            if (diagnostic) *diagnostic = animator->BindingDiagnostic;
-            return false;
-        }
-        if (animator->EmbedInlineFallback) {
-            // Runtime authoring edits supersede any older serialized snapshot when opt-in inline fallback is enabled.
-            if (animator->AnimatorInstance && animator->AnimatorInstance->GetStateMachine()) {
-                auto definition = AnimationAssetCodec::ExtractDefinitionFromStateMachine(
-                    *animator->AnimatorInstance->GetStateMachine(), animator->AnimatorInstance->GetSkeleton().get(), diagnostic);
-                auto text = AnimationAssetCodec::EncodeControllerToText(definition);
-                if (text.empty()) return false;
-                controllerFallback = AnimationAssetCodec::HexEncode(text);
-            } else if (!animator->InlineFallbackData.empty()) {
-                AnimatorControllerDefinition definition;
-                if (!AnimationAssetCodec::DecodeControllerFromText(AnimationAssetCodec::HexDecode(animator->InlineFallbackData), definition, diagnostic)) return false;
-                controllerFallback = animator->InlineFallbackData;
+    if (mesh && !mesh->MaterialOverrides.empty()) {
+        std::vector<std::string> slotKeys;
+        slotKeys.reserve(mesh->MaterialOverrides.size());
+        for (const auto& [slotId, _] : mesh->MaterialOverrides) slotKeys.push_back(slotId);
+        std::sort(slotKeys.begin(), slotKeys.end());
+        for (const auto& slotId : slotKeys) {
+            const auto& matRef = mesh->MaterialOverrides.at(slotId);
+            if (!slotId.empty() && !matRef.empty()) {
+                out << "      MaterialOverride: " << slotId << " " << matRef << "\n";
             }
         }
     }
@@ -165,9 +117,8 @@ bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* com
     bool success = true;
     if (mesh) {
         mesh->BindingDiagnostic.clear();
-        if (!mesh->Mesh && (!mesh->AssetPath.empty() || !mesh->RigFallbackData.empty())) {
-            const std::string fallbackText = mesh->RigFallbackData.empty() ? std::string{} : AnimationAssetCodec::HexDecode(mesh->RigFallbackData);
-            auto candidate = LoadAnimationMesh(mesh->AssetPath, fallbackText, owner, &mesh->BindingDiagnostic);
+        if (!mesh->Mesh && !mesh->AssetPath.empty()) {
+            auto candidate = LoadAnimationMesh(mesh->AssetPath, owner, &mesh->BindingDiagnostic);
             if (candidate) {
                 mesh->Mesh = std::move(candidate);
             } else {
@@ -190,9 +141,7 @@ bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* com
             }
         }
         if (!rig && !mesh->SkeletonPath.empty()) {
-            SkeletonDefinition definition;
-            if (AnimationAssetCodec::LoadSkeleton(ResolveAnimationReference(mesh->SkeletonPath, owner), definition, &mesh->BindingDiagnostic))
-                rig = BuildAnimationSkeleton(definition, &mesh->BindingDiagnostic);
+            rig = LoadAnimationSkeleton(mesh->SkeletonPath, owner, &mesh->BindingDiagnostic);
             if (!rig) {
                 mesh->BindingDiagnostic = AppendOwnerContext(mesh->BindingDiagnostic, owner, mesh->SkeletonPath);
                 success = false;
@@ -201,33 +150,13 @@ bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* com
     }
     if (!component) return success;
     auto& ac = *component; ac.BindingDiagnostic.clear();
-    if (!ac.AnimatorInstance) {
-        // Compatibility is restricted to the explicit legacy procedural URI.
-        if (ac.ControllerPath.empty() && ac.InlineFallbackData.empty() && mesh && mesh->AssetPath == "procedural://biped") {
-            SkeletalMeshData data; std::shared_ptr<Skeleton> legacyRig; std::vector<std::shared_ptr<AnimationClip>> clips;
-            if (SkeletalMeshImporter::CreateProceduralBiped(data, legacyRig, clips) && clips.size() >= 2) {
-                auto machine = std::make_shared<AnimationStateMachine>("LocomotionStateMachine");
-                for (int i = 0; i < 2; ++i) {
-                    AnimationState state; state.Name = i ? "Walk" : "Idle"; state.Clip = clips[i]; machine->AddState(state);
-                }
-                for (int i = 0; i < 2; ++i) {
-                    AnimationTransition transition; transition.FromState = i ? "Walk" : "Idle"; transition.ToState = i ? "Idle" : "Walk";
-                    transition.Duration = 0.2f;
-                    transition.Rules.push_back({"Speed", i ? ConditionOperator::LessOrEqual : ConditionOperator::Greater, 0.1f});
-                    machine->AddTransition(transition);
-                }
-                ac.AnimatorInstance = std::make_shared<Animator>(rig ? rig : std::shared_ptr<const Skeleton>(legacyRig));
-                ac.AnimatorInstance->SetStateMachine(machine);
-            }
-        } else if (!ac.ControllerPath.empty() || !ac.InlineFallbackData.empty()) {
-            const std::string fallbackText = ac.InlineFallbackData.empty() ? std::string{} : AnimationAssetCodec::HexDecode(ac.InlineFallbackData);
-            auto candidate = LoadAnimationAnimator(ac.ControllerPath, fallbackText, ac.IsUnique, rig, owner, &ac.BindingDiagnostic);
-            if (candidate) {
-                ac.AnimatorInstance = std::move(candidate);
-            } else {
-                ac.BindingDiagnostic = AppendOwnerContext(ac.BindingDiagnostic, owner, ac.ControllerPath);
-                success = false;
-            }
+    if (!ac.AnimatorInstance && !ac.ControllerPath.empty()) {
+        auto candidate = LoadAnimationAnimator(ac.ControllerPath, rig, owner, &ac.BindingDiagnostic);
+        if (candidate) {
+            ac.AnimatorInstance = std::move(candidate);
+        } else {
+            ac.BindingDiagnostic = AppendOwnerContext(ac.BindingDiagnostic, owner, ac.ControllerPath);
+            success = false;
         }
     }
     if (ac.AnimatorInstance) {

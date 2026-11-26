@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <mutex>
 
 namespace Axle {
 
@@ -53,37 +52,6 @@ namespace Axle {
                 if (allAlwaysTrue) return true;
             }
             return false;
-        }
-
-        struct ProgramCacheKey {
-            std::string AssetKey;
-            uint64_t SemanticRevision = 0;
-            std::string RigSignature;
-
-            bool operator==(const ProgramCacheKey& other) const {
-                return SemanticRevision == other.SemanticRevision &&
-                       AssetKey == other.AssetKey &&
-                       RigSignature == other.RigSignature;
-            }
-        };
-
-        struct ProgramCacheKeyHash {
-            size_t operator()(const ProgramCacheKey& k) const {
-                const size_t h1 = std::hash<std::string>{}(k.AssetKey);
-                const size_t h2 = std::hash<uint64_t>{}(k.SemanticRevision);
-                const size_t h3 = std::hash<std::string>{}(k.RigSignature);
-                return h1 ^ (h2 * 1099511628211ULL) ^ (h3 * 14695981039346656037ULL);
-            }
-        };
-
-        struct CacheStorage {
-            std::mutex Mutex;
-            std::unordered_map<ProgramCacheKey, std::weak_ptr<const CompiledControllerProgram>, ProgramCacheKeyHash> Entries;
-        };
-
-        CacheStorage& GetProgramCacheStorage() {
-            static CacheStorage s_Storage;
-            return s_Storage;
         }
     } // namespace
 
@@ -1745,63 +1713,6 @@ namespace Axle {
         }
 
         ComposeBaseAndLayersZeroAlloc();
-    }
-
-    // =========================================================================
-    // AnimationProgramCache
-    // =========================================================================
-
-    AnimationProgramCache& AnimationProgramCache::Get() {
-        static AnimationProgramCache s_Instance;
-        return s_Instance;
-    }
-
-    std::shared_ptr<const CompiledControllerProgram> AnimationProgramCache::Find(const std::string& assetKey,
-                                                                                 uint64_t semanticRevision,
-                                                                                 const std::string& rigSignature) const {
-        if (assetKey.empty()) return nullptr;
-        auto& storage = GetProgramCacheStorage();
-        std::lock_guard<std::mutex> lock(storage.Mutex);
-        const ProgramCacheKey key{ assetKey, semanticRevision, rigSignature };
-        auto it = storage.Entries.find(key);
-        if (it == storage.Entries.end()) return nullptr;
-        auto locked = it->second.lock();
-        if (!locked) {
-            storage.Entries.erase(it);
-            return nullptr;
-        }
-        return locked;
-    }
-
-    void AnimationProgramCache::Store(const std::string& assetKey,
-                                      uint64_t semanticRevision,
-                                      const std::string& rigSignature,
-                                      const std::shared_ptr<const CompiledControllerProgram>& program) {
-        if (assetKey.empty() || !program) return;
-        auto& storage = GetProgramCacheStorage();
-        std::lock_guard<std::mutex> lock(storage.Mutex);
-        storage.Entries[{ assetKey, semanticRevision, rigSignature }] = program;
-    }
-
-    void AnimationProgramCache::Clear() {
-        auto& storage = GetProgramCacheStorage();
-        std::lock_guard<std::mutex> lock(storage.Mutex);
-        storage.Entries.clear();
-    }
-
-    size_t AnimationProgramCache::GetCachedCount() const {
-        auto& storage = GetProgramCacheStorage();
-        std::lock_guard<std::mutex> lock(storage.Mutex);
-        size_t liveCount = 0;
-        for (auto it = storage.Entries.begin(); it != storage.Entries.end();) {
-            if (it->second.expired()) {
-                it = storage.Entries.erase(it);
-            } else {
-                ++liveCount;
-                ++it;
-            }
-        }
-        return liveCount;
     }
 
 }

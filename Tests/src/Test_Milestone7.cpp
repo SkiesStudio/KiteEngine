@@ -1096,7 +1096,7 @@ bool RunTest_Step38_Phase30_Step3_AnimationPoseEvaluatorAndBlendingTree() {
     tJump.FromState = "Locomotion";
     tJump.ToState = "Jump";
     tJump.Duration = 0.15f;
-    tJump.Condition = [sm]() { return sm->GetBool("IsJumping"); };
+    tJump.Rules.push_back({"IsJumping", Axle::ConditionOperator::IsTrue});
     sm->AddTransition(tJump);
 
     // 2. Jump -> Fall (Wait until jump is 70% completed and vertical velocity < 0)
@@ -1106,7 +1106,7 @@ bool RunTest_Step38_Phase30_Step3_AnimationPoseEvaluatorAndBlendingTree() {
     tFall.Duration = 0.15f;
     tFall.HasExitTime = true;
     tFall.ExitTime = 0.7f;
-    tFall.Condition = [sm]() { return sm->GetFloat("VerticalVelocity") < 0.0f; };
+    tFall.Rules.push_back({"VerticalVelocity", Axle::ConditionOperator::Less, 0.0f});
     sm->AddTransition(tFall);
 
     // 3. Fall -> Land (Triggered by IsGrounded)
@@ -1114,7 +1114,7 @@ bool RunTest_Step38_Phase30_Step3_AnimationPoseEvaluatorAndBlendingTree() {
     tLand.FromState = "Fall";
     tLand.ToState = "Land";
     tLand.Duration = 0.1f;
-    tLand.Condition = [sm]() { return sm->GetBool("IsGrounded"); };
+    tLand.Rules.push_back({"IsGrounded", Axle::ConditionOperator::IsTrue});
     sm->AddTransition(tLand);
 
     // 4. Land -> Locomotion (Automatic exit after landing recovery)
@@ -1383,7 +1383,7 @@ bool RunTest_Step40_Phase30_Step5_ECSIntegrationAndThirdPersonGameplayController
 
         std::shared_ptr<Axle::Skeleton> bipedSkeleton;
         auto bipedMesh = CreateTestBipedMesh(bipedSkeleton);
-        entity.AddComponent<Axle::SkeletalMeshComponent>(bipedMesh, "procedural://biped");
+        entity.AddComponent<Axle::SkeletalMeshComponent>(bipedMesh);
         auto& smc = entity.GetComponent<Axle::SkeletalMeshComponent>();
         assert(smc.Mesh != nullptr);
         assert(smc.PatternMode == 3);
@@ -1826,14 +1826,14 @@ bool RunTest_Step41_Phase30_Step6_CharacterSandboxPlaygroundAndSceneIntegration(
     tIdleToWalk.FromState = "Idle";
     tIdleToWalk.ToState = "Walk";
     tIdleToWalk.Duration = 0.2f;
-    tIdleToWalk.Condition = [stateMachine]() { return stateMachine->GetFloat("Speed") > 0.1f; };
+    tIdleToWalk.Rules.push_back({"Speed", Axle::ConditionOperator::Greater, 0.1f});
     stateMachine->AddTransition(tIdleToWalk);
 
     Axle::AnimationTransition tWalkToIdle;
     tWalkToIdle.FromState = "Walk";
     tWalkToIdle.ToState = "Idle";
     tWalkToIdle.Duration = 0.2f;
-    tWalkToIdle.Condition = [stateMachine]() { return stateMachine->GetFloat("Speed") <= 0.1f; };
+    tWalkToIdle.Rules.push_back({"Speed", Axle::ConditionOperator::LessOrEqual, 0.1f});
     stateMachine->AddTransition(tWalkToIdle);
 
     animator->SetStateMachine(stateMachine);

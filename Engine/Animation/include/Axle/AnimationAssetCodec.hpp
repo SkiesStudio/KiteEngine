@@ -7,9 +7,11 @@
 #include <vector>
 #include <memory>
 #include <span>
+#include <unordered_map>
 
 namespace Axle {
 
+    class AnimationClip;
     class AnimationStateMachine;
 
     class AnimationAssetCodec {
@@ -50,15 +52,12 @@ namespace Axle {
 
         // --- State Machine Compilation & Extraction ---
         static std::shared_ptr<AnimationStateMachine> CompileStateMachineFromDefinition(const AnimatorControllerDefinition& def,
-            std::shared_ptr<const Skeleton> skeleton = nullptr, const std::string& ownerPath = "", std::string* diagnostic = nullptr);
+            std::shared_ptr<const Skeleton> skeleton = nullptr, const std::string& ownerPath = "", std::string* diagnostic = nullptr,
+            const std::unordered_map<std::string, std::shared_ptr<const AnimationClip>>* inMemoryClips = nullptr);
         static AnimatorControllerDefinition ExtractDefinitionFromStateMachine(const AnimationStateMachine& sm,
             const Skeleton* skeleton = nullptr, std::string* diagnostic = nullptr);
         static std::string EncodeControllerToText(const AnimatorControllerDefinition& def);
         static bool DecodeControllerFromText(const std::string& text, AnimatorControllerDefinition& outDef, std::string* outError = nullptr);
-
-        // --- Hex String Utilities ---
-        static std::string HexEncode(const std::string& input);
-        static std::string HexDecode(const std::string& hex);
 
         static bool EncodeGeometry(const SkeletalMeshData& data, const std::string& signature,
                                    std::vector<uint8_t>& bytes, std::string* diagnostic = nullptr);

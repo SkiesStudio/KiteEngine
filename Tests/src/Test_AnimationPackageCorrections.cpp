@@ -36,10 +36,13 @@ bool RunAnimationPackageCorrectionTests() {
     AnimationChannel channel; channel.BoneName = "Root"; channel.Positions = {{0,glm::vec3(0)},{1,glm::vec3(2,0,0)}};
     state.Clip->AddChannel(channel); machine->AddState(state);
     auto controller = AnimationAssetCodec::ExtractDefinitionFromStateMachine(*machine,rig.get());
-    const auto skeleton = *controller.SkeletonFallback;
-    const auto clip = controller.InlineClips[0].Clip;
-    controller.States[0].MotionAssetRef = "clip.axleasset"; controller.InlineClips.clear();
-    controller.SkeletonRef = "rig.axleasset"; controller.SkeletonFallback.reset();
+    SkeletonDefinition skeleton; skeleton.Id = "rig"; skeleton.Name = rig->GetName(); skeleton.Bones = rig->GetBones();
+    skeleton.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skeleton.Bones);
+    AnimationClipDefinition clip; clip.Id = "clip"; clip.Name = "Move"; clip.Duration = 1.0f; clip.FrameRate = 30.0f;
+    clip.CompatibilitySignature = skeleton.CompatibilitySignature;
+    clip.Channels = { channel };
+    controller.States[0].MotionAssetRef = "clip.axleasset";
+    controller.SkeletonRef = "rig.axleasset";
     SkeletalMeshDefinition mesh; mesh.Id = "mesh"; mesh.Name = "PackagedMesh";
     mesh.SkeletonRef = "rig.axleasset"; mesh.GeometryRef = "geometry.bin";
     ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton((scratch.Path/"rig.axleasset").string(),skeleton) &&
@@ -56,10 +59,10 @@ bool RunAnimationPackageCorrectionTests() {
     scratch.Mounted = true;
     ANIMATION_CHECK(!std::filesystem::exists(prefix+"/mesh.axleasset"), "Virtual resource has no loose filesystem equivalent");
     std::string error;
-    auto loadedMesh = LoadAnimationMesh(prefix+"/mesh.axleasset","","",&error);
+    auto loadedMesh = LoadAnimationMesh(prefix+"/mesh.axleasset","",&error);
     if (!loadedMesh) std::cerr << error << '\n';
     ANIMATION_CHECK(loadedMesh && loadedMesh->GetData().Indices == geometry.Indices, "VFS resolves mesh, geometry and relative rig");
-    auto loaded = LoadAnimationAnimator(prefix+"/controller.axleasset","",false,loadedMesh->GetSkeleton(),"",&error);
+    auto loaded = LoadAnimationAnimator(prefix+"/controller.axleasset",loadedMesh->GetSkeleton(),"",&error);
     if (!loaded) std::cerr << error << '\n';
     ANIMATION_CHECK(loaded, "VFS resolves controller and external keyed clip without inline fallback");
     loaded->Update(0.25f);

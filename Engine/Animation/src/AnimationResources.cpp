@@ -1,15 +1,211 @@
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/FileSystem.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
+#include <mutex>
+#include <unordered_map>
 
 namespace Axle {
 namespace {
 bool IsExternalAssetRef(const std::string& ref) {
     return !ref.empty() && !ref.starts_with("inline:") && !ref.starts_with("procedural://");
 }
+
+std::string NormalizeExtensionLower(const std::string& path) {
+    std::string ext = std::filesystem::path(path).extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
+}
+
+bool IsNativeAxleAssetPath(const std::string& path) {
+    return NormalizeExtensionLower(path) == ".axleasset";
+}
+
+uint64_t MixRevisionHash(uint64_t h, uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    return h;
+}
+
+uint64_t ComputeFileRevisionTag(const std::string& resolvedPath) {
+    if (resolvedPath.empty()) return 0;
+    const auto st = FileSystem::StatFile(resolvedPath);
+    if (!st.Exists) return 0;
+    uint64_t h = 14695981039346656037ULL;
+    h = MixRevisionHash(h, FileSystem::GetSourceGeneration());
+    h = MixRevisionHash(h, st.Size);
+    h = MixRevisionHash(h, static_cast<uint64_t>(st.LastWriteTicks));
+    h = MixRevisionHash(h, st.WriteRevision);
+    return h == 0 ? 1 : h;
+}
+
+struct ResourceKey2 {
+    std::string PathKey;
+    uint64_t Revision = 0;
+
+    bool operator==(const ResourceKey2& other) const {
+        return Revision == other.Revision && PathKey == other.PathKey;
+    }
+};
+
+struct ResourceKey2Hash {
+    size_t operator()(const ResourceKey2& k) const {
+        return std::hash<std::string>{}(k.PathKey) ^ (k.Revision * 1099511628211ULL);
+    }
+};
+
+struct ResourceKey3 {
+    std::string AssetKey;
+    uint64_t Revision = 0;
+    std::string RigSignature;
+
+    bool operator==(const ResourceKey3& other) const {
+        return Revision == other.Revision && AssetKey == other.AssetKey && RigSignature == other.RigSignature;
+    }
+};
+
+struct ResourceKey3Hash {
+    size_t operator()(const ResourceKey3& k) const {
+        const size_t h1 = std::hash<std::string>{}(k.AssetKey);
+        const size_t h2 = std::hash<uint64_t>{}(k.Revision);
+        const size_t h3 = std::hash<std::string>{}(k.RigSignature);
+        return h1 ^ (h2 * 1099511628211ULL) ^ (h3 * 14695981039346656037ULL);
+    }
+};
+
+struct AnimationResourceStorage {
+    std::mutex Mutex;
+    std::unordered_map<ResourceKey2, std::weak_ptr<const Skeleton>, ResourceKey2Hash> Skeletons;
+    std::unordered_map<ResourceKey3, std::weak_ptr<const AnimationClip>, ResourceKey3Hash> Clips;
+    std::unordered_map<ResourceKey2, std::weak_ptr<const SkeletalMesh>, ResourceKey2Hash> Meshes;
+    std::unordered_map<ResourceKey3, std::weak_ptr<const CompiledControllerProgram>, ResourceKey3Hash> Programs;
+};
+
+AnimationResourceStorage& GetResourceStorage() {
+    static AnimationResourceStorage s_Storage;
+    return s_Storage;
+}
+
+template <typename MapT>
+size_t CountAndPruneMap(MapT& entries) {
+    size_t liveCount = 0;
+    for (auto it = entries.begin(); it != entries.end();) {
+        if (it->second.expired()) {
+            it = entries.erase(it);
+        } else {
+            ++liveCount;
+            ++it;
+        }
+    }
+    return liveCount;
+}
+} // namespace
+
+AnimationResourceCache& AnimationResourceCache::Get() {
+    static AnimationResourceCache s_Instance;
+    return s_Instance;
+}
+
+std::shared_ptr<const Skeleton> AnimationResourceCache::FindSkeleton(const std::string& pathKey, uint64_t revision) const {
+    if (pathKey.empty() || revision == 0) return nullptr;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    auto it = storage.Skeletons.find({ pathKey, revision });
+    if (it == storage.Skeletons.end()) return nullptr;
+    auto locked = it->second.lock();
+    if (!locked) { storage.Skeletons.erase(it); return nullptr; }
+    return locked;
+}
+
+void AnimationResourceCache::StoreSkeleton(const std::string& pathKey, uint64_t revision, const std::shared_ptr<const Skeleton>& skeleton) {
+    if (pathKey.empty() || revision == 0 || !skeleton) return;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    storage.Skeletons[{ pathKey, revision }] = skeleton;
+}
+
+std::shared_ptr<const AnimationClip> AnimationResourceCache::FindClip(const std::string& pathKey,
+                                                                      uint64_t revision,
+                                                                      const std::string& rigSignature) const {
+    if (pathKey.empty() || revision == 0) return nullptr;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    auto it = storage.Clips.find({ pathKey, revision, rigSignature });
+    if (it == storage.Clips.end()) return nullptr;
+    auto locked = it->second.lock();
+    if (!locked) { storage.Clips.erase(it); return nullptr; }
+    return locked;
+}
+
+void AnimationResourceCache::StoreClip(const std::string& pathKey,
+                                       uint64_t revision,
+                                       const std::string& rigSignature,
+                                       const std::shared_ptr<const AnimationClip>& clip) {
+    if (pathKey.empty() || revision == 0 || !clip) return;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    storage.Clips[{ pathKey, revision, rigSignature }] = clip;
+}
+
+std::shared_ptr<const SkeletalMesh> AnimationResourceCache::FindMesh(const std::string& pathKey, uint64_t revision) const {
+    if (pathKey.empty() || revision == 0) return nullptr;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    auto it = storage.Meshes.find({ pathKey, revision });
+    if (it == storage.Meshes.end()) return nullptr;
+    auto locked = it->second.lock();
+    if (!locked) { storage.Meshes.erase(it); return nullptr; }
+    return locked;
+}
+
+void AnimationResourceCache::StoreMesh(const std::string& pathKey, uint64_t revision, const std::shared_ptr<const SkeletalMesh>& mesh) {
+    if (pathKey.empty() || revision == 0 || !mesh) return;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    storage.Meshes[{ pathKey, revision }] = mesh;
+}
+
+std::shared_ptr<const CompiledControllerProgram> AnimationResourceCache::FindProgram(const std::string& assetKey,
+                                                                                     uint64_t semanticRevision,
+                                                                                     const std::string& rigSignature) const {
+    if (assetKey.empty()) return nullptr;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    auto it = storage.Programs.find({ assetKey, semanticRevision, rigSignature });
+    if (it == storage.Programs.end()) return nullptr;
+    auto locked = it->second.lock();
+    if (!locked) { storage.Programs.erase(it); return nullptr; }
+    return locked;
+}
+
+void AnimationResourceCache::StoreProgram(const std::string& assetKey,
+                                          uint64_t semanticRevision,
+                                          const std::string& rigSignature,
+                                          const std::shared_ptr<const CompiledControllerProgram>& program) {
+    if (assetKey.empty() || !program) return;
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    storage.Programs[{ assetKey, semanticRevision, rigSignature }] = program;
+}
+
+void AnimationResourceCache::Clear() {
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    storage.Skeletons.clear();
+    storage.Clips.clear();
+    storage.Meshes.clear();
+    storage.Programs.clear();
+}
+
+size_t AnimationResourceCache::GetCachedCount() const {
+    auto& storage = GetResourceStorage();
+    std::lock_guard<std::mutex> lock(storage.Mutex);
+    return CountAndPruneMap(storage.Skeletons) +
+           CountAndPruneMap(storage.Clips) +
+           CountAndPruneMap(storage.Meshes) +
+           CountAndPruneMap(storage.Programs);
 }
 
 void EnumerateSkeletalMeshDependencies(const SkeletalMeshDefinition& def, std::vector<AnimationDependencyEdge>& outEdges) {
@@ -105,16 +301,17 @@ void EnumerateAnimatorControllerDependencies(const AnimatorControllerDefinition&
 }
 
 std::string ResolveAnimationReference(const std::string& reference, const std::string& owner) {
-    if (reference.empty() || reference.starts_with("inline:") || reference.starts_with("procedural:")) return reference;
+    if (reference.empty() || reference.starts_with("inline:") || reference.starts_with("procedural://")) return {};
     const std::filesystem::path path(reference);
     // Child dependencies are relative to their owning asset, then to the project asset root.
     if (path.is_relative() && !owner.empty()) {
         const auto relative = (std::filesystem::path(owner).parent_path() / path).lexically_normal();
         if (FileSystem::Exists(relative)) return relative.generic_string();
     }
-    if (FileSystem::Exists(path)) return path.generic_string();
-    return FileSystem::ResolveAssetPath(path).generic_string();
+    if (FileSystem::Exists(path)) return path.lexically_normal().generic_string();
+    return FileSystem::ResolveAssetPath(path).lexically_normal().generic_string();
 }
+
 std::shared_ptr<Skeleton> BuildAnimationSkeleton(const SkeletonDefinition& definition, std::string* diagnostic) {
     std::vector<std::string> errors;
     if (!definition.Validate(&errors) || definition.Bones.size() > 128) {
@@ -126,77 +323,155 @@ std::shared_ptr<Skeleton> BuildAnimationSkeleton(const SkeletonDefinition& defin
     if (!rig->RebuildDerivedData(&errors)) { if (diagnostic) *diagnostic = errors.front(); return nullptr; }
     return rig;
 }
-std::string EncodeAnimationRigSnapshot(const SkeletalMeshData& geometry, std::string* diagnostic) {
-    if (!geometry.SkeletonRef) { if (diagnostic) *diagnostic = "Geometry snapshot requires a rig"; return {}; }
-    SkeletonDefinition skeleton; skeleton.Id = "snapshot-rig"; skeleton.Name = geometry.SkeletonRef->GetName();
-    skeleton.Bones = geometry.SkeletonRef->GetBones(); skeleton.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skeleton.Bones);
-    AssetDocument rig; std::vector<uint8_t> bytes;
-    if (!AnimationAssetCodec::EncodeSkeleton(skeleton, rig) || !AnimationAssetCodec::EncodeGeometry(geometry, skeleton.CompatibilitySignature, bytes, diagnostic)) return {};
-    AssetDocument document; document.Kind = AssetKind::SkeletalMesh; document.Root = std::make_shared<AssetBlock>();
-    document.Root->Type = "SkeletalRigSnapshot"; document.Root->Children.push_back(rig.Root);
-    document.Root->SetString("geometry", AnimationAssetCodec::HexEncode(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size())));
-    return AssetDSL::SerializeDocument(document);
-}
-std::shared_ptr<SkeletalMesh> DecodeAnimationRigSnapshot(const std::string& text, std::string* diagnostic) {
-    AssetDocument document;
-    if (!AssetDSL::ParseSource(text, document, diagnostic) || !document.Root || document.Root->Type != "SkeletalRigSnapshot" || document.Root->Children.size() != 1) return nullptr;
-    AssetDocument nested; nested.Kind = AssetKind::Skeleton; nested.Root = document.Root->Children[0];
-    SkeletonDefinition definition;
-    if (!AnimationAssetCodec::DecodeSkeleton(nested, definition, diagnostic)) return nullptr;
-    auto rig = BuildAnimationSkeleton(definition, diagnostic); if (!rig) return nullptr;
-    const auto binary = AnimationAssetCodec::HexDecode(document.Root->GetString("geometry"));
-    const auto bytes = std::span(reinterpret_cast<const uint8_t*>(binary.data()), binary.size());
-    SkeletalMeshData geometry;
-    if (!AnimationAssetCodec::DecodeGeometry(bytes, geometry, nullptr, diagnostic, SkeletonDefinition::ComputeSignature(definition.Bones))) return nullptr;
-    geometry.SkeletonRef = rig;
-    return SkeletalMesh::Create(std::move(geometry), diagnostic);
-}
-std::shared_ptr<SkeletalMesh> LoadAnimationMesh(const std::string& reference, const std::string& fallback,
-                                              const std::string& owner, std::string* diagnostic) {
-    const auto path = ResolveAnimationReference(reference, owner);
-    if (reference == "procedural://biped") {
-        SkeletalMeshData geometry; std::shared_ptr<Skeleton> rig; std::vector<std::shared_ptr<AnimationClip>> clips;
-        if (SkeletalMeshImporter::CreateProceduralBiped(geometry, rig, clips)) return SkeletalMesh::Create(std::move(geometry), diagnostic);
-    } else if (!path.empty() && FileSystem::Exists(path)) {
-        std::string ext = std::filesystem::path(path).extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (ext == ".axleasset" || ext == ".skelmesh" || ext == ".skeletalmesh") {
-            SkeletalMeshDefinition definition;
-            if (!AnimationAssetCodec::LoadSkeletalMesh(path, definition, diagnostic)) return nullptr;
-            SkeletonDefinition skeleton;
-            if (!AnimationAssetCodec::LoadSkeleton(ResolveAnimationReference(definition.SkeletonRef, path), skeleton, diagnostic)) return nullptr;
-            auto rig = BuildAnimationSkeleton(skeleton, diagnostic); if (!rig) return nullptr;
-            SkeletalMeshData geometry;
-            const auto bytes = FileSystem::ReadBinaryFile(ResolveAnimationReference(definition.GeometryRef, path));
-            if (!AnimationAssetCodec::DecodeGeometry(bytes, geometry, nullptr, diagnostic, SkeletonDefinition::ComputeSignature(skeleton.Bones))) return nullptr;
-            geometry.SkeletonRef = rig;
-            if (!definition.MaterialSlots.empty()) geometry.MaterialSlots = definition.MaterialSlots;
-            return SkeletalMesh::Create(std::move(geometry), diagnostic);
-        }
-        SkeletalMeshData geometry; std::shared_ptr<Skeleton> rig; std::vector<std::shared_ptr<AnimationClip>> clips;
-        if (!SkeletalMeshImporter::Load(path, geometry, rig, clips, diagnostic)) return nullptr;
-        return SkeletalMesh::Create(std::move(geometry), diagnostic);
+
+std::shared_ptr<const Skeleton> LoadAnimationSkeleton(const std::string& reference,
+                                                      const std::string& owner,
+                                                      std::string* diagnostic) {
+    if (diagnostic) diagnostic->clear();
+    const std::string resolved = ResolveAnimationReference(reference, owner);
+    if (resolved.empty() || !FileSystem::Exists(resolved)) {
+        if (diagnostic) *diagnostic = "Missing native skeleton asset: " + reference;
+        return nullptr;
     }
-    if (!fallback.empty()) return DecodeAnimationRigSnapshot(fallback, diagnostic);
-    if (diagnostic) *diagnostic = "Missing skeletal mesh: " + reference;
-    return nullptr;
+    if (!IsNativeAxleAssetPath(resolved)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy skeleton format (expected .axleasset): " + resolved;
+        return nullptr;
+    }
+    const uint64_t revision = ComputeFileRevisionTag(resolved);
+    if (auto cached = AnimationResourceCache::Get().FindSkeleton(resolved, revision)) {
+        return cached;
+    }
+    SkeletonDefinition skeletonDef;
+    if (!AnimationAssetCodec::LoadSkeleton(resolved, skeletonDef, diagnostic)) return nullptr;
+    std::shared_ptr<const Skeleton> rig = BuildAnimationSkeleton(skeletonDef, diagnostic);
+    if (!rig) return nullptr;
+    AnimationResourceCache::Get().StoreSkeleton(resolved, revision, rig);
+    return rig;
 }
-std::shared_ptr<Animator> LoadAnimationAnimator(const std::string& reference, const std::string& fallback,
-                                              bool unique, std::shared_ptr<const Skeleton> rig,
-                                              const std::string& owner, std::string* diagnostic) {
+
+std::shared_ptr<const AnimationClip> LoadAnimationClipResource(const std::string& reference,
+                                                               const std::shared_ptr<const Skeleton>& rig,
+                                                               const std::string& owner,
+                                                               std::string* diagnostic) {
+    if (diagnostic) diagnostic->clear();
+    if (!rig || !rig->IsValid()) {
+        if (diagnostic) *diagnostic = "Clip load requires a validated target skeleton";
+        return nullptr;
+    }
+    const std::string resolved = ResolveAnimationReference(reference, owner);
+    if (resolved.empty() || !FileSystem::Exists(resolved)) {
+        if (diagnostic) *diagnostic = "Missing clip resource: " + reference;
+        return nullptr;
+    }
+    if (!IsNativeAxleAssetPath(resolved)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy clip format (expected .axleasset): " + resolved;
+        return nullptr;
+    }
+    const std::string signature = SkeletonDefinition::ComputeSignature(rig->GetBones());
+    const uint64_t revision = ComputeFileRevisionTag(resolved);
+    if (auto cached = AnimationResourceCache::Get().FindClip(resolved, revision, signature)) {
+        return cached;
+    }
+    AnimationClipDefinition data;
+    if (!AnimationAssetCodec::LoadAnimationClip(resolved, data, diagnostic)) return nullptr;
+    if (!data.CompatibilitySignature.empty() && data.CompatibilitySignature != signature) {
+        if (diagnostic) *diagnostic = "Clip/rig compatibility mismatch: " + reference;
+        return nullptr;
+    }
+    if (data.CompatibilitySignature.empty() && !data.SkeletonRef.empty()) {
+        auto declaredRig = LoadAnimationSkeleton(data.SkeletonRef, resolved, diagnostic);
+        if (!declaredRig || SkeletonDefinition::ComputeSignature(declaredRig->GetBones()) != signature) {
+            if (diagnostic) *diagnostic = "Unverified clip skeleton: " + reference;
+            return nullptr;
+        }
+    }
+    auto clip = std::make_shared<AnimationClip>(data.Name, data.Duration, data.FrameRate);
+    clip->SetEvents(data.Events);
+    clip->SetSyncMarkers(data.SyncMarkers);
+    clip->SetRootMotion(data.RootMotion);
+    std::vector<std::string> errors;
+    if (!clip->ReplaceChannels(data.Channels, rig.get(), &errors)) {
+        if (diagnostic) *diagnostic = errors.empty() ? "Invalid clip binding" : errors.front();
+        return nullptr;
+    }
+    std::shared_ptr<const AnimationClip> immutableClip = clip;
+    AnimationResourceCache::Get().StoreClip(resolved, revision, signature, immutableClip);
+    return immutableClip;
+}
+
+std::shared_ptr<const SkeletalMesh> LoadAnimationMesh(const std::string& reference,
+                                                      const std::string& owner,
+                                                      std::string* diagnostic) {
+    if (diagnostic) diagnostic->clear();
+    if (reference.empty() || reference.starts_with("procedural://") || reference.starts_with("inline:")) {
+        if (diagnostic) *diagnostic = "Unsupported legacy or synthetic skeletal mesh URI (expected .axleasset): " + reference;
+        return nullptr;
+    }
+    const std::string path = ResolveAnimationReference(reference, owner);
+    if (path.empty() || !FileSystem::Exists(path)) {
+        if (diagnostic) *diagnostic = "Missing skeletal mesh: " + reference;
+        return nullptr;
+    }
+    if (!IsNativeAxleAssetPath(path)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy or raw skeletal mesh format (expected .axleasset): " + path;
+        return nullptr;
+    }
+    SkeletalMeshDefinition definition;
+    if (!AnimationAssetCodec::LoadSkeletalMesh(path, definition, diagnostic)) return nullptr;
+    const std::string skelPath = ResolveAnimationReference(definition.SkeletonRef, path);
+    const std::string geomPath = ResolveAnimationReference(definition.GeometryRef, path);
+    uint64_t combinedRevision = ComputeFileRevisionTag(path);
+    combinedRevision = MixRevisionHash(combinedRevision, ComputeFileRevisionTag(skelPath));
+    combinedRevision = MixRevisionHash(combinedRevision, ComputeFileRevisionTag(geomPath));
+    if (auto cached = AnimationResourceCache::Get().FindMesh(path, combinedRevision)) {
+        return cached;
+    }
+
+    auto rig = LoadAnimationSkeleton(definition.SkeletonRef, path, diagnostic);
+    if (!rig) return nullptr;
+    if (geomPath.empty() || !FileSystem::Exists(geomPath)) {
+        if (diagnostic) *diagnostic = "Missing skeletal geometry binary: " + definition.GeometryRef;
+        return nullptr;
+    }
+    SkeletalMeshData geometry;
+    const auto bytes = FileSystem::ReadBinaryFile(geomPath);
+    const std::string rigSig = SkeletonDefinition::ComputeSignature(rig->GetBones());
+    if (!AnimationAssetCodec::DecodeGeometry(bytes, geometry, nullptr, diagnostic, rigSig)) return nullptr;
+    if (!definition.MaterialSlots.empty()) geometry.MaterialSlots = definition.MaterialSlots;
+
+    auto published = SkeletalMesh::CreateWithPublishedRig(std::move(geometry), std::move(rig), diagnostic);
+    if (!published) return nullptr;
+    AnimationResourceCache::Get().StoreMesh(path, combinedRevision, published);
+    return published;
+}
+
+std::shared_ptr<Animator> LoadAnimationAnimator(const std::string& reference,
+                                                std::shared_ptr<const Skeleton> rig,
+                                                const std::string& owner,
+                                                std::string* diagnostic) {
+    if (diagnostic) diagnostic->clear();
+    if (reference.empty() || reference.starts_with("procedural://") || reference.starts_with("inline:")) {
+        if (diagnostic) *diagnostic = "Missing or unsupported controller reference (expected .axleasset): " + reference;
+        return nullptr;
+    }
+    const std::string path = ResolveAnimationReference(reference, owner);
+    if (path.empty() || !FileSystem::Exists(path)) {
+        if (diagnostic) *diagnostic = "Missing animator controller asset: " + reference;
+        return nullptr;
+    }
+    if (!IsNativeAxleAssetPath(path)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy animator controller format (expected .axleasset): " + path;
+        return nullptr;
+    }
     AnimatorControllerDefinition definition;
-    auto definitionOwner = owner;
-    const auto path = ResolveAnimationReference(reference, owner);
-    if (!unique && !reference.empty() && FileSystem::Exists(path)) {
-        if (!AnimationAssetCodec::LoadAnimatorController(path, definition, diagnostic)) return nullptr;
-        definitionOwner = path;
-    } else if (!fallback.empty()) {
-        if (!AnimationAssetCodec::DecodeControllerFromText(fallback, definition, diagnostic)) return nullptr;
-    } else { if (diagnostic) *diagnostic = "No controller definition or inline fallback"; return nullptr; }
-    auto machine = AnimationAssetCodec::CompileStateMachineFromDefinition(definition, rig, definitionOwner, diagnostic);
+    if (!AnimationAssetCodec::LoadAnimatorController(path, definition, diagnostic)) return nullptr;
+    auto machine = AnimationAssetCodec::CompileStateMachineFromDefinition(definition, rig, path, diagnostic);
     if (!machine) return nullptr;
     if (!rig) rig = machine->GetResourceRig();
     if (!rig) return nullptr;
-    auto animator = std::make_shared<Animator>(rig); animator->SetStateMachine(machine); animator->Update(0); return animator;
+    auto animator = std::make_shared<Animator>(rig);
+    animator->SetStateMachine(machine);
+    animator->Update(0.0f);
+    return animator;
 }
 }

@@ -9,8 +9,7 @@ namespace Axle {
         auto ext = path.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
         static constexpr std::array extensions = {".axleasset", ".axle", ".axlescene", ".scene", ".axle_vfx", ".vfx", ".axlemat", ".amat", ".mat",
-            ".physmat", ".skeleton", ".skelmesh", ".skeletalmesh", ".animclip", ".clip",
-            ".animcontroller", ".controller", ".retarget", ".retargetprofile", ".axleterrain", ".axlemesh"};
+            ".physmat", ".axleterrain", ".axlemesh"};
         return std::find(extensions.begin(), extensions.end(), ext) != extensions.end();
     }
 

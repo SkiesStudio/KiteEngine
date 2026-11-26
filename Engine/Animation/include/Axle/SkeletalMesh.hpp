@@ -36,6 +36,14 @@ namespace Axle {
         uint32_t FirstIndex = 0, IndexCount = 0, MaterialSlot = 0;
     };
 
+    struct JointLocalBounds {
+        glm::vec3 Min{ 0.0f };
+        glm::vec3 Max{ 0.0f };
+        bool Valid = false;
+
+        bool operator==(const JointLocalBounds& other) const = default;
+    };
+
     struct SkeletalMeshData {
         std::string Name;
         std::vector<SkeletalVertex> Vertices;
@@ -43,11 +51,16 @@ namespace Axle {
         std::shared_ptr<const Skeleton> SkeletonRef;
         std::vector<SkeletalSubmesh> Submeshes;
         std::vector<SkeletalMaterialSlot> MaterialSlots;
+        std::vector<JointLocalBounds> JointBounds;
         glm::vec3 BoundsMin{0}, BoundsMax{0};
         bool Validate(std::string* diagnostic = nullptr) const;
 
         void Normalize(int rootBoneIndex = 0);
         void ComputeTangents();
+        void ComputeJointInfluenceBounds();
+        static void ComputeJointInfluenceBounds(const Skeleton& skeleton,
+                                                std::span<const SkeletalVertex> vertices,
+                                                std::vector<JointLocalBounds>& outBounds);
     };
 
     class SkeletalMesh {
@@ -60,8 +73,12 @@ namespace Axle {
         SkeletalMesh(SkeletalMesh&&) = delete;
         SkeletalMesh& operator=(SkeletalMesh&&) = delete;
 
-        // Factory function: validates draft and publishes an immutable snapshot, returning nullptr on failure
+        // Factory function: validates draft and publishes an immutable snapshot (deep-copying SkeletonRef), returning nullptr on failure
         static std::shared_ptr<SkeletalMesh> Create(SkeletalMeshData meshData, std::string* diagnostic = nullptr);
+        // Factory function reusing an already validated immutable Skeleton flyweight without cloning.
+        static std::shared_ptr<const SkeletalMesh> CreateWithPublishedRig(SkeletalMeshData meshData,
+                                                                          std::shared_ptr<const Skeleton> publishedRig,
+                                                                          std::string* diagnostic = nullptr);
 
         bool Validate(std::string* diagnostic = nullptr) const { return m_Data.Validate(diagnostic); }
 
@@ -73,6 +90,7 @@ namespace Axle {
         std::span<const u32> GetIndices() const { return m_Data.Indices; }
         std::span<const SkeletalSubmesh> GetSubmeshes() const { return m_Data.Submeshes; }
         std::span<const SkeletalMaterialSlot> GetMaterialSlots() const { return m_Data.MaterialSlots; }
+        std::span<const JointLocalBounds> GetJointBounds() const { return m_Data.JointBounds; }
         const glm::vec3& GetBoundsMin() const { return m_Data.BoundsMin; }
         const glm::vec3& GetBoundsMax() const { return m_Data.BoundsMax; }
 

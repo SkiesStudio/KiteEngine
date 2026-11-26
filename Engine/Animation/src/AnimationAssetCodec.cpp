@@ -769,16 +769,6 @@ namespace Axle {
             root->Children.push_back(aBlock);
         }
 
-        if (def.SkeletonFallback) {
-            AssetDocument nested; if (!EncodeSkeleton(*def.SkeletonFallback, nested)) return false;
-            root->Children.push_back(nested.Root);
-        }
-        for (const auto& clip : def.InlineClips) {
-            AssetDocument nested; if (!EncodeAnimationClip(clip.Clip, nested)) return false;
-            auto block = std::make_shared<AssetBlock>(); block->Type = "InlineClip";
-            block->SetString("reference", clip.Reference); block->Children.push_back(nested.Root); root->Children.push_back(block);
-        }
-
         outDoc.Root = root;
         return true;
     }
@@ -844,15 +834,6 @@ namespace Axle {
                     }
                 }
                 candidate.States.push_back(s);
-            } else if (child->Type == "Skeleton") {
-                AssetDocument nested; nested.Kind = AssetKind::Skeleton; nested.Root = child;
-                SkeletonDefinition value; if (!DecodeSkeleton(nested, value, outError)) return false;
-                candidate.SkeletonFallback = std::move(value);
-            } else if (child->Type == "InlineClip") {
-                if (child->Children.size() != 1) return false;
-                AssetDocument nested; nested.Kind = AssetKind::AnimationClip; nested.Root = child->Children[0];
-                AnimationClipDefinition value; if (!DecodeAnimationClip(nested, value, outError)) return false;
-                candidate.InlineClips.push_back({child->GetString("reference"), std::move(value)});
             } else if (child->Type == "Transition") {
                 TransitionDefinition t;
                 t.Id = child->GetString("id");
@@ -1180,37 +1161,6 @@ namespace Axle {
         AssetDocument doc;
         if (!AssetDSL::ParseSource(text, doc, outError)) return false;
         return DecodeAnimatorController(doc, outDef, outError);
-    }
-
-    std::string AnimationAssetCodec::HexEncode(const std::string& input) {
-        static const char hexChars[] = "0123456789ABCDEF";
-        std::string out;
-        out.reserve(input.size() * 2);
-        for (unsigned char c : input) {
-            out.push_back(hexChars[(c >> 4) & 0x0F]);
-            out.push_back(hexChars[c & 0x0F]);
-        }
-        return out;
-    }
-
-    std::string AnimationAssetCodec::HexDecode(const std::string& hex) {
-        std::string out;
-        if (hex.size() % 2 != 0) return out;
-        out.reserve(hex.size() / 2);
-        for (size_t i = 0; i < hex.size(); i += 2) {
-            char high = hex[i];
-            char low = hex[i + 1];
-            auto parseNibble = [](char c) -> int {
-                if (c >= '0' && c <= '9') return c - '0';
-                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-                return -1;
-            };
-            if (parseNibble(high) < 0 || parseNibble(low) < 0) return {};
-            unsigned char byte = (parseNibble(high) << 4) | parseNibble(low);
-            out.push_back(static_cast<char>(byte));
-        }
-        return out;
     }
 
 }

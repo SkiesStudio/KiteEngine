@@ -30,6 +30,17 @@
 namespace {
     std::atomic<bool> g_TrackSteadyAllocs{ false };
     std::atomic<size_t> g_SteadyAllocCount{ 0 };
+
+    std::shared_ptr<const Axle::AnimationClip> BuildCoreTestClip(
+        const Axle::AnimationClipDefinition& def,
+        const Axle::Skeleton* rig) {
+        auto clip = std::make_shared<Axle::AnimationClip>(def.Name, def.Duration, def.FrameRate);
+        clip->SetEvents(def.Events);
+        clip->SetSyncMarkers(def.SyncMarkers);
+        clip->SetRootMotion(def.RootMotion);
+        clip->ReplaceChannels(def.Channels, rig);
+        return clip;
+    }
 }
 
 void* operator new(std::size_t size) {
@@ -242,8 +253,9 @@ namespace {
                             "Legacy geometry version rejected");
         }
 
-        // Native skeletal mesh definition round-trip + .skelmesh / .skeletalmesh loading via LoadAnimationMesh
+        // Native .axleasset + .skelgeom v3 round-trip, JointBounds, AnimationResourceCache, and legacy rejections
         ScratchDir scratch("axle_anim_core_slots");
+        AnimationResourceCache::Get().Clear();
         SkeletonDefinition skelDef;
         skelDef.Id = "skel-id";
         skelDef.Name = "Rig";
@@ -253,14 +265,16 @@ namespace {
         Bone spine;
         spine.Name = "Spine";
         spine.ParentID = 0;
+        spine.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        spine.InverseBindMatrix = glm::inverse(spine.LocalTransform);
         skelDef.Bones = { root, spine };
         skelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skelDef.Bones);
 
         SkeletalMeshDefinition meshDef;
         meshDef.Id = "mesh-id";
         meshDef.Name = "Hero";
-        meshDef.SkeletonRef = "hero.skeleton";
-        meshDef.GeometryRef = "hero.bin";
+        meshDef.SkeletonRef = "hero_skel.axleasset";
+        meshDef.GeometryRef = "hero.skelgeom";
         meshDef.MaterialSlots = {
             { "slot_armor", "Armor", "materials/armor.axlemat" },
             { "slot_cloth", "Cloth", "materials/cloth.axlemat" }
@@ -279,18 +293,82 @@ namespace {
         badDef.MaterialSlots[1].Id = "slot_armor";
         ANIMATION_CHECK(!badDef.Validate(), "Duplicate MaterialSlot Id fails validation");
 
-        // Save binary + skeleton + single-slot mesh under both .skelmesh and .skeletalmesh extensions
+        // Save .skelgeom v3 with per-joint influence bounds + native .axleasset skeleton & mesh
         meshDef.MaterialSlots = data.MaterialSlots;
-        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton((scratch.Path / "hero.skeleton").string(), skelDef, &err), "Save skeleton");
-        ANIMATION_CHECK(AnimationAssetCodec::BakeSkeletalMeshGeometry((scratch.Path / "hero.bin").string(), data,
-                                                                      skelDef.CompatibilitySignature, &err), "Bake geometry");
-        for (const char* ext : { ".skelmesh", ".skeletalmesh" }) {
-            const auto meshPath = (scratch.Path / (std::string("hero") + ext)).string();
-            ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(meshPath, meshDef, &err), "Save native skeletal mesh extension");
-            auto runtimeMesh = LoadAnimationMesh(meshPath, "", "", &err);
-            ANIMATION_CHECK(runtimeMesh != nullptr && runtimeMesh->GetMaterialSlots().size() == 1 &&
-                            runtimeMesh->GetMaterialSlots()[0].DefaultMaterialRef == "materials/body.axlemat",
-                            "LoadAnimationMesh resolves native .skelmesh and .skeletalmesh files");
+        auto bakedRig = BuildAnimationSkeleton(skelDef, &err);
+        ANIMATION_CHECK(bakedRig != nullptr, "Build skeleton for joint bounds bake");
+        data.SkeletonRef = bakedRig;
+        data.ComputeJointInfluenceBounds();
+        ANIMATION_CHECK(data.JointBounds.size() == 2 && data.JointBounds[0].Valid && data.JointBounds[1].Valid,
+                        "Per-joint local influence bounds computed for active joints");
+        const std::string skelPath = (scratch.Path / "hero_skel.axleasset").string();
+        const std::string geomPath = (scratch.Path / "hero.skelgeom").string();
+        const std::string meshPath = (scratch.Path / "hero_mesh.axleasset").string();
+        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton(skelPath, skelDef, &err), "Save native skeleton .axleasset");
+        ANIMATION_CHECK(AnimationAssetCodec::BakeSkeletalMeshGeometry(geomPath, data,
+                                                                      skelDef.CompatibilitySignature, &err), "Bake v3 geometry with JointBounds");
+        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(meshPath, meshDef, &err), "Save native skeletal mesh .axleasset");
+
+        auto runtimeMesh = LoadAnimationMesh(meshPath, "", &err);
+        ANIMATION_CHECK(runtimeMesh != nullptr && runtimeMesh->GetMaterialSlots().size() == 1 &&
+                        runtimeMesh->GetMaterialSlots()[0].DefaultMaterialRef == "materials/body.axlemat",
+                        "LoadAnimationMesh resolves native .axleasset + .skelgeom v3");
+        ANIMATION_CHECK(runtimeMesh->GetJointBounds().size() == 2 &&
+                        runtimeMesh->GetJointBounds()[0].Valid &&
+                        runtimeMesh->GetJointBounds()[1].Valid &&
+                        AnimationTests::Near(runtimeMesh->GetJointBounds()[0].Min, data.JointBounds[0].Min) &&
+                        AnimationTests::Near(runtimeMesh->GetJointBounds()[1].Max, data.JointBounds[1].Max),
+                        "Loaded SkeletalMesh preserves .skelgeom v3 per-joint influence bounds");
+
+        // AnimationResourceCache pointer-identity sharing + invalidation on file overwrite
+        auto runtimeMesh2 = LoadAnimationMesh(meshPath, "", &err);
+        auto cachedRig = LoadAnimationSkeleton(skelPath, "", &err);
+        ANIMATION_CHECK(runtimeMesh2.get() == runtimeMesh.get() &&
+                        cachedRig.get() == runtimeMesh->GetSkeleton().get() &&
+                        AnimationResourceCache::Get().GetCachedCount() >= 2,
+                        "AnimationResourceCache shares SkeletalMesh & Skeleton flyweight pointers");
+
+        // Clip resource cache check
+        AnimationClipDefinition clipResDef;
+        clipResDef.Id = "res-clip"; clipResDef.Name = "Walk"; clipResDef.Duration = 1.0f;
+        clipResDef.CompatibilitySignature = skelDef.CompatibilitySignature;
+        AnimationChannel clipCh; clipCh.BoneName = "Spine";
+        clipCh.Positions = { {0.0f, glm::vec3(0,1,0)}, {1.0f, glm::vec3(0,2,0)} };
+        clipResDef.Channels = { clipCh };
+        const std::string clipResPath = (scratch.Path / "hero_clip.axleasset").string();
+        ANIMATION_CHECK(AnimationAssetCodec::SaveAnimationClip(clipResPath, clipResDef, &err), "Save native clip .axleasset");
+        auto cachedClipA = LoadAnimationClipResource(clipResPath, cachedRig, "", &err);
+        auto cachedClipB = LoadAnimationClipResource(clipResPath, cachedRig, "", &err);
+        ANIMATION_CHECK(cachedClipA && cachedClipA.get() == cachedClipB.get(),
+                        "AnimationResourceCache shares AnimationClip pointer across loads");
+
+        // File overwrite invalidates cached SkeletalMesh
+        meshDef.MaterialSlots[0].Name = "UpdatedBodyMat";
+        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(meshPath, meshDef, &err), "Overwrite skeletal mesh .axleasset");
+        auto updatedMesh = LoadAnimationMesh(meshPath, "", &err);
+        ANIMATION_CHECK(updatedMesh && updatedMesh.get() != runtimeMesh.get() &&
+                        updatedMesh->GetMaterialSlots()[0].Name == "UpdatedBodyMat",
+                        "AnimationResourceCache invalidates when .axleasset changes on disk");
+
+        // Negative checks: reject legacy extensions, procedural://biped, and raw DCC paths
+        for (const char* legacyMesh : { "hero.skelmesh", "hero.skeletalmesh", "procedural://biped", "hero.gltf" }) {
+            if (legacyMesh[0] != 'p') {
+                std::ofstream f(scratch.Path / legacyMesh); f << "dummy";
+            }
+            const std::string arg = legacyMesh[0] == 'p' ? std::string(legacyMesh) : (scratch.Path / legacyMesh).string();
+            ANIMATION_CHECK(LoadAnimationMesh(arg, "", &err) == nullptr && !err.empty(),
+                            "LoadAnimationMesh rejects legacy/synthetic/raw mesh format");
+        }
+        {
+            std::ofstream f(scratch.Path / "bad.skeleton"); f << "dummy";
+            ANIMATION_CHECK(LoadAnimationSkeleton((scratch.Path / "bad.skeleton").string(), "", &err) == nullptr && !err.empty(),
+                            "LoadAnimationSkeleton rejects legacy .skeleton");
+            std::ofstream f2(scratch.Path / "bad.animclip"); f2 << "dummy";
+            ANIMATION_CHECK(LoadAnimationClipResource((scratch.Path / "bad.animclip").string(), cachedRig, "", &err) == nullptr && !err.empty(),
+                            "LoadAnimationClipResource rejects legacy .animclip");
+            std::ofstream f3(scratch.Path / "bad.animcontroller"); f3 << "dummy";
+            ANIMATION_CHECK(LoadAnimationAnimator((scratch.Path / "bad.animcontroller").string(), cachedRig, "", &err) == nullptr && !err.empty(),
+                            "LoadAnimationAnimator rejects legacy .animcontroller");
         }
         return true;
     }
@@ -342,21 +420,18 @@ namespace {
         ctrlDef.Name = "LocomotionCtrl";
         ctrlDef.EntryStateId = "state-walk";
         ctrlDef.CompatibilitySignature = clipDef.CompatibilitySignature;
-        SkeletonDefinition fallbackSkel;
-        fallbackSkel.Id = "skel-fallback";
-        fallbackSkel.Name = rig.GetName();
-        fallbackSkel.Bones = rig.GetBones();
-        fallbackSkel.CompatibilitySignature = clipDef.CompatibilitySignature;
-        ctrlDef.SkeletonFallback = fallbackSkel;
-        ctrlDef.InlineClips = { { "inline:walk", clipDef } };
         StateDefinition walkState;
         walkState.Id = "state-walk";
         walkState.Name = "Walk";
         walkState.NodeType = AnimationNodeType::Clip;
-        walkState.MotionAssetRef = "inline:walk";
+        walkState.MotionAssetRef = "walk.axleasset";
         ctrlDef.States = { walkState };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "walk.axleasset", BuildCoreTestClip(clipDef, &rig) }
+        };
 
-        auto compiled = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrlDef, nullptr, "", &err);
+        auto sharedRig = std::make_shared<const Skeleton>(rig);
+        auto compiled = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrlDef, sharedRig, "", &err, &clips);
         ANIMATION_CHECK(compiled != nullptr, "Controller compiles with SyncMarkers and RootMotion");
         const auto compiledClip = compiled->GetStates().at("Walk").Clip;
         ANIMATION_CHECK(compiledClip != nullptr &&
@@ -367,10 +442,10 @@ namespace {
                         "Compiled runtime clip retains Events, SyncMarkers, and RootMotion");
 
         const auto extracted = AnimationAssetCodec::ExtractDefinitionFromStateMachine(*compiled, &rig, &err);
-        ANIMATION_CHECK(extracted.InlineClips.size() == 1 &&
-                        extracted.InlineClips[0].Clip.SyncMarkers == clipDef.SyncMarkers &&
-                        extracted.InlineClips[0].Clip.RootMotion == clipDef.RootMotion,
-                        "Extracted controller snapshot retains SyncMarkers and RootMotion");
+        ANIMATION_CHECK(extracted.States.size() == 1 &&
+                        extracted.States[0].MotionAssetRef == "walk.axleasset" &&
+                        extracted.CompatibilitySignature == clipDef.CompatibilitySignature,
+                        "Extracted controller retains MotionAssetRef and CompatibilitySignature");
 
         // Negative validation tests
         AnimationClipDefinition badMarker = clipDef;
@@ -768,10 +843,13 @@ namespace {
         AnimatorControllerDefinition ctrl;
         ctrl.Id = "ctrl-b3"; ctrl.Name = "CombatCtrl";
         ctrl.EntryStateId = "s-idle";
-        ctrl.InlineClips = {
-            { "inline:idle", idleDef }, { "inline:walk", walkDef }, { "inline:jump", jumpDef },
-            { "inline:add_ref", additiveRefDef }, { "inline:add_clip", additiveClipDef },
-            { "inline:reload", reloadClipDef }
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:idle", BuildCoreTestClip(idleDef, rig.get()) },
+            { "inline:walk", BuildCoreTestClip(walkDef, rig.get()) },
+            { "inline:jump", BuildCoreTestClip(jumpDef, rig.get()) },
+            { "inline:add_ref", BuildCoreTestClip(additiveRefDef, rig.get()) },
+            { "inline:add_clip", BuildCoreTestClip(additiveClipDef, rig.get()) },
+            { "inline:reload", BuildCoreTestClip(reloadClipDef, rig.get()) }
         };
         ctrl.Parameters = {
             { "p-speed", "Speed", AnimatorParameterType::Float, 0.0f, 0.2f },
@@ -837,7 +915,7 @@ namespace {
         ctrl.Actions = { lowAction, highReload };
 
         std::string diag;
-        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", &diag);
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", &diag, &clips);
         ANIMATION_CHECK(sm && diag.empty(), "Compiled controller with AnyState, ConditionGroups, Mask, Layer & Actions");
         Animator animator(rig);
         animator.SetStateMachine(sm);
@@ -912,7 +990,10 @@ namespace {
 
         AnimatorControllerDefinition def;
         def.Id = "flyweight-ctrl"; def.Name = "FlyCtrl"; def.EntryStateId = "s-2d";
-        def.InlineClips = { { "inline:w1", c1 }, { "inline:w2", c2 } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:w1", BuildCoreTestClip(c1, rig.get()) },
+            { "inline:w2", BuildCoreTestClip(c2, rig.get()) }
+        };
         def.Parameters = { { "px", "X", AnimatorParameterType::Float, 0.5f }, { "py", "Y", AnimatorParameterType::Float, 0.0f } };
         StateDefinition st;
         st.Id = "s-2d"; st.Name = "Move2D"; st.NodeType = AnimationNodeType::BlendSpace2D;
@@ -932,13 +1013,13 @@ namespace {
         ANIMATION_CHECK(hashBefore == defLayoutEdited.ComputeSemanticHash(),
                         "Layout-only GraphPosition and LayoutRevision edits preserve compiled SemanticRevision");
 
-        AnimationProgramCache::Get().Clear();
+        AnimationResourceCache::Get().Clear();
         std::string diag;
-        auto sm1 = AnimationAssetCodec::CompileStateMachineFromDefinition(def, rig, "virtual/flyctrl.axleasset", &diag);
-        auto sm2 = AnimationAssetCodec::CompileStateMachineFromDefinition(defLayoutEdited, rig, "virtual/flyctrl.axleasset", &diag);
+        auto sm1 = AnimationAssetCodec::CompileStateMachineFromDefinition(def, rig, "virtual/flyctrl.axleasset", &diag, &clips);
+        auto sm2 = AnimationAssetCodec::CompileStateMachineFromDefinition(defLayoutEdited, rig, "virtual/flyctrl.axleasset", &diag, &clips);
         ANIMATION_CHECK(sm1 && sm2 && sm1->GetCompiledProgram() != nullptr &&
                         sm1->GetCompiledProgram().get() == sm2->GetCompiledProgram().get(),
-                        "AnimationProgramCache shares immutable CompiledControllerProgram across layout-only edits");
+                        "AnimationResourceCache shares immutable CompiledControllerProgram across layout-only edits");
 
         Animator animA(rig);
         animA.SetStateMachine(sm1);
@@ -979,7 +1060,10 @@ namespace {
 
         AnimatorControllerDefinition ctrl;
         ctrl.Id = "ev-ctrl"; ctrl.Name = "EvCtrl"; ctrl.EntryStateId = "s-blend";
-        ctrl.InlineClips = { { "inline:a", evClip }, { "inline:b", evClipB } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:a", BuildCoreTestClip(evClip, rig.get()) },
+            { "inline:b", BuildCoreTestClip(evClipB, rig.get()) }
+        };
         ctrl.Parameters = { { "px", "Blend", AnimatorParameterType::Float, 0.25f } };
         StateDefinition bsState;
         bsState.Id = "s-blend"; bsState.Name = "Blend"; bsState.NodeType = AnimationNodeType::BlendSpace1D;
@@ -987,7 +1071,7 @@ namespace {
         bsState.BlendPoints = { { 0.0f, "inline:a" }, { 1.0f, "inline:b" } };
         ctrl.States = { bsState };
 
-        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig);
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
         ANIMATION_CHECK(sm != nullptr, "Compiled event arbitration controller");
 
         // Zero dt & scrub produce ZERO events
@@ -1019,9 +1103,11 @@ namespace {
         }
         AnimatorControllerDefinition floodCtrl;
         floodCtrl.Id = "flood-c"; floodCtrl.Name = "FloodCtrl"; floodCtrl.EntryStateId = "s-f";
-        floodCtrl.InlineClips = { { "inline:flood", floodClip } };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> floodClips{
+            { "inline:flood", BuildCoreTestClip(floodClip, rig.get()) }
+        };
         floodCtrl.States = { { "s-f", "Flood", AnimationNodeType::Clip, "inline:flood", 1.0f, false } };
-        auto smFlood = AnimationAssetCodec::CompileStateMachineFromDefinition(floodCtrl, rig);
+        auto smFlood = AnimationAssetCodec::CompileStateMachineFromDefinition(floodCtrl, rig, "", nullptr, &floodClips);
         ANIMATION_CHECK(smFlood != nullptr, "Compiled flood test controller");
         smFlood->Update(0.95f, *rig);
         ANIMATION_CHECK(smFlood->DidEventsOverflow() &&

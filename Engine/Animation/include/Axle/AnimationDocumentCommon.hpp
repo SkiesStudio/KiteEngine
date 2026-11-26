@@ -301,11 +301,6 @@ namespace Axle {
                a.EmitGameplayEvents == b.EmitGameplayEvents;
     }
 
-    inline bool operator==(const InlineAnimationClip& a, const InlineAnimationClip& b) {
-        return a.Reference == b.Reference &&
-               a.Clip == b.Clip;
-    }
-
     inline bool operator==(const Bone& a, const Bone& b) {
         return a.Name == b.Name &&
                a.ParentID == b.ParentID &&
@@ -328,8 +323,6 @@ namespace Axle {
                a.SkeletonRef == b.SkeletonRef &&
                a.CompatibilitySignature == b.CompatibilitySignature &&
                a.EntryStateId == b.EntryStateId &&
-               a.SkeletonFallback == b.SkeletonFallback &&
-               a.InlineClips == b.InlineClips &&
                a.Parameters == b.Parameters &&
                a.States == b.States &&
                a.Transitions == b.Transitions &&
@@ -465,17 +458,6 @@ namespace Axle {
         bytes += def.Actions.capacity() * sizeof(OneShotActionDefinition);
         for (const auto& a : def.Actions) {
             bytes += a.Id.capacity() + a.Name.capacity() + a.ClipRef.capacity() + a.LayerId.capacity() + a.MaskId.capacity();
-        }
-        bytes += def.InlineClips.capacity() * sizeof(InlineAnimationClip);
-        for (const auto& ic : def.InlineClips) {
-            bytes += ic.Reference.capacity() + EstimateClipDefinitionMemory(ic.Clip);
-        }
-        if (def.SkeletonFallback.has_value()) {
-            bytes += sizeof(SkeletonDefinition) + def.SkeletonFallback->Id.capacity() + def.SkeletonFallback->Name.capacity() + def.SkeletonFallback->CompatibilitySignature.capacity();
-            bytes += def.SkeletonFallback->Bones.capacity() * sizeof(Bone);
-            for (const auto& b : def.SkeletonFallback->Bones) {
-                bytes += b.Name.capacity();
-            }
         }
         return bytes;
     }

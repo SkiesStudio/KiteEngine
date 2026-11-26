@@ -347,6 +347,7 @@ bool SkeletalMeshImporter::LoadGLTF(const std::filesystem::path& path, SkeletalM
         if (geometry.Vertices.size() > 10000000 || geometry.Indices.size() > 30000000) return fail("Combined geometry exceeds import limits");
     }
     if (!ExtractGltfClips(raw, nodeToBone, *rig, clips, diagnostic)) return false;
+    geometry.ComputeJointInfluenceBounds();
     if (!geometry.Validate(diagnostic)) return false;
     outMesh = std::move(geometry); outSkeleton = std::move(rig); outClips = std::move(clips); return true;
 }

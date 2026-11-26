@@ -224,8 +224,6 @@ namespace Axle {
         bool Validate(std::vector<std::string>* outErrors = nullptr) const;
     };
 
-    struct InlineAnimationClip { std::string Reference; AnimationClipDefinition Clip; };
-
     struct AvatarMaskWeight {
         std::string BoneName;
         float Weight = 1.0f;
@@ -286,8 +284,6 @@ namespace Axle {
         std::string CompatibilitySignature;
         AnimationId EntryStateId;
 
-        std::optional<SkeletonDefinition> SkeletonFallback;
-        std::vector<InlineAnimationClip> InlineClips;
         std::vector<ParameterDefinition> Parameters;
         std::vector<StateDefinition> States;
         std::vector<TransitionDefinition> Transitions;

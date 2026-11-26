@@ -10,18 +10,17 @@
 namespace Axle {
 std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineFromDefinition(
     const AnimatorControllerDefinition& definition, std::shared_ptr<const Skeleton> rig,
-    const std::string& ownerPath, std::string* diagnostic) {
+    const std::string& ownerPath, std::string* diagnostic,
+    const std::unordered_map<std::string, std::shared_ptr<const AnimationClip>>* inMemoryClips) {
     auto fail = [&](const std::string& text) { if (diagnostic) *diagnostic = text; return std::shared_ptr<AnimationStateMachine>{}; };
     if (diagnostic) diagnostic->clear();
     std::vector<std::string> errors;
     if (!definition.Validate(&errors)) return fail(errors.empty() ? "Invalid controller" : errors.front());
     auto source = definition;
     if (!rig && !definition.SkeletonRef.empty()) {
-        SkeletonDefinition data;
-        const auto path = ResolveAnimationReference(definition.SkeletonRef, ownerPath);
-        if (FileSystem::Exists(path) && LoadSkeleton(path, data, diagnostic)) rig = BuildAnimationSkeleton(data, diagnostic);
+        rig = LoadAnimationSkeleton(definition.SkeletonRef, ownerPath, diagnostic);
+        if (!rig) return nullptr;
     }
-    if (!rig && definition.SkeletonFallback) rig = BuildAnimationSkeleton(*definition.SkeletonFallback, diagnostic);
     if (!rig || !rig->IsValid() || rig->GetBoneCount() > CompiledControllerProgram::MaxSupportedJoints) {
         return fail("A compatible validated rig is required to compile a controller");
     }
@@ -29,46 +28,23 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
     if (!definition.CompatibilitySignature.empty() && definition.CompatibilitySignature != signature) {
         return fail("Controller/rig compatibility mismatch");
     }
-    SkeletonDefinition skeleton; skeleton.Id = definition.SkeletonFallback ? definition.SkeletonFallback->Id : GenerateAnimationId();
-    skeleton.Name = rig->GetName(); skeleton.Bones = rig->GetBones(); skeleton.CompatibilitySignature = signature;
-    source.SkeletonFallback = skeleton; source.CompatibilitySignature = signature;
+    source.CompatibilitySignature = signature;
 
     std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> resolvedClips;
     const auto resolveClip = [&](const std::string& reference) -> std::shared_ptr<const AnimationClip> {
         if (reference.empty()) return nullptr;
         if (auto it = resolvedClips.find(reference); it != resolvedClips.end()) return it->second;
 
-        AnimationClipDefinition data; bool found = false;
-        const auto path = ResolveAnimationReference(reference, ownerPath);
-        if (!reference.starts_with("inline:") && FileSystem::Exists(path)) {
-            if (!LoadAnimationClip(path, data, diagnostic)) return nullptr;
-            found = true;
-        } else {
-            for (const auto& embedded : definition.InlineClips) {
-                if (embedded.Reference == reference) { data = embedded.Clip; found = true; break; }
+        std::shared_ptr<const AnimationClip> clip;
+        if (inMemoryClips) {
+            if (auto memIt = inMemoryClips->find(reference); memIt != inMemoryClips->end()) {
+                clip = memIt->second;
             }
         }
-        if (!found) { if (diagnostic) *diagnostic = "Missing clip resource: " + reference; return nullptr; }
-        if (!data.CompatibilitySignature.empty() && data.CompatibilitySignature != signature) {
-            if (diagnostic) *diagnostic = "Clip/rig compatibility mismatch: " + reference; return nullptr;
+        if (!clip) {
+            clip = LoadAnimationClipResource(reference, rig, ownerPath, diagnostic);
         }
-        if (data.CompatibilitySignature.empty() && !data.SkeletonRef.empty()) {
-            SkeletonDefinition declared;
-            if (!LoadSkeleton(ResolveAnimationReference(data.SkeletonRef, path), declared, diagnostic) || SkeletonDefinition::ComputeSignature(declared.Bones) != signature) {
-                if (diagnostic) *diagnostic = "Unverified clip skeleton: " + reference; return nullptr;
-            }
-        }
-        auto clip = std::make_shared<AnimationClip>(data.Name, data.Duration, data.FrameRate);
-        clip->SetEvents(data.Events);
-        clip->SetSyncMarkers(data.SyncMarkers);
-        clip->SetRootMotion(data.RootMotion);
-        if (!clip->ReplaceChannels(data.Channels, rig.get(), &errors)) {
-            if (diagnostic) *diagnostic = errors.empty() ? "Invalid clip binding" : errors.front();
-            return nullptr;
-        }
-        data.CompatibilitySignature = signature;
-        auto it = std::find_if(source.InlineClips.begin(), source.InlineClips.end(), [&](const auto& value) { return value.Reference == reference; });
-        if (it == source.InlineClips.end()) source.InlineClips.push_back({reference, data}); else it->Clip = data;
+        if (!clip) return nullptr;
         resolvedClips.emplace(reference, clip);
         return clip;
     };
@@ -76,7 +52,7 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
     const uint64_t semanticHash = definition.ComputeSemanticHash();
     std::shared_ptr<const CompiledControllerProgram> program;
     if (!ownerPath.empty()) {
-        program = AnimationProgramCache::Get().Find(ownerPath, semanticHash, signature);
+        program = AnimationResourceCache::Get().FindProgram(ownerPath, semanticHash, signature);
     }
 
     if (program && program->SourceDefinition) {
@@ -103,7 +79,7 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
         program = CompiledControllerProgram::Compile(source, rig, resolvedClips, diagnostic);
         if (!program) return nullptr;
         if (!ownerPath.empty()) {
-            AnimationProgramCache::Get().Store(ownerPath, semanticHash, signature, program);
+            AnimationResourceCache::Get().StoreProgram(ownerPath, semanticHash, signature, program);
         }
     }
 
@@ -173,7 +149,6 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
 AnimatorControllerDefinition AnimationAssetCodec::ExtractDefinitionFromStateMachine(
     const AnimationStateMachine& machine, const Skeleton* rig, std::string* diagnostic) {
     if (diagnostic) diagnostic->clear();
-    auto fail = [&](const char* text) { if (diagnostic) *diagnostic = text; return AnimatorControllerDefinition{}; };
     AnimatorControllerDefinition result;
     if (machine.GetSourceDefinition()) result = *machine.GetSourceDefinition();
     if (result.Id.empty()) result.Id = machine.GetDefinitionId();
@@ -181,46 +156,22 @@ AnimatorControllerDefinition AnimationAssetCodec::ExtractDefinitionFromStateMach
     result.States.clear(); result.Transitions.clear(); result.Parameters.clear();
     if (!rig) rig = machine.GetCurrentPose().GetSkeletonBinding();
     if (rig) {
-        SkeletonDefinition data; data.Id = result.SkeletonFallback ? result.SkeletonFallback->Id : result.Id + ":rig";
-        data.Name = rig->GetName(); data.Bones = rig->GetBones(); data.CompatibilitySignature = SkeletonDefinition::ComputeSignature(data.Bones);
-        result.SkeletonFallback = data; result.CompatibilitySignature = data.CompatibilitySignature;
+        result.CompatibilitySignature = SkeletonDefinition::ComputeSignature(rig->GetBones());
     }
     for (const auto& [id, parameter] : machine.GetDeclaredParameters()) result.Parameters.push_back(parameter);
-    const auto addLegacyParameter = [&](const auto& values, AnimatorParameterType type) {
-        for (const auto& [name, value] : values) if (!machine.GetParameterDeclaration(name)) {
-            ParameterDefinition parameter; parameter.Id = "legacy:" + name; parameter.Name = name; parameter.Type = type; parameter.Default = value;
-            if (!result.FindParameter(parameter.Id)) result.Parameters.push_back(parameter);
-        }
-    };
-    addLegacyParameter(machine.GetFloatParameters(), AnimatorParameterType::Float);
-    addLegacyParameter(machine.GetIntParameters(), AnimatorParameterType::Int);
-    addLegacyParameter(machine.GetBoolParameters(), AnimatorParameterType::Bool);
     std::unordered_map<std::string,std::string> ids;
-    const auto snapshot = [&](const std::shared_ptr<const AnimationClip>& clip, std::string reference, const std::string& id) {
-        if (!clip) return std::string{};
-        if (reference.empty()) reference = "inline:" + id;
-        AnimationClipDefinition data;
-        auto it = std::find_if(result.InlineClips.begin(), result.InlineClips.end(), [&](const auto& value) { return value.Reference == reference; });
-        if (it != result.InlineClips.end()) data = it->Clip;
-        if (data.Id.empty()) data.Id = id;
-        data.Name = clip->GetName().empty() ? "Clip" : clip->GetName(); data.Duration = clip->GetDuration(); data.FrameRate = clip->GetTicksPerSecond();
-        data.CompatibilitySignature = result.CompatibilitySignature; data.Channels = clip->GetChannels();
-        data.Events = clip->GetEvents(); data.SyncMarkers = clip->GetSyncMarkers(); data.RootMotion = clip->GetRootMotion();
-        if (it == result.InlineClips.end()) result.InlineClips.push_back({reference, data}); else it->Clip = data;
-        return reference;
-    };
     for (const auto& [name, state] : machine.GetStates()) {
         StateDefinition data; data.Id = state.Id; data.Name = name; data.NodeType = state.Type;
         data.SpeedMultiplier = state.SpeedMultiplier; data.Loop = state.Loop; data.GraphPosition = state.GraphPosition;
         data.BlendParameterX = state.BlendParameterName; data.BlendParameterY = state.BlendParameterY;
         if (state.Type == AnimationNodeType::Clip) {
-            data.MotionAssetRef = snapshot(state.Clip, state.MotionAssetRef, state.Id + ":clip");
+            data.MotionAssetRef = state.MotionAssetRef;
         } else if (state.Type == AnimationNodeType::BlendSpace2D && state.Blend2D) {
             for (size_t i = 0; i < state.Blend2D->GetPoints().size(); ++i) {
                 const auto& pt = state.Blend2D->GetPoints()[i];
                 BlendClipDefinition bc;
                 bc.Value = pt.Position.x;
-                bc.ClipRef = snapshot(pt.Clip, i < state.BlendMotionRefs.size() ? state.BlendMotionRefs[i] : "", state.Id + ":point2d:" + std::to_string(i));
+                bc.ClipRef = i < state.BlendMotionRefs.size() ? state.BlendMotionRefs[i] : "";
                 bc.Id = pt.Id;
                 bc.Position = pt.Position;
                 data.BlendPoints.push_back(std::move(bc));
@@ -228,7 +179,7 @@ AnimatorControllerDefinition AnimationAssetCodec::ExtractDefinitionFromStateMach
         } else if (state.BlendSpace) {
             for (size_t i = 0; i < state.BlendSpace->GetPoints().size(); ++i) {
                 const auto& point = state.BlendSpace->GetPoints()[i];
-                data.BlendPoints.push_back({point.Value, snapshot(point.Clip, i < state.BlendMotionRefs.size() ? state.BlendMotionRefs[i] : "", state.Id + ":point:" + std::to_string(i))});
+                data.BlendPoints.push_back({point.Value, i < state.BlendMotionRefs.size() ? state.BlendMotionRefs[i] : ""});
             }
         }
         ids[name] = data.Id; result.States.push_back(std::move(data));
@@ -236,7 +187,6 @@ AnimatorControllerDefinition AnimationAssetCodec::ExtractDefinitionFromStateMach
     std::sort(result.States.begin(), result.States.end(), [](const auto& a, const auto& b) { return a.Id < b.Id; });
     if (const auto it = ids.find(machine.GetInitialStateName()); it != ids.end()) result.EntryStateId = it->second;
     for (const auto& transition : machine.GetTransitions()) {
-        if (transition.Condition || transition.InstanceCondition) return fail("Opaque predicates are not serializable; use typed transition rules");
         TransitionDefinition data; data.Id = transition.Id;
         data.IsAnyState = transition.IsAnyState;
         data.CanTransitionToSelf = transition.CanTransitionToSelf;
@@ -252,13 +202,6 @@ AnimatorControllerDefinition AnimationAssetCodec::ExtractDefinitionFromStateMach
             const auto* parameter = machine.GetParameterDeclaration(rule.Parameter);
             if (!parameter && condition.Operator != ConditionOperator::AlwaysTrue) {
                 parameter = result.FindParameterByName(rule.Parameter);
-                if (!parameter) {
-                    ParameterDefinition legacy; legacy.Id = "legacy:" + rule.Parameter; legacy.Name = rule.Parameter;
-                    legacy.Type = rule.Operator == ConditionOperator::Triggered ? AnimatorParameterType::Trigger :
-                                  (rule.Operator == ConditionOperator::IsTrue || rule.Operator == ConditionOperator::IsFalse) ? AnimatorParameterType::Bool : AnimatorParameterType::Float;
-                    legacy.Default = legacy.Type == AnimatorParameterType::Float ? ParameterDefault(0.0f) : ParameterDefault(false);
-                    result.Parameters.push_back(legacy); parameter = &result.Parameters.back();
-                }
             }
             if (parameter) {
                 condition.Parameter = parameter->Id;
