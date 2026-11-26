@@ -15,12 +15,17 @@
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/RenderService.hpp>
 #include <Axle/Scene.hpp>
+#include <Axle/SceneExtraction.hpp>
 #include <Axle/SkeletalMeshImporter.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHIShader.hpp>
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
 #include <chrono>
 #include <cmath>
@@ -103,6 +108,115 @@ namespace {
             if (std::abs(std::abs(glm::dot(a.Transforms[i].Rotation, b.Transforms[i].Rotation)) - 1.0f) > 1e-4f) return true;
         }
         return false;
+    }
+
+    /// Regression test for Mixamo/glTF rigs whose root bone carries cm-to-m unit scale (0.01)
+    /// and -90 deg X rotation, where raw mesh vertices live in centimeters Z-up.
+    bool TestScaledRootRigBindPoseAndStudioFraming(const std::filesystem::path& assetsDir) {
+        Bone b0;
+        b0.ID = 0;
+        b0.Name = "Character";
+        b0.ParentID = -1;
+        b0.HasExplicitBindTRS = true;
+        b0.BindTranslation = glm::vec3(0.0f);
+        b0.BindRotation = glm::angleAxis(-glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+        b0.BindScale = glm::vec3(0.01f);
+        b0.LocalTransform = glm::mat4_cast(b0.BindRotation) * glm::scale(glm::mat4(1.0f), b0.BindScale);
+        b0.InverseBindMatrix = glm::affineInverse(b0.LocalTransform);
+
+        Bone b1;
+        b1.ID = 1;
+        b1.Name = "Hips";
+        b1.ParentID = 0;
+        b1.HasExplicitBindTRS = true;
+        b1.BindTranslation = glm::vec3(0.0f, 0.0f, 100.0f);
+        b1.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        b1.BindScale = glm::vec3(1.0f);
+        b1.LocalTransform = glm::translate(glm::mat4(1.0f), b1.BindTranslation);
+        b1.InverseBindMatrix = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -100.0f));
+
+        Skeleton runtimeSkel("ScaledRootSkeleton");
+        runtimeSkel.AddBone(b0);
+        runtimeSkel.AddBone(b1);
+        B11_CHECK(runtimeSkel.RebuildDerivedData());
+
+        SkeletalMeshData meshData;
+        meshData.Name = "ScaledRootMesh";
+        meshData.SkeletonRef = std::make_shared<Skeleton>(runtimeSkel);
+        const std::array<glm::vec3, 8> corners = {
+            glm::vec3(-50.0f, -20.0f,   0.0f), glm::vec3(50.0f, -20.0f,   0.0f),
+            glm::vec3( 50.0f,  20.0f,   0.0f), glm::vec3(-50.0f,  20.0f,   0.0f),
+            glm::vec3(-50.0f, -20.0f, 180.0f), glm::vec3(50.0f, -20.0f, 180.0f),
+            glm::vec3( 50.0f,  20.0f, 180.0f), glm::vec3(-50.0f,  20.0f, 180.0f)
+        };
+        meshData.Vertices.resize(8);
+        for (size_t i = 0; i < 8; ++i) {
+            auto& v = meshData.Vertices[i];
+            v.Position = corners[i];
+            v.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+            v.Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+            v.JointIndices = glm::uvec4(1u, 0u, 0u, 0u);
+            v.JointWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+        meshData.Indices = {
+            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7,
+            0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6,
+            0, 3, 7, 0, 7, 4, 1, 2, 6, 1, 6, 5
+        };
+        meshData.MaterialSlots.push_back({ "slot_0", "ScaledMat", "" });
+        meshData.Submeshes.push_back({ 0u, static_cast<uint32_t>(meshData.Indices.size()), 0u });
+        meshData.ComputeJointInfluenceBounds();
+
+        std::string diag;
+        auto mesh = SkeletalMesh::Create(meshData, &diag);
+        B11_CHECK(mesh != nullptr);
+        B11_CHECK(mesh->GetBoundsMax().z > 100.0f);
+
+        Scene scene;
+        Entity hero = scene.CreateEntity("ScaledHero");
+        hero.AddComponent<SkeletalMeshComponent>(mesh);
+        const RenderWorld world = ExtractRenderWorld(scene);
+        B11_CHECK(world.Skins.size() == 1);
+        B11_CHECK(world.Skins[0].HasValidBounds);
+        B11_CHECK(world.Skins[0].WorldBoundsMax.y >= 1.5f && world.Skins[0].WorldBoundsMax.y <= 2.2f);
+        B11_CHECK(world.Skins[0].WorldBoundsMax.z < 1.0f);
+        B11_CHECK(world.Skins[0].BoneMatrices.size() == 2);
+        const float hipsSkinScale = glm::length(glm::vec3(world.Skins[0].BoneMatrices[1][0]));
+        B11_CHECK(std::abs(hipsSkinScale - 0.01f) < 1e-3f);
+
+        const auto scaledDir = assetsDir / "characters" / "scaled_rig";
+        std::filesystem::create_directories(scaledDir);
+        const auto skelPath = scaledDir / "ScaledSkeleton.axleasset";
+        const auto geomPath = scaledDir / "ScaledMesh.skelgeom";
+        const auto meshPath = scaledDir / "ScaledMesh.axleasset";
+
+        SkeletonDefinition skelDef;
+        skelDef.SchemaVersion = 1;
+        skelDef.Id = GenerateAnimationId();
+        skelDef.Name = "ScaledSkeleton";
+        skelDef.Bones = runtimeSkel.GetBones();
+        skelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skelDef.Bones);
+        B11_CHECK(AnimationAssetCodec::SaveSkeleton(PathToUtf8(skelPath), skelDef, &diag));
+        B11_CHECK(AnimationAssetCodec::BakeSkeletalMeshGeometry(PathToUtf8(geomPath), mesh->GetData(), skelDef.CompatibilitySignature, &diag));
+
+        SkeletalMeshDefinition meshDef;
+        meshDef.SchemaVersion = 1;
+        meshDef.Id = GenerateAnimationId();
+        meshDef.Name = "ScaledMesh";
+        B11_CHECK(FileSystem::MakeAssetReference(skelPath, meshDef.SkeletonRef));
+        B11_CHECK(FileSystem::MakeAssetReference(geomPath, meshDef.GeometryRef));
+        meshDef.MaterialSlots = mesh->GetData().MaterialSlots;
+        B11_CHECK(AnimationAssetCodec::SaveSkeletalMesh(PathToUtf8(meshPath), meshDef, &diag));
+
+        AnimationStudioPanel studioPanel;
+        studioPanel.SetPreviewSize(640, 480);
+        B11_CHECK(studioPanel.OpenAsset(skelPath, &diag));
+        glm::vec2 hipsNorm(0.0f);
+        B11_CHECK(studioPanel.ProjectBoneToNormalized("Hips", hipsNorm));
+        B11_CHECK(hipsNorm.x >= 0.15f && hipsNorm.x <= 0.85f);
+        B11_CHECK(hipsNorm.y >= 0.15f && hipsNorm.y <= 0.85f);
+        studioPanel.Shutdown();
+        return true;
     }
 
     bool RunCpuTests() {
@@ -361,6 +475,7 @@ namespace {
         B11_CHECK(conflict.find("same file") != std::string::npos);
 
         panel.Shutdown();
+        B11_CHECK(TestScaledRootRigBindPoseAndStudioFraming(env.Assets));
         std::cout << "[AnimationStudioB11] cpu PASS\n";
         return true;
     }

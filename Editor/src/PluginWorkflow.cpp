@@ -323,6 +323,12 @@ bool EditorLayer::OpenMaterialGraphAssetForCapture(const std::filesystem::path& 
     if (!std::filesystem::exists(resolved)) return false;
     return OpenMaterialGraphResolved(resolved);
 }
+bool EditorLayer::OpenAnimationAssetForCapture(const std::filesystem::path& path) {
+    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    if (!std::filesystem::exists(resolved)) return false;
+    OpenAnimationDocument(resolved);
+    return true;
+}
 void EditorLayer::RequestClose() {
     if (m_PluginRestart.IsWaiting()) m_PluginRestart.Cancel();
     if (m_PluginSession && m_PluginSession->IsBuilding()) { m_PluginSession->CancelBuild(); m_CloseAfterWork = true; return; }

@@ -1170,6 +1170,7 @@ namespace {
                 m_PreviewMeshDef = std::move(meshDef);
             }
         }
+        m_PreviewCameraReset = true;
         m_PreviewSceneDirty = true;
         RebuildPreviewScene();
     }
@@ -1514,18 +1515,70 @@ namespace {
         m_PreviewCameraReset = true;
     }
 
-    void AnimationStudioPanel::FocusPreviewBounds() {
-        if (m_PreviewActor && m_PreviewActor.HasComponent<SkeletalMeshComponent>()) {
-            const auto& skm = m_PreviewActor.GetComponent<SkeletalMeshComponent>();
-            if (skm.Mesh) {
-                const glm::vec3 bMin = skm.Mesh->GetBoundsMin();
-                const glm::vec3 bMax = skm.Mesh->GetBoundsMax();
-                m_PreviewFocusCenter = 0.5f * (bMin + bMax);
-                m_PreviewFocusRadius = std::max(0.5f, glm::length(bMax - bMin) * 0.5f);
-                m_CameraPanOffset = glm::vec3(0.0f);
-                m_CameraZoom = 1.0f;
-                return;
+    namespace {
+        /// Computes posed local bounds for preview framing, preferring deformed joint bounds
+        /// over raw unskinned vertex bounds (whose units may be pre-skeleton scale, e.g. cm).
+        bool ComputePreviewFocusBounds(const std::shared_ptr<const SkeletalMesh>& mesh,
+                                       const std::shared_ptr<const Skeleton>& fallbackSkeleton,
+                                       const std::vector<glm::mat4>& globals,
+                                       glm::vec3& outMin,
+                                       glm::vec3& outMax) {
+            const std::shared_ptr<const Skeleton> skel = (mesh && mesh->GetSkeleton())
+                ? mesh->GetSkeleton()
+                : fallbackSkeleton;
+            std::vector<glm::mat4> activeGlobals = globals;
+            if (skel && activeGlobals.size() < skel->GetBoneCount()) {
+                skel->ComputeBindPoseGlobalTransforms(activeGlobals);
             }
+            if (mesh && skel && !mesh->GetJointBounds().empty() && !activeGlobals.empty()) {
+                if (AnimationPose::ComputeDeformedBounds(*skel, mesh->GetJointBounds(), activeGlobals, outMin, outMax)) {
+                    return true;
+                }
+            }
+            if (skel && !activeGlobals.empty()) {
+                bool hasJoint = false;
+                glm::vec3 jMin(0.0f), jMax(0.0f);
+                for (const glm::mat4& m : activeGlobals) {
+                    const glm::vec3 p(m[3]);
+                    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+                        continue;
+                    }
+                    if (!hasJoint) {
+                        jMin = p;
+                        jMax = p;
+                        hasJoint = true;
+                    } else {
+                        jMin = glm::min(jMin, p);
+                        jMax = glm::max(jMax, p);
+                    }
+                }
+                if (hasJoint && glm::length(jMax - jMin) > 1e-4f) {
+                    outMin = jMin;
+                    outMax = jMax;
+                    return true;
+                }
+            }
+            if (mesh) {
+                outMin = mesh->GetBoundsMin();
+                outMax = mesh->GetBoundsMax();
+                return true;
+            }
+            return false;
+        }
+    } // namespace
+
+    void AnimationStudioPanel::FocusPreviewBounds() {
+        std::shared_ptr<const SkeletalMesh> previewMesh;
+        if (m_PreviewActor && m_PreviewActor.HasComponent<SkeletalMeshComponent>()) {
+            previewMesh = m_PreviewActor.GetComponent<SkeletalMeshComponent>().Mesh;
+        }
+        glm::vec3 bMin(0.0f), bMax(0.0f);
+        if (ComputePreviewFocusBounds(previewMesh, m_Skeleton, GetCurrentPreviewGlobalMatrices(), bMin, bMax)) {
+            m_PreviewFocusCenter = 0.5f * (bMin + bMax);
+            m_PreviewFocusRadius = std::max(0.5f, glm::length(bMax - bMin) * 0.5f);
+            m_CameraPanOffset = glm::vec3(0.0f);
+            m_CameraZoom = 1.0f;
+            return;
         }
         m_PreviewFocusCenter = glm::vec3(0.0f, 0.9f, 0.0f);
         m_PreviewFocusRadius = 1.6f;
@@ -1616,9 +1669,8 @@ namespace {
 
         m_SourceFocusCenter = glm::vec3(0.0f, 0.9f, 0.0f);
         m_SourceFocusRadius = 1.6f;
-        if (skm.Mesh) {
-            const glm::vec3 bMin = skm.Mesh->GetBoundsMin();
-            const glm::vec3 bMax = skm.Mesh->GetBoundsMax();
+        glm::vec3 bMin(0.0f), bMax(0.0f);
+        if (ComputePreviewFocusBounds(skm.Mesh, m_SourceSkeleton, GetCurrentSourcePreviewGlobalMatrices(), bMin, bMax)) {
             m_SourceFocusCenter = 0.5f * (bMin + bMax);
             m_SourceFocusRadius = std::max(0.5f, glm::length(bMax - bMin) * 0.5f);
         }
@@ -2091,7 +2143,9 @@ namespace {
         eye.y = target.y + distance * std::sin(radPitch);
         eye.z = target.z + distance * std::cos(radPitch) * std::cos(radYaw);
 
-        PerspectiveCamera cam(45.0f, std::max(0.05f, aspect), 0.05f, 200.0f);
+        const float nearClip = std::clamp(distance * 0.005f, 0.01f, 0.5f);
+        const float farClip = std::max(200.0f, distance * 10.0f + radius * 4.0f);
+        PerspectiveCamera cam(45.0f, std::max(0.05f, aspect), nearClip, farClip);
         cam.SetViewMatrix(glm::lookAt(eye, target, glm::vec3(0.0f, 1.0f, 0.0f)), eye);
         return cam;
     }

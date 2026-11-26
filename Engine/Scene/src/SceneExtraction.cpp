@@ -1304,13 +1304,37 @@ namespace Axle {
                                           skin.WorldBoundsMin, skin.WorldBoundsMax);
                 skin.HasValidBounds = true;
             } else {
+                const auto skel = mesh.Mesh->GetSkeleton();
                 const size_t boneCount = std::max<size_t>(1, mesh.Mesh->GetBoneCount());
-                skin.BoneMatrices.assign(boneCount, glm::mat4(1.0f));
-                skin.CurrPalette.assign(boneCount, RenderPackedBoneMatrix3x4{});
+                std::vector<glm::mat4> bindGlobals;
+                glm::vec3 localMin = mesh.Mesh->GetBoundsMin();
+                glm::vec3 localMax = mesh.Mesh->GetBoundsMax();
+                if (skel && skel->ComputeBindPoseGlobalTransforms(bindGlobals)) {
+                    // Apply bind-pose skinning so rigs carrying unit-conversion root transforms
+                    // (where GlobalBind * InverseBindMatrix != I) render at posed scale/orientation.
+                    const auto& bones = skel->GetBones();
+                    const size_t activeBones = std::min({ boneCount, bindGlobals.size(), bones.size() });
+                    skin.BoneMatrices.assign(boneCount, glm::mat4(1.0f));
+                    for (size_t i = 0; i < activeBones; ++i) {
+                        skin.BoneMatrices[i] = bindGlobals[i] * bones[i].InverseBindMatrix;
+                    }
+                    if (!mesh.Mesh->GetJointBounds().empty()) {
+                        glm::vec3 defMin(0.0f), defMax(0.0f);
+                        if (AnimationPose::ComputeDeformedBounds(*skel, mesh.Mesh->GetJointBounds(),
+                                                                 bindGlobals, defMin, defMax)) {
+                            localMin = defMin;
+                            localMax = defMax;
+                        }
+                    }
+                    PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
+                } else {
+                    skin.BoneMatrices.assign(boneCount, glm::mat4(1.0f));
+                    skin.CurrPalette.assign(boneCount, RenderPackedBoneMatrix3x4{});
+                }
                 skin.PrevPalette = skin.CurrPalette;
                 skin.PrevWorldTransform = skin.WorldTransform;
                 skin.HasMotionHistory = false;
-                TransformLocalAABBToWorld(mesh.Mesh->GetBoundsMin(), mesh.Mesh->GetBoundsMax(),
+                TransformLocalAABBToWorld(localMin, localMax,
                                           skin.WorldTransform, skin.WorldBoundsMin, skin.WorldBoundsMax);
                 skin.HasValidBounds = true;
             }

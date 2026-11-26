@@ -658,6 +658,21 @@ private:
                 m_Editor->GetCanvasDesignerPanel().TriggerPreviewActionForTesting(cmd.Args);
                 m_WaitFrames = 1;
                 return;
+            } else if (cmd.Op == "open_animation_studio") {
+                if (!m_Editor->OpenAnimationAssetForCapture(PathFromUtf8(cmd.Args)))
+                    throw std::runtime_error("VisualCapture: animation asset not found: " + cmd.Args);
+                m_WaitFrames = 3;
+                return;
+            } else if (cmd.Op == "anim_studio_mode") {
+                AnimationStudioMode mode = AnimationStudioMode::Rig;
+                if (cmd.Args == "rig") mode = AnimationStudioMode::Rig;
+                else if (cmd.Args == "clip") mode = AnimationStudioMode::Clip;
+                else if (cmd.Args == "controller") mode = AnimationStudioMode::Controller;
+                else if (cmd.Args == "retarget") mode = AnimationStudioMode::Retarget;
+                else throw std::runtime_error("VisualCapture: unknown anim_studio_mode: " + cmd.Args);
+                m_Editor->GetAnimationStudioPanel().SetMode(mode);
+                m_WaitFrames = 3;
+                return;
             } else {
                 throw std::runtime_error("VisualCapture: unknown command: " + cmd.Op);
             }
