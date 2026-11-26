@@ -77,6 +77,9 @@ namespace Axle {
         void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&, const MaterialComponent*)> callback) {
             m_OnOpenFlatMaterialInStudioCallback = std::move(callback);
         }
+        void SetOpenAnimationStudioCallback(std::function<void(const std::filesystem::path&)> callback) {
+            m_OnOpenAnimationStudioCallback = std::move(callback);
+        }
         void SetCustomComponentDrawer(std::function<void(Entity)> callback) { m_CustomComponentDrawer = callback; }
         void SetCustomAddComponentDrawer(std::function<void(Entity)> callback) { m_CustomAddComponentDrawer = callback; }
         void SetCameraPilotCallbacks(std::function<bool(Entity)> isPiloting, std::function<void(Entity)> togglePilot) {
@@ -155,6 +158,7 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
         std::function<void(const std::filesystem::path&, const MaterialComponent*)> m_OnOpenFlatMaterialInStudioCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenAnimationStudioCallback;
         std::function<void(Entity)> m_CustomComponentDrawer;
         std::function<void(Entity)> m_CustomAddComponentDrawer;
         std::function<bool(Entity)> m_IsPilotingCameraCallback;

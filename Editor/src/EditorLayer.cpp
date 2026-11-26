@@ -21,6 +21,9 @@
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/AssetCooker.hpp>
+#include <Axle/AssetDSL.hpp>
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationResources.hpp>
 #include <Axle/PlatformUtils.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/ProjectSerializer.hpp>
@@ -177,6 +180,15 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path) {
         OpenFlatMaterialInStudioTab(path, nullptr);
     });
+    m_ContentBrowserPanel.SetOpenAnimationStudioCallback([this](const std::filesystem::path& path) {
+        OpenAnimationDocument(path);
+    });
+    m_ContentBrowserPanel.SetImportModelCallback([this](const std::filesystem::path& path) {
+        m_PendingImportQueue.push_back(path);
+        if (!m_ShowImportModal) {
+            SetupNextImportModal();
+        }
+    });
 
     // Setup Serializer Context for meshes & scripts
     m_SerializerContext.CubeMesh = m_CubeMesh;
@@ -321,6 +333,9 @@ void EditorLayer::OnAttach() {
     });
     m_SceneHierarchyPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path, const Axle::MaterialComponent* component) {
         OpenFlatMaterialInStudioTab(path, component);
+    });
+    m_SceneHierarchyPanel.SetOpenAnimationStudioCallback([this](const std::filesystem::path& path) {
+        OpenAnimationDocument(path);
     });
 
     // Register Plugin Component Drawers (Dispatched via PluginSession / EditorServices)
@@ -2691,6 +2706,17 @@ void EditorLayer::OnImGuiRender() {
             if (ImGui::MenuItem("New Material Graph Tab")) {
                 CreateMaterialGraphTab(true);
             }
+            const bool animWorkspaceActive = (activeStudio && activeStudio->Kind == WorkspaceTabKind::Animation);
+            if (ImGui::MenuItem("Animation Studio", nullptr, animWorkspaceActive)) {
+                if (animWorkspaceActive) {
+                    m_ActiveWorkspaceTabID = 0;
+                } else {
+                    ActivateOrCreateWorkspaceTab(WorkspaceTabKind::Animation);
+                }
+            }
+            if (ImGui::MenuItem("New Animation Studio Tab")) {
+                CreateAnimationStudioTab(true);
+            }
             if (ImGui::BeginMenu("Developer / Advanced")) {
                 ImGui::MenuItem("HLSL Shader Studio", nullptr, &m_ShowHLSLStudio);
                 ImGui::EndMenu();
@@ -3989,6 +4015,7 @@ void EditorLayer::SetupNextImportModal() {
         return;
     }
 
+    m_ImportModalData = {};
     m_ImportModalData.SourcePath = m_PendingImportQueue.front();
     m_PendingImportQueue.erase(m_PendingImportQueue.begin());
 
@@ -3999,8 +4026,43 @@ void EditorLayer::SetupNextImportModal() {
     }
 
     std::string stem = Axle::PathToUtf8(m_ImportModalData.SourcePath.stem());
-    std::string outName = stem + ".axle";
-    strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), outName.c_str(), _TRUNCATE);
+    std::string ext = Axle::PathToUtf8(m_ImportModalData.SourcePath.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
+        m_ImportModalData.Probe = Axle::SkeletalMeshImporter::ProbeSource(m_ImportModalData.SourcePath);
+    } else {
+        m_ImportModalData.Probe = {};
+    }
+
+    if (m_ImportModalData.Probe.Valid && m_ImportModalData.Probe.HasSkinnedMesh) {
+        m_ImportModalData.ImportKind = 1; // Skinned Character
+        std::strncpy(m_ImportModalData.OutputFileName, stem.c_str(), sizeof(m_ImportModalData.OutputFileName) - 1);
+    } else if (m_ImportModalData.Probe.Valid && !m_ImportModalData.Probe.HasSkinnedMesh && m_ImportModalData.Probe.HasClips) {
+        m_ImportModalData.ImportKind = 2; // Meshless Motion
+        std::strncpy(m_ImportModalData.OutputFileName, stem.c_str(), sizeof(m_ImportModalData.OutputFileName) - 1);
+    } else {
+        m_ImportModalData.ImportKind = 0; // Static 3D Mesh
+        std::string outName = stem + ".axle";
+        strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), outName.c_str(), _TRUNCATE);
+    }
+
+    // Collect existing Skeleton .axleasset files for optional meshless motion attachment
+    const auto assetRoot = Axle::FileSystem::GetAssetDirectory();
+    std::error_code ec;
+    if (!assetRoot.empty() && std::filesystem::exists(assetRoot, ec)) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(assetRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (ec || !entry.is_regular_file(ec)) continue;
+            if (entry.path().extension() == ".axleasset" &&
+                Axle::AssetDSL::PeekAssetKindFromFile(Axle::PathToUtf8(entry.path())) == Axle::AssetKind::Skeleton) {
+                m_ImportModalData.AvailableSkeletons.push_back(entry.path());
+            }
+        }
+        std::sort(m_ImportModalData.AvailableSkeletons.begin(), m_ImportModalData.AvailableSkeletons.end());
+        if (!m_ImportModalData.AvailableSkeletons.empty()) {
+            m_ImportModalData.TargetSkeletonPath = m_ImportModalData.AvailableSkeletons.front();
+        }
+    }
 
     m_ImportModalData.SplitSubmeshes = true;
     m_ImportModalData.PatternMode = 1;
@@ -4021,7 +4083,7 @@ void EditorLayer::RenderImportModal() {
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(540.0f, 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(580.0f, 0.0f), ImGuiCond_Appearing);
 
     bool modalOpen = m_ShowImportModal;
     if (ImGui::BeginPopupModal("Import 3D Asset##Modal", &modalOpen, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
@@ -4049,9 +4111,19 @@ void EditorLayer::RenderImportModal() {
 
         ImGui::TextColored(badgeColor, "[ %s ]", formatName);
         ImGui::SameLine();
-        ImGui::TextDisabled("Model Ingestion Pipeline");
+        ImGui::TextDisabled("Model & Animation Ingestion Pipeline");
         ImGui::Separator();
         ImGui::Spacing();
+
+        if (m_ImportModalData.Probe.Valid) {
+            ImGui::TextColored(Axle::EditorTheme::CatAnimation,
+                "Detected: %u joints, %u submeshes, %u animation clips%s",
+                m_ImportModalData.Probe.BoneCount,
+                m_ImportModalData.Probe.SubmeshCount,
+                m_ImportModalData.Probe.ClipCount,
+                m_ImportModalData.Probe.HasSkinnedMesh ? " (Skinned)" : " (Motion-Only)");
+            ImGui::Spacing();
+        }
 
         // Source details table
         if (ImGui::BeginTable("##ImportInfoTable", 2, ImGuiTableFlags_SizingFixedFit)) {
@@ -4099,77 +4171,126 @@ void EditorLayer::RenderImportModal() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        // Target filename
-        ImGui::TextUnformatted("Output Asset Name (.axle):");
-        ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // Submesh splitting / hierarchy
-        ImGui::Checkbox("Split into Separate Parts / Hierarchy", &m_ImportModalData.SplitSubmeshes);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("When enabled, decomposes distinct submesh parts (doors, wheels, body) into separate .axle files organized in a dedicated folder, creating a hierarchical scene package.");
+        if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
+            ImGui::TextUnformatted("Import Pipeline:");
+            if (ImGui::RadioButton("Static 3D Mesh (.axle)", m_ImportModalData.ImportKind == 0)) {
+                m_ImportModalData.ImportKind = 0;
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Skinned Character (.axleasset + .skelgeom)", m_ImportModalData.ImportKind == 1)) {
+                m_ImportModalData.ImportKind = 1;
+            }
+            if (ImGui::RadioButton("Meshless Motion (.axleasset Clips)", m_ImportModalData.ImportKind == 2)) {
+                m_ImportModalData.ImportKind = 2;
+            }
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
         }
 
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
+        if (m_ImportModalData.ImportKind == 0) {
+            ImGui::TextUnformatted("Output Asset Name (.axle):");
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
 
-        // Material Presets
-        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "Default Material & Procedural Surface Appearance");
-        ImGui::Spacing();
+            ImGui::Spacing();
+            ImGui::Checkbox("Split into Separate Parts / Hierarchy", &m_ImportModalData.SplitSubmeshes);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("When enabled, decomposes distinct submesh parts (doors, wheels, body) into separate .axle files organized in a dedicated folder.");
+            }
 
-        ImGui::TextDisabled("Quick Palettes:");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Titanium Silver")) {
-            m_ImportModalData.ColorPrimary = glm::vec4(0.85f, 0.88f, 0.92f, 1.0f);
-            m_ImportModalData.ColorSecondary = glm::vec4(0.65f, 0.70f, 0.76f, 1.0f);
-            m_ImportModalData.TileScale = 8.0f;
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "Default Material & Procedural Surface Appearance");
+            ImGui::Spacing();
+
+            ImGui::TextDisabled("Quick Palettes:");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Titanium Silver")) {
+                m_ImportModalData.ColorPrimary = glm::vec4(0.85f, 0.88f, 0.92f, 1.0f);
+                m_ImportModalData.ColorSecondary = glm::vec4(0.65f, 0.70f, 0.76f, 1.0f);
+                m_ImportModalData.TileScale = 8.0f;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Slate Graphite")) {
+                m_ImportModalData.ColorPrimary = glm::vec4(0.35f, 0.38f, 0.42f, 1.0f);
+                m_ImportModalData.ColorSecondary = glm::vec4(0.20f, 0.22f, 0.26f, 1.0f);
+                m_ImportModalData.TileScale = 8.0f;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Arctic Navy")) {
+                m_ImportModalData.ColorPrimary = glm::vec4(0.22f, 0.28f, 0.38f, 1.0f);
+                m_ImportModalData.ColorSecondary = glm::vec4(0.14f, 0.18f, 0.25f, 1.0f);
+                m_ImportModalData.TileScale = 8.0f;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Ceramic White")) {
+                m_ImportModalData.ColorPrimary = glm::vec4(0.92f, 0.92f, 0.94f, 1.0f);
+                m_ImportModalData.ColorSecondary = glm::vec4(0.80f, 0.82f, 0.85f, 1.0f);
+                m_ImportModalData.TileScale = 8.0f;
+            }
+
+            ImGui::ColorEdit4("Primary Color", glm::value_ptr(m_ImportModalData.ColorPrimary));
+            ImGui::ColorEdit4("Secondary Color", glm::value_ptr(m_ImportModalData.ColorSecondary));
+
+            const char* patternNames[] = {
+                "0: Solid Pure",
+                "1: Checkerboard",
+                "2: Cyber Grid",
+                "3: Warning Stripes",
+                "4: Carbon Fiber",
+                "5: Hexagon Dots"
+            };
+            ImGui::Combo("Pattern Preset", &m_ImportModalData.PatternMode, patternNames, IM_ARRAYSIZE(patternNames));
+            ImGui::SliderFloat("Pattern Scale", &m_ImportModalData.TileScale, 0.5f, 32.0f, "%.1fx");
+        } else if (m_ImportModalData.ImportKind == 1) {
+            ImGui::TextUnformatted("Base Character Name:");
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
+            ImGui::Checkbox("Import Animation Clips (.axleasset)", &m_ImportModalData.ImportClips);
+            ImGui::Checkbox("Create Starter Animator Controller (.axleasset)", &m_ImportModalData.CreateStarterController);
+            ImGui::Checkbox("Open Imported Character in Animation Studio", &m_ImportModalData.OpenInAnimationStudio);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
+            ImGui::TextWrapped("Publishes canonical AF-01 Skeleton, SkeletalMesh, .skelgeom v3 (96-byte vertices + per-joint AABBs), and AnimationClip .axleasset products.");
+            ImGui::PopStyleColor();
+        } else {
+            ImGui::TextUnformatted("Base Motion Name:");
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
+
+            ImGui::Checkbox("Attach to Existing Compatible Skeleton (no new skeleton)", &m_ImportModalData.AttachToExistingSkeleton);
+            if (m_ImportModalData.AttachToExistingSkeleton) {
+                std::string curSkel = m_ImportModalData.TargetSkeletonPath.empty()
+                    ? "<Select Target Skeleton>"
+                    : Axle::PathToUtf8(m_ImportModalData.TargetSkeletonPath.filename());
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::BeginCombo("Target Skeleton##ModalSkel", curSkel.c_str())) {
+                    for (const auto& candidate : m_ImportModalData.AvailableSkeletons) {
+                        const bool sel = (candidate == m_ImportModalData.TargetSkeletonPath);
+                        const std::string lbl = Axle::PathToUtf8(candidate.filename());
+                        if (ImGui::Selectable(lbl.c_str(), sel)) {
+                            m_ImportModalData.TargetSkeletonPath = candidate;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                        const std::filesystem::path dropped = Axle::PathFromUtf8(static_cast<const char*>(payload->Data));
+                        if (Axle::AssetDSL::PeekAssetKindFromFile(Axle::PathToUtf8(dropped)) == Axle::AssetKind::Skeleton) {
+                            m_ImportModalData.TargetSkeletonPath = dropped;
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+            }
+            ImGui::Checkbox("Open Imported Motion in Animation Studio", &m_ImportModalData.OpenInAnimationStudio);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
+            ImGui::TextWrapped("Publishes meshless AnimationClip .axleasset takes (or a standalone source Skeleton + AnimationClips for offline Retargeting).");
+            ImGui::PopStyleColor();
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Slate Graphite")) {
-            m_ImportModalData.ColorPrimary = glm::vec4(0.35f, 0.38f, 0.42f, 1.0f);
-            m_ImportModalData.ColorSecondary = glm::vec4(0.20f, 0.22f, 0.26f, 1.0f);
-            m_ImportModalData.TileScale = 8.0f;
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Arctic Navy")) {
-            m_ImportModalData.ColorPrimary = glm::vec4(0.22f, 0.28f, 0.38f, 1.0f);
-            m_ImportModalData.ColorSecondary = glm::vec4(0.14f, 0.18f, 0.25f, 1.0f);
-            m_ImportModalData.TileScale = 8.0f;
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Ceramic White")) {
-            m_ImportModalData.ColorPrimary = glm::vec4(0.92f, 0.92f, 0.94f, 1.0f);
-            m_ImportModalData.ColorSecondary = glm::vec4(0.80f, 0.82f, 0.85f, 1.0f);
-            m_ImportModalData.TileScale = 8.0f;
-        }
-
-        ImGui::ColorEdit4("Primary Color", glm::value_ptr(m_ImportModalData.ColorPrimary));
-        ImGui::ColorEdit4("Secondary Color", glm::value_ptr(m_ImportModalData.ColorSecondary));
-
-        const char* patternNames[] = {
-            "0: Solid Pure",
-            "1: Checkerboard",
-            "2: Cyber Grid",
-            "3: Warning Stripes",
-            "4: Carbon Fiber",
-            "5: Hexagon Dots"
-        };
-        ImGui::Combo("Pattern Preset", &m_ImportModalData.PatternMode, patternNames, IM_ARRAYSIZE(patternNames));
-        ImGui::SliderFloat("Pattern Scale", &m_ImportModalData.TileScale, 0.5f, 32.0f, "%.1fx");
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // Pipeline info notice (Auto-Bake is always active under the hood, and immediate instantiate is removed as requested)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
-        ImGui::TextWrapped("The model geometry will be converted into Axle's structured text format (.axle) and pre-baked into high-speed binary cache (.axlebin) inside the Content Browser.");
-        ImGui::PopStyleColor();
 
         if (!m_ImportModalData.ErrorMessage.empty()) {
             ImGui::Spacing();
@@ -4186,28 +4307,62 @@ void EditorLayer::RenderImportModal() {
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.45f, 0.28f, 1.0f));
 
         if (ImGui::Button("Convert & Import", ImVec2(160, 32))) {
-            std::string outNameStr = m_ImportModalData.OutputFileName;
-            if (outNameStr.empty()) {
-                outNameStr = Axle::PathToUtf8(m_ImportModalData.SourcePath.stem()) + ".axle";
-            }
-            if (outNameStr.length() < 5 || outNameStr.substr(outNameStr.length() - 5) != ".axle") {
-                outNameStr += ".axle";
-            }
+            bool success = false;
+            std::filesystem::path studioOpenPath;
+            std::string errDiag;
 
-            std::filesystem::path destAxlePath = m_ImportModalData.TargetFolder / outNameStr;
-
-            bool success = Axle::AssetSerializer::AutoConvertModel(
-                m_ImportModalData.SourcePath, destAxlePath,
-                m_ImportModalData.SplitSubmeshes,
-                m_ImportModalData.PatternMode,
-                m_ImportModalData.TileScale,
-                m_ImportModalData.ColorPrimary,
-                m_ImportModalData.ColorSecondary
-            );
+            if (m_ImportModalData.ImportKind == 0) {
+                std::string outNameStr = m_ImportModalData.OutputFileName;
+                if (outNameStr.empty()) {
+                    outNameStr = Axle::PathToUtf8(m_ImportModalData.SourcePath.stem()) + ".axle";
+                }
+                if (outNameStr.length() < 5 || outNameStr.substr(outNameStr.length() - 5) != ".axle") {
+                    outNameStr += ".axle";
+                }
+                std::filesystem::path destAxlePath = m_ImportModalData.TargetFolder / outNameStr;
+                success = Axle::AssetSerializer::AutoConvertModel(
+                    m_ImportModalData.SourcePath, destAxlePath,
+                    m_ImportModalData.SplitSubmeshes,
+                    m_ImportModalData.PatternMode,
+                    m_ImportModalData.TileScale,
+                    m_ImportModalData.ColorPrimary,
+                    m_ImportModalData.ColorSecondary
+                );
+                if (!success) errDiag = "Static model conversion failed! Check console logs.";
+            } else if (m_ImportModalData.ImportKind == 1) {
+                Axle::CharacterImportOptions opts;
+                opts.BaseName = m_ImportModalData.OutputFileName;
+                opts.ImportClips = m_ImportModalData.ImportClips;
+                opts.CreateStarterController = m_ImportModalData.CreateStarterController;
+                Axle::CharacterImportResult res;
+                success = Axle::SkeletalMeshImporter::ImportCharacterToAssets(
+                    m_ImportModalData.SourcePath, m_ImportModalData.TargetFolder, opts, res, &errDiag);
+                if (success) {
+                    studioOpenPath = !res.MeshPath.empty() ? res.MeshPath : res.SkeletonPath;
+                    AXLE_INFO("Animation Import: Published skinned character '{0}' ({1} joints, {2} clips)",
+                        Axle::PathToUtf8(res.MeshPath.filename()), res.BoneCount, res.ClipCount);
+                }
+            } else {
+                Axle::MotionImportOptions opts;
+                opts.BaseName = m_ImportModalData.OutputFileName;
+                if (m_ImportModalData.AttachToExistingSkeleton) {
+                    opts.TargetSkeletonPath = m_ImportModalData.TargetSkeletonPath;
+                }
+                Axle::MotionImportResult res;
+                success = Axle::SkeletalMeshImporter::ImportMotionToAssets(
+                    m_ImportModalData.SourcePath, m_ImportModalData.TargetFolder, opts, res, &errDiag);
+                if (success) {
+                    studioOpenPath = !res.ClipPaths.empty() ? res.ClipPaths.front() : res.SkeletonPath;
+                    AXLE_INFO("Animation Import: Published {0} meshless clip(s) from '{1}'",
+                        res.ClipCount, Axle::PathToUtf8(m_ImportModalData.SourcePath.filename()));
+                }
+            }
 
             if (success) {
-                AXLE_INFO("Asset Pipeline: Successfully converted '{0}' -> '{1}' (with binary cache)",
-                    Axle::PathToUtf8(m_ImportModalData.SourcePath.filename()), Axle::PathToUtf8(destAxlePath.filename()));
+                m_ContentBrowserPanel.RefreshThumbnails();
+                if (m_ImportModalData.ImportKind != 0 && m_ImportModalData.OpenInAnimationStudio && !studioOpenPath.empty()) {
+                    OpenAnimationDocument(studioOpenPath);
+                }
 
                 ImGui::CloseCurrentPopup();
                 if (!m_PendingImportQueue.empty()) {
@@ -4216,8 +4371,9 @@ void EditorLayer::RenderImportModal() {
                     m_ShowImportModal = false;
                 }
             } else {
-                m_ImportModalData.ErrorMessage = "Conversion failed! Check console logs for error details.";
-                AXLE_ERROR("Asset Pipeline: Failed to convert model '{0}'", Axle::PathToUtf8(m_ImportModalData.SourcePath));
+                m_ImportModalData.ErrorMessage = errDiag.empty() ? "Conversion failed! Check console logs." : errDiag;
+                AXLE_ERROR("Asset Pipeline: Failed to import '{0}': {1}",
+                    Axle::PathToUtf8(m_ImportModalData.SourcePath), m_ImportModalData.ErrorMessage);
             }
         }
         ImGui::PopStyleColor(3);
@@ -5465,6 +5621,9 @@ EditorLayer::WorkspaceTab* EditorLayer::FindWorkspaceTabByPath(WorkspaceTabKind 
 
     for (auto& tab : m_WorkspaceTabs) {
         if (tab.Kind != kind) continue;
+        if (kind == WorkspaceTabKind::Animation && tab.AnimationPanel && tab.AnimationPanel->HasOpenAssetPath(path)) {
+            return &tab;
+        }
         const auto current = GetWorkspaceTabPath(tab);
         if (!current.has_value() || current->empty()) continue;
         if (std::filesystem::equivalent(*current, path, ecEq) && !ecEq) {
@@ -5473,6 +5632,58 @@ EditorLayer::WorkspaceTab* EditorLayer::FindWorkspaceTabByPath(WorkspaceTabKind 
         const auto curCanon = std::filesystem::weakly_canonical(*current, ec2);
         const auto curNorm = ec2 ? current->lexically_normal() : curCanon;
         if (curNorm == targetNorm) {
+            return &tab;
+        }
+    }
+    return nullptr;
+}
+
+EditorLayer::WorkspaceTab* EditorLayer::FindCompatibleAnimationTab(const std::filesystem::path& path) {
+    const std::string pathStr = Axle::PathToUtf8(path);
+    const auto kind = Axle::AssetDSL::PeekAssetKindFromFile(pathStr);
+    std::string skelRef;
+    std::string rigSig;
+    if (kind == Axle::AssetKind::Skeleton) {
+        Axle::SkeletonDefinition def;
+        if (Axle::AnimationAssetCodec::LoadSkeleton(pathStr, def)) {
+            for (auto& tab : m_WorkspaceTabs) {
+                if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel &&
+                    tab.AnimationPanel->MatchesRigContext(path, def.CompatibilitySignature)) {
+                    return &tab;
+                }
+            }
+        }
+        return nullptr;
+    } else if (kind == Axle::AssetKind::SkeletalMesh) {
+        Axle::SkeletalMeshDefinition def;
+        if (Axle::AnimationAssetCodec::LoadSkeletalMesh(pathStr, def)) skelRef = def.SkeletonRef;
+    } else if (kind == Axle::AssetKind::AnimationClip) {
+        Axle::AnimationClipDefinition def;
+        if (Axle::AnimationAssetCodec::LoadAnimationClip(pathStr, def)) {
+            skelRef = def.SkeletonRef;
+            rigSig = def.CompatibilitySignature;
+        }
+    } else if (kind == Axle::AssetKind::AnimatorController) {
+        Axle::AnimatorControllerDefinition def;
+        if (Axle::AnimationAssetCodec::LoadAnimatorController(pathStr, def)) {
+            skelRef = def.SkeletonRef;
+            rigSig = def.CompatibilitySignature;
+        }
+    } else if (kind == Axle::AssetKind::AnimationRetargetProfile) {
+        Axle::AnimationRetargetProfileDefinition def;
+        if (Axle::AnimationAssetCodec::LoadRetargetProfile(pathStr, def)) {
+            skelRef = def.TargetSkeletonRef;
+            rigSig = def.TargetRigSignature;
+        }
+    }
+    if (skelRef.empty() && rigSig.empty()) return nullptr;
+    const std::string resolvedSkel = skelRef.empty() ? std::string{} : Axle::ResolveAnimationReference(skelRef, pathStr);
+    const std::filesystem::path skelPath = resolvedSkel.empty()
+        ? (skelRef.empty() ? std::filesystem::path{} : Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(skelRef)))
+        : Axle::PathFromUtf8(resolvedSkel);
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel &&
+            tab.AnimationPanel->MatchesRigContext(skelPath, rigSig)) {
             return &tab;
         }
     }
@@ -5563,6 +5774,45 @@ EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetCanvasStudioTab() {
     return CreateCanvasStudioTab(true);
 }
 
+EditorLayer::WorkspaceTab& EditorLayer::CreateAnimationStudioTab(bool activate) {
+    WorkspaceTab tab;
+    tab.TabID = m_NextWorkspaceTabID++;
+    tab.Kind = WorkspaceTabKind::Animation;
+    tab.AnimationPanel = std::make_unique<Axle::AnimationStudioPanel>();
+    if (m_ImGuiLayer) {
+        tab.AnimationPanel->InitRHI(m_ImGuiLayer);
+    }
+    tab.AnimationPanel->SetSceneContext(m_Scene.get(), &m_SerializerContext);
+    tab.AnimationPanel->SetSceneRenderSettings(m_LastRenderSettings);
+    tab.AnimationPanel->SetOnPublishedCallback([this](const std::filesystem::path&) {
+        m_ContentBrowserPanel.RefreshThumbnails();
+    });
+    tab.AnimationPanel->SetOpen(true);
+
+    m_WorkspaceTabs.push_back(std::move(tab));
+    auto& ref = m_WorkspaceTabs.back();
+    if (activate) {
+        m_ActiveWorkspaceTabID = ref.TabID;
+        m_LastActiveStudioTabID = ref.TabID;
+    }
+    return ref;
+}
+
+EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetAnimationStudioTab() {
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel &&
+            tab.AnimationPanel->GetSkeleton() == nullptr &&
+            !tab.AnimationPanel->GetActiveDocumentPath().has_value() &&
+            !tab.AnimationPanel->IsDirty()) {
+            m_ActiveWorkspaceTabID = tab.TabID;
+            m_LastActiveStudioTabID = tab.TabID;
+            tab.AnimationPanel->SetOpen(true);
+            return tab;
+        }
+    }
+    return CreateAnimationStudioTab(true);
+}
+
 void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
     if (auto* lastTab = FindWorkspaceTab(m_LastActiveStudioTabID); lastTab && lastTab->Kind == kind) {
         m_ActiveWorkspaceTabID = lastTab->TabID;
@@ -5579,8 +5829,9 @@ void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
         CreateMaterialGraphTab(true);
     } else if (kind == WorkspaceTabKind::CanvasStudio) {
         CreateCanvasStudioTab(true);
+    } else if (kind == WorkspaceTabKind::Animation) {
+        CreateAnimationStudioTab(true);
     }
-    // Future WorkspaceTabKind::VFX / WorkspaceTabKind::Animation tab creation hooks plug in here.
 }
 
 void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Axle::MaterialComponent* component) {
@@ -5686,6 +5937,9 @@ void EditorLayer::CloseWorkspaceTab(uint64_t tabID) {
         it->MaterialPanel->Shutdown();
     } else if (it->Kind == WorkspaceTabKind::CanvasStudio && it->CanvasPanel) {
         it->CanvasPanel->ShutdownPreview();
+    } else if (it->Kind == WorkspaceTabKind::Animation && it->AnimationPanel) {
+        it->AnimationPanel->SetSceneContext(nullptr, nullptr);
+        it->AnimationPanel->Shutdown();
     }
     m_WorkspaceTabs.erase(it);
 
@@ -5713,10 +5967,14 @@ void EditorLayer::RequestCloseWorkspaceTab(uint64_t tabID) {
     m_ActiveWorkspaceTabID = tabID;
     m_LastActiveStudioTabID = tabID;
     const auto traits = GetWorkspaceTabTraits(tab->Kind);
+    std::string docFilter = std::string(traits.DocumentKeyPrefix) + "/" + std::to_string(tabID);
+    if (tab->Kind == WorkspaceTabKind::Animation) {
+        docFilter += "/*";
+    }
     CheckDocuments("close-workspace-tab",
         std::string("Save or discard ") + traits.DomainLabel + " edits before closing this tab.",
         [this, tabID] { CloseWorkspaceTab(tabID); },
-        std::string(traits.DocumentKeyPrefix) + "/" + std::to_string(tabID));
+        std::move(docFilter));
 }
 
 std::optional<std::filesystem::path> EditorLayer::GetWorkspaceTabPath(const WorkspaceTab& tab) const {
@@ -5728,8 +5986,9 @@ std::optional<std::filesystem::path> EditorLayer::GetWorkspaceTabPath(const Work
                 return tab.CanvasPanel->GetCurrentPath();
             }
             return std::nullopt;
-        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
+            return tab.AnimationPanel ? tab.AnimationPanel->GetActiveDocumentPath() : std::nullopt;
+        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Scene:
             return std::nullopt;
     }
@@ -5760,7 +6019,7 @@ std::string EditorLayer::GetWorkspaceTabTitle(const WorkspaceTab& tab) const {
         case WorkspaceTabKind::VFX:
             return "Untitled VFX";
         case WorkspaceTabKind::Animation:
-            return "Untitled Animation";
+            return tab.AnimationPanel ? tab.AnimationPanel->GetWorkspaceTitle() : "Animation Studio";
         case WorkspaceTabKind::Scene:
             return "Scene";
     }
@@ -5773,8 +6032,9 @@ bool EditorLayer::IsWorkspaceTabDirty(const WorkspaceTab& tab) const {
             return tab.MaterialPanel && tab.MaterialPanel->IsDirty();
         case WorkspaceTabKind::CanvasStudio:
             return tab.CanvasPanel && tab.CanvasPanel->IsDirty();
-        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
+            return tab.AnimationPanel && tab.AnimationPanel->IsDirty();
+        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Scene:
             return false;
     }
@@ -5804,8 +6064,11 @@ bool EditorLayer::SaveWorkspaceTab(WorkspaceTab& tab, std::string& err) {
             err = tab.CanvasPanel->GetStatusMessage().empty() ? "Failed saving UI Canvas document" : tab.CanvasPanel->GetStatusMessage();
             return false;
         }
+        case WorkspaceTabKind::Animation: {
+            if (!tab.AnimationPanel) return true;
+            return tab.AnimationPanel->SaveAllDocuments(&err);
+        }
         case WorkspaceTabKind::VFX:
-        case WorkspaceTabKind::Animation:
         case WorkspaceTabKind::Scene:
             return true;
     }
@@ -5825,8 +6088,9 @@ bool EditorLayer::DiscardWorkspaceTab(WorkspaceTab& tab, std::string& err) {
                 }
             }
             return true;
-        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
+            return !tab.AnimationPanel || tab.AnimationPanel->DiscardAllChanges(&err);
+        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Scene:
             return true;
     }
@@ -5862,8 +6126,13 @@ void EditorLayer::RenderActiveWorkspaceTab(WorkspaceTab& tab, const ImVec2& pos,
                 tab.CanvasPanel->RenderWorkspaceView(pos, size, windowID);
             }
             break;
-        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
+            if (tab.AnimationPanel) {
+                const std::string windowID = std::to_string(tab.TabID);
+                tab.AnimationPanel->RenderWorkspaceView(pos, size, windowID);
+            }
+            break;
+        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Scene:
             break;
     }
@@ -5874,8 +6143,10 @@ void EditorLayer::TickBackgroundWorkspaceTab(WorkspaceTab& tab) {
         case WorkspaceTabKind::MaterialGraph:
             if (tab.MaterialPanel) tab.MaterialPanel->TickBackground();
             break;
-        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Animation:
+            if (tab.AnimationPanel) tab.AnimationPanel->TickBackground();
+            break;
+        case WorkspaceTabKind::VFX:
         case WorkspaceTabKind::Scene:
             break;
     }
@@ -5885,6 +6156,8 @@ void EditorLayer::PropagateSceneContextToWorkspaceTabs() {
     for (auto& tab : m_WorkspaceTabs) {
         if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) {
             tab.MaterialPanel->SetSceneContext(m_Scene.get(), &m_SerializerContext);
+        } else if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
+            tab.AnimationPanel->SetSceneContext(m_Scene.get(), &m_SerializerContext);
         }
     }
 }
@@ -5893,6 +6166,8 @@ void EditorLayer::PropagateRenderSettingsToWorkspaceTabs(const Axle::SceneRender
     for (auto& tab : m_WorkspaceTabs) {
         if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) {
             tab.MaterialPanel->SetSceneRenderSettings(settings);
+        } else if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
+            tab.AnimationPanel->SetSceneRenderSettings(settings);
         }
     }
 }
@@ -5904,6 +6179,9 @@ void EditorLayer::ShutdownWorkspaceTabs() {
             tab.MaterialPanel->Shutdown();
         } else if (tab.Kind == WorkspaceTabKind::CanvasStudio && tab.CanvasPanel) {
             tab.CanvasPanel->ShutdownPreview();
+        } else if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
+            tab.AnimationPanel->SetSceneContext(nullptr, nullptr);
+            tab.AnimationPanel->Shutdown();
         }
     }
     m_WorkspaceTabs.clear();
@@ -5931,6 +6209,17 @@ Axle::UICanvasDesignerPanel& EditorLayer::GetCanvasDesignerPanel() {
         if (tab.Kind == WorkspaceTabKind::CanvasStudio && tab.CanvasPanel) return *tab.CanvasPanel;
     }
     return *CreateCanvasStudioTab(false).CanvasPanel;
+}
+
+Axle::AnimationStudioPanel& EditorLayer::GetAnimationStudioPanel() {
+    if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+        active && active->Kind == WorkspaceTabKind::Animation && active->AnimationPanel) {
+        return *active->AnimationPanel;
+    }
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) return *tab.AnimationPanel;
+    }
+    return *CreateAnimationStudioTab(false).AnimationPanel;
 }
 
 void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
@@ -6131,10 +6420,12 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         if (ImGui::MenuItem(AXLE_ICON_LAYOUT_GRID "  New UI Canvas Tab")) {
             CreateCanvasStudioTab(true);
         }
+        if (ImGui::MenuItem(AXLE_ICON_FILM "  New Animation Studio Tab")) {
+            CreateAnimationStudioTab(true);
+        }
         ImGui::Separator();
         ImGui::BeginDisabled();
         ImGui::MenuItem(AXLE_ICON_SPARKLES "  VFX Studio Tab (Planned)");
-        ImGui::MenuItem(AXLE_ICON_FILM "  Animation Studio Tab (Planned)");
         ImGui::EndDisabled();
         ImGui::EndPopup();
     }

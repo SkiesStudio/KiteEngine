@@ -5,6 +5,10 @@
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/PrimitiveMesh.hpp>
 #include <Axle/AssetSerializer.hpp>
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationSceneBinding.hpp>
+#include <Axle/AssetDSL.hpp>
+#include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -171,6 +175,7 @@ namespace Axle {
             else if (entity.HasComponent<UICanvasComponent>()) { entityKind = "UI Canvas"; kindColor = EditorTheme::CatUI; }
             else if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<CharacterVFXComponent>()) { entityKind = "VFX"; kindColor = EditorTheme::CatVFX; }
             else if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) { entityKind = "Audio"; kindColor = EditorTheme::CatAudio; }
+            else if (entity.HasComponent<SkeletalMeshComponent>() || entity.HasComponent<AnimatorComponent>()) { entityKind = "Skeletal Mesh"; kindColor = EditorTheme::CatAnimation; }
             else if (entity.HasComponent<MeshInstance3D>()) { entityKind = "Static Mesh"; kindColor = EditorTheme::CatMesh; }
             else if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) { entityKind = "Physics"; kindColor = EditorTheme::CatMaterial; }
 
@@ -297,7 +302,7 @@ namespace Axle {
             ImGui::Spacing();
         }
 
-        // Prefab Instance Identity Banner
+        // Prefab Instance Identity Banner & Animation Override Controls
         if (entity.HasComponent<PrefabInstanceComponent>()) {
             auto& pic = entity.GetComponent<PrefabInstanceComponent>();
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.2f, 1.0f));
@@ -308,6 +313,42 @@ namespace Axle {
             ImGui::SameLine();
             if (ImGui::SmallButton("Unpack")) {
                 entity.RemoveComponent<PrefabInstanceComponent>();
+            }
+            if (entity.HasComponent<SkeletalMeshComponent>() || entity.HasComponent<AnimatorComponent>()) {
+                const size_t slotOvCount = entity.HasComponent<SkeletalMeshComponent>()
+                    ? entity.GetComponent<SkeletalMeshComponent>().MaterialOverrides.size() : 0u;
+                size_t paramOvCount = 0u;
+                bool isUnique = false;
+                if (entity.HasComponent<AnimatorComponent>()) {
+                    const auto& ac = entity.GetComponent<AnimatorComponent>();
+                    paramOvCount = ac.FloatOverrides.size() + ac.IntOverrides.size() + ac.BoolOverrides.size();
+                    isUnique = ac.IsUnique;
+                }
+                ImGui::TextDisabled("Anim Overrides: %zu slot(s), %zu param(s) | Controller: %s",
+                    slotOvCount, paramOvCount, isUnique ? "Unique" : "Shared");
+                if (ImGui::SmallButton("Rebind Anim##Prefab")) {
+                    auto* skm = entity.HasComponent<SkeletalMeshComponent>() ? &entity.GetComponent<SkeletalMeshComponent>() : nullptr;
+                    auto* ac = entity.HasComponent<AnimatorComponent>() ? &entity.GetComponent<AnimatorComponent>() : nullptr;
+                    ResolveAnimationBinding(skm, ac, pic.SourceAssetPath);
+                }
+                if (slotOvCount > 0 || paramOvCount > 0) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Reset Anim Overrides##Prefab")) {
+                        if (entity.HasComponent<SkeletalMeshComponent>()) {
+                            entity.GetComponent<SkeletalMeshComponent>().MaterialOverrides.clear();
+                        }
+                        if (entity.HasComponent<AnimatorComponent>()) {
+                            auto& ac = entity.GetComponent<AnimatorComponent>();
+                            ac.FloatOverrides.clear();
+                            ac.IntOverrides.clear();
+                            ac.BoolOverrides.clear();
+                            ac.AnimatorInstance.reset();
+                        }
+                        auto* skm = entity.HasComponent<SkeletalMeshComponent>() ? &entity.GetComponent<SkeletalMeshComponent>() : nullptr;
+                        auto* ac = entity.HasComponent<AnimatorComponent>() ? &entity.GetComponent<AnimatorComponent>() : nullptr;
+                        ResolveAnimationBinding(skm, ac, pic.SourceAssetPath);
+                    }
+                }
             }
             ImGui::Separator();
         }
@@ -3169,6 +3210,356 @@ namespace Axle {
             }
         }, /*canRemove=*/ true);
 
+        auto resolveSkeletonForEntity = [&](Entity ent, UUID targetUUID) -> std::shared_ptr<const Skeleton> {
+            auto tryExtract = [](Entity candidate) -> std::shared_ptr<const Skeleton> {
+                if (!candidate) return nullptr;
+                if (candidate.HasComponent<SkeletalMeshComponent>()) {
+                    const auto& skm = candidate.GetComponent<SkeletalMeshComponent>();
+                    if (skm.Mesh && skm.Mesh->GetSkeleton()) return skm.Mesh->GetSkeleton();
+                }
+                if (candidate.HasComponent<AnimatorComponent>()) {
+                    const auto& ac = candidate.GetComponent<AnimatorComponent>();
+                    if (ac.AnimatorInstance && ac.AnimatorInstance->GetSkeleton()) return ac.AnimatorInstance->GetSkeleton();
+                }
+                return nullptr;
+            };
+            if (targetUUID != 0 && m_Scene) {
+                Entity explicitTarget = m_Scene->GetEntityByUUID(targetUUID);
+                if (auto skel = tryExtract(explicitTarget)) return skel;
+            }
+            Entity cur = ent;
+            for (int depth = 0; depth < 32 && cur; ++depth) {
+                if (auto skel = tryExtract(cur)) return skel;
+                if (!m_Scene || !cur.HasComponent<HierarchyComponent>()) break;
+                entt::entity parent = cur.GetComponent<HierarchyComponent>().Parent;
+                if (parent == entt::null || !m_Scene->GetRegistry().valid(parent)) break;
+                cur = Entity(parent, m_Scene);
+            }
+            return nullptr;
+        };
+
+        auto drawBoneCombo = [](const char* id, std::string& boneName, const std::shared_ptr<const Skeleton>& skel) -> bool {
+            bool changed = false;
+            const char* preview = boneName.empty() ? "<Select Joint>" : boneName.c_str();
+            if (ImGui::BeginCombo(id, preview)) {
+                if (skel) {
+                    for (const auto& bone : skel->GetBones()) {
+                        const bool sel = (bone.Name == boneName);
+                        if (ImGui::Selectable(bone.Name.c_str(), sel)) {
+                            boneName = bone.Name;
+                            changed = true;
+                        }
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            return changed;
+        };
+
+        // SkeletalMeshComponent
+        DrawComponent<SkeletalMeshComponent>("SkeletalMeshComponent", entity, [&](SkeletalMeshComponent& skm) {
+            bool needsRebind = false;
+            char meshPathBuf[512]{};
+            std::strncpy(meshPathBuf, skm.AssetPath.c_str(), sizeof(meshPathBuf) - 1);
+            ImGui::Text("Skeletal Mesh Asset:");
+            ImGui::SetNextItemWidth(-64.0f);
+            if (ImGui::InputText("##SkmAssetPath", meshPathBuf, sizeof(meshPathBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                skm.AssetPath = meshPathBuf;
+                skm.Mesh.reset();
+                needsRebind = true;
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                    const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
+                    if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::SkeletalMesh) {
+                        std::string ref;
+                        skm.AssetPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
+                        skm.Mesh.reset();
+                        needsRebind = true;
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Edit##OpenSkmStudio") && !skm.AssetPath.empty() && m_OnOpenAnimationStudioCallback) {
+                m_OnOpenAnimationStudioCallback(PathFromUtf8(skm.AssetPath));
+            }
+
+            char skelPathBuf[512]{};
+            std::strncpy(skelPathBuf, skm.SkeletonPath.c_str(), sizeof(skelPathBuf) - 1);
+            ImGui::Text("Skeleton Override:");
+            ImGui::SetNextItemWidth(-64.0f);
+            if (ImGui::InputText("##SkmSkelPath", skelPathBuf, sizeof(skelPathBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                skm.SkeletonPath = skelPathBuf;
+                needsRebind = true;
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                    const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
+                    if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::Skeleton) {
+                        std::string ref;
+                        skm.SkeletonPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
+                        needsRebind = true;
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Rebind##Skm")) {
+                skm.Mesh.reset();
+                needsRebind = true;
+            }
+
+            ImGui::Checkbox("Visible##Skm", &skm.Visible);
+            ImGui::SameLine();
+            ImGui::Checkbox("Cast Shadows##Skm", &skm.CastShadows);
+            ImGui::ColorEdit4("Tint Color##Skm", glm::value_ptr(skm.Color1));
+
+            if (skm.Mesh) {
+                ImGui::TextDisabled("Vertices: %u | Joints: %zu | Slots: %zu",
+                    skm.Mesh->GetVertexCount(), skm.Mesh->GetBoneCount(), skm.Mesh->GetMaterialSlots().size());
+                if (ImGui::CollapsingHeader("Material Slot Overrides", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    const auto slots = skm.Mesh->GetMaterialSlots();
+                    for (size_t i = 0; i < slots.size(); ++i) {
+                        const std::string slotId = slots[i].Id.empty() ? std::to_string(i) : slots[i].Id;
+                        std::string& curRef = skm.MaterialOverrides[slotId];
+                        ImGui::PushID(slotId.c_str());
+                        ImGui::Text("%s (%s):", slots[i].Name.c_str(), slotId.c_str());
+                        char matBuf[512]{};
+                        std::strncpy(matBuf, curRef.c_str(), sizeof(matBuf) - 1);
+                        ImGui::SetNextItemWidth(-56.0f);
+                        if (ImGui::InputText("##SlotMat", matBuf, sizeof(matBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                            curRef = matBuf;
+                            if (curRef.empty()) skm.MaterialOverrides.erase(slotId);
+                            needsRebind = true;
+                        }
+                        if (ImGui::BeginDragDropTarget()) {
+                            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                                const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
+                                if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::Material) {
+                                    std::string ref;
+                                    curRef = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
+                                    needsRebind = true;
+                                }
+                            }
+                            ImGui::EndDragDropTarget();
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::Button("Clear##SlotMat")) {
+                            skm.MaterialOverrides.erase(slotId);
+                            needsRebind = true;
+                        }
+                        ImGui::PopID();
+                    }
+                }
+            }
+
+            if (needsRebind) {
+                auto* ac = entity.HasComponent<AnimatorComponent>() ? &entity.GetComponent<AnimatorComponent>() : nullptr;
+                ResolveAnimationBinding(&skm, ac);
+            }
+            if (!skm.BindingDiagnostic.empty()) {
+                ImGui::TextColored(EditorTheme::StopRed, "%s", skm.BindingDiagnostic.c_str());
+            }
+        }, /*canRemove=*/ true);
+
+        // AnimatorComponent
+        DrawComponent<AnimatorComponent>("AnimatorComponent", entity, [&](AnimatorComponent& ac) {
+            bool needsRebind = false;
+            auto* skm = entity.HasComponent<SkeletalMeshComponent>() ? &entity.GetComponent<SkeletalMeshComponent>() : nullptr;
+
+            char ctrlBuf[512]{};
+            std::strncpy(ctrlBuf, ac.ControllerPath.c_str(), sizeof(ctrlBuf) - 1);
+            ImGui::Text("Animator Controller (%s):", ac.IsUnique ? "Unique" : "Shared");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::InputText("##AnimCtrlPath", ctrlBuf, sizeof(ctrlBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                ac.ControllerPath = ctrlBuf;
+                ac.IsUnique = false;
+                ac.AnimatorInstance.reset();
+                needsRebind = true;
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                    const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
+                    if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::AnimatorController) {
+                        std::string ref;
+                        ac.ControllerPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
+                        ac.IsUnique = false;
+                        ac.AnimatorInstance.reset();
+                        needsRebind = true;
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+
+            if (!ac.ControllerPath.empty()) {
+                if (ImGui::Button("Make Unique##AnimCtrl")) {
+                    std::string newRef, err;
+                    MakeUniqueAnimatorController(skm, ac, "", &newRef, &err);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Open in Studio##AnimCtrl") && m_OnOpenAnimationStudioCallback) {
+                    m_OnOpenAnimationStudioCallback(PathFromUtf8(ac.ControllerPath));
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Rebind##AnimCtrl")) {
+                    ac.AnimatorInstance.reset();
+                    needsRebind = true;
+                }
+            }
+
+            ImGui::Checkbox("Playing##Anim", &ac.Playing);
+            ImGui::SameLine();
+            ImGui::Checkbox("Apply Root Motion##Anim", &ac.ApplyRootMotion);
+            ImGui::Checkbox("Dispatch Events##Anim", &ac.AllowSceneEventDispatch);
+            ImGui::SameLine();
+            ImGui::Checkbox("PrePhysics Pose##Anim", &ac.RequiresPrePhysicsPose);
+            ImGui::DragFloat("Playback Speed##Anim", &ac.PlaybackSpeed, 0.05f, 0.0f, 8.0f, "%.2fx");
+
+            if (needsRebind) {
+                ResolveAnimationBinding(skm, &ac);
+            }
+
+            if (ac.AnimatorInstance) {
+                const auto& prog = ac.AnimatorInstance->GetCompiledProgram();
+                const auto snap = ac.AnimatorInstance->CaptureDebugSnapshot();
+                ImGui::Separator();
+                ImGui::Text("State: %s%s", snap.CurrentStateName.c_str(), snap.IsTransitioning ? (" -> " + snap.TargetStateName).c_str() : "");
+                ImGui::TextDisabled("VM Ops: %u active, %u pruned, %u regs | Phase: %.2f",
+                    snap.ActiveOpCount, snap.PrunedOpCount, snap.RequiredPoseRegisters, snap.NormalizedPhase);
+
+                if (prog && !prog->Parameters.empty() && ImGui::CollapsingHeader("Parameter Overrides", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    for (const auto& p : prog->Parameters) {
+                        ImGui::PushID(p.Id.c_str());
+                        if (p.Type == AnimatorParameterType::Float) {
+                            float val = ac.GetFloat(p.Name);
+                            if (ImGui::DragFloat(p.Name.c_str(), &val, 0.05f)) ac.SetFloat(p.Name, val);
+                        } else if (p.Type == AnimatorParameterType::Int) {
+                            int val = ac.GetInt(p.Name);
+                            if (ImGui::DragInt(p.Name.c_str(), &val)) ac.SetInt(p.Name, val);
+                        } else if (p.Type == AnimatorParameterType::Bool) {
+                            bool val = ac.GetBool(p.Name);
+                            if (ImGui::Checkbox(p.Name.c_str(), &val)) ac.SetBool(p.Name, val);
+                        } else if (p.Type == AnimatorParameterType::Trigger) {
+                            if (ImGui::SmallButton(("Trigger " + p.Name).c_str())) ac.SetTrigger(p.Name);
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                if (prog && !prog->Actions.empty() && ImGui::CollapsingHeader("One-Shot Actions")) {
+                    for (const auto& act : prog->Actions) {
+                        ImGui::PushID(act.Id.c_str());
+                        if (ImGui::SmallButton(("Play " + act.Name).c_str())) {
+                            ac.PlayAction(act.Name);
+                        }
+                        ImGui::PopID();
+                    }
+                }
+                if (!snap.ActiveCurves.empty() && ImGui::CollapsingHeader("Live Float Curves")) {
+                    for (const auto& [curveName, curveVal] : snap.ActiveCurves) {
+                        ImGui::Text("%s = %.4f", curveName.c_str(), curveVal);
+                    }
+                }
+            }
+            if (!ac.BindingDiagnostic.empty()) {
+                ImGui::TextColored(EditorTheme::StopRed, "%s", ac.BindingDiagnostic.c_str());
+            }
+        }, /*canRemove=*/ true);
+
+        // BoneSocketComponent
+        DrawComponent<BoneSocketComponent>("BoneSocketComponent", entity, [&](BoneSocketComponent& socket) {
+            ImGui::Checkbox("Enabled##Socket", &socket.Enabled);
+            ImGui::SameLine();
+            ImGui::Checkbox("Inherit Scale##Socket", &socket.InheritScale);
+
+            char nameBuf[128]{};
+            std::strncpy(nameBuf, socket.SocketName.c_str(), sizeof(nameBuf) - 1);
+            if (ImGui::InputText("Socket Label", nameBuf, sizeof(nameBuf))) {
+                socket.SocketName = nameBuf;
+            }
+
+            if (m_Scene) {
+                std::string targetLabel = socket.TargetEntityUUID == 0 ? "<Parent / Self>" : std::to_string(static_cast<u64>(socket.TargetEntityUUID));
+                if (socket.TargetEntityUUID != 0) {
+                    if (Entity tgt = m_Scene->GetEntityByUUID(socket.TargetEntityUUID)) targetLabel = tgt.GetName();
+                }
+                if (ImGui::BeginCombo("Target Character", targetLabel.c_str())) {
+                    if (ImGui::Selectable("<Parent / Self>", socket.TargetEntityUUID == 0)) {
+                        socket.TargetEntityUUID = 0;
+                    }
+                    for (auto candidateId : m_Scene->GetRegistry().view<SkeletalMeshComponent, TagComponent>()) {
+                        Entity cand(candidateId, m_Scene);
+                        const bool sel = (cand.GetUUID() == socket.TargetEntityUUID);
+                        if (ImGui::Selectable(cand.GetName().c_str(), sel)) {
+                            socket.TargetEntityUUID = cand.GetUUID();
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+
+            const auto skel = resolveSkeletonForEntity(entity, socket.TargetEntityUUID);
+            drawBoneCombo("Target Joint##Socket", socket.BoneName, skel);
+
+            ImGui::DragFloat3("Joint Offset Pos", glm::value_ptr(socket.LocalPosition), 0.01f);
+            glm::vec3 rotDeg = glm::degrees(glm::eulerAngles(socket.LocalRotation));
+            if (ImGui::DragFloat3("Joint Offset Rot", glm::value_ptr(rotDeg), 0.5f)) {
+                socket.LocalRotation = glm::quat(glm::radians(rotDeg));
+            }
+            ImGui::DragFloat3("Joint Offset Scale", glm::value_ptr(socket.LocalScale), 0.01f, 0.001f, 100.0f);
+
+            ImGui::DragFloat3("Attach Offset Pos", glm::value_ptr(socket.AttachmentOffsetPosition), 0.01f);
+            if (!socket.BindingDiagnostic.empty()) {
+                ImGui::TextColored(EditorTheme::StopRed, "%s", socket.BindingDiagnostic.c_str());
+            }
+        }, /*canRemove=*/ true);
+
+        // FootIKComponent
+        DrawComponent<FootIKComponent>("FootIKComponent", entity, [&](FootIKComponent& ik) {
+            ImGui::Checkbox("Enabled##FootIK", &ik.Enabled);
+            ImGui::SameLine();
+            ImGui::Checkbox("Solver Active##FootIK", &ik.Config.Enabled);
+
+            const auto skel = resolveSkeletonForEntity(entity, 0);
+            drawBoneCombo("Pelvis Joint##FootIK", ik.Config.PelvisBoneName, skel);
+            ImGui::DragFloat("Max Step Down", &ik.Config.MaxPelvisStepDown, 0.01f, 0.0f, 2.0f);
+            ImGui::DragFloat("Max Step Up", &ik.Config.MaxPelvisStepUp, 0.01f, 0.0f, 1.0f);
+            ImGui::DragFloat("Pelvis Smooth Speed", &ik.Config.PelvisSmoothSpeed, 0.5f, 0.0f, 60.0f);
+            ImGui::DragFloat("Foot Smooth Speed", &ik.Config.FootSmoothSpeed, 0.5f, 0.0f, 60.0f);
+            ImGui::DragFloat("Max Reach Ratio", &ik.Config.MaxReachRatio, 0.002f, 0.5f, 1.0f);
+
+            if (ImGui::Button("+ Add Foot Chain##FootIK")) {
+                TwoBoneIKChainConfig chain;
+                chain.Id = GenerateAnimationId();
+                chain.Label = "Foot_" + std::to_string(ik.Config.Feet.size());
+                ik.Config.Feet.push_back(std::move(chain));
+            }
+
+            int removeIdx = -1;
+            for (size_t i = 0; i < ik.Config.Feet.size(); ++i) {
+                auto& chain = ik.Config.Feet[i];
+                ImGui::PushID(static_cast<int>(i));
+                const std::string header = (chain.Label.empty() ? ("Chain " + std::to_string(i)) : chain.Label) + "##ChainHdr";
+                if (ImGui::TreeNode(header.c_str())) {
+                    drawBoneCombo("Hip Joint", chain.HipBoneName, skel);
+                    drawBoneCombo("Knee Joint", chain.KneeBoneName, skel);
+                    drawBoneCombo("Ankle Joint", chain.AnkleBoneName, skel);
+                    ImGui::DragFloat3("Pole Offset", glm::value_ptr(chain.PoleOffsetLocal), 0.05f);
+                    ImGui::DragFloat("Foot Sole Height", &chain.FootSoleHeight, 0.005f, 0.0f, 0.5f);
+                    ImGui::SliderFloat("Weight", &chain.Weight, 0.0f, 1.0f);
+                    if (ImGui::SmallButton("Remove Chain")) removeIdx = static_cast<int>(i);
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+            if (removeIdx >= 0) {
+                ik.Config.Feet.erase(ik.Config.Feet.begin() + removeIdx);
+            }
+            if (!ik.Diagnostic.empty()) {
+                ImGui::TextColored(EditorTheme::StopRed, "%s", ik.Diagnostic.c_str());
+            }
+        }, /*canRemove=*/ true);
+
         // --- UNITY STYLE ADD COMPONENT BUTTON ---
         ImGui::Spacing();
         ImGui::Separator();
@@ -3425,6 +3816,28 @@ namespace Axle {
             [&]() { entity.AddComponent<CharacterVFXComponent>(); }
         });
 
+        // --- ANIMATION CATEGORY ---
+        items.push_back({
+            "Animation", "SkeletalMeshComponent", "Skinned 96-byte mesh asset with per-SlotId material overrides",
+            entity.HasComponent<SkeletalMeshComponent>(), true,
+            [&]() { entity.AddComponent<SkeletalMeshComponent>(); }
+        });
+        items.push_back({
+            "Animation", "AnimatorComponent", "Compiled Pose Graph VM animator controller & C++ gameplay bridge",
+            entity.HasComponent<AnimatorComponent>(), true,
+            [&]() { entity.AddComponent<AnimatorComponent>(); }
+        });
+        items.push_back({
+            "Animation", "BoneSocketComponent", "Attach entity transforms to a posed joint socket",
+            entity.HasComponent<BoneSocketComponent>(), true,
+            [&]() { entity.AddComponent<BoneSocketComponent>(); }
+        });
+        items.push_back({
+            "Animation", "FootIKComponent", "Analytical two-bone ground foot IK & pelvis adjustment",
+            entity.HasComponent<FootIKComponent>(), true,
+            [&]() { entity.AddComponent<FootIKComponent>(); }
+        });
+
         // --- USER INTERFACE CATEGORY ---
         items.push_back({
             "User Interface", "UICanvasComponent", "Hardware-accelerated 2D UI canvas with responsive layout & .axleasset bindings",
@@ -3474,7 +3887,7 @@ namespace Axle {
                 ImGui::TextDisabled("No components match '%s'", searchQuery.c_str());
             }
         } else {
-            const std::vector<std::string> categories = { "Rendering", "Physics", "Scripts", "Audio/VFX", "User Interface" };
+            const std::vector<std::string> categories = { "Rendering", "Animation", "Physics", "Scripts", "Audio/VFX", "User Interface" };
             for (const auto& cat : categories) {
                 if (ImGui::BeginMenu(cat.c_str())) {
                     for (const auto& item : items) {

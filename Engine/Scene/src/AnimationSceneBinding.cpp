@@ -1,9 +1,13 @@
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/FileSystem.hpp>
+#include <Axle/Path.hpp>
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <ostream>
 #include <type_traits>
 
@@ -188,6 +192,81 @@ bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* com
         animator.Update(0);
     }
     return success;
+}
+
+bool MakeUniqueAnimatorController(SkeletalMeshComponent* mesh,
+                                  AnimatorComponent& animator,
+                                  const std::string& ownerPath,
+                                  std::string* outNewAssetRef,
+                                  std::string* diagnostic) {
+    if (diagnostic) diagnostic->clear();
+    if (outNewAssetRef) outNewAssetRef->clear();
+    if (animator.ControllerPath.empty()) {
+        if (diagnostic) *diagnostic = "AnimatorComponent has no ControllerPath to make unique";
+        return false;
+    }
+
+    const std::string resolvedStr = ResolveAnimationReference(animator.ControllerPath, ownerPath);
+    if (resolvedStr.empty()) {
+        if (diagnostic) *diagnostic = "Cannot resolve controller path: " + animator.ControllerPath;
+        return false;
+    }
+
+    AnimatorControllerDefinition def;
+    if (!AnimationAssetCodec::LoadAnimatorController(resolvedStr, def, diagnostic)) {
+        return false;
+    }
+
+    const std::filesystem::path sourcePath = PathFromUtf8(resolvedStr);
+    const std::filesystem::path dir = sourcePath.parent_path();
+    const std::string stem = PathToUtf8(sourcePath.stem());
+
+    std::filesystem::path uniquePath = dir / (stem + "_Unique.axleasset");
+    int suffix = 1;
+    std::error_code ec;
+    while (std::filesystem::exists(uniquePath, ec)) {
+        uniquePath = dir / (stem + "_Unique_" + std::to_string(suffix++) + ".axleasset");
+    }
+
+    def.Id = GenerateAnimationId();
+    def.Name = def.Name.empty() ? (stem + "_Unique") : (def.Name + "_Unique");
+
+    if (!AnimationAssetCodec::SaveAnimatorController(PathToUtf8(uniquePath), def, diagnostic)) {
+        return false;
+    }
+
+    std::string newRef;
+    if (!FileSystem::MakeAssetReference(uniquePath, newRef) || newRef.empty()) {
+        if (!ownerPath.empty()) {
+            const std::filesystem::path ownerDir = PathFromUtf8(ownerPath).parent_path();
+            auto rel = std::filesystem::relative(uniquePath, ownerDir, ec);
+            newRef = (!ec && !rel.empty()) ? rel.lexically_normal().generic_string() : PathToUtf8(uniquePath);
+        } else {
+            newRef = PathToUtf8(uniquePath);
+        }
+    } else {
+        AssetManager::GetOrCreateMetadata(uniquePath);
+    }
+
+    const std::string oldPath = animator.ControllerPath;
+    const bool oldUnique = animator.IsUnique;
+    const auto oldInstance = animator.AnimatorInstance;
+
+    animator.ControllerPath = newRef;
+    animator.IsUnique = true;
+    animator.AnimatorInstance.reset();
+
+    if (!ResolveAnimationBinding(mesh, &animator, ownerPath)) {
+        if (diagnostic) *diagnostic = animator.BindingDiagnostic;
+        std::filesystem::remove(uniquePath, ec);
+        animator.ControllerPath = oldPath;
+        animator.IsUnique = oldUnique;
+        animator.AnimatorInstance = oldInstance;
+        return false;
+    }
+
+    if (outNewAssetRef) *outNewAssetRef = newRef;
+    return true;
 }
 
 void WriteBoneSocketComponentLines(std::ostream& out, const BoneSocketComponent& socket) {

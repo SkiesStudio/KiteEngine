@@ -176,6 +176,7 @@
       "Axle::Platform",
       "Axle::Renderer",
       "Axle::Asset",
+      "Axle::Animation",
       "Axle::Physics",
       "Axle::Scene",
       "Axle::Audio",

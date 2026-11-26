@@ -7,8 +7,63 @@
 
 namespace Axle {
 
+    struct SkeletalSourceProbe {
+        bool Valid = false;
+        bool HasSkinnedMesh = false;
+        bool HasSkeleton = false;
+        bool HasClips = false;
+        uint32_t BoneCount = 0;
+        uint32_t SubmeshCount = 0;
+        uint32_t ClipCount = 0;
+        std::string Diagnostic;
+    };
+
+    struct CharacterImportOptions {
+        std::string BaseName;
+        bool ImportClips = true;
+        bool CreateStarterController = false;
+    };
+
+    struct CharacterImportResult {
+        std::filesystem::path SkeletonPath;
+        std::filesystem::path GeometryPath;
+        std::filesystem::path MeshPath;
+        std::vector<std::filesystem::path> ClipPaths;
+        std::filesystem::path ControllerPath;
+        uint32_t BoneCount = 0;
+        uint32_t SubmeshCount = 0;
+        uint32_t ClipCount = 0;
+    };
+
+    struct MotionImportOptions {
+        std::string BaseName;
+        std::filesystem::path TargetSkeletonPath;
+    };
+
+    struct MotionImportResult {
+        std::filesystem::path SkeletonPath;
+        std::vector<std::filesystem::path> ClipPaths;
+        uint32_t BoneCount = 0;
+        uint32_t ClipCount = 0;
+        bool AttachedToExistingSkeleton = false;
+    };
+
     class SkeletalMeshImporter {
     public:
+        static SkeletalSourceProbe ProbeSource(const std::filesystem::path& path);
+
+        static bool ImportCharacterToAssets(const std::filesystem::path& sourcePath,
+                                            const std::filesystem::path& targetDir,
+                                            const CharacterImportOptions& options,
+                                            CharacterImportResult& outResult,
+                                            std::string* diagnostic = nullptr);
+
+        static bool ImportMotionToAssets(const std::filesystem::path& sourcePath,
+                                         const std::filesystem::path& targetDir,
+                                         const MotionImportOptions& options,
+                                         MotionImportResult& outResult,
+                                         std::string* diagnostic = nullptr);
+
         // Automatically dispatches based on file extension (.fbx, .gltf, .glb)
         static bool Load(const std::filesystem::path& path,
                          SkeletalMeshData& outMesh,

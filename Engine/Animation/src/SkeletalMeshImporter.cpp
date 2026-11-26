@@ -1,13 +1,544 @@
 #include <Axle/SkeletalMeshImporter.hpp>
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationResources.hpp>
+#include <Axle/AssetManager.hpp>
+#include <Axle/FileSystem.hpp>
+#include <Axle/Path.hpp>
 #include <Axle/Log.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <iostream>
+#include <fstream>
+#include <sstream>
 #include <cmath>
+#include <cctype>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace Axle {
+
+    namespace {
+        std::string SanitizeFileToken(std::string_view raw, std::string_view fallback) {
+            std::string out;
+            out.reserve(raw.size());
+            for (unsigned char c : raw) {
+                if (std::isalnum(c) || c == '_' || c == '-') {
+                    out.push_back(static_cast<char>(c));
+                } else if (!out.empty() && out.back() != '_') {
+                    out.push_back('_');
+                }
+            }
+            while (!out.empty() && out.back() == '_') out.pop_back();
+            return out.empty() ? std::string(fallback) : out;
+        }
+
+        std::string MakeAssetOrRelativeRef(const std::filesystem::path& filePath, const std::filesystem::path& fallbackBaseDir) {
+            std::string ref;
+            if (FileSystem::MakeAssetReference(filePath, ref) && !ref.empty()) {
+                return ref;
+            }
+            std::error_code ec;
+            auto rel = std::filesystem::relative(filePath, fallbackBaseDir, ec);
+            if (!ec && !rel.empty()) {
+                return rel.lexically_normal().generic_string();
+            }
+            return PathToUtf8(filePath.filename());
+        }
+
+        class TransactionalFileGuard {
+        public:
+            TransactionalFileGuard() = default;
+            ~TransactionalFileGuard() {
+                if (!m_Committed) {
+                    Rollback();
+                }
+            }
+
+            bool CapturePrewriteState(const std::filesystem::path& path, std::string* diagnostic) {
+                std::error_code ec;
+                const std::string key = path.lexically_normal().generic_string();
+                if (m_CapturedKeys.count(key)) return true;
+                m_CapturedKeys.insert(key);
+
+                if (std::filesystem::exists(path, ec)) {
+                    std::ifstream in(path, std::ios::binary);
+                    if (!in) {
+                        if (diagnostic) *diagnostic = "Cannot read existing file before overwrite: " + PathToUtf8(path);
+                        return false;
+                    }
+                    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                    m_Backups.push_back({ path, std::move(bytes) });
+                } else {
+                    m_Created.push_back(path);
+                }
+                return true;
+            }
+
+            void Commit() { m_Committed = true; }
+
+            void Rollback() {
+                std::error_code ec;
+                for (const auto& created : m_Created) {
+                    std::filesystem::remove(created, ec);
+                }
+                for (const auto& backup : m_Backups) {
+                    std::string err;
+                    FileSystem::WriteBinaryFileAtomically(backup.Path, backup.Bytes.data(), backup.Bytes.size(), &err);
+                }
+                m_Created.clear();
+                m_Backups.clear();
+            }
+
+        private:
+            struct BackupEntry {
+                std::filesystem::path Path;
+                std::vector<uint8_t> Bytes;
+            };
+            bool m_Committed = false;
+            std::unordered_set<std::string> m_CapturedKeys;
+            std::vector<BackupEntry> m_Backups;
+            std::vector<std::filesystem::path> m_Created;
+        };
+
+        AnimationClipDefinition ClipToDefinition(const AnimationClip& clip,
+                                                  const std::string& existingClipId,
+                                                  const std::string& skeletonRef,
+                                                  const std::string& rigSignature) {
+            AnimationClipDefinition def;
+            def.SchemaVersion = 1;
+            def.Id = !existingClipId.empty() ? existingClipId : GenerateAnimationId();
+            def.Name = clip.GetName().empty() ? "Clip" : clip.GetName();
+            def.SkeletonRef = skeletonRef;
+            def.CompatibilitySignature = rigSignature;
+            def.Duration = std::max(0.001f, clip.GetDuration());
+            def.FrameRate = clip.GetTicksPerSecond() > 0.0f ? clip.GetTicksPerSecond() : 30.0f;
+            def.Channels = clip.GetChannels();
+            def.Events = clip.GetEvents();
+            def.SyncMarkers = clip.GetSyncMarkers();
+            def.RootMotion = clip.GetRootMotion();
+            def.Curves = clip.GetCurves();
+            return def;
+        }
+
+        std::string NormalizeSourceProvenance(const std::filesystem::path& sourcePath) {
+            std::string ref;
+            if (FileSystem::MakeAssetReference(sourcePath, ref) && !ref.empty()) {
+                return ref;
+            }
+            std::error_code ec;
+            auto canon = std::filesystem::weakly_canonical(sourcePath, ec);
+            return (ec ? sourcePath.lexically_normal() : canon).generic_string();
+        }
+    }
+
+    SkeletalSourceProbe SkeletalMeshImporter::ProbeSource(const std::filesystem::path& path) {
+        SkeletalSourceProbe probe;
+        if (path.empty()) {
+            probe.Diagnostic = "Empty source path";
+            return probe;
+        }
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec)) {
+            probe.Diagnostic = "Source file does not exist: " + PathToUtf8(path);
+            return probe;
+        }
+
+        SkeletalMeshData meshData;
+        std::shared_ptr<Skeleton> skeleton;
+        std::vector<std::shared_ptr<AnimationClip>> clips;
+        std::string diag;
+        if (Load(path, meshData, skeleton, clips, &diag) && !meshData.Vertices.empty() && skeleton && skeleton->GetBoneCount() > 0) {
+            probe.Valid = true;
+            probe.HasSkinnedMesh = true;
+            probe.HasSkeleton = true;
+            probe.HasClips = !clips.empty();
+            probe.BoneCount = static_cast<uint32_t>(skeleton->GetBoneCount());
+            probe.SubmeshCount = static_cast<uint32_t>(std::max<size_t>(1, meshData.Submeshes.size()));
+            probe.ClipCount = static_cast<uint32_t>(clips.size());
+            return probe;
+        }
+
+        std::shared_ptr<Skeleton> animRig;
+        std::vector<std::shared_ptr<AnimationClip>> animClips;
+        std::string animDiag;
+        if (LoadAnimation(path, nullptr, animRig, animClips, &animDiag) && !animClips.empty()) {
+            probe.Valid = true;
+            probe.HasSkinnedMesh = false;
+            probe.HasSkeleton = animRig && animRig->GetBoneCount() > 0;
+            probe.HasClips = true;
+            probe.BoneCount = animRig ? static_cast<uint32_t>(animRig->GetBoneCount()) : 0u;
+            probe.ClipCount = static_cast<uint32_t>(animClips.size());
+            return probe;
+        }
+
+        probe.Diagnostic = !animDiag.empty() ? animDiag : diag;
+        return probe;
+    }
+
+    bool SkeletalMeshImporter::ImportCharacterToAssets(const std::filesystem::path& sourcePath,
+                                                       const std::filesystem::path& targetDir,
+                                                       const CharacterImportOptions& options,
+                                                       CharacterImportResult& outResult,
+                                                       std::string* diagnostic) {
+        outResult = {};
+        if (sourcePath.empty() || targetDir.empty()) {
+            if (diagnostic) *diagnostic = "Source path and target directory must not be empty";
+            return false;
+        }
+
+        SkeletalMeshData meshData;
+        std::shared_ptr<Skeleton> skeleton;
+        std::vector<std::shared_ptr<AnimationClip>> clips;
+        if (!Load(sourcePath, meshData, skeleton, clips, diagnostic)) {
+            return false;
+        }
+        if (!skeleton || skeleton->GetBoneCount() == 0) {
+            if (diagnostic) *diagnostic = "Imported character does not contain a valid skeleton";
+            return false;
+        }
+        if (meshData.Vertices.empty() || meshData.Indices.empty()) {
+            if (diagnostic) *diagnostic = "Imported character does not contain valid mesh geometry";
+            return false;
+        }
+
+        const std::string baseToken = SanitizeFileToken(
+            !options.BaseName.empty() ? options.BaseName : PathToUtf8(sourcePath.stem()), "Character");
+
+        std::error_code ec;
+        std::filesystem::create_directories(targetDir, ec);
+        if (ec) {
+            if (diagnostic) *diagnostic = "Failed to create target directory: " + ec.message();
+            return false;
+        }
+
+        const std::filesystem::path skelPath = targetDir / (baseToken + "_Skeleton.axleasset");
+        const std::filesystem::path geomPath = targetDir / (baseToken + ".skelgeom");
+        const std::filesystem::path meshPath = targetDir / (baseToken + "_Mesh.axleasset");
+
+        // Preserve IDs if reimporting over an existing character generation.
+        std::string existingSkelId;
+        if (std::filesystem::exists(skelPath, ec)) {
+            SkeletonDefinition prevSkel;
+            if (AnimationAssetCodec::LoadSkeleton(PathToUtf8(skelPath), prevSkel)) {
+                existingSkelId = prevSkel.Id;
+            }
+        }
+        std::string existingMeshId;
+        std::vector<SkeletalMaterialSlot> existingSlots;
+        if (std::filesystem::exists(meshPath, ec)) {
+            SkeletalMeshDefinition prevMesh;
+            if (AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(meshPath), prevMesh)) {
+                existingMeshId = prevMesh.Id;
+                existingSlots = std::move(prevMesh.MaterialSlots);
+            }
+        }
+
+        SkeletonDefinition skelDef;
+        skelDef.SchemaVersion = 1;
+        skelDef.Id = !existingSkelId.empty() ? existingSkelId : GenerateAnimationId();
+        skelDef.Name = baseToken + "_Skeleton";
+        skelDef.Bones = skeleton->GetBones();
+        skelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skelDef.Bones);
+
+        std::vector<std::string> skelErrors;
+        if (!skelDef.Validate(&skelErrors)) {
+            if (diagnostic) *diagnostic = skelErrors.empty() ? "Invalid skeleton definition" : skelErrors.front();
+            return false;
+        }
+
+        const std::string skelRef = MakeAssetOrRelativeRef(skelPath, targetDir);
+        const std::string geomRef = MakeAssetOrRelativeRef(geomPath, targetDir);
+
+        SkeletalMeshDefinition meshDef;
+        meshDef.SchemaVersion = 1;
+        meshDef.Id = !existingMeshId.empty() ? existingMeshId : GenerateAnimationId();
+        meshDef.Name = baseToken + "_Mesh";
+        meshDef.SkeletonRef = skelRef;
+        meshDef.GeometryRef = geomRef;
+        meshDef.SourceImportPath = NormalizeSourceProvenance(sourcePath);
+        meshDef.MaterialSlots = meshData.MaterialSlots;
+        if (meshDef.MaterialSlots.empty()) {
+            SkeletalMaterialSlot slot;
+            slot.Id = "slot_0";
+            slot.Name = "Default";
+            meshDef.MaterialSlots.push_back(std::move(slot));
+        }
+        for (size_t i = 0; i < meshDef.MaterialSlots.size() && i < existingSlots.size(); ++i) {
+            if (meshDef.MaterialSlots[i].Name == existingSlots[i].Name || meshDef.MaterialSlots[i].Id == existingSlots[i].Id) {
+                meshDef.MaterialSlots[i].Id = existingSlots[i].Id;
+                if (meshDef.MaterialSlots[i].DefaultMaterialRef.empty()) {
+                    meshDef.MaterialSlots[i].DefaultMaterialRef = existingSlots[i].DefaultMaterialRef;
+                }
+            }
+        }
+        if (!meshData.SkeletonRef) {
+            meshData.SkeletonRef = skeleton;
+        }
+        if (meshData.JointBounds.size() != skeleton->GetBoneCount()) {
+            meshData.ComputeJointInfluenceBounds();
+        }
+
+        struct PendingClipWrite {
+            std::filesystem::path Path;
+            AnimationClipDefinition Def;
+        };
+        std::vector<PendingClipWrite> clipWrites;
+        std::unordered_set<std::string> usedClipNames;
+        if (options.ImportClips) {
+            for (size_t i = 0; i < clips.size(); ++i) {
+                if (!clips[i]) continue;
+                std::string takeToken = SanitizeFileToken(clips[i]->GetName(), "Take_" + std::to_string(i));
+                std::string uniqueToken = takeToken;
+                int suffix = 1;
+                while (usedClipNames.count(uniqueToken)) {
+                    uniqueToken = takeToken + "_" + std::to_string(suffix++);
+                }
+                usedClipNames.insert(uniqueToken);
+
+                std::filesystem::path clipPath = targetDir / (baseToken + "_" + uniqueToken + ".axleasset");
+                std::string existingClipId;
+                if (std::filesystem::exists(clipPath, ec)) {
+                    AnimationClipDefinition prevClip;
+                    if (AnimationAssetCodec::LoadAnimationClip(PathToUtf8(clipPath), prevClip)) {
+                        existingClipId = prevClip.Id;
+                    }
+                }
+                AnimationClipDefinition clipDef = ClipToDefinition(*clips[i], existingClipId, skelRef, skelDef.CompatibilitySignature);
+                clipWrites.push_back({ clipPath, std::move(clipDef) });
+            }
+        }
+
+        const std::filesystem::path controllerPath = targetDir / (baseToken + "_Controller.axleasset");
+
+        TransactionalFileGuard guard;
+        if (!guard.CapturePrewriteState(skelPath, diagnostic) ||
+            !guard.CapturePrewriteState(geomPath, diagnostic) ||
+            !guard.CapturePrewriteState(meshPath, diagnostic)) {
+            return false;
+        }
+        for (const auto& cw : clipWrites) {
+            if (!guard.CapturePrewriteState(cw.Path, diagnostic)) return false;
+        }
+        if (options.CreateStarterController && !guard.CapturePrewriteState(controllerPath, diagnostic)) {
+            return false;
+        }
+
+        if (!AnimationAssetCodec::SaveSkeleton(PathToUtf8(skelPath), skelDef, diagnostic)) return false;
+        if (!AnimationAssetCodec::BakeSkeletalMeshGeometry(PathToUtf8(geomPath), meshData, skelDef.CompatibilitySignature, diagnostic)) return false;
+        if (!AnimationAssetCodec::SaveSkeletalMesh(PathToUtf8(meshPath), meshDef, diagnostic)) return false;
+
+        for (const auto& cw : clipWrites) {
+            if (!AnimationAssetCodec::SaveAnimationClip(PathToUtf8(cw.Path), cw.Def, diagnostic)) return false;
+        }
+
+        if (options.CreateStarterController) {
+            AnimatorControllerDefinition ctrlDef;
+            if (std::filesystem::exists(controllerPath, ec)) {
+                AnimatorControllerDefinition prevCtrl;
+                if (AnimationAssetCodec::LoadAnimatorController(PathToUtf8(controllerPath), prevCtrl)) {
+                    ctrlDef.Id = prevCtrl.Id;
+                }
+            }
+            if (ctrlDef.Id.empty()) ctrlDef.Id = GenerateAnimationId();
+            ctrlDef.SchemaVersion = 1;
+            ctrlDef.Name = baseToken + "_Controller";
+            ctrlDef.SkeletonRef = skelRef;
+            ctrlDef.CompatibilitySignature = skelDef.CompatibilitySignature;
+
+            StateDefinition defaultState;
+            defaultState.Id = GenerateAnimationId();
+            defaultState.Name = !clipWrites.empty() ? clipWrites[0].Def.Name : "Idle";
+            defaultState.NodeType = AnimationNodeType::Clip;
+            defaultState.MotionAssetRef = !clipWrites.empty()
+                ? MakeAssetOrRelativeRef(clipWrites[0].Path, targetDir)
+                : std::string{};
+            defaultState.Loop = true;
+            defaultState.GraphPosition = { 240.0f, 160.0f };
+            ctrlDef.EntryStateId = defaultState.Id;
+            ctrlDef.States.push_back(std::move(defaultState));
+
+            if (!AnimationAssetCodec::SaveAnimatorController(PathToUtf8(controllerPath), ctrlDef, diagnostic)) return false;
+        }
+
+        // Read back and validate every written artifact before committing.
+        SkeletonDefinition checkSkel;
+        if (!AnimationAssetCodec::LoadSkeleton(PathToUtf8(skelPath), checkSkel, diagnostic)) return false;
+        SkeletalMeshData checkGeom;
+        std::string checkSig;
+        if (!AnimationAssetCodec::LoadSkeletalMeshGeometry(PathToUtf8(geomPath), checkGeom, &checkSig, diagnostic)) return false;
+        if (checkSig != skelDef.CompatibilitySignature) {
+            if (diagnostic) *diagnostic = "Readback signature mismatch on baked geometry";
+            return false;
+        }
+        SkeletalMeshDefinition checkMesh;
+        if (!AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(meshPath), checkMesh, diagnostic)) return false;
+        for (const auto& cw : clipWrites) {
+            AnimationClipDefinition checkClip;
+            if (!AnimationAssetCodec::LoadAnimationClip(PathToUtf8(cw.Path), checkClip, diagnostic)) return false;
+        }
+        if (options.CreateStarterController) {
+            AnimatorControllerDefinition checkCtrl;
+            if (!AnimationAssetCodec::LoadAnimatorController(PathToUtf8(controllerPath), checkCtrl, diagnostic)) return false;
+        }
+
+        guard.Commit();
+
+        // Update asset registry metadata if files reside in active project asset directory.
+        std::string tmpRef;
+        if (FileSystem::MakeAssetReference(skelPath, tmpRef)) AssetManager::GetOrCreateMetadata(skelPath);
+        if (FileSystem::MakeAssetReference(meshPath, tmpRef)) AssetManager::GetOrCreateMetadata(meshPath);
+        for (const auto& cw : clipWrites) {
+            if (FileSystem::MakeAssetReference(cw.Path, tmpRef)) AssetManager::GetOrCreateMetadata(cw.Path);
+        }
+        if (options.CreateStarterController && FileSystem::MakeAssetReference(controllerPath, tmpRef)) {
+            AssetManager::GetOrCreateMetadata(controllerPath);
+        }
+
+        outResult.SkeletonPath = skelPath;
+        outResult.GeometryPath = geomPath;
+        outResult.MeshPath = meshPath;
+        for (const auto& cw : clipWrites) outResult.ClipPaths.push_back(cw.Path);
+        if (options.CreateStarterController) outResult.ControllerPath = controllerPath;
+        outResult.BoneCount = static_cast<uint32_t>(skelDef.Bones.size());
+        outResult.SubmeshCount = static_cast<uint32_t>(meshData.Submeshes.size());
+        outResult.ClipCount = static_cast<uint32_t>(clipWrites.size());
+        return true;
+    }
+
+    bool SkeletalMeshImporter::ImportMotionToAssets(const std::filesystem::path& sourcePath,
+                                                    const std::filesystem::path& targetDir,
+                                                    const MotionImportOptions& options,
+                                                    MotionImportResult& outResult,
+                                                    std::string* diagnostic) {
+        outResult = {};
+        if (sourcePath.empty() || targetDir.empty()) {
+            if (diagnostic) *diagnostic = "Source path and target directory must not be empty";
+            return false;
+        }
+
+        std::error_code ec;
+        std::filesystem::create_directories(targetDir, ec);
+        if (ec) {
+            if (diagnostic) *diagnostic = "Failed to create target directory: " + ec.message();
+            return false;
+        }
+
+        const bool attachToExisting = !options.TargetSkeletonPath.empty();
+        std::shared_ptr<const Skeleton> targetRig;
+        SkeletonDefinition targetSkelDef;
+        if (attachToExisting) {
+            if (!AnimationAssetCodec::LoadSkeleton(PathToUtf8(options.TargetSkeletonPath), targetSkelDef, diagnostic)) {
+                return false;
+            }
+            targetRig = BuildAnimationSkeleton(targetSkelDef, diagnostic);
+            if (!targetRig) return false;
+        }
+
+        std::shared_ptr<Skeleton> importedRig;
+        std::vector<std::shared_ptr<AnimationClip>> clips;
+        if (!LoadAnimation(sourcePath, attachToExisting ? targetRig.get() : nullptr, importedRig, clips, diagnostic)) {
+            return false;
+        }
+        if (clips.empty()) {
+            if (diagnostic) *diagnostic = "No animation clips found in motion file";
+            return false;
+        }
+        if (!attachToExisting && (!importedRig || importedRig->GetBoneCount() == 0)) {
+            if (diagnostic) *diagnostic = "Standalone motion file did not contain a complete reference skeleton";
+            return false;
+        }
+
+        const std::string baseToken = SanitizeFileToken(
+            !options.BaseName.empty() ? options.BaseName : PathToUtf8(sourcePath.stem()), "Motion");
+
+        std::filesystem::path resolvedSkelPath = options.TargetSkeletonPath;
+        if (!attachToExisting) {
+            resolvedSkelPath = targetDir / (baseToken + "_Skeleton.axleasset");
+            std::string existingSkelId;
+            if (std::filesystem::exists(resolvedSkelPath, ec)) {
+                SkeletonDefinition prevSkel;
+                if (AnimationAssetCodec::LoadSkeleton(PathToUtf8(resolvedSkelPath), prevSkel)) {
+                    existingSkelId = prevSkel.Id;
+                }
+            }
+            targetSkelDef.SchemaVersion = 1;
+            targetSkelDef.Id = !existingSkelId.empty() ? existingSkelId : GenerateAnimationId();
+            targetSkelDef.Name = baseToken + "_Skeleton";
+            targetSkelDef.Bones = importedRig->GetBones();
+            targetSkelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(targetSkelDef.Bones);
+        }
+
+        const std::string skelRef = MakeAssetOrRelativeRef(resolvedSkelPath, targetDir);
+
+        struct PendingClipWrite {
+            std::filesystem::path Path;
+            AnimationClipDefinition Def;
+        };
+        std::vector<PendingClipWrite> clipWrites;
+        std::unordered_set<std::string> usedClipNames;
+        for (size_t i = 0; i < clips.size(); ++i) {
+            if (!clips[i]) continue;
+            std::string takeToken = SanitizeFileToken(clips[i]->GetName(), "Take_" + std::to_string(i));
+            std::string uniqueToken = takeToken;
+            int suffix = 1;
+            while (usedClipNames.count(uniqueToken)) {
+                uniqueToken = takeToken + "_" + std::to_string(suffix++);
+            }
+            usedClipNames.insert(uniqueToken);
+
+            std::filesystem::path clipPath = targetDir / (baseToken + "_" + uniqueToken + ".axleasset");
+            std::string existingClipId;
+            if (std::filesystem::exists(clipPath, ec)) {
+                AnimationClipDefinition prevClip;
+                if (AnimationAssetCodec::LoadAnimationClip(PathToUtf8(clipPath), prevClip)) {
+                    existingClipId = prevClip.Id;
+                }
+            }
+            clipWrites.push_back({ clipPath, ClipToDefinition(*clips[i], existingClipId, skelRef, targetSkelDef.CompatibilitySignature) });
+        }
+
+        TransactionalFileGuard guard;
+        if (!attachToExisting && !guard.CapturePrewriteState(resolvedSkelPath, diagnostic)) {
+            return false;
+        }
+        for (const auto& cw : clipWrites) {
+            if (!guard.CapturePrewriteState(cw.Path, diagnostic)) return false;
+        }
+
+        if (!attachToExisting) {
+            if (!AnimationAssetCodec::SaveSkeleton(PathToUtf8(resolvedSkelPath), targetSkelDef, diagnostic)) return false;
+        }
+        for (const auto& cw : clipWrites) {
+            if (!AnimationAssetCodec::SaveAnimationClip(PathToUtf8(cw.Path), cw.Def, diagnostic)) return false;
+        }
+
+        if (!attachToExisting) {
+            SkeletonDefinition checkSkel;
+            if (!AnimationAssetCodec::LoadSkeleton(PathToUtf8(resolvedSkelPath), checkSkel, diagnostic)) return false;
+        }
+        for (const auto& cw : clipWrites) {
+            AnimationClipDefinition checkClip;
+            if (!AnimationAssetCodec::LoadAnimationClip(PathToUtf8(cw.Path), checkClip, diagnostic)) return false;
+        }
+
+        guard.Commit();
+
+        std::string tmpRef;
+        if (!attachToExisting && FileSystem::MakeAssetReference(resolvedSkelPath, tmpRef)) {
+            AssetManager::GetOrCreateMetadata(resolvedSkelPath);
+        }
+        for (const auto& cw : clipWrites) {
+            if (FileSystem::MakeAssetReference(cw.Path, tmpRef)) AssetManager::GetOrCreateMetadata(cw.Path);
+        }
+
+        outResult.SkeletonPath = resolvedSkelPath;
+        for (const auto& cw : clipWrites) outResult.ClipPaths.push_back(cw.Path);
+        outResult.BoneCount = static_cast<uint32_t>(targetSkelDef.Bones.size());
+        outResult.ClipCount = static_cast<uint32_t>(clipWrites.size());
+        outResult.AttachedToExistingSkeleton = attachToExisting;
+        return true;
+    }
 
     bool SkeletalMeshImporter::Load(const std::filesystem::path& path,
                                     SkeletalMeshData& outMesh,

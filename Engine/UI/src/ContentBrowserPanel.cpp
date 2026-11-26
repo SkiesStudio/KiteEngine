@@ -18,6 +18,8 @@
 #include <Axle/TerrainAsset.hpp>
 #include <Axle/HLSLStudioPanel.hpp>
 #include <Axle/MaterialGraphSession.hpp>
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationDefinition.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/EditorTheme.hpp>
 #include <Axle/EditorIcons.hpp>
@@ -128,6 +130,16 @@ namespace Axle {
                     return { CBAssetKind::Other, "Terrain", "TRN", IM_COL32(34, 197, 94, 255) };
                 case Axle::AssetKind::PhysicsMaterial:
                     return { CBAssetKind::PhysicsMaterial, "Physics Material", "PHY", IM_COL32(255, 165, 50, 255) };
+                case Axle::AssetKind::Skeleton:
+                    return { CBAssetKind::Other, "Skeleton", "SKEL", IM_COL32(217, 164, 56, 255) };
+                case Axle::AssetKind::SkeletalMesh:
+                    return { CBAssetKind::Model3D, "Skeletal Mesh", "SKM", IM_COL32(217, 164, 56, 255) };
+                case Axle::AssetKind::AnimationClip:
+                    return { CBAssetKind::Other, "Animation Clip", "CLIP", IM_COL32(217, 164, 56, 255) };
+                case Axle::AssetKind::AnimatorController:
+                    return { CBAssetKind::Other, "Animator Controller", "CTRL", IM_COL32(217, 164, 56, 255) };
+                case Axle::AssetKind::AnimationRetargetProfile:
+                    return { CBAssetKind::Other, "Retarget Profile", "RETG", IM_COL32(217, 164, 56, 255) };
                 default:
                     if (AssemblySerializer::IsAssemblyFile(entry.path())) {
                         return { CBAssetKind::Assembly, "Assembly Prefab", "ASY", IM_COL32(255, 175, 45, 255) };
@@ -622,6 +634,18 @@ namespace Axle {
                 }
                 return false;
             }
+            if (kind == AssetKind::Skeleton ||
+                kind == AssetKind::SkeletalMesh ||
+                kind == AssetKind::AnimationClip ||
+                kind == AssetKind::AnimatorController ||
+                kind == AssetKind::AnimationRetargetProfile) {
+                if (m_OnOpenAnimationStudioCallback) {
+                    m_OnOpenAnimationStudioCallback(path);
+                    SetStatusNotification("Opened Animation Studio: " + PathToUtf8(path.filename()));
+                    return true;
+                }
+                return false;
+            }
         }
         return false;
     }
@@ -712,6 +736,68 @@ namespace Axle {
 
         if (AssetSerializer::SaveToAxleText(newPath, mesh)) {
             AssetManager::GetOrCreateMetadata(newPath);
+        }
+        return newPath;
+    }
+
+    std::filesystem::path ContentBrowserPanel::CreateNewAnimationClip(const std::filesystem::path& parentDir, const std::string& baseName) {
+        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        int counter = 1;
+        std::error_code ec;
+        while (std::filesystem::exists(newPath, ec)) {
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+        }
+        AnimationClipDefinition def;
+        def.SchemaVersion = 1;
+        def.Id = GenerateAnimationId();
+        def.Name = PathToUtf8(newPath.stem());
+        def.Duration = 1.0f;
+        def.FrameRate = 30.0f;
+        if (AnimationAssetCodec::SaveAnimationClip(PathToUtf8(newPath), def)) {
+            AssetManager::GetOrCreateMetadata(newPath);
+        } else {
+            return {};
+        }
+        return newPath;
+    }
+
+    std::filesystem::path ContentBrowserPanel::CreateNewAnimatorController(const std::filesystem::path& parentDir, const std::string& baseName) {
+        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        int counter = 1;
+        std::error_code ec;
+        while (std::filesystem::exists(newPath, ec)) {
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+        }
+        AnimatorControllerDefinition def;
+        def.SchemaVersion = 1;
+        def.Id = GenerateAnimationId();
+        def.Name = PathToUtf8(newPath.stem());
+        if (AnimationAssetCodec::SaveAnimatorController(PathToUtf8(newPath), def)) {
+            AssetManager::GetOrCreateMetadata(newPath);
+        } else {
+            return {};
+        }
+        return newPath;
+    }
+
+    std::filesystem::path ContentBrowserPanel::CreateNewRetargetProfile(const std::filesystem::path& parentDir, const std::string& baseName) {
+        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        int counter = 1;
+        std::error_code ec;
+        while (std::filesystem::exists(newPath, ec)) {
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+        }
+        AnimationRetargetProfileDefinition def;
+        def.SchemaVersion = 1;
+        def.Id = GenerateAnimationId();
+        def.Name = PathToUtf8(newPath.stem());
+        def.SourceSkeletonRef = "Source.axleasset";
+        def.TargetSkeletonRef = "Target.axleasset";
+        def.JointMappings.push_back({ GenerateAnimationId(), "Root", "", "Root", "", RetargetChainRole::Root, false });
+        if (AnimationAssetCodec::SaveRetargetProfile(PathToUtf8(newPath), def)) {
+            AssetManager::GetOrCreateMetadata(newPath);
+        } else {
+            return {};
         }
         return newPath;
     }
@@ -1422,6 +1508,17 @@ namespace Axle {
                                     }
                                 }
                                 ImGui::Separator();
+                            } else if (assetKind == AssetKind::Skeleton ||
+                                       assetKind == AssetKind::SkeletalMesh ||
+                                       assetKind == AssetKind::AnimationClip ||
+                                       assetKind == AssetKind::AnimatorController ||
+                                       assetKind == AssetKind::AnimationRetargetProfile) {
+                                if (ImGui::MenuItem(AXLE_ICON_FILM "  Open in Animation Studio")) {
+                                    if (m_OnOpenAnimationStudioCallback) {
+                                        m_OnOpenAnimationStudioCallback(path);
+                                    }
+                                }
+                                ImGui::Separator();
                             }
                         }
 
@@ -1453,6 +1550,11 @@ namespace Axle {
                             }
                             ImGui::Separator();
                         } else if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                            if (ext != ".obj" && m_OnImportModelCallback) {
+                                if (ImGui::MenuItem("Import Skinned Character / Motion...")) {
+                                    m_OnImportModelCallback(path);
+                                }
+                            }
                             if (ImGui::MenuItem("Convert to Axle Mesh (.axle)")) {
                                 auto outAxle = path.parent_path() / (PathToUtf8(path.stem()) + ".axle");
                                 if (AssetSerializer::AutoConvertModel(path, outAxle)) {
@@ -1800,6 +1902,33 @@ namespace Axle {
                             m_OnSelectAssetCallback(p);
                         }
                         RefreshThumbnails();
+                    }
+                    if (ImGui::BeginMenu("Animation")) {
+                        if (ImGui::MenuItem("Animation Clip (.axleasset)")) {
+                            auto p = CreateNewAnimationClip(m_CurrentDirectory);
+                            if (!p.empty()) {
+                                SetStatusNotification("Created Animation Clip: " + PathToUtf8(p.filename()));
+                                if (m_OnSelectAssetCallback) m_OnSelectAssetCallback(p);
+                                RefreshThumbnails();
+                            }
+                        }
+                        if (ImGui::MenuItem("Animator Controller (.axleasset)")) {
+                            auto p = CreateNewAnimatorController(m_CurrentDirectory);
+                            if (!p.empty()) {
+                                SetStatusNotification("Created Animator Controller: " + PathToUtf8(p.filename()));
+                                if (m_OnSelectAssetCallback) m_OnSelectAssetCallback(p);
+                                RefreshThumbnails();
+                            }
+                        }
+                        if (ImGui::MenuItem("Retarget Profile (.axleasset)")) {
+                            auto p = CreateNewRetargetProfile(m_CurrentDirectory);
+                            if (!p.empty()) {
+                                SetStatusNotification("Created Retarget Profile: " + PathToUtf8(p.filename()));
+                                if (m_OnSelectAssetCallback) m_OnSelectAssetCallback(p);
+                                RefreshThumbnails();
+                            }
+                        }
+                        ImGui::EndMenu();
                     }
                     if (ImGui::MenuItem("C++ Script (Header-Only .hpp)")) {
                         const auto scriptTargetDir = !m_ScriptsDirectory.empty() ? m_ScriptsDirectory : m_CurrentDirectory;

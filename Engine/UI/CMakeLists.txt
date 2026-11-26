@@ -52,6 +52,7 @@ add_library(AxleUI STATIC
     src/CurveEditorWidget.cpp
     src/NodeCanvasWidget.cpp
     src/MaterialGraphStudioPanel.cpp
+    src/AnimationStudioPanel.cpp
     src/RHIViewportDescriptor.cpp
     src/RectTransformGizmo.cpp
     src/UIPalettePanel.cpp
@@ -85,6 +86,7 @@ target_link_libraries(AxleUI
         Axle::Platform
         Axle::Renderer
         Axle::Asset
+        Axle::Animation
         Axle::Physics
         Axle::Scene
         Axle::Audio
@@ -94,6 +96,10 @@ target_link_libraries(AxleUI
         glfw
         glad
 )
+
+if (MSVC)
+    target_compile_options(AxleUI PRIVATE /bigobj /FS)
+endif()
 
 if (WIN32)
     target_sources(AxleUI PRIVATE

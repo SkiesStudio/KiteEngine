@@ -47,6 +47,9 @@ namespace Axle {
         static std::filesystem::path CreateNewPhysicsMaterial(const std::filesystem::path& parentDir, const std::string& baseName = "New_PhysicsMaterial");
         static std::filesystem::path CreateNewTerrain(const std::filesystem::path& parentDir, const std::string& baseName = "New_Terrain");
         static std::filesystem::path CreateNewHLSLShader(const std::filesystem::path& parentDir, const std::string& baseName = "New_CustomShader");
+        static std::filesystem::path CreateNewAnimationClip(const std::filesystem::path& parentDir, const std::string& baseName = "New_AnimationClip");
+        static std::filesystem::path CreateNewAnimatorController(const std::filesystem::path& parentDir, const std::string& baseName = "New_AnimatorController");
+        static std::filesystem::path CreateNewRetargetProfile(const std::filesystem::path& parentDir, const std::string& baseName = "New_RetargetProfile");
 
         void OnImGuiRender(bool* p_open = nullptr);
         void SetImGuiLayer(ImGuiLayer* layer);
@@ -90,6 +93,8 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> m_OnOpenVFXCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenFlatMaterialInStudioCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenAnimationStudioCallback;
+        std::function<void(const std::filesystem::path&)> m_OnImportModelCallback;
     public:
         bool OpenAssetPath(const std::filesystem::path& path);
         void SetOpenUICanvasCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenUICanvasCallback = callback; }
@@ -97,6 +102,8 @@ namespace Axle {
         void SetOpenVFXCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenVFXCallback = callback; }
         void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
         void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenFlatMaterialInStudioCallback = callback; }
+        void SetOpenAnimationStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenAnimationStudioCallback = callback; }
+        void SetImportModelCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnImportModelCallback = callback; }
     };
 
 }

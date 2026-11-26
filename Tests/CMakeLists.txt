@@ -373,6 +373,36 @@ if(TARGET Axle::UI)
     add_test(NAME MaterialGraphStudioUnitTests COMMAND $<TARGET_FILE:AxleMaterialGraphStudioUnitTests>)
     set_tests_properties(MaterialGraphStudioUnitTests PROPERTIES LABELS "ui;material;cpu" TIMEOUT 120)
 
+    add_executable(AxleAnimationStudioTests EXCLUDE_FROM_ALL
+        src/Test_AnimationStudioB11.cpp
+        "${CMAKE_SOURCE_DIR}/Editor/src/DocumentGuard.cpp")
+    target_include_directories(AxleAnimationStudioTests PRIVATE
+        src
+        "${CMAKE_SOURCE_DIR}/Editor/src")
+    target_link_libraries(AxleAnimationStudioTests PRIVATE
+        Axle::Core
+        Axle::Asset
+        Axle::Animation
+        Axle::Project
+        Axle::Scene
+        Axle::UI
+        glad
+        glfw)
+    target_compile_definitions(AxleAnimationStudioTests PRIVATE
+        AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>"
+        AXLE_ANIMATION_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/Animation")
+    if(MSVC)
+        target_compile_options(AxleAnimationStudioTests PRIVATE /bigobj /FS)
+    endif()
+    if(WIN32)
+        add_custom_command(TARGET AxleAnimationStudioTests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleAnimationStudioTests>/dxcompiler.dll"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleAnimationStudioTests>/dxil.dll")
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleAnimationStudioTests)
+    add_test(NAME AnimationStudioUnitTests COMMAND $<TARGET_FILE:AxleAnimationStudioTests> cpu)
+    set_tests_properties(AnimationStudioUnitTests PROPERTIES LABELS "animation;ui;cpu" TIMEOUT 120)
+
     add_executable(AxleMaterialGraphStudioGPUTests EXCLUDE_FROM_ALL src/Test_MaterialGraphStudioGPU.cpp)
     target_include_directories(AxleMaterialGraphStudioGPUTests PRIVATE src)
     target_link_libraries(AxleMaterialGraphStudioGPUTests PRIVATE Axle::Core Axle::Asset Axle::Scene Axle::UI glad glfw)

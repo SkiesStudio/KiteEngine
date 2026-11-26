@@ -1,7 +1,10 @@
 #include "EditorLayer.hpp"
 #include "PluginSDKConfig.hpp"
 #include "EditorStartupConfig.hpp"
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationResources.hpp>
 #include <Axle/Application.hpp>
+#include <Axle/AssetDSL.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/PlatformUtils.hpp>
@@ -61,6 +64,67 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         }, [this](std::string&) { m_VFXEditorPanel.DiscardDocument(); return true; }});
     for (const auto& tab : m_WorkspaceTabs) {
         const uint64_t tabID = tab.TabID;
+        if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
+            const std::string tabTitle = GetWorkspaceTabTitle(tab);
+            const auto addAnimSubDoc = [&](const char* subKey,
+                                           const char* subLabel,
+                                           const std::string& rawPath,
+                                           auto isDirtyFn,
+                                           auto saveFn,
+                                           auto saveAsFn,
+                                           auto discardFn) {
+                const std::string docId = "animation-studio/" + std::to_string(tabID) + "/" + subKey;
+                const std::string fullLabel = "Animation Studio (" + tabTitle + " - " + subLabel + ")";
+                documents.push_back({docId, fullLabel, PathFromUtf8(rawPath),
+                    [this, tabID, isDirtyFn] {
+                        const auto* t = FindWorkspaceTab(tabID);
+                        return t != nullptr && t->AnimationPanel && (t->AnimationPanel.get()->*isDirtyFn)();
+                    },
+                    [this, tabID, saveFn, saveAsFn](std::string& err) {
+                        auto* t = FindWorkspaceTab(tabID);
+                        if (!t || !t->AnimationPanel) return true;
+                        if (t->AnimationPanel->ClipDocument().GetFilePath().empty() &&
+                            saveFn == &Axle::AnimationStudioPanel::SaveClipDocument) {
+                            const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
+                            auto savePath = FileDialogs::SaveFile("Animation Clip (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+                            return !savePath.empty() && (t->AnimationPanel.get()->*saveAsFn)(PathFromUtf8(savePath), &err);
+                        }
+                        if (t->AnimationPanel->ControllerDocument().GetFilePath().empty() &&
+                            saveFn == &Axle::AnimationStudioPanel::SaveControllerDocument) {
+                            const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
+                            auto savePath = FileDialogs::SaveFile("Animator Controller (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+                            return !savePath.empty() && (t->AnimationPanel.get()->*saveAsFn)(PathFromUtf8(savePath), &err);
+                        }
+                        if (t->AnimationPanel->RetargetDocument().GetFilePath().empty() &&
+                            saveFn == &Axle::AnimationStudioPanel::SaveRetargetDocument) {
+                            const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
+                            auto savePath = FileDialogs::SaveFile("Retarget Profile (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+                            return !savePath.empty() && (t->AnimationPanel.get()->*saveAsFn)(PathFromUtf8(savePath), &err);
+                        }
+                        return (t->AnimationPanel.get()->*saveFn)(&err);
+                    },
+                    [this, tabID, discardFn](std::string& err) {
+                        auto* t = FindWorkspaceTab(tabID);
+                        return t == nullptr || !t->AnimationPanel || (t->AnimationPanel.get()->*discardFn)(&err);
+                    }});
+            };
+            addAnimSubDoc("clip", "Clip", tab.AnimationPanel->ClipDocument().GetFilePath(),
+                &Axle::AnimationStudioPanel::IsClipDirty,
+                &Axle::AnimationStudioPanel::SaveClipDocument,
+                &Axle::AnimationStudioPanel::SaveClipDocumentAs,
+                &Axle::AnimationStudioPanel::DiscardClipChanges);
+            addAnimSubDoc("controller", "Controller", tab.AnimationPanel->ControllerDocument().GetFilePath(),
+                &Axle::AnimationStudioPanel::IsControllerDirty,
+                &Axle::AnimationStudioPanel::SaveControllerDocument,
+                &Axle::AnimationStudioPanel::SaveControllerDocumentAs,
+                &Axle::AnimationStudioPanel::DiscardControllerChanges);
+            addAnimSubDoc("retarget", "Retarget", tab.AnimationPanel->RetargetDocument().GetFilePath(),
+                &Axle::AnimationStudioPanel::IsRetargetDirty,
+                &Axle::AnimationStudioPanel::SaveRetargetDocument,
+                &Axle::AnimationStudioPanel::SaveRetargetDocumentAs,
+                &Axle::AnimationStudioPanel::DiscardRetargetChanges);
+            continue;
+        }
         std::string keyPrefix = "material-graph";
         std::string domainLabel = "Material Graph";
         if (tab.Kind == WorkspaceTabKind::CanvasStudio) {
@@ -69,9 +133,6 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         } else if (tab.Kind == WorkspaceTabKind::VFX) {
             keyPrefix = "vfx-studio";
             domainLabel = "VFX Studio";
-        } else if (tab.Kind == WorkspaceTabKind::Animation) {
-            keyPrefix = "animation-studio";
-            domainLabel = "Animation Studio";
         }
         const std::string label = domainLabel + " (" + GetWorkspaceTabTitle(tab) + ")";
         documents.push_back({keyPrefix + "/" + std::to_string(tabID), label,
@@ -215,6 +276,48 @@ void EditorLayer::OpenMaterialGraphDocument(const std::filesystem::path& path) {
     const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
     (void)OpenMaterialGraphResolved(resolved);
 }
+void EditorLayer::OpenAnimationDocument(const std::filesystem::path& path) {
+    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    if (auto* exact = FindWorkspaceTabByPath(WorkspaceTabKind::Animation, resolved); exact && exact->AnimationPanel) {
+        m_ActiveWorkspaceTabID = exact->TabID;
+        m_LastActiveStudioTabID = exact->TabID;
+        exact->AnimationPanel->OpenAsset(resolved);
+        return;
+    }
+    const auto assetKind = Axle::AssetDSL::PeekAssetKindFromFile(Axle::PathToUtf8(resolved));
+    if (auto* compat = FindCompatibleAnimationTab(resolved); compat && compat->AnimationPanel) {
+        const uint64_t tabID = compat->TabID;
+        std::string subKey;
+        std::string subLabel;
+        if (assetKind == Axle::AssetKind::AnimationClip && compat->AnimationPanel->IsClipDirty()) {
+            subKey = "clip";
+            subLabel = "Animation Clip";
+        } else if (assetKind == Axle::AssetKind::AnimatorController && compat->AnimationPanel->IsControllerDirty()) {
+            subKey = "controller";
+            subLabel = "Animator Controller";
+        } else if (assetKind == Axle::AssetKind::AnimationRetargetProfile && compat->AnimationPanel->IsRetargetDirty()) {
+            subKey = "retarget";
+            subLabel = "Retarget Profile";
+        }
+        if (!subKey.empty()) {
+            const std::string docId = "animation-studio/" + std::to_string(tabID) + "/" + subKey;
+            if (!CheckDocuments("open-animation-subdoc",
+                    "Save or discard " + subLabel + " edits before opening another asset in this tab.",
+                    [this, resolved] { OpenAnimationDocument(resolved); },
+                    docId)) {
+                return;
+            }
+        }
+        m_ActiveWorkspaceTabID = tabID;
+        m_LastActiveStudioTabID = tabID;
+        compat->AnimationPanel->OpenAsset(resolved);
+        return;
+    }
+    WorkspaceTab& targetTab = AcquireTargetAnimationStudioTab();
+    if (targetTab.AnimationPanel) {
+        targetTab.AnimationPanel->OpenAsset(resolved);
+    }
+}
 bool EditorLayer::OpenMaterialGraphAssetForCapture(const std::filesystem::path& path) {
     const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
     if (!std::filesystem::exists(resolved)) return false;
@@ -242,7 +345,9 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
     m_AssemblyEditorPanel.RelocateCleanDocument(rebase(m_AssemblyEditorPanel.GetCurrentAsset()));
     m_VFXEditorPanel.RelocateCleanDocument(rebase(Axle::PathFromUtf8(m_VFXEditorPanel.GetDocument().GetFilePath())));
     for (auto& tab : m_WorkspaceTabs) {
-        if (const auto path = GetWorkspaceTabPath(tab); path.has_value() && !path->empty()) {
+        if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
+            tab.AnimationPanel->RelocateCleanDocuments(oldAssets, newAssets);
+        } else if (const auto path = GetWorkspaceTabPath(tab); path.has_value() && !path->empty()) {
             RelocateCleanWorkspaceTab(tab, rebase(*path));
         }
     }

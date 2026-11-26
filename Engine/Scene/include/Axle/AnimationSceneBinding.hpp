@@ -11,6 +11,10 @@ namespace Axle {
     struct FootIKComponent;
     bool ResolveAnimationBinding(SkeletalMeshComponent* mesh, AnimatorComponent* animator,
                                  const std::string& ownerPath = "");
+    bool MakeUniqueAnimatorController(SkeletalMeshComponent* mesh, AnimatorComponent& animator,
+                                      const std::string& ownerPath = "",
+                                      std::string* outNewAssetRef = nullptr,
+                                      std::string* diagnostic = nullptr);
     void EnumerateEntityAnimationDependencies(const SkeletalMeshComponent* mesh,
                                               const AnimatorComponent* animator,
                                               std::vector<AnimationDependencyEdge>& outEdges);

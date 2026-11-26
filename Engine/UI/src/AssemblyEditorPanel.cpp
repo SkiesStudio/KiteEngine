@@ -5,6 +5,9 @@
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/MeshResourceResolver.hpp>
 #include <Axle/SceneExtraction.hpp>
+#include <Axle/AnimationSceneBinding.hpp>
+#include <Axle/AssetDSL.hpp>
+#include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/ImGuiLayer.hpp>
@@ -100,6 +103,14 @@ namespace Axle {
                 if (node.HasVolumetricFog) node.VolumetricFog = entity.GetComponent<VolumetricFogComponent>();
                 node.HasDDGIProbeGrid = entity.HasComponent<DDGIProbeGridComponent>();
                 if (node.HasDDGIProbeGrid) node.DDGIProbeGrid = entity.GetComponent<DDGIProbeGridComponent>();
+                node.HasSkeletalMesh = entity.HasComponent<SkeletalMeshComponent>();
+                if (node.HasSkeletalMesh) node.SkeletalMesh = entity.GetComponent<SkeletalMeshComponent>();
+                node.HasAnimator = entity.HasComponent<AnimatorComponent>();
+                if (node.HasAnimator) node.Animator = entity.GetComponent<AnimatorComponent>();
+                node.HasBoneSocket = entity.HasComponent<BoneSocketComponent>();
+                if (node.HasBoneSocket) node.BoneSocket = entity.GetComponent<BoneSocketComponent>();
+                node.HasFootIK = entity.HasComponent<FootIKComponent>();
+                if (node.HasFootIK) node.FootIK = entity.GetComponent<FootIKComponent>();
                 node.PassiveSections = std::move(sections); node.AuthoredUUID = entity.GetUUID();
             }
             for (auto& child : node.Children) if (!capture(child)) return false;
@@ -229,6 +240,21 @@ namespace Axle {
                 if (node.HasSkeletalMesh) {
                     auto& skm = ent.AddComponent<SkeletalMeshComponent>();
                     skm = node.SkeletalMesh;
+                }
+                if (node.HasAnimator) {
+                    auto& anim = ent.AddComponent<AnimatorComponent>();
+                    anim = node.Animator;
+                }
+                if (node.HasBoneSocket) {
+                    ent.AddComponent<BoneSocketComponent>(node.BoneSocket);
+                }
+                if (node.HasFootIK) {
+                    ent.AddComponent<FootIKComponent>(node.FootIK);
+                }
+                if (node.HasSkeletalMesh || node.HasAnimator) {
+                    auto* skmPtr = ent.HasComponent<SkeletalMeshComponent>() ? &ent.GetComponent<SkeletalMeshComponent>() : nullptr;
+                    auto* animPtr = ent.HasComponent<AnimatorComponent>() ? &ent.GetComponent<AnimatorComponent>() : nullptr;
+                    ResolveAnimationBinding(skmPtr, animPtr, PathToUtf8(m_CurrentAssetPath));
                 }
 
                 if (node.HasCollisionShape) {
@@ -570,6 +596,183 @@ namespace Axle {
                     if (ImGui::SliderFloat("Linear Damping", &node->RigidBody.LinearDamping, 0.0f, 1.0f)) m_IsDirty = true;
                     if (ImGui::SliderFloat("Angular Damping", &node->RigidBody.AngularDamping, 0.0f, 1.0f)) m_IsDirty = true;
                     if (ImGui::SliderFloat("Gravity Factor", &node->RigidBody.GravityFactor, 0.0f, 5.0f)) m_IsDirty = true;
+                }
+            }
+        }
+
+        // 5. Skeletal Mesh Component
+        if (ImGui::CollapsingHeader("Skeletal Mesh")) {
+            if (ImGui::Checkbox("Enable Skeletal Mesh", &node->HasSkeletalMesh)) {
+                m_IsDirty = true;
+                SyncPreviewScene();
+            }
+            if (node->HasSkeletalMesh) {
+                char meshBuf[512]{};
+                std::strncpy(meshBuf, node->SkeletalMesh.AssetPath.c_str(), sizeof(meshBuf) - 1);
+                if (ImGui::InputText("Mesh Asset##AsmSkm", meshBuf, sizeof(meshBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    node->SkeletalMesh.AssetPath = meshBuf;
+                    node->SkeletalMesh.Mesh.reset();
+                    m_IsDirty = true;
+                    SyncPreviewScene();
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                        const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
+                        if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::SkeletalMesh) {
+                            std::string ref;
+                            node->SkeletalMesh.AssetPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
+                            node->SkeletalMesh.Mesh.reset();
+                            m_IsDirty = true;
+                            SyncPreviewScene();
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+
+                char skelBuf[512]{};
+                std::strncpy(skelBuf, node->SkeletalMesh.SkeletonPath.c_str(), sizeof(skelBuf) - 1);
+                if (ImGui::InputText("Skeleton Ref##AsmSkm", skelBuf, sizeof(skelBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    node->SkeletalMesh.SkeletonPath = skelBuf;
+                    m_IsDirty = true;
+                    SyncPreviewScene();
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                        const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
+                        if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::Skeleton) {
+                            std::string ref;
+                            node->SkeletalMesh.SkeletonPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
+                            m_IsDirty = true;
+                            SyncPreviewScene();
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+
+                if (ImGui::Checkbox("Visible##AsmSkm", &node->SkeletalMesh.Visible)) {
+                    m_IsDirty = true;
+                    SyncPreviewScene();
+                }
+                if (node->SkeletalMesh.Mesh) {
+                    const auto slots = node->SkeletalMesh.Mesh->GetMaterialSlots();
+                    for (size_t i = 0; i < slots.size(); ++i) {
+                        const std::string slotId = slots[i].Id.empty() ? std::to_string(i) : slots[i].Id;
+                        std::string& curRef = node->SkeletalMesh.MaterialOverrides[slotId];
+                        ImGui::PushID(slotId.c_str());
+                        char matBuf[512]{};
+                        std::strncpy(matBuf, curRef.c_str(), sizeof(matBuf) - 1);
+                        if (ImGui::InputText(slots[i].Name.c_str(), matBuf, sizeof(matBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                            curRef = matBuf;
+                            if (curRef.empty()) node->SkeletalMesh.MaterialOverrides.erase(slotId);
+                            m_IsDirty = true;
+                            SyncPreviewScene();
+                        }
+                        ImGui::PopID();
+                    }
+                }
+            }
+        }
+
+        // 6. Animator Controller Component
+        if (ImGui::CollapsingHeader("Animator Controller")) {
+            if (ImGui::Checkbox("Enable Animator", &node->HasAnimator)) {
+                m_IsDirty = true;
+                SyncPreviewScene();
+            }
+            if (node->HasAnimator) {
+                char ctrlBuf[512]{};
+                std::strncpy(ctrlBuf, node->Animator.ControllerPath.c_str(), sizeof(ctrlBuf) - 1);
+                if (ImGui::InputText("Controller##AsmAnim", ctrlBuf, sizeof(ctrlBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    node->Animator.ControllerPath = ctrlBuf;
+                    node->Animator.IsUnique = false;
+                    node->Animator.AnimatorInstance.reset();
+                    m_IsDirty = true;
+                    SyncPreviewScene();
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                        const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
+                        if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::AnimatorController) {
+                            std::string ref;
+                            node->Animator.ControllerPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
+                            node->Animator.IsUnique = false;
+                            node->Animator.AnimatorInstance.reset();
+                            m_IsDirty = true;
+                            SyncPreviewScene();
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                if (!node->Animator.ControllerPath.empty() && ImGui::Button("Make Unique##AsmAnim")) {
+                    auto* skmPtr = node->HasSkeletalMesh ? &node->SkeletalMesh : nullptr;
+                    if (MakeUniqueAnimatorController(skmPtr, node->Animator, PathToUtf8(m_CurrentAssetPath))) {
+                        m_IsDirty = true;
+                        SyncPreviewScene();
+                    }
+                }
+                if (ImGui::Checkbox("Playing##AsmAnim", &node->Animator.Playing)) m_IsDirty = true;
+                if (ImGui::DragFloat("Playback Speed##AsmAnim", &node->Animator.PlaybackSpeed, 0.05f, 0.0f, 8.0f)) m_IsDirty = true;
+                if (ImGui::Checkbox("Apply Root Motion##AsmAnim", &node->Animator.ApplyRootMotion)) m_IsDirty = true;
+                if (ImGui::Checkbox("PrePhysics Pose##AsmAnim", &node->Animator.RequiresPrePhysicsPose)) m_IsDirty = true;
+                if (node->Animator.AnimatorInstance && node->Animator.AnimatorInstance->GetCompiledProgram()) {
+                    for (const auto& p : node->Animator.AnimatorInstance->GetCompiledProgram()->Parameters) {
+                        ImGui::PushID(p.Id.c_str());
+                        if (p.Type == AnimatorParameterType::Float) {
+                            float v = node->Animator.GetFloat(p.Name);
+                            if (ImGui::DragFloat(p.Name.c_str(), &v, 0.05f)) { node->Animator.SetFloat(p.Name, v); m_IsDirty = true; }
+                        } else if (p.Type == AnimatorParameterType::Int) {
+                            int v = node->Animator.GetInt(p.Name);
+                            if (ImGui::DragInt(p.Name.c_str(), &v)) { node->Animator.SetInt(p.Name, v); m_IsDirty = true; }
+                        } else if (p.Type == AnimatorParameterType::Bool) {
+                            bool v = node->Animator.GetBool(p.Name);
+                            if (ImGui::Checkbox(p.Name.c_str(), &v)) { node->Animator.SetBool(p.Name, v); m_IsDirty = true; }
+                        }
+                        ImGui::PopID();
+                    }
+                }
+            }
+        }
+
+        // 7. Bone Socket Component
+        if (ImGui::CollapsingHeader("Bone Socket")) {
+            if (ImGui::Checkbox("Enable Bone Socket", &node->HasBoneSocket)) {
+                m_IsDirty = true;
+                SyncPreviewScene();
+            }
+            if (node->HasBoneSocket) {
+                char sName[128]{};
+                std::strncpy(sName, node->BoneSocket.SocketName.c_str(), sizeof(sName) - 1);
+                if (ImGui::InputText("Socket Label##AsmSock", sName, sizeof(sName))) { node->BoneSocket.SocketName = sName; m_IsDirty = true; }
+                char bName[128]{};
+                std::strncpy(bName, node->BoneSocket.BoneName.c_str(), sizeof(bName) - 1);
+                if (ImGui::InputText("Target Joint##AsmSock", bName, sizeof(bName))) { node->BoneSocket.BoneName = bName; m_IsDirty = true; }
+                DrawVec3("Local Offset##AsmSock", node->BoneSocket.LocalPosition);
+                if (ImGui::Checkbox("Inherit Scale##AsmSock", &node->BoneSocket.InheritScale)) m_IsDirty = true;
+            }
+        }
+
+        // 8. Foot IK Component
+        if (ImGui::CollapsingHeader("Foot IK")) {
+            if (ImGui::Checkbox("Enable Foot IK", &node->HasFootIK)) {
+                m_IsDirty = true;
+                SyncPreviewScene();
+            }
+            if (node->HasFootIK) {
+                char pelvisBuf[128]{};
+                std::strncpy(pelvisBuf, node->FootIK.Config.PelvisBoneName.c_str(), sizeof(pelvisBuf) - 1);
+                if (ImGui::InputText("Pelvis Joint##AsmIK", pelvisBuf, sizeof(pelvisBuf))) {
+                    node->FootIK.Config.PelvisBoneName = pelvisBuf;
+                    m_IsDirty = true;
+                }
+                if (ImGui::DragFloat("Max Step Down##AsmIK", &node->FootIK.Config.MaxPelvisStepDown, 0.01f, 0.0f, 2.0f)) m_IsDirty = true;
+                if (ImGui::DragFloat("Max Step Up##AsmIK", &node->FootIK.Config.MaxPelvisStepUp, 0.01f, 0.0f, 1.0f)) m_IsDirty = true;
+                ImGui::Text("Foot Chains: %zu", node->FootIK.Config.Feet.size());
+                if (ImGui::SmallButton("+ Add Chain##AsmIK")) {
+                    TwoBoneIKChainConfig c;
+                    c.Id = GenerateAnimationId();
+                    c.Label = "Foot_" + std::to_string(node->FootIK.Config.Feet.size());
+                    node->FootIK.Config.Feet.push_back(std::move(c));
+                    m_IsDirty = true;
                 }
             }
         }

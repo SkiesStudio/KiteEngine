@@ -21,6 +21,13 @@ bool SamePath(const std::filesystem::path& a, const std::filesystem::path& b) {
     return left == right;
 #endif
 }
+bool MatchesDocumentId(const std::string& id, const std::string& filter) {
+    if (filter.empty()) return true;
+    if (filter.size() >= 2 && filter.ends_with("/*")) {
+        return id.starts_with(filter.substr(0, filter.size() - 1));
+    }
+    return id == filter;
+}
 }
 bool DocumentGuard::Check(std::string action, std::string title, std::function<void()> continuation, std::string documentId) {
     if (action.empty() || !continuation) { m_Error = "A document action and continuation are required."; return false; }
@@ -29,7 +36,7 @@ bool DocumentGuard::Check(std::string action, std::string title, std::function<v
     m_Error.clear();
     try {
         auto documents = m_Collect ? m_Collect() : std::vector<GuardedDocument>{};
-        std::erase_if(documents, [&](const auto& document) { return (!documentId.empty() && document.Id != documentId) || !document.IsDirty; });
+        std::erase_if(documents, [&](const auto& document) { return !MatchesDocumentId(document.Id, documentId) || !document.IsDirty; });
         if (std::none_of(documents.begin(), documents.end(), [](const auto& document) { return document.IsDirty(); })) return true;
         m_DocumentId = std::move(documentId);
         m_Documents = std::move(documents); m_Action = std::move(action); m_Title = std::move(title); m_Continue = std::move(continuation);
@@ -54,7 +61,7 @@ bool DocumentGuard::Resolve(Choice choice) {
         // A save may dirty an initially clean scene or introduce another owned
         // document. Recollect the entire action scope before issuing approval.
         auto current = m_Collect ? m_Collect() : m_Documents;
-        std::erase_if(current, [&](const auto& document) { return (!m_DocumentId.empty() && document.Id != m_DocumentId) || !document.IsDirty; });
+        std::erase_if(current, [&](const auto& document) { return !MatchesDocumentId(document.Id, m_DocumentId) || !document.IsDirty; });
         m_Documents = std::move(current);
         if (std::any_of(m_Documents.begin(), m_Documents.end(), [](const auto& document) { return document.IsDirty(); })) {
             m_Error = "A document changed while applying the decision. Review the remaining edits before continuing."; return false;

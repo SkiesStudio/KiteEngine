@@ -3,6 +3,9 @@
 #include <Axle/AssetThumbnailManager.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/AssetSerializer.hpp>
+#include <Axle/AssetDSL.hpp>
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationDefinition.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Texture2D.hpp>
@@ -113,23 +116,33 @@ namespace Axle {
             sizeStr = buf;
         }
 
+        const AssetKind dslKind = (ext == ".axleasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
         bool isAssembly = (ext == ".axle");
-        bool isMaterial = (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path.string()) == AssetKind::Material);
+        bool isMaterial = (dslKind == AssetKind::Material);
         bool isMaterialGraph = isMaterial && (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
+        bool isAnimationAsset = (dslKind == AssetKind::Skeleton || dslKind == AssetKind::SkeletalMesh ||
+                                 dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
+                                 dslKind == AssetKind::AnimationRetargetProfile);
         bool isMesh = (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
         // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)
-        const ImVec4 catCol = EditorTheme::GetAssetCategoryColor(
-            isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : (isAssembly ? ".axle" : ext)));
+        const ImVec4 catCol = isAnimationAsset
+            ? EditorTheme::CatAnimation
+            : EditorTheme::GetAssetCategoryColor(isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : (isAssembly ? ".axle" : ext)));
         const char* badgeLabel = "ASSET";
         if (isAssembly) badgeLabel = "ASSEMBLY";
         else if (isMaterialGraph) badgeLabel = "MAT GRAPH";
         else if (isMaterial) badgeLabel = "MATERIAL";
+        else if (dslKind == AssetKind::Skeleton) badgeLabel = "SKELETON";
+        else if (dslKind == AssetKind::SkeletalMesh) badgeLabel = "SKEL MESH";
+        else if (dslKind == AssetKind::AnimationClip) badgeLabel = "ANIM CLIP";
+        else if (dslKind == AssetKind::AnimatorController) badgeLabel = "ANIM CTRL";
+        else if (dslKind == AssetKind::AnimationRetargetProfile) badgeLabel = "RETARGET";
         else if (isMesh) badgeLabel = "3D MESH";
         else if (isTexture) badgeLabel = "TEXTURE";
         else if (ext == ".axlescene" || ext == ".scene") badgeLabel = "SCENE";
-        else if (ext == ".physmat" || (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path.string()) == AssetKind::PhysicsMaterial)) badgeLabel = "PHYSMAT";
+        else if (ext == ".physmat" || dslKind == AssetKind::PhysicsMaterial) badgeLabel = "PHYSMAT";
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
@@ -256,6 +269,80 @@ namespace Axle {
                 }
                 if (changed) {
                     PhysicsMaterial::Save(path, physMat);
+                }
+            }
+            return;
+        }
+
+        if (isAnimationAsset) {
+            const std::string pathStr = PathToUtf8(path);
+            if (ImGui::CollapsingHeader("Animation Asset Summary", ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (dslKind == AssetKind::Skeleton) {
+                    SkeletonDefinition def;
+                    std::string err;
+                    if (AnimationAssetCodec::LoadSkeleton(pathStr, def, &err)) {
+                        ImGui::Text("Name: %s", def.Name.c_str());
+                        ImGui::Text("Joints: %zu / %zu", def.Bones.size(), Skeleton::MaxSupportedJoints);
+                        ImGui::TextDisabled("Signature: %s", def.CompatibilitySignature.c_str());
+                    } else {
+                        ImGui::TextColored(EditorTheme::StopRed, "%s", err.c_str());
+                    }
+                } else if (dslKind == AssetKind::SkeletalMesh) {
+                    SkeletalMeshDefinition def;
+                    std::string err;
+                    if (AnimationAssetCodec::LoadSkeletalMesh(pathStr, def, &err)) {
+                        ImGui::Text("Name: %s", def.Name.c_str());
+                        ImGui::Text("Skeleton: %s", def.SkeletonRef.c_str());
+                        ImGui::Text("Geometry: %s", def.GeometryRef.c_str());
+                        ImGui::Text("Material Slots: %zu", def.MaterialSlots.size());
+                        if (!def.SourceImportPath.empty()) {
+                            ImGui::TextDisabled("Source (EditorOnly): %s", def.SourceImportPath.c_str());
+                        }
+                    } else {
+                        ImGui::TextColored(EditorTheme::StopRed, "%s", err.c_str());
+                    }
+                } else if (dslKind == AssetKind::AnimationClip) {
+                    AnimationClipDefinition def;
+                    std::string err;
+                    if (AnimationAssetCodec::LoadAnimationClip(pathStr, def, &err)) {
+                        ImGui::Text("Name: %s", def.Name.c_str());
+                        ImGui::Text("Duration: %.3f s  |  FPS: %.1f", def.Duration, def.FrameRate);
+                        ImGui::Text("Channels: %zu  |  Float Curves: %zu", def.Channels.size(), def.Curves.size());
+                        ImGui::Text("Events: %zu  |  SyncMarkers: %zu", def.Events.size(), def.SyncMarkers.size());
+                        ImGui::TextDisabled("Skeleton: %s", def.SkeletonRef.c_str());
+                    } else {
+                        ImGui::TextColored(EditorTheme::StopRed, "%s", err.c_str());
+                    }
+                } else if (dslKind == AssetKind::AnimatorController) {
+                    AnimatorControllerDefinition def;
+                    std::string err;
+                    if (AnimationAssetCodec::LoadAnimatorController(pathStr, def, &err)) {
+                        ImGui::Text("Name: %s", def.Name.c_str());
+                        ImGui::Text("States: %zu  |  Transitions: %zu", def.States.size(), def.Transitions.size());
+                        ImGui::Text("Parameters: %zu  |  Layers: %zu  |  Actions: %zu",
+                                    def.Parameters.size(), def.Layers.size(), def.Actions.size());
+                        ImGui::TextDisabled("Skeleton: %s", def.SkeletonRef.c_str());
+                    } else {
+                        ImGui::TextColored(EditorTheme::StopRed, "%s", err.c_str());
+                    }
+                } else if (dslKind == AssetKind::AnimationRetargetProfile) {
+                    AnimationRetargetProfileDefinition def;
+                    std::string err;
+                    if (AnimationAssetCodec::LoadRetargetProfile(pathStr, def, &err)) {
+                        ImGui::Text("Name: %s", def.Name.c_str());
+                        ImGui::Text("Mappings: %zu (EditorOnly Asset)", def.JointMappings.size());
+                        ImGui::TextDisabled("Source Rig: %s", def.SourceSkeletonRef.c_str());
+                        ImGui::TextDisabled("Target Rig: %s", def.TargetSkeletonRef.c_str());
+                    } else {
+                        ImGui::TextColored(EditorTheme::StopRed, "%s", err.c_str());
+                    }
+                }
+            }
+            if (m_OnOpenAnimationStudioCallback) {
+                ImGui::Spacing();
+                if (EditorWidgets::AccentButton(AXLE_ICON_FILM "  Open in Animation Studio", EditorTheme::CatAnimation,
+                                                ImVec2(ImGui::GetContentRegionAvail().x, 28.0f))) {
+                    m_OnOpenAnimationStudioCallback(path);
                 }
             }
             return;

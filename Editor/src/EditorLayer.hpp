@@ -19,6 +19,8 @@
 #include <Axle/UICanvasDesignerPanel.hpp>
 #include <Axle/HLSLStudioPanel.hpp>
 #include <Axle/MaterialGraphStudioPanel.hpp>
+#include <Axle/AnimationStudioPanel.hpp>
+#include <Axle/SkeletalMeshImporter.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/PhysicsDebugRenderer.hpp>
 #include <Axle/Scene.hpp>
@@ -328,9 +330,9 @@ private:
         WorkspaceTabKind Kind = WorkspaceTabKind::MaterialGraph;
         std::unique_ptr<Axle::MaterialGraphStudioPanel> MaterialPanel;
         std::unique_ptr<Axle::UICanvasDesignerPanel> CanvasPanel;
+        std::unique_ptr<Axle::AnimationStudioPanel> AnimationPanel;
         // Extension slots for future full-workspace Studio tabs:
         // std::unique_ptr<Axle::VFXStudioPanel> VFXPanel;
-        // std::unique_ptr<Axle::AnimationStudioPanel> AnimationPanel;
     };
     std::vector<WorkspaceTab> m_WorkspaceTabs;
     uint64_t m_NextWorkspaceTabID = 1;
@@ -363,6 +365,7 @@ public:
     bool OpenMaterialGraphAssetForCapture(const std::filesystem::path& path);
     void SetSceneWorkspaceActiveForCapture() { m_ActiveWorkspaceTabID = 0; }
     Axle::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel();
+    Axle::AnimationStudioPanel& GetAnimationStudioPanel();
 private:
     bool CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document = {});
     std::vector<Axle::GuardedDocument> CollectDocuments();
@@ -380,16 +383,20 @@ private:
     void OpenMaterialGraphDocument(const std::filesystem::path& path);
     bool OpenMaterialGraphResolved(const std::filesystem::path& resolvedPath);
     void OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Axle::MaterialComponent* component = nullptr);
+    void OpenAnimationDocument(const std::filesystem::path& path);
 
     WorkspaceTab* FindWorkspaceTab(uint64_t tabID);
     const WorkspaceTab* FindWorkspaceTab(uint64_t tabID) const;
     WorkspaceTab* FindWorkspaceTabByPath(WorkspaceTabKind kind, const std::filesystem::path& path);
+    WorkspaceTab* FindCompatibleAnimationTab(const std::filesystem::path& path);
     bool IsStudioWorkspaceActive() const { return FindWorkspaceTab(m_ActiveWorkspaceTabID) != nullptr; }
 
     WorkspaceTab& CreateMaterialGraphTab(bool activate = true);
     WorkspaceTab& AcquireTargetMaterialGraphTab();
     WorkspaceTab& CreateCanvasStudioTab(bool activate = true);
     WorkspaceTab& AcquireTargetCanvasStudioTab();
+    WorkspaceTab& CreateAnimationStudioTab(bool activate = true);
+    WorkspaceTab& AcquireTargetAnimationStudioTab();
     void ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind);
     void CloseWorkspaceTab(uint64_t tabID);
     void RequestCloseWorkspaceTab(uint64_t tabID);
@@ -434,6 +441,14 @@ private:
         float TileScale = 8.0f;
         glm::vec4 ColorPrimary{ 0.85f, 0.88f, 0.92f, 1.0f };
         glm::vec4 ColorSecondary{ 0.65f, 0.70f, 0.76f, 1.0f };
+        int ImportKind = 0; // 0 = Static 3D Mesh, 1 = Skinned Character, 2 = Meshless Motion
+        Axle::SkeletalSourceProbe Probe{};
+        bool ImportClips = true;
+        bool CreateStarterController = true;
+        bool AttachToExistingSkeleton = false;
+        std::filesystem::path TargetSkeletonPath;
+        std::vector<std::filesystem::path> AvailableSkeletons;
+        bool OpenInAnimationStudio = true;
         std::string ErrorMessage;
     };
 
