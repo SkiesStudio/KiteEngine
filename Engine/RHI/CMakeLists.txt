@@ -18,6 +18,7 @@ add_library(AxleRHI STATIC
     src/RHISwitcher.cpp
     src/RHIMesh.cpp
     src/RHISkinnedMesh.cpp
+    src/RHISkinningPalettePool.cpp
     src/RHIMaterial.cpp
     src/RHISampler.cpp
     src/RHIDescriptorPool.cpp

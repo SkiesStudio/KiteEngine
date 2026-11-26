@@ -71,6 +71,10 @@ namespace Axle::RHI {
         bool UpdateSamplerRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& samplers);
         bool UpdateSampler(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* sampler);
 
+        // Update structured/storage buffer descriptor range within a descriptor set
+        bool UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors);
+        bool UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv);
+
         // Publish a fresh arena; outstanding leases retain the old descriptor sets.
         void Reset();
 

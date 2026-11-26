@@ -40,6 +40,25 @@ namespace Axle {
 
         // Canonical vertex input description for graphics pipeline creation
         RHI::RHIVertexInputDesc GetCanonicalVertexInputDesc();
+        // Canonical 96-byte vertex input description for hardware skinned graphics pipelines
+        RHI::RHIVertexInputDesc GetCanonicalSkinnedVertexInputDesc();
+    }
+
+    // =========================================================================
+    // 1B. Hardware Skinning SM 6.0 / Vulkan Binding Contracts (M19-A2.2)
+    // =========================================================================
+    namespace SkinningContract {
+        constexpr uint32_t PaletteRegister = 0;                 // t0, space6 StructuredBuffer<float4>
+        constexpr uint32_t PaletteSpace = 6;
+        constexpr uint32_t PaletteFloat4sPerJoint = 3;          // 48-byte 3x4 affine stride
+        constexpr uint32_t MaxSupportedJoints = 1024;
+        constexpr uint32_t DrawConstantsSliceBytes = 256;
+        constexpr uint32_t ForwardDrawConstantsRegister = 9;    // b9, space0
+        constexpr uint32_t MaterialGraphDrawConstantsRegister = 10; // b10, space0
+        constexpr uint32_t ShadowDrawConstantsRegister = 2;     // b2, space0
+        constexpr uint32_t VelocityDrawConstantsRegister = 2;   // b2, space0
+        constexpr uint32_t ObjectIDDrawConstantsRegister = 1;   // b1, space0
+        constexpr uint32_t MaxD3D12RootSignatureDwords = 64;
     }
 
     // =========================================================================

@@ -74,6 +74,24 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleCascadedShadowRenderingTests>/dxcompiler.dll"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCascadedShadowRenderingTests>/dxil.dll")
 endif()
+add_executable(AxleSkinnedRenderingTests EXCLUDE_FROM_ALL src/Test_SkinnedRenderingGPU.cpp)
+target_link_libraries(AxleSkinnedRenderingTests PRIVATE Axle::Scene)
+target_compile_definitions(AxleSkinnedRenderingTests PRIVATE
+    AXLE_FORWARD_PBR_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ForwardPBR.hlsl"
+    AXLE_SKINNING_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli"
+    AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+option(AXLE_ENABLE_SKINNED_GPU_TESTS "Register physical D3D12/Vulkan skinned rendering tests" OFF)
+if(AXLE_ENABLE_SKINNED_GPU_TESTS)
+    foreach(backend dx12 vulkan)
+        add_test(NAME SkinnedGPU_${backend} COMMAND $<TARGET_FILE:AxleSkinnedRenderingTests> ${backend})
+        set_tests_properties(SkinnedGPU_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "animation;render;gpu" RUN_SERIAL TRUE TIMEOUT 180)
+    endforeach()
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleSkinnedRenderingTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleSkinnedRenderingTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleSkinnedRenderingTests>/dxil.dll")
+endif()
 add_executable(AxleMaterialGraphCompilerTests EXCLUDE_FROM_ALL src/Test_MaterialGraphCompiler.cpp)
 target_link_libraries(AxleMaterialGraphCompilerTests PRIVATE Axle::Asset Axle::Scene)
 target_include_directories(AxleMaterialGraphCompilerTests PRIVATE src)
@@ -637,6 +655,7 @@ target_include_directories(AxleRenderUnitTests PRIVATE rendering src)
 # M15-U1-01.1 & M15-U1-01.4: inspect canonical shader sources for lighting & exposure contracts.
 target_compile_definitions(AxleRenderUnitTests PRIVATE
     AXLE_FORWARD_PBR_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ForwardPBR.hlsl"
+    AXLE_SKINNING_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli"
     AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SurfaceLightingCommon.hlsli"
     AXLE_SURFACE_NORMAL_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SurfaceNormal.hlsl"
     AXLE_MATERIAL_SURFACE_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/MaterialSurface.hlsl"
@@ -1038,7 +1057,7 @@ set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests A
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
 list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests)
-list(APPEND AXLE_TEST_TARGETS AxleLocalShadowRenderingTests AxleLocalShadowTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleMaterialGraphTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests)
+list(APPEND AXLE_TEST_TARGETS AxleLocalShadowRenderingTests AxleLocalShadowTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleMaterialGraphTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests AxleSkinnedRenderingTests)
 list(APPEND AXLE_TEST_TARGETS AxleMaterialGraphCompilerTests AxleMaterialGraphRuntimeTests AxleMaterialGraphResourceTests AxleMaterialGraphSlangTests AxleMaterialGraphOpenGLPolicyTests)
 list(APPEND AXLE_TEST_TARGETS AxleRenderLifetimeStressTests AxleM15U10BaselineScorecard)
 list(APPEND AXLE_TEST_TARGETS AxleRenderAcceptanceTests)

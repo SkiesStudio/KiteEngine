@@ -83,6 +83,81 @@ namespace Axle {
             return desc;
         }
 
+        RHI::RHIVertexInputDesc GetCanonicalSkinnedVertexInputDesc() {
+            RHI::RHIVertexInputDesc desc;
+
+            RHI::RHIVertexStream stream0;
+            stream0.BindingSlot = 0;
+            stream0.Stride = static_cast<uint16_t>(sizeof(RHI::RHISkinnedVertex3D));
+            stream0.StepRate = nri::VertexStreamStepRate::PER_VERTEX;
+            desc.Streams.push_back(stream0);
+
+            RHI::RHIVertexLayoutAttribute pos;
+            pos.SemanticName = "POSITION";
+            pos.SemanticIndex = 0;
+            pos.Location = 0;
+            pos.Offset = offsetof(RHI::RHISkinnedVertex3D, Position);
+            pos.Format = nri::Format::RGB32_SFLOAT;
+            pos.StreamIndex = 0;
+            desc.Attributes.push_back(pos);
+
+            RHI::RHIVertexLayoutAttribute norm;
+            norm.SemanticName = "NORMAL";
+            norm.SemanticIndex = 0;
+            norm.Location = 1;
+            norm.Offset = offsetof(RHI::RHISkinnedVertex3D, Normal);
+            norm.Format = nri::Format::RGB32_SFLOAT;
+            norm.StreamIndex = 0;
+            desc.Attributes.push_back(norm);
+
+            RHI::RHIVertexLayoutAttribute tan;
+            tan.SemanticName = "TANGENT";
+            tan.SemanticIndex = 0;
+            tan.Location = 2;
+            tan.Offset = offsetof(RHI::RHISkinnedVertex3D, Tangent);
+            tan.Format = nri::Format::RGBA32_SFLOAT;
+            tan.StreamIndex = 0;
+            desc.Attributes.push_back(tan);
+
+            RHI::RHIVertexLayoutAttribute uv;
+            uv.SemanticName = "TEXCOORD";
+            uv.SemanticIndex = 0;
+            uv.Location = 3;
+            uv.Offset = offsetof(RHI::RHISkinnedVertex3D, TexCoord);
+            uv.Format = nri::Format::RG32_SFLOAT;
+            uv.StreamIndex = 0;
+            desc.Attributes.push_back(uv);
+
+            RHI::RHIVertexLayoutAttribute col;
+            col.SemanticName = "COLOR";
+            col.SemanticIndex = 0;
+            col.Location = 4;
+            col.Offset = offsetof(RHI::RHISkinnedVertex3D, Color);
+            col.Format = nri::Format::RGBA32_SFLOAT;
+            col.StreamIndex = 0;
+            desc.Attributes.push_back(col);
+
+            RHI::RHIVertexLayoutAttribute joints;
+            joints.SemanticName = "BLENDINDICES";
+            joints.SemanticIndex = 0;
+            joints.Location = 5;
+            joints.Offset = offsetof(RHI::RHISkinnedVertex3D, JointIndices);
+            joints.Format = nri::Format::RGBA32_UINT;
+            joints.StreamIndex = 0;
+            desc.Attributes.push_back(joints);
+
+            RHI::RHIVertexLayoutAttribute weights;
+            weights.SemanticName = "BLENDWEIGHT";
+            weights.SemanticIndex = 0;
+            weights.Location = 6;
+            weights.Offset = offsetof(RHI::RHISkinnedVertex3D, JointWeights);
+            weights.Format = nri::Format::RGBA32_SFLOAT;
+            weights.StreamIndex = 0;
+            desc.Attributes.push_back(weights);
+
+            return desc;
+        }
+
     } // namespace VertexLayoutContract
 
     // =========================================================================

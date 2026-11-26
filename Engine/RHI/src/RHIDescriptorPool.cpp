@@ -210,6 +210,16 @@ namespace Axle::RHI {
         return UpdateSamplerRange(set, rangeIndex, slot, descs);
     }
 
+    bool RHIDescriptorPool::UpdateBufferRange(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t baseSlot, const std::vector<nri::Descriptor*>& descriptors) {
+        return UpdateTextureRange(set, rangeIndex, baseSlot, descriptors);
+    }
+
+    bool RHIDescriptorPool::UpdateStructuredBuffer(nri::DescriptorSet* set, uint32_t rangeIndex, uint32_t slot, nri::Descriptor* srv) {
+        if (!set || !srv) return false;
+        std::vector<nri::Descriptor*> descs = { srv };
+        return UpdateTextureRange(set, rangeIndex, slot, descs);
+    }
+
     bool RHIDescriptorPool::IsInUse() const {
         if (!IsValid()) return false;
         const auto& resources = RHIDevice::Get().GetResources();

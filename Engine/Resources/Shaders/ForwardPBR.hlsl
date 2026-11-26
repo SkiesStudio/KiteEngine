@@ -63,10 +63,15 @@ cbuffer MaterialConstants : register(b3, space0) {
 };
 bool HasMaterialMap(uint slot) { return (u_MaterialFlags.x & (1u << slot)) != 0; }
 
+#ifndef AXLE_SKINNED_VERTEX
 cbuffer BatchInstanceConstants : register(b9, space0) {
     float4x4 u_InstanceModels[64];
     uint4    u_BatchInfo; // x = instanceCount (0 = single-draw u_Model, >0 = instanced transform lookup)
 };
+#else
+#define AXLE_SKIN_CONSTANTS_REGISTER b9
+#include "SkinningCommon.hlsli"
+#endif
 
 // -----------------------------------------------------------------------------
 // Scene Uniform Buffer (Register b1, Space 0)
@@ -201,6 +206,47 @@ struct PSInput {
 // =============================================================================
 // VERTEX SHADER ENTRY POINT
 // =============================================================================
+#ifdef AXLE_SKINNED_VERTEX
+struct VSInputSkinned {
+    float3 Position     : POSITION;
+    float3 Normal       : NORMAL;
+    float4 Tangent      : TANGENT;
+    float2 TexCoord     : TEXCOORD0;
+    float4 Color        : COLOR0;
+    uint4  JointIndices : BLENDINDICES0;
+    float4 JointWeights : BLENDWEIGHT0;
+};
+
+PSInput VSMainSkinned(VSInputSkinned input) {
+    PSInput output;
+    float3 skinnedPos;
+    float3 skinnedNormal;
+    float4 skinnedTangent;
+    AxleSkinVertex(u_SkinCurrPaletteOffset,
+                   input.Position, input.Normal, input.Tangent,
+                   input.JointIndices, input.JointWeights,
+                   skinnedPos, skinnedNormal, skinnedTangent);
+
+    float4 worldPos    = mul(u_Model, float4(skinnedPos, 1.0));
+    output.PositionCS  = mul(u_ViewProjection, worldPos);
+    output.WorldPos    = worldPos.xyz;
+    // Cofactors implement inverse-transpose without requiring a second matrix.
+    float3 a = mul((float3x3)u_Model, float3(1, 0, 0));
+    float3 b = mul((float3x3)u_Model, float3(0, 1, 0));
+    float3 c = mul((float3x3)u_Model, float3(0, 0, 1));
+    float handedness = dot(a, cross(b, c)) < 0.0 ? -1.0 : 1.0;
+    float3 transformedNormal = (cross(b, c) * skinnedNormal.x + cross(c, a) * skinnedNormal.y + cross(a, b) * skinnedNormal.z) * handedness;
+    output.NormalWS = dot(transformedNormal, transformedNormal) > 1e-12 ? normalize(transformedNormal) : float3(0, 1, 0);
+    float3 transformedTangent = mul((float3x3)u_Model, skinnedTangent.xyz);
+    transformedTangent = transformedTangent - output.NormalWS * dot(output.NormalWS, transformedTangent);
+    output.TangentWS = float4(dot(transformedTangent, transformedTangent) > 1e-12 ? normalize(transformedTangent) : float3(1, 0, 0),
+                              skinnedTangent.w * handedness);
+    output.TexCoord    = input.TexCoord;
+    output.VertexColor = input.Color;
+    output.LocalPos    = skinnedPos;
+    return output;
+}
+#else
 PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
     PSInput output;
     const float4x4 modelMatrix = (u_BatchInfo.x > 0u && instanceID < u_BatchInfo.x)
@@ -223,6 +269,7 @@ PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
     output.LocalPos    = input.Position;
     return output;
 }
+#endif
 
 // =============================================================================
 // PHYSICALLY BASED RENDERING (PBR) SHARED LIGHTING KERNEL

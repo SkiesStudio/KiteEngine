@@ -1,0 +1,120 @@
+#pragma once
+
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace Axle::RHI {
+
+    struct alignas(16) RHISkinnedDrawConstants {
+        uint32_t CurrPaletteOffset = 0;
+        uint32_t PrevPaletteOffset = 0;
+        uint32_t JointCount = 0;
+        uint32_t Flags = 0;
+    };
+    static_assert(sizeof(RHISkinnedDrawConstants) == 16, "RHISkinnedDrawConstants must be 16 bytes");
+
+    struct RHISkinPaletteAllocation {
+        uint32_t CurrJointOffset = 0;
+        uint32_t PrevJointOffset = 0;
+        uint32_t JointCount = 0;
+        uint32_t DrawCBOffsetBytes = 0;
+        bool Valid = false;
+    };
+
+    struct RHISkinningPalettePoolDesc {
+        uint32_t MinSlots = 3;
+        uint32_t MaxSlots = 8;
+        uint32_t InitialJointCapacity = 4096;
+        uint32_t InitialDrawCapacity = 256;
+        std::string DebugName = "SkinningPalettePool";
+    };
+
+    // Frame-token-synchronized ring owning per-frame StructuredBuffer<float4> bone palettes (t0, space6)
+    // and 256B-aligned dynamic Root CBV slices (RHISkinnedDrawConstants).
+    class RHISkinningPalettePool {
+    public:
+        static constexpr uint32_t kMaxSupportedJointsPerActor = 1024;
+        static constexpr uint32_t kFloat4sPerJoint = 3; // 48-byte 3x4 affine row stride
+        static constexpr uint32_t kDrawConstantSliceBytes = 256;
+        static constexpr uint32_t kSkinFlagHasMotionHistory = 1u << 0;
+        static constexpr uint32_t kSkinFlagEnabled = 1u << 1;
+
+        RHISkinningPalettePool() = default;
+        ~RHISkinningPalettePool() { Shutdown(); }
+
+        RHISkinningPalettePool(const RHISkinningPalettePool&) = delete;
+        RHISkinningPalettePool& operator=(const RHISkinningPalettePool&) = delete;
+        RHISkinningPalettePool(RHISkinningPalettePool&&) noexcept = default;
+        RHISkinningPalettePool& operator=(RHISkinningPalettePool&&) noexcept = default;
+
+        static bool ValidateJointCount(uint32_t jointCount, std::string* outDiagnostic = nullptr);
+
+        bool Init(const RHISkinningPalettePoolDesc& desc = {});
+        void Shutdown();
+        bool IsValid() const;
+
+        // Acquires an idle ring slot and resets CPU staging cursors (joint 0 = identity, draw 0 = disabled/bind).
+        bool BeginFrame();
+
+        // Resets CPU staging cursors only (useful for device-free CPU tests).
+        void ResetStaging();
+
+        // Stages an actor's current & previous 3x4 row palettes into CPU staging buffers and returns offsets.
+        // Deduplicates prevRows when !hasMotionHistory, empty, or byte-identical to currRows.
+        RHISkinPaletteAllocation AppendActorPalette(std::span<const glm::vec4> currRows3x4,
+                                                    std::span<const glm::vec4> prevRows3x4,
+                                                    uint32_t jointCount,
+                                                    bool hasMotionHistory,
+                                                    std::string* outDiagnostic = nullptr);
+
+        // Ensures the active GPU slot buffers fit staged data and uploads contiguous ranges to HostUpload VRAM.
+        bool FlushToGPU();
+
+        // Stamps the active slot with the queue submission token to prevent cross-frame aliasing.
+        void EndFrame(RHICompletionToken token);
+
+        const RHIBuffer* GetActivePaletteBuffer() const;
+        nri::Descriptor* GetActivePaletteSRV() const;
+        const RHIBuffer* GetActiveDrawConstantsBuffer() const;
+        nri::Descriptor* GetActiveDrawConstantsCBV() const;
+
+        size_t GetActiveSlotIndex() const { return m_ActiveSlot; }
+        uint64_t GetActiveSlotGeneration() const;
+        uint32_t GetSlotCount() const { return static_cast<uint32_t>(m_Slots.size()); }
+        uint32_t GetStagedJointCount() const { return static_cast<uint32_t>(m_StagingFloat4s.size() / kFloat4sPerJoint); }
+        uint32_t GetStagedDrawCount() const { return m_StagedDrawCount; }
+        uint64_t GetEpoch() const { return m_DeviceEpoch; }
+        const std::vector<glm::vec4>& GetStagedPaletteData() const { return m_StagingFloat4s; }
+        const std::vector<uint8_t>& GetStagedDrawData() const { return m_StagingDrawBytes; }
+
+    private:
+        struct Slot {
+            RHIBuffer PaletteBuffer;
+            RHIBuffer DrawConstantsBuffer;
+            uint32_t JointCapacity = 0;
+            uint32_t DrawCapacity = 0;
+            uint64_t Generation = 0;
+            RHICompletionToken LastUsedToken{};
+            bool NeedsCompletionStamp = false;
+        };
+
+        bool InitSlotBuffers(size_t slotIndex, uint32_t jointCap, uint32_t drawCap);
+        static bool IsSlotBusy(RHIDevice& device, const Slot& slot);
+
+        RHISkinningPalettePoolDesc m_Desc{};
+        std::vector<Slot> m_Slots;
+        size_t m_ActiveSlot = 0;
+        uint64_t m_DeviceEpoch = 0;
+        bool m_Initialized = false;
+
+        std::vector<glm::vec4> m_StagingFloat4s;
+        std::vector<uint8_t> m_StagingDrawBytes;
+        uint32_t m_StagedDrawCount = 0;
+    };
+
+}

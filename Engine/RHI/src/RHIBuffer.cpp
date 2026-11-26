@@ -54,9 +54,14 @@ namespace Axle::RHI {
                 (static_cast<uint32_t>(desc.Usage) & ~127u) ||
                 (desc.StructureStride && (desc.StructureStride % 4 || desc.StructureStride > 2048 || desc.Size % desc.StructureStride)) ||
                 (desc.ByteAddress && desc.Size % 4)) return false;
-            if ((desc.Usage & RHIBufferUsage::Constant) != RHIBufferUsage::None &&
-                (desc.Size > limits.memory.constantBufferMaxRange ||
-                 desc.Size % std::max(1u, limits.memoryAlignment.constantBufferOffset))) return false;
+            if ((desc.Usage & RHIBufferUsage::Constant) != RHIBufferUsage::None) {
+                const uint64_t viewSize = desc.ConstantViewSize ? static_cast<uint64_t>(desc.ConstantViewSize) : desc.Size;
+                const uint64_t cbAlign = std::max<uint64_t>(1u, limits.memoryAlignment.constantBufferOffset);
+                if (!viewSize || viewSize > limits.memory.constantBufferMaxRange || viewSize > desc.Size ||
+                    (viewSize % cbAlign) || (desc.Size % cbAlign)) {
+                    return false;
+                }
+            }
             if (desc.MemoryLocation == RHIMemoryLocation::HostReadback && desc.Usage != RHIBufferUsage::None) return false;
             return true;
         }
@@ -112,7 +117,9 @@ namespace Axle::RHI {
         const auto& core = device.GetNRICore();
         if ((m_Desc.Usage & RHIBufferUsage::Constant) != RHIBufferUsage::None) {
             nri::BufferViewDesc view{};
-            view.buffer = m_Buffer; view.type = nri::BufferView::CONSTANT_BUFFER; view.size = m_Desc.Size;
+            view.buffer = m_Buffer;
+            view.type = nri::BufferView::CONSTANT_BUFFER;
+            view.size = m_Desc.ConstantViewSize ? static_cast<uint64_t>(m_Desc.ConstantViewSize) : m_Desc.Size;
             const auto result = ScopedRHIFault::Invoke("CreateBufferCBV", [&] { return core.CreateBufferView(view, m_CBV); });
             if (result != nri::Result::SUCCESS || !m_CBV) return false;
         }

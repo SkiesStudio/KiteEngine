@@ -1,7 +1,11 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/RenderWorld.hpp>
+#include <Axle/RenderContracts.hpp>
 #include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/SceneExtraction.hpp>
+#include <fstream>
+#include <sstream>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/DataComponents.hpp>
@@ -534,6 +538,96 @@ namespace Axle::RenderTests {
         return true;
     }
 
+    static bool Test_M19_A22_SkinningABIRingAndShaderContracts() {
+        using namespace Axle::RHI;
+
+        const RHIVertexInputDesc skinnedLayout = VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
+        RENDER_CHECK(skinnedLayout.Streams.size() == 1 &&
+                     skinnedLayout.Streams[0].Stride == sizeof(RHISkinnedVertex3D) &&
+                     skinnedLayout.Streams[0].Stride == 96,
+                     "Canonical skinned vertex stream stride is 96 bytes");
+        RENDER_CHECK(skinnedLayout.Attributes.size() == 7,
+                     "Canonical skinned vertex layout has 7 attributes");
+        RENDER_CHECK(skinnedLayout.Attributes[5].SemanticName == "BLENDINDICES" &&
+                     skinnedLayout.Attributes[5].Location == 5 &&
+                     skinnedLayout.Attributes[5].Offset == 64 &&
+                     skinnedLayout.Attributes[5].Format == nri::Format::RGBA32_UINT,
+                     "BLENDINDICES0 at location 5 offset 64 RGBA32_UINT");
+        RENDER_CHECK(skinnedLayout.Attributes[6].SemanticName == "BLENDWEIGHT" &&
+                     skinnedLayout.Attributes[6].Location == 6 &&
+                     skinnedLayout.Attributes[6].Offset == 80 &&
+                     skinnedLayout.Attributes[6].Format == nri::Format::RGBA32_SFLOAT,
+                     "BLENDWEIGHT0 at location 6 offset 80 RGBA32_SFLOAT");
+
+        const RHIBufferDesc dynCB = RHIBufferDesc::DynamicConstantPool(1024, 256, RHIMemoryLocation::HostUpload, "SkinCB");
+        RENDER_CHECK(dynCB.Size == 262144 && dynCB.ConstantViewSize == 256 &&
+                     dynCB.Usage == RHIBufferUsage::Constant,
+                     "DynamicConstantPool sets per-slice 256B view size cleanly across >64KB pools");
+
+        static_assert(sizeof(RHISkinnedDrawConstants) == 16);
+        RENDER_CHECK(SkinningContract::PaletteSpace == 6 &&
+                     SkinningContract::PaletteRegister == 0 &&
+                     SkinningContract::PaletteFloat4sPerJoint == 3 &&
+                     SkinningContract::MaxSupportedJoints == 1024 &&
+                     SkinningContract::MaxD3D12RootSignatureDwords == 64,
+                     "SkinningContract constants match M19 SM 6.0 ABI");
+
+        std::string diag;
+        RENDER_CHECK(RHISkinningPalettePool::ValidateJointCount(1, &diag) &&
+                     RHISkinningPalettePool::ValidateJointCount(256, &diag) &&
+                     RHISkinningPalettePool::ValidateJointCount(1024, &diag),
+                     "ValidateJointCount accepts 1..1024 joints (including >128)");
+        RENDER_CHECK(!RHISkinningPalettePool::ValidateJointCount(0, &diag) && !diag.empty(),
+                     "ValidateJointCount rejects 0 joints with diagnostic");
+        RENDER_CHECK(!RHISkinningPalettePool::ValidateJointCount(1025, &diag) &&
+                     diag.find("1024") != std::string::npos,
+                     "ValidateJointCount rejects 1025 joints with explicit 1024 limit diagnostic");
+
+        RHISkinningPalettePool pool;
+        pool.ResetStaging();
+        RENDER_CHECK(pool.GetStagedJointCount() == 1 && pool.GetStagedDrawCount() == 1,
+                     "ResetStaging reserves joint 0 identity and draw 0 default slice");
+        std::vector<glm::vec4> currRows(300 * 3, glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
+        std::vector<glm::vec4> prevDiffRows(300 * 3, glm::vec4(2.0f, 0.0f, 0.0f, 0.0f));
+        const RHISkinPaletteAllocation aIdentical = pool.AppendActorPalette(currRows, currRows, 300, true, &diag);
+        RENDER_CHECK(aIdentical.Valid &&
+                     aIdentical.CurrJointOffset == 1 &&
+                     aIdentical.PrevJointOffset == 1 &&
+                     aIdentical.DrawCBOffsetBytes == 256,
+                     "Identical Curr/Prev palettes share offset cleanly at 256B CB slice");
+
+        const RHISkinPaletteAllocation aDistinct = pool.AppendActorPalette(currRows, prevDiffRows, 300, true, &diag);
+        RENDER_CHECK(aDistinct.Valid &&
+                     aDistinct.CurrJointOffset == 301 &&
+                     aDistinct.PrevJointOffset == 601 &&
+                     aDistinct.DrawCBOffsetBytes == 512,
+                     "Distinct Curr/Prev 300-joint (>128) palettes allocate contiguous slices");
+
+        std::vector<glm::vec4> tooManyRows(1025 * 3, glm::vec4(0.0f));
+        const RHISkinPaletteAllocation aOverLimit = pool.AppendActorPalette(tooManyRows, {}, 1025, false, &diag);
+        RENDER_CHECK(!aOverLimit.Valid && !diag.empty(),
+                     "AppendActorPalette rejects 1025 joints with diagnostic");
+
+        auto readText = [](const char* path) -> std::string {
+            std::ifstream f(path);
+            if (!f.is_open()) return {};
+            std::stringstream ss;
+            ss << f.rdbuf();
+            return ss.str();
+        };
+        const std::string skinCommon = readText(AXLE_SKINNING_COMMON_SHADER_PATH);
+        const std::string fwdPBR = readText(AXLE_FORWARD_PBR_SHADER_PATH);
+        RENDER_CHECK(skinCommon.find("register(t0, space6)") != std::string::npos &&
+                     skinCommon.find("cbuffer SkinnedDrawConstants") != std::string::npos,
+                     "SkinningCommon.hlsli declares space6 palette buffer and SkinnedDrawConstants");
+        RENDER_CHECK(fwdPBR.find("AXLE_SKINNED_VERTEX") != std::string::npos &&
+                     fwdPBR.find("VSMainSkinned") != std::string::npos &&
+                     fwdPBR.find("BLENDINDICES0") != std::string::npos &&
+                     fwdPBR.find("BLENDWEIGHT0") != std::string::npos,
+                     "ForwardPBR.hlsl defines VSMainSkinned and 96B skinned vertex inputs");
+        return true;
+    }
+
 } // namespace Axle::RenderTests
 
 bool RunRenderWorldExtractionUnitTests() {
@@ -547,6 +641,7 @@ bool RunRenderWorldExtractionUnitTests() {
     if (!Axle::RenderTests::Test_SkyBackgroundDoesNotImplyLighting()) return false;
     if (!Axle::RenderTests::Test_RenderWorldImmutabilityAndIsolation()) return false;
     if (!Axle::RenderTests::Test_M19_A21_RHISkinnedMeshContracts()) return false;
+    if (!Axle::RenderTests::Test_M19_A22_SkinningABIRingAndShaderContracts()) return false;
     std::cout << "  [RenderWorld] All RenderWorld extraction unit tests passed.\n";
     return true;
 }

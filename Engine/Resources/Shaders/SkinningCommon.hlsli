@@ -1,0 +1,109 @@
+// =============================================================================
+// SkinningCommon.hlsli - Unified SM 6.0 Hardware Skinning ABI (D3D12 DXIL & Vulkan SPIR-V)
+// Bindings fit strictly inside D3D12's 64-DWORD Root Signature limit using dynamic Root CBV
+// slices + register(t0, space6) 48-byte affine StructuredBuffer<float4> palettes.
+// =============================================================================
+#ifndef AXLE_SKINNING_COMMON_HLSLI
+#define AXLE_SKINNING_COMMON_HLSLI
+
+#ifndef AXLE_SKIN_CONSTANTS_REGISTER
+#define AXLE_SKIN_CONSTANTS_REGISTER b9
+#endif
+
+cbuffer SkinnedDrawConstants : register(AXLE_SKIN_CONSTANTS_REGISTER, space0) {
+    uint u_SkinCurrPaletteOffset;
+    uint u_SkinPrevPaletteOffset;
+    uint u_SkinJointCount;
+    uint u_SkinFlags;
+};
+
+StructuredBuffer<float4> g_SkinBonePalette : register(t0, space6);
+
+void AxleLoadSkinRows(uint paletteOffset, uint jointIndex, out float4 r0, out float4 r1, out float4 r2) {
+    const uint clampedJoint = (u_SkinJointCount > 0u) ? min(jointIndex, u_SkinJointCount - 1u) : 0u;
+    const uint baseIdx = (paletteOffset + clampedJoint) * 3u;
+    r0 = g_SkinBonePalette[baseIdx + 0u];
+    r1 = g_SkinBonePalette[baseIdx + 1u];
+    r2 = g_SkinBonePalette[baseIdx + 2u];
+}
+
+void AxleBlendSkinMatrix(uint paletteOffset, uint4 jointIndices, float4 jointWeights,
+                         out float4 outRow0, out float4 outRow1, out float4 outRow2) {
+    const bool skinEnabled = ((u_SkinFlags & 2u) != 0u) && (u_SkinJointCount > 0u);
+    const float wSum = jointWeights.x + jointWeights.y + jointWeights.z + jointWeights.w;
+    if (!skinEnabled || wSum <= 1e-6f) {
+        outRow0 = float4(1.0f, 0.0f, 0.0f, 0.0f);
+        outRow1 = float4(0.0f, 1.0f, 0.0f, 0.0f);
+        outRow2 = float4(0.0f, 0.0f, 1.0f, 0.0f);
+        return;
+    }
+
+    const float invW = 1.0f / wSum;
+    const float4 w = jointWeights * invW;
+
+    outRow0 = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    outRow1 = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    outRow2 = float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    if (w.x > 0.0f) {
+        float4 r0, r1, r2;
+        AxleLoadSkinRows(paletteOffset, jointIndices.x, r0, r1, r2);
+        outRow0 += r0 * w.x; outRow1 += r1 * w.x; outRow2 += r2 * w.x;
+    }
+    if (w.y > 0.0f) {
+        float4 r0, r1, r2;
+        AxleLoadSkinRows(paletteOffset, jointIndices.y, r0, r1, r2);
+        outRow0 += r0 * w.y; outRow1 += r1 * w.y; outRow2 += r2 * w.y;
+    }
+    if (w.z > 0.0f) {
+        float4 r0, r1, r2;
+        AxleLoadSkinRows(paletteOffset, jointIndices.z, r0, r1, r2);
+        outRow0 += r0 * w.z; outRow1 += r1 * w.z; outRow2 += r2 * w.z;
+    }
+    if (w.w > 0.0f) {
+        float4 r0, r1, r2;
+        AxleLoadSkinRows(paletteOffset, jointIndices.w, r0, r1, r2);
+        outRow0 += r0 * w.w; outRow1 += r1 * w.w; outRow2 += r2 * w.w;
+    }
+}
+
+float3 AxleSkinPosition(uint paletteOffset, float3 bindPos, uint4 jointIndices, float4 jointWeights) {
+    float4 r0, r1, r2;
+    AxleBlendSkinMatrix(paletteOffset, jointIndices, jointWeights, r0, r1, r2);
+    const float4 p = float4(bindPos, 1.0f);
+    return float3(dot(r0, p), dot(r1, p), dot(r2, p));
+}
+
+void AxleSkinVertex(uint paletteOffset,
+                    float3 bindPos,
+                    float3 bindNormal,
+                    float4 bindTangent,
+                    uint4 jointIndices,
+                    float4 jointWeights,
+                    out float3 outPos,
+                    out float3 outNormal,
+                    out float4 outTangent) {
+    float4 r0, r1, r2;
+    AxleBlendSkinMatrix(paletteOffset, jointIndices, jointWeights, r0, r1, r2);
+    const float4 p = float4(bindPos, 1.0f);
+    outPos = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+
+    // Columns of linear 3x3 skin matrix for cofactor inverse-transpose normal & signed scale.
+    const float3 a = float3(r0.x, r1.x, r2.x);
+    const float3 b = float3(r0.y, r1.y, r2.y);
+    const float3 c = float3(r0.z, r1.z, r2.z);
+    const float signDet = dot(a, cross(b, c)) < 0.0f ? -1.0f : 1.0f;
+    const float3 cofN = (cross(b, c) * bindNormal.x + cross(c, a) * bindNormal.y + cross(a, b) * bindNormal.z) * signDet;
+    outNormal = dot(cofN, cofN) > 1e-12f ? normalize(cofN) : float3(0.0f, 1.0f, 0.0f);
+
+    float3 tanVec = float3(dot(r0.xyz, bindTangent.xyz), dot(r1.xyz, bindTangent.xyz), dot(r2.xyz, bindTangent.xyz));
+    tanVec = tanVec - outNormal * dot(outNormal, tanVec);
+    if (dot(tanVec, tanVec) <= 1e-12f) {
+        const float3 fallbackAxis = abs(outNormal.z) < 0.99f ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
+        tanVec = cross(fallbackAxis, outNormal);
+    }
+    tanVec = normalize(tanVec);
+    outTangent = float4(tanVec, bindTangent.w * signDet);
+}
+
+#endif // AXLE_SKINNING_COMMON_HLSLI

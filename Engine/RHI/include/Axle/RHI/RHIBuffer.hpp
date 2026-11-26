@@ -61,6 +61,7 @@ namespace Axle::RHI {
     struct RHIBufferDesc {
         uint64_t Size = 0;
         uint32_t StructureStride = 0; // Stride in bytes for structured buffers (0 for raw/byte-address)
+        uint32_t ConstantViewSize = 0; // Per-slice CBV view size (0 = full Size) for dynamic root CBV rings
         RHIBufferUsage Usage = RHIBufferUsage::None;
         RHIMemoryLocation MemoryLocation = RHIMemoryLocation::Device;
         bool ByteAddress = false;     // Enable Raw/ByteAddress buffer views
@@ -89,6 +90,21 @@ namespace Axle::RHI {
             RHIBufferDesc desc;
             // Constant buffers in D3D12/Vulkan typically align to 256 bytes
             desc.Size = size > std::numeric_limits<uint64_t>::max() - 255 ? 0 : (size + 255) & ~255ULL;
+            desc.Usage = RHIBufferUsage::Constant;
+            desc.MemoryLocation = location;
+            desc.DebugName = name;
+            return desc;
+        }
+
+        static RHIBufferDesc DynamicConstantPool(uint64_t sliceCount, uint32_t sliceSize = 256,
+                                                 RHIMemoryLocation location = RHIMemoryLocation::HostUpload, const std::string& name = "") {
+            RHIBufferDesc desc;
+            const uint32_t clampedSlice = sliceSize == 0 ? 256u : sliceSize;
+            const uint32_t alignedSlice = clampedSlice > std::numeric_limits<uint32_t>::max() - 255u
+                ? 0u : ((clampedSlice + 255u) & ~255u);
+            desc.ConstantViewSize = alignedSlice;
+            desc.Size = (!alignedSlice || !sliceCount || sliceCount > std::numeric_limits<uint64_t>::max() / alignedSlice)
+                ? 0 : sliceCount * alignedSlice;
             desc.Usage = RHIBufferUsage::Constant;
             desc.MemoryLocation = location;
             desc.DebugName = name;
