@@ -105,3 +105,4 @@ test_output/
 
 # Generated per-project native plugin build cache and immutable artifacts.
 **/Intermediate/Plugins/
+**/Intermediate/Scripts/

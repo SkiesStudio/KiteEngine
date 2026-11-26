@@ -1,0 +1,8 @@
+# Axle Engine Project Configuration File
+Project:
+  SchemaVersion: 1
+  Name: AnimationDemo
+  StartScene: scenes/HumanoidLocomotion.axlescene
+  AssetDirectory: assets
+  RHIBackend: Direct3D12
+  Plugins:

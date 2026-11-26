@@ -1,0 +1,27 @@
+# AxleFileIdentity: 1 10379629920611950800
+SkeletalMesh {
+    id: "anim-10705888332991251067"
+    name: "Soldier_Mesh"
+    version: 1
+    skeletonRef: "characters/Soldier_Skeleton.axleasset"
+    geometryRef: "characters/Soldier.skelgeom"
+    sourceImportPath: "D:/WorkSpace/AxleEngine/Samples/AnimationDemo/Source/Soldier_Unified.glb"
+
+    MaterialSlot {
+        id: "slot_0"
+        name: "Vanguard_VisorMat"
+        defaultMaterialRef: "materials/Soldier_Visor.axleasset"
+    }
+
+    MaterialSlot {
+        id: "slot_1"
+        name: "VanguardBodyMat"
+        defaultMaterialRef: "materials/Soldier_Body.axleasset"
+    }
+
+    MaterialSlot {
+        id: "slot_default"
+        name: "Default"
+        defaultMaterialRef: "materials/Soldier_Body.axleasset"
+    }
+}

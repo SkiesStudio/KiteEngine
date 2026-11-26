@@ -1,0 +1,2460 @@
+# AxleFileIdentity: 1 14128601829756927596
+AnimationClip {
+    id: "anim-13757262696402276240"
+    name: "TPose"
+    version: 1
+    skeletonRef: "characters/Soldier_Skeleton.axleasset"
+    signature: "4a5a09ef33a68c98"
+    duration: 0.0333333351
+    frameRate: 30
+
+    Channel {
+        boneName: "mixamorig:Hips"
+        boneIndex: 1
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.161348596, 1.11170995, 106.130432]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.161348596, 1.11170995, 106.130432]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.66432894e-08, 0.707106829, 0.707106829, 2.10835296e-08]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.66432894e-08, 0.707106829, 0.707106829, 2.10835296e-08]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:Spine"
+        boneIndex: 2
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.038121298, 9.49051666, -1.39206278]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.038121298, 9.49051666, -1.39206278]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.73936651e-10, 3.13972692e-09, 2.6677796e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.73936651e-10, 3.13972692e-09, 2.6677796e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:Spine1"
+        boneIndex: 3
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0442305952, 11.0722809, -1.62407088]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0442305952, 11.0722809, -1.62407088]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.87741005e-26, 4.26325743e-14, -6.82121026e-13, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.87741005e-26, 4.26325743e-14, -6.82121026e-13, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:Spine2"
+        boneIndex: 4
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0505492724, 12.6540527, -1.8560816]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0505492724, 12.6540527, -1.8560816]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.85185989e-34, 0, 0, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.85185989e-34, 0, 0, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:Neck"
+        boneIndex: 5
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0568679012, 14.2357635, -2.08809137]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0568679012, 14.2357635, -2.08809137]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.20417043e-18, -4.26329267e-14, -2.27373703e-13, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.20417043e-18, -4.26329267e-14, -2.27373703e-13, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:Head"
+        boneIndex: 6
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.55111512e-16, 3.2802124, 0.313331604]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.55111512e-16, 3.2802124, 0.313331604]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0, 0, 0, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0, 0, 0, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftShoulder"
+        boneIndex: 7
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [6.72877264, 11.7566223, -2.05846071]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [6.72877264, 11.7566223, -2.05846071]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.707168221, 0.707045436, 2.17730882e-08, -2.17768061e-08]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.707168221, 0.707045436, 2.17730882e-08, -2.17768061e-08]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftArm"
+        boneIndex: 8
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-3.17875075, 14.0946779, -0.0592631772]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-3.17875075, 14.0946779, -0.0592631772]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.9843978e-08, 1.29195685e-08, -8.68683346e-05, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.9843978e-08, 1.29195685e-08, -8.68683346e-05, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftForeArm"
+        boneIndex: 9
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.0422932e-07, 23.1602955, 2.92901859e-07]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.0422932e-07, 23.1602955, 2.92901859e-07]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [6.93314774e-08, -1.5864957e-07, -6.33887794e-07, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [6.93314774e-08, -1.5864957e-07, -6.33887794e-07, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHand"
+        boneIndex: 10
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.70788039e-05, 24.0717678, 1.54358459e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.70788039e-05, 24.0717678, 1.54358459e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.38744838e-07, 0.000482235802, 6.88764487e-07, 0.999999881]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.38744838e-07, 0.000482235802, 6.88764487e-07, 0.999999881]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandThumb1"
+        boneIndex: 11
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.92505026, 4.17338467, -1.510903]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.92505026, 4.17338467, -1.510903]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.000166551428, -0.000192843101, -0.000167506529, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.000166551428, -0.000192843101, -0.000167506529, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.99999994, 1, 0.99999994]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.99999994, 1, 0.99999994]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandThumb2"
+        boneIndex: 12
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.73087955, 2.99799919, -1.73085523]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.73087955, 2.99799919, -1.73085523]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-8.08110781e-06, -4.71702697e-06, -1.23468254e-07, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-8.08110781e-06, -4.71702697e-06, -1.23468254e-07, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.99999994, 1, 0.99999994]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.99999994, 1, 0.99999994]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandIndex1"
+        boneIndex: 13
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.395979762, 14.6693563, -2.85587549]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.395979762, 14.6693563, -2.85587549]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.43681924e-11, 7.4505806e-08, -1.49011514e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.43681924e-11, 7.4505806e-08, -1.49011514e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandIndex2"
+        boneIndex: 14
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.3718336e-05, 3.24862218, -3.57125464e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.3718336e-05, 3.24862218, -3.57125464e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.91538625e-08, -1.04308128e-07, -6.87131205e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.91538625e-08, -1.04308128e-07, -6.87131205e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandIndex3"
+        boneIndex: 15
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.39378369e-06, 2.65957689, -4.26274491e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.39378369e-06, 2.65957689, -4.26274491e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.85691142e-08, 2.9495178e-15, -5.96189977e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.85691142e-08, 2.9495178e-15, -5.96189977e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandMiddle1"
+        boneIndex: 16
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.49567675e-06, 14.409811, -4.17177989e-06]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.49567675e-06, 14.409811, -4.17177989e-06]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [4.09494305e-08, 1.49011576e-08, 2.98454168e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [4.09494305e-08, 1.49011576e-08, 2.98454168e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandMiddle2"
+        boneIndex: 17
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-4.24953214e-07, 3.2590692, -3.4676239e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-4.24953214e-07, 3.2590692, -3.4676239e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.59609126e-08, -1.49011594e-08, -6.88975419e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.59609126e-08, -1.49011594e-08, -6.88975419e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandMiddle3"
+        boneIndex: 18
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.29636714e-06, 2.63986492, -2.43382656e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.29636714e-06, 2.63986492, -2.43382656e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.07416165e-09, -7.89326287e-16, 5.39820277e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.07416165e-09, -7.89326287e-16, 5.39820277e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandRing1"
+        boneIndex: 19
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.318859339, 13.1914501, 3.30525827]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.318859339, 13.1914501, 3.30525827]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.97879446e-08, 2.98023188e-08, 1.4929892e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.97879446e-08, 2.98023188e-08, 1.4929892e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandRing2"
+        boneIndex: 20
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.30096214e-06, 2.71763802, -1.87287424e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.30096214e-06, 2.71763802, -1.87287424e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-3.3005243e-08, -2.98023188e-08, -1.13763846e-07, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-3.3005243e-08, -2.98023188e-08, -1.13763846e-07, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandRing3"
+        boneIndex: 21
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.04185601e-05, 2.13445735, 4.30254731e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.04185601e-05, 2.13445735, 4.30254731e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.53665241e-08, 5.96046448e-08, -5.4116061e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.53665241e-08, 5.96046448e-08, -5.4116061e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandPinky1"
+        boneIndex: 22
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.521944821, 11.6363506, 5.61372328]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.521944821, 11.6363506, 5.61372328]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.49155248e-08, 2.98023224e-08, -1.48867869e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.49155248e-08, 2.98023224e-08, -1.48867869e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftHandPinky2"
+        boneIndex: 23
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.66140033e-06, 1.55937481, -7.57127054e-08]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.66140033e-06, 1.55937481, -7.57127054e-08]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.56028136e-06, -1.51776476e-06, -5.37267937e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.56028136e-06, -1.51776476e-06, -5.37267937e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightShoulder"
+        boneIndex: 24
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-6.82377815, 11.7566223, -2.11772251]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-6.82377815, 11.7566223, -2.11772251]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.05376614e-08, 1.05357643e-08, 0.707045197, 0.707168341]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.05376614e-08, 1.05357643e-08, 0.707045197, 0.707168341]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightArm"
+        boneIndex: 25
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-3.18354869, 14.0575228, -0.0592602529]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-3.18354869, 14.0575228, -0.0592602529]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.2984814e-12, -1.49011612e-08, 8.70948934e-05, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.2984814e-12, -1.49011612e-08, 8.70948934e-05, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightForeArm"
+        boneIndex: 26
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0, 23.160202, 0]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0, 23.160202, 0]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.95731893e-08, 3.9854438e-08, 4.31524916e-15, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.95731893e-08, 3.9854438e-08, 4.31524916e-15, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHand"
+        boneIndex: 27
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.47855162e-05, 24.1434097, -1.7103388e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.47855162e-05, 24.1434097, -1.7103388e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.23517329e-08, -0.000495607674, -1.10768218e-11, 0.999999881]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.23517329e-08, -0.000495607674, -1.10768218e-11, 0.999999881]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandThumb1"
+        boneIndex: 28
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.02733088, 4.1925807, 1.47237241]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.02733088, 4.1925807, 1.47237241]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.000162521377, 0.000192519234, -0.000170968196, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.000162521377, 0.000192519234, -0.000170968196, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandThumb2"
+        boneIndex: 29
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.74744916, 3.02662277, 1.74745381]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.74744916, 3.02662277, 1.74745381]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [7.35922731e-06, 5.69293934e-06, -2.47509797e-06, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [7.35922731e-06, 5.69293934e-06, -2.47509797e-06, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandThumb3"
+        boneIndex: 30
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.12338376, 3.67776322, 2.12340093]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.12338376, 3.67776322, 2.12340093]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.43749411e-06, -2.98101313e-08, -5.45739931e-06, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-5.43749411e-06, -2.98101313e-08, -5.45739931e-06, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandIndex1"
+        boneIndex: 31
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.408011466, 14.6368484, 3.0830152]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.408011466, 14.6368484, 3.0830152]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.47688493e-11, -1.49011612e-08, -1.49011541e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.47688493e-11, -1.49011612e-08, -1.49011541e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandIndex2"
+        boneIndex: 32
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-9.33930005e-06, 3.21621346, 2.6705653e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-9.33930005e-06, 3.21621346, 2.6705653e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.67637424e-08, 4.47034836e-08, -1.47694166e-11, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.67637424e-08, 4.47034836e-08, -1.47694166e-11, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandIndex3"
+        boneIndex: 33
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.43792001e-05, 2.63824868, 4.50594343e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.43792001e-05, 2.63824868, 4.50594343e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.49306842e-08, -2.98023224e-08, -2.97875378e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.49306842e-08, -2.98023224e-08, -2.97875378e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandMiddle1"
+        boneIndex: 34
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.55105112e-05, 14.5304403, -2.34587169e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.55105112e-05, 14.5304403, -2.34587169e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-4.09486773e-08, -1.49011594e-08, 2.98466247e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-4.09486773e-08, -1.49011594e-08, 2.98466247e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandMiddle2"
+        boneIndex: 35
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.93825142e-06, 3.12673068, -1.22844767e-07]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.93825142e-06, 3.12673068, -1.22844767e-07]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-6.98801387e-07, 7.28585292e-07, -1.53000008e-11, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-6.98801387e-07, 7.28585292e-07, -1.53000008e-11, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 0.99999994, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandMiddle3"
+        boneIndex: 36
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.4982022e-06, 2.67246222, 1.43603684e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.4982022e-06, 2.67246222, 1.43603684e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0091964351, -7.6820595e-07, -0.00680209231, 0.999934673]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.0091964351, -7.6820595e-07, -0.00680209231, 0.999934673]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.99999994, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.99999994, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandRing1"
+        boneIndex: 37
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.195795953, 12.7710943, -2.96601057]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.195795953, 12.7710943, -2.96601057]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.97875431e-08, -2.98023224e-08, 1.49306949e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.97875431e-08, -2.98023224e-08, 1.49306949e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandRing2"
+        boneIndex: 38
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.23604723e-05, 2.51280522, -3.9323113e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1.23604723e-05, 2.51280522, -3.9323113e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.34836265e-08, 2.98023224e-08, -4.4732996e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [3.34836265e-08, 2.98023224e-08, -4.4732996e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandRing3"
+        boneIndex: 39
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.51824677e-05, 2.19706011, 4.09875211e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.51824677e-05, 2.19706011, 4.09875211e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.48273092e-08, -5.96046412e-08, 7.45205355e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.48273092e-08, -5.96046412e-08, 7.45205355e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandPinky1"
+        boneIndex: 40
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.461513281, 11.7507696, -5.6505909]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.461513281, 11.7507696, -5.6505909]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.47706257e-11, -7.4505806e-08, -1.49011523e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-1.47706257e-11, -7.4505806e-08, -1.49011523e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightHandPinky2"
+        boneIndex: 41
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-9.13380518e-08, 1.67951548, 2.79555406e-05]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-9.13380518e-08, 1.67951548, 2.79555406e-05]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.97875378e-08, 1.49011612e-08, 1.49306949e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.97875378e-08, 1.49011612e-08, 1.49306949e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftUpLeg"
+        boneIndex: 42
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.61827278, -5.27229261, -1.01088607]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [9.61827278, -5.27229261, -1.01088607]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, -7.74836662e-05, 1.77194394e-07, 4.55498484e-05]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, -7.74836662e-05, 1.77194394e-07, 4.55498484e-05]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftLeg"
+        boneIndex: 43
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.116408005, 43.3445358, -1.3232857]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.116408005, 43.3445358, -1.3232857]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [7.60575058e-05, 1.92945365e-07, 2.2327221e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [7.60575058e-05, 1.92945365e-07, 2.2327221e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftFoot"
+        boneIndex: 44
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.10231404, 44.2921562, 4.21977663]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.10231404, 44.2921562, 4.21977663]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.707128346, 5.45458242e-05, -5.5103239e-05, 0.707085192]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.707128346, 5.45458242e-05, -5.5103239e-05, 0.707085192]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:LeftToeBase"
+        boneIndex: 45
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.59946299, 15.8138914, 11.8143225]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.59946299, 15.8138914, 11.8143225]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.97963325e-08, -6.08617767e-10, 1.1699533e-10, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.97963325e-08, -6.08617767e-10, 1.1699533e-10, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightUpLeg"
+        boneIndex: 46
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-9.94096661, -5.27272081, -1.2116555]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-9.94096661, -5.27272081, -1.2116555]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, -7.76433881e-05, -1.13128014e-08, 3.42071035e-05]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, -7.76433881e-05, -1.13128014e-08, 3.42071035e-05]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightLeg"
+        boneIndex: 47
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.103973962, 43.3048515, -2.03170443]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.103973962, 43.3048515, -2.03170443]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [5.67388197e-05, -3.04789097e-07, -2.77285004e-08, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [5.67388197e-05, -3.04789097e-07, -2.77285004e-08, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightFoot"
+        boneIndex: 48
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.117102571, 44.3314209, 4.7271862]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [0.117102571, 44.3314209, 4.7271862]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.707122743, 5.51301964e-05, -5.46726624e-05, 0.707090914]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-0.707122743, 5.51301964e-05, -5.46726624e-05, 0.707090914]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+
+    Channel {
+        boneName: "mixamorig:RightToeBase"
+        boneIndex: 49
+        positionInterpolation: 1
+        rotationInterpolation: 1
+        scaleInterpolation: 1
+
+        PosKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.59946871, 15.9998093, 11.8145437]
+        }
+
+        PosKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [-2.59946871, 15.9998093, 11.8145437]
+        }
+
+        RotKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.98017895e-08, 2.35717862e-10, 6.534151e-11, 1]
+        }
+
+        RotKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [2.98017895e-08, 2.35717862e-10, 6.534151e-11, 1]
+        }
+
+        ScaleKey {
+            time: 0
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+
+        ScaleKey {
+            time: 0.0333333351
+            inTangent: [0, 0, 0, 0]
+            outTangent: [0, 0, 0, 0]
+            val: [1, 1, 1]
+        }
+    }
+}
