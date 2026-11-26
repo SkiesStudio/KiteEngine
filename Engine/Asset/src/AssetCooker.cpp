@@ -227,9 +227,10 @@ namespace Axle {
                 std::string ext = PathToUtf8(path.extension());
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-                // Skip non-runtime companion, temporary, and raw 3D authoring source inputs (M17 pre-M20 cooker filter).
+                // Skip non-runtime companion, temporary, and raw 3D authoring source inputs (M17/M19 pre-M21 cooker filter).
                 if (ext == ".meta" || ext == ".tmp" || ext == ".bak" || ext == ".log" ||
-                    ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".obj" || ext == ".blend") {
+                    ext == ".fbx" || ext == ".gltf" || ext == ".glb" || ext == ".bin" ||
+                    ext == ".obj" || ext == ".blend") {
                     continue;
                 }
 
@@ -314,7 +315,7 @@ namespace Axle {
 
         // 5. Copy Standalone Executables & DLLs
         if (settings.CopyExecutables) {
-            for (const auto* companion : {"dxcompiler.dll", "dxil.dll", "Resources", "AxleRuntime.build.receipt"}) {
+            for (const auto* companion : {"AxleRuntimeHost.dll", "dxcompiler.dll", "dxil.dll", "Resources", "AxleRuntime.build.receipt"}) {
                 const auto source = settings.ExecutableDirectory / companion;
                 if (settings.ExecutableDirectory.empty() || !std::filesystem::exists(source)) continue;
                 std::filesystem::copy(source, outputDir / companion,

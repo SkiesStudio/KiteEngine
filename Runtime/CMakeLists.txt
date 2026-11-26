@@ -121,7 +121,14 @@ add_custom_command(TARGET AxleRuntime POST_BUILD
     $<TARGET_FILE_DIR:AxleRuntime>/$<TARGET_FILE_NAME:AxleRuntimeScripts>
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
     $<TARGET_FILE:AxleRuntimeHost> $<TARGET_FILE_DIR:AxleRuntime>
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll"
+    "$<TARGET_FILE_DIR:AxleRuntime>/dxcompiler.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll"
+    "$<TARGET_FILE_DIR:AxleRuntime>/dxil.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/Engine/Resources
     $<TARGET_FILE_DIR:AxleRuntime>/Resources
+    VERBATIM
 )

@@ -625,6 +625,60 @@ namespace Axle {
             outWorldMax = worldCenter + worldExtent;
         }
 
+        void ApplyLoadedMaterialToSkinSnapshot(const Material& loaded, RenderMaterialData& out) {
+            if (loaded.GetHandle() != 0) {
+                out.MaterialUUID = loaded.GetHandle();
+            }
+            out.AlbedoColor = loaded.GetAlbedoColor();
+            out.SecondaryColor = out.AlbedoColor * 0.85f;
+            out.AlbedoPath = loaded.GetAlbedoPath();
+            out.AlbedoMapPath = loaded.GetAlbedoPath();
+            out.NormalMapPath = loaded.GetNormalPath();
+            out.MetallicRoughnessMapPath = loaded.GetRoughnessPath();
+            out.EmissiveMapPath = loaded.GetEmissivePath();
+            out.UseAlbedoMap = loaded.IsAlbedoMapEnabled();
+            out.Roughness = loaded.GetRoughness();
+            out.Metallic = loaded.GetMetallic();
+            out.AO = loaded.GetAO();
+            out.Emission = loaded.GetEmissionIntensity();
+            out.UVScale = loaded.GetUVScale();
+            out.UVOffset = loaded.GetUVOffset();
+            out.UseCustomShader = loaded.GetUseCustomShader();
+            out.CustomShaderPath = loaded.GetCustomShaderPath();
+            out.CustomProperties = loaded.GetCustomProperties();
+            out.SheenEnabled = loaded.GetSheenEnabled();
+            out.SheenColor = glm::clamp(loaded.GetSheenColor(), glm::vec3(0.0f), glm::vec3(1.0f));
+            out.SheenRoughness = std::clamp(loaded.GetSheenRoughness(), 0.01f, 1.0f);
+            out.SubsurfaceEnabled = loaded.GetSubsurfaceEnabled();
+            out.SubsurfaceColor = glm::clamp(loaded.GetSubsurfaceColor(), glm::vec3(0.0f), glm::vec3(1.0f));
+            out.SubsurfaceRadius = std::clamp(loaded.GetSubsurfaceRadius(), 0.0f, 16.0f);
+            out.AbsorptionEnabled = loaded.GetAbsorptionEnabled();
+            out.AbsorptionColor = glm::max(loaded.GetAbsorptionColor(), glm::vec3(0.0f));
+            out.Dispersion = std::clamp(loaded.GetDispersion(), 0.0f, 1.0f);
+        }
+
+        bool ApplyGraphMaterialToSkinSnapshot(const std::filesystem::path& resolvedPath, RenderMaterialData& out) {
+            if (MaterialGraphSession::InspectMaterialAssetFile(resolvedPath) != MaterialAssetFormat::Graph) {
+                return false;
+            }
+            out.UseMaterialGraph = true;
+            out.UseCustomShader = false;
+            out.CustomShaderPath.clear();
+            MaterialGraphDocument doc;
+            if (MaterialGraph::Load(resolvedPath, doc)) {
+                RHI::RHIMaterialDesc desc;
+                desc.Name = doc.Name.empty() ? PathToUtf8(resolvedPath.stem()) : doc.Name;
+                desc.SurfaceType = StringToSurfaceType(doc.SurfaceType);
+                desc.CullMode = StringToCullMode(doc.CullMode);
+                desc.DepthWrite = doc.DepthWrite;
+                desc.RenderQueue = (desc.SurfaceType == SurfaceType::Transparent) ? 3000
+                    : (desc.SurfaceType == SurfaceType::Additive) ? 3100
+                    : (desc.SurfaceType == SurfaceType::Cutout) ? 2450 : 2000;
+                out.RHIMaterialAsset = std::make_shared<RHI::RHIMaterial>(desc);
+            }
+            return true;
+        }
+
         RenderMaterialData BuildSkinSubmeshMaterialSnapshot(const SkeletalMeshComponent& meshComp,
                                                             const std::string& matRef) {
             RenderMaterialData out;
@@ -637,31 +691,12 @@ namespace Axle {
                 return out;
             }
             const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(matRef));
+            if (ApplyGraphMaterialToSkinSnapshot(resolved, out)) {
+                return out;
+            }
             if (auto loaded = MaterialCache::FindLoadedMaterial(resolved)) {
                 out.MaterialAsset = loaded;
-                out.AlbedoColor = loaded->GetAlbedoColor();
-                out.SecondaryColor = out.AlbedoColor * 0.85f;
-                out.AlbedoPath = loaded->GetAlbedoPath();
-                out.AlbedoMapPath = loaded->GetAlbedoPath();
-                out.NormalMapPath = loaded->GetNormalPath();
-                out.MetallicRoughnessMapPath = loaded->GetRoughnessPath();
-                out.EmissiveMapPath = loaded->GetEmissivePath();
-                out.UseAlbedoMap = loaded->IsAlbedoMapEnabled();
-                out.Roughness = loaded->GetRoughness();
-                out.Metallic = loaded->GetMetallic();
-                out.AO = loaded->GetAO();
-                out.Emission = loaded->GetEmissionIntensity();
-                out.UVScale = loaded->GetUVScale();
-                out.UVOffset = loaded->GetUVOffset();
-                out.UseCustomShader = loaded->GetUseCustomShader();
-                out.CustomShaderPath = loaded->GetCustomShaderPath();
-                out.CustomProperties = loaded->GetCustomProperties();
-                out.SheenEnabled = loaded->GetSheenEnabled();
-                out.SheenColor = loaded->GetSheenColor();
-                out.SheenRoughness = loaded->GetSheenRoughness();
-                out.SubsurfaceEnabled = loaded->GetSubsurfaceEnabled();
-                out.SubsurfaceColor = loaded->GetSubsurfaceColor();
-                out.SubsurfaceRadius = loaded->GetSubsurfaceRadius();
+                ApplyLoadedMaterialToSkinSnapshot(*loaded, out);
             }
             return out;
         }
@@ -702,9 +737,14 @@ namespace Axle {
                 for (auto& mat : skin.SubmeshMaterials) {
                     if (!mat.MaterialPath.empty() && !mat.RHIMaterialAsset) {
                         const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(mat.MaterialPath));
-                        mat.RHIMaterialAsset = MaterialCache::GetRHIMaterial(resolvedPath);
-                        if (!mat.MaterialAsset) {
-                            mat.MaterialAsset = MaterialCache::FindLoadedMaterial(resolvedPath);
+                        if (!ApplyGraphMaterialToSkinSnapshot(resolvedPath, mat)) {
+                            if (!mat.MaterialAsset) {
+                                mat.MaterialAsset = MaterialCache::GetMaterial(resolvedPath);
+                            }
+                            if (mat.MaterialAsset) {
+                                ApplyLoadedMaterialToSkinSnapshot(*mat.MaterialAsset, mat);
+                            }
+                            mat.RHIMaterialAsset = MaterialCache::GetRHIMaterial(resolvedPath);
                         }
                     }
                 }

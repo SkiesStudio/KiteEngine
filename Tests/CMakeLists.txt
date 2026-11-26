@@ -92,6 +92,16 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleSkinnedRenderingTests>/dxcompiler.dll"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleSkinnedRenderingTests>/dxil.dll")
 endif()
+
+add_executable(AxleDetachedRuntimeAnimationTests EXCLUDE_FROM_ALL src/Test_DetachedRuntimeAnimation.cpp)
+target_link_libraries(AxleDetachedRuntimeAnimationTests PRIVATE
+    Axle::Core Axle::Asset Axle::Animation Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+add_dependencies(AxleDetachedRuntimeAnimationTests AxleRuntime AxleRuntimeScripts)
+target_compile_definitions(AxleDetachedRuntimeAnimationTests PRIVATE
+    AXLE_DETACHED_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
+    AXLE_DETACHED_RUNTIME_EXE="$<TARGET_FILE:AxleRuntime>")
+add_test(NAME AnimationDetachedCookUnitTests COMMAND $<TARGET_FILE:AxleDetachedRuntimeAnimationTests> cook)
+set_tests_properties(AnimationDetachedCookUnitTests PROPERTIES LABELS "animation;asset;cpu" TIMEOUT 60)
 add_executable(AxleMaterialGraphCompilerTests EXCLUDE_FROM_ALL src/Test_MaterialGraphCompiler.cpp)
 target_link_libraries(AxleMaterialGraphCompilerTests PRIVATE Axle::Asset Axle::Scene)
 target_include_directories(AxleMaterialGraphCompilerTests PRIVATE src)
@@ -1057,7 +1067,7 @@ set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests A
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
 list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests)
-list(APPEND AXLE_TEST_TARGETS AxleLocalShadowRenderingTests AxleLocalShadowTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleMaterialGraphTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests AxleSkinnedRenderingTests)
+list(APPEND AXLE_TEST_TARGETS AxleLocalShadowRenderingTests AxleLocalShadowTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleMaterialGraphTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests AxleSkinnedRenderingTests AxleDetachedRuntimeAnimationTests)
 list(APPEND AXLE_TEST_TARGETS AxleMaterialGraphCompilerTests AxleMaterialGraphRuntimeTests AxleMaterialGraphResourceTests AxleMaterialGraphSlangTests AxleMaterialGraphOpenGLPolicyTests)
 list(APPEND AXLE_TEST_TARGETS AxleRenderLifetimeStressTests AxleM15U10BaselineScorecard)
 list(APPEND AXLE_TEST_TARGETS AxleRenderAcceptanceTests)
