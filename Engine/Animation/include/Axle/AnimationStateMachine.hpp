@@ -54,6 +54,7 @@ namespace Axle {
         std::string FromState;
         std::string ToState;
         float Duration = 0.2f;       // Crossfade duration in seconds
+        TransitionBlendMode BlendMode = TransitionBlendMode::Crossfade;
         bool HasExitTime = false;     // Wait for state playback to finish
         float ExitTime = 1.0f;        // Normalized time [0..1]
         float ExitPhase = 1.0f;
@@ -148,10 +149,17 @@ namespace Axle {
 
         // Update animation clock, evaluate transitions and blend poses
         void Update(float dt, const Skeleton& skeleton);
+        void UpdateAndPrune(float dt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
+        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0);
 
         const AnimationPose& GetCurrentPose() const;
         const std::vector<glm::mat4>& GetGlobalMatrices() const;
         const std::vector<glm::mat4>& GetSkinningMatrices() const;
+        float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const;
+        const std::vector<float>& GetCurveValues() const;
+        void CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const;
+        bool RestoreSnapshot(const AnimatorStateSnapshot& snapshot, bool inertializeSnap = false, float inertializeDuration = 0.2f);
+        AnimatorStateSnapshot CaptureDebugSnapshot() const;
 
     private:
         bool CheckTransitions();

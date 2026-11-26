@@ -730,6 +730,9 @@ namespace Axle {
             if (!t.FromState.empty()) tBlock->SetString("fromState", t.FromState);
             tBlock->SetString("toState", t.ToState);
             SetPreciseNumber(*tBlock, "crossfadeSeconds", t.CrossfadeSeconds);
+            if (t.BlendMode == TransitionBlendMode::Inertialize) {
+                tBlock->SetString("blendMode", "Inertialize");
+            }
             tBlock->SetBool("hasExitTime", t.HasExitTime);
             SetPreciseNumber(*tBlock, "exitPhase", t.ExitPhase);
             tBlock->SetInt("priority", t.Priority);
@@ -783,6 +786,7 @@ namespace Axle {
             SetPreciseNumber(*lBlock, "speedMultiplier", l.SpeedMultiplier);
             lBlock->SetBool("loop", l.Loop);
             if (l.EmitGameplayEvents) lBlock->SetBool("emitGameplayEvents", true);
+            if (l.MaxLOD != 255) lBlock->SetUInt("maxLOD", l.MaxLOD);
             root->Children.push_back(lBlock);
         }
 
@@ -798,9 +802,32 @@ namespace Axle {
             aBlock->SetInt("priority", a.Priority);
             SetPreciseNumber(*aBlock, "fadeInSeconds", a.FadeInSeconds);
             SetPreciseNumber(*aBlock, "fadeOutSeconds", a.FadeOutSeconds);
+            if (a.FadeMode == TransitionBlendMode::Inertialize) aBlock->SetString("fadeMode", "Inertialize");
             SetPreciseNumber(*aBlock, "speedMultiplier", a.SpeedMultiplier);
             aBlock->SetBool("emitGameplayEvents", a.EmitGameplayEvents);
             root->Children.push_back(aBlock);
+        }
+
+        for (const auto& n : def.PoseGraphNodes) {
+            auto nBlock = std::make_shared<AssetBlock>();
+            nBlock->Type = "PoseGraphNode";
+            nBlock->SetString("id", n.Id);
+            nBlock->SetString("name", n.Name);
+            nBlock->SetString("nodeType", n.NodeType);
+            if (!n.TargetRef.empty()) nBlock->SetString("targetRef", n.TargetRef);
+            SetPreciseNumber(*nBlock, "graphPosition", n.GraphPosition);
+            if (n.MaxLOD != 255) nBlock->SetUInt("maxLOD", n.MaxLOD);
+            root->Children.push_back(nBlock);
+        }
+
+        for (const auto& l : def.PoseGraphLinks) {
+            auto lBlock = std::make_shared<AssetBlock>();
+            lBlock->Type = "PoseGraphLink";
+            lBlock->SetString("id", l.Id);
+            lBlock->SetString("fromNodeId", l.FromNodeId);
+            lBlock->SetString("toNodeId", l.ToNodeId);
+            if (!l.InputPin.empty()) lBlock->SetString("inputPin", l.InputPin);
+            root->Children.push_back(lBlock);
         }
 
         outDoc.Root = root;
@@ -828,6 +855,8 @@ namespace Axle {
         candidate.Masks.clear();
         candidate.Layers.clear();
         candidate.Actions.clear();
+        candidate.PoseGraphNodes.clear();
+        candidate.PoseGraphLinks.clear();
 
         for (const auto& child : doc.Root->Children) {
             if (child->Type == "Parameter") {
@@ -874,6 +903,8 @@ namespace Axle {
                 t.FromState = child->GetString("fromState");
                 t.ToState = child->GetString("toState");
                 t.CrossfadeSeconds = child->GetFloat("crossfadeSeconds", 0.2f);
+                const std::string blendModeStr = child->GetString("blendMode", "Crossfade");
+                t.BlendMode = (blendModeStr == "Inertialize") ? TransitionBlendMode::Inertialize : TransitionBlendMode::Crossfade;
                 t.HasExitTime = child->GetBool("hasExitTime", false);
                 t.ExitPhase = child->GetFloat("exitPhase", 1.0f);
                 t.Priority = child->GetInt("priority", 0);
@@ -919,6 +950,7 @@ namespace Axle {
                 l.SpeedMultiplier = child->GetFloat("speedMultiplier", 1.0f);
                 l.Loop = child->GetBool("loop", true);
                 l.EmitGameplayEvents = child->GetBool("emitGameplayEvents", false);
+                l.MaxLOD = static_cast<uint8_t>(std::min<uint32_t>(255u, child->GetUInt("maxLOD", 255u)));
                 candidate.Layers.push_back(std::move(l));
             } else if (child->Type == "Action") {
                 OneShotActionDefinition a;
@@ -930,9 +962,28 @@ namespace Axle {
                 a.Priority = child->GetInt("priority", 0);
                 a.FadeInSeconds = child->GetFloat("fadeInSeconds", 0.1f);
                 a.FadeOutSeconds = child->GetFloat("fadeOutSeconds", 0.15f);
+                a.FadeMode = (child->GetString("fadeMode") == "Inertialize")
+                    ? TransitionBlendMode::Inertialize
+                    : TransitionBlendMode::Crossfade;
                 a.SpeedMultiplier = child->GetFloat("speedMultiplier", 1.0f);
                 a.EmitGameplayEvents = child->GetBool("emitGameplayEvents", true);
                 candidate.Actions.push_back(std::move(a));
+            } else if (child->Type == "PoseGraphNode") {
+                PoseGraphNodeDefinition n;
+                n.Id = child->GetString("id");
+                n.Name = child->GetString("name");
+                n.NodeType = child->GetString("nodeType");
+                n.TargetRef = child->GetString("targetRef");
+                n.GraphPosition = child->GetVec2("graphPosition", glm::vec2(0.0f));
+                n.MaxLOD = static_cast<uint8_t>(std::min<uint32_t>(255u, child->GetUInt("maxLOD", 255u)));
+                candidate.PoseGraphNodes.push_back(std::move(n));
+            } else if (child->Type == "PoseGraphLink") {
+                PoseGraphLinkDefinition l;
+                l.Id = child->GetString("id");
+                l.FromNodeId = child->GetString("fromNodeId");
+                l.ToNodeId = child->GetString("toNodeId");
+                l.InputPin = child->GetString("inputPin");
+                candidate.PoseGraphLinks.push_back(std::move(l));
             }
         }
 

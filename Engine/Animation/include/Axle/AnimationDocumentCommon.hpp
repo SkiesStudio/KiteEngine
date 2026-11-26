@@ -275,6 +275,7 @@ namespace Axle {
                a.ToState == b.ToState &&
                a.AllConditions == b.AllConditions &&
                AreEqual(a.CrossfadeSeconds, b.CrossfadeSeconds) &&
+               a.BlendMode == b.BlendMode &&
                a.HasExitTime == b.HasExitTime &&
                AreEqual(a.ExitPhase, b.ExitPhase) &&
                a.Priority == b.Priority &&
@@ -282,6 +283,17 @@ namespace Axle {
                a.CanTransitionToSelf == b.CanTransitionToSelf &&
                a.AllowInterruption == b.AllowInterruption &&
                a.ConditionGroups == b.ConditionGroups;
+    }
+
+    inline bool operator==(const PoseGraphNodeDefinition& a, const PoseGraphNodeDefinition& b) {
+        return a.Id == b.Id && a.Name == b.Name && a.NodeType == b.NodeType &&
+               a.TargetRef == b.TargetRef && AreEqual(a.GraphPosition, b.GraphPosition) &&
+               a.MaxLOD == b.MaxLOD;
+    }
+
+    inline bool operator==(const PoseGraphLinkDefinition& a, const PoseGraphLinkDefinition& b) {
+        return a.Id == b.Id && a.FromNodeId == b.FromNodeId &&
+               a.ToNodeId == b.ToNodeId && a.InputPin == b.InputPin;
     }
 
     inline bool operator==(const AvatarMaskWeight& a, const AvatarMaskWeight& b) {
@@ -303,7 +315,8 @@ namespace Axle {
                a.ReferencePoseClipRef == b.ReferencePoseClipRef &&
                AreEqual(a.SpeedMultiplier, b.SpeedMultiplier) &&
                a.Loop == b.Loop &&
-               a.EmitGameplayEvents == b.EmitGameplayEvents;
+               a.EmitGameplayEvents == b.EmitGameplayEvents &&
+               a.MaxLOD == b.MaxLOD;
     }
 
     inline bool operator==(const OneShotActionDefinition& a, const OneShotActionDefinition& b) {
@@ -312,6 +325,7 @@ namespace Axle {
                a.Priority == b.Priority &&
                AreEqual(a.FadeInSeconds, b.FadeInSeconds) &&
                AreEqual(a.FadeOutSeconds, b.FadeOutSeconds) &&
+               a.FadeMode == b.FadeMode &&
                AreEqual(a.SpeedMultiplier, b.SpeedMultiplier) &&
                a.EmitGameplayEvents == b.EmitGameplayEvents;
     }
@@ -344,6 +358,8 @@ namespace Axle {
                a.Masks == b.Masks &&
                a.Layers == b.Layers &&
                a.Actions == b.Actions &&
+               a.PoseGraphNodes == b.PoseGraphNodes &&
+               a.PoseGraphLinks == b.PoseGraphLinks &&
                a.LayoutRevision == b.LayoutRevision;
     }
 
@@ -477,6 +493,14 @@ namespace Axle {
         bytes += def.Actions.capacity() * sizeof(OneShotActionDefinition);
         for (const auto& a : def.Actions) {
             bytes += a.Id.capacity() + a.Name.capacity() + a.ClipRef.capacity() + a.LayerId.capacity() + a.MaskId.capacity();
+        }
+        bytes += def.PoseGraphNodes.capacity() * sizeof(PoseGraphNodeDefinition);
+        for (const auto& n : def.PoseGraphNodes) {
+            bytes += n.Id.capacity() + n.Name.capacity() + n.NodeType.capacity() + n.TargetRef.capacity();
+        }
+        bytes += def.PoseGraphLinks.capacity() * sizeof(PoseGraphLinkDefinition);
+        for (const auto& l : def.PoseGraphLinks) {
+            bytes += l.Id.capacity() + l.FromNodeId.capacity() + l.ToNodeId.capacity() + l.InputPin.capacity();
         }
         return bytes;
     }

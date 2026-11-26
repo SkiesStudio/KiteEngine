@@ -153,7 +153,13 @@ namespace Axle {
         bool SamplePosePrebound(float time, const Skeleton& skeleton,
                                 const std::vector<int>& boneToChannel,
                                 const std::vector<BoneTransform>& bindPose,
-                                AnimationPose& outPose, bool loop = true) const;
+                                AnimationPose& outPose, bool loop = true,
+                                ChannelKeyCursor* cursors = nullptr) const;
+        void SampleCurves(float time, bool loop,
+                          std::span<const int32_t> curveToProgramCurve,
+                          CurveKeyCursor* cursors,
+                          float* outProgramCurveValues,
+                          size_t programCurveCount) const;
 
         // Sample local bone poses at time t for a given skeleton (into raw matrices or AnimationPose)
         bool SamplePose(float time, const Skeleton& skeleton, std::vector<glm::mat4>& outLocalTransforms, bool loop = true) const;

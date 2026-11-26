@@ -53,11 +53,145 @@ namespace Axle {
             }
             return false;
         }
+
+        glm::vec3 QuatLogDiff(const glm::quat& src, const glm::quat& dst) {
+            const glm::quat qSrc = glm::normalize(src);
+            const glm::quat qDst = glm::normalize(dst);
+            glm::quat qDiff = qSrc * glm::inverse(qDst);
+            if (qDiff.w < 0.0f) {
+                qDiff = -qDiff;
+            }
+            qDiff = glm::normalize(qDiff);
+            const glm::vec3 v(qDiff.x, qDiff.y, qDiff.z);
+            const float vLen = glm::length(v);
+            if (vLen < 1e-6f) {
+                return 2.0f * v;
+            }
+            const float halfAngle = std::atan2(vLen, std::clamp(qDiff.w, -1.0f, 1.0f));
+            return (2.0f * halfAngle / vLen) * v;
+        }
+
+        glm::quat QuatExpOffset(const glm::vec3& rotVec) {
+            const float angle = glm::length(rotVec);
+            if (angle < 1e-6f) {
+                return glm::normalize(glm::quat(1.0f, 0.5f * rotVec.x, 0.5f * rotVec.y, 0.5f * rotVec.z));
+            }
+            const float half = 0.5f * angle;
+            const glm::vec3 axis = rotVec / angle;
+            const float s = std::sin(half);
+            return glm::quat(std::cos(half), axis.x * s, axis.y * s, axis.z * s);
+        }
+
+        void EvaluateQuinticKernel(float elapsed, float duration, float& outH0, float& outH1) {
+            if (duration <= 1e-6f || elapsed >= duration) {
+                outH0 = 0.0f;
+                outH1 = 0.0f;
+                return;
+            }
+            const float u = std::clamp(elapsed / duration, 0.0f, 1.0f);
+            const float r = 1.0f - u;
+            const float r3 = r * r * r;
+            outH0 = r3 * (1.0f + 3.0f * u + 6.0f * u * u);
+            outH1 = r3 * u * (1.0f + 3.0f * u) * duration;
+        }
+
+        uint32_t AllocatePoseRegistersLinearScan(std::vector<CompiledPoseOp>& ops, uint32_t vRegCount) {
+            if (ops.empty() || vRegCount == 0) return 1;
+            constexpr uint16_t kInvalidReg = 0xFFFFu;
+
+            std::vector<uint32_t> firstDef(vRegCount, UINT32_MAX);
+            std::vector<uint32_t> lastUse(vRegCount, 0u);
+            for (uint32_t opIdx = 0; opIdx < static_cast<uint32_t>(ops.size()); ++opIdx) {
+                const auto& op = ops[opIdx];
+                auto record = [&](uint16_t r) {
+                    if (r != kInvalidReg && r < vRegCount) {
+                        firstDef[r] = std::min(firstDef[r], opIdx);
+                        lastUse[r] = std::max(lastUse[r], opIdx);
+                    }
+                };
+                record(op.DstReg);
+                record(op.SrcRegA);
+                record(op.SrcRegB);
+            }
+
+            struct Interval {
+                uint32_t VReg;
+                uint32_t Start;
+                uint32_t End;
+            };
+            std::vector<Interval> intervals;
+            intervals.reserve(vRegCount);
+            for (uint32_t r = 0; r < vRegCount; ++r) {
+                if (firstDef[r] != UINT32_MAX) {
+                    intervals.push_back({ r, firstDef[r], std::max(firstDef[r], lastUse[r]) });
+                }
+            }
+            std::sort(intervals.begin(), intervals.end(), [](const Interval& a, const Interval& b) {
+                if (a.Start != b.Start) return a.Start < b.Start;
+                return a.VReg < b.VReg;
+            });
+
+            std::vector<uint16_t> physOfVReg(vRegCount, 0u);
+            struct ActivePhys { uint16_t Phys; uint32_t End; };
+            std::vector<ActivePhys> active;
+            std::vector<uint16_t> freeList;
+            uint32_t nextPhys = 0;
+
+            for (const auto& iv : intervals) {
+                for (size_t i = 0; i < active.size();) {
+                    if (active[i].End < iv.Start) {
+                        freeList.push_back(active[i].Phys);
+                        active[i] = active.back();
+                        active.pop_back();
+                    } else {
+                        ++i;
+                    }
+                }
+                uint16_t assigned = 0;
+                if (!freeList.empty()) {
+                    auto minIt = std::min_element(freeList.begin(), freeList.end());
+                    assigned = *minIt;
+                    freeList.erase(minIt);
+                } else {
+                    assigned = static_cast<uint16_t>(nextPhys++);
+                }
+                physOfVReg[iv.VReg] = assigned;
+                active.push_back({ assigned, iv.End });
+            }
+
+            for (auto& op : ops) {
+                if (op.DstReg != kInvalidReg && op.DstReg < vRegCount) op.DstReg = physOfVReg[op.DstReg];
+                if (op.SrcRegA != kInvalidReg && op.SrcRegA < vRegCount) op.SrcRegA = physOfVReg[op.SrcRegA];
+                if (op.SrcRegB != kInvalidReg && op.SrcRegB < vRegCount) op.SrcRegB = physOfVReg[op.SrcRegB];
+            }
+            return std::max<uint32_t>(1u, nextPhys);
+        }
     } // namespace
 
     // =========================================================================
-    // CompiledControllerProgram
+    // PoseEvalScratch & CompiledControllerProgram
     // =========================================================================
+
+    void PoseEvalScratch::EnsureCapacity(uint32_t regCount, uint32_t boneCount, uint32_t curveCount, size_t opCount) {
+        const uint32_t neededRegs = std::max<uint32_t>(1u, regCount);
+        if (Registers.size() < neededRegs) {
+            Registers.resize(neededRegs);
+        }
+        for (size_t i = 0; i < neededRegs; ++i) {
+            if (Registers[i].Pose.GetBoneCount() != boneCount) {
+                Registers[i].Pose.Resize(boneCount);
+            }
+            Registers[i].Curves.resize(curveCount, 0.0f);
+        }
+        for (size_t i = 0; i < BlendPoses.size(); ++i) {
+            if (BlendPoses[i].GetBoneCount() != boneCount) {
+                BlendPoses[i].Resize(boneCount);
+            }
+            BlendCurves[i].resize(curveCount, 0.0f);
+        }
+        ScratchGlobals.resize(boneCount, glm::mat4(1.0f));
+        ActiveOps.resize(opCount, 0);
+    }
 
     int32_t CompiledControllerProgram::FindParameterIndex(const std::string& nameOrId) const {
         auto it = ParameterLookup.find(nameOrId);
@@ -72,6 +206,11 @@ namespace Axle {
     int32_t CompiledControllerProgram::FindActionIndex(const std::string& nameOrId) const {
         auto it = ActionLookup.find(nameOrId);
         return it == ActionLookup.end() ? -1 : static_cast<int32_t>(it->second);
+    }
+
+    int32_t CompiledControllerProgram::FindCurveIndex(const std::string& name) const {
+        auto it = CurveLookup.find(name);
+        return it == CurveLookup.end() ? -1 : static_cast<int32_t>(it->second);
     }
 
     std::shared_ptr<const CompiledControllerProgram> CompiledControllerProgram::Compile(
@@ -286,6 +425,7 @@ namespace Axle {
             ct.CanTransitionToSelf = t.CanTransitionToSelf;
             ct.AllowInterruption = t.AllowInterruption;
             ct.CrossfadeSeconds = t.CrossfadeSeconds;
+            ct.BlendMode = t.BlendMode;
             ct.HasExitTime = t.HasExitTime;
             ct.ExitPhase = t.ExitPhase;
             ct.Priority = t.Priority;
@@ -363,6 +503,7 @@ namespace Axle {
             cl.SpeedMultiplier = std::max(0.0f, layer.SpeedMultiplier);
             cl.Loop = layer.Loop;
             cl.EmitGameplayEvents = layer.EmitGameplayEvents;
+            cl.MaxLOD = layer.MaxLOD;
 
             if (!layer.WeightParameter.empty()) {
                 cl.WeightParamIndex = prog->FindParameterIndex(layer.WeightParameter);
@@ -419,6 +560,7 @@ namespace Axle {
             ca.Priority = action.Priority;
             ca.FadeInSeconds = std::max(0.0f, action.FadeInSeconds);
             ca.FadeOutSeconds = std::max(0.0f, action.FadeOutSeconds);
+            ca.FadeMode = action.FadeMode;
             ca.SpeedMultiplier = std::max(0.0f, action.SpeedMultiplier);
             ca.EmitGameplayEvents = action.EmitGameplayEvents;
 
@@ -455,6 +597,200 @@ namespace Axle {
             }
         }
 
+        // Build unified program-wide custom float curve table & cursor capacity metadata.
+        for (auto& clipEntry : prog->Clips) {
+            if (!clipEntry.Clip) continue;
+            prog->MaxClipChannels = std::max(prog->MaxClipChannels, clipEntry.Clip->GetChannels().size());
+            const auto& curves = clipEntry.Clip->GetCurves();
+            prog->MaxClipCurves = std::max(prog->MaxClipCurves, curves.size());
+            clipEntry.CurveToProgramCurve.resize(curves.size(), -1);
+            for (size_t c = 0; c < curves.size(); ++c) {
+                const std::string& curveName = curves[c].Name;
+                if (curveName.empty()) continue;
+                auto it = prog->CurveLookup.find(curveName);
+                if (it == prog->CurveLookup.end()) {
+                    const uint32_t newIdx = static_cast<uint32_t>(prog->CurveNames.size());
+                    prog->CurveLookup.emplace(curveName, newIdx);
+                    prog->CurveNames.push_back(curveName);
+                    clipEntry.CurveToProgramCurve[c] = static_cast<int32_t>(newIdx);
+                } else {
+                    clipEntry.CurveToProgramCurve[c] = static_cast<int32_t>(it->second);
+                }
+            }
+        }
+
+        // Lower FSM + BlendSpaces + Inertializer + Ordered Layers/Actions into Pose Graph Bytecode (Ops[]).
+        constexpr uint16_t kInvalidReg = 0xFFFFu;
+        uint16_t nextVReg = 0;
+        const uint16_t vAcc = nextVReg++;
+        const uint16_t vBaseTarget = nextVReg++;
+
+        auto stateOpKind = [](AnimationNodeType nt) {
+            switch (nt) {
+                case AnimationNodeType::BlendSpace1D: return CompiledPoseOpKind::SampleBlendSpace1D;
+                case AnimationNodeType::BlendSpace2D: return CompiledPoseOpKind::SampleBlendSpace2D;
+                case AnimationNodeType::Clip:
+                default: return CompiledPoseOpKind::SampleClip;
+            }
+        };
+
+        for (size_t sIdx = 0; sIdx < prog->States.size(); ++sIdx) {
+            CompiledPoseOp op;
+            op.Kind = stateOpKind(prog->States[sIdx].NodeType);
+            op.DstReg = vAcc;
+            op.SrcRegA = kInvalidReg;
+            op.SrcRegB = kInvalidReg;
+            op.DataIndex = static_cast<int32_t>(sIdx);
+            op.MaxLOD = 255;
+            op.Flags = PoseOpFlag_BaseSource | PoseOpFlag_RootMotionComp;
+            prog->Ops.push_back(op);
+        }
+
+        for (size_t sIdx = 0; sIdx < prog->States.size(); ++sIdx) {
+            CompiledPoseOp op;
+            op.Kind = stateOpKind(prog->States[sIdx].NodeType);
+            op.DstReg = vBaseTarget;
+            op.SrcRegA = kInvalidReg;
+            op.SrcRegB = kInvalidReg;
+            op.DataIndex = static_cast<int32_t>(sIdx);
+            op.MaxLOD = 255;
+            op.Flags = PoseOpFlag_BaseTarget | PoseOpFlag_RootMotionComp;
+            prog->Ops.push_back(op);
+        }
+
+        {
+            CompiledPoseOp blendBase;
+            blendBase.Kind = CompiledPoseOpKind::BlendTwoPoses;
+            blendBase.DstReg = vAcc;
+            blendBase.SrcRegA = vAcc;
+            blendBase.SrcRegB = vBaseTarget;
+            blendBase.DataIndex = -1;
+            blendBase.MaxLOD = 255;
+            blendBase.Flags = PoseOpFlag_BaseSource | PoseOpFlag_BaseTarget;
+            prog->Ops.push_back(blendBase);
+        }
+
+        {
+            CompiledPoseOp inertOp;
+            inertOp.Kind = CompiledPoseOpKind::ApplyInertialization;
+            inertOp.DstReg = vAcc;
+            inertOp.SrcRegA = vAcc;
+            inertOp.SrcRegB = kInvalidReg;
+            inertOp.DataIndex = -1;
+            inertOp.MaxLOD = 255;
+            prog->Ops.push_back(inertOp);
+        }
+
+        const size_t slotCount = prog->Layers.size() + (prog->HasImplicitActionSlot ? 1 : 0);
+        for (size_t slotIdx = 0; slotIdx < slotCount; ++slotIdx) {
+            const bool isCompiledLayer = (slotIdx < prog->Layers.size());
+            const bool hasCont = isCompiledLayer && (prog->Layers[slotIdx].ClipIndex >= 0);
+            bool hasActions = false;
+            for (const auto& action : prog->Actions) {
+                if (action.LayerSlot == static_cast<int32_t>(slotIdx)) {
+                    hasActions = true;
+                    break;
+                }
+            }
+            if (!hasCont && !hasActions) continue;
+
+            const uint8_t layerMaxLOD = isCompiledLayer ? prog->Layers[slotIdx].MaxLOD : 255;
+            const int32_t layerMaskIndex = isCompiledLayer ? prog->Layers[slotIdx].MaskIndex : -1;
+            const CompiledPoseOpKind blendKind = (isCompiledLayer && prog->Layers[slotIdx].Mode == AnimationLayerMode::Additive)
+                ? CompiledPoseOpKind::BlendLayerAdditive
+                : CompiledPoseOpKind::BlendLayerOverride;
+
+            const uint16_t vLayerPose = nextVReg++;
+            if (hasCont) {
+                CompiledPoseOp sampleCont;
+                sampleCont.Kind = CompiledPoseOpKind::SampleClip;
+                sampleCont.DstReg = vLayerPose;
+                sampleCont.SrcRegA = kInvalidReg;
+                sampleCont.SrcRegB = kInvalidReg;
+                sampleCont.DataIndex = static_cast<int32_t>(slotIdx);
+                sampleCont.MaskIndex = layerMaskIndex;
+                sampleCont.MaxLOD = layerMaxLOD;
+                sampleCont.Flags = PoseOpFlag_LayerContinuous;
+                prog->Ops.push_back(sampleCont);
+            }
+
+            if (hasActions) {
+                if (hasCont) {
+                    const uint16_t vActionTmp = nextVReg++;
+                    CompiledPoseOp sampleAct;
+                    sampleAct.Kind = CompiledPoseOpKind::SampleClip;
+                    sampleAct.DstReg = vActionTmp;
+                    sampleAct.SrcRegA = kInvalidReg;
+                    sampleAct.SrcRegB = kInvalidReg;
+                    sampleAct.DataIndex = static_cast<int32_t>(slotIdx);
+                    sampleAct.MaskIndex = layerMaskIndex;
+                    sampleAct.MaxLOD = layerMaxLOD;
+                    sampleAct.Flags = PoseOpFlag_LayerAction;
+                    prog->Ops.push_back(sampleAct);
+
+                    CompiledPoseOp composeAct;
+                    composeAct.Kind = CompiledPoseOpKind::BlendTwoPoses;
+                    composeAct.DstReg = vLayerPose;
+                    composeAct.SrcRegA = vLayerPose;
+                    composeAct.SrcRegB = vActionTmp;
+                    composeAct.DataIndex = static_cast<int32_t>(slotIdx);
+                    composeAct.MaskIndex = layerMaskIndex;
+                    composeAct.MaxLOD = layerMaxLOD;
+                    composeAct.Flags = PoseOpFlag_ComposeSlotAction;
+                    prog->Ops.push_back(composeAct);
+                } else {
+                    CompiledPoseOp sampleAct;
+                    sampleAct.Kind = CompiledPoseOpKind::SampleClip;
+                    sampleAct.DstReg = vLayerPose;
+                    sampleAct.SrcRegA = kInvalidReg;
+                    sampleAct.SrcRegB = kInvalidReg;
+                    sampleAct.DataIndex = static_cast<int32_t>(slotIdx);
+                    sampleAct.MaskIndex = layerMaskIndex;
+                    sampleAct.MaxLOD = isCompiledLayer ? layerMaxLOD : 255;
+                    sampleAct.Flags = PoseOpFlag_LayerAction;
+                    prog->Ops.push_back(sampleAct);
+                }
+            }
+
+            CompiledPoseOp blendLayer;
+            blendLayer.Kind = blendKind;
+            blendLayer.DstReg = vAcc;
+            blendLayer.SrcRegA = vAcc;
+            blendLayer.SrcRegB = vLayerPose;
+            blendLayer.DataIndex = static_cast<int32_t>(slotIdx);
+            blendLayer.MaskIndex = layerMaskIndex;
+            blendLayer.MaxLOD = layerMaxLOD;
+            prog->Ops.push_back(blendLayer);
+        }
+
+        for (size_t nIdx = 0; nIdx < definition.PoseGraphNodes.size(); ++nIdx) {
+            const auto& node = definition.PoseGraphNodes[nIdx];
+            if (node.NodeType == "ApplyLocalBoneOverride" || node.NodeType == "LocalBoneOverride") {
+                CompiledPoseOp overrideOp;
+                overrideOp.Kind = CompiledPoseOpKind::ApplyLocalBoneOverride;
+                overrideOp.DstReg = vAcc;
+                overrideOp.SrcRegA = vAcc;
+                overrideOp.SrcRegB = kInvalidReg;
+                overrideOp.DataIndex = static_cast<int32_t>(nIdx);
+                overrideOp.MaxLOD = node.MaxLOD;
+                prog->Ops.push_back(overrideOp);
+            }
+        }
+
+        {
+            CompiledPoseOp outOp;
+            outOp.Kind = CompiledPoseOpKind::OutputPose;
+            outOp.DstReg = vAcc;
+            outOp.SrcRegA = vAcc;
+            outOp.SrcRegB = kInvalidReg;
+            outOp.DataIndex = -1;
+            outOp.MaxLOD = 255;
+            prog->Ops.push_back(outOp);
+        }
+
+        prog->VirtualRegisterCount = nextVReg;
+        prog->RequiredPoseRegisters = std::max<uint32_t>(2u, AllocatePoseRegistersLinearScan(prog->Ops, nextVReg));
+
         return prog;
     }
 
@@ -480,6 +816,9 @@ namespace Axle {
 
         if (!m_Program || !m_Program->Rig) {
             m_CurrentStateIndex = -1;
+            m_FinalCurves.clear();
+            m_PrevEvaluatedCurves.clear();
+            m_InterruptedBaseCurves.clear();
             m_GlobalMatrices.clear();
             m_SkinningMatrices.clear();
             return;
@@ -492,24 +831,56 @@ namespace Axle {
         m_TriggerFlags.assign(m_Program->TriggerCount, 0);
 
         const size_t boneCount = m_Program->Rig->GetBoneCount();
+        const size_t curveCount = m_Program->CurveNames.size();
+        const size_t maxCh = m_Program->MaxClipChannels;
+        const size_t maxCu = m_Program->MaxClipCurves;
+
+        m_InterruptedBasePose.Resize(boneCount);
+        m_InterruptedBaseCurves.assign(curveCount, 0.0f);
         m_FinalLocalPose.Resize(boneCount);
-        m_ScratchSourcePose.Resize(boneCount);
-        m_ScratchTargetPose.Resize(boneCount);
-        m_ScratchInterruptedBasePose.Resize(boneCount);
-        m_ScratchLayerPose.Resize(boneCount);
-        m_ScratchActionPose.Resize(boneCount);
-        for (auto& p : m_ScratchBlendPoses) {
-            p.Resize(boneCount);
-        }
-        m_ScratchGlobalTemp.assign(boneCount, glm::mat4(1.0f));
+        m_FinalCurves.assign(curveCount, 0.0f);
+        m_PrevEvaluatedPose.Resize(boneCount);
+        m_PrevEvaluatedPose.InitFromSkeletonBindPose(*m_Program->Rig);
+        m_PrevEvaluatedCurves.assign(curveCount, 0.0f);
+        m_LastEvalDt = 0.0f;
+
         m_GlobalMatrices.assign(boneCount, glm::mat4(1.0f));
         m_SkinningMatrices.assign(boneCount, glm::mat4(1.0f));
         m_CommittedEvents.reserve(MaxQueuedEventsPerTick);
 
+        auto initInertializer = [&](InertializerState& in) {
+            in.Active = false;
+            in.Elapsed = 0.0f;
+            in.Duration = 0.2f;
+            in.TransX0.assign(boneCount, glm::vec3(0.0f));
+            in.TransV0.assign(boneCount, glm::vec3(0.0f));
+            in.RotX0.assign(boneCount, glm::vec3(0.0f));
+            in.RotV0.assign(boneCount, glm::vec3(0.0f));
+            in.ScaleX0.assign(boneCount, glm::vec3(0.0f));
+            in.ScaleV0.assign(boneCount, glm::vec3(0.0f));
+            in.CurveX0.assign(curveCount, 0.0f);
+            in.CurveV0.assign(curveCount, 0.0f);
+        };
+        initInertializer(m_Inertializer);
+
+        auto initCursorBank = [&](StateCursorBank& bank) {
+            for (size_t s = 0; s < bank.ChannelCursors.size(); ++s) {
+                bank.ChannelCursors[s].assign(maxCh, ChannelKeyCursor{});
+                bank.CurveCursors[s].assign(maxCu, CurveKeyCursor{});
+            }
+        };
+        initCursorBank(m_BaseSourceCursors);
+        initCursorBank(m_BaseTargetCursors);
+
         const size_t slotCount = m_Program->Layers.size() + (m_Program->HasImplicitActionSlot ? 1 : 0);
         m_LayerStates.resize(slotCount);
         for (auto& slot : m_LayerStates) {
+            slot.ContinuousChannelCursors.assign(maxCh, ChannelKeyCursor{});
+            slot.ContinuousCurveCursors.assign(maxCu, CurveKeyCursor{});
+            slot.ActionChannelCursors.assign(maxCh, ChannelKeyCursor{});
+            slot.ActionCurveCursors.assign(maxCu, CurveKeyCursor{});
             slot.Action.InterruptedPose.Resize(boneCount);
+            initInertializer(slot.Action.ActionInertializer);
         }
 
         for (const auto& param : m_Program->Parameters) {
@@ -562,16 +933,40 @@ namespace Axle {
         m_TransitionElapsed = 0.0f;
         m_ActiveTransitionPriority = -2147483647;
         m_InterruptedFadeActive = false;
+        m_Inertializer.Active = false;
+        m_Inertializer.Elapsed = 0.0f;
+        std::fill(m_InterruptedBaseCurves.begin(), m_InterruptedBaseCurves.end(), 0.0f);
+        std::fill(m_FinalCurves.begin(), m_FinalCurves.end(), 0.0f);
+        std::fill(m_PrevEvaluatedCurves.begin(), m_PrevEvaluatedCurves.end(), 0.0f);
+        if (m_Program->Rig) {
+            m_PrevEvaluatedPose.InitFromSkeletonBindPose(*m_Program->Rig);
+        }
+        m_LastEvalDt = 0.0f;
+        m_LastActiveOpCount = 0;
+        m_LastPrunedOpCount = 0;
+
+        auto resetCursorBank = [](StateCursorBank& bank) {
+            for (auto& ch : bank.ChannelCursors) std::fill(ch.begin(), ch.end(), ChannelKeyCursor{});
+            for (auto& cu : bank.CurveCursors) std::fill(cu.begin(), cu.end(), CurveKeyCursor{});
+        };
+        resetCursorBank(m_BaseSourceCursors);
+        resetCursorBank(m_BaseTargetCursors);
 
         for (auto& slot : m_LayerStates) {
             slot.ContinuousTime = 0.0;
             slot.ContinuousPlaybackId = ++m_NextPlaybackId;
             slot.ContinuousEmitZeroPending = true;
+            std::fill(slot.ContinuousChannelCursors.begin(), slot.ContinuousChannelCursors.end(), ChannelKeyCursor{});
+            std::fill(slot.ContinuousCurveCursors.begin(), slot.ContinuousCurveCursors.end(), CurveKeyCursor{});
             slot.Action.Active = false;
             slot.Action.FadingOut = false;
             slot.Action.ActionIndex = -1;
             slot.Action.Handle = 0;
             slot.Action.HasInterruptedPose = false;
+            slot.Action.ActionInertializer.Active = false;
+            slot.Action.ActionInertializer.Elapsed = 0.0f;
+            std::fill(slot.ActionChannelCursors.begin(), slot.ActionChannelCursors.end(), ChannelKeyCursor{});
+            std::fill(slot.ActionCurveCursors.begin(), slot.ActionCurveCursors.end(), CurveKeyCursor{});
         }
 
         m_CommittedEvents.clear();
@@ -606,8 +1001,10 @@ namespace Axle {
         copy.m_ActiveTransitionPriority = m_ActiveTransitionPriority;
         copy.m_InterruptedFadeActive = m_InterruptedFadeActive;
         if (m_InterruptedFadeActive) {
-            copy.m_ScratchInterruptedBasePose = m_ScratchInterruptedBasePose;
+            copy.m_InterruptedBasePose = m_InterruptedBasePose;
+            copy.m_InterruptedBaseCurves = m_InterruptedBaseCurves;
         }
+        copy.m_Inertializer = m_Inertializer;
 
         for (size_t i = 0; i < copy.m_LayerStates.size() && i < m_LayerStates.size(); ++i) {
             copy.m_LayerStates[i].ContinuousTime = m_LayerStates[i].ContinuousTime;
@@ -743,6 +1140,8 @@ namespace Axle {
             m_TransitionDuration = 0.0f;
             m_TransitionElapsed = 0.0f;
             m_InterruptedFadeActive = false;
+            m_Inertializer.Active = false;
+            m_Inertializer.Elapsed = 0.0f;
             m_ActiveTransitionPriority = -2147483647;
         } else {
             m_IsTransitioning = true;
@@ -754,6 +1153,8 @@ namespace Axle {
             m_TransitionDuration = transitionDuration;
             m_TransitionElapsed = 0.0f;
             m_InterruptedFadeActive = false;
+            m_Inertializer.Active = false;
+            m_Inertializer.Elapsed = 0.0f;
         }
         return true;
     }
@@ -778,7 +1179,8 @@ namespace Axle {
             return result;
         }
 
-        auto& slot = m_LayerStates[static_cast<size_t>(action.LayerSlot)].Action;
+        auto& layerState = m_LayerStates[static_cast<size_t>(action.LayerSlot)];
+        auto& slot = layerState.Action;
         if (slot.Active && !slot.FadingOut && action.Priority <= slot.Priority) {
             result.Status = ActionCommandStatus::RejectedLowerOrEqualPriority;
             result.InstanceGeneration = m_Generation;
@@ -790,20 +1192,97 @@ namespace Axle {
         bool interruptedOld = false;
         if (slot.Active) {
             interruptedOld = true;
-            // Snapshot current action pose into pre-allocated InterruptedPose buffer.
             const auto& oldAction = m_Program->Actions[static_cast<size_t>(slot.ActionIndex)];
             const auto& oldClipEntry = m_Program->Clips[static_cast<size_t>(oldAction.ClipIndex)];
-            oldClipEntry.Clip->SamplePosePrebound(static_cast<float>(slot.ClipTime), *m_Program->Rig,
-                                                  oldClipEntry.BoneToChannel, m_Program->BindPoseTransforms,
-                                                  slot.InterruptedPose, false);
-            slot.HasInterruptedPose = (action.FadeInSeconds > 1e-5f);
-            slot.InterruptedFadeElapsed = 0.0f;
-            slot.InterruptedFadeDuration = action.FadeInSeconds;
+            const uint32_t boneCount = static_cast<uint32_t>(m_Program->Rig ? m_Program->Rig->GetBoneCount() : 0);
+            const uint32_t curveCount = static_cast<uint32_t>(m_Program->CurveNames.size());
+
+            if (action.FadeMode == TransitionBlendMode::Inertialize && action.FadeInSeconds > 1e-5f && boneCount > 0) {
+                static thread_local PoseEvalScratch t_ActionScratch;
+                t_ActionScratch.EnsureCapacity(4u, boneCount, curveCount, std::max<size_t>(1u, m_Program->Ops.size()));
+                constexpr float kEps = 1e-3f;
+                const float oldTime = static_cast<float>(slot.ClipTime);
+                const float oldPrevTime = std::max(0.0f, oldTime - kEps);
+                const float actualOldDt = oldTime - oldPrevTime;
+
+                auto& regOld0 = t_ActionScratch.Registers[0];
+                auto& regOldPrev = t_ActionScratch.Registers[1];
+                auto& regNew0 = t_ActionScratch.Registers[2];
+                auto& regNewEps = t_ActionScratch.Registers[3];
+
+                SampleClipAndCurves(oldAction.ClipIndex, oldTime, false, nullptr, nullptr,
+                                    regOld0.Pose, regOld0.Curves.empty() ? nullptr : regOld0.Curves.data());
+                SampleClipAndCurves(oldAction.ClipIndex, oldPrevTime, false, nullptr, nullptr,
+                                    regOldPrev.Pose, regOldPrev.Curves.empty() ? nullptr : regOldPrev.Curves.data());
+                if (slot.ActionInertializer.Active) {
+                    const float prevInertTime = std::max(0.0f, slot.ActionInertializer.Elapsed - kEps);
+                    float h0 = 0.0f, h1 = 0.0f;
+                    EvaluateQuinticKernel(slot.ActionInertializer.Elapsed, slot.ActionInertializer.Duration, h0, h1);
+                    float ph0 = 0.0f, ph1 = 0.0f;
+                    EvaluateQuinticKernel(prevInertTime, slot.ActionInertializer.Duration, ph0, ph1);
+                    for (uint32_t b = 0; b < boneCount; ++b) {
+                        regOld0.Pose.Transforms[b].Translation += slot.ActionInertializer.TransX0[b] * h0 + slot.ActionInertializer.TransV0[b] * h1;
+                        regOld0.Pose.Transforms[b].Rotation = glm::normalize(QuatExpOffset(slot.ActionInertializer.RotX0[b] * h0 + slot.ActionInertializer.RotV0[b] * h1) * glm::normalize(regOld0.Pose.Transforms[b].Rotation));
+                        regOld0.Pose.Transforms[b].Scale = glm::max(regOld0.Pose.Transforms[b].Scale + slot.ActionInertializer.ScaleX0[b] * h0 + slot.ActionInertializer.ScaleV0[b] * h1, glm::vec3(1e-4f));
+                        regOldPrev.Pose.Transforms[b].Translation += slot.ActionInertializer.TransX0[b] * ph0 + slot.ActionInertializer.TransV0[b] * ph1;
+                        regOldPrev.Pose.Transforms[b].Rotation = glm::normalize(QuatExpOffset(slot.ActionInertializer.RotX0[b] * ph0 + slot.ActionInertializer.RotV0[b] * ph1) * glm::normalize(regOldPrev.Pose.Transforms[b].Rotation));
+                        regOldPrev.Pose.Transforms[b].Scale = glm::max(regOldPrev.Pose.Transforms[b].Scale + slot.ActionInertializer.ScaleX0[b] * ph0 + slot.ActionInertializer.ScaleV0[b] * ph1, glm::vec3(1e-4f));
+                    }
+                    for (uint32_t c = 0; c < curveCount; ++c) {
+                        regOld0.Curves[c] += slot.ActionInertializer.CurveX0[c] * h0 + slot.ActionInertializer.CurveV0[c] * h1;
+                        regOldPrev.Curves[c] += slot.ActionInertializer.CurveX0[c] * ph0 + slot.ActionInertializer.CurveV0[c] * ph1;
+                    }
+                }
+
+                SampleClipAndCurves(action.ClipIndex, 0.0f, false, nullptr, nullptr,
+                                    regNew0.Pose, regNew0.Curves.empty() ? nullptr : regNew0.Curves.data());
+                SampleClipAndCurves(action.ClipIndex, kEps, false, nullptr, nullptr,
+                                    regNewEps.Pose, regNewEps.Curves.empty() ? nullptr : regNewEps.Curves.data());
+
+                slot.ActionInertializer.Active = true;
+                slot.ActionInertializer.Elapsed = 0.0f;
+                slot.ActionInertializer.Duration = action.FadeInSeconds;
+                const float invOldDt = (actualOldDt > 1e-6f) ? (1.0f / actualOldDt) : 0.0f;
+                const float invNewDt = 1.0f / kEps;
+                for (uint32_t b = 0; b < boneCount; ++b) {
+                    const auto& s0 = regOld0.Pose.Transforms[b];
+                    const auto& sp = regOldPrev.Pose.Transforms[b];
+                    const auto& d0 = regNew0.Pose.Transforms[b];
+                    const auto& de = regNewEps.Pose.Transforms[b];
+                    slot.ActionInertializer.TransX0[b] = s0.Translation - d0.Translation;
+                    slot.ActionInertializer.TransV0[b] = (s0.Translation - sp.Translation) * invOldDt - (de.Translation - d0.Translation) * invNewDt;
+                    slot.ActionInertializer.RotX0[b] = QuatLogDiff(s0.Rotation, d0.Rotation);
+                    slot.ActionInertializer.RotV0[b] = QuatLogDiff(s0.Rotation, sp.Rotation) * invOldDt - QuatLogDiff(de.Rotation, d0.Rotation) * invNewDt;
+                    slot.ActionInertializer.ScaleX0[b] = s0.Scale - d0.Scale;
+                    slot.ActionInertializer.ScaleV0[b] = (s0.Scale - sp.Scale) * invOldDt - (de.Scale - d0.Scale) * invNewDt;
+                }
+                for (uint32_t c = 0; c < curveCount; ++c) {
+                    slot.ActionInertializer.CurveX0[c] = regOld0.Curves[c] - regNew0.Curves[c];
+                    slot.ActionInertializer.CurveV0[c] = (regOld0.Curves[c] - regOldPrev.Curves[c]) * invOldDt - (regNewEps.Curves[c] - regNew0.Curves[c]) * invNewDt;
+                }
+                slot.HasInterruptedPose = false;
+                slot.InterruptedFadeElapsed = 0.0f;
+                slot.InterruptedFadeDuration = 0.0f;
+            } else {
+                oldClipEntry.Clip->SamplePosePrebound(static_cast<float>(slot.ClipTime), *m_Program->Rig,
+                                                      oldClipEntry.BoneToChannel, m_Program->BindPoseTransforms,
+                                                      slot.InterruptedPose, false);
+                slot.ActionInertializer.Active = false;
+                slot.ActionInertializer.Elapsed = 0.0f;
+                slot.HasInterruptedPose = (action.FadeInSeconds > 1e-5f);
+                slot.InterruptedFadeElapsed = 0.0f;
+                slot.InterruptedFadeDuration = action.FadeInSeconds;
+            }
         } else {
             slot.HasInterruptedPose = false;
             slot.InterruptedFadeElapsed = 0.0f;
             slot.InterruptedFadeDuration = 0.0f;
+            slot.ActionInertializer.Active = false;
+            slot.ActionInertializer.Elapsed = 0.0f;
         }
+
+        std::fill(layerState.ActionChannelCursors.begin(), layerState.ActionChannelCursors.end(), ChannelKeyCursor{});
+        std::fill(layerState.ActionCurveCursors.begin(), layerState.ActionCurveCursors.end(), CurveKeyCursor{});
 
         slot.Active = true;
         slot.FadingOut = false;
@@ -843,10 +1322,14 @@ namespace Axle {
                 if (action.FadeOutSeconds <= 1e-5f) {
                     slot.Active = false;
                     slot.FadingOut = false;
+                    slot.ActionInertializer.Active = false;
                 } else {
                     float curWeight = 1.0f;
                     if (action.FadeInSeconds > 1e-5f && slot.Elapsed < action.FadeInSeconds) {
-                        curWeight = std::clamp(slot.Elapsed / action.FadeInSeconds, 0.0f, 1.0f);
+                        const float raw = std::clamp(slot.Elapsed / action.FadeInSeconds, 0.0f, 1.0f);
+                        curWeight = slot.ActionInertializer.Active
+                            ? std::lerp(slot.BlendStartWeight, 1.0f, raw)
+                            : raw;
                     }
                     slot.FadingOut = true;
                     slot.FadeOutElapsed = 0.0f;
@@ -1004,7 +1487,368 @@ namespace Axle {
         return false;
     }
 
-    bool AnimatorInstanceState::CheckAndStartTransition(bool allowInterruption) {
+    void AnimatorInstanceState::SampleClipAndCurves(int32_t clipIndex, float timeSeconds, bool loop,
+                                                    ChannelKeyCursor* channelCursors, CurveKeyCursor* curveCursors,
+                                                    AnimationPose& outPose, float* outCurves) const {
+        if (!m_Program || !m_Program->Rig) return;
+        const auto& rig = *m_Program->Rig;
+        const size_t curveCount = m_Program->CurveNames.size();
+        if (outCurves && curveCount > 0) {
+            std::fill_n(outCurves, curveCount, 0.0f);
+        }
+        if (clipIndex < 0 || static_cast<size_t>(clipIndex) >= m_Program->Clips.size()) {
+            outPose.InitFromSkeletonBindPose(rig);
+            return;
+        }
+        const auto& entry = m_Program->Clips[static_cast<size_t>(clipIndex)];
+        entry.Clip->SamplePosePrebound(timeSeconds, rig, entry.BoneToChannel,
+                                       m_Program->BindPoseTransforms, outPose, loop, channelCursors);
+        if (outCurves && curveCount > 0 && !entry.CurveToProgramCurve.empty()) {
+            entry.Clip->SampleCurves(timeSeconds, loop, entry.CurveToProgramCurve,
+                                     curveCursors, outCurves, curveCount);
+        }
+    }
+
+    void AnimatorInstanceState::SampleStatePoseAndCurves(int32_t stateIndex, double normalizedPhase, double elapsedTime,
+                                                         StateCursorBank* cursors, PoseEvalScratch& scratch,
+                                                         AnimationPose& outPose, float* outCurves) const {
+        if (!m_Program || !m_Program->Rig) return;
+        const auto& rig = *m_Program->Rig;
+        const size_t curveCount = m_Program->CurveNames.size();
+        if (outCurves && curveCount > 0) {
+            std::fill_n(outCurves, curveCount, 0.0f);
+        }
+        if (stateIndex < 0 || static_cast<size_t>(stateIndex) >= m_Program->States.size()) {
+            outPose.InitFromSkeletonBindPose(rig);
+            return;
+        }
+
+        const auto& s = m_Program->States[static_cast<size_t>(stateIndex)];
+        auto getSmoothed = [&](int32_t idx) -> float {
+            if (idx < 0) return 0.0f;
+            return m_SmoothedFloatValues[m_Program->Parameters[static_cast<size_t>(idx)].TypedSlotIndex];
+        };
+
+        if (s.NodeType == AnimationNodeType::Clip && s.ClipIndex >= 0) {
+            const auto& entry = m_Program->Clips[static_cast<size_t>(s.ClipIndex)];
+            const float dur = std::max(0.0f, entry.Clip->GetDuration());
+            const double tSample = s.Loop
+                ? (WrapPhase01(normalizedPhase) * static_cast<double>(dur))
+                : elapsedTime;
+            ChannelKeyCursor* chCur = (cursors && !cursors->ChannelCursors[0].empty()) ? cursors->ChannelCursors[0].data() : nullptr;
+            CurveKeyCursor* cuCur = (cursors && !cursors->CurveCursors[0].empty()) ? cursors->CurveCursors[0].data() : nullptr;
+            SampleClipAndCurves(s.ClipIndex, static_cast<float>(tSample), s.Loop, chCur, cuCur, outPose, outCurves);
+            return;
+        }
+
+        if ((s.NodeType == AnimationNodeType::BlendSpace1D && s.Blend1D) ||
+            (s.NodeType == AnimationNodeType::BlendSpace2D && s.Blend2D)) {
+            std::array<BlendSampleWeight, BlendSpace2D::MaxActiveSamples> weights{};
+            size_t count = 0;
+            if (s.NodeType == AnimationNodeType::BlendSpace1D) {
+                count = s.Blend1D->EvaluateWeights(getSmoothed(s.BlendParamXIndex), weights.data(), 2);
+            } else {
+                count = s.Blend2D->EvaluateWeights(glm::vec2(getSmoothed(s.BlendParamXIndex), getSmoothed(s.BlendParamYIndex)),
+                                                   weights.data(), BlendSpace2D::MaxActiveSamples);
+            }
+            if (count == 0) {
+                outPose.InitFromSkeletonBindPose(rig);
+                return;
+            }
+
+            std::array<const AnimationClip*, BlendSpace2D::MaxActiveSamples> clips{};
+            std::array<float, BlendSpace2D::MaxActiveSamples> wArr{};
+            std::array<float, BlendSpace2D::MaxActiveSamples> times{};
+            std::array<int32_t, BlendSpace2D::MaxActiveSamples> clipIndices{};
+            for (size_t i = 0; i < count; ++i) {
+                const uint32_t pIdx = weights[i].PointIndex;
+                const int32_t cIdx = (pIdx < s.PointClipIndices.size()) ? s.PointClipIndices[pIdx] : -1;
+                clipIndices[i] = cIdx;
+                clips[i] = (cIdx >= 0) ? m_Program->Clips[static_cast<size_t>(cIdx)].Clip.get() : nullptr;
+                wArr[i] = weights[i].Weight;
+            }
+
+            float blendedDur = 1.0f;
+            const double sampleArg = s.Loop ? normalizedPhase : elapsedTime;
+            BlendSpace2D::ComputeSyncAlignedTimes(clips.data(), wArr.data(), count, sampleArg, s.Loop, s.Loop,
+                                                  times.data(), blendedDur);
+
+            if (count == 1) {
+                ChannelKeyCursor* chCur = (cursors && !cursors->ChannelCursors[0].empty()) ? cursors->ChannelCursors[0].data() : nullptr;
+                CurveKeyCursor* cuCur = (cursors && !cursors->CurveCursors[0].empty()) ? cursors->CurveCursors[0].data() : nullptr;
+                SampleClipAndCurves(clipIndices[0], times[0], s.Loop, chCur, cuCur, outPose, outCurves);
+                return;
+            }
+
+            std::array<const AnimationPose*, BlendSpace2D::MaxActiveSamples> posePtrs{};
+            for (size_t i = 0; i < count; ++i) {
+                ChannelKeyCursor* chCur = (cursors && !cursors->ChannelCursors[i].empty()) ? cursors->ChannelCursors[i].data() : nullptr;
+                CurveKeyCursor* cuCur = (cursors && !cursors->CurveCursors[i].empty()) ? cursors->CurveCursors[i].data() : nullptr;
+                float* curveBuf = (outCurves && curveCount > 0) ? scratch.BlendCurves[i].data() : nullptr;
+                SampleClipAndCurves(clipIndices[i], times[i], s.Loop, chCur, cuCur, scratch.BlendPoses[i], curveBuf);
+                posePtrs[i] = &scratch.BlendPoses[i];
+            }
+
+            if (s.NodeType == AnimationNodeType::BlendSpace1D) {
+                if (!AnimationPose::BlendInPlace(scratch.BlendPoses[0], scratch.BlendPoses[1], wArr[1], outPose)) {
+                    outPose.InitFromSkeletonBindPose(rig);
+                }
+            } else {
+                if (!BlendSpace2D::BlendPosesWeighted(posePtrs.data(), wArr.data(), count, outPose)) {
+                    outPose.InitFromSkeletonBindPose(rig);
+                }
+            }
+
+            if (outCurves && curveCount > 0) {
+                double wSum = 0.0;
+                for (size_t i = 0; i < count; ++i) {
+                    if (wArr[i] > 1e-6f) wSum += static_cast<double>(wArr[i]);
+                }
+                const float invSum = (wSum > 1e-8) ? static_cast<float>(1.0 / wSum) : 1.0f;
+                for (size_t i = 0; i < count; ++i) {
+                    const float w = wArr[i] * invSum;
+                    if (w <= 1e-6f) continue;
+                    const float* srcC = scratch.BlendCurves[i].data();
+                    for (size_t c = 0; c < curveCount; ++c) {
+                        outCurves[c] += srcC[c] * w;
+                    }
+                }
+            }
+            return;
+        }
+
+        outPose.InitFromSkeletonBindPose(rig);
+    }
+
+    void AnimatorInstanceState::ComputeLayerSlotWeights(size_t slotIdx, uint8_t currentLOD,
+                                                        float& outContWeight, float& outActionWeight,
+                                                        int32_t& outMaskIndex) const {
+        outContWeight = 0.0f;
+        outActionWeight = 0.0f;
+        outMaskIndex = -1;
+        if (!m_Program || slotIdx >= m_LayerStates.size()) return;
+
+        const size_t compiledLayerCount = m_Program->Layers.size();
+        const bool isCompiledLayer = (slotIdx < compiledLayerCount);
+        const auto& runtimeSlot = m_LayerStates[slotIdx];
+
+        if (isCompiledLayer) {
+            const auto& layerDef = m_Program->Layers[slotIdx];
+            outMaskIndex = layerDef.MaskIndex;
+            if (currentLOD <= layerDef.MaxLOD && layerDef.ClipIndex >= 0) {
+                outContWeight = (layerDef.WeightParamIndex >= 0)
+                    ? std::clamp(GetSmoothedFloat(layerDef.WeightParamIndex, layerDef.DefaultWeight), 0.0f, 1.0f)
+                    : layerDef.DefaultWeight;
+            }
+        }
+
+        if (runtimeSlot.Action.Active && runtimeSlot.Action.ActionIndex >= 0) {
+            const auto& actionDef = m_Program->Actions[static_cast<size_t>(runtimeSlot.Action.ActionIndex)];
+            if (actionDef.MaskIndex >= 0) {
+                outMaskIndex = actionDef.MaskIndex;
+            } else if (!isCompiledLayer) {
+                outMaskIndex = -1;
+            }
+
+            if (isCompiledLayer && currentLOD > m_Program->Layers[slotIdx].MaxLOD) {
+                outActionWeight = 0.0f;
+                return;
+            }
+
+            if (runtimeSlot.Action.FadingOut) {
+                const float fadeFrac = (actionDef.FadeOutSeconds > 1e-5f)
+                    ? std::clamp(runtimeSlot.Action.FadeOutElapsed / actionDef.FadeOutSeconds, 0.0f, 1.0f)
+                    : 1.0f;
+                outActionWeight = runtimeSlot.Action.BlendStartWeight * (1.0f - fadeFrac);
+            } else {
+                float fadeInW = 1.0f;
+                if (actionDef.FadeInSeconds > 1e-5f && runtimeSlot.Action.Elapsed < actionDef.FadeInSeconds) {
+                    const float rawIn = std::clamp(runtimeSlot.Action.Elapsed / actionDef.FadeInSeconds, 0.0f, 1.0f);
+                    fadeInW = runtimeSlot.Action.ActionInertializer.Active
+                        ? std::lerp(runtimeSlot.Action.BlendStartWeight, 1.0f, rawIn)
+                        : rawIn;
+                }
+                const auto& actionClipEntry = m_Program->Clips[static_cast<size_t>(actionDef.ClipIndex)];
+                const float dur = std::max(0.0f, actionClipEntry.Clip->GetDuration());
+                float fadeOutW = 1.0f;
+                if (actionDef.FadeOutSeconds > 1e-5f && dur > 1e-5f) {
+                    const float outStart = std::max(0.0f, dur - actionDef.FadeOutSeconds);
+                    if (runtimeSlot.Action.ClipTime >= static_cast<double>(outStart)) {
+                        const float tOut = static_cast<float>((runtimeSlot.Action.ClipTime - outStart) /
+                            std::max(1e-5f, dur - outStart));
+                        fadeOutW = std::clamp(1.0f - tOut, 0.0f, 1.0f);
+                    }
+                }
+                outActionWeight = std::min(fadeInW, fadeOutW);
+            }
+        }
+    }
+
+    void AnimatorInstanceState::BuildActiveOpMask(PoseEvalScratch& scratch, uint8_t currentLOD) const {
+        if (!m_Program) return;
+        const size_t opCount = m_Program->Ops.size();
+        if (scratch.ActiveOps.size() < opCount) {
+            scratch.ActiveOps.resize(opCount, 0);
+        }
+        std::fill_n(scratch.ActiveOps.data(), opCount, uint8_t(0));
+
+        uint32_t activeCount = 0;
+        uint32_t prunedCount = 0;
+        for (size_t i = 0; i < opCount; ++i) {
+            const auto& op = m_Program->Ops[i];
+            bool active = false;
+
+            if (currentLOD > op.MaxLOD) {
+                active = false;
+            } else {
+                switch (op.Kind) {
+                    case CompiledPoseOpKind::SampleClip:
+                    case CompiledPoseOpKind::SampleBlendSpace1D:
+                    case CompiledPoseOpKind::SampleBlendSpace2D: {
+                        if (op.Flags & PoseOpFlag_BaseSource) {
+                            active = (m_CurrentStateIndex >= 0 && op.DataIndex == m_CurrentStateIndex &&
+                                      !(m_IsTransitioning && m_InterruptedFadeActive));
+                        } else if (op.Flags & PoseOpFlag_BaseTarget) {
+                            active = (m_IsTransitioning && m_TargetStateIndex >= 0 && op.DataIndex == m_TargetStateIndex);
+                        } else if (op.Flags & PoseOpFlag_LayerContinuous) {
+                            float cw = 0.0f, aw = 0.0f;
+                            int32_t mask = -1;
+                            ComputeLayerSlotWeights(static_cast<size_t>(op.DataIndex), currentLOD, cw, aw, mask);
+                            active = (cw > 1e-6f);
+                        } else if (op.Flags & PoseOpFlag_LayerAction) {
+                            float cw = 0.0f, aw = 0.0f;
+                            int32_t mask = -1;
+                            ComputeLayerSlotWeights(static_cast<size_t>(op.DataIndex), currentLOD, cw, aw, mask);
+                            active = (aw > 1e-6f);
+                        }
+                        break;
+                    }
+                    case CompiledPoseOpKind::BlendTwoPoses: {
+                        if (op.Flags & PoseOpFlag_ComposeSlotAction) {
+                            float cw = 0.0f, aw = 0.0f;
+                            int32_t mask = -1;
+                            ComputeLayerSlotWeights(static_cast<size_t>(op.DataIndex), currentLOD, cw, aw, mask);
+                            active = (aw > 1e-6f);
+                        } else {
+                            active = (m_IsTransitioning && m_TargetStateIndex >= 0);
+                        }
+                        break;
+                    }
+                    case CompiledPoseOpKind::ApplyInertialization:
+                        active = (m_Inertializer.Active && m_Inertializer.Elapsed < m_Inertializer.Duration);
+                        break;
+                    case CompiledPoseOpKind::BlendLayerOverride:
+                    case CompiledPoseOpKind::BlendLayerAdditive: {
+                        float cw = 0.0f, aw = 0.0f;
+                        int32_t mask = -1;
+                        ComputeLayerSlotWeights(static_cast<size_t>(op.DataIndex), currentLOD, cw, aw, mask);
+                        active = (cw > 1e-6f || aw > 1e-6f);
+                        break;
+                    }
+                    case CompiledPoseOpKind::ApplyLocalBoneOverride:
+                    case CompiledPoseOpKind::OutputPose:
+                        active = true;
+                        break;
+                }
+            }
+
+            scratch.ActiveOps[i] = active ? 1u : 0u;
+            if (active) ++activeCount;
+            else ++prunedCount;
+        }
+
+        scratch.LastActiveOpCount = activeCount;
+        scratch.LastPrunedOpCount = prunedCount;
+    }
+
+    void AnimatorInstanceState::ApplyInertializerToRegister(PoseRegister& reg) const {
+        if (!m_Inertializer.Active || m_Inertializer.Elapsed >= m_Inertializer.Duration) return;
+        float h0 = 0.0f, h1 = 0.0f;
+        EvaluateQuinticKernel(m_Inertializer.Elapsed, m_Inertializer.Duration, h0, h1);
+        const size_t boneCount = std::min(reg.Pose.Transforms.size(), m_Inertializer.TransX0.size());
+        for (size_t b = 0; b < boneCount; ++b) {
+            auto& xf = reg.Pose.Transforms[b];
+            xf.Translation += m_Inertializer.TransX0[b] * h0 + m_Inertializer.TransV0[b] * h1;
+            const glm::vec3 pRot = m_Inertializer.RotX0[b] * h0 + m_Inertializer.RotV0[b] * h1;
+            xf.Rotation = glm::normalize(QuatExpOffset(pRot) * glm::normalize(xf.Rotation));
+            xf.Scale = glm::max(xf.Scale + m_Inertializer.ScaleX0[b] * h0 + m_Inertializer.ScaleV0[b] * h1, glm::vec3(1e-4f));
+        }
+        const size_t curveCount = std::min(reg.Curves.size(), m_Inertializer.CurveX0.size());
+        for (size_t c = 0; c < curveCount; ++c) {
+            reg.Curves[c] += m_Inertializer.CurveX0[c] * h0 + m_Inertializer.CurveV0[c] * h1;
+        }
+    }
+
+    void AnimatorInstanceState::CaptureInertializationOnTransition(const AnimationPose& srcPose, const float* srcCurves,
+                                                                   const AnimationPose& prevSrcPose, const float* prevSrcCurves,
+                                                                   float srcDt, int32_t targetStateIndex, float blendDuration,
+                                                                   PoseEvalScratch& scratch) {
+        if (!m_Program || !m_Program->Rig || blendDuration <= 1e-5f) {
+            m_Inertializer.Active = false;
+            return;
+        }
+        const size_t boneCount = m_Program->Rig->GetBoneCount();
+        const size_t curveCount = m_Program->CurveNames.size();
+        scratch.EnsureCapacity(std::max<uint32_t>(4u, m_Program->RequiredPoseRegisters),
+                               static_cast<uint32_t>(boneCount),
+                               static_cast<uint32_t>(curveCount),
+                               std::max<size_t>(1u, m_Program->Ops.size()));
+
+        constexpr float kEps = 1e-3f;
+        const float targetSpeed = (targetStateIndex >= 0 && static_cast<size_t>(targetStateIndex) < m_Program->States.size())
+            ? std::max(0.0f, m_Program->States[static_cast<size_t>(targetStateIndex)].SpeedMultiplier)
+            : 1.0f;
+        const float dstDur = std::max(1e-5f, GetStateEffectiveDuration(targetStateIndex, true));
+        const double dstAdvanceEps = static_cast<double>(kEps) * static_cast<double>(targetSpeed);
+        const double dstPhaseEps = dstAdvanceEps / static_cast<double>(dstDur);
+
+        auto& regDst0 = scratch.Registers[2];
+        auto& regDstEps = scratch.Registers[3];
+        SampleStatePoseAndCurves(targetStateIndex, 0.0, 0.0, nullptr, scratch,
+                                 regDst0.Pose, curveCount ? regDst0.Curves.data() : nullptr);
+        SampleStatePoseAndCurves(targetStateIndex, dstPhaseEps, dstAdvanceEps, nullptr, scratch,
+                                 regDstEps.Pose, curveCount ? regDstEps.Curves.data() : nullptr);
+
+        m_Inertializer.Active = true;
+        m_Inertializer.Elapsed = 0.0f;
+        m_Inertializer.Duration = blendDuration;
+
+        const float invSrcDt = (srcDt > 1e-6f) ? (1.0f / srcDt) : 0.0f;
+        const float invDstDt = 1.0f / kEps;
+        const bool havePrev = (invSrcDt > 0.0f) && (prevSrcPose.Transforms.size() == boneCount);
+
+        for (size_t b = 0; b < boneCount; ++b) {
+            const auto& s0 = srcPose.Transforms[b];
+            const auto& d0 = regDst0.Pose.Transforms[b];
+            const auto& de = regDstEps.Pose.Transforms[b];
+
+            m_Inertializer.TransX0[b] = s0.Translation - d0.Translation;
+            const glm::vec3 vSrcT = havePrev ? (s0.Translation - prevSrcPose.Transforms[b].Translation) * invSrcDt : glm::vec3(0.0f);
+            const glm::vec3 vDstT = (de.Translation - d0.Translation) * invDstDt;
+            m_Inertializer.TransV0[b] = vSrcT - vDstT;
+
+            m_Inertializer.RotX0[b] = QuatLogDiff(s0.Rotation, d0.Rotation);
+            const glm::vec3 vSrcR = havePrev ? QuatLogDiff(s0.Rotation, prevSrcPose.Transforms[b].Rotation) * invSrcDt : glm::vec3(0.0f);
+            const glm::vec3 vDstR = QuatLogDiff(de.Rotation, d0.Rotation) * invDstDt;
+            m_Inertializer.RotV0[b] = vSrcR - vDstR;
+
+            m_Inertializer.ScaleX0[b] = s0.Scale - d0.Scale;
+            const glm::vec3 vSrcS = havePrev ? (s0.Scale - prevSrcPose.Transforms[b].Scale) * invSrcDt : glm::vec3(0.0f);
+            const glm::vec3 vDstS = (de.Scale - d0.Scale) * invDstDt;
+            m_Inertializer.ScaleV0[b] = vSrcS - vDstS;
+        }
+        for (size_t c = 0; c < curveCount; ++c) {
+            const float s0c = srcCurves ? srcCurves[c] : 0.0f;
+            const float d0c = regDst0.Curves[c];
+            const float dec = regDstEps.Curves[c];
+            m_Inertializer.CurveX0[c] = s0c - d0c;
+            const float vSrcC = (havePrev && prevSrcCurves) ? (s0c - prevSrcCurves[c]) * invSrcDt : 0.0f;
+            const float vDstC = (dec - d0c) * invDstDt;
+            m_Inertializer.CurveV0[c] = vSrcC - vDstC;
+        }
+    }
+
+    bool AnimatorInstanceState::CheckAndStartTransition(bool allowInterruption, PoseEvalScratch& scratch) {
         if (!m_Program || m_CurrentStateIndex < 0) return false;
         if (m_IsTransitioning && !allowInterruption) return false;
 
@@ -1049,15 +1893,21 @@ namespace Axle {
                 }
             }
 
-            if (m_IsTransitioning) {
-                // Capture current blended pose for smooth uninterrupted handoff.
-                SampleStatePoseZeroAlloc(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, m_ScratchSourcePose);
-                SampleStatePoseZeroAlloc(m_TargetStateIndex, m_TargetPhase, m_TargetTime, m_ScratchTargetPose);
-                AnimationPose::BlendInPlace(m_ScratchSourcePose, m_ScratchTargetPose, GetTransitionProgress(), m_ScratchInterruptedBasePose);
-                m_InterruptedFadeActive = (t.CrossfadeSeconds > 0.0f);
-            } else {
-                m_InterruptedFadeActive = false;
-            }
+            const size_t boneCount = m_Program->Rig ? m_Program->Rig->GetBoneCount() : 0;
+            const size_t curveCount = m_Program->CurveNames.size();
+            scratch.EnsureCapacity(std::max<uint32_t>(4u, m_Program->RequiredPoseRegisters),
+                                   static_cast<uint32_t>(boneCount),
+                                   static_cast<uint32_t>(curveCount),
+                                   std::max<size_t>(1u, m_Program->Ops.size()));
+
+            auto resetTargetCursors = [&]() {
+                for (auto& ch : m_BaseTargetCursors.ChannelCursors) std::fill(ch.begin(), ch.end(), ChannelKeyCursor{});
+                for (auto& cu : m_BaseTargetCursors.CurveCursors) std::fill(cu.begin(), cu.end(), CurveKeyCursor{});
+            };
+            auto resetSourceCursors = [&]() {
+                for (auto& ch : m_BaseSourceCursors.ChannelCursors) std::fill(ch.begin(), ch.end(), ChannelKeyCursor{});
+                for (auto& cu : m_BaseSourceCursors.CurveCursors) std::fill(cu.begin(), cu.end(), CurveKeyCursor{});
+            };
 
             if (t.CrossfadeSeconds <= 0.0f) {
                 m_CurrentStateIndex = t.ToStateIndex;
@@ -1065,6 +1915,7 @@ namespace Axle {
                 m_CurrentTime = 0.0;
                 m_BasePlaybackId = ++m_NextPlaybackId;
                 m_BaseEmitZeroPending = true;
+                resetSourceCursors();
                 m_IsTransitioning = false;
                 m_TargetStateIndex = -1;
                 m_TargetPhase = 0.0;
@@ -1073,14 +1924,135 @@ namespace Axle {
                 m_TransitionElapsed = 0.0f;
                 m_ActiveTransitionPriority = -2147483647;
                 m_InterruptedFadeActive = false;
+                m_Inertializer.Active = false;
+                m_Inertializer.Elapsed = 0.0f;
+            } else if (t.BlendMode == TransitionBlendMode::Inertialize) {
+                constexpr float kEps = 1e-3f;
+                auto& regSrc0 = scratch.Registers[0];
+                auto& regSrcPrev = scratch.Registers[1];
+                float* curves0 = curveCount ? regSrc0.Curves.data() : nullptr;
+                float* curvesPrev = curveCount ? regSrcPrev.Curves.data() : nullptr;
+
+                auto computePrevStateSample = [&](int32_t stIdx, double phase, double time, AnimationPose& outP, float* outC) {
+                    const auto& st = m_Program->States[static_cast<size_t>(stIdx)];
+                    const float stSpd = std::max(0.0f, st.SpeedMultiplier);
+                    const double stDur = std::max(1e-5f, GetStateEffectiveDuration(stIdx, true));
+                    const double dtClip = static_cast<double>(kEps) * static_cast<double>(stSpd);
+                    const double prevTime = st.Loop ? (time - dtClip) : std::max(0.0, time - dtClip);
+                    const double prevPhase = st.Loop ? (phase - dtClip / stDur) : std::max(0.0, prevTime / stDur);
+                    SampleStatePoseAndCurves(stIdx, prevPhase, prevTime, nullptr, scratch, outP, outC);
+                };
+
+                if (m_IsTransitioning && m_TargetStateIndex >= 0) {
+                    const float alpha = GetTransitionProgress();
+                    const float alphaPrev = (m_TransitionDuration > 1e-6f)
+                        ? std::clamp((m_TransitionElapsed - kEps) / m_TransitionDuration, 0.0f, 1.0f)
+                        : alpha;
+                    auto& regTgt = scratch.Registers[2];
+                    auto& regTgtPrev = scratch.Registers[3];
+                    float* tCurves0 = curveCount ? regTgt.Curves.data() : nullptr;
+                    float* tCurvesPrev = curveCount ? regTgtPrev.Curves.data() : nullptr;
+                    SampleStatePoseAndCurves(m_TargetStateIndex, m_TargetPhase, m_TargetTime, nullptr, scratch, regTgt.Pose, tCurves0);
+                    computePrevStateSample(m_TargetStateIndex, m_TargetPhase, m_TargetTime, regTgtPrev.Pose, tCurvesPrev);
+
+                    if (m_InterruptedFadeActive) {
+                        AnimationPose::BlendInPlace(m_InterruptedBasePose, regTgt.Pose, alpha, regSrc0.Pose);
+                        AnimationPose::BlendInPlace(m_InterruptedBasePose, regTgtPrev.Pose, alphaPrev, regSrcPrev.Pose);
+                        for (size_t c = 0; c < curveCount; ++c) {
+                            regSrc0.Curves[c] = std::lerp(m_InterruptedBaseCurves[c], regTgt.Curves[c], alpha);
+                            regSrcPrev.Curves[c] = std::lerp(m_InterruptedBaseCurves[c], regTgtPrev.Curves[c], alphaPrev);
+                        }
+                    } else {
+                        auto& regSrcTmp = scratch.Registers[1];
+                        SampleStatePoseAndCurves(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, nullptr, scratch,
+                                                 regSrcTmp.Pose, curveCount ? regSrcTmp.Curves.data() : nullptr);
+                        AnimationPose::BlendInPlace(regSrcTmp.Pose, regTgt.Pose, alpha, regSrc0.Pose);
+                        for (size_t c = 0; c < curveCount; ++c) {
+                            regSrc0.Curves[c] = std::lerp(regSrcTmp.Curves[c], regTgt.Curves[c], alpha);
+                        }
+                        computePrevStateSample(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, regSrcTmp.Pose,
+                                               curveCount ? regSrcTmp.Curves.data() : nullptr);
+                        AnimationPose::BlendInPlace(regSrcTmp.Pose, regTgtPrev.Pose, alphaPrev, regSrcPrev.Pose);
+                        for (size_t c = 0; c < curveCount; ++c) {
+                            regSrcPrev.Curves[c] = std::lerp(regSrcTmp.Curves[c], regTgtPrev.Curves[c], alphaPrev);
+                        }
+                    }
+                } else {
+                    SampleStatePoseAndCurves(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, nullptr, scratch, regSrc0.Pose, curves0);
+                    computePrevStateSample(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, regSrcPrev.Pose, curvesPrev);
+                }
+
+                // Fold currently active base inertializer into outgoing state sample + derivative if active.
+                if (m_Inertializer.Active && m_Inertializer.Elapsed < m_Inertializer.Duration) {
+                    const float t0 = m_Inertializer.Elapsed;
+                    const float tPrev = t0 - kEps;
+                    float h0 = 0.0f, h1 = 0.0f;
+                    EvaluateQuinticKernel(t0, m_Inertializer.Duration, h0, h1);
+                    float ph0 = 1.0f, ph1 = tPrev;
+                    if (tPrev >= 0.0f) {
+                        EvaluateQuinticKernel(tPrev, m_Inertializer.Duration, ph0, ph1);
+                    }
+                    for (size_t b = 0; b < boneCount; ++b) {
+                        regSrc0.Pose.Transforms[b].Translation += m_Inertializer.TransX0[b] * h0 + m_Inertializer.TransV0[b] * h1;
+                        regSrc0.Pose.Transforms[b].Rotation = glm::normalize(QuatExpOffset(m_Inertializer.RotX0[b] * h0 + m_Inertializer.RotV0[b] * h1) * glm::normalize(regSrc0.Pose.Transforms[b].Rotation));
+                        regSrc0.Pose.Transforms[b].Scale = glm::max(regSrc0.Pose.Transforms[b].Scale + m_Inertializer.ScaleX0[b] * h0 + m_Inertializer.ScaleV0[b] * h1, glm::vec3(1e-4f));
+                        regSrcPrev.Pose.Transforms[b].Translation += m_Inertializer.TransX0[b] * ph0 + m_Inertializer.TransV0[b] * ph1;
+                        regSrcPrev.Pose.Transforms[b].Rotation = glm::normalize(QuatExpOffset(m_Inertializer.RotX0[b] * ph0 + m_Inertializer.RotV0[b] * ph1) * glm::normalize(regSrcPrev.Pose.Transforms[b].Rotation));
+                        regSrcPrev.Pose.Transforms[b].Scale = glm::max(regSrcPrev.Pose.Transforms[b].Scale + m_Inertializer.ScaleX0[b] * ph0 + m_Inertializer.ScaleV0[b] * ph1, glm::vec3(1e-4f));
+                    }
+                    for (size_t c = 0; c < curveCount; ++c) {
+                        regSrc0.Curves[c] += m_Inertializer.CurveX0[c] * h0 + m_Inertializer.CurveV0[c] * h1;
+                        regSrcPrev.Curves[c] += m_Inertializer.CurveX0[c] * ph0 + m_Inertializer.CurveV0[c] * ph1;
+                    }
+                }
+
+                CaptureInertializationOnTransition(regSrc0.Pose, curves0, regSrcPrev.Pose, curvesPrev,
+                                                   kEps, t.ToStateIndex, t.CrossfadeSeconds, scratch);
+
+                m_CurrentStateIndex = t.ToStateIndex;
+                m_CurrentPhase = 0.0;
+                m_CurrentTime = 0.0;
+                m_BasePlaybackId = ++m_NextPlaybackId;
+                m_BaseEmitZeroPending = true;
+                resetSourceCursors();
+                m_IsTransitioning = false;
+                m_TargetStateIndex = -1;
+                m_TargetPhase = 0.0;
+                m_TargetTime = 0.0;
+                m_TargetEmitZeroPending = false;
+                m_TransitionDuration = 0.0f;
+                m_TransitionElapsed = 0.0f;
+                m_ActiveTransitionPriority = -2147483647;
+                m_InterruptedFadeActive = false;
             } else {
                 if (m_IsTransitioning) {
-                    // Preserve old target as outgoing fallback while m_InterruptedFadeActive holds blended snapshot.
+                    auto& regSrc = scratch.Registers[0];
+                    auto& regTgt = scratch.Registers[1];
+                    const float alpha = GetTransitionProgress();
+                    SampleStatePoseAndCurves(m_TargetStateIndex, m_TargetPhase, m_TargetTime, nullptr, scratch,
+                                             regTgt.Pose, curveCount ? regTgt.Curves.data() : nullptr);
+                    if (m_InterruptedFadeActive) {
+                        AnimationPose::BlendInPlace(m_InterruptedBasePose, regTgt.Pose, alpha, m_InterruptedBasePose);
+                        for (size_t c = 0; c < curveCount; ++c) {
+                            m_InterruptedBaseCurves[c] = std::lerp(m_InterruptedBaseCurves[c], regTgt.Curves[c], alpha);
+                        }
+                    } else {
+                        SampleStatePoseAndCurves(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, nullptr, scratch,
+                                                 regSrc.Pose, curveCount ? regSrc.Curves.data() : nullptr);
+                        AnimationPose::BlendInPlace(regSrc.Pose, regTgt.Pose, alpha, m_InterruptedBasePose);
+                        for (size_t c = 0; c < curveCount; ++c) {
+                            m_InterruptedBaseCurves[c] = std::lerp(regSrc.Curves[c], regTgt.Curves[c], alpha);
+                        }
+                    }
+                    m_InterruptedFadeActive = true;
                     m_CurrentStateIndex = m_TargetStateIndex;
                     m_CurrentPhase = m_TargetPhase;
                     m_CurrentTime = m_TargetTime;
                     m_BasePlaybackId = m_TargetPlaybackId;
                     m_BaseEmitZeroPending = false;
+                    m_BaseSourceCursors = m_BaseTargetCursors;
+                } else {
+                    m_InterruptedFadeActive = false;
                 }
                 m_IsTransitioning = true;
                 m_TargetStateIndex = t.ToStateIndex;
@@ -1088,9 +2060,12 @@ namespace Axle {
                 m_TargetTime = 0.0;
                 m_TargetPlaybackId = ++m_NextPlaybackId;
                 m_TargetEmitZeroPending = true;
+                resetTargetCursors();
                 m_TransitionDuration = t.CrossfadeSeconds;
                 m_TransitionElapsed = 0.0f;
                 m_ActiveTransitionPriority = t.Priority;
+                m_Inertializer.Active = false;
+                m_Inertializer.Elapsed = 0.0f;
             }
             return true;
         }
@@ -1137,46 +2112,6 @@ namespace Axle {
             }
         }
         return minDt;
-    }
-
-    void AnimatorInstanceState::SampleStatePoseZeroAlloc(int32_t stateIndex, double normalizedPhase, double elapsedTime, AnimationPose& outPose) const {
-        if (!m_Program || !m_Program->Rig) return;
-        const auto& rig = *m_Program->Rig;
-        if (stateIndex < 0 || static_cast<size_t>(stateIndex) >= m_Program->States.size()) {
-            outPose.InitFromSkeletonBindPose(rig);
-            return;
-        }
-        const auto& s = m_Program->States[static_cast<size_t>(stateIndex)];
-        auto getSmoothed = [&](int32_t idx) -> float {
-            if (idx < 0) return 0.0f;
-            return m_SmoothedFloatValues[m_Program->Parameters[static_cast<size_t>(idx)].TypedSlotIndex];
-        };
-
-        if (s.NodeType == AnimationNodeType::Clip && s.ClipIndex >= 0) {
-            const auto& entry = m_Program->Clips[static_cast<size_t>(s.ClipIndex)];
-            const float dur = std::max(0.0f, entry.Clip->GetDuration());
-            const double tSample = s.Loop
-                ? (WrapPhase01(normalizedPhase) * static_cast<double>(dur))
-                : elapsedTime;
-            entry.Clip->SamplePosePrebound(static_cast<float>(tSample), rig, entry.BoneToChannel,
-                                           m_Program->BindPoseTransforms, outPose, s.Loop);
-        } else if (s.NodeType == AnimationNodeType::BlendSpace1D && s.Blend1D) {
-            // Note: SampleStatePoseZeroAlloc runs during runtime evaluation using member scratch array slots 0 and 1.
-            auto& scratchArr = const_cast<std::array<AnimationPose, BlendSpace2D::MaxActiveSamples>&>(m_ScratchBlendPoses);
-            const double sampleArg = s.Loop ? normalizedPhase : elapsedTime;
-            s.Blend1D->SamplePoseScratch(getSmoothed(s.BlendParamXIndex), static_cast<float>(sampleArg), s.Loop,
-                                         rig, s.PointChannelMaps, m_Program->BindPoseTransforms,
-                                         scratchArr[0], scratchArr[1], outPose, s.Loop);
-        } else if (s.NodeType == AnimationNodeType::BlendSpace2D && s.Blend2D) {
-            auto& scratchArr = const_cast<std::array<AnimationPose, BlendSpace2D::MaxActiveSamples>&>(m_ScratchBlendPoses);
-            const double sampleArg = s.Loop ? normalizedPhase : elapsedTime;
-            s.Blend2D->SamplePoseScratch(glm::vec2(getSmoothed(s.BlendParamXIndex), getSmoothed(s.BlendParamYIndex)),
-                                         static_cast<float>(sampleArg), s.Loop,
-                                         rig, s.PointChannelMaps, m_Program->BindPoseTransforms,
-                                         scratchArr.data(), scratchArr.size(), outPose, s.Loop);
-        } else {
-            outPose.InitFromSkeletonBindPose(rig);
-        }
     }
 
     void AnimatorInstanceState::EmitClipEventsForSpan(int32_t clipIndex, double startTime, double advanceTime, bool loop,
@@ -1332,217 +2267,295 @@ namespace Axle {
         return delta;
     }
 
-    void AnimatorInstanceState::ComposeBaseAndLayersZeroAlloc() {
+    void AnimatorInstanceState::ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount) {
         if (!m_Program || !m_Program->Rig) return;
         const auto& rig = *m_Program->Rig;
         const size_t boneCount = rig.GetBoneCount();
+        const size_t curveCount = m_Program->CurveNames.size();
+        const size_t opCount = m_Program->Ops.size();
 
-        // 1. Base FSM Pose
-        if (m_CurrentStateIndex < 0) {
-            m_FinalLocalPose.InitFromSkeletonBindPose(rig);
-        } else if (m_IsTransitioning && m_TargetStateIndex >= 0) {
-            const float alpha = GetTransitionProgress();
-            SampleStatePoseZeroAlloc(m_TargetStateIndex, m_TargetPhase, m_TargetTime, m_ScratchTargetPose);
-            if (m_InterruptedFadeActive) {
-                AnimationPose::BlendInPlace(m_ScratchInterruptedBasePose, m_ScratchTargetPose, alpha, m_FinalLocalPose);
-            } else {
-                SampleStatePoseZeroAlloc(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, m_ScratchSourcePose);
-                AnimationPose::BlendInPlace(m_ScratchSourcePose, m_ScratchTargetPose, alpha, m_FinalLocalPose);
-            }
-        } else {
-            SampleStatePoseZeroAlloc(m_CurrentStateIndex, m_CurrentPhase, m_CurrentTime, m_FinalLocalPose);
+        scratch.EnsureCapacity(std::max<uint32_t>(4u, m_Program->RequiredPoseRegisters),
+                               static_cast<uint32_t>(boneCount),
+                               static_cast<uint32_t>(curveCount),
+                               opCount);
+        if (scratch.ActiveOps.size() < opCount) {
+            BuildActiveOpMask(scratch, 0);
         }
 
-        // Compensate designated RootMotion axes in visual pose BEFORE applying additive/override layers.
-        const int32_t dominantState = (m_IsTransitioning && GetTransitionProgress() >= 0.5f && m_TargetStateIndex >= 0)
-            ? m_TargetStateIndex : m_CurrentStateIndex;
-        const int32_t domClipIdx = GetStateDominantClipIndex(dominantState, true);
-        if (domClipIdx >= 0) {
-            const auto& entry = m_Program->Clips[static_cast<size_t>(domClipIdx)];
-            const auto& rm = entry.Clip->GetRootMotion();
-            if (rm.Mode != RootMotionMode::None && entry.LocomotionBoneIndex >= 0 &&
-                static_cast<size_t>(entry.LocomotionBoneIndex) < boneCount) {
-                auto& xf = m_FinalLocalPose.Transforms[static_cast<size_t>(entry.LocomotionBoneIndex)];
-                if (rm.ExtractTranslationX) xf.Translation.x = entry.LocomotionBindTransform.Translation.x;
-                if (rm.ExtractTranslationZ) xf.Translation.z = entry.LocomotionBindTransform.Translation.z;
-                if (rm.ExtractYaw) xf.Rotation = RemoveYawFromQuat(xf.Rotation, entry.LocomotionBindTransform.Rotation);
-            }
+        const uint16_t accReg = !m_Program->Ops.empty() ? m_Program->Ops.back().SrcRegA : 0u;
+        if (m_CurrentStateIndex < 0 && accReg < scratch.Registers.size()) {
+            scratch.Registers[accReg].Pose.InitFromSkeletonBindPose(rig);
+            std::fill(scratch.Registers[accReg].Curves.begin(), scratch.Registers[accReg].Curves.end(), 0.0f);
         }
 
-        // 2. Ordered Layers & Active One-Shot Actions
-        const size_t compiledLayerCount = m_Program->Layers.size();
-        for (size_t slotIdx = 0; slotIdx < m_LayerStates.size(); ++slotIdx) {
-            const bool isCompiledLayer = (slotIdx < compiledLayerCount);
-            const auto& runtimeSlot = m_LayerStates[slotIdx];
-
-            float layerWeight = 0.0f;
-            AnimationLayerMode layerMode = AnimationLayerMode::Override;
-            int32_t maskIndex = -1;
-            const AnimationPose* additiveRefPose = nullptr;
-            bool haveLayerPose = false;
-
-            if (isCompiledLayer) {
-                const auto& layerDef = m_Program->Layers[slotIdx];
-                layerMode = layerDef.Mode;
-                maskIndex = layerDef.MaskIndex;
-                layerWeight = (layerDef.WeightParamIndex >= 0)
-                    ? std::clamp(GetSmoothedFloat(layerDef.WeightParamIndex, layerDef.DefaultWeight), 0.0f, 1.0f)
-                    : layerDef.DefaultWeight;
-                if (layerDef.Mode == AnimationLayerMode::Additive) {
-                    additiveRefPose = &layerDef.ReferencePose;
-                }
-                if (layerDef.ClipIndex >= 0 && layerWeight > 1e-6f) {
-                    const auto& clipEntry = m_Program->Clips[static_cast<size_t>(layerDef.ClipIndex)];
-                    clipEntry.Clip->SamplePosePrebound(static_cast<float>(runtimeSlot.ContinuousTime), rig,
-                                                       clipEntry.BoneToChannel, m_Program->BindPoseTransforms,
-                                                       m_ScratchLayerPose, layerDef.Loop);
-                    haveLayerPose = true;
+        bool rootMotionCompensated = false;
+        auto compensateBaseRootMotion = [&](PoseRegister& baseReg) {
+            if (rootMotionCompensated) return;
+            rootMotionCompensated = true;
+            const int32_t dominantState = (m_IsTransitioning && GetTransitionProgress() >= 0.5f && m_TargetStateIndex >= 0)
+                ? m_TargetStateIndex : m_CurrentStateIndex;
+            const int32_t domClipIdx = GetStateDominantClipIndex(dominantState, true);
+            if (domClipIdx >= 0) {
+                const auto& entry = m_Program->Clips[static_cast<size_t>(domClipIdx)];
+                const auto& rm = entry.Clip->GetRootMotion();
+                if (rm.Mode != RootMotionMode::None && entry.LocomotionBoneIndex >= 0 &&
+                    static_cast<size_t>(entry.LocomotionBoneIndex) < boneCount) {
+                    auto& xf = baseReg.Pose.Transforms[static_cast<size_t>(entry.LocomotionBoneIndex)];
+                    if (rm.ExtractTranslationX) xf.Translation.x = entry.LocomotionBindTransform.Translation.x;
+                    if (rm.ExtractTranslationZ) xf.Translation.z = entry.LocomotionBindTransform.Translation.z;
+                    if (rm.ExtractYaw) xf.Rotation = RemoveYawFromQuat(xf.Rotation, entry.LocomotionBindTransform.Rotation);
                 }
             }
+        };
 
-            float actionWeight = 0.0f;
-            if (runtimeSlot.Action.Active && runtimeSlot.Action.ActionIndex >= 0) {
-                const auto& actionDef = m_Program->Actions[static_cast<size_t>(runtimeSlot.Action.ActionIndex)];
-                const auto& actionClipEntry = m_Program->Clips[static_cast<size_t>(actionDef.ClipIndex)];
-                if (actionDef.MaskIndex >= 0) {
-                    maskIndex = actionDef.MaskIndex;
-                } else if (!isCompiledLayer) {
-                    maskIndex = -1;
-                }
+        for (size_t opIdx = 0; opIdx < opCount; ++opIdx) {
+            if (!scratch.ActiveOps[opIdx]) continue;
+            const auto& op = m_Program->Ops[opIdx];
 
-                if (runtimeSlot.Action.FadingOut) {
-                    const float fadeFrac = (actionDef.FadeOutSeconds > 1e-5f)
-                        ? std::clamp(runtimeSlot.Action.FadeOutElapsed / actionDef.FadeOutSeconds, 0.0f, 1.0f)
-                        : 1.0f;
-                    actionWeight = runtimeSlot.Action.BlendStartWeight * (1.0f - fadeFrac);
-                } else {
-                    float fadeInW = 1.0f;
-                    if (actionDef.FadeInSeconds > 1e-5f && runtimeSlot.Action.Elapsed < actionDef.FadeInSeconds) {
-                        fadeInW = std::clamp(runtimeSlot.Action.Elapsed / actionDef.FadeInSeconds, 0.0f, 1.0f);
-                    }
-                    const float dur = std::max(0.0f, actionClipEntry.Clip->GetDuration());
-                    float fadeOutW = 1.0f;
-                    if (actionDef.FadeOutSeconds > 1e-5f && dur > 1e-5f) {
-                        const float outStart = std::max(0.0f, dur - actionDef.FadeOutSeconds);
-                        if (runtimeSlot.Action.ClipTime >= static_cast<double>(outStart)) {
-                            const float tOut = static_cast<float>((runtimeSlot.Action.ClipTime - outStart) /
-                                std::max(1e-5f, dur - outStart));
-                            fadeOutW = std::clamp(1.0f - tOut, 0.0f, 1.0f);
+            if (!rootMotionCompensated &&
+                (op.Kind == CompiledPoseOpKind::BlendLayerOverride ||
+                 op.Kind == CompiledPoseOpKind::BlendLayerAdditive ||
+                 op.Kind == CompiledPoseOpKind::ApplyLocalBoneOverride ||
+                 op.Kind == CompiledPoseOpKind::OutputPose)) {
+                compensateBaseRootMotion(scratch.Registers[op.SrcRegA]);
+            }
+
+            switch (op.Kind) {
+                case CompiledPoseOpKind::SampleClip:
+                case CompiledPoseOpKind::SampleBlendSpace1D:
+                case CompiledPoseOpKind::SampleBlendSpace2D: {
+                    auto& dst = scratch.Registers[op.DstReg];
+                    float* dstC = curveCount ? dst.Curves.data() : nullptr;
+                    if (op.Flags & PoseOpFlag_BaseSource) {
+                        SampleStatePoseAndCurves(op.DataIndex, m_CurrentPhase, m_CurrentTime, &m_BaseSourceCursors,
+                                                 scratch, dst.Pose, dstC);
+                    } else if (op.Flags & PoseOpFlag_BaseTarget) {
+                        SampleStatePoseAndCurves(op.DataIndex, m_TargetPhase, m_TargetTime, &m_BaseTargetCursors,
+                                                 scratch, dst.Pose, dstC);
+                    } else if (op.Flags & PoseOpFlag_LayerContinuous) {
+                        const auto& layerDef = m_Program->Layers[static_cast<size_t>(op.DataIndex)];
+                        auto& rt = m_LayerStates[static_cast<size_t>(op.DataIndex)];
+                        SampleClipAndCurves(layerDef.ClipIndex, static_cast<float>(rt.ContinuousTime), layerDef.Loop,
+                                            rt.ContinuousChannelCursors.empty() ? nullptr : rt.ContinuousChannelCursors.data(),
+                                            rt.ContinuousCurveCursors.empty() ? nullptr : rt.ContinuousCurveCursors.data(),
+                                            dst.Pose, dstC);
+                    } else if (op.Flags & PoseOpFlag_LayerAction) {
+                        auto& rt = m_LayerStates[static_cast<size_t>(op.DataIndex)];
+                        const auto& actionDef = m_Program->Actions[static_cast<size_t>(rt.Action.ActionIndex)];
+                        SampleClipAndCurves(actionDef.ClipIndex, static_cast<float>(rt.Action.ClipTime), false,
+                                            rt.ActionChannelCursors.empty() ? nullptr : rt.ActionChannelCursors.data(),
+                                            rt.ActionCurveCursors.empty() ? nullptr : rt.ActionCurveCursors.data(),
+                                            dst.Pose, dstC);
+                        if (rt.Action.ActionInertializer.Active &&
+                            rt.Action.ActionInertializer.Elapsed < rt.Action.ActionInertializer.Duration) {
+                            float h0 = 0.0f, h1 = 0.0f;
+                            EvaluateQuinticKernel(rt.Action.ActionInertializer.Elapsed,
+                                                  rt.Action.ActionInertializer.Duration, h0, h1);
+                            for (size_t b = 0; b < boneCount; ++b) {
+                                auto& xf = dst.Pose.Transforms[b];
+                                xf.Translation += rt.Action.ActionInertializer.TransX0[b] * h0 + rt.Action.ActionInertializer.TransV0[b] * h1;
+                                const glm::vec3 pRot = rt.Action.ActionInertializer.RotX0[b] * h0 + rt.Action.ActionInertializer.RotV0[b] * h1;
+                                xf.Rotation = glm::normalize(QuatExpOffset(pRot) * glm::normalize(xf.Rotation));
+                                xf.Scale = glm::max(xf.Scale + rt.Action.ActionInertializer.ScaleX0[b] * h0 + rt.Action.ActionInertializer.ScaleV0[b] * h1, glm::vec3(1e-4f));
+                            }
+                            for (size_t c = 0; c < curveCount; ++c) {
+                                dst.Curves[c] += rt.Action.ActionInertializer.CurveX0[c] * h0 + rt.Action.ActionInertializer.CurveV0[c] * h1;
+                            }
+                        } else if (rt.Action.HasInterruptedPose && rt.Action.InterruptedFadeDuration > 1e-5f) {
+                            const float blendT = std::clamp(rt.Action.InterruptedFadeElapsed /
+                                rt.Action.InterruptedFadeDuration, 0.0f, 1.0f);
+                            if (blendT < 1.0f - 1e-5f) {
+                                AnimationPose::BlendInPlace(rt.Action.InterruptedPose, dst.Pose, blendT, dst.Pose);
+                            }
                         }
                     }
-                    actionWeight = std::min(fadeInW, fadeOutW);
+                    break;
                 }
-
-                if (actionWeight > 1e-6f) {
-                    actionClipEntry.Clip->SamplePosePrebound(static_cast<float>(runtimeSlot.Action.ClipTime), rig,
-                                                             actionClipEntry.BoneToChannel, m_Program->BindPoseTransforms,
-                                                             m_ScratchActionPose, false);
-                    if (runtimeSlot.Action.HasInterruptedPose && runtimeSlot.Action.InterruptedFadeDuration > 1e-5f) {
-                        const float blendT = std::clamp(runtimeSlot.Action.InterruptedFadeElapsed /
-                            runtimeSlot.Action.InterruptedFadeDuration, 0.0f, 1.0f);
-                        if (blendT < 1.0f - 1e-5f) {
-                            AnimationPose::BlendInPlace(runtimeSlot.Action.InterruptedPose, m_ScratchActionPose,
-                                                        blendT, m_ScratchActionPose);
+                case CompiledPoseOpKind::BlendTwoPoses: {
+                    auto& dst = scratch.Registers[op.DstReg];
+                    auto& regB = scratch.Registers[op.SrcRegB];
+                    if (op.Flags & PoseOpFlag_ComposeSlotAction) {
+                        float cw = 0.0f, aw = 0.0f;
+                        int32_t mask = -1;
+                        ComputeLayerSlotWeights(static_cast<size_t>(op.DataIndex), 0, cw, aw, mask);
+                        if (cw > 1e-6f) {
+                            auto& regA = scratch.Registers[op.SrcRegA];
+                            AnimationPose::BlendInPlace(regA.Pose, regB.Pose, aw, dst.Pose);
+                            for (size_t c = 0; c < curveCount; ++c) {
+                                dst.Curves[c] = std::lerp(regA.Curves[c], regB.Curves[c], aw);
+                            }
+                        } else {
+                            for (size_t b = 0; b < boneCount; ++b) {
+                                dst.Pose.Transforms[b] = regB.Pose.Transforms[b];
+                            }
+                            dst.Pose.BindSkeleton(rig);
+                            for (size_t c = 0; c < curveCount; ++c) {
+                                dst.Curves[c] = regB.Curves[c];
+                            }
                         }
-                    }
-
-                    if (haveLayerPose) {
-                        AnimationPose::BlendInPlace(m_ScratchLayerPose, m_ScratchActionPose, actionWeight, m_ScratchLayerPose);
-                        layerWeight = std::max(layerWeight, actionWeight);
                     } else {
-                        for (size_t b = 0; b < boneCount; ++b) {
-                            m_ScratchLayerPose.Transforms[b] = m_ScratchActionPose.Transforms[b];
+                        const float alpha = GetTransitionProgress();
+                        if (m_InterruptedFadeActive) {
+                            AnimationPose::BlendInPlace(m_InterruptedBasePose, regB.Pose, alpha, dst.Pose);
+                            for (size_t c = 0; c < curveCount; ++c) {
+                                dst.Curves[c] = std::lerp(m_InterruptedBaseCurves[c], regB.Curves[c], alpha);
+                            }
+                        } else {
+                            auto& regA = scratch.Registers[op.SrcRegA];
+                            AnimationPose::BlendInPlace(regA.Pose, regB.Pose, alpha, dst.Pose);
+                            for (size_t c = 0; c < curveCount; ++c) {
+                                dst.Curves[c] = std::lerp(regA.Curves[c], regB.Curves[c], alpha);
+                            }
                         }
-                        m_ScratchLayerPose.BindSkeleton(rig);
-                        layerWeight = actionWeight;
+                    }
+                    break;
+                }
+                case CompiledPoseOpKind::ApplyInertialization: {
+                    ApplyInertializerToRegister(scratch.Registers[op.DstReg]);
+                    break;
+                }
+                case CompiledPoseOpKind::BlendLayerOverride:
+                case CompiledPoseOpKind::BlendLayerAdditive: {
+                    const size_t slotIdx = static_cast<size_t>(op.DataIndex);
+                    float cw = 0.0f, aw = 0.0f;
+                    int32_t maskIndex = -1;
+                    ComputeLayerSlotWeights(slotIdx, 0, cw, aw, maskIndex);
+
+                    float layerWeight = 0.0f;
+                    AnimationLayerMode layerMode = AnimationLayerMode::Override;
+                    const AnimationPose* additiveRefPose = nullptr;
+                    const bool isCompiledLayer = (slotIdx < m_Program->Layers.size());
+                    if (isCompiledLayer && cw > 1e-6f) {
+                        const auto& layerDef = m_Program->Layers[slotIdx];
+                        layerMode = layerDef.Mode;
+                        layerWeight = (aw > 1e-6f) ? std::max(cw, aw) : cw;
+                        if (layerDef.Mode == AnimationLayerMode::Additive) {
+                            additiveRefPose = &layerDef.ReferencePose;
+                        }
+                    } else if (aw > 1e-6f) {
+                        layerWeight = aw;
                         layerMode = AnimationLayerMode::Override;
-                        haveLayerPose = true;
                     }
-                }
-            }
 
-            if (!haveLayerPose || layerWeight <= 1e-6f) continue;
+                    if (layerWeight <= 1e-6f) break;
 
-            const std::vector<float>* maskWeights =
-                (maskIndex >= 0 && static_cast<size_t>(maskIndex) < m_Program->Masks.size())
-                    ? &m_Program->Masks[static_cast<size_t>(maskIndex)].JointWeights
-                    : nullptr;
-
-            for (size_t b = 0; b < boneCount; ++b) {
-                const float maskW = maskWeights ? (*maskWeights)[b] : 1.0f;
-                const float effW = std::clamp(layerWeight * maskW, 0.0f, 1.0f);
-                if (effW <= 1e-6f) continue;
-
-                const BoneTransform& layerXf = m_ScratchLayerPose.Transforms[b];
-                BoneTransform& dst = m_FinalLocalPose.Transforms[b];
-
-                if (layerMode == AnimationLayerMode::Override || !additiveRefPose) {
-                    dst = BoneTransform::Blend(dst, layerXf, effW);
-                } else {
-                    const BoneTransform& refXf = additiveRefPose->Transforms[b];
-                    dst.Translation += (layerXf.Translation - refXf.Translation) * effW;
-
-                    const glm::quat refQ = glm::normalize(refXf.Rotation);
-                    const glm::quat layerQ = glm::normalize(layerXf.Rotation);
-                    glm::quat deltaQ = layerQ * glm::inverse(refQ);
-                    if (deltaQ.w < 0.0f) deltaQ = -deltaQ;
-                    const glm::quat scaledDelta = glm::normalize(glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), deltaQ, effW));
-                    dst.Rotation = glm::normalize(scaledDelta * glm::normalize(dst.Rotation));
-
-                    for (int axis = 0; axis < 3; ++axis) {
-                        const float refS = refXf.Scale[axis];
-                        const float layerS = layerXf.Scale[axis];
-                        if (std::abs(refS) < 1e-5f || (layerS * refS) <= 0.0f) {
-                            m_AdditiveScaleClampWarning = true;
-                            continue;
+                    auto& dst = scratch.Registers[op.DstReg];
+                    const auto& regA = scratch.Registers[op.SrcRegA];
+                    const auto& regB = scratch.Registers[op.SrcRegB];
+                    if (op.DstReg != op.SrcRegA) {
+                        for (size_t b = 0; b < boneCount; ++b) {
+                            dst.Pose.Transforms[b] = regA.Pose.Transforms[b];
                         }
-                        const float ratio = layerS / refS;
-                        dst.Scale[axis] *= std::lerp(1.0f, ratio, effW);
+                        dst.Pose.BindSkeleton(rig);
+                        for (size_t c = 0; c < curveCount; ++c) {
+                            dst.Curves[c] = regA.Curves[c];
+                        }
                     }
+
+                    const std::vector<float>* maskWeights =
+                        (maskIndex >= 0 && static_cast<size_t>(maskIndex) < m_Program->Masks.size())
+                            ? &m_Program->Masks[static_cast<size_t>(maskIndex)].JointWeights
+                            : nullptr;
+
+                    for (size_t b = 0; b < boneCount; ++b) {
+                        const float maskW = maskWeights ? (*maskWeights)[b] : 1.0f;
+                        const float effW = std::clamp(layerWeight * maskW, 0.0f, 1.0f);
+                        if (effW <= 1e-6f) continue;
+
+                        const BoneTransform& layerXf = regB.Pose.Transforms[b];
+                        BoneTransform& dstXf = dst.Pose.Transforms[b];
+
+                        if (layerMode == AnimationLayerMode::Override || !additiveRefPose) {
+                            dstXf = BoneTransform::Blend(dstXf, layerXf, effW);
+                        } else {
+                            const BoneTransform& refXf = additiveRefPose->Transforms[b];
+                            dstXf.Translation += (layerXf.Translation - refXf.Translation) * effW;
+
+                            const glm::quat refQ = glm::normalize(refXf.Rotation);
+                            const glm::quat layerQ = glm::normalize(layerXf.Rotation);
+                            glm::quat deltaQ = layerQ * glm::inverse(refQ);
+                            if (deltaQ.w < 0.0f) deltaQ = -deltaQ;
+                            const glm::quat scaledDelta = glm::normalize(glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), deltaQ, effW));
+                            dstXf.Rotation = glm::normalize(scaledDelta * glm::normalize(dstXf.Rotation));
+
+                            for (int axis = 0; axis < 3; ++axis) {
+                                const float refS = refXf.Scale[axis];
+                                const float layerS = layerXf.Scale[axis];
+                                if (std::abs(refS) < 1e-5f || (layerS * refS) <= 0.0f) {
+                                    m_AdditiveScaleClampWarning = true;
+                                    continue;
+                                }
+                                const float ratio = layerS / refS;
+                                dstXf.Scale[axis] *= std::lerp(1.0f, ratio, effW);
+                            }
+                        }
+                    }
+
+                    for (size_t c = 0; c < curveCount; ++c) {
+                        if (layerMode == AnimationLayerMode::Override || !additiveRefPose) {
+                            dst.Curves[c] = std::lerp(dst.Curves[c], regB.Curves[c], layerWeight);
+                        } else {
+                            dst.Curves[c] += regB.Curves[c] * layerWeight;
+                        }
+                    }
+                    break;
+                }
+                case CompiledPoseOpKind::ApplyLocalBoneOverride: {
+                    if (op.DstReg != op.SrcRegA) {
+                        auto& dst = scratch.Registers[op.DstReg];
+                        const auto& regA = scratch.Registers[op.SrcRegA];
+                        for (size_t b = 0; b < boneCount; ++b) {
+                            dst.Pose.Transforms[b] = regA.Pose.Transforms[b];
+                        }
+                        dst.Pose.BindSkeleton(rig);
+                        for (size_t c = 0; c < curveCount; ++c) {
+                            dst.Curves[c] = regA.Curves[c];
+                        }
+                    }
+                    break;
+                }
+                case CompiledPoseOpKind::OutputPose: {
+                    const auto& srcReg = scratch.Registers[op.SrcRegA];
+                    for (size_t b = 0; b < boneCount; ++b) {
+                        m_FinalLocalPose.Transforms[b] = srcReg.Pose.Transforms[b];
+                    }
+                    m_FinalLocalPose.BindSkeleton(rig);
+                    for (size_t c = 0; c < curveCount; ++c) {
+                        m_FinalCurves[c] = srcReg.Curves[c];
+                    }
+
+                    if (rig.IsTopologicallyOrdered()) {
+                        m_FinalLocalPose.ComputeLinearGlobalMatrices(rig, activeBoneCount, scratch.ScratchGlobals);
+                    } else {
+                        m_FinalLocalPose.ComputeGlobalMatricesWithOrder(rig, m_Program->EvalOrder, scratch.ScratchGlobals);
+                    }
+                    const size_t evalCount = (activeBoneCount == 0 || activeBoneCount > boneCount)
+                        ? boneCount : static_cast<size_t>(activeBoneCount);
+                    const auto& bones = rig.GetBones();
+                    for (size_t b = 0; b < evalCount; ++b) {
+                        m_GlobalMatrices[b] = scratch.ScratchGlobals[b];
+                        m_SkinningMatrices[b] = scratch.ScratchGlobals[b] * bones[b].InverseBindMatrix;
+                    }
+                    for (size_t b = evalCount; b < boneCount; ++b) {
+                        m_GlobalMatrices[b] = scratch.ScratchGlobals[b];
+                        m_SkinningMatrices[b] = glm::mat4(1.0f);
+                    }
+                    break;
                 }
             }
         }
-
-        // 3. Hierarchical Global & Skinning Matrices (0 allocations)
-        m_FinalLocalPose.ComputeSkinningMatricesScratch(rig, m_Program->EvalOrder,
-                                                        m_ScratchGlobalTemp, m_SkinningMatrices);
-        for (size_t i = 0; i < boneCount; ++i) {
-            m_GlobalMatrices[i] = m_ScratchGlobalTemp[i];
-        }
     }
 
-    void AnimatorInstanceState::EvaluateCurrentPose() {
-        ComposeBaseAndLayersZeroAlloc();
-    }
-
-    bool AnimatorInstanceState::ApplyPostEvaluationModifier(
-        const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier) {
-        if (!modifier || !m_Program || !m_Program->Rig) return false;
-        const auto& rig = *m_Program->Rig;
-        if (!modifier(m_FinalLocalPose, rig, m_Program->EvalOrder)) return false;
-        if (!m_FinalLocalPose.ComputeSkinningMatricesScratch(rig, m_Program->EvalOrder, m_ScratchGlobalTemp, m_SkinningMatrices)) {
-            return false;
-        }
-        const size_t boneCount = rig.GetBoneCount();
-        for (size_t i = 0; i < boneCount; ++i) {
-            m_GlobalMatrices[i] = m_ScratchGlobalTemp[i];
-        }
-        return true;
-    }
-
-    bool AnimatorInstanceState::SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const {
-        if (!m_Program || !m_Program->Rig || !std::isfinite(timeSeconds)) return false;
-        const int32_t idx = m_Program->FindStateIndex(stateName);
-        if (idx < 0) return false;
-        const float effDur = std::max(1e-5f, GetStateEffectiveDuration(idx, false));
-        const double phase = static_cast<double>(timeSeconds) / static_cast<double>(effDur);
-        SampleStatePoseZeroAlloc(idx, phase, static_cast<double>(timeSeconds), outPose);
-        return true;
-    }
-
-    void AnimatorInstanceState::StepFixed(float fixedDt) {
+    void AnimatorInstanceState::UpdateAndPrune(float fixedDt, PoseEvalScratch& scratch, uint8_t currentLOD) {
         if (!m_Program || !m_Program->Rig) return;
         if (!std::isfinite(fixedDt) || fixedDt < 0.0f) return;
+
+        const size_t boneCount = m_Program->Rig->GetBoneCount();
+        const size_t curveCount = m_Program->CurveNames.size();
+        scratch.EnsureCapacity(std::max<uint32_t>(4u, m_Program->RequiredPoseRegisters),
+                               static_cast<uint32_t>(boneCount),
+                               static_cast<uint32_t>(curveCount),
+                               m_Program->Ops.size());
 
         m_CommittedEvents.clear();
         m_EventsOverflowed = false;
@@ -1550,9 +2563,20 @@ namespace Axle {
         m_AdditiveScaleClampWarning = false;
 
         if (fixedDt == 0.0f) {
-            EvaluateCurrentPose();
+            BuildActiveOpMask(scratch, currentLOD);
+            m_LastActiveOpCount = scratch.LastActiveOpCount;
+            m_LastPrunedOpCount = scratch.LastPrunedOpCount;
             return;
         }
+
+        // Snapshot previous tick pose/curves before stepping.
+        for (size_t b = 0; b < boneCount && b < m_FinalLocalPose.Transforms.size() && b < m_PrevEvaluatedPose.Transforms.size(); ++b) {
+            m_PrevEvaluatedPose.Transforms[b] = m_FinalLocalPose.Transforms[b];
+        }
+        for (size_t c = 0; c < curveCount && c < m_FinalCurves.size() && c < m_PrevEvaluatedCurves.size(); ++c) {
+            m_PrevEvaluatedCurves[c] = m_FinalCurves[c];
+        }
+        m_LastEvalDt = fixedDt;
 
         // Deterministic Float parameter smoothing on fixed tick.
         for (const auto& param : m_Program->Parameters) {
@@ -1575,9 +2599,11 @@ namespace Axle {
 
             while (hops < MaxHops) {
                 ++hops;
-                const bool triggered = CheckAndStartTransition(true);
-                if (triggered && !m_IsTransitioning) {
-                    continue; // Zero-duration instant transition; keep remainingDt.
+                const bool triggered = CheckAndStartTransition(true, scratch);
+                if (triggered && !m_IsTransitioning && m_CurrentTime == 0.0 && m_Inertializer.Active == false &&
+                    remainingDt > 1e-6f && hops < MaxHops) {
+                    // Instant zero-duration transition; allow chained instant transitions on remainingDt.
+                    continue;
                 }
                 if (remainingDt <= 1e-6f) break;
 
@@ -1628,6 +2654,7 @@ namespace Axle {
                         m_CurrentTime = m_TargetTime;
                         m_BasePlaybackId = m_TargetPlaybackId;
                         m_BaseEmitZeroPending = m_TargetEmitZeroPending;
+                        m_BaseSourceCursors = m_BaseTargetCursors;
                         m_IsTransitioning = false;
                         m_TargetStateIndex = -1;
                         m_TargetPhase = 0.0;
@@ -1651,6 +2678,12 @@ namespace Axle {
 
                     m_CurrentTime += advance;
                     m_CurrentPhase += advance / curDur;
+                    if (m_Inertializer.Active) {
+                        m_Inertializer.Elapsed += stepDt;
+                        if (m_Inertializer.Elapsed >= m_Inertializer.Duration) {
+                            m_Inertializer.Active = false;
+                        }
+                    }
                     remainingDt -= stepDt;
                 }
             }
@@ -1687,6 +2720,12 @@ namespace Axle {
                 runtimeSlot.Action.EmitZeroPending = false;
                 runtimeSlot.Action.Elapsed += fixedDt;
                 runtimeSlot.Action.InterruptedFadeElapsed += fixedDt;
+                if (runtimeSlot.Action.ActionInertializer.Active) {
+                    runtimeSlot.Action.ActionInertializer.Elapsed += fixedDt;
+                    if (runtimeSlot.Action.ActionInertializer.Elapsed >= runtimeSlot.Action.ActionInertializer.Duration) {
+                        runtimeSlot.Action.ActionInertializer.Active = false;
+                    }
+                }
                 runtimeSlot.Action.ClipTime += adv;
 
                 if (runtimeSlot.Action.FadingOut) {
@@ -1694,9 +2733,11 @@ namespace Axle {
                     if (runtimeSlot.Action.FadeOutElapsed >= actionDef.FadeOutSeconds) {
                         runtimeSlot.Action.Active = false;
                         runtimeSlot.Action.FadingOut = false;
+                        runtimeSlot.Action.ActionInertializer.Active = false;
                     }
                 } else if (runtimeSlot.Action.ClipTime >= static_cast<double>(clipDur) - 1e-5) {
                     runtimeSlot.Action.Active = false;
+                    runtimeSlot.Action.ActionInertializer.Active = false;
                 }
             }
         }
@@ -1712,7 +2753,262 @@ namespace Axle {
                 });
         }
 
-        ComposeBaseAndLayersZeroAlloc();
+        BuildActiveOpMask(scratch, currentLOD);
+        m_LastActiveOpCount = scratch.LastActiveOpCount;
+        m_LastPrunedOpCount = scratch.LastPrunedOpCount;
+    }
+
+    void AnimatorInstanceState::EvaluateCurrentPose() {
+        if (!m_Program || !m_Program->Rig) return;
+        static thread_local PoseEvalScratch t_Scratch;
+        t_Scratch.EnsureCapacity(std::max<uint32_t>(4u, m_Program->RequiredPoseRegisters),
+                                 static_cast<uint32_t>(m_Program->Rig->GetBoneCount()),
+                                 static_cast<uint32_t>(m_Program->CurveNames.size()),
+                                 m_Program->Ops.size());
+        BuildActiveOpMask(t_Scratch, 0);
+        m_LastActiveOpCount = t_Scratch.LastActiveOpCount;
+        m_LastPrunedOpCount = t_Scratch.LastPrunedOpCount;
+        ExecuteActiveOps(t_Scratch, 0);
+    }
+
+    bool AnimatorInstanceState::ApplyPostEvaluationModifier(
+        const std::function<bool(AnimationPose&, const Skeleton&, const std::vector<size_t>&)>& modifier) {
+        if (!modifier || !m_Program || !m_Program->Rig) return false;
+        const auto& rig = *m_Program->Rig;
+        if (!modifier(m_FinalLocalPose, rig, m_Program->EvalOrder)) return false;
+        static thread_local PoseEvalScratch t_ModScratch;
+        const size_t boneCount = rig.GetBoneCount();
+        if (t_ModScratch.ScratchGlobals.size() < boneCount) {
+            t_ModScratch.ScratchGlobals.resize(boneCount, glm::mat4(1.0f));
+        }
+        if (!m_FinalLocalPose.ComputeSkinningMatricesScratch(rig, m_Program->EvalOrder, t_ModScratch.ScratchGlobals, m_SkinningMatrices)) {
+            return false;
+        }
+        for (size_t i = 0; i < boneCount; ++i) {
+            m_GlobalMatrices[i] = t_ModScratch.ScratchGlobals[i];
+        }
+        return true;
+    }
+
+    bool AnimatorInstanceState::SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const {
+        if (!m_Program || !m_Program->Rig || !std::isfinite(timeSeconds)) return false;
+        const int32_t idx = m_Program->FindStateIndex(stateName);
+        if (idx < 0) return false;
+        const float effDur = std::max(1e-5f, GetStateEffectiveDuration(idx, false));
+        const double phase = static_cast<double>(timeSeconds) / static_cast<double>(effDur);
+        static thread_local PoseEvalScratch t_SampleScratch;
+        t_SampleScratch.EnsureCapacity(2u, static_cast<uint32_t>(m_Program->Rig->GetBoneCount()),
+                                       static_cast<uint32_t>(m_Program->CurveNames.size()),
+                                       std::max<size_t>(1u, m_Program->Ops.size()));
+        SampleStatePoseAndCurves(idx, phase, static_cast<double>(timeSeconds), nullptr, t_SampleScratch, outPose, nullptr);
+        return true;
+    }
+
+    void AnimatorInstanceState::StepFixed(float fixedDt) {
+        if (!m_Program || !m_Program->Rig) return;
+        if (!std::isfinite(fixedDt) || fixedDt < 0.0f) return;
+        static thread_local PoseEvalScratch t_Scratch;
+        UpdateAndPrune(fixedDt, t_Scratch, 0);
+        ExecuteActiveOps(t_Scratch, 0);
+    }
+
+    float AnimatorInstanceState::GetCurveValue(const std::string& name, float defaultVal) const {
+        if (!m_Program) return defaultVal;
+        const int32_t idx = m_Program->FindCurveIndex(name);
+        if (idx < 0 || static_cast<size_t>(idx) >= m_FinalCurves.size()) return defaultVal;
+        return m_FinalCurves[static_cast<size_t>(idx)];
+    }
+
+    void AnimatorInstanceState::CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const {
+        outSnapshot = AnimatorStateSnapshot{};
+        if (!m_Program) return;
+
+        outSnapshot.ProgramSemanticRevision = m_Program->SemanticRevision;
+        outSnapshot.CurrentStateName = GetCurrentStateName();
+        if (m_IsTransitioning && m_TargetStateIndex >= 0 && static_cast<size_t>(m_TargetStateIndex) < m_Program->States.size()) {
+            outSnapshot.TargetStateName = m_Program->States[static_cast<size_t>(m_TargetStateIndex)].Name;
+        }
+        outSnapshot.NormalizedPhase = static_cast<float>(WrapPhase01(m_CurrentPhase));
+        outSnapshot.StateTimeSeconds = static_cast<float>(m_CurrentTime);
+        outSnapshot.IsTransitioning = m_IsTransitioning;
+        outSnapshot.TransitionProgress = GetTransitionProgress();
+        outSnapshot.BlendMode = m_Inertializer.Active ? TransitionBlendMode::Inertialize : TransitionBlendMode::Crossfade;
+        outSnapshot.Inertializing = m_Inertializer.Active && (m_Inertializer.Elapsed < m_Inertializer.Duration);
+        outSnapshot.ActiveOpCount = m_LastActiveOpCount;
+        outSnapshot.PrunedOpCount = m_LastPrunedOpCount;
+        outSnapshot.RequiredPoseRegisters = m_Program->RequiredPoseRegisters;
+        outSnapshot.Generation = m_Generation;
+
+        const size_t curveCount = std::min(m_Program->CurveNames.size(), m_FinalCurves.size());
+        outSnapshot.ActiveCurves.reserve(curveCount);
+        for (size_t c = 0; c < curveCount; ++c) {
+            outSnapshot.ActiveCurves.emplace_back(m_Program->CurveNames[c], m_FinalCurves[c]);
+        }
+
+        outSnapshot.CurrentStateIndex = m_CurrentStateIndex;
+        outSnapshot.CurrentPhase = m_CurrentPhase;
+        outSnapshot.CurrentTime = m_CurrentTime;
+        outSnapshot.TargetStateIndex = m_TargetStateIndex;
+        outSnapshot.TargetPhase = m_TargetPhase;
+        outSnapshot.TargetTime = m_TargetTime;
+        outSnapshot.TransitionDuration = m_TransitionDuration;
+        outSnapshot.TransitionElapsed = m_TransitionElapsed;
+        outSnapshot.ActiveTransitionPriority = m_ActiveTransitionPriority;
+        outSnapshot.FloatValues = m_FloatValues;
+        outSnapshot.SmoothedFloatValues = m_SmoothedFloatValues;
+        outSnapshot.IntValues = m_IntValues;
+        outSnapshot.BoolValues = m_BoolValues;
+
+        outSnapshot.LayerContinuousTimes.resize(m_LayerStates.size(), 0.0);
+        for (size_t i = 0; i < m_LayerStates.size(); ++i) {
+            const auto& slot = m_LayerStates[i];
+            outSnapshot.LayerContinuousTimes[i] = slot.ContinuousTime;
+            if (slot.Action.Active && slot.Action.ActionIndex >= 0 &&
+                static_cast<size_t>(slot.Action.ActionIndex) < m_Program->Actions.size()) {
+                outSnapshot.ActiveActions.push_back(m_Program->Actions[static_cast<size_t>(slot.Action.ActionIndex)].Name);
+                AnimatorStateSnapshot::ActiveActionSnapshot aSnap;
+                aSnap.LayerSlot = static_cast<int32_t>(i);
+                aSnap.ActionIndex = slot.Action.ActionIndex;
+                aSnap.Elapsed = slot.Action.Elapsed;
+                aSnap.FadeOutElapsed = slot.Action.FadeOutElapsed;
+                aSnap.BlendStartWeight = slot.Action.BlendStartWeight;
+                aSnap.ClipTime = slot.Action.ClipTime;
+                aSnap.FadingOut = slot.Action.FadingOut;
+                aSnap.Priority = slot.Action.Priority;
+                outSnapshot.ActiveActionStates.push_back(aSnap);
+            }
+        }
+    }
+
+    bool AnimatorInstanceState::RestoreSnapshot(const AnimatorStateSnapshot& snapshot,
+                                                bool inertializeSnap,
+                                                float inertializeDuration) {
+        if (!m_Program || !m_Program->Rig) return false;
+        if (snapshot.ProgramSemanticRevision != 0 && snapshot.ProgramSemanticRevision != m_Program->SemanticRevision) {
+            return false;
+        }
+        if (snapshot.FloatValues.size() != m_FloatValues.size() ||
+            snapshot.SmoothedFloatValues.size() != m_SmoothedFloatValues.size() ||
+            snapshot.IntValues.size() != m_IntValues.size() ||
+            snapshot.BoolValues.size() != m_BoolValues.size() ||
+            snapshot.LayerContinuousTimes.size() != m_LayerStates.size()) {
+            return false;
+        }
+
+        const size_t boneCount = m_Program->Rig->GetBoneCount();
+        const size_t curveCount = m_Program->CurveNames.size();
+        static thread_local PoseEvalScratch t_RestoreScratch;
+        t_RestoreScratch.EnsureCapacity(std::max<uint32_t>(4u, m_Program->RequiredPoseRegisters),
+                                        static_cast<uint32_t>(boneCount),
+                                        static_cast<uint32_t>(curveCount),
+                                        std::max<size_t>(1u, m_Program->Ops.size()));
+
+        const bool captureInertial = inertializeSnap && std::isfinite(inertializeDuration) && inertializeDuration > 1e-5f;
+        if (captureInertial) {
+            for (size_t b = 0; b < boneCount; ++b) {
+                t_RestoreScratch.Registers[0].Pose.Transforms[b] = m_FinalLocalPose.Transforms[b];
+            }
+            for (size_t c = 0; c < curveCount; ++c) {
+                t_RestoreScratch.Registers[0].Curves[c] = m_FinalCurves[c];
+            }
+        }
+
+        m_FloatValues = snapshot.FloatValues;
+        m_SmoothedFloatValues = snapshot.SmoothedFloatValues;
+        m_IntValues = snapshot.IntValues;
+        m_BoolValues = snapshot.BoolValues;
+        std::fill(m_TriggerFlags.begin(), m_TriggerFlags.end(), uint8_t(0));
+
+        m_CurrentStateIndex = snapshot.CurrentStateIndex;
+        m_CurrentPhase = snapshot.CurrentPhase;
+        m_CurrentTime = snapshot.CurrentTime;
+        m_BasePlaybackId = ++m_NextPlaybackId;
+        m_BaseEmitZeroPending = false;
+        m_IsTransitioning = snapshot.IsTransitioning;
+        m_TargetStateIndex = snapshot.TargetStateIndex;
+        m_TargetPhase = snapshot.TargetPhase;
+        m_TargetTime = snapshot.TargetTime;
+        m_TargetPlaybackId = ++m_NextPlaybackId;
+        m_TargetEmitZeroPending = false;
+        m_TransitionDuration = snapshot.TransitionDuration;
+        m_TransitionElapsed = snapshot.TransitionElapsed;
+        m_ActiveTransitionPriority = snapshot.ActiveTransitionPriority;
+        m_InterruptedFadeActive = false;
+        m_Inertializer.Active = false;
+        m_Inertializer.Elapsed = 0.0f;
+
+        for (size_t i = 0; i < m_LayerStates.size(); ++i) {
+            auto& slot = m_LayerStates[i];
+            slot.ContinuousTime = snapshot.LayerContinuousTimes[i];
+            slot.ContinuousEmitZeroPending = false;
+            slot.Action.Active = false;
+            slot.Action.FadingOut = false;
+            slot.Action.ActionIndex = -1;
+            slot.Action.Handle = 0;
+            slot.Action.HasInterruptedPose = false;
+            slot.Action.ActionInertializer.Active = false;
+            std::fill(slot.ContinuousChannelCursors.begin(), slot.ContinuousChannelCursors.end(), ChannelKeyCursor{});
+            std::fill(slot.ContinuousCurveCursors.begin(), slot.ContinuousCurveCursors.end(), CurveKeyCursor{});
+            std::fill(slot.ActionChannelCursors.begin(), slot.ActionChannelCursors.end(), ChannelKeyCursor{});
+            std::fill(slot.ActionCurveCursors.begin(), slot.ActionCurveCursors.end(), CurveKeyCursor{});
+        }
+        for (const auto& aSnap : snapshot.ActiveActionStates) {
+            if (aSnap.LayerSlot < 0 || static_cast<size_t>(aSnap.LayerSlot) >= m_LayerStates.size()) continue;
+            if (aSnap.ActionIndex < 0 || static_cast<size_t>(aSnap.ActionIndex) >= m_Program->Actions.size()) continue;
+            auto& actionSlot = m_LayerStates[static_cast<size_t>(aSnap.LayerSlot)].Action;
+            actionSlot.Active = true;
+            actionSlot.ActionIndex = aSnap.ActionIndex;
+            actionSlot.Handle = ++m_NextPlaybackId;
+            actionSlot.Generation = m_Generation + 1;
+            actionSlot.Priority = aSnap.Priority;
+            actionSlot.Elapsed = aSnap.Elapsed;
+            actionSlot.FadeOutElapsed = aSnap.FadeOutElapsed;
+            actionSlot.BlendStartWeight = aSnap.BlendStartWeight;
+            actionSlot.ClipTime = aSnap.ClipTime;
+            actionSlot.PlaybackId = actionSlot.Handle;
+            actionSlot.EmitZeroPending = false;
+            actionSlot.FadingOut = aSnap.FadingOut;
+        }
+
+        for (auto& ch : m_BaseSourceCursors.ChannelCursors) std::fill(ch.begin(), ch.end(), ChannelKeyCursor{});
+        for (auto& cu : m_BaseSourceCursors.CurveCursors) std::fill(cu.begin(), cu.end(), CurveKeyCursor{});
+        for (auto& ch : m_BaseTargetCursors.ChannelCursors) std::fill(ch.begin(), ch.end(), ChannelKeyCursor{});
+        for (auto& cu : m_BaseTargetCursors.CurveCursors) std::fill(cu.begin(), cu.end(), CurveKeyCursor{});
+
+        m_CommittedEvents.clear();
+        m_EventsOverflowed = false;
+        m_RootMotionDelta = {};
+        ++m_Generation;
+
+        if (captureInertial && m_CurrentStateIndex >= 0) {
+            EvaluateCurrentPose();
+            m_Inertializer.Active = true;
+            m_Inertializer.Elapsed = 0.0f;
+            m_Inertializer.Duration = inertializeDuration;
+            const auto& oldPose = t_RestoreScratch.Registers[0].Pose;
+            const auto& oldCurves = t_RestoreScratch.Registers[0].Curves;
+            for (size_t b = 0; b < boneCount; ++b) {
+                m_Inertializer.TransX0[b] = oldPose.Transforms[b].Translation - m_FinalLocalPose.Transforms[b].Translation;
+                m_Inertializer.TransV0[b] = glm::vec3(0.0f);
+                m_Inertializer.RotX0[b] = QuatLogDiff(oldPose.Transforms[b].Rotation, m_FinalLocalPose.Transforms[b].Rotation);
+                m_Inertializer.RotV0[b] = glm::vec3(0.0f);
+                m_Inertializer.ScaleX0[b] = oldPose.Transforms[b].Scale - m_FinalLocalPose.Transforms[b].Scale;
+                m_Inertializer.ScaleV0[b] = glm::vec3(0.0f);
+            }
+            for (size_t c = 0; c < curveCount; ++c) {
+                m_Inertializer.CurveX0[c] = oldCurves[c] - m_FinalCurves[c];
+                m_Inertializer.CurveV0[c] = 0.0f;
+            }
+        }
+
+        EvaluateCurrentPose();
+        return true;
+    }
+
+    AnimatorStateSnapshot AnimatorInstanceState::CaptureDebugSnapshot() const {
+        AnimatorStateSnapshot snapshot;
+        CaptureSnapshot(snapshot);
+        return snapshot;
     }
 
 }

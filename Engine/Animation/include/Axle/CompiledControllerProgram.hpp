@@ -58,6 +58,7 @@ namespace Axle {
         std::string Reference;
         std::shared_ptr<const AnimationClip> Clip;
         std::vector<int> BoneToChannel;
+        std::vector<int32_t> CurveToProgramCurve;
         std::vector<size_t> SortedEventIndices;
         int LocomotionBoneIndex = -1;
         BoneTransform LocomotionBindTransform;
@@ -104,6 +105,7 @@ namespace Axle {
         bool CanTransitionToSelf = false;
         bool AllowInterruption = false;
         float CrossfadeSeconds = 0.2f;
+        TransitionBlendMode BlendMode = TransitionBlendMode::Crossfade;
         bool HasExitTime = false;
         float ExitPhase = 1.0f;
         int32_t Priority = 0;
@@ -129,6 +131,102 @@ namespace Axle {
         float SpeedMultiplier = 1.0f;
         bool Loop = true;
         bool EmitGameplayEvents = false;
+        uint8_t MaxLOD = 255;
+    };
+
+    enum class CompiledPoseOpKind : uint8_t {
+        SampleClip = 0,
+        SampleBlendSpace1D = 1,
+        SampleBlendSpace2D = 2,
+        BlendTwoPoses = 3,
+        BlendLayerOverride = 4,
+        BlendLayerAdditive = 5,
+        ApplyInertialization = 6,
+        ApplyLocalBoneOverride = 7,
+        OutputPose = 8
+    };
+
+    enum CompiledPoseOpFlags : uint8_t {
+        PoseOpFlag_None = 0,
+        PoseOpFlag_BaseSource = 1 << 0,
+        PoseOpFlag_BaseTarget = 1 << 1,
+        PoseOpFlag_LayerContinuous = 1 << 2,
+        PoseOpFlag_LayerAction = 1 << 3,
+        PoseOpFlag_ComposeSlotAction = 1 << 4,
+        PoseOpFlag_RootMotionComp = 1 << 5
+    };
+
+    struct CompiledPoseOp {
+        CompiledPoseOpKind Kind = CompiledPoseOpKind::SampleClip;
+        uint16_t DstReg = 0;
+        uint16_t SrcRegA = 0xFFFFu;
+        uint16_t SrcRegB = 0xFFFFu;
+        int32_t DataIndex = -1;
+        int32_t MaskIndex = -1;
+        uint8_t MaxLOD = 255;
+        uint8_t Flags = 0;
+    };
+
+    struct PoseRegister {
+        AnimationPose Pose;
+        std::vector<float> Curves;
+    };
+
+    struct PoseEvalScratch {
+        std::vector<PoseRegister> Registers;
+        std::array<AnimationPose, BlendSpace2D::MaxActiveSamples> BlendPoses;
+        std::array<std::vector<float>, BlendSpace2D::MaxActiveSamples> BlendCurves;
+        std::vector<glm::mat4> ScratchGlobals;
+        std::vector<uint8_t> ActiveOps;
+        uint32_t LastActiveOpCount = 0;
+        uint32_t LastPrunedOpCount = 0;
+
+        void EnsureCapacity(uint32_t regCount, uint32_t boneCount, uint32_t curveCount, size_t opCount);
+    };
+
+    struct AnimatorStateSnapshot {
+        struct ActiveActionSnapshot {
+            int32_t LayerSlot = -1;
+            int32_t ActionIndex = -1;
+            float Elapsed = 0.0f;
+            float FadeOutElapsed = 0.0f;
+            float BlendStartWeight = 0.0f;
+            double ClipTime = 0.0;
+            bool FadingOut = false;
+            int32_t Priority = 0;
+        };
+
+        std::string CurrentStateName;
+        std::string TargetStateName;
+        float NormalizedPhase = 0.0f;
+        float StateTimeSeconds = 0.0f;
+        bool IsTransitioning = false;
+        float TransitionProgress = 0.0f;
+        TransitionBlendMode BlendMode = TransitionBlendMode::Crossfade;
+        bool Inertializing = false;
+        uint32_t ActiveOpCount = 0;
+        uint32_t PrunedOpCount = 0;
+        uint32_t RequiredPoseRegisters = 0;
+        uint32_t Generation = 1;
+        std::vector<std::pair<std::string, float>> ActiveCurves;
+        std::vector<std::string> ActiveActions;
+
+        uint64_t ProgramSemanticRevision = 0;
+        int32_t CurrentStateIndex = -1;
+        double CurrentPhase = 0.0;
+        double CurrentTime = 0.0;
+        int32_t TargetStateIndex = -1;
+        double TargetPhase = 0.0;
+        double TargetTime = 0.0;
+        float TransitionDuration = 0.0f;
+        float TransitionElapsed = 0.0f;
+        int32_t ActiveTransitionPriority = -2147483647;
+        std::vector<float> FloatValues;
+        std::vector<float> SmoothedFloatValues;
+        std::vector<int32_t> IntValues;
+        std::vector<uint8_t> BoolValues;
+        std::vector<double> LayerContinuousTimes;
+        std::vector<ActiveActionSnapshot> ActiveActionStates;
     };
 
     struct CompiledAction {
@@ -140,6 +238,7 @@ namespace Axle {
         int32_t Priority = 0;
         float FadeInSeconds = 0.1f;
         float FadeOutSeconds = 0.15f;
+        TransitionBlendMode FadeMode = TransitionBlendMode::Crossfade;
         float SpeedMultiplier = 1.0f;
         bool EmitGameplayEvents = true;
     };
@@ -183,9 +282,19 @@ namespace Axle {
         std::vector<CompiledAction> Actions;
         std::unordered_map<std::string, uint32_t> ActionLookup;
 
+        std::vector<std::string> CurveNames;
+        std::unordered_map<std::string, uint32_t> CurveLookup;
+
+        std::vector<CompiledPoseOp> Ops;
+        uint32_t RequiredPoseRegisters = 1;
+        uint32_t VirtualRegisterCount = 1;
+        size_t MaxClipChannels = 0;
+        size_t MaxClipCurves = 0;
+
         int32_t FindParameterIndex(const std::string& nameOrId) const;
         int32_t FindStateIndex(const std::string& nameOrId) const;
         int32_t FindActionIndex(const std::string& nameOrId) const;
+        int32_t FindCurveIndex(const std::string& name) const;
 
         /// Compile an immutable program from validated controller definition and resolved clips.
         static std::shared_ptr<const CompiledControllerProgram> Compile(
@@ -194,6 +303,8 @@ namespace Axle {
             const std::unordered_map<std::string, std::shared_ptr<const AnimationClip>>& resolvedClips,
             std::string* diagnostic = nullptr);
     };
+
+    using CompiledPoseProgram = CompiledControllerProgram;
 
     /// Lightweight per-actor runtime state referencing an immutable CompiledControllerProgram.
     /// Pre-allocates all pose/matrix/event scratch buffers on Initialize() for zero steady-state heap allocations.
@@ -239,6 +350,10 @@ namespace Axle {
         /// Pure side-effect-free pose evaluation at the current cursors (does NOT step time or emit events).
         void EvaluateCurrentPose();
 
+        /// 2-Pass Bytecode VM execution for worker-thread evaluation using caller-owned scratch.
+        void UpdateAndPrune(float fixedDt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
+        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0);
+
         /// Pure time-scrub sample for a specified state & time (does NOT mutate clocks, triggers or event queues).
         bool SampleStateAtTime(const std::string& stateName, float timeSeconds, AnimationPose& outPose) const;
 
@@ -251,6 +366,11 @@ namespace Axle {
         const AnimationPose& GetCurrentPose() const { return m_FinalLocalPose; }
         const std::vector<glm::mat4>& GetGlobalMatrices() const { return m_GlobalMatrices; }
         const std::vector<glm::mat4>& GetSkinningMatrices() const { return m_SkinningMatrices; }
+        float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const;
+        const std::vector<float>& GetCurveValues() const { return m_FinalCurves; }
+        void CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const;
+        bool RestoreSnapshot(const AnimatorStateSnapshot& snapshot, bool inertializeSnap = false, float inertializeDuration = 0.2f);
+        AnimatorStateSnapshot CaptureDebugSnapshot() const;
         const std::vector<AnimationEventOccurrence>& GetCommittedEvents() const { return m_CommittedEvents; }
         void ClearCommittedEvents() { m_CommittedEvents.clear(); m_EventsOverflowed = false; }
         bool DidEventsOverflow() const { return m_EventsOverflowed; }
@@ -264,6 +384,20 @@ namespace Axle {
         const std::vector<uint8_t>& GetBoolStorage() const { return m_BoolValues; }
 
     private:
+        struct InertializerState {
+            bool Active = false;
+            float Elapsed = 0.0f;
+            float Duration = 0.2f;
+            std::vector<glm::vec3> TransX0;
+            std::vector<glm::vec3> TransV0;
+            std::vector<glm::vec3> RotX0;
+            std::vector<glm::vec3> RotV0;
+            std::vector<glm::vec3> ScaleX0;
+            std::vector<glm::vec3> ScaleV0;
+            std::vector<float> CurveX0;
+            std::vector<float> CurveV0;
+        };
+
         struct ActiveOneShotSlot {
             bool Active = false;
             bool FadingOut = false;
@@ -281,24 +415,47 @@ namespace Axle {
             float InterruptedFadeElapsed = 0.0f;
             float InterruptedFadeDuration = 0.0f;
             AnimationPose InterruptedPose;
+            InertializerState ActionInertializer;
         };
 
         struct LayerRuntimeState {
             double ContinuousTime = 0.0;
             uint64_t ContinuousPlaybackId = 0;
             bool ContinuousEmitZeroPending = true;
+            std::vector<ChannelKeyCursor> ContinuousChannelCursors;
+            std::vector<CurveKeyCursor> ContinuousCurveCursors;
             ActiveOneShotSlot Action;
+            std::vector<ChannelKeyCursor> ActionChannelCursors;
+            std::vector<CurveKeyCursor> ActionCurveCursors;
+        };
+
+        struct StateCursorBank {
+            std::array<std::vector<ChannelKeyCursor>, BlendSpace2D::MaxActiveSamples> ChannelCursors;
+            std::array<std::vector<CurveKeyCursor>, BlendSpace2D::MaxActiveSamples> CurveCursors;
         };
 
         float GetStateEffectiveDuration(int32_t stateIndex, bool useSmoothed = true) const;
         int32_t GetStateDominantClipIndex(int32_t stateIndex, bool useSmoothed = true) const;
         bool EvaluateCondition(const CompiledCondition& cond) const;
         bool EvaluateTransition(int32_t transitionIndex, int32_t& outWinningGroup) const;
-        bool CheckAndStartTransition(bool allowInterruption);
+        bool CheckAndStartTransition(bool allowInterruption, PoseEvalScratch& scratch);
         float FindNextExitGateDt(float maxDt) const;
 
-        void SampleStatePoseZeroAlloc(int32_t stateIndex, double normalizedPhase, double elapsedTime, AnimationPose& outPose) const;
-        void ComposeBaseAndLayersZeroAlloc();
+        void SampleStatePoseAndCurves(int32_t stateIndex, double normalizedPhase, double elapsedTime,
+                                      StateCursorBank* cursors, PoseEvalScratch& scratch,
+                                      AnimationPose& outPose, float* outCurves) const;
+        void SampleClipAndCurves(int32_t clipIndex, float timeSeconds, bool loop,
+                                 ChannelKeyCursor* channelCursors, CurveKeyCursor* curveCursors,
+                                 AnimationPose& outPose, float* outCurves) const;
+        void BuildActiveOpMask(PoseEvalScratch& scratch, uint8_t currentLOD) const;
+        void ComputeLayerSlotWeights(size_t slotIdx, uint8_t currentLOD,
+                                     float& outContWeight, float& outActionWeight,
+                                     int32_t& outMaskIndex) const;
+        void ApplyInertializerToRegister(PoseRegister& reg) const;
+        void CaptureInertializationOnTransition(const AnimationPose& srcPose, const float* srcCurves,
+                                                const AnimationPose& prevSrcPose, const float* prevSrcCurves,
+                                                float srcDt, int32_t targetStateIndex, float blendDuration,
+                                                PoseEvalScratch& scratch);
         void EmitClipEventsForSpan(int32_t clipIndex, double startTime, double advanceTime, bool loop,
                                    bool includeZeroBoundary, uint64_t playbackId, uint32_t layerIndex,
                                    float traversalOffset, bool fromAction);
@@ -319,6 +476,7 @@ namespace Axle {
         double m_CurrentTime = 0.0;
         uint64_t m_BasePlaybackId = 1;
         bool m_BaseEmitZeroPending = true;
+        StateCursorBank m_BaseSourceCursors;
 
         bool m_IsTransitioning = false;
         int32_t m_TargetStateIndex = -1;
@@ -326,24 +484,28 @@ namespace Axle {
         double m_TargetTime = 0.0;
         uint64_t m_TargetPlaybackId = 2;
         bool m_TargetEmitZeroPending = false;
+        StateCursorBank m_BaseTargetCursors;
         float m_TransitionDuration = 0.0f;
         float m_TransitionElapsed = 0.0f;
         int32_t m_ActiveTransitionPriority = -2147483647;
         bool m_InterruptedFadeActive = false;
 
         std::vector<LayerRuntimeState> m_LayerStates;
+        InertializerState m_Inertializer;
 
-        // Pre-allocated scratch buffers (never heap allocated after Initialize()).
+        // Persistent runtime pose outputs & previous-tick buffer for inertialization velocity calculation.
+        AnimationPose m_InterruptedBasePose;
+        std::vector<float> m_InterruptedBaseCurves;
         AnimationPose m_FinalLocalPose;
-        AnimationPose m_ScratchSourcePose;
-        AnimationPose m_ScratchTargetPose;
-        AnimationPose m_ScratchInterruptedBasePose;
-        AnimationPose m_ScratchLayerPose;
-        AnimationPose m_ScratchActionPose;
-        std::array<AnimationPose, BlendSpace2D::MaxActiveSamples> m_ScratchBlendPoses;
-        std::vector<glm::mat4> m_ScratchGlobalTemp;
+        std::vector<float> m_FinalCurves;
+        AnimationPose m_PrevEvaluatedPose;
+        std::vector<float> m_PrevEvaluatedCurves;
+        float m_LastEvalDt = 0.0f;
         std::vector<glm::mat4> m_GlobalMatrices;
         std::vector<glm::mat4> m_SkinningMatrices;
+
+        uint32_t m_LastActiveOpCount = 0;
+        uint32_t m_LastPrunedOpCount = 0;
 
         std::vector<AnimationEventOccurrence> m_CommittedEvents;
         bool m_EventsOverflowed = false;

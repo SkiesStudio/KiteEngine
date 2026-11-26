@@ -208,6 +208,9 @@ namespace Axle {
         if (!IsFinite(CrossfadeSeconds) || CrossfadeSeconds < 0.0f) {
             ReportError("CrossfadeSeconds must be non-negative and finite");
         }
+        if (static_cast<uint32_t>(BlendMode) > static_cast<uint32_t>(TransitionBlendMode::Inertialize)) {
+            ReportError("Unsupported transition BlendMode");
+        }
 
         if (HasExitTime && (!IsFinite(ExitPhase) || ExitPhase < 0.0f || ExitPhase > 1.0f)) {
             ReportError("ExitPhase must be finite and within [0,1]");
@@ -357,6 +360,9 @@ namespace Axle {
         if (ClipRef.empty()) ReportError("Action ClipRef cannot be empty");
         if (!IsFinite(FadeInSeconds) || FadeInSeconds < 0.0f) ReportError("Action FadeInSeconds must be finite >= 0");
         if (!IsFinite(FadeOutSeconds) || FadeOutSeconds < 0.0f) ReportError("Action FadeOutSeconds must be finite >= 0");
+        if (FadeMode != TransitionBlendMode::Crossfade && FadeMode != TransitionBlendMode::Inertialize) {
+            ReportError("Action FadeMode must be Crossfade or Inertialize");
+        }
         if (!IsFinite(SpeedMultiplier) || SpeedMultiplier < 0.0f) ReportError("Action SpeedMultiplier must be finite >= 0");
         if (!LayerId.empty() && !owner.FindLayer(LayerId)) {
             ReportError("Action LayerId '" + LayerId + "' not found in controller layers");
@@ -540,6 +546,31 @@ namespace Axle {
             }
             if (!action.Validate(*this, outErrors)) {
                 valid = false;
+            }
+        }
+
+        // Validate optional declarative PoseGraph nodes & links
+        std::unordered_set<AnimationId> graphNodeIds;
+        for (const auto& n : PoseGraphNodes) {
+            if (n.Id.empty() || !graphNodeIds.insert(n.Id).second) {
+                ReportError("PoseGraphNode requires a unique non-empty ID: '" + n.Id + "'");
+            }
+            if (n.Name.empty() || n.NodeType.empty()) {
+                ReportError("PoseGraphNode '" + n.Id + "' requires non-empty Name and NodeType");
+            }
+            if (!IsFinite(n.GraphPosition)) {
+                ReportError("PoseGraphNode '" + n.Id + "' GraphPosition must be finite");
+            }
+        }
+        std::unordered_set<AnimationId> graphLinkIds;
+        for (const auto& l : PoseGraphLinks) {
+            if (l.Id.empty() || !graphLinkIds.insert(l.Id).second) {
+                ReportError("PoseGraphLink requires a unique non-empty ID: '" + l.Id + "'");
+            }
+            if (graphNodeIds.find(l.FromNodeId) == graphNodeIds.end() ||
+                graphNodeIds.find(l.ToNodeId) == graphNodeIds.end() ||
+                l.FromNodeId == l.ToNodeId) {
+                ReportError("PoseGraphLink '" + l.Id + "' references invalid or self-looping endpoints");
             }
         }
 
@@ -854,6 +885,7 @@ namespace Axle {
             hashStr(t.FromState);
             hashStr(t.ToState);
             hashDouble(t.CrossfadeSeconds);
+            hashPod(t.BlendMode);
             hashPod(t.HasExitTime);
             hashDouble(t.ExitPhase);
             hashPod(t.Priority);
@@ -900,6 +932,7 @@ namespace Axle {
             hashDouble(l.SpeedMultiplier);
             hashPod(l.Loop);
             hashPod(l.EmitGameplayEvents);
+            hashPod(l.MaxLOD);
         }
 
         const size_t actionCount = Actions.size();
@@ -913,8 +946,27 @@ namespace Axle {
             hashPod(a.Priority);
             hashDouble(a.FadeInSeconds);
             hashDouble(a.FadeOutSeconds);
+            hashPod(a.FadeMode);
             hashDouble(a.SpeedMultiplier);
             hashPod(a.EmitGameplayEvents);
+        }
+
+        const size_t graphNodeCount = PoseGraphNodes.size();
+        hashPod(graphNodeCount);
+        for (const auto& n : PoseGraphNodes) {
+            hashStr(n.Id);
+            hashStr(n.Name);
+            hashStr(n.NodeType);
+            hashStr(n.TargetRef);
+            hashPod(n.MaxLOD);
+        }
+        const size_t graphLinkCount = PoseGraphLinks.size();
+        hashPod(graphLinkCount);
+        for (const auto& l : PoseGraphLinks) {
+            hashStr(l.Id);
+            hashStr(l.FromNodeId);
+            hashStr(l.ToNodeId);
+            hashStr(l.InputPin);
         }
 
         return hash;

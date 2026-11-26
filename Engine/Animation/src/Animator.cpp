@@ -182,6 +182,18 @@ namespace Axle {
         }
     }
 
+    void Animator::UpdateAndPrune(float dt, PoseEvalScratch& scratch, uint8_t currentLOD) {
+        if (m_StateMachine) {
+            m_StateMachine->UpdateAndPrune(dt, scratch, currentLOD);
+        }
+    }
+
+    void Animator::ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount) {
+        if (m_StateMachine) {
+            m_StateMachine->ExecuteActiveOps(scratch, activeBoneCount);
+        }
+    }
+
     const AnimationPose& Animator::GetCurrentPose() const {
         if (m_StateMachine) {
             return m_StateMachine->GetCurrentPose();
@@ -201,6 +213,33 @@ namespace Axle {
             return m_StateMachine->GetSkinningMatrices();
         }
         return m_FallbackSkinningMatrices;
+    }
+
+    float Animator::GetCurveValue(const std::string& name, float defaultVal) const {
+        return m_StateMachine ? m_StateMachine->GetCurveValue(name, defaultVal) : defaultVal;
+    }
+
+    const std::vector<float>& Animator::GetCurveValues() const {
+        static const std::vector<float> s_Empty;
+        return m_StateMachine ? m_StateMachine->GetCurveValues() : s_Empty;
+    }
+
+    void Animator::CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const {
+        if (m_StateMachine) {
+            m_StateMachine->CaptureSnapshot(outSnapshot);
+        } else {
+            outSnapshot = AnimatorStateSnapshot{};
+        }
+    }
+
+    bool Animator::RestoreSnapshot(const AnimatorStateSnapshot& snapshot,
+                                   bool inertializeSnap,
+                                   float inertializeDuration) {
+        return m_StateMachine ? m_StateMachine->RestoreSnapshot(snapshot, inertializeSnap, inertializeDuration) : false;
+    }
+
+    AnimatorStateSnapshot Animator::CaptureDebugSnapshot() const {
+        return m_StateMachine ? m_StateMachine->CaptureDebugSnapshot() : AnimatorStateSnapshot{};
     }
 
 }

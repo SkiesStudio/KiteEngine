@@ -455,6 +455,54 @@ namespace Axle {
         return m_Program ? m_InstanceState.GetSkinningMatrices() : m_SkinningMatrices;
     }
 
+    void AnimationStateMachine::UpdateAndPrune(float dt, PoseEvalScratch& scratch, uint8_t currentLOD) {
+        if (m_Program) {
+            m_InstanceState.UpdateAndPrune(dt, scratch, currentLOD);
+        } else if (m_ResourceRig) {
+            Update(dt, *m_ResourceRig);
+        }
+    }
+
+    void AnimationStateMachine::ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount) {
+        if (m_Program) {
+            m_InstanceState.ExecuteActiveOps(scratch, activeBoneCount);
+        }
+    }
+
+    float AnimationStateMachine::GetCurveValue(const std::string& name, float defaultVal) const {
+        return m_Program ? m_InstanceState.GetCurveValue(name, defaultVal) : defaultVal;
+    }
+
+    const std::vector<float>& AnimationStateMachine::GetCurveValues() const {
+        static const std::vector<float> s_Empty;
+        return m_Program ? m_InstanceState.GetCurveValues() : s_Empty;
+    }
+
+    void AnimationStateMachine::CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const {
+        if (m_Program) {
+            m_InstanceState.CaptureSnapshot(outSnapshot);
+        } else {
+            outSnapshot = AnimatorStateSnapshot{};
+            outSnapshot.CurrentStateName = m_CurrentStateName;
+            outSnapshot.StateTimeSeconds = m_CurrentStateTime;
+            outSnapshot.IsTransitioning = m_IsTransitioning;
+            outSnapshot.TargetStateName = m_TransitionTargetName;
+            outSnapshot.TransitionProgress = GetTransitionProgress();
+        }
+    }
+
+    bool AnimationStateMachine::RestoreSnapshot(const AnimatorStateSnapshot& snapshot,
+                                                bool inertializeSnap,
+                                                float inertializeDuration) {
+        return m_Program ? m_InstanceState.RestoreSnapshot(snapshot, inertializeSnap, inertializeDuration) : false;
+    }
+
+    AnimatorStateSnapshot AnimationStateMachine::CaptureDebugSnapshot() const {
+        AnimatorStateSnapshot snap;
+        CaptureSnapshot(snap);
+        return snap;
+    }
+
     std::shared_ptr<AnimationStateMachine> AnimationStateMachine::Clone(std::string* diagnostic) const {
         if (diagnostic) diagnostic->clear();
         auto clone = std::make_shared<AnimationStateMachine>(m_Name);

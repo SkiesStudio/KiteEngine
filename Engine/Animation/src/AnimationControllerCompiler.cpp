@@ -133,6 +133,7 @@ std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineF
         runtime.FromState = transition.IsAnyState ? std::string{} : names.at(transition.FromState);
         runtime.ToState = names.at(transition.ToState);
         runtime.Duration = transition.CrossfadeSeconds;
+        runtime.BlendMode = transition.BlendMode;
         runtime.HasExitTime = transition.HasExitTime;
         runtime.ExitTime = runtime.ExitPhase = transition.ExitPhase;
         runtime.Priority = transition.Priority;
@@ -193,7 +194,7 @@ AnimatorControllerDefinition AnimationAssetCodec::ExtractDefinitionFromStateMach
         data.AllowInterruption = transition.AllowInterruption;
         data.FromState = transition.IsAnyState ? std::string{} : ids[transition.FromState];
         data.ToState = ids[transition.ToState];
-        data.CrossfadeSeconds = transition.Duration; data.Priority = transition.Priority;
+        data.CrossfadeSeconds = transition.Duration; data.BlendMode = transition.BlendMode; data.Priority = transition.Priority;
         data.HasExitTime = transition.HasExitTime; data.ExitPhase = transition.ExitPhase < 0.9999f ? transition.ExitPhase : transition.ExitTime;
         data.AllConditions = transition.PureConditions;
         data.ConditionGroups = transition.ConditionGroups;

@@ -65,10 +65,17 @@ namespace Axle {
 
         // Update animation logic, evaluate state transitions and bone palettes
         void Update(float dt);
+        void UpdateAndPrune(float dt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
+        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0);
 
         const AnimationPose& GetCurrentPose() const;
         const std::vector<glm::mat4>& GetGlobalMatrices() const;
         const std::vector<glm::mat4>& GetSkinningMatrices() const;
+        float GetCurveValue(const std::string& name, float defaultVal = 0.0f) const;
+        const std::vector<float>& GetCurveValues() const;
+        void CaptureSnapshot(AnimatorStateSnapshot& outSnapshot) const;
+        bool RestoreSnapshot(const AnimatorStateSnapshot& snapshot, bool inertializeSnap = false, float inertializeDuration = 0.2f);
+        AnimatorStateSnapshot CaptureDebugSnapshot() const;
 
     private:
         std::shared_ptr<const Skeleton> m_Skeleton;

@@ -64,12 +64,18 @@ namespace Axle {
                       std::vector<std::string>* outErrors = nullptr) const;
     };
 
+    enum class TransitionBlendMode : uint32_t {
+        Crossfade = 0,
+        Inertialize = 1
+    };
+
     struct TransitionDefinition {
         AnimationId Id;
         AnimationId FromState;
         AnimationId ToState;
         std::vector<ConditionDefinition> AllConditions;
         float CrossfadeSeconds = 0.2f;
+        TransitionBlendMode BlendMode = TransitionBlendMode::Crossfade;
         bool HasExitTime = false;
         float ExitPhase = 1.0f;
         int32_t Priority = 0;
@@ -256,9 +262,26 @@ namespace Axle {
         float SpeedMultiplier = 1.0f;
         bool Loop = true;
         bool EmitGameplayEvents = false;
+        uint8_t MaxLOD = 255;
 
         bool Validate(const struct AnimatorControllerDefinition& owner,
                       std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    struct PoseGraphNodeDefinition {
+        AnimationId Id;
+        std::string Name;
+        std::string NodeType;
+        std::string TargetRef;
+        glm::vec2 GraphPosition{ 0.0f };
+        uint8_t MaxLOD = 255;
+    };
+
+    struct PoseGraphLinkDefinition {
+        AnimationId Id;
+        AnimationId FromNodeId;
+        AnimationId ToNodeId;
+        std::string InputPin;
     };
 
     struct OneShotActionDefinition {
@@ -272,6 +295,7 @@ namespace Axle {
         float FadeOutSeconds = 0.15f;
         float SpeedMultiplier = 1.0f;
         bool EmitGameplayEvents = true;
+        TransitionBlendMode FadeMode = TransitionBlendMode::Crossfade;
 
         bool Validate(const struct AnimatorControllerDefinition& owner,
                       std::vector<std::string>* outErrors = nullptr) const;
@@ -291,6 +315,8 @@ namespace Axle {
         std::vector<AvatarMaskDefinition> Masks;
         std::vector<AnimationLayerDefinition> Layers;
         std::vector<OneShotActionDefinition> Actions;
+        std::vector<PoseGraphNodeDefinition> PoseGraphNodes;
+        std::vector<PoseGraphLinkDefinition> PoseGraphLinks;
         uint64_t LayoutRevision = 1;
 
         const ParameterDefinition* FindParameter(const AnimationId& id) const;

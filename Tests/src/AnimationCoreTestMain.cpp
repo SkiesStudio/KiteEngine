@@ -38,6 +38,7 @@ namespace {
         clip->SetEvents(def.Events);
         clip->SetSyncMarkers(def.SyncMarkers);
         clip->SetRootMotion(def.RootMotion);
+        clip->SetCurves(def.Curves);
         clip->ReplaceChannels(def.Channels, rig);
         return clip;
     }
@@ -1786,6 +1787,273 @@ namespace {
         return true;
     }
 
+    bool TestPoseGraphVMInertializationCurvesAndSnapshots() {
+        using namespace Axle;
+
+        // 1. Register reuse (RequiredPoseRegisters < VirtualRegisterCount), Zero-Weight & MaxLOD pruning
+        {
+            auto rig = BuildBatch3TestRig();
+            auto clipBase = MakeLinearBoneClip("Base", 1.0f, "Spine", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(2.0f, 1.0f, 0.0f));
+            auto clipL0 = MakeLinearBoneClip("L0", 1.0f, "UpperArm", glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 4.0f, 0.0f));
+            auto clipL1 = MakeLinearBoneClip("L1", 1.0f, "UpperArm", glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 2.0f, 3.0f));
+            auto clipAct = MakeLinearBoneClip("Act", 0.5f, "UpperArm", glm::vec3(1.0f, 2.0f, 0.0f), glm::vec3(1.0f, 2.0f, 0.0f));
+
+            AnimatorControllerDefinition ctrl;
+            ctrl.Id = "vm-ctrl"; ctrl.Name = "VMCtrl"; ctrl.EntryStateId = "s-base";
+            ctrl.Parameters = {
+                { "p-w0", "W0", AnimatorParameterType::Float, 0.0f },
+                { "p-w1", "W1", AnimatorParameterType::Float, 1.0f }
+            };
+            StateDefinition stBase;
+            stBase.Id = "s-base"; stBase.Name = "Base"; stBase.NodeType = AnimationNodeType::Clip;
+            stBase.MotionAssetRef = "inline:base";
+            StateDefinition stAlt;
+            stAlt.Id = "s-alt"; stAlt.Name = "Alt"; stAlt.NodeType = AnimationNodeType::Clip;
+            stAlt.MotionAssetRef = "inline:base";
+            ctrl.States = { stBase, stAlt };
+
+            TransitionDefinition tr;
+            tr.Id = "tr-bs"; tr.FromState = "s-base"; tr.ToState = "s-alt"; tr.CrossfadeSeconds = 0.2f;
+            tr.BlendMode = TransitionBlendMode::Inertialize;
+            ctrl.Transitions = { tr };
+
+            AnimationLayerDefinition l0{ "l0", "Layer0", AnimationLayerMode::Override, 0.0f, "p-w0", "", "inline:l0", "", 1.0f, true, false, 255 };
+            AnimationLayerDefinition l1{ "l1", "Layer1", AnimationLayerMode::Override, 1.0f, "p-w1", "", "inline:l1", "", 1.0f, true, false, 1 };
+            ctrl.Layers = { l0, l1 };
+            ctrl.Actions = {
+                { "a0", "Action0", "inline:act", "l0", "", 5, 0.0f, 0.05f, 1.0f, false }
+            };
+
+            std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+                { "inline:base", clipBase },
+                { "inline:l0", clipL0 },
+                { "inline:l1", clipL1 },
+                { "inline:act", clipAct }
+            };
+            std::string diag;
+            auto prog = CompiledPoseProgram::Compile(ctrl, rig, clips, &diag);
+            if (!prog) std::cerr << "VM Compile diag: " << diag << "\n";
+            ANIMATION_CHECK(prog != nullptr, "CompiledPoseProgram::Compile succeeds on multi-layer controller");
+            ANIMATION_CHECK(!prog->Ops.empty() && prog->RequiredPoseRegisters < prog->VirtualRegisterCount,
+                            "Backward-liveness register allocator reuses PoseRegisters (Required < Virtual)");
+
+            AnimatorInstanceState inst;
+            inst.Initialize(prog);
+            PoseEvalScratch scratch;
+            const int upperIdx = rig->FindBoneIndex("UpperArm");
+            ANIMATION_CHECK(upperIdx >= 0, "UpperArm bone present");
+
+            // Weight(l0)==0 & currentLOD=2 > l1.MaxLOD(1): both layers + actions pruned
+            inst.UpdateAndPrune(0.0f, scratch, 2);
+            inst.ExecuteActiveOps(scratch, 0);
+            ANIMATION_CHECK(scratch.LastPrunedOpCount >= 4 && scratch.LastActiveOpCount >= 2,
+                            "Pass A prunes zero-weight layer, MaxLOD-exceeded layer, and inactive actions");
+            ANIMATION_CHECK(AnimationTests::Near(inst.GetCurrentPose().Transforms[static_cast<size_t>(upperIdx)].Translation, glm::vec3(0.5f, 0.5f, 0.0f), 1e-3f),
+                            "Pruned layers do not alter bind/base UpperArm transform");
+
+            // At currentLOD=1, Layer1 (MaxLOD=1) is active cleanly
+            inst.UpdateAndPrune(0.0f, scratch, 1);
+            inst.ExecuteActiveOps(scratch, 0);
+            ANIMATION_CHECK(AnimationTests::Near(inst.GetCurrentPose().Transforms[static_cast<size_t>(upperIdx)].Translation, glm::vec3(0.0f, 2.0f, 0.0f), 1e-3f),
+                            "Unpruned MaxLOD=1 layer evaluates at LOD 1");
+        }
+
+        // 2. Quintic C1 Inertialization (Base Transitions, Mid-Inertialization Interrupt, Action FadeMode::Inertialize)
+        {
+            auto rig = BuildBatch3TestRig();
+            const int spineIdx = rig->FindBoneIndex("Spine");
+
+            AnimationClipDefinition aDef, bDef, cDef, actADef, actBDef;
+            aDef.Id = "ca"; aDef.Name = "CA"; aDef.Duration = 1.0f;
+            aDef.Channels = { MakeLinearBoneClip("CA", 1.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(4, 1, 0))->GetChannels()[0] };
+            bDef.Id = "cb"; bDef.Name = "CB"; bDef.Duration = 1.0f;
+            bDef.Channels = { MakeLinearBoneClip("CB", 1.0f, "Spine", glm::vec3(0, 1, 0), glm::vec3(0, 1, 0))->GetChannels()[0] };
+            cDef.Id = "cc"; cDef.Name = "CC"; cDef.Duration = 1.0f;
+            cDef.Channels = { MakeLinearBoneClip("CC", 1.0f, "Spine", glm::vec3(5, 1, 0), glm::vec3(5, 1, 0))->GetChannels()[0] };
+            actADef.Id = "aa"; actADef.Name = "AA"; actADef.Duration = 1.0f;
+            actADef.Channels = { MakeLinearBoneClip("AA", 1.0f, "UpperArm", glm::vec3(2, 1, 0), glm::vec3(2, 1, 0))->GetChannels()[0] };
+            actBDef.Id = "ab"; actBDef.Name = "AB"; actBDef.Duration = 1.0f;
+            actBDef.Channels = { MakeLinearBoneClip("AB", 1.0f, "UpperArm", glm::vec3(0, 3, 0), glm::vec3(0, 3, 0))->GetChannels()[0] };
+
+            AnimatorControllerDefinition ctrl;
+            ctrl.Id = "inert-ctrl"; ctrl.Name = "InertCtrl"; ctrl.EntryStateId = "sA";
+            ctrl.Parameters = {
+                { "pGoB", "GoB", AnimatorParameterType::Trigger, false },
+                { "pGoC", "GoC", AnimatorParameterType::Trigger, false }
+            };
+            ctrl.States = {
+                { "sA", "StateA", AnimationNodeType::Clip, "inline:a", 1.0f, true },
+                { "sB", "StateB", AnimationNodeType::Clip, "inline:b", 1.0f, true },
+                { "sC", "StateC", AnimationNodeType::Clip, "inline:c", 1.0f, true }
+            };
+            TransitionDefinition tAB;
+            tAB.Id = "t-ab"; tAB.FromState = "sA"; tAB.ToState = "sB";
+            tAB.CrossfadeSeconds = 0.2f; tAB.BlendMode = TransitionBlendMode::Inertialize;
+            tAB.ConditionGroups = { { { { "pGoB", ConditionOperator::Triggered, true } } } };
+            TransitionDefinition tBC;
+            tBC.Id = "t-bc"; tBC.FromState = "sB"; tBC.ToState = "sC";
+            tBC.CrossfadeSeconds = 0.2f; tBC.BlendMode = TransitionBlendMode::Inertialize;
+            tBC.ConditionGroups = { { { { "pGoC", ConditionOperator::Triggered, true } } } };
+            ctrl.Transitions = { tAB, tBC };
+            ctrl.Actions = {
+                { "actA", "ActA", "inline:actA", "", "", 1, 0.0f, 0.05f, 1.0f, false, TransitionBlendMode::Crossfade },
+                { "actB", "ActB", "inline:actB", "", "", 5, 0.2f, 0.05f, 1.0f, false, TransitionBlendMode::Inertialize }
+            };
+
+            std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+                { "inline:a", BuildCoreTestClip(aDef, rig.get()) },
+                { "inline:b", BuildCoreTestClip(bDef, rig.get()) },
+                { "inline:c", BuildCoreTestClip(cDef, rig.get()) },
+                { "inline:actA", BuildCoreTestClip(actADef, rig.get()) },
+                { "inline:actB", BuildCoreTestClip(actBDef, rig.get()) }
+            };
+
+            auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "virtual/inert.axleasset", nullptr, &clips);
+            ANIMATION_CHECK(sm != nullptr, "Inertialize controller compiles cleanly");
+            Animator anim(rig);
+            anim.SetStateMachine(sm);
+
+            // Advance StateA to 0.5s (Spine.x = 2.0, velocity = +4.0/s)
+            for (int i = 0; i < 30; ++i) anim.Update(1.0f / 60.0f);
+            const float xBeforeCut = anim.GetCurrentPose().Transforms[static_cast<size_t>(spineIdx)].Translation.x;
+            ANIMATION_CHECK(std::abs(xBeforeCut - 2.0f) < 0.05f, "StateA reaches x~=2.0 before inertialized cut");
+
+            // Cut StateA -> StateB with Inertialize
+            anim.SetTrigger("GoB");
+            anim.Update(1.0f / 120.0f); // Very small step after cut
+            ANIMATION_CHECK(!sm->IsTransitioning() && sm->GetCurrentStateName() == "StateB",
+                            "Inertialize switches FSM immediately to single target state (no dual-clip crossfade)");
+            const auto snapStart = anim.CaptureDebugSnapshot();
+            ANIMATION_CHECK(snapStart.Inertializing && snapStart.BlendMode == TransitionBlendMode::Inertialize,
+                            "Snapshot reports active Inertialize blending");
+            const float xJustAfterCut = anim.GetCurrentPose().Transforms[static_cast<size_t>(spineIdx)].Translation.x;
+            ANIMATION_CHECK(xJustAfterCut > 1.8f, "Quintic C1 Inertializer preserves continuity near entry without teleporting to StateB");
+
+            // Interrupt mid-inertialization (around t=0.06s) -> StateC with Inertialize
+            for (int i = 0; i < 6; ++i) anim.Update(1.0f / 120.0f);
+            const float xMidBeforeRetrigger = anim.GetCurrentPose().Transforms[static_cast<size_t>(spineIdx)].Translation.x;
+            anim.SetTrigger("GoC");
+            anim.Update(1.0f / 240.0f);
+            const float xMidAfterRetrigger = anim.GetCurrentPose().Transforms[static_cast<size_t>(spineIdx)].Translation.x;
+            ANIMATION_CHECK(std::abs(xMidAfterRetrigger - xMidBeforeRetrigger) < 0.15f,
+                            "Mid-inertialization cut preserves continuous pose without popping");
+
+            // Complete full inertialize duration -> exact target value (0 offset remaining)
+            for (int i = 0; i < 60; ++i) anim.Update(1.0f / 60.0f);
+            const auto snapSettled = anim.CaptureDebugSnapshot();
+            ANIMATION_CHECK(!snapSettled.Inertializing, "Inertializer deactivates for t >= duration");
+            ANIMATION_CHECK(AnimationTests::Near(anim.GetCurrentPose().Transforms[static_cast<size_t>(spineIdx)].Translation, glm::vec3(5.0f, 1.0f, 0.0f), 1e-4f),
+                            "Settled inertializer has exact zero residual offset");
+
+            // Action interruption with FadeMode::Inertialize
+            const int upperIdx = rig->FindBoneIndex("UpperArm");
+            auto resA = anim.TriggerAction("ActA");
+            ANIMATION_CHECK(resA.Status == ActionCommandStatus::Accepted, "Trigger ActA succeeds");
+            anim.Update(0.05f);
+            const float upperX_A = anim.GetCurrentPose().Transforms[static_cast<size_t>(upperIdx)].Translation.x;
+            ANIMATION_CHECK(std::abs(upperX_A - 2.0f) < 0.05f, "ActA sets Upper.x = 2.0");
+            auto resB = anim.TriggerAction("ActB");
+            ANIMATION_CHECK(resB.Status == ActionCommandStatus::Accepted, "Higher-priority ActB with FadeMode::Inertialize interrupts ActA");
+            anim.Update(1.0f / 240.0f);
+            const float upperX_JustCut = anim.GetCurrentPose().Transforms[static_cast<size_t>(upperIdx)].Translation.x;
+            ANIMATION_CHECK(upperX_JustCut > 1.7f, "Inertialized Action interruption starts near outgoing ActA pose");
+            for (int i = 0; i < 20; ++i) anim.Update(1.0f / 60.0f);
+            ANIMATION_CHECK(AnimationTests::Near(anim.GetCurrentPose().Transforms[static_cast<size_t>(upperIdx)].Translation, glm::vec3(0.0f, 3.0f, 0.0f), 1e-3f),
+                            "Inertialized Action settles cleanly onto ActB target");
+        }
+
+        // 3. FloatCurve Blending, Snapshot Round-Trip, and Zero Steady-State Allocations (Standard + 256-Joint Rigs)
+        {
+            auto makeRigAndTestZeroAllocs = [&](size_t boneCount, const char* label) -> bool {
+                auto rig = std::make_shared<Skeleton>(label);
+                for (size_t i = 0; i < boneCount; ++i) {
+                    Bone b;
+                    b.Name = (i == 0) ? "Root" : ("Joint_" + std::to_string(i));
+                    b.ParentID = (i == 0) ? -1 : static_cast<int32_t>(i - 1);
+                    b.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.1f, 0.0f));
+                    b.HasExplicitBindTRS = true;
+                    b.BindTranslation = glm::vec3(0.0f, 0.1f, 0.0f);
+                    rig->AddBone(b);
+                }
+                ANIMATION_CHECK(rig->RebuildDerivedData() && rig->IsTopologicallyOrdered(), "Test rig topological and valid");
+
+                AnimationClipDefinition c1, c2, cAdd;
+                c1.Id = "c1"; c1.Name = "C1"; c1.Duration = 1.0f;
+                c1.Channels = { MakeLinearBoneClip("C1", 1.0f, "Root", glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f))->GetChannels()[0] };
+                c1.Curves = { { "cid-1", "IKWeight", AnimationInterpolation::Linear, { { 0.0f, 0.0f }, { 1.0f, 1.0f } } } };
+
+                c2.Id = "c2"; c2.Name = "C2"; c2.Duration = 1.0f;
+                c2.Channels = { MakeLinearBoneClip("C2", 1.0f, "Root", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f))->GetChannels()[0] };
+                c2.Curves = { { "cid-2", "IKWeight", AnimationInterpolation::Linear, { { 0.0f, 0.2f }, { 1.0f, 0.2f } } } };
+
+                cAdd.Id = "ca"; cAdd.Name = "CAdd"; cAdd.Duration = 1.0f;
+                cAdd.Channels = { MakeLinearBoneClip("CAdd", 1.0f, "Root", glm::vec3(0.0f), glm::vec3(0.0f))->GetChannels()[0] };
+                cAdd.Curves = { { "cid-a", "IKWeight", AnimationInterpolation::Linear, { { 0.0f, 0.5f }, { 1.0f, 0.5f } } } };
+
+                AnimatorControllerDefinition ctrl;
+                ctrl.Id = std::string("ctrl-") + label; ctrl.Name = label; ctrl.EntryStateId = "s1";
+                ctrl.Parameters = {
+                    { "pBlend", "Blend", AnimatorParameterType::Float, 0.0f },
+                    { "pJump", "Jump", AnimatorParameterType::Trigger, false }
+                };
+                StateDefinition s1{ "s1", "Idle", AnimationNodeType::Clip, "inline:1", 1.0f, true };
+                StateDefinition s2{ "s2", "Jump", AnimationNodeType::Clip, "inline:2", 1.0f, true };
+                ctrl.States = { s1, s2 };
+                TransitionDefinition tr;
+                tr.Id = "tr"; tr.FromState = "s1"; tr.ToState = "s2"; tr.CrossfadeSeconds = 0.25f;
+                tr.BlendMode = TransitionBlendMode::Inertialize;
+                tr.ConditionGroups = { { { { "pJump", ConditionOperator::Triggered, true } } } };
+                ctrl.Transitions = { tr };
+                ctrl.Layers = { { "la", "AddCurve", AnimationLayerMode::Additive, 1.0f, "", "", "inline:add", "", 1.0f, true, false, 255 } };
+
+                std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+                    { "inline:1", BuildCoreTestClip(c1, rig.get()) },
+                    { "inline:2", BuildCoreTestClip(c2, rig.get()) },
+                    { "inline:add", BuildCoreTestClip(cAdd, rig.get()) }
+                };
+                auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "virtual/vm-perf.axleasset", nullptr, &clips);
+                ANIMATION_CHECK(sm != nullptr, "Perf rig controller compiled");
+
+                Animator anim(rig);
+                anim.SetStateMachine(sm);
+                anim.Update(0.5f); // At t=0.5: Base IKWeight=0.5 + AddCurve=0.5 => 1.0
+                ANIMATION_CHECK(AnimationTests::Near(anim.GetCurveValue("IKWeight", -1.0f), 1.0f, 1e-3f),
+                                "Base curve + Additive layer curve accumulate accurately");
+
+                AnimatorStateSnapshot snap;
+                anim.CaptureSnapshot(snap);
+                const glm::vec3 rootAtSnap = anim.GetCurrentPose().Transforms[0].Translation;
+                anim.SetTrigger("Jump");
+                anim.Update(0.05f); // Mid-inertialize
+                ANIMATION_CHECK(anim.RestoreSnapshot(snap, false), "Lossless RestoreSnapshot succeeds");
+                ANIMATION_CHECK(AnimationTests::Near(anim.GetCurrentPose().Transforms[0].Translation, rootAtSnap, 1e-4f) &&
+                                AnimationTests::Near(anim.GetCurveValue("IKWeight", -1.0f), 1.0f, 1e-3f),
+                                "Lossless RestoreSnapshot restores exact pose and curve value");
+
+                // Now warm up + trigger inertialization and track steady-state allocations over 120 ticks
+                PoseEvalScratch workerScratch;
+                anim.UpdateAndPrune(1.0f / 60.0f, workerScratch, 0);
+                anim.ExecuteActiveOps(workerScratch, 0);
+                anim.SetTrigger("Jump");
+
+                g_SteadyAllocCount.store(0, std::memory_order_relaxed);
+                g_TrackSteadyAllocs.store(true, std::memory_order_release);
+                for (int frame = 0; frame < 120; ++frame) {
+                    anim.UpdateAndPrune(1.0f / 60.0f, workerScratch, 0);
+                    anim.ExecuteActiveOps(workerScratch, 0);
+                }
+                g_TrackSteadyAllocs.store(false, std::memory_order_release);
+                const size_t allocs = g_SteadyAllocCount.load(std::memory_order_relaxed);
+                ANIMATION_CHECK(allocs == 0, "Zero steady-state heap allocations across 120 VM ticks (curves + inertialize)");
+                return true;
+            };
+
+            ANIMATION_CHECK(makeRigAndTestZeroAllocs(4, "StdRig"), "Standard rig VM + curves + inertialize zero-alloc passed");
+            ANIMATION_CHECK(makeRigAndTestZeroAllocs(256, "Rig256"), "256-joint rig VM + curves + inertialize zero-alloc passed");
+        }
+        return true;
+    }
+
 }
 
 int main() {
@@ -1802,6 +2070,7 @@ int main() {
     if (!TestOfflineCrossRigRetargetingMathAndValidation()) return 1;
     if (!TestJoint1024LimitTopologicalAndPoseMatrices()) return 1;
     if (!TestKeyCursorAndFloatCurveValidation()) return 1;
+    if (!TestPoseGraphVMInertializationCurvesAndSnapshots()) return 1;
     std::cout << "AxleAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
     return 0;
 }

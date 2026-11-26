@@ -376,7 +376,8 @@ namespace Axle {
     bool AnimationClip::SamplePosePrebound(float time, const Skeleton& skeleton,
                                              const std::vector<int>& boneToChannel,
                                              const std::vector<BoneTransform>& bindPose,
-                                             AnimationPose& outPose, bool loop) const {
+                                             AnimationPose& outPose, bool loop,
+                                             ChannelKeyCursor* cursors) const {
         const size_t boneCount = skeleton.GetBoneCount();
         if (!std::isfinite(time) || boneCount == 0 ||
             boneToChannel.size() != boneCount || bindPose.size() != boneCount) {
@@ -388,9 +389,12 @@ namespace Axle {
         const float animTime = WrapTime(time, loop);
         for (size_t i = 0; i < boneCount; ++i) {
             const int chIdx = boneToChannel[i];
-            const BoneTransform sampled = (chIdx >= 0 && static_cast<size_t>(chIdx) < m_Channels.size())
-                ? m_Channels[static_cast<size_t>(chIdx)].EvaluateBoneTransform(animTime, bindPose[i])
-                : bindPose[i];
+            BoneTransform sampled = bindPose[i];
+            if (chIdx >= 0 && static_cast<size_t>(chIdx) < m_Channels.size()) {
+                sampled = cursors
+                    ? m_Channels[static_cast<size_t>(chIdx)].EvaluateBoneTransform(animTime, bindPose[i], cursors[chIdx])
+                    : m_Channels[static_cast<size_t>(chIdx)].EvaluateBoneTransform(animTime, bindPose[i]);
+            }
             if (!sampled.IsValid()) {
                 return false;
             }
@@ -398,6 +402,24 @@ namespace Axle {
         }
         outPose.BindSkeleton(skeleton);
         return true;
+    }
+
+    void AnimationClip::SampleCurves(float time, bool loop,
+                                     std::span<const int32_t> curveToProgramCurve,
+                                     CurveKeyCursor* cursors,
+                                     float* outProgramCurveValues,
+                                     size_t programCurveCount) const {
+        if (!outProgramCurveValues || programCurveCount == 0 || m_Curves.empty()) return;
+        const float animTime = WrapTime(time, loop);
+        const size_t n = std::min(m_Curves.size(), curveToProgramCurve.size());
+        for (size_t i = 0; i < n; ++i) {
+            const int32_t dstIdx = curveToProgramCurve[i];
+            if (dstIdx >= 0 && static_cast<size_t>(dstIdx) < programCurveCount) {
+                outProgramCurveValues[static_cast<size_t>(dstIdx)] = cursors
+                    ? m_Curves[i].Evaluate(animTime, cursors[i])
+                    : m_Curves[i].Evaluate(animTime);
+            }
+        }
     }
 
     bool AnimationClip::SamplePose(float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop) const {
