@@ -20,6 +20,8 @@
 #include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/RHI/RHITexture.hpp>
 #include <Axle/RHI/RHITransform.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
@@ -56,10 +58,33 @@ namespace Axle::Passes {
         }
     };
 
+    struct SkinningFrameData {
+        const RHI::RHIBuffer* PaletteBuffer = nullptr;
+        nri::Descriptor* PaletteSRV = nullptr;
+        const RHI::RHIBuffer* DrawConstantsBuffer = nullptr;
+        nri::Descriptor* DrawConstantsCBV = nullptr;
+        nri::DescriptorSet* ForwardSkinningSet = nullptr;
+        uint64_t PoolSlotGeneration = 0;
+        std::vector<RHI::RHISkinPaletteAllocation> SkinAllocations;
+        bool HasActiveSkins = false;
+    };
+
     struct DrawItem {
         std::shared_ptr<const RHI::RHIMeshView> Mesh;
+        std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedMesh;
+        uint32_t SubmeshIndex = 0;
+        uint32_t SkinIndex = 0;
+        uint32_t SkinDrawCBOffset = 0;
+        uint32_t SkinCurrPaletteOffset = 0;
+        uint32_t SkinPrevPaletteOffset = 0;
+        uint32_t SkinJointCount = 0;
+        uint32_t SkinFlags = 0;
         UUID StableUUID = 0;
         RHI::RHIObjectPushConstants PushConsts;
+        glm::mat4 PrevWorldTransform{ 1.0f };
+        uint64_t ContinuityEpoch = 0;
+        bool HasSkinMotionHistory = false;
+        bool IsSkinned = false;
         Axle::SurfaceType SurfaceType = Axle::SurfaceType::Opaque;
         Axle::CullMode CullMode = Axle::CullMode::None;
         bool DepthWrite = true;
@@ -152,7 +177,7 @@ namespace Axle::Passes {
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::Pipeline* DefaultPipelineSDR = nullptr;
         nri::Pipeline* DefaultPipelineHDR = nullptr;
-        std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool)> CreateBuiltinPipeline;
+        std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool, bool)> CreateBuiltinPipeline;
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
         uint8_t SampleCount = 1;
@@ -185,6 +210,8 @@ namespace Axle::Passes {
         nri::Descriptor* BrdfLUTSRV = nullptr;
         nri::Descriptor* CascadeShadowSRV = nullptr;
         nri::Descriptor* LocalShadowSRV = nullptr;
+        nri::Descriptor* SkinningPaletteSRV = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t Width = 0;
         uint32_t Height = 0;
     };
@@ -202,6 +229,8 @@ namespace Axle::Passes {
         nri::Descriptor* DefaultInstanceCBV = nullptr;
         nri::DescriptorSet* ForwardOcclusionSet = nullptr;
         nri::DescriptorSet* ActiveForwardFogSet = nullptr;
+        nri::DescriptorSet* SkinningPaletteSet = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
     };
 
     class SceneDrawListBuilder {
@@ -222,6 +251,7 @@ namespace Axle::Passes {
         void StampCompletion(RHI::RHICompletionToken token);
 
         static bool DeclareMesh(RenderGraph& graph, const RHI::RHIDevice& device, std::string_view pass, const RHI::RHIMeshView& mesh);
+        static bool DeclareSkinnedMesh(RenderGraph& graph, const RHI::RHIDevice& device, std::string_view pass, const RHI::RHISkinnedMeshView& mesh);
 
         void FilterCustomCapabilities(const RenderWorld& world,
                                       CustomProgramCache& cache,
@@ -244,7 +274,8 @@ namespace Axle::Passes {
                          ViewContext& viewCtx,
                          SceneDrawList& outList,
                          std::string* outFailureDiagnostic,
-                         const RenderViewOverrides* overrides = nullptr);
+                         const RenderViewOverrides* overrides = nullptr,
+                         const SkinningFrameData* skinning = nullptr);
 
         static void SortOpaqueQueue(SceneDrawList& list);
         static void SortTransparentQueue(SceneDrawList& list);

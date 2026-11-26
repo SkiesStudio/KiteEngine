@@ -38,6 +38,10 @@ namespace Axle::Passes {
     struct SceneFrameState;
     struct DDGICaptureDraw {
         const RHI::RHIMeshView* Mesh = nullptr;
+        const RHI::RHISkinnedMeshView* SkinnedMesh = nullptr;
+        uint32_t SubmeshIndex = 0;
+        uint32_t SkinDrawCBOffset = 0;
+        bool IsSkinned = false;
         nri::Descriptor* MaterialCBV = nullptr;
         nri::DescriptorSet* MaterialSet = nullptr;
         std::array<float, 32> PushConstants{};
@@ -93,10 +97,13 @@ namespace Axle::Passes {
         bool HasSkybox = false;
         nri::DescriptorSet* SkyboxDescriptorSet = nullptr;
         nri::Descriptor* DefaultInstanceCBV = nullptr;
+        nri::DescriptorSet* SkinningPaletteSet = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
     };
 
     struct DDGICaptureRecordInputs {
         nri::Pipeline* CapturePipeline = nullptr;
+        nri::Pipeline* SkinnedCapturePipeline = nullptr;
         nri::Pipeline* SkyboxPipeline = nullptr;
         const RHI::RHIPipelineLayout* ForwardPipelineLayout = nullptr;
         const RHI::RHIPipelineLayout* SkyboxPipelineLayout = nullptr;
@@ -110,6 +117,8 @@ namespace Axle::Passes {
         nri::DescriptorSet* ForwardFogFallbackSet = nullptr;
         nri::DescriptorSet* SkyboxDescriptorSet = nullptr;
         nri::Descriptor* DefaultInstanceCBV = nullptr;
+        nri::DescriptorSet* SkinningPaletteSet = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
     };
 
     struct DDGIFrameBinding {

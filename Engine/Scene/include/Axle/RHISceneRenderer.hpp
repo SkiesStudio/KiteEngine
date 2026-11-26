@@ -29,6 +29,7 @@
 #include <Axle/RHI/RHISampler.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHILight.hpp>
+#include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/MaterialTextureCache.hpp>
@@ -267,7 +268,8 @@ namespace Axle {
                                            Axle::SurfaceType surfaceType = Axle::SurfaceType::Opaque,
                                            Axle::CullMode cullMode = Axle::CullMode::None,
                                            bool depthWrite = true, bool reflectionTerms = false,
-                                           bool reverseWinding = false, bool sssTerms = false);
+                                           bool reverseWinding = false, bool sssTerms = false,
+                                           bool skinned = false);
         nri::Pipeline* GetOrCreateSkyboxPipeline(nri::Format colorFormat, nri::Format depthFormat = nri::Format::D32_SFLOAT, uint8_t sampleCount = 1, bool reflectionTerms = false, bool sssTerms = false);
 
         // Image-Based Lighting (IBL) configuration
@@ -440,7 +442,7 @@ namespace Axle {
         RHI::RHITexture* GetHistoryTarget(size_t slot) const { return GetActiveTarget(slot ? RHI::RHIViewTarget::History1 : RHI::RHIViewTarget::History0); }
         uint8_t GetCurrentMSAASamples() const { return m_CurrentMSAASamples; }
 
-        nri::Pipeline* GetOrCreateDDGICapturePipeline();
+        nri::Pipeline* GetOrCreateDDGICapturePipeline(bool skinned = false);
 
         // GPU Instanced Particle VFX Renderer
         RHIParticleRenderer* GetParticleRenderer() const { return m_ParticleRenderer.get(); }
@@ -536,6 +538,7 @@ namespace Axle {
         std::unique_ptr<Passes::ShadowPass> m_ShadowPass;
         std::unique_ptr<Passes::SceneDrawListBuilder> m_DrawListBuilder;
         std::unique_ptr<Passes::GeometrySurfacePass> m_GeometrySurfacePass;
+        RHI::RHISkinningPalettePool m_SkinningPalettePool;
 
         struct GPUTimestampSlot {
             nri::QueryPool* Pool = nullptr;

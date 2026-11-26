@@ -20,6 +20,20 @@ cbuffer Material : register(b3,space0) {
 };
 Texture2D Albedo : register(t0,space1);
 SamplerState MaterialSampler : register(s0,space0);
+#ifdef AXLE_SKINNED_VERTEX
+#define AXLE_SKIN_CONSTANTS_REGISTER b2
+#include "SkinningCommon.hlsli"
+
+struct SkinnedInput {
+    float3 Position : POSITION;
+    float3 Normal : NORMAL;
+    float4 Tangent : TANGENT;
+    float2 UV : TEXCOORD0;
+    float4 Color : COLOR0;
+    uint4 JointIndices : BLENDINDICES0;
+    float4 JointWeights : BLENDWEIGHT0;
+};
+#endif
 struct Input {
     float3 Position : POSITION;
     float3 Normal : NORMAL;
@@ -41,6 +55,16 @@ Pixel VSMain(Input input) {
     p.World=world.xyz; p.Local=input.Position; p.UV=input.UV; p.Color=input.Color;
     return p;
 }
+#ifdef AXLE_SKINNED_VERTEX
+Pixel VSMainSkinned(SkinnedInput input) {
+    Pixel p;
+    float3 skinnedPos=AxleSkinPosition(u_SkinCurrPaletteOffset,input.Position,input.JointIndices,input.JointWeights);
+    float4 world=mul(Object.Model,float4(skinnedPos,1));
+    p.Position=mul(LightViewProjection,world);
+    p.World=world.xyz; p.Local=skinnedPos; p.UV=input.UV; p.Color=input.Color;
+    return p;
+}
+#endif
 void PSMain(Pixel p) {
     if ((int)Object.Extra.w!=1) return; // Opaque ignores texture alpha.
     int mode=(int)Object.Params.y;

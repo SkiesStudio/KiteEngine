@@ -52,6 +52,21 @@ cbuffer MaterialConstants : register(b3, space0) {
 Texture2D u_AlbedoMap : register(t0, space1);
 SamplerState u_Sampler : register(s0, space0);
 
+#ifdef AXLE_SKINNED_VERTEX
+#define AXLE_SKIN_CONSTANTS_REGISTER b2
+#include "SkinningCommon.hlsli"
+
+struct SkinnedMeshVSInput {
+    float3 Position     : POSITION;
+    float3 Normal       : NORMAL;
+    float4 Tangent      : TANGENT;
+    float2 TexCoord     : TEXCOORD0;
+    float4 Color        : COLOR0;
+    uint4  JointIndices : BLENDINDICES0;
+    float4 JointWeights : BLENDWEIGHT0;
+};
+#endif
+
 float2 ComputeUVFromClip(float4 clipPos) {
     float2 ndc = clipPos.xy / max(abs(clipPos.w), 1e-6);
     return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
@@ -132,6 +147,23 @@ MeshVSOutput VSMesh(MeshVSInput input) {
     output.TexCoord    = input.TexCoord;
     return output;
 }
+
+#ifdef AXLE_SKINNED_VERTEX
+MeshVSOutput VSMeshSkinned(SkinnedMeshVSInput input) {
+    MeshVSOutput output;
+    float3 currSkinnedPos = AxleSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
+    float3 prevSkinnedPos = ((u_SkinFlags & 1u) != 0u)
+        ? AxleSkinPosition(u_SkinPrevPaletteOffset, input.Position, input.JointIndices, input.JointWeights)
+        : currSkinnedPos;
+    float4 currWorldPos = mul(u_CurrModel, float4(currSkinnedPos, 1.0));
+    float4 prevWorldPos = mul(u_PrevModel, float4(prevSkinnedPos, 1.0));
+    output.PositionCS  = mul(u_CurrJitteredVP, currWorldPos);
+    output.CurrClipPos = mul(u_CurrUnjitteredVP, currWorldPos);
+    output.PrevClipPos = mul(u_PrevUnjitteredVP, prevWorldPos);
+    output.TexCoord    = input.TexCoord;
+    return output;
+}
+#endif
 
 float SampleSurfaceAlpha(float2 texCoord) {
     float tileScale = max(0.01, u_MaterialReserved[3].w);

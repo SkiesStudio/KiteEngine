@@ -6,8 +6,16 @@
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDescriptorRing.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/RHI/RHITransform.hpp>
 namespace Axle {
+    struct ShadowSkinningInputs {
+        nri::Descriptor* PaletteSRV = nullptr;
+        nri::Descriptor* DrawConstantsCBV = nullptr;
+        std::span<const RHI::RHISkinPaletteAllocation> SkinAllocations{};
+    };
+
     // Shared depth caster implementation for cascades and local projections.
     // Prepare only after the owning view frame drains its preceding submission.
     class RHIShadowDepthAtlas {
@@ -15,7 +23,7 @@ namespace Axle {
         bool Init();
         void Shutdown();
         bool Prepare(const RenderWorld&,MaterialTextureCache&,const std::vector<ShadowDepthView>&,
-                     uint32_t atlasSize,bool cull=false,bool cache=false);
+                     uint32_t atlasSize,bool cull=false,bool cache=false,const ShadowSkinningInputs* skinning=nullptr);
         bool Record(RHI::RHICommandBuffer&);
         bool DeclareInputs(RenderGraph&, std::string_view pass) const;
         void OnSubmitted();
@@ -31,6 +39,10 @@ namespace Axle {
         bool ReleaseUnusedOwners();
         struct Draw {
             std::shared_ptr<const RHI::RHIMeshView> Mesh;
+            std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedMesh;
+            uint32_t SubmeshIndex = 0;
+            uint32_t SkinDrawCBOffset = 0;
+            bool IsSkinned = false;
             RHI::RHIObjectPushConstants Object;
             std::shared_ptr<const RHI::RHITexture> Albedo;
             RHI::RHIResourceRef<nri::Pipeline> Pipeline;
@@ -42,6 +54,8 @@ namespace Axle {
         };
         struct PoolSlotData {
             std::vector<SlotDrawSet> Draws;
+            nri::DescriptorSet* SkinningSet = nullptr;
+            RHI::RHIResourceHandle BoundPaletteSRV{};
             std::array<RHI::RHIBuffer, 16> Cameras;
             bool CamerasInitialized = false;
         };
@@ -51,12 +65,15 @@ namespace Axle {
         RHI::RHIDescriptorRing m_PoolRing;
         std::vector<PoolSlotData> m_SlotSets;
         std::array<RHI::RHIResourceRef<nri::Pipeline>,3> m_Pipelines;
+        std::array<RHI::RHIResourceRef<nri::Pipeline>,3> m_SkinnedPipelines;
         std::vector<ShadowDepthView> m_Views;
         std::array<std::vector<size_t>,16> m_Visible;
         std::vector<Draw> m_Draws;
         std::string m_Diagnostic,m_LastKey,m_PendingKey;
         size_t m_CasterCount=0;
         uint32_t m_DrawCount=0;
+        nri::Descriptor* m_SkinDrawConstantsCBV = nullptr;
+        bool m_HasSkinnedDraws = false;
         bool m_Supported=false,m_NeedsRender=false;
     };
 }

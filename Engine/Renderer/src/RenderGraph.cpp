@@ -39,6 +39,12 @@ namespace Axle {
         if (!lease.IsLive() || !resources.Pin(lease).IsLive()) return Fail(std::string(name) + ": input has no live generation");
         auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
         if (pass == m_Passes.end()) return Fail(std::string(name) + ": input has no pass");
+        struct PendingBufferDeclare {
+            RHI::RHIResourceLease Resource;
+            nri::Buffer* Buffer = nullptr;
+            RHI::RHIAccess Access = RHI::RHIAccess::None;
+        };
+        std::vector<PendingBufferDeclare> bufferDeclares;
         for (const auto& input : resources.GetAccesses(lease)) {
             if (input.Texture) {
                 const auto id = Import("ExternalInput", input.Texture, true);
@@ -48,7 +54,36 @@ namespace Axle {
                     return Fail(std::string(name) + ": sampled input conflicts with declared texture use " +
                         m_Textures[id].Name + " layout=" + std::to_string(static_cast<int>(existing->Layout)) +
                         " handle=" + std::to_string(lease.GetHandle().Slot));
-            } else if (input.Buffer && !DeclareBuffer(name, input.Resource, RHI::RHIAccess::ConstantBuffer)) return false;
+            } else if (input.Buffer) {
+                RHI::RHIAccess access = RHI::RHIAccess::None;
+                if ((input.Access & nri::AccessBits::CONSTANT_BUFFER) != 0) {
+                    access |= RHI::RHIAccess::ConstantBuffer;
+                }
+                if ((input.Access & nri::AccessBits::SHADER_RESOURCE) != 0) {
+                    access |= RHI::RHIAccess::ShaderResourceRead;
+                }
+                auto existing = std::find_if(bufferDeclares.begin(), bufferDeclares.end(), [&](const PendingBufferDeclare& pending) {
+                    return pending.Resource.GetHandle() == input.Resource.GetHandle();
+                });
+                if (existing == bufferDeclares.end()) {
+                    bufferDeclares.push_back({input.Resource, input.Buffer, access});
+                } else {
+                    existing->Access |= access;
+                }
+            }
+        }
+        for (auto& pending : bufferDeclares) {
+            if (pending.Access == RHI::RHIAccess::None) {
+                const auto usage = RHI::RHIDevice::Get().GetNRICore().GetBufferDesc(*pending.Buffer).usage;
+                if ((usage & nri::BufferUsageBits::CONSTANT) != 0) {
+                    pending.Access = RHI::RHIAccess::ConstantBuffer;
+                } else if ((usage & nri::BufferUsageBits::SHADER_RESOURCE) != 0) {
+                    pending.Access = RHI::RHIAccess::ShaderResourceRead;
+                } else {
+                    pending.Access = RHI::RHIAccess::ConstantBuffer;
+                }
+            }
+            if (!DeclareBuffer(name, std::move(pending.Resource), pending.Access)) return false;
         }
         return true;
     }

@@ -5,6 +5,7 @@
 #include <Axle/SceneRenderSettings.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -211,15 +212,25 @@ namespace Axle::Passes {
         if (!settings.EnableSubsurfaceScattering || sampleCount != 1u) {
             return false;
         }
-        return std::any_of(world.Meshes.begin(), world.Meshes.end(), [](const auto& mesh) {
-            if (!mesh.NativeView || !mesh.NativeView->IsValid()) return false;
-            const auto& material = mesh.Material;
+        auto materialRequiresSSS = [](const RenderMaterialData& material) -> bool {
             if (material.RHIMaterialAsset) {
                 const auto& desc = material.RHIMaterialAsset->GetDesc();
                 return desc.SurfaceType < SurfaceType::Transparent &&
                        (material.UseCustomShader || material.UseMaterialGraph || (desc.SubsurfaceEnabled && desc.SubsurfaceRadius > 0.0f));
             }
             return material.SubsurfaceEnabled && material.SubsurfaceRadius > 0.0f;
+        };
+        if (std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
+                return mesh.NativeView && mesh.NativeView->IsValid() && materialRequiresSSS(mesh.Material);
+            })) {
+            return true;
+        }
+        return std::any_of(world.Skins.begin(), world.Skins.end(), [&](const auto& skin) {
+            if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) return false;
+            if (skin.SubmeshMaterials.empty()) {
+                return materialRequiresSSS(RenderMaterialData{});
+            }
+            return std::any_of(skin.SubmeshMaterials.begin(), skin.SubmeshMaterials.end(), materialRequiresSSS);
         });
     }
 

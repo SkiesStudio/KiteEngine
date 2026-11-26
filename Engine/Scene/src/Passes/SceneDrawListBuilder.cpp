@@ -21,6 +21,7 @@ namespace Axle::Passes {
         customRing.PoolDesc.MaxConstantBuffers = 16384;
         customRing.PoolDesc.MaxTextures = 16384;
         customRing.PoolDesc.MaxSamplers = 1024;
+        customRing.PoolDesc.MaxStructuredBuffers = 4096;
         customRing.MinSlots = 3;
         customRing.MaxSlots = 8;
         customRing.LinearResetOnAcquire = true;
@@ -137,6 +138,12 @@ namespace Axle::Passes {
                graph.DeclareBuffer(pass, resources.Acquire(mesh.GetIndexHandle()), RHIAccess::IndexBuffer);
     }
 
+    bool SceneDrawListBuilder::DeclareSkinnedMesh(RenderGraph& graph, const RHIDevice& device, std::string_view pass, const RHISkinnedMeshView& mesh) {
+        auto& resources = device.GetResources();
+        return graph.DeclareBuffer(pass, resources.Acquire(mesh.GetVertexHandle()), RHIAccess::VertexBuffer) &&
+               graph.DeclareBuffer(pass, resources.Acquire(mesh.GetIndexHandle()), RHIAccess::IndexBuffer);
+    }
+
     void SceneDrawListBuilder::FilterCustomCapabilities(const RenderWorld& world,
                                                         CustomProgramCache& cache,
                                                         const RHIDevice& device,
@@ -166,11 +173,11 @@ namespace Axle::Passes {
             }
             ioUseSurfaceNormal = (ioUseSSR || ioUsePlanarResolve || ioUseSSS) && hasValidNormalTarget;
         };
-        for (const auto& mesh : world.Meshes) {
-            if (!mesh.Material.UseCustomShader && !mesh.Material.UseMaterialGraph) continue;
-            const auto& native = mesh.Material.RHIMaterialAsset;
-            if (native && native->GetDesc().SurfaceType >= SurfaceType::Transparent) continue;
-            if (mesh.Material.UseMaterialGraph) {
+        auto inspectMaterial = [&](const RenderMaterialData& mat) {
+            if (!mat.UseCustomShader && !mat.UseMaterialGraph) return;
+            const auto& native = mat.RHIMaterialAsset;
+            if (native && native->GetDesc().SurfaceType >= SurfaceType::Transparent) return;
+            if (mat.UseMaterialGraph) {
                 SelectedMaterialGraph selected;
                 if (overrides && overrides->MaterialGraphGenerationOverride) {
                     auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(overrides->MaterialGraphGenerationOverride);
@@ -178,22 +185,33 @@ namespace Axle::Passes {
                         selected.Generation = std::move(directGen);
                     }
                 } else {
-                    selected = cache.SelectMaterialGraph(mesh.Material.MaterialPath, device, graphFingerprints);
+                    selected = cache.SelectMaterialGraph(mat.MaterialPath, device, graphFingerprints);
                 }
                 if (selected.Generation && selected.Generation->Native) {
                     if (selected.Generation->Program.SurfaceType == "Transparent" ||
                         selected.Generation->Program.SurfaceType == "Additive") {
-                        continue;
+                        return;
                     }
                     applyCapabilities(*selected.Generation->Native);
-                    if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
                 }
-                continue;
+                return;
             }
-            const CustomProgramKey key = CustomProgramCache::MakeProgramKey(mesh.Material.CustomShaderPath, device.GetBackend());
+            const CustomProgramKey key = CustomProgramCache::MakeProgramKey(mat.CustomShaderPath, device.GetBackend());
             const auto selected = cache.SelectProgram(true, key.ShaderPath, key, cache.ComputeFingerprint(key));
             if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
                 applyCapabilities(*selected.Generation);
+            }
+        };
+        for (const auto& mesh : world.Meshes) {
+            inspectMaterial(mesh.Material);
+            if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
+        }
+        if (ioUseSSR || ioUsePlanarResolve || ioUseSSS) {
+            for (const auto& skin : world.Skins) {
+                for (const auto& mat : skin.SubmeshMaterials) {
+                    inspectMaterial(mat);
+                    if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
+                }
                 if (!ioUseSSR && !ioUsePlanarResolve && !ioUseSSS) break;
             }
         }
@@ -350,6 +368,7 @@ namespace Axle::Passes {
 
         bool CanShareInstanceBatch(const DrawItem& a, const DrawItem& b, uint32_t currentCount) {
             if (currentCount >= MaxInstancedBatchCount) return false;
+            if (a.IsSkinned || b.IsSkinned) return false;
             if (a.UseCustomShader || b.UseCustomShader) return false;
             if (!a.PreparedPipeline || a.PreparedPipeline != b.PreparedPipeline) return false;
             if (a.DrawResourceIndex != b.DrawResourceIndex) return false;
@@ -375,7 +394,10 @@ namespace Axle::Passes {
             nri::Descriptor* MaterialCBV = nullptr;
             nri::DescriptorSet* MaterialSet = nullptr;
             nri::Descriptor* InstanceCBV = nullptr;
+            uint32_t InstanceCBOffset = 0;
+            bool SkinningSetBound = false;
             const RHIMeshView* Mesh = nullptr;
+            const RHISkinnedMeshView* SkinnedMesh = nullptr;
             bool OcclusionAndFogBound = false;
 
             void BindForwardLayoutAndGlobals(RHICommandBuffer& commands, const ForwardDrawBindState& state) {
@@ -389,14 +411,17 @@ namespace Axle::Passes {
                 commands.SetRootDescriptor(6, state.ActiveForwardFogCBV);
                 commands.SetRootDescriptor(7, state.ActiveForwardDDGICBV);
                 if (state.DefaultInstanceCBV) {
-                    commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
+                    commands.SetRootDescriptor(8, state.DefaultInstanceCBV, 0);
                 }
                 Layout = state.ForwardPipelineLayout;
                 Pipeline = nullptr;
                 MaterialCBV = nullptr;
                 MaterialSet = nullptr;
                 InstanceCBV = state.DefaultInstanceCBV;
+                InstanceCBOffset = 0;
+                SkinningSetBound = false;
                 Mesh = nullptr;
+                SkinnedMesh = nullptr;
                 OcclusionAndFogBound = false;
             }
         };
@@ -412,7 +437,8 @@ namespace Axle::Passes {
                                            ViewContext& viewCtx,
                                            SceneDrawList& outList,
                                            std::string* outFailureDiagnostic,
-                                           const RenderViewOverrides* overrides) {
+                                           const RenderViewOverrides* overrides,
+                                           const SkinningFrameData* skinning) {
         outList.OpaqueQueue.clear();
         outList.TransparentQueue.clear();
         outList.DDGIOpaqueCulledQueue.clear();
@@ -428,35 +454,27 @@ namespace Axle::Passes {
         const glm::mat4 frustumVP = camera.GetViewProjectionMatrixZO();
         uint32_t nextSubsurfaceKey = 0;
 
-        for (const auto& meshInst : world.Meshes) {
-            const auto entityID = static_cast<entt::entity>(meshInst.EntityID);
-            auto mesh = meshInst.NativeView;
-            if (!mesh || !mesh->IsValid()) continue;
-
-            glm::mat4 worldMat = meshInst.WorldTransform;
-            DrawItem item;
-            item.DiagnosticEntity = entityID;
-            if (useSSS && nextSubsurfaceKey < (1u << 22) - 1u) {
-                item.SubsurfaceObjectKey = static_cast<float>(++nextSubsurfaceKey);
-            }
-            item.StableUUID = meshInst.StableUUID;
-            item.Mesh = mesh;
-            item.PushConsts.Model = worldMat;
-            item.Surface = MaterialResolver::Resolve(meshInst.Material);
+        auto resolveItemMaterial = [&](uint32_t entityID,
+                                       const RenderMaterialData& sourceMat,
+                                       const glm::mat4& worldMat,
+                                       bool isSkinned,
+                                       DrawItem& item) -> bool {
+            item.Surface = MaterialResolver::Resolve(sourceMat);
             item.BaseSurfaceGeneration = item.Surface.Generation;
             if (!item.Surface.Valid) {
-                m_MaterialDiagnostics[meshInst.EntityID] = item.Surface.Diagnostic;
-                viewCtx.Diagnostics().AddMaterial(meshInst.EntityID, item.Surface);
+                m_MaterialDiagnostics[entityID] = item.Surface.Diagnostic;
+                viewCtx.Diagnostics().AddMaterial(entityID, item.Surface);
                 if (outFailureDiagnostic) *outFailureDiagnostic = item.Surface.Diagnostic;
                 return false;
             }
-            const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
-            item.DistanceSq = glm::dot(diff, diff);
 
-            if (meshInst.Material.RHIMaterialAsset || meshInst.Material.UseMaterialGraph) {
-                auto mat = meshInst.Material;
-                auto diagnostic = [&](std::string message) { m_MaterialDiagnostics[meshInst.EntityID] = std::move(message); };
-                diagnostic("");
+            if (sourceMat.RHIMaterialAsset || sourceMat.UseMaterialGraph) {
+                auto mat = sourceMat;
+                auto diagnostic = [&](std::string message) {
+                    if (!message.empty()) {
+                        m_MaterialDiagnostics[entityID] = std::move(message);
+                    }
+                };
                 auto makeEngineValues = [&]() {
                     EngineMaterialValues engine;
                     engine.Model = worldMat;
@@ -484,94 +502,124 @@ namespace Axle::Passes {
                     diagnostic(selected.Diagnostic);
                     if (selected.Generation && selected.Generation->Native) {
                         const auto& generation = *selected.Generation;
-                        MaterialGraphInstance instance;
-                        for (const auto& ov : mat.GraphOverrides) {
-                            MaterialValue val;
-                            val.Type = static_cast<MaterialValueType>(ov.Type);
-                            const size_t count = static_cast<size_t>(ov.Type) + 1u;
-                            val.Components.assign(ov.Value.begin(), ov.Value.begin() + count);
-                            instance.Overrides.emplace(ov.Name, std::move(val));
-                        }
-                        item.Surface.Surface = StringToSurfaceType(generation.Program.SurfaceType);
-                        item.Surface.RenderQueue = (item.Surface.Surface == Axle::SurfaceType::Transparent) ? 3000
-                            : (item.Surface.Surface == Axle::SurfaceType::Additive) ? 3100
-                            : (item.Surface.Surface == Axle::SurfaceType::Cutout) ? 2450 : 2000;
-                        auto resolved = MaterialGraphRuntime::ResolveSurface(generation, item.Surface, instance, makeEngineValues());
-                        if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
-                            if (surface->Surface.Fallback) {
-                                item.Surface.Fallback = true;
-                                item.Surface.UnsupportedFeatures = surface->Surface.UnsupportedFeatures;
-                                item.Surface.Diagnostic = surface->Surface.Diagnostic;
-                                item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
-                                item.Surface.ShaderGeneration = 0;
-                                item.CustomGeneration.reset();
-                                item.UseCustomShader = false;
-                                diagnostic(item.Surface.Diagnostic);
-                            } else {
-                                item.Surface = std::move(surface->Surface);
-                                item.PackedConstants = std::move(surface->Constants);
-                                item.TextureRequests = std::move(surface->Textures);
-                                item.CustomGeneration = generation.Native;
-                                item.UseCustomShader = true;
-                                if (!selected.Diagnostic.empty()) {
-                                    item.Surface.Diagnostic = selected.Diagnostic;
-                                    diagnostic(selected.Diagnostic);
-                                } else {
-                                    m_MaterialFeedback[meshInst.EntityID] = { {}, generation.ID };
-                                }
-                            }
-                        } else {
-                            const auto& error = std::get<MaterialBindingError>(resolved);
+                        if (isSkinned && (!generation.Native->HasSkinnedPass || !generation.Native->SkinnedPipelineLayout ||
+                                          !generation.Native->SkinnedPipelineLayout->IsValid())) {
                             item.Surface.Fallback = true;
                             item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
                             item.Surface.ShaderGeneration = 0;
                             item.CustomGeneration.reset();
                             item.UseCustomShader = false;
-                            diagnostic(error.Code + ": " + error.Message);
-                        }
-                    }
-                } else if (mat.UseCustomShader) {
-                    auto selected = cache.SelectDrawProgram(mat.CustomShaderPath, device.GetBackend(), customFingerprints);
-                    diagnostic(selected.Diagnostic);
-                    if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
-                        const auto& plan = selected.Generation->BindingPlan;
-                        mat.CustomProperties = SynchronizeCustomProperties(plan.PropertySchema, mat.CustomProperties);
-                        m_MaterialFeedback[meshInst.EntityID] = { mat.CustomProperties, selected.Generation->GenerationID };
-                        auto resolved = ResolveShaderSurface(item.Surface, SurfaceEvaluation::CustomShader,
-                            selected.Generation->GenerationID, plan, makeEngineValues(), mat.CustomProperties);
-                        if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
-                            if (surface->Surface.Fallback) {
-                                const auto unsupported = surface->Surface.UnsupportedFeatures;
-                                const auto message = surface->Surface.Diagnostic;
+                            item.Surface.Diagnostic = "SKINNING_CUSTOM_SHADER_UNSUPPORTED: Material Graph generation lacks skinned vertex ABI; using built-in PBR";
+                            diagnostic(item.Surface.Diagnostic);
+                            viewCtx.Diagnostics().AddFallback(item.Surface.Diagnostic);
+                        } else {
+                            MaterialGraphInstance instance;
+                            for (const auto& ov : mat.GraphOverrides) {
+                                MaterialValue val;
+                                val.Type = static_cast<MaterialValueType>(ov.Type);
+                                const size_t count = static_cast<size_t>(ov.Type) + 1u;
+                                val.Components.assign(ov.Value.begin(), ov.Value.begin() + count);
+                                instance.Overrides.emplace(ov.Name, std::move(val));
+                            }
+                            item.Surface.Surface = StringToSurfaceType(generation.Program.SurfaceType);
+                            item.Surface.RenderQueue = (item.Surface.Surface == Axle::SurfaceType::Transparent) ? 3000
+                                : (item.Surface.Surface == Axle::SurfaceType::Additive) ? 3100
+                                : (item.Surface.Surface == Axle::SurfaceType::Cutout) ? 2450 : 2000;
+                            auto resolved = MaterialGraphRuntime::ResolveSurface(generation, item.Surface, instance, makeEngineValues());
+                            if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
+                                if (surface->Surface.Fallback) {
+                                    item.Surface.Fallback = true;
+                                    item.Surface.UnsupportedFeatures = surface->Surface.UnsupportedFeatures;
+                                    item.Surface.Diagnostic = surface->Surface.Diagnostic;
+                                    item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
+                                    item.Surface.ShaderGeneration = 0;
+                                    item.CustomGeneration.reset();
+                                    item.UseCustomShader = false;
+                                    diagnostic(item.Surface.Diagnostic);
+                                } else {
+                                    item.Surface = std::move(surface->Surface);
+                                    item.PackedConstants = std::move(surface->Constants);
+                                    item.TextureRequests = std::move(surface->Textures);
+                                    item.CustomGeneration = generation.Native;
+                                    item.UseCustomShader = true;
+                                    if (!selected.Diagnostic.empty()) {
+                                        item.Surface.Diagnostic = selected.Diagnostic;
+                                        diagnostic(selected.Diagnostic);
+                                    } else {
+                                        m_MaterialFeedback[entityID] = { {}, generation.ID };
+                                    }
+                                }
+                            } else {
+                                const auto& error = std::get<MaterialBindingError>(resolved);
                                 item.Surface.Fallback = true;
-                                item.Surface.UnsupportedFeatures = unsupported;
-                                item.Surface.Diagnostic = message;
                                 item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
                                 item.Surface.ShaderGeneration = 0;
                                 item.CustomGeneration.reset();
                                 item.UseCustomShader = false;
-                                diagnostic(item.Surface.Diagnostic);
-                                m_MaterialFeedback[meshInst.EntityID].Generation = 0;
-                            } else {
-                                item.Surface = std::move(surface->Surface);
-                                item.PackedConstants = std::move(surface->Constants);
-                                item.TextureRequests = std::move(surface->Textures);
-                                item.CustomGeneration = selected.Generation;
-                                item.UseCustomShader = true;
-                                if (!item.Surface.Diagnostic.empty()) diagnostic(item.Surface.Diagnostic);
+                                diagnostic(error.Code + ": " + error.Message);
                             }
-                        } else {
-                            const auto& error = std::get<MaterialBindingError>(resolved);
-                            diagnostic(error.Code + ": " + error.Message);
-                            m_MaterialFeedback[meshInst.EntityID].Generation = 0;
+                        }
+                    }
+                } else if (mat.UseCustomShader) {
+                    if (isSkinned) {
+                        item.Surface.Fallback = true;
+                        item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
+                        item.Surface.ShaderGeneration = 0;
+                        item.CustomGeneration.reset();
+                        item.UseCustomShader = false;
+                        item.Surface.Diagnostic = "SKINNING_CUSTOM_SHADER_UNSUPPORTED: custom shader path has no skinned vertex ABI; using built-in PBR";
+                        m_MaterialDiagnostics[entityID] = item.Surface.Diagnostic;
+                        viewCtx.Diagnostics().AddFallback(item.Surface.Diagnostic);
+                    } else {
+                        auto selected = cache.SelectDrawProgram(mat.CustomShaderPath, device.GetBackend(), customFingerprints);
+                        diagnostic(selected.Diagnostic);
+                        if (selected.Kind == ProgramSelectionKind::Custom && selected.Generation) {
+                            const auto& plan = selected.Generation->BindingPlan;
+                            mat.CustomProperties = SynchronizeCustomProperties(plan.PropertySchema, mat.CustomProperties);
+                            m_MaterialFeedback[entityID] = { mat.CustomProperties, selected.Generation->GenerationID };
+                            auto resolved = ResolveShaderSurface(item.Surface, SurfaceEvaluation::CustomShader,
+                                selected.Generation->GenerationID, plan, makeEngineValues(), mat.CustomProperties);
+                            if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
+                                if (surface->Surface.Fallback) {
+                                    const auto unsupported = surface->Surface.UnsupportedFeatures;
+                                    const auto message = surface->Surface.Diagnostic;
+                                    item.Surface.Fallback = true;
+                                    item.Surface.UnsupportedFeatures = unsupported;
+                                    item.Surface.Diagnostic = message;
+                                    item.Surface.Evaluation = SurfaceEvaluation::BuiltIn;
+                                    item.Surface.ShaderGeneration = 0;
+                                    item.CustomGeneration.reset();
+                                    item.UseCustomShader = false;
+                                    diagnostic(item.Surface.Diagnostic);
+                                    m_MaterialFeedback[entityID].Generation = 0;
+                                } else {
+                                    item.Surface = std::move(surface->Surface);
+                                    item.PackedConstants = std::move(surface->Constants);
+                                    item.TextureRequests = std::move(surface->Textures);
+                                    item.CustomGeneration = selected.Generation;
+                                    item.UseCustomShader = true;
+                                    if (!item.Surface.Diagnostic.empty()) diagnostic(item.Surface.Diagnostic);
+                                }
+                            } else {
+                                const auto& error = std::get<MaterialBindingError>(resolved);
+                                diagnostic(error.Code + ": " + error.Message);
+                                m_MaterialFeedback[entityID].Generation = 0;
+                            }
                         }
                     }
                 }
-            } else if (meshInst.Material.UseCustomShader) {
-                m_MaterialDiagnostics[meshInst.EntityID] = "CUSTOM_SURFACE_INPUT_MISSING: native material input unavailable; using procedural adapter";
+            } else if (sourceMat.UseCustomShader) {
+                if (isSkinned) {
+                    item.Surface.Diagnostic = "SKINNING_CUSTOM_SHADER_UNSUPPORTED: custom shader path has no skinned vertex ABI; using built-in PBR";
+                    viewCtx.Diagnostics().AddFallback(item.Surface.Diagnostic);
+                } else {
+                    item.Surface.Diagnostic = "CUSTOM_SURFACE_INPUT_MISSING: native material input unavailable; using procedural adapter";
+                }
+                m_MaterialDiagnostics[entityID] = item.Surface.Diagnostic;
             }
 
-            if (const auto diagnostic = m_MaterialDiagnostics.find(meshInst.EntityID); diagnostic != m_MaterialDiagnostics.end()) {
+            if (const auto diagnostic = m_MaterialDiagnostics.find(entityID);
+                diagnostic != m_MaterialDiagnostics.end() && !diagnostic->second.empty() && item.Surface.Diagnostic.empty()) {
                 item.Surface.Diagnostic = diagnostic->second;
             }
             if (!item.Surface.Diagnostic.empty()) item.Surface.Fallback = true;
@@ -582,6 +630,29 @@ namespace Axle::Passes {
             item.CullMode = item.Surface.Cull;
             item.DepthWrite = item.Surface.DepthWrite;
             item.RenderQueue = item.Surface.RenderQueue;
+            return true;
+        };
+
+        for (const auto& meshInst : world.Meshes) {
+            const auto entityID = static_cast<entt::entity>(meshInst.EntityID);
+            auto mesh = meshInst.NativeView;
+            if (!mesh || !mesh->IsValid()) continue;
+
+            m_MaterialDiagnostics[meshInst.EntityID] = "";
+            glm::mat4 worldMat = meshInst.WorldTransform;
+            DrawItem item;
+            item.DiagnosticEntity = entityID;
+            if (useSSS && nextSubsurfaceKey < (1u << 22) - 1u) {
+                item.SubsurfaceObjectKey = static_cast<float>(++nextSubsurfaceKey);
+            }
+            item.StableUUID = meshInst.StableUUID;
+            item.Mesh = mesh;
+            item.PushConsts.Model = worldMat;
+            if (!resolveItemMaterial(meshInst.EntityID, meshInst.Material, worldMat, false, item)) {
+                return false;
+            }
+            const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
+            item.DistanceSq = glm::dot(diff, diff);
 
             const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
                                         item.SurfaceType == Axle::SurfaceType::Additive);
@@ -612,6 +683,95 @@ namespace Axle::Passes {
                 outList.OpaqueQueue.push_back(std::move(item));
             }
         }
+
+        for (size_t skinIdx = 0; skinIdx < world.Skins.size(); ++skinIdx) {
+            const auto& skin = world.Skins[skinIdx];
+            if (!skin.Visible) continue;
+            const auto skinnedMesh = skin.NativeView;
+            if (!skinnedMesh || !skinnedMesh->IsValid()) continue;
+            if (!skinning || skinIdx >= skinning->SkinAllocations.size() || !skinning->SkinAllocations[skinIdx].Valid) {
+                continue;
+            }
+            const auto& alloc = skinning->SkinAllocations[skinIdx];
+            const auto entityID = static_cast<entt::entity>(skin.EntityID);
+            m_MaterialDiagnostics[skin.EntityID] = "";
+
+            const bool visibleInFrustum = skin.HasValidBounds
+                ? FrustumIntersectsBounds(frustumVP, glm::mat4(1.0f), skin.WorldBoundsMin, skin.WorldBoundsMax)
+                : FrustumIntersectsBounds(frustumVP, skin.WorldTransform, skinnedMesh->GetBoundingMin(), skinnedMesh->GetBoundingMax());
+            const glm::vec3 diff = glm::vec3(skin.WorldTransform[3]) - camPos;
+            const float distanceSq = glm::dot(diff, diff);
+
+            const size_t submeshCount = std::max<size_t>(1, skinnedMesh->GetSubmeshCount());
+            RenderMaterialData fallbackMat{};
+            if (!skin.SubmeshMaterials.empty()) {
+                fallbackMat = skin.SubmeshMaterials[0];
+            } else {
+                fallbackMat.AlbedoColor = skin.Color;
+            }
+            const float actorSubsurfaceKey = (useSSS && nextSubsurfaceKey < (1u << 22) - 1u)
+                ? static_cast<float>(++nextSubsurfaceKey)
+                : 0.0f;
+
+            for (size_t subIdx = 0; subIdx < submeshCount; ++subIdx) {
+                const RenderMaterialData& subMat = (subIdx < skin.SubmeshMaterials.size())
+                    ? skin.SubmeshMaterials[subIdx]
+                    : fallbackMat;
+
+                DrawItem item;
+                item.IsSkinned = true;
+                item.SkinnedMesh = skinnedMesh;
+                item.SubmeshIndex = static_cast<uint32_t>(subIdx);
+                item.SkinIndex = static_cast<uint32_t>(skinIdx);
+                item.SkinDrawCBOffset = alloc.DrawCBOffsetBytes;
+                item.SkinCurrPaletteOffset = alloc.CurrJointOffset;
+                item.SkinPrevPaletteOffset = alloc.PrevJointOffset;
+                item.SkinJointCount = alloc.JointCount;
+                item.SkinFlags = RHISkinningPalettePool::kSkinFlagEnabled |
+                    (skin.HasMotionHistory ? RHISkinningPalettePool::kSkinFlagHasMotionHistory : 0u);
+                item.DiagnosticEntity = entityID;
+                item.SubsurfaceObjectKey = actorSubsurfaceKey;
+                item.StableUUID = skin.StableUUID;
+                item.PushConsts.Model = skin.WorldTransform;
+                item.PrevWorldTransform = skin.PrevWorldTransform;
+                item.ContinuityEpoch = skin.ContinuityEpoch;
+                item.HasSkinMotionHistory = skin.HasMotionHistory;
+                item.DistanceSq = distanceSq;
+
+                if (!resolveItemMaterial(skin.EntityID, subMat, skin.WorldTransform, true, item)) {
+                    return false;
+                }
+
+                const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
+                                            item.SurfaceType == Axle::SurfaceType::Additive);
+                if (isTransparent) {
+                    ++outList.Stats.TotalTransparentCandidates;
+                } else {
+                    ++outList.Stats.TotalOpaqueCandidates;
+                }
+
+                if (!visibleInFrustum) {
+                    if (isTransparent) {
+                        ++outList.Stats.CulledTransparentCount;
+                    } else {
+                        ++outList.Stats.CulledOpaqueCount;
+                    }
+                    if (!isTransparent && retainCulledForDDGI) {
+                        outList.CulledMaterialRecords.push_back({entityID, false, item.UseCustomShader, item.Surface, item.TextureRequests});
+                        outList.DDGIOpaqueCulledQueue.push_back(std::move(item));
+                    } else {
+                        outList.CulledMaterialRecords.push_back({entityID, isTransparent, item.UseCustomShader, std::move(item.Surface), std::move(item.TextureRequests)});
+                    }
+                    continue;
+                }
+
+                if (isTransparent) {
+                    outList.TransparentQueue.push_back(std::move(item));
+                } else {
+                    outList.OpaqueQueue.push_back(std::move(item));
+                }
+            }
+        }
         return true;
     }
 
@@ -619,6 +779,7 @@ namespace Axle::Passes {
         std::sort(list.OpaqueQueue.begin(), list.OpaqueQueue.end(), [](const DrawItem& a, const DrawItem& b) {
             if (a.RenderQueue != b.RenderQueue) return a.RenderQueue < b.RenderQueue;
             if (a.UseCustomShader != b.UseCustomShader) return !a.UseCustomShader;
+            if (a.IsSkinned != b.IsSkinned) return !a.IsSkinned;
             if (a.PreparedPipeline != b.PreparedPipeline) {
                 return reinterpret_cast<uintptr_t>(a.PreparedPipeline) < reinterpret_cast<uintptr_t>(b.PreparedPipeline);
             }
@@ -628,12 +789,13 @@ namespace Axle::Passes {
                 if (aGen != bGen) return aGen < bGen;
             }
             if (a.DrawResourceIndex != b.DrawResourceIndex) return a.DrawResourceIndex < b.DrawResourceIndex;
-            const auto aVert = a.Mesh ? a.Mesh->GetVertexHandle().Slot : UINT32_MAX;
-            const auto bVert = b.Mesh ? b.Mesh->GetVertexHandle().Slot : UINT32_MAX;
+            const auto aVert = a.IsSkinned ? (a.SkinnedMesh ? a.SkinnedMesh->GetVertexHandle().Slot : UINT32_MAX) : (a.Mesh ? a.Mesh->GetVertexHandle().Slot : UINT32_MAX);
+            const auto bVert = b.IsSkinned ? (b.SkinnedMesh ? b.SkinnedMesh->GetVertexHandle().Slot : UINT32_MAX) : (b.Mesh ? b.Mesh->GetVertexHandle().Slot : UINT32_MAX);
             if (aVert != bVert) return aVert < bVert;
-            const auto aIdx = a.Mesh ? a.Mesh->GetIndexHandle().Slot : UINT32_MAX;
-            const auto bIdx = b.Mesh ? b.Mesh->GetIndexHandle().Slot : UINT32_MAX;
+            const auto aIdx = a.IsSkinned ? (a.SkinnedMesh ? a.SkinnedMesh->GetIndexHandle().Slot : UINT32_MAX) : (a.Mesh ? a.Mesh->GetIndexHandle().Slot : UINT32_MAX);
+            const auto bIdx = b.IsSkinned ? (b.SkinnedMesh ? b.SkinnedMesh->GetIndexHandle().Slot : UINT32_MAX) : (b.Mesh ? b.Mesh->GetIndexHandle().Slot : UINT32_MAX);
             if (aIdx != bIdx) return aIdx < bIdx;
+            if (a.SubmeshIndex != b.SubmeshIndex) return a.SubmeshIndex < b.SubmeshIndex;
             if (a.DistanceSq != b.DistanceSq) return a.DistanceSq < b.DistanceSq;
             return static_cast<uint32_t>(a.DiagnosticEntity) < static_cast<uint32_t>(b.DiagnosticEntity);
         });
@@ -644,10 +806,12 @@ namespace Axle::Passes {
             if (a.RenderQueue != b.RenderQueue) return a.RenderQueue < b.RenderQueue;
             if (a.DistanceSq != b.DistanceSq) return a.DistanceSq > b.DistanceSq;
             if (a.UseCustomShader != b.UseCustomShader) return !a.UseCustomShader;
+            if (a.IsSkinned != b.IsSkinned) return !a.IsSkinned;
             if (a.PreparedPipeline != b.PreparedPipeline) {
                 return reinterpret_cast<uintptr_t>(a.PreparedPipeline) < reinterpret_cast<uintptr_t>(b.PreparedPipeline);
             }
             if (a.DrawResourceIndex != b.DrawResourceIndex) return a.DrawResourceIndex < b.DrawResourceIndex;
+            if (a.SubmeshIndex != b.SubmeshIndex) return a.SubmeshIndex < b.SubmeshIndex;
             return static_cast<uint32_t>(a.DiagnosticEntity) < static_cast<uint32_t>(b.DiagnosticEntity);
         });
     }
@@ -777,8 +941,13 @@ namespace Axle::Passes {
         std::unordered_map<MaterialDedupeKey, CachedBuiltinSlot, MaterialDedupeKeyHash> builtinCache;
 
         for (auto& item : queue) {
-            if (!DeclareMesh(graph, *ctx.Device, passName, *item.Mesh)) {
-                if (outError) *outError = graph.GetError();
+            if (item.IsSkinned) {
+                if (!item.SkinnedMesh || !DeclareSkinnedMesh(graph, *ctx.Device, passName, *item.SkinnedMesh)) {
+                    if (outError) *outError = graph.GetError().empty() ? "skinned mesh unavailable" : graph.GetError();
+                    return false;
+                }
+            } else if (!item.Mesh || !DeclareMesh(graph, *ctx.Device, passName, *item.Mesh)) {
+                if (outError) *outError = graph.GetError().empty() ? "mesh unavailable" : graph.GetError();
                 return false;
             }
 
@@ -786,6 +955,8 @@ namespace Axle::Passes {
             if (item.UseCustomShader && item.CustomGeneration) {
                 auto prepareCustom = [&]() -> bool {
                     const auto& generation = *item.CustomGeneration;
+                    const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
+                    const auto& customLayoutDesc = item.IsSkinned ? generation.SkinnedLayoutDescription : generation.LayoutDescription;
                     const bool supportsFog = std::any_of(generation.Reflection.ConstantBuffers.begin(),
                         generation.Reflection.ConstantBuffers.end(), [](const auto& buffer) {
                             return buffer.Name == "VolumetricFogConstants" && IsMaterialSurfaceEngineBuffer(buffer);
@@ -798,8 +969,8 @@ namespace Axle::Passes {
                         generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
                         item.SurfaceType, item.CullMode, item.DepthWrite,
                         false, reflectionMRT && item.SurfaceType < SurfaceType::Transparent,
-                        ctx.ReverseWinding, sssMRT);
-                    if (!pipeline || !generation.PipelineLayout || !generation.PipelineLayout->IsValid()) return false;
+                        ctx.ReverseWinding, sssMRT, item.IsSkinned);
+                    if (!pipeline || !customLayout || !customLayout->IsValid()) return false;
 
                     auto& customDraws = ActiveCustomDraws();
                     if (m_CustomDrawCursor == customDraws.size()) {
@@ -830,6 +1001,21 @@ namespace Axle::Passes {
                             break;
                         }
                     }
+                    if (item.IsSkinned) {
+                        const bool hasSkinCB = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
+                            return b.Address == ShaderAddress{0, 10};
+                        });
+                        if (!hasSkinCB) {
+                            RHI::RHISkinnedDrawConstants skinCB{};
+                            skinCB.CurrPaletteOffset = item.SkinCurrPaletteOffset;
+                            skinCB.PrevPaletteOffset = item.SkinPrevPaletteOffset;
+                            skinCB.JointCount = item.SkinJointCount;
+                            skinCB.Flags = item.SkinFlags;
+                            std::vector<uint8_t> bytes(sizeof(skinCB), 0);
+                            std::memcpy(bytes.data(), &skinCB, sizeof(skinCB));
+                            buffers.push_back({"SkinnedDrawConstants", ShaderAddress{0, 10}, std::move(bytes)});
+                        }
+                    }
                     resource.ConstantBuffers.resize(buffers.size());
                     for (size_t i = 0; i < buffers.size(); ++i) {
                         const auto size = (buffers[i].Bytes.size() + 255u) & ~size_t(255u);
@@ -845,11 +1031,11 @@ namespace Axle::Passes {
                         return false;
                     }
 
-                    for (size_t setIndex = 0; setIndex < generation.LayoutDescription.DescriptorSets.size(); ++setIndex) {
-                        auto* set = customPool->AllocateDescriptorSet(*generation.PipelineLayout, static_cast<uint32_t>(setIndex));
+                    for (size_t setIndex = 0; setIndex < customLayoutDesc.DescriptorSets.size(); ++setIndex) {
+                        auto* set = customPool->AllocateDescriptorSet(*customLayout, static_cast<uint32_t>(setIndex));
                         if (!set) return false;
                         resource.Sets.push_back(set);
-                        const auto& description = generation.LayoutDescription.DescriptorSets[setIndex];
+                        const auto& description = customLayoutDesc.DescriptorSets[setIndex];
                         for (size_t rangeIndex = 0; rangeIndex < description.Ranges.size(); ++rangeIndex) {
                             const auto& range = description.Ranges[rangeIndex];
                             nri::Descriptor* descriptor = nullptr;
@@ -866,6 +1052,10 @@ namespace Axle::Passes {
                                 if (!descriptor && supportsFog && address == ShaderAddress{0, 7}) {
                                     descriptor = !transparent ? ctx.DisabledFogCBV
                                         : (item.SurfaceType == SurfaceType::Additive ? ctx.AdditiveFogCBV : ctx.TransparentFogCBV);
+                                }
+                            } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER) {
+                                if (item.IsSkinned && address == ShaderAddress{6, 0}) {
+                                    descriptor = ctx.SkinningPaletteSRV;
                                 }
                             } else if (range.descriptorType == nri::DescriptorType::TEXTURE) {
                                 for (size_t i = 0; i < item.TextureRequests.size(); ++i) {
@@ -920,7 +1110,10 @@ namespace Axle::Passes {
                                 }
                             }
                             if (!descriptor || range.descriptorNum != 1) return false;
-                            if (!customPool->UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor)) return false;
+                            const bool updated = (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER)
+                                ? customPool->UpdateStructuredBuffer(set, static_cast<uint32_t>(rangeIndex), 0, descriptor)
+                                : customPool->UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0, descriptor);
+                            if (!updated) return false;
                         }
                     }
                     item.PreparedPipeline = pipeline;
@@ -959,17 +1152,17 @@ namespace Axle::Passes {
 
             const bool sssMRT = ctx.UseSSS && item.SurfaceType < SurfaceType::Transparent;
             nri::Pipeline* needed =
-                (!ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA16_SFLOAT &&
+                (!item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA16_SFLOAT &&
                  item.SurfaceType == Axle::SurfaceType::Opaque && item.CullMode == Axle::CullMode::None && item.DepthWrite &&
                  ctx.SampleCount == 1 && ctx.DefaultPipelineHDR)
                     ? ctx.DefaultPipelineHDR
-                    : (!ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA8_UNORM &&
+                    : (!item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA8_UNORM &&
                        item.SurfaceType == Axle::SurfaceType::Opaque && item.CullMode == Axle::CullMode::None && item.DepthWrite &&
                        ctx.SampleCount == 1 && ctx.DefaultPipelineSDR)
                         ? ctx.DefaultPipelineSDR
                         : ctx.CreateBuiltinPipeline(ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
                               item.SurfaceType, item.CullMode, item.DepthWrite,
-                              reflectionMRT && item.SurfaceType < SurfaceType::Transparent, ctx.ReverseWinding, sssMRT);
+                              reflectionMRT && item.SurfaceType < SurfaceType::Transparent, ctx.ReverseWinding, sssMRT, item.IsSkinned);
 
             if (!needed) {
                 if (outError) *outError = "built-in pipeline creation failed";
@@ -1071,9 +1264,20 @@ namespace Axle::Passes {
         auto& ddgiCaptureDraws = ActiveDDGICaptureDraws();
         auto appendDraws = [&](std::span<DrawItem> source, bool allowPreparedMaterial) -> bool {
             for (auto& item : source) {
-                if (!item.Mesh || !item.Mesh->IsValid()) continue;
+                if (item.IsSkinned) {
+                    if (!item.SkinnedMesh || !item.SkinnedMesh->IsValid()) continue;
+                } else if (!item.Mesh || !item.Mesh->IsValid()) {
+                    continue;
+                }
                 DDGICaptureDraw draw{};
-                draw.Mesh = item.Mesh.get();
+                draw.IsSkinned = item.IsSkinned;
+                if (item.IsSkinned) {
+                    draw.SkinnedMesh = item.SkinnedMesh.get();
+                    draw.SubmeshIndex = item.SubmeshIndex;
+                    draw.SkinDrawCBOffset = item.SkinDrawCBOffset;
+                } else {
+                    draw.Mesh = item.Mesh.get();
+                }
                 std::memcpy(draw.PushConstants.data(), &item.PushConsts, sizeof(RHIObjectPushConstants));
                 if (allowPreparedMaterial && !item.UseCustomShader && item.DrawResourceIndex < materialDraws.size()) {
                     const auto& res = *materialDraws[item.DrawResourceIndex];
@@ -1113,15 +1317,23 @@ namespace Axle::Passes {
                                               uint64_t& ioStreamedTransformBytes) const {
         if (item.UseCustomShader) {
             const auto& generation = *item.CustomGeneration;
+            const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
             const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
-            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
             const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
             for (size_t i = 0; i < resource.Sets.size(); ++i) {
                 if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
             }
             commands.SetPipeline(item.PreparedPipeline);
-            item.Mesh->Bind(commands);
-            item.Mesh->Draw(commands);
+            if (item.IsSkinned) {
+                item.SkinnedMesh->Bind(commands);
+                item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                ioDrawCallCount += 1u;
+            } else {
+                item.Mesh->Bind(commands);
+                item.Mesh->Draw(commands);
+                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+            }
 
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *state.ForwardPipelineLayout);
             state.ForwardDescriptorPool->Bind(commands.GetNative());
@@ -1133,7 +1345,7 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(6, state.ActiveForwardFogCBV);
             commands.SetRootDescriptor(7, state.ActiveForwardDDGICBV);
             if (state.DefaultInstanceCBV) {
-                commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
+                commands.SetRootDescriptor(8, state.DefaultInstanceCBV, 0);
             }
         } else {
             const auto& resource = *ActiveMaterialDraws()[item.DrawResourceIndex];
@@ -1144,16 +1356,26 @@ namespace Axle::Passes {
                 !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
                 return false;
             }
-            if (state.DefaultInstanceCBV) {
-                commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
+            if (item.IsSkinned) {
+                if (!state.SkinningPaletteSet || !state.SkinDrawConstantsCBV) return false;
+                if (!recorder.BindDescriptor(3, state.SkinningPaletteSet, nri::BindPoint::GRAPHICS)) return false;
+                commands.SetRootDescriptor(8, state.SkinDrawConstantsCBV, item.SkinDrawCBOffset);
+            } else if (state.DefaultInstanceCBV) {
+                commands.SetRootDescriptor(8, state.DefaultInstanceCBV, 0);
             }
             commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
             ioStreamedTransformBytes += sizeof(item.PushConsts);
-            item.Mesh->Bind(commands);
-            item.Mesh->Draw(commands);
+            if (item.IsSkinned) {
+                item.SkinnedMesh->Bind(commands);
+                item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                ioDrawCallCount += 1u;
+            } else {
+                item.Mesh->Bind(commands);
+                item.Mesh->Draw(commands);
+                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+            }
         }
         if (!commands.IsRecording()) return false;
-        ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
         ++ioRenderedEntityCount;
         return true;
     }
@@ -1180,6 +1402,11 @@ namespace Axle::Passes {
                 }
                 tracker.OcclusionAndFogBound = true;
             }
+            if (item.IsSkinned && !tracker.SkinningSetBound) {
+                if (!state.SkinningPaletteSet || !state.SkinDrawConstantsCBV) return false;
+                if (!recorder.BindDescriptor(3, state.SkinningPaletteSet, nri::BindPoint::GRAPHICS)) return false;
+                tracker.SkinningSetBound = true;
+            }
             const auto& resource = *ActiveMaterialDraws()[item.DrawResourceIndex];
             if (tracker.Pipeline != item.PreparedPipeline) {
                 commands.SetPipeline(item.PreparedPipeline);
@@ -1193,46 +1420,73 @@ namespace Axle::Passes {
                 if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS)) return false;
                 tracker.MaterialSet = resource.Set;
             }
-            nri::Descriptor* desiredInstanceCBV = instanceCB ? instanceCB->GetCBV() : state.DefaultInstanceCBV;
-            if (tracker.InstanceCBV != desiredInstanceCBV && desiredInstanceCBV) {
-                commands.SetRootDescriptor(8, desiredInstanceCBV);
+            nri::Descriptor* desiredInstanceCBV = item.IsSkinned
+                ? state.SkinDrawConstantsCBV
+                : (instanceCB ? instanceCB->GetCBV() : state.DefaultInstanceCBV);
+            const uint32_t desiredOffset = item.IsSkinned ? item.SkinDrawCBOffset : 0u;
+            if ((tracker.InstanceCBV != desiredInstanceCBV || tracker.InstanceCBOffset != desiredOffset) && desiredInstanceCBV) {
+                commands.SetRootDescriptor(8, desiredInstanceCBV, desiredOffset);
                 tracker.InstanceCBV = desiredInstanceCBV;
+                tracker.InstanceCBOffset = desiredOffset;
             }
             commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
             ioStreamedTransformBytes += instanceCB
                 ? (sizeof(item.PushConsts) + sizeof(RHIBatchInstanceConstants))
                 : sizeof(item.PushConsts);
-            if (tracker.Mesh != item.Mesh.get()) {
-                item.Mesh->Bind(commands);
-                tracker.Mesh = item.Mesh.get();
+            if (item.IsSkinned) {
+                if (tracker.SkinnedMesh != item.SkinnedMesh.get()) {
+                    item.SkinnedMesh->Bind(commands);
+                    tracker.SkinnedMesh = item.SkinnedMesh.get();
+                    tracker.Mesh = nullptr;
+                }
+                item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                if (!commands.IsRecording()) return false;
+                ioDrawCallCount += 1u;
+                ioRenderedEntityCount += 1u;
+            } else {
+                if (tracker.Mesh != item.Mesh.get()) {
+                    item.Mesh->Bind(commands);
+                    tracker.Mesh = item.Mesh.get();
+                    tracker.SkinnedMesh = nullptr;
+                }
+                item.Mesh->Draw(commands, instanceCount);
+                if (!commands.IsRecording()) return false;
+                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                ioRenderedEntityCount += instanceCount;
             }
-            item.Mesh->Draw(commands, instanceCount);
-            if (!commands.IsRecording()) return false;
-            ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
-            ioRenderedEntityCount += instanceCount;
             return true;
         };
 
         auto drawCustomItem = [&](const DrawItem& item) -> bool {
             const auto& generation = *item.CustomGeneration;
+            const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
             const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
-            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
             const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
             for (size_t i = 0; i < resource.Sets.size(); ++i) {
                 if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
             }
             commands.SetPipeline(item.PreparedPipeline);
-            item.Mesh->Bind(commands);
-            item.Mesh->Draw(commands);
+            if (item.IsSkinned) {
+                item.SkinnedMesh->Bind(commands);
+                item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                ioDrawCallCount += 1u;
+            } else {
+                item.Mesh->Bind(commands);
+                item.Mesh->Draw(commands);
+                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+            }
             if (!commands.IsRecording()) return false;
-            ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             ++ioRenderedEntityCount;
-            tracker.Layout = generation.PipelineLayout.get();
+            tracker.Layout = customLayout.get();
             tracker.Pipeline = nullptr;
             tracker.MaterialCBV = nullptr;
             tracker.MaterialSet = nullptr;
             tracker.InstanceCBV = nullptr;
+            tracker.InstanceCBOffset = 0;
+            tracker.SkinningSetBound = false;
             tracker.Mesh = nullptr;
+            tracker.SkinnedMesh = nullptr;
             tracker.OcclusionAndFogBound = false;
             return true;
         };
@@ -1275,24 +1529,34 @@ namespace Axle::Passes {
         for (const auto& item : list.TransparentQueue) {
             if (item.UseCustomShader) {
                 const auto& generation = *item.CustomGeneration;
+                const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
                 const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
-                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *generation.PipelineLayout);
+                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
                 const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
                 for (size_t i = 0; i < resource.Sets.size(); ++i) {
                     if (!recorder.BindDescriptor(static_cast<uint32_t>(i), resource.Sets[i], nri::BindPoint::GRAPHICS)) return false;
                 }
                 commands.SetPipeline(item.PreparedPipeline);
-                item.Mesh->Bind(commands);
-                item.Mesh->Draw(commands);
+                if (item.IsSkinned) {
+                    item.SkinnedMesh->Bind(commands);
+                    item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                    ioDrawCallCount += 1u;
+                } else {
+                    item.Mesh->Bind(commands);
+                    item.Mesh->Draw(commands);
+                    ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                }
                 if (!commands.IsRecording()) return false;
-                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
                 ++ioRenderedEntityCount;
-                tracker.Layout = generation.PipelineLayout.get();
+                tracker.Layout = customLayout.get();
                 tracker.Pipeline = nullptr;
                 tracker.MaterialCBV = nullptr;
                 tracker.MaterialSet = nullptr;
                 tracker.InstanceCBV = nullptr;
+                tracker.InstanceCBOffset = 0;
+                tracker.SkinningSetBound = false;
                 tracker.Mesh = nullptr;
+                tracker.SkinnedMesh = nullptr;
                 tracker.OcclusionAndFogBound = false;
                 continue;
             }
@@ -1305,6 +1569,11 @@ namespace Axle::Passes {
                     return false;
                 }
                 tracker.OcclusionAndFogBound = true;
+            }
+            if (item.IsSkinned && !tracker.SkinningSetBound) {
+                if (!state.SkinningPaletteSet || !state.SkinDrawConstantsCBV) return false;
+                if (!recorder.BindDescriptor(3, state.SkinningPaletteSet, nri::BindPoint::GRAPHICS)) return false;
+                tracker.SkinningSetBound = true;
             }
             const auto& resource = *ActiveMaterialDraws()[item.DrawResourceIndex];
             if (tracker.Pipeline != item.PreparedPipeline) {
@@ -1319,19 +1588,34 @@ namespace Axle::Passes {
                 if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS)) return false;
                 tracker.MaterialSet = resource.Set;
             }
-            if (tracker.InstanceCBV != state.DefaultInstanceCBV && state.DefaultInstanceCBV) {
-                commands.SetRootDescriptor(8, state.DefaultInstanceCBV);
-                tracker.InstanceCBV = state.DefaultInstanceCBV;
+            nri::Descriptor* desiredInstanceCBV = item.IsSkinned ? state.SkinDrawConstantsCBV : state.DefaultInstanceCBV;
+            const uint32_t desiredOffset = item.IsSkinned ? item.SkinDrawCBOffset : 0u;
+            if ((tracker.InstanceCBV != desiredInstanceCBV || tracker.InstanceCBOffset != desiredOffset) && desiredInstanceCBV) {
+                commands.SetRootDescriptor(8, desiredInstanceCBV, desiredOffset);
+                tracker.InstanceCBV = desiredInstanceCBV;
+                tracker.InstanceCBOffset = desiredOffset;
             }
             commands.SetRootConstants(0, &item.PushConsts, sizeof(item.PushConsts));
             ioStreamedTransformBytes += sizeof(item.PushConsts);
-            if (tracker.Mesh != item.Mesh.get()) {
-                item.Mesh->Bind(commands);
-                tracker.Mesh = item.Mesh.get();
+            if (item.IsSkinned) {
+                if (tracker.SkinnedMesh != item.SkinnedMesh.get()) {
+                    item.SkinnedMesh->Bind(commands);
+                    tracker.SkinnedMesh = item.SkinnedMesh.get();
+                    tracker.Mesh = nullptr;
+                }
+                item.SkinnedMesh->DrawSubmesh(commands, item.SubmeshIndex, 1u);
+                if (!commands.IsRecording()) return false;
+                ioDrawCallCount += 1u;
+            } else {
+                if (tracker.Mesh != item.Mesh.get()) {
+                    item.Mesh->Bind(commands);
+                    tracker.Mesh = item.Mesh.get();
+                    tracker.SkinnedMesh = nullptr;
+                }
+                item.Mesh->Draw(commands);
+                if (!commands.IsRecording()) return false;
+                ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
-            item.Mesh->Draw(commands);
-            if (!commands.IsRecording()) return false;
-            ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             ++ioRenderedEntityCount;
         }
         return true;

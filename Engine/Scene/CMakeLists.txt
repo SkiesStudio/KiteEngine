@@ -43,6 +43,7 @@ set(cascade_depth_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/CascadedS
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cascade_depth_source}")
 file(READ "${cascade_depth_source}" AXLE_CASCADE_DEPTH)
 string(REPLACE "#include \"SkinningCommon.hlsli\"" "${AXLE_NATIVE_SKINNING_COMMON}" AXLE_CASCADE_DEPTH "${AXLE_CASCADE_DEPTH}")
+string(REPLACE "\n" "\n)AXLEDEPTH\"\nR\"AXLEDEPTH(" AXLE_CASCADE_DEPTH "${AXLE_CASCADE_DEPTH}")
 configure_file(src/CascadeDepthSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/CascadeDepthSource.hpp" @ONLY)
 
 add_library(AxleScene STATIC

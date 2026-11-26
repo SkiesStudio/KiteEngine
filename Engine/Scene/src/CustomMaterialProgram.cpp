@@ -14,16 +14,19 @@ namespace Axle {
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t sampleCount,
         SurfaceType surfaceType, CullMode cullMode, bool depthWrite, bool normalPass, bool reflectionTerms,
-        bool reverseWinding, bool sssTerms) {
+        bool reverseWinding, bool sssTerms, bool skinned) {
         using namespace RHI;
-        if (!generation.PipelineLayout || !generation.PipelineLayout->IsValid()) return nullptr;
+        const auto& layout = skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
+        const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
+        if (skinned && !generation.HasSkinnedPass) return nullptr;
+        if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) return nullptr;
         if (normalPass && (!generation.HasNormalPass || !generation.NormalPSBytecode.IsValid())) return nullptr;
         if (sssTerms && (!generation.HasSSSTerms || (reflectionTerms ? !generation.ReflectionSSSPSBytecode.IsValid() : !generation.SSSPSBytecode.IsValid()))) {
             return nullptr;
         }
         RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = generation.PipelineLayout.get();
-        gfxDesc.Shaders = { generation.VSBytecode, normalPass ? generation.NormalPSBytecode :
+        gfxDesc.Layout = layout.get();
+        gfxDesc.Shaders = { vsBytecode, normalPass ? generation.NormalPSBytecode :
             (sssTerms && reflectionTerms) ? generation.ReflectionSSSPSBytecode :
             sssTerms ? generation.SSSPSBytecode :
             reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode };
@@ -67,25 +70,29 @@ namespace Axle {
         }
         gfxDesc.SampleCount = sampleCount;
 
-        RHIVertexInputDesc inputDesc;
-        uint32_t stride = generation.BindingPlan.VertexInput.Stride > 0 ? generation.BindingPlan.VertexInput.Stride : static_cast<uint32_t>(sizeof(RHIVertex3D));
-        inputDesc.Streams.push_back({ 0, static_cast<uint16_t>(stride), nri::VertexStreamStepRate::PER_VERTEX });
-
-        if (!generation.BindingPlan.VertexInput.Attributes.empty()) {
-            for (const auto& attr : generation.BindingPlan.VertexInput.Attributes) {
-                inputDesc.Attributes.push_back({
-                    attr.SemanticName,
-                    attr.SemanticIndex,
-                    attr.BackendLocation,
-                    attr.Offset,
-                    attr.Format,
-                    static_cast<uint16_t>(attr.InputSlot)
-                });
-            }
+        if (skinned) {
+            gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
         } else {
-            inputDesc = VertexLayoutContract::GetCanonicalVertexInputDesc();
+            RHIVertexInputDesc inputDesc;
+            uint32_t stride = generation.BindingPlan.VertexInput.Stride > 0 ? generation.BindingPlan.VertexInput.Stride : static_cast<uint32_t>(sizeof(RHIVertex3D));
+            inputDesc.Streams.push_back({ 0, static_cast<uint16_t>(stride), nri::VertexStreamStepRate::PER_VERTEX });
+
+            if (!generation.BindingPlan.VertexInput.Attributes.empty()) {
+                for (const auto& attr : generation.BindingPlan.VertexInput.Attributes) {
+                    inputDesc.Attributes.push_back({
+                        attr.SemanticName,
+                        attr.SemanticIndex,
+                        attr.BackendLocation,
+                        attr.Offset,
+                        attr.Format,
+                        static_cast<uint16_t>(attr.InputSlot)
+                    });
+                }
+            } else {
+                inputDesc = VertexLayoutContract::GetCanonicalVertexInputDesc();
+            }
+            gfxDesc.VertexInput = inputDesc;
         }
-        gfxDesc.VertexInput = inputDesc;
 
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }

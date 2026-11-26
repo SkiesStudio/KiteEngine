@@ -216,8 +216,13 @@ namespace Axle::Passes {
             }
             slot.ForwardFogSets.push_back(set);
         }
+        slot.SkinningPaletteDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 3);
+        if (!slot.SkinningPaletteDescriptorSet) {
+            return false;
+        }
         slot.BoundLocalAtlas = {};
         slot.BoundCascadeAtlas = {};
+        slot.BoundSkinningPaletteSRV = {};
         slot.BoundIBL = {};
         slot.LastUsedToken = {};
         return true;
@@ -311,6 +316,28 @@ namespace Axle::Passes {
         }
     }
 
+    bool ForwardOpaquePass::UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV) {
+        if (!m_Initialized || !m_Device || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.SkinningPaletteDescriptorSet || !paletteSRV) {
+            return false;
+        }
+        const auto handle = m_Device->GetResources().AcquireNative(paletteSRV).GetHandle();
+        if (!handle) {
+            return false;
+        }
+        if (slot.BoundSkinningPaletteSRV == handle) {
+            return true;
+        }
+        if (!slot.DescriptorPool.UpdateStructuredBuffer(slot.SkinningPaletteDescriptorSet, 0, 0, paletteSRV)) {
+            return false;
+        }
+        slot.BoundSkinningPaletteSRV = handle;
+        return true;
+    }
+
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
         m_Frame.reset();
@@ -319,9 +346,11 @@ namespace Axle::Passes {
         m_DisabledFogConstantBuffer.Shutdown();
 
         m_DDGICapturePipeline = nullptr;
+        m_DDGICapturePipelineSkinned = nullptr;
         m_Pipeline = nullptr;
         m_PipelineHDR = nullptr;
         m_VertexShader = {};
+        m_VertexShaderSkinned = {};
         m_PixelShader = {};
         m_ReflectionPixelShader = {};
         m_SSSPixelShader = {};
@@ -333,10 +362,12 @@ namespace Axle::Passes {
             slot.ForwardFogSets.clear();
             slot.ForwardFogFallbackDescriptorSet = nullptr;
             slot.DDGICaptureOcclusionSet = nullptr;
+            slot.SkinningPaletteDescriptorSet = nullptr;
             slot.DefaultDescriptorSet = nullptr;
             slot.ForwardOcclusionDescriptorSet = nullptr;
             slot.BoundLocalAtlas = {};
             slot.BoundCascadeAtlas = {};
+            slot.BoundSkinningPaletteSRV = {};
             slot.BoundIBL = {};
             slot.LastUsedToken = {};
             slot.LightBuffer.Shutdown();
@@ -369,12 +400,14 @@ namespace Axle::Passes {
             }
         }
         if (shaderSource.empty() || shaderSource.find("cbuffer CascadeReceiver") == std::string::npos ||
-            shaderSource.find("AXLE_FORWARD_LOCAL_SHADOWS") == std::string::npos) {
+            shaderSource.find("AXLE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||
+            shaderSource.find("VSMainSkinned") == std::string::npos) {
             shaderSource = kNativeForwardSource;
             shaderPath = std::filesystem::path("ForwardPBR.hlsl");
         }
 
         return CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex, m_VertexShader, "ForwardOpaquePass VS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainSkinned", RHIShaderStage::Vertex, m_VertexShaderSkinned, "ForwardOpaquePass Skinned VS", { { "AXLE_SKINNED_VERTEX", "1" } }) &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment, m_PixelShader, "ForwardOpaquePass PS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShader, "ForwardOpaquePass ReflectionPS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShader, "ForwardOpaquePass SSSPS") &&
@@ -467,7 +500,14 @@ namespace Axle::Passes {
         forwardFogRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
         forwardFogRanges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
-        nri::DescriptorSetDesc descriptorSets[3]{};
+        nri::DescriptorRangeDesc skinningPaletteRange{};
+        skinningPaletteRange.baseRegisterIndex = 0;
+        skinningPaletteRange.descriptorNum = 1;
+        skinningPaletteRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+        skinningPaletteRange.shaderStages = nri::StageBits::VERTEX_SHADER;
+        skinningPaletteRange.flags = nri::DescriptorRangeBits::NONE;
+
+        nri::DescriptorSetDesc descriptorSets[4]{};
         descriptorSets[0].registerSpace = 1;
         descriptorSets[0].ranges = ranges;
         descriptorSets[0].rangeNum = 1;
@@ -477,6 +517,9 @@ namespace Axle::Passes {
         descriptorSets[2].registerSpace = 5;
         descriptorSets[2].ranges = forwardFogRanges;
         descriptorSets[2].rangeNum = 2;
+        descriptorSets[3].registerSpace = 6;
+        descriptorSets[3].ranges = &skinningPaletteRange;
+        descriptorSets[3].rangeNum = 1;
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0;
@@ -487,7 +530,7 @@ namespace Axle::Passes {
         layoutDesc.rootSamplers = samplers;
         layoutDesc.rootSamplerNum = 4;
         layoutDesc.descriptorSets = descriptorSets;
-        layoutDesc.descriptorSetNum = 3;
+        layoutDesc.descriptorSetNum = 4;
         layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         return m_PipelineLayout.Init(layoutDesc);
     }
@@ -501,14 +544,19 @@ namespace Axle::Passes {
         bool depthWrite,
         bool reflectionTerms,
         bool reverseWinding,
-        bool sssTerms) {
-        if (!m_PipelineLayout.IsValid() || !m_VertexShader.IsValid()) return nullptr;
+        bool sssTerms,
+        bool skinned) {
+        if (!m_PipelineLayout.IsValid() ||
+            (!skinned && !m_VertexShader.IsValid()) ||
+            (skinned && !m_VertexShaderSkinned.IsValid())) {
+            return nullptr;
+        }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = &m_PipelineLayout;
         const auto& pixelShader = (sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShader :
                                   sssTerms ? m_SSSPixelShader :
                                   reflectionTerms ? m_ReflectionPixelShader : m_PixelShader;
-        gfxDesc.Shaders = { m_VertexShader, pixelShader };
+        gfxDesc.Shaders = { skinned ? m_VertexShaderSkinned : m_VertexShader, pixelShader };
         gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
         if (cullMode == CullMode::Back) gfxDesc.Rasterizer.CullMode = nri::CullMode::BACK;
         else if (cullMode == CullMode::Front) gfxDesc.Rasterizer.CullMode = nri::CullMode::FRONT;
@@ -539,16 +587,20 @@ namespace Axle::Passes {
             }
         }
         gfxDesc.SampleCount = sampleCount;
-        gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalVertexInputDesc();
+        gfxDesc.VertexInput = skinned
+            ? VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc()
+            : VertexLayoutContract::GetCanonicalVertexInputDesc();
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
-    nri::Pipeline* ForwardOpaquePass::GetOrCreateDDGICapturePipeline() {
-        if (m_DDGICapturePipeline) return m_DDGICapturePipeline;
-        if (!m_VertexShader.IsValid() || !m_DDGICapturePixelShader.IsValid()) return nullptr;
+    nri::Pipeline* ForwardOpaquePass::GetOrCreateDDGICapturePipeline(bool skinned) {
+        auto& cached = skinned ? m_DDGICapturePipelineSkinned : m_DDGICapturePipeline;
+        if (cached) return cached;
+        const auto& vs = skinned ? m_VertexShaderSkinned : m_VertexShader;
+        if (!vs.IsValid() || !m_DDGICapturePixelShader.IsValid()) return nullptr;
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = &m_PipelineLayout;
-        gfxDesc.Shaders = { m_VertexShader, m_DDGICapturePixelShader };
+        gfxDesc.Shaders = { vs, m_DDGICapturePixelShader };
         gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
         gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
         gfxDesc.Rasterizer.FrontCounterClockwise = DepthClipContract::FrontCounterClockwise;
@@ -559,9 +611,11 @@ namespace Axle::Passes {
         gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
         gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT };
         gfxDesc.SampleCount = 1;
-        gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalVertexInputDesc();
-        m_DDGICapturePipeline = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
-        return m_DDGICapturePipeline;
+        gfxDesc.VertexInput = skinned
+            ? VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc()
+            : VertexLayoutContract::GetCanonicalVertexInputDesc();
+        cached = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        return cached;
     }
 
     bool ForwardOpaquePass::CreateGraphicsPipeline() {
@@ -593,9 +647,17 @@ namespace Axle::Passes {
         auto& fs = *m_Binding->FrameState;
         fs.ReflectionPub = m_Owner->m_Environment->PrepareReflectionProbe(
             *m_Binding->Reflection, *context.World, m_Binding->CaptureSource);
+        ShadowSkinningInputs shadowSkinning{};
+        const ShadowSkinningInputs* shadowSkinningPtr = nullptr;
+        if (fs.Skinning.HasActiveSkins && fs.Skinning.PaletteSRV && fs.Skinning.DrawConstantsCBV) {
+            shadowSkinning.PaletteSRV = fs.Skinning.PaletteSRV;
+            shadowSkinning.DrawConstantsCBV = fs.Skinning.DrawConstantsCBV;
+            shadowSkinning.SkinAllocations = fs.Skinning.SkinAllocations;
+            shadowSkinningPtr = &shadowSkinning;
+        }
         std::string shadowDiag;
         if (!m_Owner->m_ShadowPass->PrepareShadowMaps(
-                *context.World, *context.Camera, *context.Settings, *m_Binding->MaterialTextures, &shadowDiag)) {
+                *context.World, *context.Camera, *context.Settings, *m_Binding->MaterialTextures, &shadowDiag, shadowSkinningPtr)) {
             return RenderPassResult::Failed(shadowDiag);
         }
         return {};
@@ -1063,7 +1125,9 @@ namespace Axle::Passes {
             fs.ActiveForwardDDGICBV,
             m_DefaultInstanceBuffer.GetCBV(),
             activeSlot.ForwardOcclusionDescriptorSet,
-            activeSlot.ForwardFogFallbackDescriptorSet};
+            activeSlot.ForwardFogFallbackDescriptorSet,
+            fs.Skinning.ForwardSkinningSet,
+            fs.Skinning.DrawConstantsCBV};
 
         uint32_t localDraws = 0, localEntities = 0;
         uint64_t localBytes = 0;

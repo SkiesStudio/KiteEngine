@@ -9,6 +9,7 @@
 #include <Axle/ReflectionService.hpp>
 #include <Axle/RenderParticleData.hpp>
 #include <Axle/ScenePassConstants.hpp>
+#include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <memory>
@@ -57,6 +58,7 @@ namespace Axle::Passes {
         RHI::RHISceneConstants SceneConstants{};
         ReflectionPublication ReflectionPub{};
         DDGIPlan DDGIPlanData{};
+        SkinningFrameData Skinning{};
         std::vector<PreparedParticleEntry> PreparedParticles;
 
         const RenderWorld* World = nullptr;

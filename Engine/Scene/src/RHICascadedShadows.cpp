@@ -15,11 +15,11 @@ bool RHICascadedShadows::Init() {
 }
 void RHICascadedShadows::Shutdown(){m_Depth.Shutdown();m_ReceiverRing.Shutdown();m_Constants={};m_Supported=false;m_Diagnostic.clear();}
 nri::Descriptor* RHICascadedShadows::GetSRV() const{return m_Depth.GetSRV();}
-bool RHICascadedShadows::Prepare(const RenderWorld& world,const PerspectiveCamera& camera,const SceneRenderSettings& settings,MaterialTextureCache& textures) {
+bool RHICascadedShadows::Prepare(const RenderWorld& world,const PerspectiveCamera& camera,const SceneRenderSettings& settings,MaterialTextureCache& textures,const ShadowSkinningInputs* skinning) {
     m_Constants={};m_Diagnostic.clear();std::vector<ShadowDepthView> views;
     auto* receiver = m_ReceiverRing.AcquireIdle();
     if (!receiver) return false;
-    auto disabled=[&]{return m_Depth.Prepare(world,textures,views,0)&&receiver->UpdateData(&m_Constants,sizeof(m_Constants));};
+    auto disabled=[&]{return m_Depth.Prepare(world,textures,views,0,false,false,skinning)&&receiver->UpdateData(&m_Constants,sizeof(m_Constants));};
     if(!settings.EnableShadows||!world.DirectionalLight||!world.DirectionalLight->CastsShadows)return disabled();
     if(!m_Supported){m_Diagnostic="CSM_UNSUPPORTED_FORMAT: D32 depth sampling/attachment is unavailable; shadows disabled.";return disabled();}
     if(camera.GetNearClip()<=0){m_Diagnostic="CSM_CAMERA_RANGE: non-positive camera near clip has no positive-depth cascade policy; shadows disabled.";return disabled();}
@@ -36,7 +36,7 @@ bool RHICascadedShadows::Prepare(const RenderWorld& world,const PerspectiveCamer
     m_Constants.Bias={config.DepthBias,config.SlopeBias,config.NormalBias,std::min(light.ShadowFilterRadius,2.f)};
     for(uint32_t c=0;c<config.CascadeCount;++c){const auto& cascade=m_CPU.GetCascade(c);m_Constants.Matrices[c]=cascade.LightViewProjection;m_Constants.Splits[c]=cascade.FarDistance;views.push_back({cascade.LightViewProjection,(c%2)*config.Resolution,(c/2)*config.Resolution,config.Resolution});}
     if(!receiver->UpdateData(&m_Constants,sizeof(m_Constants)))return false;
-    const bool success=m_Depth.Prepare(world,textures,views,size);m_Diagnostic=m_Depth.GetDiagnostic();
+    const bool success=m_Depth.Prepare(world,textures,views,size,false,false,skinning);m_Diagnostic=m_Depth.GetDiagnostic();
     if(m_Diagnostic.starts_with("SHADOW_"))m_Diagnostic.replace(0,7,"CSM_");
     return success;
 }

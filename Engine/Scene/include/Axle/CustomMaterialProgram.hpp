@@ -45,6 +45,7 @@ namespace Axle {
         std::string DependencyFingerprint;
         MaterialBindingPlan BindingPlan;
         RHI::RHIShaderBytecode VSBytecode;
+        RHI::RHIShaderBytecode SkinnedVSBytecode;
         RHI::RHIShaderBytecode PSBytecode;
         RHI::RHIShaderBytecode NormalPSBytecode;
         RHI::RHIShaderBytecode ReflectionPSBytecode;
@@ -53,12 +54,15 @@ namespace Axle {
         bool HasNormalPass = false;
         bool HasReflectionTerms = false;
         bool HasSSSTerms = false;
+        bool HasSkinnedPass = false;
         RHI::RHIShaderReflection Reflection;
         // Own range storage referenced by the native layout's descriptor descriptions.
         RHI::RHIAutoPipelineLayout LayoutDescription;
+        RHI::RHIAutoPipelineLayout SkinnedLayoutDescription;
 
         // Shared ownership of pipeline layout if backend device is active
         std::shared_ptr<RHI::RHIPipelineLayout> PipelineLayout;
+        std::shared_ptr<RHI::RHIPipelineLayout> SkinnedPipelineLayout;
 
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
@@ -91,7 +95,7 @@ namespace Axle {
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t samples,
         SurfaceType surface, CullMode cull, bool depthWrite, bool normalPass = false, bool reflectionTerms = false,
-        bool reverseWinding = false, bool sssTerms = false);
+        bool reverseWinding = false, bool sssTerms = false, bool skinned = false);
 
     enum class ProgramSelectionKind : uint8_t {
         BuiltIn = 0,

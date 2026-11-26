@@ -93,7 +93,8 @@ namespace Axle::Passes {
                                         std::string_view entryPoint,
                                         RHI::RHIShaderStage stage,
                                         RHI::RHIShaderBytecode& outBytecode,
-                                        std::string_view diagnosticLabel) {
+                                        std::string_view diagnosticLabel,
+                                        std::vector<RHI::RHIShaderMacro> macros = {}) {
         RHI::RHIShaderCompileDesc desc;
         desc.Source = source;
         desc.SourcePath = PathToUtf8(sourcePath);
@@ -101,6 +102,7 @@ namespace Axle::Passes {
         desc.Stage = stage;
         desc.HLSLVersion = "2021";
         desc.ShaderModel = "6_0";
+        desc.Macros = std::move(macros);
         desc.Format = (device.GetCapabilities().ActiveBackend == RHI::RHIType::Vulkan)
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;

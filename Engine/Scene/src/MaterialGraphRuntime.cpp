@@ -78,7 +78,25 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         if(!native->PipelineLayout->Init(native->LayoutDescription))return Fail(error,"MG_RELOAD_LAYOUT","Native graph layout creation failed",{},"Layout");
     }
     candidate.Native=native;
+    if(candidate.Program.SkinnedVertex.IsValid()) {
+        native->SkinnedVSBytecode=candidate.Program.SkinnedVertex;
+        native->HasSkinnedPass=true;
+        uint32_t skinnedRootSpace=0;for(const auto& r:candidate.Program.SkinnedReflection.Resources)skinnedRootSpace=std::max(skinnedRootSpace,r.Space+1);
+        native->SkinnedLayoutDescription=candidate.Program.SkinnedReflection.BuildPipelineLayoutDesc(skinnedRootSpace);
+        if(!native->SkinnedLayoutDescription.RootConstants.empty())return Fail(error,"MG_RELOAD_LAYOUT","Skinned graph cbuffers must use descriptors",{},"Layout");
+        if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch && previousReady->Program.LayoutKey==candidate.Program.LayoutKey &&
+           previousReady->Native && previousReady->Native->SkinnedPipelineLayout && previousReady->Native->SkinnedPipelineLayout->IsValid())
+            native->SkinnedPipelineLayout=previousReady->Native->SkinnedPipelineLayout;
+        else {
+            native->SkinnedPipelineLayout=std::make_shared<RHI::RHIPipelineLayout>();
+            if(!native->SkinnedPipelineLayout->Init(native->SkinnedLayoutDescription))return Fail(error,"MG_RELOAD_LAYOUT","Native skinned graph layout creation failed",{},"Layout");
+        }
+    }
     if(!GetPipeline(candidate))return Fail(error,"MG_RELOAD_PIPELINE","Native graph pipeline validation failed",{},"NativePipeline");
+    if(native->HasSkinnedPass && !CreateCustomMaterialPipeline(*native,candidate.Target.Color,candidate.Target.Depth,candidate.Target.Samples,
+        Surface(candidate.Program.SurfaceType),Cull(candidate.Program.CullMode),candidate.Program.DepthWrite,
+        false,false,false,false,true))
+        return Fail(error,"MG_RELOAD_PIPELINE","Native skinned graph pipeline validation failed",{},"NativePipeline");
     if(resolveCpuResources) {
         std::vector<std::string> symbols;
         for(const auto& texture:candidate.Program.BindingPlan.Textures)symbols.push_back(texture.ResourceName);
@@ -155,9 +173,9 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
         const auto code=m_Shaders.find(program.ShaderKey);
         if(code!=m_Shaders.end()) {
             ++m_Stats.ShaderCacheHits;
-            program.Vertex=code->second.Vertex;program.Fragment=code->second.Fragment;program.NormalFragment=code->second.NormalFragment;
+            program.Vertex=code->second.Vertex;program.SkinnedVertex=code->second.SkinnedVertex;program.Fragment=code->second.Fragment;program.NormalFragment=code->second.NormalFragment;
             program.ReflectionFragment=code->second.ReflectionFragment;program.SSSFragment=code->second.SSSFragment;
-            program.ReflectionSSSFragment=code->second.ReflectionSSSFragment;program.Reflection=code->second.Reflection;
+            program.ReflectionSSSFragment=code->second.ReflectionSSSFragment;program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
         } else {
             ++m_Stats.ShaderCompiles;
             if(!MaterialGraphProgram::CompilePrepared(document,program,&m_Diagnostic))return false;
@@ -173,7 +191,7 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
         if(code==m_Shaders.end() && m_ShaderCapacity) {
             while(m_Shaders.size()>=m_ShaderCapacity){m_Shaders.erase(m_ShaderOrder.front());m_ShaderOrder.pop_front();}
             m_ShaderOrder.push_back(program.ShaderKey);
-            m_Shaders.emplace(program.ShaderKey,ShaderCode{program.Vertex,program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,program.ReflectionSSSFragment,program.Reflection});
+            m_Shaders.emplace(program.ShaderKey,ShaderCode{program.Vertex,program.SkinnedVertex,program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,program.ReflectionSSSFragment,program.Reflection,program.SkinnedReflection});
         }
         if(m_Ready && m_Ready->PipelineKey==candidate->PipelineKey && m_Ready->DeviceEpoch==candidate->DeviceEpoch &&
            m_Ready->Resources.Key==candidate->Resources.Key &&

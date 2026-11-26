@@ -242,9 +242,19 @@ namespace Axle {
         }
         if (!m_DDGIPass->Init(device) ||
             !m_SubsurfaceScatteringPass->Init(device) ||
-            !m_GeometrySurfacePass->Init(device, m_ForwardOpaquePass->GetPipelineLayout(), m_ForwardOpaquePass->GetVertexShader())) {
+            !m_GeometrySurfacePass->Init(device, m_ForwardOpaquePass->GetPipelineLayout(),
+                                         m_ForwardOpaquePass->GetVertexShader(),
+                                         m_ForwardOpaquePass->GetSkinnedVertexShader())) {
             Shutdown();
             return false;
+        }
+        {
+            RHI::RHISkinningPalettePoolDesc skinPoolDesc{};
+            skinPoolDesc.DebugName = "SceneRendererSkinningPool";
+            if (!m_SkinningPalettePool.Init(skinPoolDesc)) {
+                Shutdown();
+                return false;
+            }
         }
 
         m_ParticleRenderer = std::make_unique<RHIParticleRenderer>();
@@ -331,6 +341,7 @@ namespace Axle {
         if (m_ShadowPass) m_ShadowPass->Shutdown();
         if (m_EnvironmentCoordinator) m_EnvironmentCoordinator->Shutdown();
         if (m_DrawListBuilder) m_DrawListBuilder->Shutdown();
+        m_SkinningPalettePool.Shutdown();
 
         m_MSAAColorTarget = nullptr;
         m_MSAADepthTarget = nullptr;
@@ -508,10 +519,10 @@ namespace Axle {
         nri::Format colorFormat, nri::Format depthFormat, uint8_t sampleCount,
         SurfaceType surfaceType, CullMode cullMode,
         bool depthWrite, bool reflectionTerms,
-        bool reverseWinding, bool sssTerms) {
+        bool reverseWinding, bool sssTerms, bool skinned) {
         return m_ForwardOpaquePass->GetOrCreatePipeline(
             colorFormat, depthFormat, sampleCount, surfaceType, cullMode,
-            depthWrite, reflectionTerms, reverseWinding, sssTerms);
+            depthWrite, reflectionTerms, reverseWinding, sssTerms, skinned);
     }
 
     nri::Pipeline* RHISceneRenderer::GetOrCreateSkyboxPipeline(
@@ -521,8 +532,8 @@ namespace Axle {
             colorFormat, depthFormat, sampleCount, reflectionTerms, sssTerms);
     }
 
-    nri::Pipeline* RHISceneRenderer::GetOrCreateDDGICapturePipeline() {
-        return m_ForwardOpaquePass ? m_ForwardOpaquePass->GetOrCreateDDGICapturePipeline() : nullptr;
+    nri::Pipeline* RHISceneRenderer::GetOrCreateDDGICapturePipeline(bool skinned) {
+        return m_ForwardOpaquePass ? m_ForwardOpaquePass->GetOrCreateDDGICapturePipeline(skinned) : nullptr;
     }
 
     void RHISceneRenderer::SetIBLMaps(const std::shared_ptr<RHITexture>& irradiance,
@@ -1358,6 +1369,7 @@ namespace Axle {
         m_LastDrawCallCount = 0;
         if (!m_EnvironmentCoordinator->BeginFrame() || !m_ForwardOpaquePass->BeginFrame() ||
             !m_SkyboxAndResolvePass->BeginFrame() || !m_DDGIPass->BeginFrame() ||
+            !m_SkinningPalettePool.BeginFrame() ||
             !m_DrawListBuilder->ResetCustomDescriptorPool()) {
             viewCtx.AbandonFrame();
             return;

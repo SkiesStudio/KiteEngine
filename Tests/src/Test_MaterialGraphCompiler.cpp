@@ -97,6 +97,42 @@ namespace {
             for(const auto& sampler:bindings.Samplers)CHECK(sampler.Policy==ShaderSamplerPolicy::LinearRepeat);
             uint32_t magic=0;std::memcpy(&magic,program.Fragment.Data.data(),sizeof(magic));
             CHECK(format==RHIShaderFormat::SPIRV?magic==0x07230203:magic==0x43425844);
+            CHECK(program.SkinnedVertex.IsValid()&&program.SkinnedVertex.Format==format);
+            const auto* skinCB=program.SkinnedReflection.FindConstantBuffer("SkinnedDrawConstants");
+            const auto* skinPalette=program.SkinnedReflection.FindResource("g_SkinBonePalette");
+            CHECK(skinCB&&skinCB->Space==0&&skinCB->BindPoint==10&&skinCB->Size==16&&IsMaterialSurfaceEngineBuffer(*skinCB));
+            CHECK(skinPalette&&skinPalette->Space==6&&skinPalette->BindPoint==0&&
+                  skinPalette->Type==RHIResourceType::StructuredBuffer&&IsMaterialSurfaceEngineResource(*skinPalette));
+            CHECK(!program.Reflection.FindConstantBuffer("SkinnedDrawConstants")&&
+                  !program.Reflection.FindResource("g_SkinBonePalette"));
+            {
+                auto hasSemantic=[](const RHIShaderReflection& r, std::string_view name) {
+                    return std::any_of(r.VertexInputs.begin(),r.VertexInputs.end(),[&](const auto& attr){
+                        return attr.SemanticName==name;
+                    });
+                };
+                CHECK(hasSemantic(program.SkinnedReflection,"BLENDINDICES")&&
+                      hasSemantic(program.SkinnedReflection,"BLENDWEIGHT"));
+                CHECK(!hasSemantic(program.Reflection,"BLENDINDICES")&&
+                      !hasSemantic(program.Reflection,"BLENDWEIGHT"));
+                std::string engineDiag;
+                CHECK(ValidateMaterialSurfaceEngineBuffers(program.SkinnedReflection,engineDiag));
+                auto skinnedEditable=program.SkinnedReflection;
+                StripMaterialSurfaceEngineBindings(skinnedEditable);
+                for (const auto& buffer : skinnedEditable.ConstantBuffers) CHECK(!IsMaterialSurfaceEngineBuffer(buffer));
+                for (const auto& resource : skinnedEditable.Resources) CHECK(!IsMaterialSurfaceEngineResource(resource));
+                CHECK(!skinnedEditable.FindConstantBuffer("SkinnedDrawConstants")&&
+                      !skinnedEditable.FindResource("g_SkinBonePalette"));
+                skinnedEditable.VertexInputs=editableReflection.VertexInputs;
+                const auto skinnedPlan=BuildMaterialBindingPlan(skinnedEditable,{},declared);
+                CHECK(std::holds_alternative<MaterialBindingPlan>(skinnedPlan));
+                const auto& skinnedBindings=std::get<MaterialBindingPlan>(skinnedPlan);
+                CHECK(skinnedBindings.Buffers==bindings.Buffers&&
+                      skinnedBindings.Uniforms==bindings.Uniforms&&
+                      skinnedBindings.Textures==bindings.Textures&&
+                      skinnedBindings.Samplers==bindings.Samplers&&
+                      skinnedBindings.PropertySchema==bindings.PropertySchema);
+            }
         }
         MaterialHLSLSource original;CHECK(MaterialGraphHLSL::Lower(sample,original));
         auto moved=sample;for(auto& node:moved.Nodes)node.EditorPosition={1,2};moved.Name="Renamed";

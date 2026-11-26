@@ -175,28 +175,34 @@ namespace Axle {
         const bool hasCommittedDepth = m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid();
 
         std::unordered_map<std::string, std::string> refractionGraphFingerprints;
-        const bool copyRefraction = allowCaptureTransparent && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture &&
-            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
-            std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
-                if (!mesh.NativeView || !mesh.NativeView->IsValid()) return false;
-                if (mesh.Material.UseMaterialGraph) {
-                    if (m_ActiveViewOverrides && m_ActiveViewOverrides->MaterialGraphGenerationOverride) {
-                        auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(m_ActiveViewOverrides->MaterialGraphGenerationOverride);
-                        if (directGen && directGen->DeviceEpoch == m_Device->GetEpoch() &&
-                            directGen->Program.SurfaceType == "Transparent" &&
-                            directGen->Program.Graph.UsesRefraction) {
-                            return true;
-                        }
-                    }
-                    const auto selected = m_CustomProgramCache.SelectMaterialGraph(mesh.Material.MaterialPath, *m_Device, refractionGraphFingerprints);
-                    if (selected.Generation && selected.Generation->Program.SurfaceType == "Transparent" &&
-                        selected.Generation->Program.Graph.UsesRefraction) {
+        auto materialRequiresRefraction = [&](const RenderMaterialData& mat) -> bool {
+            if (mat.UseMaterialGraph) {
+                if (m_ActiveViewOverrides && m_ActiveViewOverrides->MaterialGraphGenerationOverride) {
+                    auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(m_ActiveViewOverrides->MaterialGraphGenerationOverride);
+                    if (directGen && directGen->DeviceEpoch == m_Device->GetEpoch() &&
+                        directGen->Program.SurfaceType == "Transparent" &&
+                        directGen->Program.Graph.UsesRefraction) {
                         return true;
                     }
                 }
-                const auto& material = mesh.Material.RHIMaterialAsset;
-                return material && material->GetSurfaceType() == SurfaceType::Transparent && material->GetDesc().RefractionEnabled;
-            });
+                const auto selected = m_CustomProgramCache.SelectMaterialGraph(mat.MaterialPath, *m_Device, refractionGraphFingerprints);
+                if (selected.Generation && selected.Generation->Program.SurfaceType == "Transparent" &&
+                    selected.Generation->Program.Graph.UsesRefraction) {
+                    return true;
+                }
+            }
+            const auto& material = mat.RHIMaterialAsset;
+            return material && material->GetSurfaceType() == SurfaceType::Transparent && material->GetDesc().RefractionEnabled;
+        };
+        const bool copyRefraction = allowCaptureTransparent && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture &&
+            (useTransientIntermediates || (hasCommittedColor && hasCommittedDepth)) &&
+            (std::any_of(world.Meshes.begin(), world.Meshes.end(), [&](const auto& mesh) {
+                return mesh.NativeView && mesh.NativeView->IsValid() && materialRequiresRefraction(mesh.Material);
+            }) ||
+            std::any_of(world.Skins.begin(), world.Skins.end(), [&](const auto& skin) {
+                if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) return false;
+                return std::any_of(skin.SubmeshMaterials.begin(), skin.SubmeshMaterials.end(), materialRequiresRefraction);
+            }));
         const bool copyParticleDepth = allowCaptureParticlesAndOverlays && settings.EnableParticles && m_ParticleRenderer &&
             std::any_of(world.Particles.begin(), world.Particles.end(), [](const auto& particle) {
                 return particle && particle->Config.SoftnessDistance > 0.0f;
@@ -1131,6 +1137,53 @@ namespace Axle {
         fs.RenderedEntityCount = &m_LastRenderedEntityCount;
         fs.StreamedTransformBytes = &m_LastStreamedTransformBytes;
         fs.DispatchCount = 0;
+        fs.Skinning.SkinAllocations.resize(world.Skins.size());
+        for (size_t skinIdx = 0; skinIdx < world.Skins.size(); ++skinIdx) {
+            const auto& skin = world.Skins[skinIdx];
+            if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) {
+                continue;
+            }
+            if (skin.CurrPalette.empty()) {
+                viewCtx.Diagnostics().AddFallback("SKIN_PALETTE_EMPTY: visible skinned mesh has empty bone palette");
+                continue;
+            }
+            static_assert(sizeof(RenderPackedBoneMatrix3x4) == sizeof(glm::vec4) * 3u);
+            static_assert(std::is_standard_layout_v<RenderPackedBoneMatrix3x4>);
+            const std::span<const glm::vec4> currRows(
+                &skin.CurrPalette[0].Row0, skin.CurrPalette.size() * 3u);
+            const std::span<const glm::vec4> prevRows = !skin.PrevPalette.empty()
+                ? std::span<const glm::vec4>(&skin.PrevPalette[0].Row0, skin.PrevPalette.size() * 3u)
+                : std::span<const glm::vec4>{};
+            std::string skinDiag;
+            const auto alloc = m_SkinningPalettePool.AppendActorPalette(
+                currRows, prevRows,
+                static_cast<uint32_t>(skin.CurrPalette.size()),
+                skin.HasMotionHistory, &skinDiag);
+            if (!alloc.Valid) {
+                if (!skinDiag.empty()) {
+                    viewCtx.Diagnostics().AddFallback(skinDiag);
+                }
+                continue;
+            }
+            fs.Skinning.SkinAllocations[skinIdx] = alloc;
+            fs.Skinning.HasActiveSkins = true;
+        }
+        const bool skinFlushOk = m_SkinningPalettePool.IsValid() && m_SkinningPalettePool.FlushToGPU();
+        const bool skinBindOk = skinFlushOk && m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
+        if (fs.Skinning.HasActiveSkins) {
+            if (!skinBindOk) {
+                viewCtx.Diagnostics().AddFallback("SKIN_PALETTE_UPLOAD_FAILED: skinning palette pool flush or descriptor update failed");
+                fs.Skinning.SkinAllocations.clear();
+                fs.Skinning.HasActiveSkins = false;
+            } else {
+                fs.Skinning.PaletteBuffer = m_SkinningPalettePool.GetActivePaletteBuffer();
+                fs.Skinning.PaletteSRV = m_SkinningPalettePool.GetActivePaletteSRV();
+                fs.Skinning.DrawConstantsBuffer = m_SkinningPalettePool.GetActiveDrawConstantsBuffer();
+                fs.Skinning.DrawConstantsCBV = m_SkinningPalettePool.GetActiveDrawConstantsCBV();
+                fs.Skinning.ForwardSkinningSet = m_ForwardOpaquePass->GetSkinningPaletteDescriptorSet();
+                fs.Skinning.PoolSlotGeneration = m_SkinningPalettePool.GetActiveSlotGeneration();
+            }
+        }
 
         m_PassScheduler.Clear();
         struct SchedulerScopeGuard {
@@ -1403,6 +1456,7 @@ namespace Axle {
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
         m_SkyboxAndResolvePass->StampCompletion(frameCompletion);
         m_DrawListBuilder->StampCompletion(frameCompletion);
+        m_SkinningPalettePool.EndFrame(frameCompletion);
         if (m_PhysicsDebugRenderer) m_PhysicsDebugRenderer->StampCompletion(frameCompletion);
         if (m_HiZPass) m_HiZPass->StampCompletion(frameCompletion);
         if (m_GTAOPass) m_GTAOPass->StampCompletion(frameCompletion);
@@ -1433,12 +1487,19 @@ namespace Axle {
 
         std::vector<std::pair<TemporalObjectKey, glm::mat4>> frameObjectTransforms;
         if (useTAA) {
-            frameObjectTransforms.reserve(world.Meshes.size());
+            frameObjectTransforms.reserve(world.Meshes.size() + world.Skins.size());
             for (const auto& meshInst : world.Meshes) {
                 if (meshInst.NativeView && meshInst.NativeView->IsValid()) {
                     frameObjectTransforms.emplace_back(
                         MakeTemporalObjectKey(meshInst.EntityID, meshInst.StableUUID),
                         meshInst.WorldTransform);
+                }
+            }
+            for (const auto& skinInst : world.Skins) {
+                if (skinInst.Visible && skinInst.NativeView && skinInst.NativeView->IsValid()) {
+                    frameObjectTransforms.emplace_back(
+                        MakeTemporalObjectKey(skinInst.EntityID, skinInst.StableUUID),
+                        skinInst.WorldTransform);
                 }
             }
         }

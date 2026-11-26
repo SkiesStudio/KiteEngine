@@ -79,7 +79,7 @@ namespace {
         candidate.ParameterSchema=document.Parameters;
         candidate.SurfaceType=document.SurfaceType;
         candidate.CullMode=document.CullMode; candidate.DepthWrite=document.DepthWrite;
-        candidate.Vertex.Format=candidate.Fragment.Format=format;
+        candidate.Vertex.Format=candidate.SkinnedVertex.Format=candidate.Fragment.Format=format;
         candidate.Compiler=compiler;
         std::string compilerIdentity="DXC:graph-contract-1";
         if(compiler==MaterialGraphCompilerBackend::Slang) {
@@ -107,7 +107,13 @@ namespace {
         auto compile=[&](){return slang?RHI::RHISlangCompiler::Get().Compile(description):compiler.Compile(description);};
         auto vertex=compile();
         if(!vertex.Success || !vertex.Bytecode.IsValid()) return fail("Vertex compilation failed: "+vertex.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:Vertex");
-        description.Stage=RHI::RHIShaderStage::Fragment; description.EntryPoint="PSMain";
+        description.EntryPoint="VSMainSkinned";
+        description.Macros={{"AXLE_SKINNED_VERTEX","1"}};
+        auto skinnedVertex=compile();
+        description.Macros.clear();
+        if(!skinnedVertex.Success || !skinnedVertex.Bytecode.IsValid()) return fail("Skinned vertex compilation failed: "+skinnedVertex.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexSkinned");
+        description.EntryPoint="PSMain";
+        description.Stage=RHI::RHIShaderStage::Fragment;
         auto fragment=compile();
         if(!fragment.Success || !fragment.Bytecode.IsValid()) return fail("Fragment compilation failed: "+fragment.ErrorMessage,slang?"MG_SLANG_FRAGMENT":"MG_DXC_FRAGMENT","ShaderCompile:Fragment");
         description.EntryPoint="PSNormalMain";
@@ -122,11 +128,12 @@ namespace {
         description.EntryPoint="PSReflectionSSSMain";
         auto reflectionSSSFrag=compile();
         if(!reflectionSSSFrag.Success || !reflectionSSSFrag.Bytecode.IsValid()) return fail("Reflection SSS fragment compilation failed: "+reflectionSSSFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION_SSS":"MG_DXC_REFLECTION_SSS","ShaderCompile:ReflectionSSS");
-        candidate.Vertex=std::move(vertex.Bytecode); candidate.Fragment=std::move(fragment.Bytecode); candidate.NormalFragment=std::move(normal.Bytecode);
+        candidate.Vertex=std::move(vertex.Bytecode); candidate.SkinnedVertex=std::move(skinnedVertex.Bytecode); candidate.Fragment=std::move(fragment.Bytecode); candidate.NormalFragment=std::move(normal.Bytecode);
         candidate.ReflectionFragment=std::move(reflectionFrag.Bytecode);
         candidate.SSSFragment=std::move(sssFrag.Bytecode);
         candidate.ReflectionSSSFragment=std::move(reflectionSSSFrag.Bytecode);
         candidate.Reflection=RHI::RHIShaderReflection::Merge({vertex.Reflection,fragment.Reflection});
+        candidate.SkinnedReflection=RHI::RHIShaderReflection::Merge({skinnedVertex.Reflection,fragment.Reflection});
         return true;
     }
 
@@ -137,6 +144,12 @@ namespace {
             return std::tie(a.Space,a.Type,a.BindPoint,a.Name)<std::tie(b.Space,b.Type,b.BindPoint,b.Name);
         });
         std::sort(candidate.Reflection.ConstantBuffers.begin(),candidate.Reflection.ConstantBuffers.end(),[](const auto& a,const auto& b){
+            return std::tie(a.Space,a.BindPoint,a.Name)<std::tie(b.Space,b.BindPoint,b.Name);
+        });
+        std::sort(candidate.SkinnedReflection.Resources.begin(),candidate.SkinnedReflection.Resources.end(),[](const auto& a,const auto& b){
+            return std::tie(a.Space,a.Type,a.BindPoint,a.Name)<std::tie(b.Space,b.Type,b.BindPoint,b.Name);
+        });
+        std::sort(candidate.SkinnedReflection.ConstantBuffers.begin(),candidate.SkinnedReflection.ConstantBuffers.end(),[](const auto& a,const auto& b){
             return std::tie(a.Space,a.BindPoint,a.Name)<std::tie(b.Space,b.BindPoint,b.Name);
         });
         if(!BuildLayout(candidate.Graph,candidate.Reflection,candidate.BindingPlan,candidate.LayoutKey,error)) return false;

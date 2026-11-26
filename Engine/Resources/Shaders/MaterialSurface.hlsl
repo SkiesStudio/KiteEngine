@@ -137,6 +137,46 @@ PSInput VSMain(VSInput input) {
     return output;
 }
 
+#ifdef AXLE_SKINNED_VERTEX
+#define AXLE_SKIN_CONSTANTS_REGISTER b10
+#include "SkinningCommon.hlsli"
+
+struct SkinnedVSInput {
+    float3 Position     : POSITION;
+    float3 Normal       : NORMAL;
+    float4 Tangent      : TANGENT;
+    float2 TexCoord     : TEXCOORD0;
+    float4 Color        : COLOR0;
+    uint4  JointIndices : BLENDINDICES0;
+    float4 JointWeights : BLENDWEIGHT0;
+};
+
+PSInput VSMainSkinned(SkinnedVSInput input) {
+    PSInput output;
+    float3 skinnedPos;
+    float3 skinnedNormal;
+    float4 skinnedTangent;
+    AxleSkinVertex(u_SkinCurrPaletteOffset,
+                   input.Position, input.Normal, input.Tangent,
+                   input.JointIndices, input.JointWeights,
+                   skinnedPos, skinnedNormal, skinnedTangent);
+    float4 world = mul(u_Model, float4(skinnedPos, 1.0));
+    output.Position = mul(u_ViewProjection, world);
+    output.WorldPos = world.xyz;
+    float3 a = mul((float3x3)u_Model, float3(1, 0, 0));
+    float3 b = mul((float3x3)u_Model, float3(0, 1, 0));
+    float3 c = mul((float3x3)u_Model, float3(0, 0, 1));
+    float signDet = dot(a, cross(b, c)) < 0 ? -1.0 : 1.0;
+    float3 normal = (cross(b, c) * skinnedNormal.x + cross(c, a) * skinnedNormal.y + cross(a, b) * skinnedNormal.z) * signDet;
+    output.Normal = AxleSafeNormal(normal, float3(0, 1, 0));
+    float3 tangent = mul((float3x3)u_Model, skinnedTangent.xyz);
+    tangent = tangent - output.Normal * dot(output.Normal, tangent);
+    output.Tangent = float4(AxleSafeNormal(tangent, float3(1, 0, 0)), skinnedTangent.w * signDet);
+    output.TexCoord = input.TexCoord;
+    return output;
+}
+#endif
+
 void AxleSetGraphSurfaceContext(PSInput input) {
     float3 geomNormal = AxleSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);

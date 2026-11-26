@@ -46,6 +46,8 @@ namespace Axle::Passes {
         nri::DescriptorSet* DefaultDescriptorSet = nullptr;
         nri::Descriptor* SceneConstantCBV = nullptr;
         nri::Descriptor* DefaultInstanceCBV = nullptr;
+        nri::DescriptorSet* SkinningPaletteSet = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
     };
 
@@ -64,6 +66,8 @@ namespace Axle::Passes {
         const TemporalHistorySelection& TemporalSelection;
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::DescriptorSet* DefaultDescriptorSet = nullptr;
+        nri::DescriptorSet* SkinningPaletteSet = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
     };
 
@@ -84,6 +88,8 @@ namespace Axle::Passes {
         const glm::mat4& UnjitteredViewProjectionZO;
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::DescriptorSet* DefaultDescriptorSet = nullptr;
+        nri::DescriptorSet* SkinningPaletteSet = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
     };
 
@@ -124,6 +130,8 @@ namespace Axle::Passes {
         nri::Descriptor* DefaultInstanceCBV = nullptr;
         uint32_t* DrawCallCount = nullptr;
         SceneFrameState* FrameState = nullptr;
+        nri::DescriptorSet* SkinningPaletteSet = nullptr;
+        nri::Descriptor* SkinDrawConstantsCBV = nullptr;
     };
 
     class GeometrySurfacePass final : public IRenderPass {
@@ -167,7 +175,8 @@ namespace Axle::Passes {
 
         bool Init(const RHI::RHIDevice& device,
                   const RHI::RHIPipelineLayout& forwardPipelineLayout,
-                  const RHI::RHIShaderBytecode& forwardVertexShader);
+                  const RHI::RHIShaderBytecode& forwardVertexShader,
+                  const RHI::RHIShaderBytecode& forwardSkinnedVertexShader);
         void Shutdown();
 
         bool IsInitialized() const {
@@ -190,9 +199,9 @@ namespace Axle::Passes {
 
         nri::Pipeline* GetOrCreateSurfaceNormalPipeline(nri::Format colorFormat, nri::Format depthFormat,
                                                         bool preLighting = false, CullMode cull = CullMode::None,
-                                                        bool reverseWinding = false);
-        nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding);
-        nri::Pipeline* GetOrCreateReactiveMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding);
+                                                        bool reverseWinding = false, bool skinned = false);
+        nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding, bool skinned = false);
+        nri::Pipeline* GetOrCreateReactiveMeshPipeline(nri::Format depthFormat, CullMode cull, bool reverseWinding, bool skinned = false);
 
         static void DeclareSurfaceNormal(RenderGraph& graph,
                                          const char* passName,
@@ -206,7 +215,9 @@ namespace Axle::Passes {
                                   const SceneDrawListBuilder& builder,
                                   nri::DescriptorSet* defaultDescriptorSet,
                                   nri::Descriptor* sceneConstantCBV,
-                                  nri::Descriptor* defaultInstanceCBV) const;
+                                  nri::Descriptor* defaultInstanceCBV,
+                                  nri::DescriptorSet* skinningPaletteSet = nullptr,
+                                  nri::Descriptor* skinDrawConstantsCBV = nullptr) const;
         bool RecordSurfaceNormal(RHI::RHICommandBuffer& commands,
                                  ViewContext& viewCtx,
                                  const SurfaceNormalRecordInputs& inputs,
@@ -222,7 +233,9 @@ namespace Axle::Passes {
                                   const SceneDrawList& drawList,
                                   const SceneDrawListBuilder& builder,
                                   nri::DescriptorSet* defaultDescriptorSet,
-                                  RHI::RHIBuffer*& outPassUniform) const;
+                                  RHI::RHIBuffer*& outPassUniform,
+                                  nri::DescriptorSet* skinningPaletteSet = nullptr,
+                                  nri::Descriptor* skinDrawConstantsCBV = nullptr) const;
         bool RecordMotionVectors(RHI::RHICommandBuffer& commands,
                                  const ViewContext& viewCtx,
                                  const MotionVectorsRecordInputs& inputs,
@@ -237,7 +250,9 @@ namespace Axle::Passes {
                                  const SceneDrawList& drawList,
                                  const SceneDrawListBuilder& builder,
                                  nri::DescriptorSet* defaultDescriptorSet,
-                                 RHI::RHIBuffer*& outPassUniform) const;
+                                 RHI::RHIBuffer*& outPassUniform,
+                                 nri::DescriptorSet* skinningPaletteSet = nullptr,
+                                 nri::Descriptor* skinDrawConstantsCBV = nullptr) const;
         bool RecordReactiveMask(RHI::RHICommandBuffer& commands,
                                 const ReactiveMaskRecordInputs& inputs,
                                 PassRecorder& recorder);
@@ -262,6 +277,7 @@ namespace Axle::Passes {
 
         const RHI::RHIPipelineLayout* m_ForwardPipelineLayout = nullptr;
         const RHI::RHIShaderBytecode* m_ForwardVertexShader = nullptr;
+        const RHI::RHIShaderBytecode* m_ForwardSkinnedVertexShader = nullptr;
 
         RHI::RHIShaderBytecode m_SurfaceNormalPixelShader;
         RHI::RHIPipelineLayout m_VelocityBgPipelineLayout;
@@ -270,6 +286,7 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_VelocityBgVertexShader;
         RHI::RHIShaderBytecode m_VelocityBgPixelShader;
         RHI::RHIShaderBytecode m_VelocityMeshVertexShader;
+        RHI::RHIShaderBytecode m_VelocityMeshSkinnedVertexShader;
         RHI::RHIShaderBytecode m_VelocityMeshPixelShader;
         RHI::RHIShaderBytecode m_ReactiveMeshPixelShader;
         RHI::RHIBuffer m_DefaultVelocityMaterialBuffer;

@@ -1310,6 +1310,7 @@ namespace Axle::RHI {
 
                 D3D12_SHADER_BUFFER_DESC cbDesc = {};
                 if (FAILED(pCb->GetDesc(&cbDesc))) continue;
+                if (cbDesc.Type != D3D_CT_CBUFFER && cbDesc.Type != D3D_CT_TBUFFER) continue;
 
                 RHIShaderConstantBuffer cb;
                 cb.Name = cbDesc.Name ? cbDesc.Name : "";

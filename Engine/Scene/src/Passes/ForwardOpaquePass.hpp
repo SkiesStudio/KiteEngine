@@ -154,14 +154,16 @@ namespace Axle::Passes {
                                            bool depthWrite = true,
                                            bool reflectionTerms = false,
                                            bool reverseWinding = false,
-                                           bool sssTerms = false);
-        nri::Pipeline* GetOrCreateDDGICapturePipeline();
+                                           bool sssTerms = false,
+                                           bool skinned = false);
+        nri::Pipeline* GetOrCreateDDGICapturePipeline(bool skinned = false);
 
         RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
         const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_PipelineLayout; }
         nri::Pipeline* GetPipeline() const { return m_Pipeline; }
         nri::Pipeline* GetHDRPipeline() const { return m_PipelineHDR; }
         const RHI::RHIShaderBytecode& GetVertexShader() const { return m_VertexShader; }
+        const RHI::RHIShaderBytecode& GetSkinnedVertexShader() const { return m_VertexShaderSkinned; }
         bool HasValidSSSPixelShaders() const {
             return m_SSSPixelShader.IsValid() && m_ReflectionSSSPixelShader.IsValid();
         }
@@ -171,6 +173,8 @@ namespace Axle::Passes {
         nri::DescriptorSet* GetForwardOcclusionDescriptorSet() const { return m_Slots[m_ActiveSlot].ForwardOcclusionDescriptorSet; }
         nri::DescriptorSet* GetDDGICaptureOcclusionSet() const { return m_Slots[m_ActiveSlot].DDGICaptureOcclusionSet; }
         nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].ForwardFogFallbackDescriptorSet; }
+        nri::DescriptorSet* GetSkinningPaletteDescriptorSet() const { return m_Slots[m_ActiveSlot].SkinningPaletteDescriptorSet; }
+        bool UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV);
         std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_Slots[m_ActiveSlot].ForwardFogSets; }
         const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
         RHI::RHIBuffer& GetDisabledFogConstantBuffer() { return m_DisabledFogConstantBuffer; }
@@ -199,9 +203,11 @@ namespace Axle::Passes {
             nri::DescriptorSet* ForwardOcclusionDescriptorSet = nullptr;
             nri::DescriptorSet* DDGICaptureOcclusionSet = nullptr;
             nri::DescriptorSet* ForwardFogFallbackDescriptorSet = nullptr;
+            nri::DescriptorSet* SkinningPaletteDescriptorSet = nullptr;
             std::vector<nri::DescriptorSet*> ForwardFogSets;
             RHI::RHIResourceHandle BoundLocalAtlas{};
             RHI::RHIResourceHandle BoundCascadeAtlas{};
+            RHI::RHIResourceHandle BoundSkinningPaletteSRV{};
             std::array<RHI::RHIResourceHandle, 3> BoundIBL{};
             RHI::RHICompletionToken LastUsedToken{};
         };
@@ -222,6 +228,7 @@ namespace Axle::Passes {
         RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipelineSkinned;
         RHI::RHISampler m_AnisoSampler;
         static constexpr size_t kMinForwardSlots = 3;
         static constexpr size_t kMaxForwardSlots = 8;
@@ -231,6 +238,7 @@ namespace Axle::Passes {
         RHI::RHIBuffer m_DisabledFogConstantBuffer;
         RHI::RHITexture m_AreaLightLTC;
         RHI::RHIShaderBytecode m_VertexShader;
+        RHI::RHIShaderBytecode m_VertexShaderSkinned;
         RHI::RHIShaderBytecode m_PixelShader;
         RHI::RHIShaderBytecode m_ReflectionPixelShader;
         RHI::RHIShaderBytecode m_SSSPixelShader;

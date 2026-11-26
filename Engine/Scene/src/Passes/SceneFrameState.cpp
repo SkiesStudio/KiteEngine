@@ -39,9 +39,9 @@ namespace Axle::Passes {
         ForwardOpaquePass* fwd = ForwardPass;
         ctx.CreateBuiltinPipeline = [fwd](nri::Format colorFmt, nri::Format depthFmt, uint8_t samples,
                                           SurfaceType surface, CullMode cull, bool depthWrite,
-                                          bool reflectionMRT, bool reverseWind, bool sssMRT) {
+                                          bool reflectionMRT, bool reverseWind, bool sssMRT, bool skinned) {
             return fwd->GetOrCreatePipeline(colorFmt, depthFmt, samples, surface, cull, depthWrite,
-                                            reflectionMRT, reverseWind, sssMRT);
+                                            reflectionMRT, reverseWind, sssMRT, skinned);
         };
         ctx.SceneTargetFormat = SceneTargetFormat;
         ctx.DepthFormat = DepthFormat;
@@ -76,6 +76,8 @@ namespace Axle::Passes {
         ctx.BrdfLUTSRV = EnvCoordinator->ActiveBRDF() ? EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;
         ctx.CascadeShadowSRV = ShadowsPass->GetCascadedShadows().GetSRV();
         ctx.LocalShadowSRV = ShadowsPass->GetLocalShadows().GetSRV();
+        ctx.SkinningPaletteSRV = Skinning.PaletteSRV;
+        ctx.SkinDrawConstantsCBV = Skinning.DrawConstantsCBV;
         ctx.Width = Width;
         ctx.Height = Height;
         return ctx;
@@ -88,7 +90,7 @@ namespace Axle::Passes {
 
         std::string buildDiag;
         if (!DrawListBuilder->BuildQueues(*World, *Camera, SceneConstants, UseSSS, UseDDGI,
-                                          *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag, ViewOverrides)) {
+                                          *ProgramCache, *Device, *ViewCtx, DrawList, &buildDiag, ViewOverrides, &Skinning)) {
             QueuesPrepareError = buildDiag;
             return false;
         }
@@ -148,6 +150,8 @@ namespace Axle::Passes {
                           ActiveForwardDDGICBV}) {
             if (!graph.DeclareRead(passName, cbv)) return false;
         }
+        if (Skinning.ForwardSkinningSet && !graph.DeclareRead(passName, Skinning.ForwardSkinningSet)) return false;
+        if (Skinning.DrawConstantsCBV && !graph.DeclareRead(passName, Skinning.DrawConstantsCBV)) return false;
         const auto& activeProbes = EnvCoordinator->GetActiveProbePrefilters();
         for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
             const auto& probeTex = activeProbes[slot];
@@ -208,7 +212,9 @@ namespace Axle::Passes {
             activeProbeSRVs,
             hasSkyDraw,
             SkyboxPass->GetSkyboxDescriptorSet(),
-            ForwardPass->GetDefaultInstanceBuffer().GetCBV()};
+            ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
+            Skinning.ForwardSkinningSet,
+            Skinning.DrawConstantsCBV};
 
         if (!ddgiPass.BuildPlan(*ViewCtx, *World, filteredPrev, DDGIHash, CurrentGIFrame, SceneConstants,
                                 hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, ViewTargets.get(),
@@ -219,7 +225,8 @@ namespace Axle::Passes {
         }
 
         outCaptureInputs = DDGICaptureRecordInputs{
-            ForwardPass->GetOrCreateDDGICapturePipeline(),
+            ForwardPass->GetOrCreateDDGICapturePipeline(false),
+            ForwardPass->GetOrCreateDDGICapturePipeline(true),
             ddgiSkyboxPipeline,
             &ForwardPass->GetPipelineLayout(),
             &SkyboxPass->GetSkyboxPipelineLayout(),
@@ -232,7 +239,9 @@ namespace Axle::Passes {
             ForwardPass->GetDDGICaptureOcclusionSet(),
             ForwardPass->GetForwardFogFallbackDescriptorSet(),
             SkyboxPass->GetSkyboxDescriptorSet(),
-            ForwardPass->GetDefaultInstanceBuffer().GetCBV()};
+            ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
+            Skinning.ForwardSkinningSet,
+            Skinning.DrawConstantsCBV};
 
         if (LastGIFrame) {
             LastGIFrame->IrradianceAvailable = true;

@@ -5,6 +5,7 @@
 #include <Axle/RenderWorld.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
+#include <Axle/RHI/RHISkinnedMesh.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/ViewContext.hpp>
 #include <algorithm>
@@ -564,7 +565,9 @@ namespace Axle::Passes {
             !graph.DeclareRead("DDGICapture", b.ForwardFogFallbackSet) ||
             !graph.DeclareRead("DDGICapture", b.DisabledFogCBV) ||
             !graph.DeclareRead("DDGICapture", b.DefaultMaterialSet) ||
-            (b.DefaultInstanceCBV && !graph.DeclareRead("DDGICapture", b.DefaultInstanceCBV))) {
+            (b.DefaultInstanceCBV && !graph.DeclareRead("DDGICapture", b.DefaultInstanceCBV)) ||
+            (b.SkinningPaletteSet && !graph.DeclareRead("DDGICapture", b.SkinningPaletteSet)) ||
+            (b.SkinDrawConstantsCBV && !graph.DeclareRead("DDGICapture", b.SkinDrawConstantsCBV))) {
             return false;
         }
         for (auto* cbv : {b.LightCBV, b.CascadeShadowCBV, b.LocalShadowCBV, b.ReflectionProbeCBV}) {
@@ -591,12 +594,23 @@ namespace Axle::Passes {
         }
         auto& resources = RHIDevice::Get().GetResources();
         for (const auto& draw : plan.Draws) {
-            if (!draw.Mesh || !draw.Mesh->IsValid() || !draw.MaterialCBV || !draw.MaterialSet) {
+            if (!draw.MaterialCBV || !draw.MaterialSet) {
                 return false;
             }
-            if (!graph.DeclareBuffer("DDGICapture", resources.Acquire(draw.Mesh->GetVertexHandle()), RHIAccess::VertexBuffer) ||
-                !graph.DeclareBuffer("DDGICapture", resources.Acquire(draw.Mesh->GetIndexHandle()), RHIAccess::IndexBuffer) ||
-                !graph.DeclareRead("DDGICapture", draw.MaterialCBV) ||
+            if (draw.IsSkinned) {
+                if (!draw.SkinnedMesh || !draw.SkinnedMesh->IsValid() ||
+                    !graph.DeclareBuffer("DDGICapture", resources.Acquire(draw.SkinnedMesh->GetVertexHandle()), RHIAccess::VertexBuffer) ||
+                    !graph.DeclareBuffer("DDGICapture", resources.Acquire(draw.SkinnedMesh->GetIndexHandle()), RHIAccess::IndexBuffer)) {
+                    return false;
+                }
+            } else {
+                if (!draw.Mesh || !draw.Mesh->IsValid() ||
+                    !graph.DeclareBuffer("DDGICapture", resources.Acquire(draw.Mesh->GetVertexHandle()), RHIAccess::VertexBuffer) ||
+                    !graph.DeclareBuffer("DDGICapture", resources.Acquire(draw.Mesh->GetIndexHandle()), RHIAccess::IndexBuffer)) {
+                    return false;
+                }
+            }
+            if (!graph.DeclareRead("DDGICapture", draw.MaterialCBV) ||
                 !graph.DeclareRead("DDGICapture", draw.MaterialSet)) {
                 return false;
             }
@@ -675,10 +689,19 @@ namespace Axle::Passes {
                 recorder.EndRendering();
                 return false;
             }
+            if (inputs.SkinningPaletteSet &&
+                !recorder.BindDescriptor(3, inputs.SkinningPaletteSet, nri::BindPoint::GRAPHICS)) {
+                recorder.EndRendering();
+                return false;
+            }
 
+            nri::Pipeline* boundPipeline = inputs.CapturePipeline;
+            nri::Descriptor* boundInstanceCBV = inputs.DefaultInstanceCBV;
+            uint32_t boundInstanceCBOffset = 0;
             nri::Descriptor* boundMaterialCBV = nullptr;
             nri::DescriptorSet* boundMaterialSet = nullptr;
             const RHIMeshView* boundMesh = nullptr;
+            const RHISkinnedMeshView* boundSkinnedMesh = nullptr;
             for (const auto& face : plan.Faces) {
                 cmd.SetViewport({ static_cast<float>(face.TileX) * faceResF,
                                   static_cast<float>(face.TileY) * faceResF,
@@ -689,6 +712,15 @@ namespace Axle::Passes {
                 cmd.SetRootDescriptor(0, face.SceneCB->GetCBV());
 
                 for (const auto& draw : plan.Draws) {
+                    nri::Pipeline* desiredPipeline = draw.IsSkinned ? inputs.SkinnedCapturePipeline : inputs.CapturePipeline;
+                    if (!desiredPipeline) {
+                        recorder.EndRendering();
+                        return false;
+                    }
+                    if (boundPipeline != desiredPipeline) {
+                        cmd.SetPipeline(desiredPipeline);
+                        boundPipeline = desiredPipeline;
+                    }
                     if (draw.MaterialCBV != boundMaterialCBV) {
                         cmd.SetRootDescriptor(2, draw.MaterialCBV);
                         boundMaterialCBV = draw.MaterialCBV;
@@ -700,13 +732,41 @@ namespace Axle::Passes {
                         }
                         boundMaterialSet = draw.MaterialSet;
                     }
-                    cmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
-                    if (draw.Mesh != boundMesh) {
-                        draw.Mesh->Bind(cmd);
-                        boundMesh = draw.Mesh;
+                    if (draw.IsSkinned) {
+                        if (!inputs.SkinDrawConstantsCBV) {
+                            recorder.EndRendering();
+                            return false;
+                        }
+                        if (boundInstanceCBV != inputs.SkinDrawConstantsCBV || boundInstanceCBOffset != draw.SkinDrawCBOffset) {
+                            cmd.SetRootDescriptor(8, inputs.SkinDrawConstantsCBV, draw.SkinDrawCBOffset);
+                            boundInstanceCBV = inputs.SkinDrawConstantsCBV;
+                            boundInstanceCBOffset = draw.SkinDrawCBOffset;
+                        }
+                        cmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
+                        if (draw.SkinnedMesh != boundSkinnedMesh) {
+                            draw.SkinnedMesh->Bind(cmd);
+                            boundSkinnedMesh = draw.SkinnedMesh;
+                            boundMesh = nullptr;
+                        }
+                        draw.SkinnedMesh->DrawSubmesh(cmd, draw.SubmeshIndex, 1u);
+                        ++outDrawCount;
+                    } else {
+                        if (boundInstanceCBV != inputs.DefaultInstanceCBV || boundInstanceCBOffset != 0) {
+                            if (inputs.DefaultInstanceCBV) {
+                                cmd.SetRootDescriptor(8, inputs.DefaultInstanceCBV, 0);
+                            }
+                            boundInstanceCBV = inputs.DefaultInstanceCBV;
+                            boundInstanceCBOffset = 0;
+                        }
+                        cmd.SetRootConstants(0, draw.PushConstants.data(), static_cast<uint32_t>(sizeof(draw.PushConstants)));
+                        if (draw.Mesh != boundMesh) {
+                            draw.Mesh->Bind(cmd);
+                            boundMesh = draw.Mesh;
+                            boundSkinnedMesh = nullptr;
+                        }
+                        draw.Mesh->Draw(cmd);
+                        outDrawCount += static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
                     }
-                    draw.Mesh->Draw(cmd);
-                    outDrawCount += static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
                 }
             }
         }

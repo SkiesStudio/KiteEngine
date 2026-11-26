@@ -73,12 +73,13 @@ namespace Axle::Passes {
                                      const PerspectiveCamera& camera,
                                      const SceneRenderSettings& settings,
                                      MaterialTextureCache& textures,
-                                     std::string* outDiagnostic) {
-        if (!m_CascadedShadows.Prepare(world, camera, settings, textures)) {
+                                     std::string* outDiagnostic,
+                                     const ShadowSkinningInputs* skinning) {
+        if (!m_CascadedShadows.Prepare(world, camera, settings, textures, skinning)) {
             if (outDiagnostic) *outDiagnostic = m_CascadedShadows.GetDiagnostic();
             return false;
         }
-        if (!m_LocalShadows.Prepare(world, camera, settings, textures)) {
+        if (!m_LocalShadows.Prepare(world, camera, settings, textures, skinning)) {
             if (outDiagnostic) *outDiagnostic = m_LocalShadows.GetDiagnostic();
             return false;
         }

@@ -202,7 +202,9 @@ namespace Axle::Passes {
                 fs.ActiveForwardDDGICBV,
                 b.ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
                 b.ForwardPass->GetForwardOcclusionDescriptorSet(),
-                activeFogSet};
+                activeFogSet,
+                fs.Skinning.ForwardSkinningSet,
+                fs.Skinning.DrawConstantsCBV};
 
             uint32_t localDraws = 0, localEntities = 0;
             uint64_t localBytes = 0;

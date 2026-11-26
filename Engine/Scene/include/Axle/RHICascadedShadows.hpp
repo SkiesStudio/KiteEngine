@@ -30,7 +30,8 @@ namespace Axle {
     public:
         bool Init();
         void Shutdown();
-        bool Prepare(const RenderWorld&, const PerspectiveCamera&, const SceneRenderSettings&, MaterialTextureCache&);
+        bool Prepare(const RenderWorld&, const PerspectiveCamera&, const SceneRenderSettings&, MaterialTextureCache&,
+                     const ShadowSkinningInputs* skinning = nullptr);
         bool Record(RHI::RHICommandBuffer&);
         void OnSubmitted(RHI::RHICompletionToken token = RHI::RHIDevice::Get().GetLastSubmittedToken()) {
             m_Depth.OnSubmitted();

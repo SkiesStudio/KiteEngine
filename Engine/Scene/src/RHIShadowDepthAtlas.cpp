@@ -34,25 +34,35 @@ using namespace RHI;
         desc.Format=device.GetBackend()==RHIType::Vulkan?RHIShaderFormat::SPIRV:RHIShaderFormat::DXIL;
         desc.EntryPoint="VSMain"; desc.Stage=RHIShaderStage::Vertex;
         const auto vs=compiler.Compile(desc);
+        desc.EntryPoint="VSMainSkinned"; desc.Stage=RHIShaderStage::Vertex;
+        desc.Macros={{"AXLE_SKINNED_VERTEX","1"}};
+        const auto vsSkinned=compiler.Compile(desc);
+        desc.Macros.clear();
         desc.EntryPoint="PSMain"; desc.Stage=RHIShaderStage::Fragment;
         const auto ps=compiler.Compile(desc);
-        if (!vs.Success || !ps.Success) { AXLE_CORE_ERROR("Cascade depth shader: {0} {1}",vs.ErrorMessage,ps.ErrorMessage); return false; }
+        if (!vs.Success || !vsSkinned.Success || !ps.Success) { AXLE_CORE_ERROR("Cascade depth shader: {0} {1} {2}",vs.ErrorMessage,vsSkinned.ErrorMessage,ps.ErrorMessage); return false; }
         nri::RootConstantDesc object{}; object.registerIndex=0; object.size=sizeof(RHIObjectPushConstants); object.shaderStages=nri::StageBits::ALL;
-        nri::RootDescriptorDesc roots[2]{};
-        for (auto& root:roots) {root.descriptorType=nri::DescriptorType::CONSTANT_BUFFER;root.shaderStages=nri::StageBits::ALL;}
-        roots[0].registerIndex=1; roots[1].registerIndex=3;
+        nri::RootDescriptorDesc roots[3]{};
+        roots[0].registerIndex=1; roots[0].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[0].shaderStages=nri::StageBits::ALL;
+        roots[1].registerIndex=3; roots[1].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[1].shaderStages=nri::StageBits::ALL;
+        roots[2].registerIndex=2; roots[2].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[2].shaderStages=nri::StageBits::VERTEX_SHADER;
         nri::DescriptorRangeDesc range{};range.baseRegisterIndex=0;range.descriptorNum=1;
         range.descriptorType=nri::DescriptorType::TEXTURE;range.shaderStages=nri::StageBits::FRAGMENT_SHADER;
-        nri::DescriptorSetDesc set{};set.registerSpace=1;set.ranges=&range;set.rangeNum=1;
+        nri::DescriptorRangeDesc skinRange{};skinRange.baseRegisterIndex=0;skinRange.descriptorNum=1;
+        skinRange.descriptorType=nri::DescriptorType::STRUCTURED_BUFFER;skinRange.shaderStages=nri::StageBits::VERTEX_SHADER;
+        nri::DescriptorSetDesc sets[2]{};
+        sets[0].registerSpace=1;sets[0].ranges=&range;sets[0].rangeNum=1;
+        sets[1].registerSpace=6;sets[1].ranges=&skinRange;sets[1].rangeNum=1;
         nri::RootSamplerDesc sampler{};sampler.registerIndex=0;sampler.shaderStages=nri::StageBits::FRAGMENT_SHADER;
         sampler.desc=RHISamplerDesc::Anisotropic16x().ToNRIDesc();
         nri::PipelineLayoutDesc layout{};layout.rootRegisterSpace=0;layout.rootConstants=&object;layout.rootConstantNum=1;
-        layout.rootDescriptors=roots;layout.rootDescriptorNum=2;layout.descriptorSets=&set;layout.descriptorSetNum=1;
+        layout.rootDescriptors=roots;layout.rootDescriptorNum=3;layout.descriptorSets=sets;layout.descriptorSetNum=2;
         layout.rootSamplers=&sampler;layout.rootSamplerNum=1;layout.shaderStages=nri::StageBits::VERTEX_SHADER|nri::StageBits::FRAGMENT_SHADER;
         if (!m_Layout.Init(layout)) return false;
         RHI::RHIDescriptorRingDesc ringDesc{};
-        ringDesc.PoolDesc.MaxDescriptorSets=4096;
+        ringDesc.PoolDesc.MaxDescriptorSets=4096+16;
         ringDesc.PoolDesc.MaxTextures=4096;
+        ringDesc.PoolDesc.MaxStructuredBuffers=16;
         ringDesc.PoolDesc.MaxSamplers=0;
         ringDesc.MinSlots=3;
         ringDesc.MaxSlots=8;
@@ -70,6 +80,11 @@ using namespace RHI;
             pipeline.DepthStencil.DepthStencilFormat=nri::Format::D32_SFLOAT;
             m_Pipelines[c]=RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(pipeline);
             if (!m_Pipelines[c]) return false;
+
+            pipeline.Shaders={vsSkinned.Bytecode,ps.Bytecode};
+            pipeline.VertexInput=VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
+            m_SkinnedPipelines[c]=RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(pipeline);
+            if (!m_SkinnedPipelines[c]) return false;
         }
         return true;
     }
@@ -86,7 +101,9 @@ using namespace RHI;
     void RHIShadowDepthAtlas::Shutdown() {
         m_Draws.clear();m_SlotSets.clear();m_Atlas.reset();m_DisabledAtlas.reset();m_PoolRing.Shutdown();m_Layout.Shutdown();
         for (auto& pipeline:m_Pipelines) pipeline=nullptr;
+        for (auto& pipeline:m_SkinnedPipelines) pipeline=nullptr;
         m_Views.clear();m_LastKey.clear();m_PendingKey.clear();m_Supported=false;m_Diagnostic.clear();m_DrawCount=0;m_CasterCount=0;m_NeedsRender=false;
+        m_SkinDrawConstantsCBV=nullptr;m_HasSkinnedDraws=false;
     }
     nri::Descriptor* RHIShadowDepthAtlas::GetSRV() const {
         const auto* atlas=IsActive()?m_Atlas.get():m_DisabledAtlas.get();
@@ -104,7 +121,7 @@ using namespace RHI;
         const auto white=RHIMaterial::GetDefaultWhiteTexture();
         const auto whiteHandle=white?RHI::RHIDevice::Get().GetResources().AcquireNative(white->GetSRV()).GetHandle():RHI::RHIResourceHandle{};
         for (size_t i=m_CasterCount;i<m_Draws.size();++i) {
-            auto& draw=m_Draws[i];draw.Mesh.reset();
+            auto& draw=m_Draws[i];draw.Mesh.reset();draw.SkinnedMesh.reset();draw.IsSkinned=false;
             if (draw.Albedo) {
                 if (pool && slot<m_SlotSets.size() && i<m_SlotSets[slot].Draws.size() && m_SlotSets[slot].Draws[i].Set) {
                     if (!white || !white->GetSRV()) return false;
@@ -119,8 +136,9 @@ using namespace RHI;
         return true;
     }
     bool RHIShadowDepthAtlas::Prepare(const RenderWorld& world,MaterialTextureCache& textures,
-        const std::vector<ShadowDepthView>& views,uint32_t size,bool cullCasters,bool cache) {
+        const std::vector<ShadowDepthView>& views,uint32_t size,bool cullCasters,bool cache,const ShadowSkinningInputs* skinning) {
         m_DrawCount=0;m_CasterCount=0;m_Diagnostic.clear();m_Views=views;m_NeedsRender=false;
+        m_HasSkinnedDraws=false;m_SkinDrawConstantsCBV=skinning?skinning->DrawConstantsCBV:nullptr;
         for(auto& visible:m_Visible)visible.clear();
         if(!m_PoolRing.EnsureIdleSlot(false)){m_Diagnostic="SHADOW_DESCRIPTORS: failed to acquire idle descriptor slot";return false;}
         if(m_SlotSets.size()<m_PoolRing.GetSlotCount())m_SlotSets.resize(m_PoolRing.GetSlotCount());
@@ -145,27 +163,29 @@ using namespace RHI;
             append(view.Matrix);append(view.X);append(view.Y);append(view.Size);
             if(!activeSlotData.Cameras[v].UpdateData(&view.Matrix,sizeof(glm::mat4)))return false;
         }
-        for (const auto& instance:world.Meshes) {
-            if (!instance.NativeView || !instance.NativeView->IsValid()) continue;
-            if (instance.Material.UseCustomShader) {
-                m_Diagnostic="SHADOW_CUSTOM_SHADER: arbitrary custom HLSL has no depth-caster interface; built-in PBR shadows remain active.";continue;
-            }
-            if (!instance.CastsShadows) continue;
-            const auto& material=instance.Material.RHIMaterialAsset;
-            if (material && (material->GetSurfaceType()==SurfaceType::Transparent || material->GetSurfaceType()==SurfaceType::Additive)) continue;
-            std::array<bool,16> visible{};bool any=false;
-            for(size_t v=0;v<m_Views.size();++v) {
-                visible[v]=!cullCasters||ShadowIntersects(m_Views[v].Matrix,instance.WorldTransform,instance.NativeView->GetBoundingMin(),instance.NativeView->GetBoundingMax());
-                any|=visible[v];
-            }
-            if(!any)continue;
+
+        auto enqueueDraw = [&](const RenderMaterialData& materialData,
+                               const glm::mat4& worldTransform,
+                               const std::array<bool,16>& visible,
+                               const std::shared_ptr<const RHIMeshView>& mesh,
+                               const std::shared_ptr<const RHISkinnedMeshView>& skinnedMesh,
+                               uint32_t submeshIndex,
+                               uint32_t skinDrawCBOffset,
+                               bool isSkinned) -> bool {
+            const auto& material = materialData.RHIMaterialAsset;
+            if (material && (material->GetSurfaceType()==SurfaceType::Transparent || material->GetSurfaceType()==SurfaceType::Additive)) return true;
             if(m_CasterCount>=4096){m_Diagnostic="SHADOW_CASTERS: descriptor budget exhausted";return false;}
             if (m_CasterCount==m_Draws.size()) m_Draws.emplace_back();
             auto& draw=m_Draws[m_CasterCount++];
             draw.Albedo.reset();draw.Object=RHIObjectPushConstants{};
-            draw.Mesh=instance.NativeView;draw.Object.Model=instance.WorldTransform;
-            draw.Object.ColorPrimary=instance.Material.AlbedoColor;draw.Object.ColorSecondary=instance.Material.SecondaryColor;
-            draw.Object.Params=glm::vec4(instance.Material.TileScale.x,instance.Material.PatternMode,.5f,0);
+            draw.IsSkinned=isSkinned;
+            draw.Mesh=isSkinned?nullptr:mesh;
+            draw.SkinnedMesh=isSkinned?skinnedMesh:nullptr;
+            draw.SubmeshIndex=submeshIndex;
+            draw.SkinDrawCBOffset=skinDrawCBOffset;
+            draw.Object.Model=worldTransform;
+            draw.Object.ColorPrimary=materialData.AlbedoColor;draw.Object.ColorSecondary=materialData.SecondaryColor;
+            draw.Object.Params=glm::vec4(materialData.TileScale.x,materialData.PatternMode,.5f,0);
             // The push-constant union defaults to a legacy sun vector. With no
             // native material this is still an opaque caster, not surface 1.
             draw.Object.MaterialExtra=glm::vec4(0,0,.5f,float(SurfaceType::Opaque));
@@ -201,13 +221,80 @@ using namespace RHI;
                 if (!activePool->UpdateTexture(slotDraw.Set,0,0,draw.Albedo->GetSRV())) return false;
                 slotDraw.BoundAlbedoSRV = albedoHandle;
             }
-            draw.Pipeline=m_Pipelines[cull==CullMode::Back?1:cull==CullMode::Front?2:0];
+            const size_t cullIdx = cull==CullMode::Back?1:cull==CullMode::Front?2:0;
+            draw.Pipeline=isSkinned?m_SkinnedPipelines[cullIdx]:m_Pipelines[cullIdx];
             const size_t drawIndex=drawSlotIndex;
             for(size_t v=0;v<m_Views.size();++v)if(visible[v])m_Visible[v].push_back(drawIndex);
-            append(draw.Object);append(constants);append(cull);append(draw.Mesh->GetVertexHandle());append(draw.Mesh->GetIndexHandle());
+            append(draw.Object);append(constants);append(cull);
+            if (isSkinned) {
+                append(draw.SkinnedMesh->GetVertexHandle());append(draw.SkinnedMesh->GetIndexHandle());
+                append(draw.SubmeshIndex);append(draw.SkinDrawCBOffset);
+            } else {
+                append(draw.Mesh->GetVertexHandle());append(draw.Mesh->GetIndexHandle());
+            }
             // Cutout textures may be written in place without a generation change.
             if(textured&&int(draw.Object.MaterialExtra.w)==1)cacheable=false;
+            return true;
+        };
 
+        for (const auto& instance:world.Meshes) {
+            if (!instance.NativeView || !instance.NativeView->IsValid()) continue;
+            if (instance.Material.UseCustomShader) {
+                m_Diagnostic="SHADOW_CUSTOM_SHADER: arbitrary custom HLSL has no depth-caster interface; built-in PBR shadows remain active.";continue;
+            }
+            if (!instance.CastsShadows) continue;
+            const auto& material=instance.Material.RHIMaterialAsset;
+            if (material && (material->GetSurfaceType()==SurfaceType::Transparent || material->GetSurfaceType()==SurfaceType::Additive)) continue;
+            std::array<bool,16> visible{};bool any=false;
+            for(size_t v=0;v<m_Views.size();++v) {
+                visible[v]=!cullCasters||ShadowIntersects(m_Views[v].Matrix,instance.WorldTransform,instance.NativeView->GetBoundingMin(),instance.NativeView->GetBoundingMax());
+                any|=visible[v];
+            }
+            if(!any)continue;
+            if(!enqueueDraw(instance.Material,instance.WorldTransform,visible,instance.NativeView,nullptr,0u,0u,false)) return false;
+        }
+
+        if (skinning && skinning->PaletteSRV && skinning->DrawConstantsCBV) {
+            for (size_t skinIdx=0; skinIdx<world.Skins.size(); ++skinIdx) {
+                const auto& skin=world.Skins[skinIdx];
+                if (!skin.Visible || !skin.CastsShadows || !skin.NativeView || !skin.NativeView->IsValid()) continue;
+                if (skinIdx >= skinning->SkinAllocations.size() || !skinning->SkinAllocations[skinIdx].Valid) continue;
+                std::array<bool,16> visible{};bool any=false;
+                for(size_t v=0;v<m_Views.size();++v) {
+                    visible[v]=!cullCasters || (skin.HasValidBounds
+                        ? ShadowIntersects(m_Views[v].Matrix,glm::mat4(1.0f),skin.WorldBoundsMin,skin.WorldBoundsMax)
+                        : ShadowIntersects(m_Views[v].Matrix,skin.WorldTransform,skin.NativeView->GetBoundingMin(),skin.NativeView->GetBoundingMax()));
+                    any|=visible[v];
+                }
+                if(!any) continue;
+                const auto& alloc=skinning->SkinAllocations[skinIdx];
+                const size_t submeshCount=std::max<size_t>(1,skin.NativeView->GetSubmeshCount());
+                RenderMaterialData fallbackMat{};
+                if(!skin.SubmeshMaterials.empty()) fallbackMat=skin.SubmeshMaterials[0];
+                else fallbackMat.AlbedoColor=skin.Color;
+                for(size_t subIdx=0; subIdx<submeshCount; ++subIdx) {
+                    const RenderMaterialData& subMat = subIdx < skin.SubmeshMaterials.size() ? skin.SubmeshMaterials[subIdx] : fallbackMat;
+                    if(!m_HasSkinnedDraws) {
+                        auto* activePool=m_PoolRing.GetActivePool();
+                        if(!activePool) return false;
+                        if(!activeSlotData.SkinningSet) {
+                            activeSlotData.SkinningSet=activePool->AllocateDescriptorSet(m_Layout,1);
+                            if(!activeSlotData.SkinningSet) return false;
+                        }
+                        const auto paletteHandle=RHIDevice::Get().GetResources().AcquireNative(skinning->PaletteSRV).GetHandle();
+                        if(activeSlotData.BoundPaletteSRV != paletteHandle) {
+                            if(!activePool->UpdateStructuredBuffer(activeSlotData.SkinningSet,0,0,skinning->PaletteSRV)) return false;
+                            activeSlotData.BoundPaletteSRV=paletteHandle;
+                        }
+                        m_HasSkinnedDraws=true;
+                        cacheable=false;
+                    }
+                    if(!enqueueDraw(subMat,skin.WorldTransform,visible,nullptr,skin.NativeView,
+                                    static_cast<uint32_t>(subIdx),alloc.DrawCBOffsetBytes,true)) {
+                        return false;
+                    }
+                }
+            }
         }
         append(m_CasterCount);
         if(!ReleaseUnusedOwners())return false;
@@ -220,13 +307,31 @@ using namespace RHI;
         const auto& slotData = m_SlotSets[activePoolSlot];
         for (size_t i=0; i<m_Views.size(); ++i)
             if (!graph.DeclareRead(pass, slotData.Cameras[i].GetCBV())) return false;
+        if (m_HasSkinnedDraws) {
+            if (!slotData.SkinningSet || !m_SkinDrawConstantsCBV ||
+                !graph.DeclareRead(pass, slotData.SkinningSet) ||
+                !graph.DeclareRead(pass, m_SkinDrawConstantsCBV)) {
+                return false;
+            }
+        }
         for (size_t i=0; i<m_CasterCount; ++i) {
             const auto& draw=m_Draws[i];
             nri::DescriptorSet* drawSet = i < slotData.Draws.size() ? slotData.Draws[i].Set : nullptr;
             nri::Descriptor* matCBV = i < slotData.Draws.size() ? slotData.Draws[i].Material.GetCBV() : nullptr;
-            if (!matCBV || !graph.DeclareRead(pass, matCBV) || !graph.DeclareRead(pass, drawSet) ||
-                !graph.DeclareBuffer(pass, resources.Acquire(draw.Mesh->GetVertexHandle()), RHI::RHIAccess::VertexBuffer) ||
-                !graph.DeclareBuffer(pass, resources.Acquire(draw.Mesh->GetIndexHandle()), RHI::RHIAccess::IndexBuffer)) return false;
+            if (!matCBV || !graph.DeclareRead(pass, matCBV) || !graph.DeclareRead(pass, drawSet)) return false;
+            if (draw.IsSkinned) {
+                if (!draw.SkinnedMesh ||
+                    !graph.DeclareBuffer(pass, resources.Acquire(draw.SkinnedMesh->GetVertexHandle()), RHI::RHIAccess::VertexBuffer) ||
+                    !graph.DeclareBuffer(pass, resources.Acquire(draw.SkinnedMesh->GetIndexHandle()), RHI::RHIAccess::IndexBuffer)) {
+                    return false;
+                }
+            } else {
+                if (!draw.Mesh ||
+                    !graph.DeclareBuffer(pass, resources.Acquire(draw.Mesh->GetVertexHandle()), RHI::RHIAccess::VertexBuffer) ||
+                    !graph.DeclareBuffer(pass, resources.Acquire(draw.Mesh->GetIndexHandle()), RHI::RHIAccess::IndexBuffer)) {
+                    return false;
+                }
+            }
         }
         return true;
     }
@@ -242,6 +347,9 @@ using namespace RHI;
         for(size_t i=0;i<m_CasterCount;++i)commands.TransitionTexture(m_Draws[i].Albedo->GetNative(),RHIResourceLayout::Undefined,RHIResourceLayout::ShaderResource);
         commands.BeginRendering(rendering);
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS,m_Layout);activePool->Bind(commands.GetNative());
+        if (m_HasSkinnedDraws && slotData.SkinningSet) {
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),1,slotData.SkinningSet);
+        }
         for(size_t v=0;v<m_Views.size();++v) {
             const auto& view=m_Views[v];
             commands.SetViewport({float(view.X),float(view.Y),float(view.Size),float(view.Size),0,1});
@@ -252,8 +360,15 @@ using namespace RHI;
                 const auto& slotDraw = slotData.Draws[i];
                 commands.SetRootDescriptor(1,slotDraw.Material.GetCBV());
                 RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),0,slotDraw.Set);
-                commands.SetRootConstants(0,&draw.Object,sizeof(draw.Object));draw.Mesh->Bind(commands);draw.Mesh->Draw(commands);
-                m_DrawCount+=static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
+                commands.SetRootConstants(0,&draw.Object,sizeof(draw.Object));
+                if (draw.IsSkinned) {
+                    commands.SetRootDescriptor(2,m_SkinDrawConstantsCBV,draw.SkinDrawCBOffset);
+                    draw.SkinnedMesh->Bind(commands);draw.SkinnedMesh->DrawSubmesh(commands,draw.SubmeshIndex,1u);
+                    m_DrawCount+=1u;
+                } else {
+                    draw.Mesh->Bind(commands);draw.Mesh->Draw(commands);
+                    m_DrawCount+=static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
+                }
             }
         }
         commands.EndRendering();return commands.IsRecording();
