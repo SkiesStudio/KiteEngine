@@ -23,6 +23,25 @@ namespace Axle {
         AuthoritativeGameplay = 1
     };
 
+    enum class VFXSignificanceTier : uint8_t {
+        High = 0,
+        Medium = 1,
+        Low = 2,
+        CulledOffscreen = 3
+    };
+
+    enum class VFXOffscreenPolicy : uint8_t {
+        PauseAndHold = 0,
+        SleepAfterDrain = 1
+    };
+
+    enum class VFXQualityLevel : uint8_t {
+        Low = 0,
+        Medium = 1,
+        High = 2,
+        Ultra = 3
+    };
+
     enum class VFXExecutionRoute : uint8_t {
         Auto = 0,
         CPU = 1,

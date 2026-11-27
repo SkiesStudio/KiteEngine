@@ -116,4 +116,36 @@ namespace Axle {
         --m_ActiveCount;
     }
 
+    uint64_t ParticlePool::GetMemoryUsageBytes() const {
+        uint64_t bytes = 0ull;
+        auto addVec = [&](const auto& vec) {
+            bytes += static_cast<uint64_t>(vec.capacity()) * sizeof(typename std::decay_t<decltype(vec)>::value_type);
+        };
+        addVec(m_Positions);
+        addVec(m_Velocities);
+        addVec(m_Accelerations);
+        addVec(m_Colors);
+        addVec(m_Sizes);
+        addVec(m_Rotations);
+        addVec(m_AngularVelocities);
+        addVec(m_Ages);
+        addVec(m_Lifetimes);
+        addVec(m_UVOffsetScales);
+        addVec(m_UVSubFrames);
+        addVec(m_StartColors);
+        addVec(m_EndColors);
+        addVec(m_ColorMultipliers);
+        addVec(m_StartSizes);
+        addVec(m_EndSizes);
+        addVec(m_CustomFlags);
+        addVec(m_ParticleUIDs);
+        addVec(m_RandomFractions);
+        addVec(m_CustomData);
+        addVec(m_Scale3D);
+        addVec(m_Orientations3D);
+        addVec(m_AngularVelocities3D);
+        addVec(m_Has3DTransforms);
+        return bytes;
+    }
+
 }

@@ -949,7 +949,8 @@ namespace Axle::Passes {
             for (uint32_t bi = 0; bi < static_cast<uint32_t>(vfx.Batches.size()); ++bi) {
                 const auto& b = vfx.Batches[bi];
                 if (b.IsOpaqueOrCutoutMesh && b.GeometryMode == VFXGeometryMode::Mesh &&
-                    b.MeshView && b.MeshView->IsValid() && b.ParticleCount > 0) {
+                    b.MeshView && b.MeshView->IsValid() && b.ParticleCount > 0 &&
+                    VFXRenderPlanner::IsBatchVisibleForCamera(b, *fs.Camera)) {
                     m_ScratchBatchOrder.push_back(bi);
                 }
             }

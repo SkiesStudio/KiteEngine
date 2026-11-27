@@ -14,6 +14,7 @@ bool RunVFXPreviewIsolationUnitTests();
 bool RunVFXPlaybackUnitTests();
 bool RunVFXRenderPlanUnitTests();
 bool RunVFXEventsAndMeshUnitTests();
+bool RunVFXScalabilityUnitTests();
 
 int main(int argc, char** argv) {
     Axle::Tests::InitializeWorkspace();
@@ -40,6 +41,7 @@ int main(int argc, char** argv) {
         { "VFX Playback, Duration & RNG",       RunVFXPlaybackUnitTests },
         { "VFX Render Plan & GPU Packing",      RunVFXRenderPlanUnitTests },
         { "VFX Graph Events & Mesh Sampling",   RunVFXEventsAndMeshUnitTests },
+        { "VFX Scalability, Pool & Telemetry",  RunVFXScalabilityUnitTests },
     };
 
     size_t passedCount = 0;

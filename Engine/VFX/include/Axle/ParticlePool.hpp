@@ -51,6 +51,7 @@ namespace Axle {
         uint32_t GetCapacity() const { return m_Capacity; }
         bool IsFull() const { return m_ActiveCount >= m_Capacity; }
         bool IsEmpty() const { return m_ActiveCount == 0; }
+        uint64_t GetMemoryUsageBytes() const;
 
         // Contiguous SoA data buffers for cache-friendly SIMD operations & GPU streaming
         std::vector<glm::vec3>& GetPositions() { return m_Positions; }

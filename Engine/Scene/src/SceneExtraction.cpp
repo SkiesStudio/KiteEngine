@@ -1403,10 +1403,12 @@ namespace Axle {
         const auto& vfxSystem = scene.GetVFXSystem();
         uint32_t nextStableOrder = 0;
         auto appendStack = [&](uint32_t entityId,
+                               const VFXRuntimeInstance* parentInst,
                                const VFXRuntimeEmitterStack& stack,
                                const glm::vec3& pos,
                                const glm::quat& rot,
-                               const glm::vec3& scale) {
+                               const glm::vec3& scale,
+                               float maxRenderDistance) {
             if (!stack.Visible || !stack.Enabled || !stack.System) return;
             const auto& pool = stack.System->GetPool();
             const uint32_t activeCount = pool.GetActiveCount();
@@ -1419,11 +1421,20 @@ namespace Axle {
 
             RenderVFXEmitterBatch batch{};
             batch.EntityID = entityId;
-            if (const auto uuidIt = world.EntityToStableUUID.find(entityId); uuidIt != world.EntityToStableUUID.end()) {
-                batch.EntityUUID = static_cast<uint64_t>(uuidIt->second);
+            if (entityId != static_cast<uint32_t>(entt::null)) {
+                if (const auto uuidIt = world.EntityToStableUUID.find(entityId); uuidIt != world.EntityToStableUUID.end()) {
+                    batch.EntityUUID = static_cast<uint64_t>(uuidIt->second);
+                }
             }
             batch.EmitterStableOrder = nextStableOrder++;
             batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
+            batch.MaxRenderDistance = maxRenderDistance;
+            const auto transform = stack.GetWorldTransform(pos, rot, scale);
+            if (parentInst && VFXBounds::ValidateLocalBounds(parentInst->WorldBoundsMin, parentInst->WorldBoundsMax)) {
+                batch.BoundsMin = parentInst->WorldBoundsMin;
+                batch.BoundsMax = parentInst->WorldBoundsMax;
+                batch.HasValidBounds = true;
+            }
             if (isRibbon) {
                 batch.GeometryMode = VFXGeometryMode::Ribbon;
                 batch.RibbonAxial = (stack.Config.Ribbon.Alignment == VFXRibbonAlignment::Axial);
@@ -1435,8 +1446,14 @@ namespace Axle {
                     batch.RibbonIndexOffset, batch.RibbonIndexCount);
                 if (batch.RibbonIndexCount == 0u) return;
                 if (ribbonOut.HasBounds) {
-                    batch.BoundsMin = ribbonOut.BoundsMin;
-                    batch.BoundsMax = ribbonOut.BoundsMax;
+                    if (batch.HasValidBounds) {
+                        batch.BoundsMin = glm::min(batch.BoundsMin, ribbonOut.BoundsMin);
+                        batch.BoundsMax = glm::max(batch.BoundsMax, ribbonOut.BoundsMax);
+                    } else {
+                        batch.BoundsMin = ribbonOut.BoundsMin;
+                        batch.BoundsMax = ribbonOut.BoundsMax;
+                        batch.HasValidBounds = true;
+                    }
                 }
             } else {
                 const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
@@ -1460,6 +1477,29 @@ namespace Axle {
                     batch.MeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(batch.MeshPath);
                     if (batch.MeshAsset && batch.MeshAsset->IsValid()) {
                         batch.MeshView = batch.MeshAsset->CaptureView();
+                    }
+                }
+
+                // Expand conservative bounds around live particles in world space so manually placed
+                // particles are retained even if beyond default local BoundsMin/Max, while preserving
+                // authored bounds when no particle has strayed outside.
+                const bool simLocal = (stack.Config.SimulationSpace == ParticleSimulationSpace::Local);
+                const glm::mat4 l2w = glm::translate(glm::mat4(1.0f), transform.Translation) *
+                                      glm::mat4_cast(transform.Rotation) *
+                                      glm::scale(glm::mat4(1.0f), transform.Scale);
+                for (uint32_t pi = 0; pi < packedCount; ++pi) {
+                    const VFXRenderParticle& rp = world.VFX.Particles[particleOffset + pi];
+                    const glm::vec3 wp = simLocal ? glm::vec3(l2w * glm::vec4(rp.Position, 1.0f)) : rp.Position;
+                    const float pad = std::max({std::abs(rp.ScaleX), std::abs(rp.ScaleY), std::abs(rp.ScaleZ), 0.1f});
+                    const glm::vec3 pMin = wp - glm::vec3(pad);
+                    const glm::vec3 pMax = wp + glm::vec3(pad);
+                    if (!batch.HasValidBounds) {
+                        batch.BoundsMin = pMin;
+                        batch.BoundsMax = pMax;
+                        batch.HasValidBounds = true;
+                    } else {
+                        batch.BoundsMin = glm::min(batch.BoundsMin, pMin);
+                        batch.BoundsMax = glm::max(batch.BoundsMax, pMax);
                     }
                 }
             }
@@ -1490,7 +1530,6 @@ namespace Axle {
             batch.GLTexture = stack.Texture;
             batch.GLNormal = stack.NormalMap;
 
-            const auto transform = stack.GetWorldTransform(pos, rot, scale);
             batch.Position = transform.Translation;
             batch.Rotation = transform.Rotation;
             batch.Scale = transform.Scale;
@@ -1569,7 +1608,15 @@ namespace Axle {
             const glm::quat ownerRot = glm::quat_cast(axes);
             const glm::vec3 ownerPos = glm::vec3(owner[3]);
             for (const auto& stack : inst->Emitters) {
-                appendStack(static_cast<uint32_t>(entity), stack, ownerPos, ownerRot, scale);
+                appendStack(static_cast<uint32_t>(entity), inst, stack, ownerPos, ownerRot, scale, vfx.MaxRenderDistance);
+            }
+        }
+        for (const auto& tInst : vfxSystem.GetTransientInstances()) {
+            if (!tInst.Handle.IsValid() || !tInst.Playing) continue;
+            for (const auto& stack : tInst.Emitters) {
+                appendStack(static_cast<uint32_t>(entt::null), &tInst, stack,
+                            tInst.LastWorldPosition, tInst.LastWorldRotation, tInst.LastWorldScale,
+                            tInst.MaxRenderDistance);
             }
         }
         for (auto entity : registry.view<CharacterVFXComponent>()) {

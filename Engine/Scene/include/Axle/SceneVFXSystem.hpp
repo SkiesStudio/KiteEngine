@@ -5,8 +5,10 @@
 #include <Axle/SceneData.hpp>
 #include <Axle/Timestep.hpp>
 #include <Axle/VFXBlackboard.hpp>
+#include <Axle/VFXInstancePool.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXRibbonBuilder.hpp>
+#include <Axle/VFXScalability.hpp>
 #include <Axle/VFXSchemaTypes.hpp>
 #include <Axle/VFXTransportController.hpp>
 
@@ -82,6 +84,23 @@ namespace Axle {
         glm::vec3 LastWorldPosition{ 0.0f };
         glm::quat LastWorldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         glm::vec3 LastWorldScale{ 1.0f };
+        VFXSignificanceDecision LastSignificance{};
+        glm::vec3 WorldBoundsMin{ -2.0f };
+        glm::vec3 WorldBoundsMax{ 2.0f };
+        float MaxRenderDistance = 0.0f;
+        int32_t Priority = 0;
+        VFXOffscreenPolicy OffscreenPolicy = VFXOffscreenPolicy::PauseAndHold;
+        bool IsPooledTransient = false;
+        bool WasCulledOffscreen = false;
+        bool HasSteppedOnce = false;
+        uint32_t DecimationCounter = 0u;
+        float AccumulatedDecimatedDt = 0.0f;
+        uint64_t SpawnedThisTick = 0u;
+        uint64_t CollisionQueriesUsedThisTick = 0u;
+        uint64_t EventsDispatchedThisTick = 0u;
+        VFXExecutionRoute RequestedRoute = VFXExecutionRoute::Auto;
+        VFXExecutionRoute EffectiveRoute = VFXExecutionRoute::CPU;
+        std::string FallbackOrFailureReason;
         VFXTransportController Transport;
         std::vector<VFXRuntimeEmitterStack> Emitters;
     };
@@ -142,17 +161,57 @@ namespace Axle {
                                   const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                                   const glm::vec3& worldScale = glm::vec3(1.0f));
 
-        // Queries & Collision / Event Budgets (M20-04)
+        // Queries & Collision / Event / Scalability Budgets & Telemetry (M20-04, M20-10)
         uint32_t GetActiveParticleCount(VFXInstanceHandle handle) const;
         uint32_t GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const;
         uint32_t GetTotalActiveParticleCount() const;
         const std::vector<VFXRuntimeInstance>& GetInstances() const { return m_Instances; }
-        void SetMaxSceneCollisionQueriesPerTick(uint32_t maxQueries) { m_MaxSceneCollisionQueriesPerTick = maxQueries; }
+        const std::vector<VFXRuntimeInstance>& GetTransientInstances() const { return m_TransientInstances; }
+        const VFXInstancePool& GetTransientPool() const { return m_TransientPool; }
+        void SetMaxSceneCollisionQueriesPerTick(uint32_t maxQueries) {
+            m_MaxSceneCollisionQueriesPerTick = maxQueries;
+            m_Budget.MaxCollisionQueriesPerTick = maxQueries;
+        }
         uint32_t GetMaxSceneCollisionQueriesPerTick() const { return m_MaxSceneCollisionQueriesPerTick; }
         uint64_t GetDroppedCollisionQueryCount() const { return m_DroppedCollisionQueries; }
         uint64_t GetDroppedEventCount() const;
         uint64_t GetDroppedSpawnCount() const;
         VFXRuntimeStats GetInstanceStats(VFXInstanceHandle handle) const;
+
+        void SetBudget(const VFXSceneBudget& budget);
+        const VFXSceneBudget& GetBudget() const { return m_Budget; }
+        void SetSignificanceThresholds(const VFXSignificanceThresholds& thresholds) { m_SignificanceThresholds = thresholds; }
+        const VFXSignificanceThresholds& GetSignificanceThresholds() const { return m_SignificanceThresholds; }
+        void SetSignificanceObserver(const VFXSignificanceObserver& observer) {
+            m_ManualObserver = observer;
+            m_HasManualObserver = true;
+        }
+        void ClearSignificanceObserver() {
+            m_ManualObserver = {};
+            m_HasManualObserver = false;
+        }
+        const VFXRuntimeTelemetry& GetTelemetry() const { return m_Telemetry; }
+        VFXInstanceTelemetry GetInstanceTelemetry(VFXInstanceHandle handle) const;
+
+        // Generation-safe Pooled Transient One-Shot Effects (M20-10.1)
+        VFXInstanceHandle SpawnTransientEffect(const ParticleEffectDefinition& def,
+                                                 std::shared_ptr<const VFXAssetRecord> sharedRecord,
+                                                 const glm::vec3& worldPos,
+                                                 const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                                                 const glm::vec3& worldScale = glm::vec3(1.0f),
+                                                 int32_t priority = 0,
+                                                 uint32_t seedOverride = 0,
+                                                 PhysicsScene* physicsScene = nullptr,
+                                                 uint64_t assetKeyOverride = 0);
+        VFXInstanceHandle SpawnTransientEffectByAsset(UUID assetUUID,
+                                                        const std::string& assetPath,
+                                                        const glm::vec3& worldPos,
+                                                        const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                                                        const glm::vec3& worldScale = glm::vec3(1.0f),
+                                                        int32_t priority = 0,
+                                                        uint32_t seedOverride = 0,
+                                                        PhysicsScene* physicsScene = nullptr);
+        bool ReleaseTransientEffect(VFXInstanceHandle handle);
 
         // Hot-reload (retains previous valid generation if reload fails)
         bool ReloadAsset(SceneData& scene,
@@ -181,7 +240,8 @@ namespace Axle {
                                          uint32_t maxEventsPerTick = 500,
                                          uint32_t maxSpawnsPerTick = 2000,
                                          uint64_t* outDroppedEvents = nullptr,
-                                         uint64_t* outDroppedSpawns = nullptr);
+                                         uint64_t* outDroppedSpawns = nullptr,
+                                         uint64_t* outEventsDispatched = nullptr);
 
     private:
         VFXInstanceHandle AllocateSlot(entt::entity owner,
@@ -211,16 +271,29 @@ namespace Axle {
                           PhysicsScene* physicsScene,
                           bool suppressExternalCallbacks = false,
                           const SceneData* scene = nullptr,
-                          uint32_t* sceneQueryBudgetRemaining = nullptr);
+                          uint32_t* sceneQueryBudgetRemaining = nullptr,
+                          uint32_t* sceneSpawnBudgetRemaining = nullptr,
+                          uint32_t* sceneEventBudgetRemaining = nullptr);
+        void UpdateInstanceWorldBounds(VFXRuntimeInstance& inst);
         VFXTransportHooks MakeTransportHooks(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
         void PrewarmInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
 
         VFXResourceCache* m_ResourceCache = &VFXResourceCache::GetShared();
         std::vector<VFXRuntimeInstance> m_Instances;
         std::vector<uint32_t> m_FreeSlots;
+        std::vector<VFXRuntimeInstance> m_TransientInstances;
+        VFXInstancePool m_TransientPool;
         uint32_t m_NextGeneration = 1;
         uint32_t m_MaxSceneCollisionQueriesPerTick = 2048;
         uint64_t m_DroppedCollisionQueries = 0;
+        uint64_t m_SceneDroppedSpawns = 0;
+        uint64_t m_HistoricalDroppedSpawns = 0;
+        uint64_t m_HistoricalDroppedEvents = 0;
+        VFXSceneBudget m_Budget{};
+        VFXSignificanceThresholds m_SignificanceThresholds{};
+        VFXSignificanceObserver m_ManualObserver{};
+        bool m_HasManualObserver = false;
+        VFXRuntimeTelemetry m_Telemetry{};
     };
 
 } // namespace Axle

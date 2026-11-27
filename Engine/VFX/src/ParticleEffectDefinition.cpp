@@ -83,6 +83,7 @@ namespace Axle {
             BoundsMin != other.BoundsMin || BoundsMax != other.BoundsMax ||
             WarmStartSeconds != other.WarmStartSeconds || Looping != other.Looping ||
             Duration != other.Duration || SignificancePolicy != other.SignificancePolicy ||
+            OffscreenPolicy != other.OffscreenPolicy ||
             QualityScaling != other.QualityScaling || ExposedParameters != other.ExposedParameters ||
             ParameterBindings != other.ParameterBindings ||
             EventLinks != other.EventLinks || EditorLayout != other.EditorLayout) {

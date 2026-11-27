@@ -2078,6 +2078,8 @@ namespace Axle {
         bool Visible = true;
         uint32_t SeedOverride = 0;
         float MaxRenderDistance = 0.0f;
+        VFXOffscreenPolicy OffscreenPolicy = VFXOffscreenPolicy::PauseAndHold;
+        int32_t Priority = 0;
 
         // Transient runtime state (never serialized; reset on copy / runtime stop)
         VFXInstanceHandle RuntimeHandle{};

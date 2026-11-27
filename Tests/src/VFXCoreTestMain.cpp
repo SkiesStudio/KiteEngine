@@ -15,17 +15,21 @@
 #include <Axle/VFXBlackboard.hpp>
 #include <Axle/VFXEditorDocument.hpp>
 #include <Axle/VFXHashPRNG.hpp>
+#include <Axle/VFXInstancePool.hpp>
 #include <Axle/VFXParameterDistribution.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXRibbonBuilder.hpp>
+#include <Axle/VFXScalability.hpp>
 #include <Axle/VFXStudioDocument.hpp>
 #include <Axle/VFXTransportController.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 #define VFX_CORE_CHECK(cond, msg)                                                                  \
@@ -1320,6 +1324,169 @@ namespace {
         return true;
     }
 
+    bool TestScalabilityBoundsSignificanceAndPool() {
+        // 1. Conservative local/world bounds + padding + invalid rejection
+        {
+            VFX_CORE_CHECK(!Axle::VFXBounds::ValidateLocalBounds({2.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}),
+                           "Inverted local bounds fail validation");
+            const float qnan = std::numeric_limits<float>::quiet_NaN();
+            VFX_CORE_CHECK(!Axle::VFXBounds::ValidateLocalBounds({qnan, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}),
+                           "NaN local bounds fail validation");
+
+            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("BoundsTest");
+            def.BoundsMin = {-1.0f, -1.0f, -1.0f};
+            def.BoundsMax = {1.0f, 1.0f, 1.0f};
+            def.Emitters[0].Config.StartSize = {2.0f, 4.0f};
+            def.Emitters[0].Config.EndSize = {4.0f, 6.0f};
+            def.Emitters[0].Config.StartScale3D = {1.0f, 2.0f, 1.0f};
+            def.Emitters[0].LocalTransform.Translation = {1.0f, 0.0f, 0.0f};
+
+            const auto localB = Axle::VFXBounds::ComputeConservativeLocalBounds(def);
+            VFX_CORE_CHECK(localB.Valid &&
+                               localB.Min.x <= -7.0f + 1e-4f &&
+                               localB.Max.x >= 8.0f - 1e-4f &&
+                               localB.Max.y >= 7.0f - 1e-4f,
+                           "Conservative local bounds pad for max size/3D scale and emitter offset");
+
+            const auto worldB = Axle::VFXBounds::TransformAABBToWorld(
+                {-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
+                {10.0f, 5.0f, -3.0f},
+                glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)),
+                {2.0f, 1.0f, 1.0f});
+            VFX_CORE_CHECK(worldB.Valid &&
+                               std::abs(worldB.Min.y - 3.0f) < 1e-3f &&
+                               std::abs(worldB.Max.y - 7.0f) < 1e-3f &&
+                               std::abs(worldB.Min.z - (-3.0f)) < 1e-3f,
+                           "TransformAABBToWorld rotates and translates all 8 corners conservatively");
+        }
+
+        // 2. Frustum extraction + Cosmetic significance tiers & offscreen policies vs Authoritative invariance
+        {
+            const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 0.5f, 150.0f);
+            const glm::mat4 view = glm::lookAtRH(glm::vec3(0.0f, 0.0f, 0.0f),
+                                                 glm::vec3(0.0f, 0.0f, -1.0f),
+                                                 glm::vec3(0.0f, 1.0f, 0.0f));
+            Axle::VFXSignificanceObserver obs{};
+            obs.Valid = true;
+            obs.CameraPosition = {0.0f, 0.0f, 0.0f};
+            obs.Frustum = Axle::VFXFrustumPlanes::FromViewProjection(proj * view, true);
+            obs.HasFrustum = true;
+
+            Axle::VFXSignificanceThresholds th{};
+            th.MediumDistance = 20.0f;
+            th.LowDistance = 50.0f;
+            th.MaxDistance = 100.0f;
+            Axle::VFXQualityScaling qs{};
+
+            const auto dHigh = Axle::VFXScalability::EvaluateSignificance(
+                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::PauseAndHold,
+                qs, Axle::VFXQualityLevel::High, th, obs, {-1.0f, -1.0f, -11.0f}, {1.0f, 1.0f, -9.0f}, 0.0f, 10u);
+            VFX_CORE_CHECK(dHigh.Tier == Axle::VFXSignificanceTier::High && dHigh.TickDivisor == 1u &&
+                               std::abs(dHigh.EffectiveSpawnScale - 1.0f) < 1e-4f &&
+                               dHigh.ShouldRender && dHigh.ShouldSimulate && dHigh.ShouldEmit,
+                           "Near in-frustum cosmetic effect selects High tier");
+
+            const auto dMedLowQual = Axle::VFXScalability::EvaluateSignificance(
+                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::PauseAndHold,
+                qs, Axle::VFXQualityLevel::Low, th, obs, {-1.0f, -1.0f, -32.0f}, {1.0f, 1.0f, -30.0f}, 0.0f, 10u);
+            VFX_CORE_CHECK(dMedLowQual.Tier == Axle::VFXSignificanceTier::Medium && dMedLowQual.TickDivisor == 2u &&
+                               std::abs(dMedLowQual.EffectiveSpawnScale - (0.75f * 0.35f)) < 1e-4f,
+                           "Medium-distance cosmetic effect applies Medium TickDivisor=2 and QualityScaling");
+
+            const auto dFarDist = Axle::VFXScalability::EvaluateSignificance(
+                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::PauseAndHold,
+                qs, Axle::VFXQualityLevel::Ultra, th, obs, {-1.0f, -1.0f, -115.0f}, {1.0f, 1.0f, -112.0f}, 0.0f, 10u);
+            VFX_CORE_CHECK(dFarDist.Tier == Axle::VFXSignificanceTier::CulledOffscreen && dFarDist.DistanceCulled &&
+                               !dFarDist.ShouldRender && !dFarDist.ShouldSimulate && !dFarDist.ShouldEmit,
+                           "Cosmetic beyond MaxDistance switches to CulledOffscreen (PauseAndHold skips tick)");
+
+            const auto dDrainOffscreen = Axle::VFXScalability::EvaluateSignificance(
+                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::SleepAfterDrain,
+                qs, Axle::VFXQualityLevel::High, th, obs, {200.0f, -1.0f, -10.0f}, {202.0f, 1.0f, -8.0f}, 0.0f, 5u);
+            VFX_CORE_CHECK(dDrainOffscreen.Tier == Axle::VFXSignificanceTier::CulledOffscreen &&
+                               dDrainOffscreen.FrustumCulled && !dDrainOffscreen.ShouldRender &&
+                               !dDrainOffscreen.ShouldEmit && dDrainOffscreen.ShouldSimulate,
+                           "Offscreen SleepAfterDrain continues simulating active particles with emission disabled");
+
+            const auto dDrainDone = Axle::VFXScalability::EvaluateSignificance(
+                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::SleepAfterDrain,
+                qs, Axle::VFXQualityLevel::High, th, obs, {200.0f, -1.0f, -10.0f}, {202.0f, 1.0f, -8.0f}, 0.0f, 0u);
+            VFX_CORE_CHECK(!dDrainDone.ShouldSimulate, "Offscreen SleepAfterDrain sleeps once alive count reaches 0");
+
+            const auto dAuth = Axle::VFXScalability::EvaluateSignificance(
+                Axle::VFXSignificancePolicy::AuthoritativeGameplay, Axle::VFXOffscreenPolicy::PauseAndHold,
+                qs, Axle::VFXQualityLevel::Low, th, obs, {300.0f, -1.0f, 50.0f}, {302.0f, 1.0f, 52.0f}, 10.0f, 0u);
+            VFX_CORE_CHECK(dAuth.ShouldSimulate && dAuth.ShouldEmit && dAuth.TickDivisor == 1u &&
+                               std::abs(dAuth.EffectiveSpawnScale - 1.0f) < 1e-4f && !dAuth.ShouldRender,
+                           "AuthoritativeGameplay remains 100% full-rate simulation offscreen & on Low quality");
+        }
+
+        // 3. VFXInstancePool recycling, generation invalidation, priority/distance eviction & drop counters
+        {
+            Axle::VFXInstancePool pool;
+            pool.SetMaxActiveInstances(2u);
+            pool.SetMaxIdlePerAsset(4u);
+
+            Axle::VFXInstanceHandle hLowFar{}, hMedMid{}, hHighRejected{}, hEvicted{};
+            bool reused = false;
+            const glm::vec3 camPos{0.0f, 0.0f, 0.0f};
+            VFX_CORE_CHECK(pool.Acquire(100u, 1, {0.0f, 0.0f, 50.0f}, camPos, true, hLowFar, reused, &hEvicted),
+                           "Acquire first pooled instance");
+            VFX_CORE_CHECK(!reused && !hEvicted.IsValid() && pool.IsAlive(hLowFar),
+                           "First acquire creates slot 0 without eviction");
+            VFX_CORE_CHECK(pool.Acquire(100u, 2, {0.0f, 0.0f, 10.0f}, camPos, true, hMedMid, reused, &hEvicted),
+                           "Acquire second pooled instance");
+            VFX_CORE_CHECK(pool.GetActiveCount() == 2u, "Pool at capacity 2");
+
+            // Incoming lower priority than worst (priority 0 < 1) must be dropped cleanly
+            VFX_CORE_CHECK(!pool.Acquire(100u, 0, {0.0f, 0.0f, 1.0f}, camPos, true, hHighRejected, reused, &hEvicted) &&
+                               pool.GetDroppedAdmissions() == 1u && pool.IsAlive(hLowFar) && pool.IsAlive(hMedMid),
+                           "Lower-priority saturated request drops cleanly without evicting active slots");
+
+            // Incoming higher priority (5 > 1) evicts worst (hLowFar) and invalidates its stale handle
+            Axle::VFXInstanceHandle hUrgent{};
+            VFX_CORE_CHECK(pool.Acquire(100u, 5, {0.0f, 0.0f, 80.0f}, camPos, true, hUrgent, reused, &hEvicted),
+                           "Higher-priority request admits by evicting lowest-priority instance");
+            VFX_CORE_CHECK(hEvicted == hLowFar && !pool.IsAlive(hLowFar) && pool.IsAlive(hUrgent) &&
+                               pool.GetEvictedCount() == 1u && reused,
+                           "Eviction invalidates victim generation immediately and recycles matching AssetKey slot");
+
+            // Explicit release invalidates handle and subsequent acquire recycles the released slot cleanly
+            VFX_CORE_CHECK(pool.Release(hMedMid) && !pool.IsAlive(hMedMid) && !pool.Release(hMedMid),
+                           "Release invalidates handle immediately and rejects double release");
+            Axle::VFXInstanceHandle hRecycled{};
+            VFX_CORE_CHECK(pool.Acquire(100u, 2, {0.0f, 0.0f, 2.0f}, camPos, true, hRecycled, reused) &&
+                               reused && hRecycled.Slot == hMedMid.Slot && hRecycled.Generation != hMedMid.Generation &&
+                               !pool.IsAlive(hMedMid) && pool.GetRecycleCount() >= 1u,
+                           "Acquire reuses idle AssetKey slot with bumped Generation");
+        }
+
+        // 4. ParticleSystem scene spawn budget + emission scale + Pool memory accounting
+        {
+            Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            cfg.MaxParticles = 100u;
+            cfg.EmissionRate = 100.0f;
+            Axle::ParticleSystem sys(cfg);
+            uint32_t sceneSpawnRemaining = 5u;
+            uint64_t sceneDroppedSpawns = 0u;
+            sys.SetSceneSpawnBudget(&sceneSpawnRemaining, &sceneDroppedSpawns);
+            sys.EmitBurst(12u);
+            VFX_CORE_CHECK(sys.GetActiveParticleCount() == 5u && sceneSpawnRemaining == 0u &&
+                               sceneDroppedSpawns == 7u && sys.GetDroppedSpawnCount() == 7u,
+                           "Scene spawn budget caps burst strictly and increments DroppedSpawns accurately");
+            VFX_CORE_CHECK(sys.GetPool().GetMemoryUsageBytes() > 0u,
+                           "ParticlePool reports non-zero SoA memory footprint");
+            sys.SetSceneSpawnBudget(nullptr, nullptr);
+            sys.SetEmissionScale(0.5f);
+            sys.Reset();
+            sys.Update(1.0f);
+            VFX_CORE_CHECK(sys.GetActiveParticleCount() == 50u && std::abs(sys.GetEmissionScale() - 0.5f) < 1e-4f,
+                           "EmissionScale scales emission count without mutating authored Config.EmissionRate");
+        }
+
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -1339,6 +1506,7 @@ int main() {
     if (!TestSharedTransportAndDeterministicSeek()) return 1;
     if (!TestBoundedCollisionPrimitivesAndEventOrder()) return 1;
     if (!TestRibbonsFlipbookClampAnd3DTransforms()) return 1;
+    if (!TestScalabilityBoundsSignificanceAndPool()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

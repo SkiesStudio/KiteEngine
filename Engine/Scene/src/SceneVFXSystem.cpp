@@ -6,10 +6,13 @@
 #include <Axle/VFXHashPRNG.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <tuple>
 
 namespace Axle {
+
+    static constexpr uint32_t kTransientSlotMask = 0x80000000u;
 
     namespace {
         glm::vec3 SafeDecomposeScale(const glm::mat4& m) {
@@ -118,11 +121,13 @@ namespace Axle {
                                               uint32_t maxEventsPerTick,
                                               uint32_t maxSpawnsPerTick,
                                               uint64_t* outDroppedEvents,
-                                              uint64_t* outDroppedSpawns) {
+                                              uint64_t* outDroppedSpawns,
+                                              uint64_t* outEventsDispatched) {
         uint32_t eventsLeft = maxEventsPerTick;
         uint32_t spawnsLeft = maxSpawnsPerTick;
         uint64_t droppedEvents = 0;
         uint64_t droppedSpawns = 0;
+        uint64_t eventsDispatched = 0;
         for (int generation = 0; generation < 4; ++generation) {
             std::vector<ParticleEvent> events;
             for (auto& stack : stacks) {
@@ -144,6 +149,7 @@ namespace Axle {
                     break;
                 }
                 --eventsLeft;
+                ++eventsDispatched;
                 auto target = std::find_if(stacks.begin(), stacks.end(), [&](const auto& s) {
                     return s.Id == event.TargetEmitterName;
                 });
@@ -178,6 +184,7 @@ namespace Axle {
         }
         if (outDroppedEvents) *outDroppedEvents += droppedEvents;
         if (outDroppedSpawns) *outDroppedSpawns += droppedSpawns;
+        if (outEventsDispatched) *outEventsDispatched += eventsDispatched;
     }
 
     VFXInstanceHandle SceneVFXSystem::AllocateSlot(entt::entity owner,
@@ -217,6 +224,14 @@ namespace Axle {
         inst.Seed = (seedOverride != 0) ? seedOverride : inst.EffectiveDefinition.Seed;
         inst.Playing = startPlaying;
         inst.IsCharacterEffect = isCharacterEffect;
+        inst.OffscreenPolicy = inst.EffectiveDefinition.OffscreenPolicy;
+        if (!inst.EffectiveDefinition.Emitters.empty()) {
+            inst.RequestedRoute = inst.EffectiveDefinition.Emitters.front().RequestedRoute;
+        }
+        inst.EffectiveRoute = VFXExecutionRoute::CPU;
+        if (inst.RequestedRoute == VFXExecutionRoute::GPU) {
+            inst.FallbackOrFailureReason = "cpu_simulation_active_pending_gpu_route";
+        }
 
         inst.Emitters.reserve(inst.EffectiveDefinition.Emitters.size());
         for (const auto& ed : inst.EffectiveDefinition.Emitters) {
@@ -255,6 +270,7 @@ namespace Axle {
         }
 
         BindPhysicsSceneToInstance(inst, physicsScene);
+        UpdateInstanceWorldBounds(inst);
         inst.Transport.NotifyExternalReset(inst.Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
         if (inst.Playing) {
             PrewarmInstance(inst, physicsScene);
@@ -304,9 +320,22 @@ namespace Axle {
     }
 
     void SceneVFXSystem::DestroySlot(VFXInstanceHandle handle) {
-        if (!handle.IsValid() || handle.Slot >= m_Instances.size()) return;
+        if (!handle.IsValid()) return;
+        if ((handle.Slot & kTransientSlotMask) != 0u) {
+            ReleaseTransientEffect(handle);
+            return;
+        }
+        if (handle.Slot >= m_Instances.size()) return;
         auto& inst = m_Instances[handle.Slot];
         if (inst.Handle != handle) return;
+        m_HistoricalDroppedSpawns += inst.Stats.DroppedSpawns;
+        m_HistoricalDroppedEvents += inst.Stats.DroppedEvents;
+        for (const auto& stack : inst.Emitters) {
+            if (stack.System) {
+                m_HistoricalDroppedSpawns += stack.System->GetDroppedSpawnCount();
+                m_HistoricalDroppedEvents += stack.System->GetDroppedEventCount();
+            }
+        }
         inst = VFXRuntimeInstance{};
         m_FreeSlots.push_back(handle.Slot);
     }
@@ -474,8 +503,15 @@ namespace Axle {
                                           comp.ParameterOverrides,
                                           comp.MaterialOverrides,
                                           physicsScene);
-        if (const auto* inst = GetInstance(comp.RuntimeHandle); inst && !inst->OverrideDiagnostics.empty()) {
-            comp.LastDiagnostic = inst->OverrideDiagnostics.front().Message;
+        if (auto* inst = GetInstance(comp.RuntimeHandle)) {
+            inst->MaxRenderDistance = comp.MaxRenderDistance;
+            inst->Priority = comp.Priority;
+            inst->OffscreenPolicy = (comp.OffscreenPolicy != VFXOffscreenPolicy::PauseAndHold)
+                ? comp.OffscreenPolicy
+                : inst->EffectiveDefinition.OffscreenPolicy;
+            if (!inst->OverrideDiagnostics.empty()) {
+                comp.LastDiagnostic = inst->OverrideDiagnostics.front().Message;
+            }
         }
         return comp.RuntimeHandle;
     }
@@ -514,13 +550,27 @@ namespace Axle {
     }
 
     VFXRuntimeInstance* SceneVFXSystem::GetInstance(VFXInstanceHandle handle) {
-        if (!handle.IsValid() || handle.Slot >= m_Instances.size()) return nullptr;
+        if (!handle.IsValid()) return nullptr;
+        if ((handle.Slot & kTransientSlotMask) != 0u) {
+            const uint32_t rawSlot = handle.Slot & ~kTransientSlotMask;
+            if (rawSlot >= m_TransientInstances.size()) return nullptr;
+            auto& inst = m_TransientInstances[rawSlot];
+            return (inst.Handle == handle) ? &inst : nullptr;
+        }
+        if (handle.Slot >= m_Instances.size()) return nullptr;
         auto& inst = m_Instances[handle.Slot];
         return (inst.Handle == handle) ? &inst : nullptr;
     }
 
     const VFXRuntimeInstance* SceneVFXSystem::GetInstance(VFXInstanceHandle handle) const {
-        if (!handle.IsValid() || handle.Slot >= m_Instances.size()) return nullptr;
+        if (!handle.IsValid()) return nullptr;
+        if ((handle.Slot & kTransientSlotMask) != 0u) {
+            const uint32_t rawSlot = handle.Slot & ~kTransientSlotMask;
+            if (rawSlot >= m_TransientInstances.size()) return nullptr;
+            const auto& inst = m_TransientInstances[rawSlot];
+            return (inst.Handle == handle) ? &inst : nullptr;
+        }
+        if (handle.Slot >= m_Instances.size()) return nullptr;
         const auto& inst = m_Instances[handle.Slot];
         return (inst.Handle == handle) ? &inst : nullptr;
     }
@@ -700,13 +750,34 @@ namespace Axle {
         }
     }
 
+    void SceneVFXSystem::UpdateInstanceWorldBounds(VFXRuntimeInstance& inst) {
+        const auto localB = VFXBounds::ComputeConservativeLocalBounds(inst.EffectiveDefinition);
+        if (!localB.Valid) {
+            inst.WorldBoundsMin = inst.LastWorldPosition - glm::vec3(2.0f);
+            inst.WorldBoundsMax = inst.LastWorldPosition + glm::vec3(2.0f);
+            return;
+        }
+        const auto worldB = VFXBounds::TransformAABBToWorld(
+            localB.Min, localB.Max, inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+        if (worldB.Valid) {
+            inst.WorldBoundsMin = worldB.Min;
+            inst.WorldBoundsMax = worldB.Max;
+        } else {
+            inst.WorldBoundsMin = inst.LastWorldPosition - glm::vec3(2.0f);
+            inst.WorldBoundsMax = inst.LastWorldPosition + glm::vec3(2.0f);
+        }
+    }
+
     void SceneVFXSystem::StepInstance(VFXRuntimeInstance& inst,
                                       float dt,
                                       PhysicsScene* physicsScene,
                                       bool suppressExternalCallbacks,
                                       const SceneData* scene,
-                                      uint32_t* sceneQueryBudgetRemaining) {
+                                      uint32_t* sceneQueryBudgetRemaining,
+                                      uint32_t* sceneSpawnBudgetRemaining,
+                                      uint32_t* sceneEventBudgetRemaining) {
         BindPhysicsSceneToInstance(inst, physicsScene, scene);
+        UpdateInstanceWorldBounds(inst);
         for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
             auto& stack = inst.Emitters[idx];
             if (stack.System) {
@@ -715,8 +786,11 @@ namespace Axle {
                 stack.System->SetSuppressExternalCallbacks(suppressExternalCallbacks);
                 stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
                 stack.System->SetCollisionQueryBudget(sceneQueryBudgetRemaining, &m_DroppedCollisionQueries);
+                stack.System->SetSceneSpawnBudget(sceneSpawnBudgetRemaining, &m_SceneDroppedSpawns);
             }
         }
+        uint64_t instSpawnedThisTick = 0u;
+        uint64_t instQueriesThisTick = 0u;
         for (auto& stack : inst.Emitters) {
             if (stack.Enabled && stack.System) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
@@ -726,6 +800,8 @@ namespace Axle {
                 if (droppedAfter > droppedBefore) {
                     inst.Stats.DroppedCollisionQueries += (droppedAfter - droppedBefore);
                 }
+                instSpawnedThisTick += stack.System->GetSpawnedThisTick();
+                instQueriesThisTick += stack.System->GetCollisionQueriesUsedThisTick();
                 const uint64_t currentTp = stack.System->GetTeleportCutCount();
                 const bool tpCut = (currentTp != stack.ObservedTeleportCount);
                 stack.ObservedTeleportCount = currentTp;
@@ -743,18 +819,26 @@ namespace Axle {
             if (stack.System) {
                 stack.System->SetSuppressExternalCallbacks(false);
                 stack.System->SetCollisionQueryBudget(nullptr, nullptr);
+                stack.System->SetSceneSpawnBudget(nullptr, nullptr);
             }
         }
+        const uint32_t maxEv = sceneEventBudgetRemaining ? *sceneEventBudgetRemaining : 500u;
+        const uint32_t maxSp = sceneSpawnBudgetRemaining ? std::min(*sceneSpawnBudgetRemaining, 2000u) : 2000u;
         uint64_t droppedEv = 0;
         uint64_t droppedSpawns = 0;
-        DispatchEffectEvents(inst.Emitters, 500, 2000, &droppedEv, &droppedSpawns);
+        uint64_t dispatchedEv = 0;
+        DispatchEffectEvents(inst.Emitters, maxEv, maxSp, &droppedEv, &droppedSpawns, &dispatchedEv);
+        if (sceneEventBudgetRemaining) {
+            *sceneEventBudgetRemaining = (*sceneEventBudgetRemaining > dispatchedEv)
+                ? static_cast<uint32_t>(*sceneEventBudgetRemaining - dispatchedEv)
+                : 0u;
+        }
         inst.Stats.DroppedEvents += droppedEv;
         inst.Stats.DroppedSpawns += droppedSpawns;
-        for (const auto& stack : inst.Emitters) {
-            if (stack.System) {
-                // Capture per-emitter queue overflows deterministically via stack counters
-            }
-        }
+        inst.SpawnedThisTick = instSpawnedThisTick;
+        inst.CollisionQueriesUsedThisTick = instQueriesThisTick;
+        inst.EventsDispatchedThisTick = dispatchedEv;
+        inst.HasSteppedOnce = true;
     }
 
     void SceneVFXSystem::UpdateSingleInstance(VFXInstanceHandle handle,
@@ -802,11 +886,20 @@ namespace Axle {
             comp.RuntimeHandle = {};
             comp.RuntimePlaying = false;
         }
+        m_TransientInstances.clear();
+        m_TransientPool.Clear();
     }
 
     void SceneVFXSystem::Clear() {
         m_Instances.clear();
         m_FreeSlots.clear();
+        m_TransientInstances.clear();
+        m_TransientPool.Clear();
+        m_DroppedCollisionQueries = 0;
+        m_SceneDroppedSpawns = 0;
+        m_HistoricalDroppedSpawns = 0;
+        m_HistoricalDroppedEvents = 0;
+        m_Telemetry = {};
     }
 
     void SceneVFXSystem::TeardownEntity(SceneData& scene, entt::entity entity) {
@@ -829,16 +922,253 @@ namespace Axle {
         }
     }
 
+    void SceneVFXSystem::SetBudget(const VFXSceneBudget& budget) {
+        m_Budget = budget;
+        m_MaxSceneCollisionQueriesPerTick = budget.MaxCollisionQueriesPerTick;
+        m_TransientPool.SetMaxActiveInstances(budget.MaxActiveInstances);
+        m_TransientPool.SetMaxIdlePerAsset(budget.MaxPooledIdlePerAsset);
+    }
+
+    VFXInstanceHandle SceneVFXSystem::SpawnTransientEffect(const ParticleEffectDefinition& def,
+                                                             std::shared_ptr<const VFXAssetRecord> sharedRecord,
+                                                             const glm::vec3& worldPos,
+                                                             const glm::quat& worldRot,
+                                                             const glm::vec3& worldScale,
+                                                             int32_t priority,
+                                                             uint32_t seedOverride,
+                                                             PhysicsScene* physicsScene,
+                                                             uint64_t assetKeyOverride) {
+        uint64_t assetKey = assetKeyOverride;
+        if (assetKey == 0ull) {
+            assetKey = sharedRecord ? static_cast<uint64_t>(sharedRecord->AssetUUID) : def.ComputeSemanticHash();
+        }
+        if (assetKey == 0ull) {
+            assetKey = 1ull;
+        }
+
+        const bool hasObs = m_HasManualObserver && m_ManualObserver.Valid;
+        const glm::vec3 obsPos = hasObs ? m_ManualObserver.CameraPosition : glm::vec3(0.0f);
+
+        VFXInstanceHandle rawHandle{};
+        bool reusedSlot = false;
+        VFXInstanceHandle evictedRaw{};
+        m_TransientPool.SetMaxActiveInstances(m_Budget.MaxActiveInstances);
+        m_TransientPool.SetMaxIdlePerAsset(m_Budget.MaxPooledIdlePerAsset);
+        if (!m_TransientPool.Acquire(assetKey, priority, worldPos, obsPos, hasObs,
+                                     rawHandle, reusedSlot, &evictedRaw, true)) {
+            m_Telemetry.DroppedInstances = m_TransientPool.GetDroppedAdmissions();
+            return {};
+        }
+
+        auto archiveInstanceDrops = [&](const VFXRuntimeInstance& oldInst) {
+            m_HistoricalDroppedSpawns += oldInst.Stats.DroppedSpawns;
+            m_HistoricalDroppedEvents += oldInst.Stats.DroppedEvents;
+            for (const auto& s : oldInst.Emitters) {
+                if (s.System) {
+                    m_HistoricalDroppedSpawns += s.System->GetDroppedSpawnCount();
+                    m_HistoricalDroppedEvents += s.System->GetDroppedEventCount();
+                }
+            }
+        };
+
+        if (evictedRaw.IsValid() && evictedRaw.Slot < m_TransientInstances.size() && evictedRaw.Slot != rawHandle.Slot) {
+            archiveInstanceDrops(m_TransientInstances[evictedRaw.Slot]);
+            m_TransientInstances[evictedRaw.Slot].Handle = {};
+            m_TransientInstances[evictedRaw.Slot].Playing = false;
+        }
+        if (rawHandle.Slot >= m_TransientInstances.size()) {
+            m_TransientInstances.resize(rawHandle.Slot + 1u);
+        }
+
+        const VFXInstanceHandle extHandle{ rawHandle.Slot | kTransientSlotMask, rawHandle.Generation };
+        auto& inst = m_TransientInstances[rawHandle.Slot];
+
+        const bool sameShapeReuse = reusedSlot &&
+            inst.Emitters.size() == (sharedRecord ? sharedRecord->Definition.Emitters.size() : def.Emitters.size()) &&
+            !inst.Emitters.empty();
+        archiveInstanceDrops(inst);
+
+        if (sameShapeReuse) {
+            inst.Handle = extHandle;
+            inst.OwnerEntity = entt::null;
+            inst.SharedRecord = std::move(sharedRecord);
+            inst.AuthoredDefinition = inst.SharedRecord ? ParticleEffectDefinition{} : def;
+            inst.ActiveParameterOverrides.clear();
+            inst.ActiveMaterialOverrides.clear();
+            inst.OverrideDiagnostics.clear();
+            inst.RuntimeDiagnostics.clear();
+            inst.Stats = {};
+            inst.OwnerIgnoreBodyRawIDs.clear();
+            const ParticleEffectDefinition& baseDef = inst.SharedRecord ? inst.SharedRecord->Definition : inst.AuthoredDefinition;
+            VFXBlackboard::Resolve(baseDef, inst.ActiveParameterOverrides, inst.ResolvedBlackboard, &inst.OverrideDiagnostics);
+            VFXBlackboard::ApplyToDefinition(baseDef, inst.ResolvedBlackboard, inst.EffectiveDefinition);
+            inst.Seed = (seedOverride != 0u) ? seedOverride : inst.EffectiveDefinition.Seed;
+            inst.Playing = true;
+            inst.IsCharacterEffect = false;
+            inst.FinishedEventEmitted = false;
+            inst.PrevActiveParticleCount = 0u;
+            inst.LastPublishedCollisionCount = 0u;
+            inst.IsPooledTransient = true;
+            inst.Priority = priority;
+            inst.OffscreenPolicy = inst.EffectiveDefinition.OffscreenPolicy;
+            inst.WasCulledOffscreen = false;
+            inst.HasSteppedOnce = false;
+            inst.DecimationCounter = 0u;
+            inst.AccumulatedDecimatedDt = 0.0f;
+            inst.LastWorldPosition = worldPos;
+            inst.LastWorldRotation = worldRot;
+            inst.LastWorldScale = worldScale;
+            for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
+                auto& stack = inst.Emitters[idx];
+                const auto& ed = inst.EffectiveDefinition.Emitters[idx];
+                stack.Config = ed.Config;
+                stack.Resources = ed.Resources;
+                stack.Enabled = ed.Enabled;
+                stack.Visible = true;
+                stack.TriggerOnly = ed.TriggerOnly;
+                stack.OutputKind = ed.OutputKind;
+                stack.MeshRef = ed.MeshRef;
+                stack.SortLayer = ed.SortLayer;
+                stack.SortOrder = ed.SortOrder;
+                stack.LocalTransform = ed.LocalTransform;
+                if (stack.System) {
+                    stack.System->SetConfig(stack.Config);
+                    stack.System->Reset();
+                    stack.System->SetSeed(HashEmitterSeed(inst.Seed, stack.Id));
+                    stack.System->SetDeterministicIdentity(inst.Seed, VFXHashPRNG::HashString32(stack.Id.empty() ? stack.Name : stack.Id));
+                    stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
+                    stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly && stack.Config.PlayOnAwake);
+                    stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
+                } else {
+                    stack.Initialize(inst.Seed);
+                    stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
+                }
+                stack.RibbonBuilder.Reset();
+            }
+            inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
+            BindPhysicsSceneToInstance(inst, physicsScene);
+            UpdateInstanceWorldBounds(inst);
+            PrewarmInstance(inst, physicsScene);
+        } else {
+            inst = VFXRuntimeInstance{};
+            inst.Handle = extHandle;
+            inst.OwnerEntity = entt::null;
+            inst.SharedRecord = std::move(sharedRecord);
+            inst.AuthoredDefinition = inst.SharedRecord ? ParticleEffectDefinition{} : def;
+            const ParticleEffectDefinition& baseDef = inst.SharedRecord ? inst.SharedRecord->Definition : inst.AuthoredDefinition;
+            VFXBlackboard::Resolve(baseDef, inst.ActiveParameterOverrides, inst.ResolvedBlackboard, &inst.OverrideDiagnostics);
+            VFXBlackboard::ApplyToDefinition(baseDef, inst.ResolvedBlackboard, inst.EffectiveDefinition);
+            inst.Seed = (seedOverride != 0u) ? seedOverride : inst.EffectiveDefinition.Seed;
+            inst.Playing = true;
+            inst.IsPooledTransient = true;
+            inst.Priority = priority;
+            inst.OffscreenPolicy = inst.EffectiveDefinition.OffscreenPolicy;
+            if (!inst.EffectiveDefinition.Emitters.empty()) {
+                inst.RequestedRoute = inst.EffectiveDefinition.Emitters.front().RequestedRoute;
+            }
+            inst.EffectiveRoute = VFXExecutionRoute::CPU;
+            inst.LastWorldPosition = worldPos;
+            inst.LastWorldRotation = worldRot;
+            inst.LastWorldScale = worldScale;
+            inst.Emitters.reserve(inst.EffectiveDefinition.Emitters.size());
+            for (const auto& ed : inst.EffectiveDefinition.Emitters) {
+                VFXRuntimeEmitterStack stack;
+                stack.SetDefinition(ed);
+                inst.Emitters.push_back(std::move(stack));
+            }
+            for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
+                inst.Emitters[idx].Initialize(inst.Seed);
+                if (inst.Emitters[idx].System) {
+                    inst.Emitters[idx].System->SetEmitterIndex(static_cast<uint32_t>(idx));
+                }
+            }
+            BindPhysicsSceneToInstance(inst, physicsScene);
+            UpdateInstanceWorldBounds(inst);
+            inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
+            PrewarmInstance(inst, physicsScene);
+        }
+
+        m_Telemetry.DroppedInstances = m_TransientPool.GetDroppedAdmissions();
+        m_Telemetry.EvictedInstances = m_TransientPool.GetEvictedCount();
+        m_Telemetry.PooledIdleInstances = m_TransientPool.GetIdleCount();
+        return extHandle;
+    }
+
+    VFXInstanceHandle SceneVFXSystem::SpawnTransientEffectByAsset(UUID assetUUID,
+                                                                    const std::string& assetPath,
+                                                                    const glm::vec3& worldPos,
+                                                                    const glm::quat& worldRot,
+                                                                    const glm::vec3& worldScale,
+                                                                    int32_t priority,
+                                                                    uint32_t seedOverride,
+                                                                    PhysicsScene* physicsScene) {
+        std::vector<VFXDiagnostic> diags;
+        auto record = GetResourceCache().Acquire(assetUUID, assetPath, &diags);
+        if (!record) return {};
+        return SpawnTransientEffect(record->Definition, record, worldPos, worldRot, worldScale,
+                                    priority, seedOverride, physicsScene, static_cast<uint64_t>(record->AssetUUID));
+    }
+
+    bool SceneVFXSystem::ReleaseTransientEffect(VFXInstanceHandle handle) {
+        if (!handle.IsValid() || (handle.Slot & kTransientSlotMask) == 0u) {
+            return false;
+        }
+        const VFXInstanceHandle rawHandle{ handle.Slot & ~kTransientSlotMask, handle.Generation };
+        if (!m_TransientPool.Release(rawHandle)) {
+            return false;
+        }
+        if (rawHandle.Slot < m_TransientInstances.size()) {
+            auto& inst = m_TransientInstances[rawHandle.Slot];
+            if (inst.Handle == handle) {
+                m_HistoricalDroppedSpawns += inst.Stats.DroppedSpawns;
+                m_HistoricalDroppedEvents += inst.Stats.DroppedEvents;
+                for (auto& s : inst.Emitters) {
+                    if (s.System) {
+                        m_HistoricalDroppedSpawns += s.System->GetDroppedSpawnCount();
+                        m_HistoricalDroppedEvents += s.System->GetDroppedEventCount();
+                        s.System->Reset();
+                    }
+                    s.RibbonBuilder.Reset();
+                }
+                inst.Stats = {};
+                inst.Handle = {};
+                inst.Playing = false;
+            }
+        }
+        m_Telemetry.PooledIdleInstances = m_TransientPool.GetIdleCount();
+        return true;
+    }
+
     void SceneVFXSystem::TickFixed(SceneData& scene, Timestep fixedDt, PhysicsScene* physicsScene) {
+        const auto tickStart = std::chrono::steady_clock::now();
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
         const float dt = fixedDt.GetSeconds();
         if (dt <= 0.0f) return;
 
-        uint32_t sceneQueryBudget = m_MaxSceneCollisionQueriesPerTick;
+        m_MaxSceneCollisionQueriesPerTick = m_Budget.MaxCollisionQueriesPerTick;
+        uint32_t sceneQueryBudget = m_Budget.MaxCollisionQueriesPerTick;
+        const uint32_t currentAlive = GetTotalActiveParticleCount();
+        const uint32_t aliveHeadroom = (m_Budget.MaxActiveParticles > currentAlive)
+            ? (m_Budget.MaxActiveParticles - currentAlive)
+            : 0u;
+        uint32_t sceneSpawnBudget = std::min(m_Budget.MaxSpawnsPerTick, aliveHeadroom);
+        uint32_t sceneEventBudget = m_Budget.MaxEventsPerTick;
+
         Scene* runtimeScene = scene.GetRuntimeScene();
         const bool canPublishBus = (runtimeScene != nullptr && !runtimeScene->IsPreviewScene());
         bool publishedAnyBusEvent = false;
+
+        VFXSignificanceObserver observer{};
+        if (m_HasManualObserver) {
+            observer = m_ManualObserver;
+        } else if (runtimeScene && runtimeScene->GetCameraDirector().HasActiveCamera()) {
+            observer.Valid = true;
+            observer.CameraPosition = runtimeScene->GetCameraDirector().GetActivePose().Position;
+            observer.Frustum = VFXFrustumPlanes::FromViewProjection(
+                runtimeScene->GetCameraDirector().GetBlendedCamera().GetViewProjectionMatrixZO(), true);
+            observer.HasFrustum = true;
+        }
 
         // 1. Step CharacterVFXComponent locomotion drivers in ascending entity order
         thread_local std::vector<entt::entity> charVfxEntities;
@@ -883,107 +1213,267 @@ namespace Axle {
                 footInst->LastWorldPosition = worldPos;
                 footInst->LastWorldRotation = worldRot;
                 footInst->LastWorldScale = worldScale;
-                StepInstance(*footInst, dt, physicsScene, false, &scene, &sceneQueryBudget);
+                StepInstance(*footInst, dt, physicsScene, false, &scene, &sceneQueryBudget, &sceneSpawnBudget, &sceneEventBudget);
             }
             if (auto* landInst = GetInstance(cvfx.LandingHandle)) {
                 landInst->LastWorldPosition = worldPos;
                 landInst->LastWorldRotation = worldRot;
                 landInst->LastWorldScale = worldScale;
-                StepInstance(*landInst, dt, physicsScene, false, &scene, &sceneQueryBudget);
+                StepInstance(*landInst, dt, physicsScene, false, &scene, &sceneQueryBudget, &sceneSpawnBudget, &sceneEventBudget);
             }
         }
 
-        // 2. Step VFXComponent runtime instances in deterministic ascending entity order
-        thread_local std::vector<entt::entity> vfxEntities;
-        vfxEntities.clear();
+        // 2. Partition VFXComponent instances: AuthoritativeGameplay before Cosmetic, ascending entity order
+        thread_local std::vector<entt::entity> authEntities;
+        thread_local std::vector<entt::entity> cosmeticEntities;
+        authEntities.clear();
+        cosmeticEntities.clear();
         for (auto entityID : registry.view<VFXComponent, TransformComponent>()) {
-            vfxEntities.push_back(entityID);
-        }
-        std::sort(vfxEntities.begin(), vfxEntities.end(), [](entt::entity a, entt::entity b) {
-            return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
-        });
-
-        for (auto entityID : vfxEntities) {
             if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& comp = registry.get<VFXComponent>(entityID);
             if (!comp.Active) continue;
-
             if (!comp.RuntimeHandle.IsValid() && !comp.MissingAssetError) {
                 EnsureInstance(scene, entityID, physicsScene);
             }
-            auto* inst = GetInstance(comp.RuntimeHandle);
+            const auto* inst = GetInstance(comp.RuntimeHandle);
             if (!inst) continue;
+            if (inst->EffectiveDefinition.SignificancePolicy == VFXSignificancePolicy::AuthoritativeGameplay) {
+                authEntities.push_back(entityID);
+            } else {
+                cosmeticEntities.push_back(entityID);
+            }
+        }
+        auto sortById = [](entt::entity a, entt::entity b) {
+            return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
+        };
+        std::sort(authEntities.begin(), authEntities.end(), sortById);
+        std::sort(cosmeticEntities.begin(), cosmeticEntities.end(), sortById);
 
-            const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
-            inst->LastWorldPosition = glm::vec3(worldMat[3]);
-            inst->LastWorldScale = SafeDecomposeScale(worldMat);
-            inst->LastWorldRotation = SafeDecomposeRotation(worldMat, inst->LastWorldScale);
-            if (inst->Transport.IsSeekPending()) {
-                auto hooks = MakeTransportHooks(*inst, physicsScene);
-                inst->Transport.Pump(0.0f, hooks);
-            } else if (inst->Playing) {
-                StepInstance(*inst, dt, physicsScene, false, &scene, &sceneQueryBudget);
+        auto evaluateAndStepInstance = [&](VFXRuntimeInstance& inst, bool updateTransport) {
+            UpdateInstanceWorldBounds(inst);
+            uint32_t curAlive = 0u;
+            for (const auto& s : inst.Emitters) {
+                if (s.System) curAlive += s.System->GetActiveParticleCount();
+            }
+            const VFXSignificanceDecision decision = VFXScalability::EvaluateSignificance(
+                inst.EffectiveDefinition.SignificancePolicy,
+                inst.OffscreenPolicy,
+                inst.EffectiveDefinition.QualityScaling,
+                m_Budget.QualityLevel,
+                m_SignificanceThresholds,
+                observer,
+                inst.WorldBoundsMin,
+                inst.WorldBoundsMax,
+                inst.MaxRenderDistance,
+                curAlive);
+            inst.LastSignificance = decision;
+
+            if (inst.WasCulledOffscreen && decision.Tier != VFXSignificanceTier::CulledOffscreen) {
+                inst.AccumulatedDecimatedDt = 0.0f;
+                inst.DecimationCounter = 0u;
+                for (auto& s : inst.Emitters) {
+                    if (s.OutputKind == VFXOutputKind::Ribbon) {
+                        s.RibbonBuilder.NotifyTeleportCut();
+                    }
+                    if (s.System) {
+                        s.System->NotifyTeleportCut();
+                    }
+                }
+            }
+            inst.WasCulledOffscreen = (decision.Tier == VFXSignificanceTier::CulledOffscreen);
+
+            inst.SpawnedThisTick = 0u;
+            inst.CollisionQueriesUsedThisTick = 0u;
+            inst.EventsDispatchedThisTick = 0u;
+
+            if (updateTransport && inst.Transport.IsSeekPending()) {
+                auto hooks = MakeTransportHooks(inst, physicsScene);
+                inst.Transport.Pump(0.0f, hooks);
+                return;
+            }
+            if (!inst.Playing || !decision.ShouldSimulate) {
+                return;
             }
 
-            if (!inst->RuntimeDiagnostics.empty()) {
-                comp.LastDiagnostic = inst->RuntimeDiagnostics.front().Message;
-            } else if (!inst->OverrideDiagnostics.empty()) {
-                comp.LastDiagnostic = inst->OverrideDiagnostics.front().Message;
+            float stepDt = dt;
+            if (decision.TickDivisor > 1u) {
+                inst.AccumulatedDecimatedDt += dt;
+                ++inst.DecimationCounter;
+                if (inst.DecimationCounter < decision.TickDivisor) {
+                    return;
+                }
+                stepDt = inst.AccumulatedDecimatedDt;
+                inst.AccumulatedDecimatedDt = 0.0f;
+                inst.DecimationCounter = 0u;
             }
 
-            if (canPublishBus) {
-                const UUID ownerUUID = registry.all_of<IDComponent>(entityID)
-                    ? registry.get<IDComponent>(entityID).ID
-                    : UUID{0};
-                uint64_t totalCollisions = 0;
-                uint32_t totalActive = 0;
-                bool anyFinished = true;
-                glm::vec3 collisionWorldPos = inst->LastWorldPosition;
-                bool hasCollisionPos = false;
-                for (const auto& stack : inst->Emitters) {
-                    if (!stack.System) continue;
-                    totalCollisions += stack.System->GetCollisionCount();
-                    totalActive += stack.System->GetPool().GetActiveCount();
-                    if (!hasCollisionPos && stack.System->GetLastCollisionWorldPosition(collisionWorldPos)) {
-                        hasCollisionPos = true;
+            const float emitScale = decision.ShouldEmit ? decision.EffectiveSpawnScale : 0.0f;
+            for (auto& s : inst.Emitters) {
+                if (s.System) {
+                    s.System->SetEmissionScale(emitScale);
+                }
+            }
+            StepInstance(inst, stepDt, physicsScene, false, &scene, &sceneQueryBudget, &sceneSpawnBudget, &sceneEventBudget);
+            for (auto& s : inst.Emitters) {
+                if (s.System) {
+                    s.System->SetEmissionScale(1.0f);
+                }
+            }
+        };
+
+        auto processEntityList = [&](const std::vector<entt::entity>& entities) {
+            for (auto entityID : entities) {
+                auto& comp = registry.get<VFXComponent>(entityID);
+                auto* inst = GetInstance(comp.RuntimeHandle);
+                if (!inst) continue;
+
+                inst->MaxRenderDistance = comp.MaxRenderDistance;
+                inst->Priority = comp.Priority;
+                inst->OffscreenPolicy = (comp.OffscreenPolicy != VFXOffscreenPolicy::PauseAndHold)
+                    ? comp.OffscreenPolicy
+                    : inst->EffectiveDefinition.OffscreenPolicy;
+
+                const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
+                inst->LastWorldPosition = glm::vec3(worldMat[3]);
+                inst->LastWorldScale = SafeDecomposeScale(worldMat);
+                inst->LastWorldRotation = SafeDecomposeRotation(worldMat, inst->LastWorldScale);
+
+                evaluateAndStepInstance(*inst, true);
+
+                if (!inst->RuntimeDiagnostics.empty()) {
+                    comp.LastDiagnostic = inst->RuntimeDiagnostics.front().Message;
+                } else if (!inst->OverrideDiagnostics.empty()) {
+                    comp.LastDiagnostic = inst->OverrideDiagnostics.front().Message;
+                }
+
+                if (canPublishBus) {
+                    const UUID ownerUUID = registry.all_of<IDComponent>(entityID)
+                        ? registry.get<IDComponent>(entityID).ID
+                        : UUID{0};
+                    uint64_t totalCollisions = 0;
+                    uint32_t totalActive = 0;
+                    bool anyFinished = true;
+                    glm::vec3 collisionWorldPos = inst->LastWorldPosition;
+                    bool hasCollisionPos = false;
+                    for (const auto& stack : inst->Emitters) {
+                        if (!stack.System) continue;
+                        totalCollisions += stack.System->GetCollisionCount();
+                        totalActive += stack.System->GetPool().GetActiveCount();
+                        if (!hasCollisionPos && stack.System->GetLastCollisionWorldPosition(collisionWorldPos)) {
+                            hasCollisionPos = true;
+                        }
+                        if (stack.Enabled && stack.Config.Looping && stack.System->IsEmitting()) {
+                            anyFinished = false;
+                        } else if (stack.Enabled && stack.Config.Duration > 0.0f &&
+                                   stack.System->GetEmitterTime() < stack.Config.Duration &&
+                                   stack.System->IsEmitting()) {
+                            anyFinished = false;
+                        }
                     }
-                    if (stack.Enabled && stack.Config.Looping && stack.System->IsEmitting()) {
-                        anyFinished = false;
-                    } else if (stack.Enabled && stack.Config.Duration > 0.0f &&
-                               stack.System->GetEmitterTime() < stack.Config.Duration &&
-                               stack.System->IsEmitting()) {
-                        anyFinished = false;
+                    if (totalCollisions > inst->LastPublishedCollisionCount) {
+                        inst->LastPublishedCollisionCount = totalCollisions;
+                        ++inst->Stats.CollisionEventsPublished;
+                        SceneEvent ev;
+                        ev.Name = "OnVFXCollision";
+                        ev.SenderUUID = ownerUUID;
+                        ev.TargetUUID = ownerUUID;
+                        ev.Payload = collisionWorldPos;
+                        runtimeScene->GetEventBus().Publish(std::move(ev));
+                        publishedAnyBusEvent = true;
+                    }
+                    if (inst->PrevActiveParticleCount > 0 && totalActive == 0 && anyFinished && !inst->FinishedEventEmitted) {
+                        inst->FinishedEventEmitted = true;
+                        ++inst->Stats.FinishedEventsPublished;
+                        SceneEvent ev;
+                        ev.Name = "OnVFXFinished";
+                        ev.SenderUUID = ownerUUID;
+                        ev.TargetUUID = ownerUUID;
+                        ev.Payload = ownerUUID;
+                        runtimeScene->GetEventBus().Publish(std::move(ev));
+                        publishedAnyBusEvent = true;
+                    }
+                    inst->PrevActiveParticleCount = totalActive;
+                }
+            }
+        };
+
+        processEntityList(authEntities);
+        processEntityList(cosmeticEntities);
+
+        // 3. Step active pooled transient instances (Authoritative before Cosmetic), retiring drained one-shots
+        for (bool authPass : {true, false}) {
+            for (auto& tInst : m_TransientInstances) {
+                if (!tInst.Handle.IsValid() || !tInst.Playing) continue;
+                const bool isAuth = (tInst.EffectiveDefinition.SignificancePolicy == VFXSignificancePolicy::AuthoritativeGameplay);
+                if (isAuth != authPass) continue;
+                evaluateAndStepInstance(tInst, false);
+                if (tInst.HasSteppedOnce && !tInst.EffectiveDefinition.Looping) {
+                    bool allDrained = true;
+                    for (const auto& s : tInst.Emitters) {
+                        if (!s.System) continue;
+                        if (s.System->GetActiveParticleCount() > 0u) {
+                            allDrained = false;
+                            break;
+                        }
+                        if (s.Enabled && !s.TriggerOnly &&
+                            (s.Config.Looping || (s.System->GetEmitterTime() < s.Config.Duration && s.System->IsEmitting()))) {
+                            allDrained = false;
+                            break;
+                        }
+                    }
+                    if (allDrained) {
+                        ReleaseTransientEffect(tInst.Handle);
                     }
                 }
-                if (totalCollisions > inst->LastPublishedCollisionCount) {
-                    inst->LastPublishedCollisionCount = totalCollisions;
-                    ++inst->Stats.CollisionEventsPublished;
-                    SceneEvent ev;
-                    ev.Name = "OnVFXCollision";
-                    ev.SenderUUID = ownerUUID;
-                    ev.TargetUUID = ownerUUID;
-                    ev.Payload = collisionWorldPos;
-                    runtimeScene->GetEventBus().Publish(std::move(ev));
-                    publishedAnyBusEvent = true;
-                }
-                if (inst->PrevActiveParticleCount > 0 && totalActive == 0 && anyFinished && !inst->FinishedEventEmitted) {
-                    inst->FinishedEventEmitted = true;
-                    ++inst->Stats.FinishedEventsPublished;
-                    SceneEvent ev;
-                    ev.Name = "OnVFXFinished";
-                    ev.SenderUUID = ownerUUID;
-                    ev.TargetUUID = ownerUUID;
-                    ev.Payload = ownerUUID;
-                    runtimeScene->GetEventBus().Publish(std::move(ev));
-                    publishedAnyBusEvent = true;
-                }
-                inst->PrevActiveParticleCount = totalActive;
             }
         }
 
         if (canPublishBus && publishedAnyBusEvent) {
             runtimeScene->GetEventBus().Drain(4);
         }
+
+        // 4. Populate unified scene VFXRuntimeTelemetry
+        VFXRuntimeTelemetry tel{};
+        tel.RequestedRoute = VFXExecutionRoute::Auto;
+        tel.EffectiveRoute = VFXExecutionRoute::CPU;
+        tel.PooledIdleInstances = m_TransientPool.GetIdleCount();
+        tel.DroppedInstances = m_TransientPool.GetDroppedAdmissions();
+        tel.EvictedInstances = m_TransientPool.GetEvictedCount();
+        tel.DroppedCollisionQueries = m_DroppedCollisionQueries;
+        tel.DroppedSpawns = GetDroppedSpawnCount();
+        tel.DroppedEvents = GetDroppedEventCount();
+
+        auto accumulateInstanceTel = [&](const VFXRuntimeInstance& inst) {
+            if (!inst.Handle.IsValid()) return;
+            ++tel.ActiveInstances;
+            if (inst.EffectiveDefinition.SignificancePolicy == VFXSignificancePolicy::AuthoritativeGameplay) {
+                ++tel.AuthoritativeInstances;
+            }
+            if (inst.LastSignificance.Tier == VFXSignificanceTier::CulledOffscreen) {
+                ++tel.CulledInstances;
+            } else if (inst.LastSignificance.Tier == VFXSignificanceTier::Low) {
+                ++tel.LowTierInstances;
+            } else if (inst.LastSignificance.Tier == VFXSignificanceTier::Medium) {
+                ++tel.MediumTierInstances;
+            } else {
+                ++tel.HighTierInstances;
+            }
+            tel.SpawnedThisTick += inst.SpawnedThisTick;
+            tel.CollisionQueriesUsed += inst.CollisionQueriesUsedThisTick;
+            tel.EventsDispatched += inst.EventsDispatchedThisTick;
+            for (const auto& s : inst.Emitters) {
+                if (s.System) {
+                    tel.AliveParticles += s.System->GetActiveParticleCount();
+                    tel.CpuPoolBytes += s.System->GetPool().GetMemoryUsageBytes();
+                }
+            }
+        };
+        for (const auto& inst : m_Instances) accumulateInstanceTel(inst);
+        for (const auto& inst : m_TransientInstances) accumulateInstanceTel(inst);
+
+        const auto tickEnd = std::chrono::steady_clock::now();
+        tel.CpuTickMicroseconds = std::chrono::duration<double, std::micro>(tickEnd - tickStart).count();
+        m_Telemetry = std::move(tel);
     }
 
     void SceneVFXSystem::TickEditPreview(SceneData& scene, Timestep dt, PhysicsScene* physicsScene) {
@@ -1027,26 +1517,34 @@ namespace Axle {
     }
 
     uint64_t SceneVFXSystem::GetDroppedEventCount() const {
-        uint64_t total = 0;
-        for (const auto& inst : m_Instances) {
-            if (!inst.Handle.IsValid()) continue;
-            total += inst.Stats.DroppedEvents;
-            for (const auto& stack : inst.Emitters) {
-                if (stack.System) total += stack.System->GetDroppedEventCount();
+        uint64_t total = m_HistoricalDroppedEvents;
+        auto addList = [&](const std::vector<VFXRuntimeInstance>& list) {
+            for (const auto& inst : list) {
+                if (!inst.Handle.IsValid()) continue;
+                total += inst.Stats.DroppedEvents;
+                for (const auto& stack : inst.Emitters) {
+                    if (stack.System) total += stack.System->GetDroppedEventCount();
+                }
             }
-        }
+        };
+        addList(m_Instances);
+        addList(m_TransientInstances);
         return total;
     }
 
     uint64_t SceneVFXSystem::GetDroppedSpawnCount() const {
-        uint64_t total = 0;
-        for (const auto& inst : m_Instances) {
-            if (!inst.Handle.IsValid()) continue;
-            total += inst.Stats.DroppedSpawns;
-            for (const auto& stack : inst.Emitters) {
-                if (stack.System) total += stack.System->GetDroppedSpawnCount();
+        uint64_t total = m_HistoricalDroppedSpawns;
+        auto addList = [&](const std::vector<VFXRuntimeInstance>& list) {
+            for (const auto& inst : list) {
+                if (!inst.Handle.IsValid()) continue;
+                total += inst.Stats.DroppedSpawns;
+                for (const auto& stack : inst.Emitters) {
+                    if (stack.System) total += stack.System->GetDroppedSpawnCount();
+                }
             }
-        }
+        };
+        addList(m_Instances);
+        addList(m_TransientInstances);
         return total;
     }
 
@@ -1064,20 +1562,56 @@ namespace Axle {
         return out;
     }
 
+    VFXInstanceTelemetry SceneVFXSystem::GetInstanceTelemetry(VFXInstanceHandle handle) const {
+        VFXInstanceTelemetry out{};
+        const auto* inst = GetInstance(handle);
+        if (!inst) return out;
+        out.Handle = inst->Handle;
+        out.RequestedRoute = inst->RequestedRoute;
+        out.EffectiveRoute = inst->EffectiveRoute;
+        out.FallbackOrFailureReason = inst->FallbackOrFailureReason;
+        out.Policy = inst->EffectiveDefinition.SignificancePolicy;
+        out.Tier = inst->LastSignificance.Tier;
+        out.FrustumCulled = inst->LastSignificance.FrustumCulled;
+        out.DistanceCulled = inst->LastSignificance.DistanceCulled;
+        out.IsPooledTransient = inst->IsPooledTransient;
+        out.WorldBoundsMin = inst->WorldBoundsMin;
+        out.WorldBoundsMax = inst->WorldBoundsMax;
+        out.SpawnedThisTick = inst->SpawnedThisTick;
+        out.CollisionQueriesUsed = inst->CollisionQueriesUsedThisTick;
+        out.DroppedCollisionQueries = inst->Stats.DroppedCollisionQueries;
+        out.EventsDispatched = inst->EventsDispatchedThisTick;
+        out.DroppedEvents = inst->Stats.DroppedEvents;
+        out.DroppedSpawns = inst->Stats.DroppedSpawns;
+        for (const auto& s : inst->Emitters) {
+            if (s.System) {
+                out.AliveParticles += s.System->GetActiveParticleCount();
+                out.DroppedSpawns += s.System->GetDroppedSpawnCount();
+                out.DroppedEvents += s.System->GetDroppedEventCount();
+                out.CpuPoolBytes += s.System->GetPool().GetMemoryUsageBytes();
+            }
+        }
+        return out;
+    }
+
     uint32_t SceneVFXSystem::GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const {
         return GetActiveParticleCount(cvfx.FootstepHandle) + GetActiveParticleCount(cvfx.LandingHandle);
     }
 
     uint32_t SceneVFXSystem::GetTotalActiveParticleCount() const {
         uint32_t total = 0;
-        for (const auto& inst : m_Instances) {
-            if (!inst.Handle.IsValid()) continue;
-            for (const auto& stack : inst.Emitters) {
-                if (stack.System) {
-                    total += stack.System->GetActiveParticleCount();
+        auto addList = [&](const std::vector<VFXRuntimeInstance>& list) {
+            for (const auto& inst : list) {
+                if (!inst.Handle.IsValid()) continue;
+                for (const auto& stack : inst.Emitters) {
+                    if (stack.System) {
+                        total += stack.System->GetActiveParticleCount();
+                    }
                 }
             }
-        }
+        };
+        addList(m_Instances);
+        addList(m_TransientInstances);
         return total;
     }
 

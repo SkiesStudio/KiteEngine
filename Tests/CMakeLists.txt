@@ -337,6 +337,7 @@ add_executable(AxleVFXUnitTests EXCLUDE_FROM_ALL
     src/Test_VFXPlaybackUnit.cpp
     src/Test_VFXRenderPlanUnit.cpp
     src/Test_VFXEventsAndMeshUnit.cpp
+    src/Test_VFXScalabilityUnit.cpp
 )
 
 target_include_directories(AxleVFXUnitTests PRIVATE

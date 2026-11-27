@@ -223,6 +223,24 @@ namespace Axle {
         }
     }
 
+    bool VFXRenderPlanner::IsBatchVisibleForCamera(
+        const RenderVFXEmitterBatch& batch,
+        const PerspectiveCamera& camera)
+    {
+        if (!batch.HasValidBounds) {
+            return true;
+        }
+        if (batch.MaxRenderDistance > 0.0f && std::isfinite(batch.MaxRenderDistance)) {
+            const float dist = VFXBounds::DistancePointToAABB(
+                camera.GetPosition(), batch.BoundsMin, batch.BoundsMax);
+            if (dist > batch.MaxRenderDistance) {
+                return false;
+            }
+        }
+        const VFXFrustumPlanes frustum = VFXFrustumPlanes::FromViewProjection(camera.GetViewProjectionMatrixZO(), true);
+        return frustum.IntersectsAABB(batch.BoundsMin, batch.BoundsMax);
+    }
+
     void VFXRenderPlanner::OrderBatchesForView(
         const RenderVFXSnapshot& snapshot,
         const PerspectiveCamera& camera,
@@ -249,6 +267,7 @@ namespace Axle {
             if (!hasGeom) continue;
             if (preTransparentOnly && b.SortLayer >= 0) continue;
             if (!preTransparentOnly && b.SortLayer < 0) continue;
+            if (!IsBatchVisibleForCamera(b, camera)) continue;
 
             const float depth = -(view * glm::vec4(b.Position, 1.0f)).z;
             const auto quantized = static_cast<int64_t>(std::llround(depth * 1024.0f));

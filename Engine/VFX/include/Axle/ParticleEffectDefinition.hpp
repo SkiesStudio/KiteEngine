@@ -83,6 +83,7 @@ namespace Axle {
         bool Looping = true;
         float Duration = 5.0f;
         VFXSignificancePolicy SignificancePolicy = VFXSignificancePolicy::Cosmetic;
+        VFXOffscreenPolicy OffscreenPolicy = VFXOffscreenPolicy::PauseAndHold;
         VFXQualityScaling QualityScaling;
         std::vector<VFXExposedParameter> ExposedParameters;
         std::vector<VFXParameterBinding> ParameterBindings;

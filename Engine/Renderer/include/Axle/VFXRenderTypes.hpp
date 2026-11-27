@@ -292,6 +292,8 @@ namespace Axle {
         glm::vec3 Scale{1.0f};
         glm::vec3 BoundsMin{-1.0f};
         glm::vec3 BoundsMax{1.0f};
+        bool HasValidBounds = false;
+        float MaxRenderDistance = 0.0f;
 
         std::string EmitterName;
         std::string TexturePath;

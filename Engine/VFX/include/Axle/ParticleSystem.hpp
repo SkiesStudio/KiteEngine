@@ -72,9 +72,17 @@ namespace Axle {
         float GetTotalSimulationTime() const { return m_TotalSimulationTime; }
         float GetEmitterTime() const { return m_EmitterTime; }
         uint64_t GetCollisionCount() const { return m_CollisionCount; }
+        uint64_t GetCollisionQueriesUsedThisTick() const { return m_CollisionQueriesUsedThisTick; }
         uint64_t GetDroppedCollisionQueryCount() const { return m_DroppedCollisionQueries; }
         uint64_t GetDroppedEventCount() const { return m_DroppedEvents; }
         uint64_t GetDroppedSpawnCount() const { return m_DroppedSpawns; }
+        uint64_t GetSpawnedThisTick() const { return m_SpawnedThisTick; }
+        void SetEmissionScale(float scale) { m_EmissionScale = (std::isfinite(scale) && scale >= 0.0f) ? scale : 0.0f; }
+        float GetEmissionScale() const { return m_EmissionScale; }
+        void SetSceneSpawnBudget(uint32_t* sceneParticlesRemaining, uint64_t* sceneDroppedSpawns) {
+            m_SceneSpawnBudgetRemaining = sceneParticlesRemaining;
+            m_SceneDroppedSpawns = sceneDroppedSpawns;
+        }
         void SetMaxQueuedEvents(uint32_t maxEvents) { m_MaxQueuedEvents = std::max(1u, maxEvents); }
         uint32_t GetMaxQueuedEvents() const { return m_MaxQueuedEvents; }
         void SetEmitterIndex(uint32_t index) { m_EmitterIndex = index; }
@@ -148,10 +156,13 @@ namespace Axle {
         float m_TotalSimulationTime = 0.0f;
         float m_EmitterTime = 0.0f;
         uint64_t m_CollisionCount = 0;
+        uint64_t m_CollisionQueriesUsedThisTick = 0;
         uint64_t m_DroppedCollisionQueries = 0;
         uint64_t m_DroppedEvents = 0;
         uint64_t m_DroppedSpawns = 0;
+        uint64_t m_SpawnedThisTick = 0;
         uint64_t m_TeleportCutCount = 0;
+        float m_EmissionScale = 1.0f;
         uint32_t m_ContinuityEpoch = 0;
         uint32_t m_LastContinuityEpoch = 0;
         uint32_t m_EmitterIndex = 0;
@@ -159,6 +170,8 @@ namespace Axle {
         uint32_t m_MaxQueuedEvents = 500;
         uint32_t* m_SceneQueryBudgetRemaining = nullptr;
         uint64_t* m_SceneDroppedQueries = nullptr;
+        uint32_t* m_SceneSpawnBudgetRemaining = nullptr;
+        uint64_t* m_SceneDroppedSpawns = nullptr;
         bool m_SuppressExternalCallbacks = false;
         bool m_IsEmitting = true;
 

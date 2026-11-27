@@ -6,6 +6,7 @@
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/VFXRenderTypes.hpp>
 #include <Axle/VFXRibbonBuilder.hpp>
+#include <Axle/VFXScalability.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cstdint>
@@ -55,6 +56,11 @@ namespace Axle {
             const PerspectiveCamera& camera,
             std::vector<VFXSortKey>& scratchKeys,
             std::vector<uint32_t>& outIndices);
+
+        // Returns true if batch bounds intersect camera frustum and are within MaxRenderDistance.
+        static bool IsBatchVisibleForCamera(
+            const RenderVFXEmitterBatch& batch,
+            const PerspectiveCamera& camera);
 
         // Computes deterministic emitter batch order for two-stage rendering
         // (PreTransparent: SortLayer < 0, PostTransparent: SortLayer >= 0).

@@ -39,6 +39,13 @@ namespace Axle {
             return s == "AuthoritativeGameplay" ? VFXSignificancePolicy::AuthoritativeGameplay : VFXSignificancePolicy::Cosmetic;
         }
 
+        std::string OffscreenPolicyToString(VFXOffscreenPolicy p) {
+            return p == VFXOffscreenPolicy::SleepAfterDrain ? "SleepAfterDrain" : "PauseAndHold";
+        }
+        VFXOffscreenPolicy StringToOffscreenPolicy(std::string_view s) {
+            return s == "SleepAfterDrain" ? VFXOffscreenPolicy::SleepAfterDrain : VFXOffscreenPolicy::PauseAndHold;
+        }
+
         std::string ValueTypeToString(VFXValueType t) {
             switch (t) {
                 case VFXValueType::Bool:  return "Bool";
@@ -189,6 +196,9 @@ namespace Axle {
         root.SetBool("looping", effect.Looping);
         root.SetFloat("duration", effect.Duration);
         root.SetString("significancePolicy", SignificancePolicyToString(effect.SignificancePolicy));
+        if (effect.OffscreenPolicy != VFXOffscreenPolicy::PauseAndHold) {
+            root.SetString("offscreenPolicy", OffscreenPolicyToString(effect.OffscreenPolicy));
+        }
 
         auto qualityBlock = std::make_shared<AssetBlock>();
         qualityBlock->Type = "QualityScaling";
@@ -322,6 +332,7 @@ namespace Axle {
         candidate.Looping = root.GetBool("looping", true);
         candidate.Duration = root.GetFloat("duration", 5.0f);
         candidate.SignificancePolicy = StringToSignificancePolicy(root.GetString("significancePolicy", "Cosmetic"));
+        candidate.OffscreenPolicy = StringToOffscreenPolicy(root.GetString("offscreenPolicy", "PauseAndHold"));
 
         for (const auto& child : root.Children) {
             if (!child) continue;

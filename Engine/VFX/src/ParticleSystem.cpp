@@ -82,8 +82,10 @@ namespace Axle {
         m_EmitterTime = 0.0f;
         m_CollisionCount = 0;
         m_DroppedCollisionQueries = 0;
+        m_CollisionQueriesUsedThisTick = 0;
         m_DroppedEvents = 0;
         m_DroppedSpawns = 0;
+        m_SpawnedThisTick = 0;
         m_NextSpawnUID = 1;
         m_NextEventSeq = 1;
         m_BurstDrawCounter = 0;
@@ -142,8 +144,18 @@ namespace Axle {
 
     void ParticleSystem::EmitBurst(uint32_t count, const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot, const glm::vec3& emitterWorldScale) {
         SetEmitterTransform(emitterWorldPos, emitterWorldRot, emitterWorldScale);
-        count = std::min(count, m_Pool.GetCapacity() - m_Pool.GetActiveCount());
-        for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t cap = m_Pool.GetCapacity();
+        const uint32_t active = m_Pool.GetActiveCount();
+        const uint32_t avail = (cap > active) ? (cap - active) : 0u;
+        const uint32_t spawnable = std::min(count, avail);
+        if (count > spawnable) {
+            const uint32_t dropped = count - spawnable;
+            m_DroppedSpawns += dropped;
+            if (m_SceneDroppedSpawns) {
+                *m_SceneDroppedSpawns += dropped;
+            }
+        }
+        for (uint32_t i = 0; i < spawnable; ++i) {
             SpawnParticle(emitterWorldPos, emitterWorldRot);
         }
     }
@@ -297,11 +309,30 @@ namespace Axle {
             data.UVOffsetScale = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
             data.UVSubFrame = glm::vec4(0.0f);
 
+            if (m_SceneSpawnBudgetRemaining != nullptr) {
+                if (*m_SceneSpawnBudgetRemaining == 0u) {
+                    const uint32_t dropped = count - i;
+                    m_DroppedSpawns += dropped;
+                    if (m_SceneDroppedSpawns) {
+                        *m_SceneDroppedSpawns += dropped;
+                    }
+                    break;
+                }
+                --(*m_SceneSpawnBudgetRemaining);
+            }
             uint32_t spawnedIdx = m_Pool.Spawn(data);
             if (spawnedIdx == ParticlePool::INVALID_INDEX) {
-                ++m_DroppedSpawns;
+                const uint32_t dropped = count - i;
+                m_DroppedSpawns += dropped;
+                if (m_SceneDroppedSpawns) {
+                    *m_SceneDroppedSpawns += dropped;
+                }
+                if (m_SceneSpawnBudgetRemaining != nullptr) {
+                    ++(*m_SceneSpawnBudgetRemaining);
+                }
                 break;
             }
+            ++m_SpawnedThisTick;
             DispatchSubEmitters(SubEmitterTrigger::Birth, data.Position, data.Velocity, data.StartColor,
                                 glm::vec3(0.0f, 1.0f, 0.0f), uid);
         }
@@ -400,10 +431,27 @@ namespace Axle {
             data.AngularVelocity3D = m_Config.AngularVelocity3D;
         }
 
+        if (m_SceneSpawnBudgetRemaining != nullptr) {
+            if (*m_SceneSpawnBudgetRemaining == 0u) {
+                ++m_DroppedSpawns;
+                if (m_SceneDroppedSpawns) {
+                    ++(*m_SceneDroppedSpawns);
+                }
+                return;
+            }
+            --(*m_SceneSpawnBudgetRemaining);
+        }
         if (m_Pool.Spawn(data) == ParticlePool::INVALID_INDEX) {
             ++m_DroppedSpawns;
+            if (m_SceneDroppedSpawns) {
+                ++(*m_SceneDroppedSpawns);
+            }
+            if (m_SceneSpawnBudgetRemaining != nullptr) {
+                ++(*m_SceneSpawnBudgetRemaining);
+            }
             return;
         }
+        ++m_SpawnedThisTick;
 
         // Only successful births generate events.
         DispatchSubEmitters(SubEmitterTrigger::Birth, data.Position, data.Velocity, data.StartColor,
@@ -414,6 +462,8 @@ namespace Axle {
         SetEmitterTransform(emitterWorldPos, emitterWorldRot, emitterWorldScale);
         if (dt <= 0.0f || !std::isfinite(dt))
             return;
+        m_SpawnedThisTick = 0;
+        m_CollisionQueriesUsedThisTick = 0;
 
         const glm::vec3 prevPos = m_HasPrevWorldTransform ? m_PrevWorldPosition : emitterWorldPos;
         const glm::quat prevRot = m_HasPrevWorldTransform ? m_PrevWorldRotation : emitterWorldRot;
@@ -481,9 +531,12 @@ namespace Axle {
                         count = burst.MinCount + std::min(burst.MaxCount - burst.MinCount,
                                                           static_cast<uint32_t>(uCount * static_cast<float>(burst.MaxCount - burst.MinCount + 1u)));
                     }
+                    const uint32_t scaledCount = (m_EmissionScale <= 0.0f)
+                        ? 0u
+                        : static_cast<uint32_t>(std::lround(static_cast<double>(count) * static_cast<double>(m_EmissionScale)));
                     const float uProb = VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, drawSeq, VFXParamSalt::BurstProb, static_cast<uint32_t>(b));
-                    if (m_Config.Modules.Emission && count > 0 && (burst.Probability >= 1.0f || uProb <= burst.Probability)) {
-                        EmitBurst(count, emitterWorldPos, emitterWorldRot, m_WorldScale);
+                    if (m_Config.Modules.Emission && scaledCount > 0 && (burst.Probability >= 1.0f || uProb <= burst.Probability)) {
+                        EmitBurst(scaledCount, emitterWorldPos, emitterWorldRot, m_WorldScale);
                     }
                     runtime.CompletedCycles++;
                     if (burst.Interval > 0.0f) {
@@ -498,12 +551,12 @@ namespace Axle {
 
         if (isEmittingWindow) {
             // Continuous particle spawning
-            if (m_Config.Modules.Emission && m_Config.EmissionRate > 0.0f) {
+            if (m_Config.Modules.Emission && m_Config.EmissionRate > 0.0f && m_EmissionScale > 0.0f) {
                 float activeDt = effectiveEmitDt;
                 if (!m_Config.Looping && m_Config.Duration > 0.0f && m_EmitterTime > m_Config.Duration) {
                     activeDt = std::max(0.0f, m_Config.Duration - prevEmitterTime);
                 }
-                m_SpawnAccumulator += activeDt * m_Config.EmissionRate;
+                m_SpawnAccumulator += activeDt * m_Config.EmissionRate * m_EmissionScale;
                 const float whole = std::floor(m_SpawnAccumulator);
                 uint32_t spawnBudget =
                     static_cast<uint32_t>(std::min(whole, static_cast<float>(m_Pool.GetCapacity())));
@@ -514,7 +567,7 @@ namespace Axle {
             }
 
             // Distance-based continuous spawning with sub-segment transform interpolation
-            if (m_Config.Modules.Emission && m_Config.RateOverDistance > 0.0f && !teleportCut && distMoved > 0.0f) {
+            if (m_Config.Modules.Emission && m_Config.RateOverDistance > 0.0f && m_EmissionScale > 0.0f && !teleportCut && distMoved > 0.0f) {
                 float distActiveDt = effectiveEmitDt;
                 if (!m_Config.Looping && m_Config.Duration > 0.0f && m_EmitterTime > m_Config.Duration) {
                     distActiveDt = std::max(0.0f, m_Config.Duration - prevEmitterTime);
@@ -522,7 +575,7 @@ namespace Axle {
                 const float activeFraction = std::clamp(distActiveDt / dt, 0.0f, 1.0f);
                 const float activeDist = distMoved * activeFraction;
                 if (activeDist > 0.0f) {
-                    m_DistanceAccumulator += activeDist * m_Config.RateOverDistance;
+                    m_DistanceAccumulator += activeDist * m_Config.RateOverDistance * m_EmissionScale;
                     const float wholeDist = std::floor(m_DistanceAccumulator);
                     const uint32_t distBudget =
                         static_cast<uint32_t>(std::min(wholeDist, static_cast<float>(m_Pool.GetCapacity())));
@@ -541,7 +594,7 @@ namespace Axle {
             }
 
             // Legacy periodic burst emission
-            if (m_Config.BurstCount > 0 && m_Config.BurstInterval > 0.0f) {
+            if (m_Config.BurstCount > 0 && m_Config.BurstInterval > 0.0f && m_EmissionScale > 0.0f) {
                 const float activeDt = (!m_Config.Looping && m_Config.Duration > 0)
                                            ? std::min(effectiveEmitDt, std::max(0.0f, m_Config.Duration - prevEmitterTime))
                                            : effectiveEmitDt;
@@ -549,8 +602,9 @@ namespace Axle {
                 unsigned budget = 64;
                 while (m_BurstTimer >= m_Config.BurstInterval && budget--) {
                     m_BurstTimer -= m_Config.BurstInterval;
-                    if (m_Config.Modules.Emission)
-                        EmitBurst(m_Config.BurstCount, emitterWorldPos, emitterWorldRot, m_WorldScale);
+                    const uint32_t scaledPeriodic = static_cast<uint32_t>(std::lround(static_cast<double>(m_Config.BurstCount) * static_cast<double>(m_EmissionScale)));
+                    if (m_Config.Modules.Emission && scaledPeriodic > 0u)
+                        EmitBurst(scaledPeriodic, emitterWorldPos, emitterWorldRot, m_WorldScale);
                 }
                 m_BurstTimer = std::fmod(m_BurstTimer, m_Config.BurstInterval);
             }
@@ -921,6 +975,7 @@ namespace Axle {
             ++i;
         }
 
+        m_CollisionQueriesUsedThisTick = emitterQueriesUsed;
         m_PrevWorldPosition = emitterWorldPos;
         m_PrevWorldRotation = emitterWorldRot;
         m_PrevWorldScale = emitterWorldScale;
