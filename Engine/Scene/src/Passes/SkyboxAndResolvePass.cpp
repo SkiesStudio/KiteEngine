@@ -70,16 +70,9 @@ namespace Axle::Passes {
             compiler.Init();
         }
 
+        std::filesystem::path shaderPath;
         std::string shaderSource;
-        auto shaderPath = FindSceneShaderPath("AtmosphericSkybox.hlsl");
-        if (!shaderPath.empty() && std::filesystem::exists(shaderPath)) {
-            std::ifstream file(shaderPath);
-            if (file.is_open()) {
-                std::stringstream ss;
-                ss << file.rdbuf();
-                shaderSource = ss.str();
-            }
-        }
+        LoadSceneShaderSource("AtmosphericSkybox.hlsl", shaderPath, shaderSource, "SkyboxAndResolvePass");
         if (shaderSource.empty() || shaderSource.find("u_EnvironmentCube") == std::string::npos) {
             shaderSource = kNativeSkySource;
             shaderPath.clear();

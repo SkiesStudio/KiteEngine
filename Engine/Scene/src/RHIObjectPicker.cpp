@@ -200,6 +200,9 @@ namespace {
         std::string shaderSource;
         auto shaderPath = FileSystem::ResolveAssetPath("shaders/ObjectID.hlsl");
         if (!FileSystem::Exists(shaderPath)) {
+            shaderPath = PathFromUtf8("shaders/ObjectID.hlsl");
+        }
+        if (!FileSystem::Exists(shaderPath)) {
             shaderPath = std::filesystem::current_path() / "Engine" / "Resources" / "Shaders" / "ObjectID.hlsl";
         }
         if (!FileSystem::Exists(shaderPath)) {

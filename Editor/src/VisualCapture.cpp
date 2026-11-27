@@ -319,6 +319,19 @@ public:
                 AXLE_INFO("VISUAL_CAPTURE_DESIGNER_PREVIEW path={0} {1}", outPath.string(), stats);
                 continue;
             }
+            if (cmd.Op == "vfx_capture_preview") {
+                const auto outPath = ResolveOutput(cmd.Args);
+                auto* vp = m_Editor->GetVFXStudioPanel().GetRHIViewport();
+                if (!vp || !vp->IsValid() || !vp->GetColorTexture())
+                    throw std::runtime_error("VisualCapture: missing VFXStudio RHI preview viewport");
+                uint32_t w = 0, h = 0; std::vector<uint8_t> rgba8; std::string stats;
+                if (!CaptureTextureRGBA8(vp->GetColorTexture(), w, h, rgba8, stats))
+                    throw std::runtime_error("VisualCapture: CaptureTextureRGBA8 failed for VFX preview " + PathToUtf8(outPath));
+                if (!WritePngRGBA8(outPath, w, h, rgba8))
+                    throw std::runtime_error("VisualCapture: failed writing VFX preview PNG to " + PathToUtf8(outPath));
+                AXLE_INFO("VISUAL_CAPTURE_VFX_PREVIEW path={0} {1}", PathToUtf8(outPath), stats);
+                continue;
+            }
             if (cmd.Op == "ui_click_node") {
                 const auto& scene = m_Editor->GetActiveScene();
                 auto* vp = m_Editor->GetRHIViewport();
@@ -425,7 +438,8 @@ private:
 
     static bool IsRenderPhaseCommand(const std::string& op) {
         return op == "wait" || op == "capture_editor" || op == "capture_viewport" ||
-               op == "designer_capture_preview" || op == "ui_click_node" || op == "ui_nav" ||
+               op == "designer_capture_preview" || op == "vfx_capture_preview" ||
+               op == "ui_click_node" || op == "ui_nav" ||
                op == "assert_no_errors" || op == "quit";
     }
 
@@ -673,6 +687,44 @@ private:
                 m_Editor->GetAnimationStudioPanel().SetMode(mode);
                 m_WaitFrames = 3;
                 return;
+            } else if (cmd.Op == "open_vfx_studio") {
+                auto p = PathFromUtf8(cmd.Args);
+                if (!p.is_absolute()) {
+                    const auto relAsset = FileSystem::ResolveAssetPath(p);
+                    if (std::filesystem::exists(relAsset)) p = relAsset;
+                    else p = m_PlanPath.parent_path() / p;
+                }
+                if (!m_Editor->OpenVFXAssetForCapture(p))
+                    throw std::runtime_error("VisualCapture: VFX asset not found: " + cmd.Args);
+                m_WaitFrames = 3;
+                return;
+            } else if (cmd.Op == "vfx_studio_mode") {
+                std::string modeStr = cmd.Args;
+                std::transform(modeStr.begin(), modeStr.end(), modeStr.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                VFXStudioMode mode = VFXStudioMode::Stack;
+                if (modeStr == "stack") mode = VFXStudioMode::Stack;
+                else if (modeStr == "graph") mode = VFXStudioMode::Graph;
+                else if (modeStr == "diagnostics") mode = VFXStudioMode::Diagnostics;
+                else throw std::runtime_error("VisualCapture: unknown vfx_studio_mode: " + cmd.Args);
+                m_Editor->GetVFXStudioPanel().SetMode(mode);
+                m_WaitFrames = 3;
+                return;
+            } else if (cmd.Op == "vfx_seek") {
+                const float seekSec = std::stof(cmd.Args);
+                m_Editor->GetVFXStudioPanel().SeekTo(seekSec);
+                m_WaitFrames = 2;
+                return;
+            } else if (cmd.Op == "vfx_apply") {
+                if (!m_Editor->GetVFXStudioPanel().ApplyToSelectedEntity())
+                    throw std::runtime_error("VisualCapture: vfx_apply failed");
+                m_WaitFrames = 2;
+                return;
+            } else if (cmd.Op == "vfx_save") {
+                std::string saveErr;
+                if (!m_Editor->GetVFXStudioPanel().SaveDocument(&saveErr))
+                    throw std::runtime_error("VisualCapture: vfx_save failed: " + saveErr);
             } else {
                 throw std::runtime_error("VisualCapture: unknown command: " + cmd.Op);
             }

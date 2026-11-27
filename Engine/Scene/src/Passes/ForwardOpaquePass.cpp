@@ -385,18 +385,10 @@ namespace Axle::Passes {
     }
 
     bool ForwardOpaquePass::CompileShaders(RHIDevice& device) {
+        std::filesystem::path shaderPath;
         std::string shaderSource;
-        auto shaderPath = FindSceneShaderPath("ForwardPBR.hlsl");
-        if (shaderPath.empty()) {
-            shaderPath = FindSceneShaderPath("ForwardScene.hlsl");
-        }
-        if (!shaderPath.empty() && std::filesystem::exists(shaderPath)) {
-            std::ifstream file(shaderPath);
-            if (file.is_open()) {
-                std::stringstream ss;
-                ss << file.rdbuf();
-                shaderSource = ss.str();
-            }
+        if (!LoadSceneShaderSource("ForwardPBR.hlsl", shaderPath, shaderSource, "ForwardOpaquePass")) {
+            LoadSceneShaderSource("ForwardScene.hlsl", shaderPath, shaderSource, "ForwardOpaquePass");
         }
         if (shaderSource.empty() || shaderSource.find("cbuffer CascadeReceiver") == std::string::npos ||
             shaderSource.find("AXLE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||

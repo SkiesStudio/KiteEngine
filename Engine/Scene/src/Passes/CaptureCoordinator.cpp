@@ -656,13 +656,9 @@ namespace Axle::Passes {
     }
 
     bool CaptureCoordinator::CompileCubemapPrefilterShaders(RHIDevice& device) {
-        auto shaderPath = FindSceneShaderPath("CubemapPrefilter.hlsl");
-        if (shaderPath.empty()) return false;
-        std::ifstream file(shaderPath);
-        std::stringstream sourceStream;
-        sourceStream << file.rdbuf();
-        const auto source = sourceStream.str();
-        if (source.empty()) return false;
+        std::filesystem::path shaderPath;
+        std::string source;
+        if (!LoadSceneShaderSource("CubemapPrefilter.hlsl", shaderPath, source, "CaptureCoordinator")) return false;
 
         RHIShaderCompileDesc downDesc;
         downDesc.Source = source;

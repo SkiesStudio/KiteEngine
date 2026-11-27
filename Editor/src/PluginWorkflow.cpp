@@ -4,7 +4,9 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/Application.hpp>
+#include <Axle/AssetCooker.hpp>
 #include <Axle/AssetDSL.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/PlatformUtils.hpp>
@@ -21,6 +23,35 @@ Axle::PluginSessionEnvironment Axle::GetPluginSessionEnvironment() {
     return {AXLE_ENGINE_PLUGIN_ROOT, AXLE_PLUGIN_SDK_DIRECTORY, GetRuntimeBuildRequest().CMake,
         AXLE_PLUGIN_BUILD_CONFIGURATION, AXLE_PLUGIN_SDK_FINGERPRINT, AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT,
         AXLE_PLUGIN_CMAKE_GENERATOR, AXLE_PLUGIN_CMAKE_TOOLSET, AXLE_PLUGIN_CMAKE_INSTANCE};
+}
+
+bool Axle::InspectEditorAssetDependencies(const std::filesystem::path& path,
+                                          AssetDependencyClosure& outClosure,
+                                          std::string& outError) {
+    if (AssetDSL::PeekAssetKindFromFile(path) != AssetKind::ParticleEmitter) {
+        return true;
+    }
+    ParticleEffectDefinition def;
+    uint64_t identityUUID = 0;
+    std::vector<VFXDiagnostic> diags;
+    if (!VFXAssetCodec::LoadFromFile(PathToUtf8(path), def, &identityUUID, &diags, false)) {
+        for (const auto& d : diags) {
+            if (!outError.empty()) outError += "; ";
+            outError += d.Message;
+        }
+        if (outError.empty()) outError = "Failed loading VFX asset for dependency closure";
+        return false;
+    }
+    const auto deps = VFXAssetCodec::EnumerateVFXDependencies(def);
+    for (const auto& dep : deps) {
+        if (dep.Path.empty()) continue;
+        if (dep.Role == VFXDependencyRole::RequiredForRuntime) {
+            outClosure.RequiredRuntimeRefs.push_back(dep.Path);
+        } else {
+            outClosure.EditorOnlyRefs.push_back(dep.Path);
+        }
+    }
+    return true;
 }
 
 bool EditorLayer::WorkFrozen() const {
@@ -229,6 +260,7 @@ void EditorLayer::StartExportGame() {
         return true;
     };
     settings.ValidatePluginDocument = ValidatePluginAssetDocument;
+    settings.InspectAssetDependencies = InspectEditorAssetDependencies;
     m_ExportStatusSuccess = false; m_ExportLastOutputDir.clear();
     if (!settings.Preflight(m_ExportStatusMessage)) return;
     auto request = GetRuntimeBuildRequest(); request.ProjectPath = m_CurrentProjectPath;
@@ -268,8 +300,15 @@ void EditorLayer::OpenVFXDocument(const std::filesystem::path& path) {
 bool EditorLayer::OpenVFXAssetForCapture(const std::filesystem::path& path) {
     const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
     if (!std::filesystem::exists(resolved)) return false;
-    OpenVFXDocument(resolved);
-    return true;
+    if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::VFX, resolved); existing && existing->VFXPanel) {
+        m_ActiveWorkspaceTabID = existing->TabID;
+        m_LastActiveStudioTabID = existing->TabID;
+        existing->VFXPanel->SetSceneContext(m_Scene.get());
+        existing->VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
+        return true;
+    }
+    WorkspaceTab& targetTab = AcquireTargetVFXStudioTab();
+    return targetTab.VFXPanel && targetTab.VFXPanel->OpenDocument(Axle::PathToUtf8(resolved));
 }
 bool EditorLayer::OpenMaterialGraphResolved(const std::filesystem::path& resolved) {
     if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::MaterialGraph, resolved)) {

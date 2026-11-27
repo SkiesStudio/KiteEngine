@@ -8,6 +8,11 @@
 
 namespace Axle {
 
+    struct AssetDependencyClosure {
+        std::vector<std::string> RequiredRuntimeRefs;
+        std::vector<std::string> EditorOnlyRefs;
+    };
+
     struct CookSettings {
         std::filesystem::path ProjectPath;                 // Path to active .axleproj
         std::filesystem::path AssetDirectory;              // Path to assets root (if empty, auto-detected via FileSystem)
@@ -22,6 +27,7 @@ namespace Axle {
         // Composition-owned validation runs before opening or modifying output.
         std::function<bool(std::string&)> Preflight;
         std::function<bool(const std::filesystem::path&, std::string&)> ValidatePluginDocument;
+        std::function<bool(const std::filesystem::path&, AssetDependencyClosure&, std::string&)> InspectAssetDependencies;
     };
 
     struct CookResult {

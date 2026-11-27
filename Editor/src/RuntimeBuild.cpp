@@ -190,7 +190,8 @@ RuntimeBuildRequest GetRuntimeBuildRequest() {
     r.Configuration = AXLE_RUNTIME_CONFIGURATION; r.EngineSourceDirectory = AXLE_RUNTIME_SOURCE_DIRECTORY;
     r.Generator = AXLE_RUNTIME_GENERATOR; r.GeneratorToolset = AXLE_RUNTIME_TOOLSET; r.GeneratorInstance = AXLE_RUNTIME_INSTANCE;
     r.Compiler = AXLE_RUNTIME_COMPILER; r.CompilerVersion = AXLE_RUNTIME_COMPILER_VERSION; r.WindowsSDK = AXLE_RUNTIME_WINDOWS_SDK;
-    if (r.GeneratorToolset.empty() && !r.Compiler.empty()) {
+    const bool isVisualStudioGenerator = r.Generator.rfind("Visual Studio", 0) == 0;
+    if (isVisualStudioGenerator && r.GeneratorToolset.empty() && !r.Compiler.empty()) {
         const auto version = r.Compiler.parent_path().parent_path().parent_path().parent_path().filename();
         r.GeneratorToolset = std::string(AXLE_RUNTIME_PLATFORM_TOOLSET) + ",version=" + PathToUtf8(version);
     }
@@ -336,7 +337,7 @@ RuntimeBuildResult BuildRuntime(const RuntimeBuildRequest& request, const std::a
             L"-DAXLE_RUNTIME_OUTPUT_DIRECTORY=" + (generation / "bin").wstring(),
             L"-DAXLE_RUNTIME_SCRIPTS_ROOT=" + (generation / "project/Scripts").wstring()};
         if (!request.Generator.empty()) { args.push_back(L"-G"); args.push_back(PathFromUtf8(request.Generator).wstring()); }
-        if (!request.GeneratorToolset.empty()) { args.push_back(L"-T"); args.push_back(PathFromUtf8(request.GeneratorToolset).wstring()); }
+        if (!request.GeneratorToolset.empty() && request.Generator.rfind("Visual Studio", 0) == 0) { args.push_back(L"-T"); args.push_back(PathFromUtf8(request.GeneratorToolset).wstring()); }
         if (!request.GeneratorInstance.empty()) args.push_back(L"-DCMAKE_GENERATOR_INSTANCE=" + request.GeneratorInstance.wstring());
         auto process = RunOwnedProcess(request.CMake, args, generation, result.LogPath, cancel);
         result.ExitCode = process.ExitCode;

@@ -234,6 +234,7 @@ int EditorMain(int argc, char** argv) {
             std::string error;
             if (!validationSession.Bind(error) || !validationSession.Open(Axle::Project::GetActive(), requestedProject)) { AXLE_ERROR("Cannot activate plugin data preflight: {0} {1}", error, validationSession.Error()); return 1; }
             settings.ValidatePluginDocument = Axle::ValidatePluginAssetDocument;
+            settings.InspectAssetDependencies = Axle::InspectEditorAssetDependencies;
             std::string uiErr;
             if (!Axle::SceneUISystem::ValidateProjectCanvasAssets(settings.AssetDirectory, uiErr)) {
                 AXLE_ERROR("UI Canvas preflight failed: {0}", uiErr);

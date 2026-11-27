@@ -1,5 +1,7 @@
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
+#include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
@@ -109,16 +111,31 @@ namespace Axle {
         if (!std::filesystem::exists(shaderPath)) {
             shaderPath = "../../../../Engine/Resources/Shaders/PhysicsWireframe.hlsl";
         }
-        if (!std::filesystem::exists(shaderPath)) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer: Shader not found at '{0}'", shaderPath.string());
-            return false;
+
+        std::string shaderSource;
+        if (std::filesystem::exists(shaderPath)) {
+            std::ifstream file(shaderPath);
+            if (!file.is_open()) return false;
+            std::stringstream ss;
+            ss << file.rdbuf();
+            shaderSource = ss.str();
+        } else {
+            for (const auto& candidate : {
+                     FileSystem::ResolveAssetPath("shaders/PhysicsWireframe.hlsl"),
+                     PathFromUtf8("shaders/PhysicsWireframe.hlsl"),
+                 }) {
+                if (FileSystem::Exists(candidate)) {
+                    shaderPath = candidate;
+                    shaderSource = FileSystem::ReadTextFile(candidate);
+                    break;
+                }
+            }
         }
 
-        std::ifstream file(shaderPath);
-        if (!file.is_open()) return false;
-        std::stringstream ss;
-        ss << file.rdbuf();
-        std::string shaderSource = ss.str();
+        if (shaderSource.empty()) {
+            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer: Shader not found at '{0}'", PathToUtf8(shaderPath));
+            return false;
+        }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
 

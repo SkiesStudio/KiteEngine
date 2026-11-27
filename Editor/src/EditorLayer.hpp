@@ -52,6 +52,12 @@
 #include <filesystem>
 #include <optional>
 
+namespace Axle {
+    bool InspectEditorAssetDependencies(const std::filesystem::path& path,
+                                        AssetDependencyClosure& outClosure,
+                                        std::string& outError);
+}
+
 class EditorLayer : public Axle::Layer {
 public:
     enum class SceneState {

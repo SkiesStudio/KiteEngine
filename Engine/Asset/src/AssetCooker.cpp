@@ -1,5 +1,6 @@
 #include <Axle/Path.hpp>
 #include <Axle/AssetCooker.hpp>
+#include <Axle/AssetDSL.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetSerializer.hpp>
@@ -9,6 +10,7 @@
 
 #include <fstream>
 #include <system_error>
+#include <unordered_set>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -209,6 +211,59 @@ namespace Axle {
         // 2. Asset Directory Traversal
         const auto& assetDir = effectiveAssets;
 
+        auto normalizeCookRef = [](std::string ref) -> std::string {
+            for (char& ch : ref) {
+                if (ch == '\\') ch = '/';
+            }
+            while (ref.rfind("./", 0) == 0) ref.erase(0, 2);
+            while (!ref.empty() && ref.front() == '/') ref.erase(0, 1);
+            std::string lower = ref;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            if (lower.rfind("assets/", 0) == 0) {
+                lower.erase(0, 7);
+            }
+            return lower;
+        };
+
+        auto collectBuiltInParticleDeps = [](const std::filesystem::path& filePath, AssetDependencyClosure& outClosure) {
+            AssetDocument doc;
+            if (!AssetDSL::ParseFile(filePath, doc) || !doc.Root) return;
+            static constexpr const char* kRuntimeKeys[] = {
+                "texturepath", "textureref", "normalmappath", "normalmapref",
+                "materialpath", "materialref", "meshpath", "meshref",
+                "shapemeshref", "childeffectref", "albedopath", "albedomap"
+            };
+            std::function<void(const AssetBlock&, bool)> walk = [&](const AssetBlock& block, bool insideEditorLayout) {
+                const bool isEditorBlock = insideEditorLayout || (block.Type == "EditorLayout");
+                for (const auto& prop : block.Properties) {
+                    std::string k = prop.Key;
+                    std::transform(k.begin(), k.end(), k.begin(), [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+                    if (isEditorBlock || k == "editoronlyref" || k == "editoronlyrefs") {
+                        const std::string val = prop.AsString();
+                        if (!val.empty() && (k == "editoronlyref" || k == "editoronlyrefs" || k == "path" || k == "ref")) {
+                            outClosure.EditorOnlyRefs.push_back(val);
+                        }
+                        continue;
+                    }
+                    for (const char* rk : kRuntimeKeys) {
+                        if (k == rk) {
+                            const std::string val = prop.AsString();
+                            if (!val.empty()) outClosure.RequiredRuntimeRefs.push_back(val);
+                            break;
+                        }
+                    }
+                }
+                for (const auto& child : block.Children) {
+                    if (child) walk(*child, isEditorBlock);
+                }
+            };
+            walk(*doc.Root, false);
+        };
+
         std::vector<std::filesystem::path> assetFiles;
         if (std::filesystem::exists(assetDir)) {
             AXLE_INFO("AssetCooker: Scanning asset directory '{0}'", PathToUtf8(assetDir));
@@ -221,6 +276,40 @@ namespace Axle {
                 }
             }
 
+            std::unordered_set<std::string> requiredRuntimeSet;
+            std::unordered_set<std::string> editorOnlySet;
+            std::vector<std::pair<std::string, std::string>> requiredRuntimeRaw;
+
+            for (const auto& path : assetFiles) {
+                std::string ext = PathToUtf8(path.extension());
+                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (ext != ".axleasset") continue;
+
+                AssetDependencyClosure closure;
+                if (settings.InspectAssetDependencies) {
+                    std::string inspectErr;
+                    if (!settings.InspectAssetDependencies(path, closure, inspectErr)) {
+                        result.ErrorMessage = PathToUtf8(path) + ": " + (inspectErr.empty() ? "Dependency inspection failed" : inspectErr);
+                        AXLE_ERROR("AssetCooker: {0}", result.ErrorMessage);
+                        return result;
+                    }
+                } else if (AssetDSL::PeekAssetKindFromFile(path) == AssetKind::ParticleEmitter) {
+                    collectBuiltInParticleDeps(path, closure);
+                }
+
+                for (const auto& req : closure.RequiredRuntimeRefs) {
+                    const std::string norm = normalizeCookRef(req);
+                    if (!norm.empty() && requiredRuntimeSet.insert(norm).second) {
+                        requiredRuntimeRaw.emplace_back(norm, req);
+                    }
+                }
+                for (const auto& ed : closure.EditorOnlyRefs) {
+                    const std::string norm = normalizeCookRef(ed);
+                    if (!norm.empty()) editorOnlySet.insert(norm);
+                }
+            }
+
+            std::unordered_set<std::string> packagedNormPaths;
             size_t total = assetFiles.size();
             for (size_t i = 0; i < total; i++) {
                 const auto& path = assetFiles[i];
@@ -236,6 +325,11 @@ namespace Axle {
 
                 auto relPath = std::filesystem::relative(path, assetDir);
                 std::string virtPath = PathToUtf8(relPath);
+                const std::string normVirt = normalizeCookRef(virtPath);
+                if (editorOnlySet.count(normVirt) && !requiredRuntimeSet.count(normVirt)) {
+                    AXLE_INFO("AssetCooker: Stripped EditorOnly asset '{0}'", virtPath);
+                    continue;
+                }
 
                 std::uint64_t embeddedId = 0;
                 FileSystem::ReadFileIdentity(path, embeddedId);
@@ -257,11 +351,33 @@ namespace Axle {
                 }
 
                 if (!writer.AddFile(virtPath, path, uuid, assetType)) throw std::runtime_error("Failed to append required package input");
+                packagedNormPaths.insert(normVirt);
                 result.TotalAssetsCooked++;
 
                 if (progressCb) {
                     float p = static_cast<float>(i + 1) / static_cast<float>(total);
                     progressCb(virtPath, p);
+                }
+            }
+
+            for (const auto& [normReq, rawReq] : requiredRuntimeRaw) {
+                if (packagedNormPaths.count(normReq)) continue;
+                std::filesystem::path resolved = assetDir / PathFromUtf8(normReq);
+                if (!std::filesystem::is_regular_file(resolved, ec)) {
+                    resolved = FileSystem::ResolveAssetPath(PathFromUtf8(rawReq));
+                }
+                if (std::filesystem::is_regular_file(resolved, ec)) {
+                    std::uint64_t embeddedId = 0;
+                    FileSystem::ReadFileIdentity(resolved, embeddedId);
+                    UUID uuid = embeddedId;
+                    uint16_t assetType = static_cast<uint16_t>(GetAssetTypeFromPath(resolved));
+                    if (!writer.AddFile(normReq, resolved, uuid, assetType)) {
+                        throw std::runtime_error("Failed to append required transitive dependency: " + normReq);
+                    }
+                    packagedNormPaths.insert(normReq);
+                    result.TotalAssetsCooked++;
+                } else {
+                    AXLE_WARN("AssetCooker: Required VFX dependency '{0}' not found in asset tree", rawReq);
                 }
             }
         }

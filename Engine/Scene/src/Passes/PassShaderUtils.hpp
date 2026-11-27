@@ -71,8 +71,28 @@ namespace Axle::Passes {
                                       std::string_view ownerLabel) {
         outPath = FindSceneShaderPath(shaderFileName);
         if (outPath.empty()) {
-            AXLE_CORE_ERROR("{0}: Failed to locate {1}!", ownerLabel, shaderFileName);
-            return false;
+            const std::string fileName(shaderFileName);
+            for (const auto& candidate : {
+                     FileSystem::ResolveAssetPath("shaders/" + fileName),
+                     PathFromUtf8("shaders/" + fileName),
+                     FileSystem::ResolveAssetPath(fileName),
+                     PathFromUtf8(fileName),
+                 }) {
+                if (FileSystem::Exists(candidate)) {
+                    outPath = candidate;
+                    outSource = FileSystem::ReadTextFile(candidate);
+                    break;
+                }
+            }
+            if (outPath.empty()) {
+                AXLE_CORE_ERROR("{0}: Failed to locate {1}!", ownerLabel, shaderFileName);
+                return false;
+            }
+            if (outSource.empty()) {
+                AXLE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
+                return false;
+            }
+            return true;
         }
         std::ifstream file(outPath);
         if (file.is_open()) {
