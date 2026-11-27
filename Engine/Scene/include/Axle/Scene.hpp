@@ -22,6 +22,7 @@
 namespace Axle {
 
     class Entity;
+    class SceneVFXSystem;
     class SkinningPipeline;
     class ParticleRenderer;
     class RHIParticleRenderer;
@@ -154,6 +155,9 @@ namespace Axle {
         SceneEventBus& GetEventBus() { return m_EventBus; }
         const SceneEventBus& GetEventBus() const { return m_EventBus; }
 
+        SceneVFXSystem& GetVFXSystem() { return *m_VFXSystem; }
+        const SceneVFXSystem& GetVFXSystem() const { return *m_VFXSystem; }
+
         CameraDirector& GetCameraDirector() { return m_CameraDirector; }
         const CameraDirector& GetCameraDirector() const { return m_CameraDirector; }
 
@@ -202,6 +206,7 @@ namespace Axle {
         const struct SceneSerializerContext* m_SerializerContext = nullptr;
         UIDataContext m_UIDataContext;
         SceneEventBus m_EventBus;
+        std::unique_ptr<SceneVFXSystem> m_VFXSystem;
         CameraDirector m_CameraDirector;
         SceneRuntimeControl m_RuntimeControl{};
         float m_UnscaledDeltaTime = 0.0f;

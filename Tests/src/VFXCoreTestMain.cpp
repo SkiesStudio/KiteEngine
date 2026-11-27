@@ -13,6 +13,8 @@
 #include <Axle/Path.hpp>
 #include <Axle/VFXAssetCodec.hpp>
 #include <Axle/VFXEditorDocument.hpp>
+#include <Axle/VFXResourceCache.hpp>
+#include <Axle/VFXStudioDocument.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -456,6 +458,89 @@ namespace {
         return true;
     }
 
+    bool TestVFXResourceCacheAndStudioDocument() {
+        const auto root = std::filesystem::temp_directory_path() / "axle_vfx_core_cache_test";
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+        std::filesystem::create_directories(root, ec);
+        struct Cleanup {
+            std::filesystem::path Dir;
+            ~Cleanup() {
+                std::error_code e;
+                std::filesystem::remove_all(Dir, e);
+            }
+        } cleanup{root};
+
+        const auto assetPath = (root / "cache_test.axleasset").string();
+        const auto copyPath = (root / "cache_test_copy.axleasset").string();
+
+        // 1. VFXStudioDocument: author, undo/redo, Save, MakeUnique, SaveAs
+        Axle::VFXStudioDocument studioDoc;
+        studioDoc.NewEffect("CacheDoc");
+        const auto emId = studioDoc.AddEmitter("Spark");
+        VFX_CORE_CHECK(!emId.empty(), "VFXStudioDocument adds emitter");
+        auto def = studioDoc.GetDefinition();
+        def.Emitters[0].Config.EmissionRate = 64.0f;
+        studioDoc.ReplaceDefinition(def, "SetRate");
+        VFX_CORE_CHECK(studioDoc.GetDefinition().Emitters[0].Config.EmissionRate == 64.0f, "ReplaceDefinition updates rate");
+        VFX_CORE_CHECK(studioDoc.Undo() && studioDoc.GetDefinition().Emitters[0].Config.EmissionRate != 64.0f, "StudioDoc Undo reverts rate");
+        VFX_CORE_CHECK(studioDoc.Redo() && studioDoc.GetDefinition().Emitters[0].Config.EmissionRate == 64.0f, "StudioDoc Redo restores rate");
+
+        std::vector<Axle::VFXDiagnostic> diags;
+        VFX_CORE_CHECK(studioDoc.SaveAs(assetPath, diags), "StudioDoc SaveAs writes asset");
+        const uint64_t uuid1 = studioDoc.GetIdentityUUID();
+        VFX_CORE_CHECK(uuid1 != 0, "StudioDoc SaveAs assigns AF-01 UUID");
+
+        def = studioDoc.GetDefinition();
+        def.Emitters[0].Config.EmissionRate = 80.0f;
+        studioDoc.ReplaceDefinition(def, "BumpRate");
+        VFX_CORE_CHECK(studioDoc.Save(diags) && studioDoc.GetIdentityUUID() == uuid1, "StudioDoc Save preserves AF-01 UUID");
+
+        studioDoc.MakeUnique();
+        VFX_CORE_CHECK(studioDoc.GetFilePath().empty() && studioDoc.GetIdentityUUID() == 0 && studioDoc.IsDirty(),
+                       "MakeUnique clears path & identity and marks dirty");
+        VFX_CORE_CHECK(studioDoc.SaveAs(copyPath, diags) && studioDoc.GetIdentityUUID() != 0 && studioDoc.GetIdentityUUID() != uuid1,
+                       "MakeUnique + SaveAs allocates a new AF-01 UUID");
+
+        // 2. VFXResourceCache: flyweight sharing + Reload generation bump + retain previous on invalid reload
+        Axle::VFXResourceCache cache;
+        auto recA = cache.Acquire(Axle::UUID(uuid1), assetPath, &diags);
+        auto recB = cache.Acquire(Axle::UUID(uuid1), assetPath, &diags);
+        VFX_CORE_CHECK(recA != nullptr && recA.get() == recB.get(),
+                       "Two Acquire calls return identical flyweight VFXAssetRecord pointer");
+        VFX_CORE_CHECK(recA->Generation == 1 && cache.GetCacheHits() >= 1,
+                       "Initial record is Generation 1 and second acquire hits cache");
+        VFX_CORE_CHECK(recA->Definition.Emitters[0].Config.EmissionRate == 80.0f,
+                       "Flyweight record holds saved rate");
+
+        // Update file validly -> Reload bumps to Generation 2
+        auto v2 = recA->Definition;
+        v2.Emitters[0].Config.EmissionRate = 128.0f;
+        uint64_t savedUuid2 = 0;
+        VFX_CORE_CHECK(Axle::VFXAssetCodec::SaveToFile(assetPath, v2, &savedUuid2) && savedUuid2 == uuid1, "Overwrite v2 asset on disk");
+        diags.clear();
+        auto rec2 = cache.Reload(Axle::UUID(uuid1), assetPath, &diags);
+        VFX_CORE_CHECK(rec2 != nullptr && rec2->Generation == 2 && rec2->Definition.Emitters[0].Config.EmissionRate == 128.0f,
+                       "Valid Reload bumps Generation to 2");
+
+        // Write corrupt syntax -> Reload fails cleanly and retains previous valid Generation 2 record
+        {
+            std::ofstream badOut(assetPath, std::ios::binary | std::ios::trunc);
+            badOut << "NotAValidVFXDocument\n{{{corrupt_syntax\n";
+        }
+        diags.clear();
+        auto recFallback = cache.Reload(Axle::UUID(uuid1), assetPath, &diags);
+        VFX_CORE_CHECK(recFallback != nullptr && recFallback.get() == rec2.get() && recFallback->Generation == 2,
+                       "Invalid Reload retains previous valid Generation 2 flyweight");
+        VFX_CORE_CHECK(cache.GetLoadFailures() >= 1 && !diags.empty(),
+                       "Invalid Reload records failure and emits diagnostics");
+
+        // Missing uncached asset -> returns nullptr with zero hidden fallback
+        auto missing = cache.Acquire(Axle::UUID(0), (root / "does_not_exist.axleasset").string(), &diags);
+        VFX_CORE_CHECK(missing == nullptr, "Uncached missing asset returns nullptr (zero fallback)");
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -467,6 +552,7 @@ int main() {
     if (!TestV3SchemaRoundTripAndSemanticHash()) return 1;
     if (!TestAF01IdentityAndDocumentSaveSaveAs()) return 1;
     if (!TestVFSAndPackageDependencyClosure()) return 1;
+    if (!TestVFXResourceCacheAndStudioDocument()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

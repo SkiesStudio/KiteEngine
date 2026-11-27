@@ -6,6 +6,7 @@
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/AnimationSceneBinding.hpp>
+#include <Axle/VFXSceneBinding.hpp>
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/MaterialComponentCodec.hpp>
 #include <Axle/SkeletalMeshImporter.hpp>
@@ -422,6 +423,14 @@ namespace Axle {
                 WriteFootIKComponentLines(fout, entity.GetComponent<FootIKComponent>());
             }
 
+            // VFXComponent & CharacterVFXComponent
+            if (entity.HasComponent<VFXComponent>()) {
+                WriteVFXComponentLines(fout, entity.GetComponent<VFXComponent>());
+            }
+            if (entity.HasComponent<CharacterVFXComponent>()) {
+                WriteCharacterVFXComponentLines(fout, entity.GetComponent<CharacterVFXComponent>());
+            }
+
             // Custom and passive plugin components
             if (!entity.GetSceneData()->SerializeExtensions(entity, fout)) return false;
             if (context && context->CustomEntitySerializer) {
@@ -525,6 +534,12 @@ namespace Axle {
         bool HasFootIK = false;
         FootIKComponent FootIK;
 
+        bool HasVFX = false;
+        VFXComponent VFX;
+
+        bool HasCharacterVFX = false;
+        CharacterVFXComponent CharacterVFX;
+
         bool HasEntityState = false;
         EntityStateComponent EntityState;
         bool HasLayer = false;
@@ -576,6 +591,8 @@ namespace Axle {
         CharacterController,
         BoneSocket,
         FootIK,
+        VFX,
+        CharacterVFX,
         Hierarchy,
         HierarchyChildren,
         Custom
@@ -590,9 +607,15 @@ namespace Axle {
         std::string currentCustomSectionName;
         std::vector<std::string> customSectionLines;
         ScriptStackParserState scriptParserState;
+        VFXComponentParseState vfxParseState;
 
         auto flushCustom = [&]() {
             scriptParserState.Reset();
+            if (currentSection == AsmSection::VFX) {
+                if (!FinalizeVFXComponentParse(current.VFX, vfxParseState)) {
+                    current.HasVFX = false;
+                }
+            }
             if (currentSection == AsmSection::Custom && !currentCustomSectionName.empty()) {
                 current.PassiveSections.push_back({currentCustomSectionName, customSectionLines});
                 customSectionLines.clear();
@@ -603,6 +626,13 @@ namespace Axle {
         while (std::getline(stream, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             std::string trimmed = Trim(line);
+            if (inEntity && currentSection == AsmSection::VFX && vfxParseState.InInlineBlock) {
+                if (!ReadVFXComponentLine(line, trimmed, current.VFX, vfxParseState)) {
+                    entities.clear();
+                    return entities;
+                }
+                continue;
+            }
             const auto indent = line.find_first_not_of(" \t");
             if (trimmed.empty() || trimmed[0] == '#') {
                 if (inEntity && currentSection == AsmSection::Custom) customSectionLines.push_back(line);
@@ -680,6 +710,8 @@ namespace Axle {
                 if (trimmed == "CharacterControllerComponent:") { flushCustom(); currentSection = AsmSection::CharacterController; current.HasCharacterController = true; continue; }
                 if (trimmed == "BoneSocketComponent:") { flushCustom(); currentSection = AsmSection::BoneSocket; current.HasBoneSocket = true; continue; }
                 if (trimmed == "FootIKComponent:") { flushCustom(); currentSection = AsmSection::FootIK; current.HasFootIK = true; continue; }
+                if (trimmed == "VFXComponent:") { flushCustom(); vfxParseState = VFXComponentParseState{}; currentSection = AsmSection::VFX; current.HasVFX = true; continue; }
+                if (trimmed == "CharacterVFXComponent:") { flushCustom(); currentSection = AsmSection::CharacterVFX; current.HasCharacterVFX = true; continue; }
                 if (trimmed == "HierarchyComponent:") { flushCustom(); currentSection = AsmSection::Hierarchy; current.HasHierarchy = true; continue; }
             }
             if (indent == 6 && currentSection == AsmSection::Hierarchy && trimmed == "Children:") { currentSection = AsmSection::HierarchyChildren; continue; }
@@ -1063,6 +1095,17 @@ namespace Axle {
                     ReadFootIKComponentLine(trimmed, current.FootIK);
                     break;
                 }
+                case AsmSection::VFX: {
+                    if (!ReadVFXComponentLine(line, trimmed, current.VFX, vfxParseState)) {
+                        entities.clear();
+                        return entities;
+                    }
+                    break;
+                }
+                case AsmSection::CharacterVFX: {
+                    ReadCharacterVFXComponentLine(trimmed, current.CharacterVFX);
+                    break;
+                }
                 case AsmSection::Hierarchy: {
                     if (trimmed.rfind("Parent:", 0) == 0) {
                         try {
@@ -1362,6 +1405,20 @@ namespace Axle {
             if (raw.HasFootIK) {
                 entity.AddComponent<FootIKComponent>(raw.FootIK);
             }
+
+            // VFXComponent
+            if (raw.HasVFX) {
+                auto vfxComp = raw.VFX;
+                vfxComp.ClearRuntimeState();
+                entity.AddComponent<VFXComponent>(std::move(vfxComp));
+            }
+
+            // CharacterVFXComponent
+            if (raw.HasCharacterVFX) {
+                auto cvfxComp = raw.CharacterVFX;
+                cvfxComp.ClearRuntimeState();
+                entity.AddComponent<CharacterVFXComponent>(std::move(cvfxComp));
+            }
         }
 
         // Remap EntityRef UUID fields inside deserialized ScriptStackComponents & CameraFollowComponents
@@ -1571,6 +1628,10 @@ namespace Axle {
             node.BoneSocket = raw.BoneSocket;
             node.HasFootIK = raw.HasFootIK;
             node.FootIK = raw.FootIK;
+            node.HasVFX = raw.HasVFX;
+            node.VFX = raw.VFX;
+            node.HasCharacterVFX = raw.HasCharacterVFX;
+            node.CharacterVFX = raw.CharacterVFX;
             node.PassiveSections = raw.PassiveSections;
             node.AuthoredUUID = raw.OldUUID;
             nodeMap[raw.OldUUID] = node;
@@ -1751,6 +1812,12 @@ namespace Axle {
         }
         if (node.HasFootIK) {
             WriteFootIKComponentLines(out, node.FootIK);
+        }
+        if (node.HasVFX) {
+            WriteVFXComponentLines(out, node.VFX);
+        }
+        if (node.HasCharacterVFX) {
+            WriteCharacterVFXComponentLines(out, node.CharacterVFX);
         }
 
         for (const auto& sec : node.PassiveSections) {

@@ -1,8 +1,14 @@
 #include "VFXTestHarness.hpp"
+#include "ScopedAssetTestRoot.hpp"
 #include <Axle/VFXAssetCodec.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSerializer.hpp>
+#include <Axle/SceneVFXSystem.hpp>
+#include <Axle/AssemblySerializer.hpp>
+#include <Axle/AssetManager.hpp>
+#include <Axle/Package.hpp>
+#include <Axle/VFXResourceCache.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/ContentBrowserPanel.hpp>
@@ -21,24 +27,27 @@ namespace {
         VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(first.string(),loaded), "Resave native VFX");
         VFX_TEST_CHECK(Axle::FileSystem::ReadFileIdentity(first,savedID) && savedID==firstID, "VFX resave preserves identity");
         VFX_TEST_CHECK(loaded.Emitters.empty(), "Create writes an empty effect without a baked-in effect");
-        Axle::ParticleEmitterComponent component;
-        VFX_TEST_CHECK(component.LoadFromAsset(first.string()), "Created asset instantiates in a scene component");
-        component.Update(0.1f);
-        VFX_TEST_CHECK(!component.System && component.GetEmitterCount() == 0, "Empty asset does not synthesize a runtime emitter");
-        component.Initialize();
+        Axle::VFXComponent component;
+        component.SetReference(firstID, first.string());
+        auto emptyCheckScene = std::make_shared<Axle::Scene>();
+        auto emptyCheckEnt = emptyCheckScene->CreateEntity("EmptyCheck");
+        emptyCheckEnt.AddComponent<Axle::VFXComponent>(component);
+        const auto emptyHandle = emptyCheckScene->GetVFXSystem().EnsureInstance(*emptyCheckScene, static_cast<entt::entity>(emptyCheckEnt));
+        const auto* emptyInst = emptyCheckScene->GetVFXSystem().GetInstance(emptyHandle);
+        VFX_TEST_CHECK(emptyInst && emptyInst->Emitters.empty(), "Empty asset does not synthesize a runtime emitter");
         auto copied = component;
-        VFX_TEST_CHECK(copied.GetEmitterCount() == 0 && !copied.System, "Initialize/copy preserve empty effects");
+        VFX_TEST_CHECK(copied.InlineDefinition.Emitters.empty(), "Copy preserves empty effects");
         auto scene = std::make_shared<Axle::Scene>();
         auto entity = scene->CreateEntity("Empty effect");
-        entity.AddComponent<Axle::ParticleEmitterComponent>().SetEffectDefinition(loaded);
+        entity.AddComponent<Axle::VFXComponent>().SetInlineDefinition(loaded);
         auto scenePath = tempDir.Path / "empty.axlescene";
         Axle::SceneSerializer writer(scene.get());
         VFX_TEST_CHECK(writer.Serialize(scenePath), "Empty effect scene saves");
         auto restored = std::make_shared<Axle::Scene>();
         Axle::SceneSerializer reader(restored.get());
         VFX_TEST_CHECK(reader.Deserialize(scenePath), "Empty effect scene loads");
-        auto view = restored->GetRegistry().view<Axle::ParticleEmitterComponent>();
-        VFX_TEST_CHECK(!view.empty() && view.get<Axle::ParticleEmitterComponent>(*view.begin()).GetEmitterCount() == 0, "Scene round trip stays empty");
+        auto view = restored->GetRegistry().view<Axle::VFXComponent>();
+        VFX_TEST_CHECK(!view.empty() && view.get<Axle::VFXComponent>(*view.begin()).InlineDefinition.Emitters.empty(), "Scene round trip stays empty");
         auto second = Axle::ContentBrowserPanel::CreateNewVFXAsset(tempDir.Path);
         VFX_TEST_CHECK(!second.empty() && second != first, "Repeated Create preserves the existing asset");
         auto blocker = tempDir.Path / "not-a-directory";
@@ -237,38 +246,52 @@ namespace {
     bool TestSceneVFXRoundTrip() {
         auto scene = std::make_shared<Axle::Scene>();
         auto entity = scene->CreateEntity("CampfireSceneEntity");
-        auto& pec = entity.AddComponent<Axle::ParticleEmitterComponent>();
-        pec.Config.Name = "CampfireBase";
-        pec.Config.MaxParticles = 500;
-        pec.Config.EmissionRate = 45.0f;
-        pec.EmitterStacks.clear();
+        auto& vfx = entity.AddComponent<Axle::VFXComponent>();
 
-        // Stack 0
-        Axle::ParticleEmitterStack s0("FlameStack", pec.Config);
-        s0.TexturePath = "vfx/flame.png";
-        pec.EmitterStacks.push_back(std::move(s0));
+        Axle::ParticleEffectDefinition def;
+        def.SchemaVersion = 3;
+        def.Name = "CampfireSceneEffect";
 
-        // Stack 1
-        Axle::ParticleEmitterConfig s1Cfg;
-        s1Cfg.Name = "SmokeStack";
-        s1Cfg.MaxParticles = 200;
-        s1Cfg.EmissionRate = 12.0f;
-        Axle::ParticleEmitterStack s1("SmokeStack", s1Cfg);
-        s1.TexturePath = "vfx/smoke.png";
-        pec.EmitterStacks.push_back(std::move(s1));
+        Axle::EmitterDefinition e0;
+        e0.Id = "flame-id";
+        e0.Name = "FlameStack";
+        e0.Config.Name = "FlameStack";
+        e0.Config.MaxParticles = 500;
+        e0.Config.EmissionRate = 45.0f;
+        e0.Resources.TexturePath = "vfx/flame.png";
+        def.Emitters.push_back(std::move(e0));
 
-        pec.SyncPrimary();
-        pec.Initialize();
+        Axle::EmitterDefinition e1;
+        e1.Id = "smoke-id";
+        e1.Name = "SmokeStack";
+        e1.Config.Name = "SmokeStack";
+        e1.Config.MaxParticles = 200;
+        e1.Config.EmissionRate = 12.0f;
+        e1.Resources.TexturePath = "vfx/smoke.png";
+        def.Emitters.push_back(std::move(e1));
+
+        vfx.SetInlineDefinition(def);
+        vfx.SetParameterOverride("Intensity", Axle::VFXTypedValue::FromFloat(2.25f));
+        vfx.SetMaterialOverride("flame-id", "materials/custom_flame.axleasset", 77777ull);
 
         // Second entity: referenced asset
         auto refEntity = scene->CreateEntity("ReferencedVFX");
-        auto& refPec = refEntity.AddComponent<Axle::ParticleEmitterComponent>();
-        refPec.AssetPath = "vfx/prefabs/torch.axleasset";
+        auto& refVfx = refEntity.AddComponent<Axle::VFXComponent>();
+        refVfx.SetReference(123456ull, "vfx/prefabs/torch.axleasset");
+        refVfx.SetParameterOverride("HueShift", Axle::VFXTypedValue::FromVec3({0.1f, 0.2f, 0.3f}));
+        refVfx.SetMaterialOverride("torch-flame", "materials/torch_blue.axleasset", 88888ull);
 
         // Serialize scene
         Axle::SceneSerializer serializer(scene.get());
         std::string sceneData = serializer.SerializeToString();
         VFX_TEST_CHECK(!sceneData.empty(), "Scene serialization must succeed");
+        VFX_TEST_CHECK(sceneData.find("VFXComponent:") != std::string::npos, "Scene writes VFXComponent section");
+        VFX_TEST_CHECK(sceneData.find("InlineEffectBegin:") != std::string::npos, "Inline effect uses BlockText");
+        VFX_TEST_CHECK(sceneData.find("ParamOverride:") != std::string::npos, "ParamOverride written");
+        VFX_TEST_CHECK(sceneData.find("MaterialOverride:") != std::string::npos, "MaterialOverride written");
+        VFX_TEST_CHECK(sceneData.find("EffectData:") == std::string::npos &&
+                       sceneData.find("EffectFallbackData:") == std::string::npos,
+                       "Scene contains zero hex EffectData/EffectFallbackData blobs");
 
         // Deserialize scene
         auto loadedScene = std::make_shared<Axle::Scene>();
@@ -289,18 +312,27 @@ namespace {
         }
 
         VFX_TEST_CHECK(loadedEnt, "Entity CampfireSceneEntity must exist");
-        VFX_TEST_CHECK(loadedEnt.HasComponent<Axle::ParticleEmitterComponent>(), "Must have ParticleEmitterComponent");
-        auto& lPec = loadedEnt.GetComponent<Axle::ParticleEmitterComponent>();
-        VFX_TEST_CHECK(lPec.EmitterStacks.size() == 2, "Loaded entity must preserve 2 emitter stacks");
-        VFX_TEST_CHECK(lPec.EmitterStacks[0].Name == "FlameStack", "Stack 0 Name must match");
-        VFX_TEST_CHECK(lPec.EmitterStacks[0].TexturePath == "vfx/flame.png", "Stack 0 TexturePath must match");
-        VFX_TEST_CHECK(lPec.EmitterStacks[1].Name == "SmokeStack", "Stack 1 Name must match");
-        VFX_TEST_CHECK(lPec.EmitterStacks[1].TexturePath == "vfx/smoke.png", "Stack 1 TexturePath must match");
-        VFX_TEST_APPROX_EQUAL(lPec.EmitterStacks[1].Config.EmissionRate, 12.0f, 0.001f, "Stack 1 EmissionRate must match");
+        VFX_TEST_CHECK(loadedEnt.HasComponent<Axle::VFXComponent>(), "Must have VFXComponent");
+        auto& lVfx = loadedEnt.GetComponent<Axle::VFXComponent>();
+        VFX_TEST_CHECK(lVfx.BindingMode == Axle::VFXBindingMode::Inline, "Inline binding mode must round-trip");
+        VFX_TEST_CHECK(lVfx.InlineDefinition.Emitters.size() == 2, "Loaded entity must preserve 2 emitter definitions");
+        VFX_TEST_CHECK(lVfx.InlineDefinition.Emitters[0].Name == "FlameStack", "Emitter 0 Name must match");
+        VFX_TEST_CHECK(lVfx.InlineDefinition.Emitters[0].Resources.TexturePath == "vfx/flame.png", "Emitter 0 TexturePath must match");
+        VFX_TEST_CHECK(lVfx.InlineDefinition.Emitters[1].Name == "SmokeStack", "Emitter 1 Name must match");
+        VFX_TEST_CHECK(lVfx.InlineDefinition.Emitters[1].Resources.TexturePath == "vfx/smoke.png", "Emitter 1 TexturePath must match");
+        VFX_TEST_APPROX_EQUAL(lVfx.InlineDefinition.Emitters[1].Config.EmissionRate, 12.0f, 0.001f, "Emitter 1 EmissionRate must match");
+        VFX_TEST_CHECK(lVfx.ParameterOverrides.size() == 1 && lVfx.ParameterOverrides[0].ParamId == "Intensity", "Inline ParamOverride must match");
+        VFX_TEST_CHECK(lVfx.MaterialOverrides.size() == 1 && lVfx.MaterialOverrides[0].MaterialPath == "materials/custom_flame.axleasset",
+                       "Inline MaterialOverride must match");
 
         VFX_TEST_CHECK(loadedRef, "Referenced entity must exist");
-        auto& lRefPec = loadedRef.GetComponent<Axle::ParticleEmitterComponent>();
-        VFX_TEST_CHECK(lRefPec.AssetPath == "vfx/prefabs/torch.axleasset", "Referenced AssetPath must be preserved");
+        auto& lRefVfx = loadedRef.GetComponent<Axle::VFXComponent>();
+        VFX_TEST_CHECK(lRefVfx.BindingMode == Axle::VFXBindingMode::Reference, "Reference binding mode must round-trip");
+        VFX_TEST_CHECK(static_cast<uint64_t>(lRefVfx.EffectAsset) == 123456ull, "EffectAsset UUID must be preserved");
+        VFX_TEST_CHECK(lRefVfx.AssetPath == "vfx/prefabs/torch.axleasset", "Referenced AssetPath must be preserved");
+        VFX_TEST_CHECK(lRefVfx.ParameterOverrides.size() == 1 && lRefVfx.ParameterOverrides[0].ParamId == "HueShift", "Reference ParamOverride preserved");
+        VFX_TEST_CHECK(lRefVfx.MaterialOverrides.size() == 1 && lRefVfx.MaterialOverrides[0].MaterialPath == "materials/torch_blue.axleasset",
+                       "Reference MaterialOverride preserved");
 
         return true;
     }
@@ -513,22 +545,32 @@ static bool TestProductionEffectAdapters() {
     emitter.Config.Bursts.emplace_back(0.2f, 3, 3, 2, 0.5f, 1.0f);
     auto file = temp.Path / "effect.axleasset";
     VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(file.string(), effect), "Write fixture");
-    Axle::ParticleEmitterComponent component;
-    VFX_TEST_CHECK(component.LoadFromAsset(file.string()), "Load through production component");
-    VFX_TEST_CHECK(Axle::ParticleEffectSerializer::Serialize(component.GetEffectDefinition()) == Axle::ParticleEffectSerializer::Serialize(effect), "Component preserves all authored fields");
-    VFX_TEST_CHECK(!component.System->IsEmitting(), "Trigger-only target does not emit continuously");
-    VFX_TEST_CHECK(component.System->GetSeed() == Axle::HashEmitterSeed(effect.Seed, emitter.Id), "Seed follows effect and stable identity");
     auto scene = std::make_shared<Axle::Scene>();
+    Axle::VFXResourceCache localCache;
+    scene->GetVFXSystem().SetResourceCache(&localCache);
     auto entity = scene->CreateEntity("Effect");
-    entity.AddComponent<Axle::ParticleEmitterComponent>(component);
+    auto& comp = entity.AddComponent<Axle::VFXComponent>();
+    comp.SetReference(0, file.string());
+    const auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
+    const auto* inst = scene->GetVFXSystem().GetInstance(h);
+    VFX_TEST_CHECK(inst != nullptr && !inst->Emitters.empty(), "Load through SceneVFXSystem");
+    VFX_TEST_CHECK(Axle::ParticleEffectSerializer::Serialize(inst->EffectiveDefinition) == Axle::ParticleEffectSerializer::Serialize(effect),
+                   "Resolved instance preserves all authored fields");
+    VFX_TEST_CHECK(!inst->Emitters[0].System->IsEmitting(), "Trigger-only target does not emit continuously");
+    VFX_TEST_CHECK(inst->Emitters[0].System->GetSeed() == Axle::HashEmitterSeed(effect.Seed, emitter.Id),
+                   "Seed follows effect and stable identity");
     auto sceneFile = temp.Path / "effect.axlescene";
     VFX_TEST_CHECK(Axle::SceneSerializer(scene.get()).Serialize(sceneFile), "Write scene");
     auto reopened = std::make_shared<Axle::Scene>();
+    reopened->GetVFXSystem().SetResourceCache(&localCache);
     VFX_TEST_CHECK(Axle::SceneSerializer(reopened.get()).Deserialize(sceneFile), "Read scene");
-    auto view = reopened->GetRegistry().view<Axle::ParticleEmitterComponent>();
+    auto view = reopened->GetRegistry().view<Axle::VFXComponent>();
     VFX_TEST_CHECK(view.begin() != view.end(), "Effect component restored");
-    auto& loaded = view.get<Axle::ParticleEmitterComponent>(*view.begin());
-    VFX_TEST_CHECK(Axle::ParticleEffectSerializer::Serialize(loaded.GetEffectDefinition()) == Axle::ParticleEffectSerializer::Serialize(effect), "Scene preserves complete definition and disabled resources");
+    const auto h2 = reopened->GetVFXSystem().EnsureInstance(*reopened, *view.begin());
+    const auto* inst2 = reopened->GetVFXSystem().GetInstance(h2);
+    VFX_TEST_CHECK(inst2 != nullptr &&
+                   Axle::ParticleEffectSerializer::Serialize(inst2->EffectiveDefinition) == Axle::ParticleEffectSerializer::Serialize(effect),
+                   "Scene preserves complete definition and disabled resources");
     return true;
 }
 
@@ -539,21 +581,31 @@ static bool TestSharedReferenceVersusUniqueStorage() {
     VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(asset.string(), definition),
                    "Write shared asset");
     auto scene = std::make_shared<Axle::Scene>();
+    Axle::VFXResourceCache cacheA;
+    scene->GetVFXSystem().SetResourceCache(&cacheA);
     auto entity = scene->CreateEntity("Reference");
-    auto &component = entity.AddComponent<Axle::ParticleEmitterComponent>();
-    VFX_TEST_CHECK(component.LoadFromAsset(asset.string()), "Bind reference");
+    auto& component = entity.AddComponent<Axle::VFXComponent>();
+    component.SetReference(0, asset.string());
+    const auto hA = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
+    VFX_TEST_CHECK(hA.IsValid(), "Bind reference");
     const auto referencedScene = Axle::SceneSerializer(scene.get()).SerializeToString();
+
     definition.Emitters[0].Config.EmissionRate = 321;
     VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(asset.string(), definition),
                    "Change shared source");
     auto loaded = std::make_shared<Axle::Scene>();
+    Axle::VFXResourceCache cacheB;
+    loaded->GetVFXSystem().SetResourceCache(&cacheB);
     VFX_TEST_CHECK(Axle::SceneSerializer(loaded.get()).DeserializeFromString(referencedScene),
                    "Reload reference scene");
-    auto view = loaded->GetRegistry().view<Axle::ParticleEmitterComponent>();
-    auto &reference = view.get<Axle::ParticleEmitterComponent>(*view.begin());
-    VFX_TEST_CHECK(reference.Config.EmissionRate == 321,
-                   "Reference follows current shared asset, not its old fallback snapshot");
-    reference.AssetPath.clear();
+    auto view = loaded->GetRegistry().view<Axle::VFXComponent>();
+    auto& reference = view.get<Axle::VFXComponent>(*view.begin());
+    const auto hB = loaded->GetVFXSystem().EnsureInstance(*loaded, *view.begin());
+    const auto* instB = loaded->GetVFXSystem().GetInstance(hB);
+    VFX_TEST_CHECK(instB != nullptr && instB->EffectiveDefinition.Emitters[0].Config.EmissionRate == 321,
+                   "Reference follows current shared asset, not an inline snapshot");
+
+    reference.MakeUnique(instB->EffectiveDefinition);
     const auto uniqueScene = Axle::SceneSerializer(loaded.get()).SerializeToString();
     definition.Emitters[0].Config.EmissionRate = 456;
     VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(asset.string(), definition),
@@ -561,14 +613,23 @@ static bool TestSharedReferenceVersusUniqueStorage() {
     auto unique = std::make_shared<Axle::Scene>();
     VFX_TEST_CHECK(Axle::SceneSerializer(unique.get()).DeserializeFromString(uniqueScene),
                    "Reload unique scene");
-    auto uniqueView = unique->GetRegistry().view<Axle::ParticleEmitterComponent>();
-    VFX_TEST_CHECK(uniqueView.get<Axle::ParticleEmitterComponent>(*uniqueView.begin()).Config.EmissionRate ==
+    auto uniqueView = unique->GetRegistry().view<Axle::VFXComponent>();
+    VFX_TEST_CHECK(uniqueView.get<Axle::VFXComponent>(*uniqueView.begin()).InlineDefinition.Emitters[0].Config.EmissionRate ==
                        321,
                    "Make Unique retains authored values independently");
+
     std::filesystem::remove(asset);
     auto missing = std::make_shared<Axle::Scene>();
+    Axle::VFXResourceCache cacheMissing;
+    missing->GetVFXSystem().SetResourceCache(&cacheMissing);
     VFX_TEST_CHECK(Axle::SceneSerializer(missing.get()).DeserializeFromString(referencedScene),
-                   "Missing reference uses complete fallback definition");
+                   "Missing reference scene still deserializes");
+    auto missingView = missing->GetRegistry().view<Axle::VFXComponent>();
+    auto& missingComp = missingView.get<Axle::VFXComponent>(*missingView.begin());
+    const auto hMissing = missing->GetVFXSystem().EnsureInstance(*missing, *missingView.begin());
+    VFX_TEST_CHECK(!hMissing.IsValid() && missingComp.MissingAssetError && !missingComp.LastDiagnostic.empty() &&
+                   missing->GetVFXSystem().GetTotalActiveParticleCount() == 0,
+                   "Missing reference reports deterministic error with zero hidden fallback");
     return true;
 }
 
@@ -650,6 +711,234 @@ static bool TestDisabledModuleStateIsAuthored() {
     return true;
 }
 
+static bool TestAssemblyAndPrefabVFXRoundTrip() {
+    Axle::VFXTests::ScopedTempDir temp;
+    auto scene = std::make_shared<Axle::Scene>();
+
+    auto root = scene->CreateEntity("VFXAssemblyRoot");
+    auto& rootVfx = root.AddComponent<Axle::VFXComponent>();
+    rootVfx.SetReference(Axle::UUID(555ull), "vfx/torch.axleasset");
+    rootVfx.Active = true;
+    rootVfx.AutoPlay = false;
+    rootVfx.SeedOverride = 99u;
+    rootVfx.MaxRenderDistance = 120.0f;
+    rootVfx.SetParameterOverride("SparkRate", Axle::VFXTypedValue::FromFloat(42.0f));
+    rootVfx.SetMaterialOverride("main", "materials/spark.axleasset", 666ull);
+
+    auto child = scene->CreateEntity("VFXCharChild");
+    auto& hcChild = child.GetComponent<Axle::HierarchyComponent>();
+    hcChild.Parent = static_cast<entt::entity>(root);
+    root.GetComponent<Axle::HierarchyComponent>().Children.push_back(static_cast<entt::entity>(child));
+    Axle::CharacterVFXConfig cvCfg;
+    cvCfg.StrideLength = 1.75f;
+    cvCfg.FootstepEffectAsset = Axle::UUID(777ull);
+    cvCfg.FootstepEffectPath = "vfx/step.axleasset";
+    cvCfg.LandingEffectAsset = Axle::UUID(888ull);
+    cvCfg.LandingEffectPath = "vfx/land.axleasset";
+    child.AddComponent<Axle::CharacterVFXComponent>(cvCfg);
+
+    const auto asmPath = temp.Path / "vfx_kit.axle";
+    const auto asmCopyPath = temp.Path / "vfx_kit_saved.axle";
+    VFX_TEST_CHECK(Axle::AssemblySerializer::Serialize(asmPath, root), "Serialize VFX assembly");
+
+    std::ifstream in(asmPath);
+    std::string asmText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    VFX_TEST_CHECK(asmText.find("VFXComponent:") != std::string::npos, "Assembly contains VFXComponent");
+    VFX_TEST_CHECK(asmText.find("EffectRef: vfx/torch.axleasset") != std::string::npos, "Assembly writes EffectRef");
+    VFX_TEST_CHECK(asmText.find("ParamOverride: SparkRate Float 42") != std::string::npos, "Assembly writes ParamOverride");
+    VFX_TEST_CHECK(asmText.find("MaterialOverride: main materials/spark.axleasset") != std::string::npos,
+                   "Assembly writes MaterialOverride");
+    VFX_TEST_CHECK(asmText.find("CharacterVFXComponent:") != std::string::npos, "Assembly writes CharacterVFXComponent");
+    VFX_TEST_CHECK(asmText.find("EffectData:") == std::string::npos &&
+                   asmText.find("EffectFallbackData:") == std::string::npos,
+                   "Assembly contains zero hex fallback blobs");
+
+    const auto loadedAsm = Axle::AssemblySerializer::LoadAssemblyData(asmPath);
+    VFX_TEST_CHECK(loadedAsm.IsValid && loadedAsm.RootNode.HasVFX &&
+                   loadedAsm.RootNode.VFX.BindingMode == Axle::VFXBindingMode::Reference &&
+                   loadedAsm.RootNode.Children.size() == 1 &&
+                   loadedAsm.RootNode.Children[0].HasCharacterVFX,
+                   "LoadAssemblyData preserves VFX and CharacterVFX nodes");
+    VFX_TEST_CHECK(Axle::AssemblySerializer::SaveAssemblyData(asmCopyPath, loadedAsm), "SaveAssemblyData succeeds");
+
+    auto dstScene = std::make_shared<Axle::Scene>();
+    auto spawnedRoot = Axle::AssemblySerializer::Deserialize(asmCopyPath, dstScene.get(), nullptr, {1.0f, 2.0f, 3.0f});
+    VFX_TEST_CHECK(spawnedRoot && spawnedRoot.HasComponent<Axle::VFXComponent>() &&
+                   spawnedRoot.HasComponent<Axle::PrefabInstanceComponent>(),
+                   "Assembly Deserialize instantiates VFXComponent and PrefabInstanceComponent");
+    const auto& dstVfx = spawnedRoot.GetComponent<Axle::VFXComponent>();
+    VFX_TEST_CHECK(dstVfx.BindingMode == Axle::VFXBindingMode::Reference &&
+                   static_cast<uint64_t>(dstVfx.EffectAsset) == 555ull &&
+                   dstVfx.AssetPath == "vfx/torch.axleasset" &&
+                   !dstVfx.AutoPlay && dstVfx.SeedOverride == 99u &&
+                   dstVfx.ParameterOverrides.size() == 1 && dstVfx.MaterialOverrides.size() == 1,
+                   "Deserialized assembly VFXComponent retains all bindings and overrides");
+    const auto& dstPic = spawnedRoot.GetComponent<Axle::PrefabInstanceComponent>();
+    VFX_TEST_CHECK(dstPic.IsRoot && !dstPic.SourceAssetPath.empty(), "PrefabInstanceComponent tracks assembly source");
+
+    bool foundChildChar = false;
+    auto cvView = dstScene->GetRegistry().view<Axle::CharacterVFXComponent>();
+    for (auto eId : cvView) {
+        foundChildChar = true;
+        const auto& c = cvView.get<Axle::CharacterVFXComponent>(eId).Config;
+        VFX_TEST_CHECK(std::abs(c.StrideLength - 1.75f) < 0.001f &&
+                       c.FootstepEffectPath == "vfx/step.axleasset" &&
+                       c.LandingEffectPath == "vfx/land.axleasset",
+                       "Deserialized child CharacterVFXComponent retains paths and config");
+    }
+    VFX_TEST_CHECK(foundChildChar, "Spawned hierarchy contains CharacterVFXComponent");
+
+    // Verify SceneSerializer round-trip of stamped PrefabInstance + VFX
+    const std::string stampedSceneText = Axle::SceneSerializer(dstScene.get()).SerializeToString();
+    auto reopenedScene = std::make_shared<Axle::Scene>();
+    VFX_TEST_CHECK(Axle::SceneSerializer(reopenedScene.get()).DeserializeFromString(stampedSceneText),
+                   "Scene containing PrefabInstanceComponent + VFXComponent round-trips");
+    auto picView = reopenedScene->GetRegistry().view<Axle::PrefabInstanceComponent, Axle::VFXComponent>();
+    VFX_TEST_CHECK(picView.begin() != picView.end(), "Reopened scene preserves PrefabInstanceComponent + VFXComponent");
+    return true;
+}
+
+static bool TestRelocateVFXSceneAndCacheFlyweightIsolation() {
+    Axle::VFXTests::ScopedTempDir temp;
+    std::filesystem::create_directories(temp.Path / "vfx");
+    std::filesystem::create_directories(temp.Path / "materials");
+    Axle::Tests::ScopedAssetTestRoot scopedRoot(temp.Path);
+
+    const auto oldEffectAbs = temp.Path / "vfx/old_fire.axleasset";
+    const auto newEffectAbs = temp.Path / "vfx/moved_fire.axleasset";
+    const auto oldMatAbs = temp.Path / "materials/old_flame.axleasset";
+    const auto scenePath = temp.Path / "relocate_test.axlescene";
+
+    auto def = Axle::CreateDefaultParticleEffect("RelocateFire");
+    uint64_t assetUuid = 0;
+    VFX_TEST_CHECK(Axle::VFXAssetCodec::SaveToFile(oldEffectAbs.string(), def, &assetUuid) && assetUuid != 0,
+                   "Write VFX asset for relocate");
+    {
+        std::ofstream matOut(oldMatAbs, std::ios::binary);
+        matOut << "AxleAsset\nschemaVersion: 1\nassetType: Material\n";
+    }
+    Axle::AssetManager::Sync();
+
+    {
+        auto srcScene = std::make_shared<Axle::Scene>();
+        auto e = srcScene->CreateEntity("RelocatedTorch");
+        auto& vfx = e.AddComponent<Axle::VFXComponent>();
+        vfx.SetReference(Axle::UUID(assetUuid), "vfx/old_fire.axleasset");
+        vfx.SetMaterialOverride("emitter-0", "materials/old_flame.axleasset", 0);
+
+        auto cEnt = srcScene->CreateEntity("RelocatedChar");
+        Axle::CharacterVFXConfig cvCfg;
+        cvCfg.FootstepEffectAsset = Axle::UUID(assetUuid);
+        cvCfg.FootstepEffectPath = "vfx/old_fire.axleasset";
+        cEnt.AddComponent<Axle::CharacterVFXComponent>(cvCfg);
+        VFX_TEST_CHECK(Axle::SceneSerializer(srcScene.get()).Serialize(scenePath), "Save scene referencing VFX asset");
+    }
+
+    std::string relocErr;
+    VFX_TEST_CHECK(Axle::AssetManager::RelocateAsset(oldEffectAbs, newEffectAbs, &relocErr), "Relocate VFX asset");
+    VFX_TEST_CHECK(!std::filesystem::exists(oldEffectAbs) && std::filesystem::exists(newEffectAbs),
+                   "Relocate moved file on disk");
+
+    auto relocatedScene = std::make_shared<Axle::Scene>();
+    VFX_TEST_CHECK(Axle::SceneSerializer(relocatedScene.get()).Deserialize(scenePath), "Load relocated scene");
+    auto vfxView = relocatedScene->GetRegistry().view<Axle::VFXComponent>();
+    VFX_TEST_CHECK(vfxView.begin() != vfxView.end(), "Relocated VFX entity exists");
+    const auto& relVfx = vfxView.get<Axle::VFXComponent>(*vfxView.begin());
+    VFX_TEST_CHECK(static_cast<uint64_t>(relVfx.EffectAsset) == assetUuid &&
+                   relVfx.AssetPath == "vfx/moved_fire.axleasset",
+                   "Relocate rewrote EffectRef while preserving AF-01 UUID");
+    auto cvView = relocatedScene->GetRegistry().view<Axle::CharacterVFXComponent>();
+    VFX_TEST_CHECK(cvView.begin() != cvView.end() &&
+                   cvView.get<Axle::CharacterVFXComponent>(*cvView.begin()).Config.FootstepEffectPath == "vfx/moved_fire.axleasset",
+                   "Relocate rewrote FootstepEffectPath in scene");
+
+    // Flyweight VFXAssetRecord sharing & Play/Stop runtime isolation across entities and Scene::Copy
+    Axle::VFXResourceCache localCache;
+    auto baseScene = std::make_shared<Axle::Scene>();
+    baseScene->GetVFXSystem().SetResourceCache(&localCache);
+
+    auto entA = baseScene->CreateEntity("TorchA");
+    auto& compA = entA.AddComponent<Axle::VFXComponent>();
+    compA.AutoPlay = false;
+    compA.SetReference(Axle::UUID(assetUuid), "vfx/moved_fire.axleasset");
+
+    auto entB = baseScene->CreateEntity("TorchB");
+    auto& compB = entB.AddComponent<Axle::VFXComponent>();
+    compB.AutoPlay = false;
+    compB.SetReference(Axle::UUID(assetUuid), "vfx/moved_fire.axleasset");
+
+    const auto hA = baseScene->GetVFXSystem().EnsureInstance(*baseScene, static_cast<entt::entity>(entA));
+    const auto hB = baseScene->GetVFXSystem().EnsureInstance(*baseScene, static_cast<entt::entity>(entB));
+    const auto* instA = baseScene->GetVFXSystem().GetInstance(hA);
+    const auto* instB = baseScene->GetVFXSystem().GetInstance(hB);
+    VFX_TEST_CHECK(instA && instB && instA->SharedRecord &&
+                   instA->SharedRecord.get() == instB->SharedRecord.get(),
+                   "Two referenced entities share the same VFXAssetRecord flyweight");
+    VFX_TEST_CHECK(localCache.GetCacheHits() >= 1, "Second entity hit VFXResourceCache");
+
+    auto copiedScene = Axle::Scene::Copy(baseScene);
+    copiedScene->GetVFXSystem().SetResourceCache(&localCache);
+    auto copyView = copiedScene->GetRegistry().view<Axle::VFXComponent>();
+    std::vector<Axle::VFXInstanceHandle> copyHandles;
+    for (auto eId : copyView) {
+        copyHandles.push_back(copiedScene->GetVFXSystem().EnsureInstance(*copiedScene, eId));
+    }
+    VFX_TEST_CHECK(copyHandles.size() == 2, "Scene::Copy preserved both VFX entities");
+    const auto* copyInst0 = copiedScene->GetVFXSystem().GetInstance(copyHandles[0]);
+    VFX_TEST_CHECK(copyInst0 && copyInst0->SharedRecord.get() == instA->SharedRecord.get() &&
+                   copyInst0->Emitters[0].System != instA->Emitters[0].System,
+                   "Scene::Copy shares immutable flyweight record while owning independent ParticleSystem pools");
+
+    baseScene->GetVFXSystem().Play(hA);
+    baseScene->GetVFXSystem().EmitBurst(hA, 15);
+    VFX_TEST_CHECK(baseScene->GetVFXSystem().GetActiveParticleCount(hA) == 15 &&
+                   baseScene->GetVFXSystem().GetActiveParticleCount(hB) == 0 &&
+                   copiedScene->GetVFXSystem().GetTotalActiveParticleCount() == 0,
+                   "Play/EmitBurst on TorchA leaves TorchB and copiedScene isolated at 0 particles");
+    return true;
+}
+
+static bool TestMountedPakVFXReferenceAndMissingAssetFailure() {
+    Axle::VFXTests::ScopedTempDir temp;
+    const auto loosePath = temp.Path / "smoke_pak.axleasset";
+    const auto pakPath = temp.Path / "persist_vfx.axlepak";
+    uint64_t pakUUID = 0;
+
+    auto def = Axle::CreateDefaultParticleEffect("PakSmoke");
+    VFX_TEST_CHECK(Axle::VFXAssetCodec::SaveToFile(loosePath.string(), def, &pakUUID) && pakUUID != 0,
+                   "Write loose VFX asset for pak");
+    {
+        Axle::PackageWriter writer;
+        VFX_TEST_CHECK(writer.Begin(pakPath), "Begin .axlepak");
+        VFX_TEST_CHECK(writer.AddFile("test_persist_pak/vfx/smoke.axleasset", loosePath, Axle::UUID(pakUUID), 0),
+                       "Add VFX asset to .axlepak");
+        VFX_TEST_CHECK(writer.Finish(), "Finish .axlepak");
+    }
+    VFX_TEST_CHECK(Axle::FileSystem::MountPackage(pakPath), "Mount VFX .axlepak");
+
+    Axle::VFXResourceCache pakCache;
+    auto scene = std::make_shared<Axle::Scene>();
+    scene->GetVFXSystem().SetResourceCache(&pakCache);
+
+    auto pakEnt = scene->CreateEntity("PakVFX");
+    auto& pakComp = pakEnt.AddComponent<Axle::VFXComponent>();
+    pakComp.SetReference(Axle::UUID(pakUUID), "test_persist_pak/vfx/smoke.axleasset");
+    const auto hPak = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(pakEnt));
+    VFX_TEST_CHECK(hPak.IsValid() && !pakComp.MissingAssetError, "Mounted .axlepak Reference instantiates cleanly");
+    scene->GetVFXSystem().EmitBurst(hPak, 12);
+    VFX_TEST_CHECK(scene->GetVFXSystem().GetActiveParticleCount(hPak) == 12,
+                   "Mounted .axlepak Reference simulates particles");
+
+    // Missing reference must fail deterministically with zero hidden fallback
+    auto missingEnt = scene->CreateEntity("MissingPakVFX");
+    auto& missingComp = missingEnt.AddComponent<Axle::VFXComponent>();
+    missingComp.SetReference(Axle::UUID(0), "test_persist_pak/vfx/nonexistent.axleasset");
+    const auto hMissing = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(missingEnt));
+    VFX_TEST_CHECK(!hMissing.IsValid() && missingComp.MissingAssetError && !missingComp.LastDiagnostic.empty(),
+                   "Missing Reference sets MissingAssetError and diagnostic with no fallback instance");
+    return true;
+}
+
 bool RunVFXPersistenceUnitTests() {
     std::cout << "  - Running TestContentBrowserCreatesVFXAsset ...\n";
     VFX_TEST_CHECK(TestContentBrowserCreatesVFXAsset(), "TestContentBrowserCreatesVFXAsset failed");
@@ -657,6 +946,9 @@ bool RunVFXPersistenceUnitTests() {
     VFX_TEST_CHECK(TestLegacyCodecRetainsCompleteCurves(), "Legacy module codec regression");
     VFX_TEST_CHECK(TestSharedReferenceVersusUniqueStorage(), "Shared/unique storage regression");
     VFX_TEST_CHECK(TestProductionEffectAdapters(), "Production adapters failed");
+    VFX_TEST_CHECK(TestAssemblyAndPrefabVFXRoundTrip(), "Assembly and PrefabInstance VFX round-trip failed");
+    VFX_TEST_CHECK(TestRelocateVFXSceneAndCacheFlyweightIsolation(), "Relocate and flyweight isolation failed");
+    VFX_TEST_CHECK(TestMountedPakVFXReferenceAndMissingAssetFailure(), "Mounted pak VFX / missing error failed");
     std::cout << "  - Running TestBaselineEmitterSerializer ...\n";
     VFX_TEST_CHECK(TestBaselineEmitterSerializer(), "TestBaselineEmitterSerializer failed");
     std::cout << "  - Running TestVFXEffectRoundTrip ...\n";

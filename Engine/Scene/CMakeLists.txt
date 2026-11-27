@@ -102,6 +102,8 @@ add_library(AxleScene STATIC
     src/RHIObjectPicker.cpp
     src/RHIMeshRegistry.cpp
     src/CharacterVFX.cpp
+    src/SceneVFXSystem.cpp
+    src/VFXSceneBinding.cpp
     src/ParticleRenderer.cpp
     src/RHIParticleRenderer.cpp
     src/ParticleMaterialAdapter.cpp
@@ -138,7 +140,7 @@ target_link_libraries(AxleScene
 )
 
 if (MSVC)
-    target_compile_options(AxleScene PRIVATE /FS)
+    target_compile_options(AxleScene PRIVATE /FS /bigobj)
 endif()
 
 

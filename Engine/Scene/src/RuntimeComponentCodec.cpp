@@ -180,13 +180,13 @@ namespace Axle {
             }
         ));
 
-        // Particles & VFX
-        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<ParticleEmitterComponent, void(*)(const ComponentCopyContext&)>>(
-            "ParticleEmitterComponent",
+        // Particles & VFX (clean authored data copied; live runtime instances re-created per scene)
+        m_Codecs.RegisterCodec(std::make_unique<FunctionalComponentCodec<VFXComponent, void(*)(const ComponentCopyContext&)>>(
+            "VFXComponent",
             [](const ComponentCopyContext& ctx) {
-                auto pecCopy = ctx.SrcRegistry.get<ParticleEmitterComponent>(ctx.SrcEntity);
-                pecCopy.Initialize();
-                ctx.DstRegistry.emplace_or_replace<ParticleEmitterComponent>(ctx.DstEntity, pecCopy);
+                auto vfxCopy = ctx.SrcRegistry.get<VFXComponent>(ctx.SrcEntity);
+                vfxCopy.ClearRuntimeState();
+                ctx.DstRegistry.emplace_or_replace<VFXComponent>(ctx.DstEntity, std::move(vfxCopy));
             }
         ));
 
@@ -194,8 +194,8 @@ namespace Axle {
             "CharacterVFXComponent",
             [](const ComponentCopyContext& ctx) {
                 auto cvfxCopy = ctx.SrcRegistry.get<CharacterVFXComponent>(ctx.SrcEntity);
-                cvfxCopy.RuntimeVFX.reset();
-                ctx.DstRegistry.emplace_or_replace<CharacterVFXComponent>(ctx.DstEntity, cvfxCopy);
+                cvfxCopy.ClearRuntimeState();
+                ctx.DstRegistry.emplace_or_replace<CharacterVFXComponent>(ctx.DstEntity, std::move(cvfxCopy));
             }
         ));
 

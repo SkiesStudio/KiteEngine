@@ -11,6 +11,7 @@
 #include <Axle/Entity.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/RenderService.hpp>
 #include <glm/glm.hpp>
 #include <memory>
@@ -105,7 +106,7 @@ namespace Axle {
         // Emitter Stack API
         size_t GetEmitterStackCount() const { return m_EmitterStacks.size(); }
         size_t GetSelectedStackIndex() const { return m_SelectedStackIndex; }
-        ParticleEmitterStack* GetCurrentEmitterStack();
+        VFXRuntimeEmitterStack* GetCurrentEmitterStack();
         void AddEmitterStack(const std::string& name, const ParticleEmitterConfig& config = ParticleEmitterConfig::CreateNeutral());
         void RemoveEmitterStack(size_t index);
         void SelectEmitterStack(size_t index);
@@ -150,7 +151,7 @@ namespace Axle {
     private:
         VFXEditorDocument m_Document;
         ParticleEmitterConfig m_Config;
-        std::vector<ParticleEmitterStack> m_EmitterStacks;
+        std::vector<VFXRuntimeEmitterStack> m_EmitterStacks;
         size_t m_SelectedStackIndex = 0;
 
 

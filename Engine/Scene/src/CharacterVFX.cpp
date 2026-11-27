@@ -1,5 +1,4 @@
 #include <Axle/CharacterVFX.hpp>
-#include <glm/gtc/constants.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -57,17 +56,11 @@ namespace Axle {
 
     void CharacterVFX::Init(const CharacterVFXConfig& config) {
         m_Config = config;
-
-        m_FootstepSystem = std::make_shared<ParticleSystem>(m_Config.FootstepConfig);
-        m_LandingShockwaveSystem = std::make_shared<ParticleSystem>(m_Config.LandingShockwaveConfig);
-
         Reset();
     }
 
     void CharacterVFX::Reset() {
-        if (m_FootstepSystem) m_FootstepSystem->Reset();
-        if (m_LandingShockwaveSystem) m_LandingShockwaveSystem->Reset();
-
+        m_PendingEvents.clear();
         m_DistanceTravelled = 0.0f;
         m_NextFootIsLeft = true;
         m_FootstepCount = 0;
@@ -83,22 +76,66 @@ namespace Axle {
     }
 
     void CharacterVFX::TriggerFootstepPuff(const glm::vec3& footWorldPos, bool isRunning) {
-        if (!m_FootstepSystem) return;
-
-        uint32_t count = isRunning ? m_Config.RunPuffCount : m_Config.WalkPuffCount;
-        m_FootstepSystem->EmitBurst(count, footWorldPos, m_LastRot);
-        m_FootstepCount++;
+        const uint32_t count = isRunning ? m_Config.RunPuffCount : m_Config.WalkPuffCount;
+        CharacterVFXTriggerEvent ev;
+        ev.Type = CharacterVFXTriggerEvent::Kind::Footstep;
+        ev.WorldPosition = footWorldPos;
+        ev.WorldRotation = m_LastRot;
+        ev.BurstCount = count;
+        ev.IsRunning = isRunning;
+        m_PendingEvents.push_back(ev);
+        ++m_FootstepCount;
     }
 
     void CharacterVFX::TriggerLandingShockwave(const glm::vec3& groundPos, float impactSpeed) {
-        if (!m_LandingShockwaveSystem) return;
-
-        bool isHeavy = (impactSpeed >= m_Config.HeavyLandingThreshold);
-        uint32_t count = isHeavy ? m_Config.HeavyLandingCount : m_Config.NormalLandingCount;
-
-        m_LandingShockwaveSystem->EmitBurst(count, groundPos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-        m_LandingCount++;
+        const bool isHeavy = (impactSpeed >= m_Config.HeavyLandingThreshold);
+        const uint32_t count = isHeavy ? m_Config.HeavyLandingCount : m_Config.NormalLandingCount;
+        CharacterVFXTriggerEvent ev;
+        ev.Type = CharacterVFXTriggerEvent::Kind::Landing;
+        ev.WorldPosition = groundPos;
+        ev.WorldRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        ev.BurstCount = count;
+        ev.ImpactSpeed = impactSpeed;
+        m_PendingEvents.push_back(ev);
+        ++m_LandingCount;
         m_LastImpactSpeed = impactSpeed;
+    }
+
+    std::vector<CharacterVFXTriggerEvent> CharacterVFX::ConsumePendingEvents() {
+        std::vector<CharacterVFXTriggerEvent> out;
+        out.swap(m_PendingEvents);
+        return out;
+    }
+
+    ParticleEffectDefinition CharacterVFX::BuildDefaultFootstepEffect(const CharacterVFXConfig& config) {
+        ParticleEffectDefinition def;
+        def.SchemaVersion = 3;
+        def.Name = "CharacterFootstep";
+        def.Seed = 101;
+        EmitterDefinition em;
+        em.Id = "footstep";
+        em.Name = config.FootstepConfig.Name.empty() ? "CharacterFootstepDust" : config.FootstepConfig.Name;
+        em.Config = config.FootstepConfig;
+        em.Config.EmissionRate = 0.0f;
+        em.Config.PlayOnAwake = false;
+        def.Emitters.push_back(std::move(em));
+        return def;
+    }
+
+    ParticleEffectDefinition CharacterVFX::BuildDefaultLandingEffect(const CharacterVFXConfig& config) {
+        ParticleEffectDefinition def;
+        def.SchemaVersion = 3;
+        def.Name = "CharacterLanding";
+        def.Seed = 202;
+        EmitterDefinition em;
+        em.Id = "landing";
+        em.Name = config.LandingShockwaveConfig.Name.empty() ? "CharacterLandingShockwave" : config.LandingShockwaveConfig.Name;
+        em.Config = config.LandingShockwaveConfig;
+        em.Config.EmissionRate = 0.0f;
+        em.Config.PlayOnAwake = false;
+        em.Config.Shape.Radius = std::max(0.05f, config.ShockwaveRadius);
+        def.Emitters.push_back(std::move(em));
+        return def;
     }
 
     void CharacterVFX::Update(Timestep ts,
@@ -107,12 +144,15 @@ namespace Axle {
                               const glm::vec3& linearVelocity,
                               bool isGrounded,
                               float currentSpeed,
-                              const glm::vec3& groundNormal) {
-        float dt = ts.GetSeconds();
+                              const glm::vec3& /*groundNormal*/,
+                              std::vector<CharacterVFXTriggerEvent>* outEvents) {
+        const float dt = ts.GetSeconds();
         if (dt <= 0.0f) return;
 
         m_LastPos = characterPos;
         m_LastRot = characterRot;
+
+        const size_t startEventIdx = m_PendingEvents.size();
 
         // 1. Airborne & Freefall Tracking vs Landing Detection
         if (!isGrounded) {
@@ -122,7 +162,6 @@ namespace Axle {
             }
             m_DistanceTravelled = 0.0f;
         } else {
-            // Grounded state: Check if character just landed
             if (m_WasAirborne) {
                 if (m_PeakDownwardSpeed >= m_Config.LandingImpactThreshold) {
                     TriggerLandingShockwave(characterPos, m_PeakDownwardSpeed);
@@ -137,14 +176,12 @@ namespace Axle {
                 if (m_DistanceTravelled >= m_Config.StrideLength) {
                     m_DistanceTravelled -= m_Config.StrideLength;
 
-                    // Compute alternating foot placement
-                    glm::vec3 rightDir = characterRot * glm::vec3(1.0f, 0.0f, 0.0f);
-                    float footSign = m_NextFootIsLeft ? -1.0f : 1.0f;
-                    glm::vec3 footPos = characterPos + (rightDir * (footSign * m_Config.FootSpread));
+                    const glm::vec3 rightDir = characterRot * glm::vec3(1.0f, 0.0f, 0.0f);
+                    const float footSign = m_NextFootIsLeft ? -1.0f : 1.0f;
+                    const glm::vec3 footPos = characterPos + (rightDir * (footSign * m_Config.FootSpread));
 
-                    bool isRunning = (currentSpeed > 5.0f);
+                    const bool isRunning = (currentSpeed > 5.0f);
                     TriggerFootstepPuff(footPos, isRunning);
-
                     m_NextFootIsLeft = !m_NextFootIsLeft;
                 }
             } else {
@@ -152,20 +189,9 @@ namespace Axle {
             }
         }
 
-        // 3. Step particle simulation dynamics
-        if (m_FootstepSystem) {
-            m_FootstepSystem->Update(dt, characterPos, characterRot);
-        }
-        if (m_LandingShockwaveSystem) {
-            m_LandingShockwaveSystem->Update(dt, characterPos, characterRot);
+        if (outEvents && m_PendingEvents.size() > startEventIdx) {
+            outEvents->insert(outEvents->end(), m_PendingEvents.begin() + static_cast<ptrdiff_t>(startEventIdx), m_PendingEvents.end());
         }
     }
 
-    uint32_t CharacterVFX::GetTotalActiveParticles() const {
-        uint32_t total = 0;
-        if (m_FootstepSystem) total += m_FootstepSystem->GetActiveParticleCount();
-        if (m_LandingShockwaveSystem) total += m_LandingShockwaveSystem->GetActiveParticleCount();
-        return total;
-    }
-
-}
+} // namespace Axle

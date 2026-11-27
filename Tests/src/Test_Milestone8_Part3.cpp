@@ -3550,27 +3550,36 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         auto ground = scene->CreateEntity("Ground_Floor");
         ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), Axle::RHI::RHIMaterial::CreateCarbonFiber());
 
-        // 1. ParticleEmitterComponent (Campfire fire / smoke)
+        // 1. VFXComponent (Campfire fire / smoke)
         auto fireEnt = scene->CreateEntity("Campfire_VFX");
         fireEnt.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
-        auto& pec = fireEnt.AddComponent<Axle::ParticleEmitterComponent>(Axle::ParticleEmitterConfig::CreateFire());
-        pec.System->EmitBurst(60, glm::vec3(0.0f, 0.5f, 0.0f));
-        assert(pec.System->GetActiveParticleCount() >= 60);
+        fireEnt.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateFire());
+        const auto fireHandle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(fireEnt));
+        scene->GetVFXSystem().EmitBurst(fireHandle, 60, glm::vec3(0.0f, 0.5f, 0.0f));
+        assert(scene->GetVFXSystem().GetActiveParticleCount(fireHandle) >= 60);
 
-        // 2. Additional ParticleEmitterComponent (Burnout smoke burst)
+        // 2. Additional VFXComponent (Burnout smoke burst)
         auto smokeEnt = scene->CreateEntity("Smoke_VFX");
-        auto& pecSmoke = smokeEnt.AddComponent<Axle::ParticleEmitterComponent>(Axle::ParticleEmitterConfig::CreateTireBurnout());
-        pecSmoke.System->EmitBurst(40, glm::vec3(1.0f, 0.35f, 0.0f));
-        assert(pecSmoke.System->GetActiveParticleCount() >= 40);
+        smokeEnt.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateTireBurnout());
+        const auto smokeHandle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(smokeEnt));
+        scene->GetVFXSystem().EmitBurst(smokeHandle, 40, glm::vec3(1.0f, 0.35f, 0.0f));
+        assert(scene->GetVFXSystem().GetActiveParticleCount(smokeHandle) >= 40);
 
-        // 3. CharacterVFXComponent (Footstep dust & landing shockwave)
+        // 3. CharacterVFXComponent (Footstep dust & landing shockwave driven via SceneVFXSystem)
         auto playerEnt = scene->CreateEntity("Player_VFX");
         auto& cvfxComp = playerEnt.AddComponent<Axle::CharacterVFXComponent>();
-        cvfxComp.InitRuntime();
-        assert(cvfxComp.RuntimeVFX != nullptr);
-        cvfxComp.RuntimeVFX->Update(Axle::Timestep(0.05f), glm::vec3(0.0f, 10.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f, -8.0f, 0.0f), false, 0.0f);
-        cvfxComp.RuntimeVFX->Update(Axle::Timestep(0.05f), glm::vec3(0.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f), true, 0.0f);
-        assert(cvfxComp.RuntimeVFX->GetLandingShockwaveSystem()->GetActiveParticleCount() > 0);
+        scene->GetVFXSystem().EnsureCharacterInstances(*scene, static_cast<entt::entity>(playerEnt));
+        assert(cvfxComp.FootstepHandle.IsValid());
+        assert(cvfxComp.LandingHandle.IsValid());
+        cvfxComp.Driver.Update(Axle::Timestep(0.05f), glm::vec3(0.0f, 10.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f, -8.0f, 0.0f), false, 0.0f);
+        cvfxComp.Driver.Update(Axle::Timestep(0.05f), glm::vec3(0.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f), true, 0.0f);
+        for (const auto& ev : cvfxComp.Driver.ConsumePendingEvents()) {
+            const auto targetHandle = (ev.Type == Axle::CharacterVFXTriggerEvent::Kind::Footstep)
+                ? cvfxComp.FootstepHandle
+                : cvfxComp.LandingHandle;
+            scene->GetVFXSystem().EmitBurst(targetHandle, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
+        }
+        assert(scene->GetVFXSystem().GetActiveParticleCount(cvfxComp.LandingHandle) > 0);
 
         // Viewport targets
         Axle::RHI::RHITexture viewportColor;
@@ -3620,9 +3629,9 @@ bool RunTest_Step79_GPUParticleVFXPass() {
 
         // Subtest D: Dynamic Multi-Frame Simulation Stress Test (5 frames)
         for (int frame = 0; frame < 5; ++frame) {
-            pec.System->EmitBurst(10, glm::vec3(0.0f, 0.5f, 0.0f));
-            pec.System->Update(0.016f);
-            pecSmoke.System->Update(0.016f);
+            scene->GetVFXSystem().EmitBurst(fireHandle, 10, glm::vec3(0.0f, 0.5f, 0.0f));
+            scene->GetVFXSystem().UpdateSingleInstance(fireHandle, 0.016f, glm::vec3(0.0f, 0.5f, 0.0f));
+            scene->GetVFXSystem().UpdateSingleInstance(smokeHandle, 0.016f);
             sceneRenderer.RenderScene(scene, sceneCamera, &viewportColor, &viewportDepth, settingsParticles);
         }
         std::cout << "  -> Subtest D: 5 dynamic simulation frames stress tested with streaming uploads without leaks or stalls." << std::endl;

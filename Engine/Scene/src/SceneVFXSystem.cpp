@@ -1,0 +1,643 @@
+#include <Axle/SceneVFXSystem.hpp>
+#include <Axle/Components.hpp>
+#include <Axle/PhysicsScene.hpp>
+#include <algorithm>
+#include <cmath>
+
+namespace Axle {
+
+    namespace {
+        glm::vec3 SafeDecomposeScale(const glm::mat4& m) {
+            return {
+                glm::length(glm::vec3(m[0])),
+                glm::length(glm::vec3(m[1])),
+                glm::length(glm::vec3(m[2]))
+            };
+        }
+
+        glm::quat SafeDecomposeRotation(const glm::mat4& m, const glm::vec3& scale) {
+            auto axes = glm::mat3(m);
+            for (int a = 0; a < 3; ++a) {
+                axes[a] /= std::max(scale[a], 0.0001f);
+            }
+            return glm::normalize(glm::quat_cast(axes));
+        }
+
+        void ApplyMaterialOverrides(std::vector<VFXRuntimeEmitterStack>& emitters,
+                                    const VFXMaterialOverrides& overrides) {
+            if (overrides.empty()) return;
+            for (const auto& ov : overrides) {
+                for (auto& stack : emitters) {
+                    if (ov.EmitterId.empty() || stack.Id == ov.EmitterId) {
+                        if (!ov.MaterialPath.empty()) {
+                            stack.Resources.MaterialPath = ov.MaterialPath;
+                            stack.Config.MaterialPath = ov.MaterialPath;
+                        }
+                        if (ov.MaterialAssetUUID != 0) {
+                            stack.Config.MaterialAsset = ov.MaterialAssetUUID;
+                        }
+                    }
+                }
+            }
+        }
+    } // namespace
+
+    void VFXRuntimeEmitterStack::SetDefinition(const EmitterDefinition& def) {
+        Id = def.Id;
+        Name = def.Name;
+        Enabled = def.Enabled;
+        TriggerOnly = def.TriggerOnly;
+        LocalTransform = def.LocalTransform;
+        Config = def.Config;
+        if (!def.ShapeMeshRef.empty() && Config.Shape.MeshPath.empty()) {
+            Config.Shape.MeshPath = def.ShapeMeshRef;
+        }
+        if (def.MaterialAssetUUID != 0 && Config.MaterialAsset == 0) {
+            Config.MaterialAsset = def.MaterialAssetUUID;
+        }
+        Resources = def.Resources;
+    }
+
+    EmitterDefinition VFXRuntimeEmitterStack::GetDefinition() const {
+        EmitterDefinition def;
+        def.Id = Id;
+        def.Name = Name;
+        def.Enabled = Enabled;
+        def.TriggerOnly = TriggerOnly;
+        def.LocalTransform = LocalTransform;
+        def.Config = Config;
+        def.Config.Collision.WorldRaycast = nullptr;
+        def.Resources = Resources;
+        def.ShapeMeshRef = Config.Shape.MeshPath;
+        def.MaterialAssetUUID = Config.MaterialAsset;
+        return def;
+    }
+
+    void VFXRuntimeEmitterStack::Initialize(uint32_t baseSeed) {
+        if (Config.Shape.Type == ParticleEmitterShapeType::MeshSurface &&
+            !Config.Shape.MeshPath.empty() && !Config.Shape.MeshSampler) {
+            Config.Shape.MeshSampler = std::make_shared<ParticleMeshSampler>();
+            Config.Shape.MeshSampler->LoadFromVFS(Config.Shape.MeshPath);
+        }
+        if (!System) {
+            System = std::make_shared<ParticleSystem>(Config);
+        } else {
+            System->SetConfig(Config);
+        }
+        System->SetSeed(HashEmitterSeed(baseSeed, Id));
+        System->SetEmitting(Enabled && !TriggerOnly && Config.PlayOnAwake);
+    }
+
+    EmitterTransform VFXRuntimeEmitterStack::GetWorldTransform(const glm::vec3& pos,
+                                                               const glm::quat& rot,
+                                                               const glm::vec3& scale) const {
+        return {
+            pos + rot * (LocalTransform.Translation * scale),
+            rot * LocalTransform.Rotation,
+            scale * LocalTransform.Scale
+        };
+    }
+
+    void SceneVFXSystem::DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks, uint32_t maxEventsPerTick) {
+        uint32_t eventsLeft = maxEventsPerTick;
+        uint32_t spawnsLeft = 2000;
+        for (int generation = 0; generation < 4; ++generation) {
+            std::vector<ParticleEvent> events;
+            for (auto& stack : stacks) {
+                if (stack.System) {
+                    stack.System->DrainEvents(events);
+                }
+            }
+            if (events.empty()) break;
+
+            for (const auto& event : events) {
+                if (!eventsLeft || !spawnsLeft) break;
+                --eventsLeft;
+                auto target = std::find_if(stacks.begin(), stacks.end(), [&](const auto& s) {
+                    return s.Id == event.TargetEmitterName;
+                });
+                if (target == stacks.end()) {
+                    target = std::find_if(stacks.begin(), stacks.end(), [&](const auto& s) {
+                        return s.Name == event.TargetEmitterName;
+                    });
+                }
+                if (target == stacks.end() || !target->Enabled || !target->System) continue;
+                const auto count = std::min({event.Count, spawnsLeft, 200u});
+                target->System->SpawnInherited(event.WorldPosition,
+                                               event.WorldVelocity,
+                                               event.Color,
+                                               event.InheritColor,
+                                               event.InheritVelocity,
+                                               count);
+                spawnsLeft -= count;
+            }
+        }
+        for (auto& stack : stacks) {
+            if (stack.System) {
+                stack.System->ClearEventQueue();
+            }
+        }
+    }
+
+    VFXInstanceHandle SceneVFXSystem::AllocateSlot(entt::entity owner,
+                                                   const ParticleEffectDefinition& def,
+                                                   std::shared_ptr<const VFXAssetRecord> sharedRecord,
+                                                   uint32_t seedOverride,
+                                                   bool startPlaying,
+                                                   bool isCharacterEffect,
+                                                   const VFXMaterialOverrides& materialOverrides,
+                                                   PhysicsScene* physicsScene) {
+        uint32_t slot = 0;
+        if (!m_FreeSlots.empty()) {
+            slot = m_FreeSlots.back();
+            m_FreeSlots.pop_back();
+        } else {
+            slot = static_cast<uint32_t>(m_Instances.size());
+            m_Instances.emplace_back();
+        }
+
+        const uint32_t gen = std::max(1u, m_NextGeneration++);
+        if (m_NextGeneration == 0) m_NextGeneration = 1;
+
+        auto& inst = m_Instances[slot];
+        inst = VFXRuntimeInstance{};
+        inst.Handle = {slot, gen};
+        inst.OwnerEntity = owner;
+        inst.SharedRecord = std::move(sharedRecord);
+        inst.EffectiveDefinition = def;
+        inst.Seed = (seedOverride != 0) ? seedOverride : def.Seed;
+        inst.Playing = startPlaying;
+        inst.IsCharacterEffect = isCharacterEffect;
+
+        inst.Emitters.reserve(def.Emitters.size());
+        for (const auto& ed : def.Emitters) {
+            VFXRuntimeEmitterStack stack;
+            stack.Id = ed.Id;
+            stack.Name = ed.Name;
+            stack.Enabled = ed.Enabled;
+            stack.Visible = true;
+            stack.TriggerOnly = ed.TriggerOnly;
+            stack.LocalTransform = ed.LocalTransform;
+            stack.Config = ed.Config;
+            if (!ed.ShapeMeshRef.empty() && stack.Config.Shape.MeshPath.empty()) {
+                stack.Config.Shape.MeshPath = ed.ShapeMeshRef;
+            }
+            if (ed.MaterialAssetUUID != 0 && stack.Config.MaterialAsset == 0) {
+                stack.Config.MaterialAsset = ed.MaterialAssetUUID;
+            }
+            stack.Resources = ed.Resources;
+            inst.Emitters.push_back(std::move(stack));
+        }
+
+        ApplyMaterialOverrides(inst.Emitters, materialOverrides);
+
+        for (auto& stack : inst.Emitters) {
+            stack.Initialize(inst.Seed);
+            if (stack.System) {
+                stack.System->SetEmitting(inst.Playing && stack.Enabled && !stack.TriggerOnly &&
+                                          stack.Config.PlayOnAwake);
+            }
+        }
+
+        BindPhysicsSceneToInstance(inst, physicsScene);
+        return inst.Handle;
+    }
+
+    void SceneVFXSystem::DestroySlot(VFXInstanceHandle handle) {
+        if (!handle.IsValid() || handle.Slot >= m_Instances.size()) return;
+        auto& inst = m_Instances[handle.Slot];
+        if (inst.Handle != handle) return;
+        inst = VFXRuntimeInstance{};
+        m_FreeSlots.push_back(handle.Slot);
+    }
+
+    void SceneVFXSystem::BindPhysicsSceneToInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene) {
+        ParticleRaycastFn callback;
+        if (physicsScene) {
+            callback = [physicsScene](const glm::vec3& origin, const glm::vec3& direction, float distance,
+                                      glm::vec3& point, glm::vec3& normal) {
+                RayCastHit hit;
+                if (!physicsScene->CastRay(origin, direction, distance, hit)) {
+                    return false;
+                }
+                point = hit.Position;
+                normal = hit.Normal;
+                return true;
+            };
+        }
+        for (auto& stack : inst.Emitters) {
+            if (stack.Config.Collision.CollisionMode == ParticleCollisionMode::ScenePhysics ||
+                stack.Config.Collision.WorldRaycast != nullptr) {
+                stack.Config.Collision.WorldRaycast = callback;
+                if (stack.System) {
+                    stack.System->GetConfig().Collision.WorldRaycast = callback;
+                }
+            }
+        }
+    }
+
+    VFXInstanceHandle SceneVFXSystem::EnsureInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<VFXComponent>(entity)) return {};
+        auto& comp = registry.get<VFXComponent>(entity);
+
+        if (auto* existing = GetInstance(comp.RuntimeHandle); existing && existing->OwnerEntity == entity) {
+            BindPhysicsSceneToInstance(*existing, physicsScene);
+            return comp.RuntimeHandle;
+        }
+
+        return RebuildInstance(scene, entity, physicsScene);
+    }
+
+    VFXInstanceHandle SceneVFXSystem::RebuildInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<VFXComponent>(entity)) return {};
+        auto& comp = registry.get<VFXComponent>(entity);
+
+        if (comp.RuntimeHandle.IsValid()) {
+            DestroySlot(comp.RuntimeHandle);
+            comp.RuntimeHandle = {};
+        }
+
+        std::shared_ptr<const VFXAssetRecord> record;
+        const ParticleEffectDefinition* defToUse = nullptr;
+
+        if (comp.BindingMode == VFXBindingMode::Reference) {
+            std::vector<VFXDiagnostic> diags;
+            record = GetResourceCache().Acquire(comp.EffectAsset, comp.AssetPath, &diags);
+            if (!record) {
+                comp.MissingAssetError = true;
+                comp.LastDiagnostic = diags.empty()
+                    ? "Failed to load referenced VFX asset"
+                    : diags.front().Message;
+                comp.RuntimePlaying = false;
+                return {};
+            }
+            comp.MissingAssetError = false;
+            comp.LastDiagnostic.clear();
+            if (static_cast<uint64_t>(comp.EffectAsset) == 0 && static_cast<uint64_t>(record->AssetUUID) != 0) {
+                comp.EffectAsset = record->AssetUUID;
+            }
+            defToUse = &record->Definition;
+        } else {
+            comp.MissingAssetError = false;
+            comp.LastDiagnostic.clear();
+            defToUse = &comp.InlineDefinition;
+        }
+
+        const bool playing = comp.Active && comp.AutoPlay;
+        comp.RuntimePlaying = playing;
+        comp.RuntimeHandle = AllocateSlot(entity,
+                                          *defToUse,
+                                          record,
+                                          comp.SeedOverride,
+                                          playing,
+                                          false,
+                                          comp.MaterialOverrides,
+                                          physicsScene);
+        return comp.RuntimeHandle;
+    }
+
+    VFXInstanceHandle SceneVFXSystem::CreateStandaloneDefinitionInstance(entt::entity owner,
+                                                                         UUID assetUUID,
+                                                                         const std::string& assetPath,
+                                                                         const ParticleEffectDefinition& fallbackDef,
+                                                                         PhysicsScene* physicsScene) {
+        std::shared_ptr<const VFXAssetRecord> record;
+        const ParticleEffectDefinition* def = &fallbackDef;
+        if (static_cast<uint64_t>(assetUUID) != 0 || !assetPath.empty()) {
+            record = GetResourceCache().Acquire(assetUUID, assetPath, nullptr);
+            if (record) {
+                def = &record->Definition;
+            }
+        }
+        return AllocateSlot(owner, *def, record, 0, true, true, {}, physicsScene);
+    }
+
+    void SceneVFXSystem::EnsureCharacterInstances(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<CharacterVFXComponent>(entity)) return;
+        auto& cvfx = registry.get<CharacterVFXComponent>(entity);
+
+        if (!GetInstance(cvfx.FootstepHandle)) {
+            const auto def = CharacterVFX::BuildDefaultFootstepEffect(cvfx.Config);
+            cvfx.FootstepHandle = CreateStandaloneDefinitionInstance(
+                entity, cvfx.Config.FootstepEffectAsset, cvfx.Config.FootstepEffectPath, def, physicsScene);
+        }
+        if (!GetInstance(cvfx.LandingHandle)) {
+            const auto def = CharacterVFX::BuildDefaultLandingEffect(cvfx.Config);
+            cvfx.LandingHandle = CreateStandaloneDefinitionInstance(
+                entity, cvfx.Config.LandingEffectAsset, cvfx.Config.LandingEffectPath, def, physicsScene);
+        }
+    }
+
+    VFXRuntimeInstance* SceneVFXSystem::GetInstance(VFXInstanceHandle handle) {
+        if (!handle.IsValid() || handle.Slot >= m_Instances.size()) return nullptr;
+        auto& inst = m_Instances[handle.Slot];
+        return (inst.Handle == handle) ? &inst : nullptr;
+    }
+
+    const VFXRuntimeInstance* SceneVFXSystem::GetInstance(VFXInstanceHandle handle) const {
+        if (!handle.IsValid() || handle.Slot >= m_Instances.size()) return nullptr;
+        const auto& inst = m_Instances[handle.Slot];
+        return (inst.Handle == handle) ? &inst : nullptr;
+    }
+
+    VFXRuntimeInstance* SceneVFXSystem::GetEntityInstance(SceneData& scene, entt::entity entity) {
+        const auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<VFXComponent>(entity)) return nullptr;
+        return GetInstance(registry.get<VFXComponent>(entity).RuntimeHandle);
+    }
+
+    const VFXRuntimeInstance* SceneVFXSystem::GetEntityInstance(const SceneData& scene, entt::entity entity) const {
+        const auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<VFXComponent>(entity)) return nullptr;
+        return GetInstance(registry.get<VFXComponent>(entity).RuntimeHandle);
+    }
+
+    void SceneVFXSystem::Play(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Playing = true;
+        for (auto& stack : inst->Emitters) {
+            if (stack.Enabled && !stack.TriggerOnly && stack.System) {
+                stack.System->SetEmitting(true);
+            }
+        }
+    }
+
+    void SceneVFXSystem::Stop(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Playing = false;
+        for (auto& stack : inst->Emitters) {
+            if (stack.System) {
+                stack.System->SetEmitting(false);
+            }
+        }
+    }
+
+    void SceneVFXSystem::Reset(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        for (auto& stack : inst->Emitters) {
+            if (stack.System) {
+                stack.System->Reset();
+            }
+        }
+    }
+
+    void SceneVFXSystem::EmitBurst(VFXInstanceHandle handle,
+                                   uint32_t count,
+                                   const glm::vec3& worldPos,
+                                   const glm::quat& worldRot) {
+        auto* inst = GetInstance(handle);
+        if (!inst || inst->Emitters.empty()) return;
+        if (inst->Emitters[0].System) {
+            inst->Emitters[0].System->EmitBurst(count, worldPos, worldRot);
+        }
+    }
+
+    void SceneVFXSystem::StepInstance(VFXRuntimeInstance& inst, float dt, PhysicsScene* physicsScene) {
+        BindPhysicsSceneToInstance(inst, physicsScene);
+        for (auto& stack : inst.Emitters) {
+            if (stack.System) {
+                const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+            }
+        }
+        for (auto& stack : inst.Emitters) {
+            if (stack.Enabled && stack.System) {
+                const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                stack.System->Update(dt, t.Translation, t.Rotation, t.Scale);
+            }
+        }
+        DispatchEffectEvents(inst.Emitters);
+    }
+
+    void SceneVFXSystem::UpdateSingleInstance(VFXInstanceHandle handle,
+                                              float dt,
+                                              const glm::vec3& worldPos,
+                                              const glm::quat& worldRot,
+                                              const glm::vec3& worldScale) {
+        auto* inst = GetInstance(handle);
+        if (!inst || !inst->Playing) return;
+        inst->LastWorldPosition = worldPos;
+        inst->LastWorldRotation = worldRot;
+        inst->LastWorldScale = worldScale;
+        StepInstance(*inst, dt, nullptr);
+    }
+
+    void SceneVFXSystem::OnRuntimeStart(SceneData& scene, PhysicsScene* physicsScene) {
+        auto& registry = scene.GetRegistry();
+
+        for (auto entityID : registry.view<CharacterVFXComponent>()) {
+            auto& cvfx = registry.get<CharacterVFXComponent>(entityID);
+            cvfx.Driver.Init(cvfx.Config);
+            EnsureCharacterInstances(scene, entityID, physicsScene);
+        }
+
+        for (auto entityID : registry.view<VFXComponent>()) {
+            RebuildInstance(scene, entityID, physicsScene);
+        }
+    }
+
+    void SceneVFXSystem::OnRuntimeStop(SceneData& scene) {
+        auto& registry = scene.GetRegistry();
+
+        for (auto entityID : registry.view<CharacterVFXComponent>()) {
+            auto& cvfx = registry.get<CharacterVFXComponent>(entityID);
+            cvfx.Driver.Reset();
+            DestroySlot(cvfx.FootstepHandle);
+            DestroySlot(cvfx.LandingHandle);
+            cvfx.FootstepHandle = {};
+            cvfx.LandingHandle = {};
+        }
+
+        for (auto entityID : registry.view<VFXComponent>()) {
+            auto& comp = registry.get<VFXComponent>(entityID);
+            DestroySlot(comp.RuntimeHandle);
+            comp.RuntimeHandle = {};
+            comp.RuntimePlaying = false;
+        }
+    }
+
+    void SceneVFXSystem::Clear() {
+        m_Instances.clear();
+        m_FreeSlots.clear();
+    }
+
+    void SceneVFXSystem::TeardownEntity(SceneData& scene, entt::entity entity) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity)) return;
+
+        if (registry.all_of<VFXComponent>(entity)) {
+            auto& comp = registry.get<VFXComponent>(entity);
+            DestroySlot(comp.RuntimeHandle);
+            comp.RuntimeHandle = {};
+            comp.RuntimePlaying = false;
+        }
+        if (registry.all_of<CharacterVFXComponent>(entity)) {
+            auto& cvfx = registry.get<CharacterVFXComponent>(entity);
+            DestroySlot(cvfx.FootstepHandle);
+            DestroySlot(cvfx.LandingHandle);
+            cvfx.FootstepHandle = {};
+            cvfx.LandingHandle = {};
+            cvfx.Driver.Reset();
+        }
+    }
+
+    void SceneVFXSystem::TickFixed(SceneData& scene, Timestep fixedDt, PhysicsScene* physicsScene) {
+        auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        const float dt = fixedDt.GetSeconds();
+        if (dt <= 0.0f) return;
+
+        // 1. Step CharacterVFXComponent locomotion drivers -> trigger SceneVFXSystem footstep & landing instances
+        for (auto entityID : registry.view<CharacterVFXComponent>()) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
+            auto& cvfx = registry.get<CharacterVFXComponent>(entityID);
+            if (!cvfx.Enabled) continue;
+
+            EnsureCharacterInstances(scene, entityID, physicsScene);
+
+            glm::vec3 worldPos(0.0f);
+            glm::quat worldRot(1.0f, 0.0f, 0.0f, 0.0f);
+            glm::vec3 worldScale(1.0f);
+            if (registry.all_of<TransformComponent>(entityID)) {
+                const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
+                worldPos = glm::vec3(worldMat[3]);
+                worldScale = SafeDecomposeScale(worldMat);
+                worldRot = SafeDecomposeRotation(worldMat, worldScale);
+            }
+
+            if (const auto* ccc = registry.try_get<CharacterControllerComponent>(entityID)) {
+                cvfx.Driver.Update(fixedDt, worldPos, worldRot, ccc->Velocity, ccc->IsGrounded,
+                                   ccc->CurrentSpeed, ccc->GroundNormal);
+            }
+
+            const auto pending = cvfx.Driver.ConsumePendingEvents();
+            for (const auto& ev : pending) {
+                const VFXInstanceHandle target =
+                    (ev.Type == CharacterVFXTriggerEvent::Kind::Footstep) ? cvfx.FootstepHandle : cvfx.LandingHandle;
+                EmitBurst(target, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
+            }
+
+            if (auto* footInst = GetInstance(cvfx.FootstepHandle)) {
+                footInst->LastWorldPosition = worldPos;
+                footInst->LastWorldRotation = worldRot;
+                footInst->LastWorldScale = worldScale;
+                StepInstance(*footInst, dt, physicsScene);
+            }
+            if (auto* landInst = GetInstance(cvfx.LandingHandle)) {
+                landInst->LastWorldPosition = worldPos;
+                landInst->LastWorldRotation = worldRot;
+                landInst->LastWorldScale = worldScale;
+                StepInstance(*landInst, dt, physicsScene);
+            }
+        }
+
+        // 2. Step VFXComponent runtime instances at resolved world transforms (including BoneSocket attachment transforms)
+        for (auto entityID : registry.view<VFXComponent, TransformComponent>()) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
+            auto& comp = registry.get<VFXComponent>(entityID);
+            if (!comp.Active) continue;
+
+            if (!comp.RuntimeHandle.IsValid() && !comp.MissingAssetError) {
+                EnsureInstance(scene, entityID, physicsScene);
+            }
+            auto* inst = GetInstance(comp.RuntimeHandle);
+            if (!inst || !inst->Playing) continue;
+
+            const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
+            inst->LastWorldPosition = glm::vec3(worldMat[3]);
+            inst->LastWorldScale = SafeDecomposeScale(worldMat);
+            inst->LastWorldRotation = SafeDecomposeRotation(worldMat, inst->LastWorldScale);
+            StepInstance(*inst, dt, physicsScene);
+        }
+    }
+
+    void SceneVFXSystem::TickEditPreview(SceneData& scene, Timestep dt, PhysicsScene* physicsScene) {
+        auto& registry = scene.GetRegistry();
+        const float seconds = dt.GetSeconds();
+        if (seconds <= 0.0f) return;
+
+        for (auto entityID : registry.view<VFXComponent, TransformComponent>()) {
+            auto& comp = registry.get<VFXComponent>(entityID);
+            if (!comp.Active) continue;
+
+            if (!comp.RuntimeHandle.IsValid() && !comp.MissingAssetError) {
+                EnsureInstance(scene, entityID, physicsScene);
+            }
+            auto* inst = GetInstance(comp.RuntimeHandle);
+            if (!inst || !inst->Playing) continue;
+
+            const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
+            inst->LastWorldPosition = glm::vec3(worldMat[3]);
+            inst->LastWorldScale = SafeDecomposeScale(worldMat);
+            inst->LastWorldRotation = SafeDecomposeRotation(worldMat, inst->LastWorldScale);
+            StepInstance(*inst, seconds, physicsScene);
+        }
+    }
+
+    uint32_t SceneVFXSystem::GetActiveParticleCount(VFXInstanceHandle handle) const {
+        const auto* inst = GetInstance(handle);
+        if (!inst) return 0;
+        uint32_t total = 0;
+        for (const auto& stack : inst->Emitters) {
+            if (stack.System) {
+                total += stack.System->GetActiveParticleCount();
+            }
+        }
+        return total;
+    }
+
+    uint32_t SceneVFXSystem::GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const {
+        return GetActiveParticleCount(cvfx.FootstepHandle) + GetActiveParticleCount(cvfx.LandingHandle);
+    }
+
+    uint32_t SceneVFXSystem::GetTotalActiveParticleCount() const {
+        uint32_t total = 0;
+        for (const auto& inst : m_Instances) {
+            if (!inst.Handle.IsValid()) continue;
+            for (const auto& stack : inst.Emitters) {
+                if (stack.System) {
+                    total += stack.System->GetActiveParticleCount();
+                }
+            }
+        }
+        return total;
+    }
+
+    bool SceneVFXSystem::ReloadAsset(SceneData& scene,
+                                     UUID assetUUID,
+                                     const std::string& assetPath,
+                                     std::vector<VFXDiagnostic>* outDiagnostics) {
+        std::vector<VFXDiagnostic> localDiags;
+        const auto before = GetResourceCache().Acquire(assetUUID, assetPath, nullptr);
+        const uint32_t prevGen = before ? before->Generation : 0;
+
+        const auto after = GetResourceCache().Reload(assetUUID, assetPath, &localDiags);
+        if (outDiagnostics) {
+            outDiagnostics->insert(outDiagnostics->end(), localDiags.begin(), localDiags.end());
+        }
+
+        const bool succeeded = after && (!before || after->Generation > prevGen) && localDiags.empty();
+        if (!succeeded) {
+            return false;
+        }
+
+        auto& registry = scene.GetRegistry();
+        for (auto entityID : registry.view<VFXComponent>()) {
+            auto& comp = registry.get<VFXComponent>(entityID);
+            if (comp.BindingMode != VFXBindingMode::Reference) continue;
+            const bool matchUUID = (static_cast<uint64_t>(assetUUID) != 0 && comp.EffectAsset == assetUUID);
+            const bool matchPath = (!assetPath.empty() && comp.AssetPath == assetPath);
+            if (matchUUID || matchPath) {
+                RebuildInstance(scene, entityID, nullptr);
+            }
+        }
+        return true;
+    }
+
+} // namespace Axle

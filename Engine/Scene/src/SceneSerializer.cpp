@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <map>
 #include <Axle/AnimationSceneBinding.hpp>
+#include <Axle/VFXSceneBinding.hpp>
 #include <Axle/ShaderPropertyPersistence.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/MaterialComponentCodec.hpp>
@@ -40,24 +41,6 @@ namespace Axle {
         if (first == std::string::npos) return "";
         size_t last = str.find_last_not_of(" \t\r\n");
         return str.substr(first, (last - first + 1));
-    }
-
-    static std::string EncodeVFXSceneData(const std::string& text) {
-        static constexpr char digits[] = "0123456789abcdef";
-        std::string encoded;
-        encoded.reserve(text.size() * 2);
-        for (unsigned char c : text) { encoded += digits[c >> 4]; encoded += digits[c & 15]; }
-        return encoded;
-    }
-    static bool DecodeVFXSceneData(const std::string& text, std::string& decoded) {
-        if (text.size() % 2) return false;
-        auto digit = [](char c) -> int { return c >= '0' && c <= '9' ? c-'0' : c >= 'a' && c <= 'f' ? c-'a'+10 : -1; };
-        for (size_t i = 0; i < text.size(); i += 2) {
-            int a = digit(text[i]), b = digit(text[i+1]);
-            if (a < 0 || b < 0) return false;
-            decoded += static_cast<char>((a << 4) | b);
-        }
-        return true;
     }
 
     SceneSerializer::SceneSerializer(Scene* scene, PhysicsScene* physicsScene)
@@ -450,99 +433,13 @@ namespace Axle {
                 ss << "      ConsumeRootMotion: " << (ccc.ConsumeRootMotion ? "true" : "false") << "\n";
             }
 
-            // ParticleEmitterComponent
-            if (entity.HasComponent<ParticleEmitterComponent>()) {
-                auto& pec = entity.GetComponent<ParticleEmitterComponent>();
-                ss << "    ParticleEmitterComponent:\n";
-                if (!pec.AssetPath.empty()) {
-                    ss << "      AssetPath: " << pec.AssetPath << "\n";
-                }
-                ss << "      Name: " << pec.Config.Name << "\n";
-                ss << "      Active: " << (pec.Active ? "true" : "false") << "\n";
-                ss << "      AutoPlay: " << (pec.AutoPlay ? "true" : "false") << "\n";
-                ss << "      Visible: " << (pec.Visible ? "true" : "false") << "\n";
-                ss << "      SimulationSpace: " << (pec.SimulationSpace == ParticleSimulationSpace::World ? "World" : "Local") << "\n";
-                ss << "      EmissionRate: " << pec.Config.EmissionRate << "\n";
-                ss << "      BurstCount: " << pec.Config.BurstCount << "\n";
-                ss << "      BurstInterval: " << pec.Config.BurstInterval << "\n";
-                ss << "      MaxParticles: " << pec.Config.MaxParticles << "\n";
-                ss << "      Lifetime: [ " << pec.Config.Lifetime.Min << " , " << pec.Config.Lifetime.Max << " ]\n";
-                ss << "      InitialSpeed: [ " << pec.Config.InitialSpeed.Min << " , " << pec.Config.InitialSpeed.Max << " ]\n";
-                ss << "      StartSize: [ " << pec.Config.StartSize.Min << " , " << pec.Config.StartSize.Max << " ]\n";
-                ss << "      EndSize: [ " << pec.Config.EndSize.Min << " , " << pec.Config.EndSize.Max << " ]\n";
-                ss << "      StartRotation: [ " << pec.Config.StartRotation.Min << " , " << pec.Config.StartRotation.Max << " ]\n";
-                ss << "      AngularVelocity: [ " << pec.Config.AngularVelocity.Min << " , " << pec.Config.AngularVelocity.Max << " ]\n";
-                ss << "      GravityModifier: " << pec.Config.GravityModifier << "\n";
-                ss << "      Drag: " << pec.Config.Drag << "\n";
-                ss << "      StartColor: [ " << pec.Config.ColorOverLifetime.StartColor.r << " , " << pec.Config.ColorOverLifetime.StartColor.g << " , " << pec.Config.ColorOverLifetime.StartColor.b << " , " << pec.Config.ColorOverLifetime.StartColor.a << " ]\n";
-                ss << "      EndColor: [ " << pec.Config.ColorOverLifetime.EndColor.r << " , " << pec.Config.ColorOverLifetime.EndColor.g << " , " << pec.Config.ColorOverLifetime.EndColor.b << " , " << pec.Config.ColorOverLifetime.EndColor.a << " ]\n";
-                ss << "      BlendMode: " << static_cast<int>(pec.Config.BlendMode) << "\n";
-                ss << "      Orientation: " << static_cast<int>(pec.Config.Orientation) << "\n";
-                ss << "      ShapeType: " << static_cast<int>(pec.Config.Shape.Type) << "\n";
-                ss << "      ShapeRadius: " << pec.Config.Shape.Radius << "\n";
-                ss << "      ShapeConeAngle: " << pec.Config.Shape.ConeAngle << "\n";
-                ss << "      ShapeBoxExtents: [ " << pec.Config.Shape.BoxExtents.x << " , " << pec.Config.Shape.BoxExtents.y << " , " << pec.Config.Shape.BoxExtents.z << " ]\n";
-                ss << "      ShapeLineLength: " << pec.Config.Shape.LineLength << "\n";
-                ss << "      ShapeDirection: [ " << pec.Config.Shape.Direction.x << " , " << pec.Config.Shape.Direction.y << " , " << pec.Config.Shape.Direction.z << " ]\n";
-                ss << "      ShapeSurfaceOnly: " << (pec.Config.Shape.SurfaceOnly ? "true" : "false") << "\n";
-                ss << "      TexturePath: " << pec.TexturePath << "\n";
-                ss << "      NormalMapPath: " << pec.NormalMapPath << "\n";
-                ss << "      TextureRows: " << pec.Config.TextureRows << "\n";
-                ss << "      TextureCols: " << pec.Config.TextureCols << "\n";
-                ss << "      TotalFrames: " << pec.Config.TotalFrames << "\n";
-                ss << "      SubFrameBlending: " << (pec.Config.SubFrameBlending ? "true" : "false") << "\n";
-                ss << "      LightingEnabled: " << (pec.Config.LightingEnabled ? "true" : "false") << "\n";
-                ss << "      WrapLighting: " << pec.Config.WrapLighting << "\n";
-                ss << "      ScatteringFactor: " << pec.Config.ScatteringFactor << "\n";
-                ss << "      NormalMapStrength: " << pec.Config.NormalMapStrength << "\n";
-                ss << "      NearFadeEnabled: " << (pec.Config.NearFadeEnabled ? "true" : "false") << "\n";
-                ss << "      NearFadeStart: " << pec.Config.NearFadeStart << "\n";
-                ss << "      NearFadeEnd: " << pec.Config.NearFadeEnd << "\n";
-                ss << "      FarFadeEnabled: " << (pec.Config.FarFadeEnabled ? "true" : "false") << "\n";
-                ss << "      FarFadeStart: " << pec.Config.FarFadeStart << "\n";
-                ss << "      FarFadeEnd: " << pec.Config.FarFadeEnd << "\n";
-                ss << "      SoftnessDistance: " << pec.Config.SoftnessDistance << "\n";
-                ss << "      CurlNoiseEnabled: " << (pec.Config.CurlNoise.Enabled ? "true" : "false") << "\n";
-                ss << "      CurlNoiseStrength: " << pec.Config.CurlNoise.Strength << "\n";
-                ss << "      CurlNoiseFrequency: " << pec.Config.CurlNoise.Frequency << "\n";
-                ss << "      CollisionEnabled: " << (pec.Config.Collision.Enabled ? "true" : "false") << "\n";
-                ss << "      CollisionRestitution: " << pec.Config.Collision.Restitution << "\n";
-                ss << "      CollisionFriction: " << pec.Config.Collision.Friction << "\n";
-                ss << "      CollisionParticleRadius: " << pec.Config.Collision.ParticleRadius << "\n";
-                ss << "      EmitterStackCount: " << pec.EmitterStacks.size() << "\n";
-                for (size_t i = 0; i < pec.EmitterStacks.size(); ++i) {
-                    const auto& s = pec.EmitterStacks[i];
-                    ss << "      Stack_" << i << "_Name: " << s.Name << "\n";
-                    ss << "      Stack_" << i << "_Enabled: " << (s.Enabled ? "true" : "false") << "\n";
-                    ss << "      Stack_" << i << "_Visible: " << (s.Visible ? "true" : "false") << "\n";
-                    ss << "      Stack_" << i << "_TexturePath: " << s.TexturePath << "\n";
-                    ss << "      Stack_" << i << "_NormalMapPath: " << s.NormalMapPath << "\n";
-                    ss << "      Stack_" << i << "_MaterialPath: " << s.MaterialPath << "\n";
-                    ss << "      Stack_" << i << "_MaxParticles: " << s.Config.MaxParticles << "\n";
-                    ss << "      Stack_" << i << "_EmissionRate: " << s.Config.EmissionRate << "\n";
-                    ss << "      Stack_" << i << "_Duration: " << s.Config.Duration << "\n";
-                    ss << "      Stack_" << i << "_Looping: " << (s.Config.Looping ? "true" : "false") << "\n";
-                }
-                // Canonical versioned payload supersedes the legacy per-field adapter above.
-                ss << (pec.AssetPath.empty() ? "      EffectData: " : "      EffectFallbackData: ")
-                   << EncodeVFXSceneData(ParticleEffectSerializer::Serialize(pec.GetEffectDefinition()))
-                   << "\n";
+            // VFXComponent & CharacterVFXComponent
+            if (entity.HasComponent<VFXComponent>()) {
+                WriteVFXComponentLines(ss, entity.GetComponent<VFXComponent>());
             }
 
-            // CharacterVFXComponent
             if (entity.HasComponent<CharacterVFXComponent>()) {
-                auto& cvfx = entity.GetComponent<CharacterVFXComponent>();
-                ss << "    CharacterVFXComponent:\n";
-                ss << "      Enabled: " << (cvfx.Enabled ? "true" : "false") << "\n";
-                ss << "      FootstepMinSpeed: " << cvfx.Config.FootstepMinSpeed << "\n";
-                ss << "      StrideLength: " << cvfx.Config.StrideLength << "\n";
-                ss << "      FootSpread: " << cvfx.Config.FootSpread << "\n";
-                ss << "      WalkPuffCount: " << cvfx.Config.WalkPuffCount << "\n";
-                ss << "      RunPuffCount: " << cvfx.Config.RunPuffCount << "\n";
-                ss << "      LandingImpactThreshold: " << cvfx.Config.LandingImpactThreshold << "\n";
-                ss << "      HeavyLandingThreshold: " << cvfx.Config.HeavyLandingThreshold << "\n";
-                ss << "      NormalLandingCount: " << cvfx.Config.NormalLandingCount << "\n";
-                ss << "      HeavyLandingCount: " << cvfx.Config.HeavyLandingCount << "\n";
+                WriteCharacterVFXComponentLines(ss, entity.GetComponent<CharacterVFXComponent>());
             }
 
             // BoneSocketComponent
@@ -631,7 +528,7 @@ namespace Axle {
         std::vector<PendingHierarchy> pendingHierarchy;
 
         Entity currentEntity{};
-        bool vfxReferenceLoaded = false;
+        VFXComponentParseState vfxParseState;
         enum class ComponentSection {
             None,
             Tag,
@@ -665,7 +562,7 @@ namespace Axle {
             SkeletalMesh,
             Animator,
             CharacterController,
-            ParticleEmitter,
+            VFX,
             CharacterVFX,
             BoneSocket,
             FootIK,
@@ -692,6 +589,9 @@ namespace Axle {
 
         auto flushCustomSection = [&]() {
             flushScriptStackSection();
+            if (currentSection == ComponentSection::VFX && currentEntity && currentEntity.HasComponent<VFXComponent>()) {
+                FinalizeVFXComponentParse(currentEntity.GetComponent<VFXComponent>(), vfxParseState);
+            }
             if (currentSection == ComponentSection::Custom && currentEntity && !currentCustomSectionName.empty()) {
                 bool handled = false;
                 if (m_Context.CustomSectionDeserializer) {
@@ -708,6 +608,12 @@ namespace Axle {
         while (std::getline(stream, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             std::string trimmed = Trim(line);
+            if (currentSection == ComponentSection::VFX && vfxParseState.InInlineBlock && currentEntity && currentEntity.HasComponent<VFXComponent>()) {
+                if (!ReadVFXComponentLine(line, trimmed, currentEntity.GetComponent<VFXComponent>(), vfxParseState)) {
+                    return false;
+                }
+                continue;
+            }
             if (trimmed.empty() || trimmed[0] == '#') continue;
             const auto indent = line.find_first_not_of(" \t");
 
@@ -877,12 +783,12 @@ namespace Axle {
                 if (!currentEntity.HasComponent<CharacterControllerComponent>()) {
                     currentEntity.AddComponent<CharacterControllerComponent>();
                 }
-            } else if (trimmed == "ParticleEmitterComponent:") {
+            } else if (trimmed == "VFXComponent:") {
                 flushCustomSection();
-                currentSection = ComponentSection::ParticleEmitter;
-                vfxReferenceLoaded = false;
-                if (!currentEntity.HasComponent<ParticleEmitterComponent>()) {
-                    currentEntity.AddComponent<ParticleEmitterComponent>();
+                currentSection = ComponentSection::VFX;
+                vfxParseState = VFXComponentParseState{};
+                if (!currentEntity.HasComponent<VFXComponent>()) {
+                    currentEntity.AddComponent<VFXComponent>();
                 }
             } else if (trimmed == "CharacterVFXComponent:") {
                 flushCustomSection();
@@ -1542,217 +1448,20 @@ namespace Axle {
                         }
                         break;
                     }
-                    case ComponentSection::ParticleEmitter: {
-                        if (!currentEntity.HasComponent<ParticleEmitterComponent>()) {
-                            currentEntity.AddComponent<ParticleEmitterComponent>();
+                    case ComponentSection::VFX: {
+                        if (!currentEntity.HasComponent<VFXComponent>()) {
+                            currentEntity.AddComponent<VFXComponent>();
                         }
-                        auto& pec = currentEntity.GetComponent<ParticleEmitterComponent>();
-                        if (vfxReferenceLoaded && trimmed.rfind("Active:", 0) != 0 &&
-                            trimmed.rfind("AutoPlay:", 0) != 0 && trimmed.rfind("Visible:", 0) != 0)
-                            break;
-                        if (trimmed.rfind("EffectData:", 0) == 0 ||
-                            trimmed.rfind("EffectFallbackData:", 0) == 0) {
-                            std::string text;
-                            ParticleEffectDefinition effect;
-                            const auto colon = trimmed.find(':');
-                            if (!DecodeVFXSceneData(Trim(trimmed.substr(colon + 1)), text) ||
-                                !ParticleEffectSerializer::Deserialize(text, effect))
-                                return false;
-                            pec.SetEffectDefinition(effect);
-                        } else if (trimmed.rfind("AssetPath:", 0) == 0) {
-                            pec.AssetPath = Trim(trimmed.substr(10));
-                            if (!pec.AssetPath.empty()) {
-                                vfxReferenceLoaded = pec.LoadFromAsset(pec.AssetPath);
-                            }
-                        } else if (trimmed.rfind("EmitterStackCount:", 0) == 0) {
-                            try {
-                                size_t count = std::stoul(Trim(trimmed.substr(18)));
-                                if (count > 0 && pec.EmitterStacks.size() < count) {
-                                    pec.EmitterStacks.resize(count);
-                                }
-                            } catch (...) {}
-                        } else if (trimmed.rfind("Stack_", 0) == 0) {
-                            size_t firstUnder = 6;
-                            size_t secondUnder = trimmed.find('_', firstUnder);
-                            if (secondUnder != std::string::npos) {
-                                try {
-                                    size_t idx = std::stoul(trimmed.substr(firstUnder, secondUnder - firstUnder));
-                                    if (idx < pec.EmitterStacks.size()) {
-                                        size_t colon = trimmed.find(':', secondUnder);
-                                        if (colon != std::string::npos) {
-                                            std::string prop = trimmed.substr(secondUnder + 1, colon - secondUnder - 1);
-                                            std::string val = Trim(trimmed.substr(colon + 1));
-                                            auto& s = pec.EmitterStacks[idx];
-                                            if (prop == "Name") s.Name = val;
-                                            else if (prop == "Enabled") s.Enabled = (val == "true");
-                                            else if (prop == "Visible") s.Visible = (val == "true");
-                                            else if (prop == "TexturePath") s.TexturePath = val;
-                                            else if (prop == "NormalMapPath") s.NormalMapPath = val;
-                                            else if (prop == "MaterialPath") s.MaterialPath = val;
-                                            else if (prop == "MaxParticles") try { s.Config.MaxParticles = std::stoul(val); } catch (...) {}
-                                            else if (prop == "EmissionRate") try { s.Config.EmissionRate = std::stof(val); } catch (...) {}
-                                            else if (prop == "Duration") try { s.Config.Duration = std::stof(val); } catch (...) {}
-                                            else if (prop == "Looping") s.Config.Looping = (val == "true");
-                                        }
-                                    }
-                                } catch (...) {}
-                            }
-                        } else if (trimmed.rfind("Name:", 0) == 0) {
-                            pec.Config.Name = Trim(trimmed.substr(5));
-                        } else if (trimmed.rfind("Active:", 0) == 0) {
-                            pec.Active = (Trim(trimmed.substr(7)) == "true");
-                        } else if (trimmed.rfind("AutoPlay:", 0) == 0) {
-                            pec.AutoPlay = (Trim(trimmed.substr(9)) == "true");
-                        } else if (trimmed.rfind("Visible:", 0) == 0) {
-                            pec.Visible = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("SimulationSpace:", 0) == 0) {
-                            std::string spaceStr = Trim(trimmed.substr(16));
-                            pec.SetSimulationSpace(spaceStr == "Local" ? ParticleSimulationSpace::Local : ParticleSimulationSpace::World);
-                        } else if (trimmed.rfind("EmissionRate:", 0) == 0) {
-                            try { pec.Config.EmissionRate = std::stof(Trim(trimmed.substr(13))); } catch (...) {}
-                        } else if (trimmed.rfind("BurstCount:", 0) == 0) {
-                            try { pec.Config.BurstCount = std::stoul(Trim(trimmed.substr(11))); } catch (...) {}
-                        } else if (trimmed.rfind("BurstInterval:", 0) == 0) {
-                            try { pec.Config.BurstInterval = std::stof(Trim(trimmed.substr(14))); } catch (...) {}
-                        } else if (trimmed.rfind("MaxParticles:", 0) == 0) {
-                            try { pec.Config.MaxParticles = std::stoul(Trim(trimmed.substr(13))); } catch (...) {}
-                        } else if (trimmed.rfind("Lifetime:", 0) == 0) {
-                            float minV = 1.0f, maxV = 2.0f;
-                            sscanf(trimmed.c_str(), "Lifetime: [ %f , %f ]", &minV, &maxV);
-                            pec.Config.Lifetime = FloatRange(minV, maxV);
-                        } else if (trimmed.rfind("InitialSpeed:", 0) == 0) {
-                            float minV = 2.0f, maxV = 5.0f;
-                            sscanf(trimmed.c_str(), "InitialSpeed: [ %f , %f ]", &minV, &maxV);
-                            pec.Config.InitialSpeed = FloatRange(minV, maxV);
-                        } else if (trimmed.rfind("StartSize:", 0) == 0) {
-                            float minV = 0.2f, maxV = 0.4f;
-                            sscanf(trimmed.c_str(), "StartSize: [ %f , %f ]", &minV, &maxV);
-                            pec.Config.StartSize = FloatRange(minV, maxV);
-                        } else if (trimmed.rfind("EndSize:", 0) == 0) {
-                            float minV = 0.8f, maxV = 1.2f;
-                            sscanf(trimmed.c_str(), "EndSize: [ %f , %f ]", &minV, &maxV);
-                            pec.Config.EndSize = FloatRange(minV, maxV);
-                        } else if (trimmed.rfind("StartRotation:", 0) == 0) {
-                            float minV = 0.0f, maxV = 6.283f;
-                            sscanf(trimmed.c_str(), "StartRotation: [ %f , %f ]", &minV, &maxV);
-                            pec.Config.StartRotation = FloatRange(minV, maxV);
-                        } else if (trimmed.rfind("AngularVelocity:", 0) == 0) {
-                            float minV = -1.5f, maxV = 1.5f;
-                            sscanf(trimmed.c_str(), "AngularVelocity: [ %f , %f ]", &minV, &maxV);
-                            pec.Config.AngularVelocity = FloatRange(minV, maxV);
-                        } else if (trimmed.rfind("GravityModifier:", 0) == 0) {
-                            try { pec.Config.GravityModifier = std::stof(Trim(trimmed.substr(16))); } catch (...) {}
-                        } else if (trimmed.rfind("Drag:", 0) == 0) {
-                            try { pec.Config.Drag = std::stof(Trim(trimmed.substr(5))); } catch (...) {}
-                        } else if (trimmed.rfind("StartColor:", 0) == 0) {
-                            float r = 1, g = 1, b = 1, a = 1;
-                            sscanf(trimmed.c_str(), "StartColor: [ %f , %f , %f , %f ]", &r, &g, &b, &a);
-                            pec.Config.ColorOverLifetime.StartColor = glm::vec4(r, g, b, a);
-                        } else if (trimmed.rfind("EndColor:", 0) == 0) {
-                            float r = 1, g = 1, b = 1, a = 0;
-                            sscanf(trimmed.c_str(), "EndColor: [ %f , %f , %f , %f ]", &r, &g, &b, &a);
-                            pec.Config.ColorOverLifetime.EndColor = glm::vec4(r, g, b, a);
-                        } else if (trimmed.rfind("BlendMode:", 0) == 0) {
-                            try { pec.Config.BlendMode = static_cast<ParticleBlendMode>(std::stoi(Trim(trimmed.substr(10)))); } catch (...) {}
-                        } else if (trimmed.rfind("Orientation:", 0) == 0) {
-                            try { pec.Config.Orientation = static_cast<ParticleOrientation>(std::stoi(Trim(trimmed.substr(12)))); } catch (...) {}
-                        } else if (trimmed.rfind("ShapeType:", 0) == 0) {
-                            try { pec.Config.Shape.Type = static_cast<ParticleEmitterShapeType>(std::stoi(Trim(trimmed.substr(10)))); } catch (...) {}
-                        } else if (trimmed.rfind("ShapeRadius:", 0) == 0) {
-                            try { pec.Config.Shape.Radius = std::stof(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("ShapeConeAngle:", 0) == 0) {
-                            try { pec.Config.Shape.ConeAngle = std::stof(Trim(trimmed.substr(15))); } catch (...) {}
-                        } else if (trimmed.rfind("ShapeBoxExtents:", 0) == 0) {
-                            float x = 1, y = 1, z = 1;
-                            sscanf(trimmed.c_str(), "ShapeBoxExtents: [ %f , %f , %f ]", &x, &y, &z);
-                            pec.Config.Shape.BoxExtents = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("ShapeLineLength:", 0) == 0) {
-                            try { pec.Config.Shape.LineLength = std::stof(Trim(trimmed.substr(16))); } catch (...) {}
-                        } else if (trimmed.rfind("ShapeDirection:", 0) == 0) {
-                            float x = 0, y = 1, z = 0;
-                            sscanf(trimmed.c_str(), "ShapeDirection: [ %f , %f , %f ]", &x, &y, &z);
-                            pec.Config.Shape.Direction = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("ShapeSurfaceOnly:", 0) == 0) {
-                            pec.Config.Shape.SurfaceOnly = (Trim(trimmed.substr(17)) == "true");
-                        } else if (trimmed.rfind("TexturePath:", 0) == 0) {
-                            pec.TexturePath = Trim(trimmed.substr(12));
-                        } else if (trimmed.rfind("NormalMapPath:", 0) == 0) {
-                            pec.NormalMapPath = Trim(trimmed.substr(14));
-                        } else if (trimmed.rfind("TextureRows:", 0) == 0) {
-                            try { pec.Config.TextureRows = std::stoul(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("TextureCols:", 0) == 0) {
-                            try { pec.Config.TextureCols = std::stoul(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("TotalFrames:", 0) == 0) {
-                            try { pec.Config.TotalFrames = std::stoul(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("SubFrameBlending:", 0) == 0) {
-                            pec.Config.SubFrameBlending = (Trim(trimmed.substr(17)) == "true");
-                        } else if (trimmed.rfind("LightingEnabled:", 0) == 0) {
-                            pec.Config.LightingEnabled = (Trim(trimmed.substr(16)) == "true");
-                        } else if (trimmed.rfind("WrapLighting:", 0) == 0) {
-                            try { pec.Config.WrapLighting = std::stof(Trim(trimmed.substr(13))); } catch (...) {}
-                        } else if (trimmed.rfind("ScatteringFactor:", 0) == 0) {
-                            try { pec.Config.ScatteringFactor = std::stof(Trim(trimmed.substr(17))); } catch (...) {}
-                        } else if (trimmed.rfind("NormalMapStrength:", 0) == 0) {
-                            try { pec.Config.NormalMapStrength = std::stof(Trim(trimmed.substr(18))); } catch (...) {}
-                        } else if (trimmed.rfind("NearFadeEnabled:", 0) == 0) {
-                            pec.Config.NearFadeEnabled = (Trim(trimmed.substr(16)) == "true");
-                        } else if (trimmed.rfind("NearFadeStart:", 0) == 0) {
-                            try { pec.Config.NearFadeStart = std::stof(Trim(trimmed.substr(14))); } catch (...) {}
-                        } else if (trimmed.rfind("NearFadeEnd:", 0) == 0) {
-                            try { pec.Config.NearFadeEnd = std::stof(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("FarFadeEnabled:", 0) == 0) {
-                            pec.Config.FarFadeEnabled = (Trim(trimmed.substr(15)) == "true");
-                        } else if (trimmed.rfind("FarFadeStart:", 0) == 0) {
-                            try { pec.Config.FarFadeStart = std::stof(Trim(trimmed.substr(13))); } catch (...) {}
-                        } else if (trimmed.rfind("FarFadeEnd:", 0) == 0) {
-                            try { pec.Config.FarFadeEnd = std::stof(Trim(trimmed.substr(11))); } catch (...) {}
-                        } else if (trimmed.rfind("SoftnessDistance:", 0) == 0) {
-                            try { pec.Config.SoftnessDistance = std::stof(Trim(trimmed.substr(17))); } catch (...) {}
-                        } else if (trimmed.rfind("CurlNoiseEnabled:", 0) == 0) {
-                            pec.Config.CurlNoise.Enabled = (Trim(trimmed.substr(17)) == "true");
-                        } else if (trimmed.rfind("CurlNoiseStrength:", 0) == 0) {
-                            try { pec.Config.CurlNoise.Strength = std::stof(Trim(trimmed.substr(18))); } catch (...) {}
-                        } else if (trimmed.rfind("CurlNoiseFrequency:", 0) == 0) {
-                            try { pec.Config.CurlNoise.Frequency = std::stof(Trim(trimmed.substr(19))); } catch (...) {}
-                        } else if (trimmed.rfind("CollisionEnabled:", 0) == 0) {
-                            pec.Config.Collision.Enabled = (Trim(trimmed.substr(17)) == "true");
-                        } else if (trimmed.rfind("CollisionRestitution:", 0) == 0 ||
-                                   trimmed.rfind("CollisionBounciness:", 0) == 0) {
-                            try { pec.Config.Collision.Restitution = std::stof(Trim(trimmed.substr(trimmed.find(':') + 1))); } catch (...) {}
-                        } else if (trimmed.rfind("CollisionFriction:", 0) == 0) {
-                            try { pec.Config.Collision.Friction = std::stof(Trim(trimmed.substr(18))); } catch (...) {}
-                        } else if (trimmed.rfind("CollisionParticleRadius:", 0) == 0) {
-                            try { pec.Config.Collision.ParticleRadius = std::stof(Trim(trimmed.substr(24))); } catch (...) {}
+                        if (!ReadVFXComponentLine(line, trimmed, currentEntity.GetComponent<VFXComponent>(), vfxParseState)) {
+                            return false;
                         }
-                        pec.Initialize();
                         break;
                     }
                     case ComponentSection::CharacterVFX: {
                         if (!currentEntity.HasComponent<CharacterVFXComponent>()) {
                             currentEntity.AddComponent<CharacterVFXComponent>();
                         }
-                        auto& cvfx = currentEntity.GetComponent<CharacterVFXComponent>();
-                        if (trimmed.rfind("Enabled:", 0) == 0) {
-                            cvfx.Enabled = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("FootstepMinSpeed:", 0) == 0) {
-                            try { cvfx.Config.FootstepMinSpeed = std::stof(Trim(trimmed.substr(17))); } catch (...) {}
-                        } else if (trimmed.rfind("StrideLength:", 0) == 0) {
-                            try { cvfx.Config.StrideLength = std::stof(Trim(trimmed.substr(13))); } catch (...) {}
-                        } else if (trimmed.rfind("FootSpread:", 0) == 0) {
-                            try { cvfx.Config.FootSpread = std::stof(Trim(trimmed.substr(11))); } catch (...) {}
-                        } else if (trimmed.rfind("WalkPuffCount:", 0) == 0) {
-                            try { cvfx.Config.WalkPuffCount = std::stoul(Trim(trimmed.substr(14))); } catch (...) {}
-                        } else if (trimmed.rfind("RunPuffCount:", 0) == 0) {
-                            try { cvfx.Config.RunPuffCount = std::stoul(Trim(trimmed.substr(13))); } catch (...) {}
-                        } else if (trimmed.rfind("LandingImpactThreshold:", 0) == 0) {
-                            try { cvfx.Config.LandingImpactThreshold = std::stof(Trim(trimmed.substr(23))); } catch (...) {}
-                        } else if (trimmed.rfind("HeavyLandingThreshold:", 0) == 0) {
-                            try { cvfx.Config.HeavyLandingThreshold = std::stof(Trim(trimmed.substr(22))); } catch (...) {}
-                        } else if (trimmed.rfind("NormalLandingCount:", 0) == 0) {
-                            try { cvfx.Config.NormalLandingCount = std::stoul(Trim(trimmed.substr(19))); } catch (...) {}
-                        } else if (trimmed.rfind("HeavyLandingCount:", 0) == 0) {
-                            try { cvfx.Config.HeavyLandingCount = std::stoul(Trim(trimmed.substr(18))); } catch (...) {}
-                        }
+                        ReadCharacterVFXComponentLine(trimmed, currentEntity.GetComponent<CharacterVFXComponent>());
                         break;
                     }
                     case ComponentSection::BoneSocket: {

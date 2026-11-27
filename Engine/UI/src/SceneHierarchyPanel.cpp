@@ -67,7 +67,7 @@ namespace Axle {
             if (entity.HasComponent<VolumetricFogComponent>() || entity.HasComponent<DDGIProbeGridComponent>()) return "Env";
             if (entity.HasComponent<UICanvasComponent>()) return "Canvas";
             if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) return "Audio";
-            if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<CharacterVFXComponent>()) return "VFX";
+            if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) return "VFX";
             if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) return "Anim";
             if (entity.HasComponent<MeshInstance3D>()) return "Mesh";
             if (entity.HasComponent<RigidBody3D>() || entity.HasComponent<CollisionShape3D>()) return "Physics";
@@ -386,7 +386,7 @@ namespace Axle {
             if (ImGui::MenuItem("Particle Emitter")) {
                 auto vfxEntity = m_Scene->CreateEntity("Particle Emitter");
                 vfxEntity.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
-                vfxEntity.AddComponent<ParticleEmitterComponent>();
+                vfxEntity.AddComponent<VFXComponent>();
                 m_SelectedEntity = vfxEntity;
             }
             ImGui::EndMenu();

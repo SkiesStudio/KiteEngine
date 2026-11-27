@@ -619,34 +619,37 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
     // [102.6] Multi-Emitter Stack Architecture & .axleasset DSL Roundtrip
     std::cout << "\n[102.6] Testing Multi-Emitter Stacks & .axleasset DSL Roundtrip..." << std::endl;
     {
-        ParticleEmitterComponent pec;
-        assert(pec.GetEmitterCount() == 1);
-        assert(pec.GetEmitter(0) != nullptr);
+        Scene multiScene;
+        auto multiEnt = multiScene.CreateEntity("MultiStack");
+        auto& vfx = multiEnt.AddComponent<VFXComponent>();
+        assert(vfx.InlineDefinition.Emitters.size() == 1);
 
-        // Add secondary stack for Smoke
-        ParticleEmitterConfig smokeCfg = ParticleEmitterConfig::CreateSmoke();
-        smokeCfg.Name = "Smoke Stack";
-        pec.AddEmitter("Smoke Stack", smokeCfg);
+        EmitterDefinition smokeEm;
+        smokeEm.Id = "smoke-stack";
+        smokeEm.Name = "Smoke Stack";
+        smokeEm.Config = ParticleEmitterConfig::CreateSmoke();
+        smokeEm.Config.Name = "Smoke Stack";
+        vfx.InlineDefinition.Emitters.push_back(smokeEm);
 
-        // Add tertiary stack for Sparks
-        ParticleEmitterConfig sparksCfg = ParticleEmitterConfig::CreateSparks();
-        sparksCfg.Name = "Sparks Stack";
-        pec.AddEmitter("Sparks Stack", sparksCfg);
+        EmitterDefinition sparksEm;
+        sparksEm.Id = "sparks-stack";
+        sparksEm.Name = "Sparks Stack";
+        sparksEm.Config = ParticleEmitterConfig::CreateSparks();
+        sparksEm.Config.Name = "Sparks Stack";
+        vfx.InlineDefinition.Emitters.push_back(sparksEm);
 
-        assert(pec.GetEmitterCount() == 3);
-        assert(pec.GetEmitter("Smoke Stack") != nullptr);
-        assert(pec.GetEmitter("Sparks Stack") != nullptr);
+        assert(vfx.InlineDefinition.Emitters.size() == 3);
+        assert(vfx.InlineDefinition.FindEmitter("smoke-stack") != nullptr);
+        assert(vfx.InlineDefinition.FindEmitter("sparks-stack") != nullptr);
 
-        // Test multi-stack concurrent updates
-        pec.Play();
-        pec.Update(0.1f, glm::vec3(0.0f, 1.0f, 0.0f));
+        // Test multi-stack concurrent updates via SceneVFXSystem
+        const auto handle = multiScene.GetVFXSystem().EnsureInstance(multiScene, static_cast<entt::entity>(multiEnt));
+        multiScene.GetVFXSystem().Play(handle);
+        multiScene.GetVFXSystem().UpdateSingleInstance(handle, 0.1f, glm::vec3(0.0f, 1.0f, 0.0f));
 
-        uint32_t totalActive = 0;
-        for (size_t i = 0; i < pec.GetEmitterCount(); ++i) {
-            auto* emitter = pec.GetEmitter(i);
-            assert(emitter != nullptr);
-            if (emitter->System) totalActive += emitter->System->GetActiveParticleCount();
-        }
+        const auto* inst = multiScene.GetVFXSystem().GetInstance(handle);
+        assert(inst && inst->Emitters.size() == 3);
+        const uint32_t totalActive = multiScene.GetVFXSystem().GetActiveParticleCount(handle);
         assert(totalActive > 0);
 
         // Test DSL Serialization & Deserialization

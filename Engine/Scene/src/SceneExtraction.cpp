@@ -1,4 +1,5 @@
 #include <Axle/SceneExtraction.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/SceneRenderSettings.hpp>
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
@@ -1341,41 +1342,63 @@ namespace Axle {
 
             world.Skins.push_back(std::move(skin));
         }
+        const auto& vfxSystem = scene.GetVFXSystem();
+        auto appendStack = [&](const VFXRuntimeEmitterStack& stack,
+                               const glm::vec3& pos,
+                               const glm::quat& rot,
+                               const glm::vec3& scale) {
+            if (!stack.Visible || !stack.Enabled || !stack.System || !stack.System->GetActiveParticleCount()) return;
+            auto batch = std::make_shared<RenderParticleData>();
+            batch->Pool = stack.System->GetPool();
+            batch->Config = stack.Config;
+            batch->Config.Collision.WorldRaycast = nullptr;
+            batch->Resources = stack.Resources;
+            if (batch->Resources.MaterialPath.empty()) batch->Resources.MaterialPath = stack.Config.MaterialPath;
+            batch->Texture = stack.Texture;
+            batch->Normal = stack.NormalMap;
+            const auto transform = stack.GetWorldTransform(pos, rot, scale);
+            batch->Position = transform.Translation;
+            batch->Rotation = transform.Rotation;
+            batch->Scale = transform.Scale;
+            world.Particles.push_back(std::move(batch));
+        };
         auto appendSystem = [&](const std::shared_ptr<ParticleSystem>& system) {
             if (!system || !system->GetActiveParticleCount()) return;
             auto batch = std::make_shared<RenderParticleData>();
-            batch->Pool = system->GetPool(); batch->Config = system->GetConfig();batch->Config.Collision.WorldRaycast=nullptr;
+            batch->Pool = system->GetPool();
+            batch->Config = system->GetConfig();
+            batch->Config.Collision.WorldRaycast = nullptr;
             world.Particles.push_back(std::move(batch));
         };
-        for (auto entity : registry.view<TransformComponent, ParticleEmitterComponent>()) {
+        for (auto entity : registry.view<TransformComponent, VFXComponent>()) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
-            const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
-            if (!emitter.Visible) continue;
+            const auto& vfx = registry.get<VFXComponent>(entity);
+            if (!vfx.Visible) continue;
+            const auto* inst = vfxSystem.GetInstance(vfx.RuntimeHandle);
+            if (!inst) continue;
             const auto owner = resolvePresentationEntityWorld(entity);
             glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
             auto axes = glm::mat3(owner);
             for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);
-            for (const auto& stack : emitter.EmitterStacks) {
-                if (!stack.Visible || !stack.Enabled || !stack.System || !stack.System->GetActiveParticleCount()) continue;
-                auto batch = std::make_shared<RenderParticleData>();
-                batch->Pool = stack.System->GetPool(); batch->Config = stack.Config;batch->Config.Collision.WorldRaycast=nullptr;
-                batch->Resources = stack.GetDefinition().Resources;
-                if (batch->Resources.MaterialPath.empty()) batch->Resources.MaterialPath = stack.Config.MaterialPath;
-                batch->Texture = stack.Texture ? stack.Texture : emitter.Texture;
-                batch->Normal = stack.NormalMap ? stack.NormalMap : emitter.NormalMap;
-                const auto transform = stack.GetWorldTransform(glm::vec3(owner[3]), glm::quat_cast(axes), scale);
-                batch->Position = transform.Translation; batch->Rotation = transform.Rotation; batch->Scale = transform.Scale;
-                world.Particles.push_back(std::move(batch));
+            const glm::quat ownerRot = glm::quat_cast(axes);
+            const glm::vec3 ownerPos = glm::vec3(owner[3]);
+            for (const auto& stack : inst->Emitters) {
+                appendStack(stack, ownerPos, ownerRot, scale);
             }
         }
         for (auto entity : registry.view<CharacterVFXComponent>()) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& vfx = registry.get<CharacterVFXComponent>(entity);
-            if (!vfx.Enabled || !vfx.RuntimeVFX) continue;
-            appendSystem(vfx.RuntimeVFX->GetFootstepSystem());
-            appendSystem(vfx.RuntimeVFX->GetLandingShockwaveSystem());
+            if (!vfx.Enabled) continue;
+            for (VFXInstanceHandle h : {vfx.FootstepHandle, vfx.LandingHandle}) {
+                const auto* inst = vfxSystem.GetInstance(h);
+                if (!inst) continue;
+                for (const auto& stack : inst->Emitters) {
+                    if (stack.Enabled) appendSystem(stack.System);
+                }
+            }
         }
 
         // CPU asset values are frozen after all registry walks; no texture/GPU

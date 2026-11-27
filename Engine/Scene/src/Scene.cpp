@@ -7,6 +7,7 @@
 #include <Axle/SceneAudioBridge.hpp>
 #include <Axle/SceneScriptBridge.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/CameraDirector.hpp>
@@ -20,7 +21,8 @@
 namespace Axle {
 
     Scene::Scene()
-        : SceneData() {
+        : SceneData(),
+          m_VFXSystem(std::make_unique<SceneVFXSystem>()) {
         ScriptHotReloadManager::Get().RegisterScene(this);
         RegisterRuntimeComponentCodecs();
         MaterialCache::SetUUIDPathResolver([](UUID id) { return AssetManager::GetAssetPath(id); });
@@ -148,6 +150,7 @@ namespace Axle {
         SceneScriptBridge::OnRuntimeStop(*this);
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
+        if (m_VFXSystem) m_VFXSystem->Clear();
         m_RuntimePhysicsScene = nullptr;
         m_RuntimeControl = {};
         m_EventBus.Clear();
@@ -570,8 +573,11 @@ namespace Axle {
         if (type == entt::type_hash<ScriptStackComponent>::value()) SceneScriptBridge::TeardownEntityScript(*this, entity);
         if (type == entt::type_hash<RigidBody3D>::value() || type == entt::type_hash<CollisionShape3D>::value())
             ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, m_RuntimePhysicsScene);
-        if (type == entt::type_hash<CharacterControllerComponent>::value() || type == entt::type_hash<ParticleEmitterComponent>::value() || type == entt::type_hash<CharacterVFXComponent>::value())
+        if (type == entt::type_hash<CharacterControllerComponent>::value())
             SceneCharacterBridge::TeardownEntityCharacter(*this, entity);
+        if (type == entt::type_hash<VFXComponent>::value() || type == entt::type_hash<CharacterVFXComponent>::value()) {
+            if (m_VFXSystem) m_VFXSystem->TeardownEntity(*this, entity);
+        }
         if (type == entt::type_hash<AnimatorComponent>::value())
             SceneCharacterBridge::NotifyAnimatorRemoved(*this, entity);
         if (type == entt::type_hash<AudioSourceComponent>::value()) SceneAudioBridge::TeardownEntityAudio(*this, entity);

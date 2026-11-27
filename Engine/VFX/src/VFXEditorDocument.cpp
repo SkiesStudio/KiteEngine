@@ -14,6 +14,7 @@ namespace Axle {
 
         m_SelectedEmitterId.clear();
         m_FilePath.clear();
+        m_IdentityUUID = 0;
         m_IsDirty = false;
         m_CurrentRevision = 0;
         m_SavedRevision = 0;
@@ -26,12 +27,14 @@ namespace Axle {
 
     bool VFXEditorDocument::OpenEffect(const std::string& filePath, std::vector<VFXDiagnostic>& diagnostics) {
         ParticleEffectDefinition candidate;
-        if (!ParticleEffectSerializer::DeserializeFromFile(filePath, candidate, &diagnostics)) {
+        uint64_t loadedUUID = 0;
+        if (!VFXAssetCodec::LoadFromFile(filePath, candidate, &loadedUUID, &diagnostics, false)) {
             return false;
         }
 
         m_Definition = std::move(candidate);
         m_FilePath = filePath;
+        m_IdentityUUID = loadedUUID;
         m_IsDirty = false;
         m_CurrentRevision = 0;
         m_SavedRevision = 0;
@@ -72,7 +75,8 @@ namespace Axle {
             }
             return false;
         }
-        if (!VFXAssetCodec::SaveToFile(m_FilePath, m_Definition, nullptr, &diagnostics, /*forceNewUUID=*/false)) {
+        uint64_t savedUUID = 0;
+        if (!VFXAssetCodec::SaveToFile(m_FilePath, m_Definition, &savedUUID, &diagnostics, /*forceNewUUID=*/false)) {
             diagnostics.push_back(VFXDiagnostic{
                 VFXDiagnosticSeverity::Error,
                 "ERR_VFX_WRITE_FAILED",
@@ -81,6 +85,7 @@ namespace Axle {
             });
             return false;
         }
+        m_IdentityUUID = savedUUID;
         m_SavedRevision = m_CurrentRevision;
         m_SavedDefinition = m_Definition;
         m_IsDirty = false;
@@ -101,7 +106,8 @@ namespace Axle {
             return false;
         }
 
-        if (!VFXAssetCodec::SaveToFile(newPath, m_Definition, nullptr, &diagnostics, /*forceNewUUID=*/true)) {
+        uint64_t savedUUID = 0;
+        if (!VFXAssetCodec::SaveToFile(newPath, m_Definition, &savedUUID, &diagnostics, /*forceNewUUID=*/true)) {
             diagnostics.push_back(VFXDiagnostic{
                 VFXDiagnosticSeverity::Error,
                 "ERR_VFX_WRITE_FAILED",
@@ -112,10 +118,17 @@ namespace Axle {
         }
 
         m_FilePath = newPath;
+        m_IdentityUUID = savedUUID;
         m_SavedRevision = m_CurrentRevision;
         m_SavedDefinition = m_Definition;
         m_IsDirty = false;
         return true;
+    }
+
+    void VFXEditorDocument::MakeUnique() {
+        m_FilePath.clear();
+        m_IdentityUUID = 0;
+        m_IsDirty = true;
     }
 
     void VFXEditorDocument::SetEffectName(const std::string& name) {

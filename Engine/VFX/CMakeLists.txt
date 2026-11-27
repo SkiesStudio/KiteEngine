@@ -8,6 +8,7 @@ add_library(AxleVFX STATIC
     src/ParticleEffectDefinition.cpp
     src/ParticleEffectSerializer.cpp
     src/VFXAssetCodec.cpp
+    src/VFXResourceCache.cpp
     src/VFXEditorDocument.cpp
     src/ParticleMeshSampler.cpp
 )

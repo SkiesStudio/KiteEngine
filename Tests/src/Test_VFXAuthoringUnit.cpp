@@ -10,6 +10,7 @@
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/Scene.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <cmath>
@@ -180,7 +181,7 @@ namespace {
         VFXEditorPanel panel;
         panel.SetSceneContext(&scene);
         auto empty = panel.CreateSceneInstance({2, 3, 4});
-        VFX_TEST_CHECK(empty && empty.GetComponent<ParticleEmitterComponent>().EmitterStacks.empty(),
+        VFX_TEST_CHECK(empty && empty.GetComponent<VFXComponent>().InlineDefinition.Emitters.empty(),
                        "Creating an empty scene instance does not synthesize an emitter");
         VFX_TEST_CHECK(empty.GetComponent<TransformComponent>().Translation == glm::vec3(2, 3, 4), "Chosen scene position is honored");
         panel.AddEmitterStack("Authored");
@@ -204,27 +205,43 @@ namespace {
         const auto path = (temp.Path / "authored.axleasset").string();
         VFX_TEST_CHECK(panel.SaveDocumentAs(path), "Save authored effect for scene reference");
         auto instance = panel.CreateSceneInstance({4, 5, 6});
-        auto& component = instance.GetComponent<ParticleEmitterComponent>();
-        VFX_TEST_CHECK(component.AssetPath == path && component.GetEffectDefinition() == panel.GetDocument().GetDefinition(),
+        auto& component = instance.GetComponent<VFXComponent>();
+        const auto instHandle = scene.GetVFXSystem().EnsureInstance(scene, static_cast<entt::entity>(instance));
+        const auto* runtimeInst = scene.GetVFXSystem().GetInstance(instHandle);
+        VFX_TEST_CHECK(component.BindingMode == VFXBindingMode::Reference && component.AssetPath == path &&
+                       runtimeInst != nullptr && runtimeInst->EffectiveDefinition == panel.GetDocument().GetDefinition(),
                        "Clean saved documents create referenced instances");
-        VFX_TEST_CHECK(component.System.get() != panel.GetPreviewSystem(), "Scene instance owns independent simulation");
+        VFX_TEST_CHECK(!runtimeInst->Emitters.empty() && runtimeInst->Emitters[0].System.get() != panel.GetPreviewSystem(),
+                       "Scene instance owns independent simulation");
         panel.GetConfig().EmissionRate = 17;
-        VFX_TEST_CHECK(panel.ApplyToSelectedEntity() && component.AssetPath.empty() && component.Config.EmissionRate == 17,
+        VFX_TEST_CHECK(panel.ApplyToSelectedEntity() &&
+                       component.BindingMode == VFXBindingMode::Inline &&
+                       component.AssetPath.empty() &&
+                       !component.InlineDefinition.Emitters.empty() &&
+                       component.InlineDefinition.Emitters[0].Config.EmissionRate == 17,
                        "Apply working copy explicitly detaches reference and transfers edits");
         panel.Undo();
-        VFX_TEST_CHECK(component.Config.EmissionRate == 17, "Editor undo does not rewind scene simulation or inline data");
+        VFX_TEST_CHECK(component.InlineDefinition.Emitters[0].Config.EmissionRate == 17,
+                       "Editor undo does not rewind scene simulation or inline data");
         cfg = panel.GetConfig();
         cfg.PlayOnAwake = false;
         panel.SetEmitterConfig(cfg);
         auto dormant = panel.CreateSceneInstance();
-        auto& dormantEffect = dormant.GetComponent<ParticleEmitterComponent>();
-        dormantEffect.Update(0.5f);
-        VFX_TEST_CHECK(!dormantEffect.System->IsEmitting() && dormantEffect.System->GetActiveParticleCount() == 0,
+        auto& dormantEffect = dormant.GetComponent<VFXComponent>();
+        const auto dormantHandle = scene.GetVFXSystem().EnsureInstance(scene, static_cast<entt::entity>(dormant));
+        scene.GetVFXSystem().UpdateSingleInstance(dormantHandle, 0.5f);
+        auto* dormantInst = scene.GetVFXSystem().GetInstance(dormantHandle);
+        VFX_TEST_CHECK(dormantInst != nullptr && !dormantInst->Emitters[0].System->IsEmitting() &&
+                       dormantInst->Emitters[0].System->GetActiveParticleCount() == 0,
                        "Placing an effect honors authored Play on Awake instead of forcing Play");
-        VFX_TEST_CHECK(panel.ApplyToSelectedEntity() && !dormantEffect.System->IsEmitting(), "Applying also retains authored autoplay behavior");
-        dormantEffect.Play();
-        dormantEffect.Update(0.1f);
-        VFX_TEST_CHECK(dormantEffect.System->GetActiveParticleCount() > 0, "An explicit scene Play still starts the dormant effect");
+        VFX_TEST_CHECK(panel.ApplyToSelectedEntity(), "Apply retains authored autoplay behavior");
+        auto* dormantAfterApply = scene.GetVFXSystem().GetEntityInstance(scene, static_cast<entt::entity>(dormant));
+        VFX_TEST_CHECK(dormantAfterApply != nullptr && !dormantAfterApply->Emitters[0].System->IsEmitting(),
+                       "Applying also retains authored autoplay behavior");
+        scene.GetVFXSystem().Play(dormantEffect.RuntimeHandle);
+        scene.GetVFXSystem().UpdateSingleInstance(dormantEffect.RuntimeHandle, 0.1f);
+        VFX_TEST_CHECK(scene.GetVFXSystem().GetActiveParticleCount(dormantEffect.RuntimeHandle) > 0,
+                       "An explicit scene Play still starts the dormant effect");
         return true;
     }
 

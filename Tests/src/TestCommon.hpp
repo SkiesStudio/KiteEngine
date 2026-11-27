@@ -68,6 +68,7 @@
 #include <Axle/ParticleCollision.hpp>
 #include <Axle/ParticleForceField.hpp>
 #include <Axle/CharacterVFX.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/VFXEditorPanel.hpp>
 #include <Axle/RHI/RHICommon.hpp>
 #include <Axle/RHI/RHIDevice.hpp>

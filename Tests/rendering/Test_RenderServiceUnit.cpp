@@ -14,6 +14,7 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/AssemblySerializer.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/RenderParticleData.hpp>
 #include <sstream>
 #include <iostream>
@@ -304,21 +305,19 @@ namespace Axle::RenderTests {
 
         Scene vfxScene;
         auto vfxEnt = vfxScene.CreateEntity("VFX Preview");
-        auto& pec = vfxEnt.AddComponent<ParticleEmitterComponent>();
-        pec.EmitterStacks.clear();
+        auto& vfx = vfxEnt.AddComponent<VFXComponent>();
+        ParticleEffectDefinition previewDef;
+        previewDef.SchemaVersion = 3;
+        previewDef.Name = "PreviewEffect";
+        EmitterDefinition e1; e1.Id = "sparks"; e1.Name = "Sparks";
+        EmitterDefinition e2; e2.Id = "smoke"; e2.Name = "Smoke";
+        previewDef.Emitters = {e1, e2};
+        vfx.SetInlineDefinition(previewDef);
+        const auto handle = vfxScene.GetVFXSystem().EnsureInstance(vfxScene, static_cast<entt::entity>(vfxEnt));
+        const auto* inst = vfxScene.GetVFXSystem().GetInstance(handle);
 
-        ParticleEmitterStack stack1;
-        stack1.Name = "Sparks";
-        stack1.Visible = true;
-        ParticleEmitterStack stack2;
-        stack2.Name = "Smoke";
-        stack2.Visible = true;
-
-        pec.EmitterStacks.push_back(stack1);
-        pec.EmitterStacks.push_back(stack2);
-
-        RENDER_CHECK(pec.EmitterStacks.size() == 2, "VFX preview has 2 emitter stacks");
-        RENDER_CHECK(mainScene.GetRegistry().view<ParticleEmitterComponent>().empty(), "Main scene has no VFX emitters");
+        RENDER_CHECK(inst && inst->Emitters.size() == 2, "VFX preview has 2 emitter stacks");
+        RENDER_CHECK(mainScene.GetRegistry().view<VFXComponent>().empty(), "Main scene has no VFX emitters");
 
         ViewRequest vfxReq;
         vfxReq.Kind = RenderViewKind::VFXPreview;
@@ -331,7 +330,7 @@ namespace Axle::RenderTests {
         RENDER_CHECK(vfxReq.Settings.EnableParticles, "VFX view enables particles");
 
         // Verify main scene entity count remains 1 and is isolated
-        RENDER_CHECK(!mainScene.GetRegistry().all_of<ParticleEmitterComponent>(static_cast<entt::entity>(mainEnt)), "Main entity not polluted by VFX");
+        RENDER_CHECK(!mainScene.GetRegistry().all_of<VFXComponent>(static_cast<entt::entity>(mainEnt)), "Main entity not polluted by VFX");
         return true;
     }
 
@@ -682,13 +681,16 @@ namespace Axle::RenderTests {
         return true;
     }
     static bool Test_ParticleSnapshotHasNoCallbacks() {
-        Scene scene;auto entity=scene.CreateEntity("Owned particle snapshot");auto& emitter=entity.AddComponent<ParticleEmitterComponent>();emitter.EmitterStacks.clear();
-        ParticleEmitterStack stack("Callback source",ParticleEmitterConfig::CreateNeutral());
-        stack.Config.Collision.WorldRaycast=[](const glm::vec3&,const glm::vec3&,float,glm::vec3&,glm::vec3&){return false;};
-        stack.System->GetPool().Spawn(ParticleSpawnData{});emitter.EmitterStacks.push_back(std::move(stack));
+        Scene scene;auto entity=scene.CreateEntity("Owned particle snapshot");auto& emitter=entity.AddComponent<VFXComponent>(ParticleEmitterConfig::CreateNeutral());
+        auto handle=scene.GetVFXSystem().EnsureInstance(scene,static_cast<entt::entity>(entity));
+        auto* inst=scene.GetVFXSystem().GetInstance(handle);
+        auto cb=[](const glm::vec3&,const glm::vec3&,float,glm::vec3&,glm::vec3&){return false;};
+        inst->Emitters[0].Config.Collision.WorldRaycast=cb;
+        inst->Emitters[0].System->GetConfig().Collision.WorldRaycast=cb;
+        inst->Emitters[0].System->GetPool().Spawn(ParticleSpawnData{});
         auto world=ExtractRenderWorld(scene);
         RENDER_CHECK(world.Particles.size()==1&&!world.Particles[0]->Config.Collision.WorldRaycast,"render snapshot never retains live physics callback");
-        RENDER_CHECK(bool(emitter.EmitterStacks[0].Config.Collision.WorldRaycast),"extraction preserves simulation callback");return true;
+        RENDER_CHECK(bool(inst->Emitters[0].Config.Collision.WorldRaycast),"extraction preserves simulation callback");return true;
     }
 
 

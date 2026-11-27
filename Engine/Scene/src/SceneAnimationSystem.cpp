@@ -1,4 +1,5 @@
 #include <Axle/SceneAnimationSystem.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
@@ -787,45 +788,9 @@ namespace {
             }
         }
 
-        // 5. Character VFX Updates (receives post-socket pose & true fixedDt)
-        if (liveStep) {
-            auto cvfxView = registry.view<CharacterVFXComponent, CharacterControllerComponent, TransformComponent>();
-            for (auto entityID : cvfxView) {
-                if (!IsEntityActive(registry, entityID, isRuntime)) continue;
-                auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
-                if (!cvfx.Enabled || !cvfx.RuntimeVFX) continue;
-                const auto& ccc = cvfxView.get<CharacterControllerComponent>(entityID);
-                const auto& tc = cvfxView.get<TransformComponent>(entityID);
-
-                const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
-                glm::vec3 worldPos = tc.Translation;
-                glm::quat worldRot = tc.Rotation;
-                glm::vec3 worldScale(1.0f);
-                if (!DecomposeTRS(worldMat, worldPos, worldRot, worldScale)) {
-                    worldPos = glm::vec3(worldMat[3]);
-                    worldRot = tc.Rotation;
-                }
-                cvfx.RuntimeVFX->Update(fixedDt, worldPos, worldRot, ccc.Velocity, ccc.IsGrounded, ccc.CurrentSpeed, ccc.GroundNormal);
-            }
-        }
-
-        // 6. Particle Emitter System Updates (observes resolved BoneSocket world transforms in same fixed tick)
-        auto particleUpdateView = registry.view<ParticleEmitterComponent, TransformComponent>();
-        for (auto entityID : particleUpdateView) {
-            if (!IsEntityActive(registry, entityID, isRuntime)) continue;
-            auto& pec = particleUpdateView.get<ParticleEmitterComponent>(entityID);
-            if (!pec.Active) continue;
-
-            const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
-            const glm::vec3 worldPos = glm::vec3(worldMat[3]);
-            glm::vec3 worldScale(glm::length(glm::vec3(worldMat[0])), glm::length(glm::vec3(worldMat[1])), glm::length(glm::vec3(worldMat[2])));
-            auto axes = glm::mat3(worldMat);
-            for (int a = 0; a < 3; ++a) {
-                axes[a] /= std::max(worldScale[a], 0.0001f);
-            }
-            const glm::quat worldRot = glm::quat_cast(axes);
-            pec.BindPhysicsScene(physicsScene);
-            pec.Update(dt, worldPos, worldRot, worldScale);
+        // 5 & 6. Character VFX Drivers & VFXComponent Instances (observes resolved BoneSocket world transforms in same fixed tick)
+        if (liveStep && runtimeScene) {
+            runtimeScene->GetVFXSystem().TickFixed(scene, fixedDt, physicsScene);
         }
     }
 

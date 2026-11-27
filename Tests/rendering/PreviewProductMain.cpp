@@ -3,6 +3,7 @@
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/AssemblyEditorPanel.hpp>
 #include <Axle/VFXEditorPanel.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/RenderParticleData.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/AssetThumbnailManager.hpp>
@@ -283,10 +284,16 @@ static bool Particles(const std::string& mode) {
         struct AssetRootScope { std::filesystem::path Previous=FileSystem::GetAssetDirectory(),Assets=AssetManager::GetAssetDirectory(); ~AssetRootScope(){MaterialCache::ClearAll();if(Assets.empty())AssetManager::Shutdown();else AssetManager::Init(Assets);FileSystem::SetAssetDirectory(Previous);} } assetRoot;
         FileSystem::SetAssetDirectory(root);ImageTextureCache::SetSourceResolver(LoadImageSource);
         auto materialPath=root/"green.axleasset";Material green("Green particle");green.SetAlbedoPath((root/"green.tga").generic_string());green.SetUseAlbedoMap(true);green.SetSurfaceType(SurfaceType::Cutout);Require(green.Save(materialPath),"textured particle material fixture");AssetManager::Init(root);
-        Scene scene;auto entity=scene.CreateEntity("Local emitters");auto& emitter=entity.AddComponent<ParticleEmitterComponent>();emitter.EmitterStacks.clear();
+        Scene scene;auto entity=scene.CreateEntity("Local emitters");auto& emitter=entity.AddComponent<VFXComponent>();
+        ParticleEffectDefinition effectDef;effectDef.SchemaVersion=3;effectDef.Name="Local emitters";
         for(int i=0;i<2;++i){auto config=ParticleEmitterConfig::CreateNeutral();config.EmissionRate=0;config.MaxParticles=4;config.SimulationSpace=ParticleSimulationSpace::Local;config.StartSize=config.EndSize={0.8f,0.8f};config.InitialSpeed={0,0};config.StartColor=glm::vec4(1);config.SoftnessDistance=0;
-            ParticleEmitterStack stack(i?"Green material":"Red texture",config);stack.LocalTransform.Translation={i?0.65f:-0.65f,0,0};stack.UseTexture=true;stack.TexturePath=(root/"red.tga").generic_string();if(i)stack.MaterialPath=materialPath.generic_string();
-            ParticleSpawnData spawn;spawn.StartSize=spawn.EndSize=0.8f;spawn.Lifetime=10;spawn.StartColor=spawn.EndColor=glm::vec4(1);stack.System->GetPool().Spawn(spawn);emitter.EmitterStacks.push_back(std::move(stack));}
+            EmitterDefinition ed;ed.Id=i?"green":"red";ed.Name=i?"Green material":"Red texture";ed.LocalTransform.Translation={i?0.65f:-0.65f,0,0};ed.Config=config;ed.Resources.UseTexture=true;ed.Resources.TexturePath=(root/"red.tga").generic_string();if(i)ed.Resources.MaterialPath=materialPath.generic_string();
+            effectDef.Emitters.push_back(std::move(ed));}
+        emitter.SetInlineDefinition(effectDef);
+        auto handle=scene.GetVFXSystem().EnsureInstance(scene,static_cast<entt::entity>(entity));
+        auto* inst=scene.GetVFXSystem().GetInstance(handle);
+        Require(inst&&inst->Emitters.size()==2,"multi emitter runtime instance created");
+        for(int i=0;i<2;++i){ParticleSpawnData spawn;spawn.StartSize=spawn.EndSize=0.8f;spawn.Lifetime=10;spawn.StartColor=spawn.EndColor=glm::vec4(1);inst->Emitters[i].System->GetPool().Spawn(spawn);}
         // The only GL allocation hook surrounds extraction, never resolution.
         if(!native){originalCreateTextures=glad_glCreateTextures;extractionTextures=0;glad_glCreateTextures=CountTextures;}
         auto world=ExtractRenderWorld(scene);
@@ -316,19 +323,19 @@ static bool Particles(const std::string& mode) {
         authored->SetAlbedoColor(glm::vec4(1));
         size_t leftRed=0,rightGreen=0;for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){auto i=(y*128+x)*4;if(x<64&&pixels[i]>pixels[i+1]+30)++leftRed;if(x>=64&&pixels[i+1]>pixels[i]+30)++rightGreen;}
         Require(leftRed>100&&rightGreen>100,"emitter local transforms place independent textures on opposite sides");
-        emitter.EmitterStacks[0].UseTexture=false;auto disabled=render();Require(Red(disabled)==0&&greenCount(disabled)>100,"authored emitter texture toggle is respected");emitter.EmitterStacks[0].UseTexture=true;
-        emitter.EmitterStacks[0].Config.LightingEnabled=emitter.EmitterStacks[1].Config.LightingEnabled=true;
+        inst->Emitters[0].Resources.UseTexture=false;auto disabled=render();Require(Red(disabled)==0&&greenCount(disabled)>100,"authored emitter texture toggle is respected");inst->Emitters[0].Resources.UseTexture=true;
+        inst->Emitters[0].Config.LightingEnabled=inst->Emitters[1].Config.LightingEnabled=true;
         const auto darkParticles=render();Require(Red(darkParticles)==0&&greenCount(darkParticles)==0,"lit particles have no implicit ambient or sun");
         auto particleSun=scene.CreateEntity("Authored particle sun");particleSun.AddComponent<DirectionalLightComponent>().CastShadows=false;
         const auto litParticles=render();Require(Red(litParticles)>100&&greenCount(litParticles)>100,"authored sun illuminates lit particles");scene.DestroyEntity(particleSun);
-        emitter.EmitterStacks[0].Config.LightingEnabled=emitter.EmitterStacks[1].Config.LightingEnabled=false;
+        inst->Emitters[0].Config.LightingEnabled=inst->Emitters[1].Config.LightingEnabled=false;
         // A close opaque surface must fade the intersecting particle using
         // frozen opaque depth, including when another emitter writes cutout depth.
         auto occluder=scene.CreateEntity("Soft intersection");occluder.AddComponent<MeshInstance3D>().AssetPath="builtin://cube";
         occluder.GetComponent<TransformComponent>().Translation={-0.65f,0,-0.4f};occluder.GetComponent<TransformComponent>().Scale={0.8f,0.8f,0.5f};
         occluder.AddComponent<MaterialComponent>().AlbedoColor={0,0,0,1};
         const auto hard=render();
-        emitter.EmitterStacks[0].Config.SoftnessDistance=emitter.EmitterStacks[1].Config.SoftnessDistance=0.8f;
+        inst->Emitters[0].Config.SoftnessDistance=inst->Emitters[1].Config.SoftnessDistance=0.8f;
         const auto soft=render();
         auto redEnergy=[](const auto& image){uint64_t sum=0;for(size_t i=0;i+3<image.size();i+=4)if(image[i]>image[i+1]+10)sum+=image[i];return sum;};
         Require(redEnergy(soft)<redEnergy(hard)&&redEnergy(soft)>0,"soft particles read copied opaque depth and fade actual intersections");
@@ -339,7 +346,7 @@ static bool Particles(const std::string& mode) {
         ui.Begin();ImGui::SetNextWindowSize({940,600},ImGuiCond_Always);bool open=true;panel->OnImGuiRender(&open);
         auto preview=native?Axle::RenderTests::ReadTexture(*panel->GetRHIViewport()->GetColorTexture()):ReadGL(panel->GetGLFramebuffer());
         Require(Red(preview)>30&&greenCount(preview)>30,"actual VFX Editor private preview resolves all emitter resources");
-        Require(emitter.EmitterStacks[0].System->GetActiveParticleCount()==1&&emitter.EmitterStacks[1].System->GetActiveParticleCount()==1,"private preview never simulates source scene emitters");panel.reset();Finish(ui,native);service.Shutdown();RenderService::Get().Shutdown();
+        Require(inst->Emitters[0].System->GetActiveParticleCount()==1&&inst->Emitters[1].System->GetActiveParticleCount()==1,"private preview never simulates source scene emitters");panel.reset();Finish(ui,native);service.Shutdown();RenderService::Get().Shutdown();
     }
     RHIMeshRegistry::Get().Shutdown();Require(RHIDevice::Get().Shutdown(),"particle device shutdown");return true;
 }

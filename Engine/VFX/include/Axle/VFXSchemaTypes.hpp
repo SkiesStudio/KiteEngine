@@ -174,4 +174,35 @@ namespace Axle {
         bool operator==(const VFXAssetDependency&) const = default;
     };
 
+    struct VFXInstanceHandle {
+        uint32_t Slot = 0;
+        uint32_t Generation = 0;
+
+        bool IsValid() const { return Generation != 0; }
+        bool operator==(const VFXInstanceHandle&) const = default;
+    };
+
+    enum class VFXBindingMode : uint8_t {
+        Reference = 0,
+        Inline = 1
+    };
+
+    struct VFXParameterOverride {
+        std::string ParamId;
+        VFXTypedValue Value;
+
+        bool operator==(const VFXParameterOverride&) const = default;
+    };
+
+    struct VFXMaterialOverride {
+        std::string EmitterId;
+        std::string MaterialPath;
+        uint64_t MaterialAssetUUID = 0;
+
+        bool operator==(const VFXMaterialOverride&) const = default;
+    };
+
+    using VFXParameterOverrides = std::vector<VFXParameterOverride>;
+    using VFXMaterialOverrides = std::vector<VFXMaterialOverride>;
+
 } // namespace Axle

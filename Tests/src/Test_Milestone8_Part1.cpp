@@ -944,8 +944,8 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
 
     ScopedGLContext glCtx;
 
-    // [46.1] ParticleEmitterComponent ECS Lifecycle & Simulation Space (World vs Local)
-    std::cout << "\n[46.1] Testing ParticleEmitterComponent ECS Lifecycle & Simulation Space..." << std::endl;
+    // [46.1] VFXComponent ECS Lifecycle & Simulation Space (World vs Local)
+    std::cout << "\n[46.1] Testing VFXComponent ECS Lifecycle & Simulation Space..." << std::endl;
     {
         auto scene = std::make_shared<Axle::Scene>();
         Axle::Entity emitterEnt = scene->CreateEntity("CampfireSmoke");
@@ -954,37 +954,41 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
 
         Axle::ParticleEmitterConfig smokeCfg = Axle::ParticleEmitterConfig::CreateSmoke();
         smokeCfg.EmissionRate = 20.0f;
-        auto& pec = emitterEnt.AddComponent<Axle::ParticleEmitterComponent>(smokeCfg);
+        auto& vfx = emitterEnt.AddComponent<Axle::VFXComponent>(smokeCfg);
+        auto& vfxSys = scene->GetVFXSystem();
+        auto handle = vfxSys.EnsureInstance(*scene, static_cast<entt::entity>(emitterEnt));
+        auto* inst = vfxSys.GetInstance(handle);
 
-        assert(pec.System != nullptr);
-        assert(pec.Active == true);
-        assert(pec.AutoPlay == true);
-        assert(pec.SimulationSpace == Axle::ParticleSimulationSpace::World);
+        assert(inst != nullptr && !inst->Emitters.empty() && inst->Emitters[0].System != nullptr);
+        assert(vfx.Active == true);
+        assert(vfx.AutoPlay == true);
+        assert(inst->Emitters[0].Config.SimulationSpace == Axle::ParticleSimulationSpace::World);
 
         // Step simulation in World space
-        pec.Update(0.1f, tc.Translation, tc.Rotation);
-        assert(pec.System->GetActiveParticleCount() > 0);
+        vfxSys.UpdateSingleInstance(handle, 0.1f, tc.Translation, tc.Rotation);
+        assert(vfxSys.GetActiveParticleCount(handle) > 0);
 
         // Test Local simulation space toggle
-        pec.SetSimulationSpace(Axle::ParticleSimulationSpace::Local);
-        assert(pec.SimulationSpace == Axle::ParticleSimulationSpace::Local);
-        assert(pec.Config.SimulationSpace == Axle::ParticleSimulationSpace::Local);
+        vfx.InlineDefinition.Emitters[0].Config.SimulationSpace = Axle::ParticleSimulationSpace::Local;
+        handle = vfxSys.RebuildInstance(*scene, static_cast<entt::entity>(emitterEnt));
+        inst = vfxSys.GetInstance(handle);
+        assert(inst != nullptr && inst->Emitters[0].Config.SimulationSpace == Axle::ParticleSimulationSpace::Local);
 
         // Test burst trigger
-        uint32_t countBefore = pec.System->GetActiveParticleCount();
-        pec.EmitBurst(25, tc.Translation, tc.Rotation);
-        assert(pec.System->GetActiveParticleCount() == countBefore + 25);
+        uint32_t countBefore = vfxSys.GetActiveParticleCount(handle);
+        vfxSys.EmitBurst(handle, 25, tc.Translation, tc.Rotation);
+        assert(vfxSys.GetActiveParticleCount(handle) == countBefore + 25);
 
         // Test Play / Stop
-        pec.Stop();
-        assert(pec.Active == false);
-        assert(pec.System->IsEmitting() == false);
-        pec.Play();
-        assert(pec.Active == true);
-        assert(pec.System->IsEmitting() == true);
+        vfxSys.Stop(handle);
+        assert(inst->Playing == false);
+        assert(inst->Emitters[0].System->IsEmitting() == false);
+        vfxSys.Play(handle);
+        assert(inst->Playing == true);
+        assert(inst->Emitters[0].System->IsEmitting() == true);
 
-        std::cout << "  -> Active particles: " << pec.System->GetActiveParticleCount() << " (Local space: toggled, Burst: +25)" << std::endl;
-        std::cout << "  -> PASS: ParticleEmitterComponent ECS lifecycle and simulation space verified." << std::endl;
+        std::cout << "  -> Active particles: " << vfxSys.GetActiveParticleCount(handle) << " (Local space: toggled, Burst: +25)" << std::endl;
+        std::cout << "  -> PASS: VFXComponent ECS lifecycle and simulation space verified." << std::endl;
     }
 
     // [46.2] Vehicle Gameplay VFX (RETIRED)
@@ -999,72 +1003,111 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     // [46.5] Character Gameplay VFX: Ground Footstep Dust Puffs
     std::cout << "\n[46.5] Testing Character Gameplay VFX: Ground Footstep Dust Puffs..." << std::endl;
     {
-        Axle::CharacterVFX cvfx;
+        auto scene = std::make_shared<Axle::Scene>();
+        Axle::Entity player = scene->CreateEntity("RunnerFootstep");
+        auto& cvfxComp = player.AddComponent<Axle::CharacterVFXComponent>();
+        auto& vfxSys = scene->GetVFXSystem();
+        vfxSys.EnsureCharacterInstances(*scene, static_cast<entt::entity>(player));
+        assert(cvfxComp.FootstepHandle.IsValid());
+
+        auto flushEvents = [&]() {
+            for (const auto& ev : cvfxComp.Driver.ConsumePendingEvents()) {
+                const auto target = (ev.Type == Axle::CharacterVFXTriggerEvent::Kind::Footstep)
+                    ? cvfxComp.FootstepHandle
+                    : cvfxComp.LandingHandle;
+                vfxSys.EmitBurst(target, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
+            }
+        };
+
         glm::vec3 pos(0.0f);
         glm::quat rot(1.0f, 0.0f, 0.0f, 0.0f);
         Axle::Timestep ts(0.05f);
 
         // Stationary character (speed = 0): no dust puffs
-        cvfx.Update(ts, pos, rot, glm::vec3(0.0f), true, 0.0f);
-        assert(cvfx.GetFootstepCount() == 0);
+        cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f), true, 0.0f);
+        flushEvents();
+        assert(cvfxComp.Driver.GetFootstepCount() == 0);
 
         // Walking character (speed = 3.5 m/s): advance 15 steps (0.75s total = 2.625m > 1.4m stride)
         for (int step = 0; step < 15; ++step) {
             pos.z += 3.5f * 0.05f;
-            cvfx.Update(ts, pos, rot, glm::vec3(0.0f, 0.0f, 3.5f), true, 3.5f);
+            cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f, 0.0f, 3.5f), true, 3.5f);
+            flushEvents();
+            vfxSys.UpdateSingleInstance(cvfxComp.FootstepHandle, ts.GetSeconds(), pos, rot);
         }
 
-        assert(cvfx.GetFootstepCount() >= 1);
-        assert(cvfx.GetFootstepSystem()->GetActiveParticleCount() > 0);
+        assert(cvfxComp.Driver.GetFootstepCount() >= 1);
+        assert(vfxSys.GetActiveParticleCount(cvfxComp.FootstepHandle) > 0);
 
-        uint32_t walkFootsteps = cvfx.GetFootstepCount();
+        uint32_t walkFootsteps = cvfxComp.Driver.GetFootstepCount();
 
         // Running character (speed = 7.0 m/s): rapid footsteps
         for (int step = 0; step < 20; ++step) {
             pos.z += 7.0f * 0.05f;
-            cvfx.Update(ts, pos, rot, glm::vec3(0.0f, 0.0f, 7.0f), true, 7.0f);
+            cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f, 0.0f, 7.0f), true, 7.0f);
+            flushEvents();
+            vfxSys.UpdateSingleInstance(cvfxComp.FootstepHandle, ts.GetSeconds(), pos, rot);
         }
 
-        assert(cvfx.GetFootstepCount() > walkFootsteps);
+        assert(cvfxComp.Driver.GetFootstepCount() > walkFootsteps);
 
-        std::cout << "  -> Footsteps emitted: " << cvfx.GetFootstepCount()
-                  << " (Active dust particles: " << cvfx.GetFootstepSystem()->GetActiveParticleCount() << ")" << std::endl;
+        std::cout << "  -> Footsteps emitted: " << cvfxComp.Driver.GetFootstepCount()
+                  << " (Active dust particles: " << vfxSys.GetActiveParticleCount(cvfxComp.FootstepHandle) << ")" << std::endl;
         std::cout << "  -> PASS: Character locomotion footstep dust puff cadence verified." << std::endl;
     }
 
     // [46.6] Character Gameplay VFX: Jump Freefall & Landing Shockwave Dust Ripple
     std::cout << "\n[46.6] Testing Character Gameplay VFX: Freefall & Landing Shockwave..." << std::endl;
     {
-        Axle::CharacterVFX cvfx;
+        auto scene = std::make_shared<Axle::Scene>();
+        Axle::Entity player = scene->CreateEntity("RunnerLanding");
+        auto& cvfxComp = player.AddComponent<Axle::CharacterVFXComponent>();
+        auto& vfxSys = scene->GetVFXSystem();
+        vfxSys.EnsureCharacterInstances(*scene, static_cast<entt::entity>(player));
+        assert(cvfxComp.LandingHandle.IsValid());
+
+        auto flushEvents = [&]() {
+            for (const auto& ev : cvfxComp.Driver.ConsumePendingEvents()) {
+                const auto target = (ev.Type == Axle::CharacterVFXTriggerEvent::Kind::Footstep)
+                    ? cvfxComp.FootstepHandle
+                    : cvfxComp.LandingHandle;
+                vfxSys.EmitBurst(target, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
+            }
+        };
+
         glm::vec3 pos(0.0f, 10.0f, 0.0f);
         glm::quat rot(1.0f, 0.0f, 0.0f, 0.0f);
         Axle::Timestep ts(0.05f);
 
         // Freefall: In air (isGrounded = false), vertical velocity Y = -6.8 m/s
-        cvfx.Update(ts, pos, rot, glm::vec3(0.0f, -6.8f, 0.0f), false, 0.0f);
-        assert(cvfx.WasJustAirborne());
-        assert(cvfx.GetLandingCount() == 0);
+        cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f, -6.8f, 0.0f), false, 0.0f);
+        flushEvents();
+        assert(cvfxComp.Driver.WasJustAirborne());
+        assert(cvfxComp.Driver.GetLandingCount() == 0);
 
         // Landing Impact: Touches ground (isGrounded = true)
         pos.y = 0.0f;
-        cvfx.Update(ts, pos, rot, glm::vec3(0.0f), true, 0.0f);
+        cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f), true, 0.0f);
+        flushEvents();
 
-        assert(cvfx.GetLandingCount() == 1);
-        assert(std::abs(cvfx.GetLastImpactSpeed() - 6.8f) < 0.01f);
-        assert(cvfx.GetLandingShockwaveSystem()->GetActiveParticleCount() >= 30);
+        assert(cvfxComp.Driver.GetLandingCount() == 1);
+        assert(std::abs(cvfxComp.Driver.GetLastImpactSpeed() - 6.8f) < 0.01f);
+        assert(vfxSys.GetActiveParticleCount(cvfxComp.LandingHandle) >= 30);
 
         // Test heavy landing (> 7.5 m/s, e.g. -11.0 m/s freefall)
-        cvfx.Update(ts, pos, rot, glm::vec3(0.0f, -11.0f, 0.0f), false, 0.0f);
-        assert(cvfx.WasJustAirborne());
-        cvfx.Update(ts, pos, rot, glm::vec3(0.0f), true, 0.0f);
+        cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f, -11.0f, 0.0f), false, 0.0f);
+        flushEvents();
+        assert(cvfxComp.Driver.WasJustAirborne());
+        cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f), true, 0.0f);
+        flushEvents();
 
-        assert(cvfx.GetLandingCount() == 2);
-        assert(std::abs(cvfx.GetLastImpactSpeed() - 11.0f) < 0.01f);
-        assert(cvfx.GetLandingShockwaveSystem()->GetActiveParticleCount() >= 70);
+        assert(cvfxComp.Driver.GetLandingCount() == 2);
+        assert(std::abs(cvfxComp.Driver.GetLastImpactSpeed() - 11.0f) < 0.01f);
+        assert(vfxSys.GetActiveParticleCount(cvfxComp.LandingHandle) >= 70);
 
-        std::cout << "  -> Landings triggered: " << cvfx.GetLandingCount()
-                  << " (Last impact speed: " << cvfx.GetLastImpactSpeed()
-                  << " m/s, Active shockwave particles: " << cvfx.GetLandingShockwaveSystem()->GetActiveParticleCount() << ")" << std::endl;
+        std::cout << "  -> Landings triggered: " << cvfxComp.Driver.GetLandingCount()
+                  << " (Last impact speed: " << cvfxComp.Driver.GetLastImpactSpeed()
+                  << " m/s, Active shockwave particles: " << vfxSys.GetActiveParticleCount(cvfxComp.LandingHandle) << ")" << std::endl;
         std::cout << "  -> PASS: Character freefall landing shockwave radial dust ripple verified." << std::endl;
     }
 
@@ -1073,11 +1116,12 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     {
         auto srcScene = std::make_shared<Axle::Scene>();
 
-        // 1. Entity with ParticleEmitterComponent
+        // 1. Entity with VFXComponent
         Axle::Entity emitterEnt = srcScene->CreateEntity("CampfireVFX");
         Axle::ParticleEmitterConfig fireCfg = Axle::ParticleEmitterConfig::CreateFire();
         fireCfg.Name = "CustomFire";
         fireCfg.EmissionRate = 75.0f;
+        fireCfg.SimulationSpace = Axle::ParticleSimulationSpace::World;
         fireCfg.Shape.Type = Axle::ParticleEmitterShapeType::Cone;
         fireCfg.Shape.ConeAngle = 0.45f;
         fireCfg.CurlNoise.Enabled = true;
@@ -1086,8 +1130,7 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         fireCfg.Collision.Restitution = 0.65f;
         fireCfg.Collision.Friction = 0.35f;
 
-        auto& pec = emitterEnt.AddComponent<Axle::ParticleEmitterComponent>(fireCfg);
-        pec.SetSimulationSpace(Axle::ParticleSimulationSpace::World);
+        emitterEnt.AddComponent<Axle::VFXComponent>(fireCfg);
 
         // 2. Entity with CharacterVFXComponent
         Axle::Entity playerEnt = srcScene->CreateEntity("HeroPlayer");
@@ -1102,9 +1145,11 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         Axle::SceneSerializer serializer(srcScene.get());
         std::string yaml = serializer.SerializeToString();
 
-        assert(yaml.find("ParticleEmitterComponent:") != std::string::npos);
+        assert(yaml.find("VFXComponent:") != std::string::npos);
+        assert(yaml.find("InlineEffectBegin:") != std::string::npos);
+        assert(yaml.find("EffectData:") == std::string::npos);
+        assert(yaml.find("EffectFallbackData:") == std::string::npos);
         assert(yaml.find("CustomFire") != std::string::npos);
-        assert(yaml.find("ShapeConeAngle: 0.45") != std::string::npos);
         assert(yaml.find("CharacterVFXComponent:") != std::string::npos);
         assert(yaml.find("StrideLength: 1.55") != std::string::npos);
 
@@ -1117,15 +1162,18 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         // Verify Entity 1: CampfireVFX
         Axle::Entity dstEmitter = dstScene->GetEntityByUUID(emitterEnt.GetComponent<Axle::IDComponent>().ID);
         assert(dstEmitter);
-        assert(dstEmitter.HasComponent<Axle::ParticleEmitterComponent>());
-        auto& dstPec = dstEmitter.GetComponent<Axle::ParticleEmitterComponent>();
-        assert(dstPec.Config.Name == "CustomFire");
-        assert(std::abs(dstPec.Config.EmissionRate - 75.0f) < 0.01f);
-        assert(dstPec.Config.Shape.Type == Axle::ParticleEmitterShapeType::Cone);
-        assert(std::abs(dstPec.Config.Shape.ConeAngle - 0.45f) < 0.01f);
-        assert(dstPec.Config.CurlNoise.Enabled == true);
-        assert(std::abs(dstPec.Config.Collision.Restitution - 0.65f) < 0.01f);
-        assert(dstPec.System != nullptr);
+        assert(dstEmitter.HasComponent<Axle::VFXComponent>());
+        auto& dstVfx = dstEmitter.GetComponent<Axle::VFXComponent>();
+        assert(!dstVfx.InlineDefinition.Emitters.empty());
+        const auto& dstCfg = dstVfx.InlineDefinition.Emitters[0].Config;
+        assert(dstCfg.Name == "CustomFire");
+        assert(std::abs(dstCfg.EmissionRate - 75.0f) < 0.01f);
+        assert(dstCfg.Shape.Type == Axle::ParticleEmitterShapeType::Cone);
+        assert(std::abs(dstCfg.Shape.ConeAngle - 0.45f) < 0.01f);
+        assert(dstCfg.CurlNoise.Enabled == true);
+        assert(std::abs(dstCfg.Collision.Restitution - 0.65f) < 0.01f);
+        const auto dstHandle = dstScene->GetVFXSystem().EnsureInstance(*dstScene, static_cast<entt::entity>(dstEmitter));
+        assert(dstHandle.IsValid());
 
         // Verify Entity 2: HeroPlayer
         Axle::Entity dstPlayer = dstScene->GetEntityByUUID(playerEnt.GetComponent<Axle::IDComponent>().ID);
@@ -1136,7 +1184,7 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         assert(std::abs(dstCVFX.Config.HeavyLandingThreshold - 8.0f) < 0.01f);
 
         std::cout << "  -> YAML payload length: " << yaml.length() << " bytes." << std::endl;
-        std::cout << "  -> Deserialized ParticleEmitter and CharacterVFX with 100% parameter fidelity." << std::endl;
+        std::cout << "  -> Deserialized VFXComponent and CharacterVFX with 100% parameter fidelity." << std::endl;
         std::cout << "  -> PASS: Scene serialization and deserialization roundtrip verified." << std::endl;
     }
 
@@ -1145,9 +1193,10 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     {
         auto scene = std::make_shared<Axle::Scene>();
         Axle::Entity ent = scene->CreateEntity("BurstSparks");
-        auto& pec = ent.AddComponent<Axle::ParticleEmitterComponent>(Axle::ParticleEmitterConfig::CreateSparks());
-        pec.EmitBurst(80);
-        assert(pec.System->GetActiveParticleCount() == 80);
+        ent.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateSparks());
+        const auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent));
+        scene->GetVFXSystem().EmitBurst(h, 80);
+        assert(scene->GetVFXSystem().GetActiveParticleCount(h) == 80);
 
         Axle::SceneRenderer renderer;
         Axle::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
@@ -1288,7 +1337,7 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     {
         auto scene = std::make_shared<Axle::Scene>();
         Axle::Entity ent = scene->CreateEntity("CampfireVFX");
-        ent.AddComponent<Axle::ParticleEmitterComponent>(Axle::ParticleEmitterConfig::CreateFire());
+        ent.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateFire());
 
         Axle::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
@@ -1299,13 +1348,12 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
         // Modify in panel and apply to entity
         panel.GetConfig().EmissionRate = 95.0f;
         panel.GetConfig().GravityModifier = -0.75f;
+        assert(panel.ApplyToSelectedEntity());
 
-        auto& targetPec = ent.GetComponent<Axle::ParticleEmitterComponent>();
-        targetPec.Config = panel.GetConfig();
-        targetPec.Initialize();
-
-        assert(std::abs(targetPec.Config.EmissionRate - 95.0f) < 0.01f);
-        assert(std::abs(targetPec.Config.GravityModifier - (-0.75f)) < 0.01f);
+        auto& targetVfx = ent.GetComponent<Axle::VFXComponent>();
+        assert(!targetVfx.InlineDefinition.Emitters.empty());
+        assert(std::abs(targetVfx.InlineDefinition.Emitters[0].Config.EmissionRate - 95.0f) < 0.01f);
+        assert(std::abs(targetVfx.InlineDefinition.Emitters[0].Config.GravityModifier - (-0.75f)) < 0.01f);
 
         std::cout << "  -> Synchronized emitter configuration between panel and entity." << std::endl;
         std::cout << "  -> PASS: Two-way ECS Scene synchronization verified." << std::endl;
@@ -1316,17 +1364,19 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     {
         auto scene = std::make_shared<Axle::Scene>();
         Axle::Entity ent = scene->CreateEntity("LiveTorch");
-        auto& pec = ent.AddComponent<Axle::ParticleEmitterComponent>(Axle::ParticleEmitterConfig::CreateFire());
-        pec.AutoPlay = true;
-        pec.Play();
+        auto& vfx = ent.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateFire());
+        vfx.AutoPlay = true;
+        vfx.Active = true;
+        const auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent));
+        scene->GetVFXSystem().Play(h);
 
         // Simulate 10 frames in edit mode
         for (int i = 0; i < 10; ++i) {
-            pec.System->Update(0.016f, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+            scene->GetVFXSystem().TickEditPreview(*scene, Axle::Timestep(0.016f), nullptr);
         }
 
-        assert(pec.System->GetActiveParticleCount() > 0);
-        std::cout << "  -> Active particles simulated live in Edit mode: " << pec.System->GetActiveParticleCount() << std::endl;
+        assert(scene->GetVFXSystem().GetActiveParticleCount(h) > 0);
+        std::cout << "  -> Active particles simulated live in Edit mode: " << scene->GetVFXSystem().GetActiveParticleCount(h) << std::endl;
         std::cout << "  -> PASS: Edit-mode live particle simulation loop verified." << std::endl;
     }
 
@@ -1340,16 +1390,17 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
 
         // Find TrackTorch_VFX entity
         bool foundTorch = false;
-        auto pecView = scene->GetRegistry().view<Axle::ParticleEmitterComponent>();
-        for (auto eID : pecView) {
+        auto vfxView = scene->GetRegistry().view<Axle::VFXComponent>();
+        for (auto eID : vfxView) {
             Axle::Entity e{ eID, scene.get() };
             if (e.GetName() == "TrackTorch_VFX") {
                 foundTorch = true;
-                const auto& pec = e.GetComponent<Axle::ParticleEmitterComponent>();
-                assert(pec.Active == true);
-                assert(pec.AutoPlay == true);
-                assert(pec.Config.Name == "TrackFire");
-                assert(pec.Config.EmissionRate == 80.0f);
+                const auto& vfx = e.GetComponent<Axle::VFXComponent>();
+                assert(vfx.Active == true);
+                assert(vfx.AutoPlay == true);
+                assert(!vfx.InlineDefinition.Emitters.empty());
+                assert(vfx.InlineDefinition.Emitters[0].Config.Name == "TrackFire");
+                assert(vfx.InlineDefinition.Emitters[0].Config.EmissionRate == 80.0f);
             }
         }
         assert(foundTorch);

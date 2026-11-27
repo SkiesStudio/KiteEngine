@@ -1,14 +1,16 @@
 #pragma once
 
-#include <Axle/Types.hpp>
-#include <Axle/Timestep.hpp>
-#include <Axle/ParticleSystem.hpp>
+#include <Axle/ParticleEffectDefinition.hpp>
 #include <Axle/ParticleEmitter.hpp>
+#include <Axle/Timestep.hpp>
+#include <Axle/Types.hpp>
+#include <Axle/UUID.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include <memory>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Axle {
 
@@ -27,13 +29,34 @@ namespace Axle {
         uint32_t HeavyLandingCount = 72;      // Radial dust particles for high impact landing
         float ShockwaveRadius = 0.5f;         // Initial ring radius (m)
 
-        // Emitter configurations
+        // Optional authored VFX assets (when empty, inline configs below build default definitions)
+        UUID FootstepEffectAsset = 0;
+        std::string FootstepEffectPath;
+        UUID LandingEffectAsset = 0;
+        std::string LandingEffectPath;
+
+        // Default inline emitter configurations
         ParticleEmitterConfig FootstepConfig;
         ParticleEmitterConfig LandingShockwaveConfig;
 
         CharacterVFXConfig();
     };
 
+    struct CharacterVFXTriggerEvent {
+        enum class Kind : uint8_t {
+            Footstep = 0,
+            Landing = 1
+        };
+
+        Kind Type = Kind::Footstep;
+        glm::vec3 WorldPosition{ 0.0f };
+        glm::quat WorldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        uint32_t BurstCount = 0;
+        float ImpactSpeed = 0.0f;
+        bool IsRunning = false;
+    };
+
+    // Pure trigger/locomotion driver; actual particle simulation lives in SceneVFXSystem.
     class CharacterVFX {
     public:
         CharacterVFX();
@@ -43,22 +66,26 @@ namespace Axle {
         void Init(const CharacterVFXConfig& config);
         void Reset();
 
-        // Main update driven by CharacterControllerComponent telemetry
+        // Main update driven by CharacterControllerComponent telemetry; emits trigger commands for SceneVFXSystem.
         void Update(Timestep ts,
                     const glm::vec3& characterPos,
                     const glm::quat& characterRot,
                     const glm::vec3& linearVelocity,
                     bool isGrounded,
                     float currentSpeed,
-                    const glm::vec3& groundNormal = glm::vec3(0.0f, 1.0f, 0.0f));
+                    const glm::vec3& groundNormal = glm::vec3(0.0f, 1.0f, 0.0f),
+                    std::vector<CharacterVFXTriggerEvent>* outEvents = nullptr);
 
-        // Explicit triggers
+        // Explicit triggers (queued for SceneVFXSystem or returned via ConsumePendingEvents)
         void TriggerFootstepPuff(const glm::vec3& footWorldPos, bool isRunning);
         void TriggerLandingShockwave(const glm::vec3& groundPos, float impactSpeed);
 
-        // System Accessors
-        std::shared_ptr<ParticleSystem> GetFootstepSystem() const { return m_FootstepSystem; }
-        std::shared_ptr<ParticleSystem> GetLandingShockwaveSystem() const { return m_LandingShockwaveSystem; }
+        std::vector<CharacterVFXTriggerEvent> ConsumePendingEvents();
+        const std::vector<CharacterVFXTriggerEvent>& PeekPendingEvents() const { return m_PendingEvents; }
+
+        // Default definition builders for inline footstep/landing fallback when no .axleasset is assigned
+        static ParticleEffectDefinition BuildDefaultFootstepEffect(const CharacterVFXConfig& config);
+        static ParticleEffectDefinition BuildDefaultLandingEffect(const CharacterVFXConfig& config);
 
         // Configuration
         const CharacterVFXConfig& GetConfig() const { return m_Config; }
@@ -70,13 +97,10 @@ namespace Axle {
         uint32_t GetLandingCount() const { return m_LandingCount; }
         float GetLastImpactSpeed() const { return m_LastImpactSpeed; }
         bool WasJustAirborne() const { return m_WasAirborne; }
-        uint32_t GetTotalActiveParticles() const;
 
     private:
         CharacterVFXConfig m_Config;
-
-        std::shared_ptr<ParticleSystem> m_FootstepSystem;
-        std::shared_ptr<ParticleSystem> m_LandingShockwaveSystem;
+        std::vector<CharacterVFXTriggerEvent> m_PendingEvents;
 
         // Locomotion tracking
         float m_DistanceTravelled = 0.0f;
@@ -93,4 +117,4 @@ namespace Axle {
         glm::quat m_LastRot{ 1.0f, 0.0f, 0.0f, 0.0f };
     };
 
-}
+} // namespace Axle

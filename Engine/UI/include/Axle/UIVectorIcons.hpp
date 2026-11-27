@@ -382,7 +382,7 @@ namespace Axle::UIIcons {
             DrawUIIcon(dl, pos, size);
         } else if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) {
             DrawAudioIcon(dl, pos, size);
-        } else if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<CharacterVFXComponent>()) {
+        } else if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) {
             DrawVFXIcon(dl, pos, size);
         } else if (entity.HasComponent<AnimatorComponent>() || entity.HasComponent<SkeletalMeshComponent>()) {
             DrawAnimatorIcon(dl, pos, size);

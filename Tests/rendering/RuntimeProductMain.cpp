@@ -4,6 +4,7 @@
 #include "RuntimeStartup.hpp"
 #include "RuntimeRenderContext.hpp"
 #include <Axle/Application.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/Package.hpp>
@@ -56,10 +57,10 @@ static std::filesystem::path Fixture(const std::string& mode,bool cooked) {
     grid.GridDimensions={3,2,2};grid.GridOrigin={-2.0f,-0.8f,-0.4f};grid.GridSpacing={1.0f,1.4f,1.6f};
     grid.MaxProbesPerFrame=12;
 
-    auto& particles=scene.CreateEntity("Authored effect").AddComponent<ParticleEmitterComponent>();
     auto config=ParticleEmitterConfig::CreateNeutral();config.EmissionRate=0;config.LightingEnabled=false;config.SoftnessDistance=0;
     config.StartColor={0,1,0,1};config.StartSize=config.EndSize={0.45f,0.45f};
-    particles.EmitterStacks.clear();particles.EmitterStacks.emplace_back("Authored emitter",config);particles.SyncPrimary();
+    auto& particles=scene.CreateEntity("Authored effect").AddComponent<VFXComponent>(config);
+    particles.InlineDefinition.Name="Authored effect";particles.InlineDefinition.Emitters[0].Name="Authored emitter";
     scene.CreateEntity("Authored HUD").AddComponent<UICanvasComponent>().AssetPath="hud.axleasset";
     SceneSerializer serializer(&scene);
     const auto sceneText=serializer.SerializeToString();
@@ -119,10 +120,12 @@ public:
     void OnAttach() override {
         const auto scene=Player->GetScene();Require(scene&&scene->GetRegistry().view<MeshInstance3D>().size()==3,"actual startup scene loaded");
         scene->GetUIDataContext().RegisterAction("Probe.Click",[this]{++Clicks;});
-        auto emitters=scene->GetRegistry().view<ParticleEmitterComponent>();Require(emitters.size()==1,"authored effect loaded");
-        auto& effect=emitters.get<ParticleEmitterComponent>(*emitters.begin());Require(effect.EmitterStacks.size()==1,"one authored emitter retained");
+        auto emitters=scene->GetRegistry().view<VFXComponent>();Require(emitters.size()==1,"authored effect loaded");
+        const entt::entity vfxEnt=*emitters.begin();
+        const auto handle=scene->GetVFXSystem().EnsureInstance(*scene,vfxEnt);
+        auto* inst=scene->GetVFXSystem().GetInstance(handle);Require(inst&&inst->Emitters.size()==1,"one authored emitter retained");
         ParticleSpawnData particle;particle.Position={1.3f,0,0};particle.StartSize=particle.EndSize=0.45f;
-        particle.StartColor=particle.EndColor={0,1,0,1};particle.Lifetime=10;effect.EmitterStacks[0].System->GetPool().Spawn(particle);
+        particle.StartColor=particle.EndColor={0,1,0,1};particle.Lifetime=10;inst->Emitters[0].System->GetPool().Spawn(particle);
         Native=RHIDevice::Get().IsNativeReady();
     }
     void OnUpdate(Timestep) override {

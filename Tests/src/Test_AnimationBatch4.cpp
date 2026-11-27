@@ -19,6 +19,7 @@
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/SimulationDriver.hpp>
@@ -328,14 +329,15 @@ namespace {
         auto muzzle = scene->CreateEntity("SwordMuzzle");
         muzzle.SetParent(sword, false);
         muzzle.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.2f);
-        auto& pec = muzzle.AddComponent<ParticleEmitterComponent>();
-        pec.Active = true;
-        pec.AutoPlay = true;
-        pec.Config.PlayOnAwake = true;
-        pec.Config.SimulationSpace = ParticleSimulationSpace::World;
-        pec.Config.EmissionRate = 1200.0f;
-        pec.Config.Shape.Type = ParticleEmitterShapeType::Point;
-        pec.Config.InitialSpeed = FloatRange(0.0f, 0.0f);
+        auto& vfx = muzzle.AddComponent<VFXComponent>();
+        vfx.Active = true;
+        vfx.AutoPlay = true;
+        auto& mCfg = vfx.InlineDefinition.Emitters[0].Config;
+        mCfg.PlayOnAwake = true;
+        mCfg.SimulationSpace = ParticleSimulationSpace::World;
+        mCfg.EmissionRate = 1200.0f;
+        mCfg.Shape.Type = ParticleEmitterShapeType::Point;
+        mCfg.InitialSpeed = FloatRange(0.0f, 0.0f);
 
         scene->OnRuntimeStart(nullptr);
         // Tick half-way across clip (0.5s): HandR object pos = Pelvis(0,1,0) + HandR(1.0, 0.75, 0.25) = (1.0, 1.75, 0.25).
@@ -353,9 +355,11 @@ namespace {
         ANIMATION_CHECK(AnimationTests::Near(muzzlePos, glm::vec3(3.0f, 2.0f, 0.75f), 0.01f),
                         "Child muzzle emitter transform updates in the SAME fixed tick");
 
-        ANIMATION_CHECK(pec.System && pec.System->GetActiveParticleCount() > 0,
-                        "Socket-attached ParticleEmitter spawns particles in the same fixed tick");
-        const glm::vec3& firstParticlePos = pec.System->GetPool().GetPositions()[0];
+        const auto* vfxInst = scene->GetVFXSystem().GetEntityInstance(*scene, static_cast<entt::entity>(muzzle));
+        ANIMATION_CHECK(vfxInst && !vfxInst->Emitters.empty() && vfxInst->Emitters[0].System &&
+                        vfxInst->Emitters[0].System->GetActiveParticleCount() > 0,
+                        "Socket-attached VFXComponent spawns particles in the same fixed tick");
+        const glm::vec3& firstParticlePos = vfxInst->Emitters[0].System->GetPool().GetPositions()[0];
         ANIMATION_CHECK(AnimationTests::Near(firstParticlePos, muzzlePos, 0.05f),
                         "Spawned world-space particle originates at resolved socket muzzle position");
 
@@ -449,13 +453,15 @@ namespace {
         cvfx.Config.RunPuffCount = 4;
 
         scene->OnRuntimeStart(nullptr);
-        ANIMATION_CHECK(cvfx.RuntimeVFX != nullptr, "CharacterVFX RuntimeVFX initialized");
+        ANIMATION_CHECK(cvfx.FootstepHandle.IsValid() && cvfx.LandingHandle.IsValid(),
+                        "CharacterVFX SceneVFXSystem handles initialized");
 
         // Calling OnPostStepSync alone 5 times must NOT step CharacterVFX (legacy 0.016f path removed!)
         for (int i = 0; i < 5; ++i) {
             SceneCharacterBridge::OnPostStepSync(*scene, nullptr);
         }
-        ANIMATION_CHECK(cvfx.RuntimeVFX->GetFootstepCount() == 0 && cvfx.RuntimeVFX->GetTotalActiveParticles() == 0,
+        ANIMATION_CHECK(cvfx.Driver.GetFootstepCount() == 0 &&
+                        scene->GetVFXSystem().GetCharacterActiveParticleCount(cvfx) == 0,
                         "CharacterVFX no longer runs inside OnPostStepSync with hardcoded 0.016f");
 
         // Run 3 AnimationVFX steps with fixedDt = 0.05s:
@@ -465,7 +471,8 @@ namespace {
         for (int i = 0; i < 3; ++i) {
             SceneCharacterBridge::UpdateAnimationAndVFX(*scene, fixedDt, nullptr);
         }
-        ANIMATION_CHECK(cvfx.RuntimeVFX->GetFootstepCount() == 1 && cvfx.RuntimeVFX->GetTotalActiveParticles() > 0,
+        ANIMATION_CHECK(cvfx.Driver.GetFootstepCount() == 1 &&
+                        scene->GetVFXSystem().GetCharacterActiveParticleCount(cvfx) > 0,
                         "CharacterVFX updates in AnimationVFX phase using actual fixedDt");
 
         scene->OnRuntimeStop(nullptr);

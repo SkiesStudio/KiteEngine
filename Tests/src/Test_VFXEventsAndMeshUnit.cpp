@@ -3,6 +3,9 @@
 #include <Axle/ParticleEffectDefinition.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/Entity.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/ParticleMeshSampler.hpp>
 
 namespace {
@@ -80,7 +83,10 @@ namespace {
         fireConfig.SubEmitters.back().InheritColor = true;
         fireConfig.SubEmitters.back().InheritVelocity = true;
 
-        Axle::ParticleEmitterStack fireStack("Fire", fireConfig);
+        Axle::VFXRuntimeEmitterStack fireStack;
+        fireStack.Id = "Fire";
+        fireStack.Name = "Fire";
+        fireStack.Config = fireConfig;
         fireStack.Initialize();
 
         // 2. Setup Sparks emitter (Target) with TriggerOnly (no auto emission)
@@ -91,12 +97,15 @@ namespace {
         sparksConfig.Lifetime = { 1.0f, 1.0f };
         sparksConfig.InitialSpeed = { 2.0f, 2.0f };
 
-        Axle::ParticleEmitterStack sparksStack("Sparks", sparksConfig);
+        Axle::VFXRuntimeEmitterStack sparksStack;
+        sparksStack.Id = "Sparks";
+        sparksStack.Name = "Sparks";
+        sparksStack.Config = sparksConfig;
         sparksStack.Initialize();
 
-        std::vector<Axle::ParticleEmitterStack> stacks;
-        stacks.push_back(fireStack);
-        stacks.push_back(sparksStack);
+        std::vector<Axle::VFXRuntimeEmitterStack> stacks;
+        stacks.push_back(std::move(fireStack));
+        stacks.push_back(std::move(sparksStack));
 
         VFX_TEST_CHECK(stacks[1].System->GetActiveParticleCount() == 0, "Sparks starts empty");
 
@@ -107,13 +116,13 @@ namespace {
         // 4. Update with dt = 0.05s (particles are still alive)
         stacks[0].System->Update(0.05f);
         stacks[1].System->Update(0.05f);
-        Axle::DispatchEffectEvents(stacks);
+        Axle::SceneVFXSystem::DispatchEffectEvents(stacks);
         VFX_TEST_CHECK(stacks[1].System->GetActiveParticleCount() == 0, "Sparks still empty before Fire particles die");
 
         // 5. Update with dt = 0.08s (total 0.13s > 0.1s lifetime -> Fire particles die and trigger Death event)
         stacks[0].System->Update(0.08f);
         stacks[1].System->Update(0.08f);
-        Axle::DispatchEffectEvents(stacks);
+        Axle::SceneVFXSystem::DispatchEffectEvents(stacks);
 
         VFX_TEST_CHECK(stacks[0].System->GetActiveParticleCount() == 0, "Fire particles died");
         // 2 Fire particles died * 5 sparks = 10 sparks spawned
@@ -129,7 +138,7 @@ namespace {
         stacks[1].System->Update(0.15f);
 
         // Dispatch with strict budget = 2 events
-        Axle::DispatchEffectEvents(stacks, 2);
+        Axle::SceneVFXSystem::DispatchEffectEvents(stacks, 2);
         // 2 events * 50 spawns = 100 spawns (pool cap is 100)
         VFX_TEST_CHECK(stacks[1].System->GetActiveParticleCount() <= 100, "Spawns bounded within budget and capacity");
 
@@ -294,9 +303,13 @@ namespace {
             sparkConfig.EmissionRate = 0.0f;
             sparkConfig.Lifetime = { 1.0f, 1.0f };
 
-            std::vector<Axle::ParticleEmitterStack> stacks;
-            stacks.emplace_back("Fire", fireConfig);
-            stacks.emplace_back("Sparks", sparkConfig);
+            std::vector<Axle::VFXRuntimeEmitterStack> stacks(2);
+            stacks[0].Id = "Fire";
+            stacks[0].Name = "Fire";
+            stacks[0].Config = fireConfig;
+            stacks[1].Id = "Sparks";
+            stacks[1].Name = "Sparks";
+            stacks[1].Config = sparkConfig;
             stacks[0].Initialize(100);
             stacks[1].Initialize(101);
 
@@ -308,7 +321,7 @@ namespace {
 
             stacks[0].System->Update(0.1f);
             stacks[1].System->Update(0.1f);
-            Axle::DispatchEffectEvents(stacks);
+            Axle::SceneVFXSystem::DispatchEffectEvents(stacks);
 
             VFX_TEST_CHECK(stacks[0].System->GetActiveParticleCount() == 0, "Particle killed by per-plane KillOnCollision");
             VFX_TEST_CHECK(stacks[0].System->GetCollisionCount() == 1, "Collision occurred");
@@ -430,10 +443,16 @@ static bool TestInheritedEventsAndStableRouting() {
     Axle::EmitterDefinition source; source.Id="source-id"; source.Name="Source"; source.Config=cfg;
     Axle::EmitterDefinition target; target.Id="leaf-id"; target.Name="Renamed target"; target.TriggerOnly=true; target.Config=cfg; target.Config.SubEmitters.clear(); target.Config.EmissionRate=100;
     effect.Emitters={source,target};
-    Axle::ParticleEmitterComponent component; component.SetEffectDefinition(effect);
-    component.EmitterStacks[0].System->EmitBurst(1);
-    component.Update(0.01f);
-    VFX_TEST_CHECK(component.EmitterStacks[1].System->GetActiveParticleCount()==1,"ID routing survives rename and TriggerOnly suppresses continuous emission");
+    Axle::Scene scene;
+    auto ent = scene.CreateEntity("EventRoute");
+    auto& component = ent.AddComponent<Axle::VFXComponent>();
+    component.SetInlineDefinition(effect);
+    const auto h = scene.GetVFXSystem().EnsureInstance(scene, static_cast<entt::entity>(ent));
+    auto* inst = scene.GetVFXSystem().GetInstance(h);
+    VFX_TEST_CHECK(inst != nullptr && inst->Emitters.size() == 2, "SceneVFXSystem instantiated 2 emitters");
+    inst->Emitters[0].System->EmitBurst(1);
+    scene.GetVFXSystem().UpdateSingleInstance(h, 0.01f);
+    VFX_TEST_CHECK(inst->Emitters[1].System->GetActiveParticleCount()==1,"ID routing survives rename and TriggerOnly suppresses continuous emission");
     return true;
 }
 
@@ -458,23 +477,28 @@ static bool TestBoundScenePhysicsAndLocalCollision() {
     emitter.Config.Collision.Enabled = true;
     emitter.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
     emitter.Config.Collision.Restitution = 0.5f;
-    Axle::ParticleEmitterComponent component;
-    component.SetEffectDefinition(definition);
-    component.BindPhysicsScene(&physics);
+    Axle::Scene physScene;
+    auto physEnt = physScene.CreateEntity("PhysicsBridge");
+    auto& component = physEnt.AddComponent<Axle::VFXComponent>();
+    component.SetInlineDefinition(definition);
+    const auto h = physScene.GetVFXSystem().EnsureInstance(physScene, static_cast<entt::entity>(physEnt), &physics);
+    auto* inst = physScene.GetVFXSystem().GetInstance(h);
+    VFX_TEST_CHECK(inst != nullptr && !inst->Emitters.empty() && inst->Emitters[0].System != nullptr,
+                   "SceneVFXSystem instantiated physics emitter");
     Axle::ParticleSpawnData particle;
     particle.Position = {0, -1.6f, 0};
     particle.Velocity = {0, -10, 0};
     particle.Lifetime = 10;
-    component.System->GetPool().Spawn(particle);
-    component.Update(0.1f);
-    VFX_TEST_CHECK(component.System->GetCollisionCount() == 1,
+    inst->Emitters[0].System->GetPool().Spawn(particle);
+    physScene.GetVFXSystem().TickFixed(physScene, Axle::Timestep(0.1f), &physics);
+    VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 1,
                    "Local simulation queries physics in world coordinates");
-    VFX_TEST_CHECK(component.System->GetPool().GetVelocities()[0].y > 0,
+    VFX_TEST_CHECK(inst->Emitters[0].System->GetPool().GetVelocities()[0].y > 0,
                    "Physics collision reflects velocity");
-    VFX_TEST_CHECK(component.System->GetPool().GetPositions()[0].y + 2 > 0,
+    VFX_TEST_CHECK(inst->Emitters[0].System->GetPool().GetPositions()[0].y + 2 > 0,
                    "Resolved position converts back to emitter space");
-    component.BindPhysicsScene(nullptr);
-    VFX_TEST_CHECK(!component.System->GetConfig().Collision.WorldRaycast, "Unbind clears runtime service");
+    physScene.GetVFXSystem().EnsureInstance(physScene, static_cast<entt::entity>(physEnt), nullptr);
+    VFX_TEST_CHECK(!inst->Emitters[0].System->GetConfig().Collision.WorldRaycast, "Unbind clears runtime service");
     return true;
 }
 

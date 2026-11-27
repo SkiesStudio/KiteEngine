@@ -376,7 +376,7 @@ namespace Axle::RenderTests {
         auto entity = scene.CreateEntity("Snapshot owner");
         auto& mesh = entity.AddComponent<MeshInstance3D>(); mesh.AssetPath = "builtin://cube";
         auto& material = entity.AddComponent<MaterialComponent>(); material.AlbedoColor = {1,0,0,1};
-        auto& emitter = entity.AddComponent<ParticleEmitterComponent>();
+        auto& emitter = entity.AddComponent<VFXComponent>();
         const auto beforeRHI = material.RHIMaterialAsset;
         const auto beforeVAO = mesh.VAO;
         auto snapshot = ExtractRenderWorld(static_cast<const Scene&>(scene));

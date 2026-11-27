@@ -32,6 +32,8 @@
 #include <Axle/ParticleEmitter.hpp>
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/CharacterVFX.hpp>
+#include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/UI/UIParser.hpp>
 #include <Axle/UIVectorIcons.hpp>
 #include <Axle/EditorTheme.hpp>
@@ -173,7 +175,7 @@ namespace Axle {
                      entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>()) { entityKind = "Light"; kindColor = EditorTheme::CatAnimation; }
             else if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) { entityKind = "Reflection"; kindColor = EditorTheme::CatMesh; }
             else if (entity.HasComponent<UICanvasComponent>()) { entityKind = "UI Canvas"; kindColor = EditorTheme::CatUI; }
-            else if (entity.HasComponent<ParticleEmitterComponent>() || entity.HasComponent<CharacterVFXComponent>()) { entityKind = "VFX"; kindColor = EditorTheme::CatVFX; }
+            else if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) { entityKind = "VFX"; kindColor = EditorTheme::CatVFX; }
             else if (entity.HasComponent<AudioSourceComponent>() || entity.HasComponent<AudioListenerComponent>()) { entityKind = "Audio"; kindColor = EditorTheme::CatAudio; }
             else if (entity.HasComponent<SkeletalMeshComponent>() || entity.HasComponent<AnimatorComponent>()) { entityKind = "Skeletal Mesh"; kindColor = EditorTheme::CatAnimation; }
             else if (entity.HasComponent<MeshInstance3D>()) { entityKind = "Static Mesh"; kindColor = EditorTheme::CatMesh; }
@@ -2669,12 +2671,13 @@ namespace Axle {
             }
         }, /*canRemove=*/ true);
 
-        // Particle Emitter Component (VFX)
-        DrawComponent<ParticleEmitterComponent>(
-            "Particle Emitter (VFX)", entity,
-            [&](ParticleEmitterComponent &pec) {
-                const auto previousConfig = pec.Config;
-                const auto previousTexture = pec.TexturePath, previousNormal = pec.NormalMapPath;
+        // VFX Component
+        DrawComponent<VFXComponent>(
+            "VFX Component", entity,
+            [&](VFXComponent &vfx) {
+                Scene* scene = entity.GetScene();
+                auto* vfxSys = scene ? &scene->GetVFXSystem() : nullptr;
+
                 // Open in VFX Editor Button
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.35f, 0.15f, 0.85f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.45f, 0.25f, 1.0f));
@@ -2685,259 +2688,209 @@ namespace Axle {
                 }
                 ImGui::PopStyleColor(2);
                 ImGui::Spacing();
+
                 // Live Playback & Testing Bar
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.5f, 0.8f, 0.8f));
-                if (ImGui::Button(pec.Active ? "Pause Emitter" : "Play Emitter", ImVec2(100.0f, 24.0f))) {
-                    if (pec.Active)
-                        pec.Stop();
-                    else
-                        pec.Play();
+                if (ImGui::Button(vfx.Active ? "Pause Emitter" : "Play Emitter", ImVec2(100.0f, 24.0f))) {
+                    vfx.Active = !vfx.Active;
+                    if (vfxSys) {
+                        vfxSys->EnsureInstance(*scene, static_cast<entt::entity>(entity));
+                        if (vfx.Active) vfxSys->Play(vfx.RuntimeHandle);
+                        else vfxSys->Stop(vfx.RuntimeHandle);
+                    }
                 }
                 ImGui::PopStyleColor();
                 ImGui::SameLine();
-                if (ImGui::Button("Reset", ImVec2(60.0f, 24.0f))) {
-                    pec.Reset();
+                if (ImGui::Button("Reset", ImVec2(60.0f, 24.0f)) && vfxSys) {
+                    vfxSys->Reset(vfx.RuntimeHandle);
                 }
                 ImGui::SameLine();
-                if (ImGui::Button("Burst 25", ImVec2(75.0f, 24.0f))) {
-                    pec.EmitBurst(25);
+                if (ImGui::Button("Burst 25", ImVec2(75.0f, 24.0f)) && vfxSys) {
+                    vfxSys->EnsureInstance(*scene, static_cast<entt::entity>(entity));
+                    vfxSys->EmitBurst(vfx.RuntimeHandle, 25);
                 }
                 ImGui::SameLine();
-                if (ImGui::Button("Burst 100", ImVec2(75.0f, 24.0f))) {
-                    pec.EmitBurst(100);
+                if (ImGui::Button("Burst 100", ImVec2(75.0f, 24.0f)) && vfxSys) {
+                    vfxSys->EnsureInstance(*scene, static_cast<entt::entity>(entity));
+                    vfxSys->EmitBurst(vfx.RuntimeHandle, 100);
                 }
 
-                if (ImGui::Checkbox("Active", &pec.Active)) {
-                    if (pec.Active)
-                        pec.Play();
-                    else
-                        pec.Stop();
+                if (ImGui::Checkbox("Active", &vfx.Active) && vfxSys) {
+                    vfxSys->EnsureInstance(*scene, static_cast<entt::entity>(entity));
+                    if (vfx.Active) vfxSys->Play(vfx.RuntimeHandle);
+                    else vfxSys->Stop(vfx.RuntimeHandle);
                 }
                 ImGui::SameLine();
-                ImGui::Checkbox("Auto Play on Start", &pec.AutoPlay);
-                if (!pec.AssetPath.empty()) {
-                    ImGui::TextWrapped("Shared effect: %s", pec.AssetPath.c_str());
-                    if (ImGui::Button("Make Unique"))
-                        pec.AssetPath.clear();
-                    ImGui::SameLine();
-                    if (ImGui::Button("Reload Shared Effect")) {
-                        const auto source = pec.AssetPath;
-                        pec.LoadFromAsset(source);
+                ImGui::Checkbox("Auto Play on Start", &vfx.AutoPlay);
+
+                if (vfx.BindingMode == VFXBindingMode::Reference) {
+                    ImGui::TextWrapped("Shared effect: %s (UUID %llu)", vfx.AssetPath.c_str(),
+                                       static_cast<unsigned long long>(vfx.EffectAsset));
+                    if (vfx.MissingAssetError && !vfx.LastDiagnostic.empty()) {
+                        ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), "%s", vfx.LastDiagnostic.c_str());
                     }
-                }
-                ImGui::BeginDisabled(!pec.AssetPath.empty());
-
-                const char *spaceModes[] = {"World Space", "Local Space"};
-                int currentSpace = (pec.SimulationSpace == ParticleSimulationSpace::Local) ? 1 : 0;
-                if (ImGui::Combo("Simulation Space", &currentSpace, spaceModes, IM_ARRAYSIZE(spaceModes))) {
-                    pec.SetSimulationSpace((currentSpace == 1) ? ParticleSimulationSpace::Local
-                                                               : ParticleSimulationSpace::World);
-                }
-
-                // Presets quick loader
-                if (ImGui::TreeNodeEx("Presets (Quick Setup)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    auto PresetBtn = [&](const char *label, const ParticleEmitterConfig &cfg) {
-                        if (ImGui::Button(label, ImVec2(ImGui::GetContentRegionAvail().x * 0.48f, 24.0f))) {
-                            pec.Config = cfg;
-                            pec.Initialize();
-                            pec.Play();
+                    if (ImGui::Button("Make Unique")) {
+                        ParticleEffectDefinition uniqueDef;
+                        if (const auto* inst = vfxSys ? vfxSys->GetEntityInstance(*scene, static_cast<entt::entity>(entity)) : nullptr) {
+                            uniqueDef = inst->EffectiveDefinition;
+                        } else if (const auto rec = VFXResourceCache::GetShared().Acquire(vfx.EffectAsset, vfx.AssetPath)) {
+                            uniqueDef = rec->Definition;
                         }
-                    };
-                    PresetBtn("Fire", ParticleEmitterConfig::CreateFire());
-                    ImGui::SameLine();
-                    PresetBtn("Smoke", ParticleEmitterConfig::CreateSmoke());
-                    PresetBtn("Sparks", ParticleEmitterConfig::CreateSparks());
-                    ImGui::SameLine();
-                    PresetBtn("Tire Burnout", ParticleEmitterConfig::CreateTireBurnout());
-                    PresetBtn("Dirt Rooster", ParticleEmitterConfig::CreateDustTrail());
-                    ImGui::SameLine();
-                    PresetBtn("Backfire", ParticleEmitterConfig::CreateExhaustBackfire());
-                    ImGui::TreePop();
-                }
-
-                // Spawn & Kinematics
-                if (ImGui::TreeNodeEx("Lifecycle & Spawning", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    int maxP = static_cast<int>(pec.Config.MaxParticles);
-                    if (ImGui::DragInt("Max Particles (Pool)", &maxP, 50, 10, 50000)) {
-                        pec.Config.MaxParticles = static_cast<uint32_t>(std::max(10, maxP));
-                        pec.Initialize();
+                        vfx.MakeUnique(uniqueDef);
+                        if (vfxSys) vfxSys->RebuildInstance(*scene, static_cast<entt::entity>(entity));
                     }
-                    ImGui::DragFloat("Emission Rate (P/sec)", &pec.Config.EmissionRate, 1.0f, 0.0f, 2000.0f,
-                                     "%.1f");
-                    ImGui::DragFloatRange2("Lifetime (sec)", &pec.Config.Lifetime.Min,
-                                           &pec.Config.Lifetime.Max, 0.05f, 0.05f, 30.0f, "Min: %.2f",
-                                           "Max: %.2f");
-                    ImGui::DragFloatRange2("Speed (m/s)", &pec.Config.InitialSpeed.Min,
-                                           &pec.Config.InitialSpeed.Max, 0.1f, 0.0f, 100.0f, "Min: %.1f",
-                                           "Max: %.1f");
-                    ImGui::DragFloat("Gravity Modifier", &pec.Config.GravityModifier, 0.05f, -10.0f, 10.0f,
-                                     "%.2fx");
-                    ImGui::SliderFloat("Drag", &pec.Config.Drag, 0.0f, 1.0f, "%.2f");
-                    ImGui::TreePop();
-                }
-
-                // Shape
-                if (ImGui::TreeNodeEx("Emitter Shape", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    const char *shapeTypes[] = {"Point", "Sphere", "Box", "Cone", "Directional"};
-                    int currentShape = static_cast<int>(pec.Config.Shape.Type);
-                    if (ImGui::Combo("Shape Type", &currentShape, shapeTypes, IM_ARRAYSIZE(shapeTypes))) {
-                        pec.Config.Shape.Type = static_cast<ParticleEmitterShapeType>(currentShape);
+                    ImGui::SameLine();
+                    if (ImGui::Button("Reload Shared Effect") && vfxSys) {
+                        vfxSys->ReloadAsset(*scene, vfx.EffectAsset, vfx.AssetPath);
                     }
-                    switch (pec.Config.Shape.Type) {
-                    case ParticleEmitterShapeType::Sphere:
-                        ImGui::DragFloat("Sphere Radius", &pec.Config.Shape.Radius, 0.05f, 0.01f, 50.0f, "%.2f m");
-                        ImGui::Checkbox("Surface Shell Only", &pec.Config.Shape.SurfaceOnly);
-                        break;
-                    case ParticleEmitterShapeType::Box:
-                        ImGui::DragFloat3("Box Half-Extents", glm::value_ptr(pec.Config.Shape.BoxExtents), 0.05f, 0.01f, 50.0f, "%.2f m");
-                        ImGui::Checkbox("Surface Shell Only", &pec.Config.Shape.SurfaceOnly);
-                        break;
-                    case ParticleEmitterShapeType::Cone:
-                        ImGui::DragFloat("Cone Angle (Rad)", &pec.Config.Shape.ConeAngle, 0.02f, 0.01f, 1.57f, "%.2f rad");
-                        ImGui::DragFloat("Cone Base Radius", &pec.Config.Shape.Radius, 0.05f, 0.0f, 20.0f, "%.2f m");
-                        break;
-                    case ParticleEmitterShapeType::Line:
-                        ImGui::DragFloat("Line Length", &pec.Config.Shape.LineLength, 0.05f, 0.01f, 50.0f, "%.2f m");
-                        break;
-                    default:
-                        break;
+                }
+
+                const bool isReference = (vfx.BindingMode == VFXBindingMode::Reference);
+                ImGui::BeginDisabled(isReference);
+                if (!isReference && vfx.InlineDefinition.Emitters.empty()) {
+                    EmitterDefinition base;
+                    base.Id = "emitter-0";
+                    base.Name = "Base Emitter";
+                    base.Config = ParticleEmitterConfig::CreateNeutral();
+                    vfx.InlineDefinition.Emitters.push_back(std::move(base));
+                }
+                if (!isReference && !vfx.InlineDefinition.Emitters.empty()) {
+                    auto& emitterDef = vfx.InlineDefinition.Emitters.front();
+                    auto& cfg = emitterDef.Config;
+                    const auto previousConfig = cfg;
+                    const auto previousTexture = emitterDef.Resources.TexturePath;
+
+                    const char* spaceModes[] = {"World Space", "Local Space"};
+                    int currentSpace = (cfg.SimulationSpace == ParticleSimulationSpace::Local) ? 1 : 0;
+                    if (ImGui::Combo("Simulation Space", &currentSpace, spaceModes, IM_ARRAYSIZE(spaceModes))) {
+                        cfg.SimulationSpace = (currentSpace == 1) ? ParticleSimulationSpace::Local
+                                                                  : ParticleSimulationSpace::World;
                     }
-                    ImGui::TreePop();
-                }
 
-                // Size & Color Curves
-                if (ImGui::TreeNodeEx("Curves (Size & Color/Alpha)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    ImGui::DragFloatRange2("Start Size Range", &pec.Config.StartSize.Min,
-                                           &pec.Config.StartSize.Max, 0.02f, 0.01f, 20.0f, "Min: %.2f",
-                                           "Max: %.2f");
-                    ImGui::DragFloatRange2("End Size Range", &pec.Config.EndSize.Min, &pec.Config.EndSize.Max,
-                                           0.02f, 0.01f, 20.0f, "Min: %.2f", "Max: %.2f");
-                    ImGui::ColorEdit4("Start Color & Alpha",
-                                      glm::value_ptr(pec.Config.ColorOverLifetime.StartColor),
-                                      ImGuiColorEditFlags_AlphaBar);
-                    ImGui::ColorEdit4("End Color & Alpha",
-                                      glm::value_ptr(pec.Config.ColorOverLifetime.EndColor),
-                                      ImGuiColorEditFlags_AlphaBar);
-                    ImGui::DragFloatRange2("Angular Velocity", &pec.Config.AngularVelocity.Min,
-                                           &pec.Config.AngularVelocity.Max, 0.1f, -20.0f, 20.0f, "Min: %.2f",
-                                           "Max: %.2f");
-                    ImGui::TreePop();
-                }
-
-                // Texture & Flipbook
-                if (ImGui::TreeNodeEx("Texture & Flipbook")) {
-                    std::string disp = pec.TexturePath.empty()
-                                           ? "(None - Procedural Dot)"
-                                           : std::filesystem::path(pec.TexturePath).filename().string();
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.22f, 0.28f, 0.85f));
-                    ImGui::Button(disp.c_str(), ImVec2(-32.0f, 24.0f));
-                    ImGui::PopStyleColor();
-
-                    if (ImGui::BeginDragDropTarget()) {
-                        if (const ImGuiPayload *payload =
-                                ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                            const char *pathStr = static_cast<const char *>(payload->Data);
-                            std::filesystem::path p(pathStr);
-                            std::string ext = p.extension().string();
-                            std::transform(ext.begin(), ext.end(), ext.begin(),
-                                           [](char c) { return (char)std::tolower(c); });
-                            if (ext == ".png" || ext == ".jpg" || ext == ".tga" || ext == ".bmp") {
-                                pec.TexturePath = p.string();
-                                pec.Texture =
-                                    Window::HasActiveContext() ? Texture2D::Create(p.string()) : nullptr;
+                    if (ImGui::TreeNodeEx("Presets (Quick Setup)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        auto PresetBtn = [&](const char* label, const ParticleEmitterConfig& presetCfg) {
+                            if (ImGui::Button(label, ImVec2(ImGui::GetContentRegionAvail().x * 0.48f, 24.0f))) {
+                                cfg = presetCfg;
+                                if (vfxSys) vfxSys->RebuildInstance(*scene, static_cast<entt::entity>(entity));
                             }
+                        };
+                        PresetBtn("Fire", ParticleEmitterConfig::CreateFire());
+                        ImGui::SameLine();
+                        PresetBtn("Smoke", ParticleEmitterConfig::CreateSmoke());
+                        PresetBtn("Sparks", ParticleEmitterConfig::CreateSparks());
+                        ImGui::SameLine();
+                        PresetBtn("Tire Burnout", ParticleEmitterConfig::CreateTireBurnout());
+                        PresetBtn("Dirt Rooster", ParticleEmitterConfig::CreateDustTrail());
+                        ImGui::SameLine();
+                        PresetBtn("Backfire", ParticleEmitterConfig::CreateExhaustBackfire());
+                        ImGui::TreePop();
+                    }
+
+                    if (ImGui::TreeNodeEx("Lifecycle & Spawning", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        int maxP = static_cast<int>(cfg.MaxParticles);
+                        if (ImGui::DragInt("Max Particles (Pool)", &maxP, 50, 10, 50000)) {
+                            cfg.MaxParticles = static_cast<uint32_t>(std::max(10, maxP));
                         }
-                        ImGui::EndDragDropTarget();
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button("X##ClearPecTex", ImVec2(24.0f, 24.0f))) {
-                        pec.TexturePath.clear();
-                        pec.Texture.reset();
+                        ImGui::DragFloat("Emission Rate (P/sec)", &cfg.EmissionRate, 1.0f, 0.0f, 2000.0f, "%.1f");
+                        ImGui::DragFloatRange2("Lifetime (sec)", &cfg.Lifetime.Min, &cfg.Lifetime.Max, 0.05f, 0.05f, 30.0f, "Min: %.2f", "Max: %.2f");
+                        ImGui::DragFloatRange2("Speed (m/s)", &cfg.InitialSpeed.Min, &cfg.InitialSpeed.Max, 0.1f, 0.0f, 100.0f, "Min: %.1f", "Max: %.1f");
+                        ImGui::DragFloat("Gravity Modifier", &cfg.GravityModifier, 0.05f, -10.0f, 10.0f, "%.2fx");
+                        ImGui::SliderFloat("Drag", &cfg.Drag, 0.0f, 1.0f, "%.2f");
+                        ImGui::TreePop();
                     }
 
-                    int rows = static_cast<int>(pec.Config.TextureRows);
-                    int cols = static_cast<int>(pec.Config.TextureCols);
-                    if (ImGui::DragInt("Flipbook Rows", &rows, 1, 1, 16)) {
-                        pec.Config.TextureRows = static_cast<uint32_t>(std::max(1, rows));
-                        pec.Config.TotalFrames = pec.Config.TextureRows * pec.Config.TextureCols;
+                    if (ImGui::TreeNodeEx("Emitter Shape", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        const char* shapeTypes[] = {"Point", "Sphere", "Box", "Cone", "Directional"};
+                        int currentShape = static_cast<int>(cfg.Shape.Type);
+                        if (ImGui::Combo("Shape Type", &currentShape, shapeTypes, IM_ARRAYSIZE(shapeTypes))) {
+                            cfg.Shape.Type = static_cast<ParticleEmitterShapeType>(currentShape);
+                        }
+                        switch (cfg.Shape.Type) {
+                        case ParticleEmitterShapeType::Sphere:
+                            ImGui::DragFloat("Sphere Radius", &cfg.Shape.Radius, 0.05f, 0.01f, 50.0f, "%.2f m");
+                            ImGui::Checkbox("Surface Shell Only", &cfg.Shape.SurfaceOnly);
+                            break;
+                        case ParticleEmitterShapeType::Box:
+                            ImGui::DragFloat3("Box Half-Extents", glm::value_ptr(cfg.Shape.BoxExtents), 0.05f, 0.01f, 50.0f, "%.2f m");
+                            ImGui::Checkbox("Surface Shell Only", &cfg.Shape.SurfaceOnly);
+                            break;
+                        case ParticleEmitterShapeType::Cone:
+                            ImGui::DragFloat("Cone Angle (Rad)", &cfg.Shape.ConeAngle, 0.02f, 0.01f, 1.57f, "%.2f rad");
+                            ImGui::DragFloat("Cone Base Radius", &cfg.Shape.Radius, 0.05f, 0.0f, 20.0f, "%.2f m");
+                            break;
+                        case ParticleEmitterShapeType::Line:
+                            ImGui::DragFloat("Line Length", &cfg.Shape.LineLength, 0.05f, 0.01f, 50.0f, "%.2f m");
+                            break;
+                        default:
+                            break;
+                        }
+                        ImGui::TreePop();
                     }
-                    if (ImGui::DragInt("Flipbook Columns", &cols, 1, 1, 16)) {
-                        pec.Config.TextureCols = static_cast<uint32_t>(std::max(1, cols));
-                        pec.Config.TotalFrames = pec.Config.TextureRows * pec.Config.TextureCols;
+
+                    if (ImGui::TreeNodeEx("Curves (Size & Color/Alpha)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        ImGui::DragFloatRange2("Start Size Range", &cfg.StartSize.Min, &cfg.StartSize.Max, 0.02f, 0.01f, 20.0f, "Min: %.2f", "Max: %.2f");
+                        ImGui::DragFloatRange2("End Size Range", &cfg.EndSize.Min, &cfg.EndSize.Max, 0.02f, 0.01f, 20.0f, "Min: %.2f", "Max: %.2f");
+                        ImGui::ColorEdit4("Start Color & Alpha", glm::value_ptr(cfg.ColorOverLifetime.StartColor), ImGuiColorEditFlags_AlphaBar);
+                        ImGui::ColorEdit4("End Color & Alpha", glm::value_ptr(cfg.ColorOverLifetime.EndColor), ImGuiColorEditFlags_AlphaBar);
+                        ImGui::DragFloatRange2("Angular Velocity", &cfg.AngularVelocity.Min, &cfg.AngularVelocity.Max, 0.1f, -20.0f, 20.0f, "Min: %.2f", "Max: %.2f");
+                        ImGui::TreePop();
                     }
-                    ImGui::Checkbox("Subframe Smooth Blending", &pec.Config.SubFrameBlending);
-                    ImGui::TreePop();
+
+                    if (ImGui::TreeNodeEx("Texture & Flipbook")) {
+                        std::string disp = emitterDef.Resources.TexturePath.empty()
+                            ? "(None - Procedural Dot)"
+                            : std::filesystem::path(emitterDef.Resources.TexturePath).filename().string();
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.22f, 0.28f, 0.85f));
+                        ImGui::Button(disp.c_str(), ImVec2(-32.0f, 24.0f));
+                        ImGui::PopStyleColor();
+                        if (ImGui::BeginDragDropTarget()) {
+                            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                                const char* pathStr = static_cast<const char*>(payload->Data);
+                                std::filesystem::path p(pathStr);
+                                std::string ext = p.extension().string();
+                                std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return static_cast<char>(std::tolower(c)); });
+                                if (ext == ".png" || ext == ".jpg" || ext == ".tga" || ext == ".bmp") {
+                                    emitterDef.Resources.TexturePath = p.string();
+                                    emitterDef.Resources.UseTexture = true;
+                                }
+                            }
+                            ImGui::EndDragDropTarget();
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::Button("X##ClearVfxTex", ImVec2(24.0f, 24.0f))) {
+                            emitterDef.Resources.TexturePath.clear();
+                            emitterDef.Resources.UseTexture = false;
+                        }
+                        int rows = static_cast<int>(cfg.TextureRows);
+                        int cols = static_cast<int>(cfg.TextureCols);
+                        if (ImGui::DragInt("Flipbook Rows", &rows, 1, 1, 16)) {
+                            cfg.TextureRows = static_cast<uint32_t>(std::max(1, rows));
+                            cfg.TotalFrames = cfg.TextureRows * cfg.TextureCols;
+                        }
+                        if (ImGui::DragInt("Flipbook Columns", &cols, 1, 1, 16)) {
+                            cfg.TextureCols = static_cast<uint32_t>(std::max(1, cols));
+                            cfg.TotalFrames = cfg.TextureRows * cfg.TextureCols;
+                        }
+                        ImGui::Checkbox("Subframe Smooth Blending", &cfg.SubFrameBlending);
+                        ImGui::TreePop();
+                    }
+
+                    if (!ParticleEmitterConfigsEqual(previousConfig, cfg) || previousTexture != emitterDef.Resources.TexturePath) {
+                        if (vfxSys) vfxSys->RebuildInstance(*scene, static_cast<entt::entity>(entity));
+                    }
                 }
-
-                // Dynamics, Collisions & Forces
-                if (ImGui::TreeNodeEx("Dynamics & Forces")) {
-                    ImGui::Checkbox("Curl Noise Turbulence", &pec.Config.CurlNoise.Enabled);
-                    if (pec.Config.CurlNoise.Enabled) {
-                        ImGui::DragFloat("Curl Frequency", &pec.Config.CurlNoise.Frequency, 0.05f, 0.05f,
-                                         10.0f, "%.2f");
-                        ImGui::DragFloat("Curl Strength", &pec.Config.CurlNoise.Strength, 0.1f, 0.0f, 20.0f,
-                                         "%.2f m/s²");
-                    }
-                    ImGui::Checkbox("Ground Collisions", &pec.Config.Collision.Enabled);
-                    if (pec.Config.Collision.Enabled) {
-                        ImGui::SliderFloat("Restitution (Bounce)", &pec.Config.Collision.Restitution, 0.0f,
-                                           1.0f, "%.2f");
-                        ImGui::SliderFloat("Friction", &pec.Config.Collision.Friction, 0.0f, 1.0f, "%.2f");
-                        ImGui::Checkbox("Kill on Collision", &pec.Config.Collision.KillOnCollision);
-                    }
-                    ImGui::DragFloat3("Wind Vector", glm::value_ptr(pec.Config.Wind), 0.1f, -50.0f, 50.0f,
-                                      "%.1f m/s");
-                    ImGui::DragFloat("Thermal Buoyancy", &pec.Config.Buoyancy, 0.1f, -20.0f, 20.0f,
-                                     "%.1f m/s²");
-                    ImGui::TreePop();
-                }
-
-                // Shading & Billboarding
-                if (ImGui::TreeNodeEx("Shading & Billboarding")) {
-                    const char *orientations[] = {"Spherical (Camera-Facing)", "Cylindrical (Axial-Y)",
-                                                  "Velocity-Aligned"};
-                    int currentOrient = static_cast<int>(pec.Config.Orientation);
-                    if (ImGui::Combo("Orientation", &currentOrient, orientations,
-                                     IM_ARRAYSIZE(orientations))) {
-                        pec.Config.Orientation = static_cast<ParticleOrientation>(currentOrient);
-                    }
-
-                    const char *blendModes[] = {"Additive", "Alpha Blend", "Premultiplied Alpha"};
-                    int currentBlend = static_cast<int>(pec.Config.BlendMode);
-                    if (ImGui::Combo("Blend Mode", &currentBlend, blendModes, IM_ARRAYSIZE(blendModes))) {
-                        pec.Config.BlendMode = static_cast<ParticleBlendMode>(currentBlend);
-                    }
-                    ImGui::DragFloat("Softness Distance", &pec.Config.SoftnessDistance, 0.05f, 0.05f, 5.0f,
-                                     "%.2f m");
-                    ImGui::TreePop();
-                }
-
                 ImGui::EndDisabled();
-                if (pec.AssetPath.empty() &&
-                    (!ParticleEmitterConfigsEqual(previousConfig, pec.Config) ||
-                     previousTexture != pec.TexturePath || previousNormal != pec.NormalMapPath)) {
-                    pec.AssetPath.clear();
-                    if (!pec.EmitterStacks.empty()) {
-                        auto &primary = pec.EmitterStacks.front();
-                        primary.Config = pec.Config;
-                        primary.TexturePath = pec.TexturePath;
-                        primary.NormalMapPath = pec.NormalMapPath;
-                        primary.UseTexture = !pec.TexturePath.empty();
-                        primary.UseNormalMap = !pec.NormalMapPath.empty();
-                        if (primary.System)
-                            primary.System->SetConfig(primary.Config);
-                        pec.SyncPrimary();
-                    }
-                }
 
                 // Live Telemetry
-                if (pec.System) {
-                    ImGui::Spacing();
-                    ImGui::Separator();
-                    ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Live Particle Telemetry:");
-                    ImGui::Text("Active Particles: %u / %u", pec.System->GetActiveParticleCount(),
-                                pec.System->GetPool().GetCapacity());
-                    ImGui::Text("Collisions Registered: %u", pec.System->GetCollisionCount());
+                if (const auto* inst = vfxSys ? vfxSys->GetEntityInstance(*scene, static_cast<entt::entity>(entity)) : nullptr) {
+                    if (!inst->Emitters.empty() && inst->Emitters.front().System) {
+                        const auto& sys = *inst->Emitters.front().System;
+                        ImGui::Spacing();
+                        ImGui::Separator();
+                        ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Live Particle Telemetry:");
+                        ImGui::Text("Active Particles: %u / %u", sys.GetActiveParticleCount(), sys.GetPool().GetCapacity());
+                        ImGui::Text("Collisions Registered: %u", sys.GetCollisionCount());
+                    }
                 }
             },
             /*canRemove=*/true);
@@ -2952,12 +2905,12 @@ namespace Axle {
             ImGui::SliderFloat("Heavy Landing Threshold", &cvfx.Config.HeavyLandingThreshold, 4.0f, 20.0f, "%.1f m/s");
 
             // Live Runtime Telemetry
-            if (cvfx.RuntimeVFX) {
+            if (Scene* scene = entity.GetScene()) {
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Live Character VFX Telemetry:");
-                uint32_t footsteps = cvfx.RuntimeVFX->GetFootstepSystem() ? cvfx.RuntimeVFX->GetFootstepSystem()->GetActiveParticleCount() : 0;
-                uint32_t shockwave = cvfx.RuntimeVFX->GetLandingShockwaveSystem() ? cvfx.RuntimeVFX->GetLandingShockwaveSystem()->GetActiveParticleCount() : 0;
+                const uint32_t footsteps = scene->GetVFXSystem().GetActiveParticleCount(cvfx.FootstepHandle);
+                const uint32_t shockwave = scene->GetVFXSystem().GetActiveParticleCount(cvfx.LandingHandle);
 
                 ImGui::Text("Footstep Dust Puffs: %u particles", footsteps);
                 ImGui::Text("Landing Shockwave: %u particles", shockwave);
@@ -3802,12 +3755,15 @@ namespace Axle {
             [&]() { entity.AddComponent<AudioListenerComponent>(true); }
         });
         items.push_back({
-            "Audio/VFX", "ParticleEmitterComponent", "GPU-instanced particle emitter (Smoke, Fire, Sparks, Dust, Flipbooks)",
-            entity.HasComponent<ParticleEmitterComponent>(), true,
+            "Audio/VFX", "VFXComponent", "Versioned visual effect binding (.axleasset v3 Reference or Inline)",
+            entity.HasComponent<VFXComponent>(), true,
             [&]() {
-                auto& pec = entity.AddComponent<ParticleEmitterComponent>(ParticleEmitterConfig::CreateFire());
-                pec.Initialize();
-                pec.Play();
+                auto& vfx = entity.AddComponent<VFXComponent>(ParticleEmitterConfig::CreateFire());
+                vfx.Active = true;
+                if (Scene* scene = entity.GetScene()) {
+                    scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
+                    scene->GetVFXSystem().Play(vfx.RuntimeHandle);
+                }
             }
         });
         items.push_back({

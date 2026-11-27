@@ -1,4 +1,6 @@
 #include <Axle/SceneRenderBridge.hpp>
+#include <Axle/SceneVFXSystem.hpp>
+#include <Axle/Scene.hpp>
 #include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/MeshResourceResolver.hpp>
 #include <Axle/SceneData.hpp>
@@ -308,29 +310,40 @@ namespace Axle {
 
     void SceneRenderBridge::RenderParticles(SceneData& scene, ParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
                                             const std::shared_ptr<Framebuffer>& targetFBO) {
+        auto* rtScene = scene.GetRuntimeScene();
+        if (!rtScene) return;
+        const auto& vfxSystem = rtScene->GetVFXSystem();
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
-        auto view = registry.view<ParticleEmitterComponent, TransformComponent>();
 
-        bool hasParticles = false;
-        for (auto entityID : view) {
-            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
-            auto& pec = view.get<ParticleEmitterComponent>(entityID);
-            if (!pec.Visible) continue;
-            for (const auto& stack : pec.EmitterStacks) {
+        auto hasActiveEmitters = [&](VFXInstanceHandle handle) {
+            const auto* inst = vfxSystem.GetInstance(handle);
+            if (!inst) return false;
+            for (const auto& stack : inst->Emitters) {
                 if (stack.Visible && stack.Enabled && stack.System && stack.System->GetActiveParticleCount() > 0) {
-                    hasParticles = true;
-                    break;
+                    return true;
                 }
             }
-            if (hasParticles) break;
+            return false;
+        };
+
+        bool hasParticles = false;
+        auto view = registry.view<VFXComponent, TransformComponent>();
+        for (auto entityID : view) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
+            const auto& vfx = view.get<VFXComponent>(entityID);
+            if (!vfx.Visible) continue;
+            if (hasActiveEmitters(vfx.RuntimeHandle)) {
+                hasParticles = true;
+                break;
+            }
         }
         if (!hasParticles) {
             auto cvfxView = registry.view<CharacterVFXComponent>();
             for (auto entityID : cvfxView) {
                 if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
-                auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
-                if (cvfx.Enabled && cvfx.RuntimeVFX && cvfx.RuntimeVFX->GetTotalActiveParticles() > 0) {
+                const auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
+                if (cvfx.Enabled && (hasActiveEmitters(cvfx.FootstepHandle) || hasActiveEmitters(cvfx.LandingHandle))) {
                     hasParticles = true;
                     break;
                 }
@@ -341,35 +354,31 @@ namespace Axle {
 
         particleRenderer.Begin(camera, targetFBO, camera.GetNearClip(), camera.GetFarClip());
 
-        // 1. Render standalone ParticleEmitterComponents
-        for (auto entityID : view) {
-            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
-            auto& pec = view.get<ParticleEmitterComponent>(entityID);
-            if (!pec.Visible) continue;
-            for (const auto& stack : pec.EmitterStacks) {
+        auto renderHandleGL = [&](VFXInstanceHandle handle) {
+            const auto* inst = vfxSystem.GetInstance(handle);
+            if (!inst) return;
+            for (const auto& stack : inst->Emitters) {
                 if (stack.Visible && stack.Enabled && stack.System && stack.System->GetActiveParticleCount() > 0) {
-                    auto tex = stack.Texture ? stack.Texture : pec.Texture;
-                    auto norm = stack.NormalMap ? stack.NormalMap : pec.NormalMap;
-                    particleRenderer.Render(*stack.System, tex, norm, stack.Config.SoftnessDistance);
+                    particleRenderer.Render(*stack.System, stack.Texture, stack.NormalMap, stack.Config.SoftnessDistance);
                 }
             }
+        };
+
+        // 1. Render standalone VFXComponents
+        for (auto entityID : view) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
+            const auto& vfx = view.get<VFXComponent>(entityID);
+            if (!vfx.Visible) continue;
+            renderHandleGL(vfx.RuntimeHandle);
         }
 
         // 2. Render Character VFX particle systems
-        auto cvfxView = registry.view<CharacterVFXComponent>();
-        for (auto entityID : cvfxView) {
+        for (auto entityID : registry.view<CharacterVFXComponent>()) {
             if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
-            auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
-            if (!cvfx.Enabled || !cvfx.RuntimeVFX) continue;
-
-            auto footstep = cvfx.RuntimeVFX->GetFootstepSystem();
-            if (footstep && footstep->GetActiveParticleCount() > 0) {
-                particleRenderer.Render(*footstep, nullptr, nullptr, 0.5f);
-            }
-            auto shockwave = cvfx.RuntimeVFX->GetLandingShockwaveSystem();
-            if (shockwave && shockwave->GetActiveParticleCount() > 0) {
-                particleRenderer.Render(*shockwave, nullptr, nullptr, 0.5f);
-            }
+            const auto& cvfx = registry.get<CharacterVFXComponent>(entityID);
+            if (!cvfx.Enabled) continue;
+            renderHandleGL(cvfx.FootstepHandle);
+            renderHandleGL(cvfx.LandingHandle);
         }
 
         particleRenderer.End();
@@ -378,29 +387,40 @@ namespace Axle {
     void SceneRenderBridge::RenderParticles(SceneData& scene, RHIParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
                                             RHI::RHICommandBuffer& cmd, MaterialTextureCache* textures) {
         (void)camera;
+        auto* rtScene = scene.GetRuntimeScene();
+        if (!rtScene) return;
+        const auto& vfxSystem = rtScene->GetVFXSystem();
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
-        auto view = registry.view<ParticleEmitterComponent, TransformComponent>();
 
-        bool hasParticles = false;
-        for (auto entityID : view) {
-            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
-            auto& pec = view.get<ParticleEmitterComponent>(entityID);
-            if (!pec.Visible) continue;
-            for (const auto& stack : pec.EmitterStacks) {
+        auto hasActiveEmitters = [&](VFXInstanceHandle handle) {
+            const auto* inst = vfxSystem.GetInstance(handle);
+            if (!inst) return false;
+            for (const auto& stack : inst->Emitters) {
                 if (stack.Visible && stack.Enabled && stack.System && stack.System->GetActiveParticleCount() > 0) {
-                    hasParticles = true;
-                    break;
+                    return true;
                 }
             }
-            if (hasParticles) break;
+            return false;
+        };
+
+        bool hasParticles = false;
+        auto view = registry.view<VFXComponent, TransformComponent>();
+        for (auto entityID : view) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
+            const auto& vfx = view.get<VFXComponent>(entityID);
+            if (!vfx.Visible) continue;
+            if (hasActiveEmitters(vfx.RuntimeHandle)) {
+                hasParticles = true;
+                break;
+            }
         }
         if (!hasParticles) {
             auto cvfxView = registry.view<CharacterVFXComponent>();
             for (auto entityID : cvfxView) {
                 if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
-                auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
-                if (cvfx.Enabled && cvfx.RuntimeVFX && cvfx.RuntimeVFX->GetTotalActiveParticles() > 0) {
+                const auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
+                if (cvfx.Enabled && (hasActiveEmitters(cvfx.FootstepHandle) || hasActiveEmitters(cvfx.LandingHandle))) {
                     hasParticles = true;
                     break;
                 }
@@ -409,16 +429,28 @@ namespace Axle {
 
         if (!hasParticles) return;
 
-        // 1. Render standalone ParticleEmitterComponents
+        // 1. Render standalone VFXComponents
         for (auto entityID : view) {
             if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
-            auto& pec = view.get<ParticleEmitterComponent>(entityID);
-            if (!pec.Visible) continue;
-            for (const auto& stack : pec.EmitterStacks) {
+            const auto& vfx = view.get<VFXComponent>(entityID);
+            if (!vfx.Visible) continue;
+            const auto* inst = vfxSystem.GetInstance(vfx.RuntimeHandle);
+            if (!inst) continue;
+
+            const auto owner = scene.GetWorldTransform(entityID);
+            glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
+            auto axes = glm::mat3(owner);
+            for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);
+            const glm::quat ownerRot = glm::quat_cast(axes);
+            const glm::vec3 ownerPos = glm::vec3(owner[3]);
+
+            for (const auto& stack : inst->Emitters) {
                 if (stack.Visible && stack.Enabled && stack.System && stack.System->GetActiveParticleCount() > 0) {
-                    auto resources = stack.GetDefinition().Resources;
+                    auto resources = stack.Resources;
                     if (resources.MaterialPath.empty()) resources.MaterialPath = stack.Config.MaterialPath;
-                    const auto settings = ParticleMaterialAdapter::Resolve(stack.Config, resources, [](const auto& path) { return MaterialCache::GetMaterial(FileSystem::ResolveAssetPath(path)); });
+                    const auto settings = ParticleMaterialAdapter::Resolve(stack.Config, resources, [](const auto& path) {
+                        return MaterialCache::GetMaterial(FileSystem::ResolveAssetPath(path));
+                    });
                     auto texture = textures && settings.UseTexture ? textures->Get(settings.TexturePath, true) : nullptr;
                     auto normal = textures && settings.UseNormalMap ? textures->Get(settings.NormalMapPath, false) : nullptr;
                     auto config = stack.Config;
@@ -427,29 +459,26 @@ namespace Axle {
                     config.WrapLighting = settings.WrapLighting;
                     config.ScatteringFactor = settings.ScatteringFactor;
                     config.NormalMapStrength = settings.NormalMapStrength;
-                    auto owner = scene.GetWorldTransform(entityID);
-                    glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
-                    auto axes = glm::mat3(owner);
-                    for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);
-                    const auto transform = stack.GetWorldTransform(glm::vec3(owner[3]), glm::quat_cast(axes), scale);
-                    particleRenderer.Render(cmd, stack.System->GetPool(), config, texture.get(), normal.get(), config.SoftnessDistance, transform.Translation, transform.Rotation, transform.Scale, &settings);
+                    const auto transform = stack.GetWorldTransform(ownerPos, ownerRot, scale);
+                    particleRenderer.Render(cmd, stack.System->GetPool(), config, texture.get(), normal.get(),
+                                            config.SoftnessDistance, transform.Translation, transform.Rotation, transform.Scale, &settings);
                 }
             }
         }
 
         // 2. Render Character VFX particle systems
-        auto cvfxView = registry.view<CharacterVFXComponent>();
-        for (auto entityID : cvfxView) {
-            auto& cvfx = cvfxView.get<CharacterVFXComponent>(entityID);
-            if (!cvfx.Enabled || !cvfx.RuntimeVFX) continue;
-
-            auto footstep = cvfx.RuntimeVFX->GetFootstepSystem();
-            if (footstep && footstep->GetActiveParticleCount() > 0) {
-                particleRenderer.Render(cmd, *footstep, nullptr, nullptr, 0.5f);
-            }
-            auto shockwave = cvfx.RuntimeVFX->GetLandingShockwaveSystem();
-            if (shockwave && shockwave->GetActiveParticleCount() > 0) {
-                particleRenderer.Render(cmd, *shockwave, nullptr, nullptr, 0.5f);
+        for (auto entityID : registry.view<CharacterVFXComponent>()) {
+            if (!IsEntityVisible(registry, entityID, isRuntime)) continue;
+            const auto& cvfx = registry.get<CharacterVFXComponent>(entityID);
+            if (!cvfx.Enabled) continue;
+            for (VFXInstanceHandle h : {cvfx.FootstepHandle, cvfx.LandingHandle}) {
+                const auto* inst = vfxSystem.GetInstance(h);
+                if (!inst) continue;
+                for (const auto& stack : inst->Emitters) {
+                    if (stack.Enabled && stack.System && stack.System->GetActiveParticleCount() > 0) {
+                        particleRenderer.Render(cmd, *stack.System, nullptr, nullptr, 0.5f);
+                    }
+                }
             }
         }
     }

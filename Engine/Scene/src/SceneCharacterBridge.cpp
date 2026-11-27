@@ -1,5 +1,6 @@
 #include <Axle/SceneCharacterBridge.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
@@ -35,19 +36,9 @@ namespace {
             }
         }
 
-        // 2. Character VFX Subsystem Initialization
-        auto characterVFXView = registry.view<CharacterVFXComponent>();
-        for (auto entityID : characterVFXView) {
-            auto& cvfx = characterVFXView.get<CharacterVFXComponent>(entityID);
-            cvfx.InitRuntime();
-        }
-
-        // 3. Particle Emitter AutoPlay Initialization
-        auto particleView = registry.view<ParticleEmitterComponent>();
-        for (auto entityID : particleView) {
-            auto& pec = particleView.get<ParticleEmitterComponent>(entityID);
-            pec.Initialize();
-            pec.BindPhysicsScene(physicsScene);
+        // 2 & 3. Character VFX & Scene VFX Initialization
+        if (auto* rtScene = scene.GetRuntimeScene()) {
+            rtScene->GetVFXSystem().OnRuntimeStart(scene, physicsScene);
         }
 
         // 4. Clear any transient continuity state from prior runs
@@ -240,19 +231,9 @@ namespace {
             ccc.StopRuntime();
         }
 
-        // Stop all Character VFX instances
-        auto cvfxStopView = registry.view<CharacterVFXComponent>();
-        for (auto entityID : cvfxStopView) {
-            auto& cvfx = cvfxStopView.get<CharacterVFXComponent>(entityID);
-            cvfx.StopRuntime();
-        }
-
-        // Reset particle emitters
-        auto pecStopView = registry.view<ParticleEmitterComponent>();
-        for (auto entityID : pecStopView) {
-            auto& pec = pecStopView.get<ParticleEmitterComponent>(entityID);
-            pec.Reset();
-            pec.BindPhysicsScene(nullptr);
+        // Stop and tear down all VFX instances
+        if (auto* rtScene = scene.GetRuntimeScene()) {
+            rtScene->GetVFXSystem().OnRuntimeStop(scene);
         }
 
         // Reset Foot IK continuity and per-tick event buffers / tick tracking
@@ -278,15 +259,8 @@ namespace {
             ccc.StopRuntime();
         }
 
-        if (registry.all_of<CharacterVFXComponent>(entityID)) {
-            auto& cvfx = registry.get<CharacterVFXComponent>(entityID);
-            cvfx.StopRuntime();
-        }
-
-        if (registry.all_of<ParticleEmitterComponent>(entityID)) {
-            auto& pec = registry.get<ParticleEmitterComponent>(entityID);
-            pec.Reset();
-            pec.BindPhysicsScene(nullptr);
+        if (auto* rtScene = scene.GetRuntimeScene()) {
+            rtScene->GetVFXSystem().TeardownEntity(scene, entityID);
         }
 
         if (registry.all_of<FootIKComponent>(entityID)) {

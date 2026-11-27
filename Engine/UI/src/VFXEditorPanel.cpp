@@ -147,7 +147,8 @@ namespace Axle {
         for (const auto& emitter : def.Emitters) {
             if (emitter.Id == selectedId)
                 m_SelectedStackIndex = m_EmitterStacks.size();
-            m_EmitterStacks.emplace_back(emitter);
+            m_EmitterStacks.emplace_back();
+            m_EmitterStacks.back().SetDefinition(emitter);
         }
         m_Config = m_EmitterStacks.empty() ? ParticleEmitterConfig::CreateNeutral()
                                           : m_EmitterStacks[m_SelectedStackIndex].Config;
@@ -209,7 +210,7 @@ namespace Axle {
         m_Diagnostics.clear();
         return m_Document.SaveAs(filePath, m_Diagnostics);
     }
-    ParticleEmitterStack* VFXEditorPanel::GetCurrentEmitterStack() {
+    VFXRuntimeEmitterStack* VFXEditorPanel::GetCurrentEmitterStack() {
         return m_SelectedStackIndex < m_EmitterStacks.size() ? &m_EmitterStacks[m_SelectedStackIndex]
                                                              : nullptr;
     }
@@ -280,7 +281,7 @@ namespace Axle {
     }
 
     bool VFXEditorPanel::ApplyToSelectedEntity() {
-        if (!m_SelectedEntity || !m_SelectedEntity.HasComponent<ParticleEmitterComponent>()) return false;
+        if (!m_SelectedEntity || !m_SelectedEntity.HasComponent<VFXComponent>()) return false;
         FinishEmitterEdit();
         std::vector<std::string> errors;
         if (!ValidateParticleEffectDefinition(m_Document.GetDefinition(), errors)) {
@@ -288,9 +289,11 @@ namespace Axle {
             for (const auto& error : errors) m_Diagnostics.push_back({VFXDiagnosticSeverity::Error, "INVALID_EFFECT", "", error});
             return false;
         }
-        auto& component = m_SelectedEntity.GetComponent<ParticleEmitterComponent>();
-        component.SetEffectDefinition(m_Document.GetDefinition());
-        component.AssetPath.clear();
+        auto& component = m_SelectedEntity.GetComponent<VFXComponent>();
+        component.SetInlineDefinition(m_Document.GetDefinition());
+        if (m_Scene) {
+            m_Scene->GetVFXSystem().RebuildInstance(*m_Scene, static_cast<entt::entity>(m_SelectedEntity), m_PhysicsScene);
+        }
         return true;
     }
 
@@ -305,9 +308,13 @@ namespace Axle {
         }
         auto entity = m_Scene->CreateEntity(m_Document.GetDefinition().Name);
         entity.GetComponent<TransformComponent>().Translation = position;
-        auto& component = entity.AddComponent<ParticleEmitterComponent>();
-        component.SetEffectDefinition(m_Document.GetDefinition());
-        if (!m_Document.IsDirty()) component.AssetPath = m_Document.GetFilePath();
+        auto& component = entity.AddComponent<VFXComponent>();
+        if (!m_Document.IsDirty() && !m_Document.GetFilePath().empty()) {
+            component.SetReference(UUID(m_Document.GetIdentityUUID()), m_Document.GetFilePath());
+        } else {
+            component.SetInlineDefinition(m_Document.GetDefinition());
+        }
+        m_Scene->GetVFXSystem().RebuildInstance(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
         m_SelectedEntity = entity;
         return entity;
     }
@@ -404,7 +411,7 @@ namespace Axle {
     }
 
     void VFXEditorPanel::OpenEntityEffect(Entity entity) {
-        if (!entity || !entity.HasComponent<ParticleEmitterComponent>())
+        if (!entity || !entity.HasComponent<VFXComponent>())
             return;
         if (m_Document.IsDirty()) {
             m_Diagnostics = {{VFXDiagnosticSeverity::Warning, "UNSAVED_EFFECT", "",
@@ -419,13 +426,13 @@ namespace Axle {
     void VFXEditorPanel::SetSelectedEntity(Entity entity) {
         // 1. Guard against re-binding the same entity repeatedly (fixes frame-by-frame selection and preview reset)
         if (m_SelectedEntity == entity && entity) {
-            if (entity.HasComponent<ParticleEmitterComponent>()) {
+            if (entity.HasComponent<VFXComponent>()) {
                 return;
             }
         }
 
-        // 2. If entity is invalid or does not have ParticleEmitterComponent, record binding and preserve working state
-        if (!entity || !entity.HasComponent<ParticleEmitterComponent>()) {
+        // 2. If entity is invalid or does not have VFXComponent, record binding and preserve working state
+        if (!entity || !entity.HasComponent<VFXComponent>()) {
             m_SelectedEntity = entity;
             return;
         }
@@ -433,8 +440,23 @@ namespace Axle {
         m_SelectedEntity = entity;
         if (m_Document.IsDirty() || m_AssetDocumentMode)
             return;
-        auto& pec = m_SelectedEntity.GetComponent<ParticleEmitterComponent>();
-        m_Document.LoadDefinition(pec.GetEffectDefinition());
+        auto& vfx = m_SelectedEntity.GetComponent<VFXComponent>();
+        if (vfx.BindingMode == VFXBindingMode::Reference) {
+            if (auto* scene = m_SelectedEntity.GetScene()) {
+                if (const auto* inst = scene->GetVFXSystem().GetEntityInstance(*scene, static_cast<entt::entity>(m_SelectedEntity))) {
+                    m_Document.LoadDefinition(inst->EffectiveDefinition);
+                    SyncStacksFromDocument();
+                    return;
+                }
+            }
+            std::vector<VFXDiagnostic> diags;
+            if (const auto rec = VFXResourceCache::GetShared().Acquire(vfx.EffectAsset, vfx.AssetPath, &diags)) {
+                m_Document.LoadDefinition(rec->Definition);
+                SyncStacksFromDocument();
+                return;
+            }
+        }
+        m_Document.LoadDefinition(vfx.InlineDefinition);
         SyncStacksFromDocument();
     }
 
@@ -506,7 +528,7 @@ namespace Axle {
             if (stack.Enabled)
                 stack.System->Update(stepTime, t.Translation, t.Rotation, t.Scale);
         }
-        DispatchEffectEvents(m_EmitterStacks);
+        SceneVFXSystem::DispatchEffectEvents(m_EmitterStacks);
     }
 
     void VFXEditorPanel::SeekTo(float targetTime) {
@@ -613,7 +635,7 @@ namespace Axle {
             auto studio=m_PreviewScene->CreateEntity("Preview studio light");
             studio.AddComponent<DirectionalLightComponent>().CastShadows=false;
             m_PreviewEntity = m_PreviewScene->CreateEntity("VFX Preview");
-            m_PreviewEntity.AddComponent<ParticleEmitterComponent>();
+            m_PreviewEntity.AddComponent<VFXComponent>();
             for (int axis = 0; axis < 2; ++axis)
                 for (int line = -10; line <= 10; ++line) {
                     auto entity = m_PreviewScene->CreateEntity("Preview Grid");
@@ -638,18 +660,26 @@ namespace Axle {
             if (!m_ShowGroundGrid && entity.HasComponent<MeshInstance3D>())
                 entity.RemoveComponent<MeshInstance3D>();
         }
-        auto &component = m_PreviewEntity.GetComponent<ParticleEmitterComponent>();
-        component.EmitterStacks.clear();
-        // This private scene renders the panel-owned systems. It is never ticked and never shares user scene
-        // systems.
-        for (const auto &stack : m_EmitterStacks) {
-            ParticleEmitterStack renderStack(stack.GetDefinition());
-            renderStack.Visible = stack.Visible;
-            renderStack.System = stack.System;
-            renderStack.Texture=stack.Texture;renderStack.NormalMap=stack.NormalMap;
-            component.EmitterStacks.push_back(std::move(renderStack));
+        auto& component = m_PreviewEntity.GetComponent<VFXComponent>();
+        component.Active = true;
+        component.AutoPlay = true;
+        component.Visible = true;
+        const auto previewHandle = m_PreviewScene->GetVFXSystem().EnsureInstance(
+            *m_PreviewScene, static_cast<entt::entity>(m_PreviewEntity));
+        if (auto* previewInst = m_PreviewScene->GetVFXSystem().GetInstance(previewHandle)) {
+            previewInst->Emitters.clear();
+            // This private scene renders the panel-owned systems. It is never ticked and never shares user scene
+            // systems.
+            for (const auto& stack : m_EmitterStacks) {
+                VFXRuntimeEmitterStack renderStack;
+                renderStack.SetDefinition(stack.GetDefinition());
+                renderStack.Visible = stack.Visible;
+                renderStack.System = stack.System;
+                renderStack.Texture = stack.Texture;
+                renderStack.NormalMap = stack.NormalMap;
+                previewInst->Emitters.push_back(std::move(renderStack));
+            }
         }
-        component.SyncPrimary();
 
         auto camera = CreatePreviewCamera(width, height);
 
@@ -982,13 +1012,13 @@ namespace Axle {
         if (ImGui::BeginPopupContextItem("Module Actions")) {
             if (ImGui::MenuItem("Reset Module")) {
                 ResetParticleModule(m_Config, module);
-                if (module == ParticleModule::Renderer) if (auto* stack = GetCurrentEmitterStack()) stack->MaterialPath.clear();
+                if (module == ParticleModule::Renderer) if (auto* stack = GetCurrentEmitterStack()) stack->Resources.MaterialPath.clear();
                 SyncCurrentStackConfig();
                 ResetPreview();
             }
             if (ImGui::MenuItem("Copy Module")) {
                 m_ModuleClipboard = m_Config;
-                if (module == ParticleModule::Renderer) if (auto* stack = GetCurrentEmitterStack()) m_ModuleClipboard.MaterialPath = stack->MaterialPath;
+                if (module == ParticleModule::Renderer) if (auto* stack = GetCurrentEmitterStack()) m_ModuleClipboard.MaterialPath = stack->Resources.MaterialPath;
                 m_CopiedModule = module;
                 m_HasModuleClipboard = true;
             }
@@ -1000,7 +1030,7 @@ namespace Axle {
                 std::vector<std::string> errors;
                 if (ValidateSubEmitterGraph(effect, errors)) {
                     m_Config = std::move(candidate);
-                    if (module == ParticleModule::Renderer) if (auto* stack = GetCurrentEmitterStack()) stack->MaterialPath = m_Config.MaterialPath;
+                    if (module == ParticleModule::Renderer) if (auto* stack = GetCurrentEmitterStack()) stack->Resources.MaterialPath = m_Config.MaterialPath;
                     SyncCurrentStackConfig();
                     ResetPreview();
                 } else {
@@ -1286,15 +1316,15 @@ namespace Axle {
             auto* currentStack = GetCurrentEmitterStack();
             if (currentStack) {
                 ImGui::TextUnformatted("Albedo Texture");
-                m_TexturePicker.TextureSlot("ParticleAlbedo", currentStack->TexturePath,
-                                            currentStack->UseTexture, [&](const std::string &path) {
-                                                currentStack->TexturePath = path;
+                m_TexturePicker.TextureSlot("ParticleAlbedo", currentStack->Resources.TexturePath,
+                                            currentStack->Resources.UseTexture, [&](const std::string &path) {
+                                                currentStack->Resources.TexturePath = path;
                                                 currentStack->Texture.reset();
                                             });
                 ImGui::TextUnformatted("Normal Map");
-                m_TexturePicker.TextureSlot("ParticleNormal", currentStack->NormalMapPath,
-                                            currentStack->UseNormalMap, [&](const std::string &path) {
-                                                currentStack->NormalMapPath = path;
+                m_TexturePicker.TextureSlot("ParticleNormal", currentStack->Resources.NormalMapPath,
+                                            currentStack->Resources.UseNormalMap, [&](const std::string &path) {
+                                                currentStack->Resources.NormalMapPath = path;
                                                 currentStack->NormalMap.reset();
                                             });
                 ImGui::Separator();
@@ -1611,8 +1641,8 @@ namespace Axle {
             ImGui::DragFloat("Softness Distance", &m_Config.SoftnessDistance, 0.05f, 0.0f, 5.0f, "%.2f m");
 
             if (auto *stack = GetCurrentEmitterStack()) {
-                if (DrawResourcePicker("Material", stack->MaterialPath, false))
-                    m_Config.MaterialPath = stack->MaterialPath;
+                if (DrawResourcePicker("Material", stack->Resources.MaterialPath, false))
+                    m_Config.MaterialPath = stack->Resources.MaterialPath;
                 const auto settings =
                     ParticleMaterialAdapter::Resolve(m_Config, stack->GetDefinition().Resources);
                 for (const auto &diagnostic : settings.Diagnostics)
@@ -1627,11 +1657,15 @@ namespace Axle {
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (m_SelectedEntity && m_SelectedEntity.HasComponent<ParticleEmitterComponent>()) {
-            auto& pec = m_SelectedEntity.GetComponent<ParticleEmitterComponent>();
-            if (!pec.AssetPath.empty()) {
+        if (m_SelectedEntity && m_SelectedEntity.HasComponent<VFXComponent>()) {
+            auto& vfx = m_SelectedEntity.GetComponent<VFXComponent>();
+            if (vfx.BindingMode == VFXBindingMode::Reference) {
                 if (ImGui::Button("Make Unique (Detach Shared Asset)", ImVec2(-1.0f, 26.0f))) {
-                    pec.AssetPath.clear();
+                    vfx.MakeUnique(m_Document.GetDefinition());
+                    if (m_Scene) {
+                        m_Scene->GetVFXSystem().RebuildInstance(
+                            *m_Scene, static_cast<entt::entity>(m_SelectedEntity), m_PhysicsScene);
+                    }
                 }
             }
             if (ImGui::Button("Apply Working Copy", ImVec2(-1, 28))) ApplyToSelectedEntity();

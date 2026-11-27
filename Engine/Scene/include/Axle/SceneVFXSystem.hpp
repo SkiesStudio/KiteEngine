@@ -1,0 +1,144 @@
+#pragma once
+
+#include <Axle/ParticleEffectDefinition.hpp>
+#include <Axle/ParticleSystem.hpp>
+#include <Axle/SceneData.hpp>
+#include <Axle/Timestep.hpp>
+#include <Axle/VFXResourceCache.hpp>
+#include <Axle/VFXSchemaTypes.hpp>
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Axle {
+
+    class PhysicsScene;
+    class Texture2D;
+    struct VFXComponent;
+    struct CharacterVFXComponent;
+
+    struct VFXRuntimeEmitterStack {
+        EmitterId Id;
+        std::string Name = "Emitter";
+        bool Enabled = true;
+        bool Visible = true;
+        bool TriggerOnly = false;
+        EmitterTransform LocalTransform;
+        ParticleEmitterConfig Config;
+        EmitterResources Resources;
+        std::shared_ptr<ParticleSystem> System;
+        std::shared_ptr<Texture2D> Texture;
+        std::shared_ptr<Texture2D> NormalMap;
+
+        void SetDefinition(const EmitterDefinition& def);
+        EmitterDefinition GetDefinition() const;
+        void Initialize(uint32_t baseSeed = 1);
+        EmitterTransform GetWorldTransform(const glm::vec3& pos = glm::vec3(0.0f),
+                                           const glm::quat& rot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                                           const glm::vec3& scale = glm::vec3(1.0f)) const;
+    };
+
+    struct VFXRuntimeInstance {
+        VFXInstanceHandle Handle;
+        entt::entity OwnerEntity = entt::null;
+        std::shared_ptr<const VFXAssetRecord> SharedRecord;
+        ParticleEffectDefinition EffectiveDefinition;
+        uint32_t Seed = 1;
+        bool Playing = true;
+        bool IsCharacterEffect = false;
+        glm::vec3 LastWorldPosition{ 0.0f };
+        glm::quat LastWorldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec3 LastWorldScale{ 1.0f };
+        std::vector<VFXRuntimeEmitterStack> Emitters;
+    };
+
+    class SceneVFXSystem {
+    public:
+        SceneVFXSystem() = default;
+        ~SceneVFXSystem() = default;
+
+        SceneVFXSystem(const SceneVFXSystem&) = delete;
+        SceneVFXSystem& operator=(const SceneVFXSystem&) = delete;
+
+        void SetResourceCache(VFXResourceCache* cache) { m_ResourceCache = cache ? cache : &VFXResourceCache::GetShared(); }
+        VFXResourceCache& GetResourceCache() const { return *(m_ResourceCache ? m_ResourceCache : &VFXResourceCache::GetShared()); }
+
+        // Scene lifecycle
+        void OnRuntimeStart(SceneData& scene, PhysicsScene* physicsScene);
+        void OnRuntimeStop(SceneData& scene);
+        void Clear();
+        void TeardownEntity(SceneData& scene, entt::entity entity);
+
+        // Fixed-tick simulation (called inside ExecuteAnimationVFXPhase after BoneSocket resolution) & Edit preview
+        void TickFixed(SceneData& scene, Timestep fixedDt, PhysicsScene* physicsScene);
+        void TickEditPreview(SceneData& scene, Timestep dt, PhysicsScene* physicsScene);
+
+        // Instance management (generation-safe)
+        VFXInstanceHandle EnsureInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
+        VFXInstanceHandle RebuildInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
+        void EnsureCharacterInstances(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene = nullptr);
+
+        VFXRuntimeInstance* GetInstance(VFXInstanceHandle handle);
+        const VFXRuntimeInstance* GetInstance(VFXInstanceHandle handle) const;
+        VFXRuntimeInstance* GetEntityInstance(SceneData& scene, entt::entity entity);
+        const VFXRuntimeInstance* GetEntityInstance(const SceneData& scene, entt::entity entity) const;
+
+        // Playback / transport
+        void Play(VFXInstanceHandle handle);
+        void Stop(VFXInstanceHandle handle);
+        void Reset(VFXInstanceHandle handle);
+        void EmitBurst(VFXInstanceHandle handle,
+                       uint32_t count,
+                       const glm::vec3& worldPos = glm::vec3(0.0f),
+                       const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        void UpdateSingleInstance(VFXInstanceHandle handle,
+                                  float dt,
+                                  const glm::vec3& worldPos = glm::vec3(0.0f),
+                                  const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                                  const glm::vec3& worldScale = glm::vec3(1.0f));
+
+        // Queries
+        uint32_t GetActiveParticleCount(VFXInstanceHandle handle) const;
+        uint32_t GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const;
+        uint32_t GetTotalActiveParticleCount() const;
+        const std::vector<VFXRuntimeInstance>& GetInstances() const { return m_Instances; }
+
+        // Hot-reload (retains previous valid generation if reload fails)
+        bool ReloadAsset(SceneData& scene,
+                         UUID assetUUID,
+                         const std::string& assetPath,
+                         std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
+
+        // Helper for intra-effect sub-emitter routing
+        static void DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks, uint32_t maxEventsPerTick = 500);
+
+    private:
+        VFXInstanceHandle AllocateSlot(entt::entity owner,
+                                       const ParticleEffectDefinition& def,
+                                       std::shared_ptr<const VFXAssetRecord> sharedRecord,
+                                       uint32_t seedOverride,
+                                       bool startPlaying,
+                                       bool isCharacterEffect,
+                                       const VFXMaterialOverrides& materialOverrides,
+                                       PhysicsScene* physicsScene);
+        void DestroySlot(VFXInstanceHandle handle);
+        VFXInstanceHandle CreateStandaloneDefinitionInstance(entt::entity owner,
+                                                             UUID assetUUID,
+                                                             const std::string& assetPath,
+                                                             const ParticleEffectDefinition& fallbackDef,
+                                                             PhysicsScene* physicsScene);
+        void BindPhysicsSceneToInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
+        void StepInstance(VFXRuntimeInstance& inst, float dt, PhysicsScene* physicsScene);
+
+        VFXResourceCache* m_ResourceCache = &VFXResourceCache::GetShared();
+        std::vector<VFXRuntimeInstance> m_Instances;
+        std::vector<uint32_t> m_FreeSlots;
+        uint32_t m_NextGeneration = 1;
+    };
+
+} // namespace Axle

@@ -5,9 +5,11 @@
 #include <Axle/RHIParticleRenderer.hpp>
 #include <Axle/ParticleEffectDefinition.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/Scene.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/MaterialCache.hpp>
@@ -350,25 +352,34 @@ namespace Axle {
         auto scene = std::make_shared<Scene>();
         scene->CreateEntity("Authored VFX fixture light").AddComponent<DirectionalLightComponent>().CastShadows=false;
         auto entity = scene->CreateEntity("Particle readback fixture");
-        auto &effect = entity.AddComponent<ParticleEmitterComponent>();
-        effect.EmitterStacks.clear();
+        auto &effect = entity.AddComponent<VFXComponent>();
+        ParticleEffectDefinition fixtureDef;
+        fixtureDef.SchemaVersion = 3;
+        fixtureDef.Name = "ReadbackFixture";
         ParticleEmitterConfig cfg;
         cfg.EmissionRate = 0;
         cfg.LightingEnabled = false;
         cfg.SoftnessDistance = 0;
         cfg.SimulationSpace = ParticleSimulationSpace::World;
         for (int i = 0; i < 2; ++i) {
-            ParticleEmitterStack stack(i ? "Right" : "Left", cfg);
-            stack.TexturePath = i ? green : red;
-            stack.UseTexture = true;
+            EmitterDefinition ed;
+            ed.Id = i ? "right" : "left";
+            ed.Name = i ? "Right" : "Left";
+            ed.Config = cfg;
+            ed.Resources.TexturePath = i ? green : red;
+            ed.Resources.UseTexture = true;
+            fixtureDef.Emitters.push_back(std::move(ed));
+        }
+        effect.SetInlineDefinition(fixtureDef);
+        const auto vfxHandle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
+        auto *vfxInst = scene->GetVFXSystem().GetInstance(vfxHandle);
+        for (int i = 0; i < 2; ++i) {
             ParticleSpawnData particle;
             particle.Position = {i ? 0.8f : -0.8f, 0, 0};
             particle.StartSize = particle.EndSize = 0.9f;
             particle.StartColor = glm::vec4(1);
-            stack.System->GetPool().Spawn(particle);
-            effect.EmitterStacks.push_back(std::move(stack));
+            vfxInst->Emitters[i].System->GetPool().Spawn(particle);
         }
-        effect.SyncPrimary();
         SceneRenderSettings settings;
         settings.EnableShadows = false;
         settings.EnableSkybox = false;
@@ -448,13 +459,13 @@ namespace Axle {
             return false;
         if (!capture("descriptor-isolation", first))
             return false;
-        std::reverse(effect.EmitterStacks.begin(), effect.EmitterStacks.end());
+        std::reverse(vfxInst->Emitters.begin(), vfxInst->Emitters.end());
         if (!check(render() == first,
                    "Reversed disjoint submission preserves descriptors and instance buffers"))
             return false;
-        std::reverse(effect.EmitterStacks.begin(), effect.EmitterStacks.end());
+        std::reverse(vfxInst->Emitters.begin(), vfxInst->Emitters.end());
         {
-            auto& growingPool = effect.EmitterStacks[0].System->GetPool();
+            auto& growingPool = vfxInst->Emitters[0].System->GetPool();
             ParticleSpawnData particle;
             particle.Position = {-0.8f, 0, 0};
             particle.StartSize = particle.EndSize = 0.9f;
@@ -479,31 +490,31 @@ namespace Axle {
             growingPool.Reset();
             growingPool.Spawn(particle);
         }
-        auto &left = effect.EmitterStacks[0];
-        left.UseTexture = false;
+        auto &left = vfxInst->Emitters[0];
+        left.Resources.UseTexture = false;
         auto disabled = render();
         if (!check(sum(disabled, 0, 64, 1) > 1000,
                    "Disabled texture uses untextured fallback without losing assignment"))
             return false;
-        left.UseTexture = true;
-        left.TexturePath = green;
+        left.Resources.UseTexture = true;
+        left.Resources.TexturePath = green;
         auto replaced = render();
         if (!check(sum(replaced, 0, 64, 1) > sum(replaced, 0, 64, 0) * 2 + 1000,
                    "Texture replacement reaches shader"))
             return false;
-        left.TexturePath = "missing-vfx-fixture.png";
+        left.Resources.TexturePath = "missing-vfx-fixture.png";
         auto missing = render();
         if (!check(sum(missing, 0, 64, 1) > 1000, "Missing texture has a visible fallback"))
             return false;
-        left.TexturePath = red;
+        left.Resources.TexturePath = red;
         Material material("Particle cutout");
         material.SetSurfaceType(SurfaceType::Cutout);
         material.SetAlphaCutoff(0.5f);
         auto materialPath = (captures / "cutout.axleasset").string();
         if (!material.Save(materialPath))
             return false;
-        left.MaterialPath = materialPath;
-        left.TexturePath = translucent;
+        left.Resources.MaterialPath = materialPath;
+        left.Resources.TexturePath = translucent;
         auto cutout = render();
         if (!check(sum(cutout, 0, 64, 0) == 0, "Assigned material alpha cutoff actually discards fragments"))
             return false;
@@ -535,7 +546,7 @@ namespace Axle {
                 image.write(reinterpret_cast<char *>(row), 8);
             }
         }
-        left.TexturePath = split;
+        left.Resources.TexturePath = split;
         loadedMaterial->SetUVScale({0.25f, 1});
         loadedMaterial->SetUVOffset({0, 0});
         auto uvLeft = render();
@@ -545,8 +556,8 @@ namespace Axle {
                        sum(uvRight, 0, 64, 2) > sum(uvRight, 0, 64, 0) * 2 + 1000,
                    "Material UV transform changes sampled texels"))
             return false;
-        left.MaterialPath.clear();
-        left.TexturePath = red;
+        left.Resources.MaterialPath.clear();
+        left.Resources.TexturePath = red;
         settings.ClearColor = glm::vec4(0.4f, 0.4f, 0.4f, 1);
         auto alphaOnGray = render();
         left.Config.BlendMode = ParticleBlendMode::Multiply;
@@ -572,13 +583,13 @@ namespace Axle {
         // Normal maps and lighting are changed on already-spawned particles, including paused previews.
         left.Config.LightingEnabled = true;
         auto lit = render();
-        left.NormalMapPath = writeTexture("normal.tga", {0, 128, 128, 255});
-        left.UseNormalMap = true;
+        left.Resources.NormalMapPath = writeTexture("normal.tga", {0, 128, 128, 255});
+        left.Resources.UseNormalMap = true;
         auto normalMapped = render();
         if (!check(normalMapped != lit, "Normal texture and live lighting flags change GPU pixels"))
             return false;
-        left.NormalMapPath.clear();
-        left.UseNormalMap = false;
+        left.Resources.NormalMapPath.clear();
+        left.Resources.UseNormalMap = false;
         left.Config.LightingEnabled = false;
         auto occluder = scene->CreateEntity("Opaque depth fixture");
         occluder.AddComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
@@ -644,19 +655,25 @@ namespace Axle {
         // Each authored reference is loaded, simulated, saved and reopened through production adapters.
         for (const char *name : {"Campfire_v2", "CollisionSparks", "VehicleBackfire"}) {
             auto source = root / "Tests" / "Fixtures" / "Assets" / "VFX" / (std::string(name) + ".axleasset");
-            if (!effect.LoadFromAsset(source.string()))
+            ParticleEffectDefinition loadedDef;
+            if (!VFXAssetCodec::LoadFromFile(source.string(), loadedDef))
                 return false;
+            effect.SetInlineDefinition(loadedDef);
+            const auto h1 = scene->GetVFXSystem().RebuildInstance(*scene, static_cast<entt::entity>(entity));
             for (int tick = 0; tick < 30; ++tick)
-                effect.Update(1.0f / 60.0f);
+                scene->GetVFXSystem().UpdateSingleInstance(h1, 1.0f / 60.0f);
             auto before = render();
             if (!check(sum(before, 0, 128, 0) + sum(before, 0, 128, 1) + sum(before, 0, 128, 2) > 100,
                        "Authored reference renders visible particles"))
                 return false;
             auto saved = (captures / (std::string(name) + ".axleasset")).string();
-            if (!effect.SaveToAsset(saved) || !effect.LoadFromAsset(saved))
+            ParticleEffectDefinition reopenedDef;
+            if (!VFXAssetCodec::SaveToFile(saved, loadedDef) || !VFXAssetCodec::LoadFromFile(saved, reopenedDef))
                 return false;
+            effect.SetInlineDefinition(reopenedDef);
+            const auto h2 = scene->GetVFXSystem().RebuildInstance(*scene, static_cast<entt::entity>(entity));
             for (int tick = 0; tick < 30; ++tick)
-                effect.Update(1.0f / 60.0f);
+                scene->GetVFXSystem().UpdateSingleInstance(h2, 1.0f / 60.0f);
             if (!check(render() == before,
                        "Reference save/reopen reproduces GPU output at the same seeded tick"))
                 return false;
@@ -670,9 +687,10 @@ namespace Axle {
         growing.Emitters[0].Config.InitialSpeed = FloatRange(0, 0);
         growing.Emitters[0].Config.Shape.Radius = 0;
         growing.Emitters[0].Config.StartSize = FloatRange(0.2f, 0.2f);
-        effect.SetEffectDefinition(growing);
+        effect.SetInlineDefinition(growing);
+        const auto growHandle = scene->GetVFXSystem().RebuildInstance(*scene, static_cast<entt::entity>(entity));
         for (int tick = 0; tick < 180; ++tick) {
-            effect.Update(1.0f / 60.0f);
+            scene->GetVFXSystem().UpdateSingleInstance(growHandle, 1.0f / 60.0f);
             auto pixels = render();
             if (pixels.size() != resolution * resolution * 4)
                 return false;

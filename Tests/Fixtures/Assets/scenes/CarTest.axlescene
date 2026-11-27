@@ -141,59 +141,83 @@ Entities:
       Parent: 0
       InheritTransform: true
       InheritScale: true
-    ParticleEmitterComponent:
-      Name: TrackFire
+    VFXComponent:
+      BindingMode: Inline
       Active: true
       AutoPlay: true
       Visible: true
-      SimulationSpace: World
-      EmissionRate: 35.000000
-      BurstCount: 0
-      BurstInterval: 0.000000
-      MaxParticles: 300
-      Lifetime: [ 1.000000 , 2.000000 ]
-      InitialSpeed: [ 2.000000 , 5.000000 ]
-      StartSize: [ 0.200000 , 0.400000 ]
-      EndSize: [ 0.800000 , 1.200000 ]
-      StartRotation: [ 0.000000 , 6.283185 ]
-      AngularVelocity: [ -1.500000 , 1.500000 ]
-      GravityModifier: -0.650000
-      Drag: 0.100000
-      StartColor: [ 1.000000 , 0.650000 , 0.150000 , 1.000000 ]
-      EndColor: [ 0.850000 , 0.120000 , 0.020000 , 0.000000 ]
-      BlendMode: 1
-      Orientation: 0
-      ShapeType: 0
-      ShapeRadius: 1.000000
-      ShapeConeAngle: 0.523599
-      ShapeBoxExtents: [ 1.000000 , 1.000000 , 1.000000 ]
-      ShapeLineLength: 1.000000
-      ShapeDirection: [ 0.000000 , 1.000000 , 0.000000 ]
-      ShapeSurfaceOnly: false
-      TexturePath: 
-      NormalMapPath: 
-      TextureRows: 1
-      TextureCols: 1
-      TotalFrames: 1
-      SubFrameBlending: false
-      LightingEnabled: false
-      WrapLighting: 0.400000
-      ScatteringFactor: 0.250000
-      NormalMapStrength: 1.000000
-      NearFadeEnabled: true
-      NearFadeStart: 0.200000
-      NearFadeEnd: 1.000000
-      FarFadeEnabled: false
-      FarFadeStart: 100.000000
-      FarFadeEnd: 200.000000
-      SoftnessDistance: 0.500000
-      CurlNoiseEnabled: false
-      CurlNoiseStrength: 1.000000
-      CurlNoiseFrequency: 0.500000
-      CollisionEnabled: false
-      CollisionRestitution: 0.500000
-      CollisionFriction: 0.200000
-      CollisionParticleRadius: 0.050000
+      SeedOverride: 0
+      MaxRenderDistance: 0
+      InlineEffectBegin:
+        ParticleEmitter {
+            schemaVersion: 3
+            name: "TrackFire"
+            seed: 1337
+            authoringMode: "ModuleStack"
+            boundsPolicy: "AuthoredConservative"
+            boundsMin: [-2, -2, -2]
+            boundsMax: [2, 2, 2]
+            warmStartSeconds: 0
+            looping: true
+            duration: 5
+            significancePolicy: "Cosmetic"
+
+            QualityScaling {
+                lowMultiplier: 0.35
+                mediumMultiplier: 0.65
+                highMultiplier: 1
+                ultraMultiplier: 1.25
+            }
+
+            Emitter {
+                id: "trackfire"
+                name: "TrackFire"
+                enabled: true
+                triggerOnly: false
+                requestedRoute: "Auto"
+                outputKind: "Billboard"
+                sortLayer: 0
+                sortOrder: 0
+                translation: [0, 0, 0]
+                rotation: [1, 0, 0, 0]
+                scale: [1, 1, 1]
+                useTexture: false
+                useNormalMap: false
+
+                Config {
+                    name: "TrackFire"
+                    maxParticles: 300
+                    emissionRate: 35
+                    duration: 5
+                    looping: true
+                    playOnAwake: true
+                    lifetime: [1, 2]
+                    speed: [2, 5]
+                    gravityModifier: -0.65
+                    drag: 0.1
+                    shape: "Point"
+                    radius: 1
+                    coneAngle: 0.523599
+                    boxExtents: [1, 1, 1]
+                    lineLength: 1
+                    direction: [0, 1, 0]
+                    startSize: [0.2, 0.4]
+                    endSize: [0.8, 1.2]
+                    startRotation: [0, 6.283185]
+                    angularVelocity: [-1.5, 1.5]
+                    startColor: [1, 0.65, 0.15, 1]
+                    endColor: [0.85, 0.12, 0.02, 0]
+                    blendMode: "AlphaBlend"
+                    simulationSpace: "World"
+                    orientation: "CameraFacing"
+                    nearFadeEnabled: true
+                    nearFadeStart: 0.2
+                    nearFadeEnd: 1
+                    softnessDistance: 0.5
+                }
+            }
+        }
+      InlineEffectEnd:
   - Entity: 8959925798803133502
     TagComponent:
       Tag: Car

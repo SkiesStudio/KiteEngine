@@ -544,24 +544,26 @@ bool RunTest_Step35_SceneWithSplineAndTerrain() {
     auto torchEntity = scene->CreateEntity("TrackTorch_VFX");
     auto& torchTc = torchEntity.GetComponent<Axle::TransformComponent>();
     torchTc.Translation = glm::vec3(3.5f, 7.5f, -76.0f);
-    auto& torchPec = torchEntity.AddComponent<Axle::ParticleEmitterComponent>();
-    torchPec.Active = true;
-    torchPec.AutoPlay = true;
-    torchPec.Config.Name = "TrackFire";
-    torchPec.Config.EmissionRate = 80.0f;
-    torchPec.Config.MaxParticles = 800;
-    torchPec.Config.Lifetime = Axle::FloatRange(0.8f, 1.5f);
-    torchPec.Config.InitialSpeed = Axle::FloatRange(1.5f, 3.5f);
-    torchPec.Config.StartSize = Axle::FloatRange(0.25f, 0.45f);
-    torchPec.Config.EndSize = Axle::FloatRange(0.05f, 0.15f);
-    torchPec.Config.ColorOverLifetime = Axle::ColorGradient(
+    auto& torchVfx = torchEntity.AddComponent<Axle::VFXComponent>();
+    torchVfx.Active = true;
+    torchVfx.AutoPlay = true;
+    torchVfx.InlineDefinition.Name = "TrackFire";
+    auto& torchEm = torchVfx.InlineDefinition.Emitters[0];
+    torchEm.Id = "trackfire";
+    torchEm.Name = "TrackFire";
+    torchEm.Config.Name = "TrackFire";
+    torchEm.Config.EmissionRate = 80.0f;
+    torchEm.Config.MaxParticles = 800;
+    torchEm.Config.Lifetime = Axle::FloatRange(0.8f, 1.5f);
+    torchEm.Config.InitialSpeed = Axle::FloatRange(1.5f, 3.5f);
+    torchEm.Config.StartSize = Axle::FloatRange(0.25f, 0.45f);
+    torchEm.Config.EndSize = Axle::FloatRange(0.05f, 0.15f);
+    torchEm.Config.ColorOverLifetime = Axle::ColorGradient(
         glm::vec4(1.0f, 0.65f, 0.15f, 1.0f),
         glm::vec4(0.85f, 0.12f, 0.02f, 0.0f)
     );
-    torchPec.Config.GravityModifier = -0.65f;
-    torchPec.Config.BlendMode = Axle::ParticleBlendMode::Additive;
-    torchPec.EffectName = "TrackFire";
-    torchPec.Initialize();
+    torchEm.Config.GravityModifier = -0.65f;
+    torchEm.Config.BlendMode = Axle::ParticleBlendMode::Additive;
 
     // Serialize using SceneSerializer
     Axle::SceneSerializer serializer(scene.get(), physicsScene.get());

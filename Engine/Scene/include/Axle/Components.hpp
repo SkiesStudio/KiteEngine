@@ -21,7 +21,8 @@
 #include <Axle/CharacterController.hpp>
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/ParticleEmitter.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
+#include <Axle/ParticleEffectDefinition.hpp>
+#include <Axle/VFXSchemaTypes.hpp>
 #include <Axle/ParticleMeshSampler.hpp>
 #include <Axle/CharacterVFX.hpp>
 #include <Axle/UI/UIDocument.hpp>
@@ -2063,420 +2064,123 @@ namespace Axle {
         }
     };
 
-    struct ParticleEmitterStack {
-        EmitterId Id = GenerateUniqueEmitterId();
-        std::string Name = "Base Emitter";
-        bool Enabled = true;
-        bool Visible = true; // Editor-only visibility; never overwrites authored Enabled.
-        bool TriggerOnly = false;
-        EmitterTransform LocalTransform;
-        bool UseTexture = true;
-        bool UseNormalMap = true;
-        ParticleEmitterConfig Config;
-        std::shared_ptr<ParticleSystem> System;
-        std::string TexturePath, NormalMapPath, MaterialPath;
-        std::shared_ptr<Texture2D> Texture, NormalMap;
-
-        ParticleEmitterStack() = default;
-        ParticleEmitterStack(const ParticleEmitterStack& other) { *this = other; }
-        ParticleEmitterStack& operator=(const ParticleEmitterStack& other) {
-            if (this != &other) {
-                SetDefinition(other.GetDefinition());
-                Visible = other.Visible;
-                Texture = other.Texture;
-                NormalMap = other.NormalMap;
-                System = std::make_shared<ParticleSystem>(Config);
-                if (other.System) System->SetSeed(other.System->GetSeed());
-                System->SetEmitting(other.System ? other.System->IsEmitting()
-                                                 : Enabled && !TriggerOnly && Config.PlayOnAwake);
-            }
-            return *this;
-        }
-        ParticleEmitterStack(ParticleEmitterStack&&) noexcept = default;
-        ParticleEmitterStack& operator=(ParticleEmitterStack&&) noexcept = default;
-        ParticleEmitterStack(const std::string& name, const ParticleEmitterConfig& cfg)
-            : Name(name), Config(cfg) { Initialize(); }
-        explicit ParticleEmitterStack(const EmitterDefinition& def) { SetDefinition(def); }
-
-        void SetDefinition(const EmitterDefinition& def) {
-            Id = def.Id;
-            Name = def.Name;
-            Enabled = def.Enabled;
-            TriggerOnly = def.TriggerOnly;
-            LocalTransform = def.LocalTransform;
-            Config = def.Config;
-            TexturePath = def.Resources.TexturePath;
-            NormalMapPath = def.Resources.NormalMapPath;
-            MaterialPath = def.Resources.MaterialPath;
-            UseTexture = def.Resources.UseTexture;
-            UseNormalMap = def.Resources.UseNormalMap;
-        }
-        EmitterDefinition GetDefinition() const {
-            EmitterDefinition def;
-            def.Id = Id;
-            def.Name = Name;
-            def.Enabled = Enabled;
-            def.TriggerOnly = TriggerOnly;
-            def.LocalTransform = LocalTransform;
-            def.Config = Config;
-            def.Config.Collision.WorldRaycast = nullptr;
-            def.Resources = {TexturePath, NormalMapPath, MaterialPath, UseTexture, UseNormalMap};
-            return def;
-        }
-        EmitterTransform GetWorldTransform(const glm::vec3& pos = glm::vec3(0), const glm::quat& rot = glm::quat(1,0,0,0), const glm::vec3& scale = glm::vec3(1)) const {
-            return {pos + rot * (LocalTransform.Translation * scale), rot * LocalTransform.Rotation, scale * LocalTransform.Scale};
-        }
-        void Initialize(uint32_t baseSeed = 1) {
-            if (Config.Shape.Type == ParticleEmitterShapeType::MeshSurface && !Config.Shape.MeshPath.empty() && !Config.Shape.MeshSampler) {
-                Config.Shape.MeshSampler = std::make_shared<ParticleMeshSampler>();
-                Config.Shape.MeshSampler->LoadFromVFS(Config.Shape.MeshPath);
-            }
-            if (!System) System = std::make_shared<ParticleSystem>(Config);
-            else System->SetConfig(Config);
-            System->SetSeed(HashEmitterSeed(baseSeed, Id));
-            System->SetEmitting(Enabled && !TriggerOnly && Config.PlayOnAwake);
-        }
-    };
-
-    inline void DispatchEffectEvents(std::vector<ParticleEmitterStack>& stacks, uint32_t maxEventsPerTick = 500) {
-        uint32_t eventsLeft = maxEventsPerTick, spawnsLeft = 2000;
-        // A single effect owns these systems. Events route by stable ID, legacy names only as a fallback.
-        for (int generation=0; generation<4; ++generation) {
-            std::vector<ParticleEvent> events;
-            for (auto& stack : stacks) if (stack.System) stack.System->DrainEvents(events);
-            if (events.empty()) break;
-            for (const auto& event : events) {
-                if (!eventsLeft || !spawnsLeft) break;
-                --eventsLeft;
-                auto target = std::find_if(stacks.begin(), stacks.end(), [&](const auto& s) { return s.Id == event.TargetEmitterName; });
-                if (target == stacks.end()) target = std::find_if(stacks.begin(), stacks.end(), [&](const auto& s) { return s.Name == event.TargetEmitterName; });
-                if (target == stacks.end() || !target->Enabled || !target->System) continue;
-                const auto count = std::min({event.Count, spawnsLeft, 200u});
-                target->System->SpawnInherited(event.WorldPosition, event.WorldVelocity, event.Color, event.InheritColor, event.InheritVelocity, count);
-                spawnsLeft -= count;
-            }
-        }
-        // Drop excess generations instead of replaying them in a later frame.
-        for (auto& stack : stacks) if (stack.System) stack.System->ClearEventQueue();
-    }
-
-    struct ParticleEmitterComponent {
-        bool HasExplicitDefinition = false; // Preserves a deliberately empty authored stack.
-        ParticleEmitterConfig Config;
-        std::shared_ptr<ParticleSystem> System = nullptr;
+    // Clean data-first authored VFX component. All live simulation state & resource caches live in SceneVFXSystem.
+    struct VFXComponent {
+        VFXBindingMode BindingMode = VFXBindingMode::Inline;
+        UUID EffectAsset = 0;
         std::string AssetPath;
-        std::string EffectName = "ParticleEffect";
-        uint32_t EffectSeed = 1;
-
-        UUID TextureAsset = 0;
-        std::string TexturePath;
-        std::shared_ptr<Texture2D> Texture = nullptr;
-
-        UUID NormalMapAsset = 0;
-        std::string NormalMapPath;
-        std::shared_ptr<Texture2D> NormalMap = nullptr;
+        ParticleEffectDefinition InlineDefinition;
+        VFXParameterOverrides ParameterOverrides;
+        VFXMaterialOverrides MaterialOverrides;
 
         bool Active = true;
         bool AutoPlay = true;
-        bool RuntimePlaying = true; // Transient transport state, not serialized.
         bool Visible = true;
-        ParticleSimulationSpace SimulationSpace = ParticleSimulationSpace::World;
+        uint32_t SeedOverride = 0;
+        float MaxRenderDistance = 0.0f;
 
-        std::vector<ParticleEmitterStack> EmitterStacks;
-        ParticleRaycastFn RaycastCallback = nullptr;
+        // Transient runtime state (never serialized; reset on copy / runtime stop)
+        VFXInstanceHandle RuntimeHandle{};
+        bool RuntimePlaying = false;
+        std::string LastDiagnostic;
+        bool MissingAssetError = false;
 
-        ParticleEmitterComponent() {
-            Initialize();
+        VFXComponent() {
+            InlineDefinition = CreateDefaultParticleEffect("ParticleEffect");
         }
 
-        explicit ParticleEmitterComponent(const ParticleEmitterConfig& config)
-            : Config(config), SimulationSpace(config.SimulationSpace) {
-            Initialize();
+        explicit VFXComponent(const ParticleEmitterConfig& singleConfig) {
+            InlineDefinition.SchemaVersion = 3;
+            InlineDefinition.Name = singleConfig.Name.empty() ? "ParticleEffect" : singleConfig.Name;
+            EmitterDefinition emitter;
+            emitter.Id = "emitter-0";
+            emitter.Name = singleConfig.Name.empty() ? "Base Emitter" : singleConfig.Name;
+            emitter.Config = singleConfig;
+            InlineDefinition.Emitters.push_back(std::move(emitter));
         }
 
-        // Deep copy: instantiates independent runtime systems for each stack and syncs primary alias
-        ParticleEmitterComponent(const ParticleEmitterComponent &other)
-            : HasExplicitDefinition(other.HasExplicitDefinition), Config(other.Config), AssetPath(other.AssetPath), EffectName(other.EffectName),
-              EffectSeed(other.EffectSeed), TextureAsset(other.TextureAsset), TexturePath(other.TexturePath),
-              Texture(other.Texture), NormalMapAsset(other.NormalMapAsset),
-              NormalMapPath(other.NormalMapPath), NormalMap(other.NormalMap), Active(other.Active),
-              AutoPlay(other.AutoPlay), RuntimePlaying(other.RuntimePlaying), Visible(other.Visible),
-              SimulationSpace(other.SimulationSpace), EmitterStacks(other.EmitterStacks) {
-            SyncPrimary();
-        }
-
-        ParticleEmitterComponent& operator=(const ParticleEmitterComponent& other) {
-            if (this != &other) {
-                HasExplicitDefinition = other.HasExplicitDefinition;
-                Config = other.Config;
-                AssetPath = other.AssetPath;
-                EffectName = other.EffectName;
-                EffectSeed = other.EffectSeed;
-                TextureAsset = other.TextureAsset;
-                TexturePath = other.TexturePath;
-                Texture = other.Texture;
-                NormalMapAsset = other.NormalMapAsset;
-                NormalMapPath = other.NormalMapPath;
-                NormalMap = other.NormalMap;
-                Active = other.Active;
-                AutoPlay = other.AutoPlay;
-                RuntimePlaying = other.RuntimePlaying;
-                Visible = other.Visible;
-                SimulationSpace = other.SimulationSpace;
-                EmitterStacks = other.EmitterStacks;
-                SyncPrimary();
-            }
-            return *this;
-        }
-
-        ParticleEmitterComponent(ParticleEmitterComponent&&) noexcept = default;
-        ParticleEmitterComponent& operator=(ParticleEmitterComponent&&) noexcept = default;
-
-        void Initialize() {
-            if (HasExplicitDefinition && EmitterStacks.empty()) {
-                SyncPrimary();
-                return;
-            }
-            Config.SimulationSpace = SimulationSpace;
-            if (EmitterStacks.empty()) {
-                ParticleEmitterStack primary(Config.Name.empty() ? "Base Emitter" : Config.Name, Config);
-                primary.TexturePath = TexturePath;
-                primary.NormalMapPath = NormalMapPath;
-                primary.Visible = Visible;
-                primary.Enabled = Active;
-                EmitterStacks.push_back(std::move(primary));
-            } else {
-                if (!Config.Name.empty()) {
-                    EmitterStacks[0].Name = Config.Name;
-                }
-                EmitterStacks[0].Config = Config;
-                EmitterStacks[0].TexturePath = TexturePath;
-            }
-
-            RuntimePlaying = Active && AutoPlay;
-            for (auto& stack : EmitterStacks) {
-                stack.Initialize(EffectSeed);
-                stack.System->SetEmitting(RuntimePlaying && stack.Enabled && !stack.TriggerOnly &&
-                                          stack.Config.PlayOnAwake);
-            }
-            SyncPrimary();
-        }
-
-        void SyncPrimary() {
-            if (!EmitterStacks.empty()) {
-                Config = EmitterStacks[0].Config;
-                if (!EmitterStacks[0].Name.empty()) {
-                    Config.Name = EmitterStacks[0].Name;
-                }
-                System = EmitterStacks[0].System;
-                TexturePath = EmitterStacks[0].TexturePath;
-                NormalMapPath = EmitterStacks[0].NormalMapPath;
-                SimulationSpace = Config.SimulationSpace;
-            } else {
-                System.reset();
-                Texture.reset();
-                NormalMap.reset();
-                TexturePath.clear();
-                NormalMapPath.clear();
-            }
-        }
-
-        void AddEmitter(const std::string& name, const ParticleEmitterConfig& config = {}) {
-            ParticleEmitterStack stack(name, config);
-            EmitterStacks.push_back(std::move(stack));
-        }
-
-        void RemoveEmitter(size_t index) {
-            if (index > 0 && index < EmitterStacks.size()) {
-                EmitterStacks.erase(EmitterStacks.begin() + index);
-            }
-        }
-
-        size_t GetEmitterCount() const {
-            return EmitterStacks.empty() ? (System ? 1 : 0) : EmitterStacks.size();
-        }
-
-        ParticleEmitterStack* GetEmitter(size_t index) {
-            if (index < EmitterStacks.size()) return &EmitterStacks[index];
-            return nullptr;
-        }
-
-        const ParticleEmitterStack* GetEmitter(size_t index) const {
-            if (index < EmitterStacks.size()) return &EmitterStacks[index];
-            return nullptr;
-        }
-
-        ParticleEmitterStack* GetEmitter(const std::string& name) {
-            for (auto& stack : EmitterStacks) {
-                if (stack.Name == name) return &stack;
-            }
-            return nullptr;
-        }
-
-        void SetSimulationSpace(ParticleSimulationSpace space) {
-            SimulationSpace = space;
-            Config.SimulationSpace = space;
-            if (System) {
-                System->GetConfig().SimulationSpace = space;
-            }
-            for (auto& stack : EmitterStacks) {
-                stack.Config.SimulationSpace = space;
-                if (stack.System) stack.System->GetConfig().SimulationSpace = space;
-            }
-        }
-
-        void BindPhysicsScene(PhysicsScene *scene) {
-            ParticleRaycastFn callback;
-            if (scene)
-                callback = [scene](const glm::vec3 &origin, const glm::vec3 &direction, float distance,
-                                   glm::vec3 &point, glm::vec3 &normal) {
-                    RayCastHit hit;
-                    if (!scene->CastRay(origin, direction, distance, hit))
-                        return false;
-                    point = hit.Position;
-                    normal = hit.Normal;
-                    return true;
-                };
-            SetPhysicsRaycastCallback(std::move(callback));
-        }
-
-        void SetPhysicsRaycastCallback(ParticleRaycastFn fn) {
-            RaycastCallback = fn;
-            for (auto& stack : EmitterStacks) {
-                if (stack.Config.Collision.CollisionMode == ParticleCollisionMode::ScenePhysics || stack.Config.Collision.WorldRaycast != nullptr) {
-                    stack.Config.Collision.WorldRaycast = fn;
-                    if (stack.System) {
-                        stack.System->GetConfig().Collision.WorldRaycast = fn;
-                    }
-                }
-            }
-            if (System) {
-                Config.Collision.WorldRaycast = fn;
-                System->GetConfig().Collision.WorldRaycast = fn;
-            }
-        }
-
-        void Play() {
-            Active = true;
-            RuntimePlaying = true;
-            for (auto& stack : EmitterStacks) {
-                if (stack.Enabled && !stack.TriggerOnly && stack.System) {
-                    stack.System->SetEmitting(true);
-                }
-            }
-            if (System && (!EmitterStacks.empty() ? (EmitterStacks[0].Enabled && !EmitterStacks[0].TriggerOnly) : true)) {
-                System->SetEmitting(true);
-            }
-        }
-
-        void Stop() {
-            Active = false;
-            RuntimePlaying = false;
-            for (auto& stack : EmitterStacks) {
-                if (stack.System) {
-                    stack.System->SetEmitting(false);
-                }
-            }
-            if (System) {
-                System->SetEmitting(false);
-            }
-        }
-
-        ParticleEffectDefinition GetEffectDefinition() const {
-            ParticleEffectDefinition effect;
-            effect.Name = EffectName;
-            effect.Seed = EffectSeed;
-            for (const auto& stack : EmitterStacks) effect.Emitters.push_back(stack.GetDefinition());
-            return effect;
-        }
-
-        void SetEffectDefinition(const ParticleEffectDefinition& effect) {
-            HasExplicitDefinition = true;
-            EffectName = effect.Name;
-            EffectSeed = effect.Seed;
-            EmitterStacks.clear();
-            for (const auto& emitter : effect.Emitters) EmitterStacks.emplace_back(emitter);
-            SyncPrimary();
-            Initialize();
-        }
-
-        bool LoadFromAsset(const std::string& path) {
-            ParticleEffectDefinition effect;
-            if (!ParticleEffectSerializer::DeserializeFromFile(FileSystem::ResolveAssetPath(path).string(), effect)) return false;
-            SetEffectDefinition(effect);
+        void SetReference(UUID uuid, const std::string& path) {
+            BindingMode = VFXBindingMode::Reference;
+            EffectAsset = uuid;
             AssetPath = path;
-            return true;
+            InlineDefinition = ParticleEffectDefinition{};
+            ClearRuntimeState();
         }
 
-        bool SaveToAsset(const std::string& path) const {
-            return ParticleEffectSerializer::SerializeToFile(path, GetEffectDefinition());
+        void SetInlineDefinition(const ParticleEffectDefinition& def) {
+            BindingMode = VFXBindingMode::Inline;
+            EffectAsset = 0;
+            AssetPath.clear();
+            InlineDefinition = def;
+            ClearRuntimeState();
         }
 
-        void Reset() {
-            for (auto& stack : EmitterStacks) {
-                if (stack.System) stack.System->Reset();
-            }
-            if (System) System->Reset();
+        void MakeUnique(const ParticleEffectDefinition& def) {
+            SetInlineDefinition(def);
         }
 
-        void EmitBurst(uint32_t count, const glm::vec3& worldPos = glm::vec3(0.0f), const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) {
-            if (!EmitterStacks.empty() && EmitterStacks[0].System) {
-                EmitterStacks[0].System->EmitBurst(count, worldPos, worldRot);
-            } else if (System) {
-                System->EmitBurst(count, worldPos, worldRot);
-            }
-        }
-
-        void Update(float dt, const glm::vec3& worldPos = glm::vec3(0.0f), const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), const glm::vec3& worldScale = glm::vec3(1)) {
-            if (!Active || !RuntimePlaying)
-                return;
-            if (EmitterStacks.empty()) {
-                if (System) System->Update(dt, worldPos, worldRot);
-            } else {
-                for (auto& stack : EmitterStacks) if (stack.System) {
-                    const auto t = stack.GetWorldTransform(worldPos, worldRot, worldScale);
-                    stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+        void SetParameterOverride(const std::string& paramId, const VFXTypedValue& value) {
+            for (auto& ov : ParameterOverrides) {
+                if (ov.ParamId == paramId) {
+                    ov.Value = value;
+                    return;
                 }
-                for (auto& stack : EmitterStacks) {
-                    if (stack.Enabled && stack.System) {
-                        const auto transform = stack.GetWorldTransform(worldPos, worldRot, worldScale);
-                        stack.System->Update(dt, transform.Translation, transform.Rotation, transform.Scale);
-                    }
-                }
-                DispatchEffectEvents(EmitterStacks);
-                SyncPrimary();
             }
+            ParameterOverrides.push_back({paramId, value});
+        }
+
+        void ClearParameterOverride(const std::string& paramId) {
+            ParameterOverrides.erase(
+                std::remove_if(ParameterOverrides.begin(), ParameterOverrides.end(), [&](const VFXParameterOverride& ov) {
+                    return ov.ParamId == paramId;
+                }),
+                ParameterOverrides.end());
+        }
+
+        void SetMaterialOverride(const std::string& emitterId, const std::string& materialPath, uint64_t materialUUID = 0) {
+            for (auto& ov : MaterialOverrides) {
+                if (ov.EmitterId == emitterId) {
+                    ov.MaterialPath = materialPath;
+                    ov.MaterialAssetUUID = materialUUID;
+                    return;
+                }
+            }
+            MaterialOverrides.push_back({emitterId, materialPath, materialUUID});
+        }
+
+        void ClearMaterialOverride(const std::string& emitterId) {
+            MaterialOverrides.erase(
+                std::remove_if(MaterialOverrides.begin(), MaterialOverrides.end(), [&](const VFXMaterialOverride& ov) {
+                    return ov.EmitterId == emitterId;
+                }),
+                MaterialOverrides.end());
+        }
+
+        void ClearRuntimeState() {
+            RuntimeHandle = {};
+            RuntimePlaying = false;
+            LastDiagnostic.clear();
+            MissingAssetError = false;
         }
     };
-
 
     struct CharacterVFXComponent {
         bool Enabled = true;
         CharacterVFXConfig Config;
-        std::shared_ptr<CharacterVFX> RuntimeVFX = nullptr;
+
+        // Transient runtime state managed by SceneVFXSystem
+        VFXInstanceHandle FootstepHandle{};
+        VFXInstanceHandle LandingHandle{};
+        CharacterVFX Driver;
 
         CharacterVFXComponent() = default;
         explicit CharacterVFXComponent(const CharacterVFXConfig& config)
-            : Config(config) {}
+            : Config(config), Driver(config) {}
 
-        void InitRuntime() {
-            RuntimeVFX = std::make_shared<CharacterVFX>(Config);
-        }
-
-        void StopRuntime() {
-            RuntimeVFX.reset();
-        }
-
-        void Update(Timestep ts,
-                    const glm::vec3& characterPos,
-                    const glm::quat& characterRot,
-                    const glm::vec3& linearVelocity,
-                    bool isGrounded,
-                    float currentSpeed,
-                    const glm::vec3& groundNormal = glm::vec3(0.0f, 1.0f, 0.0f)) {
-            if (Enabled && RuntimeVFX) {
-                RuntimeVFX->Update(ts, characterPos, characterRot, linearVelocity, isGrounded, currentSpeed, groundNormal);
-            }
+        void ClearRuntimeState() {
+            FootstepHandle = {};
+            LandingHandle = {};
+            Driver.Init(Config);
         }
     };
 

@@ -792,10 +792,15 @@ Mesh {
         effectDef.Emitters[0].Resources.TexturePath = "textures/flame.png";
         assert(VFXAssetCodec::SaveToFile(tempFile.string(), effectDef));
 
-        ParticleEmitterComponent comp;
-        assert(comp.LoadFromAsset(tempFile.string()));
-        assert(comp.Config.MaxParticles == 500);
-        assert(comp.TexturePath == "textures/flame.png");
+        Axle::Scene vfxScene;
+        auto e = vfxScene.CreateEntity("Exhaust");
+        auto& comp = e.AddComponent<Axle::VFXComponent>();
+        comp.SetReference(0, tempFile.string());
+        const auto h = vfxScene.GetVFXSystem().EnsureInstance(vfxScene, static_cast<entt::entity>(e));
+        const auto* inst = vfxScene.GetVFXSystem().GetInstance(h);
+        assert(inst != nullptr && inst->Emitters.size() == 1);
+        assert(inst->Emitters[0].Config.MaxParticles == 500);
+        assert(inst->Emitters[0].Resources.TexturePath == "textures/flame.png");
 
         std::filesystem::remove(tempFile);
     }
@@ -830,19 +835,21 @@ Mesh {
     }
     std::cout << "  -> PASS: Content Browser VFX Asset (.axleasset) creation verified." << std::endl;
 
-    // [99.18] ParticleEmitterComponent Inspector Open in VFX Editor Shortcut & Docking Link
+    // [99.18] VFXComponent Inspector Open in VFX Editor Shortcut & Docking Link
     std::cout << "\n[99.18] Testing Open in VFX Editor Inspector Shortcut & Docking Link..." << std::endl;
     {
         auto scene = std::make_shared<Scene>();
         Entity emitterEntity = scene->CreateEntity("TestVFXRocket");
-        auto& pec = emitterEntity.AddComponent<ParticleEmitterComponent>();
-        pec.Config.Name = "RocketTrail";
-        pec.EffectName = "RocketTrail";
-        pec.Config.MaxParticles = 1200;
-        pec.Config.EmissionRate = 95.0f;
-        pec.Config.Shape.Type = ParticleEmitterShapeType::Cone;
-        pec.Config.BlendMode = ParticleBlendMode::Additive;
-        pec.Initialize();
+        auto& vfx = emitterEntity.AddComponent<VFXComponent>();
+        vfx.InlineDefinition = CreateDefaultParticleEffect("RocketTrail");
+        vfx.InlineDefinition.Emitters[0].Name = "RocketTrail";
+        auto& emCfg = vfx.InlineDefinition.Emitters[0].Config;
+        emCfg.Name = "RocketTrail";
+        emCfg.MaxParticles = 1200;
+        emCfg.EmissionRate = 95.0f;
+        emCfg.Shape.Type = ParticleEmitterShapeType::Cone;
+        emCfg.BlendMode = ParticleBlendMode::Additive;
+        scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(emitterEntity));
 
         SceneHierarchyPanel hierarchy(scene.get());
         VFXEditorPanel vfxEditor;

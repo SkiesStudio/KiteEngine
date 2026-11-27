@@ -1,6 +1,8 @@
 #include "VFXTestHarness.hpp"
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 
 namespace {
     bool TestBaselinePlayback() {
@@ -269,15 +271,19 @@ static bool TestAuthoredAutoplayAndManualStart() {
     standalone.Update(0.01f);
     VFX_TEST_CHECK(standalone.GetActiveParticleCount() > 0,
                    "Manual start retains a complete non-looping emission window");
-    Axle::ParticleEmitterComponent component(config);
+    Axle::Scene scene;
+    auto entity = scene.CreateEntity("PlaybackEntity");
+    auto& component = entity.AddComponent<Axle::VFXComponent>(config);
     component.AutoPlay = false;
-    component.Initialize();
-    component.Update(1.0f);
-    VFX_TEST_CHECK(component.System->GetTotalSimulationTime() == 0,
+    const auto handle = scene.GetVFXSystem().EnsureInstance(scene, static_cast<entt::entity>(entity));
+    auto* inst = scene.GetVFXSystem().GetInstance(handle);
+    VFX_TEST_CHECK(inst && !inst->Emitters.empty() && inst->Emitters[0].System, "Runtime instance exists");
+    scene.GetVFXSystem().UpdateSingleInstance(handle, 1.0f);
+    VFX_TEST_CHECK(inst->Emitters[0].System->GetTotalSimulationTime() == 0,
                    "Disabled component autoplay does not consume its non-looping lifetime");
-    component.Play();
-    component.Update(0.01f);
-    VFX_TEST_CHECK(component.System->GetActiveParticleCount() > 0,
+    scene.GetVFXSystem().Play(handle);
+    scene.GetVFXSystem().UpdateSingleInstance(handle, 0.01f);
+    VFX_TEST_CHECK(inst->Emitters[0].System->GetActiveParticleCount() > 0,
                    "Explicit Play starts an effect with authored autoplay disabled");
     return true;
 }

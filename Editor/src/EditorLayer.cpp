@@ -19,6 +19,7 @@
 #include <Axle/MaterialCache.hpp>
 #include <Axle/MaterialGraphSession.hpp>
 #include <Axle/SceneRenderBridge.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetDSL.hpp>
@@ -1667,24 +1668,8 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             m_SimulationDriver.AdvanceFrame(ts.GetSeconds(), *m_Scene, m_PhysicsScene.get());
         }
     } else if (m_Scene) {
-        // Live VFX Viewport Preview in Edit Mode (Phase 31 Step 6)
-        auto particleView = m_Scene->GetRegistry().view<Axle::ParticleEmitterComponent, Axle::TransformComponent>();
-        for (auto entityID : particleView) {
-            auto& pec = particleView.get<Axle::ParticleEmitterComponent>(entityID);
-            if (!pec.System) {
-                pec.Initialize();
-            }
-            if (pec.Active) {
-                glm::mat4 worldMat = m_Scene->GetWorldTransform(entityID);
-                glm::vec3 worldPos = glm::vec3(worldMat[3]);
-                glm::vec3 worldScale(glm::length(glm::vec3(worldMat[0])), glm::length(glm::vec3(worldMat[1])), glm::length(glm::vec3(worldMat[2])));
-                auto axes = glm::mat3(worldMat);
-                for (int a=0; a<3; ++a) axes[a] /= std::max(worldScale[a], 0.0001f);
-                glm::quat worldRot = glm::quat_cast(axes);
-                pec.BindPhysicsScene(m_PhysicsScene.get());
-                pec.Update(ts.GetSeconds(), worldPos, worldRot, worldScale);
-            }
-        }
+        // Live VFX Viewport Preview in Edit Mode (Phase 31 Step 6 / M20 SceneVFXSystem)
+        m_Scene->GetVFXSystem().TickEditPreview(*m_Scene, ts, m_PhysicsScene.get());
     }
 
     m_VFXEditorPanel.SetPhysicsScene(m_PhysicsScene.get());

@@ -29,7 +29,11 @@ namespace Axle {
         bool SaveAs(const std::string& newPath, std::vector<VFXDiagnostic>& diagnostics);
 
         const std::string& GetFilePath() const { return m_FilePath; }
+        uint64_t GetIdentityUUID() const { return m_IdentityUUID; }
+        uint64_t GetSemanticHash() const { return m_Definition.ComputeSemanticHash(); }
         void RelocateCleanDocument(const std::string& path) { if (!m_IsDirty) m_FilePath = path; }
+        void MakeUnique();
+        bool ApplyToAsset(std::vector<VFXDiagnostic>& diagnostics) { return Save(diagnostics); }
         void DiscardChanges();
         bool IsDirty() const { return m_IsDirty; }
         uint64_t GetCurrentRevision() const { return m_CurrentRevision; }
@@ -74,6 +78,7 @@ namespace Axle {
         ParticleEffectDefinition m_Definition;
         ParticleEffectDefinition m_SavedDefinition;
         std::string m_FilePath;
+        uint64_t m_IdentityUUID = 0;
         std::string m_SelectedEmitterId;
 
         bool m_IsDirty = false;

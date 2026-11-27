@@ -4,6 +4,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 
 namespace {
     bool TestBaselineSystemIsolation() {
@@ -25,18 +26,26 @@ namespace {
     bool TestSelectionIdempotenceAndPreservation() {
         auto scene = std::make_shared<Axle::Scene>();
         auto entity = scene->CreateEntity("CampfireEffect");
-        auto& pec = entity.AddComponent<Axle::ParticleEmitterComponent>();
-        pec.Config.Name = "Flame";
-        pec.Config.MaxParticles = 128;
-        pec.Config.EmissionRate = 30.0f;
-        pec.EmitterStacks.clear();
-        pec.EmitterStacks.emplace_back("Flame", pec.Config);
+        auto& vfx = entity.AddComponent<Axle::VFXComponent>();
+        vfx.InlineDefinition.SchemaVersion = 3;
+        vfx.InlineDefinition.Name = "CampfireEffect";
+        vfx.InlineDefinition.Emitters.clear();
 
-        Axle::ParticleEmitterConfig sparksCfg;
-        sparksCfg.Name = "Sparks";
-        sparksCfg.MaxParticles = 64;
-        sparksCfg.EmissionRate = 15.0f;
-        pec.EmitterStacks.emplace_back("Sparks", sparksCfg);
+        Axle::EmitterDefinition flameEd;
+        flameEd.Id = "flame";
+        flameEd.Name = "Flame";
+        flameEd.Config.Name = "Flame";
+        flameEd.Config.MaxParticles = 128;
+        flameEd.Config.EmissionRate = 30.0f;
+        vfx.InlineDefinition.Emitters.push_back(flameEd);
+
+        Axle::EmitterDefinition sparksEd;
+        sparksEd.Id = "sparks";
+        sparksEd.Name = "Sparks";
+        sparksEd.Config.Name = "Sparks";
+        sparksEd.Config.MaxParticles = 64;
+        sparksEd.Config.EmissionRate = 15.0f;
+        vfx.InlineDefinition.Emitters.push_back(sparksEd);
 
         Axle::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
@@ -69,41 +78,58 @@ namespace {
     }
 
     bool TestPreviewRuntimeIsolation() {
-        // 1. ParticleEmitterStack copy independence
+        // 1. VFXRuntimeEmitterStack copy/re-init independence
         Axle::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 100;
         cfg.EmissionRate = 50.0f;
-        Axle::ParticleEmitterStack stack1("TestStack", cfg);
+        Axle::VFXRuntimeEmitterStack stack1;
+        stack1.Id = "test-stack";
+        stack1.Name = "TestStack";
+        stack1.Config = cfg;
         stack1.Initialize();
-        Axle::ParticleEmitterStack stack2 = stack1; // copy constructor
+        Axle::VFXRuntimeEmitterStack stack2 = stack1;
+        stack2.System.reset();
+        stack2.Initialize();
         VFX_TEST_CHECK(stack1.System != nullptr, "Stack1 system must exist");
         VFX_TEST_CHECK(stack2.System != nullptr, "Stack2 system must exist");
-        VFX_TEST_CHECK(stack1.System != stack2.System, "Stack copy must instantiate distinct ParticleSystem");
+        VFX_TEST_CHECK(stack1.System != stack2.System, "Re-initialized stack copy owns distinct ParticleSystem");
 
-        // 2. ParticleEmitterComponent copy independence
-        Axle::ParticleEmitterComponent pec1(cfg);
-        Axle::ParticleEmitterComponent pec2 = pec1; // copy constructor
-        VFX_TEST_CHECK(pec1.System != nullptr, "pec1 system must exist");
-        VFX_TEST_CHECK(pec2.System != nullptr, "pec2 system must exist");
-        VFX_TEST_CHECK(pec1.System != pec2.System, "Component copy must instantiate distinct primary ParticleSystem");
-        VFX_TEST_CHECK(pec1.EmitterStacks[0].System != pec2.EmitterStacks[0].System, "Component copy must instantiate distinct stack ParticleSystem");
+        // 2. Scene::Copy runtime isolation
+        auto sceneA = std::make_shared<Axle::Scene>();
+        auto entA = sceneA->CreateEntity("VFXEntityA");
+        entA.AddComponent<Axle::VFXComponent>(cfg);
+        const auto handleA = sceneA->GetVFXSystem().EnsureInstance(*sceneA, static_cast<entt::entity>(entA));
+
+        auto sceneB = Axle::Scene::Copy(sceneA);
+        auto viewB = sceneB->GetRegistry().view<Axle::VFXComponent>();
+        VFX_TEST_CHECK(!viewB.empty(), "Copied scene preserves VFXComponent");
+        const auto& compB = viewB.get<Axle::VFXComponent>(*viewB.begin());
+        VFX_TEST_CHECK(!compB.RuntimeHandle.IsValid(), "Copied VFXComponent clears transient runtime handle");
+        const auto handleB = sceneB->GetVFXSystem().EnsureInstance(*sceneB, *viewB.begin());
+        const auto* instA = sceneA->GetVFXSystem().GetInstance(handleA);
+        const auto* instB = sceneB->GetVFXSystem().GetInstance(handleB);
+        VFX_TEST_CHECK(instA && instB && instA->Emitters[0].System != instB->Emitters[0].System,
+                       "Copied scene owns distinct ParticleSystem pool");
 
         // 3. VFXEditorPanel preview system independence from scene entity
         auto scene = std::make_shared<Axle::Scene>();
         auto entity = scene->CreateEntity("VFXEntity");
-        auto& entityPec = entity.AddComponent<Axle::ParticleEmitterComponent>(cfg);
+        entity.AddComponent<Axle::VFXComponent>(cfg);
+        const auto sceneHandle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
+        const auto* sceneInst = scene->GetVFXSystem().GetInstance(sceneHandle);
         Axle::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
         panel.SetSelectedEntity(entity);
 
         VFX_TEST_CHECK(panel.GetPreviewSystem() != nullptr, "Preview system must exist");
-        VFX_TEST_CHECK(panel.GetPreviewSystem() != entityPec.System.get(), "Preview system must be independent from scene entity system");
+        VFX_TEST_CHECK(sceneInst != nullptr && panel.GetPreviewSystem() != sceneInst->Emitters[0].System.get(),
+                       "Preview system must be independent from scene entity system");
 
         // 4. Updating preview does not advance or mutate scene entity system
         panel.GetPreviewSystem()->SetEmitting(true);
         panel.GetPreviewSystem()->Update(0.1f);
         VFX_TEST_CHECK(panel.GetPreviewSystem()->GetActiveParticleCount() > 0, "Preview system should have particles");
-        VFX_TEST_CHECK(entityPec.System->GetActiveParticleCount() == 0, "Scene entity system must remain at 0 particles");
+        VFX_TEST_CHECK(sceneInst->Emitters[0].System->GetActiveParticleCount() == 0, "Scene entity system must remain at 0 particles");
 
         return true;
     }
@@ -111,18 +137,25 @@ namespace {
     bool TestStackEditPreservationOnApply() {
         auto scene = std::make_shared<Axle::Scene>();
         auto entity = scene->CreateEntity("CampfireVFX");
-        auto& pec = entity.AddComponent<Axle::ParticleEmitterComponent>();
-        pec.Config.Name = "BaseFlame";
-        pec.Config.EmissionRate = 25.0f;
-        pec.EmitterStacks.clear();
-        pec.EmitterStacks.emplace_back("BaseFlame", pec.Config);
+        auto& vfx = entity.AddComponent<Axle::VFXComponent>();
+        vfx.InlineDefinition.SchemaVersion = 3;
+        vfx.InlineDefinition.Name = "CampfireVFX";
+        vfx.InlineDefinition.Emitters.clear();
 
-        Axle::ParticleEmitterConfig smokeCfg;
-        smokeCfg.Name = "SmokePlume";
-        smokeCfg.EmissionRate = 10.0f;
-        pec.EmitterStacks.emplace_back("SmokePlume", smokeCfg);
-        pec.SyncPrimary();
-        pec.Initialize();
+        Axle::EmitterDefinition baseFlame;
+        baseFlame.Id = "base-flame";
+        baseFlame.Name = "BaseFlame";
+        baseFlame.Config.Name = "BaseFlame";
+        baseFlame.Config.EmissionRate = 25.0f;
+        vfx.InlineDefinition.Emitters.push_back(baseFlame);
+
+        Axle::EmitterDefinition smokePlume;
+        smokePlume.Id = "smoke-plume";
+        smokePlume.Name = "SmokePlume";
+        smokePlume.Config.Name = "SmokePlume";
+        smokePlume.Config.EmissionRate = 10.0f;
+        vfx.InlineDefinition.Emitters.push_back(smokePlume);
+        scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
 
         Axle::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
@@ -133,73 +166,62 @@ namespace {
         VFX_TEST_CHECK(panel.GetSelectedStackIndex() == 1, "Selected stack must be 1");
         VFX_TEST_CHECK(panel.GetConfig().Name == "SmokePlume", "Config should match selected stack");
 
-        // Mutate the secondary stack's emission rate
+        // Mutate the secondary stack's emission rate and apply cleanly through panel API
         panel.GetConfig().EmissionRate = 88.0f;
-
-        // Apply back to entity (simulating the apply button logic)
-        auto* stack1 = panel.GetCurrentEmitterStack();
-        VFX_TEST_CHECK(stack1 != nullptr, "Selected stack pointer must exist");
-        panel.SelectEmitterStack(1); // triggers SyncCurrentStackConfig()
-
-        // Manually trigger the updated Apply logic on pec
-        pec.EmitterStacks.clear();
-        for (size_t i = 0; i < panel.GetEmitterStackCount(); ++i) {
-            auto* s = panel.GetEmitterStackCount() > i ? panel.GetCurrentEmitterStack() : nullptr; // or get stack
-        }
-        // Let's copy from panel stacks
-        for (size_t i = 0; i < 2; ++i) {
-            panel.SelectEmitterStack(i);
-            Axle::ParticleEmitterStack sceneStack(panel.GetConfig().Name, panel.GetConfig());
-            pec.EmitterStacks.push_back(std::move(sceneStack));
-        }
-        pec.SyncPrimary();
+        VFX_TEST_CHECK(panel.ApplyToSelectedEntity(), "ApplyToSelectedEntity must succeed");
 
         // Verify: Primary stack (index 0) was preserved and NOT overwritten by index 1
-        VFX_TEST_CHECK(pec.EmitterStacks[0].Config.Name == "BaseFlame", "Primary stack name must remain BaseFlame");
-        VFX_TEST_APPROX_EQUAL(pec.EmitterStacks[0].Config.EmissionRate, 25.0f, 0.001f, "Primary stack rate must remain 25.0");
-        VFX_TEST_APPROX_EQUAL(pec.Config.EmissionRate, 25.0f, 0.001f, "Primary pec.Config must remain 25.0, not secondary rate");
+        VFX_TEST_CHECK(vfx.InlineDefinition.Emitters.size() == 2, "Both emitters preserved on apply");
+        VFX_TEST_CHECK(vfx.InlineDefinition.Emitters[0].Config.Name == "BaseFlame", "Primary stack name must remain BaseFlame");
+        VFX_TEST_APPROX_EQUAL(vfx.InlineDefinition.Emitters[0].Config.EmissionRate, 25.0f, 0.001f, "Primary stack rate must remain 25.0");
 
         // Verify: Secondary stack received the modified rate
-        VFX_TEST_CHECK(pec.EmitterStacks[1].Config.Name == "SmokePlume", "Secondary stack name must be SmokePlume");
-        VFX_TEST_APPROX_EQUAL(pec.EmitterStacks[1].Config.EmissionRate, 88.0f, 0.001f, "Secondary stack rate must be 88.0");
+        VFX_TEST_CHECK(vfx.InlineDefinition.Emitters[1].Config.Name == "SmokePlume", "Secondary stack name must be SmokePlume");
+        VFX_TEST_APPROX_EQUAL(vfx.InlineDefinition.Emitters[1].Config.EmissionRate, 88.0f, 0.001f, "Secondary stack rate must be 88.0");
 
         return true;
     }
 
     bool TestPlayPreservesAuthoredDisabledState() {
-        Axle::ParticleEmitterComponent pec;
-        pec.EmitterStacks.clear();
+        auto scene = std::make_shared<Axle::Scene>();
+        auto ent = scene->CreateEntity("DisabledChildTest");
+        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        vfx.InlineDefinition.SchemaVersion = 3;
+        vfx.InlineDefinition.Name = "DisabledChildTest";
+        vfx.InlineDefinition.Emitters.clear();
 
-        Axle::ParticleEmitterConfig flameCfg;
-        flameCfg.Name = "Flame";
-        Axle::ParticleEmitterStack flame("Flame", flameCfg);
+        Axle::EmitterDefinition flame;
+        flame.Id = "flame";
+        flame.Name = "Flame";
         flame.Enabled = true;
-        flame.Initialize();
-        pec.EmitterStacks.push_back(std::move(flame));
+        flame.Config.Name = "Flame";
+        vfx.InlineDefinition.Emitters.push_back(flame);
 
-        Axle::ParticleEmitterConfig embersCfg;
-        embersCfg.Name = "Embers";
-        Axle::ParticleEmitterStack embers("Embers", embersCfg);
+        Axle::EmitterDefinition embers;
+        embers.Id = "embers";
+        embers.Name = "Embers";
         embers.Enabled = false; // Authored as disabled!
-        embers.Initialize();
-        pec.EmitterStacks.push_back(std::move(embers));
+        embers.Config.Name = "Embers";
+        vfx.InlineDefinition.Emitters.push_back(embers);
 
-        pec.SyncPrimary();
+        const auto handle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent));
+        auto* inst = scene->GetVFXSystem().GetInstance(handle);
+        VFX_TEST_CHECK(inst != nullptr && inst->Emitters.size() == 2, "Runtime instance has 2 emitters");
 
         // 1. Calling Play() must NOT set embers.Enabled = true!
-        pec.Play();
-        VFX_TEST_CHECK(pec.Active == true, "Component should be active");
-        VFX_TEST_CHECK(pec.EmitterStacks[0].Enabled == true, "Flame stack must remain enabled");
-        VFX_TEST_CHECK(pec.EmitterStacks[1].Enabled == false, "Embers stack must RETAIN authored disabled state after Play()");
+        scene->GetVFXSystem().Play(handle);
+        VFX_TEST_CHECK(inst->Playing == true, "Instance should be playing");
+        VFX_TEST_CHECK(inst->Emitters[0].Enabled == true, "Flame stack must remain enabled");
+        VFX_TEST_CHECK(inst->Emitters[1].Enabled == false, "Embers stack must RETAIN authored disabled state after Play()");
 
-        VFX_TEST_CHECK(pec.EmitterStacks[0].System->IsEmitting() == true, "Enabled stack system must emit");
-        VFX_TEST_CHECK(pec.EmitterStacks[1].System->IsEmitting() == false, "Disabled stack system must NOT emit");
+        VFX_TEST_CHECK(inst->Emitters[0].System->IsEmitting() == true, "Enabled stack system must emit");
+        VFX_TEST_CHECK(inst->Emitters[1].System->IsEmitting() == false, "Disabled stack system must NOT emit");
 
         // 2. Calling Stop() must NOT reset authored flame.Enabled to false
-        pec.Stop();
-        VFX_TEST_CHECK(pec.Active == false, "Component should be inactive");
-        VFX_TEST_CHECK(pec.EmitterStacks[0].Enabled == true, "Flame stack must retain enabled authored state after Stop()");
-        VFX_TEST_CHECK(pec.EmitterStacks[1].Enabled == false, "Embers stack must retain disabled authored state after Stop()");
+        scene->GetVFXSystem().Stop(handle);
+        VFX_TEST_CHECK(inst->Playing == false, "Instance should stop playing");
+        VFX_TEST_CHECK(inst->Emitters[0].Enabled == true, "Flame stack must retain enabled authored state after Stop()");
+        VFX_TEST_CHECK(inst->Emitters[1].Enabled == false, "Embers stack must retain disabled authored state after Stop()");
 
         return true;
     }
@@ -238,7 +260,7 @@ static bool TestPanelDocumentIntegration() {
                    "Panel open/save round trip preserves identity");
     auto scene = std::make_shared<Axle::Scene>();
     auto sceneEntity = scene->CreateEntity("Other effect");
-    sceneEntity.AddComponent<Axle::ParticleEmitterComponent>();
+    sceneEntity.AddComponent<Axle::VFXComponent>();
     panel.SetSceneContext(scene.get());
     panel.SetSelectedEntity(sceneEntity);
     VFX_TEST_CHECK(panel.GetDocument().GetDefinition() == before,

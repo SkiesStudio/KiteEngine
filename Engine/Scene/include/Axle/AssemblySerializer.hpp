@@ -55,6 +55,10 @@ namespace Axle {
         BoneSocketComponent BoneSocket;
         bool HasFootIK = false;
         FootIKComponent FootIK;
+        bool HasVFX = false;
+        VFXComponent VFX;
+        bool HasCharacterVFX = false;
+        CharacterVFXComponent CharacterVFX;
         std::vector<UnknownComponentSection> PassiveSections;
         std::vector<AssemblyNode> Children;
     };

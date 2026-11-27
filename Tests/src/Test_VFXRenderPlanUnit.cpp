@@ -3,6 +3,7 @@
 #include <Axle/RHIParticleRenderer.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/ParticleMaterialAdapter.hpp>
 
 namespace {
@@ -115,23 +116,24 @@ namespace {
     }
 
     bool TestEmitterTexturePathAndBindingContract() {
-        Axle::ParticleEmitterStack stack("TexturedFire", {});
-        stack.TexturePath = "textures/fire_alpha.png";
-        stack.NormalMapPath = "textures/fire_normal.png";
+        Axle::VFXRuntimeEmitterStack stack;
+        stack.Name = "TexturedFire";
+        stack.Resources.TexturePath = "textures/fire_alpha.png";
+        stack.Resources.NormalMapPath = "textures/fire_normal.png";
 
-        VFX_TEST_CHECK(stack.TexturePath == "textures/fire_alpha.png", "Texture path preserved on stack");
-        VFX_TEST_CHECK(stack.NormalMapPath == "textures/fire_normal.png", "Normal map path preserved on stack");
+        VFX_TEST_CHECK(stack.Resources.TexturePath == "textures/fire_alpha.png", "Texture path preserved on stack");
+        VFX_TEST_CHECK(stack.Resources.NormalMapPath == "textures/fire_normal.png", "Normal map path preserved on stack");
 
         // Copy constructor preserves authored texture paths
-        Axle::ParticleEmitterStack copyStack = stack;
-        VFX_TEST_CHECK(copyStack.TexturePath == stack.TexturePath, "Texture path preserved on copy");
-        VFX_TEST_CHECK(copyStack.NormalMapPath == stack.NormalMapPath, "Normal map path preserved on copy");
+        Axle::VFXRuntimeEmitterStack copyStack = stack;
+        VFX_TEST_CHECK(copyStack.Resources.TexturePath == stack.Resources.TexturePath, "Texture path preserved on copy");
+        VFX_TEST_CHECK(copyStack.Resources.NormalMapPath == stack.Resources.NormalMapPath, "Normal map path preserved on copy");
 
         // Clear removes paths
-        stack.TexturePath.clear();
-        stack.NormalMapPath.clear();
-        VFX_TEST_CHECK(stack.TexturePath.empty(), "Texture path cleared");
-        VFX_TEST_CHECK(stack.NormalMapPath.empty(), "Normal map path cleared");
+        stack.Resources.TexturePath.clear();
+        stack.Resources.NormalMapPath.clear();
+        VFX_TEST_CHECK(stack.Resources.TexturePath.empty(), "Texture path cleared");
+        VFX_TEST_CHECK(stack.Resources.NormalMapPath.empty(), "Normal map path cleared");
         return true;
     }
 
