@@ -273,7 +273,7 @@ namespace {
         };
         frame();
         frame();
-        auto* editor = ImGui::FindWindowByName("VFX Editor");
+        auto* editor = ImGui::FindWindowByName("VFX Studio");
         ImGuiWindow* preview = nullptr;
         for (auto* window : context->Windows)
             if (std::strstr(window->Name, "VFX_Viewport_Child")) preview = window;

@@ -5,6 +5,7 @@
 #include <Axle/Components.hpp>
 #include <Axle/Input.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
 #include <chrono>
 #include <system_error>
 #include <algorithm>
@@ -80,14 +81,14 @@ namespace Axle {
         }
         m_StrictProjectMode = false;
         m_SourceDllPath = ResolveSourceDllPath(sourceDllPath);
-        AXLE_INFO("ScriptHotReloadManager: Resolved source DLL: '{0}'", m_SourceDllPath.string());
+        AXLE_INFO("ScriptHotReloadManager: Resolved source DLL: '{0}'", PathToUtf8(m_SourceDllPath));
 
         // Pre-clean old temporary runtime shadow copies from prior crashed/aborted sessions
         if (m_SourceDllPath.has_parent_path() && std::filesystem::exists(m_SourceDllPath.parent_path())) {
             std::error_code ec;
             for (const auto& entry : std::filesystem::directory_iterator(m_SourceDllPath.parent_path(), ec)) {
                 if (entry.is_regular_file()) {
-                    std::string filename = entry.path().filename().string();
+                    std::string filename = PathToUtf8(entry.path().filename());
                     if (filename.rfind("AxleScripts_Runtime_", 0) == 0) {
                         std::filesystem::remove(entry.path(), ec);
                     }
@@ -96,7 +97,7 @@ namespace Axle {
         }
 
         if (!std::filesystem::exists(m_SourceDllPath)) {
-            AXLE_WARN("ScriptHotReloadManager: Source DLL '{0}' does not exist on disk yet. Ready for first build.", m_SourceDllPath.string());
+            AXLE_WARN("ScriptHotReloadManager: Source DLL '{0}' does not exist on disk yet. Ready for first build.", PathToUtf8(m_SourceDllPath));
             return false;
         }
 
@@ -121,7 +122,7 @@ namespace Axle {
             std::error_code ec;
             for (const auto& entry : std::filesystem::directory_iterator(m_SourceDllPath.parent_path(), ec)) {
                 if (entry.is_regular_file()) {
-                    std::string filename = entry.path().filename().string();
+                    std::string filename = PathToUtf8(entry.path().filename());
                     if (filename.rfind("AxleScripts_Runtime_", 0) == 0) {
                         std::filesystem::remove(entry.path(), ec);
                     }
@@ -131,7 +132,7 @@ namespace Axle {
 
         if (m_SourceDllPath.empty() || !std::filesystem::exists(m_SourceDllPath)) {
             AXLE_INFO("ScriptHotReloadManager: Switched project to clean uncompiled state (target: '{0}')",
-                m_SourceDllPath.empty() ? "<none>" : m_SourceDllPath.string());
+                m_SourceDllPath.empty() ? "<none>" : PathToUtf8(m_SourceDllPath));
             return true;
         }
 
@@ -170,7 +171,7 @@ namespace Axle {
 
         if (m_SourceDllPath.empty() || !std::filesystem::exists(m_SourceDllPath)) {
             result.Success = false;
-            result.Message = "Source DLL not found: " + m_SourceDllPath.string();
+            result.Message = "Source DLL not found: " + PathToUtf8(m_SourceDllPath);
             AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
@@ -200,7 +201,7 @@ namespace Axle {
 
 #ifdef _WIN32
         // Load candidate module into process memory
-        HMODULE hCandidate = LoadLibraryA(candidatePath.string().c_str());
+        HMODULE hCandidate = LoadLibraryW(candidatePath.c_str());
         if (!hCandidate) {
             DWORD err = GetLastError();
             std::filesystem::remove(candidatePath, ec);
@@ -304,7 +305,7 @@ namespace Axle {
             FreeLibrary((HMODULE)m_ModuleHandle);
             m_OldRuntimeDlls.push_back(m_CurrentRuntimeDllPath);
             m_ModuleHandle = nullptr;
-            AXLE_INFO("ScriptHotReloadManager: Unloaded previous runtime DLL '{0}'", m_CurrentRuntimeDllPath.filename().string());
+            AXLE_INFO("ScriptHotReloadManager: Unloaded previous runtime DLL '{0}'", PathToUtf8(m_CurrentRuntimeDllPath.filename()));
         }
 
         // Phase 4: Commit candidate module and update generation
@@ -346,7 +347,7 @@ namespace Axle {
         result.Message = "Hot reload completed successfully in " + std::to_string(result.DurationSeconds) + "s";
 
         AXLE_INFO("ScriptHotReloadManager: [OK] Reloaded {0} script(s) from '{1}' in {2:.3f}s (generation {3})",
-            result.ScriptCount, m_CurrentRuntimeDllPath.filename().string(), result.DurationSeconds, m_ModuleGeneration.load());
+            result.ScriptCount, PathToUtf8(m_CurrentRuntimeDllPath.filename()), result.DurationSeconds, m_ModuleGeneration.load());
 
         return result;
     }

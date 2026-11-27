@@ -5,6 +5,8 @@
 #include <Axle/AnimationComponents.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/AssetDSL.hpp>
+#include <Axle/VFXAssetCodec.hpp>
+#include <Axle/ParticleEffectDefinition.hpp>
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationDefinition.hpp>
 #include <Axle/FileSystem.hpp>
@@ -124,15 +126,18 @@ namespace Axle {
         bool isAnimationAsset = (dslKind == AssetKind::Skeleton || dslKind == AssetKind::SkeletalMesh ||
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
                                  dslKind == AssetKind::AnimationRetargetProfile);
+        bool isVFXAsset = (dslKind == AssetKind::ParticleEmitter);
         bool isMesh = (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
         // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)
         const ImVec4 catCol = isAnimationAsset
             ? EditorTheme::CatAnimation
-            : EditorTheme::GetAssetCategoryColor(isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : (isAssembly ? ".axle" : ext)));
+            : (isVFXAsset ? EditorTheme::CatVFX
+                          : EditorTheme::GetAssetCategoryColor(isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : (isAssembly ? ".axle" : ext))));
         const char* badgeLabel = "ASSET";
         if (isAssembly) badgeLabel = "ASSEMBLY";
+        else if (isVFXAsset) badgeLabel = "VFX EFFECT";
         else if (isMaterialGraph) badgeLabel = "MAT GRAPH";
         else if (isMaterial) badgeLabel = "MATERIAL";
         else if (dslKind == AssetKind::Skeleton) badgeLabel = "SKELETON";
@@ -270,6 +275,66 @@ namespace Axle {
                 }
                 if (changed) {
                     PhysicsMaterial::Save(path, physMat);
+                }
+            }
+            return;
+        }
+
+        if (isVFXAsset) {
+            const std::string pathStr = PathToUtf8(path);
+            if (ImGui::CollapsingHeader("VFX Effect Summary", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ParticleEffectDefinition def;
+                uint64_t identityUUID = 0;
+                std::vector<VFXDiagnostic> diags;
+                if (VFXAssetCodec::LoadFromFile(pathStr, def, &identityUUID, &diags, false)) {
+                    ImGui::Text("Name: %s  (Schema v%u)", def.Name.c_str(), def.SchemaVersion);
+                    ImGui::Text("Identity UUID: %llu", static_cast<unsigned long long>(identityUUID));
+                    ImGui::Text("Mode: %s  |  Duration: %.2fs  |  %s",
+                        def.AuthoringMode == VFXAuthoringMode::VisualGraph ? "VisualGraph" : "ModuleStack",
+                        def.Duration,
+                        def.Looping ? "Looping" : "OneShot");
+                    ImGui::Text("Emitters: %zu  |  Exposed Params: %zu  |  Event Links: %zu",
+                        def.Emitters.size(), def.ExposedParameters.size(), def.EventLinks.size());
+                    const auto deps = VFXAssetCodec::EnumerateVFXDependencies(def);
+                    size_t runtimeDeps = 0, editorDeps = 0;
+                    for (const auto& dep : deps) {
+                        if (dep.Role == VFXDependencyRole::RequiredForRuntime) ++runtimeDeps;
+                        else ++editorDeps;
+                    }
+                    ImGui::Text("Dependencies: %zu Runtime / %zu EditorOnly", runtimeDeps, editorDeps);
+                    auto routeStr = [](VFXExecutionRoute r) -> const char* {
+                        switch (r) {
+                            case VFXExecutionRoute::Auto: return "Auto";
+                            case VFXExecutionRoute::CPU:  return "CPU";
+                            case VFXExecutionRoute::GPU:  return "GPU";
+                        }
+                        return "CPU";
+                    };
+                    auto outStr = [](VFXOutputKind k) -> const char* {
+                        switch (k) {
+                            case VFXOutputKind::Billboard: return "Billboard";
+                            case VFXOutputKind::Ribbon:    return "Ribbon";
+                            case VFXOutputKind::Mesh:      return "Mesh";
+                        }
+                        return "Billboard";
+                    };
+                    for (const auto& em : def.Emitters) {
+                        ImGui::BulletText("%s [%s | %s]", em.Name.c_str(), routeStr(em.RequestedRoute), outStr(em.OutputKind));
+                    }
+                } else {
+                    for (const auto& diag : diags) {
+                        ImGui::TextColored(EditorTheme::StopRed, "%s", diag.Message.c_str());
+                    }
+                    if (diags.empty()) {
+                        ImGui::TextColored(EditorTheme::StopRed, "Failed to load VFX asset.");
+                    }
+                }
+            }
+            if (m_OnOpenVFXAssetCallback) {
+                ImGui::Spacing();
+                if (EditorWidgets::AccentButton(AXLE_ICON_SPARKLES "  Open in VFX Studio", EditorTheme::CatVFX,
+                                                ImVec2(ImGui::GetContentRegionAvail().x, 28.0f))) {
+                    m_OnOpenVFXAssetCallback(path);
                 }
             }
             return;

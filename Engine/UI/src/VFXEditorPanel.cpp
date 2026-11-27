@@ -1,6 +1,9 @@
 #include <Axle/Path.hpp>
-#include <Axle/VFXEditorPanel.hpp>
+#include <Axle/VFXStudioPanel.hpp>
 #include <Axle/CurveEditorWidget.hpp>
+#include <Axle/EditorTheme.hpp>
+#include <Axle/EditorIcons.hpp>
+#include <Axle/EditorWidgets.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/LightingComponents.hpp>
 #include <Axle/VFXComponents.hpp>
@@ -50,7 +53,7 @@ namespace Axle {
         }
     )";
 
-    VFXEditorPanel::VFXEditorPanel() {
+    VFXStudioPanel::VFXStudioPanel() {
         m_Config = ParticleEmitterConfig::CreateNeutral();
         SyncStacksFromDocument();
         m_Transport.NotifyExternalReset(m_IsPlaying ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
@@ -68,7 +71,7 @@ namespace Axle {
         }
     }
 
-    VFXEditorPanel::~VFXEditorPanel() {
+    VFXStudioPanel::~VFXStudioPanel() {
         ShutdownRHI();
         if (Window::HasActiveContext()) {
             if (glad_glDeleteVertexArrays && m_GridVAO) {
@@ -82,7 +85,12 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::ShutdownRHI() {
+    void VFXStudioPanel::Shutdown() {
+        SetSceneContext(nullptr);
+        ShutdownRHI();
+    }
+
+    void VFXStudioPanel::ShutdownRHI() {
         m_PreviewGrid.clear();
         m_PreviewEntity = {};
         m_PreviewScene.reset();
@@ -90,7 +98,7 @@ namespace Axle {
         m_ImGuiLayer = nullptr;
     }
 
-    void VFXEditorPanel::InitRHI(ImGuiLayer* imguiLayer) {
+    void VFXStudioPanel::InitRHI(ImGuiLayer* imguiLayer) {
         m_ImGuiLayer = imguiLayer;
         m_DeferredRelease=imguiLayer?imguiLayer->GetDeferredReleaser():GuiDeferredReleaser{};
         if (!m_ImGuiLayer) return;
@@ -104,7 +112,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::InitGridShader() {
+    void VFXStudioPanel::InitGridShader() {
         if (!glad_glGenVertexArrays || !glad_glGenBuffers || !glad_glBindVertexArray || !glad_glBindBuffer || !glad_glBufferData) return;
 
         m_GridShader = std::make_unique<Shader>(s_GridVertSrc, s_GridFragSrc);
@@ -142,7 +150,7 @@ namespace Axle {
         glBindVertexArray(0);
     }
 
-    void VFXEditorPanel::SyncStacksFromDocument() {
+    void VFXStudioPanel::SyncStacksFromDocument() {
         const auto& def = m_Document.GetDefinition();
         const auto selectedId = m_Document.GetSelectedEmitterId();
         m_EmitterStacks.clear();
@@ -158,7 +166,7 @@ namespace Axle {
         ResetPreview();
     }
 
-    void VFXEditorPanel::SyncDocumentFromStacks() {
+    void VFXStudioPanel::SyncDocumentFromStacks() {
         auto definition = m_Document.GetDefinition();
         definition.Emitters.clear();
         for (const auto &stack : m_EmitterStacks)
@@ -166,7 +174,7 @@ namespace Axle {
         m_Document.ReplaceDefinition(definition);
     }
 
-    void VFXEditorPanel::NewDocument(const std::string& name) {
+    void VFXStudioPanel::NewDocument(const std::string& name) {
         FinishEmitterEdit();
         if (m_Document.IsDirty() && !m_DiscardApproved) {
             m_PendingAction = 1;
@@ -178,7 +186,7 @@ namespace Axle {
         m_AssetDocumentMode = true;
         SyncStacksFromDocument();
     }
-    bool VFXEditorPanel::OpenDocument(const std::string& filePath) {
+    bool VFXStudioPanel::OpenDocument(const std::string& filePath) {
         FinishEmitterEdit();
         if (m_Document.IsDirty() && !m_DiscardApproved) {
             m_PendingAction = 2;
@@ -193,31 +201,96 @@ namespace Axle {
         SyncStacksFromDocument();
         return true;
     }
-    bool VFXEditorPanel::SaveDocument() {
+    std::optional<std::filesystem::path> VFXStudioPanel::GetCurrentPath() const {
+        const auto& pathStr = m_Document.GetFilePath();
+        if (pathStr.empty()) {
+            return std::nullopt;
+        }
+        return PathFromUtf8(pathStr);
+    }
+
+    std::string VFXStudioPanel::GetWorkspaceTitle() const {
+        if (!m_Document.GetFilePath().empty()) {
+            const auto stem = PathFromUtf8(m_Document.GetFilePath()).stem();
+            if (!stem.empty()) {
+                return PathToUtf8(stem);
+            }
+        }
+        const auto& name = m_Document.GetDefinition().Name;
+        return name.empty() ? std::string("Untitled VFX") : name;
+    }
+
+    bool VFXStudioPanel::SaveDocument(std::string* outError) {
         SyncCurrentStackConfig();
         m_Document.CommitTransaction("Edit Emitter Modules");
         m_Diagnostics.clear();
-        return m_Document.Save(m_Diagnostics);
+        const bool ok = m_Document.Save(m_Diagnostics);
+        if (ok) {
+            if (!m_Document.GetFilePath().empty()) {
+                strncpy_s(m_FilePath, m_Document.GetFilePath().c_str(), sizeof(m_FilePath) - 1);
+            }
+            if (m_OnPublishedCallback && !m_Document.GetFilePath().empty()) {
+                m_OnPublishedCallback(PathFromUtf8(m_Document.GetFilePath()));
+            }
+        } else if (outError) {
+            *outError = CollectDiagnosticsSummary();
+        }
+        return ok;
     }
-    void VFXEditorPanel::RelocateCleanDocument(const std::filesystem::path& path) {
+
+    void VFXStudioPanel::RelocateCleanDocument(const std::filesystem::path& path) {
         if (m_Document.IsDirty()) return;
-        const auto text = PathToUtf8(path); m_Document.RelocateCleanDocument(text);
+        const auto text = PathToUtf8(path);
+        m_Document.RelocateCleanDocument(text);
         strncpy_s(m_FilePath, text.c_str(), sizeof(m_FilePath) - 1);
     }
-    void VFXEditorPanel::DiscardDocument() {
-        m_Document.DiscardChanges(); SyncStacksFromDocument();
+
+    void VFXStudioPanel::DiscardDocument() {
+        m_Document.DiscardChanges();
+        SyncStacksFromDocument();
     }
-    bool VFXEditorPanel::SaveDocumentAs(const std::string& filePath) {
+
+    bool VFXStudioPanel::DiscardChanges(std::string* outError) {
+        if (m_Document.GetFilePath().empty()) {
+            DiscardDocument();
+            return true;
+        }
+        m_Diagnostics.clear();
+        const bool ok = m_Document.OpenEffect(m_Document.GetFilePath(), m_Diagnostics);
+        if (ok) {
+            SyncStacksFromDocument();
+            return true;
+        }
+        if (outError) {
+            *outError = CollectDiagnosticsSummary();
+        }
+        return false;
+    }
+
+    bool VFXStudioPanel::SaveDocumentAs(const std::string& filePath, std::string* outError) {
         SyncCurrentStackConfig();
         m_Document.CommitTransaction("Edit Emitter Modules");
         m_Diagnostics.clear();
-        return m_Document.SaveAs(filePath, m_Diagnostics);
+        const bool ok = m_Document.SaveAs(filePath, m_Diagnostics);
+        if (ok) {
+            strncpy_s(m_FilePath, filePath.c_str(), sizeof(m_FilePath) - 1);
+            if (m_OnPublishedCallback && !filePath.empty()) {
+                m_OnPublishedCallback(PathFromUtf8(filePath));
+            }
+        } else if (outError) {
+            *outError = CollectDiagnosticsSummary();
+        }
+        return ok;
     }
-    VFXRuntimeEmitterStack* VFXEditorPanel::GetCurrentEmitterStack() {
+
+    bool VFXStudioPanel::SaveDocumentAs(const std::filesystem::path& filePath, std::string* outError) {
+        return SaveDocumentAs(PathToUtf8(filePath), outError);
+    }
+    VFXRuntimeEmitterStack* VFXStudioPanel::GetCurrentEmitterStack() {
         return m_SelectedStackIndex < m_EmitterStacks.size() ? &m_EmitterStacks[m_SelectedStackIndex]
                                                              : nullptr;
     }
-    void VFXEditorPanel::SelectEmitterStack(size_t index) {
+    void VFXStudioPanel::SelectEmitterStack(size_t index) {
         if (index >= m_EmitterStacks.size())
             return;
         FinishEmitterEdit();
@@ -225,12 +298,12 @@ namespace Axle {
         m_Config = m_EmitterStacks[index].Config;
         m_Document.SelectEmitter(m_EmitterStacks[index].Id);
     }
-    void VFXEditorPanel::AddEmitterStack(const std::string& name, const ParticleEmitterConfig& config) {
+    void VFXStudioPanel::AddEmitterStack(const std::string& name, const ParticleEmitterConfig& config) {
         FinishEmitterEdit();
         m_Document.AddEmitter(name, config);
         SyncStacksFromDocument();
     }
-    void VFXEditorPanel::RemoveEmitterStack(size_t index) {
+    void VFXStudioPanel::RemoveEmitterStack(size_t index) {
         if (index >= m_EmitterStacks.size())
             return;
         FinishEmitterEdit();
@@ -238,12 +311,12 @@ namespace Axle {
         if (m_Document.RemoveEmitter(m_EmitterStacks[index].Id, m_Diagnostics))
             SyncStacksFromDocument();
     }
-    void VFXEditorPanel::FinishEmitterEdit() {
+    void VFXStudioPanel::FinishEmitterEdit() {
         SyncCurrentStackConfig();
         m_Document.CommitTransaction("Edit Emitter Modules");
     }
 
-    bool VFXEditorPanel::DuplicateEmitterStack(size_t index) {
+    bool VFXStudioPanel::DuplicateEmitterStack(size_t index) {
         if (index >= m_EmitterStacks.size()) return false;
         FinishEmitterEdit();
         if (m_Document.DuplicateEmitter(m_EmitterStacks[index].Id).empty()) return false;
@@ -251,14 +324,14 @@ namespace Axle {
         return true;
     }
 
-    bool VFXEditorPanel::ReorderEmitterStack(size_t from, size_t to) {
+    bool VFXStudioPanel::ReorderEmitterStack(size_t from, size_t to) {
         FinishEmitterEdit();
         if (!m_Document.ReorderEmitter(from, to)) return false;
         SyncStacksFromDocument();
         return true;
     }
 
-    bool VFXEditorPanel::SetSubEmitterTarget(size_t linkIndex, const std::string& targetId) {
+    bool VFXStudioPanel::SetSubEmitterTarget(size_t linkIndex, const std::string& targetId) {
         auto* stack = GetCurrentEmitterStack();
         if (!stack || linkIndex > m_Config.SubEmitters.size()) return false;
         auto candidate = m_Config;
@@ -283,7 +356,7 @@ namespace Axle {
         return true;
     }
 
-    bool VFXEditorPanel::ApplyToSelectedEntity() {
+    bool VFXStudioPanel::ApplyToSelectedEntity() {
         if (!m_SelectedEntity || !m_SelectedEntity.HasComponent<VFXComponent>()) return false;
         FinishEmitterEdit();
         std::vector<std::string> errors;
@@ -300,7 +373,7 @@ namespace Axle {
         return true;
     }
 
-    Entity VFXEditorPanel::CreateSceneInstance(const glm::vec3& position) {
+    Entity VFXStudioPanel::CreateSceneInstance(const glm::vec3& position) {
         if (!m_Scene || !std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) return {};
         FinishEmitterEdit();
         std::vector<std::string> errors;
@@ -322,7 +395,7 @@ namespace Axle {
         return entity;
     }
 
-    bool VFXEditorPanel::GetPreviewBounds(glm::vec3& minimum, glm::vec3& maximum) const {
+    bool VFXStudioPanel::GetPreviewBounds(glm::vec3& minimum, glm::vec3& maximum) const {
         minimum = glm::vec3(std::numeric_limits<float>::max());
         maximum = glm::vec3(std::numeric_limits<float>::lowest());
         bool found = false;
@@ -358,7 +431,7 @@ namespace Axle {
         return found;
     }
 
-    void VFXEditorPanel::FramePreview() {
+    void VFXStudioPanel::FramePreview() {
         glm::vec3 minimum, maximum;
         if (!GetPreviewBounds(minimum, maximum)) {
             m_CameraTarget = glm::vec3(0);
@@ -371,7 +444,7 @@ namespace Axle {
         m_CameraDistance = std::clamp(glm::length(maximum - minimum) * 0.6f / std::sin(halfFov), 0.5f, 500.0f);
     }
 
-    PerspectiveCamera VFXEditorPanel::CreatePreviewCamera(float width, float height) const {
+    PerspectiveCamera VFXStudioPanel::CreatePreviewCamera(float width, float height) const {
         PerspectiveCamera camera(55.0f, std::max(1.0f, width) / std::max(1.0f, height), 0.1f, 1000.0f);
         const float yaw = glm::radians(m_CameraYaw), pitch = glm::radians(m_CameraPitch);
         const glm::vec3 position = m_CameraTarget + m_CameraDistance * glm::vec3(
@@ -380,7 +453,7 @@ namespace Axle {
         return camera;
     }
 
-    bool VFXEditorPanel::Undo() {
+    bool VFXStudioPanel::Undo() {
         SyncCurrentStackConfig();
         m_Document.CommitTransaction("Edit Emitter Modules");
         if (!m_Document.Undo())
@@ -388,7 +461,7 @@ namespace Axle {
         SyncStacksFromDocument();
         return true;
     }
-    bool VFXEditorPanel::Redo() {
+    bool VFXStudioPanel::Redo() {
         SyncCurrentStackConfig();
         m_Document.CommitTransaction("Edit Emitter Modules");
         if (!m_Document.Redo())
@@ -396,7 +469,7 @@ namespace Axle {
         SyncStacksFromDocument();
         return true;
     }
-    void VFXEditorPanel::SyncCurrentStackConfig() {
+    void VFXStudioPanel::SyncCurrentStackConfig() {
         if (auto *stack = GetCurrentEmitterStack()) {
             if (!ParticleEmitterConfigsEqual(stack->Config, m_Config)) {
                 stack->Config = m_Config;
@@ -407,13 +480,13 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::SetEmitterConfig(const ParticleEmitterConfig& config) {
+    void VFXStudioPanel::SetEmitterConfig(const ParticleEmitterConfig& config) {
         m_Config = config;
         SyncCurrentStackConfig();
         ResetPreview();
     }
 
-    void VFXEditorPanel::OpenEntityEffect(Entity entity) {
+    void VFXStudioPanel::OpenEntityEffect(Entity entity) {
         if (!entity || !entity.HasComponent<VFXComponent>())
             return;
         if (m_Document.IsDirty()) {
@@ -426,7 +499,7 @@ namespace Axle {
         SetSelectedEntity(entity);
     }
 
-    void VFXEditorPanel::SetSelectedEntity(Entity entity) {
+    void VFXStudioPanel::SetSelectedEntity(Entity entity) {
         // 1. Guard against re-binding the same entity repeatedly (fixes frame-by-frame selection and preview reset)
         if (m_SelectedEntity == entity && entity) {
             if (entity.HasComponent<VFXComponent>()) {
@@ -463,7 +536,7 @@ namespace Axle {
         SyncStacksFromDocument();
     }
 
-    VFXTransportHooks VFXEditorPanel::MakeTransportHooks() {
+    VFXTransportHooks VFXStudioPanel::MakeTransportHooks() {
         VFXTransportHooks hooks;
         hooks.StepFixed = [this](float dt, bool suppressExternalCallbacks) {
             StepFixedInternal(dt, suppressExternalCallbacks);
@@ -498,7 +571,7 @@ namespace Axle {
         return hooks;
     }
 
-    void VFXEditorPanel::SyncTransportOutputs() {
+    void VFXStudioPanel::SyncTransportOutputs() {
         m_Clock.Tick = m_Transport.GetCurrentTick();
         m_PlaybackScrubberTime = m_Transport.GetCurrentTimeSeconds();
         m_IsSeeking = m_Transport.IsSeekPending();
@@ -506,7 +579,7 @@ namespace Axle {
         m_IsPlaying = (m_Transport.GetState() == VFXPlaybackState::Playing);
     }
 
-    void VFXEditorPanel::StepFixedInternal(float stepTime, bool suppressExternalCallbacks) {
+    void VFXStudioPanel::StepFixedInternal(float stepTime, bool suppressExternalCallbacks) {
         const bool allowEmitState =
             (m_Transport.GetState() != VFXPlaybackState::Draining && m_Transport.GetState() != VFXPlaybackState::Stopped);
         for (auto& stack : m_EmitterStacks) {
@@ -540,7 +613,7 @@ namespace Axle {
         SceneVFXSystem::DispatchEffectEvents(m_EmitterStacks);
     }
 
-    void VFXEditorPanel::ResetPreview() {
+    void VFXStudioPanel::ResetPreview() {
         const bool wasPaused = (m_Transport.GetState() == VFXPlaybackState::Paused);
         VFXTransportConfig cfg = m_Transport.GetConfig();
         cfg.FixedStepSeconds = m_Clock.StepSeconds;
@@ -554,23 +627,23 @@ namespace Axle {
         SyncTransportOutputs();
     }
 
-    void VFXEditorPanel::PlayPreview() {
+    void VFXStudioPanel::PlayPreview() {
         m_Transport.Play(MakeTransportHooks());
         SyncTransportOutputs();
     }
 
-    void VFXEditorPanel::PausePreview() {
+    void VFXStudioPanel::PausePreview() {
         m_Transport.Pause(); // Pause the clock, not the authored emission state used by Step/Seek.
         SyncTransportOutputs();
     }
 
-    void VFXEditorPanel::StopPreview() {
+    void VFXStudioPanel::StopPreview() {
         m_Clock.Accumulator = 0.0;
         m_Transport.StopAndClear(MakeTransportHooks());
         SyncTransportOutputs();
     }
 
-    void VFXEditorPanel::Step(float stepTime) {
+    void VFXStudioPanel::Step(float stepTime) {
         VFXTransportConfig cfg = m_Transport.GetConfig();
         cfg.FixedStepSeconds = m_Clock.StepSeconds;
         m_Transport.SetConfig(cfg);
@@ -584,7 +657,7 @@ namespace Axle {
         SyncTransportOutputs();
     }
 
-    void VFXEditorPanel::SeekTo(float targetTime) {
+    void VFXStudioPanel::SeekTo(float targetTime) {
         if (targetTime < 0.0f) targetTime = 0.0f;
         if (!std::isfinite(targetTime))
             return;
@@ -599,7 +672,7 @@ namespace Axle {
         SyncTransportOutputs();
     }
 
-    void VFXEditorPanel::TriggerBurst(uint32_t count) {
+    void VFXStudioPanel::TriggerBurst(uint32_t count) {
         if (!m_EmitterStacks.empty() && m_EmitterStacks[m_SelectedStackIndex].System) {
             auto &stack = m_EmitterStacks[m_SelectedStackIndex];
             const auto t = stack.GetWorldTransform();
@@ -607,7 +680,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::OnUpdate(Timestep ts) {
+    void VFXStudioPanel::OnUpdate(Timestep ts) {
         if (!m_IsOpen) return;
 
         VFXTransportConfig cfg = m_Transport.GetConfig();
@@ -618,7 +691,29 @@ namespace Axle {
         SyncTransportOutputs();
     }
 
-    void VFXEditorPanel::DrawGrid(const glm::mat4& viewProj, float radius) {
+    void VFXStudioPanel::TickBackground() {
+        // Throttled background maintenance for inactive workspace tabs: avoid mutating
+        // user scene VFX instances or executing preview GPU renders off-screen.
+        if (m_Transport.GetState() != VFXPlaybackState::Playing) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (m_HasBackgroundTickTime && (now - m_LastBackgroundTickTime) < std::chrono::milliseconds(100)) {
+            return;
+        }
+        m_LastBackgroundTickTime = now;
+        m_HasBackgroundTickTime = true;
+        ++m_BackgroundTickCount;
+        // Advance isolated panel preview clock conservatively without external scene callbacks or GPU render dispatch.
+        VFXTransportConfig cfg = m_Transport.GetConfig();
+        cfg.FixedStepSeconds = m_Clock.StepSeconds;
+        m_Transport.SetConfig(cfg);
+        m_Transport.SetPlaybackSpeed(m_Clock.PlaybackSpeed);
+        m_Transport.StepSingleFixedTick(MakeTransportHooks(), true);
+        SyncTransportOutputs();
+    }
+
+    void VFXStudioPanel::DrawGrid(const glm::mat4& viewProj, float radius) {
         if (!m_ShowGroundGrid || !m_GridShader || m_GridVAO == 0 || !glad_glBindVertexArray || !glad_glDrawArrays) return;
 
         glEnable(GL_BLEND);
@@ -635,7 +730,7 @@ namespace Axle {
         glEnable(GL_DEPTH_TEST);
     }
 
-    void VFXEditorPanel::RenderPreview(float width, float height) {
+    void VFXStudioPanel::RenderPreview(float width, float height) {
         if (width <= 0 || height <= 0) return;
 
         u32 reqW = static_cast<u32>(width);
@@ -704,7 +799,7 @@ namespace Axle {
 
         auto camera = CreatePreviewCamera(width, height);
 
-        SceneRenderSettings settings;
+        SceneRenderSettings settings = m_HasSceneRenderSettings ? m_SceneRenderSettings : SceneRenderSettings{};
         settings.EnableShadows = false;
         settings.EnableSkybox = false;
         settings.EnableStudioLightLobes = false;
@@ -731,7 +826,7 @@ namespace Axle {
         RenderService::Get().RenderView(*m_PreviewScene, request);
     }
 
-    void VFXEditorPanel::DrawDocumentDialogs() {
+    void VFXStudioPanel::DrawDocumentDialogs() {
             if (m_RequestFileDialog) {
                 m_RequestFileDialog = false;
                 m_EffectSearch[0] = 0;
@@ -769,7 +864,7 @@ namespace Axle {
                     ImGui::EndChild();
                 }
                 if (ImGui::Button(m_FileAction == 1 ? "Open" : "Save As")) {
-                    bool ok = m_FileAction == 1 ? OpenDocument(m_FilePath) : SaveDocumentAs(m_FilePath);
+                    bool ok = m_FileAction == 1 ? OpenDocument(m_FilePath) : SaveDocumentAs(std::string(m_FilePath));
                     if (ok || m_PendingAction)
                         ImGui::CloseCurrentPopup();
                 }
@@ -801,7 +896,7 @@ namespace Axle {
                 };
                 if (ImGui::Button("Save and Continue")) {
                     bool saved =
-                        m_Document.GetFilePath().empty() ? SaveDocumentAs(m_FilePath) : SaveDocument();
+                        m_Document.GetFilePath().empty() ? SaveDocumentAs(std::string(m_FilePath)) : SaveDocument();
                     if (saved)
                         proceed();
                 }
@@ -818,7 +913,7 @@ namespace Axle {
             }
     }
 
-    void VFXEditorPanel::DrawEmitterStackColumn(float width, float height) {
+    void VFXStudioPanel::DrawEmitterStackColumn(float width, float height) {
         ImGui::BeginChild("VFX_EmitterStack_Column", ImVec2(width, height), true);
         {
             std::string docTitle = m_Document.GetDefinition().Name;
@@ -960,7 +1055,7 @@ namespace Axle {
         ImGui::EndChild();
     }
 
-    void VFXEditorPanel::DrawTransportBar() {
+    void VFXStudioPanel::DrawTransportBar() {
         const auto next = [](float width) {
             if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <
                 ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine();
@@ -1018,7 +1113,7 @@ namespace Axle {
         ImGui::TextDisabled("%u particles | %.2f s%s", count, m_PlaybackScrubberTime, m_IsSeeking ? " | Seeking..." : "");
     }
 
-    bool VFXEditorPanel::BeginModule(ParticleModule module) {
+    bool VFXStudioPanel::BeginModule(ParticleModule module) {
         const char* name = GetParticleModuleName(module);
         bool* enabled = GetParticleModuleToggle(m_Config, module);
         ImGuiTextFilter filter(m_ModuleSearch);
@@ -1066,15 +1161,27 @@ namespace Axle {
         return true;
     }
 
-    void VFXEditorPanel::EndModule() {
+    void VFXStudioPanel::EndModule() {
         ImGui::EndDisabled();
         ImGui::PopID();
     }
 
-    void VFXEditorPanel::DrawMainModule() {
+    void VFXStudioPanel::DrawMainModule() {
         if (BeginModule(ParticleModule::Main)) {
             if (auto *stack = GetCurrentEmitterStack()) {
                 ImGui::Checkbox("Trigger Only", &stack->TriggerOnly);
+                const char* routeModes[] = { "Auto", "CPU Authoritative", "GPU Compute" };
+                int currentRoute = static_cast<int>(stack->RequestedRoute);
+                if (ImGui::Combo("Simulation Route", &currentRoute, routeModes, IM_ARRAYSIZE(routeModes))) {
+                    stack->RequestedRoute = static_cast<VFXExecutionRoute>(currentRoute);
+                    SyncDocumentFromStacks();
+                }
+                const char* outputKinds[] = { "Billboard", "Ribbon Strip", "Mesh Instance" };
+                int currentOutput = static_cast<int>(stack->OutputKind);
+                if (ImGui::Combo("Output Kind", &currentOutput, outputKinds, IM_ARRAYSIZE(outputKinds))) {
+                    stack->OutputKind = static_cast<VFXOutputKind>(currentOutput);
+                    SyncDocumentFromStacks();
+                }
                 ImGui::DragFloat3("Emitter Offset", glm::value_ptr(stack->LocalTransform.Translation), 0.01f);
                 glm::vec3 rotation = glm::degrees(glm::eulerAngles(stack->LocalTransform.Rotation));
                 if (ImGui::DragFloat3("Emitter Rotation", glm::value_ptr(rotation), 0.5f))
@@ -1133,7 +1240,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawEmissionAndBurstsModule() {
+    void VFXStudioPanel::DrawEmissionAndBurstsModule() {
         if (BeginModule(ParticleModule::Emission)) {
             ImGui::DragFloat("Rate over Time (P/sec)", &m_Config.EmissionRate, 1.0f, 0.0f, 2000.0f, "%.1f");
 
@@ -1179,7 +1286,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawShapeControls() {
+    void VFXStudioPanel::DrawShapeControls() {
         if (BeginModule(ParticleModule::Shape)) {
             const char* shapeTypes[] = { "Point", "Sphere", "Hemisphere", "Box", "Cone", "Line", "Circle", "MeshSurface" };
             int currentShape = static_cast<int>(m_Config.Shape.Type);
@@ -1234,7 +1341,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawCurvesControls() {
+    void VFXStudioPanel::DrawCurvesControls() {
         if (BeginModule(ParticleModule::Size)) {
             ImGui::DragFloatRange2("End Size", &m_Config.EndSize.Min, &m_Config.EndSize.Max, 0.02f, 0.001f, 100);
             CurveEditorWidget::DrawCurveEditor("Size Curve", m_Config.SizeOverLifetime, 90);
@@ -1258,7 +1365,7 @@ namespace Axle {
         }
     }
 
-    bool VFXEditorPanel::DrawResourcePicker(const char *label, std::string &path, bool mesh) {
+    bool VFXStudioPanel::DrawResourcePicker(const char *label, std::string &path, bool mesh) {
         ImGui::PushID(label);
         ImGui::TextUnformatted(label);
         bool changed = false;
@@ -1332,7 +1439,7 @@ namespace Axle {
         return changed;
     }
 
-    void VFXEditorPanel::DrawTextureFlipbookControls() {
+    void VFXStudioPanel::DrawTextureFlipbookControls() {
         if (ImGuiTextFilter(m_ModuleSearch).PassFilter("Textures") && ImGui::CollapsingHeader("Textures")) {
             auto* currentStack = GetCurrentEmitterStack();
             if (currentStack) {
@@ -1376,7 +1483,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawDynamicsAndForceFields() {
+    void VFXStudioPanel::DrawDynamicsAndForceFields() {
         if (BeginModule(ParticleModule::Noise)) {
             if (m_Config.CurlNoise.Enabled) {
                 ImGui::DragFloat("Curl Frequency", &m_Config.CurlNoise.Frequency, 0.05f, 0.05f, 10.0f, "%.2f");
@@ -1530,7 +1637,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawSubEmittersModule() {
+    void VFXStudioPanel::DrawSubEmittersModule() {
         if (BeginModule(ParticleModule::SubEmitters)) {
             ImGui::TextDisabled("Spawn child particle systems on particle events:");
             if (ImGui::Button("Add Link...")) ImGui::OpenPopup("Choose Child Emitter");
@@ -1631,7 +1738,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawShadingAndBillboarding() {
+    void VFXStudioPanel::DrawShadingAndBillboarding() {
         if (BeginModule(ParticleModule::Renderer)) {
             const char* orientations[] = { "Spherical (Camera-Facing)", "Cylindrical (Axial-Y)", "Velocity-Aligned (Stretched)" };
             int currentOrient = static_cast<int>(m_Config.Orientation);
@@ -1673,7 +1780,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawSceneActions() {
+    void VFXStudioPanel::DrawSceneActions() {
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
@@ -1697,7 +1804,7 @@ namespace Axle {
         }
     }
 
-    void VFXEditorPanel::DrawShurikenInspector(float width, float height) {
+    void VFXStudioPanel::DrawShurikenInspector(float width, float height) {
         ImGui::BeginChild("VFX_Shuriken_Inspector", ImVec2(width, height), true);
         {
             if (m_EmitterStacks.empty()) {
@@ -1729,7 +1836,7 @@ namespace Axle {
         ImGui::EndChild();
     }
 
-    void VFXEditorPanel::DrawPreviewViewport(float width, float height) {
+    void VFXStudioPanel::DrawPreviewViewport(float width, float height) {
             ImGui::BeginChild("VFX_Viewport_Child", ImVec2(width, height), true, ImGuiWindowFlags_NoScrollbar);
             {
                 ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -1832,11 +1939,340 @@ namespace Axle {
                 }
                 draw->AddText(ImVec2(origin.x + 8, origin.y + avail.y - ImGui::GetTextLineHeight() - 6),
                               IM_COL32(180, 185, 190, 220), "LMB orbit | RMB/MMB pan | Wheel zoom | F frame");
+                if (m_ShowTelemetryOverlay) {
+                    DrawViewportTelemetryOverlay(draw, origin, avail);
+                }
             }
             ImGui::EndChild();
     }
 
-    void VFXEditorPanel::OnImGuiRender(bool* p_open) {
+    std::string VFXStudioPanel::CollectDiagnosticsSummary() const {
+        if (m_Diagnostics.empty()) {
+            return "VFX operation failed.";
+        }
+        std::string combined;
+        for (size_t i = 0; i < m_Diagnostics.size(); ++i) {
+            if (i > 0) combined += " | ";
+            combined += m_Diagnostics[i].Message;
+        }
+        return combined;
+    }
+
+    VFXRuntimeTelemetry VFXStudioPanel::GetPreviewTelemetry() const {
+        VFXRuntimeTelemetry telemetry;
+        if (m_PreviewScene) {
+            telemetry = m_PreviewScene->GetVFXSystem().GetTelemetry();
+        }
+
+        uint32_t totalAlive = 0;
+        uint64_t poolBytes = 0;
+        VFXExecutionRoute requestedRoute = VFXExecutionRoute::Auto;
+        if (const auto* activeStack = (m_SelectedStackIndex < m_EmitterStacks.size()) ? &m_EmitterStacks[m_SelectedStackIndex] : nullptr) {
+            requestedRoute = activeStack->RequestedRoute;
+        } else {
+            const auto& emitters = m_Document.GetDefinition().Emitters;
+            if (!emitters.empty()) {
+                requestedRoute = emitters.front().RequestedRoute;
+            }
+        }
+        for (const auto& stack : m_EmitterStacks) {
+            if (stack.System) {
+                totalAlive += stack.System->GetActiveParticleCount();
+                poolBytes += static_cast<uint64_t>(stack.System->GetPool().GetCapacity()) * 128ull;
+            }
+        }
+
+        telemetry.RequestedRoute = requestedRoute;
+        if (!m_PreviewScene) {
+            telemetry.EffectiveRoute = (requestedRoute == VFXExecutionRoute::GPU) ? VFXExecutionRoute::CPU : requestedRoute;
+            if (requestedRoute == VFXExecutionRoute::GPU) {
+                telemetry.EffectiveRoute = VFXExecutionRoute::CPU;
+                telemetry.FallbackOrFailureReason = "Preview headless CPU evaluation";
+            } else {
+                telemetry.EffectiveRoute = VFXExecutionRoute::CPU;
+            }
+            telemetry.ActiveInstances = m_EmitterStacks.empty() ? 0u : 1u;
+            telemetry.HighTierInstances = telemetry.ActiveInstances;
+        }
+        if (telemetry.AliveParticles < totalAlive) {
+            telemetry.AliveParticles = totalAlive;
+        }
+        if (telemetry.CpuPoolBytes < poolBytes) {
+            telemetry.CpuPoolBytes = poolBytes;
+        }
+        return telemetry;
+    }
+
+    void VFXStudioPanel::DrawViewportTelemetryOverlay(ImDrawList* draw, const ImVec2& origin, const ImVec2& avail) const {
+        if (!draw || avail.x < 180.0f || avail.y < 80.0f) return;
+        const auto telemetry = GetPreviewTelemetry();
+        auto routeLabel = [](VFXExecutionRoute r) -> const char* {
+            switch (r) {
+                case VFXExecutionRoute::Auto: return "Auto";
+                case VFXExecutionRoute::CPU:  return "CPU";
+                case VFXExecutionRoute::GPU:  return "GPU";
+            }
+            return "CPU";
+        };
+        char line1[160]{};
+        std::snprintf(line1, sizeof(line1), "Route: %s -> %s | Alive: %u | Dropped: %llu",
+            routeLabel(telemetry.RequestedRoute), routeLabel(telemetry.EffectiveRoute),
+            telemetry.AliveParticles, static_cast<unsigned long long>(telemetry.DroppedSpawns));
+        char line2[160]{};
+        std::snprintf(line2, sizeof(line2), "Pool: %.1f KB | Active: %u | Culled: %u",
+            static_cast<double>(telemetry.CpuPoolBytes) / 1024.0,
+            telemetry.ActiveInstances, telemetry.CulledInstances);
+
+        const ImVec2 boxMin(origin.x + 8.0f, origin.y + 8.0f);
+        const ImVec2 sz1 = ImGui::CalcTextSize(line1);
+        const ImVec2 sz2 = ImGui::CalcTextSize(line2);
+        const float boxW = std::max(sz1.x, sz2.x) + 16.0f;
+        const float boxH = ImGui::GetTextLineHeight() * 2.0f + 12.0f;
+        draw->AddRectFilled(boxMin, ImVec2(boxMin.x + boxW, boxMin.y + boxH), IM_COL32(14, 17, 23, 200), 4.0f);
+        draw->AddRect(boxMin, ImVec2(boxMin.x + boxW, boxMin.y + boxH), IM_COL32(72, 96, 130, 180), 4.0f);
+        draw->AddText(ImVec2(boxMin.x + 8.0f, boxMin.y + 4.0f), IM_COL32(220, 230, 245, 255), line1);
+        draw->AddText(ImVec2(boxMin.x + 8.0f, boxMin.y + 6.0f + ImGui::GetTextLineHeight()), IM_COL32(160, 200, 230, 255), line2);
+    }
+
+    void VFXStudioPanel::DrawStudioModeBar() {
+        auto modeButton = [&](const char* label, VFXStudioMode mode) {
+            const bool selected = (m_StudioMode == mode);
+            if (selected) {
+                ImGui::PushStyleColor(ImGuiCol_Button, EditorTheme::CatVFX);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, EditorTheme::CatVFX);
+            }
+            if (ImGui::Button(label, ImVec2(0.0f, 24.0f))) {
+                m_StudioMode = mode;
+            }
+            if (selected) {
+                ImGui::PopStyleColor(2);
+            }
+        };
+
+        modeButton(AXLE_ICON_LAYERS " Stack", VFXStudioMode::Stack);
+        ImGui::SameLine();
+        modeButton("Graph", VFXStudioMode::Graph);
+        ImGui::SameLine();
+        modeButton("Diagnostics", VFXStudioMode::Diagnostics);
+        ImGui::SameLine();
+        ImGui::Checkbox("Telemetry Overlay", &m_ShowTelemetryOverlay);
+        ImGui::SameLine();
+        ImGui::TextDisabled("|  %s%s  |  Hash: 0x%llx",
+            GetWorkspaceTitle().c_str(),
+            m_Document.IsDirty() ? "*" : "",
+            static_cast<unsigned long long>(m_Document.GetSemanticHash()));
+    }
+
+    void VFXStudioPanel::DrawGraphModePlaceholder(float width, float height) {
+        ImGui::BeginChild("VFX_Graph_Mode_View", ImVec2(width, height), true);
+        const auto& def = m_Document.GetDefinition();
+        ImGui::TextColored(EditorTheme::CatVFX, "Visual Effect Graph Mode (M20-C3.2 Node Canvas Host)");
+        ImGui::TextDisabled("AuthoringMode: %s  |  Exposed Parameters: %zu  |  Event Links: %zu",
+            def.AuthoringMode == VFXAuthoringMode::VisualGraph ? "VisualGraph" : "ModuleStack",
+            def.ExposedParameters.size(), def.EventLinks.size());
+        ImGui::Separator();
+        ImGui::TextWrapped("Interactive Spawn -> Initialize -> Update -> Output node graph editing attaches here in M20-C3.2. Active Stack emitters and Preview playback stay synchronized.");
+        ImGui::Spacing();
+        for (const auto& emitter : def.Emitters) {
+            ImGui::BulletText("%s (%s) — %s",
+                emitter.Name.c_str(),
+                emitter.Id.c_str(),
+                emitter.Enabled ? "Enabled" : "Disabled");
+        }
+        ImGui::EndChild();
+    }
+
+    void VFXStudioPanel::DrawDiagnosticsMode(float width, float height) {
+        ImGui::BeginChild("VFX_Diagnostics_View", ImVec2(width, height), true);
+        const auto previewTel = GetPreviewTelemetry();
+        auto routeName = [](VFXExecutionRoute r) -> const char* {
+            switch (r) {
+                case VFXExecutionRoute::Auto: return "Auto";
+                case VFXExecutionRoute::CPU:  return "CPU";
+                case VFXExecutionRoute::GPU:  return "GPU";
+            }
+            return "CPU";
+        };
+        auto outputName = [](VFXOutputKind k) -> const char* {
+            switch (k) {
+                case VFXOutputKind::Billboard: return "Billboard";
+                case VFXOutputKind::Ribbon:    return "Ribbon";
+                case VFXOutputKind::Mesh:      return "Mesh";
+            }
+            return "Billboard";
+        };
+
+        ImGui::TextColored(EditorTheme::CatVFX, "Studio Preview Telemetry");
+        ImGui::Text("Requested Route: %s  |  Effective Route: %s",
+            routeName(previewTel.RequestedRoute), routeName(previewTel.EffectiveRoute));
+        if (!previewTel.FallbackOrFailureReason.empty()) {
+            ImGui::TextColored(EditorTheme::WarningAmber, "Route Diagnostic: %s",
+                previewTel.FallbackOrFailureReason.c_str());
+        }
+        ImGui::Text("Active Instances: %u  |  Pooled Idle: %u  |  Culled: %u  |  Authoritative: %u",
+            previewTel.ActiveInstances, previewTel.PooledIdleInstances,
+            previewTel.CulledInstances, previewTel.AuthoritativeInstances);
+        ImGui::Text("Alive Particles: %u  |  Spawned/Tick: %llu  |  Dropped Spawns: %llu",
+            previewTel.AliveParticles,
+            static_cast<unsigned long long>(previewTel.SpawnedThisTick),
+            static_cast<unsigned long long>(previewTel.DroppedSpawns));
+        ImGui::Text("Collision Queries: %llu (Dropped: %llu)  |  Events: %llu (Dropped: %llu)",
+            static_cast<unsigned long long>(previewTel.CollisionQueriesUsed),
+            static_cast<unsigned long long>(previewTel.DroppedCollisionQueries),
+            static_cast<unsigned long long>(previewTel.EventsDispatched),
+            static_cast<unsigned long long>(previewTel.DroppedEvents));
+        ImGui::Text("CPU Tick: %.2f us  |  CPU Pool: %.1f KB  |  GPU Pool: %.1f KB  |  Steady-State Allocs: %llu",
+            previewTel.CpuTickMicroseconds,
+            static_cast<double>(previewTel.CpuPoolBytes) / 1024.0,
+            static_cast<double>(previewTel.GpuPoolBytes) / 1024.0,
+            static_cast<unsigned long long>(previewTel.CpuSteadyStateAllocs));
+
+        if (m_Scene) {
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::TextColored(EditorTheme::AccentBlue, "Active Scene VFX Telemetry");
+            const auto& sceneTel = m_Scene->GetVFXSystem().GetTelemetry();
+            ImGui::Text("Scene Route: %s -> %s  |  Active: %u  |  Pooled: %u  |  Culled: %u  |  Alive: %u",
+                routeName(sceneTel.RequestedRoute), routeName(sceneTel.EffectiveRoute),
+                sceneTel.ActiveInstances, sceneTel.PooledIdleInstances,
+                sceneTel.CulledInstances, sceneTel.AliveParticles);
+            ImGui::Text("Scene Dropped Spawns: %llu  |  Dropped Instances: %llu  |  Evicted: %llu",
+                static_cast<unsigned long long>(sceneTel.DroppedSpawns),
+                static_cast<unsigned long long>(sceneTel.DroppedInstances),
+                static_cast<unsigned long long>(sceneTel.EvictedInstances));
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextColored(EditorTheme::TextPrimary, "Per-Emitter Route & Dependency Closure");
+        const auto& def = m_Document.GetDefinition();
+        for (const auto& emitter : def.Emitters) {
+            ImGui::BulletText("%s [%s] | Route=%s | Output=%s | MaxParticles=%u",
+                emitter.Name.c_str(), emitter.Id.c_str(),
+                routeName(emitter.RequestedRoute), outputName(emitter.OutputKind),
+                emitter.Config.MaxParticles);
+        }
+
+        const auto deps = VFXAssetCodec::EnumerateVFXDependencies(def);
+        if (!deps.empty()) {
+            ImGui::Spacing();
+            ImGui::Text("Enumerated Dependencies (%zu):", deps.size());
+            for (const auto& dep : deps) {
+                ImGui::BulletText("[%s] %s (%s)",
+                    dep.Role == VFXDependencyRole::RequiredForRuntime ? "Runtime" : "EditorOnly",
+                    dep.Path.empty() ? "<unnamed>" : dep.Path.c_str(),
+                    dep.EmitterId.c_str());
+            }
+        }
+        ImGui::EndChild();
+    }
+
+    void VFXStudioPanel::DrawWorkspaceBody(float width, float height) {
+        if (m_StudioMode == VFXStudioMode::Graph) {
+            if (width >= 900.0f) {
+                if (ImGui::BeginTable("VFXGraphWorkspace", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
+                    ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+                    ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); DrawGraphModePlaceholder(0.0f, height);
+                    ImGui::TableSetColumnIndex(1); DrawPreviewViewport(0.0f, height);
+                    ImGui::EndTable();
+                }
+            } else {
+                DrawGraphModePlaceholder(0.0f, height);
+            }
+            return;
+        }
+
+        if (m_StudioMode == VFXStudioMode::Diagnostics) {
+            if (width >= 900.0f) {
+                if (ImGui::BeginTable("VFXDiagWorkspace", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
+                    ImGui::TableSetupColumn("Diagnostics", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+                    ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); DrawDiagnosticsMode(0.0f, height);
+                    ImGui::TableSetColumnIndex(1); DrawPreviewViewport(0.0f, height);
+                    ImGui::EndTable();
+                }
+            } else {
+                DrawDiagnosticsMode(0.0f, height);
+            }
+            return;
+        }
+
+        if (width >= 1050.0f) {
+            if (ImGui::BeginTable("VFX Workspace", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
+                ImGui::TableSetupColumn("Effect", ImGuiTableColumnFlags_WidthFixed, 240.0f);
+                ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableSetupColumn("Modules", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0); DrawEmitterStackColumn(0.0f, height);
+                ImGui::TableSetColumnIndex(1); DrawPreviewViewport(0.0f, height);
+                ImGui::TableSetColumnIndex(2); DrawShurikenInspector(0.0f, height);
+                ImGui::EndTable();
+            }
+        } else if (ImGui::BeginTabBar("VFX Workspace Tabs")) {
+            if (ImGui::BeginTabItem("Effect")) {
+                DrawEmitterStackColumn(0.0f, std::max(1.0f, ImGui::GetContentRegionAvail().y));
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Preview")) {
+                DrawPreviewViewport(0.0f, std::max(1.0f, ImGui::GetContentRegionAvail().y));
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Modules")) {
+                DrawShurikenInspector(0.0f, std::max(1.0f, ImGui::GetContentRegionAvail().y));
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+    }
+
+    void VFXStudioPanel::RenderWorkspaceView(const ImVec2& pos, const ImVec2& size, const std::string& windowID) {
+        m_IsOpen = true;
+        m_DiscardApproved = false;
+        m_ViewportHovered = false;
+
+        ImGui::SetNextWindowPos(pos);
+        ImGui::SetNextWindowSize(size);
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar
+            | ImGuiWindowFlags_NoCollapse
+            | ImGuiWindowFlags_NoResize
+            | ImGuiWindowFlags_NoMove
+            | ImGuiWindowFlags_NoDocking
+            | ImGuiWindowFlags_NoSavedSettings
+            | ImGuiWindowFlags_NoScrollbar;
+        const std::string title = windowID.empty() ? "##VFXStudioWorkspace" : ("##VFXStudioWorkspace_" + windowID);
+        if (ImGui::Begin(title.c_str(), nullptr, flags)) {
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+                const auto& io = ImGui::GetIO();
+                if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+                    if (m_Document.GetFilePath().empty() || io.KeyShift) {
+                        m_FileAction = 2;
+                        m_RequestFileDialog = true;
+                    } else {
+                        SaveDocument();
+                    }
+                }
+                if (io.KeyCtrl && !io.WantTextInput) {
+                    if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { if (io.KeyShift) Redo(); else Undo(); }
+                    if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) Redo();
+                    if (ImGui::IsKeyPressed(ImGuiKey_N, false)) NewDocument();
+                }
+            }
+            DrawStudioModeBar();
+            ImGui::Separator();
+            DrawTransportBar();
+            ImGui::Separator();
+            const float width = ImGui::GetContentRegionAvail().x;
+            const float height = std::max(1.0f, ImGui::GetContentRegionAvail().y);
+            DrawWorkspaceBody(width, height);
+            DrawDocumentDialogs();
+        }
+        ImGui::End();
+    }
+
+    void VFXStudioPanel::OnImGuiRender(bool* p_open) {
         if (p_open && !*p_open && m_IsOpen) {
             FinishEmitterEdit();
             if (m_Document.IsDirty()) { *p_open = true; m_PendingAction = 3; }
@@ -1848,7 +2284,7 @@ namespace Axle {
         m_ViewportHovered = false;
         ImGui::SetNextWindowSize(ImVec2(1280, 780), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSizeConstraints(ImVec2(420, 360), ImVec2(FLT_MAX, FLT_MAX));
-        if (ImGui::Begin("VFX Editor", &m_IsOpen, ImGuiWindowFlags_NoScrollbar)) {
+        if (ImGui::Begin("VFX Studio", &m_IsOpen, ImGuiWindowFlags_NoScrollbar)) {
             if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
                 const auto& io = ImGui::GetIO();
                 if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
@@ -1862,33 +2298,13 @@ namespace Axle {
                     if (ImGui::IsKeyPressed(ImGuiKey_N, false)) NewDocument();
                 }
             }
+            DrawStudioModeBar();
+            ImGui::Separator();
             DrawTransportBar();
             ImGui::Separator();
             const float width = ImGui::GetContentRegionAvail().x;
             const float height = std::max(1.0f, ImGui::GetContentRegionAvail().y);
-            if (width >= 1050) {
-                if (ImGui::BeginTable("VFX Workspace", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-                    ImGui::TableSetupColumn("Effect", ImGuiTableColumnFlags_WidthFixed, 240);
-                    ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 1);
-                    ImGui::TableSetupColumn("Modules", ImGuiTableColumnFlags_WidthStretch, 1);
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0); DrawEmitterStackColumn(0, height);
-                    ImGui::TableSetColumnIndex(1); DrawPreviewViewport(0, height);
-                    ImGui::TableSetColumnIndex(2); DrawShurikenInspector(0, height);
-                    ImGui::EndTable();
-                }
-            } else if (ImGui::BeginTabBar("VFX Workspace Tabs")) {
-                if (ImGui::BeginTabItem("Effect")) {
-                    DrawEmitterStackColumn(0, std::max(1.0f, ImGui::GetContentRegionAvail().y)); ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Preview")) {
-                    DrawPreviewViewport(0, std::max(1.0f, ImGui::GetContentRegionAvail().y)); ImGui::EndTabItem();
-                }
-                if (ImGui::BeginTabItem("Modules")) {
-                    DrawShurikenInspector(0, std::max(1.0f, ImGui::GetContentRegionAvail().y)); ImGui::EndTabItem();
-                }
-                ImGui::EndTabBar();
-            }
+            DrawWorkspaceBody(width, height);
             DrawDocumentDialogs();
         }
         ImGui::End();

@@ -2686,10 +2686,10 @@ namespace Axle {
                 Scene* scene = entity.GetScene();
                 auto* vfxSys = scene ? &scene->GetVFXSystem() : nullptr;
 
-                // Open in VFX Editor Button
+                // Open in VFX Studio Button
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.35f, 0.15f, 0.85f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.45f, 0.25f, 1.0f));
-                if (ImGui::Button("Open in VFX Editor", ImVec2(ImGui::GetContentRegionAvail().x, 26.0f))) {
+                if (ImGui::Button("Open in VFX Studio", ImVec2(ImGui::GetContentRegionAvail().x, 26.0f))) {
                     if (m_OnOpenVFXEditorCallback) {
                         m_OnOpenVFXEditorCallback(entity);
                     }
@@ -2730,6 +2730,17 @@ namespace Axle {
                 }
                 ImGui::SameLine();
                 ImGui::Checkbox("Auto Play on Start", &vfx.AutoPlay);
+                ImGui::SameLine();
+                ImGui::Checkbox("Visible", &vfx.Visible);
+                if (ImGui::DragFloat("Max Render Distance", &vfx.MaxRenderDistance, 1.0f, 0.0f, 5000.0f, "%.1f m (0=Default)")) {
+                    vfx.MaxRenderDistance = std::max(0.0f, vfx.MaxRenderDistance);
+                }
+                const char* offscreenModes[] = { "Pause And Hold", "Sleep After Drain" };
+                int offscreenIdx = static_cast<int>(vfx.OffscreenPolicy);
+                if (ImGui::Combo("Offscreen Policy", &offscreenIdx, offscreenModes, IM_ARRAYSIZE(offscreenModes))) {
+                    vfx.OffscreenPolicy = static_cast<VFXOffscreenPolicy>(offscreenIdx);
+                }
+                ImGui::DragInt("Priority", &vfx.Priority, 1, -100, 100);
 
                 if (vfx.BindingMode == VFXBindingMode::Reference) {
                     ImGui::TextWrapped("Shared effect: %s (UUID %llu)", vfx.AssetPath.c_str(),
@@ -2965,15 +2976,21 @@ namespace Axle {
                 ImGui::EndDisabled();
 
                 // Live Telemetry
-                if (const auto* inst = vfxSys ? vfxSys->GetEntityInstance(*scene, static_cast<entt::entity>(entity)) : nullptr) {
-                    if (!inst->Emitters.empty() && inst->Emitters.front().System) {
+                if (vfxSys) {
+                    const auto* inst = vfxSys->GetEntityInstance(*scene, static_cast<entt::entity>(entity));
+                    const auto& sysTel = vfxSys->GetTelemetry();
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Live VFX Telemetry:");
+                    if (inst && !inst->Emitters.empty() && inst->Emitters.front().System) {
                         const auto& sys = *inst->Emitters.front().System;
-                        ImGui::Spacing();
-                        ImGui::Separator();
-                        ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "Live Particle Telemetry:");
                         ImGui::Text("Active Particles: %u / %u", sys.GetActiveParticleCount(), sys.GetPool().GetCapacity());
                         ImGui::Text("Collisions Registered: %u", sys.GetCollisionCount());
                     }
+                    const char* effRoute = sysTel.EffectiveRoute == VFXExecutionRoute::GPU ? "GPU" : "CPU";
+                    ImGui::Text("Scene Route: %s | Scene Alive: %u | Culled: %u | Dropped: %llu",
+                        effRoute, sysTel.AliveParticles, sysTel.CulledInstances,
+                        static_cast<unsigned long long>(sysTel.DroppedSpawns));
                 }
             },
             /*canRemove=*/true);

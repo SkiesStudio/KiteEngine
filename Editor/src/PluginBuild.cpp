@@ -163,7 +163,11 @@ PluginBuildResult BuildPlugins(const PluginBuildRequest& request, const std::ato
             << "set(AXLE_PLUGIN_OUTPUT_DIRECTORY " << QuotePath(output) << ")\n"
             << "include(${CMAKE_CURRENT_LIST_DIR}/SelectedPlugins.cmake)\n";
         if (!FileSystem::WriteTextFileAtomically(source / "CMakeLists.txt", bootstrap.str(), &error)) { result.Error = error; return result; }
-        std::vector<std::wstring> configure{L"-S", source.wstring(), L"-B", build.wstring(), L"-A", L"x64"};
+        std::vector<std::wstring> configure{L"-S", source.wstring(), L"-B", build.wstring()};
+        if (request.Generator.empty() || request.Generator.find("Visual Studio") != std::string::npos) {
+            configure.push_back(L"-A");
+            configure.push_back(L"x64");
+        }
         if (!request.Generator.empty()) { configure.push_back(L"-G"); configure.push_back(std::filesystem::u8path(request.Generator).wstring()); }
         if (!request.GeneratorToolset.empty()) { configure.push_back(L"-T"); configure.push_back(std::filesystem::u8path(request.GeneratorToolset).wstring()); }
         if (!request.GeneratorInstance.empty()) configure.push_back(L"-DCMAKE_GENERATOR_INSTANCE=" + request.GeneratorInstance.wstring());

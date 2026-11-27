@@ -42,6 +42,7 @@ namespace Axle {
         bool Enabled = true;
         bool Visible = true;
         bool TriggerOnly = false;
+        VFXExecutionRoute RequestedRoute = VFXExecutionRoute::Auto;
         VFXOutputKind OutputKind = VFXOutputKind::Billboard;
         std::string MeshRef;
         int32_t SortLayer = 0;

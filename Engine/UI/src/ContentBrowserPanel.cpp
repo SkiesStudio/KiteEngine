@@ -615,7 +615,7 @@ namespace Axle {
             }
             if (kind == AssetKind::ParticleEmitter && m_OnOpenVFXCallback) {
                 m_OnOpenVFXCallback(path);
-                SetStatusNotification("Opened VFX Editor: " + PathToUtf8(path.filename()));
+                SetStatusNotification("Opened VFX Studio: " + PathToUtf8(path.filename()));
                 return true;
             }
             if (kind == AssetKind::Material &&
@@ -1025,8 +1025,8 @@ namespace Axle {
 
         const bool isRoot = (dirPath == m_RootDirectory);
         const bool isSelected = (m_CurrentDirectory.lexically_normal() == dirPath.lexically_normal());
-        const bool isAncestor = !isSelected && m_CurrentDirectory.lexically_normal().generic_string().rfind(
-            dirPath.lexically_normal().generic_string() + "/", 0) == 0;
+        const auto rel = m_CurrentDirectory.lexically_normal().lexically_relative(dirPath.lexically_normal());
+        const bool isAncestor = !isSelected && !rel.empty() && rel != "." && *rel.begin() != "..";
 
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding;
         if (isSelected) flags |= ImGuiTreeNodeFlags_Selected;
@@ -1477,7 +1477,7 @@ namespace Axle {
                                 }
                                 ImGui::Separator();
                             } else if (assetKind == AssetKind::ParticleEmitter) {
-                                if (ImGui::MenuItem("Open in Visual FX Editor")) {
+                                if (ImGui::MenuItem("Open in VFX Studio Tab")) {
                                     if (m_OnOpenVFXCallback) {
                                         m_OnOpenVFXCallback(path);
                                     }

@@ -123,7 +123,8 @@ void EditorLayer::VerifyPluginWorkflow() {
     const auto assembly = oldAssets / "Relocated.axle";
     Require(AssemblySerializer::Serialize(assembly,m_EditorScene->GetEntityByUUID(UUID(100))), "Could not write Assembly fixture"); m_AssemblyEditorPanel.SetAssembly(assembly);
     const auto effect = oldAssets / "Relocated.axleasset";
-    Require(m_VFXEditorPanel.SaveDocumentAs(PathToUtf8(effect)), "Could not write VFX fixture");
+    auto& vfxPanel = GetVFXStudioPanel();
+    Require(vfxPanel.SaveDocumentAs(PathToUtf8(effect)), "Could not write VFX fixture");
     const auto originalUI = FileSystem::ReadTextFile(firstPath);
     const auto copiedProject = root / ("ProductSaveAs-"+std::to_string(static_cast<std::uint64_t>(UUID{}))) / "Copied.axleproj";
     Require(Project::SaveActive(copiedProject), "Save As failed to preserve assets and project plugin sources");
@@ -135,7 +136,7 @@ void EditorLayer::VerifyPluginWorkflow() {
         "Save As left a UI document on the old root");
     Require(m_HLSLStudioPanel.GetCurrentFilePath() == newAssets / shader.lexically_relative(oldAssets) &&
         m_AssemblyEditorPanel.GetCurrentAsset() == newAssets / assembly.lexically_relative(oldAssets) &&
-        PathFromUtf8(m_VFXEditorPanel.GetDocument().GetFilePath()) == newAssets / effect.lexically_relative(oldAssets), "Save As left private documents on the old root");
+        PathFromUtf8(vfxPanel.GetDocument().GetFilePath()) == newAssets / effect.lexically_relative(oldAssets), "Save As left private documents on the old root");
     movingCanvas.Document->GetRootNode()->ID = "ChangedInCopiedProject"; movingCanvas.Document->SetDirty();
     Require(SaveScene(newAssets/"scenes/Copied.axlescene"), "Relocated scene/UI could not be saved");
     Require(FileSystem::ReadTextFile(firstPath) == originalUI && FileSystem::ReadTextFile(copiedUI) != originalUI, "Relocated UI wrote back into the original project");

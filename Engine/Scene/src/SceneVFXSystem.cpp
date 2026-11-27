@@ -58,6 +58,7 @@ namespace Axle {
         Name = def.Name;
         Enabled = def.Enabled;
         TriggerOnly = def.TriggerOnly;
+        RequestedRoute = def.RequestedRoute;
         OutputKind = def.OutputKind;
         MeshRef = def.MeshRef;
         SortLayer = def.SortLayer;
@@ -79,6 +80,7 @@ namespace Axle {
         def.Name = Name;
         def.Enabled = Enabled;
         def.TriggerOnly = TriggerOnly;
+        def.RequestedRoute = RequestedRoute;
         def.OutputKind = OutputKind;
         def.MeshRef = MeshRef;
         def.SortLayer = SortLayer;

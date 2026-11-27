@@ -25,6 +25,7 @@
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/LightingComponents.hpp>
 #include <Axle/AnimationComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 
 namespace Axle {
     void AssemblyEditorPanel::InitRHI(ImGuiLayer* layer) {
@@ -114,6 +115,10 @@ namespace Axle {
                 if (node.HasBoneSocket) node.BoneSocket = entity.GetComponent<BoneSocketComponent>();
                 node.HasFootIK = entity.HasComponent<FootIKComponent>();
                 if (node.HasFootIK) node.FootIK = entity.GetComponent<FootIKComponent>();
+                node.HasVFX = entity.HasComponent<VFXComponent>();
+                if (node.HasVFX) node.VFX = entity.GetComponent<VFXComponent>();
+                node.HasCharacterVFX = entity.HasComponent<CharacterVFXComponent>();
+                if (node.HasCharacterVFX) node.CharacterVFX = entity.GetComponent<CharacterVFXComponent>();
                 node.PassiveSections = std::move(sections); node.AuthoredUUID = entity.GetUUID();
             }
             for (auto& child : node.Children) if (!capture(child)) return false;
@@ -268,6 +273,16 @@ namespace Axle {
                 if (node.HasRigidBody) {
                     auto& rb = ent.AddComponent<RigidBody3D>();
                     rb = node.RigidBody;
+                }
+
+                if (node.HasVFX) {
+                    auto& vfx = ent.AddComponent<VFXComponent>(node.VFX);
+                    vfx.ClearRuntimeState();
+                }
+
+                if (node.HasCharacterVFX) {
+                    auto& cvfx = ent.AddComponent<CharacterVFXComponent>(node.CharacterVFX);
+                    cvfx.ClearRuntimeState();
                 }
 
                 node.AuthoredUUID = ent.GetUUID();

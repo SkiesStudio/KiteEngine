@@ -55,14 +55,6 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         [this] { return m_HLSLStudioPanel.IsDirty(); },
         [this](std::string&) { return m_HLSLStudioPanel.SaveFile(); },
         [this](std::string&) { m_HLSLStudioPanel.DiscardChanges(); return true; }});
-    documents.push_back({"vfx", "VFX document", PathFromUtf8(m_VFXEditorPanel.GetDocument().GetFilePath()),
-        [this] { return m_VFXEditorPanel.GetDocument().IsDirty(); },
-        [this](std::string&) {
-            if (!m_VFXEditorPanel.GetDocument().GetFilePath().empty()) return m_VFXEditorPanel.SaveDocument();
-            const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-            auto path = FileDialogs::SaveFile("VFX Effect (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
-            return !path.empty() && m_VFXEditorPanel.SaveDocumentAs(path);
-        }, [this](std::string&) { m_VFXEditorPanel.DiscardDocument(); return true; }});
     for (const auto& tab : m_WorkspaceTabs) {
         const uint64_t tabID = tab.TabID;
         if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
@@ -260,8 +252,24 @@ void EditorLayer::OpenShaderDocument(const std::filesystem::path& path) {
     m_HLSLStudioPanel.OpenFile(path); m_ShowHLSLStudio = true; m_HLSLStudioPanel.SetOpen(true); m_HLSLStudioPanel.Focus();
 }
 void EditorLayer::OpenVFXDocument(const std::filesystem::path& path) {
-    if (!CheckDocuments("open-vfx", "Save or discard VFX edits before opening another file.", [this, path] { OpenVFXDocument(path); }, "vfx")) return;
-    m_ShowVFXEditor = true; m_VFXEditorPanel.SetOpen(true); m_VFXEditorPanel.OpenDocument(Axle::PathToUtf8(path));
+    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::VFX, resolved); existing && existing->VFXPanel) {
+        m_ActiveWorkspaceTabID = existing->TabID;
+        m_LastActiveStudioTabID = existing->TabID;
+        existing->VFXPanel->SetSceneContext(m_Scene.get());
+        existing->VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
+        return;
+    }
+    WorkspaceTab& targetTab = AcquireTargetVFXStudioTab();
+    if (targetTab.VFXPanel) {
+        targetTab.VFXPanel->OpenDocument(Axle::PathToUtf8(resolved));
+    }
+}
+bool EditorLayer::OpenVFXAssetForCapture(const std::filesystem::path& path) {
+    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    if (!std::filesystem::exists(resolved)) return false;
+    OpenVFXDocument(resolved);
+    return true;
 }
 bool EditorLayer::OpenMaterialGraphResolved(const std::filesystem::path& resolved) {
     if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::MaterialGraph, resolved)) {
@@ -350,7 +358,6 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
     }
     m_HLSLStudioPanel.RelocateCleanDocument(rebase(m_HLSLStudioPanel.GetCurrentFilePath()));
     m_AssemblyEditorPanel.RelocateCleanDocument(rebase(m_AssemblyEditorPanel.GetCurrentAsset()));
-    m_VFXEditorPanel.RelocateCleanDocument(rebase(Axle::PathFromUtf8(m_VFXEditorPanel.GetDocument().GetFilePath())));
     for (auto& tab : m_WorkspaceTabs) {
         if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
             tab.AnimationPanel->RelocateCleanDocuments(oldAssets, newAssets);

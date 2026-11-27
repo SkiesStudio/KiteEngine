@@ -27,6 +27,7 @@
 #include <Axle/MaterialGraphSession.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetDSL.hpp>
@@ -156,7 +157,6 @@ void EditorLayer::OnAttach() {
     m_ImGuiLayer = imguiLayer;
     m_AssetPreviewPanel.InitRHI(imguiLayer);
     m_AssemblyEditorPanel.InitRHI(imguiLayer);
-    m_VFXEditorPanel.InitRHI(imguiLayer);
     m_SceneHierarchyPanel.SetImGuiLayer(imguiLayer);
     m_ContentBrowserPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     m_ContentBrowserPanel.SetImGuiLayer(imguiLayer);
@@ -169,9 +169,10 @@ void EditorLayer::OnAttach() {
         OpenUICanvasDesigner(path);
     });
     m_SceneHierarchyPanel.SetOpenVFXEditorCallback([this](Axle::Entity entity) {
-        m_ShowVFXEditor = true;
-        m_VFXEditorPanel.SetOpen(true);
-        m_VFXEditorPanel.OpenEntityEffect(entity);
+        OpenVFXEntity(entity);
+    });
+    m_SceneHierarchyPanel.SetOpenVFXAssetCallback([this](const std::filesystem::path& path) {
+        OpenVFXDocument(path);
     });
     m_SceneHierarchyPanel.SetCameraPilotCallbacks(
         [this](Axle::Entity entity) { return IsPilotingEntity(entity); },
@@ -454,8 +455,6 @@ void EditorLayer::OnDetach() {
     m_AssemblyEditorPanel.SetSceneContext(nullptr, nullptr, nullptr);
     m_AssetPreviewPanel.ShutdownPreview();
     m_AssemblyEditorPanel.ShutdownPreview();
-    m_VFXEditorPanel.SetSceneContext(nullptr);
-    m_VFXEditorPanel.ShutdownRHI();
     m_EditorCanvas.Shutdown();
     ShutdownWorkspaceTabs();
     m_ImGuiLayer = nullptr;
@@ -1679,8 +1678,12 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_Scene->GetVFXSystem().TickEditPreview(*m_Scene, ts, m_PhysicsScene.get());
     }
 
-    m_VFXEditorPanel.SetPhysicsScene(m_PhysicsScene.get());
-    m_VFXEditorPanel.OnUpdate(ts);
+    if (auto* activeTab = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+        activeTab && activeTab->Kind == WorkspaceTabKind::VFX && activeTab->VFXPanel) {
+        activeTab->VFXPanel->SetSceneContext(m_Scene.get());
+        activeTab->VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
+        activeTab->VFXPanel->OnUpdate(ts);
+    }
 
     // Editor Free-Fly Camera (Active in Edit mode, Pause mode, or Eject Free-Fly mode during Play)
     if (!materialWorkspaceActive && (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay)) {
@@ -2673,7 +2676,6 @@ void EditorLayer::OnImGuiRender() {
             ImGui::MenuItem("Console", nullptr, &m_ShowConsole);
             ImGui::MenuItem("Project", nullptr, &m_ShowContentBrowser);
             ImGui::MenuItem("Assembly Editor", nullptr, &m_ShowAssemblyEditor);
-            ImGui::MenuItem("Visual FX (VFX) Editor", nullptr, &m_ShowVFXEditor);
             ImGui::MenuItem("UI Library", nullptr, &m_ShowUIPalette);
             const WorkspaceTab* activeStudio = FindWorkspaceTab(m_ActiveWorkspaceTabID);
             const bool canvasWorkspaceActive = (activeStudio && activeStudio->Kind == WorkspaceTabKind::CanvasStudio);
@@ -2708,6 +2710,17 @@ void EditorLayer::OnImGuiRender() {
             }
             if (ImGui::MenuItem("New Animation Studio Tab")) {
                 CreateAnimationStudioTab(true);
+            }
+            const bool vfxWorkspaceActive = (activeStudio && activeStudio->Kind == WorkspaceTabKind::VFX);
+            if (ImGui::MenuItem("VFX Studio", nullptr, vfxWorkspaceActive)) {
+                if (vfxWorkspaceActive) {
+                    m_ActiveWorkspaceTabID = 0;
+                } else {
+                    ActivateOrCreateWorkspaceTab(WorkspaceTabKind::VFX);
+                }
+            }
+            if (ImGui::MenuItem("New VFX Studio Tab")) {
+                CreateVFXStudioTab(true);
             }
             if (ImGui::BeginMenu("Developer / Advanced")) {
                 ImGui::MenuItem("HLSL Shader Studio", nullptr, &m_ShowHLSLStudio);
@@ -3841,14 +3854,6 @@ void EditorLayer::OnImGuiRender() {
 
     // 10. Assembly Editor Panel (Phase 12)
     m_AssemblyEditorPanel.OnImGuiRender(&m_ShowAssemblyEditor);
-
-    // 10b. Visual FX (VFX) Editor Panel (Phase 31 Step 6)
-    if (m_ShowVFXEditor) {
-        m_VFXEditorPanel.SetSceneContext(m_Scene.get());
-        m_VFXEditorPanel.SetPhysicsScene(m_PhysicsScene.get());
-        m_VFXEditorPanel.SetSelectedEntity(m_SceneHierarchyPanel.GetSelectedEntity());
-        m_VFXEditorPanel.OnImGuiRender(&m_ShowVFXEditor);
-    }
 
     // 10d. HLSL Shader Studio Panel (Phase 38.1 Step 4)
     if (m_ShowHLSLStudio) {
@@ -5805,6 +5810,89 @@ EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetAnimationStudioTab() {
     return CreateAnimationStudioTab(true);
 }
 
+EditorLayer::WorkspaceTab& EditorLayer::CreateVFXStudioTab(bool activate) {
+    WorkspaceTab tab;
+    tab.TabID = m_NextWorkspaceTabID++;
+    tab.Kind = WorkspaceTabKind::VFX;
+    tab.VFXPanel = std::make_unique<Axle::VFXStudioPanel>();
+    if (m_ImGuiLayer) {
+        tab.VFXPanel->InitRHI(m_ImGuiLayer);
+    }
+    tab.VFXPanel->SetSceneContext(m_Scene.get());
+    tab.VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
+    tab.VFXPanel->SetSceneRenderSettings(m_LastRenderSettings);
+    tab.VFXPanel->SetOnPublishedCallback([this](const std::filesystem::path& savedPath) {
+        m_ContentBrowserPanel.RefreshThumbnails();
+        if (m_Scene && !savedPath.empty()) {
+            std::string relPath;
+            const std::string pathArg = Axle::FileSystem::MakeAssetReference(savedPath, relPath)
+                ? relPath : Axle::PathToUtf8(savedPath);
+            Axle::ParticleEffectDefinition reloadedDef;
+            uint64_t identityUUID = 0;
+            if (Axle::VFXAssetCodec::LoadFromFile(Axle::PathToUtf8(savedPath), reloadedDef, &identityUUID, nullptr, false)) {
+                m_Scene->GetVFXSystem().ReloadAsset(
+                    *m_Scene,
+                    identityUUID != 0 ? Axle::UUID(identityUUID) : Axle::UUID(0),
+                    pathArg,
+                    nullptr);
+            }
+        }
+    });
+    tab.VFXPanel->SetOpen(true);
+
+    m_WorkspaceTabs.push_back(std::move(tab));
+    auto& ref = m_WorkspaceTabs.back();
+    if (activate) {
+        m_ActiveWorkspaceTabID = ref.TabID;
+        m_LastActiveStudioTabID = ref.TabID;
+    }
+    return ref;
+}
+
+EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetVFXStudioTab() {
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::VFX && tab.VFXPanel &&
+            !tab.VFXPanel->GetCurrentPath().has_value() &&
+            !tab.VFXPanel->IsDirty()) {
+            m_ActiveWorkspaceTabID = tab.TabID;
+            m_LastActiveStudioTabID = tab.TabID;
+            tab.VFXPanel->SetOpen(true);
+            return tab;
+        }
+    }
+    return CreateVFXStudioTab(true);
+}
+
+void EditorLayer::OpenVFXEntity(Axle::Entity entity) {
+    if (!entity || !entity.HasComponent<Axle::VFXComponent>()) {
+        return;
+    }
+    const auto& vfx = entity.GetComponent<Axle::VFXComponent>();
+    if (vfx.BindingMode == Axle::VFXBindingMode::Reference && !vfx.AssetPath.empty()) {
+        const auto resolved = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(vfx.AssetPath));
+        if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::VFX, resolved); existing && existing->VFXPanel) {
+            m_ActiveWorkspaceTabID = existing->TabID;
+            m_LastActiveStudioTabID = existing->TabID;
+            existing->VFXPanel->SetSceneContext(m_Scene.get());
+            existing->VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
+            existing->VFXPanel->SetSelectedEntity(entity);
+            return;
+        }
+        WorkspaceTab& targetTab = AcquireTargetVFXStudioTab();
+        if (targetTab.VFXPanel) {
+            targetTab.VFXPanel->OpenDocument(Axle::PathToUtf8(resolved));
+            targetTab.VFXPanel->SetSelectedEntity(entity);
+        }
+        return;
+    }
+    WorkspaceTab& targetTab = AcquireTargetVFXStudioTab();
+    if (targetTab.VFXPanel) {
+        targetTab.VFXPanel->SetSceneContext(m_Scene.get());
+        targetTab.VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
+        targetTab.VFXPanel->OpenEntityEffect(entity);
+    }
+}
+
 void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
     if (auto* lastTab = FindWorkspaceTab(m_LastActiveStudioTabID); lastTab && lastTab->Kind == kind) {
         m_ActiveWorkspaceTabID = lastTab->TabID;
@@ -5823,6 +5911,8 @@ void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
         CreateCanvasStudioTab(true);
     } else if (kind == WorkspaceTabKind::Animation) {
         CreateAnimationStudioTab(true);
+    } else if (kind == WorkspaceTabKind::VFX) {
+        CreateVFXStudioTab(true);
     }
 }
 
@@ -5932,6 +6022,9 @@ void EditorLayer::CloseWorkspaceTab(uint64_t tabID) {
     } else if (it->Kind == WorkspaceTabKind::Animation && it->AnimationPanel) {
         it->AnimationPanel->SetSceneContext(nullptr, nullptr);
         it->AnimationPanel->Shutdown();
+    } else if (it->Kind == WorkspaceTabKind::VFX && it->VFXPanel) {
+        it->VFXPanel->SetSceneContext(nullptr);
+        it->VFXPanel->Shutdown();
     }
     m_WorkspaceTabs.erase(it);
 
@@ -5981,6 +6074,7 @@ std::optional<std::filesystem::path> EditorLayer::GetWorkspaceTabPath(const Work
         case WorkspaceTabKind::Animation:
             return tab.AnimationPanel ? tab.AnimationPanel->GetActiveDocumentPath() : std::nullopt;
         case WorkspaceTabKind::VFX:
+            return tab.VFXPanel ? tab.VFXPanel->GetCurrentPath() : std::nullopt;
         case WorkspaceTabKind::Scene:
             return std::nullopt;
     }
@@ -6009,7 +6103,7 @@ std::string EditorLayer::GetWorkspaceTabTitle(const WorkspaceTab& tab) const {
             return "Untitled Canvas";
         }
         case WorkspaceTabKind::VFX:
-            return "Untitled VFX";
+            return tab.VFXPanel ? tab.VFXPanel->GetWorkspaceTitle() : "Untitled VFX";
         case WorkspaceTabKind::Animation:
             return tab.AnimationPanel ? tab.AnimationPanel->GetWorkspaceTitle() : "Animation Studio";
         case WorkspaceTabKind::Scene:
@@ -6027,6 +6121,7 @@ bool EditorLayer::IsWorkspaceTabDirty(const WorkspaceTab& tab) const {
         case WorkspaceTabKind::Animation:
             return tab.AnimationPanel && tab.AnimationPanel->IsDirty();
         case WorkspaceTabKind::VFX:
+            return tab.VFXPanel && tab.VFXPanel->IsDirty();
         case WorkspaceTabKind::Scene:
             return false;
     }
@@ -6060,7 +6155,15 @@ bool EditorLayer::SaveWorkspaceTab(WorkspaceTab& tab, std::string& err) {
             if (!tab.AnimationPanel) return true;
             return tab.AnimationPanel->SaveAllDocuments(&err);
         }
-        case WorkspaceTabKind::VFX:
+        case WorkspaceTabKind::VFX: {
+            if (!tab.VFXPanel) return true;
+            if (tab.VFXPanel->GetCurrentPath().has_value()) {
+                return tab.VFXPanel->SaveDocument(&err);
+            }
+            const auto root = Axle::PathToUtf8(Axle::FileSystem::GetAssetDirectory());
+            auto savePath = Axle::FileDialogs::SaveFile("VFX Effect (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+            return !savePath.empty() && tab.VFXPanel->SaveDocumentAs(savePath, &err);
+        }
         case WorkspaceTabKind::Scene:
             return true;
     }
@@ -6083,6 +6186,7 @@ bool EditorLayer::DiscardWorkspaceTab(WorkspaceTab& tab, std::string& err) {
         case WorkspaceTabKind::Animation:
             return !tab.AnimationPanel || tab.AnimationPanel->DiscardAllChanges(&err);
         case WorkspaceTabKind::VFX:
+            return !tab.VFXPanel || tab.VFXPanel->DiscardChanges(&err);
         case WorkspaceTabKind::Scene:
             return true;
     }
@@ -6098,6 +6202,8 @@ void EditorLayer::RelocateCleanWorkspaceTab(WorkspaceTab& tab, const std::filesy
             if (tab.CanvasPanel) tab.CanvasPanel->RelocateCleanDocument(newPath);
             break;
         case WorkspaceTabKind::VFX:
+            if (tab.VFXPanel) tab.VFXPanel->RelocateCleanDocument(newPath);
+            break;
         case WorkspaceTabKind::Animation:
         case WorkspaceTabKind::Scene:
             break;
@@ -6125,6 +6231,14 @@ void EditorLayer::RenderActiveWorkspaceTab(WorkspaceTab& tab, const ImVec2& pos,
             }
             break;
         case WorkspaceTabKind::VFX:
+            if (tab.VFXPanel) {
+                tab.VFXPanel->SetSceneContext(m_Scene.get());
+                tab.VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
+                tab.VFXPanel->SetSelectedEntity(m_SceneHierarchyPanel.GetSelectedEntity());
+                const std::string windowID = std::to_string(tab.TabID);
+                tab.VFXPanel->RenderWorkspaceView(pos, size, windowID);
+            }
+            break;
         case WorkspaceTabKind::Scene:
             break;
     }
@@ -6139,6 +6253,8 @@ void EditorLayer::TickBackgroundWorkspaceTab(WorkspaceTab& tab) {
             if (tab.AnimationPanel) tab.AnimationPanel->TickBackground();
             break;
         case WorkspaceTabKind::VFX:
+            if (tab.VFXPanel) tab.VFXPanel->TickBackground();
+            break;
         case WorkspaceTabKind::Scene:
             break;
     }
@@ -6150,6 +6266,9 @@ void EditorLayer::PropagateSceneContextToWorkspaceTabs() {
             tab.MaterialPanel->SetSceneContext(m_Scene.get(), &m_SerializerContext);
         } else if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
             tab.AnimationPanel->SetSceneContext(m_Scene.get(), &m_SerializerContext);
+        } else if (tab.Kind == WorkspaceTabKind::VFX && tab.VFXPanel) {
+            tab.VFXPanel->SetSceneContext(m_Scene.get());
+            tab.VFXPanel->SetPhysicsScene(m_PhysicsScene.get());
         }
     }
 }
@@ -6160,6 +6279,8 @@ void EditorLayer::PropagateRenderSettingsToWorkspaceTabs(const Axle::SceneRender
             tab.MaterialPanel->SetSceneRenderSettings(settings);
         } else if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
             tab.AnimationPanel->SetSceneRenderSettings(settings);
+        } else if (tab.Kind == WorkspaceTabKind::VFX && tab.VFXPanel) {
+            tab.VFXPanel->SetSceneRenderSettings(settings);
         }
     }
 }
@@ -6174,6 +6295,9 @@ void EditorLayer::ShutdownWorkspaceTabs() {
         } else if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
             tab.AnimationPanel->SetSceneContext(nullptr, nullptr);
             tab.AnimationPanel->Shutdown();
+        } else if (tab.Kind == WorkspaceTabKind::VFX && tab.VFXPanel) {
+            tab.VFXPanel->SetSceneContext(nullptr);
+            tab.VFXPanel->Shutdown();
         }
     }
     m_WorkspaceTabs.clear();
@@ -6212,6 +6336,17 @@ Axle::AnimationStudioPanel& EditorLayer::GetAnimationStudioPanel() {
         if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) return *tab.AnimationPanel;
     }
     return *CreateAnimationStudioTab(false).AnimationPanel;
+}
+
+Axle::VFXStudioPanel& EditorLayer::GetVFXStudioPanel() {
+    if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
+        active && active->Kind == WorkspaceTabKind::VFX && active->VFXPanel) {
+        return *active->VFXPanel;
+    }
+    for (auto& tab : m_WorkspaceTabs) {
+        if (tab.Kind == WorkspaceTabKind::VFX && tab.VFXPanel) return *tab.VFXPanel;
+    }
+    return *CreateVFXStudioTab(false).VFXPanel;
 }
 
 void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
@@ -6415,10 +6550,9 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         if (ImGui::MenuItem(AXLE_ICON_FILM "  New Animation Studio Tab")) {
             CreateAnimationStudioTab(true);
         }
-        ImGui::Separator();
-        ImGui::BeginDisabled();
-        ImGui::MenuItem(AXLE_ICON_SPARKLES "  VFX Studio Tab (Planned)");
-        ImGui::EndDisabled();
+        if (ImGui::MenuItem(AXLE_ICON_SPARKLES "  New VFX Studio Tab")) {
+            CreateVFXStudioTab(true);
+        }
         ImGui::EndPopup();
     }
 

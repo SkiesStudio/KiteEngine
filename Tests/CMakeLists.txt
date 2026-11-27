@@ -404,6 +404,22 @@ if(TARGET Axle::UI)
     add_test(NAME MaterialGraphStudioUnitTests COMMAND $<TARGET_FILE:AxleMaterialGraphStudioUnitTests>)
     set_tests_properties(MaterialGraphStudioUnitTests PROPERTIES LABELS "ui;material;cpu" TIMEOUT 120)
 
+    add_executable(AxleVFXStudioTests EXCLUDE_FROM_ALL src/Test_VFXStudio.cpp)
+    target_include_directories(AxleVFXStudioTests PRIVATE src)
+    target_link_libraries(AxleVFXStudioTests PRIVATE Axle::Core Axle::Asset Axle::Scene Axle::VFX Axle::UI glad glfw)
+    target_compile_definitions(AxleVFXStudioTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
+    if(MSVC)
+        target_compile_options(AxleVFXStudioTests PRIVATE /bigobj /FS)
+    endif()
+    if(WIN32)
+        add_custom_command(TARGET AxleVFXStudioTests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleVFXStudioTests>/dxcompiler.dll"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleVFXStudioTests>/dxil.dll")
+    endif()
+    list(APPEND AXLE_TEST_TARGETS AxleVFXStudioTests)
+    add_test(NAME VFXStudioTests COMMAND $<TARGET_FILE:AxleVFXStudioTests> --headless)
+    set_tests_properties(VFXStudioTests PROPERTIES LABELS "vfx;ui;cpu" TIMEOUT 120)
+
     add_executable(AxleAnimationStudioTests EXCLUDE_FROM_ALL
         src/Test_AnimationStudioB11.cpp
         "${CMAKE_SOURCE_DIR}/Editor/src/DocumentGuard.cpp")
@@ -1580,6 +1596,9 @@ set(AXLE_VFX_REGRESSION_TARGETS
 )
 if(TARGET AxleMaterialGraphStudioUnitTests)
     list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleMaterialGraphStudioUnitTests)
+endif()
+if(TARGET AxleVFXStudioTests)
+    list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleVFXStudioTests)
 endif()
 if(TARGET AxleVFXGPUTests)
     list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleVFXGPUTests)

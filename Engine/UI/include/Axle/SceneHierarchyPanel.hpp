@@ -72,6 +72,7 @@ namespace Axle {
         void SetOpenAssemblyEditorCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenAssemblyEditorCallback = callback; }
         void SetOpenUICanvasDesignerCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenUICanvasDesignerCallback = callback; }
         void SetOpenVFXEditorCallback(std::function<void(Entity)> callback) { m_OnOpenVFXEditorCallback = callback; }
+        void SetOpenVFXAssetCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenVFXAssetCallback = std::move(callback); }
         void SetOpenHLSLStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenHLSLStudioCallback = callback; }
         void SetOpenMaterialGraphCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenMaterialGraphCallback = callback; }
         void SetOpenFlatMaterialInStudioCallback(std::function<void(const std::filesystem::path&, const MaterialComponent*)> callback) {
@@ -155,6 +156,7 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> m_OnOpenAssemblyEditorCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenUICanvasDesignerCallback;
         std::function<void(Entity)> m_OnOpenVFXEditorCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenVFXAssetCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenHLSLStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenMaterialGraphCallback;
         std::function<void(const std::filesystem::path&, const MaterialComponent*)> m_OnOpenFlatMaterialInStudioCallback;

@@ -14,7 +14,7 @@
 #include <Axle/ContentBrowserPanel.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/AssemblyEditorPanel.hpp>
-#include <Axle/VFXEditorPanel.hpp>
+#include <Axle/VFXStudioPanel.hpp>
 #include <Axle/UIPalettePanel.hpp>
 #include <Axle/UICanvasDesignerPanel.hpp>
 #include <Axle/HLSLStudioPanel.hpp>
@@ -309,7 +309,6 @@ private:
     Axle::ContentBrowserPanel m_ContentBrowserPanel;
     Axle::AssetPreviewPanel m_AssetPreviewPanel;
     Axle::AssemblyEditorPanel m_AssemblyEditorPanel;
-    Axle::VFXEditorPanel m_VFXEditorPanel;
     Axle::DebugPanel m_DebugPanel;
     Axle::UIPalettePanel m_UIPalettePanel;
     Axle::RectTransformGizmo m_Viewport2DGizmo;
@@ -331,8 +330,7 @@ private:
         std::unique_ptr<Axle::MaterialGraphStudioPanel> MaterialPanel;
         std::unique_ptr<Axle::UICanvasDesignerPanel> CanvasPanel;
         std::unique_ptr<Axle::AnimationStudioPanel> AnimationPanel;
-        // Extension slots for future full-workspace Studio tabs:
-        // std::unique_ptr<Axle::VFXStudioPanel> VFXPanel;
+        std::unique_ptr<Axle::VFXStudioPanel> VFXPanel;
     };
     std::vector<WorkspaceTab> m_WorkspaceTabs;
     uint64_t m_NextWorkspaceTabID = 1;
@@ -347,7 +345,6 @@ private:
     bool m_ShowConsole = true;
     bool m_ShowContentBrowser = true;
     bool m_ShowAssemblyEditor = false;
-    bool m_ShowVFXEditor = false;
     bool m_ShowHLSLStudio = false;
     bool m_ShowUIPalette = true;
     bool m_ShowPluginsPanel = false;
@@ -364,9 +361,11 @@ public:
     void SetExpectedPluginSnapshot(Axle::PluginRestartSnapshot snapshot) { m_ExpectedPluginSnapshot = std::move(snapshot); }
     bool OpenMaterialGraphAssetForCapture(const std::filesystem::path& path);
     bool OpenAnimationAssetForCapture(const std::filesystem::path& path);
+    bool OpenVFXAssetForCapture(const std::filesystem::path& path);
     void SetSceneWorkspaceActiveForCapture() { m_ActiveWorkspaceTabID = 0; }
     Axle::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel();
     Axle::AnimationStudioPanel& GetAnimationStudioPanel();
+    Axle::VFXStudioPanel& GetVFXStudioPanel();
 private:
     bool CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document = {});
     std::vector<Axle::GuardedDocument> CollectDocuments();
@@ -398,6 +397,9 @@ private:
     WorkspaceTab& AcquireTargetCanvasStudioTab();
     WorkspaceTab& CreateAnimationStudioTab(bool activate = true);
     WorkspaceTab& AcquireTargetAnimationStudioTab();
+    WorkspaceTab& CreateVFXStudioTab(bool activate = true);
+    WorkspaceTab& AcquireTargetVFXStudioTab();
+    void OpenVFXEntity(Axle::Entity entity);
     void ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind);
     void CloseWorkspaceTab(uint64_t tabID);
     void RequestCloseWorkspaceTab(uint64_t tabID);
