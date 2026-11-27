@@ -214,6 +214,21 @@ namespace Axle {
             if (!std::isfinite(emitter.Config.EmissionRate) || emitter.Config.EmissionRate < 0.0f) {
                 outErrors.push_back("Emitter '" + emitter.Id + "' has negative or non-finite EmissionRate.");
             }
+            if (!std::isfinite(emitter.Config.RateOverDistance) || emitter.Config.RateOverDistance < 0.0f) {
+                outErrors.push_back("Emitter '" + emitter.Id + "' has negative or non-finite RateOverDistance.");
+            }
+            if (!std::isfinite(emitter.Config.TeleportThreshold) || emitter.Config.TeleportThreshold < 0.0f) {
+                outErrors.push_back("Emitter '" + emitter.Id + "' has negative or non-finite TeleportThreshold.");
+            }
+            if (!std::isfinite(emitter.Config.StartDelay) || emitter.Config.StartDelay < 0.0f) {
+                outErrors.push_back("Emitter '" + emitter.Id + "' has negative or non-finite StartDelay.");
+            }
+            if (!std::isfinite(emitter.Config.PrewarmTime) || emitter.Config.PrewarmTime < 0.0f || emitter.Config.PrewarmTime > 10.0f) {
+                outErrors.push_back("Emitter '" + emitter.Id + "' has PrewarmTime outside [0, 10].");
+            }
+            if (!std::isfinite(emitter.Config.EmitterVelocityInheritance)) {
+                outErrors.push_back("Emitter '" + emitter.Id + "' has non-finite EmitterVelocityInheritance.");
+            }
             const auto& config = emitter.Config;
             auto require = [&](bool valid, const std::string& field) {
                 if (!valid)
@@ -281,7 +296,8 @@ namespace Axle {
                             unit(burst.Probability),
                         "burst");
             for (const auto& link : config.SubEmitters)
-                require(static_cast<unsigned>(link.Trigger) <= 2 && unit(link.Probability),
+                require(static_cast<unsigned>(link.Trigger) <= 2 && unit(link.Probability) &&
+                            std::isfinite(link.VelocityInheritance),
                         "sub-emitter event");
             const auto& noise = config.CurlNoise;
             require(std::isfinite(noise.Frequency) && std::isfinite(noise.Strength) &&
@@ -318,6 +334,15 @@ namespace Axle {
             config.SpeedDistribution.Validate(outErrors, "Emitter '" + emitter.Id + "' SpeedDistribution");
             config.AlphaDistribution.Validate(outErrors, "Emitter '" + emitter.Id + "' AlphaDistribution");
             config.LinearColorGradient.Validate(outErrors, "Emitter '" + emitter.Id + "' LinearColorGradient");
+            config.VelocityOverLifetimeX.Validate(outErrors, "Emitter '" + emitter.Id + "' VelocityOverLifetimeX");
+            config.VelocityOverLifetimeY.Validate(outErrors, "Emitter '" + emitter.Id + "' VelocityOverLifetimeY");
+            config.VelocityOverLifetimeZ.Validate(outErrors, "Emitter '" + emitter.Id + "' VelocityOverLifetimeZ");
+            config.ForceOverLifetimeX.Validate(outErrors, "Emitter '" + emitter.Id + "' ForceOverLifetimeX");
+            config.ForceOverLifetimeY.Validate(outErrors, "Emitter '" + emitter.Id + "' ForceOverLifetimeY");
+            config.ForceOverLifetimeZ.Validate(outErrors, "Emitter '" + emitter.Id + "' ForceOverLifetimeZ");
+            require(finite(config.OrbitalVelocity) && finite(config.OrbitalCenterOffset) &&
+                        std::isfinite(config.OrbitalRadialVelocity),
+                    "orbital velocity parameters");
         }
 
         for (size_t i = 0; i < definition.ParameterBindings.size(); ++i) {

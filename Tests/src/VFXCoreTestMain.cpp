@@ -18,6 +18,7 @@
 #include <Axle/VFXParameterDistribution.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXStudioDocument.hpp>
+#include <Axle/VFXTransportController.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -746,6 +747,287 @@ namespace {
         return true;
     }
 
+    bool TestMotionContinuityAndKinematicModules() {
+        // 1. RateOverDistance + TeleportThreshold + NotifyTeleportCut + StartDelay
+        {
+            Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            cfg.MaxParticles = 512;
+            cfg.EmissionRate = 0.0f;
+            cfg.RateOverDistance = 10.0f;
+            cfg.TeleportThreshold = 5.0f;
+            cfg.InitialSpeed = {0.0f, 0.0f};
+            cfg.Lifetime = {2.0f, 2.0f};
+            cfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+
+            Axle::ParticleSystem sys(cfg);
+            sys.SetEmitting(true);
+            for (int i = 0; i < 5; ++i) {
+                sys.Update(1.0f / 60.0f, glm::vec3(0.0f));
+            }
+            VFX_CORE_CHECK(sys.GetActiveParticleCount() == 0,
+                           "Stationary RateOverDistance emitter spawns 0 particles");
+
+            sys.Update(1.0f / 60.0f, glm::vec3(3.0f, 0.0f, 0.0f));
+            VFX_CORE_CHECK(sys.GetActiveParticleCount() == 30,
+                           "3m move at 10/m spawns 30 sub-segment particles");
+            float minX = 1e9f, maxX = -1e9f;
+            for (uint32_t i = 0; i < sys.GetActiveParticleCount(); ++i) {
+                minX = std::min(minX, sys.GetPool().GetPositions()[i].x);
+                maxX = std::max(maxX, sys.GetPool().GetPositions()[i].x);
+            }
+            VFX_CORE_CHECK(minX > 0.0f && maxX < 3.0f && (maxX - minX) > 2.5f,
+                           "RateOverDistance interpolates spawns evenly along [prevPos, currPos]");
+
+            // Teleport > TeleportThreshold (5m): no trail burst across the cut
+            sys.Update(1.0f / 60.0f, glm::vec3(20.0f, 0.0f, 0.0f));
+            VFX_CORE_CHECK(sys.GetTeleportCutCount() == 1 && sys.GetActiveParticleCount() == 30,
+                           "Move exceeding TeleportThreshold triggers teleport cut with 0 trail spawns");
+
+            // Explicit NotifyTeleportCut suppresses short 2m move on next tick
+            sys.NotifyTeleportCut();
+            sys.Update(1.0f / 60.0f, glm::vec3(22.0f, 0.0f, 0.0f));
+            VFX_CORE_CHECK(sys.GetTeleportCutCount() == 2 && sys.GetActiveParticleCount() == 30,
+                           "NotifyTeleportCut suppresses RateOverDistance across discontinuity cut");
+        }
+
+        // 2. StartDelay + Prewarm (with external callback suppression)
+        {
+            Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            cfg.Modules.SubEmitters = true;
+            cfg.MaxParticles = 512;
+            cfg.EmissionRate = 60.0f;
+            cfg.StartDelay = 0.25f;
+            cfg.PrewarmTime = 1.0f;
+            cfg.Lifetime = {2.0f, 2.0f};
+            cfg.SubEmitters.push_back({Axle::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, false, 1.0f});
+
+            Axle::ParticleSystem sys(cfg);
+            uint32_t externalCalls = 0;
+            sys.SetSubEmitterCallback([&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&,
+                                          const glm::vec3&, const glm::vec4&, uint32_t) { ++externalCalls; });
+            sys.SetEmitting(true);
+            for (int i = 0; i < 10; ++i) sys.Update(0.02f); // 0.20s < 0.25s StartDelay
+            VFX_CORE_CHECK(sys.GetActiveParticleCount() == 0,
+                           "No emissions occur before StartDelay elapses");
+            for (int i = 0; i < 10; ++i) sys.Update(0.02f); // 0.40s > 0.25s StartDelay
+            VFX_CORE_CHECK(sys.GetActiveParticleCount() > 0 && externalCalls > 0,
+                           "Emissions start after StartDelay and invoke live callbacks");
+
+            sys.Reset();
+            externalCalls = 0;
+            sys.Prewarm(cfg.PrewarmTime, 1.0f / 60.0f);
+            VFX_CORE_CHECK(sys.GetActiveParticleCount() > 0 && externalCalls == 0,
+                           "Prewarm populates pool while suppressing external gameplay callbacks");
+        }
+
+        // 3. Per-axis Local/World VelocityOverLifetime, ForceOverLifetime & OrbitalVelocity
+        {
+            Axle::ParticleEmitterConfig localVelCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            localVelCfg.SimulationSpace = Axle::ParticleSimulationSpace::World;
+            localVelCfg.EmissionRate = 0.0f;
+            localVelCfg.InitialSpeed = {0.0f, 0.0f};
+            localVelCfg.Drag = 0.0f;
+            localVelCfg.Lifetime = {5.0f, 5.0f};
+            localVelCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+            localVelCfg.UseVelocityOverLifetime = true;
+            localVelCfg.VelocityOverLifetimeLocalSpace = true;
+            localVelCfg.VelocityOverLifetimeZ = Axle::VFXScalarCurve::FromConstant(10.0f);
+            localVelCfg.UseForceOverLifetime = true;
+            localVelCfg.ForceOverLifetimeLocalSpace = false;
+            localVelCfg.ForceOverLifetimeX = Axle::VFXScalarCurve::FromConstant(4.0f);
+
+            const glm::quat rot90Y = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+            Axle::ParticleSystem sys(localVelCfg);
+            sys.EmitBurst(1, glm::vec3(0.0f), rot90Y);
+            sys.Update(0.5f, glm::vec3(0.0f), rot90Y);
+            const glm::vec3 p = sys.GetPool().GetPositions()[0];
+            // Local +Z rotated +90deg around Y maps to World +X (~5.0m from vel) + World +X (~1.0m from force*0.5^2)
+            VFX_CORE_CHECK(p.x > 5.4f && std::abs(p.z) < 0.01f,
+                           "Local VelocityOverLifetime rotates with emitter while World ForceOverLifetime stays world-aligned");
+
+            Axle::ParticleEmitterConfig orbCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            orbCfg.SimulationSpace = Axle::ParticleSimulationSpace::Local;
+            orbCfg.EmissionRate = 0.0f;
+            orbCfg.InitialSpeed = {0.0f, 0.0f};
+            orbCfg.Drag = 0.0f;
+            orbCfg.Lifetime = {5.0f, 5.0f};
+            orbCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+            orbCfg.OrbitalVelocityEnabled = true;
+            orbCfg.OrbitalVelocity = glm::vec3(0.0f, 3.0f, 0.0f);
+            orbCfg.OrbitalCenterOffset = glm::vec3(-1.0f, 0.0f, 0.0f);
+            orbCfg.OrbitalRadialVelocity = 1.0f;
+            Axle::ParticleSystem orbSys(orbCfg);
+            orbSys.EmitBurst(1);
+            orbSys.Update(0.1f);
+            const glm::vec3 op = orbSys.GetPool().GetPositions()[0];
+            VFX_CORE_CHECK(op.x > 0.05f && op.z < -0.2f,
+                           "OrbitalVelocity adds tangential swirl plus radial motion around OrbitalCenterOffset");
+        }
+
+        // 4. Separate EmitterVelocityInheritance vs SubEmitterConfig::VelocityInheritance + Codec round-trip
+        {
+            Axle::ParticleEmitterConfig parentCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            parentCfg.Modules.SubEmitters = true;
+            parentCfg.EmissionRate = 0.0f;
+            parentCfg.InitialSpeed = {0.0f, 0.0f};
+            parentCfg.Drag = 0.0f;
+            parentCfg.Lifetime = {2.0f, 2.0f};
+            parentCfg.RateOverDistance = 1.0f;
+            parentCfg.TeleportThreshold = 100.0f;
+            parentCfg.EmitterVelocityInheritance = 0.5f;
+            parentCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+            parentCfg.SubEmitters.push_back({Axle::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, true, 0.25f});
+
+            Axle::ParticleEmitterConfig childCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            childCfg.Name = "Child";
+            childCfg.EmissionRate = 0.0f;
+            childCfg.InitialSpeed = {0.0f, 0.0f};
+            childCfg.Drag = 0.0f;
+            childCfg.Lifetime = {2.0f, 2.0f};
+            childCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+
+            auto childSys = std::make_shared<Axle::ParticleSystem>(childCfg);
+            Axle::ParticleSystem parentSys(parentCfg);
+            parentSys.AddChildSystem("Child", childSys);
+            parentSys.SetEmitting(true);
+            parentSys.Update(0.1f, glm::vec3(0.0f));
+            parentSys.Update(0.1f, glm::vec3(2.0f, 0.0f, 0.0f)); // emitter vel = 20 m/s
+            VFX_CORE_CHECK(parentSys.GetPool().GetActiveCount() == 2 && childSys->GetPool().GetActiveCount() == 2,
+                           "RateOverDistance parent and birth sub-emitter both spawn");
+            VFX_CORE_CHECK(std::abs(parentSys.GetPool().GetVelocities()[0].x - 10.0f) < 0.05f,
+                           "EmitterVelocityInheritance (0.5 * 20 = 10) applied independently");
+            VFX_CORE_CHECK(std::abs(childSys->GetPool().GetVelocities()[0].x - 2.5f) < 0.05f,
+                           "SubEmitterConfig::VelocityInheritance (0.25 * 10 = 2.5) applied independently");
+
+            // Round-trip & validation check
+            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("MotionSchema");
+            parentCfg.UseVelocityOverLifetime = true;
+            parentCfg.VelocityOverLifetimeX = Axle::VFXScalarCurve::FromLinear(0.0f, 5.0f);
+            parentCfg.UseForceOverLifetime = true;
+            parentCfg.ForceOverLifetimeY = Axle::VFXScalarCurve::FromConstant(-2.0f);
+            parentCfg.OrbitalVelocityEnabled = true;
+            parentCfg.OrbitalVelocity = {0.0f, 1.5f, 0.0f};
+            parentCfg.StartDelay = 0.1f;
+            parentCfg.PrewarmTime = 0.5f;
+            def.Emitters[0].Config = parentCfg;
+            Axle::EmitterDefinition childDef;
+            childDef.Id = "Child";
+            childDef.Name = "Child";
+            childDef.TriggerOnly = true;
+            childDef.Config = childCfg;
+            def.Emitters.push_back(std::move(childDef));
+            const std::string dsl = Axle::VFXAssetCodec::Serialize(def);
+            Axle::ParticleEffectDefinition reloaded;
+            VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, reloaded) && reloaded == def,
+                           "M20-03.1 continuity & kinematic fields round-trip cleanly");
+
+            reloaded.Emitters[0].Config.PrewarmTime = 12.0f;
+            std::vector<std::string> errors;
+            VFX_CORE_CHECK(!Axle::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
+                           "PrewarmTime > 10s fails validation cleanly");
+        }
+        return true;
+    }
+
+    bool TestSharedTransportAndDeterministicSeek() {
+        Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        cfg.Modules.SubEmitters = true;
+        cfg.EmissionRate = 30.0f;
+        cfg.Duration = 4.0f;
+        cfg.Looping = true;
+        cfg.PrewarmTime = 0.25f;
+        cfg.SubEmitters.push_back({Axle::SubEmitterTrigger::Birth, "Sparks", 1, 1.0f, true, false, 1.0f});
+
+        Axle::ParticleEmitterConfig childCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        childCfg.Name = "Sparks";
+        childCfg.EmissionRate = 0.0f;
+
+        auto setupHarness = [&](Axle::ParticleSystem& sys, std::shared_ptr<Axle::ParticleSystem>& child,
+                                uint32_t& externalCalls) {
+            child = std::make_shared<Axle::ParticleSystem>(childCfg);
+            child->SetDeterministicIdentity(42u, 200u);
+            sys.SetConfig(cfg);
+            sys.SetSeed(42u);
+            sys.SetDeterministicIdentity(42u, 100u);
+            sys.AddChildSystem("Sparks", child);
+            sys.SetSubEmitterCallback([&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&,
+                                          const glm::vec3&, const glm::vec4&, uint32_t) { ++externalCalls; });
+            Axle::VFXTransportHooks hooks;
+            hooks.StepFixed = [&sys](float dt, bool suppressExternalCallbacks) {
+                sys.SetSuppressExternalCallbacks(suppressExternalCallbacks);
+                sys.Update(dt);
+                sys.SetSuppressExternalCallbacks(false);
+            };
+            hooks.Reset = [&sys]() { sys.Reset(); };
+            hooks.SetEmitting = [&sys](bool emitting) { sys.SetEmitting(emitting); };
+            hooks.Prewarm = [&sys]() { sys.Prewarm(sys.GetConfig().PrewarmTime, 1.0f / 60.0f); };
+            return hooks;
+        };
+
+        uint32_t liveCallbacks = 0;
+        std::shared_ptr<Axle::ParticleSystem> liveChild;
+        Axle::ParticleSystem liveSys;
+        auto liveHooks = setupHarness(liveSys, liveChild, liveCallbacks);
+        Axle::VFXTransportController liveTransport({1.0 / 60.0, 60u, 120u, 60.0f});
+        liveTransport.Restart(liveHooks);
+        VFX_CORE_CHECK(liveCallbacks == 0 && liveSys.GetActiveParticleCount() > 0,
+                       "Restart runs Prewarm without firing external callbacks");
+        for (int t = 0; t < 60; ++t) {
+            liveTransport.StepSingleFixedTick(liveHooks, false);
+        }
+        VFX_CORE_CHECK(liveCallbacks > 0, "Live stepping fires external callbacks");
+
+        uint32_t seekCallbacks = 0;
+        std::shared_ptr<Axle::ParticleSystem> seekChild;
+        Axle::ParticleSystem seekSys;
+        auto seekHooks = setupHarness(seekSys, seekChild, seekCallbacks);
+        Axle::VFXTransportController seekTransport({1.0 / 60.0, 60u, 120u, 60.0f});
+        seekTransport.Restart(seekHooks);
+        seekTransport.Seek(1.0f, seekHooks);
+        VFX_CORE_CHECK(!seekTransport.IsSeekPending() && seekTransport.GetCurrentTick() == 60 && seekCallbacks == 0,
+                       "Seek(1.0s) completes immediately within budget with 0 external callbacks");
+        VFX_CORE_CHECK(seekSys.GetActiveParticleCount() == liveSys.GetActiveParticleCount() &&
+                           seekChild->GetActiveParticleCount() == liveChild->GetActiveParticleCount(),
+                       "Seek(1.0s) matches live tick-by-tick active counts");
+        for (uint32_t i = 0; i < liveSys.GetActiveParticleCount(); ++i) {
+            VFX_CORE_CHECK(liveSys.GetPool().GetParticleUIDs()[i] == seekSys.GetPool().GetParticleUIDs()[i] &&
+                               liveSys.GetPool().GetPositions()[i] == seekSys.GetPool().GetPositions()[i],
+                           "Seek(1.0s) produces bit-identical UIDs and positions");
+        }
+
+        // Multi-frame bounded Seek (from tick 60 to 4.5s = 270 ticks -> 210 remaining; immediate 120 -> tick 180)
+        seekTransport.Seek(4.5f, seekHooks);
+        VFX_CORE_CHECK(seekTransport.IsSeekPending() && seekTransport.GetCurrentTick() == 180,
+                       "Long Seek yields cleanly after MaxImmediateSeekTicks budget");
+        seekTransport.Pump(0.0f, seekHooks);
+        VFX_CORE_CHECK(seekTransport.IsSeekPending() && seekTransport.GetCurrentTick() == 240,
+                       "First Pump advances up to MaxTicksPerPump (60) ticks");
+        seekTransport.Pump(0.0f, seekHooks);
+        VFX_CORE_CHECK(!seekTransport.IsSeekPending() && seekTransport.GetCurrentTick() == 270 && seekCallbacks == 0,
+                       "Second Pump finishes long Seek deterministically without callbacks");
+
+        seekTransport.Seek(1.0f, seekHooks);
+        VFX_CORE_CHECK(seekTransport.GetCurrentTick() == 60 &&
+                           seekSys.GetActiveParticleCount() == liveSys.GetActiveParticleCount() &&
+                           seekCallbacks == 0,
+                       "Backward Seek(1.0s) replays identically with 0 external callbacks");
+
+        // StopEmitting drains existing particles without emitting new ones; StopAndClear clears pool
+        seekTransport.StopEmitting(seekHooks);
+        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Draining && !seekSys.IsEmitting(),
+                       "StopEmitting transitions to Draining with emission disabled");
+        seekTransport.Pause();
+        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Paused, "Pause state reflected");
+        seekTransport.Resume(seekHooks);
+        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Playing && seekSys.IsEmitting(),
+                       "Resume restores Playing & emission");
+        seekTransport.StopAndClear(seekHooks);
+        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Stopped &&
+                           seekSys.GetActiveParticleCount() == 0 && seekChild->GetActiveParticleCount() == 0,
+                       "StopAndClear clears pools and resets tick to 0");
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -761,6 +1043,8 @@ int main() {
     if (!TestDeterministicHashPRNGAndInvariance()) return 1;
     if (!TestDistributionsLinearGradientAndLutPacking()) return 1;
     if (!TestBlackboardValidationAndAtomicRename()) return 1;
+    if (!TestMotionContinuityAndKinematicModules()) return 1;
+    if (!TestSharedTransportAndDeterministicSeek()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

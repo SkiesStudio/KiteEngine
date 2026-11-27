@@ -11,6 +11,7 @@ add_library(AxleVFX STATIC
     src/VFXBlackboard.cpp
     src/VFXParameterDistribution.cpp
     src/VFXResourceCache.cpp
+    src/VFXTransportController.cpp
     src/VFXEditorDocument.cpp
     src/ParticleMeshSampler.cpp
 )

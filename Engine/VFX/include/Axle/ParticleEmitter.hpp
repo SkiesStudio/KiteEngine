@@ -51,8 +51,13 @@ namespace Axle {
         ParticleModuleState Modules;
         std::string Name = "DefaultEmitter";
 
-        // Emission rate & burst
+        // Emission rate, distance emission & timing continuity (M20-03.1)
         float EmissionRate = 50.0f;        // Particles spawned per second
+        float RateOverDistance = 0.0f;     // Particles spawned per meter moved
+        float TeleportThreshold = 10.0f;   // Meters per step above which teleport cut triggers
+        float StartDelay = 0.0f;           // Seconds before emission/bursts begin
+        float PrewarmTime = 0.0f;          // Bounded [0..10s] prewarm duration on start/restart
+        float EmitterVelocityInheritance = 0.0f; // Velocity scale inherited from emitter world motion
         uint32_t BurstCount = 0;           // Periodic burst particle count
         float BurstInterval = 0.0f;        // Seconds between bursts (0 = no periodic burst)
         uint32_t MaxParticles = 5000;      // Pool allocation limit
@@ -138,11 +143,28 @@ namespace Axle {
         // Simulation Dynamics: Curl Noise Turbulence
         CurlNoiseConfig CurlNoise;
 
-        // Environmental Forces & Fields
+        // Environmental Forces, Velocity/Force Curves & Orbital Velocity
         glm::vec3 Wind = glm::vec3(0.0f);
         float WindInfluence = 0.5f;
         float Buoyancy = 0.0f;
         std::vector<ParticleForceField> ForceFields;
+
+        bool UseVelocityOverLifetime = false;
+        bool VelocityOverLifetimeLocalSpace = true;
+        VFXScalarCurve VelocityOverLifetimeX = VFXScalarCurve::FromConstant(0.0f);
+        VFXScalarCurve VelocityOverLifetimeY = VFXScalarCurve::FromConstant(0.0f);
+        VFXScalarCurve VelocityOverLifetimeZ = VFXScalarCurve::FromConstant(0.0f);
+
+        bool UseForceOverLifetime = false;
+        bool ForceOverLifetimeLocalSpace = false;
+        VFXScalarCurve ForceOverLifetimeX = VFXScalarCurve::FromConstant(0.0f);
+        VFXScalarCurve ForceOverLifetimeY = VFXScalarCurve::FromConstant(0.0f);
+        VFXScalarCurve ForceOverLifetimeZ = VFXScalarCurve::FromConstant(0.0f);
+
+        bool OrbitalVelocityEnabled = false;
+        glm::vec3 OrbitalVelocity = glm::vec3(0.0f);
+        glm::vec3 OrbitalCenterOffset = glm::vec3(0.0f);
+        float OrbitalRadialVelocity = 0.0f;
 
         // Particle Physics Collisions
         ParticleCollisionConfig Collision;

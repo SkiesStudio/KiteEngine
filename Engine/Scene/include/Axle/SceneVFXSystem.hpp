@@ -7,6 +7,7 @@
 #include <Axle/VFXBlackboard.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXSchemaTypes.hpp>
+#include <Axle/VFXTransportController.hpp>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -60,6 +61,7 @@ namespace Axle {
         glm::vec3 LastWorldPosition{ 0.0f };
         glm::quat LastWorldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         glm::vec3 LastWorldScale{ 1.0f };
+        VFXTransportController Transport;
         std::vector<VFXRuntimeEmitterStack> Emitters;
     };
 
@@ -96,8 +98,19 @@ namespace Axle {
 
         // Playback / transport
         void Play(VFXInstanceHandle handle);
+        void Pause(VFXInstanceHandle handle);
+        void Resume(VFXInstanceHandle handle);
         void Stop(VFXInstanceHandle handle);
+        void StopEmitting(VFXInstanceHandle handle);
+        void StopAndClear(VFXInstanceHandle handle);
+        void Restart(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
         void Reset(VFXInstanceHandle handle);
+        void Seek(VFXInstanceHandle handle, float targetTimeSeconds, PhysicsScene* physicsScene = nullptr);
+        uint32_t PumpSeek(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
+        bool IsSeekPending(VFXInstanceHandle handle) const;
+        VFXPlaybackState GetPlaybackState(VFXInstanceHandle handle) const;
+        uint64_t GetSimulationTick(VFXInstanceHandle handle) const;
+        void NotifyTeleportCut(VFXInstanceHandle handle);
         void EmitBurst(VFXInstanceHandle handle,
                        uint32_t count,
                        const glm::vec3& worldPos = glm::vec3(0.0f),
@@ -160,7 +173,12 @@ namespace Axle {
                                                              const ParticleEffectDefinition& fallbackDef,
                                                              PhysicsScene* physicsScene);
         void BindPhysicsSceneToInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
-        void StepInstance(VFXRuntimeInstance& inst, float dt, PhysicsScene* physicsScene);
+        void StepInstance(VFXRuntimeInstance& inst,
+                          float dt,
+                          PhysicsScene* physicsScene,
+                          bool suppressExternalCallbacks = false);
+        VFXTransportHooks MakeTransportHooks(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
+        void PrewarmInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
 
         VFXResourceCache* m_ResourceCache = &VFXResourceCache::GetShared();
         std::vector<VFXRuntimeInstance> m_Instances;

@@ -75,6 +75,8 @@ namespace Axle {
     void ParticleSystem::Reset() {
         m_Pool.Reset();
         m_SpawnAccumulator = 0.0f;
+        m_DistanceAccumulator = 0.0f;
+        m_DelayElapsed = 0.0f;
         m_BurstTimer = 0.0f;
         m_TotalSimulationTime = 0.0f;
         m_EmitterTime = 0.0f;
@@ -82,6 +84,14 @@ namespace Axle {
         m_NextSpawnUID = 1;
         m_BurstDrawCounter = 0;
         m_EventDrawCounter = 0;
+        m_HasPrevWorldTransform = false;
+        m_PrevWorldPosition = glm::vec3(0.0f);
+        m_PrevWorldScale = glm::vec3(1.0f);
+        m_PrevWorldRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        m_EmitterWorldVelocity = glm::vec3(0.0f);
+        m_TeleportCutCount = 0;
+        m_ContinuityEpoch = 0;
+        m_LastContinuityEpoch = 0;
         m_RNG.seed(m_InitialSeed);
         m_EventQueue.clear();
 
@@ -94,8 +104,34 @@ namespace Axle {
             burst.Reset();
         }
         for (auto& [name, child] : m_ChildSystems) {
-            if (child) child->Reset();
+            if (child) {
+                child->SetSuppressExternalCallbacks(m_SuppressExternalCallbacks);
+                child->Reset();
+            }
         }
+    }
+
+    void ParticleSystem::Prewarm(float prewarmSeconds, float fixedStepSeconds) {
+        const float clampedSeconds = std::clamp(prewarmSeconds, 0.0f, 10.0f);
+        if (clampedSeconds <= 0.0f) return;
+
+        const float step = (fixedStepSeconds > 0.0001f && std::isfinite(fixedStepSeconds))
+            ? fixedStepSeconds
+            : (1.0f / 60.0f);
+        const uint32_t tickBudget = std::min<uint32_t>(
+            600u, static_cast<uint32_t>(std::ceil(static_cast<double>(clampedSeconds) / static_cast<double>(step))));
+
+        const bool prevSuppress = m_SuppressExternalCallbacks;
+        const bool prevEmitting = m_IsEmitting;
+        m_SuppressExternalCallbacks = true;
+        m_IsEmitting = true;
+        for (uint32_t t = 0; t < tickBudget; ++t) {
+            Update(step, m_WorldPosition, m_WorldRotation, m_WorldScale);
+        }
+        m_EventQueue.clear();
+        m_EmitterWorldVelocity = glm::vec3(0.0f);
+        m_IsEmitting = prevEmitting;
+        m_SuppressExternalCallbacks = prevSuppress;
     }
 
     void ParticleSystem::EmitBurst(uint32_t count, const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot, const glm::vec3& emitterWorldScale) {
@@ -147,25 +183,25 @@ namespace Axle {
                     const auto worldPos =
                         local ? m_WorldPosition + m_WorldRotation * (pos * m_WorldScale) : pos;
                     const auto worldVel = local ? m_WorldRotation * (vel * m_WorldScale) : vel;
-                    if (m_SubEmitterCallback)
+                    if (m_SubEmitterCallback && !m_SuppressExternalCallbacks)
                         m_SubEmitterCallback(trigger, sub.TargetEmitterName, worldPos, worldVel, color,
                                              sub.EmitCount);
                     if (m_EventQueue.size() < 500)
                         m_EventQueue.push_back({m_Config.Name, sub.TargetEmitterName, trigger, worldPos,
                                                 worldVel, color, sub.EmitCount, sub.InheritColor,
-                                                sub.InheritVelocity});
+                                                sub.InheritVelocity, sub.VelocityInheritance});
                     auto it = m_ChildSystems.find(sub.TargetEmitterName);
                     if (it != m_ChildSystems.end() && it->second) {
                         it->second->SetEmitterTransform(m_WorldPosition, m_WorldRotation, m_WorldScale);
                         it->second->SpawnInherited(worldPos, worldVel, color, sub.InheritColor,
-                                                   sub.InheritVelocity, sub.EmitCount);
+                                                   sub.InheritVelocity, sub.EmitCount, sub.VelocityInheritance);
                     }
                 }
             }
         }
     }
 
-    void ParticleSystem::SpawnInherited(const glm::vec3& worldPos, const glm::vec3& inheritedVel, const glm::vec4& inheritedColor, bool inheritColor, bool inheritVel, uint32_t count) {
+    void ParticleSystem::SpawnInherited(const glm::vec3& worldPos, const glm::vec3& inheritedVel, const glm::vec4& inheritedColor, bool inheritColor, bool inheritVel, uint32_t count, float velocityInheritScale) {
         const uint32_t MAX_SPAWNS_PER_BATCH = 200;
         count = std::min(count, MAX_SPAWNS_PER_BATCH);
 
@@ -192,7 +228,8 @@ namespace Axle {
                                              m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::InitialSpeed);
             data.Velocity = (local ? glm::normalize(dir) : m_WorldRotation * glm::normalize(dir)) * speed;
             if (inheritVel) {
-                data.Velocity += local ? glm::inverse(m_WorldRotation) * inheritedVel / safeScale : inheritedVel;
+                const glm::vec3 scaledVel = inheritedVel * velocityInheritScale;
+                data.Velocity += local ? glm::inverse(m_WorldRotation) * scaledVel / safeScale : scaledVel;
             }
             data.Acceleration = m_Config.ConstantAcceleration;
 
@@ -235,6 +272,12 @@ namespace Axle {
     }
 
     void ParticleSystem::SpawnParticle(const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot) {
+        SpawnParticleAt(emitterWorldPos, emitterWorldRot, m_WorldScale);
+    }
+
+    void ParticleSystem::SpawnParticleAt(const glm::vec3& emitterWorldPos,
+                                         const glm::quat& emitterWorldRot,
+                                         const glm::vec3& emitterWorldScale) {
         const uint32_t uid = m_NextSpawnUID++;
         glm::vec3 offset(0.0f);
         glm::vec3 dir(0.0f, 1.0f, 0.0f);
@@ -251,11 +294,21 @@ namespace Axle {
         const float initialSpeed = VFXHashPRNG::Range(m_Config.InitialSpeed.Min, m_Config.InitialSpeed.Max,
                                                       m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::InitialSpeed);
         if (m_Config.SimulationSpace == ParticleSimulationSpace::World) {
-            data.Position = emitterWorldPos + (emitterWorldRot * (offset * m_WorldScale));
+            data.Position = emitterWorldPos + (emitterWorldRot * (offset * emitterWorldScale));
             data.Velocity = glm::normalize(emitterWorldRot * dir) * initialSpeed;
+            if (m_Config.EmitterVelocityInheritance != 0.0f) {
+                data.Velocity += m_EmitterWorldVelocity * m_Config.EmitterVelocityInheritance;
+            }
         } else {
             data.Position = offset;
             data.Velocity = glm::normalize(dir) * initialSpeed;
+            if (m_Config.EmitterVelocityInheritance != 0.0f) {
+                glm::vec3 safeScale = emitterWorldScale;
+                for (int axis = 0; axis < 3; ++axis) {
+                    if (std::abs(safeScale[axis]) < 0.0001f) safeScale[axis] = 0.0001f;
+                }
+                data.Velocity += glm::inverse(emitterWorldRot) * (m_EmitterWorldVelocity * m_Config.EmitterVelocityInheritance) / safeScale;
+            }
         }
 
         data.Acceleration = m_Config.ConstantAcceleration;
@@ -265,7 +318,7 @@ namespace Axle {
                                           m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::EndSize);
         if (m_Config.SimulationSpace == ParticleSimulationSpace::World) {
             const float scale =
-                std::max({std::abs(m_WorldScale.x), std::abs(m_WorldScale.y), std::abs(m_WorldScale.z)});
+                std::max({std::abs(emitterWorldScale.x), std::abs(emitterWorldScale.y), std::abs(emitterWorldScale.z)});
             data.StartSize *= scale;
             data.EndSize *= scale;
         }
@@ -309,13 +362,42 @@ namespace Axle {
         if (dt <= 0.0f || !std::isfinite(dt))
             return;
 
-        m_TotalSimulationTime += dt;
-        float prevEmitterTime = m_EmitterTime;
-        if (m_IsEmitting)
-            m_EmitterTime += dt; // Draining particles does not consume a not-yet-started emission window.
+        const glm::vec3 prevPos = m_HasPrevWorldTransform ? m_PrevWorldPosition : emitterWorldPos;
+        const glm::quat prevRot = m_HasPrevWorldTransform ? m_PrevWorldRotation : emitterWorldRot;
+        const glm::vec3 prevScale = m_HasPrevWorldTransform ? m_PrevWorldScale : emitterWorldScale;
+        const float distMoved = m_HasPrevWorldTransform ? glm::length(emitterWorldPos - prevPos) : 0.0f;
+        const bool externalEpochChanged = (m_ContinuityEpoch != m_LastContinuityEpoch);
+        const bool thresholdExceeded =
+            m_HasPrevWorldTransform && m_Config.TeleportThreshold > 0.0f && distMoved > m_Config.TeleportThreshold;
+        const bool teleportCut = externalEpochChanged || thresholdExceeded;
+        if (teleportCut) {
+            ++m_TeleportCutCount;
+            m_EmitterWorldVelocity = glm::vec3(0.0f);
+            m_DistanceAccumulator = 0.0f;
+            m_LastContinuityEpoch = m_ContinuityEpoch;
+        } else if (m_HasPrevWorldTransform) {
+            m_EmitterWorldVelocity = (emitterWorldPos - prevPos) / dt;
+        } else {
+            m_EmitterWorldVelocity = glm::vec3(0.0f);
+        }
 
-        if (!m_Config.Modules.Emission) m_SpawnAccumulator = 0;
-        bool isEmittingWindow = m_IsEmitting;
+        m_TotalSimulationTime += dt;
+        float effectiveEmitDt = 0.0f;
+        if (m_IsEmitting) {
+            const float delayRemaining = std::max(0.0f, m_Config.StartDelay - m_DelayElapsed);
+            const float consumedDelay = std::min(dt, delayRemaining);
+            m_DelayElapsed += consumedDelay;
+            effectiveEmitDt = dt - consumedDelay;
+        }
+        float prevEmitterTime = m_EmitterTime;
+        if (m_IsEmitting && effectiveEmitDt > 0.0f)
+            m_EmitterTime += effectiveEmitDt; // Draining particles does not consume a not-yet-started emission window.
+
+        if (!m_Config.Modules.Emission) {
+            m_SpawnAccumulator = 0.0f;
+            m_DistanceAccumulator = 0.0f;
+        }
+        bool isEmittingWindow = m_IsEmitting && (effectiveEmitDt > 0.0f);
         bool looped = false;
         if (m_Config.Duration > 0.0f) {
             if (m_Config.Looping) {
@@ -364,7 +446,7 @@ namespace Axle {
         if (isEmittingWindow) {
             // Continuous particle spawning
             if (m_Config.Modules.Emission && m_Config.EmissionRate > 0.0f) {
-                float activeDt = dt;
+                float activeDt = effectiveEmitDt;
                 if (!m_Config.Looping && m_Config.Duration > 0.0f && m_EmitterTime > m_Config.Duration) {
                     activeDt = std::max(0.0f, m_Config.Duration - prevEmitterTime);
                 }
@@ -378,11 +460,38 @@ namespace Axle {
                 }
             }
 
+            // Distance-based continuous spawning with sub-segment transform interpolation
+            if (m_Config.Modules.Emission && m_Config.RateOverDistance > 0.0f && !teleportCut && distMoved > 0.0f) {
+                float distActiveDt = effectiveEmitDt;
+                if (!m_Config.Looping && m_Config.Duration > 0.0f && m_EmitterTime > m_Config.Duration) {
+                    distActiveDt = std::max(0.0f, m_Config.Duration - prevEmitterTime);
+                }
+                const float activeFraction = std::clamp(distActiveDt / dt, 0.0f, 1.0f);
+                const float activeDist = distMoved * activeFraction;
+                if (activeDist > 0.0f) {
+                    m_DistanceAccumulator += activeDist * m_Config.RateOverDistance;
+                    const float wholeDist = std::floor(m_DistanceAccumulator);
+                    const uint32_t distBudget =
+                        static_cast<uint32_t>(std::min(wholeDist, static_cast<float>(m_Pool.GetCapacity())));
+                    m_DistanceAccumulator -= wholeDist;
+                    const float startFrac = 1.0f - (effectiveEmitDt / dt);
+                    const float endFrac = std::min(1.0f, startFrac + (distActiveDt / dt));
+                    for (uint32_t k = 0; k < distBudget; ++k) {
+                        const float alpha = (static_cast<float>(k) + 0.5f) / static_cast<float>(distBudget);
+                        const float segT = glm::mix(startFrac, endFrac, alpha);
+                        const glm::vec3 subPos = glm::mix(prevPos, emitterWorldPos, segT);
+                        const glm::quat subRot = glm::slerp(prevRot, emitterWorldRot, segT);
+                        const glm::vec3 subScale = glm::mix(prevScale, emitterWorldScale, segT);
+                        SpawnParticleAt(subPos, subRot, subScale);
+                    }
+                }
+            }
+
             // Legacy periodic burst emission
             if (m_Config.BurstCount > 0 && m_Config.BurstInterval > 0.0f) {
                 const float activeDt = (!m_Config.Looping && m_Config.Duration > 0)
-                                           ? std::min(dt, std::max(0.0f, m_Config.Duration - prevEmitterTime))
-                                           : dt;
+                                           ? std::min(effectiveEmitDt, std::max(0.0f, m_Config.Duration - prevEmitterTime))
+                                           : effectiveEmitDt;
                 m_BurstTimer += activeDt;
                 unsigned budget = 64;
                 while (m_BurstTimer >= m_Config.BurstInterval && budget--) {
@@ -465,6 +574,20 @@ namespace Axle {
                 particleAccel += CurlNoise::EvaluateAnimated(positions[i], m_TotalSimulationTime, m_Config.CurlNoise);
             }
 
+            const bool simLocal = (m_Config.SimulationSpace == ParticleSimulationSpace::Local);
+            auto toSimSpace = [&](const glm::vec3& vec, bool vecIsLocal) -> glm::vec3 {
+                if (vecIsLocal == simLocal) return vec;
+                return vecIsLocal ? (emitterWorldRot * vec) : (glm::inverse(emitterWorldRot) * vec);
+            };
+
+            if (m_Config.UseForceOverLifetime) {
+                const glm::vec3 forceVec(
+                    m_Config.ForceOverLifetimeX.Evaluate(t),
+                    m_Config.ForceOverLifetimeY.Evaluate(t),
+                    m_Config.ForceOverLifetimeZ.Evaluate(t));
+                particleAccel += toSimSpace(forceVec, m_Config.ForceOverLifetimeLocalSpace);
+            }
+
             // Kinematics integration
             velocities[i] *= dragFactor;
             velocities[i] += particleAccel * dt;
@@ -478,6 +601,29 @@ namespace Axle {
                     : m_Config.SpeedOverLifetime.Evaluate(t);
             }
             glm::vec3 currentVel = velocities[i] * speedCurveScale;
+
+            if (m_Config.UseVelocityOverLifetime) {
+                const glm::vec3 velVec(
+                    m_Config.VelocityOverLifetimeX.Evaluate(t),
+                    m_Config.VelocityOverLifetimeY.Evaluate(t),
+                    m_Config.VelocityOverLifetimeZ.Evaluate(t));
+                currentVel += toSimSpace(velVec, m_Config.VelocityOverLifetimeLocalSpace);
+            }
+
+            if (m_Config.OrbitalVelocityEnabled) {
+                const glm::vec3 centerSim = simLocal
+                    ? m_Config.OrbitalCenterOffset
+                    : (emitterWorldPos + emitterWorldRot * (m_Config.OrbitalCenterOffset * emitterWorldScale));
+                const glm::vec3 radialVec = positions[i] - centerSim;
+                const glm::vec3 omegaSim = simLocal
+                    ? m_Config.OrbitalVelocity
+                    : (emitterWorldRot * m_Config.OrbitalVelocity);
+                currentVel += glm::cross(omegaSim, radialVec);
+                const float rLen = glm::length(radialVec);
+                if (rLen > 1e-5f && m_Config.OrbitalRadialVelocity != 0.0f) {
+                    currentVel += (radialVec / rLen) * m_Config.OrbitalRadialVelocity;
+                }
+            }
 
             glm::vec3 prevPos = positions[i];
             glm::vec3 nextPos = positions[i] + currentVel * dt;
@@ -618,10 +764,15 @@ namespace Axle {
             ++i;
         }
 
+        m_PrevWorldPosition = emitterWorldPos;
+        m_PrevWorldRotation = emitterWorldRot;
+        m_PrevWorldScale = emitterWorldScale;
+        m_HasPrevWorldTransform = true;
+
         // Propagate simulation update to child sub-emitters
         for (auto& [name, child] : m_ChildSystems) {
             if (child) {
-                child->Update(dt, emitterWorldPos, emitterWorldRot);
+                child->Update(dt, emitterWorldPos, emitterWorldRot, emitterWorldScale);
             }
         }
     }

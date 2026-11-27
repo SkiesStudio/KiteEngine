@@ -23,6 +23,7 @@ namespace Axle {
         uint32_t Count = 10;
         bool InheritColor = true;
         bool InheritVelocity = false;
+        float VelocityInheritScale = 1.0f;
     };
 
     class ParticleSystem {
@@ -46,6 +47,12 @@ namespace Axle {
         bool IsEmitting() const { return m_IsEmitting; }
 
         void Reset();
+        void Prewarm(float prewarmSeconds, float fixedStepSeconds = 1.0f / 60.0f);
+        void NotifyTeleportCut() { ++m_ContinuityEpoch; }
+        uint32_t GetContinuityEpoch() const { return m_ContinuityEpoch; }
+        uint64_t GetTeleportCutCount() const { return m_TeleportCutCount; }
+        void SetSuppressExternalCallbacks(bool suppress) { m_SuppressExternalCallbacks = suppress; }
+        bool AreExternalCallbacksSuppressed() const { return m_SuppressExternalCallbacks; }
         void SetEmitterTransform(const glm::vec3& position, const glm::quat& rotation, const glm::vec3& scale = glm::vec3(1)) {
             m_WorldPosition = position; m_WorldRotation = rotation; m_WorldScale = scale;
         }
@@ -82,10 +89,19 @@ namespace Axle {
             outEvents.insert(outEvents.end(), m_EventQueue.begin(), m_EventQueue.end());
             m_EventQueue.clear();
         }
-        void SpawnInherited(const glm::vec3& worldPos, const glm::vec3& inheritedVel, const glm::vec4& inheritedColor, bool inheritColor, bool inheritVel, uint32_t count);
+        void SpawnInherited(const glm::vec3& worldPos,
+                            const glm::vec3& inheritedVel,
+                            const glm::vec4& inheritedColor,
+                            bool inheritColor,
+                            bool inheritVel,
+                            uint32_t count,
+                            float velocityInheritScale = 1.0f);
 
     private:
         void SpawnParticle(const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot);
+        void SpawnParticleAt(const glm::vec3& emitterWorldPos,
+                             const glm::quat& emitterWorldRot,
+                             const glm::vec3& emitterWorldScale);
         void DispatchSubEmitters(SubEmitterTrigger trigger, const glm::vec3& pos, const glm::vec3& vel, const glm::vec4& color);
 
     private:
@@ -94,11 +110,21 @@ namespace Axle {
 
         glm::vec3 m_WorldPosition{0}, m_WorldScale{1};
         glm::quat m_WorldRotation{1,0,0,0};
+        glm::vec3 m_PrevWorldPosition{0}, m_PrevWorldScale{1};
+        glm::quat m_PrevWorldRotation{1,0,0,0};
+        glm::vec3 m_EmitterWorldVelocity{0};
+        bool m_HasPrevWorldTransform = false;
         float m_SpawnAccumulator = 0.0f;
+        float m_DistanceAccumulator = 0.0f;
+        float m_DelayElapsed = 0.0f;
         float m_BurstTimer = 0.0f;
         float m_TotalSimulationTime = 0.0f;
         float m_EmitterTime = 0.0f;
         uint64_t m_CollisionCount = 0;
+        uint64_t m_TeleportCutCount = 0;
+        uint32_t m_ContinuityEpoch = 0;
+        uint32_t m_LastContinuityEpoch = 0;
+        bool m_SuppressExternalCallbacks = false;
         bool m_IsEmitting = true;
 
         uint32_t m_InitialSeed = 1337;

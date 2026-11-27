@@ -144,6 +144,11 @@ namespace Axle {
 
         block.SetUInt("maxParticles", config.MaxParticles);
         block.SetFloat("emissionRate", config.EmissionRate);
+        block.SetFloat("rateOverDistance", config.RateOverDistance);
+        block.SetFloat("teleportThreshold", config.TeleportThreshold);
+        block.SetFloat("startDelay", config.StartDelay);
+        block.SetFloat("prewarmTime", config.PrewarmTime);
+        block.SetFloat("emitterVelocityInheritance", config.EmitterVelocityInheritance);
         block.SetFloat("duration", config.Duration);
         block.SetBool("looping", config.Looping);
         block.SetBool("playOnAwake", config.PlayOnAwake);
@@ -240,6 +245,14 @@ namespace Axle {
         block.SetVec3("wind", config.Wind);
         block.SetFloat("windInfluence", config.WindInfluence);
         block.SetFloat("buoyancy", config.Buoyancy);
+        block.SetBool("useVelocityOverLifetime", config.UseVelocityOverLifetime);
+        block.SetBool("velocityOverLifetimeLocalSpace", config.VelocityOverLifetimeLocalSpace);
+        block.SetBool("useForceOverLifetime", config.UseForceOverLifetime);
+        block.SetBool("forceOverLifetimeLocalSpace", config.ForceOverLifetimeLocalSpace);
+        block.SetBool("orbitalVelocityEnabled", config.OrbitalVelocityEnabled);
+        block.SetVec3("orbitalVelocity", config.OrbitalVelocity);
+        block.SetVec3("orbitalCenterOffset", config.OrbitalCenterOffset);
+        block.SetFloat("orbitalRadialVelocity", config.OrbitalRadialVelocity);
         block.SetBool("collisionEnabled", config.Collision.Enabled);
         block.SetInt("collisionMode", static_cast<int32_t>(config.Collision.CollisionMode));
         block.SetFloat("collisionRestitution", config.Collision.Restitution);
@@ -314,6 +327,7 @@ namespace Axle {
             sBlock->SetFloat("probability", sub.Probability);
             sBlock->SetBool("inheritColor", sub.InheritColor);
             sBlock->SetBool("inheritVelocity", sub.InheritVelocity);
+            sBlock->SetFloat("velocityInheritance", sub.VelocityInheritance);
             block.Children.push_back(sBlock);
         }
 
@@ -360,6 +374,29 @@ namespace Axle {
         writeDistribution("speed", config.SpeedDistribution);
         writeDistribution("alpha", config.AlphaDistribution);
 
+        auto writeAxisCurve = [&](const char* slotName, const VFXScalarCurve& curve) {
+            auto aBlock = std::make_shared<AssetBlock>();
+            aBlock->Type = "AxisCurve";
+            aBlock->SetString("slot", slotName);
+            for (const auto& k : curve.Keys) {
+                auto kBlock = std::make_shared<AssetBlock>();
+                kBlock->Type = "CurveKey";
+                kBlock->SetFloat("time", k.Time);
+                kBlock->SetFloat("value", k.Value);
+                kBlock->SetFloat("inTangent", k.InTangent);
+                kBlock->SetFloat("outTangent", k.OutTangent);
+                kBlock->SetInt("interp", static_cast<int32_t>(k.Mode));
+                aBlock->Children.push_back(std::move(kBlock));
+            }
+            block.Children.push_back(std::move(aBlock));
+        };
+        writeAxisCurve("velX", config.VelocityOverLifetimeX);
+        writeAxisCurve("velY", config.VelocityOverLifetimeY);
+        writeAxisCurve("velZ", config.VelocityOverLifetimeZ);
+        writeAxisCurve("forceX", config.ForceOverLifetimeX);
+        writeAxisCurve("forceY", config.ForceOverLifetimeY);
+        writeAxisCurve("forceZ", config.ForceOverLifetimeZ);
+
         {
             auto lgBlock = std::make_shared<AssetBlock>();
             lgBlock->Type = "LinearColorGradient";
@@ -400,6 +437,11 @@ namespace Axle {
 
         outConfig.MaxParticles = block.GetUInt("maxParticles", outConfig.MaxParticles);
         outConfig.EmissionRate = block.GetFloat("emissionRate", outConfig.EmissionRate);
+        outConfig.RateOverDistance = block.GetFloat("rateOverDistance", outConfig.RateOverDistance);
+        outConfig.TeleportThreshold = block.GetFloat("teleportThreshold", outConfig.TeleportThreshold);
+        outConfig.StartDelay = block.GetFloat("startDelay", outConfig.StartDelay);
+        outConfig.PrewarmTime = block.GetFloat("prewarmTime", outConfig.PrewarmTime);
+        outConfig.EmitterVelocityInheritance = block.GetFloat("emitterVelocityInheritance", outConfig.EmitterVelocityInheritance);
         outConfig.Duration = block.GetFloat("duration", outConfig.Duration);
         outConfig.Looping = block.GetBool("looping", outConfig.Looping);
         outConfig.PlayOnAwake = block.GetBool("playOnAwake", outConfig.PlayOnAwake);
@@ -552,6 +594,14 @@ namespace Axle {
         outConfig.Wind = block.GetVec3("wind", outConfig.Wind);
         outConfig.WindInfluence = block.GetFloat("windInfluence", outConfig.WindInfluence);
         outConfig.Buoyancy = block.GetFloat("buoyancy", outConfig.Buoyancy);
+        outConfig.UseVelocityOverLifetime = block.GetBool("useVelocityOverLifetime", outConfig.UseVelocityOverLifetime);
+        outConfig.VelocityOverLifetimeLocalSpace = block.GetBool("velocityOverLifetimeLocalSpace", outConfig.VelocityOverLifetimeLocalSpace);
+        outConfig.UseForceOverLifetime = block.GetBool("useForceOverLifetime", outConfig.UseForceOverLifetime);
+        outConfig.ForceOverLifetimeLocalSpace = block.GetBool("forceOverLifetimeLocalSpace", outConfig.ForceOverLifetimeLocalSpace);
+        outConfig.OrbitalVelocityEnabled = block.GetBool("orbitalVelocityEnabled", outConfig.OrbitalVelocityEnabled);
+        outConfig.OrbitalVelocity = block.GetVec3("orbitalVelocity", outConfig.OrbitalVelocity);
+        outConfig.OrbitalCenterOffset = block.GetVec3("orbitalCenterOffset", outConfig.OrbitalCenterOffset);
+        outConfig.OrbitalRadialVelocity = block.GetFloat("orbitalRadialVelocity", outConfig.OrbitalRadialVelocity);
 
         outConfig.Collision.Enabled = block.GetBool("collisionEnabled", outConfig.Collision.Enabled);
         outConfig.Collision.Restitution = block.GetFloat("collisionRestitution", outConfig.Collision.Restitution);
@@ -610,6 +660,7 @@ namespace Axle {
                 sub.Probability = child->GetFloat("probability", 1.0f);
                 sub.InheritColor = child->GetBool("inheritColor", true);
                 sub.InheritVelocity = child->GetBool("inheritVelocity", false);
+                sub.VelocityInheritance = child->GetFloat("velocityInheritance", 1.0f);
                 outConfig.SubEmitters.push_back(sub);
             } else if (child->Type == "ColorKey") {
                 GradientColorKey ck;
@@ -663,6 +714,29 @@ namespace Axle {
                             std::clamp(kChild->GetInt("interp", 1), 0, 2));
                         if (kChild->Type == "MinKey") targetDist->MinCurve.Keys.push_back(k);
                         else if (kChild->Type == "MaxKey") targetDist->MaxCurve.Keys.push_back(k);
+                    }
+                }
+            } else if (child->Type == "AxisCurve") {
+                const std::string slot = child->GetString("slot", "");
+                VFXScalarCurve* targetCurve = nullptr;
+                if (slot == "velX") targetCurve = &outConfig.VelocityOverLifetimeX;
+                else if (slot == "velY") targetCurve = &outConfig.VelocityOverLifetimeY;
+                else if (slot == "velZ") targetCurve = &outConfig.VelocityOverLifetimeZ;
+                else if (slot == "forceX") targetCurve = &outConfig.ForceOverLifetimeX;
+                else if (slot == "forceY") targetCurve = &outConfig.ForceOverLifetimeY;
+                else if (slot == "forceZ") targetCurve = &outConfig.ForceOverLifetimeZ;
+                if (targetCurve) {
+                    targetCurve->Keys.clear();
+                    for (const auto& kChild : child->Children) {
+                        if (!kChild || kChild->Type != "CurveKey") continue;
+                        VFXCurveKey k;
+                        k.Time = kChild->GetFloat("time", 0.0f);
+                        k.Value = kChild->GetFloat("value", 0.0f);
+                        k.InTangent = kChild->GetFloat("inTangent", 0.0f);
+                        k.OutTangent = kChild->GetFloat("outTangent", 0.0f);
+                        k.Mode = static_cast<VFXCurveInterpolation>(
+                            std::clamp(kChild->GetInt("interp", 1), 0, 2));
+                        targetCurve->Keys.push_back(k);
                     }
                 }
             } else if (child->Type == "LinearColorGradient") {

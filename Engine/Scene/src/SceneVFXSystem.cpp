@@ -130,7 +130,8 @@ namespace Axle {
                                                event.Color,
                                                event.InheritColor,
                                                event.InheritVelocity,
-                                               count);
+                                               count,
+                                               event.VelocityInheritScale);
                 spawnsLeft -= count;
             }
         }
@@ -210,6 +211,10 @@ namespace Axle {
         }
 
         BindPhysicsSceneToInstance(inst, physicsScene);
+        inst.Transport.NotifyExternalReset(inst.Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
+        if (inst.Playing) {
+            PrewarmInstance(inst, physicsScene);
+        }
         return inst.Handle;
     }
 
@@ -410,26 +415,103 @@ namespace Axle {
         return GetInstance(registry.get<VFXComponent>(entity).RuntimeHandle);
     }
 
+    VFXTransportHooks SceneVFXSystem::MakeTransportHooks(VFXRuntimeInstance& inst, PhysicsScene* physicsScene) {
+        VFXTransportHooks hooks;
+        hooks.StepFixed = [this, &inst, physicsScene](float dt, bool suppressExternalCallbacks) {
+            StepInstance(inst, dt, physicsScene, suppressExternalCallbacks);
+        };
+        hooks.Reset = [this, &inst]() {
+            for (auto& stack : inst.Emitters) {
+                if (stack.System) {
+                    stack.System->Reset();
+                }
+            }
+        };
+        hooks.SetEmitting = [this, &inst](bool emitting) {
+            for (auto& stack : inst.Emitters) {
+                if (stack.System) {
+                    stack.System->SetEmitting(emitting && stack.Enabled && !stack.TriggerOnly);
+                }
+            }
+        };
+        hooks.Prewarm = [this, &inst, physicsScene]() {
+            PrewarmInstance(inst, physicsScene);
+        };
+        return hooks;
+    }
+
+    void SceneVFXSystem::PrewarmInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene) {
+        const float fixedStep = static_cast<float>(std::max(inst.Transport.GetFixedStepSeconds(), 1e-4));
+        for (auto& stack : inst.Emitters) {
+            if (stack.System && stack.Enabled && !stack.TriggerOnly && stack.Config.PlayOnAwake &&
+                stack.Config.PrewarmTime > 0.0f) {
+                const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+                stack.System->Prewarm(stack.Config.PrewarmTime, fixedStep);
+            }
+        }
+        if (inst.EffectiveDefinition.WarmStartSeconds > 0.0f) {
+            const float warmSec = std::clamp(inst.EffectiveDefinition.WarmStartSeconds, 0.0f, 10.0f);
+            const uint32_t warmTicks = std::min<uint32_t>(
+                600u, static_cast<uint32_t>(std::ceil(static_cast<double>(warmSec) / static_cast<double>(fixedStep))));
+            for (uint32_t i = 0; i < warmTicks; ++i) {
+                StepInstance(inst, fixedStep, physicsScene, /*suppressExternalCallbacks=*/true);
+            }
+            for (auto& stack : inst.Emitters) {
+                if (stack.System) {
+                    stack.System->ClearEventQueue();
+                }
+            }
+        }
+    }
+
     void SceneVFXSystem::Play(VFXInstanceHandle handle) {
         auto* inst = GetInstance(handle);
         if (!inst) return;
         inst->Playing = true;
-        for (auto& stack : inst->Emitters) {
-            if (stack.Enabled && !stack.TriggerOnly && stack.System) {
-                stack.System->SetEmitting(true);
-            }
-        }
+        inst->Transport.Play(MakeTransportHooks(*inst, nullptr));
+    }
+
+    void SceneVFXSystem::Pause(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Playing = false;
+        inst->Transport.Pause();
+    }
+
+    void SceneVFXSystem::Resume(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Playing = true;
+        inst->Transport.Resume(MakeTransportHooks(*inst, nullptr));
     }
 
     void SceneVFXSystem::Stop(VFXInstanceHandle handle) {
         auto* inst = GetInstance(handle);
         if (!inst) return;
         inst->Playing = false;
-        for (auto& stack : inst->Emitters) {
-            if (stack.System) {
-                stack.System->SetEmitting(false);
-            }
-        }
+        inst->Transport.StopEmitting(MakeTransportHooks(*inst, nullptr));
+    }
+
+    void SceneVFXSystem::StopEmitting(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Playing = true; // Keep draining existing particles without spawning new ones.
+        inst->Transport.StopEmitting(MakeTransportHooks(*inst, nullptr));
+    }
+
+    void SceneVFXSystem::StopAndClear(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Playing = false;
+        inst->Transport.StopAndClear(MakeTransportHooks(*inst, nullptr));
+    }
+
+    void SceneVFXSystem::Restart(VFXInstanceHandle handle, PhysicsScene* physicsScene) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Playing = true;
+        inst->Transport.Restart(MakeTransportHooks(*inst, physicsScene));
     }
 
     void SceneVFXSystem::Reset(VFXInstanceHandle handle) {
@@ -438,6 +520,44 @@ namespace Axle {
         for (auto& stack : inst->Emitters) {
             if (stack.System) {
                 stack.System->Reset();
+            }
+        }
+        inst->Transport.NotifyExternalReset(inst->Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
+    }
+
+    void SceneVFXSystem::Seek(VFXInstanceHandle handle, float targetTimeSeconds, PhysicsScene* physicsScene) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        inst->Transport.Seek(targetTimeSeconds, MakeTransportHooks(*inst, physicsScene));
+    }
+
+    uint32_t SceneVFXSystem::PumpSeek(VFXInstanceHandle handle, PhysicsScene* physicsScene) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return 0u;
+        return inst->Transport.Pump(0.0f, MakeTransportHooks(*inst, physicsScene));
+    }
+
+    bool SceneVFXSystem::IsSeekPending(VFXInstanceHandle handle) const {
+        const auto* inst = GetInstance(handle);
+        return inst ? inst->Transport.IsSeekPending() : false;
+    }
+
+    VFXPlaybackState SceneVFXSystem::GetPlaybackState(VFXInstanceHandle handle) const {
+        const auto* inst = GetInstance(handle);
+        return inst ? inst->Transport.GetState() : VFXPlaybackState::Stopped;
+    }
+
+    uint64_t SceneVFXSystem::GetSimulationTick(VFXInstanceHandle handle) const {
+        const auto* inst = GetInstance(handle);
+        return inst ? inst->Transport.GetCurrentTick() : 0ull;
+    }
+
+    void SceneVFXSystem::NotifyTeleportCut(VFXInstanceHandle handle) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return;
+        for (auto& stack : inst->Emitters) {
+            if (stack.System) {
+                stack.System->NotifyTeleportCut();
             }
         }
     }
@@ -453,18 +573,27 @@ namespace Axle {
         }
     }
 
-    void SceneVFXSystem::StepInstance(VFXRuntimeInstance& inst, float dt, PhysicsScene* physicsScene) {
+    void SceneVFXSystem::StepInstance(VFXRuntimeInstance& inst,
+                                      float dt,
+                                      PhysicsScene* physicsScene,
+                                      bool suppressExternalCallbacks) {
         BindPhysicsSceneToInstance(inst, physicsScene);
         for (auto& stack : inst.Emitters) {
             if (stack.System) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
                 stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+                stack.System->SetSuppressExternalCallbacks(suppressExternalCallbacks);
             }
         }
         for (auto& stack : inst.Emitters) {
             if (stack.Enabled && stack.System) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
                 stack.System->Update(dt, t.Translation, t.Rotation, t.Scale);
+            }
+        }
+        for (auto& stack : inst.Emitters) {
+            if (stack.System) {
+                stack.System->SetSuppressExternalCallbacks(false);
             }
         }
         DispatchEffectEvents(inst.Emitters);
@@ -602,13 +731,18 @@ namespace Axle {
                 EnsureInstance(scene, entityID, physicsScene);
             }
             auto* inst = GetInstance(comp.RuntimeHandle);
-            if (!inst || !inst->Playing) continue;
+            if (!inst) continue;
 
             const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
             inst->LastWorldPosition = glm::vec3(worldMat[3]);
             inst->LastWorldScale = SafeDecomposeScale(worldMat);
             inst->LastWorldRotation = SafeDecomposeRotation(worldMat, inst->LastWorldScale);
-            StepInstance(*inst, dt, physicsScene);
+            if (inst->Transport.IsSeekPending()) {
+                auto hooks = MakeTransportHooks(*inst, physicsScene);
+                inst->Transport.Pump(0.0f, hooks);
+            } else if (inst->Playing) {
+                StepInstance(*inst, dt, physicsScene, false);
+            }
         }
     }
 
@@ -625,13 +759,18 @@ namespace Axle {
                 EnsureInstance(scene, entityID, physicsScene);
             }
             auto* inst = GetInstance(comp.RuntimeHandle);
-            if (!inst || !inst->Playing) continue;
+            if (!inst) continue;
 
             const glm::mat4 worldMat = scene.GetWorldTransform(entityID);
             inst->LastWorldPosition = glm::vec3(worldMat[3]);
             inst->LastWorldScale = SafeDecomposeScale(worldMat);
             inst->LastWorldRotation = SafeDecomposeRotation(worldMat, inst->LastWorldScale);
-            StepInstance(*inst, seconds, physicsScene);
+            if (inst->Transport.IsSeekPending()) {
+                auto hooks = MakeTransportHooks(*inst, physicsScene);
+                inst->Transport.Pump(0.0f, hooks);
+            } else if (inst->Playing) {
+                StepInstance(*inst, seconds, physicsScene, false);
+            }
         }
     }
 

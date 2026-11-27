@@ -297,8 +297,94 @@ static bool TestPausedSeekAndLoopBoundary() {
     return true;
 }
 
+static bool TestSceneAndPanelSeekParityAndCallbackSuppression() {
+    Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("SeekParity");
+    def.Seed = 77u;
+    def.Emitters[0].Name = "Main";
+    def.Emitters[0].Config.Modules.SubEmitters = true;
+    def.Emitters[0].Config.EmissionRate = 30.0f;
+    def.Emitters[0].Config.Duration = 10.0f;
+    def.Emitters[0].Config.Looping = true;
+    def.Emitters[0].Config.PrewarmTime = 0.25f;
+    def.Emitters[0].Config.SubEmitters.push_back(
+        {Axle::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, false, 0.5f});
+
+    Axle::EmitterDefinition childDef;
+    childDef.Id = "Child";
+    childDef.Name = "Child";
+    childDef.TriggerOnly = true;
+    childDef.Config = Axle::ParticleEmitterConfig::CreateNeutral();
+    childDef.Config.Name = "Child";
+    childDef.Config.EmissionRate = 0.0f;
+    def.Emitters.push_back(childDef);
+
+    // 1. VFXEditorPanel Seek
+    Axle::VFXEditorPanel panel;
+    panel.GetDocument().LoadDefinition(def);
+    panel.SyncStacksFromDocument();
+    panel.PausePreview();
+    panel.ResetPreview();
+    uint32_t panelCallbacks = 0;
+    panel.GetPreviewSystem()->SetSubEmitterCallback(
+        [&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&, const glm::vec3&, const glm::vec4&,
+            uint32_t) { ++panelCallbacks; });
+    panel.SeekTo(1.0f);
+
+    // 2. SceneVFXSystem Seek parity
+    auto scene = std::make_shared<Axle::Scene>();
+    auto entity = scene->CreateEntity("ParityFX");
+    auto& comp = entity.AddComponent<Axle::VFXComponent>();
+    comp.InlineDefinition = def;
+    comp.SeedOverride = 77u;
+    auto handle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
+    auto* inst = scene->GetVFXSystem().GetInstance(handle);
+    VFX_TEST_CHECK(inst != nullptr, "SceneVFXSystem allocated SeekParity instance");
+    uint32_t sceneCallbacks = 0;
+    inst->Emitters[0].System->SetSubEmitterCallback(
+        [&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&, const glm::vec3&, const glm::vec4&,
+            uint32_t) { ++sceneCallbacks; });
+    scene->GetVFXSystem().Seek(handle, 1.0f);
+
+    VFX_TEST_CHECK(panelCallbacks == 0 && sceneCallbacks == 0,
+                   "Both VFXEditorPanel and SceneVFXSystem suppress external callbacks during Seek");
+    VFX_TEST_CHECK(scene->GetVFXSystem().GetSimulationTick(handle) == 60,
+                   "SceneVFXSystem advances deterministically to tick 60 on Seek(1.0f)");
+
+    const auto& pPool = panel.GetPreviewSystem()->GetPool();
+    const auto& sPool = inst->Emitters[0].System->GetPool();
+    VFX_TEST_CHECK(pPool.GetActiveCount() > 0 && pPool.GetActiveCount() == sPool.GetActiveCount(),
+                   "Panel and Scene active particle counts match after Seek(1.0f)");
+    for (uint32_t i = 0; i < pPool.GetActiveCount(); ++i) {
+        VFX_TEST_CHECK(pPool.GetParticleUIDs()[i] == sPool.GetParticleUIDs()[i] &&
+                           pPool.GetPositions()[i] == sPool.GetPositions()[i],
+                       "Panel and Scene Seek(1.0f) produce bit-identical UIDs and positions");
+    }
+
+    // Bounded long Seek (> 300 immediate ticks) on SceneVFXSystem
+    scene->GetVFXSystem().Seek(handle, 7.0f); // 420 ticks from tick 60 -> yields at 60 + 300 = 360
+    VFX_TEST_CHECK(scene->GetVFXSystem().IsSeekPending(handle) &&
+                       scene->GetVFXSystem().GetSimulationTick(handle) == 360,
+                   "Long Seek yields after MaxImmediateSeekTicks (300) budget cleanly");
+    scene->GetVFXSystem().PumpSeek(handle);
+    VFX_TEST_CHECK(!scene->GetVFXSystem().IsSeekPending(handle) &&
+                       scene->GetVFXSystem().GetSimulationTick(handle) == 420 && sceneCallbacks == 0,
+                   "PumpSeek finishes remaining backlog deterministically");
+
+    // Draining / Pause / Restart state checks
+    scene->GetVFXSystem().StopEmitting(handle);
+    VFX_TEST_CHECK(scene->GetVFXSystem().GetPlaybackState(handle) == Axle::VFXPlaybackState::Draining &&
+                       !inst->Emitters[0].System->IsEmitting(),
+                   "SceneVFXSystem StopEmitting enters Draining state");
+    scene->GetVFXSystem().StopAndClear(handle);
+    VFX_TEST_CHECK(scene->GetVFXSystem().GetPlaybackState(handle) == Axle::VFXPlaybackState::Stopped &&
+                       scene->GetVFXSystem().GetActiveParticleCount(handle) == 0,
+                   "SceneVFXSystem StopAndClear clears all particles");
+    return true;
+}
+
 bool RunVFXPreviewIsolationUnitTests() {
     VFX_TEST_CHECK(TestPausedSeekAndLoopBoundary(), "Transport regression");
+    VFX_TEST_CHECK(TestSceneAndPanelSeekParityAndCallbackSuppression(), "Scene vs Panel seek parity regression");
     VFX_TEST_CHECK(TestPanelDocumentIntegration(), "Panel document regression failed");
     std::cout << "  - Running TestBaselineSystemIsolation ...\n";
     VFX_TEST_CHECK(TestBaselineSystemIsolation(), "TestBaselineSystemIsolation failed");

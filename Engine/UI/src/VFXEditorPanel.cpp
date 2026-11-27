@@ -51,6 +51,7 @@ namespace Axle {
     VFXEditorPanel::VFXEditorPanel() {
         m_Config = ParticleEmitterConfig::CreateNeutral();
         SyncStacksFromDocument();
+        m_Transport.NotifyExternalReset(m_IsPlaying ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
         const auto path = PathToUtf8(FileSystem::GetAssetDirectory() / "VFX" / "NewEffect.axleasset");
         strncpy_s(m_FilePath, path.c_str(), sizeof(m_FilePath) - 1);
 
@@ -460,55 +461,58 @@ namespace Axle {
         SyncStacksFromDocument();
     }
 
-    void VFXEditorPanel::ResetPreview() {
-        m_PlaybackScrubberTime = 0.0f;
-        m_Clock.Tick = 0;
-        m_Clock.Accumulator = 0.0;
-        m_IsSeeking = false;
-        for (auto& stack : m_EmitterStacks) {
-            stack.Initialize(m_Document.GetDefinition().Seed);
-            if (stack.System) {
-                stack.System->Reset();
-                stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly);
+    VFXTransportHooks VFXEditorPanel::MakeTransportHooks() {
+        VFXTransportHooks hooks;
+        hooks.StepFixed = [this](float dt, bool suppressExternalCallbacks) {
+            StepFixedInternal(dt, suppressExternalCallbacks);
+        };
+        hooks.Reset = [this]() {
+            for (auto& stack : m_EmitterStacks) {
+                stack.Initialize(m_Document.GetDefinition().Seed);
+                if (stack.System) {
+                    stack.System->Reset();
+                    stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly);
+                }
             }
-        }
-    }
-
-    void VFXEditorPanel::PlayPreview() {
-        m_IsPlaying = true;
-        for (auto& stack : m_EmitterStacks) {
-            if (stack.System)
-                stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly);
-        }
-    }
-
-    void VFXEditorPanel::PausePreview() {
-        m_IsPlaying = false; // Pause the clock, not the authored emission state used by Step/Seek.
-    }
-
-    void VFXEditorPanel::StopPreview() {
-        m_IsPlaying = false;
-        m_PlaybackScrubberTime = 0.0f;
-        m_Clock.Tick = 0;
-        m_Clock.Accumulator = 0.0;
-        m_IsSeeking = false;
-        for (auto& stack : m_EmitterStacks) {
-            if (stack.System) {
-                stack.System->SetEmitting(false);
-                stack.System->Reset();
+        };
+        hooks.SetEmitting = [this](bool emitting) {
+            for (auto& stack : m_EmitterStacks) {
+                if (stack.System) {
+                    stack.System->SetEmitting(emitting && stack.Enabled && !stack.TriggerOnly);
+                }
             }
-        }
+        };
+        hooks.Prewarm = [this]() {
+            const float fixedStep = static_cast<float>(std::max(m_Clock.StepSeconds, 1e-4));
+            for (auto& stack : m_EmitterStacks) {
+                if (stack.System && stack.Enabled && !stack.TriggerOnly && stack.Config.PlayOnAwake &&
+                    stack.Config.PrewarmTime > 0.0f) {
+                    const auto t = stack.GetWorldTransform();
+                    stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+                    stack.System->Prewarm(stack.Config.PrewarmTime, fixedStep);
+                }
+            }
+        };
+        return hooks;
     }
 
-    void VFXEditorPanel::Step(float stepTime) {
-        if (stepTime <= 0.0f) stepTime = static_cast<float>(m_Clock.StepSeconds);
-        m_Clock.Tick++;
+    void VFXEditorPanel::SyncTransportOutputs() {
+        m_Clock.Tick = m_Transport.GetCurrentTick();
+        m_PlaybackScrubberTime = m_Transport.GetCurrentTimeSeconds();
+        m_IsSeeking = m_Transport.IsSeekPending();
+        m_TargetSeekTick = m_Transport.GetTargetSeekTick();
+        m_IsPlaying = (m_Transport.GetState() == VFXPlaybackState::Playing);
+    }
 
+    void VFXEditorPanel::StepFixedInternal(float stepTime, bool suppressExternalCallbacks) {
+        const bool allowEmitState =
+            (m_Transport.GetState() != VFXPlaybackState::Draining && m_Transport.GetState() != VFXPlaybackState::Stopped);
         for (auto& stack : m_EmitterStacks) {
             if (!stack.System)
                 continue;
             const auto t = stack.GetWorldTransform();
             stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
+            stack.System->SetSuppressExternalCallbacks(suppressExternalCallbacks);
             stack.System->GetConfig().Collision.WorldRaycast = {};
             if (m_PhysicsScene &&
                 stack.Config.Collision.CollisionMode == ParticleCollisionMode::ScenePhysics) {
@@ -523,12 +527,59 @@ namespace Axle {
                         return true;
                     };
             }
-            stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly);
+            if (allowEmitState) {
+                stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly);
+            }
             stack.System->GetConfig().Looping = m_IsLooping && stack.Config.Looping;
             if (stack.Enabled)
                 stack.System->Update(stepTime, t.Translation, t.Rotation, t.Scale);
+            stack.System->SetSuppressExternalCallbacks(false);
         }
         SceneVFXSystem::DispatchEffectEvents(m_EmitterStacks);
+    }
+
+    void VFXEditorPanel::ResetPreview() {
+        const bool wasPaused = (m_Transport.GetState() == VFXPlaybackState::Paused);
+        VFXTransportConfig cfg = m_Transport.GetConfig();
+        cfg.FixedStepSeconds = m_Clock.StepSeconds;
+        m_Transport.SetConfig(cfg);
+        m_Transport.SetPlaybackSpeed(m_Clock.PlaybackSpeed);
+        m_Clock.Accumulator = 0.0;
+        m_Transport.Restart(MakeTransportHooks());
+        if (wasPaused) {
+            m_Transport.Pause();
+        }
+        SyncTransportOutputs();
+    }
+
+    void VFXEditorPanel::PlayPreview() {
+        m_Transport.Play(MakeTransportHooks());
+        SyncTransportOutputs();
+    }
+
+    void VFXEditorPanel::PausePreview() {
+        m_Transport.Pause(); // Pause the clock, not the authored emission state used by Step/Seek.
+        SyncTransportOutputs();
+    }
+
+    void VFXEditorPanel::StopPreview() {
+        m_Clock.Accumulator = 0.0;
+        m_Transport.StopAndClear(MakeTransportHooks());
+        SyncTransportOutputs();
+    }
+
+    void VFXEditorPanel::Step(float stepTime) {
+        VFXTransportConfig cfg = m_Transport.GetConfig();
+        cfg.FixedStepSeconds = m_Clock.StepSeconds;
+        m_Transport.SetConfig(cfg);
+        if (stepTime > 0.0f && std::abs(static_cast<double>(stepTime) - m_Clock.StepSeconds) > 1e-6) {
+            StepFixedInternal(stepTime, false);
+            m_Clock.Tick++;
+            m_PlaybackScrubberTime += stepTime;
+            return;
+        }
+        m_Transport.StepSingleFixedTick(MakeTransportHooks(), false);
+        SyncTransportOutputs();
     }
 
     void VFXEditorPanel::SeekTo(float targetTime) {
@@ -538,26 +589,12 @@ namespace Axle {
         float maxDuration = 0.0f;
         for (const auto &stack : m_EmitterStacks)
             maxDuration = std::max(maxDuration, stack.Config.Duration);
-        targetTime = std::min(targetTime, std::max(maxDuration, 1.0f));
-
-        uint64_t targetTick = static_cast<uint64_t>(std::round(targetTime / m_Clock.StepSeconds));
-        if (targetTick < m_Clock.Tick) {
-            ResetPreview();
-            m_Clock.Tick = 0;
-            m_Clock.Accumulator = 0.0;
-        }
-
-        m_TargetSeekTick = targetTick;
-        m_IsSeeking = true;
-
-        uint64_t immediateTicks = std::min(m_TargetSeekTick - m_Clock.Tick, static_cast<uint64_t>(300));
-        for (uint64_t i = 0; i < immediateTicks; ++i) {
-            Step(static_cast<float>(m_Clock.StepSeconds));
-        }
-        m_PlaybackScrubberTime = static_cast<float>(m_Clock.Tick * m_Clock.StepSeconds);
-        if (m_Clock.Tick >= m_TargetSeekTick) {
-            m_IsSeeking = false;
-        }
+        VFXTransportConfig cfg = m_Transport.GetConfig();
+        cfg.FixedStepSeconds = m_Clock.StepSeconds;
+        cfg.MaxSeekDurationSeconds = std::max(maxDuration, 1.0f);
+        m_Transport.SetConfig(cfg);
+        m_Transport.Seek(targetTime, MakeTransportHooks());
+        SyncTransportOutputs();
     }
 
     void VFXEditorPanel::TriggerBurst(uint32_t count) {
@@ -571,30 +608,12 @@ namespace Axle {
     void VFXEditorPanel::OnUpdate(Timestep ts) {
         if (!m_IsOpen) return;
 
-        if (m_IsSeeking) {
-            const uint64_t MAX_SEEK_TICKS_PER_PUMP = 120;
-            uint64_t ticksRemaining = (m_TargetSeekTick > m_Clock.Tick) ? (m_TargetSeekTick - m_Clock.Tick) : 0;
-            uint64_t ticksToPump = std::min(ticksRemaining, MAX_SEEK_TICKS_PER_PUMP);
-            for (uint64_t i = 0; i < ticksToPump; ++i) {
-                Step(static_cast<float>(m_Clock.StepSeconds));
-            }
-            m_PlaybackScrubberTime = static_cast<float>(m_Clock.Tick * m_Clock.StepSeconds);
-            if (m_Clock.Tick >= m_TargetSeekTick) {
-                m_IsSeeking = false;
-            }
-            return;
-        }
-
-        if (m_IsPlaying) {
-            float dt = ts.GetSeconds() * m_Clock.PlaybackSpeed;
-            m_Clock.Accumulator += dt;
-            unsigned steps = 0;
-            while (m_Clock.Accumulator >= m_Clock.StepSeconds && steps++ < 120) {
-                m_Clock.Accumulator -= m_Clock.StepSeconds;
-                Step(static_cast<float>(m_Clock.StepSeconds));
-            }
-            m_PlaybackScrubberTime = static_cast<float>(m_Clock.Tick * m_Clock.StepSeconds);
-        }
+        VFXTransportConfig cfg = m_Transport.GetConfig();
+        cfg.FixedStepSeconds = m_Clock.StepSeconds;
+        m_Transport.SetConfig(cfg);
+        m_Transport.SetPlaybackSpeed(m_Clock.PlaybackSpeed);
+        m_Transport.Pump(ts.GetSeconds(), MakeTransportHooks());
+        SyncTransportOutputs();
     }
 
     void VFXEditorPanel::DrawGrid(const glm::mat4& viewProj, float radius) {

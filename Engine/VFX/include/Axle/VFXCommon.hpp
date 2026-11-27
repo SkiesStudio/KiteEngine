@@ -352,10 +352,23 @@ namespace Axle {
         float Probability = 1.0f;
         bool InheritColor = true;
         bool InheritVelocity = false;
+        float VelocityInheritance = 1.0f;
 
         SubEmitterConfig() = default;
-        SubEmitterConfig(SubEmitterTrigger trig, const std::string& target, uint32_t count = 10, float prob = 1.0f)
-            : Trigger(trig), TargetEmitterName(target), EmitCount(count), Probability(prob) {}
+        SubEmitterConfig(SubEmitterTrigger trig,
+                         const std::string& target,
+                         uint32_t count = 10,
+                         float prob = 1.0f,
+                         bool inheritColor = true,
+                         bool inheritVelocity = false,
+                         float velocityInheritance = 1.0f)
+            : Trigger(trig),
+              TargetEmitterName(target),
+              EmitCount(count),
+              Probability(prob),
+              InheritColor(inheritColor),
+              InheritVelocity(inheritVelocity),
+              VelocityInheritance(velocityInheritance) {}
     };
 
     inline uint32_t HashEmitterSeed(uint32_t baseSeed, std::string_view emitterId) {

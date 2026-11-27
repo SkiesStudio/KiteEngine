@@ -12,6 +12,7 @@
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXTransportController.hpp>
 #include <Axle/RenderService.hpp>
 #include <glm/glm.hpp>
 #include <memory>
@@ -74,9 +75,14 @@ namespace Axle {
         void SeekTo(float targetTime);
 
         float GetPlaybackSpeed() const { return m_Clock.PlaybackSpeed; }
-        void SetPlaybackSpeed(float speed) { m_Clock.PlaybackSpeed = speed; }
+        void SetPlaybackSpeed(float speed) {
+            m_Clock.PlaybackSpeed = speed;
+            m_Transport.SetPlaybackSpeed(speed);
+        }
         float GetPlaybackScrubberTime() const { return m_PlaybackScrubberTime; }
         void SetPlaybackScrubberTime(float time) { SeekTo(time); }
+        bool IsSeekPending() const { return m_Transport.IsSeekPending(); }
+        VFXPlaybackState GetPlaybackState() const { return m_Transport.GetState(); }
 
         ParticleEmitterConfig& GetConfig() { return m_Config; }
         const ParticleEmitterConfig& GetConfig() const { return m_Config; }
@@ -184,6 +190,11 @@ namespace Axle {
         char m_FilePath[512]{};
         bool m_IsSeeking = false;
         uint64_t m_TargetSeekTick = 0;
+        VFXTransportController m_Transport;
+
+        VFXTransportHooks MakeTransportHooks();
+        void SyncTransportOutputs();
+        void StepFixedInternal(float stepTime, bool suppressExternalCallbacks);
 
         // Viewport resolution & Orbit Camera
         u32 m_ViewportWidth = 640;
