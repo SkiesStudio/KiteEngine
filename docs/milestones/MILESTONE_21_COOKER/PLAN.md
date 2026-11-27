@@ -4,7 +4,7 @@
 **Phase 50** — Unified `SceneComponentCodec`, Canonical Prefab Variants & Editor Scene Undo/Redo (`50.0`: `A0.1`–`A0.4`), Cooker Module Split, `ProjectConfig` v2, Typed Dependency Graph & Headless Linter (`50.1`: `A1.1`–`A2.1`), `AXDC` Derived Cache, BCn Texture Cooking & Shader/Reflection Prewarm (`50.2`: `B1.1`–`B3.2`), `AXPK` v2 Archive, Strict Package-Only VFS, Atomic Publication & Integrated Acceptance (`50.3`: `C1.1`–`C2.3`).
 **Architecture** — [Clean-Slate v2 `SceneComponentCodec`, `Axle::Cooker`, `AssetKind::Prefab` Variants, `SceneTransactionHistory`, `AXDC` (`80B`/`40B`) Derived Cache, `.axletex` BCn, `.axleshader` Prewarm & `AXPK` v2](ARCHITECTURE.md).
 **Inputs** — [M16 Material Graph Studio (`MAT-E`)](../MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio) · [M17 Core Systems (`PrefabInstanceComponent`, `EntityStateComponent::EditorOnly`, Pilot Camera)](../MILESTONE_17_CORE_SYSTEMS/PLAN.md#phase-463-actor-and-gameplay-core-extensions) · [M18 Canvas2D](../MILESTONE_18_CANVAS2D/PLAN.md) · [M19 Animation](../MILESTONE_19_ANIMATION/PLAN.md) · [M20 VFX](../MILESTONE_20_VFX/PLAN.md) · [OPT-09 Export Baseline](../../reviews/OPT_09_IMPLEMENTATION.md).
-**Handoffs** — [M22 Simulation Scale](../MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [M23 Geometry & Visibility (`AXDC` `LODS`/`MSHL`/`CDAG` & Packaged Fixture)](../MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md) · [M25 Performance & Rollout](../MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md).
+**Handoffs** — [M22 Simulation Scale](../MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [M23 Geometry & Visibility (`AXDC` `LODS`/`MSHL`/`CDAG` & Packaged Fixture)](../MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md) · [M26 Performance & Rollout](../MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md).
 
 ---
 
@@ -24,7 +24,7 @@ An author can compose multi-level **Nested Prefab Variants** (`AssetKind::Prefab
    - Preserve `.axle` / `.axlemesh` static mesh geometry cleanly via `.axlebin` v2 (`AXDC` `BASE`).
 3. **Guardrail 3 — Approved Minimal Vendor Pinning (2 Libraries Only: `M21-B2.2` & `M21-C1.1`):**
    - Only **two** pinned, permissive-licensed CPU libraries are authorized for M21 when released:
-     1. **`ThirdParty/bc7enc_rdo`** (MIT — providing `rgbcx` for `BC1`/`BC3`/`BC4`/`BC5` and `bc7enc`/`bc7decomp` for `BC7`), cleanly split into **`AxleBCnEncode`** (`PRIVATE` to `Engine/Cooker` only, excluded from shipping Runtime) and **`AxleBCnDecode`** (`PRIVATE` to `Engine/Renderer` only when `AXLE_ENABLE_GL_COMPATIBILITY=ON` + test targets). HDR textures (`CubemapHDR`) cook to validated `RGBA16_FLOAT` mips (`BC6H_UFLOAT` reserved for future M25 evaluation).
+     1. **`ThirdParty/bc7enc_rdo`** (MIT — providing `rgbcx` for `BC1`/`BC3`/`BC4`/`BC5` and `bc7enc`/`bc7decomp` for `BC7`), cleanly split into **`AxleBCnEncode`** (`PRIVATE` to `Engine/Cooker` only, excluded from shipping Runtime) and **`AxleBCnDecode`** (`PRIVATE` to `Engine/Renderer` only when `AXLE_ENABLE_GL_COMPATIBILITY=ON` + test targets). HDR textures (`CubemapHDR`) cook to validated `RGBA16_FLOAT` mips (`BC6H_UFLOAT` reserved for future M26 evaluation).
      2. **`ThirdParty/lz4`** (BSD-2-Clause, `PRIVATE` to `Engine/Core` for `AXPK` v2 `LZ4_HC` compression/decompression).
    - Zero unrequested vendor additions (no `stb_dxt.h` needed) or upgrades.
 4. **Guardrail 4 — Mandatory 120s Watchdog & Atomic Per-Checkpoint Commits:**

@@ -13,4 +13,4 @@ Use the shared compiler and M15 material/surface evaluation across Preview, Scen
 
 ## 3. Handoff
 
-Ship reproducible fixtures for a basic Material Graph, an advanced transparent/refractive graph, overlapping reflection probes (cubemap and evaluated octahedral candidate), and layered decal volumes across M23's visibility/clustered/Forward routes and packaged Runtime. Establish workflow state equivalence across save/reopen and capture equivalent rendering inputs across the supported paths for [M25 production default qualification](../MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md).
+Ship reproducible fixtures for a basic Material Graph, an advanced transparent/refractive graph, overlapping reflection probes (cubemap and evaluated octahedral candidate), and layered decal volumes across M23's visibility/clustered/Forward routes and packaged Runtime. Establish workflow state equivalence across save/reopen and capture equivalent rendering inputs across the supported paths for [M26 production default qualification](../MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md).

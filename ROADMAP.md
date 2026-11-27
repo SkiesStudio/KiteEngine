@@ -1,7 +1,7 @@
 # AxleEngine Master Development Roadmap
 
 This is the canonical master execution roadmap for AxleEngine.
-The engine lifecycle spans **Milestones 01 through 25**. Each milestone manages its sequential phases or execution checkpoints.
+The engine lifecycle spans **Milestones 01 through 26**. Each milestone manages its sequential phases or execution checkpoints.
 
 Task checklists, checkpoints and verification criteria live in each milestone's `PLAN.md` under [docs/milestones](docs/milestones/README.md). Its companion `ARCHITECTURE.md` establishes subsystem ownership, data contracts and platform limits.
 
@@ -35,7 +35,8 @@ Task checklists, checkpoints and verification criteria live in each milestone's 
 | **22** | **Simulation Scale & Logic LOD** | **Proposed:** CPU-side significance tiers (`CameraDirector`), deterministic staggered scheduling, spatial partitions, dormancy (`EntityState` + Jolt `SetBodyInSimulation`), physics fast paths and M19 Animation URO; readies CPU headroom ahead of M23 dense GPU benchmarks (Phases 51.1–51.4). | [Plan](docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) |
 | **23** | **Scalable Geometry & Virtual Geometry** | **Proposed:** Cooked autoLOD, GPU-driven geometry and Visibility Buffer (reusing `M20-C1` indirect foundation & `M21` derived cache), Task/Mesh Shaders and shared Clustered Forward+ (Phases 52.1–52.3). | [Plan](docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md) · [Architecture](docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md) |
 | **24** | **Advanced Scene Rendering** | **Proposed:** Reflection probe integration/octahedral evaluation, Decal volumes built once on M23's finalized Clustered Forward+ / Visibility Buffer + M16 RT routes, and unified Material Graph route acceptance (`M24-01`–`M24-03`; Phase 53). | [Plan](docs/milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md) |
-| **25** | **Performance Profiling, Parity & Master Rollout** | **Proposed:** Canonical M15–M24 benchmark suite, cross-pass telemetry aggregation, multi-backend image parity, device recovery, M13 Phase 43.3 Async Render Thread qualification, final production defaults and scorecard (Phases 54.1–54.6). | [Plan](docs/milestones/MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_25_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
+| **25** | **Visual Diagnostics, Wind & Navigation** | **Proposed:** Stage 1 (`M25-01`–`M25-04`): CPU/GPU scoped profiler, Editor Profiler & Debug Draw overlay, and `Engine/Scene` `WindField`; Stage 2 (`M25-05`–`M25-08`): `Engine/Navigation` (Recast/Detour), walkable geometry bake (`Scene`/`Physics`/`Terrain`), runtime pathfinding/crowd, and Editor NavMesh tooling (Phase 54). | [Plan](docs/milestones/MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/PLAN.md) · [Architecture](docs/milestones/MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/ARCHITECTURE.md) |
+| **26** | **Performance Profiling, Parity & Master Rollout** | **Proposed:** Canonical M15–M24 benchmark suite, cross-pass telemetry aggregation, multi-backend image parity, device recovery, M13 Phase 43.3 Async Render Thread qualification, final production defaults and scorecard (Phases 55.1–55.6). | [Plan](docs/milestones/MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_26_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 
 ---
 
@@ -63,11 +64,12 @@ flowchart LR
         M21["M21: Prefab Variants,<br/>Scene Undo/Redo & Cooker"]
     end
 
-    subgraph Era4 ["Scale, Final Scene Rendering & Release (M22–M25)"]
+    subgraph Era4 ["Scale, Final Scene Rendering & Release (M22–M26)"]
         M22["M22: Simulation Scale<br/>CPU Logic LOD & URO"]
         M23["M23: Geometry, Visibility<br/>& Clustered Forward+"]
         M24["M24: Advanced Scene Rendering<br/>Probes, Decals & Routes"]
-        M25["M25: Performance, Async RT<br/>& Master Rollout"]
+        M25["M25: Visual Diagnostics,<br/>Wind & Navigation"]
+        M26["M26: Performance, Async RT<br/>& Master Rollout"]
     end
 
     M01_11 --> M12 --> M13 --> M14 --> M15
@@ -83,12 +85,14 @@ flowchart LR
     M20 --> M21
     M17 --> M22
     M19 --> M22
+    M17 --> M25
     M20 --> M23
     M21 --> M23
     M22 --> M23
     M23 --> M24
-    M24 --> M25
-    M22 --> M25
+    M24 --> M26
+    M22 --> M26
+    M25 --> M26
 ```
 
 ### 2.1. Historical Foundations (Milestones 01 through 11)

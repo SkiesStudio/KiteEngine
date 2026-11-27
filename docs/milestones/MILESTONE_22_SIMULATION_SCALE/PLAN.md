@@ -4,7 +4,7 @@
 **Baseline:** Post-OPT-10 core simulation clock, Jolt physics integration, and EnTT ECS architecture.
 **Supporting Architectural Document:** [`ARCHITECTURE.md`](ARCHITECTURE.md).
 **Entry:** Accepted [M17 Core Systems (`EntityStateComponent`, `CameraDirector`, `PhysicsScene::SetBodyInSimulation`)](../MILESTONE_17_CORE_SYSTEMS/PLAN.md) and the [M19 tick, pose and palette contract](../MILESTONE_19_ANIMATION/ARCHITECTURE.md) for URO (`C22-09`). Pure CPU track — zero dependency on GPU Geometry/Visibility (`M23`); may execute ahead of `M23` (or in parallel with `M21` Cooker) so dense-scene CPU scaling is ready before `M23` GPU benchmarks.
-**Handoffs:** [M23 dense-scene geometry benchmarks](../MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md), [M25 performance rollout](../MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md).
+**Handoffs:** [M23 dense-scene geometry benchmarks](../MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md), [M26 performance rollout](../MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md).
 
 ---
 

@@ -100,7 +100,7 @@ flowchart TD
 
 ---
 
-### 1.4. Architectural Seams for Downstream Milestones (`M21`–`M25` & `M16 RT`)
+### 1.4. Architectural Seams for Downstream Milestones (`M21`–`M26` & `M16 RT`)
 
 Every downstream milestone consumes an explicit, zero-rewrite seam established in M20:
 
@@ -110,7 +110,7 @@ Every downstream milestone consumes an explicit, zero-rewrite seam established i
 | **M22 Simulation Scale & Logic LOD** | `SceneVFXSystem` evaluates `VFXSignificanceTier` (`Critical_Authoritative`, `High`, `Medium`, `Low`, `Dormant`) from `CameraDirector` + `EntityStateComponent`, supporting tick decimation (URO), spawn-rate scaling, offscreen sleep/return policies, and zero-alloc `VFXInstancePool` recycling. | **No** |
 | **M23 Scalable Geometry, Visibility Buffer & Clustered Forward+** | `M20-C1` delivers the exact `RHIIndirectDrawContract` + independent D3D12/Vulkan fixture extended by `M23-A2`; Mesh Particles bind standard 64B `RHIVertex3D` `.axlemesh` views (ready for `M23-B1` discrete autoLODs and `M23-G1` Visibility Buffer); `VFXTranslucentPass` isolates light evaluation behind `EvaluateVFXSceneLighting()` so `M23-F2` switches cleanly from `MultiLightBuffer` to `Clustered Forward+`. | **No** |
 | **M24 Advanced Scene Rendering** | `Particle*` nodes in `MaterialGraph` compile to safe constants in non-particle passes so `M24-03` validates one unified Material Graph compiler across Static, Skinned, VisBuffer, Decals, and VFX; `FilterCaptureWorld` governs Reflection Probe VFX participation (`M24-01`); CPU collision events publish hit position + normal ready to spawn `M24-02` impact decals. | **No** |
-| **M25 Async Render Thread & Master Rollout** | `RenderVFXSnapshot` is 100% immutable after `SceneExtraction` with zero back-pointers into `Scene`/ECS, ready for `M13 Phase 43.3` parallel command recording; `VFXRuntimeTelemetry` exports `cpuAllocs == 0`, CPU/GPU `p50/p95/p99`, VRAM pool high-water marks, and budget drop counters. | **No** |
+| **M26 Async Render Thread & Master Rollout** | `RenderVFXSnapshot` is 100% immutable after `SceneExtraction` with zero back-pointers into `Scene`/ECS, ready for `M13 Phase 43.3` parallel command recording; `VFXRuntimeTelemetry` exports `cpuAllocs == 0`, CPU/GPU `p50/p95/p99`, VRAM pool high-water marks, and budget drop counters. | **No** |
 | **M16 Deferred Hardware Ray Tracing (`RT-01`..`RT-09`)** | Opaque Mesh Particles expose optional coarse-proxy TLAS eligibility flags; translucent Billboards/Ribbons composite after RT shadow/reflection resolve and publish explicit RT omission diagnostics; live RT hardware checks remain `Deferred` until M16 RT activates. | **No** |
 
 ---

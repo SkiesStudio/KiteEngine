@@ -2,7 +2,7 @@
 
 This directory organizes all milestone-level plans and technical architecture documents across the entire engine lifecycle:
 
-Every milestone (01 through 25) owns two canonical planning documents:
+Every milestone (01 through 26) owns two canonical planning documents:
 
 - **`ARCHITECTURE.md`**: Subsystem architectures, Mermaid data-flow diagrams, data contracts, and technology limits.
 - **`PLAN.md`**: Granular work breakdown, status checkboxes, child Phases, and review criteria.
@@ -21,7 +21,8 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 | M22 Simulation Scale & Logic LOD | 51 | [Plan](MILESTONE_22_SIMULATION_SCALE/PLAN.md) | [Architecture](MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) |
 | M23 Scalable Geometry & Virtual Geometry | 52 | [Plan](MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md) | [Architecture](MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md) |
 | M24 Advanced Scene Rendering (Probes, Decals & Route Unification) | 53 | [Plan](MILESTONE_24_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md) |
-| M25 Performance Profiling, Parity & Master Rollout | 54 | [Plan](MILESTONE_25_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_25_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
+| M25 Visual Diagnostics, Wind & Navigation | 54 | [Plan](MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/ARCHITECTURE.md) |
+| M26 Performance Profiling, Parity & Master Rollout | 55 | [Plan](MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_26_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 
 ## Previous numbering
 
@@ -35,6 +36,6 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 | Former M23 Simulation Scale (`C23-01..09`, Phase 52; originally M18 / `C15-01..09`) | **M22 Simulation Scale** (`C22-01..09`, Phase 51) — pure CPU track moved ahead of M23 dense GPU benchmarks |
 | Former M22 Geometry & Visibility (`M22-*`, `C22-01..18`, Phase 51; originally M17 / `C17-*`) | **M23 Geometry & Visibility** (`M23-*`, `C23-01..18`, Phase 52) |
 | Former M24 Material Graph & Scene Tooling (`M24-01..06`, Phase 53; originally M19 Phase 48.3) | [M16 Material Graph Studio](MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio) owns Studio and advanced raster surfaces (former `M24-01..02` / `M15-U12`); `M21-00` owns Prefab Variants (former `M24-05`); **M24 Advanced Scene Rendering** (`MILESTONE_24_SCENE_RENDERING`, `M24-01..03`) owns Reflection Probes, Decal Volumes and final M23 route unification (former `M24-03, 04, 06`). |
-| Former M20 Performance Rollout (`C20-01..06`, later M24) | **M25 Performance and Rollout** (`C25-01..06`, Phase 54) |
+| Former M20 Performance Rollout (`C20-01..06`, later M24/M25) | **M26 Performance and Rollout** (`C26-01..06`, Phase 55) |
 
 Historical reviews, commits and exchange messages retain their original identifiers. M18 Canvas2D builds on M17's clean GPU Canvas2D cutover and historical M08 Phase 34.
