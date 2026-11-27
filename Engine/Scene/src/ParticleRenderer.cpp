@@ -4,7 +4,6 @@
 #include <Axle/Window.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
-#include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 
@@ -32,8 +31,13 @@ namespace Axle {
     }
 
     void ParticleRenderer::Shutdown() {
-        if(m_SceneDepthCopy&&Window::HasActiveContext())glDeleteTextures(1,&m_SceneDepthCopy);
-        m_SceneDepthCopy=0;m_DepthWidth=m_DepthHeight=0;m_DepthFormat=0;
+        if (Window::HasActiveContext()) {
+            RenderCommand::DeleteTexture(m_SceneDepthCopy);
+        } else {
+            m_SceneDepthCopy = 0;
+        }
+        m_DepthWidth = m_DepthHeight = 0;
+        m_DepthFormat = 0;
         m_SceneFBO.reset();
         m_Shader.reset();
         m_VAO.reset();
@@ -368,21 +372,10 @@ namespace Axle {
 
         // Freeze opaque depth before any particle writes. The sampled image
         // must never be attached to the active draw framebuffer.
-        if(m_SceneFBO) {
-            const auto source=m_SceneFBO->GetDepthAttachmentRendererID();
-            const auto width=m_SceneFBO->GetWidth(),height=m_SceneFBO->GetHeight();
-            GLint format=0;glGetTextureLevelParameteriv(source,0,GL_TEXTURE_INTERNAL_FORMAT,&format);
-            if(!m_SceneDepthCopy||m_DepthWidth!=width||m_DepthHeight!=height||m_DepthFormat!=format) {
-                if(m_SceneDepthCopy)glDeleteTextures(1,&m_SceneDepthCopy);
-                glCreateTextures(GL_TEXTURE_2D,1,&m_SceneDepthCopy);
-                glTextureStorage2D(m_SceneDepthCopy,1,format,width,height);
-                glTextureParameteri(m_SceneDepthCopy,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-                glTextureParameteri(m_SceneDepthCopy,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-                glTextureParameteri(m_SceneDepthCopy,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-                glTextureParameteri(m_SceneDepthCopy,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-                m_DepthWidth=width;m_DepthHeight=height;m_DepthFormat=format;
-            }
-            glCopyImageSubData(source,GL_TEXTURE_2D,0,0,0,0,m_SceneDepthCopy,GL_TEXTURE_2D,0,0,0,0,width,height,1);
+        if (m_SceneFBO) {
+            RenderCommand::CopyTexture2D(m_SceneFBO->GetDepthAttachmentRendererID(),
+                                         m_SceneFBO->GetWidth(), m_SceneFBO->GetHeight(),
+                                         m_SceneDepthCopy, m_DepthWidth, m_DepthHeight, m_DepthFormat);
         }
         m_Shader->Bind();
         m_Shader->SetMat4("u_View", m_ViewMatrix);
@@ -476,9 +469,8 @@ namespace Axle {
 
         // 2. Soft Particles depth buffer setup (Slot 2)
         float effSoftDist = (softnessDistance > 0.0f) ? softnessDistance : config.SoftnessDistance;
-        if (m_SceneFBO && m_SceneDepthCopy && effSoftDist>0.0f && glad_glBindTexture && glad_glActiveTexture) {
-            glActiveTexture(GL_TEXTURE2);
-            glBindTexture(GL_TEXTURE_2D, m_SceneDepthCopy);
+        if (m_SceneFBO && m_SceneDepthCopy && effSoftDist > 0.0f) {
+            RenderCommand::BindTexture2D(2, m_SceneDepthCopy);
             m_Shader->SetInt("u_SceneDepthBuffer", 2);
             m_Shader->SetInt("u_SoftParticlesEnabled", 1);
             m_Shader->SetFloat("u_SoftnessDistance", effSoftDist);

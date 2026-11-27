@@ -117,10 +117,7 @@
     ],
     "VFX": [
       "Axle::Core",
-      "Axle::Renderer",
-      "Axle::RHI",
-      "Axle::Asset",
-      "glad"
+      "Axle::Asset"
     ],
     "Project": [
       "Axle::Core"
@@ -360,6 +357,27 @@
         "Vehicle"
       ],
       "description": "Animation subsystem must remain pure CPU and must not depend on GPU rendering, RHI, scene, physics, or UI."
+    },
+    {
+      "from": "VFX",
+      "forbidden_to": [
+        "Renderer",
+        "RHI",
+        "Scene",
+        "UI",
+        "UI2D",
+        "Editor",
+        "Runtime",
+        "SceneData",
+        "Plugin",
+        "PluginRuntime",
+        "PluginSDK",
+        "PluginServices",
+        "Physics",
+        "PhysicsDebug",
+        "Vehicle"
+      ],
+      "description": "VFX subsystem must remain pure CPU and must not depend on GPU rendering, RHI, scene, physics, or UI."
     },
     {
       "from": "Scene",
@@ -719,7 +737,14 @@
       "entt/"
     ],
     "VFX": [
-      "imgui.h"
+      "GLFW/",
+      "glad/",
+      "imgui.h",
+      "NRI",
+      "NRD",
+      "Extensions/",
+      "Jolt/",
+      "entt/"
     ],
     "Project": [
       "imgui.h"

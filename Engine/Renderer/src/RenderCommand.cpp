@@ -170,4 +170,50 @@ namespace Axle {
         glBlendFunc(GL_DST_COLOR, GL_ZERO);
     }
 
+    bool RenderCommand::CopyTexture2D(u32 sourceTextureId, u32 width, u32 height,
+                                      u32& inOutCopyTextureId, u32& inOutWidth, u32& inOutHeight, i32& inOutFormat) {
+        if (!sourceTextureId || !width || !height ||
+            !glad_glGetTextureLevelParameteriv || !glad_glCreateTextures ||
+            !glad_glTextureStorage2D || !glad_glTextureParameteri || !glad_glCopyImageSubData) {
+            return false;
+        }
+
+        GLint format = 0;
+        glGetTextureLevelParameteriv(sourceTextureId, 0, GL_TEXTURE_INTERNAL_FORMAT, &format);
+        if (!inOutCopyTextureId || inOutWidth != width || inOutHeight != height || inOutFormat != format) {
+            if (inOutCopyTextureId && glad_glDeleteTextures) {
+                glDeleteTextures(1, &inOutCopyTextureId);
+                inOutCopyTextureId = 0;
+            }
+            glCreateTextures(GL_TEXTURE_2D, 1, &inOutCopyTextureId);
+            glTextureStorage2D(inOutCopyTextureId, 1, static_cast<GLenum>(format),
+                               static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+            glTextureParameteri(inOutCopyTextureId, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTextureParameteri(inOutCopyTextureId, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTextureParameteri(inOutCopyTextureId, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(inOutCopyTextureId, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            inOutWidth = width;
+            inOutHeight = height;
+            inOutFormat = static_cast<i32>(format);
+        }
+
+        glCopyImageSubData(sourceTextureId, GL_TEXTURE_2D, 0, 0, 0, 0,
+                           inOutCopyTextureId, GL_TEXTURE_2D, 0, 0, 0, 0,
+                           static_cast<GLsizei>(width), static_cast<GLsizei>(height), 1);
+        return true;
+    }
+
+    void RenderCommand::BindTexture2D(u32 slot, u32 textureId) {
+        if (!textureId || !glad_glActiveTexture || !glad_glBindTexture) return;
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + slot));
+        glBindTexture(GL_TEXTURE_2D, textureId);
+    }
+
+    void RenderCommand::DeleteTexture(u32& textureId) {
+        if (textureId && glad_glDeleteTextures) {
+            glDeleteTextures(1, &textureId);
+        }
+        textureId = 0;
+    }
+
 }

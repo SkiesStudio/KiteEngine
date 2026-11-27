@@ -236,6 +236,7 @@ add_executable(AxleTests EXCLUDE_FROM_ALL
     src/Test_MaterialMeshImport.cpp
     src/Test_MaterialAcceptance.cpp
     src/Test_VFXRendering.cpp
+    src/Test_AssetInspectorLifetimeGPU.cpp
 )
 
 if (MSVC)
@@ -566,8 +567,32 @@ endif()
 
 
 
+# Pure-CPU VFX foundation tests: links ONLY Axle::VFX (and transitively Core + Asset).
+add_executable(AxleVFXCoreTests EXCLUDE_FROM_ALL src/VFXCoreTestMain.cpp)
+target_include_directories(AxleVFXCoreTests PRIVATE src)
+target_compile_definitions(AxleVFXCoreTests PRIVATE AXLE_VFX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(AxleVFXCoreTests PRIVATE Axle::VFX)
+if(MSVC)
+    target_compile_options(AxleVFXCoreTests PRIVATE /bigobj /FS)
+endif()
+add_test(NAME VFXCoreTests COMMAND $<TARGET_FILE:AxleVFXCoreTests>)
+set_tests_properties(VFXCoreTests PROPERTIES LABELS "vfx;cpu" TIMEOUT 30)
+
+# Permanent AssetInspector D3D12 descriptor/texture retirement regression (isolated from VFX).
+add_executable(AxleAssetInspectorGPUTests EXCLUDE_FROM_ALL src/AssetInspectorGPUTestMain.cpp src/Test_AssetInspectorLifetimeGPU.cpp)
+target_include_directories(AxleAssetInspectorGPUTests PRIVATE src)
+target_link_libraries(AxleAssetInspectorGPUTests PRIVATE Axle::Scene Axle::Asset Axle::UI)
+if(MSVC)
+    target_compile_options(AxleAssetInspectorGPUTests PRIVATE /bigobj /FS)
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleAssetInspectorGPUTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll $<TARGET_FILE_DIR:AxleAssetInspectorGPUTests>/dxcompiler.dll
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll $<TARGET_FILE_DIR:AxleAssetInspectorGPUTests>/dxil.dll)
+endif()
+
 # Opt-in physical GPU verification. CPU-only environments never silently substitute a mock.
-add_executable(AxleVFXGPUTests EXCLUDE_FROM_ALL src/VFXGPUTestMain.cpp src/Test_VFXRendering.cpp)
+add_executable(AxleVFXGPUTests EXCLUDE_FROM_ALL src/VFXGPUTestMain.cpp src/Test_VFXRendering.cpp src/Test_AssetInspectorLifetimeGPU.cpp)
 target_include_directories(AxleVFXGPUTests PRIVATE src)
 target_link_libraries(AxleVFXGPUTests PRIVATE Axle::Scene Axle::VFX Axle::Asset Axle::UI)
 target_compile_definitions(AxleVFXGPUTests PRIVATE AXLE_VFX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -915,6 +940,10 @@ if(AXLE_ENABLE_RENDER_GPU_TESTS)
             ENVIRONMENT "AXLE_VFX_TEST_BACKEND=${backend}" LABELS "render;gpu;shared-vfx" RUN_SERIAL TRUE TIMEOUT 120)
     endforeach()
 endif()
+if(AXLE_ENABLE_VFX_GPU_TESTS OR AXLE_ENABLE_RENDER_GPU_TESTS)
+    add_test(NAME AssetInspectorGPU_D3D12 COMMAND $<TARGET_FILE:AxleAssetInspectorGPUTests>)
+    set_tests_properties(AssetInspectorGPU_D3D12 PROPERTIES LABELS "ui;render;gpu" RUN_SERIAL TRUE TIMEOUT 120)
+endif()
 option(AXLE_ENABLE_RENDER_WINDOW_TESTS "Register opt-in real Editor startup/present smoke" OFF)
 if(AXLE_ENABLE_RENDER_WINDOW_TESTS)
     foreach(backend dx12 vulkan gl)
@@ -1212,7 +1241,7 @@ endif()
 add_test(NAME Opt0203ReviewRegressions COMMAND $<TARGET_FILE:AxleOpt0203ReviewTests>)
 set_tests_properties(Opt0203ReviewRegressions PROPERTIES LABELS "review;ecs-jobs;sim;cpu" TIMEOUT 60)
 
-set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxleSceneDataUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXUnitTests AxleVFXGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
+set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxleSceneDataUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
 list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests)

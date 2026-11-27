@@ -2,8 +2,6 @@ add_library(AxleVFX STATIC
     src/ParticlePool.cpp
     src/ParticleEmitter.cpp
     src/ParticleSystem.cpp
-    src/ParticleRenderer.cpp
-    src/RHIParticleRenderer.cpp
     src/CurlNoise.cpp
     src/ParticleCollision.cpp
     src/ParticleForceField.cpp
@@ -11,7 +9,6 @@ add_library(AxleVFX STATIC
     src/ParticleEffectDefinition.cpp
     src/ParticleEffectSerializer.cpp
     src/VFXEditorDocument.cpp
-    src/ParticleMaterialAdapter.cpp
     src/ParticleMeshSampler.cpp
 )
 add_library(Axle::VFX ALIAS AxleVFX)
@@ -24,9 +21,5 @@ target_include_directories(AxleVFX PUBLIC
 target_link_libraries(AxleVFX
     PUBLIC
         Axle::Core
-        Axle::Renderer
-        Axle::RHI
         Axle::Asset
-    PRIVATE
-        glad
 )

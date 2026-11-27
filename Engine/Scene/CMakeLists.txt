@@ -102,6 +102,9 @@ add_library(AxleScene STATIC
     src/RHIObjectPicker.cpp
     src/RHIMeshRegistry.cpp
     src/CharacterVFX.cpp
+    src/ParticleRenderer.cpp
+    src/RHIParticleRenderer.cpp
+    src/ParticleMaterialAdapter.cpp
     src/CustomMaterialProgram.cpp
     src/MaterialGraphProgram.cpp
     src/MaterialGraphLayout.cpp

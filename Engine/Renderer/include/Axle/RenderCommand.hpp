@@ -43,6 +43,12 @@ namespace Axle {
         static void SetBlendAdditive();
         static void SetBlendAlpha();
         static void SetBlendMultiply();
+
+        // Texture helpers for OpenGL compatibility adapters
+        static bool CopyTexture2D(u32 sourceTextureId, u32 width, u32 height,
+                                  u32& inOutCopyTextureId, u32& inOutWidth, u32& inOutHeight, i32& inOutFormat);
+        static void BindTexture2D(u32 slot, u32 textureId);
+        static void DeleteTexture(u32& textureId);
     };
 
 }
