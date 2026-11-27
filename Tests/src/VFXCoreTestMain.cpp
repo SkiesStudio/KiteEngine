@@ -1731,6 +1731,41 @@ namespace {
                            "Missing Blackboard param reports VFX_GRAPH_UNKNOWN_PARAM");
         }
 
+        // 4. VFXEditorDocument single-drag move transaction coalescing & layout isolation (M20-C3.2)
+        {
+            VFXEditorDocument doc;
+            doc.NewEffect("M20C32_LayoutDragUndo");
+            const std::string emId = doc.AddEmitter("Primary");
+            const auto* em = doc.GetSelectedEmitter();
+            VFX_CORE_CHECK(!emId.empty() && em != nullptr && em->Id == emId, "Selected emitter exists on new document");
+            VFX_CORE_CHECK(doc.EnsureEmitterGraphInitialized(emId), "Initialize emitter visual graph");
+            const uint64_t semRevBeforeMove = doc.GetSemanticRevision();
+            const uint64_t semHashBeforeMove = doc.GetSemanticHash();
+
+            doc.BeginTransaction();
+            VFX_CORE_CHECK(doc.MoveGraphNodes(emId, { { "ctx_init", glm::vec2(310.0f, 120.0f) } }), "Move step 1");
+            VFX_CORE_CHECK(doc.MoveGraphNodes(emId, { { "ctx_init", glm::vec2(340.0f, 150.0f) } }), "Move step 2");
+            VFX_CORE_CHECK(doc.MoveGraphNodes(emId, { { "ctx_init", glm::vec2(380.0f, 190.0f) } }), "Move step 3");
+            doc.CommitTransaction("Drag Update");
+
+            VFX_CORE_CHECK(doc.GetSemanticRevision() == semRevBeforeMove &&
+                               doc.GetSemanticHash() == semHashBeforeMove,
+                           "Layout move preserves SemanticRevision and SemanticHash");
+            const auto* movedNode = doc.GetSelectedEmitter()->VisualGraph.FindNode("ctx_init");
+            VFX_CORE_CHECK(movedNode != nullptr &&
+                               std::abs(movedNode->EditorPosition.x - 380.0f) < 1e-4f &&
+                               std::abs(movedNode->EditorPosition.y - 190.0f) < 1e-4f,
+                           "Final dragged node position committed cleanly");
+
+            VFX_CORE_CHECK(doc.Undo(), "Single Undo reverts entire coalesced drag transaction");
+            VFX_CORE_CHECK(doc.GetSemanticRevision() == semRevBeforeMove &&
+                               doc.GetSemanticHash() == semHashBeforeMove,
+                           "Layout undo does not bump SemanticRevision");
+            const auto* revertedNode = doc.GetSelectedEmitter()->VisualGraph.FindNode("ctx_init");
+            VFX_CORE_CHECK(revertedNode != nullptr && std::abs(revertedNode->EditorPosition.x - 380.0f) > 1.0f,
+                           "Coalesced drag undo restores pre-drag node position in one step");
+        }
+
         return true;
     }
 

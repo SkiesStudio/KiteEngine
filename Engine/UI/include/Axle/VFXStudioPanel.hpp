@@ -6,9 +6,13 @@
 #include <Axle/ParticleModules.hpp>
 #include <Axle/ParticleRenderer.hpp>
 #include <Axle/VFXAssetCodec.hpp>
+#include <Axle/VFXCompileQueue.hpp>
 #include <Axle/VFXEditorDocument.hpp>
+#include <Axle/VFXHlslGenerator.hpp>
+#include <Axle/VFXProgramIR.hpp>
 #include <Axle/VFXScalability.hpp>
 #include <Axle/MaterialInspectorControls.hpp>
+#include <Axle/NodeCanvasWidget.hpp>
 #include <Axle/Framebuffer.hpp>
 #include <Axle/RHIViewportDescriptor.hpp>
 #include <Axle/Entity.hpp>
@@ -128,6 +132,22 @@ namespace Axle {
         VFXRuntimeTelemetry GetPreviewTelemetry() const;
         const std::vector<VFXDiagnostic>& GetDiagnostics() const { return m_Diagnostics; }
 
+        // Hybrid Async Graph Mode & Compile Queue API
+        bool FlushPendingCompiles();
+        const std::vector<VFXGraphDiagnostic>& GetGraphDiagnostics() const { return m_GraphDiagnostics; }
+        uint64_t GetGraphShaderCompileCount() const { return m_CompileQueue.ShaderCompileCount(); }
+        uint64_t GetGraphShaderCacheHitCount() const { return m_CompileQueue.ShaderCacheHitCount(); }
+        bool IsGraphCompiling() const { return m_CompileQueue.HasPendingWork(); }
+        bool FocusGraphNodeById(const std::string& nodeId);
+        NodeCanvasWidget& GetGraphCanvas() { return m_GraphCanvas; }
+        bool EnsureActiveEmitterGraph();
+        std::string AddGraphNodeToActiveEmitter(VFXGraphNode node);
+        bool ConnectGraphPinsOnActiveEmitter(const std::string& fromNode, const std::string& fromPin,
+                                             const std::string& toNode, const std::string& toPin);
+        bool MoveGraphNodesOnActiveEmitter(const std::vector<std::pair<std::string, glm::vec2>>& moves,
+                                           bool beginEndTransaction = true);
+        bool DropBlackboardParamAtGraphPos(const std::string& paramId, glm::vec2 graphPos);
+
         // Document Model API
         VFXEditorDocument& GetDocument() { return m_Document; }
         const VFXEditorDocument& GetDocument() const { return m_Document; }
@@ -175,8 +195,11 @@ namespace Axle {
         void DrawDocumentDialogs();
         void DrawPreviewViewport(float width, float height);
         void DrawViewportTelemetryOverlay(ImDrawList* draw, const ImVec2& origin, const ImVec2& avail) const;
-        void DrawGraphModePlaceholder(float width, float height);
+        void DrawGraphMode(float width, float height);
         void DrawDiagnosticsMode(float width, float height);
+        void ScheduleGraphCompileIfSemanticChanged();
+        void PollGraphCompileResults();
+        void RecomputeLocalGraphDiagnostics();
         PerspectiveCamera CreatePreviewCamera(float width, float height) const;
         void FinishEmitterEdit();
         void DrawShurikenInspector(float width, float height);
@@ -235,6 +258,16 @@ namespace Axle {
         std::chrono::steady_clock::time_point m_LastBackgroundTickTime{};
         bool m_HasBackgroundTickTime = false;
         std::vector<VFXDiagnostic> m_Diagnostics;
+        NodeCanvasWidget m_GraphCanvas;
+        VFXCompileQueue m_CompileQueue;
+        VFXGenerationStore m_GenerationStore;
+        uint64_t m_CompileSessionID = 0ull;
+        uint64_t m_LastCompiledSemanticHash = 0ull;
+        std::vector<VFXGraphDiagnostic> m_GraphDiagnostics;
+        std::string m_SelectedGraphNodeId;
+        bool m_GraphNeedsFrameAll = true;
+        char m_NewParamNameBuf[64]{};
+        int m_NewParamTypeIndex = 2;
         int m_PendingAction = 0, m_FileAction = 0;
         bool m_RequestFileDialog = false;
         char m_EffectSearch[128]{};

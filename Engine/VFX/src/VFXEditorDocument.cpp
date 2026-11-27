@@ -19,6 +19,8 @@ namespace Axle {
         m_CurrentRevision = 0;
         m_SavedRevision = 0;
         m_NextRevision = 1;
+        m_SemanticRevision = 0;
+        m_LastSemanticHash = m_Definition.ComputeSemanticHash();
         m_UndoStack.clear();
         m_RedoStack.clear();
         m_TransactionBefore.reset();
@@ -39,6 +41,8 @@ namespace Axle {
         m_CurrentRevision = 0;
         m_SavedRevision = 0;
         m_NextRevision = 1;
+        m_SemanticRevision = 0;
+        m_LastSemanticHash = m_Definition.ComputeSemanticHash();
         m_UndoStack.clear();
         m_RedoStack.clear();
         m_TransactionBefore.reset();
@@ -399,6 +403,8 @@ namespace Axle {
         NewEffect(value.Name);
         m_Definition = std::move(value);
         m_SavedDefinition = m_Definition;
+        m_SemanticRevision = 0;
+        m_LastSemanticHash = m_Definition.ComputeSemanticHash();
         m_SelectedEmitterId = m_Definition.Emitters.empty() ? "" : m_Definition.Emitters.front().Id;
     }
 
@@ -434,6 +440,15 @@ namespace Axle {
         }
     }
 
+    void VFXEditorDocument::CancelTransaction() {
+        if (m_TransactionBefore) {
+            m_Definition = std::move(*m_TransactionBefore);
+            m_SelectedEmitterId = m_TransactionSelection;
+            m_TransactionBefore.reset();
+            MarkDirty();
+        }
+    }
+
     void VFXEditorDocument::RecordChange(const std::string& label, const ParticleEffectDefinition& before, const std::string& selection) {
         if (before == m_Definition) return;
         if (m_TransactionBefore) { MarkDirty(); return; }
@@ -446,6 +461,11 @@ namespace Axle {
         cmd.BeforeRevision = m_CurrentRevision;
         cmd.AfterRevision = m_NextRevision++;
         m_CurrentRevision = cmd.AfterRevision;
+        const uint64_t newSemHash = m_Definition.ComputeSemanticHash();
+        if (newSemHash != m_LastSemanticHash) {
+            m_LastSemanticHash = newSemHash;
+            ++m_SemanticRevision;
+        }
         m_UndoStack.push_back(std::move(cmd));
         m_RedoStack.clear();
         MarkDirty();
@@ -458,6 +478,11 @@ namespace Axle {
         m_Definition = cmd.Before;
         m_SelectedEmitterId = cmd.BeforeSelection;
         m_CurrentRevision = cmd.BeforeRevision;
+        const uint64_t newSemHash = m_Definition.ComputeSemanticHash();
+        if (newSemHash != m_LastSemanticHash) {
+            m_LastSemanticHash = newSemHash;
+            ++m_SemanticRevision;
+        }
         m_RedoStack.push_back(std::move(cmd));
         MarkDirty();
         return true;
@@ -470,8 +495,206 @@ namespace Axle {
         m_Definition = cmd.After;
         m_SelectedEmitterId = cmd.AfterSelection;
         m_CurrentRevision = cmd.AfterRevision;
+        const uint64_t newSemHash = m_Definition.ComputeSemanticHash();
+        if (newSemHash != m_LastSemanticHash) {
+            m_LastSemanticHash = newSemHash;
+            ++m_SemanticRevision;
+        }
         m_UndoStack.push_back(std::move(cmd));
         MarkDirty();
+        return true;
+    }
+
+    bool VFXEditorDocument::EnsureEmitterGraphInitialized(const std::string& emitterId) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter) return false;
+        if (!emitter->VisualGraph.Nodes.empty() && emitter->VisualGraph.Enabled) {
+            return true;
+        }
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        if (emitter->VisualGraph.Nodes.empty()) {
+            emitter->VisualGraph = VFXEmitterGraph::CreateDefaultStackEquivalent();
+        }
+        emitter->VisualGraph.Enabled = true;
+        m_Definition.AuthoringMode = VFXAuthoringMode::VisualGraph;
+        RecordChange("Initialize Visual Graph", before, beforeSel);
+        return true;
+    }
+
+    std::string VFXEditorDocument::AddGraphNode(const std::string& emitterId, VFXGraphNode node) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter) return {};
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        if (emitter->VisualGraph.Nodes.empty()) {
+            emitter->VisualGraph = VFXEmitterGraph::CreateDefaultStackEquivalent();
+        }
+        emitter->VisualGraph.Enabled = true;
+        m_Definition.AuthoringMode = VFXAuthoringMode::VisualGraph;
+        if (node.NodeId.empty()) {
+            uint32_t seq = 1u;
+            std::string candidate;
+            do {
+                candidate = std::string(VFXGraphNodeKindToString(node.Kind)) + "_" + std::to_string(seq++);
+            } while (emitter->VisualGraph.FindNode(candidate) != nullptr);
+            node.NodeId = candidate;
+        } else if (emitter->VisualGraph.FindNode(node.NodeId) != nullptr) {
+            return {};
+        }
+        if (node.Label.empty()) {
+            node.Label = node.Kind == VFXGraphNodeKind::ExposedParam && !node.ParamId.empty()
+                ? node.ParamId
+                : std::string(VFXGraphNodeKindToString(node.Kind));
+        }
+        const std::string createdId = node.NodeId;
+        emitter->VisualGraph.Nodes.push_back(std::move(node));
+        RecordChange("Add Graph Node", before, beforeSel);
+        return createdId;
+    }
+
+    bool VFXEditorDocument::RemoveGraphNodes(const std::string& emitterId, const std::vector<std::string>& nodeIds) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter || nodeIds.empty()) return false;
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        bool changed = false;
+        for (const auto& nid : nodeIds) {
+            const VFXGraphNode* n = emitter->VisualGraph.FindNode(nid);
+            if (!n) continue;
+            if (n->Kind == VFXGraphNodeKind::SpawnContext ||
+                n->Kind == VFXGraphNodeKind::InitializeContext ||
+                n->Kind == VFXGraphNodeKind::UpdateContext ||
+                n->Kind == VFXGraphNodeKind::OutputContext) {
+                continue;
+            }
+            std::erase_if(emitter->VisualGraph.Nodes, [&](const VFXGraphNode& item) {
+                return item.NodeId == nid;
+            });
+            std::erase_if(emitter->VisualGraph.Links, [&](const VFXGraphLink& link) {
+                return link.FromNodeId == nid || link.ToNodeId == nid;
+            });
+            changed = true;
+        }
+        if (!changed) return false;
+        RecordChange("Remove Graph Nodes", before, beforeSel);
+        return true;
+    }
+
+    bool VFXEditorDocument::MoveGraphNodes(const std::string& emitterId,
+                                           const std::vector<std::pair<std::string, glm::vec2>>& moves) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter || moves.empty()) return false;
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        bool changed = false;
+        for (const auto& [nid, pos] : moves) {
+            if (VFXGraphNode* n = emitter->VisualGraph.FindNode(nid)) {
+                if (n->EditorPosition != pos) {
+                    n->EditorPosition = pos;
+                    changed = true;
+                }
+                auto layoutIt = std::find_if(m_Definition.EditorLayout.Nodes.begin(),
+                    m_Definition.EditorLayout.Nodes.end(),
+                    [&](const VFXEditorNodeLayout& l) { return l.NodeId == nid; });
+                if (layoutIt != m_Definition.EditorLayout.Nodes.end()) {
+                    layoutIt->GraphPosition = pos;
+                } else {
+                    m_Definition.EditorLayout.Nodes.push_back(VFXEditorNodeLayout{nid, pos, false});
+                }
+            }
+        }
+        if (!changed) return false;
+        RecordChange("Move Graph Nodes", before, beforeSel);
+        return true;
+    }
+
+    bool VFXEditorDocument::AddGraphLink(const std::string& emitterId, const VFXGraphLink& link) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter || link.FromNodeId.empty() || link.ToNodeId.empty()) return false;
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        emitter->VisualGraph.Enabled = true;
+        m_Definition.AuthoringMode = VFXAuthoringMode::VisualGraph;
+        std::erase_if(emitter->VisualGraph.Links, [&](const VFXGraphLink& existing) {
+            return existing.ToNodeId == link.ToNodeId && existing.ToPinId == link.ToPinId;
+        });
+        VFXGraphLink copy = link;
+        if (copy.LinkId.empty()) {
+            copy.LinkId = copy.FromNodeId + "." + copy.FromPinId + "->" + copy.ToNodeId + "." + copy.ToPinId;
+        }
+        emitter->VisualGraph.Links.push_back(std::move(copy));
+        RecordChange("Connect Graph Pins", before, beforeSel);
+        return true;
+    }
+
+    bool VFXEditorDocument::RemoveGraphLink(const std::string& emitterId, const std::string& linkId) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter || linkId.empty()) return false;
+        const size_t prev = emitter->VisualGraph.Links.size();
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        std::erase_if(emitter->VisualGraph.Links, [&](const VFXGraphLink& l) {
+            return l.LinkId == linkId;
+        });
+        if (emitter->VisualGraph.Links.size() == prev) return false;
+        RecordChange("Remove Graph Link", before, beforeSel);
+        return true;
+    }
+
+    bool VFXEditorDocument::RemoveGraphLinkByDestPin(const std::string& emitterId,
+                                                     const std::string& toNodeId,
+                                                     const std::string& toPinId) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter) return false;
+        const size_t prev = emitter->VisualGraph.Links.size();
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        std::erase_if(emitter->VisualGraph.Links, [&](const VFXGraphLink& l) {
+            return l.ToNodeId == toNodeId && l.ToPinId == toPinId;
+        });
+        if (emitter->VisualGraph.Links.size() == prev) return false;
+        RecordChange("Disconnect Graph Pin", before, beforeSel);
+        return true;
+    }
+
+    bool VFXEditorDocument::SetGraphNodeConstant(const std::string& emitterId,
+                                                 const std::string& nodeId,
+                                                 const VFXTypedValue& value) {
+        EmitterDefinition* emitter = FindEmitterById(emitterId);
+        if (!emitter) return false;
+        VFXGraphNode* node = emitter->VisualGraph.FindNode(nodeId);
+        if (!node || node->ConstantValue == value) return false;
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        node->ConstantValue = value;
+        RecordChange("Edit Graph Node Constant", before, beforeSel);
+        return true;
+    }
+
+    bool VFXEditorDocument::AddEventLink(const VFXEventLink& link) {
+        if (link.SourceEmitterId.empty() || link.TargetEmitterId.empty()) return false;
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        VFXEventLink copy = link;
+        if (copy.ChannelId.empty()) {
+            copy.ChannelId = copy.SourceEmitterId + "_" + copy.TargetEmitterId + "_" +
+                             std::to_string(m_Definition.EventLinks.size() + 1u);
+        }
+        m_Definition.EventLinks.push_back(std::move(copy));
+        RecordChange("Add Event Link", before, beforeSel);
+        return true;
+    }
+
+    bool VFXEditorDocument::RemoveEventLink(const std::string& channelId) {
+        const size_t prev = m_Definition.EventLinks.size();
+        const ParticleEffectDefinition before = m_Definition;
+        const auto beforeSel = m_SelectedEmitterId;
+        std::erase_if(m_Definition.EventLinks, [&](const VFXEventLink& l) {
+            return l.ChannelId == channelId;
+        });
+        if (m_Definition.EventLinks.size() == prev) return false;
+        RecordChange("Remove Event Link", before, beforeSel);
         return true;
     }
 

@@ -725,6 +725,10 @@ private:
                 std::string saveErr;
                 if (!m_Editor->GetVFXStudioPanel().SaveDocument(&saveErr))
                     throw std::runtime_error("VisualCapture: vfx_save failed: " + saveErr);
+            } else if (cmd.Op == "vfx_flush_compile") {
+                (void)m_Editor->GetVFXStudioPanel().FlushPendingCompiles();
+                m_WaitFrames = 2;
+                return;
             } else {
                 throw std::runtime_error("VisualCapture: unknown command: " + cmd.Op);
             }

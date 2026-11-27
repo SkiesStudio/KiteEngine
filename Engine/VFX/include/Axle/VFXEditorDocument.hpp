@@ -37,6 +37,7 @@ namespace Axle {
         void DiscardChanges();
         bool IsDirty() const { return m_IsDirty; }
         uint64_t GetCurrentRevision() const { return m_CurrentRevision; }
+        uint64_t GetSemanticRevision() const { return m_SemanticRevision; }
 
         // Effect Definition Access
         const ParticleEffectDefinition& GetDefinition() const { return m_Definition; }
@@ -70,9 +71,22 @@ namespace Axle {
         bool AddParameterBinding(const VFXParameterBinding& binding);
         bool RemoveParameterBinding(const std::string& paramId, const std::string& emitterId, VFXBindableTarget target);
 
+        // Visual Effect Graph & Sub-Emitter EventLink Authoring (Undoable, Layout-Isolated)
+        bool EnsureEmitterGraphInitialized(const std::string& emitterId);
+        std::string AddGraphNode(const std::string& emitterId, VFXGraphNode node);
+        bool RemoveGraphNodes(const std::string& emitterId, const std::vector<std::string>& nodeIds);
+        bool MoveGraphNodes(const std::string& emitterId, const std::vector<std::pair<std::string, glm::vec2>>& moves);
+        bool AddGraphLink(const std::string& emitterId, const VFXGraphLink& link);
+        bool RemoveGraphLink(const std::string& emitterId, const std::string& linkId);
+        bool RemoveGraphLinkByDestPin(const std::string& emitterId, const std::string& toNodeId, const std::string& toPinId);
+        bool SetGraphNodeConstant(const std::string& emitterId, const std::string& nodeId, const VFXTypedValue& value);
+        bool AddEventLink(const VFXEventLink& link);
+        bool RemoveEventLink(const std::string& channelId);
+
         // Undo / Redo
         void BeginTransaction();
         void CommitTransaction(const std::string& label);
+        void CancelTransaction();
         bool Undo();
         bool Redo();
         bool CanUndo() const { return !m_UndoStack.empty(); }
@@ -93,6 +107,8 @@ namespace Axle {
         uint64_t m_CurrentRevision = 0;
         uint64_t m_SavedRevision = 0;
         uint64_t m_NextRevision = 1;
+        uint64_t m_SemanticRevision = 0;
+        uint64_t m_LastSemanticHash = 0;
         std::string m_TransactionSelection;
 
         std::optional<ParticleEffectDefinition> m_TransactionBefore;

@@ -22,6 +22,7 @@ namespace Axle {
 
     struct MaterialGraphDocument;
     struct MaterialGraphReadyGeneration;
+    struct VFXReadyGeneration;
 
     enum class RenderServiceState {
         Stopped,
@@ -85,6 +86,10 @@ namespace Axle {
                                 const std::shared_ptr<const MaterialGraphReadyGeneration>& studioPreviewGeneration);
         void PublishMaterialGraph(const std::filesystem::path& assetPath, const MaterialGraphDocument& document);
         void ClearPublishedMaterialGraph(const std::filesystem::path& assetPath);
+
+        const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
+        void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
+        void UnregisterVFXCustomGeneration(uint64_t customKey);
 
         // Product-facing viewport and interaction seams. Applications do not
         // reach through to a concrete backend renderer for these operations.

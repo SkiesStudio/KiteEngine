@@ -470,6 +470,83 @@ namespace {
                 ok = false;
             }
 
+            // M20-C3.2: Graph Mode GPU authoring, async compile flush, zero-reconcile layout move
+            if (ok) {
+                panel.SetMode(VFXStudioMode::Graph);
+                {
+                    auto gpuDef = panel.GetDocument().GetDefinition();
+                    if (!gpuDef.Emitters.empty()) {
+                        gpuDef.Emitters[0].RequestedRoute = VFXExecutionRoute::GPU;
+                        panel.GetDocument().ReplaceDefinition(gpuDef, "Pin GPU Route for Graph Test");
+                        panel.SyncStacksFromDocument();
+                    }
+                }
+                if (!panel.EnsureActiveEmitterGraph()) {
+                    std::cerr << "  [CHECK FAILED] EnsureActiveEmitterGraph failed on GPU studio emitter\n";
+                    ok = false;
+                }
+            }
+            if (ok) {
+                VFXGraphNode simTime;
+                simTime.NodeId = "g_sim_time";
+                simTime.Kind = VFXGraphNodeKind::SimTime;
+                simTime.Stage = VFXGraphStage::Update;
+                simTime.Label = "SimTime";
+                simTime.EditorPosition = glm::vec2(120.0f, 180.0f);
+
+                VFXGraphNode mulNode;
+                mulNode.NodeId = "g_mul_custom";
+                mulNode.Kind = VFXGraphNodeKind::Mul;
+                mulNode.Stage = VFXGraphStage::Update;
+                mulNode.Label = "CustomMul";
+                mulNode.EditorPosition = glm::vec2(260.0f, 180.0f);
+
+                VFXGraphNode constGain;
+                constGain.NodeId = "g_const_gain";
+                constGain.Kind = VFXGraphNodeKind::Constant;
+                constGain.Stage = VFXGraphStage::Update;
+                constGain.ConstantValue = VFXTypedValue::FromFloat(1.25f);
+                constGain.EditorPosition = glm::vec2(120.0f, 260.0f);
+
+                const std::string sId = panel.AddGraphNodeToActiveEmitter(simTime);
+                const std::string cId = panel.AddGraphNodeToActiveEmitter(constGain);
+                const std::string mId = panel.AddGraphNodeToActiveEmitter(mulNode);
+                const bool wired =
+                    !sId.empty() && !cId.empty() && !mId.empty() &&
+                    panel.ConnectGraphPinsOnActiveEmitter(sId, "value", mId, "a") &&
+                    panel.ConnectGraphPinsOnActiveEmitter(cId, "value", mId, "b") &&
+                    panel.ConnectGraphPinsOnActiveEmitter(mId, "out", "ctx_update", "sizeScale");
+                if (!wired || !panel.FlushPendingCompiles()) {
+                    std::cerr << "  [CHECK FAILED] GPU custom graph wiring or FlushPendingCompiles failed\n";
+                    ok = false;
+                }
+                const uint64_t compilesAfterGraph = panel.GetGraphShaderCompileCount();
+                if (compilesAfterGraph == 0ull || !panel.GetGraphDiagnostics().empty()) {
+                    std::cerr << "  [CHECK FAILED] Expected >=1 GPU graph shader compile and 0 diagnostics (got "
+                              << compilesAfterGraph << " compiles, " << panel.GetGraphDiagnostics().size()
+                              << " diags)\n";
+                    ok = false;
+                }
+
+                // Step and render Graph workspace frames on GPU
+                for (int frame = 0; frame < 6; ++frame) {
+                    panel.Step(1.0f / 60.0f);
+                    panel.OnUpdate(Timestep(1.0f / 60.0f));
+                    ui.Begin();
+                    panel.RenderWorkspaceView(ImVec2(0, 0), ImVec2(1280, 720), "GPU_VFXGraph");
+                    ui.End();
+                }
+
+                // Layout-only move must NOT trigger shader recompile
+                const bool moved = panel.MoveGraphNodesOnActiveEmitter(
+                    { { "ctx_update", glm::vec2(520.0f, 210.0f) } }, true);
+                panel.FlushPendingCompiles();
+                if (!moved || panel.GetGraphShaderCompileCount() != compilesAfterGraph) {
+                    std::cerr << "  [CHECK FAILED] Layout-only node move triggered unexpected shader recompile\n";
+                    ok = false;
+                }
+            }
+
             panel.Shutdown();
             ui.Shutdown();
         }
@@ -480,6 +557,129 @@ namespace {
         RHIShaderCompiler::Get().Shutdown();
         RHIDevice::Get().Shutdown();
         return ok;
+    }
+
+    bool TestGraphModeAuthoringUndoAndDiagnostics() {
+#define CHECK_STUDIO(cond, msg)                                                       \
+        do {                                                                          \
+            if (!(cond)) {                                                            \
+                std::cerr << "  [CHECK FAILED] " << (msg) << "\n";                    \
+                return false;                                                         \
+            }                                                                         \
+        } while (false)
+
+        ImGuiHeadlessContext ui;
+        VFXStudioPanel panel;
+        panel.NewDocument("M20C32_StudioGraph");
+        panel.SetMode(VFXStudioMode::Graph);
+        if (panel.GetEmitterStackCount() == 0) {
+            panel.AddEmitterStack("PrimaryEmitter");
+        }
+        panel.AddEmitterStack("SecondaryBurst");
+        panel.SelectEmitterStack(0);
+        CHECK_STUDIO(panel.EnsureActiveEmitterGraph(), "Enable visual graph on primary emitter");
+
+        VFXExposedParameter param;
+        param.ParamId = "SpeedScale";
+        param.DisplayName = "Speed Scale";
+        param.Type = VFXValueType::Float;
+        param.DefaultValue = VFXTypedValue::FromFloat(1.5f);
+        CHECK_STUDIO(panel.GetDocument().AddExposedParameter(param), "Add exposed Blackboard parameter");
+        CHECK_STUDIO(panel.DropBlackboardParamAtGraphPos("SpeedScale", glm::vec2(140.0f, 110.0f)),
+                     "Drop Blackboard parameter onto graph");
+
+        const auto* emAfterDrop = panel.GetDocument().GetSelectedEmitter();
+        CHECK_STUDIO(emAfterDrop != nullptr, "Selected emitter present after drop");
+        std::string droppedNodeId;
+        for (const auto& n : emAfterDrop->VisualGraph.Nodes) {
+            if (n.Kind == VFXGraphNodeKind::ExposedParam && n.ParamId == "SpeedScale") {
+                droppedNodeId = n.NodeId;
+                break;
+            }
+        }
+        CHECK_STUDIO(!droppedNodeId.empty(), "ExposedParam node created by Blackboard drop");
+
+        VFXGraphNode mulNode;
+        mulNode.NodeId = "graph_mul_test";
+        mulNode.Kind = VFXGraphNodeKind::Mul;
+        mulNode.Stage = VFXGraphStage::Update;
+        mulNode.Label = "MulSpeed";
+        mulNode.EditorPosition = glm::vec2(320.0f, 110.0f);
+        CHECK_STUDIO(panel.AddGraphNodeToActiveEmitter(mulNode) == "graph_mul_test", "Add Mul node to active graph");
+        CHECK_STUDIO(panel.ConnectGraphPinsOnActiveEmitter(droppedNodeId, "value", "graph_mul_test", "a"),
+                     "Connect ExposedParam -> Mul.a");
+        CHECK_STUDIO(panel.ConnectGraphPinsOnActiveEmitter("graph_mul_test", "out", "ctx_update", "sizeScale"),
+                     "Connect Mul.out -> UpdateContext.sizeScale");
+
+        VFXEventLink evLink;
+        evLink.ChannelId = "death_spawn";
+        evLink.SourceEmitterId = panel.GetDocument().GetDefinition().Emitters[0].Id;
+        evLink.TargetEmitterId = panel.GetDocument().GetDefinition().Emitters[1].Id;
+        evLink.Trigger = SubEmitterTrigger::Death;
+        evLink.SpawnCount = 3;
+        CHECK_STUDIO(panel.GetDocument().AddEventLink(evLink), "Add sub-emitter EventLink");
+        panel.SyncStacksFromDocument();
+
+        // Render ImGui Graph workspace cleanly
+        for (int i = 0; i < 4; ++i) {
+            ImGui::NewFrame();
+            panel.OnUpdate(Timestep(1.0f / 60.0f));
+            panel.RenderWorkspaceView(ImVec2(0, 0), ImVec2(1280, 720), "GraphTest");
+            ImGui::Render();
+        }
+        CHECK_STUDIO(panel.GetGraphDiagnostics().empty(), "Valid graph produces 0 diagnostics");
+
+        // Save and reopen round-trip check
+        const auto tmpPath = std::filesystem::temp_directory_path() / "axle_m20_c32_graph_roundtrip.axleasset";
+        std::filesystem::remove(tmpPath);
+        std::string saveErr;
+        CHECK_STUDIO(panel.SaveDocumentAs(tmpPath, &saveErr), "Save Graph studio asset succeeds");
+        VFXStudioPanel reopened;
+        CHECK_STUDIO(reopened.OpenDocument(tmpPath.string()), "Reopen Graph studio asset succeeds");
+        const auto& rdDef = reopened.GetDocument().GetDefinition();
+        CHECK_STUDIO(rdDef.ExposedParameters.size() == 1 && rdDef.EventLinks.size() == 1 &&
+                         rdDef.Emitters[0].VisualGraph.Enabled &&
+                         rdDef.Emitters[0].VisualGraph.FindNode("graph_mul_test") != nullptr,
+                     "Save/reopen preserves Graph nodes, links, Blackboard, and EventLinks");
+        std::filesystem::remove(tmpPath);
+
+        // Single-drag move undo isolation
+        const uint64_t semBeforeDrag = panel.GetDocument().GetSemanticRevision();
+        const uint64_t compilesBeforeDrag = panel.GetGraphShaderCompileCount();
+        const glm::vec2 origPos = panel.GetDocument().GetSelectedEmitter()->VisualGraph.FindNode("graph_mul_test")->EditorPosition;
+        panel.GetDocument().BeginTransaction();
+        CHECK_STUDIO(panel.MoveGraphNodesOnActiveEmitter({ { "graph_mul_test", origPos + glm::vec2(15.0f, 10.0f) } }, false), "Move 1");
+        CHECK_STUDIO(panel.MoveGraphNodesOnActiveEmitter({ { "graph_mul_test", origPos + glm::vec2(55.0f, 35.0f) } }, false), "Move 2");
+        panel.GetDocument().CommitTransaction("Drag Mul Node");
+        CHECK_STUDIO(panel.GetDocument().GetSemanticRevision() == semBeforeDrag, "Node move preserves SemanticRevision");
+        CHECK_STUDIO(panel.GetGraphShaderCompileCount() == compilesBeforeDrag, "Node move does not trigger shader compile");
+        CHECK_STUDIO(panel.Undo(), "Single Undo reverts coalesced drag");
+        const glm::vec2 undonePos = panel.GetDocument().GetSelectedEmitter()->VisualGraph.FindNode("graph_mul_test")->EditorPosition;
+        CHECK_STUDIO(glm::length(undonePos - origPos) < 1e-3f &&
+                         panel.GetDocument().GetSemanticRevision() == semBeforeDrag,
+                     "Single Undo restores node position without SemanticRevision change");
+
+        // Route violation diagnostic & click-to-focus
+        {
+            auto badDef = panel.GetDocument().GetDefinition();
+            badDef.Emitters[0].RequestedRoute = VFXExecutionRoute::GPU;
+            VFXGraphNode joltNode;
+            joltNode.NodeId = "bad_jolt_gpu";
+            joltNode.Kind = VFXGraphNodeKind::JoltRaycast;
+            joltNode.Stage = VFXGraphStage::Update;
+            joltNode.EditorPosition = glm::vec2(200.0f, 280.0f);
+            badDef.Emitters[0].VisualGraph.Nodes.push_back(joltNode);
+            panel.GetDocument().ReplaceDefinition(badDef, "Inject Route Violation");
+            panel.SyncStacksFromDocument();
+            CHECK_STUDIO(!panel.GetGraphDiagnostics().empty() &&
+                             panel.GetGraphDiagnostics()[0].Code == "VFX_GRAPH_ROUTE_VIOLATION" &&
+                             panel.FocusGraphNodeById(panel.GetGraphDiagnostics()[0].NodeId),
+                         "Route violation populates diagnostics and FocusGraphNodeById focuses offending node");
+        }
+
+        panel.Shutdown();
+        return true;
+#undef CHECK_STUDIO
     }
 
 } // namespace
@@ -513,6 +713,8 @@ int main(int argc, char** argv) {
     std::cout << "  PASS: TestMultiTabIsolationAndBackgroundTick\n";
     if (!TestEntityInspectorAndAssetInspectorVFXCard()) return 1;
     std::cout << "  PASS: TestEntityInspectorAndAssetInspectorVFXCard\n";
+    if (!TestGraphModeAuthoringUndoAndDiagnostics()) return 1;
+    std::cout << "  PASS: TestGraphModeAuthoringUndoAndDiagnostics\n";
 
     if (runGPU) {
         std::cout << "Running AxleVFXStudioTests (GPU "

@@ -1,6 +1,7 @@
 #include <Axle/RenderService.hpp>
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include "Passes/SubsurfaceScatteringPass.hpp"
+#include <Axle/VFXCompileQueue.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RHIObjectPicker.hpp>
@@ -726,5 +727,22 @@ namespace Axle {
 
     RHI::RHITexture* RenderService::GetDefaultMainColorTarget() const {
         return m_DefaultMainTargets && m_DefaultMainTargets->IsValid() ? m_DefaultMainTargets->Get(RHI::RHIViewTarget::Color) : nullptr;
+    }
+
+    const RHI::RHIPipelineLayout* RenderService::GetVFXSimulationPipelineLayout() const {
+        return m_RHIRenderer ? m_RHIRenderer->GetVFXSimulationPipelineLayout() : nullptr;
+    }
+
+    void RenderService::RegisterVFXCustomGeneration(uint64_t customKey,
+                                                    std::shared_ptr<const VFXReadyGeneration> generation) {
+        if (m_RHIRenderer) {
+            m_RHIRenderer->RegisterVFXCustomGeneration(customKey, std::move(generation));
+        }
+    }
+
+    void RenderService::UnregisterVFXCustomGeneration(uint64_t customKey) {
+        if (m_RHIRenderer) {
+            m_RHIRenderer->UnregisterVFXCustomGeneration(customKey);
+        }
     }
 }
