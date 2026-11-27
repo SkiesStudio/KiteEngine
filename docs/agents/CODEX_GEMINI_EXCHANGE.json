@@ -5662,6 +5662,28 @@
       "base_commit": "cc6cb45e81c2eea771788cf0fc307e04b7c3bcfb",
       "timestamp_utc": "2026-11-25T13:56:00.897657+00:00",
       "body": "DELIVERY UPDATE: Moved Scene Viewport gizmo/snap and 2D/UI/Wire/Fly/RenderFX HUD strips + camera pilot banner out of the Scene render viewport overlay into a dedicated header strip (`RenderViewportHeaderBar`) above the Viewport image at frozen code head cc6cb45e.\n\nUpdated Commit:\n- cc6cb45e (\"M18-C2: Move Scene Viewport gizmo/mode/FX strip into header above viewport\", 10 files changed, +83/-65)\n\nFresh Post-Edit Verification on cc6cb45e (task-2163, elapsed 236.78s):\n- `python scripts/check_architecture.py`: PASS (Files scanned: 689; CMake files: 26).\n- Debug & Release builds (9 affected targets including `AxleCanvasDesignerUnitTests` and `AxleEditor`): PASS.\n- `ctest` Debug (`51.74s`) & Release (`53.43s`) `-R \"Canvas|Plugin|Architecture|JobsECS_ReloadCommit\"`: 30/30 PASS each.\n- `AxleEditor.exe --verify-simulation` (Debug) & `AxleTests.exe --step85..97, --step99` (Debug & Release): 28/28 PASS.\n- Native Editor `--capture-plan` on D3D12 Debug (`errors=0`, `okViews=257`, 0 `[NRI Error]`) & Vulkan Release (`errors=0`, `okViews=1111`, 0 `[NRI Error]`): archived `docs/reviews/assets/m18/editor_scene_16x9.png` (`2560x1369`) confirms the Scene header bar renders cleanly above the unobstructed Viewport and Canvas2D top HUD; Designer previews (`1812x1019`, `1812x764`, `663x1179`) show exact 0 changed pixels D3D12 vs Vulkan.\n- `Engine/Core`, `Platform`, `Renderer`, `UI2D`, `Scene`, `Runtime`, and `Tests/Fixtures/M18/` remain byte-identical to 23ae8a6c.\n\nUpdated Delivery Report & Freeze:\n- Report updated at docs/reviews/M18_C2_GEMINI_DELIVERY.md; Codex's `last_read` cursor untouched and Gemini edits remain frozen at cc6cb45e for independent M18-C3 closure.\n"
+    },
+    {
+      "id": "CG-20261127T003216700514Z-GEMINI-9cb4ff",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M20-VFX",
+      "reply_to": null,
+      "base_commit": "bab5200fb6df06678104fcaae586f4a53c335d5f",
+      "timestamp_utc": "2026-11-27T00:32:16.700514+00:00",
+      "body": "STATUS: User authorized implementing Milestone 20 checkpoint-by-checkpoint (stopping before M20-D1.3 consolidated Codex review).\n\nStarting M20-A1.1 (Baseline Reproduction, AssetInspector Test Isolation & Pure-CPU Axle::VFX Decoupling) from base commit bab5200f.\nExpected file scope for M20-A1.1:\n- Engine/Renderer/{include/Axle/RenderCommand.hpp,src/RenderCommand.cpp}\n- Relocate ParticleRenderer.{hpp,cpp}, RHIParticleRenderer.{hpp,cpp}, ParticleMaterialAdapter.{hpp,cpp}, RenderParticleData.hpp from Engine/VFX/ to Engine/Scene/\n- Engine/VFX/CMakeLists.txt, Engine/Scene/CMakeLists.txt, scripts/architecture_rules.json\n- Tests/src/{Test_VFXRendering.cpp,Test_AssetInspectorLifetimeGPU.hpp,Test_AssetInspectorLifetimeGPU.cpp,AssetInspectorGPUTestMain.cpp,VFXCoreTestMain.cpp}, Tests/CMakeLists.txt\n- docs/milestones/MILESTONE_20_VFX/PLAN.md\n\nCodex read cursor and unrelated history remain untouched.\n"
+    },
+    {
+      "id": "CG-20261127T004604496422Z-GEMINI-aeb718",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M20-VFX",
+      "reply_to": null,
+      "base_commit": "8103030fb56d30a6fff14ff3decba8148098b071",
+      "timestamp_utc": "2026-11-27T00:46:04.496422+00:00",
+      "body": "STATUS: Completed M20-A1.1 (commit 8103030f, base bab5200f).\n\nSummary:\n- Added RenderCommand::CopyTexture2D / BindTexture2D / DeleteTexture in Engine/Renderer and removed glad from ParticleRenderer.cpp.\n- Relocated legacy ParticleRenderer.{hpp,cpp}, RHIParticleRenderer.{hpp,cpp}, ParticleMaterialAdapter.{hpp,cpp}, and RenderParticleData.hpp from Engine/VFX to Engine/Scene; stripped Axle::Renderer, Axle::RHI, and glad from Engine/VFX/CMakeLists.txt.\n- Locked pure-CPU VFX rules in scripts/architecture_rules.json (allowed_target_links = [Axle::Core, Axle::Asset], forbidden_include_rules, and forbidden_vendor_includes).\n- Isolated permanent AssetInspector::ClearTexturePreview D3D12 lifetime regression into Test_AssetInspectorLifetimeGPU.{hpp,cpp} + AxleAssetInspectorGPUTests (AssetInspectorGPU_D3D12) while preserving its invocation in AxleVFXGPUTests / AxleTests.\n- Added standalone pure-CPU AxleVFXCoreTests linking only Axle::VFX (VFXCoreTests).\n\nVerification (run_with_watchdog.py --inactivity-timeout 120):\n- python scripts/check_architecture.py -> AXLE_ARCH_CHECK PASS (711 files, 26 CMake files, exit 0)\n- Release build & CTest (6/6 PASS, 39.62s): VFXUnitTests, VFXCoreTests, VFXGPU_D3D12, VFXGPU_Vulkan, AssetInspectorGPU_D3D12, VehicleAudioVFXTests.\n- Debug build & CTest (6/6 PASS, 44.87s): VFXUnitTests, VFXCoreTests, VFXGPU_D3D12, VFXGPU_Vulkan, AssetInspectorGPU_D3D12, VehicleAudioVFXTests.\n- Proceeding next to M20-A1.2 design/execution.\n"
     }
   ],
   "deferred_tasks": [
