@@ -1,6 +1,7 @@
 #include "RHIReadback.hpp"
 #include "RenderTestCommon.hpp"
 #include <Axle/Components.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Input.hpp>
 #include <Axle/JobSystem.hpp>

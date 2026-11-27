@@ -5,6 +5,7 @@
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/MaterialGraphHLSL.hpp>

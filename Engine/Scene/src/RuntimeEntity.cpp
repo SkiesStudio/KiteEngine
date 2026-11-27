@@ -1,5 +1,6 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/Entity.hpp>
 namespace Axle {
     Entity::Entity(entt::entity handle, Scene* scene) : Entity(handle, static_cast<SceneData*>(scene)) {}

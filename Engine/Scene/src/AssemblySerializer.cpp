@@ -12,6 +12,13 @@
 #include <Axle/SkeletalMeshImporter.hpp>
 #include <Axle/Skeleton.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AudioComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/AssetManager.hpp>

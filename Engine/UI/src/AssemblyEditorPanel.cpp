@@ -22,6 +22,9 @@
 #include <functional>
 #include <unordered_set>
 #include <sstream>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 
 namespace Axle {
     void AssemblyEditorPanel::InitRHI(ImGuiLayer* layer) {

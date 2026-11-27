@@ -15,6 +15,8 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/VFXRenderTypes.hpp>
 #include <sstream>
 #include <iostream>

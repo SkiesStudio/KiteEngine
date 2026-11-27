@@ -1,4 +1,5 @@
 #include <Axle/VFXSceneBinding.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>

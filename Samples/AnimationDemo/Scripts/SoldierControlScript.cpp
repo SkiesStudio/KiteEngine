@@ -1,6 +1,8 @@
 #include "SoldierControlScript.hpp"
 
 #include <Axle/Components.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/Input.hpp>
 #include <Axle/KeyCodes.hpp>
 

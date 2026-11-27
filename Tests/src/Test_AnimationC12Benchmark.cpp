@@ -5,6 +5,7 @@
 #include <Axle/Animator.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/DataComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>

@@ -1,5 +1,6 @@
 #include "VFXTestHarness.hpp"
 #include <Axle/Components.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/Scene.hpp>

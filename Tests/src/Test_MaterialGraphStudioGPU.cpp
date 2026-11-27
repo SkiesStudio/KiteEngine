@@ -2,6 +2,7 @@
 #include "MaterialGraphTestDraw.hpp"
 #include <Axle/MaterialGraphStudioPanel.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/RHIMeshRegistry.hpp>

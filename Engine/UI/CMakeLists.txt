@@ -28,6 +28,7 @@ target_link_libraries(AxleUI2D
         Axle::Renderer
         Axle::RHI
 )
+axle_target_pch(AxleUI2D CORE)
 
 # ==============================================================================
 # AxleUI Static Library (Editor Tooling UI via Dear ImGui)
@@ -121,8 +122,10 @@ if (Vulkan_FOUND)
     target_link_libraries(AxleUI PRIVATE Vulkan::Vulkan)
     target_include_directories(AxleUI PUBLIC ${Vulkan_INCLUDE_DIRS})
     target_compile_definitions(AxleUI PUBLIC AXLE_HAS_VULKAN=1)
-elseif (vulkan_headers_SOURCE_DIR OR EXISTS "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
-    if (vulkan_headers_SOURCE_DIR)
+elseif (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS OR vulkan_headers_SOURCE_DIR OR EXISTS "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
+    if (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS)
+        set(VK_HEADERS_DIR "${FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS}/include")
+    elseif (vulkan_headers_SOURCE_DIR)
         set(VK_HEADERS_DIR "${vulkan_headers_SOURCE_DIR}/include")
     else()
         set(VK_HEADERS_DIR "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
@@ -140,3 +143,18 @@ elseif (vulkan_headers_SOURCE_DIR OR EXISTS "${CMAKE_BINARY_DIR}/_deps/vulkan_he
         target_compile_definitions(AxleUI PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
     endif()
 endif()
+
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_draw.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_tables.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_widgets.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/imgui_demo.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_glfw.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_opengl3.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_dx12.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_vulkan.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src/ImGuizmo.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+)
+axle_target_pch(AxleUI SCENE)

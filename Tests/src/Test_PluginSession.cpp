@@ -5,6 +5,8 @@
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/ExtensionDocument.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/PhysicsEngine.hpp>

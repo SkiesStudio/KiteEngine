@@ -11,6 +11,7 @@
 #include <Axle/ExtensionDocument.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Project.hpp>

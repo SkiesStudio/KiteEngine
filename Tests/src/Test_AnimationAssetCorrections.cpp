@@ -2,6 +2,7 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <limits>
+#include <Axle/AnimationComponents.hpp>
 
 static bool TestLosslessBindAndInvalidOutputs() {
     using namespace Axle;

@@ -1,4 +1,10 @@
 #include "TestCommon.hpp"
+#include <Axle/VFXComponents.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/GLSkeletalMeshAdapter.hpp>
 
 // =============================================================================

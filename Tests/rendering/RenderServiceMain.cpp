@@ -20,6 +20,7 @@
 #include <Axle/RHIMeshRegistry.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <Axle/LightingComponents.hpp>
 using namespace Axle;
 using namespace Axle::RHI;
 using Axle::RenderTests::ReadTexture;

@@ -5,6 +5,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <algorithm>
 #include <cmath>

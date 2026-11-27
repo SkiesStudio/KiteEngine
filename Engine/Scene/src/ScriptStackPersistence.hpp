@@ -1,5 +1,6 @@
 #pragma once
 #include <Axle/Components.hpp>
+#include <Axle/ScriptComponents.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <algorithm>
 #include <cctype>

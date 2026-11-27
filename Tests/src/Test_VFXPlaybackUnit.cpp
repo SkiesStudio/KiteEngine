@@ -1,6 +1,7 @@
 #include "VFXTestHarness.hpp"
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneVFXSystem.hpp>
 

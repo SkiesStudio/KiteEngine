@@ -23,6 +23,7 @@
 #include <iostream>
 #include <limits>
 #include <cmath>
+#include <Axle/LightingComponents.hpp>
 
 #define CHECK(value) do { if(!(value)) {std::cerr<<"FAIL "<<__LINE__<<": " #value "\n";return false;} } while(0)
 namespace {

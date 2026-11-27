@@ -10,6 +10,7 @@
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderQualityPreset.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/Material.hpp>

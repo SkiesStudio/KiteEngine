@@ -12,6 +12,9 @@
 #include <cmath>
 #include <limits>
 #include <unordered_map>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 
 namespace Axle {
 

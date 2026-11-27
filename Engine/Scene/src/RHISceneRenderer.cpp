@@ -31,6 +31,8 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <cmath>

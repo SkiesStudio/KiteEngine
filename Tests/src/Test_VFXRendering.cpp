@@ -15,6 +15,8 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/Entity.hpp>

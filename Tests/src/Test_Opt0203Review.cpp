@@ -4,6 +4,8 @@
 #include <Axle/JobSystemEnkiTS.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include <Axle/ParallelECS.hpp>

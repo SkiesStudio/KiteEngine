@@ -7,6 +7,7 @@
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
 #include <iostream>
 #include <cassert>
 #include <cmath>

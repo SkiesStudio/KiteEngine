@@ -2,6 +2,7 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/JobSystem.hpp>

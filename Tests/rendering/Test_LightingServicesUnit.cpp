@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <Axle/LightingComponents.hpp>
 
 bool RunLightingServiceUnitTests() {
     using namespace Axle;

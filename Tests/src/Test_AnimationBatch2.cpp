@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <Axle/AnimationComponents.hpp>
 
 namespace {
 

@@ -9,6 +9,8 @@
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneVFXSystem.hpp>
 #include <imgui.h>

@@ -6,6 +6,7 @@
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <chrono>
+#include <Axle/AnimationComponents.hpp>
 
 namespace {
 struct Scratch {

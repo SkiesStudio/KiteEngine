@@ -13,6 +13,8 @@
 #endif
 #include "TestCommon.hpp"
 #include "ScopedAssetTestRoot.hpp"
+#include <Axle/VFXComponents.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/TextureDescriptor.hpp>

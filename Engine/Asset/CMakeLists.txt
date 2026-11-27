@@ -28,3 +28,6 @@ target_link_libraries(AxleAsset
     PUBLIC
         Axle::Core
 )
+
+set_source_files_properties(${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+axle_target_pch(AxleAsset CORE)

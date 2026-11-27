@@ -3,6 +3,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
 #include <Axle/ExtensionDocument.hpp>
 #include <Axle/SceneDataDocument.hpp>
 #include <Axle/AssemblySerializer.hpp>

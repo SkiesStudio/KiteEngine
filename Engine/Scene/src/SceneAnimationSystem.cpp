@@ -4,6 +4,9 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/CompiledControllerProgram.hpp>

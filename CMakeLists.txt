@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
-project(AxleEngine VERSION 0.1.0 LANGUAGES CXX)
+if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+endif()
+project(AxleEngine VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +12,30 @@ option(AXLE_BUILD_EDITOR "Build the Editor product" ON)
 option(AXLE_BUILD_RUNTIME "Configure the standalone Runtime product" ON)
 option(AXLE_BUILD_TESTS "Configure explicit regression targets" ON)
 option(AXLE_ENABLE_GL_COMPATIBILITY "Allow the OpenGL compatibility backend" ON)
+option(AXLE_ENABLE_PCH "Enable precompiled headers for core libraries and multi-file test targets" ON)
+option(AXLE_ENABLE_SCCACHE "Use sccache compiler launcher (uses MSVC /Z7 Embedded debug info)" OFF)
 set(AXLE_RUNTIME_PLUGIN_GRAPH "" CACHE FILEPATH "Validated, frozen Runtime plugin graph")
+
+if(AXLE_ENABLE_SCCACHE)
+    find_program(AXLE_SCCACHE_PROGRAM sccache)
+    if(AXLE_SCCACHE_PROGRAM)
+        message(STATUS "AxleEngine: enabling sccache (${AXLE_SCCACHE_PROGRAM})")
+        set(CMAKE_C_COMPILER_LAUNCHER "${AXLE_SCCACHE_PROGRAM}")
+        set(CMAKE_CXX_COMPILER_LAUNCHER "${AXLE_SCCACHE_PROGRAM}")
+        if(MSVC)
+            # sccache on MSVC requires /Z7 (Embedded debug info) rather than /Zi shared PDBs.
+            set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded" CACHE STRING "" FORCE)
+        endif()
+    else()
+        message(WARNING "AXLE_ENABLE_SCCACHE=ON requested, but sccache was not found in PATH.")
+    endif()
+endif()
+
+if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio" AND NOT AXLE_ENABLE_SCCACHE)
+    add_compile_options(/MP /FS)
+endif()
+
+include("${CMAKE_SOURCE_DIR}/cmake/AxlePCH.cmake")
 
 enable_testing()
 

@@ -1,5 +1,6 @@
 #include "RenderTestCommon.hpp"
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/DDGIShaderConstants.hpp>
 #include <Axle/GIService.hpp>
 #include <Axle/RenderBackendPolicy.hpp>

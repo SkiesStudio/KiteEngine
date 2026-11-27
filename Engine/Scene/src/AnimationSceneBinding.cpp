@@ -3,6 +3,7 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <algorithm>

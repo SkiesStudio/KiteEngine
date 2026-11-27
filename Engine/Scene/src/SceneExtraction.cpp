@@ -5,6 +5,10 @@
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/VFXMaterialBinding.hpp>
 #include <Axle/VFXRenderPlanner.hpp>
 #include <Axle/MaterialCache.hpp>

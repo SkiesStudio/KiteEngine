@@ -5,6 +5,10 @@
 #include "RuntimeRenderContext.hpp"
 #include <Axle/Application.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/Package.hpp>

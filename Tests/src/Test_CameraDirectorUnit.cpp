@@ -4,6 +4,8 @@
 #include <Axle/AudioListener.hpp>
 #include <Axle/CameraDirector.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/JobSystem.hpp>

@@ -3,6 +3,7 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <chrono>
 #include <filesystem>
+#include <Axle/AnimationComponents.hpp>
 
 namespace {
 struct CtrlScratchDir {

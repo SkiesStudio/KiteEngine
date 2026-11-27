@@ -1568,6 +1568,24 @@ list(APPEND AXLE_TEST_TARGETS AxleEditorCameraUXTests)
 add_test(NAME EditorCameraUXUnitTests COMMAND $<TARGET_FILE:AxleEditorCameraUXTests>)
 set_tests_properties(EditorCameraUXUnitTests PROPERTIES LABELS "renderer;scene;cpu" TIMEOUT 30)
 
+set(AXLE_VFX_REGRESSION_TARGETS
+    AxleVFXCoreTests
+    AxleVFXUnitTests
+    AxleRenderUnitTests
+    AxleAnimationUnitTests
+    AxleVehicleAudioVFXTests
+    AxleMaterialGraphTests
+    AxleMaterialGraphCompilerTests
+    AxleMaterialUnitTests
+)
+if(TARGET AxleMaterialGraphStudioUnitTests)
+    list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleMaterialGraphStudioUnitTests)
+endif()
+if(TARGET AxleVFXGPUTests)
+    list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleVFXGPUTests)
+endif()
+add_custom_target(AxleVFXRegressionTests DEPENDS ${AXLE_VFX_REGRESSION_TARGETS})
+
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the
@@ -1587,4 +1605,16 @@ foreach(testTarget IN LISTS AXLE_TEST_TARGETS)
         AXLE_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         AXLE_TEST_WORKSPACE_DIR="${AXLE_TEST_WORKSPACE}")
     add_dependencies(${testTarget} AxleTestResources)
+    if(AXLE_USE_PCH)
+        get_target_property(_axle_test_srcs ${testTarget} SOURCES)
+        set(_axle_test_cpp_count 0)
+        foreach(_src IN LISTS _axle_test_srcs)
+            if(_src MATCHES "\\.cpp$")
+                math(EXPR _axle_test_cpp_count "${_axle_test_cpp_count} + 1")
+            endif()
+        endforeach()
+        if(_axle_test_cpp_count GREATER_EQUAL 3)
+            axle_target_pch(${testTarget} CORE)
+        endif()
+    endif()
 endforeach()

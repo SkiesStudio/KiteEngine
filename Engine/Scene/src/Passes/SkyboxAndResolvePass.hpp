@@ -2,6 +2,7 @@
 
 #include "PassShaderUtils.hpp"
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>

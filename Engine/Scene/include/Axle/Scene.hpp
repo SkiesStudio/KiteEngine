@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <Axle/LightingComponents.hpp>
 
 namespace Axle {
 

@@ -2,6 +2,7 @@
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/AssetThumbnailManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AnimationAssetCodec.hpp>

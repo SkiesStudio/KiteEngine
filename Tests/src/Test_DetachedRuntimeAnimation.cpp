@@ -3,6 +3,9 @@
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/ImageSource.hpp>
 #include <Axle/JobSystem.hpp>

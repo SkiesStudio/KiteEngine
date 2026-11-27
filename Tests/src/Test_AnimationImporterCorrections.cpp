@@ -4,6 +4,7 @@
 #include <ufbx.h>
 #include <Axle/AnimationAssetCodec.hpp>
 #include <filesystem>
+#include <Axle/AnimationComponents.hpp>
 
 bool RunAnimationImporterCorrectionTests() {
     using namespace Axle;

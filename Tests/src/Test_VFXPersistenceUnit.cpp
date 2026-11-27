@@ -11,6 +11,7 @@
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/ContentBrowserPanel.hpp>
 #include <fstream>
 #include <Axle/FileSystem.hpp>

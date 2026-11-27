@@ -8,6 +8,8 @@
 #include <sstream>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/DataComponents.hpp>
 #include <Axle/SceneLighting.hpp>
 #include <Axle/SceneSerializer.hpp>

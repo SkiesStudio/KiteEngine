@@ -6,6 +6,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/RHI/RHIDevice.hpp>

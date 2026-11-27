@@ -4,6 +4,8 @@
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/EditorIcons.hpp>
 #include <Axle/EditorTheme.hpp>
 #include <Axle/EditorWidgets.hpp>

@@ -40,3 +40,5 @@ target_link_libraries(AxleAnimation
         Axle::Core
         Axle::Asset
 )
+
+axle_target_pch(AxleAnimation CORE)

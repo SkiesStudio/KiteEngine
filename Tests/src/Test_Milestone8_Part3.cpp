@@ -1,4 +1,7 @@
 #include "TestCommon.hpp"
+#include <Axle/VFXComponents.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/SceneExtraction.hpp>
 
 static std::string StagedMeshFixturePath(const char* name) {

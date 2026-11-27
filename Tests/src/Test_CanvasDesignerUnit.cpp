@@ -1,5 +1,6 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/JobSystem.hpp>

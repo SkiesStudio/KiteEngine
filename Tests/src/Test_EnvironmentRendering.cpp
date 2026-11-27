@@ -33,6 +33,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/RenderCommand.hpp>
 #include <glad/glad.h>

@@ -14,6 +14,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/AssemblySerializer.hpp>
 #include <glm/gtc/matrix_transform.hpp>

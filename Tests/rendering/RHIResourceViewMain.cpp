@@ -17,6 +17,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <algorithm>
+#include <Axle/LightingComponents.hpp>
 
 using namespace Axle;
 using namespace Axle::RHI;

@@ -3,6 +3,8 @@
 #include <Axle/ParticleEffectDefinition.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/SceneVFXSystem.hpp>

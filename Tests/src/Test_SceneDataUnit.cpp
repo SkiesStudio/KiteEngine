@@ -2,6 +2,9 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/ComponentCodec.hpp>
 #include <Axle/JobSystem.hpp>

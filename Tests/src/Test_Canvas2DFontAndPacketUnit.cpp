@@ -1,5 +1,6 @@
 #include <Axle/CanvasRenderPacket.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/DecodedImage.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/FontRasterizer.hpp>

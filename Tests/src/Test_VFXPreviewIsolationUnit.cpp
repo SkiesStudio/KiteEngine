@@ -4,6 +4,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/SceneVFXSystem.hpp>
 
 namespace {

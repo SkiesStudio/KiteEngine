@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/Components.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cctype>

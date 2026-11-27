@@ -4,6 +4,7 @@
 #include <Axle/EditorWidgets.hpp>
 #include <Axle/UI/UINode.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/Log.hpp>
 #include <algorithm>
 

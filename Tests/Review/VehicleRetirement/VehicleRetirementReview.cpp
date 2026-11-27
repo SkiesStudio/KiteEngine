@@ -1,5 +1,6 @@
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/PhysicsEngine.hpp>

@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/UIComponents.hpp>
 
 namespace Axle {
 

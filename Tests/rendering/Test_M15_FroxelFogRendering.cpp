@@ -6,6 +6,7 @@
 #include <Axle/VFXMaterialBinding.hpp>
 #include <Axle/VFXRenderPlanner.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/LightingService.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>

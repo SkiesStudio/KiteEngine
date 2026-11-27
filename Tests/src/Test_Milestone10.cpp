@@ -4,6 +4,7 @@
 #include <Axle/ShaderPropertyReflection.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/CustomShaderPicker.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <chrono>
 #if defined(AXLE_HAS_VULKAN)
 #if !defined(VK_NO_PROTOTYPES)

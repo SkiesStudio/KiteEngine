@@ -1,6 +1,7 @@
 #include "RenderTestCommon.hpp"
 
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/EnvironmentBake.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneExtraction.hpp>

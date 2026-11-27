@@ -1,6 +1,7 @@
 #include <AxleSpline/TrackGenerator.hpp>
 #include <Axle/Buffer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/PhysicsLayers.hpp>

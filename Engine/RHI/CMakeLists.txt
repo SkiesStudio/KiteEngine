@@ -85,5 +85,13 @@ target_link_libraries(AxleRHI
 if(WIN32)
     # The pinned NRI build supplies the Vulkan declarations used for validation
     # prerequisite discovery; no SDK installation or vendor update is required.
-    target_include_directories(AxleRHI PRIVATE "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
+    if(FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS)
+        target_include_directories(AxleRHI PRIVATE "${FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS}/include")
+    elseif(vulkan_headers_SOURCE_DIR)
+        target_include_directories(AxleRHI PRIVATE "${vulkan_headers_SOURCE_DIR}/include")
+    else()
+        target_include_directories(AxleRHI PRIVATE "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
+    endif()
 endif()
+
+axle_target_pch(AxleRHI CORE)

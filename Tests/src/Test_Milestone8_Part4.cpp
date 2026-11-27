@@ -8,6 +8,9 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/UI/UIDocument.hpp>
 #include <Axle/UI/UINode.hpp>

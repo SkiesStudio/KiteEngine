@@ -7,6 +7,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <type_traits>
 
 static bool TestCanonicalParameters() {

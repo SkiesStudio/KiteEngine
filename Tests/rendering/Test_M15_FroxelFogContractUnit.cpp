@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <Axle/LightingComponents.hpp>
 
 using namespace Axle;
 using namespace Axle::FroxelFogContract;

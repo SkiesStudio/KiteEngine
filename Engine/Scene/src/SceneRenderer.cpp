@@ -3,6 +3,7 @@
 #include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/RenderCommand.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/FileSystem.hpp>

@@ -2,6 +2,8 @@
 
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/AssemblySerializer.hpp>

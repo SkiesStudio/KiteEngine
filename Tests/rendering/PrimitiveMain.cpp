@@ -19,6 +19,8 @@
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <fstream>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 
 using namespace Axle;
 using namespace Axle::RHI;

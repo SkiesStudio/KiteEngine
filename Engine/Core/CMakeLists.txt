@@ -21,3 +21,6 @@ target_link_libraries(AxleCore PUBLIC
     spdlog::spdlog
     enkiTS
 )
+
+set_source_files_properties(src/stb_image.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+axle_target_pch(AxleCore CORE)

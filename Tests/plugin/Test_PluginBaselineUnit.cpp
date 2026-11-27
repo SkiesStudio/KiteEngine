@@ -9,6 +9,9 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/UI/UIDataContext.hpp>
 
 namespace Axle::PluginTests {

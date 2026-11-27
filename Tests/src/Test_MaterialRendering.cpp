@@ -15,6 +15,7 @@
 #include <chrono>
 #include <Axle/CustomShaderInterface.hpp>
 #include "Test_MaterialAcceptance.hpp"
+#include <Axle/LightingComponents.hpp>
 
 bool VerifyMaterialMeshImport(const std::filesystem::path& root);
 

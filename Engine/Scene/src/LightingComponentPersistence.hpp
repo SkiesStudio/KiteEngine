@@ -1,6 +1,7 @@
 #pragma once
 #include "LocalShadowPersistence.hpp"
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <algorithm>
 #include <cmath>

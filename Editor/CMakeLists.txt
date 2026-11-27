@@ -42,9 +42,15 @@ target_link_libraries(AxleEditor PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(AxleEditor PRIVATE "$<$<CONFIG:Release>:/Zi>")
+    if(AXLE_ENABLE_SCCACHE)
+        target_compile_options(AxleEditor PRIVATE "$<$<CONFIG:Release>:/Z7>")
+    else()
+        target_compile_options(AxleEditor PRIVATE "$<$<CONFIG:Release>:/Zi>")
+    endif()
     target_link_options(AxleEditor PRIVATE "$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/MAP:AxleEditor.map>")
 endif()
+
+axle_target_pch(AxleEditor SCENE)
 
 # ==============================================================================
 # User Gameplay Scripts Module (Hot-Reloadable Shared Library)

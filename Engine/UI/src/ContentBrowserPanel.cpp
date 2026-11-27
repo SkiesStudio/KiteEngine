@@ -34,6 +34,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/UIComponents.hpp>
 #endif
 
 namespace Axle {

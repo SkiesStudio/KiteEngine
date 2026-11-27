@@ -7,6 +7,7 @@
 #include <Axle/AnimatorEditorDocument.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>

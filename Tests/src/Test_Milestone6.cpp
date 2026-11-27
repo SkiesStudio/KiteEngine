@@ -1,4 +1,7 @@
 #include "TestCommon.hpp"
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AudioComponents.hpp>
 
 // =============================================================================
 // STEP 27: Phase 23 - Asset Packaging (.axlepak) & Virtual File System (VFS)

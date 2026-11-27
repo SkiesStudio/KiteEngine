@@ -2,6 +2,7 @@
 #include "EditorStartup.hpp"
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/UUID.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/UIPalettePanel.hpp>

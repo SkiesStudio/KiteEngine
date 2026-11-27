@@ -137,3 +137,4 @@ target_link_libraries(AxleRenderer
 )
 
 target_include_directories(AxleRenderer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+axle_target_pch(AxleRenderer CORE)

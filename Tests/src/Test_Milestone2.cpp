@@ -1,4 +1,6 @@
 #include "TestCommon.hpp"
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
 
 // =============================================================================
 // TEST STEP 5: Phase 14 / Scene Graph & World Position Stays (Reparent/Unparent)

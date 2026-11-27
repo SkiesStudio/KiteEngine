@@ -4,6 +4,14 @@
 #include <Axle/EditorTheme.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AudioComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/UIComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>

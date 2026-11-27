@@ -7,6 +7,8 @@
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
 #include <iostream>
 #include <vector>
 #include <cmath>

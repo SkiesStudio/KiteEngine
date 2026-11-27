@@ -12,6 +12,7 @@
 #include <Axle/ScriptRegistry.hpp>
 #include <algorithm>
 #include <sstream>
+#include <Axle/ScriptComponents.hpp>
 namespace Axle {
 void ValidateCompiledRuntimeContent(const std::filesystem::path& assets) {
     std::vector<std::filesystem::path> documents;

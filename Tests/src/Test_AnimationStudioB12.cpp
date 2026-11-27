@@ -12,6 +12,7 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/CurveEditorWidget.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/JobSystem.hpp>

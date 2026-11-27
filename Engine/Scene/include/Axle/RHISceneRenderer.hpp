@@ -32,6 +32,7 @@
 #include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/MaterialTextureCache.hpp>
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/ViewContext.hpp>

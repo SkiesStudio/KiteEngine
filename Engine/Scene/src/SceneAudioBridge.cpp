@@ -3,6 +3,9 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AudioComponents.hpp>
 #include <Axle/AudioListener.hpp>
 #include <Axle/PhysicsScene.hpp>
 

@@ -1,4 +1,5 @@
 #include "TestCommon.hpp"
+#include <Axle/VFXComponents.hpp>
 
 // =============================================================================
 // TEST STEP 42: Phase 31 Step 1 - Core VFX Architecture, Particle Emitter Data & Memory Model

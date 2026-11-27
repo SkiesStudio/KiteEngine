@@ -1,5 +1,6 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/ScriptComponents.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/ScriptModule.hpp>

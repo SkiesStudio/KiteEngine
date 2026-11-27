@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/Components.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <iosfwd>
 #include <string>
 

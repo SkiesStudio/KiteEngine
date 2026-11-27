@@ -9,6 +9,8 @@
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>

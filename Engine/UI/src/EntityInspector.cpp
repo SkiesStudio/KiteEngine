@@ -1,6 +1,14 @@
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AudioComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/UIComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/PrimitiveMesh.hpp>

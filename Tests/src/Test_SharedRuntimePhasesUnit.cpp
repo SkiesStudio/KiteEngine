@@ -13,6 +13,9 @@
 #include <Axle/ScriptHotReloadManager.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/JobSystem.hpp>
 #include <iostream>
 #include <fstream>

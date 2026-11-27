@@ -2,6 +2,7 @@
 #include <Axle/Entity.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/UI/Canvas2D.hpp>
 #include <Axle/UI/UICanvasMapping.hpp>
 #include <Axle/UI/UIDataContext.hpp>

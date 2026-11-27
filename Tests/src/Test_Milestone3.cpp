@@ -1,4 +1,7 @@
 #include "TestCommon.hpp"
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 
 // =============================================================================
 // =============================================================================

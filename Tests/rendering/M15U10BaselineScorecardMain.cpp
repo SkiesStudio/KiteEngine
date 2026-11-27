@@ -2,6 +2,8 @@
 #include "RHIReadback.hpp"
 
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Log.hpp>

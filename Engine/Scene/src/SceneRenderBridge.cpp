@@ -6,6 +6,8 @@
 #include <Axle/SceneData.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/RenderCommand.hpp>
 #include <Axle/VertexArray.hpp>
 #include <Axle/Buffer.hpp>

@@ -158,5 +158,6 @@ if (MSVC)
     target_compile_options(AxleScene PRIVATE /FS /bigobj)
 endif()
 
+axle_target_pch(AxleScene SCENE)
 
 target_include_directories(AxleScene PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")

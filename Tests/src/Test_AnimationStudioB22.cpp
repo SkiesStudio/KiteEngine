@@ -12,6 +12,7 @@
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/DataComponents.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/JobSystem.hpp>

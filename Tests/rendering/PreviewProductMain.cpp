@@ -4,6 +4,8 @@
 #include <Axle/AssemblyEditorPanel.hpp>
 #include <Axle/VFXEditorPanel.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 #include <Axle/VFXRenderTypes.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/AssetThumbnailManager.hpp>

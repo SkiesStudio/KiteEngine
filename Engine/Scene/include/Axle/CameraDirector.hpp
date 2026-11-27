@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/Components.hpp>
+#include <Axle/CameraComponents.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/SceneRenderSettings.hpp>
 #include <Axle/RenderWorld.hpp>

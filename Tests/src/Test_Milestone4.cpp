@@ -1,4 +1,7 @@
 #include "TestCommon.hpp"
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/LightingComponents.hpp>
 
 // =============================================================================
 // TEST STEP 14: Phase 17.1 Asset UUID & .meta Companion File Pipeline

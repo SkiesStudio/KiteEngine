@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <Axle/LightingComponents.hpp>
 
 namespace Axle::Passes {
     using namespace Axle::RHI;

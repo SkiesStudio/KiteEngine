@@ -2,6 +2,8 @@
 #include <Axle/VFXEditorPanel.hpp>
 #include <Axle/CurveEditorWidget.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/VFXMaterialBinding.hpp>
 #include <Axle/RenderService.hpp>
 #include <Axle/RenderCommand.hpp>

@@ -8,6 +8,8 @@
 #include <sstream>
 #include <chrono>
 #include <stdexcept>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/UIComponents.hpp>
 namespace {
 void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 struct FailingStart final : Axle::SceneExtension {

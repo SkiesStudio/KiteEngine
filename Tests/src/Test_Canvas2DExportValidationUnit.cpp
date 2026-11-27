@@ -1,5 +1,6 @@
 #include <Axle/AssetCooker.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/UIComponents.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Package.hpp>

@@ -2,6 +2,8 @@
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/CameraComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/Input.hpp>
 #include <Axle/KeyCodes.hpp>
 #include <Axle/Log.hpp>

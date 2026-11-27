@@ -1,5 +1,8 @@
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/CharacterController.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/Scene.hpp>

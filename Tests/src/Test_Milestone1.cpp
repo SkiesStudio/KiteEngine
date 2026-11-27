@@ -1,4 +1,5 @@
 #include "TestCommon.hpp"
+#include <Axle/ScriptComponents.hpp>
 
 // =============================================================================
 // TEST STEP 1: Core Static Reflection & Script Registry

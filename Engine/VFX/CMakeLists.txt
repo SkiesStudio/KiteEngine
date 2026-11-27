@@ -30,3 +30,5 @@ target_link_libraries(AxleVFX
         Axle::Core
         Axle::Asset
 )
+
+axle_target_pch(AxleVFX CORE)

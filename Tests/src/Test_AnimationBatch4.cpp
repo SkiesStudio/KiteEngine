@@ -7,6 +7,10 @@
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/CharacterController.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/ScriptComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/JobSystem.hpp>

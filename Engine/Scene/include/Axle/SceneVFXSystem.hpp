@@ -11,6 +11,7 @@
 #include <Axle/VFXScalability.hpp>
 #include <Axle/VFXSchemaTypes.hpp>
 #include <Axle/VFXTransportController.hpp>
+#include <Axle/VFXComponents.hpp>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>

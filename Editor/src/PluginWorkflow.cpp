@@ -15,6 +15,7 @@
 #include <Axle/ScriptCompiler.hpp>
 #include <set>
 #include <windows.h>
+#include <Axle/UIComponents.hpp>
 
 Axle::PluginSessionEnvironment Axle::GetPluginSessionEnvironment() {
     return {AXLE_ENGINE_PLUGIN_ROOT, AXLE_PLUGIN_SDK_DIRECTORY, GetRuntimeBuildRequest().CMake,

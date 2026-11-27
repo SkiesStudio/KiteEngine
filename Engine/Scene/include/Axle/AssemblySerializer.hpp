@@ -5,6 +5,10 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/PhysicsComponents.hpp>
+#include <Axle/LightingComponents.hpp>
+#include <Axle/AnimationComponents.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/ComponentCodec.hpp>
 
 #include <filesystem>
