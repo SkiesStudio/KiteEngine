@@ -1,7 +1,8 @@
 #include "GeometrySurfacePass.hpp"
 #include "ForwardOpaquePass.hpp"
+#include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
-#include "PassShaderUtils.hpp"
+#include "VFXTranslucentPass.hpp"
 #include <Axle/RenderContracts.hpp>
 #include <Axle/ScenePassConstants.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -1005,8 +1006,8 @@ namespace Axle::Passes {
                 return false;
             }
         }
-        if (i.RenderParticles && i.ParticleRenderer && i.HasPreparedParticles) {
-            if (!i.ParticleRenderer->RenderPreparedReactive(commands, i.DepthFormat, i.SampleCount)) {
+        if (i.RenderParticles && i.VFXPass && i.FrameState) {
+            if (!i.VFXPass->RecordReactiveDraws(commands, recorder, *i.FrameState, i.DepthFormat, i.SampleCount, i.DrawCallCount)) {
                 recorder.EndRendering();
                 return false;
             }
@@ -1067,8 +1068,10 @@ namespace Axle::Passes {
                 ? "GeometrySurfacePass: scene queue preparation failed"
                 : f.FrameState->QueuesPrepareError);
         }
-        if (f.FrameState && f.Mode == GeometrySurfaceMode::ReactiveMask) {
-            f.HasPreparedParticles = !f.FrameState->PreparedParticles.empty();
+        if (f.Mode == GeometrySurfaceMode::ReactiveMask && f.RenderParticles && f.VFXPass && f.FrameState) {
+            if (!f.VFXPass->DeclareReactiveReads(*context.Graph, "ReactiveMask", *f.FrameState)) {
+                return RenderPassResult::Failed("GeometrySurfacePass: ReactiveMask VFX read declaration failed");
+            }
         }
         if (!f.DrawList || !f.Builder || !context.Graph || !context.View) {
             return RenderPassResult::Failed("GeometrySurfacePass: missing frame inputs");
@@ -1121,9 +1124,6 @@ namespace Axle::Passes {
         const auto& f = *binding;
         uint32_t localDraws = 0;
         uint32_t& drawRef = f.DrawCallCount ? *f.DrawCallCount : localDraws;
-        const bool hasParticles = (f.Mode == GeometrySurfaceMode::ReactiveMask && f.FrameState)
-            ? !f.FrameState->PreparedParticles.empty()
-            : f.HasPreparedParticles;
         bool ok = false;
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
@@ -1147,7 +1147,7 @@ namespace Axle::Passes {
                 ok = RecordReactiveMask(*context.Commands,
                     { f.DrawList, f.Builder, f.ReactiveTexture, f.SceneDepthDSV, f.DepthFormat,
                       f.SampleCount, f.Width, f.Height, f.ReverseWinding, f.RenderParticles,
-                      hasParticles, f.ParticleRenderer, f.ViewProjectionZO,
+                      f.VFXPass, f.FrameState, f.ViewProjectionZO,
                       f.UnjitteredViewProjectionZO, f.ForwardDescriptorPool, f.DefaultDescriptorSet,
                       f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef },
                     recorder);

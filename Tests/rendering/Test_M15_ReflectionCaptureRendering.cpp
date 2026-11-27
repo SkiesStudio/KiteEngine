@@ -12,7 +12,7 @@
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RenderParticleData.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>

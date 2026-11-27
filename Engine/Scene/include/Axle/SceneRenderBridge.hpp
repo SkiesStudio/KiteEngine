@@ -10,13 +10,8 @@ namespace Axle {
 
     class SceneData;
     class SkinningPipeline;
-    class ParticleRenderer;
-    class RHIParticleRenderer;
-    class Framebuffer;
-    class MaterialTextureCache;
     class VertexArray;
     struct AxleMeshSource;
-    namespace RHI { class RHICommandBuffer; }
 
     std::shared_ptr<VertexArray> CreateVertexArrayFromMeshSource(const AxleMeshSource& source);
 
@@ -38,13 +33,6 @@ namespace Axle {
                                         const glm::mat4& lightSpaceMatrix = glm::mat4(1.0f),
                                         const glm::vec3& lightDir = glm::vec3(0.45f, 1.0f, 0.65f),
                                         bool shadowPass = false);
-
-        // Render particle emitters (GPU-instanced billboarding)
-        static void RenderParticles(SceneData& scene, ParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
-                                    const std::shared_ptr<Framebuffer>& targetFBO = nullptr);
-
-        static void RenderParticles(SceneData& scene, RHIParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
-                                    RHI::RHICommandBuffer& cmd, MaterialTextureCache* textures = nullptr);
     };
 
 }

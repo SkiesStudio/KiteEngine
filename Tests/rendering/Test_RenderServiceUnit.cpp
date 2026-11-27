@@ -15,7 +15,7 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/AssemblySerializer.hpp>
 #include <Axle/SceneVFXSystem.hpp>
-#include <Axle/RenderParticleData.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <sstream>
 #include <iostream>
 #include <fstream>
@@ -689,7 +689,7 @@ namespace Axle::RenderTests {
         inst->Emitters[0].System->GetConfig().Collision.WorldRaycast=cb;
         inst->Emitters[0].System->GetPool().Spawn(ParticleSpawnData{});
         auto world=ExtractRenderWorld(scene);
-        RENDER_CHECK(world.Particles.size()==1&&!world.Particles[0]->Config.Collision.WorldRaycast,"render snapshot never retains live physics callback");
+        RENDER_CHECK(world.VFX.Batches.size()==1&&!world.VFX.Batches[0].HasLocalWorldRaycast,"render snapshot never retains live physics callback");
         RENDER_CHECK(bool(inst->Emitters[0].Config.Collision.WorldRaycast),"extraction preserves simulation callback");return true;
     }
 

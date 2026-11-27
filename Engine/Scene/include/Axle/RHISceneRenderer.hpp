@@ -66,6 +66,7 @@ namespace Axle {
         class ShadowPass;
         class SceneDrawListBuilder;
         class GeometrySurfacePass;
+        class VFXTranslucentPass;
     }
 
     namespace ReflectionCaptureContract {
@@ -78,7 +79,6 @@ namespace Axle {
 
     class Scene;
     class PhysicsScene;
-    class RHIParticleRenderer;
     class RHIPhysicsDebugRenderer;
     class RHIObjectPicker;
 
@@ -444,8 +444,8 @@ namespace Axle {
 
         nri::Pipeline* GetOrCreateDDGICapturePipeline(bool skinned = false);
 
-        // GPU Instanced Particle VFX Renderer
-        RHIParticleRenderer* GetParticleRenderer() const { return m_ParticleRenderer.get(); }
+        // Unified SM 6.0 space7 VFX Translucent Pass
+        Passes::VFXTranslucentPass* GetVFXTranslucentPass() const { return m_VFXTranslucentPass.get(); }
 
         // RHI Physics Debug Wireframe Renderer
         RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }
@@ -574,7 +574,7 @@ namespace Axle {
         RHI::RHITexture* m_MSAADepthTarget = nullptr;
         uint8_t m_CurrentMSAASamples = 1;
 
-        std::unique_ptr<RHIParticleRenderer> m_ParticleRenderer;
+        std::unique_ptr<Passes::VFXTranslucentPass> m_VFXTranslucentPass;
         std::unique_ptr<RHIPhysicsDebugRenderer> m_PhysicsDebugRenderer;
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
 

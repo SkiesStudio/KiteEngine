@@ -4,6 +4,7 @@
 #include <Axle/UUID.hpp>
 #include <Axle/BuiltinMesh.hpp>
 #include <Axle/ShaderPropertyReflection.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <glm/glm.hpp>
 #include <array>
 #include <string>
@@ -17,7 +18,6 @@ namespace Axle {
     class VertexArray;
     class Material;
     struct AxleMeshSource;
-    struct RenderParticleData;
     namespace RHI {
         class RHIMesh;
         class RHIMeshView;
@@ -334,7 +334,7 @@ namespace Axle {
         void Clear() {
             Meshes.clear();
             Skins.clear();
-            Particles.clear();
+            VFX.Clear();
             DebugLines.clear();
             ErrorMessage.clear();
             DirectionalLight.reset();
@@ -358,7 +358,7 @@ namespace Axle {
             TotalEntities = 0;
         }
 
-        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && Particles.empty() && DebugLines.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
+        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && VFX.IsEmpty() && DebugLines.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
         size_t GetSpotLightCount() const { return SpotLights.size(); }
@@ -376,7 +376,7 @@ namespace Axle {
         RenderCamera Camera;
         std::vector<RenderMeshInstance> Meshes;
         std::vector<RenderSkinInstance> Skins;
-        std::vector<std::shared_ptr<const RenderParticleData>> Particles;
+        RenderVFXSnapshot VFX;
         std::vector<RenderDebugLine> DebugLines;
         std::string ErrorMessage;
         std::optional<RenderDirectionalLight> DirectionalLight;

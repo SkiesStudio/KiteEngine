@@ -5,7 +5,6 @@
 #include <Axle/Log.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/RenderContracts.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
 #include <Axle/SceneRenderer.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -369,22 +368,9 @@ namespace Axle::Passes {
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
 
-        if (b.CopyParticleDepth) {
-            graph.AddPass("ParticleDepthCopy", {
-                {b.SceneDepth, Layout::CopySource},
-                {b.ParticleDepth, Layout::CopyDest, Access::Write}});
-        }
         std::vector<RenderGraph::Use> overlayUses{{b.SceneColor, Layout::ColorAttachment, Access::Write, Load::Load}};
         if (b.SceneDepthDSV) {
             overlayUses.push_back({b.SceneDepth, Layout::DepthStencilWrite, Access::Write, Load::Load});
-        }
-        if (b.CopyParticleDepth) {
-            overlayUses.push_back({b.ParticleDepth, Layout::ShaderResource});
-        }
-        if (b.UseFog && b.FrameState && b.FrameState->Settings && b.FrameState->World &&
-            b.FrameState->Settings->EnableParticles && b.ParticleRenderer && !b.FrameState->World->Particles.empty()) {
-            overlayUses.push_back({b.FogIntegrated, Layout::ShaderResource});
-            overlayUses.push_back({b.FogResolved, Layout::ShaderResource});
         }
         graph.AddPass("ParticlesAndPhysics", std::move(overlayUses));
         if (b.UseMSAA) {
@@ -406,41 +392,6 @@ namespace Axle::Passes {
                 ? "ParticlesAndResolve: queue preparation failed"
                 : fs.QueuesPrepareError);
         }
-        if (context.Settings->EnableParticles && b.ParticleRenderer) {
-            b.ParticleRenderer->SetVolumetricFog(
-                b.UseFog ? fs.TransparentFogCBV : nullptr,
-                b.UseFog ? fs.FroxelIntegratedTex : nullptr,
-                b.UseFog ? fs.ResolvedFogMediaTex : nullptr);
-            b.ParticleRenderer->BeginPreparation();
-            fs.PreparedParticles.clear();
-            for (const auto& batch : context.World->Particles) {
-                if (!batch) return RenderPassResult::Failed("null particle snapshot");
-                auto effective = batch->MaterialResolved
-                    ? batch->Material
-                    : ParticleMaterialAdapter::Resolve(batch->Config, batch->Resources);
-                auto texture = (effective.UseTexture && fs.MaterialTextures)
-                    ? fs.MaterialTextures->Get(effective.TexturePath, true) : nullptr;
-                auto normal = (effective.UseNormalMap && fs.MaterialTextures)
-                    ? fs.MaterialTextures->Get(effective.NormalMapPath, false) : nullptr;
-                bool allocationFailed = false;
-                if (!b.ParticleRenderer->PrepareInputs(*context.Graph, "ParticlesAndPhysics", batch->Pool,
-                        texture ? texture->GetSRV() : nullptr,
-                        normal ? normal->GetSRV() : nullptr,
-                        b.CopyParticleDepth && b.ParticleSceneDepth ? b.ParticleSceneDepth->GetSRV() : nullptr,
-                        b.UseReactive ? std::string_view("ReactiveMask") : std::string_view{},
-                        &allocationFailed)) {
-                    if (allocationFailed) {
-                        if (context.View) {
-                            context.View->Diagnostics().AddFallback(
-                                "particle_draw_skipped:vertex_or_descriptor_allocation_failed");
-                        }
-                        continue;
-                    }
-                    return RenderPassResult::Failed("ParticlesAndPhysics: particle PrepareInputs failed");
-                }
-                fs.PreparedParticles.push_back({batch, std::move(effective), std::move(texture), std::move(normal)});
-            }
-        }
         if (!b.DeferPhysicsDebugOverlay && b.HasPhysicsDebug && b.PhysicsDebugRenderer) {
             if (!b.PhysicsDebugRenderer->PrepareFrameSlot() ||
                 !context.Graph->DeclareRead("ParticlesAndPhysics", b.PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
@@ -457,15 +408,7 @@ namespace Axle::Passes {
         }
         m_Recorder.SetContext(&context);
         const auto& b = *m_Binding;
-        auto& fs = *b.FrameState;
         auto& commands = *context.Commands;
-
-        if (b.CopyParticleDepth) {
-            if (!m_Recorder.BeginPass("ParticleDepthCopy") || !b.ParticleSceneDepth || !b.SceneDepthTexture) {
-                return RenderPassResult::Failed("ParticleDepthCopy: recording failed");
-            }
-            commands.CopyTexture(*b.ParticleSceneDepth->GetNative(), nullptr, *b.SceneDepthTexture, nullptr);
-        }
 
         if (!m_Recorder.BeginPass("ParticlesAndPhysics")) {
             return RenderPassResult::Failed("ParticlesAndPhysics: begin pass failed");
@@ -500,36 +443,6 @@ namespace Axle::Passes {
             static_cast<int16_t>(vpRect.Y),
             static_cast<nri::Dim_t>(vpRect.Width),
             static_cast<nri::Dim_t>(vpRect.Height)});
-
-        if (context.Settings->EnableParticles && b.ParticleRenderer && !context.World->Particles.empty()) {
-            b.ParticleRenderer->ResetMetrics();
-            RHITexture* particleDepth = b.CopyParticleDepth ? b.ParticleSceneDepth : nullptr;
-            b.ParticleRenderer->SetVolumetricFog(
-                b.UseFog ? fs.TransparentFogCBV : nullptr,
-                b.UseFog ? fs.FroxelIntegratedTex : nullptr,
-                b.UseFog ? fs.ResolvedFogMediaTex : nullptr);
-            b.ParticleRenderer->Begin(commands, *context.Camera, b.SceneTargetFormat, b.DepthFormat, b.SampleCount);
-            b.ParticleRenderer->SetSceneDepth(particleDepth, b.Width, b.Height);
-            for (const auto& prepared : fs.PreparedParticles) {
-                const auto& batch = prepared.Batch;
-                const auto& effective = prepared.Material;
-                auto config = batch->Config;
-                config.BlendMode = effective.BlendMode;
-                config.LightingEnabled = effective.LightingEnabled;
-                config.WrapLighting = effective.WrapLighting;
-                config.ScatteringFactor = effective.ScatteringFactor;
-                config.NormalMapStrength = effective.NormalMapStrength;
-                if (!b.ParticleRenderer->Render(commands, batch->Pool, config,
-                        prepared.Texture.get(), prepared.Normal.get(), config.SoftnessDistance,
-                        batch->Position, batch->Rotation, batch->Scale, &effective)) {
-                    b.ParticleRenderer->End();
-                    m_Recorder.EndRendering();
-                    return RenderPassResult::Failed("particle upload or recording failed");
-                }
-            }
-            b.ParticleRenderer->End();
-            if (b.DrawCallCount) *b.DrawCallCount += b.ParticleRenderer->GetDrawCallCount();
-        }
 
         if (!b.DeferPhysicsDebugOverlay && b.HasPhysicsDebug && b.PhysicsDebugRenderer) {
             const glm::mat4 unjitteredVP = context.Camera->GetProjectionMatrixZO() * context.Camera->GetViewMatrix();

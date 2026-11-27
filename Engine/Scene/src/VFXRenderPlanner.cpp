@@ -1,0 +1,211 @@
+#include <Axle/VFXRenderPlanner.hpp>
+#include <Axle/VFXMaterialBinding.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
+
+namespace Axle {
+
+    VFXEmitterHeader VFXRenderPlanner::BuildEmitterHeader(
+        const ParticleEmitterConfig& config,
+        const VFXMaterialSettings& material,
+        const glm::vec3& emitterWorldPos,
+        const glm::quat& emitterWorldRot,
+        const glm::vec3& emitterWorldScale)
+    {
+        VFXEmitterHeader hdr{};
+        const glm::mat4 T = glm::translate(glm::mat4(1.0f), emitterWorldPos);
+        const glm::mat4 R = glm::mat4_cast(emitterWorldRot);
+        const glm::mat4 S = glm::scale(glm::mat4(1.0f), emitterWorldScale);
+        hdr.LocalToWorld = T * R * S;
+
+        const float cols = static_cast<float>(std::max(1u, config.TextureCols));
+        const float rows = static_cast<float>(std::max(1u, config.TextureRows));
+        const float softDist = config.SoftnessDistance;
+        const float invSoft = (softDist > 0.0f) ? (1.0f / softDist) : 0.0f;
+        hdr.AtlasAndSoftParams = glm::vec4(cols, rows, invSoft, material.AlphaCutoff);
+
+        hdr.FadeParams = glm::vec4(
+            config.NearFadeStart,
+            config.NearFadeEnd,
+            config.FarFadeStart,
+            config.FarFadeEnd);
+
+        hdr.LightingAndStretch = glm::vec4(
+            material.WrapLighting,
+            material.ScatteringFactor,
+            material.NormalMapStrength,
+            config.VelocityStretch);
+
+        hdr.ModeFlags = glm::uvec4(
+            static_cast<uint32_t>(config.Orientation),
+            static_cast<uint32_t>(config.SimulationSpace),
+            static_cast<uint32_t>(material.BlendMode),
+            static_cast<uint32_t>(material.ShadingModel));
+        return hdr;
+    }
+
+    uint32_t VFXRenderPlanner::PackPoolParticles(
+        const ParticlePool& pool,
+        const ParticleEmitterConfig& config,
+        std::vector<VFXRenderParticle>& outParticles)
+    {
+        const uint32_t activeCount = pool.GetActiveCount();
+        if (activeCount == 0) return 0;
+
+        const auto& positions = pool.GetPositions();
+        const auto& velocities = pool.GetVelocities();
+        const auto& colors = pool.GetColors();
+        const auto& sizes = pool.GetSizes();
+        const auto& rotations = pool.GetRotations();
+        const auto& ages = pool.GetAges();
+        const auto& lifetimes = pool.GetLifetimes();
+        const auto& uvOffsetScales = pool.GetUVOffsetScales();
+        const auto& uvSubFrames = pool.GetUVSubFrames();
+        const auto& particleUIDs = pool.GetParticleUIDs();
+
+        const uint32_t cols = std::max(1u, config.TextureCols);
+        const uint32_t rows = std::max(1u, config.TextureRows);
+        const uint32_t totalFrames = std::max(1u, config.TotalFrames);
+
+        const size_t base = outParticles.size();
+        outParticles.resize(base + activeCount);
+
+        for (uint32_t i = 0; i < activeCount; ++i) {
+            VFXRenderParticle& rp = outParticles[base + i];
+            rp.Position = positions[i];
+            const float sz = sizes[i];
+            rp.ScaleX = sz;
+            rp.ScaleY = sz;
+            rp.ScaleZ = sz;
+            rp.Velocity = velocities[i];
+
+            VFXPackQuatFrom2DRotation(rotations[i], rp.QuatSnorm16_XY, rp.QuatSnorm16_ZW);
+            rp.ParticleUID = (i < particleUIDs.size() && particleUIDs[i] != 0) ? particleUIDs[i] : (i + 1u);
+
+            const glm::vec4& c = colors[i];
+            rp.ColorRG_Half = VFXPackHalf2(c.r, c.g);
+            rp.ColorBA_Half = VFXPackHalf2(c.b, c.a);
+
+            const glm::vec4& uv0 = uvOffsetScales[i];
+            const glm::vec4& uv1 = uvSubFrames[i];
+
+            // Recover cell indices (col + row * cols) cleanly from UVOffsetScales/SubFrames
+            uint16_t frame0 = 0;
+            uint16_t frame1 = 0;
+            if (cols * rows > 1u && uv0.z > 1e-5f && uv0.w > 1e-5f) {
+                const uint32_t c0 = static_cast<uint32_t>(std::clamp(std::lround(uv0.x * static_cast<float>(cols)), 0l, static_cast<long>(cols - 1u)));
+                const uint32_t r0 = static_cast<uint32_t>(std::clamp(std::lround(uv0.y * static_cast<float>(rows)), 0l, static_cast<long>(rows - 1u)));
+                const uint32_t c1 = static_cast<uint32_t>(std::clamp(std::lround(uv1.x * static_cast<float>(cols)), 0l, static_cast<long>(cols - 1u)));
+                const uint32_t r1 = static_cast<uint32_t>(std::clamp(std::lround(uv1.y * static_cast<float>(rows)), 0l, static_cast<long>(rows - 1u)));
+                frame0 = static_cast<uint16_t>(std::min(r0 * cols + c0, totalFrames - 1u));
+                frame1 = static_cast<uint16_t>(std::min(r1 * cols + c1, totalFrames - 1u));
+            }
+            rp.FlipbookFrames16 = VFXPackFrames16(frame0, frame1);
+
+            const float life = std::max(lifetimes[i], 1e-5f);
+            const float normAge = std::clamp(ages[i] / life, 0.0f, 1.0f);
+            const float subBlend = std::clamp(uv1.z, 0.0f, 1.0f);
+            rp.AgeAndSubBlend_Half2 = VFXPackHalf2(normAge, subBlend);
+        }
+
+        return activeCount;
+    }
+
+    void VFXRenderPlanner::BuildSortedIndices(
+        const VFXRenderParticle* particles,
+        const VFXEmitterHeader& header,
+        const RenderVFXEmitterBatch& batch,
+        const PerspectiveCamera& camera,
+        std::vector<VFXSortKey>& scratchKeys,
+        std::vector<uint32_t>& outIndices)
+    {
+        const uint32_t count = batch.ParticleCount;
+        outIndices.clear();
+        if (count == 0 || !particles) return;
+
+        outIndices.resize(count);
+        const bool needsSort =
+            (batch.BlendMode == VFXBlendMode::AlphaBlend ||
+             batch.BlendMode == VFXBlendMode::PremultipliedAlpha);
+
+        if (!needsSort) {
+            for (uint32_t i = 0; i < count; ++i) {
+                outIndices[i] = i;
+            }
+            return;
+        }
+
+        scratchKeys.resize(count);
+        const glm::mat4& view = camera.GetViewMatrix();
+        const bool isLocal = (batch.SimulationSpace == VFXSimulationSpaceMode::Local);
+
+        for (uint32_t i = 0; i < count; ++i) {
+            const VFXRenderParticle& p = particles[i];
+            const glm::vec3 worldPos = isLocal
+                ? glm::vec3(header.LocalToWorld * glm::vec4(p.Position, 1.0f))
+                : p.Position;
+            scratchKeys[i].Index = i;
+            scratchKeys[i].ViewDepth = -(view * glm::vec4(worldPos, 1.0f)).z;
+            scratchKeys[i].ParticleUID = p.ParticleUID;
+        }
+
+        std::stable_sort(scratchKeys.begin(), scratchKeys.end(),
+            [](const VFXSortKey& a, const VFXSortKey& b) {
+                // Quantize slightly or compare strictly; identical depth breaks ties by ParticleUID
+                if (a.ViewDepth != b.ViewDepth) {
+                    return a.ViewDepth > b.ViewDepth; // Back-to-front
+                }
+                return a.ParticleUID < b.ParticleUID;
+            });
+
+        for (uint32_t i = 0; i < count; ++i) {
+            outIndices[i] = scratchKeys[i].Index;
+        }
+    }
+
+    void VFXRenderPlanner::OrderBatchesForView(
+        const RenderVFXSnapshot& snapshot,
+        const PerspectiveCamera& camera,
+        bool preTransparentOnly,
+        std::vector<uint32_t>& outOrderedBatchIndices)
+    {
+        outOrderedBatchIndices.clear();
+        struct BatchKey {
+            uint32_t BatchIdx = 0;
+            int32_t SortLayer = 0;
+            int32_t SortOrder = 0;
+            int64_t QuantizedDepth = 0;
+            uint32_t StableOrder = 0;
+        };
+
+        std::vector<BatchKey> keys;
+        keys.reserve(snapshot.Batches.size());
+        const glm::mat4& view = camera.GetViewMatrix();
+
+        for (uint32_t i = 0; i < static_cast<uint32_t>(snapshot.Batches.size()); ++i) {
+            const auto& b = snapshot.Batches[i];
+            if (b.ParticleCount == 0) continue;
+            if (preTransparentOnly && b.SortLayer >= 0) continue;
+            if (!preTransparentOnly && b.SortLayer < 0) continue;
+
+            const float depth = -(view * glm::vec4(b.Position, 1.0f)).z;
+            const auto quantized = static_cast<int64_t>(std::llround(depth * 1024.0f));
+            keys.push_back({i, b.SortLayer, b.SortOrder, quantized, b.EmitterStableOrder});
+        }
+
+        std::sort(keys.begin(), keys.end(), [](const BatchKey& a, const BatchKey& b) {
+            if (a.SortLayer != b.SortLayer) return a.SortLayer < b.SortLayer;
+            if (a.SortOrder != b.SortOrder) return a.SortOrder < b.SortOrder;
+            if (a.QuantizedDepth != b.QuantizedDepth) return a.QuantizedDepth > b.QuantizedDepth; // Back-to-front
+            if (a.StableOrder != b.StableOrder) return a.StableOrder < b.StableOrder;
+            return a.BatchIdx < b.BatchIdx;
+        });
+
+        outOrderedBatchIndices.reserve(keys.size());
+        for (const auto& k : keys) {
+            outOrderedBatchIndices.push_back(k.BatchIdx);
+        }
+    }
+
+} // namespace Axle

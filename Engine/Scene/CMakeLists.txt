@@ -46,6 +46,17 @@ string(REPLACE "#include \"SkinningCommon.hlsli\"" "${AXLE_NATIVE_SKINNING_COMMO
 string(REPLACE "\n" "\n)AXLEDEPTH\"\nR\"AXLEDEPTH(" AXLE_CASCADE_DEPTH "${AXLE_CASCADE_DEPTH}")
 configure_file(src/CascadeDepthSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/CascadeDepthSource.hpp" @ONLY)
 
+set(vfx_uber_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VFXParticleUber.hlsl")
+set(vfx_pull_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VFXVertexPullCommon.hlsli")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_uber_source}" "${vfx_pull_common}")
+file(READ "${vfx_uber_source}" AXLE_NATIVE_VFX)
+file(READ "${vfx_pull_common}" AXLE_NATIVE_VFX_PULL_COMMON)
+string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${AXLE_NATIVE_VFX_PULL_COMMON}" AXLE_NATIVE_VFX "${AXLE_NATIVE_VFX}")
+string(REPLACE "#include \"FroxelFogCommon.hlsli\"" "${AXLE_NATIVE_FROXEL}" AXLE_NATIVE_VFX "${AXLE_NATIVE_VFX}")
+string(REPLACE "#include \"DDGICommon.hlsli\"" "${AXLE_NATIVE_DDGI}" AXLE_NATIVE_VFX "${AXLE_NATIVE_VFX}")
+string(REPLACE "\n" "\n)AXLEVFX\"\nR\"AXLEVFX(" AXLE_NATIVE_VFX "${AXLE_NATIVE_VFX}")
+configure_file(src/NativeVFXShaderSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/NativeVFXShaderSource.hpp" @ONLY)
+
 add_library(AxleScene STATIC
     src/Scene.cpp
     src/ScriptableEntity.cpp
@@ -81,6 +92,7 @@ add_library(AxleScene STATIC
     src/Passes/CaptureCoordinator.cpp
     src/Passes/ForwardOpaquePass.cpp
     src/Passes/TransparentAndRefractionPass.cpp
+    src/Passes/VFXTranslucentPass.cpp
     src/Passes/SkyboxAndResolvePass.cpp
     src/Passes/SceneFrameState.cpp
     src/Passes/GTAOPass.cpp
@@ -104,9 +116,10 @@ add_library(AxleScene STATIC
     src/CharacterVFX.cpp
     src/SceneVFXSystem.cpp
     src/VFXSceneBinding.cpp
+    src/VFXMaterialBinding.cpp
+    src/VFXRenderPlanner.cpp
+    src/GLVFXCompatibilityAdapter.cpp
     src/ParticleRenderer.cpp
-    src/RHIParticleRenderer.cpp
-    src/ParticleMaterialAdapter.cpp
     src/CustomMaterialProgram.cpp
     src/MaterialGraphProgram.cpp
     src/MaterialGraphLayout.cpp

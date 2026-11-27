@@ -1,4 +1,5 @@
 #include <Axle/RHI/RHIShader.hpp>
+#include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 
@@ -45,6 +46,129 @@ namespace Axle::RHI {
         MultiByteToWideChar(CP_UTF8, 0, str.c_str(), static_cast<int>(str.size()), &wstr[0], sizeNeeded);
         return wstr;
     }
+
+    static std::string FromWide(const wchar_t* wstr) {
+        if (!wstr || !*wstr) return {};
+        const int sizeNeeded = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+        if (sizeNeeded <= 1) return {};
+        std::string out(static_cast<size_t>(sizeNeeded - 1), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), sizeNeeded - 1, nullptr, nullptr);
+        return out;
+    }
+
+    class VfsDxcIncludeHandler final : public IDxcIncludeHandler {
+    public:
+        VfsDxcIncludeHandler(IDxcUtils* utils,
+                             IDxcIncludeHandler* fallback,
+                             std::string sourcePath,
+                             std::vector<std::string> includeDirs)
+            : m_Utils(utils),
+              m_Fallback(fallback),
+              m_SourcePath(std::move(sourcePath)),
+              m_IncludeDirs(std::move(includeDirs)) {}
+
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
+            if (!ppvObject) return E_POINTER;
+            if (IsEqualIID(riid, __uuidof(IDxcIncludeHandler)) || IsEqualIID(riid, __uuidof(IUnknown))) {
+                *ppvObject = static_cast<IDxcIncludeHandler*>(this);
+                AddRef();
+                return S_OK;
+            }
+            *ppvObject = nullptr;
+            return E_NOINTERFACE;
+        }
+
+        ULONG STDMETHODCALLTYPE AddRef() override {
+            return m_RefCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        }
+
+        ULONG STDMETHODCALLTYPE Release() override {
+            const ULONG count = m_RefCount.fetch_sub(1, std::memory_order_acq_rel) - 1;
+            if (count == 0) {
+                delete this;
+            }
+            return count;
+        }
+
+        HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR pFilename, IDxcBlob** ppIncludeSource) override {
+            if (!ppIncludeSource) return E_POINTER;
+            *ppIncludeSource = nullptr;
+
+            std::string req = FromWide(pFilename);
+            std::replace(req.begin(), req.end(), '\\', '/');
+            while (req.size() >= 2 && req[0] == '.' && req[1] == '/') {
+                req.erase(0, 2);
+            }
+
+            const std::string baseName = std::filesystem::path(req).filename().generic_string();
+            std::vector<std::filesystem::path> candidates;
+            if (!req.empty()) {
+                candidates.push_back(PathFromUtf8(req));
+                if (req.rfind("shaders/", 0) != 0) {
+                    candidates.push_back(PathFromUtf8("shaders/" + req));
+                }
+            }
+            if (!baseName.empty()) {
+                candidates.push_back(PathFromUtf8("shaders/" + baseName));
+            }
+            if (!m_SourcePath.empty()) {
+                const auto srcParent = PathFromUtf8(m_SourcePath).parent_path();
+                if (!srcParent.empty()) {
+                    if (!req.empty()) candidates.push_back(srcParent / PathFromUtf8(req));
+                    if (!baseName.empty()) candidates.push_back(srcParent / PathFromUtf8(baseName));
+                }
+            }
+            for (const auto& dir : m_IncludeDirs) {
+                const auto dirPath = PathFromUtf8(dir);
+                if (!req.empty()) candidates.push_back(dirPath / PathFromUtf8(req));
+                if (!baseName.empty()) candidates.push_back(dirPath / PathFromUtf8(baseName));
+            }
+
+            if (m_Utils) {
+                for (const auto& candidate : candidates) {
+                    if (candidate.empty()) continue;
+                    std::filesystem::path loadTarget;
+                    if (FileSystem::Exists(candidate)) {
+                        loadTarget = candidate;
+                    } else {
+                        const auto resolved = FileSystem::ResolveAssetPath(candidate);
+                        if (!resolved.empty() && FileSystem::Exists(resolved)) {
+                            loadTarget = resolved;
+                        }
+                    }
+                    if (loadTarget.empty()) continue;
+
+                    const std::string text = FileSystem::ReadTextFile(loadTarget);
+                    if (text.empty()) {
+                        const auto stat = FileSystem::StatFile(loadTarget);
+                        if (!stat.Exists) continue;
+                    }
+                    IDxcBlobEncoding* pEncoding = nullptr;
+                    const HRESULT blobHr = m_Utils->CreateBlob(
+                        text.empty() ? "" : text.data(),
+                        static_cast<UINT32>(text.size()),
+                        DXC_CP_UTF8,
+                        &pEncoding);
+                    if (SUCCEEDED(blobHr) && pEncoding) {
+                        *ppIncludeSource = pEncoding;
+                        return S_OK;
+                    }
+                }
+            }
+
+            if (m_Fallback) {
+                return m_Fallback->LoadSource(pFilename, ppIncludeSource);
+            }
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        }
+
+    private:
+        std::atomic<ULONG> m_RefCount{1};
+        IDxcUtils* m_Utils = nullptr;
+        IDxcIncludeHandler* m_Fallback = nullptr;
+        std::string m_SourcePath;
+        std::vector<std::string> m_IncludeDirs;
+    };
 
     // Ensures every descriptor binding retained in a compiled SPIR-V module is
     // declared in RHIShaderReflection even when DXIL reflection dead-code strips it.
@@ -421,7 +545,12 @@ namespace Axle::RHI {
         }
 
         auto* pCompiler = static_cast<IDxcCompiler3*>(m_DxcCompiler);
-        auto* pIncludeHandler = static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler);
+        Microsoft::WRL::ComPtr<VfsDxcIncludeHandler> vfsIncludeHandler(
+            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(m_DxcUtils),
+                                     static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler),
+                                     desc.SourcePath,
+                                     desc.IncludeDirs));
+        auto* pIncludeHandler = vfsIncludeHandler.Get();
 
         DxcBuffer sourceBuffer = {};
         sourceBuffer.Ptr = desc.Source.data();
@@ -654,8 +783,13 @@ namespace Axle::RHI {
         std::vector<LPCWSTR> raw;
         for (auto& argument:arguments) raw.push_back(argument.c_str());
         DxcBuffer buffer{desc.Source.data(),desc.Source.size(),DXC_CP_UTF8};
+        Microsoft::WRL::ComPtr<VfsDxcIncludeHandler> vfsIncludeHandler(
+            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(m_DxcUtils),
+                                     static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler),
+                                     desc.SourcePath,
+                                     desc.IncludeDirs));
         Microsoft::WRL::ComPtr<IDxcResult> result;
-        HRESULT hr=static_cast<IDxcCompiler3*>(m_DxcCompiler)->Compile(&buffer,raw.data(),static_cast<UINT32>(raw.size()),static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler),IID_PPV_ARGS(&result));
+        HRESULT hr=static_cast<IDxcCompiler3*>(m_DxcCompiler)->Compile(&buffer,raw.data(),static_cast<UINT32>(raw.size()),vfsIncludeHandler.Get(),IID_PPV_ARGS(&result));
         if (FAILED(hr) || !result) {error="DXC preprocessing failed.";return false;}
         HRESULT status; result->GetStatus(&status);
         Microsoft::WRL::ComPtr<IDxcBlobUtf8> messages,output;
@@ -1395,7 +1529,12 @@ namespace Axle::RHI {
         }
 
         auto* pCompiler = static_cast<IDxcCompiler3*>(m_DxcCompiler);
-        auto* pIncludeHandler = static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler);
+        Microsoft::WRL::ComPtr<VfsDxcIncludeHandler> vfsIncludeHandler(
+            new VfsDxcIncludeHandler(static_cast<IDxcUtils*>(m_DxcUtils),
+                                     static_cast<IDxcIncludeHandler*>(m_DxcIncludeHandler),
+                                     desc.SourcePath,
+                                     desc.IncludeDirs));
+        auto* pIncludeHandler = vfsIncludeHandler.Get();
         if (!pCompiler) return RHIShaderReflection{};
 
         DxcBuffer sourceBuffer = {};

@@ -18,13 +18,13 @@
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
+#include "Passes/VFXTranslucentPass.hpp"
 #include <Axle/Log.hpp>
 #include <Axle/MeshResourceResolver.hpp>
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
@@ -258,9 +258,9 @@ namespace Axle {
             }
         }
 
-        m_ParticleRenderer = std::make_unique<RHIParticleRenderer>();
-        if (!m_ParticleRenderer->Init(device)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize GPU Instanced Particle VFX Renderer!");
+        m_VFXTranslucentPass = std::make_unique<Passes::VFXTranslucentPass>();
+        if (!m_VFXTranslucentPass->Init(device)) {
+            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Unified space7 VFXTranslucentPass!");
             Shutdown();
             return false;
         }
@@ -315,9 +315,9 @@ namespace Axle {
             m_PhysicsDebugRenderer->Shutdown();
             m_PhysicsDebugRenderer.reset();
         }
-        if (m_ParticleRenderer) {
-            m_ParticleRenderer->Shutdown();
-            m_ParticleRenderer.reset();
+        if (m_VFXTranslucentPass) {
+            m_VFXTranslucentPass->Shutdown();
+            m_VFXTranslucentPass.reset();
         }
 
         if (m_PostProcessPass) m_PostProcessPass->Shutdown();

@@ -4,7 +4,7 @@
 #include <Axle/AssemblyEditorPanel.hpp>
 #include <Axle/VFXEditorPanel.hpp>
 #include <Axle/SceneVFXSystem.hpp>
-#include <Axle/RenderParticleData.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/AssetThumbnailManager.hpp>
 #include <Axle/ImGuiLayer.hpp>
@@ -298,13 +298,13 @@ static bool Particles(const std::string& mode) {
         if(!native){originalCreateTextures=glad_glCreateTextures;extractionTextures=0;glad_glCreateTextures=CountTextures;}
         auto world=ExtractRenderWorld(scene);
         if(!native){glad_glCreateTextures=originalCreateTextures;Require(extractionTextures==0,"textured material extraction performs zero GPU texture allocations");}
-        Require(world.Particles.size()==2&&world.Particles[1]->MaterialResolved&&world.Particles[1]->Material.UseTexture,"owned effective particle material metadata");
+        Require(world.VFX.Batches.size()==2&&world.VFX.Batches[1].MaterialResolved&&world.VFX.Batches[1].Material.UseTexture,"owned effective particle material metadata");
         auto& service=RenderService::Get();ViewRequest view;view.Width=view.Height=128;view.Settings.EnableSkybox=view.Settings.EnableShadows=false;view.Settings.ClearColor={0,0,0,1};
         view.Camera=PerspectiveCamera(45,1,0.1f,100);view.Camera.SetViewMatrix(glm::lookAt(glm::vec3(0,0,3),glm::vec3(0),glm::vec3(0,1,0)),{0,0,3});if(!native)view.GLTargetFBO=Framebuffer::Create({128,128,1,false});
         auto render=[&](){Require(service.RenderView(scene,view).Success,"particle production service");return native?Axle::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);};
         auto greenCount=[](const auto& pixels){size_t n=0;for(size_t i=0;i+3<pixels.size();i+=4)if(pixels[i+1]>pixels[i]+30&&pixels[i+1]>pixels[i+2]+30)++n;return n;};
         auto pixels=render();Require(Red(pixels)>100&&greenCount(pixels)>100,"local multi-emitter texture and referenced material pixels");
-        if (native) for (const auto prefix : {"Particle_VBO_", "Particle_CBV_"}) {
+        if (native) for (const auto prefix : {"VFX_Particles_", "VFX_DrawCBV_"}) {
             bool reached=false;
             {
                 ScopedRHIFault fault([&](std::string_view operation)->std::optional<nri::Result> {
@@ -318,7 +318,7 @@ static bool Particles(const std::string& mode) {
         auto authored=MaterialCache::GetMaterial(materialPath);Require(bool(authored),"loaded editable particle material");
         const auto frozen=ExtractRenderWorld(scene);authored->SetAlbedoColor({1,0.25f,1,1});
         const auto edited=ExtractRenderWorld(scene);
-        Require(frozen.Particles[1]->Material.BaseColor.g==1&&edited.Particles[1]->Material.BaseColor.g==0.25f,
+        Require(frozen.VFX.Batches[1].Material.BaseColor.g==1&&edited.VFX.Batches[1].Material.BaseColor.g==0.25f,
             "new snapshots capture unsaved material edits while existing snapshots retain their values");
         authored->SetAlbedoColor(glm::vec4(1));
         size_t leftRed=0,rightGreen=0;for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){auto i=(y*128+x)*4;if(x<64&&pixels[i]>pixels[i+1]+30)++leftRed;if(x>=64&&pixels[i+1]>pixels[i]+30)++rightGreen;}

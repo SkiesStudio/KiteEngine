@@ -42,6 +42,7 @@ namespace Axle {
         static void SetBlendEnabled(bool enabled);
         static void SetBlendAdditive();
         static void SetBlendAlpha();
+        static void SetBlendPremultiplied();
         static void SetBlendMultiply();
 
         // Texture helpers for OpenGL compatibility adapters

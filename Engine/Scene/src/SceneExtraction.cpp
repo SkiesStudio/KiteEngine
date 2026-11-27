@@ -5,7 +5,8 @@
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
-#include <Axle/RenderParticleData.hpp>
+#include <Axle/VFXMaterialBinding.hpp>
+#include <Axle/VFXRenderPlanner.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/MaterialGraph.hpp>
 #include <Axle/MaterialGraphSession.hpp>
@@ -453,20 +454,33 @@ namespace Axle {
         return std::nullopt;
     }
 
-    static void ResolveParticleMaterial(RenderParticleData& batch) {
-        batch.Config.Collision.WorldRaycast=nullptr;
-        batch.Material=ParticleMaterialAdapter::Resolve(batch.Config,batch.Resources,[](const auto& path) {
-            // Preserve unsaved inspector edits without asking the loading cache
-            // to allocate GPU resources. Only effective values escape this callback.
-            if(auto authored=MaterialCache::FindLoadedMaterial(path))return std::make_shared<Material>(*authored);
-            auto material=std::make_shared<Material>();
-            return material->Load(FileSystem::ResolveAssetPath(path),false)?material:nullptr;
+    static void ResolveBatchMaterialAndHeader(RenderVFXEmitterBatch& batch,
+                                              VFXEmitterHeader& header,
+                                              const ParticleEmitterConfig& config,
+                                              const EmitterResources& resources) {
+        batch.Material = VFXMaterialBinding::Resolve(config, resources, [](const auto& path) {
+            if (auto authored = MaterialCache::FindLoadedMaterial(path)) {
+                return std::make_shared<Material>(*authored);
+            }
+            auto material = std::make_shared<Material>();
+            return material->Load(FileSystem::ResolveAssetPath(path), false) ? material : nullptr;
         });
-        if(batch.Resources.MaterialPath.empty()) {
-            if(batch.Texture&&batch.Resources.UseTexture)batch.Material.UseTexture=true;
-            if(batch.Normal&&batch.Resources.UseNormalMap)batch.Material.UseNormalMap=true;
+        if (resources.MaterialPath.empty()) {
+            if (batch.GLTexture && resources.UseTexture) batch.Material.UseTexture = true;
+            if (batch.GLNormal && resources.UseNormalMap) batch.Material.UseNormalMap = true;
         }
-        batch.MaterialResolved=true;
+        batch.BlendMode = batch.Material.BlendMode;
+        batch.ShadingModel = batch.Material.ShadingModel;
+        batch.LightingEnabled = batch.Material.LightingEnabled;
+        batch.WrapLighting = batch.Material.WrapLighting;
+        batch.ScatteringFactor = batch.Material.ScatteringFactor;
+        batch.NormalMapStrength = batch.Material.NormalMapStrength;
+        batch.TexturePath = batch.Material.TexturePath;
+        batch.NormalMapPath = batch.Material.NormalMapPath;
+        batch.UseTexture = batch.Material.UseTexture;
+        batch.UseNormalMap = batch.Material.UseNormalMap;
+        batch.MaterialResolved = true;
+        header = VFXRenderPlanner::BuildEmitterHeader(config, batch.Material, batch.Position, batch.Rotation, batch.Scale);
     }
 
     namespace {
@@ -753,27 +767,53 @@ namespace Axle {
                 skin.GLMesh = AcquireGLSkeletalMeshVAO(sourceMesh);
             }
         }
-        for(auto& immutable:world.Particles) {
-            auto batch=std::make_shared<RenderParticleData>(*immutable);
-            if(!batch->MaterialResolved)ResolveParticleMaterial(*batch);
-            const auto& material=batch->Material;
-            batch->Config.BlendMode=material.BlendMode;batch->Config.LightingEnabled=material.LightingEnabled;
-            batch->Config.WrapLighting=material.WrapLighting;batch->Config.ScatteringFactor=material.ScatteringFactor;
-            batch->Config.NormalMapStrength=material.NormalMapStrength;
-            batch->Config.Collision.WorldRaycast=nullptr;
-            if(!RHI::RHIDevice::Get().IsNativeReady()) {
-                auto load=[](const std::string& path,bool srgb) {
-                    TextureSpecification specification;specification.FlipVertically=false;specification.sRGB=srgb;
-                    ImageDecodeOptions options;options.SRGB=srgb;
-                    return ImageTextureCache::GetGL(LoadImageSource(path,options),specification);
-                };
-                if(!material.UseTexture)batch->Texture.reset();
-                else if(!material.TexturePath.empty())batch->Texture=load(material.TexturePath,true);
-                if(!material.UseNormalMap)batch->Normal.reset();
-                else if(!material.NormalMapPath.empty())batch->Normal=load(material.NormalMapPath,false);
-                batch->GLTexturesResolved=true;
+        for (auto& batch : world.VFX.Batches) {
+            if (!batch.MaterialResolved) {
+                ParticleEmitterConfig cfg = ParticleEmitterConfig::CreateNeutral();
+                cfg.BlendMode = static_cast<ParticleBlendMode>(static_cast<uint8_t>(batch.BlendMode));
+                cfg.ShadingModel = static_cast<ParticleShadingModel>(static_cast<uint8_t>(batch.ShadingModel));
+                cfg.LightingEnabled = batch.LightingEnabled;
+                cfg.WrapLighting = batch.WrapLighting;
+                cfg.ScatteringFactor = batch.ScatteringFactor;
+                cfg.NormalMapStrength = batch.NormalMapStrength;
+                cfg.NearFadeStart = batch.NearFadeStart;
+                cfg.NearFadeEnd = batch.NearFadeEnd;
+                cfg.FarFadeStart = batch.FarFadeStart;
+                cfg.FarFadeEnd = batch.FarFadeEnd;
+                cfg.SoftnessDistance = batch.SoftnessDistance;
+                cfg.Orientation = static_cast<ParticleOrientation>(static_cast<uint8_t>(batch.Orientation));
+                cfg.SimulationSpace = static_cast<ParticleSimulationSpace>(static_cast<uint8_t>(batch.SimulationSpace));
+                cfg.TextureCols = batch.TextureCols;
+                cfg.TextureRows = batch.TextureRows;
+                cfg.VelocityStretch = batch.VelocityStretch;
+                cfg.CustomAxis = batch.CustomAxis;
+                EmitterResources res;
+                res.MaterialPath = batch.MaterialPath;
+                res.TexturePath = batch.TexturePath;
+                res.NormalMapPath = batch.NormalMapPath;
+                res.UseTexture = batch.UseTexture;
+                res.UseNormalMap = batch.UseNormalMap;
+                VFXEmitterHeader hdr{};
+                ResolveBatchMaterialAndHeader(batch, hdr, cfg, res);
+                if (batch.HeaderIndex < world.VFX.EmitterHeaders.size()) {
+                    world.VFX.EmitterHeaders[batch.HeaderIndex] = hdr;
+                }
             }
-            immutable=std::move(batch);
+            if (!RHI::RHIDevice::Get().IsNativeReady() && !batch.GLTexturesResolved) {
+                auto load = [](const std::string& path, bool srgb) {
+                    TextureSpecification specification;
+                    specification.FlipVertically = false;
+                    specification.sRGB = srgb;
+                    ImageDecodeOptions options;
+                    options.SRGB = srgb;
+                    return ImageTextureCache::GetGL(LoadImageSource(path, options), specification);
+                };
+                if (!batch.Material.UseTexture) batch.GLTexture.reset();
+                else if (!batch.Material.TexturePath.empty()) batch.GLTexture = load(batch.Material.TexturePath, true);
+                if (!batch.Material.UseNormalMap) batch.GLNormal.reset();
+                else if (!batch.Material.NormalMapPath.empty()) batch.GLNormal = load(batch.Material.NormalMapPath, false);
+                batch.GLTexturesResolved = true;
+            }
         }
         return true;
     }
@@ -1343,32 +1383,112 @@ namespace Axle {
             world.Skins.push_back(std::move(skin));
         }
         const auto& vfxSystem = scene.GetVFXSystem();
-        auto appendStack = [&](const VFXRuntimeEmitterStack& stack,
+        uint32_t nextStableOrder = 0;
+        auto appendStack = [&](uint32_t entityId,
+                               const VFXRuntimeEmitterStack& stack,
                                const glm::vec3& pos,
                                const glm::quat& rot,
                                const glm::vec3& scale) {
-            if (!stack.Visible || !stack.Enabled || !stack.System || !stack.System->GetActiveParticleCount()) return;
-            auto batch = std::make_shared<RenderParticleData>();
-            batch->Pool = stack.System->GetPool();
-            batch->Config = stack.Config;
-            batch->Config.Collision.WorldRaycast = nullptr;
-            batch->Resources = stack.Resources;
-            if (batch->Resources.MaterialPath.empty()) batch->Resources.MaterialPath = stack.Config.MaterialPath;
-            batch->Texture = stack.Texture;
-            batch->Normal = stack.NormalMap;
+            if (!stack.Visible || !stack.Enabled || !stack.System) return;
+            const auto& pool = stack.System->GetPool();
+            const uint32_t activeCount = pool.GetActiveCount();
+            if (activeCount == 0) return;
+
+            EmitterResources resources = stack.Resources;
+            if (resources.MaterialPath.empty()) resources.MaterialPath = stack.Config.MaterialPath;
+
+            const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
+            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles);
+            if (packedCount == 0) return;
+
+            RenderVFXEmitterBatch batch{};
+            batch.EntityID = entityId;
+            batch.EmitterStableOrder = nextStableOrder++;
+            batch.ParticleOffset = particleOffset;
+            batch.ParticleCount = packedCount;
+            batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
+            batch.GeometryMode = VFXGeometryMode::Billboard;
+            batch.Orientation = ToVFXOrientationMode(stack.Config.Orientation);
+            batch.SimulationSpace = ToVFXSimulationSpaceMode(stack.Config.SimulationSpace);
+            batch.SortLayer = stack.Config.SortLayer;
+            batch.SortOrder = stack.Config.SortOrder;
+            batch.IncludeInReflectionCaptures = stack.Config.IncludeInReflectionCaptures;
+            batch.HasLocalWorldRaycast = false;
+            batch.SubFrameBlending = stack.Config.SubFrameBlending;
+            batch.NearFadeEnabled = stack.Config.NearFadeEnabled;
+            batch.NearFadeStart = stack.Config.NearFadeStart;
+            batch.NearFadeEnd = stack.Config.NearFadeEnd;
+            batch.FarFadeEnabled = stack.Config.FarFadeEnabled;
+            batch.FarFadeStart = stack.Config.FarFadeStart;
+            batch.FarFadeEnd = stack.Config.FarFadeEnd;
+            batch.SoftnessDistance = stack.Config.SoftnessDistance;
+            batch.VelocityStretch = stack.Config.VelocityStretch;
+            batch.TextureCols = stack.Config.TextureCols;
+            batch.TextureRows = stack.Config.TextureRows;
+            batch.CustomAxis = stack.Config.CustomAxis;
+            batch.EmitterName = stack.Name;
+            batch.MaterialPath = resources.MaterialPath;
+            batch.TexturePath = resources.TexturePath;
+            batch.NormalMapPath = resources.NormalMapPath;
+            batch.UseTexture = resources.UseTexture;
+            batch.UseNormalMap = resources.UseNormalMap;
+            batch.GLTexture = stack.Texture;
+            batch.GLNormal = stack.NormalMap;
+
             const auto transform = stack.GetWorldTransform(pos, rot, scale);
-            batch->Position = transform.Translation;
-            batch->Rotation = transform.Rotation;
-            batch->Scale = transform.Scale;
-            world.Particles.push_back(std::move(batch));
+            batch.Position = transform.Translation;
+            batch.Rotation = transform.Rotation;
+            batch.Scale = transform.Scale;
+
+            VFXEmitterHeader header{};
+            ResolveBatchMaterialAndHeader(batch, header, stack.Config, resources);
+            world.VFX.EmitterHeaders.push_back(header);
+            world.VFX.Batches.push_back(std::move(batch));
         };
-        auto appendSystem = [&](const std::shared_ptr<ParticleSystem>& system) {
-            if (!system || !system->GetActiveParticleCount()) return;
-            auto batch = std::make_shared<RenderParticleData>();
-            batch->Pool = system->GetPool();
-            batch->Config = system->GetConfig();
-            batch->Config.Collision.WorldRaycast = nullptr;
-            world.Particles.push_back(std::move(batch));
+        auto appendSystem = [&](uint32_t entityId, const std::shared_ptr<ParticleSystem>& system) {
+            if (!system) return;
+            const auto& pool = system->GetPool();
+            const uint32_t activeCount = pool.GetActiveCount();
+            if (activeCount == 0) return;
+
+            const auto& cfg = system->GetConfig();
+            const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
+            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, cfg, world.VFX.Particles);
+            if (packedCount == 0) return;
+
+            RenderVFXEmitterBatch batch{};
+            batch.EntityID = entityId;
+            batch.EmitterStableOrder = nextStableOrder++;
+            batch.ParticleOffset = particleOffset;
+            batch.ParticleCount = packedCount;
+            batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
+            batch.GeometryMode = VFXGeometryMode::Billboard;
+            batch.Orientation = ToVFXOrientationMode(cfg.Orientation);
+            batch.SimulationSpace = ToVFXSimulationSpaceMode(cfg.SimulationSpace);
+            batch.SortLayer = cfg.SortLayer;
+            batch.SortOrder = cfg.SortOrder;
+            batch.IncludeInReflectionCaptures = cfg.IncludeInReflectionCaptures;
+            batch.HasLocalWorldRaycast = false;
+            batch.SubFrameBlending = cfg.SubFrameBlending;
+            batch.NearFadeEnabled = cfg.NearFadeEnabled;
+            batch.NearFadeStart = cfg.NearFadeStart;
+            batch.NearFadeEnd = cfg.NearFadeEnd;
+            batch.FarFadeEnabled = cfg.FarFadeEnabled;
+            batch.FarFadeStart = cfg.FarFadeStart;
+            batch.FarFadeEnd = cfg.FarFadeEnd;
+            batch.SoftnessDistance = cfg.SoftnessDistance;
+            batch.VelocityStretch = cfg.VelocityStretch;
+            batch.TextureCols = cfg.TextureCols;
+            batch.TextureRows = cfg.TextureRows;
+            batch.CustomAxis = cfg.CustomAxis;
+            batch.EmitterName = cfg.Name;
+
+            EmitterResources res;
+            res.MaterialPath = cfg.MaterialPath;
+            VFXEmitterHeader header{};
+            ResolveBatchMaterialAndHeader(batch, header, cfg, res);
+            world.VFX.EmitterHeaders.push_back(header);
+            world.VFX.Batches.push_back(std::move(batch));
         };
         for (auto entity : registry.view<TransformComponent, VFXComponent>()) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
@@ -1384,7 +1504,7 @@ namespace Axle {
             const glm::quat ownerRot = glm::quat_cast(axes);
             const glm::vec3 ownerPos = glm::vec3(owner[3]);
             for (const auto& stack : inst->Emitters) {
-                appendStack(stack, ownerPos, ownerRot, scale);
+                appendStack(static_cast<uint32_t>(entity), stack, ownerPos, ownerRot, scale);
             }
         }
         for (auto entity : registry.view<CharacterVFXComponent>()) {
@@ -1396,15 +1516,9 @@ namespace Axle {
                 const auto* inst = vfxSystem.GetInstance(h);
                 if (!inst) continue;
                 for (const auto& stack : inst->Emitters) {
-                    if (stack.Enabled) appendSystem(stack.System);
+                    if (stack.Enabled) appendSystem(static_cast<uint32_t>(entity), stack.System);
                 }
             }
-        }
-
-        // CPU asset values are frozen after all registry walks; no texture/GPU
-        // creation occurs here. GPU publication remains in the shared resolver.
-        for(auto& immutable:world.Particles) {
-            auto batch=std::make_shared<RenderParticleData>(*immutable);ResolveParticleMaterial(*batch);immutable=std::move(batch);
         }
 
         world.SceneRevision = scene.GetEffectiveTransformRevision();
@@ -1456,18 +1570,10 @@ namespace Axle {
                 return true;
             }
         }
-        for (const auto& particle : world.Particles) {
-            if (!particle) continue;
-            if (!particle->MaterialResolved) return true;
-            if (forOpenGL && !particle->GLTexturesResolved) return true;
-            if (particle->Config.BlendMode != particle->Material.BlendMode ||
-                particle->Config.LightingEnabled != particle->Material.LightingEnabled ||
-                particle->Config.WrapLighting != particle->Material.WrapLighting ||
-                particle->Config.ScatteringFactor != particle->Material.ScatteringFactor ||
-                particle->Config.NormalMapStrength != particle->Material.NormalMapStrength ||
-                particle->Config.Collision.WorldRaycast != nullptr) {
-                return true;
-            }
+        for (const auto& batch : world.VFX.Batches) {
+            if (batch.ParticleCount == 0) continue;
+            if (!batch.MaterialResolved) return true;
+            if (forOpenGL && !batch.GLTexturesResolved) return true;
         }
         return false;
     }

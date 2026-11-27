@@ -21,7 +21,6 @@
 
 namespace Axle {
     class PhysicsScene;
-    class RHIParticleRenderer;
     class RHIPhysicsDebugRenderer;
     struct RenderViewOverrides;
 }
@@ -32,11 +31,7 @@ namespace Axle::Passes {
 
     struct ParticlesAndResolveBinding {
         bool Enabled = false;
-        bool AllowCaptureParticlesAndOverlays = true;
         bool UseMSAA = false;
-        bool CopyParticleDepth = false;
-        bool UseFog = false;
-        bool UseReactive = false;
         bool UseToneMap = false;
         bool UseFXAA = false;
         bool DeferPhysicsDebugOverlay = false;
@@ -49,21 +44,15 @@ namespace Axle::Passes {
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
         RenderGraph::Resource SceneColor{};
         RenderGraph::Resource SceneDepth{};
-        RenderGraph::Resource ParticleDepth{};
-        RenderGraph::Resource FogIntegrated{};
-        RenderGraph::Resource FogResolved{};
         RenderGraph::Resource ResolveDest{};
         nri::Descriptor* SceneTargetRTV = nullptr;
         nri::Descriptor* SceneDepthDSV = nullptr;
         nri::Texture* ColorTarget = nullptr;
-        nri::Texture* SceneDepthTexture = nullptr;
-        RHI::RHITexture* ParticleSceneDepth = nullptr;
         RHI::RHITexture* MSAAColorTarget = nullptr;
         RHI::RHITexture* IntermediateHDRTarget = nullptr;
         RHI::RHITexture* IntermediateFXAATarget = nullptr;
         PhysicsScene* Physics = nullptr;
         const RenderViewOverrides* ViewOverrides = nullptr;
-        RHIParticleRenderer* ParticleRenderer = nullptr;
         RHIPhysicsDebugRenderer* PhysicsDebugRenderer = nullptr;
         SceneFrameState* FrameState = nullptr;
         uint32_t* DrawCallCount = nullptr;

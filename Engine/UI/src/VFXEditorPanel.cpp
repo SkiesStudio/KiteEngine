@@ -2,7 +2,7 @@
 #include <Axle/VFXEditorPanel.hpp>
 #include <Axle/CurveEditorWidget.hpp>
 #include <Axle/Components.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
+#include <Axle/VFXMaterialBinding.hpp>
 #include <Axle/RenderService.hpp>
 #include <Axle/RenderCommand.hpp>
 #include <Axle/Window.hpp>
@@ -1663,7 +1663,7 @@ namespace Axle {
                 if (DrawResourcePicker("Material", stack->Resources.MaterialPath, false))
                     m_Config.MaterialPath = stack->Resources.MaterialPath;
                 const auto settings =
-                    ParticleMaterialAdapter::Resolve(m_Config, stack->GetDefinition().Resources);
+                    VFXMaterialBinding::Resolve(m_Config, stack->GetDefinition().Resources);
                 for (const auto &diagnostic : settings.Diagnostics)
                     ImGui::TextWrapped("%s", diagnostic.Message.c_str());
             }

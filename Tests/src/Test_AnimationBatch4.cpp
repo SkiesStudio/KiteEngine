@@ -14,7 +14,7 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/RenderCapabilities.hpp>
 #include <Axle/RenderContracts.hpp>
-#include <Axle/RenderParticleData.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <Axle/RenderWorld.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -1540,10 +1540,10 @@ namespace {
         const auto worldHalf = ExtractRenderWorld(*scene, optHalf);
         const auto world1 = ExtractRenderWorld(*scene, opt1);
         ANIMATION_CHECK(script->MarkerFireCount == 1, "Multiple ExtractRenderWorld views never double-drain events");
-        ANIMATION_CHECK(!world0.Particles.empty() && !worldHalf.Particles.empty() && !world1.Particles.empty(),
+        ANIMATION_CHECK(!world0.VFX.IsEmpty() && !worldHalf.VFX.IsEmpty() && !world1.VFX.IsEmpty(),
                         "Presentation interpolation extracts socket VFX across all alpha weights");
-        ANIMATION_CHECK(world0.Particles[0]->Position.x < worldHalf.Particles[0]->Position.x &&
-                            worldHalf.Particles[0]->Position.x < world1.Particles[0]->Position.x,
+        ANIMATION_CHECK(world0.VFX.Batches[0].Position.x < worldHalf.VFX.Batches[0].Position.x &&
+                            worldHalf.VFX.Batches[0].Position.x < world1.VFX.Batches[0].Position.x,
                         "Socket VFX extraction interpolates cleanly between PrevTickPose and CurrTickPose");
 
         // Entity/slot teardown and runtime stop invalidate ScriptVFXHandle safely with zero UAF or leaked listeners

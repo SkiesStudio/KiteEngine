@@ -93,7 +93,10 @@
 #include <Axle/RHI/RHILight.hpp>
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
+#include <Axle/VFXRenderTypes.hpp>
+#include <Axle/VFXMaterialBinding.hpp>
+#include <Axle/VFXRenderPlanner.hpp>
+#include <Axle/GLVFXCompatibilityAdapter.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/AssetSerializer.hpp>

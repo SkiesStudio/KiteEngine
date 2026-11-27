@@ -2,7 +2,8 @@
 #include "Test_VFXAcceptance.hpp"
 #include "Test_AssetInspectorLifetimeGPU.hpp"
 #include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
+#include <Axle/VFXRenderTypes.hpp>
+#include <Axle/RHI/RHIShader.hpp>
 #include <Axle/ParticleEffectDefinition.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/VFXAssetCodec.hpp>
@@ -51,7 +52,11 @@ namespace Axle {
         private:
             static nri::Result NRI_CALL CreateBuffer(nri::Device& device, const nri::BufferDesc& desc, nri::Buffer*& buffer) {
                 auto& self = *s_Active;
-                self.m_Vertex = (desc.usage & nri::BufferUsageBits::VERTEX) != 0;
+                const bool isVertex = (desc.usage & nri::BufferUsageBits::VERTEX) != 0;
+                const bool isVFXParticleBuffer =
+                    (desc.usage & nri::BufferUsageBits::SHADER_RESOURCE) != 0 &&
+                    desc.structureStride == sizeof(VFXRenderParticle);
+                self.m_Vertex = isVertex || isVFXParticleBuffer;
                 return self.m_Create(device, desc, buffer);
             }
             static nri::Result NRI_CALL AllocateMemory(nri::Device& device, const nri::AllocateMemoryDesc& desc, nri::Memory*& memory) {
@@ -566,7 +571,16 @@ namespace Axle {
                        sum(multiplied, 0, 64, 0) > sum(multiplied, 0, 64, 1) + 1000,
                    "Multiply blending modulates the destination"))
             return false;
+        left.Config.BlendMode = ParticleBlendMode::PremultipliedAlpha;
+        auto premul = render();
+        if (!check(sum(premul, 0, 64, 0) > 1000, "PremultipliedAlpha particle renders cleanly"))
+            return false;
         left.Config.BlendMode = ParticleBlendMode::AlphaBlend;
+        left.Config.SortLayer = -1;
+        auto preTransparent = render();
+        if (!check(sum(preTransparent, 0, 64, 0) > 1000, "PreTransparent SortLayer < 0 renders cleanly"))
+            return false;
+        left.Config.SortLayer = 0;
         settings.ClearColor = {0, 0, 0, 1};
         left.Config.NearFadeEnabled = true;
         left.Config.NearFadeStart = 10;

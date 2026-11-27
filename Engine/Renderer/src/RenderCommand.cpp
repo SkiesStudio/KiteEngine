@@ -165,6 +165,11 @@ namespace Axle {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
 
+    void RenderCommand::SetBlendPremultiplied() {
+        if (!glad_glBlendFunc) return;
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }
+
     void RenderCommand::SetBlendMultiply() {
         if (!glad_glBlendFunc) return;
         glBlendFunc(GL_DST_COLOR, GL_ZERO);

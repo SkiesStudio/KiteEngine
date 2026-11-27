@@ -10,8 +10,6 @@
 #include <Axle/MaterialTextureCache.hpp>
 #include <Axle/ReflectionService.hpp>
 #include <Axle/RenderContracts.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
-#include <Axle/RenderParticleData.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIVertexLayout.hpp>
 #include <algorithm>
@@ -860,23 +858,6 @@ namespace Axle::Passes {
                 !env.GetReflectionProbeBuffer().UpdateData(&probeBufferData, sizeof(probeBufferData))) {
                 return RenderPassResult::Failed("reflection probe uniform update failed");
             }
-        }
-
-        if (b.ParticleRenderer) {
-            ParticleLightEnvironment environment;
-            environment.SunDirection = glm::vec3(lightData.SunLight.DirectionAndIlluminance);
-            environment.SunColor = glm::vec3(lightData.SunLight.ColorAndAmbient) *
-                                   lightData.SunLight.DirectionAndIlluminance.w * 0.000035f;
-            environment.AmbientColor =
-                glm::vec3(lightData.SunLight.AmbientColor) * lightData.SunLight.ColorAndAmbient.w;
-            for (uint32_t i = 0; i < lightData.LightCounts.x && environment.PointLights.size() < 4; ++i) {
-                const auto& point = lightData.PointLights[i];
-                if (point.Params.z > 0.5f) continue;
-                environment.PointLights.push_back({glm::vec3(point.PositionAndRadius),
-                                                   glm::vec3(point.ColorAndIntensity),
-                                                   point.PositionAndRadius.w, point.ColorAndIntensity.w});
-            }
-            b.ParticleRenderer->SetLightEnvironment(environment);
         }
 
         const auto& sun = lightData.SunLight;

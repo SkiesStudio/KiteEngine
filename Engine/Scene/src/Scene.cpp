@@ -318,16 +318,6 @@ namespace Axle {
         SceneRenderBridge::RenderSkeletalMeshes(*this, skinningPipeline, camera, lightSpaceMatrix, lightDir, shadowPass);
     }
 
-    void Scene::RenderParticles(ParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
-                                const std::shared_ptr<class Framebuffer>& targetFBO) {
-        SceneRenderBridge::RenderParticles(*this, particleRenderer, camera, targetFBO);
-    }
-
-    void Scene::RenderParticles(RHIParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
-                                RHI::RHICommandBuffer& cmd, MaterialTextureCache* textures) {
-        SceneRenderBridge::RenderParticles(*this, particleRenderer, camera, cmd, textures);
-    }
-
     void Scene::OnRuntimeStart(PhysicsScene* physicsScene) {
         if (!CanMutate()) return;
         std::vector<std::string> extensionErrors;

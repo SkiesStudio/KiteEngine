@@ -1205,10 +1205,11 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         assert(renderer.GetParticleRenderer() != nullptr);
         assert(renderer.GetParticleRenderer()->IsInitialized());
 
-        scene->RenderParticles(*renderer.GetParticleRenderer(), camera);
-
-        assert(renderer.GetParticleRenderer()->GetDrawCallCount() == 1);
-        assert(renderer.GetParticleRenderer()->GetRenderedParticleCount() == 80);
+        const auto world = Axle::ExtractRenderWorld(*scene);
+        const auto diag = Axle::GLVFXCompatibilityAdapter::RenderSnapshot(
+            *renderer.GetParticleRenderer(), world.VFX, camera, {});
+        assert(diag.DrawCalls == 1);
+        assert(diag.RenderedParticles == 80);
 
         std::cout << "  -> Rendered 80 particles through SceneRenderer particle pass in single draw call." << std::endl;
         std::cout << "  -> PASS: SceneRenderer Multi-Pass Particle VFX pipeline verified." << std::endl;

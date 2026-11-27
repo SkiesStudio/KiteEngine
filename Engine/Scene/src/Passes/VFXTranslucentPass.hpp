@@ -1,0 +1,231 @@
+#pragma once
+
+#include "PassShaderUtils.hpp"
+#include <Axle/PerspectiveCamera.hpp>
+#include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
+#include <Axle/SceneRenderSettings.hpp>
+#include <Axle/VFXRenderPlanner.hpp>
+#include <Axle/VFXRenderTypes.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHISampler.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHITexture.hpp>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Axle {
+    class MaterialTextureCache;
+    class ViewContext;
+}
+
+namespace Axle::Passes {
+    struct SceneFrameState;
+
+    struct VFXShaderReflectionAudit {
+        bool Valid = false;
+        uint32_t RootConstantCount = 0;
+        uint32_t RootDescriptorCount = 0;
+        uint32_t DescriptorSetCount = 0;
+        uint32_t TotalRootSignatureDwords = 0;
+        bool HasSpace7Particles = false;
+        bool HasSpace7DrawIndices = false;
+        bool HasSpace7RibbonNodes = false;
+        bool HasSpace7EmitterHeaders = false;
+        std::string Error;
+    };
+
+    struct VFXPreparedDrawItem {
+        uint32_t BatchIndex = 0;
+        uint32_t ParticleCount = 0;
+        uint32_t DrawCBOffsetBytes = 0;
+        VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
+        int32_t SortLayer = 0;
+        bool PreTransparent = false;
+        nri::DescriptorSet* MaterialSet = nullptr;
+        nri::Descriptor* TextureSRV = nullptr;
+        nri::Descriptor* NormalSRV = nullptr;
+    };
+
+    struct VFXStageBinding {
+        bool Enabled = false;
+        bool PreTransparent = false;
+        bool CopyDepth = false;
+        bool UseSoftDepth = false;
+        bool UseFog = false;
+        uint8_t SampleCount = 1;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        ViewPixelRect ViewportPixelRect{};
+        nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
+        nri::Format DepthFormat = nri::Format::D32_SFLOAT;
+        RenderGraph::Resource SceneColor{};
+        RenderGraph::Resource SceneDepth{};
+        RenderGraph::Resource SoftDepth{};
+        RenderGraph::Resource FogIntegrated{};
+        RenderGraph::Resource FogResolved{};
+        nri::Descriptor* SceneTargetRTV = nullptr;
+        nri::Descriptor* SceneDepthDSV = nullptr;
+        nri::Texture* SceneDepthTexture = nullptr;
+        RHI::RHITexture* SoftDepthTexture = nullptr;
+        SceneFrameState* FrameState = nullptr;
+        uint32_t* DrawCallCount = nullptr;
+    };
+
+    class VFXTranslucentPass {
+    public:
+        class StagePass final : public IRenderPass {
+        public:
+            StagePass(VFXTranslucentPass& owner, bool preTransparent)
+                : m_Owner(&owner), m_PreTransparent(preTransparent) {}
+
+            const char* GetName() const override {
+                return m_PreTransparent ? "VFXTranslucentPre" : "VFXTranslucent";
+            }
+            void SetFrameInputs(const VFXStageBinding& binding) { m_Binding = binding; }
+            void ClearFrameInputs() { m_Binding.reset(); }
+
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            VFXTranslucentPass* m_Owner = nullptr;
+            bool m_PreTransparent = false;
+            std::optional<VFXStageBinding> m_Binding;
+            PassRecorder m_Recorder;
+        };
+
+        VFXTranslucentPass() = default;
+        ~VFXTranslucentPass() { Shutdown(); }
+
+        VFXTranslucentPass(const VFXTranslucentPass&) = delete;
+        VFXTranslucentPass& operator=(const VFXTranslucentPass&) = delete;
+
+        bool Init(RHI::RHIDevice& device);
+        void Shutdown();
+
+        bool IsInitialized() const { return m_Initialized; }
+
+        bool BeginFrame();
+        void ResetViewPreparation() {
+            m_PreparedThisView = false;
+            m_PreparedDraws.clear();
+        }
+        void StampCompletion(RHI::RHICompletionToken token);
+
+        StagePass& PreTransparentStage() { return m_PreTransparentStage; }
+        StagePass& PostTransparentStage() { return m_PostTransparentStage; }
+
+        const VFXShaderReflectionAudit& GetReflectionAudit() const { return m_ReflectionAudit; }
+        const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_PipelineLayout; }
+
+        // Prepare shared space7 buffers, DrawCBVs, and descriptor sets once per view
+        bool PrepareViewData(RenderGraph& graph,
+                             SceneFrameState& fs,
+                             const char* targetPassName,
+                             bool preTransparentStage,
+                             bool useSoftDepth,
+                             bool useFog,
+                             RHI::RHITexture* softDepthTex,
+                             uint32_t width,
+                             uint32_t height,
+                             ViewContext& viewCtx,
+                             std::string& outError);
+
+        bool DeclareReactiveReads(RenderGraph& graph,
+                                  const char* passName,
+                                  const SceneFrameState& fs) const;
+
+        bool RecordReactiveDraws(RHI::RHICommandBuffer& commands,
+                                 PassRecorder& recorder,
+                                 SceneFrameState& fs,
+                                 nri::Format depthFormat,
+                                 uint8_t sampleCount,
+                                 uint32_t& drawCallCount);
+
+        nri::Pipeline* GetOrCreatePipeline(VFXBlendMode blendMode,
+                                           nri::Format colorFormat,
+                                           nri::Format depthFormat,
+                                           uint8_t sampleCount,
+                                           bool reactivePass = false);
+
+        uint32_t GetLastDrawCallCount() const { return m_LastDrawCallCount; }
+        uint32_t GetLastRenderedParticleCount() const { return m_LastRenderedParticleCount; }
+
+    private:
+        struct FrameSlot {
+            RHI::RHIBuffer ParticlesBuffer;
+            RHI::RHIBuffer IndicesBuffer;
+            RHI::RHIBuffer HeadersBuffer;
+            RHI::RHIBuffer DrawCBVBuffer;
+            RHI::RHIDescriptorPool DescriptorPool;
+            nri::DescriptorSet* Space2Set = nullptr;
+            nri::DescriptorSet* Space5Set = nullptr;
+            nri::DescriptorSet* Space7Set = nullptr;
+            std::vector<nri::DescriptorSet*> Space1Sets;
+            uint32_t ParticleCapacity = 0;
+            uint32_t IndexCapacity = 0;
+            uint32_t HeaderCapacity = 0;
+            uint32_t DrawSliceCapacity = 0;
+            RHI::RHICompletionToken LastUsedToken{};
+            bool NeedsCompletionStamp = false;
+        };
+
+        bool CompileShaders(RHI::RHIDevice& device);
+        bool CreatePipelineLayout();
+        bool CreateSharedResources(RHI::RHIDevice& device);
+        bool InitSlot(size_t idx);
+        bool IsSlotBusy(RHI::RHIDevice& device, const FrameSlot& slot) const;
+        bool EnsureSlotParticleCapacity(FrameSlot& slot, uint32_t requiredCount, bool& outAllocFailed);
+        bool EnsureSlotIndexCapacity(FrameSlot& slot, uint32_t requiredCount);
+        bool EnsureSlotHeaderCapacity(FrameSlot& slot, uint32_t requiredCount);
+        bool EnsureSlotDrawCBCapacity(FrameSlot& slot, uint32_t requiredSlices);
+        bool RefreshSpace7Set(FrameSlot& slot);
+
+        RHI::RHIDevice* m_Device = nullptr;
+        bool m_Initialized = false;
+
+        RHI::RHIShaderBytecode m_VertexShader;
+        RHI::RHIShaderBytecode m_PixelShader;
+        RHI::RHIShaderBytecode m_ReactivePixelShader;
+        VFXShaderReflectionAudit m_ReflectionAudit{};
+        RHI::RHIPipelineLayout m_PipelineLayout;
+
+        RHI::RHIBuffer m_QuadIndexBuffer;
+        RHI::RHIBuffer m_DummyRibbonBuffer;
+        RHI::RHIBuffer m_DummyCustomDataBuffer;
+        RHI::RHIBuffer m_DisabledFogCBV;
+        RHI::RHIBuffer m_DisabledDDGICBV;
+        RHI::RHIBuffer m_DisabledProbeCBV;
+
+        std::vector<FrameSlot> m_Slots;
+        size_t m_ActiveSlot = 0;
+        bool m_PreparedThisView = false;
+
+        std::vector<VFXRenderParticle> m_ScratchParticles;
+        std::vector<uint32_t> m_ScratchSortedIndices;
+        std::vector<uint32_t> m_ScratchBatchOrder;
+        std::vector<Axle::VFXSortKey> m_ScratchSortKeys;
+        std::vector<VFXEmitterHeader> m_ScratchHeaders;
+        std::vector<uint8_t> m_ScratchDrawCBBytes;
+
+        std::vector<VFXPreparedDrawItem> m_PreparedDraws;
+
+        StagePass m_PreTransparentStage{*this, true};
+        StagePass m_PostTransparentStage{*this, false};
+
+        uint32_t m_LastDrawCallCount = 0;
+        uint32_t m_LastRenderedParticleCount = 0;
+    };
+
+} // namespace Axle::Passes

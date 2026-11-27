@@ -126,7 +126,8 @@ namespace {
             return PassCategory::PostProcess;
         }
         if (name == "OpaqueAndSky" || name == "MotionVectors" || name == "RefractionCopy" ||
-            name == "Transparent" || name == "ParticleDepthCopy" || name == "ParticlesAndPhysics" ||
+            name == "Transparent" || name == "ParticleDepthCopy" || name == "VFXDepthCopy" ||
+            name == "VFXTranslucentPre" || name == "VFXTranslucent" || name == "ParticlesAndPhysics" ||
             name == "Resolve" || name == "ReactiveMask" || name == "PhysicsDebugOverlay") {
             return PassCategory::GeometryAndOpaque;
         }

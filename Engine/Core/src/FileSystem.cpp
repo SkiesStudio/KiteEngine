@@ -141,6 +141,7 @@ namespace Axle {
             "Engine/Resources",
             "../../Engine/Resources",
             "../../../Engine/Resources",
+            "../../../../Engine/Resources",
             "../Engine/Resources",
             "Resources",
             "../../Resources"

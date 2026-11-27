@@ -17,10 +17,10 @@
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
+#include "Passes/VFXTranslucentPass.hpp"
 #include <Axle/Log.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/RenderContracts.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
 #include <Axle/SceneLighting.hpp>
 #include <algorithm>
@@ -203,10 +203,9 @@ namespace Axle {
                 if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) return false;
                 return std::any_of(skin.SubmeshMaterials.begin(), skin.SubmeshMaterials.end(), materialRequiresRefraction);
             }));
-        const bool copyParticleDepth = allowCaptureParticlesAndOverlays && settings.EnableParticles && m_ParticleRenderer &&
-            std::any_of(world.Particles.begin(), world.Particles.end(), [](const auto& particle) {
-                return particle && particle->Config.SoftnessDistance > 0.0f;
-            }) && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture;
+        const bool hasSoftVFX = allowCaptureParticlesAndOverlays && settings.EnableParticles &&
+            m_VFXTranslucentPass && !world.VFX.IsEmpty() && world.VFX.AnySoftParticles();
+        const bool copyVFXDepth = hasSoftVFX && activeSampleCount == 1 && sceneDepthDSV && sceneDepthTexture;
 
         const bool useGTAO = (settings.EnableGTAO || settings.EnableContactShadows) && activeSampleCount == 1 && sceneDepthTexture && sceneDepthDSV &&
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() &&
@@ -344,8 +343,8 @@ namespace Axle {
             history0 && history0->IsValid() && history1 && history1->IsValid() &&
             historyDepth && historyDepth->IsValid() && historyDepth->GetSRV();
 
-        const bool anyPostOpaqueDepthConsumer = useSSS || needHiZ || usePlanarResolve || useFog || copyRefraction || useTAA;
-        const bool postOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer && (!sceneDepthHasSRV || copyRefraction);
+        const bool anyPostOpaqueDepthConsumer = useSSS || needHiZ || usePlanarResolve || useFog || copyRefraction || copyVFXDepth || useTAA;
+        const bool postOpaqueNeedsOwnDepth = anyPostOpaqueDepthConsumer && (!sceneDepthHasSRV || copyRefraction || copyVFXDepth);
         const bool needsTransientOpaqueDepth = useTransientIntermediates && (useGTAO || postOpaqueNeedsOwnDepth);
         const uint32_t preTransparentSwaps = (useSSS ? 1u : 0u) + (useSSR ? 1u : 0u) + (useFog ? 1u : 0u);
         const bool needsTransientOpaqueColor = useTransientIntermediates &&
@@ -627,6 +626,13 @@ namespace Axle {
                 addSeqPass("TransparentRefraction", std::move(refrUses));
             }
 
+            if (copyVFXDepth) {
+                ensurePostOpaqueDepthReady("VFX");
+                std::vector<TGraph::Use> vfxUses;
+                pushPostOpaqueDepthRead(vfxUses);
+                addSeqPass("VFXTranslucent", std::move(vfxUses));
+            }
+
             if (useAutoExposure && !useToneMap && !useFXAA && resOpaqueColor != kInvalidTRes) {
                 addSeqPass("AutoExposureCopy", { { resOpaqueColor, TUsage::CopyDest, TAccess::Write, TLoad::None } });
                 addSeqPass("AutoExposureHistogram", { { resOpaqueColor, TUsage::ShaderResource, TAccess::Read } });
@@ -753,7 +759,6 @@ namespace Axle {
             ? graph.Import("OpaqueColor", m_OpaqueSceneColor->GetNative()) : output;
         const auto opaqueDepth = (m_OpaqueSceneDepth && m_OpaqueSceneDepth->IsValid())
             ? graph.Import("OpaqueDepth", m_OpaqueSceneDepth->GetNative()) : sceneDepth;
-        const auto particleDepthImage = copyParticleDepth ? graph.Import("ParticleDepth", m_ParticleSceneDepth->GetNative()) : sceneDepth;
         const auto gtaoDepth = useGTAO ? opaqueDepth : sceneDepth;
         const auto gtaoStorage = useGTAO ? graph.Import("GTAOStorage", viewTargets->GetGTAO()->GetNative()) : output;
         const auto gtaoResolvedStorage = useGTAO ? graph.Import("GTAOResolvedStorage", viewTargets->GetGTAOResolved()->GetNative()) : output;
@@ -1020,6 +1025,23 @@ namespace Axle {
             opaqueDepthCopied = true;
         }
 
+        const bool hasVFXPre = allowCaptureParticlesAndOverlays && settings.EnableParticles &&
+            m_VFXTranslucentPass && world.VFX.HasPreTransparent();
+        const bool hasVFXPost = allowCaptureParticlesAndOverlays && settings.EnableParticles &&
+            m_VFXTranslucentPass && world.VFX.HasPostTransparent();
+        RHITexture* vfxPreDepthTex = nullptr;
+        Graph::Resource vfxPreDepthRes = sceneDepth;
+        bool vfxPreCopyDepth = false;
+        if (hasVFXPre && copyVFXDepth) {
+            nextDepthPass(vfxPreDepthTex, vfxPreDepthRes, vfxPreCopyDepth);
+        }
+        RHITexture* vfxPostDepthTex = nullptr;
+        Graph::Resource vfxPostDepthRes = sceneDepth;
+        bool vfxPostCopyDepth = false;
+        if (hasVFXPost && copyVFXDepth) {
+            nextDepthPass(vfxPostDepthTex, vfxPostDepthRes, vfxPostCopyDepth);
+        }
+
         // PostProcess passes start after Transparent/Particles (MSAA resolves into HDR/FXAA/Output)
         ColorSlot postCur = useMSAA
             ? (useToneMap
@@ -1064,7 +1086,7 @@ namespace Axle {
         if (usePlanarResolve) fullResCopyCount += (planarNeedsColorCopy ? 1u : 0u) + (planarNeedsDepthCopy ? 1u : 0u);
         if (useFog) fullResCopyCount += (fogNeedsColorCopy ? 1u : 0u) + (fogNeedsDepthCopy ? 1u : 0u);
         if (copyRefraction) fullResCopyCount += 1u + (refractionNeedsDepthCopy ? 1u : 0u);
-        if (copyParticleDepth) fullResCopyCount += 1u;
+        if (vfxPreCopyDepth || vfxPostCopyDepth) fullResCopyCount += 1u;
         if (useAutoExposure && aeNeedsCopy) fullResCopyCount += 1u;
         if (useBloom && bloomNeedsCopy) fullResCopyCount += 1u;
         if (useTAA) fullResCopyCount += (taaNeedsSourceCopy ? 1u : 0u) + (taaNeedsDepthCopy ? 1u : 0u) + (taaCopyColorToScene ? 1u : 0u) + 1u;
@@ -1178,9 +1200,9 @@ namespace Axle {
                 : Passes::ResolvedSkinMotionHistory{ glm::mat4(0.0f), false };
             fs.Skinning.HasActiveSkins = true;
         }
-        const bool skinFlushOk = m_SkinningPalettePool.IsValid() && m_SkinningPalettePool.FlushToGPU();
-        const bool skinBindOk = skinFlushOk && m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
         if (fs.Skinning.HasActiveSkins) {
+            const bool skinFlushOk = m_SkinningPalettePool.IsValid() && m_SkinningPalettePool.FlushToGPU();
+            const bool skinBindOk = skinFlushOk && m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
             if (!skinBindOk) {
                 viewCtx.Diagnostics().AddFallback("SKIN_PALETTE_UPLOAD_FAILED: skinning palette pool flush or descriptor update failed");
                 fs.Skinning.SkinAllocations.clear();
@@ -1193,6 +1215,8 @@ namespace Axle {
                 fs.Skinning.ForwardSkinningSet = m_ForwardOpaquePass->GetSkinningPaletteDescriptorSet();
                 fs.Skinning.PoolSlotGeneration = m_SkinningPalettePool.GetActiveSlotGeneration();
             }
+        } else if (m_SkinningPalettePool.IsValid()) {
+            m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
         }
 
         m_PassScheduler.Clear();
@@ -1201,9 +1225,12 @@ namespace Axle {
             ~SchedulerScopeGuard() { Scheduler.Clear(); }
         } schedulerScope{m_PassScheduler};
 
+        if (m_VFXTranslucentPass) {
+            m_VFXTranslucentPass->ResetViewPreparation();
+        }
         m_ForwardOpaquePass->LightingAndShadowsStage().SetFrameInputs({
             &fs, &m_MaterialTextures, &m_LightingService, &m_ReflectionService,
-            m_ParticleRenderer.get(), &reflectionFrame, &m_LastLightingFrame, &m_LastReflectionFrame,
+            &reflectionFrame, &m_LastLightingFrame, &m_LastReflectionFrame,
             EffectiveReflectionCaptureSource(world)
         });
 
@@ -1213,7 +1240,7 @@ namespace Axle {
             useGTAO, &fs.DrawList, m_DrawListBuilder.get(),
             m_OpaqueSceneNormal, m_OpaqueSceneDepth, nullptr, nullptr, nullptr,
             sceneDepthDSV, m_CurrentDepthFormat, activeSampleCount, width, height,
-            useGTAO, reverseWinding, false, false, nullptr,
+            useGTAO, reverseWinding, false, nullptr,
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
             m_ForwardOpaquePass->GetSceneConstantBuffer().GetCBV(),
@@ -1252,7 +1279,7 @@ namespace Axle {
             false, &fs.DrawList, m_DrawListBuilder.get(),
             nullptr, nullptr, velocityTex, motionPreviousDepth, nullptr,
             sceneDepthDSV, m_CurrentDepthFormat, activeSampleCount, width, height,
-            false, reverseWinding, false, false, nullptr,
+            false, reverseWinding, false, nullptr,
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
             nullptr, nullptr, &m_LastDrawCallCount, &fs
@@ -1323,17 +1350,34 @@ namespace Axle {
 
         const bool hasPhysicsDebug = m_PhysicsDebugRenderer && ((settings.ShowPhysicsDebug && physicsScene) || HasAnyDebugLines(world));
         const bool deferPhysicsDebugOverlay = hasPhysicsDebug && (useTAA || useAutoExposure || useBloom);
+
+        if (m_VFXTranslucentPass) {
+            m_VFXTranslucentPass->PreTransparentStage().SetFrameInputs({
+                hasVFXPre, true, vfxPreCopyDepth, copyVFXDepth, useFog,
+                activeSampleCount, width, height, viewportPixelRect, sceneTargetFormat, m_CurrentDepthFormat,
+                baseSceneColorRes, sceneDepth, vfxPreDepthRes, fogIntegrated, fogResolved,
+                baseSceneTargetRTV, sceneDepthDSV, sceneDepthTexture, vfxPreDepthTex,
+                &fs, &m_LastDrawCallCount
+            });
+            m_VFXTranslucentPass->PostTransparentStage().SetFrameInputs({
+                hasVFXPost, false, vfxPostCopyDepth, copyVFXDepth, useFog,
+                activeSampleCount, width, height, viewportPixelRect, sceneTargetFormat, m_CurrentDepthFormat,
+                baseSceneColorRes, sceneDepth, vfxPostDepthRes, fogIntegrated, fogResolved,
+                baseSceneTargetRTV, sceneDepthDSV, sceneDepthTexture, vfxPostDepthTex,
+                &fs, &m_LastDrawCallCount
+            });
+        }
+
         m_SkyboxAndResolvePass->ParticlesAndResolveStage().SetFrameInputs({
             allowCaptureParticlesAndOverlays || useMSAA,
-            allowCaptureParticlesAndOverlays,
-            useMSAA, copyParticleDepth, useFog, useReactive, useToneMap, useFXAA,
+            useMSAA, useToneMap, useFXAA,
             deferPhysicsDebugOverlay, hasPhysicsDebug,
             activeSampleCount, width, height, viewportPixelRect, sceneTargetFormat, m_CurrentDepthFormat,
-            baseSceneColorRes, sceneDepth, particleDepthImage, fogIntegrated, fogResolved,
+            baseSceneColorRes, sceneDepth,
             useToneMap ? hdr : (useFXAA ? fxaa : output),
-            baseSceneTargetRTV, sceneDepthDSV, colorTarget, sceneDepthTexture,
-            m_ParticleSceneDepth, m_MSAAColorTarget, m_IntermediateHDRTarget, m_IntermediateFXAATarget,
-            physicsScene, m_ActiveViewOverrides, m_ParticleRenderer.get(), m_PhysicsDebugRenderer.get(),
+            baseSceneTargetRTV, sceneDepthDSV, colorTarget,
+            m_MSAAColorTarget, m_IntermediateHDRTarget, m_IntermediateFXAATarget,
+            physicsScene, m_ActiveViewOverrides, m_PhysicsDebugRenderer.get(),
             &fs, &m_LastDrawCallCount
         });
 
@@ -1343,7 +1387,7 @@ namespace Axle {
             false, &fs.DrawList, m_DrawListBuilder.get(),
             nullptr, nullptr, nullptr, nullptr, reactiveTex,
             sceneDepthDSV, m_CurrentDepthFormat, activeSampleCount, width, height,
-            false, reverseWinding, settings.EnableParticles, false, m_ParticleRenderer.get(),
+            false, reverseWinding, settings.EnableParticles, m_VFXTranslucentPass.get(),
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
             nullptr, nullptr, &m_LastDrawCallCount, &fs
@@ -1416,7 +1460,13 @@ namespace Axle {
         m_PassScheduler.AddBorrowed(*m_SSRPass);
         m_PassScheduler.AddBorrowed(*m_PlanarReflectionPass);
         m_PassScheduler.AddBorrowed(*m_FroxelFogPass);
+        if (m_VFXTranslucentPass) {
+            m_PassScheduler.AddBorrowed(m_VFXTranslucentPass->PreTransparentStage());
+        }
         m_PassScheduler.AddBorrowed(*m_TransparentAndRefractionPass);
+        if (m_VFXTranslucentPass) {
+            m_PassScheduler.AddBorrowed(m_VFXTranslucentPass->PostTransparentStage());
+        }
         m_PassScheduler.AddBorrowed(m_SkyboxAndResolvePass->ParticlesAndResolveStage());
         m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->ReactiveMaskStage());
         m_PassScheduler.AddBorrowed(*m_PostProcessPass);
@@ -1503,6 +1553,7 @@ namespace Axle {
         }
         m_EnvironmentCoordinator->StampCompletion(frameCompletion);
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
+        if (m_VFXTranslucentPass) m_VFXTranslucentPass->StampCompletion(frameCompletion);
         m_SkyboxAndResolvePass->StampCompletion(frameCompletion);
         m_DrawListBuilder->StampCompletion(frameCompletion);
         m_SkinningPalettePool.EndFrame(frameCompletion);

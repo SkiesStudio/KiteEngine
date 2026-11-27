@@ -15,7 +15,14 @@ namespace Axle {
         Additive = 0,
         AlphaBlend,
         Multiply,
-        Cutout
+        Cutout,
+        PremultipliedAlpha
+    };
+
+    enum class ParticleShadingModel : uint8_t {
+        Unlit = 0,
+        VolumetricWrap = 1,
+        StandardPBR = 2
     };
 
     enum class ParticleSimulationSpace : uint8_t {
@@ -26,7 +33,8 @@ namespace Axle {
     enum class ParticleOrientation : uint8_t {
         CameraFacing = 0,
         AxialY,
-        VelocityAligned
+        VelocityAligned,
+        CustomAxis
     };
 
     enum class ParticleEmitterShapeType : uint8_t {

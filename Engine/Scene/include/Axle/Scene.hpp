@@ -24,10 +24,6 @@ namespace Axle {
     class Entity;
     class SceneVFXSystem;
     class SkinningPipeline;
-    class ParticleRenderer;
-    class RHIParticleRenderer;
-    class MaterialTextureCache;
-    namespace RHI { class RHICommandBuffer; }
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
@@ -103,11 +99,6 @@ namespace Axle {
                                  const glm::mat4& lightSpaceMatrix = glm::mat4(1.0f),
                                  const glm::vec3& lightDir = glm::vec3(0.45f, 1.0f, 0.65f),
                                  bool shadowPass = false);
-
-        void RenderParticles(ParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
-                             const std::shared_ptr<class Framebuffer>& targetFBO = nullptr);
-        void RenderParticles(RHIParticleRenderer& particleRenderer, const PerspectiveCamera& camera,
-                             RHI::RHICommandBuffer& cmd, MaterialTextureCache* textures = nullptr);
 
         // Simulation runtime lifecycle
         void OnRuntimeStart(PhysicsScene* physicsScene = nullptr);

@@ -4,7 +4,6 @@
 #include "SceneDrawListBuilder.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
 #include <Axle/TemporalService.hpp>
 #include <Axle/ViewContext.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
@@ -23,6 +22,7 @@
 
 namespace Axle::Passes {
     struct SceneFrameState;
+    class VFXTranslucentPass;
     enum class GeometrySurfaceMode : uint8_t {
         SurfaceNormals = 0,
         MotionVectors,
@@ -82,8 +82,8 @@ namespace Axle::Passes {
         uint32_t Height = 0;
         bool ReverseWinding = false;
         bool RenderParticles = false;
-        bool HasPreparedParticles = false;
-        RHIParticleRenderer* ParticleRenderer = nullptr;
+        VFXTranslucentPass* VFXPass = nullptr;
+        SceneFrameState* FrameState = nullptr;
         const glm::mat4& ViewProjectionZO;
         const glm::mat4& UnjitteredViewProjectionZO;
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
@@ -119,8 +119,7 @@ namespace Axle::Passes {
         bool UseGTAO = false;
         bool ReverseWinding = false;
         bool RenderParticles = false;
-        bool HasPreparedParticles = false;
-        RHIParticleRenderer* ParticleRenderer = nullptr;
+        VFXTranslucentPass* VFXPass = nullptr;
         glm::mat4 ViewProjectionZO{ 1.0f };
         glm::mat4 UnjitteredViewProjectionZO{ 1.0f };
         TemporalHistorySelection TemporalSelection{};

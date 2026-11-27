@@ -9,7 +9,7 @@
 #include <Axle/ParticlePool.hpp>
 #include <Axle/ParticleEmitter.hpp>
 #include <Axle/ParticleSystem.hpp>
-#include <Axle/ParticleMaterialAdapter.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <memory>
 #include <vector>
 
@@ -76,11 +76,11 @@ namespace Axle {
                     const ParticleEmitterConfig& config,
                     const std::shared_ptr<Texture2D>& texture = nullptr,
                     const std::shared_ptr<Texture2D>& normalMap = nullptr,
-                      float softnessDistance = 0.5f,
-                      const glm::vec3& emitterPosition = glm::vec3(0),
-                      const glm::quat& emitterRotation = glm::quat(1,0,0,0),
-                      const glm::vec3& emitterScale = glm::vec3(1),
-                      const EffectiveParticleRenderSettings* material = nullptr);
+                    float softnessDistance = 0.5f,
+                    const glm::vec3& emitterPosition = glm::vec3(0),
+                    const glm::quat& emitterRotation = glm::quat(1,0,0,0),
+                    const glm::vec3& emitterScale = glm::vec3(1),
+                    const VFXMaterialSettings* material = nullptr);
 
         void Render(const ParticlePool& pool,
                     const ParticleEmitterConfig& config,
@@ -88,6 +88,12 @@ namespace Axle {
                     float softnessDistance) {
             Render(pool, config, texture, nullptr, softnessDistance);
         }
+
+        // OpenGL compatibility path: renders packed RenderVFXEmitterBatch instances directly
+        void RenderPreparedBatch(const RenderVFXEmitterBatch& batch,
+                                 const std::vector<ParticleInstanceVertex>& instances,
+                                 const std::shared_ptr<Texture2D>& texture = nullptr,
+                                 const std::shared_ptr<Texture2D>& normalMap = nullptr);
 
         // Environment lighting
         void SetLightEnvironment(const ParticleLightEnvironment& env) { m_LightEnvironment = env; }

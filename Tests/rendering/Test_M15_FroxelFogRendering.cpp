@@ -2,8 +2,9 @@
 #include "RHIReadback.hpp"
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RenderService.hpp>
-#include <Axle/RenderParticleData.hpp>
-#include <Axle/ParticleMaterialAdapter.hpp>
+#include <Axle/VFXRenderTypes.hpp>
+#include <Axle/VFXMaterialBinding.hpp>
+#include <Axle/VFXRenderPlanner.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/LightingService.hpp>
@@ -2141,26 +2142,28 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
             }
         }
 
-        // 6d. ParticleSystem (AlphaBlend & Additive at z=-4m vs z=-40m vs occluded)
+        // 6d. ParticleSystem (AlphaBlend, PremultipliedAlpha & Additive at z=-4m vs z=-40m vs cutout vs multiply)
         {
-            auto makeParticleBatch = [](ParticleBlendMode mode, const glm::vec3& pos, const glm::vec4& color) {
-                auto batch = std::make_shared<RenderParticleData>();
-                batch->Config = ParticleEmitterConfig::CreateNeutral();
-                batch->Config.BlendMode = mode;
-                batch->Config.LightingEnabled = false;
-                batch->Config.SoftnessDistance = 0.0f;
-                batch->Config.NearFadeEnabled = false;
-                batch->Config.FarFadeEnabled = false;
-                batch->Config.StartColor = color;
-                batch->Config.ColorOverLifetime = { color, color };
-                batch->Config.StartSize = 6.0f;
-                batch->Config.EndSize = 6.0f;
-                batch->Material = ParticleMaterialAdapter::Resolve(batch->Config, batch->Resources);
-                batch->Material.BlendMode = mode;
-                batch->Material.LightingEnabled = false;
-                batch->Material.BaseColor = glm::vec4(1.0f);
-                batch->MaterialResolved = true;
+            auto appendParticleBatch = [](RenderWorld& targetWorld, ParticleBlendMode mode,
+                                          const glm::vec3& pos, const glm::vec4& color) {
+                ParticleEmitterConfig cfg = ParticleEmitterConfig::CreateNeutral();
+                cfg.BlendMode = mode;
+                cfg.LightingEnabled = false;
+                cfg.SoftnessDistance = 0.0f;
+                cfg.NearFadeEnabled = false;
+                cfg.FarFadeEnabled = false;
+                cfg.StartColor = color;
+                cfg.ColorOverLifetime = { color, color };
+                cfg.StartSize = 6.0f;
+                cfg.EndSize = 6.0f;
 
+                EmitterResources res{};
+                VFXMaterialSettings mat = VFXMaterialBinding::Resolve(cfg, res);
+                mat.BlendMode = ToVFXBlendMode(mode);
+                mat.LightingEnabled = false;
+                mat.BaseColor = glm::vec4(1.0f);
+
+                ParticlePool pool(4);
                 ParticleSpawnData spawn{};
                 spawn.Position = pos;
                 spawn.StartSize = 6.0f;
@@ -2168,15 +2171,34 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
                 spawn.StartColor = color;
                 spawn.EndColor = color;
                 spawn.Lifetime = 100.0f;
-                batch->Pool.Allocate(4);
-                batch->Pool.Spawn(spawn);
-                return batch;
+                pool.Spawn(spawn);
+
+                const auto header = VFXRenderPlanner::BuildEmitterHeader(
+                    cfg, mat, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+
+                RenderVFXEmitterBatch batch{};
+                batch.ParticleOffset = static_cast<uint32_t>(targetWorld.VFX.Particles.size());
+                batch.ParticleCount = VFXRenderPlanner::PackPoolParticles(pool, cfg, targetWorld.VFX.Particles);
+                batch.HeaderIndex = static_cast<uint32_t>(targetWorld.VFX.EmitterHeaders.size());
+                batch.BlendMode = mat.BlendMode;
+                batch.LightingEnabled = false;
+                batch.NearFadeEnabled = false;
+                batch.FarFadeEnabled = false;
+                batch.SoftnessDistance = 0.0f;
+                batch.Material = mat;
+                batch.MaterialResolved = true;
+                batch.Position = pos;
+                batch.SortLayer = cfg.SortLayer;
+                batch.SortOrder = cfg.SortOrder;
+                batch.IncludeInReflectionCaptures = cfg.IncludeInReflectionCaptures;
+                targetWorld.VFX.EmitterHeaders.push_back(header);
+                targetWorld.VFX.Batches.push_back(std::move(batch));
             };
 
             RenderWorld alphaPartWorld = baseWorld;
             alphaPartWorld.SceneRevision = 9607u;
-            alphaPartWorld.Particles.push_back(makeParticleBatch(
-                ParticleBlendMode::AlphaBlend, glm::vec3(0.0f, 1.5f, -4.0f), glm::vec4(0.0f, 6.0f, 0.0f, 0.5f)));
+            appendParticleBatch(alphaPartWorld,
+                ParticleBlendMode::AlphaBlend, glm::vec3(0.0f, 1.5f, -4.0f), glm::vec4(0.0f, 6.0f, 0.0f, 0.5f));
             std::vector<glm::vec4> hdrPartAlpha;
             RENDER_CHECK(renderHDR(alphaPartWorld, cam, baseFogSettings, hdrPartAlpha, diag),
                 "M15-U6-05.1: AlphaBlend particle renders in volumetric fog");
@@ -2191,8 +2213,8 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
 
             RenderWorld addPartNearWorld = baseWorld;
             addPartNearWorld.SceneRevision = 9608u;
-            addPartNearWorld.Particles.push_back(makeParticleBatch(
-                ParticleBlendMode::Additive, glm::vec3(0.0f, 1.5f, -4.0f), glm::vec4(0.0f, 4.0f, 0.0f, 1.0f)));
+            appendParticleBatch(addPartNearWorld,
+                ParticleBlendMode::Additive, glm::vec3(0.0f, 1.5f, -4.0f), glm::vec4(0.0f, 4.0f, 0.0f, 1.0f));
             std::vector<glm::vec4> hdrPartAddNear;
             RENDER_CHECK(renderHDR(addPartNearWorld, cam, baseFogSettings, hdrPartAddNear, diag),
                 "M15-U6-05.1: Additive particle at z=4m renders");
@@ -2203,8 +2225,8 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
 
             RenderWorld addPartFarWorld = baseWorld;
             addPartFarWorld.SceneRevision = 9609u;
-            addPartFarWorld.Particles.push_back(makeParticleBatch(
-                ParticleBlendMode::Additive, glm::vec3(0.0f, 1.5f, -40.0f), glm::vec4(0.0f, 4.0f, 0.0f, 1.0f)));
+            appendParticleBatch(addPartFarWorld,
+                ParticleBlendMode::Additive, glm::vec3(0.0f, 1.5f, -40.0f), glm::vec4(0.0f, 4.0f, 0.0f, 1.0f));
             std::vector<glm::vec4> hdrPartAddFar;
             RENDER_CHECK(renderHDR(addPartFarWorld, cam, baseFogSettings, hdrPartAddFar, diag),
                 "M15-U6-05.1: Additive particle at z=40m renders");
@@ -2218,8 +2240,8 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
 
             RenderWorld cutoutWorld = baseWorld;
             const glm::vec3 particlePosition(0.0f, 1.5f, -4.0f);
-            cutoutWorld.Particles = {makeParticleBatch(ParticleBlendMode::Cutout,
-                particlePosition, glm::vec4(0.0f, 4.0f, 0.0f, 0.75f))};
+            appendParticleBatch(cutoutWorld, ParticleBlendMode::Cutout,
+                particlePosition, glm::vec4(0.0f, 4.0f, 0.0f, 0.75f));
             std::vector<glm::vec4> cutoutPixels;
             RENDER_CHECK(renderHDR(cutoutWorld, cam, baseFogSettings, cutoutPixels, diag),
                 "M15-U6-05.1: fogged cutout particle renders");
@@ -2227,16 +2249,17 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
             RENDER_CHECK(glm::length(cutoutColor -
                 (glm::vec3(0.0f, 4.0f, 0.0f)*analytic4.Transmittance + analytic4.InScattering)) < 0.08f,
                 "M15-U6-05.1: cutout particles shade with fog at their own depth");
-            cutoutWorld.Particles = {makeParticleBatch(ParticleBlendMode::Cutout,
-                particlePosition, glm::vec4(0.0f, 4.0f, 0.0f, 0.25f))};
+            cutoutWorld = baseWorld;
+            appendParticleBatch(cutoutWorld, ParticleBlendMode::Cutout,
+                particlePosition, glm::vec4(0.0f, 4.0f, 0.0f, 0.25f));
             RENDER_CHECK(renderHDR(cutoutWorld, cam, baseFogSettings, cutoutPixels, diag) &&
                 glm::length(SampleHDRBlockAvg(cutoutPixels, kViewW, kViewW / 2u, kViewH / 2u) - wallFoggedCenter) < 0.02f,
                 "M15-U6-05.1: fog leaves cutout rejection unchanged");
 
             RenderWorld multiplyWorld = baseWorld;
             const glm::vec3 multiplier(0.25f, 0.5f, 0.75f);
-            multiplyWorld.Particles = {makeParticleBatch(ParticleBlendMode::Multiply,
-                particlePosition, glm::vec4(multiplier, 1.0f))};
+            appendParticleBatch(multiplyWorld, ParticleBlendMode::Multiply,
+                particlePosition, glm::vec4(multiplier, 1.0f));
             std::vector<glm::vec4> multiplyPixels;
             RENDER_CHECK(renderHDR(multiplyWorld, cam, baseFogSettings, multiplyPixels, diag),
                 "M15-U6-05.1: fogged multiply particle renders");
@@ -2245,6 +2268,18 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
                 glm::mix(glm::vec3(1.0f), multiplier, analytic4.Transmittance);
             RENDER_CHECK(glm::length(multiplyColor - expectedMultiply) < 0.04f,
                 "M15-U6-05.1: foreground extinction fades multiply toward a neutral blend");
+
+            RenderWorld premulWorld = baseWorld;
+            appendParticleBatch(premulWorld, ParticleBlendMode::PremultipliedAlpha,
+                particlePosition, glm::vec4(0.0f, 3.0f, 0.0f, 0.5f));
+            std::vector<glm::vec4> premulPixels;
+            RENDER_CHECK(renderHDR(premulWorld, cam, baseFogSettings, premulPixels, diag),
+                "M20-B2.1: fogged PremultipliedAlpha particle renders");
+            const auto premulColor = SampleHDRBlockAvg(premulPixels, kViewW, kViewW / 2u, kViewH / 2u);
+            const auto expectedPremul = 0.5f * wallFoggedCenter +
+                (glm::vec3(0.0f, 3.0f, 0.0f) * analytic4.Transmittance + 0.5f * analytic4.InScattering);
+            RENDER_CHECK(glm::length(premulColor - expectedPremul) < 0.08f,
+                "M20-B2.1: PremultipliedAlpha applies foreground transmittance and alpha-weighted in-scattering");
         }
 
         // 6e. M15-U6-05.2: Unlit skybox background + disabled zero light + temporal reprojection

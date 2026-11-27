@@ -262,7 +262,9 @@ bool RunM15ReflectionCaptureContractUnitTests() {
         world.PointLights.push_back(RenderPointLight{});
         world.SpotLights.push_back(RenderSpotLight{});
         world.ReflectionProbes.push_back(RenderReflectionProbe{});
-        world.Particles.push_back(nullptr);
+        RenderVFXEmitterBatch vfxBatch;
+        vfxBatch.IncludeInReflectionCaptures = false;
+        world.VFX.Batches.push_back(vfxBatch);
         world.DebugLines.push_back(RenderDebugLine{});
 
         RenderMeshInstance opaqueMesh;
@@ -291,11 +293,11 @@ bool RunM15ReflectionCaptureContractUnitTests() {
                      filtered.Meshes[0].EntityID == 10 &&
                      filtered.Meshes[1].EntityID == 11,
             "M15-U5-10.4 / 11.1: FilterCaptureWorld retains opaque + cutout meshes and excludes self, helpers, and transparents");
-        RENDER_CHECK(filtered.Particles.empty() &&
+        RENDER_CHECK(filtered.VFX.IsEmpty() &&
                      filtered.DebugLines.empty() &&
                      filtered.ReflectionProbes.empty() &&
                      filtered.Skybox.Enabled,
-            "M15-U5-10.1 / 10.3 / 11.1: FilterCaptureWorld strips particles, debug lines, and probes while keeping skybox");
+            "M15-U5-10.1 / 10.3 / 11.1: FilterCaptureWorld strips default particles, debug lines, and probes while keeping skybox");
         RENDER_CHECK(filtered.DirectionalLight && filtered.DirectionalLight->CastsShadows &&
                      filtered.PointLights[0].Shadows.CastShadows && filtered.SpotLights[0].Shadows.CastShadows,
             "M15-U5-11.2: FilterCaptureWorld preserves selected directional/local shadows when enabled");

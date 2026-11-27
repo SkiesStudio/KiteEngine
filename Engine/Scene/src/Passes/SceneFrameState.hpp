@@ -7,7 +7,7 @@
 #include <Axle/GIService.hpp>
 #include <Axle/LightingService.hpp>
 #include <Axle/ReflectionService.hpp>
-#include <Axle/RenderParticleData.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <Axle/ScenePassConstants.hpp>
 #include <Axle/RHI/RHISkinningPalettePool.hpp>
 #include <Axle/RHI/RHITexture.hpp>
@@ -22,7 +22,6 @@ namespace Axle {
     class PerspectiveCamera;
     class RenderGraph;
     class RenderWorld;
-    class RHIParticleRenderer;
     class ViewContext;
     struct GIFrame;
     struct RenderViewOverrides;
@@ -38,13 +37,7 @@ namespace Axle::Passes {
     class EnvironmentCoordinator;
     class ForwardOpaquePass;
     class SkyboxAndResolvePass;
-
-    struct PreparedParticleEntry {
-        std::shared_ptr<const RenderParticleData> Batch;
-        EffectiveParticleRenderSettings Material;
-        std::shared_ptr<RHI::RHITexture> Texture;
-        std::shared_ptr<RHI::RHITexture> Normal;
-    };
+    class VFXTranslucentPass;
 
     struct SceneFrameState {
         SceneDrawList DrawList;
@@ -59,7 +52,6 @@ namespace Axle::Passes {
         ReflectionPublication ReflectionPub{};
         DDGIPlan DDGIPlanData{};
         SkinningFrameData Skinning{};
-        std::vector<PreparedParticleEntry> PreparedParticles;
 
         const RenderWorld* World = nullptr;
         const PerspectiveCamera* Camera = nullptr;

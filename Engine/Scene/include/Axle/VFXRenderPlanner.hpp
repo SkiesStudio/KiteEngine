@@ -1,0 +1,56 @@
+#pragma once
+
+#include <Axle/ParticleEffectDefinition.hpp>
+#include <Axle/ParticleEmitter.hpp>
+#include <Axle/ParticlePool.hpp>
+#include <Axle/PerspectiveCamera.hpp>
+#include <Axle/VFXRenderTypes.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <cstdint>
+#include <vector>
+
+namespace Axle {
+
+    struct VFXSortKey {
+        uint32_t Index = 0;
+        float ViewDepth = 0.0f;
+        uint32_t ParticleUID = 0;
+    };
+
+    class VFXRenderPlanner {
+    public:
+        static VFXEmitterHeader BuildEmitterHeader(
+            const ParticleEmitterConfig& config,
+            const VFXMaterialSettings& material,
+            const glm::vec3& emitterWorldPos,
+            const glm::quat& emitterWorldRot,
+            const glm::vec3& emitterWorldScale);
+
+        // Appends packed 64B VFXRenderParticles directly from const ParticlePool
+        // without copying ParticlePool or retaining any simulation state.
+        static uint32_t PackPoolParticles(
+            const ParticlePool& pool,
+            const ParticleEmitterConfig& config,
+            std::vector<VFXRenderParticle>& outParticles);
+
+        // Sorts visible particle indices [0..batch.ParticleCount) for one view
+        // into outIndices without heap allocations when scratch is reused.
+        static void BuildSortedIndices(
+            const VFXRenderParticle* particles,
+            const VFXEmitterHeader& header,
+            const RenderVFXEmitterBatch& batch,
+            const PerspectiveCamera& camera,
+            std::vector<VFXSortKey>& scratchKeys,
+            std::vector<uint32_t>& outIndices);
+
+        // Computes deterministic emitter batch order for two-stage rendering
+        // (PreTransparent: SortLayer < 0, PostTransparent: SortLayer >= 0).
+        static void OrderBatchesForView(
+            const RenderVFXSnapshot& snapshot,
+            const PerspectiveCamera& camera,
+            bool preTransparentOnly,
+            std::vector<uint32_t>& outOrderedBatchIndices);
+    };
+
+} // namespace Axle

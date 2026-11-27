@@ -44,6 +44,7 @@ namespace Axle {
             case ParticleBlendMode::AlphaBlend: return "AlphaBlend";
             case ParticleBlendMode::Multiply: return "Multiply";
             case ParticleBlendMode::Cutout: return "Cutout";
+            case ParticleBlendMode::PremultipliedAlpha: return "PremultipliedAlpha";
             default: return "AlphaBlend";
         }
     }
@@ -53,7 +54,23 @@ namespace Axle {
         if (str == "AlphaBlend") return ParticleBlendMode::AlphaBlend;
         if (str == "Multiply") return ParticleBlendMode::Multiply;
         if (str == "Cutout") return ParticleBlendMode::Cutout;
+        if (str == "PremultipliedAlpha") return ParticleBlendMode::PremultipliedAlpha;
         return ParticleBlendMode::AlphaBlend;
+    }
+
+    static std::string ShadingModelToString(ParticleShadingModel model) {
+        switch (model) {
+            case ParticleShadingModel::Unlit: return "Unlit";
+            case ParticleShadingModel::StandardPBR: return "StandardPBR";
+            case ParticleShadingModel::VolumetricWrap:
+            default: return "VolumetricWrap";
+        }
+    }
+
+    static ParticleShadingModel StringToShadingModel(std::string_view str) {
+        if (str == "Unlit") return ParticleShadingModel::Unlit;
+        if (str == "StandardPBR") return ParticleShadingModel::StandardPBR;
+        return ParticleShadingModel::VolumetricWrap;
     }
 
     static std::string SimSpaceToString(ParticleSimulationSpace space) {
@@ -69,6 +86,7 @@ namespace Axle {
             case ParticleOrientation::CameraFacing: return "CameraFacing";
             case ParticleOrientation::AxialY: return "AxialY";
             case ParticleOrientation::VelocityAligned: return "VelocityAligned";
+            case ParticleOrientation::CustomAxis: return "CustomAxis";
             default: return "CameraFacing";
         }
     }
@@ -77,6 +95,7 @@ namespace Axle {
         if (str == "CameraFacing") return ParticleOrientation::CameraFacing;
         if (str == "AxialY") return ParticleOrientation::AxialY;
         if (str == "VelocityAligned") return ParticleOrientation::VelocityAligned;
+        if (str == "CustomAxis") return ParticleOrientation::CustomAxis;
         return ParticleOrientation::CameraFacing;
     }
 
@@ -223,8 +242,16 @@ namespace Axle {
         block.SetString("blendMode", BlendModeToString(config.BlendMode));
         block.SetString("simulationSpace", SimSpaceToString(config.SimulationSpace));
         block.SetString("orientation", OrientationToString(config.Orientation));
+        if (config.Orientation == ParticleOrientation::CustomAxis) {
+            block.SetVec3("customAxis", config.CustomAxis);
+        }
+        block.SetFloat("velocityStretch", config.VelocityStretch);
+        if (config.SortLayer != 0) block.SetInt("sortLayer", config.SortLayer);
+        if (config.SortOrder != 0) block.SetInt("sortOrder", config.SortOrder);
+        if (config.IncludeInReflectionCaptures) block.SetBool("includeInReflectionCaptures", true);
 
         block.SetBool("lightingEnabled", config.LightingEnabled);
+        block.SetString("shadingModel", ShadingModelToString(config.ShadingModel));
         block.SetFloat("wrapLighting", config.WrapLighting);
         block.SetFloat("scatteringFactor", config.ScatteringFactor);
         block.SetFloat("normalMapStrength", config.NormalMapStrength);
@@ -586,8 +613,16 @@ namespace Axle {
         if (block.HasProperty("orientation")) {
             outConfig.Orientation = StringToOrientation(block.GetString("orientation"));
         }
+        outConfig.CustomAxis = block.GetVec3("customAxis", outConfig.CustomAxis);
+        outConfig.VelocityStretch = block.GetFloat("velocityStretch", outConfig.VelocityStretch);
+        outConfig.SortLayer = block.GetInt("sortLayer", outConfig.SortLayer);
+        outConfig.SortOrder = block.GetInt("sortOrder", outConfig.SortOrder);
+        outConfig.IncludeInReflectionCaptures = block.GetBool("includeInReflectionCaptures", outConfig.IncludeInReflectionCaptures);
 
         outConfig.LightingEnabled = block.GetBool("lightingEnabled", outConfig.LightingEnabled);
+        if (block.HasProperty("shadingModel")) {
+            outConfig.ShadingModel = StringToShadingModel(block.GetString("shadingModel"));
+        }
         outConfig.WrapLighting = block.GetFloat("wrapLighting", outConfig.WrapLighting);
         outConfig.ScatteringFactor = block.GetFloat("scatteringFactor", outConfig.ScatteringFactor);
         outConfig.NormalMapStrength = block.GetFloat("normalMapStrength", outConfig.NormalMapStrength);

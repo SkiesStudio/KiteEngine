@@ -24,7 +24,6 @@
 namespace Axle {
     class LightingService;
     class ReflectionService;
-    class RHIParticleRenderer;
     class MaterialTextureCache;
     struct LightingFrame;
     struct ReflectionFrame;
@@ -42,7 +41,6 @@ namespace Axle::Passes {
         MaterialTextureCache* MaterialTextures = nullptr;
         LightingService* LightingSvc = nullptr;
         ReflectionService* ReflectionSvc = nullptr;
-        RHIParticleRenderer* ParticleRenderer = nullptr;
         const ReflectionFrame* Reflection = nullptr;
         LightingFrame* OutLightingFrame = nullptr;
         ReflectionFrame* OutReflectionFrame = nullptr;

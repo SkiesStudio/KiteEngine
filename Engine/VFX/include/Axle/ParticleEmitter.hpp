@@ -119,6 +119,7 @@ namespace Axle {
 
         // Volumetric Lighting & Shading
         bool LightingEnabled = false;
+        ParticleShadingModel ShadingModel = ParticleShadingModel::VolumetricWrap;
         float WrapLighting = 0.4f;
         float ScatteringFactor = 0.25f;
         float NormalMapStrength = 1.0f;
@@ -132,10 +133,15 @@ namespace Axle {
         float FarFadeEnd = 200.0f;
         float SoftnessDistance = 0.5f;
 
-        // Space, Blend Mode & Orientation
+        // Space, Blend Mode, Orientation & Ordering
         ParticleSimulationSpace SimulationSpace = ParticleSimulationSpace::World;
         ParticleBlendMode BlendMode = ParticleBlendMode::AlphaBlend;
         ParticleOrientation Orientation = ParticleOrientation::CameraFacing;
+        glm::vec3 CustomAxis = glm::vec3(0.0f, 1.0f, 0.0f);
+        float VelocityStretch = 0.25f;
+        int32_t SortLayer = 0;
+        int32_t SortOrder = 0;
+        bool IncludeInReflectionCaptures = false;
 
         // Shape
         ParticleEmitterShape Shape;

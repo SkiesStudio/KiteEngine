@@ -1,0 +1,327 @@
+#pragma once
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Axle {
+
+    enum class VFXBlendMode : uint8_t {
+        Additive = 0,
+        AlphaBlend = 1,
+        Multiply = 2,
+        Cutout = 3,
+        PremultipliedAlpha = 4
+    };
+
+    enum class VFXShadingModel : uint8_t {
+        Unlit = 0,
+        VolumetricWrap = 1,
+        StandardPBR = 2
+    };
+
+    enum class VFXOrientationMode : uint8_t {
+        CameraFacing = 0,
+        AxialY = 1,
+        VelocityAligned = 2,
+        CustomAxis = 3
+    };
+
+    enum class VFXGeometryMode : uint8_t {
+        Billboard = 0,
+        Ribbon = 1,
+        Mesh = 2
+    };
+
+    enum class VFXSimulationSpaceMode : uint8_t {
+        World = 0,
+        Local = 1
+    };
+
+    // =========================================================================
+    // SM 6.0 space7 Binary Draw Contracts (ARCHITECTURE.md §4.2 - §4.3)
+    // =========================================================================
+
+    // 64 bytes (1 cache line) — supports BOTH 2D Billboards AND 3D Mesh Particles
+    struct alignas(16) VFXRenderParticle {
+        glm::vec3 Position{0.0f};      float    ScaleX = 1.0f;           // 0..15
+        glm::vec3 Velocity{0.0f};      float    ScaleY = 1.0f;           // 16..31
+        float     ScaleZ = 1.0f;       uint32_t QuatSnorm16_XY = 0;      // 32..39
+        uint32_t  QuatSnorm16_ZW = 0x7FFF0000u; uint32_t ParticleUID = 0; // 40..47 (w=+1.0, z=0)
+        uint32_t  ColorRG_Half = 0;    uint32_t ColorBA_Half = 0;        // 48..55 (RGBA16F linear HDR)
+        uint32_t  FlipbookFrames16 = 0; uint32_t AgeAndSubBlend_Half2 = 0; // 56..63
+    };
+    static_assert(sizeof(VFXRenderParticle) == 64, "VFXRenderParticle must be exactly 64 bytes!");
+
+    // 48 bytes — camera-facing / axial ribbon control node keyed by (ParticleUID, Generation)
+    struct alignas(16) VFXRibbonNode {
+        glm::vec3 Position{0.0f};      float    HalfWidth = 0.25f;       // 0..15
+        glm::vec3 Tangent{0.0f, 1.0f, 0.0f}; float VCoord = 0.0f;        // 16..31
+        uint32_t  ColorRG_Half = 0;    uint32_t ColorBA_Half = 0;        // 32..39
+        uint32_t  AgeAndFade_Half2 = 0; uint32_t SegmentFlags = 0;       // 40..47
+    };
+    static_assert(sizeof(VFXRibbonNode) == 48, "VFXRibbonNode must be exactly 48 bytes!");
+
+    // 128 bytes — per-emitter draw header uploaded once per visible emitter per view (t3, space7)
+    struct alignas(16) VFXEmitterHeader {
+        glm::mat4  LocalToWorld{1.0f};                                   // 0..63
+        glm::vec4  AtlasAndSoftParams{1.0f, 1.0f, 2.0f, 0.5f};           // 64..79 (Cols, Rows, InvSoftnessDist, AlphaCutoff)
+        glm::vec4  FadeParams{0.2f, 1.0f, 100.0f, 200.0f};               // 80..95 (NearStart, NearEnd, FarStart, FarEnd)
+        glm::vec4  LightingAndStretch{0.4f, 0.25f, 1.0f, 0.25f};         // 96..111 (Wrap, Scatter, NormalStrength, VelocityStretch)
+        glm::uvec4 ModeFlags{0u, 0u, 1u, 0u};                            // 112..127 (Orientation, SimSpace, BlendMode, HeaderFlags)
+    };
+    static_assert(sizeof(VFXEmitterHeader) == 128, "VFXEmitterHeader must be exactly 128 bytes!");
+
+    // 256-byte aligned Dynamic Root CBV slice (never push constants!)
+    // Matches M19 SkinnedDrawConstants pattern; nri::DrawIndexedDesc::baseInstance is always 0.
+    struct alignas(256) VFXDrawConstants {
+        uint32_t EmitterHeaderIdx = 0;
+        uint32_t BaseParticleOffset = 0;
+        uint32_t BaseIndexOffset = 0;
+        uint32_t RenderFlags = 0;
+        // Bit flags in RenderFlags:
+        //  bit 0 (1):    HasTexture
+        //  bit 1 (2):    SubFrameBlending
+        //  bit 2 (4):    HasNormalMap
+        //  bit 3 (8):    LightingEnabled
+        //  bit 4 (16):   NearFadeEnabled
+        //  bit 5 (32):   FarFadeEnabled
+        //  bit 6 (64):   SoftParticlesEnabled
+        //  bits 7..8:    ShadingModel (0=Unlit, 1=VolumetricWrap, 2=StandardPBR)
+        //  bits 9..11:   BlendMode (0=Add, 1=Alpha, 2=Mul, 3=Cutout, 4=PremulAlpha)
+        //  bit 12 (4096): ReactiveAlphaFloor (additive-like vs standard)
+
+        float    FrameDeltaSeconds = 1.0f / 60.0f;
+        uint32_t MaterialFlags = 0;
+        uint32_t InstanceFlags = 0;
+        uint32_t CustomDataStride = 0;
+
+        glm::vec4 MaterialTint{1.0f};                                    // 32..47
+        glm::vec4 MaterialEmission{0.0f};                                // 48..63 (rgb, intensity)
+        glm::vec4 UVTransform{1.0f, 1.0f, 0.0f, 0.0f};                   // 64..79 (scale.xy, offset.xy)
+        glm::vec4 MaterialPBR{0.5f, 0.0f, 1.0f, 0.5f};                   // 80..95 (Roughness, Metallic, AO, AlphaCutoff)
+        glm::vec4 CustomAxisAndSoft{0.0f, 1.0f, 0.0f, 0.5f};             // 96..111 (CustomAxis.xyz, SoftnessDist)
+        glm::vec4 CameraNearFarScreen{0.1f, 1000.0f, 1.0f / 1280.0f, 1.0f / 720.0f}; // 112..127
+        uint32_t  Padding[32]{};                                         // 128..255
+    };
+    static_assert(sizeof(VFXDrawConstants) == 256, "VFXDrawConstants must be exactly 256 bytes!");
+
+    enum VFXDrawFlagBits : uint32_t {
+        VFXDrawFlag_HasTexture       = 1u << 0,
+        VFXDrawFlag_SubFrameBlending = 1u << 1,
+        VFXDrawFlag_HasNormalMap     = 1u << 2,
+        VFXDrawFlag_LightingEnabled  = 1u << 3,
+        VFXDrawFlag_NearFadeEnabled  = 1u << 4,
+        VFXDrawFlag_FarFadeEnabled   = 1u << 5,
+        VFXDrawFlag_SoftParticles    = 1u << 6,
+    };
+
+    inline uint16_t VFXFloatToHalf(float value) {
+        return static_cast<uint16_t>(glm::detail::toFloat16(value));
+    }
+
+    inline float VFXHalfToFloat(uint16_t bits) {
+        return glm::detail::toFloat32(static_cast<glm::detail::hdata>(bits));
+    }
+
+    inline uint32_t VFXPackHalf2(float a, float b) {
+        const uint32_t lo = VFXFloatToHalf(a);
+        const uint32_t hi = VFXFloatToHalf(b);
+        return (lo & 0xFFFFu) | ((hi & 0xFFFFu) << 16u);
+    }
+
+    inline glm::vec2 VFXUnpackHalf2(uint32_t packed) {
+        return {
+            VFXHalfToFloat(static_cast<uint16_t>(packed & 0xFFFFu)),
+            VFXHalfToFloat(static_cast<uint16_t>((packed >> 16u) & 0xFFFFu))
+        };
+    }
+
+    inline int16_t VFXPackSnorm16Scalar(float v) {
+        const float clamped = std::clamp(std::isfinite(v) ? v : 0.0f, -1.0f, 1.0f);
+        const float scaled = clamped * 32767.0f;
+        return static_cast<int16_t>(std::lround(scaled));
+    }
+
+    inline float VFXUnpackSnorm16Scalar(int16_t s) {
+        return std::max(-1.0f, static_cast<float>(s) / 32767.0f);
+    }
+
+    inline uint32_t VFXPackSnorm16Pair(float a, float b) {
+        const uint16_t lo = static_cast<uint16_t>(VFXPackSnorm16Scalar(a));
+        const uint16_t hi = static_cast<uint16_t>(VFXPackSnorm16Scalar(b));
+        return static_cast<uint32_t>(lo) | (static_cast<uint32_t>(hi) << 16u);
+    }
+
+    inline glm::vec2 VFXUnpackSnorm16Pair(uint32_t packed) {
+        const auto lo = static_cast<int16_t>(packed & 0xFFFFu);
+        const auto hi = static_cast<int16_t>((packed >> 16u) & 0xFFFFu);
+        return {VFXUnpackSnorm16Scalar(lo), VFXUnpackSnorm16Scalar(hi)};
+    }
+
+    inline void VFXPackQuatSnorm16(const glm::quat& q, uint32_t& outXY, uint32_t& outZW) {
+        glm::quat n = q;
+        const float len2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        if (len2 > 1e-8f && std::isfinite(len2)) {
+            n = glm::normalize(q);
+        } else {
+            n = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+        outXY = VFXPackSnorm16Pair(n.x, n.y);
+        outZW = VFXPackSnorm16Pair(n.z, n.w);
+    }
+
+    inline void VFXPackQuatFrom2DRotation(float radians, uint32_t& outXY, uint32_t& outZW) {
+        const float halfAngle = 0.5f * (std::isfinite(radians) ? radians : 0.0f);
+        const glm::quat q(std::cos(halfAngle), 0.0f, 0.0f, std::sin(halfAngle));
+        VFXPackQuatSnorm16(q, outXY, outZW);
+    }
+
+    inline glm::quat VFXUnpackQuatSnorm16(uint32_t xy, uint32_t zw) {
+        const glm::vec2 pxy = VFXUnpackSnorm16Pair(xy);
+        const glm::vec2 pzw = VFXUnpackSnorm16Pair(zw);
+        glm::quat q(pzw.y, pxy.x, pxy.y, pzw.x);
+        const float len2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        return (len2 > 1e-8f) ? glm::normalize(q) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    }
+
+    inline uint32_t VFXPackFrames16(uint16_t frame0, uint16_t frame1) {
+        return static_cast<uint32_t>(frame0) | (static_cast<uint32_t>(frame1) << 16u);
+    }
+
+    struct VFXMaterialDiagnostic {
+        bool IsWarning = false;
+        std::string Code;
+        std::string Field;
+        std::string Message;
+    };
+
+    struct VFXMaterialSettings {
+        glm::vec4 BaseColor{1.0f};
+        std::string TexturePath;
+        std::string NormalMapPath;
+        std::string MaterialPath;
+        VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
+        VFXShadingModel ShadingModel = VFXShadingModel::VolumetricWrap;
+        float AlphaCutoff = 0.5f;
+        bool DepthWrite = false;
+        bool UseTexture = false;
+        bool UseNormalMap = false;
+        bool UseMaterialGraph = false;
+
+        bool LightingEnabled = false;
+        float WrapLighting = 0.4f;
+        float ScatteringFactor = 0.25f;
+        float NormalMapStrength = 1.0f;
+        float Roughness = 0.5f;
+        float Metallic = 0.0f;
+        float AO = 1.0f;
+        glm::vec3 EmissiveColor{0.0f};
+        float EmissiveIntensity = 0.0f;
+        glm::vec2 UVScale{1.0f};
+        glm::vec2 UVOffset{0.0f};
+
+        std::vector<VFXMaterialDiagnostic> Diagnostics;
+    };
+
+    struct RenderVFXEmitterBatch {
+        uint32_t EntityID = 0;
+        uint32_t EmitterStableOrder = 0;
+        uint32_t ParticleOffset = 0;
+        uint32_t ParticleCount = 0;
+        uint32_t HeaderIndex = 0;
+
+        VFXGeometryMode GeometryMode = VFXGeometryMode::Billboard;
+        VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
+        VFXShadingModel ShadingModel = VFXShadingModel::VolumetricWrap;
+        VFXOrientationMode Orientation = VFXOrientationMode::CameraFacing;
+        VFXSimulationSpaceMode SimulationSpace = VFXSimulationSpaceMode::World;
+
+        int32_t SortLayer = 0;
+        int32_t SortOrder = 0;
+        bool IncludeInReflectionCaptures = false;
+        bool HasLocalWorldRaycast = false; // Always false on snapshot; for extraction audit parity
+
+        // Rendering params copied cleanly on CPU (zero ParticlePool copy!)
+        bool SubFrameBlending = false;
+        bool LightingEnabled = false;
+        bool NearFadeEnabled = true;
+        float NearFadeStart = 0.2f;
+        float NearFadeEnd = 1.0f;
+        bool FarFadeEnabled = false;
+        float FarFadeStart = 100.0f;
+        float FarFadeEnd = 200.0f;
+        float SoftnessDistance = 0.5f;
+        float WrapLighting = 0.4f;
+        float ScatteringFactor = 0.25f;
+        float NormalMapStrength = 1.0f;
+        float VelocityStretch = 0.25f;
+        uint32_t TextureCols = 1;
+        uint32_t TextureRows = 1;
+        glm::vec3 CustomAxis{0.0f, 1.0f, 0.0f};
+
+        glm::vec3 Position{0.0f};
+        glm::quat Rotation{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 Scale{1.0f};
+        glm::vec3 BoundsMin{-1.0f};
+        glm::vec3 BoundsMax{1.0f};
+
+        std::string EmitterName;
+        std::string TexturePath;
+        std::string NormalMapPath;
+        std::string MaterialPath;
+        bool UseTexture = false;
+        bool UseNormalMap = false;
+
+        VFXMaterialSettings Material;
+        bool MaterialResolved = false;
+
+        // OpenGL compatibility cache only (never touches native RHI)
+        bool GLTexturesResolved = false;
+        std::shared_ptr<class Texture2D> GLTexture;
+        std::shared_ptr<class Texture2D> GLNormal;
+    };
+
+    struct RenderVFXSnapshot {
+        std::vector<VFXRenderParticle> Particles;
+        std::vector<VFXEmitterHeader> EmitterHeaders;
+        std::vector<RenderVFXEmitterBatch> Batches;
+
+        void Clear() {
+            Particles.clear();
+            EmitterHeaders.clear();
+            Batches.clear();
+        }
+
+        bool IsEmpty() const {
+            return Batches.empty() || Particles.empty();
+        }
+
+        bool HasPreTransparent() const {
+            for (const auto& b : Batches) {
+                if (b.ParticleCount > 0 && b.SortLayer < 0) return true;
+            }
+            return false;
+        }
+
+        bool HasPostTransparent() const {
+            for (const auto& b : Batches) {
+                if (b.ParticleCount > 0 && b.SortLayer >= 0) return true;
+            }
+            return false;
+        }
+
+        bool AnySoftParticles() const {
+            for (const auto& b : Batches) {
+                if (b.ParticleCount > 0 && b.SoftnessDistance > 0.0f) return true;
+            }
+            return false;
+        }
+    };
+
+} // namespace Axle

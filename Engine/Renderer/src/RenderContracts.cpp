@@ -632,9 +632,30 @@ namespace Axle {
             } else {
                 out.ReflectionProbes = sourceWorld.ReflectionProbes;
             }
-            if (policy.IncludeParticles) {
-                out.Particles = sourceWorld.Particles;
-            }
+            auto copyFilteredVFX = [&](bool includeAllParticles) {
+                for (const auto& batch : sourceWorld.VFX.Batches) {
+                    if (!includeAllParticles && !batch.IncludeInReflectionCaptures) continue;
+                    RenderVFXEmitterBatch dst = batch;
+                    dst.ParticleOffset = static_cast<uint32_t>(out.VFX.Particles.size());
+                    if (batch.ParticleOffset < sourceWorld.VFX.Particles.size()) {
+                        const uint32_t avail = static_cast<uint32_t>(sourceWorld.VFX.Particles.size() - batch.ParticleOffset);
+                        const uint32_t copyCount = std::min(batch.ParticleCount, avail);
+                        out.VFX.Particles.insert(
+                            out.VFX.Particles.end(),
+                            sourceWorld.VFX.Particles.begin() + batch.ParticleOffset,
+                            sourceWorld.VFX.Particles.begin() + batch.ParticleOffset + copyCount);
+                        dst.ParticleCount = copyCount;
+                    } else {
+                        dst.ParticleCount = 0;
+                    }
+                    if (batch.HeaderIndex < sourceWorld.VFX.EmitterHeaders.size()) {
+                        dst.HeaderIndex = static_cast<uint32_t>(out.VFX.EmitterHeaders.size());
+                        out.VFX.EmitterHeaders.push_back(sourceWorld.VFX.EmitterHeaders[batch.HeaderIndex]);
+                    }
+                    out.VFX.Batches.push_back(std::move(dst));
+                }
+            };
+            copyFilteredVFX(policy.IncludeParticles);
             if (policy.IncludeEditorOverlays) {
                 out.DebugLines = sourceWorld.DebugLines;
             }
@@ -1206,7 +1227,27 @@ namespace Axle {
             } else {
                 out.ReflectionProbes = sourceWorld.ReflectionProbes;
             }
-            if (policy.IncludeParticles) out.Particles = sourceWorld.Particles;
+            for (const auto& batch : sourceWorld.VFX.Batches) {
+                if (!policy.IncludeParticles && !batch.IncludeInReflectionCaptures) continue;
+                RenderVFXEmitterBatch dst = batch;
+                dst.ParticleOffset = static_cast<uint32_t>(out.VFX.Particles.size());
+                if (batch.ParticleOffset < sourceWorld.VFX.Particles.size()) {
+                    const uint32_t avail = static_cast<uint32_t>(sourceWorld.VFX.Particles.size() - batch.ParticleOffset);
+                    const uint32_t copyCount = std::min(batch.ParticleCount, avail);
+                    out.VFX.Particles.insert(
+                        out.VFX.Particles.end(),
+                        sourceWorld.VFX.Particles.begin() + batch.ParticleOffset,
+                        sourceWorld.VFX.Particles.begin() + batch.ParticleOffset + copyCount);
+                    dst.ParticleCount = copyCount;
+                } else {
+                    dst.ParticleCount = 0;
+                }
+                if (batch.HeaderIndex < sourceWorld.VFX.EmitterHeaders.size()) {
+                    dst.HeaderIndex = static_cast<uint32_t>(out.VFX.EmitterHeaders.size());
+                    out.VFX.EmitterHeaders.push_back(sourceWorld.VFX.EmitterHeaders[batch.HeaderIndex]);
+                }
+                out.VFX.Batches.push_back(std::move(dst));
+            }
             if (policy.IncludeEditorOverlays) out.DebugLines = sourceWorld.DebugLines;
 
             if (!(policy.IncludeShadows && reflector.CaptureShadows)) {

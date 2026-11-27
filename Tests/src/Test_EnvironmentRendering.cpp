@@ -676,7 +676,7 @@ bool RunU11B4CorePassLifecycleTests(RHIDevice& device) {
         LightingFrame outLighting;
         ReflectionFrame outReflection;
         forwardPass.LightingAndShadowsStage().SetFrameInputs({
-            &fs, &matTextures, &lightingSvc, &reflectionSvc, nullptr, &reflectionFrame, &outLighting, &outReflection, std::nullopt
+            &fs, &matTextures, &lightingSvc, &reflectionSvc, &reflectionFrame, &outLighting, &outReflection, std::nullopt
         });
         forwardPass.SetFrameInputs({
             &fs, color.GetNative(), color.GetRTV(), depth.GetNative(), depth.GetDSV(), forwardPass.GetPipeline(),
@@ -691,11 +691,11 @@ bool RunU11B4CorePassLifecycleTests(RHIDevice& device) {
             nullptr, nullptr, 64, 64, ViewPixelRect{0, 0, 64, 64}, true
         });
         skyboxPass.ParticlesAndResolveStage().SetFrameInputs({
-            true, true, false, false, false, false, false, false, false, false,
+            true, false, false, false, false, false,
             1, 64, 64, ViewPixelRect{0, 0, 64, 64}, nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT,
-            sceneColorRes, sceneDepthRes, {}, {}, {}, sceneColorRes,
-            color.GetRTV(), depth.GetDSV(), color.GetNative(), depth.GetNative(),
-            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &fs, nullptr
+            sceneColorRes, sceneDepthRes, sceneColorRes,
+            color.GetRTV(), depth.GetDSV(), color.GetNative(),
+            nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &fs, nullptr
         });
         skyboxPass.ExportStage().SetFrameInputs({
             sceneColorRes, sceneDepthRes, {}, {}, {}, true, false, false, {}

@@ -9,10 +9,10 @@
 #include <Axle/Texture2D.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/ParticleRenderer.hpp>
+#include <Axle/GLVFXCompatibilityAdapter.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/SceneLighting.hpp>
 #include <Axle/BuiltinSceneShader.hpp>
-#include <Axle/RenderParticleData.hpp>
 #include <Axle/PhysicsEngine.hpp>
 
 #include <algorithm>
@@ -435,18 +435,13 @@ namespace Axle {
         for(auto* mesh:transparent)drawMesh(*mesh);
         if(settings.Wireframe)RenderCommand::SetWireframeMode(false);
         RenderCommand::SetMaterialState(SurfaceType::Opaque,CullMode::None,true);
-        if (settings.EnableParticles && m_ParticleRenderer && !world.Particles.empty()) {
+        if (settings.EnableParticles && m_ParticleRenderer && !world.VFX.IsEmpty()) {
             ParticleLightEnvironment particleLight;
             particleLight.SunDirection=lighting.SunDirection;particleLight.SunColor=lighting.SunColor*lighting.SunIntensity;
             particleLight.AmbientColor=lighting.AmbientColor*lighting.AmbientIntensity;
             for(const auto& point:world.PointLights)if(particleLight.PointLights.size()<4)
                 particleLight.PointLights.push_back({point.Position,point.Color,point.Radius,point.Intensity>10?point.Intensity:point.Intensity*1000.0f});
-            m_ParticleRenderer->SetLightEnvironment(particleLight);
-            m_ParticleRenderer->Begin(camera, targetFBO, camera.GetNearClip(), camera.GetFarClip());
-            for (const auto& batch : world.Particles)
-                m_ParticleRenderer->Render(batch->Pool,batch->Config,batch->Texture,batch->Normal,batch->Config.SoftnessDistance,
-                    batch->Position,batch->Rotation,batch->Scale,batch->MaterialResolved?&batch->Material:nullptr);
-            m_ParticleRenderer->End();
+            GLVFXCompatibilityAdapter::RenderSnapshot(*m_ParticleRenderer, world.VFX, camera, particleLight, targetFBO);
         }
 
         // 5. Physics debug wireframes

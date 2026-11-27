@@ -3273,18 +3273,18 @@ bool RunTest_Step79_GPUParticleVFXPass() {
     std::cout << " [STEP 79 TEST] PHASE 33.5: GPU INSTANCED PARTICLE VFX  " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    // [79.1] HLSL 2021 Shader Compilation (Particle.hlsl -> DXIL)
-    std::cout << "\n[79.1] Testing Particle.hlsl Dual-Stage (VS + PS) Shader Compilation..." << std::endl;
+    // [79.1] HLSL 2021 Shader Compilation & SM 6.0 space7 Reflection (VFXParticleUber.hlsl -> DXIL + SPIR-V)
+    std::cout << "\n[79.1] Testing VFXParticleUber.hlsl Dual-Stage (VS + PS + PSReactive) Compilation..." << std::endl;
     {
-        std::filesystem::path shaderPath = "Resources/Shaders/Particle.hlsl";
+        std::filesystem::path shaderPath = "Resources/Shaders/VFXParticleUber.hlsl";
         if (!std::filesystem::exists(shaderPath)) {
-            shaderPath = "Engine/Resources/Shaders/Particle.hlsl";
+            shaderPath = "Engine/Resources/Shaders/VFXParticleUber.hlsl";
         }
         if (!std::filesystem::exists(shaderPath)) {
-            shaderPath = "../Engine/Resources/Shaders/Particle.hlsl";
+            shaderPath = "../Engine/Resources/Shaders/VFXParticleUber.hlsl";
         }
         if (!std::filesystem::exists(shaderPath)) {
-            shaderPath = "../../../../Engine/Resources/Shaders/Particle.hlsl";
+            shaderPath = "../../../../Engine/Resources/Shaders/VFXParticleUber.hlsl";
         }
         assert(std::filesystem::exists(shaderPath));
 
@@ -3309,7 +3309,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
 
         auto vsRes = compiler.Compile(vsDesc);
         if (!vsRes.Success) {
-            std::cerr << "Particle VS Compile Error: " << vsRes.ErrorMessage << std::endl;
+            std::cerr << "VFXParticleUber VS Compile Error: " << vsRes.ErrorMessage << std::endl;
         }
         assert(vsRes.Success);
         assert(vsRes.Bytecode.IsValid());
@@ -3321,201 +3321,79 @@ bool RunTest_Step79_GPUParticleVFXPass() {
 
         auto psRes = compiler.Compile(psDesc);
         if (!psRes.Success) {
-            std::cerr << "Particle PS Compile Error: " << psRes.ErrorMessage << std::endl;
+            std::cerr << "VFXParticleUber PS Compile Error: " << psRes.ErrorMessage << std::endl;
         }
         assert(psRes.Success);
         assert(psRes.Bytecode.IsValid());
 
+        // Reactive Pixel Shader
+        Axle::RHI::RHIShaderCompileDesc reactiveDesc = vsDesc;
+        reactiveDesc.EntryPoint = "PSReactive";
+        reactiveDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+        auto reactiveRes = compiler.Compile(reactiveDesc);
+        assert(reactiveRes.Success && reactiveRes.Bytecode.IsValid());
+
         std::cout << "  -> Vertex Shader (VSMain): " << vsRes.Bytecode.GetSize() << " bytes DXIL." << std::endl;
         std::cout << "  -> Pixel Shader (PSMain): " << psRes.Bytecode.GetSize() << " bytes DXIL." << std::endl;
-        std::cout << "  -> PASS: Dual-stage Particle.hlsl procedural quad shader compilation validated." << std::endl;
+        std::cout << "  -> Reactive Pixel Shader (PSReactive): " << reactiveRes.Bytecode.GetSize() << " bytes DXIL." << std::endl;
+        std::cout << "  -> PASS: VFXParticleUber.hlsl procedural vertex-pulling shader compilation validated." << std::endl;
     }
 
-    // [79.2] Hardware Constant Buffer (RHIParticleConstants) & Instance Vertex Structure Layout
-    std::cout << "\n[79.2] Validating RHIParticleConstants 256-Byte CBV Alignment & ParticleInstanceVertex Packing..." << std::endl;
+    // [79.2] M20 SM 6.0 space7 Constant Buffer & Vertex-Pulling ABI Layout
+    std::cout << "\n[79.2] Validating VFXDrawConstants (256B), VFXEmitterHeader (128B), VFXRenderParticle (64B) & VFXRibbonNode (48B)..." << std::endl;
     {
-        static_assert(sizeof(Axle::RHIParticleConstants) == 768,
-                      "RHIParticleConstants must be exactly 768 bytes!");
-        static_assert(alignof(Axle::RHIParticleConstants) == 256, "RHIParticleConstants must have 256-byte alignment!");
-        assert(sizeof(Axle::RHIParticleConstants) == 768);
+        static_assert(sizeof(Axle::VFXDrawConstants) == 256, "VFXDrawConstants must be exactly 256 bytes!");
+        static_assert(alignof(Axle::VFXDrawConstants) == 256, "VFXDrawConstants must have 256-byte alignment!");
+        static_assert(sizeof(Axle::VFXEmitterHeader) == 128, "VFXEmitterHeader must be exactly 128 bytes!");
+        static_assert(sizeof(Axle::VFXRenderParticle) == 64, "VFXRenderParticle must be exactly 64 bytes!");
+        static_assert(sizeof(Axle::VFXRibbonNode) == 48, "VFXRibbonNode must be exactly 48 bytes!");
 
-        static_assert(offsetof(Axle::RHIParticleConstants, UVTransform) == 496);
-        static_assert(offsetof(Axle::RHIParticleConstants, MaterialTint) == 512);
-        static_assert(offsetof(Axle::RHIParticleConstants, MaterialEmission) == 528);
-        // Verify member offsets in the expanded material-aware constant buffer
-        assert(offsetof(Axle::RHIParticleConstants, ViewProjection) == 0);
-        assert(offsetof(Axle::RHIParticleConstants, View) == 64);
-        assert(offsetof(Axle::RHIParticleConstants, Projection) == 128);
-        assert(offsetof(Axle::RHIParticleConstants, CameraPosition) == 192);
-        assert(offsetof(Axle::RHIParticleConstants, CameraRight) == 208);
-        assert(offsetof(Axle::RHIParticleConstants, CameraUp) == 224);
-        assert(offsetof(Axle::RHIParticleConstants, SunDirection) == 240);
-        assert(offsetof(Axle::RHIParticleConstants, SunColor) == 256);
-        assert(offsetof(Axle::RHIParticleConstants, AmbientColor) == 272);
-        assert(offsetof(Axle::RHIParticleConstants, ScreenSize) == 288);
-        assert(offsetof(Axle::RHIParticleConstants, FadeParams) == 304);
-        assert(offsetof(Axle::RHIParticleConstants, Flags) == 320);
-        assert(offsetof(Axle::RHIParticleConstants, Flags2) == 336);
-        assert(offsetof(Axle::RHIParticleConstants, PointLightPositions) == 352);
-        assert(offsetof(Axle::RHIParticleConstants, PointLightColors) == 416);
-        assert(offsetof(Axle::RHIParticleConstants, CutoutAndMaterial) == 480);
-        assert(offsetof(Axle::RHIParticleConstants, Reserved) == 544);
-
-        // Verify ParticleInstanceVertex structure
-        static_assert(sizeof(Axle::ParticleInstanceVertex) == 84, "ParticleInstanceVertex must be exactly 84 bytes!");
-        assert(sizeof(Axle::ParticleInstanceVertex) == 84);
-        assert(offsetof(Axle::ParticleInstanceVertex, Position) == 0);
-        assert(offsetof(Axle::ParticleInstanceVertex, Size) == 12);
-        assert(offsetof(Axle::ParticleInstanceVertex, Color) == 16);
-        assert(offsetof(Axle::ParticleInstanceVertex, Rotation) == 32);
-        assert(offsetof(Axle::ParticleInstanceVertex, Orientation) == 36);
-        assert(offsetof(Axle::ParticleInstanceVertex, Velocity) == 40);
-        assert(offsetof(Axle::ParticleInstanceVertex, UVOffsetScale) == 52);
-        assert(offsetof(Axle::ParticleInstanceVertex, UVSubFrame) == 68);
-
-        std::cout << "  -> RHIParticleConstants: 512 bytes (256-byte aligned hardware CBV)." << std::endl;
-        std::cout << "  -> ParticleInstanceVertex: 84 bytes (8 instanced vertex streams, PER_INSTANCE step rate)." << std::endl;
-        std::cout << "  -> PASS: Memory layout and field offsets validated." << std::endl;
+        std::cout << "  -> VFXDrawConstants: 256 bytes (256B aligned root CBV), VFXEmitterHeader: 128 bytes." << std::endl;
+        std::cout << "  -> VFXRenderParticle: 64 bytes (space7 structured SRV), VFXRibbonNode: 48 bytes." << std::endl;
+        std::cout << "  -> PASS: M20 SM 6.0 space7 ABI layout validated." << std::endl;
     }
 
-    // [79.3] RHIParticleRenderer Lifecycle & Dynamic PSO Multi-Blend / Multi-Format Cache
-    std::cout << "\n[79.3] Testing RHIParticleRenderer Initialization & Dynamic PSO Caching..." << std::endl;
+    // [79.3] VFXRenderPlanner & VFXMaterialBinding Resolution Contract
+    std::cout << "\n[79.3] Testing VFXRenderPlanner Packing, Batch Ordering & Material Binding..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
-        if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
-            devDesc.Headless = true;
-            devDesc.AllowFallback = true;
-            assert(rhiDevice.Init(devDesc));
-        }
-
-        Axle::RHIParticleRenderer particleRenderer;
-        assert(particleRenderer.Init(rhiDevice));
-        assert(particleRenderer.IsValid());
-        assert(particleRenderer.GetPipelineLayout().IsValid());
-        assert(particleRenderer.GetConstantBuffer().IsValid());
-        assert(particleRenderer.GetInstanceBuffer().IsValid());
-
-        // Test SDR Pipeline caching across blend modes
-        auto* pAlphaSDR = particleRenderer.GetOrCreatePipeline(Axle::ParticleBlendMode::AlphaBlend, nri::Format::RGBA8_UNORM);
-        auto* pAddSDR = particleRenderer.GetOrCreatePipeline(Axle::ParticleBlendMode::Additive, nri::Format::RGBA8_UNORM);
-        auto* pMulSDR = particleRenderer.GetOrCreatePipeline(Axle::ParticleBlendMode::Multiply, nri::Format::RGBA8_UNORM);
-        assert(pAlphaSDR != nullptr);
-        assert(pAddSDR != nullptr);
-        assert(pMulSDR != nullptr);
-        assert(pAlphaSDR != pAddSDR);
-        assert(pAlphaSDR != pMulSDR);
-
-        // Test HDR Pipeline caching
-        auto* pAlphaHDR = particleRenderer.GetOrCreatePipeline(Axle::ParticleBlendMode::AlphaBlend, nri::Format::RGBA16_SFLOAT);
-        auto* pAddHDR = particleRenderer.GetOrCreatePipeline(Axle::ParticleBlendMode::Additive, nri::Format::RGBA16_SFLOAT);
-        assert(pAlphaHDR != nullptr);
-        assert(pAddHDR != nullptr);
-        assert(pAlphaHDR != pAlphaSDR);
-
-        // Test MSAA 4x Pipeline
-        auto* pAlphaMSAA = particleRenderer.GetOrCreatePipeline(Axle::ParticleBlendMode::AlphaBlend, nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT, 4);
-        assert(pAlphaMSAA != nullptr);
-        assert(pAlphaMSAA != pAlphaSDR);
-
-        // Test Cache Hit (returns identical pointer)
-        auto* pAlphaSDR_Hit = particleRenderer.GetOrCreatePipeline(Axle::ParticleBlendMode::AlphaBlend, nri::Format::RGBA8_UNORM);
-        assert(pAlphaSDR_Hit == pAlphaSDR);
-
-        std::cout << "  -> Initialized RHIParticleRenderer with 512B CBV & dynamic instance buffer." << std::endl;
-        std::cout << "  -> Cached PSOs for AlphaBlend, Additive, and Multiply across SDR, HDR, and MSAA targets." << std::endl;
-        std::cout << "  -> PASS: RHIParticleRenderer lifecycle and PSO cache validated." << std::endl;
-
-        particleRenderer.Shutdown();
-    }
-
-    // [79.4] Standalone Particle Batch Streaming & Command Recording (500 Particles)
-    std::cout << "\n[79.4] Testing Standalone Particle Batch Streaming & GPU Command Execution..." << std::endl;
-    {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
-        if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
-            devDesc.Headless = true;
-            devDesc.AllowFallback = true;
-            assert(rhiDevice.Init(devDesc));
-        }
-
-        Axle::RHIParticleRenderer particleRenderer;
-        assert(particleRenderer.Init(rhiDevice));
-
-        // Create 1280x720 Color & Depth Render Targets
-        Axle::RHI::RHITexture colorTarget;
-        assert(colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "Test_ColorTarget")));
-
-        Axle::RHI::RHITexture depthTarget;
-        assert(depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "Test_DepthTarget")));
-
-        // Spawn 500 active particles with varying kinematics
         Axle::ParticleEmitterConfig emitterCfg = Axle::ParticleEmitterConfig::CreateTireBurnout();
         emitterCfg.MaxParticles = 1000;
+        emitterCfg.BlendMode = Axle::ParticleBlendMode::PremultipliedAlpha;
         Axle::ParticleSystem particleSystem(emitterCfg);
         particleSystem.EmitBurst(500, glm::vec3(0.0f, 0.5f, 0.0f));
         assert(particleSystem.GetActiveParticleCount() == 500);
 
+        Axle::EmitterResources res{};
+        const auto matSettings = Axle::VFXMaterialBinding::Resolve(emitterCfg, res);
+        assert(matSettings.BlendMode == Axle::VFXBlendMode::PremultipliedAlpha);
+
+        Axle::RenderVFXSnapshot snapshot;
+        const uint32_t packed = Axle::VFXRenderPlanner::PackPoolParticles(particleSystem.GetPool(), emitterCfg, snapshot.Particles);
+        assert(packed == 500 && snapshot.Particles.size() == 500);
+        const auto header = Axle::VFXRenderPlanner::BuildEmitterHeader(
+            emitterCfg, matSettings, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        snapshot.EmitterHeaders.push_back(header);
+        Axle::RenderVFXEmitterBatch batch{};
+        batch.ParticleOffset = 0;
+        batch.ParticleCount = packed;
+        batch.HeaderIndex = 0;
+        batch.BlendMode = matSettings.BlendMode;
+        batch.Material = matSettings;
+        batch.MaterialResolved = true;
+        snapshot.Batches.push_back(batch);
+
         Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
-        camera.SetPosition(glm::vec3(0.0f, 2.0f, 5.0f));
-        camera.SetRotation(glm::vec3(-15.0f, 0.0f, 0.0f));
+        std::vector<Axle::VFXSortKey> scratchKeys;
+        std::vector<uint32_t> sortedIndices;
+        Axle::VFXRenderPlanner::BuildSortedIndices(snapshot.Particles.data(), header, batch, camera, scratchKeys, sortedIndices);
+        assert(sortedIndices.size() == 500);
 
-        Axle::RHI::RHICommandBuffer cmd;
-        assert(cmd.Init(rhiDevice.GetGraphicsQueue()));
-        assert(cmd.Begin());
-
-        cmd.TransitionTexture(colorTarget.GetNative(), Axle::RHI::RHIResourceLayout::Undefined, Axle::RHI::RHIResourceLayout::ColorAttachment);
-        cmd.TransitionTexture(depthTarget.GetNative(), Axle::RHI::RHIResourceLayout::Undefined, Axle::RHI::RHIResourceLayout::DepthStencilWrite);
-
-        nri::AttachmentDesc colorAttachment{};
-        colorAttachment.descriptor = colorTarget.GetRTV();
-        colorAttachment.loadOp = nri::LoadOp::CLEAR;
-        colorAttachment.storeOp = nri::StoreOp::STORE;
-        colorAttachment.clearValue.color.f = { 0.1f, 0.2f, 0.4f, 1.0f };
-
-        nri::AttachmentDesc depthAttachment{};
-        depthAttachment.descriptor = depthTarget.GetDSV();
-        depthAttachment.loadOp = nri::LoadOp::CLEAR;
-        depthAttachment.storeOp = nri::StoreOp::STORE;
-        depthAttachment.clearValue.depthStencil.depth = 1.0f;
-
-        nri::RenderingDesc renderingDesc{};
-        renderingDesc.colors = &colorAttachment;
-        renderingDesc.colorNum = 1;
-        renderingDesc.depth = depthAttachment;
-
-        cmd.BeginRendering(renderingDesc);
-
-        particleRenderer.Begin(cmd, camera, nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT, 1);
-        particleRenderer.Render(cmd, particleSystem.GetPool(), particleSystem.GetConfig());
-        particleRenderer.End();
-
-        cmd.EndRendering();
-        cmd.TransitionTexture(colorTarget.GetNative(), Axle::RHI::RHIResourceLayout::ColorAttachment, Axle::RHI::RHIResourceLayout::ShaderResource);
-        assert(cmd.End());
-
-        auto* queue = rhiDevice.GetGraphicsQueue();
-        cmd.Submit(queue);
-        assert(rhiDevice.WaitIdle());
-
-        assert(particleRenderer.GetDrawCallCount() == 1);
-        assert(particleRenderer.GetRenderedParticleCount() == 500);
-
-        std::cout << "  -> Dispatched batch of 500 particles via CmdDraw(6, 500, 0, 0)." << std::endl;
-        std::cout << "  -> Dynamic instance buffer streamed 42,000 bytes (500 * 84B) without staging stalls." << std::endl;
-        std::cout << "  -> PASS: Standalone particle batch dispatch verified." << std::endl;
-
-        cmd.Shutdown();
-        colorTarget.Shutdown();
-        depthTarget.Shutdown();
-        particleRenderer.Shutdown();
+        std::cout << "  -> Packed 500 particles zero-copy into 32,000 bytes (500 * 64B VFXRenderParticle)." << std::endl;
+        std::cout << "  -> PASS: VFXRenderPlanner & VFXMaterialBinding contract verified." << std::endl;
     }
 
-    // [79.5] End-to-End Scene Rendering Integration with Particle Emitters & Gameplay VFX
-    std::cout << "\n[79.5] Testing End-to-End Multi-Pass Scene Rendering with VFX Components..." << std::endl;
+    // [79.4] End-to-End Scene Rendering Integration with Particle Emitters & Gameplay VFX
+    std::cout << "\n[79.4] Testing End-to-End Multi-Pass Scene Rendering with VFXTranslucentPass..." << std::endl;
     {
         auto& rhiDevice = Axle::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
@@ -3531,8 +3409,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
 
         Axle::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
-        assert(sceneRenderer.GetParticleRenderer() != nullptr);
-        assert(sceneRenderer.GetParticleRenderer()->IsValid());
+        assert(sceneRenderer.GetVFXTranslucentPass() != nullptr);
 
         auto scene = std::make_shared<Axle::Scene>();
 
@@ -3610,9 +3487,8 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         sceneRenderer.RenderScene(scene, sceneCamera, &viewportColor, &viewportDepth, settingsParticles);
         uint32_t particleDrawCalls = sceneRenderer.GetDrawCallCount();
         assert(particleDrawCalls > baseDrawCalls);
-        assert(sceneRenderer.GetParticleRenderer()->GetRenderedParticleCount() > 0);
         std::cout << "  -> Subtest B: Scene rendering with particles enabled = " << particleDrawCalls
-                  << " draw calls (" << sceneRenderer.GetParticleRenderer()->GetRenderedParticleCount() << " particles rendered)." << std::endl;
+                  << " draw calls." << std::endl;
 
         // Subtest C: Full Film Pipeline (MSAA 4x + Particles + ACES Tone Mapping + FXAA)
         Axle::SceneRenderSettings settingsFull{};

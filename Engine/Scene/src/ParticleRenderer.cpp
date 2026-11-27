@@ -1,5 +1,6 @@
 #include <Axle/ParticleRenderer.hpp>
-#include <Axle/RHIParticleRenderer.hpp>
+#include <Axle/VFXRenderPlanner.hpp>
+#include <Axle/VFXMaterialBinding.hpp>
 #include <Axle/RenderCommand.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/FileSystem.hpp>
@@ -416,6 +417,9 @@ namespace Axle {
             case ParticleBlendMode::Multiply:
                 RenderCommand::SetBlendMultiply();
                 break;
+            case ParticleBlendMode::PremultipliedAlpha:
+                RenderCommand::SetBlendPremultiplied();
+                break;
             case ParticleBlendMode::Cutout:
                 RenderCommand::SetBlendAlpha();
                 break;
@@ -435,21 +439,109 @@ namespace Axle {
                                  const std::shared_ptr<Texture2D>& normalMap,
                                  float softnessDistance,
                                  const glm::vec3& emitterPosition,const glm::quat& emitterRotation,const glm::vec3& emitterScale,
-                                 const EffectiveParticleRenderSettings* material) {
-        uint32_t activeCount = pool.GetActiveCount();
+                                 const VFXMaterialSettings* material) {
+        const uint32_t activeCount = pool.GetActiveCount();
         if (activeCount == 0 || !m_Shader || !m_VAO) {
             return;
         }
 
-        ApplyBlendMode(config.BlendMode);
-        RenderCommand::SetDepthMask(material?material->DepthWrite:config.BlendMode==ParticleBlendMode::Cutout);
-        m_Shader->SetFloat4("u_MaterialTint",material?material->BaseColor:glm::vec4(1));
-        m_Shader->SetFloat4("u_MaterialEmission",material?glm::vec4(material->EmissiveColor,material->EmissiveIntensity):glm::vec4(0));
-        m_Shader->SetFloat4("u_UVTransform",material?glm::vec4(material->UVScale,material->UVOffset):glm::vec4(1,1,0,0));
-        m_Shader->SetFloat("u_AlphaCutoff",material?material->AlphaCutoff:0.5f);
-        m_Shader->SetInt("u_IsCutout",config.BlendMode==ParticleBlendMode::Cutout?1:0);
+        VFXMaterialSettings fallbackMat;
+        if (!material) {
+            fallbackMat.BlendMode = ToVFXBlendMode(config.BlendMode);
+            fallbackMat.LightingEnabled = config.LightingEnabled;
+            fallbackMat.WrapLighting = config.WrapLighting;
+            fallbackMat.ScatteringFactor = config.ScatteringFactor;
+            fallbackMat.NormalMapStrength = config.NormalMapStrength;
+            fallbackMat.DepthWrite = (config.BlendMode == ParticleBlendMode::Cutout);
+            material = &fallbackMat;
+        }
 
-        // 1. Texture Binding (Slot 0: Base / Flipbook, Slot 1: Normal Map)
+        std::vector<VFXRenderParticle> packed;
+        VFXRenderPlanner::PackPoolParticles(pool, config, packed);
+        const VFXEmitterHeader hdr = VFXRenderPlanner::BuildEmitterHeader(config, *material, emitterPosition, emitterRotation, emitterScale);
+
+        RenderVFXEmitterBatch batch{};
+        batch.ParticleCount = activeCount;
+        batch.BlendMode = material->BlendMode;
+        batch.Orientation = ToVFXOrientationMode(config.Orientation);
+        batch.SimulationSpace = ToVFXSimulationSpaceMode(config.SimulationSpace);
+        batch.SubFrameBlending = config.SubFrameBlending;
+        batch.LightingEnabled = material->LightingEnabled;
+        batch.NearFadeEnabled = config.NearFadeEnabled;
+        batch.NearFadeStart = config.NearFadeStart;
+        batch.NearFadeEnd = config.NearFadeEnd;
+        batch.FarFadeEnabled = config.FarFadeEnabled;
+        batch.FarFadeStart = config.FarFadeStart;
+        batch.FarFadeEnd = config.FarFadeEnd;
+        batch.SoftnessDistance = (softnessDistance > 0.0f) ? softnessDistance : config.SoftnessDistance;
+        batch.WrapLighting = material->WrapLighting;
+        batch.ScatteringFactor = material->ScatteringFactor;
+        batch.NormalMapStrength = material->NormalMapStrength;
+        batch.Position = emitterPosition;
+        batch.Rotation = emitterRotation;
+        batch.Scale = emitterScale;
+        batch.Material = *material;
+
+        PerspectiveCamera camera;
+        camera.SetViewMatrix(m_ViewMatrix, m_CameraPos);
+        std::vector<VFXSortKey> keys;
+        std::vector<uint32_t> sorted;
+        VFXRenderPlanner::BuildSortedIndices(packed.data(), hdr, batch, camera, keys, sorted);
+
+        std::vector<ParticleInstanceVertex> instances(sorted.size());
+        const bool isLocal = (config.SimulationSpace == ParticleSimulationSpace::Local);
+        const float cols = static_cast<float>(std::max(1u, config.TextureCols));
+        const float rows = static_cast<float>(std::max(1u, config.TextureRows));
+        const float cellW = 1.0f / cols;
+        const float cellH = 1.0f / rows;
+        const float maxScale = isLocal
+            ? std::max({std::abs(emitterScale.x), std::abs(emitterScale.y), std::abs(emitterScale.z)})
+            : 1.0f;
+
+        for (size_t i = 0; i < sorted.size(); ++i) {
+            const VFXRenderParticle& rp = packed[sorted[i]];
+            auto& v = instances[i];
+            if (isLocal) {
+                v.Position = emitterPosition + (emitterRotation * (rp.Position * emitterScale));
+                v.Velocity = emitterRotation * (rp.Velocity * emitterScale);
+            } else {
+                v.Position = rp.Position;
+                v.Velocity = rp.Velocity;
+            }
+            v.Size = rp.ScaleX * maxScale;
+            const glm::vec2 rg = VFXUnpackHalf2(rp.ColorRG_Half);
+            const glm::vec2 ba = VFXUnpackHalf2(rp.ColorBA_Half);
+            v.Color = glm::vec4(rg.x, rg.y, ba.x, ba.y);
+            const glm::quat q = VFXUnpackQuatSnorm16(rp.QuatSnorm16_XY, rp.QuatSnorm16_ZW);
+            v.Rotation = 2.0f * std::atan2(q.z, q.w);
+            v.Orientation = static_cast<int>(config.Orientation);
+            const uint32_t f0 = rp.FlipbookFrames16 & 0xFFFFu;
+            const uint32_t f1 = (rp.FlipbookFrames16 >> 16u) & 0xFFFFu;
+            const glm::vec2 ageBlend = VFXUnpackHalf2(rp.AgeAndSubBlend_Half2);
+            v.UVOffsetScale = glm::vec4((f0 % static_cast<uint32_t>(cols)) * cellW, (f0 / static_cast<uint32_t>(cols)) * cellH, cellW, cellH);
+            v.UVSubFrame = glm::vec4((f1 % static_cast<uint32_t>(cols)) * cellW, (f1 / static_cast<uint32_t>(cols)) * cellH, ageBlend.y, batch.LightingEnabled ? 1.0f : 0.0f);
+        }
+
+        RenderPreparedBatch(batch, instances, texture, normalMap);
+    }
+
+    void ParticleRenderer::RenderPreparedBatch(const RenderVFXEmitterBatch& batch,
+                                               const std::vector<ParticleInstanceVertex>& instances,
+                                               const std::shared_ptr<Texture2D>& texture,
+                                               const std::shared_ptr<Texture2D>& normalMap) {
+        if (instances.empty() || !m_Shader || !m_VAO) {
+            return;
+        }
+
+        const auto glMode = static_cast<ParticleBlendMode>(static_cast<uint8_t>(batch.BlendMode));
+        ApplyBlendMode(glMode);
+        RenderCommand::SetDepthMask(batch.Material.DepthWrite || batch.BlendMode == VFXBlendMode::Cutout);
+        m_Shader->SetFloat4("u_MaterialTint", batch.Material.BaseColor);
+        m_Shader->SetFloat4("u_MaterialEmission", glm::vec4(batch.Material.EmissiveColor, batch.Material.EmissiveIntensity));
+        m_Shader->SetFloat4("u_UVTransform", glm::vec4(batch.Material.UVScale, batch.Material.UVOffset));
+        m_Shader->SetFloat("u_AlphaCutoff", batch.Material.AlphaCutoff);
+        m_Shader->SetInt("u_IsCutout", batch.BlendMode == VFXBlendMode::Cutout ? 1 : 0);
+
         if (texture) {
             texture->Bind(0);
             m_Shader->SetInt("u_ParticleTexture", 0);
@@ -462,13 +554,12 @@ namespace Axle {
             normalMap->Bind(1);
             m_Shader->SetInt("u_ParticleNormalMap", 1);
             m_Shader->SetInt("u_HasNormalMap", 1);
-            m_Shader->SetFloat("u_NormalMapStrength", config.NormalMapStrength);
+            m_Shader->SetFloat("u_NormalMapStrength", batch.NormalMapStrength);
         } else {
             m_Shader->SetInt("u_HasNormalMap", 0);
         }
 
-        // 2. Soft Particles depth buffer setup (Slot 2)
-        float effSoftDist = (softnessDistance > 0.0f) ? softnessDistance : config.SoftnessDistance;
+        const float effSoftDist = batch.SoftnessDistance;
         if (m_SceneFBO && m_SceneDepthCopy && effSoftDist > 0.0f) {
             RenderCommand::BindTexture2D(2, m_SceneDepthCopy);
             m_Shader->SetInt("u_SceneDepthBuffer", 2);
@@ -481,18 +572,15 @@ namespace Axle {
             m_Shader->SetInt("u_SoftParticlesEnabled", 0);
         }
 
-        // 3. Sub-Frame Blending Uniforms
-        m_Shader->SetInt("u_SubFrameBlendingEnabled", config.SubFrameBlending ? 1 : 0);
-
-        // 4. Volumetric Lighting Uniforms
-        m_Shader->SetInt("u_LightingEnabled", config.LightingEnabled ? 1 : 0);
-        m_Shader->SetFloat("u_WrapLighting", config.WrapLighting);
-        m_Shader->SetFloat("u_ScatteringFactor", config.ScatteringFactor);
+        m_Shader->SetInt("u_SubFrameBlendingEnabled", batch.SubFrameBlending ? 1 : 0);
+        m_Shader->SetInt("u_LightingEnabled", batch.LightingEnabled ? 1 : 0);
+        m_Shader->SetFloat("u_WrapLighting", batch.WrapLighting);
+        m_Shader->SetFloat("u_ScatteringFactor", batch.ScatteringFactor);
         m_Shader->SetFloat3("u_SunDirection", m_LightEnvironment.SunDirection);
         m_Shader->SetFloat3("u_SunColor", m_LightEnvironment.SunColor);
         m_Shader->SetFloat3("u_AmbientColor", m_LightEnvironment.AmbientColor);
 
-        int pointLightCount = static_cast<int>(std::min<size_t>(m_LightEnvironment.PointLights.size(), 4));
+        const int pointLightCount = static_cast<int>(std::min<size_t>(m_LightEnvironment.PointLights.size(), 4));
         m_Shader->SetInt("u_PointLightCount", pointLightCount);
         for (int k = 0; k < pointLightCount; ++k) {
             const auto& pl = m_LightEnvironment.PointLights[k];
@@ -502,24 +590,21 @@ namespace Axle {
             m_Shader->SetFloat("u_PointLightIntensities[" + std::to_string(k) + "]", pl.Intensity);
         }
 
-        // 5. Camera Near-Plane & Far Distance Fading
-        m_Shader->SetInt("u_NearFadeEnabled", config.NearFadeEnabled ? 1 : 0);
-        m_Shader->SetFloat("u_NearFadeStart", config.NearFadeStart);
-        m_Shader->SetFloat("u_NearFadeEnd", config.NearFadeEnd);
-        m_Shader->SetInt("u_FarFadeEnabled", config.FarFadeEnabled ? 1 : 0);
-        m_Shader->SetFloat("u_FarFadeStart", config.FarFadeStart);
-        m_Shader->SetFloat("u_FarFadeEnd", config.FarFadeEnd);
+        m_Shader->SetInt("u_NearFadeEnabled", batch.NearFadeEnabled ? 1 : 0);
+        m_Shader->SetFloat("u_NearFadeStart", batch.NearFadeStart);
+        m_Shader->SetFloat("u_NearFadeEnd", batch.NearFadeEnd);
+        m_Shader->SetInt("u_FarFadeEnabled", batch.FarFadeEnabled ? 1 : 0);
+        m_Shader->SetFloat("u_FarFadeStart", batch.FarFadeStart);
+        m_Shader->SetFloat("u_FarFadeEnd", batch.FarFadeEnd);
 
-        PerspectiveCamera camera;
-        camera.SetViewMatrix(m_ViewMatrix,m_CameraPos);
-        std::vector<ParticleDrawPacket> packets;
-        ParticleRenderPlanner::BuildDrawPackets(pool,config,camera,emitterPosition,emitterRotation,packets,MAX_PARTICLES_PER_BATCH,emitterScale);
-        for(const auto& packet:packets) {
-            m_InstanceVBO->SetData(packet.Instances.data(),static_cast<u32>(packet.Instances.size()*sizeof(ParticleInstanceVertex)));
-            RenderCommand::DrawIndexedInstanced(m_VAO,packet.InstanceCount);
-            ++m_DrawCallCount;m_RenderedParticleCount+=packet.InstanceCount;
+        const uint32_t total = static_cast<uint32_t>(instances.size());
+        for (uint32_t offset = 0; offset < total; offset += MAX_PARTICLES_PER_BATCH) {
+            const uint32_t batchCount = std::min(total - offset, MAX_PARTICLES_PER_BATCH);
+            m_InstanceVBO->SetData(instances.data() + offset, static_cast<u32>(batchCount * sizeof(ParticleInstanceVertex)));
+            RenderCommand::DrawIndexedInstanced(m_VAO, batchCount);
+            ++m_DrawCallCount;
+            m_RenderedParticleCount += batchCount;
         }
-
     }
 
 }
