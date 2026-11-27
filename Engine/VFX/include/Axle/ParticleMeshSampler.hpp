@@ -50,6 +50,7 @@ namespace Axle {
 
         // Area-weighted barycentric square-root sampling
         bool Sample(glm::vec3& outPos, glm::vec3& outNormal, std::mt19937& rng) const;
+        bool SampleDeterministic(glm::vec3& outPos, glm::vec3& outNormal, float uTri, float uBary1, float uBary2) const;
 
     private:
         std::vector<ParticleMeshTriangle> m_Triangles;

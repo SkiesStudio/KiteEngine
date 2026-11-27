@@ -1,6 +1,7 @@
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsScene.hpp>
+#include <Axle/VFXHashPRNG.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -85,6 +86,7 @@ namespace Axle {
             System->SetConfig(Config);
         }
         System->SetSeed(HashEmitterSeed(baseSeed, Id));
+        System->SetDeterministicIdentity(baseSeed, VFXHashPRNG::HashString32(Id.empty() ? Name : Id));
         System->SetEmitting(Enabled && !TriggerOnly && Config.PlayOnAwake);
     }
 
@@ -145,6 +147,7 @@ namespace Axle {
                                                    uint32_t seedOverride,
                                                    bool startPlaying,
                                                    bool isCharacterEffect,
+                                                   const VFXParameterOverrides& paramOverrides,
                                                    const VFXMaterialOverrides& materialOverrides,
                                                    PhysicsScene* physicsScene) {
         uint32_t slot = 0;
@@ -164,13 +167,20 @@ namespace Axle {
         inst.Handle = {slot, gen};
         inst.OwnerEntity = owner;
         inst.SharedRecord = std::move(sharedRecord);
-        inst.EffectiveDefinition = def;
-        inst.Seed = (seedOverride != 0) ? seedOverride : def.Seed;
+        inst.AuthoredDefinition = inst.SharedRecord ? ParticleEffectDefinition{} : def;
+        inst.ActiveParameterOverrides = paramOverrides;
+        inst.ActiveMaterialOverrides = materialOverrides;
+
+        const ParticleEffectDefinition& baseDef = inst.SharedRecord ? inst.SharedRecord->Definition : inst.AuthoredDefinition;
+        VFXBlackboard::Resolve(baseDef, inst.ActiveParameterOverrides, inst.ResolvedBlackboard, &inst.OverrideDiagnostics);
+        VFXBlackboard::ApplyToDefinition(baseDef, inst.ResolvedBlackboard, inst.EffectiveDefinition);
+
+        inst.Seed = (seedOverride != 0) ? seedOverride : inst.EffectiveDefinition.Seed;
         inst.Playing = startPlaying;
         inst.IsCharacterEffect = isCharacterEffect;
 
-        inst.Emitters.reserve(def.Emitters.size());
-        for (const auto& ed : def.Emitters) {
+        inst.Emitters.reserve(inst.EffectiveDefinition.Emitters.size());
+        for (const auto& ed : inst.EffectiveDefinition.Emitters) {
             VFXRuntimeEmitterStack stack;
             stack.Id = ed.Id;
             stack.Name = ed.Name;
@@ -189,7 +199,7 @@ namespace Axle {
             inst.Emitters.push_back(std::move(stack));
         }
 
-        ApplyMaterialOverrides(inst.Emitters, materialOverrides);
+        ApplyMaterialOverrides(inst.Emitters, inst.ActiveMaterialOverrides);
 
         for (auto& stack : inst.Emitters) {
             stack.Initialize(inst.Seed);
@@ -201,6 +211,47 @@ namespace Axle {
 
         BindPhysicsSceneToInstance(inst, physicsScene);
         return inst.Handle;
+    }
+
+    bool SceneVFXSystem::ApplyOverridesInPlace(VFXRuntimeInstance& inst,
+                                               const VFXParameterOverrides& paramOverrides,
+                                               const VFXMaterialOverrides& materialOverrides,
+                                               std::vector<VFXDiagnostic>* outDiagnostics) {
+        const ParticleEffectDefinition& baseDef = inst.SharedRecord ? inst.SharedRecord->Definition : inst.AuthoredDefinition;
+        inst.ActiveParameterOverrides = paramOverrides;
+        inst.ActiveMaterialOverrides = materialOverrides;
+        inst.OverrideDiagnostics.clear();
+
+        VFXBlackboard::Resolve(baseDef, inst.ActiveParameterOverrides, inst.ResolvedBlackboard, &inst.OverrideDiagnostics);
+        VFXBlackboard::ApplyToDefinition(baseDef, inst.ResolvedBlackboard, inst.EffectiveDefinition);
+
+        if (outDiagnostics && !inst.OverrideDiagnostics.empty()) {
+            outDiagnostics->insert(outDiagnostics->end(), inst.OverrideDiagnostics.begin(), inst.OverrideDiagnostics.end());
+        }
+
+        for (size_t i = 0; i < inst.Emitters.size() && i < inst.EffectiveDefinition.Emitters.size(); ++i) {
+            auto& stack = inst.Emitters[i];
+            const auto& ed = inst.EffectiveDefinition.Emitters[i];
+            const auto prevRaycast = stack.Config.Collision.WorldRaycast;
+            stack.Config = ed.Config;
+            stack.Config.Collision.WorldRaycast = prevRaycast;
+            stack.Resources = ed.Resources;
+            if (!ed.ShapeMeshRef.empty() && stack.Config.Shape.MeshPath.empty()) {
+                stack.Config.Shape.MeshPath = ed.ShapeMeshRef;
+            }
+            if (ed.MaterialAssetUUID != 0 && stack.Config.MaterialAsset == 0) {
+                stack.Config.MaterialAsset = ed.MaterialAssetUUID;
+            }
+        }
+        ApplyMaterialOverrides(inst.Emitters, inst.ActiveMaterialOverrides);
+        for (auto& stack : inst.Emitters) {
+            if (stack.System) {
+                stack.System->SetConfig(stack.Config);
+                stack.System->SetEmitting(inst.Playing && stack.Enabled && !stack.TriggerOnly &&
+                                          stack.Config.PlayOnAwake);
+            }
+        }
+        return inst.OverrideDiagnostics.empty();
     }
 
     void SceneVFXSystem::DestroySlot(VFXInstanceHandle handle) {
@@ -293,8 +344,12 @@ namespace Axle {
                                           comp.SeedOverride,
                                           playing,
                                           false,
+                                          comp.ParameterOverrides,
                                           comp.MaterialOverrides,
                                           physicsScene);
+        if (const auto* inst = GetInstance(comp.RuntimeHandle); inst && !inst->OverrideDiagnostics.empty()) {
+            comp.LastDiagnostic = inst->OverrideDiagnostics.front().Message;
+        }
         return comp.RuntimeHandle;
     }
 
@@ -311,7 +366,7 @@ namespace Axle {
                 def = &record->Definition;
             }
         }
-        return AllocateSlot(owner, *def, record, 0, true, true, {}, physicsScene);
+        return AllocateSlot(owner, *def, record, 0, true, true, {}, {}, physicsScene);
     }
 
     void SceneVFXSystem::EnsureCharacterInstances(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene) {
@@ -635,9 +690,91 @@ namespace Axle {
             const bool matchPath = (!assetPath.empty() && comp.AssetPath == assetPath);
             if (matchUUID || matchPath) {
                 RebuildInstance(scene, entityID, nullptr);
+                if (outDiagnostics) {
+                    if (const auto* inst = GetInstance(comp.RuntimeHandle); inst && !inst->OverrideDiagnostics.empty()) {
+                        outDiagnostics->insert(outDiagnostics->end(),
+                                               inst->OverrideDiagnostics.begin(),
+                                               inst->OverrideDiagnostics.end());
+                    }
+                }
             }
         }
         return true;
+    }
+
+    bool SceneVFXSystem::SetParameterOverride(SceneData& scene,
+                                              entt::entity entity,
+                                              const std::string& paramId,
+                                              const VFXTypedValue& value,
+                                              std::vector<VFXDiagnostic>* outDiagnostics) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<VFXComponent>(entity)) return false;
+        auto& comp = registry.get<VFXComponent>(entity);
+        comp.SetParameterOverride(paramId, value);
+        const auto handle = EnsureInstance(scene, entity, nullptr);
+        auto* inst = GetInstance(handle);
+        if (!inst) return false;
+        const bool ok = ApplyOverridesInPlace(*inst, comp.ParameterOverrides, comp.MaterialOverrides, outDiagnostics);
+        comp.LastDiagnostic = inst->OverrideDiagnostics.empty() ? std::string{} : inst->OverrideDiagnostics.front().Message;
+        return ok;
+    }
+
+    bool SceneVFXSystem::ResetParameterOverride(SceneData& scene, entt::entity entity, const std::string& paramId) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<VFXComponent>(entity)) return false;
+        auto& comp = registry.get<VFXComponent>(entity);
+        comp.ClearParameterOverride(paramId);
+        if (auto* inst = GetInstance(comp.RuntimeHandle)) {
+            ApplyOverridesInPlace(*inst, comp.ParameterOverrides, comp.MaterialOverrides, nullptr);
+            comp.LastDiagnostic = inst->OverrideDiagnostics.empty() ? std::string{} : inst->OverrideDiagnostics.front().Message;
+        }
+        return true;
+    }
+
+    void SceneVFXSystem::ResetAllParameterOverrides(SceneData& scene, entt::entity entity) {
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity) || !registry.all_of<VFXComponent>(entity)) return;
+        auto& comp = registry.get<VFXComponent>(entity);
+        comp.ParameterOverrides.clear();
+        if (auto* inst = GetInstance(comp.RuntimeHandle)) {
+            ApplyOverridesInPlace(*inst, comp.ParameterOverrides, comp.MaterialOverrides, nullptr);
+            comp.LastDiagnostic = inst->OverrideDiagnostics.empty() ? std::string{} : inst->OverrideDiagnostics.front().Message;
+        }
+    }
+
+    bool SceneVFXSystem::SetInstanceParameter(VFXInstanceHandle handle,
+                                              const std::string& paramId,
+                                              const VFXTypedValue& value,
+                                              std::vector<VFXDiagnostic>* outDiagnostics) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return false;
+        bool updated = false;
+        for (auto& ov : inst->ActiveParameterOverrides) {
+            if (ov.ParamId == paramId) {
+                ov.Value = value;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            inst->ActiveParameterOverrides.push_back({paramId, value});
+        }
+        return ApplyOverridesInPlace(*inst, inst->ActiveParameterOverrides, inst->ActiveMaterialOverrides, outDiagnostics);
+    }
+
+    bool SceneVFXSystem::ResetInstanceParameter(VFXInstanceHandle handle, const std::string& paramId) {
+        auto* inst = GetInstance(handle);
+        if (!inst) return false;
+        std::erase_if(inst->ActiveParameterOverrides, [&](const VFXParameterOverride& ov) { return ov.ParamId == paramId; });
+        return ApplyOverridesInPlace(*inst, inst->ActiveParameterOverrides, inst->ActiveMaterialOverrides, nullptr);
+    }
+
+    bool SceneVFXSystem::GetEffectiveParameter(VFXInstanceHandle handle,
+                                               const std::string& paramId,
+                                               VFXTypedValue& outValue) const {
+        const auto* inst = GetInstance(handle);
+        if (!inst) return false;
+        return inst->ResolvedBlackboard.GetValue(paramId, outValue);
     }
 
 } // namespace Axle

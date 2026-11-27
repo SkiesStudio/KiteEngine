@@ -305,6 +305,95 @@ namespace Axle {
         return true;
     }
 
+    bool VFXEditorDocument::AddExposedParameter(const VFXExposedParameter& param) {
+        if (param.ParamId.empty()) return false;
+        for (const auto& existing : m_Definition.ExposedParameters) {
+            if (existing.ParamId == param.ParamId) return false;
+        }
+        ParticleEffectDefinition before = m_Definition;
+        const auto beforeSelection = m_SelectedEmitterId;
+        m_Definition.ExposedParameters.push_back(param);
+        RecordChange("Add Exposed Parameter", before, beforeSelection);
+        return true;
+    }
+
+    bool VFXEditorDocument::RemoveExposedParameter(const std::string& paramId) {
+        auto it = std::find_if(m_Definition.ExposedParameters.begin(), m_Definition.ExposedParameters.end(),
+                               [&](const VFXExposedParameter& p) { return p.ParamId == paramId; });
+        if (it == m_Definition.ExposedParameters.end()) return false;
+        ParticleEffectDefinition before = m_Definition;
+        const auto beforeSelection = m_SelectedEmitterId;
+        m_Definition.ExposedParameters.erase(it);
+        std::erase_if(m_Definition.ParameterBindings,
+                      [&](const VFXParameterBinding& b) { return b.ParamId == paramId; });
+        RecordChange("Remove Exposed Parameter", before, beforeSelection);
+        return true;
+    }
+
+    bool VFXEditorDocument::RenameExposedParameter(const std::string& oldParamId, const std::string& newParamId) {
+        if (oldParamId.empty() || newParamId.empty() || oldParamId == newParamId) return false;
+        auto targetIt = std::find_if(m_Definition.ExposedParameters.begin(), m_Definition.ExposedParameters.end(),
+                                     [&](const VFXExposedParameter& p) { return p.ParamId == oldParamId; });
+        if (targetIt == m_Definition.ExposedParameters.end()) return false;
+        for (const auto& existing : m_Definition.ExposedParameters) {
+            if (existing.ParamId == newParamId) return false;
+        }
+        ParticleEffectDefinition before = m_Definition;
+        const auto beforeSelection = m_SelectedEmitterId;
+        targetIt->ParamId = newParamId;
+        if (targetIt->DisplayName == oldParamId || targetIt->DisplayName.empty()) {
+            targetIt->DisplayName = newParamId;
+        }
+        for (auto& binding : m_Definition.ParameterBindings) {
+            if (binding.ParamId == oldParamId) {
+                binding.ParamId = newParamId;
+            }
+        }
+        RecordChange("Rename Exposed Parameter", before, beforeSelection);
+        return true;
+    }
+
+    bool VFXEditorDocument::SetExposedParameterDefault(const std::string& paramId, const VFXTypedValue& defaultValue) {
+        auto it = std::find_if(m_Definition.ExposedParameters.begin(), m_Definition.ExposedParameters.end(),
+                               [&](const VFXExposedParameter& p) { return p.ParamId == paramId; });
+        if (it == m_Definition.ExposedParameters.end() || it->Type != defaultValue.Type) return false;
+        if (it->DefaultValue == defaultValue) return false;
+        ParticleEffectDefinition before = m_Definition;
+        const auto beforeSelection = m_SelectedEmitterId;
+        it->DefaultValue = defaultValue;
+        RecordChange("Edit Exposed Parameter Default", before, beforeSelection);
+        return true;
+    }
+
+    bool VFXEditorDocument::AddParameterBinding(const VFXParameterBinding& binding) {
+        if (binding.ParamId.empty()) return false;
+        const auto paramIt = std::find_if(m_Definition.ExposedParameters.begin(), m_Definition.ExposedParameters.end(),
+                                          [&](const VFXExposedParameter& p) { return p.ParamId == binding.ParamId; });
+        if (paramIt == m_Definition.ExposedParameters.end()) return false;
+        for (const auto& existing : m_Definition.ParameterBindings) {
+            if (existing == binding) return false;
+        }
+        ParticleEffectDefinition before = m_Definition;
+        const auto beforeSelection = m_SelectedEmitterId;
+        m_Definition.ParameterBindings.push_back(binding);
+        RecordChange("Add Parameter Binding", before, beforeSelection);
+        return true;
+    }
+
+    bool VFXEditorDocument::RemoveParameterBinding(const std::string& paramId,
+                                                   const std::string& emitterId,
+                                                   VFXBindableTarget target) {
+        const size_t prevCount = m_Definition.ParameterBindings.size();
+        ParticleEffectDefinition before = m_Definition;
+        const auto beforeSelection = m_SelectedEmitterId;
+        std::erase_if(m_Definition.ParameterBindings, [&](const VFXParameterBinding& b) {
+            return b.ParamId == paramId && b.EmitterId == emitterId && b.Target == target;
+        });
+        if (m_Definition.ParameterBindings.size() == prevCount) return false;
+        RecordChange("Remove Parameter Binding", before, beforeSelection);
+        return true;
+    }
+
     void VFXEditorDocument::LoadDefinition(const ParticleEffectDefinition& definition) {
         auto value = definition;
         NewEffect(value.Name);

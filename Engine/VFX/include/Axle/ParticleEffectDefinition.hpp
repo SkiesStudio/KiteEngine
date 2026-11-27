@@ -85,6 +85,7 @@ namespace Axle {
         VFXSignificancePolicy SignificancePolicy = VFXSignificancePolicy::Cosmetic;
         VFXQualityScaling QualityScaling;
         std::vector<VFXExposedParameter> ExposedParameters;
+        std::vector<VFXParameterBinding> ParameterBindings;
         std::vector<EmitterDefinition> Emitters;
         std::vector<VFXEventLink> EventLinks;
         VFXEditorLayout EditorLayout;

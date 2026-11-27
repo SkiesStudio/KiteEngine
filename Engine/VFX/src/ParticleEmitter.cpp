@@ -1,6 +1,7 @@
 #include <Axle/ParticleEmitter.hpp>
 #include <Axle/ParticleModules.hpp>
 #include <Axle/ParticleMeshSampler.hpp>
+#include <Axle/VFXHashPRNG.hpp>
 #include <cmath>
 
 namespace Axle {
@@ -168,6 +169,108 @@ namespace Axle {
                     }
                 }
                 // Fallback for missing, empty, or degenerate mesh: origin point + (0, 1, 0)
+                outOffset = glm::vec3(0.0f);
+                outDir = glm::vec3(0.0f, 1.0f, 0.0f);
+                break;
+            }
+        }
+    }
+
+    void ParticleEmitterShape::SampleDeterministic(glm::vec3& outOffset,
+                                                   glm::vec3& outDir,
+                                                   uint32_t instanceSeed,
+                                                   uint32_t emitterSalt,
+                                                   uint32_t particleUID) const {
+        const glm::vec3 normDir = (glm::length(Direction) > 0.0001f) ? glm::normalize(Direction) : glm::vec3(0.0f, 1.0f, 0.0f);
+
+        switch (Type) {
+            case ParticleEmitterShapeType::Point: {
+                outOffset = glm::vec3(0.0f);
+                outDir = normDir;
+                break;
+            }
+            case ParticleEmitterShapeType::Sphere: {
+                if (SurfaceOnly) {
+                    outOffset = VFXHashPRNG::UnitVector(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u) * Radius;
+                } else {
+                    outOffset = VFXHashPRNG::InUnitSphere(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u) * Radius;
+                }
+                outDir = (glm::length(outOffset) > 0.0001f) ? glm::normalize(outOffset) : normDir;
+                break;
+            }
+            case ParticleEmitterShapeType::Hemisphere: {
+                glm::vec3 r = VFXHashPRNG::InUnitSphere(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u);
+                if (glm::dot(r, normDir) < 0.0f) {
+                    r = -r;
+                }
+                if (SurfaceOnly && glm::length(r) > 1e-6f) {
+                    r = glm::normalize(r);
+                }
+                outOffset = r * Radius;
+                outDir = (glm::length(outOffset) > 0.0001f) ? glm::normalize(outOffset) : normDir;
+                break;
+            }
+            case ParticleEmitterShapeType::Box: {
+                if (SurfaceOnly) {
+                    outOffset = VFXHashPRNG::InUnitBox(BoxExtents, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u);
+                    const int face = std::min(5, static_cast<int>(VFXHashPRNG::Range(0.0f, 6.0f, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 3u)));
+                    if (face == 0) outOffset.x = BoxExtents.x;
+                    else if (face == 1) outOffset.x = -BoxExtents.x;
+                    else if (face == 2) outOffset.y = BoxExtents.y;
+                    else if (face == 3) outOffset.y = -BoxExtents.y;
+                    else if (face == 4) outOffset.z = BoxExtents.z;
+                    else outOffset.z = -BoxExtents.z;
+                } else {
+                    outOffset = VFXHashPRNG::InUnitBox(BoxExtents, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u);
+                }
+                outDir = normDir;
+                break;
+            }
+            case ParticleEmitterShapeType::Cone: {
+                glm::vec3 up = (std::abs(normDir.y) < 0.999f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+                const glm::vec3 right = glm::normalize(glm::cross(normDir, up));
+                up = glm::cross(right, normDir);
+
+                const float r = Radius * std::sqrt(VFXHashPRNG::Float01(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u));
+                const float phi = VFXHashPRNG::Range(0.0f, 6.28318530718f, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 1u);
+                outOffset = (right * std::cos(phi) + up * std::sin(phi)) * r;
+
+                const float theta = VFXHashPRNG::Range(0.0f, ConeAngle, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 2u);
+                const float dirPhi = VFXHashPRNG::Range(0.0f, 6.28318530718f, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 3u);
+                const float sinTheta = std::sin(theta);
+                const glm::vec3 localDir(sinTheta * std::cos(dirPhi), sinTheta * std::sin(dirPhi), std::cos(theta));
+                outDir = glm::normalize(right * localDir.x + up * localDir.y + normDir * localDir.z);
+                break;
+            }
+            case ParticleEmitterShapeType::Line: {
+                const float t = VFXHashPRNG::Range(-0.5f, 0.5f, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u) * LineLength;
+                outOffset = glm::vec3(t, 0.0f, 0.0f);
+                outDir = normDir;
+                break;
+            }
+            case ParticleEmitterShapeType::Circle: {
+                glm::vec3 up = (std::abs(normDir.y) < 0.999f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+                const glm::vec3 right = glm::normalize(glm::cross(normDir, up));
+                up = glm::cross(right, normDir);
+                const float r = SurfaceOnly ? Radius : (Radius * std::sqrt(VFXHashPRNG::Float01(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u)));
+                const float phi = VFXHashPRNG::Range(0.0f, 6.28318530718f, instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 1u);
+                outOffset = (right * std::cos(phi) + up * std::sin(phi)) * r;
+                outDir = normDir;
+                break;
+            }
+            case ParticleEmitterShapeType::MeshSurface: {
+                if (MeshSampler && MeshSampler->IsValid()) {
+                    glm::vec3 sampledPos(0.0f);
+                    glm::vec3 sampledNormal(0.0f, 1.0f, 0.0f);
+                    const float u0 = VFXHashPRNG::Float01(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 0u);
+                    const float u1 = VFXHashPRNG::Float01(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 1u);
+                    const float u2 = VFXHashPRNG::Float01(instanceSeed, emitterSalt, particleUID, VFXParamSalt::Shape, 2u);
+                    if (MeshSampler->SampleDeterministic(sampledPos, sampledNormal, u0, u1, u2)) {
+                        outOffset = sampledPos;
+                        outDir = sampledNormal;
+                        break;
+                    }
+                }
                 outOffset = glm::vec3(0.0f);
                 outDir = glm::vec3(0.0f, 1.0f, 0.0f);
                 break;

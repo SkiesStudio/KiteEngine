@@ -205,4 +205,29 @@ namespace Axle {
     using VFXParameterOverrides = std::vector<VFXParameterOverride>;
     using VFXMaterialOverrides = std::vector<VFXMaterialOverride>;
 
+    enum class VFXBindableTarget : uint8_t {
+        EmissionRate = 0,
+        GravityModifier,
+        Drag,
+        Buoyancy,
+        StartColor,
+        ConstantAcceleration,
+        Wind,
+        WindInfluence,
+        StartSizeScale,
+        InitialSpeedScale,
+        LifetimeScale,
+        LightingEnabled,
+        BurstCount,
+        CurlNoiseStrength
+    };
+
+    struct VFXParameterBinding {
+        std::string ParamId;
+        std::string EmitterId;
+        VFXBindableTarget Target = VFXBindableTarget::EmissionRate;
+
+        bool operator==(const VFXParameterBinding&) const = default;
+    };
+
 } // namespace Axle

@@ -4,6 +4,7 @@
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Timestep.hpp>
+#include <Axle/VFXBlackboard.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXSchemaTypes.hpp>
 
@@ -47,7 +48,12 @@ namespace Axle {
         VFXInstanceHandle Handle;
         entt::entity OwnerEntity = entt::null;
         std::shared_ptr<const VFXAssetRecord> SharedRecord;
+        ParticleEffectDefinition AuthoredDefinition;
         ParticleEffectDefinition EffectiveDefinition;
+        VFXParameterOverrides ActiveParameterOverrides;
+        VFXMaterialOverrides ActiveMaterialOverrides;
+        VFXResolvedBlackboard ResolvedBlackboard;
+        std::vector<VFXDiagnostic> OverrideDiagnostics;
         uint32_t Seed = 1;
         bool Playing = true;
         bool IsCharacterEffect = false;
@@ -114,6 +120,22 @@ namespace Axle {
                          const std::string& assetPath,
                          std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
 
+        // Typed Blackboard Parameter Overrides (live without restarting simulation or mutating shared asset)
+        bool SetParameterOverride(SceneData& scene,
+                                  entt::entity entity,
+                                  const std::string& paramId,
+                                  const VFXTypedValue& value,
+                                  std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
+        bool ResetParameterOverride(SceneData& scene, entt::entity entity, const std::string& paramId);
+        void ResetAllParameterOverrides(SceneData& scene, entt::entity entity);
+
+        bool SetInstanceParameter(VFXInstanceHandle handle,
+                                  const std::string& paramId,
+                                  const VFXTypedValue& value,
+                                  std::vector<VFXDiagnostic>* outDiagnostics = nullptr);
+        bool ResetInstanceParameter(VFXInstanceHandle handle, const std::string& paramId);
+        bool GetEffectiveParameter(VFXInstanceHandle handle, const std::string& paramId, VFXTypedValue& outValue) const;
+
         // Helper for intra-effect sub-emitter routing
         static void DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks, uint32_t maxEventsPerTick = 500);
 
@@ -124,8 +146,13 @@ namespace Axle {
                                        uint32_t seedOverride,
                                        bool startPlaying,
                                        bool isCharacterEffect,
+                                       const VFXParameterOverrides& paramOverrides,
                                        const VFXMaterialOverrides& materialOverrides,
                                        PhysicsScene* physicsScene);
+        bool ApplyOverridesInPlace(VFXRuntimeInstance& inst,
+                                   const VFXParameterOverrides& paramOverrides,
+                                   const VFXMaterialOverrides& materialOverrides,
+                                   std::vector<VFXDiagnostic>* outDiagnostics);
         void DestroySlot(VFXInstanceHandle handle);
         VFXInstanceHandle CreateStandaloneDefinitionInstance(entt::entity owner,
                                                              UUID assetUUID,

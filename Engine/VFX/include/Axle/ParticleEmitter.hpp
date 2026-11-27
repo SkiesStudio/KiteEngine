@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/VFXCommon.hpp>
+#include <Axle/VFXParameterDistribution.hpp>
 #include <Axle/CurlNoise.hpp>
 #include <Axle/ParticleCollision.hpp>
 #include <Axle/ParticleForceField.hpp>
@@ -25,6 +26,11 @@ namespace Axle {
 
         void Sample(glm::vec3& outOffset, glm::vec3& outDir) const;
         void Sample(glm::vec3& outOffset, glm::vec3& outDir, std::mt19937& rng) const;
+        void SampleDeterministic(glm::vec3& outOffset,
+                                 glm::vec3& outDir,
+                                 uint32_t instanceSeed,
+                                 uint32_t emitterSalt,
+                                 uint32_t particleUID) const;
     };
 
     // Missing flags in older assets preserve the original simulation behavior.
@@ -76,6 +82,16 @@ namespace Axle {
         FloatCurve SizeOverLifetime = FloatCurve(1.0f, 0.0f);
         FloatCurve SpeedOverLifetime = FloatCurve(1.0f, 1.0f);
         FloatCurve AlphaOverLifetime = FloatCurve(1.0f, 1.0f);
+
+        // Rich distributions & scene-linear color gradient (M20-02.1)
+        bool UseSizeDistribution = false;
+        VFXFloatDistribution SizeDistribution = VFXFloatDistribution::MakeConstant(1.0f);
+        bool UseSpeedDistribution = false;
+        VFXFloatDistribution SpeedDistribution = VFXFloatDistribution::MakeConstant(1.0f);
+        bool UseAlphaDistribution = false;
+        VFXFloatDistribution AlphaDistribution = VFXFloatDistribution::MakeConstant(1.0f);
+        bool UseLinearColorGradient = false;
+        VFXColorAlphaGradient LinearColorGradient;
 
         glm::vec4 StartColor{1.0f};
 

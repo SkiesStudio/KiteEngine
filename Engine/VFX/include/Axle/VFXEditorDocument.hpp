@@ -62,6 +62,14 @@ namespace Axle {
         bool ReplaceEmitterConfig(const std::string& id, const ParticleEmitterConfig& cfg);
         bool SetEmitterResources(const std::string& id, const EmitterResources& res);
 
+        // Exposed Blackboard Parameters & Property Bindings (Undoable)
+        bool AddExposedParameter(const VFXExposedParameter& param);
+        bool RemoveExposedParameter(const std::string& paramId);
+        bool RenameExposedParameter(const std::string& oldParamId, const std::string& newParamId);
+        bool SetExposedParameterDefault(const std::string& paramId, const VFXTypedValue& defaultValue);
+        bool AddParameterBinding(const VFXParameterBinding& binding);
+        bool RemoveParameterBinding(const std::string& paramId, const std::string& emitterId, VFXBindableTarget target);
+
         // Undo / Redo
         void BeginTransaction();
         void CommitTransaction(const std::string& label);

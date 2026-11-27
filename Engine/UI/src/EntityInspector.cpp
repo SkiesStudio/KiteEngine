@@ -2728,6 +2728,8 @@ namespace Axle {
                                        static_cast<unsigned long long>(vfx.EffectAsset));
                     if (vfx.MissingAssetError && !vfx.LastDiagnostic.empty()) {
                         ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.0f), "%s", vfx.LastDiagnostic.c_str());
+                    } else if (!vfx.LastDiagnostic.empty()) {
+                        ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.25f, 1.0f), "%s", vfx.LastDiagnostic.c_str());
                     }
                     if (ImGui::Button("Make Unique")) {
                         ParticleEffectDefinition uniqueDef;
@@ -2742,6 +2744,79 @@ namespace Axle {
                     ImGui::SameLine();
                     if (ImGui::Button("Reload Shared Effect") && vfxSys) {
                         vfxSys->ReloadAsset(*scene, vfx.EffectAsset, vfx.AssetPath);
+                    }
+                }
+
+                // Exposed Blackboard Parameters & Instance Overrides (M20-02.2)
+                {
+                    const auto* inst = vfxSys ? vfxSys->GetEntityInstance(*scene, static_cast<entt::entity>(entity)) : nullptr;
+                    const ParticleEffectDefinition* authoredSrc = nullptr;
+                    if (vfx.BindingMode == VFXBindingMode::Reference) {
+                        if (inst && inst->SharedRecord) authoredSrc = &inst->SharedRecord->Definition;
+                    } else {
+                        authoredSrc = &vfx.InlineDefinition;
+                    }
+                    if (authoredSrc && !authoredSrc->ExposedParameters.empty() &&
+                        ImGui::TreeNodeEx("Exposed Parameters", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        for (const auto& param : authoredSrc->ExposedParameters) {
+                            ImGui::PushID(param.ParamId.c_str());
+                            VFXTypedValue currentVal = param.DefaultValue;
+                            bool isOverridden = false;
+                            for (const auto& ov : vfx.ParameterOverrides) {
+                                if (ov.ParamId == param.ParamId && ov.Value.Type == param.Type) {
+                                    currentVal = ov.Value;
+                                    isOverridden = true;
+                                    break;
+                                }
+                            }
+                            const char* label = param.DisplayName.empty() ? param.ParamId.c_str() : param.DisplayName.c_str();
+                            bool edited = false;
+                            switch (param.Type) {
+                                case VFXValueType::Bool:
+                                    edited = ImGui::Checkbox(label, &currentVal.BoolVal);
+                                    break;
+                                case VFXValueType::Int: {
+                                    int v = currentVal.IntVal;
+                                    if (param.HasRange)
+                                        edited = ImGui::SliderInt(label, &v, static_cast<int>(param.MinRange), static_cast<int>(param.MaxRange));
+                                    else
+                                        edited = ImGui::DragInt(label, &v);
+                                    if (edited) currentVal.IntVal = v;
+                                    break;
+                                }
+                                case VFXValueType::Float:
+                                    if (param.HasRange)
+                                        edited = ImGui::SliderFloat(label, &currentVal.VecVal.x, param.MinRange, param.MaxRange);
+                                    else
+                                        edited = ImGui::DragFloat(label, &currentVal.VecVal.x, 0.05f);
+                                    break;
+                                case VFXValueType::Vec2:
+                                    edited = ImGui::DragFloat2(label, &currentVal.VecVal.x, 0.05f);
+                                    break;
+                                case VFXValueType::Vec3:
+                                    edited = ImGui::DragFloat3(label, &currentVal.VecVal.x, 0.05f);
+                                    break;
+                                case VFXValueType::Vec4:
+                                    edited = ImGui::DragFloat4(label, &currentVal.VecVal.x, 0.05f);
+                                    break;
+                                case VFXValueType::Color:
+                                    edited = ImGui::ColorEdit4(label, &currentVal.VecVal.x);
+                                    break;
+                            }
+                            if (edited) {
+                                if (vfxSys) vfxSys->SetParameterOverride(*scene, static_cast<entt::entity>(entity), param.ParamId, currentVal);
+                                else vfx.SetParameterOverride(param.ParamId, currentVal);
+                            }
+                            if (isOverridden) {
+                                ImGui::SameLine();
+                                if (ImGui::SmallButton("Reset")) {
+                                    if (vfxSys) vfxSys->ResetParameterOverride(*scene, static_cast<entt::entity>(entity), param.ParamId);
+                                    else vfx.ClearParameterOverride(param.ParamId);
+                                }
+                            }
+                            ImGui::PopID();
+                        }
+                        ImGui::TreePop();
                     }
                 }
 

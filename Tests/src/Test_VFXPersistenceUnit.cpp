@@ -939,6 +939,143 @@ static bool TestMountedPakVFXReferenceAndMissingAssetFailure() {
     return true;
 }
 
+static bool TestBlackboardInstanceOverridesAndLiveReload() {
+    Axle::VFXTests::ScopedTempDir temp;
+    const auto assetPath = (temp.Path / "blackboard_shared.axleasset").string();
+
+    auto def = Axle::CreateDefaultParticleEffect("BlackboardShared");
+    const std::string emId = def.Emitters[0].Id;
+    def.Emitters[0].Config.EmissionRate = 10.0f;
+    def.ExposedParameters = {
+        {"RateParam", "Rate", Axle::VFXValueType::Float, Axle::VFXTypedValue::FromFloat(10.0f), true, 0.0f, 500.0f, ""},
+        {"TintParam", "Tint", Axle::VFXValueType::Color, Axle::VFXTypedValue::FromColor({1.0f, 1.0f, 1.0f, 1.0f}), false, 0.0f, 1.0f, ""},
+        {"LitParam", "Lit", Axle::VFXValueType::Bool, Axle::VFXTypedValue::FromBool(false), false, 0.0f, 1.0f, ""},
+        {"BurstParam", "Burst", Axle::VFXValueType::Int, Axle::VFXTypedValue::FromInt(5), false, 0.0f, 1.0f, ""},
+        {"WindParam", "Wind", Axle::VFXValueType::Vec3, Axle::VFXTypedValue::FromVec3({0.0f, 0.0f, 0.0f}), false, 0.0f, 1.0f, ""},
+        {"OldParam", "Old", Axle::VFXValueType::Float, Axle::VFXTypedValue::FromFloat(1.0f), false, 0.0f, 10.0f, ""}
+    };
+    def.ParameterBindings = {
+        {"RateParam", emId, Axle::VFXBindableTarget::EmissionRate},
+        {"TintParam", emId, Axle::VFXBindableTarget::StartColor},
+        {"LitParam", emId, Axle::VFXBindableTarget::LightingEnabled},
+        {"BurstParam", emId, Axle::VFXBindableTarget::BurstCount},
+        {"WindParam", emId, Axle::VFXBindableTarget::Wind}
+    };
+
+    uint64_t uuid = 0;
+    VFX_TEST_CHECK(Axle::VFXAssetCodec::SaveToFile(assetPath, def, &uuid) && uuid != 0, "Save Blackboard .axleasset");
+
+    Axle::VFXResourceCache localCache;
+    auto scene = std::make_shared<Axle::Scene>();
+    scene->GetVFXSystem().SetResourceCache(&localCache);
+
+    auto entA = scene->CreateEntity("InstanceA");
+    auto& compA = entA.AddComponent<Axle::VFXComponent>();
+    compA.SetReference(Axle::UUID(uuid), assetPath);
+
+    auto entB = scene->CreateEntity("InstanceB");
+    auto& compB = entB.AddComponent<Axle::VFXComponent>();
+    compB.SetReference(Axle::UUID(uuid), assetPath);
+
+    const auto hA = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entA));
+    const auto hB = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entB));
+    const auto* instA = scene->GetVFXSystem().GetInstance(hA);
+    const auto* instB = scene->GetVFXSystem().GetInstance(hB);
+    VFX_TEST_CHECK(instA && instB && instA->SharedRecord.get() == instB->SharedRecord.get(),
+                   "Both instances share one flyweight VFXAssetRecord");
+
+    // Apply divergent overrides cleanly without mutating SharedRecord->Definition
+    scene->GetVFXSystem().SetParameterOverride(*scene, static_cast<entt::entity>(entA),
+                                               "RateParam", Axle::VFXTypedValue::FromFloat(120.0f));
+    scene->GetVFXSystem().SetParameterOverride(*scene, static_cast<entt::entity>(entA),
+                                               "TintParam", Axle::VFXTypedValue::FromColor({0.1f, 0.2f, 0.9f, 1.0f}));
+    scene->GetVFXSystem().SetParameterOverride(*scene, static_cast<entt::entity>(entA),
+                                               "LitParam", Axle::VFXTypedValue::FromBool(true));
+    scene->GetVFXSystem().SetParameterOverride(*scene, static_cast<entt::entity>(entA),
+                                               "BurstParam", Axle::VFXTypedValue::FromInt(24));
+    scene->GetVFXSystem().SetParameterOverride(*scene, static_cast<entt::entity>(entA),
+                                               "WindParam", Axle::VFXTypedValue::FromVec3({3.0f, 0.5f, 0.0f}));
+    scene->GetVFXSystem().SetParameterOverride(*scene, static_cast<entt::entity>(entA),
+                                               "OldParam", Axle::VFXTypedValue::FromFloat(4.0f));
+    scene->GetVFXSystem().SetParameterOverride(*scene, static_cast<entt::entity>(entB),
+                                               "RateParam", Axle::VFXTypedValue::FromFloat(45.0f));
+
+    VFX_TEST_CHECK(instA->EffectiveDefinition.Emitters[0].Config.EmissionRate == 120.0f &&
+                   instA->EffectiveDefinition.Emitters[0].Config.LightingEnabled == true &&
+                   instA->EffectiveDefinition.Emitters[0].Config.BurstCount == 24u &&
+                   instA->EffectiveDefinition.Emitters[0].Config.Wind.x == 3.0f &&
+                   instA->EffectiveDefinition.Emitters[0].Config.StartColor.b == 0.9f,
+                   "Entity A overrides propagate cleanly into effective emitter config");
+    VFX_TEST_CHECK(instB->EffectiveDefinition.Emitters[0].Config.EmissionRate == 45.0f &&
+                   instB->EffectiveDefinition.Emitters[0].Config.LightingEnabled == false,
+                   "Entity B stays isolated from Entity A overrides");
+    VFX_TEST_CHECK(instA->SharedRecord->Definition.Emitters[0].Config.EmissionRate == 10.0f,
+                   "Immutable SharedRecord remains untouched");
+
+    // Resetting B restores B default without disturbing A
+    scene->GetVFXSystem().ResetParameterOverride(*scene, static_cast<entt::entity>(entB), "RateParam");
+    VFX_TEST_CHECK(instB->EffectiveDefinition.Emitters[0].Config.EmissionRate == 10.0f &&
+                   instA->EffectiveDefinition.Emitters[0].Config.EmissionRate == 120.0f,
+                   "ResetParameterOverride restores authored default cleanly");
+
+    // Scene round-trip preserves overrides
+    const std::string savedScene = Axle::SceneSerializer(scene.get()).SerializeToString();
+    auto reopened = std::make_shared<Axle::Scene>();
+    reopened->GetVFXSystem().SetResourceCache(&localCache);
+    VFX_TEST_CHECK(Axle::SceneSerializer(reopened.get()).DeserializeFromString(savedScene), "Deserialize override scene");
+    Axle::Entity reopenedA{};
+    for (auto eId : reopened->GetRegistry().view<Axle::TagComponent>()) {
+        if (reopened->GetRegistry().get<Axle::TagComponent>(eId).Tag == "InstanceA") {
+            reopenedA = Axle::Entity{eId, reopened.get()};
+            break;
+        }
+    }
+    VFX_TEST_CHECK(reopenedA, "Reopened InstanceA exists");
+    const auto hReA = reopened->GetVFXSystem().EnsureInstance(*reopened, static_cast<entt::entity>(reopenedA));
+    const auto* instReA = reopened->GetVFXSystem().GetInstance(hReA);
+    VFX_TEST_CHECK(instReA && instReA->EffectiveDefinition.Emitters[0].Config.EmissionRate == 120.0f,
+                   "Reopened scene preserves parameter overrides");
+
+    // Live reload revision: compatible RateParam retained, TintParam changed Color->Float -> type mismatch fallback, OldParam removed -> diagnostic
+    def.ExposedParameters = {
+        {"RateParam", "Rate", Axle::VFXValueType::Float, Axle::VFXTypedValue::FromFloat(25.0f), true, 0.0f, 500.0f, ""},
+        {"TintParam", "TintScalar", Axle::VFXValueType::Float, Axle::VFXTypedValue::FromFloat(0.75f), false, 0.0f, 1.0f, ""},
+        {"LitParam", "Lit", Axle::VFXValueType::Bool, Axle::VFXTypedValue::FromBool(false), false, 0.0f, 1.0f, ""},
+        {"BurstParam", "Burst", Axle::VFXValueType::Int, Axle::VFXTypedValue::FromInt(5), false, 0.0f, 1.0f, ""},
+        {"WindParam", "Wind", Axle::VFXValueType::Vec3, Axle::VFXTypedValue::FromVec3({0.0f, 0.0f, 0.0f}), false, 0.0f, 1.0f, ""}
+    };
+    def.ParameterBindings = {
+        {"RateParam", emId, Axle::VFXBindableTarget::EmissionRate},
+        {"LitParam", emId, Axle::VFXBindableTarget::LightingEnabled},
+        {"BurstParam", emId, Axle::VFXBindableTarget::BurstCount},
+        {"WindParam", emId, Axle::VFXBindableTarget::Wind}
+    };
+    uint64_t uuidAfter = 0;
+    VFX_TEST_CHECK(Axle::VFXAssetCodec::SaveToFile(assetPath, def, &uuidAfter) && uuidAfter == uuid,
+                   "Save incompatible-revision .axleasset");
+
+    std::vector<Axle::VFXDiagnostic> reloadDiags;
+    VFX_TEST_CHECK(reopened->GetVFXSystem().ReloadAsset(*reopened, Axle::UUID(uuid), assetPath, &reloadDiags),
+                   "ReloadAsset succeeds against new valid revision");
+    const auto* instReloaded = reopened->GetVFXSystem().GetEntityInstance(*reopened, static_cast<entt::entity>(reopenedA));
+    VFX_TEST_CHECK(instReloaded && instReloaded->EffectiveDefinition.Emitters[0].Config.EmissionRate == 120.0f,
+                   "Compatible RateParam override retained after reload");
+    Axle::VFXTypedValue tintAfter{};
+    VFX_TEST_CHECK(instReloaded->ResolvedBlackboard.GetValue("TintParam", tintAfter) &&
+                   tintAfter.Type == Axle::VFXValueType::Float &&
+                   std::abs(tintAfter.VecVal.x - 0.75f) < 1e-4f,
+                   "Type-mismatched TintParam falls back cleanly to new revision default");
+    bool hasTypeMismatch = false;
+    bool hasRemovedDiag = false;
+    for (const auto& d : reloadDiags) {
+        if (d.Code == "OVERRIDE_TYPE_MISMATCH" && d.PropertyPath == "TintParam") hasTypeMismatch = true;
+        if (d.Code == "OVERRIDE_PARAM_REMOVED" && d.PropertyPath == "OldParam") hasRemovedDiag = true;
+    }
+    VFX_TEST_CHECK(hasTypeMismatch && hasRemovedDiag,
+                   "ReloadAsset emits OVERRIDE_TYPE_MISMATCH and OVERRIDE_PARAM_REMOVED diagnostics");
+    return true;
+}
+
 bool RunVFXPersistenceUnitTests() {
     std::cout << "  - Running TestContentBrowserCreatesVFXAsset ...\n";
     VFX_TEST_CHECK(TestContentBrowserCreatesVFXAsset(), "TestContentBrowserCreatesVFXAsset failed");
@@ -949,6 +1086,7 @@ bool RunVFXPersistenceUnitTests() {
     VFX_TEST_CHECK(TestAssemblyAndPrefabVFXRoundTrip(), "Assembly and PrefabInstance VFX round-trip failed");
     VFX_TEST_CHECK(TestRelocateVFXSceneAndCacheFlyweightIsolation(), "Relocate and flyweight isolation failed");
     VFX_TEST_CHECK(TestMountedPakVFXReferenceAndMissingAssetFailure(), "Mounted pak VFX / missing error failed");
+    VFX_TEST_CHECK(TestBlackboardInstanceOverridesAndLiveReload(), "Blackboard overrides and live reload failed");
     std::cout << "  - Running TestBaselineEmitterSerializer ...\n";
     VFX_TEST_CHECK(TestBaselineEmitterSerializer(), "TestBaselineEmitterSerializer failed");
     std::cout << "  - Running TestVFXEffectRoundTrip ...\n";

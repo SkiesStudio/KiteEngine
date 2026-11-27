@@ -374,9 +374,22 @@ namespace Axle {
         }
 
         std::uniform_real_distribution<float> dist01(0.0f, 1.0f);
-        float r = dist01(rng);
+        return SampleDeterministic(outPos, outNormal, dist01(rng), dist01(rng), dist01(rng));
+    }
 
-        auto it = std::lower_bound(m_Cdf.begin(), m_Cdf.end(), r);
+    bool ParticleMeshSampler::SampleDeterministic(glm::vec3& outPos, glm::vec3& outNormal, float uTri, float uBary1, float uBary2) const {
+        if (!IsValid()) {
+            m_LastError = "MeshSurface sampler has no valid geometry (empty or degenerate); falling back to origin point.";
+            outPos = glm::vec3(0.0f);
+            outNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+            return false;
+        }
+
+        uTri = std::clamp(uTri, 0.0f, 1.0f);
+        uBary1 = std::clamp(uBary1, 0.0f, 1.0f);
+        uBary2 = std::clamp(uBary2, 0.0f, 1.0f);
+
+        auto it = std::lower_bound(m_Cdf.begin(), m_Cdf.end(), uTri);
         size_t triIdx = 0;
         if (it != m_Cdf.end()) {
             triIdx = std::min(static_cast<size_t>(std::distance(m_Cdf.begin(), it)), m_Triangles.size() - 1);
@@ -387,11 +400,9 @@ namespace Axle {
         const auto& tri = m_Triangles[triIdx];
 
         // Square-root barycentric coordinates (Turk 1990)
-        float u1 = dist01(rng);
-        float u2 = dist01(rng);
-        float sqrtU1 = std::sqrt(u1);
+        float sqrtU1 = std::sqrt(uBary1);
         float u = 1.0f - sqrtU1;
-        float v = u2 * sqrtU1;
+        float v = uBary2 * sqrtU1;
         float w = 1.0f - u - v;
 
         outPos = u * tri.V0 + v * tri.V1 + w * tri.V2;

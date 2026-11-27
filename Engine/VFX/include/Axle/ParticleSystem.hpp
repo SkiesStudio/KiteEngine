@@ -64,6 +64,9 @@ namespace Axle {
 
         void SetSeed(uint32_t seed);
         uint32_t GetSeed() const { return m_InitialSeed; }
+        void SetDeterministicIdentity(uint32_t instanceSeed, uint32_t emitterSalt);
+        uint32_t GetInstanceSeed() const { return m_InstanceSeed; }
+        uint32_t GetEmitterSalt() const { return m_EmitterSalt; }
         std::mt19937& GetRNG() { return m_RNG; }
 
         // Sub-Emitter & Multi-Emitter Child Management
@@ -99,6 +102,12 @@ namespace Axle {
         bool m_IsEmitting = true;
 
         uint32_t m_InitialSeed = 1337;
+        uint32_t m_InstanceSeed = 1337;
+        uint32_t m_EmitterSalt = 1;
+        uint32_t m_NextSpawnUID = 1;
+        uint32_t m_BurstDrawCounter = 0;
+        uint32_t m_EventDrawCounter = 0;
+        bool m_HasExplicitIdentity = false;
         std::mt19937 m_RNG{ 1337 };
 
         std::vector<BurstRuntimeState> m_BurstRuntime;

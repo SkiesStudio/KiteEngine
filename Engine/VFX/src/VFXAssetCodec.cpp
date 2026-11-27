@@ -76,6 +76,44 @@ namespace Axle {
             return SubEmitterTrigger::Collision;
         }
 
+        std::string BindableTargetToString(VFXBindableTarget t) {
+            switch (t) {
+                case VFXBindableTarget::EmissionRate:         return "EmissionRate";
+                case VFXBindableTarget::GravityModifier:      return "GravityModifier";
+                case VFXBindableTarget::Drag:                 return "Drag";
+                case VFXBindableTarget::Buoyancy:             return "Buoyancy";
+                case VFXBindableTarget::StartColor:           return "StartColor";
+                case VFXBindableTarget::ConstantAcceleration: return "ConstantAcceleration";
+                case VFXBindableTarget::Wind:                 return "Wind";
+                case VFXBindableTarget::WindInfluence:        return "WindInfluence";
+                case VFXBindableTarget::StartSizeScale:       return "StartSizeScale";
+                case VFXBindableTarget::InitialSpeedScale:    return "InitialSpeedScale";
+                case VFXBindableTarget::LifetimeScale:        return "LifetimeScale";
+                case VFXBindableTarget::LightingEnabled:      return "LightingEnabled";
+                case VFXBindableTarget::BurstCount:           return "BurstCount";
+                case VFXBindableTarget::CurlNoiseStrength:    return "CurlNoiseStrength";
+                default:                                      return "EmissionRate";
+            }
+        }
+
+        VFXBindableTarget StringToBindableTarget(std::string_view s) {
+            if (s == "EmissionRate")         return VFXBindableTarget::EmissionRate;
+            if (s == "GravityModifier")      return VFXBindableTarget::GravityModifier;
+            if (s == "Drag")                 return VFXBindableTarget::Drag;
+            if (s == "Buoyancy")             return VFXBindableTarget::Buoyancy;
+            if (s == "StartColor")           return VFXBindableTarget::StartColor;
+            if (s == "ConstantAcceleration") return VFXBindableTarget::ConstantAcceleration;
+            if (s == "Wind")                 return VFXBindableTarget::Wind;
+            if (s == "WindInfluence")        return VFXBindableTarget::WindInfluence;
+            if (s == "StartSizeScale")       return VFXBindableTarget::StartSizeScale;
+            if (s == "InitialSpeedScale")    return VFXBindableTarget::InitialSpeedScale;
+            if (s == "LifetimeScale")        return VFXBindableTarget::LifetimeScale;
+            if (s == "LightingEnabled")      return VFXBindableTarget::LightingEnabled;
+            if (s == "BurstCount")           return VFXBindableTarget::BurstCount;
+            if (s == "CurlNoiseStrength")    return VFXBindableTarget::CurlNoiseStrength;
+            return VFXBindableTarget::EmissionRate;
+        }
+
         std::string ToLowerAscii(std::string_view in) {
             std::string out(in);
             std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
@@ -184,6 +222,17 @@ namespace Axle {
                 pBlock->SetString("tooltip", param.Tooltip);
             }
             root.Children.push_back(std::move(pBlock));
+        }
+
+        for (const auto& binding : effect.ParameterBindings) {
+            auto bBlock = std::make_shared<AssetBlock>();
+            bBlock->Type = "ParameterBinding";
+            bBlock->SetString("paramId", binding.ParamId);
+            if (!binding.EmitterId.empty()) {
+                bBlock->SetString("emitterId", binding.EmitterId);
+            }
+            bBlock->SetString("target", BindableTargetToString(binding.Target));
+            root.Children.push_back(std::move(bBlock));
         }
 
         for (const auto& emitter : effect.Emitters) {
@@ -300,6 +349,12 @@ namespace Axle {
                 param.MaxRange = child->GetFloat("maxRange", 1.0f);
                 param.Tooltip = child->GetString("tooltip");
                 candidate.ExposedParameters.push_back(std::move(param));
+            } else if (child->Type == "ParameterBinding") {
+                VFXParameterBinding binding;
+                binding.ParamId = child->GetString("paramId");
+                binding.EmitterId = child->GetString("emitterId");
+                binding.Target = StringToBindableTarget(child->GetString("target", "EmissionRate"));
+                candidate.ParameterBindings.push_back(std::move(binding));
             } else if (child->Type == "Emitter") {
                 EmitterDefinition emitter;
                 if (!ParticleEffectSerializer::ReadEmitterBlock(*child, emitter, outDiagnostics)) {

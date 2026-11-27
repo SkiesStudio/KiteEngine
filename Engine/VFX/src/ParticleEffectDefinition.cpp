@@ -1,5 +1,6 @@
 #include <Axle/ParticleEffectDefinition.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
+#include <Axle/VFXBlackboard.hpp>
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -83,6 +84,7 @@ namespace Axle {
             WarmStartSeconds != other.WarmStartSeconds || Looping != other.Looping ||
             Duration != other.Duration || SignificancePolicy != other.SignificancePolicy ||
             QualityScaling != other.QualityScaling || ExposedParameters != other.ExposedParameters ||
+            ParameterBindings != other.ParameterBindings ||
             EventLinks != other.EventLinks || EditorLayout != other.EditorLayout) {
             return false;
         }
@@ -312,6 +314,28 @@ namespace Axle {
                             std::isfinite(field.WindInfluence) && std::isfinite(field.GustFrequency) &&
                             std::isfinite(field.GustAmplitude),
                         "force field");
+            config.SizeDistribution.Validate(outErrors, "Emitter '" + emitter.Id + "' SizeDistribution");
+            config.SpeedDistribution.Validate(outErrors, "Emitter '" + emitter.Id + "' SpeedDistribution");
+            config.AlphaDistribution.Validate(outErrors, "Emitter '" + emitter.Id + "' AlphaDistribution");
+            config.LinearColorGradient.Validate(outErrors, "Emitter '" + emitter.Id + "' LinearColorGradient");
+        }
+
+        for (size_t i = 0; i < definition.ParameterBindings.size(); ++i) {
+            const auto& binding = definition.ParameterBindings[i];
+            if (binding.ParamId.empty()) {
+                outErrors.push_back("ParameterBinding at index " + std::to_string(i) + " has empty ParamId.");
+                continue;
+            }
+            const auto paramIt = std::find_if(definition.ExposedParameters.begin(), definition.ExposedParameters.end(),
+                                              [&](const VFXExposedParameter& p) { return p.ParamId == binding.ParamId; });
+            if (paramIt == definition.ExposedParameters.end()) {
+                outErrors.push_back("ParameterBinding references unknown ParamId '" + binding.ParamId + "'.");
+            } else if (paramIt->Type != VFXBlackboard::ExpectedValueType(binding.Target)) {
+                outErrors.push_back("ParameterBinding '" + binding.ParamId + "' type does not match target property.");
+            }
+            if (!binding.EmitterId.empty() && !definition.HasEmitter(binding.EmitterId)) {
+                outErrors.push_back("ParameterBinding '" + binding.ParamId + "' references unknown EmitterId '" + binding.EmitterId + "'.");
+            }
         }
 
         if (poolCapacity > 4000000)

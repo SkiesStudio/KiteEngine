@@ -1,5 +1,6 @@
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/ParticleMeshSampler.hpp>
+#include <Axle/VFXHashPRNG.hpp>
 #include <iostream>
 #include <cmath>
 #include <algorithm>
@@ -9,7 +10,8 @@
 namespace Axle {
 
     ParticleSystem::ParticleSystem(const ParticleEmitterConfig &config)
-        : m_Config(config), m_Pool(config.MaxParticles), m_IsEmitting(config.PlayOnAwake) {
+        : m_Config(config), m_Pool(config.MaxParticles), m_IsEmitting(config.PlayOnAwake),
+          m_EmitterSalt(VFXHashPRNG::HashString32(config.Name)) {
         m_BurstRuntime.resize(m_Config.Bursts.size());
         for (size_t i = 0; i < m_Config.Bursts.size(); ++i) {
             m_BurstRuntime[i].CompletedCycles = 0;
@@ -43,7 +45,23 @@ namespace Axle {
 
     void ParticleSystem::SetSeed(uint32_t seed) {
         m_InitialSeed = seed;
+        m_InstanceSeed = seed;
+        if (!m_HasExplicitIdentity) {
+            m_EmitterSalt = VFXHashPRNG::HashString32(m_Config.Name);
+        }
+        m_NextSpawnUID = 1;
+        m_BurstDrawCounter = 0;
+        m_EventDrawCounter = 0;
         m_RNG.seed(seed);
+    }
+
+    void ParticleSystem::SetDeterministicIdentity(uint32_t instanceSeed, uint32_t emitterSalt) {
+        m_HasExplicitIdentity = true;
+        m_InstanceSeed = instanceSeed;
+        m_EmitterSalt = (emitterSalt == 0u) ? 1u : emitterSalt;
+        m_NextSpawnUID = 1;
+        m_BurstDrawCounter = 0;
+        m_EventDrawCounter = 0;
     }
 
     uint32_t ParticleSystem::GetActiveParticleCount() const {
@@ -61,6 +79,9 @@ namespace Axle {
         m_TotalSimulationTime = 0.0f;
         m_EmitterTime = 0.0f;
         m_CollisionCount = 0;
+        m_NextSpawnUID = 1;
+        m_BurstDrawCounter = 0;
+        m_EventDrawCounter = 0;
         m_RNG.seed(m_InitialSeed);
         m_EventQueue.clear();
 
@@ -120,7 +141,8 @@ namespace Axle {
         if (!m_Config.Modules.SubEmitters) return;
         for (const auto& sub : m_Config.SubEmitters) {
             if (sub.Trigger == trigger) {
-                if (sub.Probability >= 1.0f || VFXRandom::Float(m_RNG, 0.0f, 1.0f) < sub.Probability) {
+                const float probU = VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, ++m_EventDrawCounter, VFXParamSalt::SubEmitterProb, 0u);
+                if (sub.Probability >= 1.0f || probU < sub.Probability) {
                     const bool local = m_Config.SimulationSpace == ParticleSimulationSpace::Local;
                     const auto worldPos =
                         local ? m_WorldPosition + m_WorldRotation * (pos * m_WorldScale) : pos;
@@ -148,25 +170,36 @@ namespace Axle {
         count = std::min(count, MAX_SPAWNS_PER_BATCH);
 
         for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t uid = m_NextSpawnUID++;
             glm::vec3 offset(0.0f);
             glm::vec3 dir(0.0f, 1.0f, 0.0f);
-            if (m_Config.Modules.Shape) m_Config.Shape.Sample(offset, dir, m_RNG);
+            if (m_Config.Modules.Shape) m_Config.Shape.SampleDeterministic(offset, dir, m_InstanceSeed, m_EmitterSalt, uid);
 
             ParticleSpawnData data;
+            data.ParticleUID = uid;
+            data.RandomFractions = glm::vec4(
+                VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::SizeCurveFraction),
+                VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::SpeedCurveFraction),
+                VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::AlphaCurveFraction),
+                VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::ColorFraction)
+            );
             const bool local = m_Config.SimulationSpace == ParticleSimulationSpace::Local;
             glm::vec3 safeScale = m_WorldScale;
             for (int axis=0; axis<3; ++axis) if (std::abs(safeScale[axis]) < 0.0001f) safeScale[axis]=0.0001f;
             data.Position = local ? glm::inverse(m_WorldRotation) * (worldPos - m_WorldPosition) / safeScale + offset
                                   : worldPos + m_WorldRotation * (offset * m_WorldScale);
-            float speed = m_Config.InitialSpeed.Sample(m_RNG);
+            float speed = VFXHashPRNG::Range(m_Config.InitialSpeed.Min, m_Config.InitialSpeed.Max,
+                                             m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::InitialSpeed);
             data.Velocity = (local ? glm::normalize(dir) : m_WorldRotation * glm::normalize(dir)) * speed;
             if (inheritVel) {
                 data.Velocity += local ? glm::inverse(m_WorldRotation) * inheritedVel / safeScale : inheritedVel;
             }
             data.Acceleration = m_Config.ConstantAcceleration;
 
-            data.StartSize = m_Config.StartSize.Sample(m_RNG);
-            data.EndSize = m_Config.EndSize.Sample(m_RNG);
+            data.StartSize = VFXHashPRNG::Range(m_Config.StartSize.Min, m_Config.StartSize.Max,
+                                                m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::StartSize);
+            data.EndSize = VFXHashPRNG::Range(m_Config.EndSize.Min, m_Config.EndSize.Max,
+                                              m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::EndSize);
             if (!local) {
                 const float scale =
                     std::max({std::abs(m_WorldScale.x), std::abs(m_WorldScale.y), std::abs(m_WorldScale.z)});
@@ -185,9 +218,12 @@ namespace Axle {
             }
 
             data.ColorMultiplier = inheritColor ? inheritedColor : glm::vec4(1);
-            data.Lifetime = std::max(0.01f, m_Config.Lifetime.Sample(m_RNG));
-            data.StartRotation = m_Config.StartRotation.Sample(m_RNG);
-            data.AngularVelocity = m_Config.AngularVelocity.Sample(m_RNG);
+            data.Lifetime = std::max(0.01f, VFXHashPRNG::Range(m_Config.Lifetime.Min, m_Config.Lifetime.Max,
+                                                               m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::Lifetime));
+            data.StartRotation = VFXHashPRNG::Range(m_Config.StartRotation.Min, m_Config.StartRotation.Max,
+                                                    m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::StartRotation);
+            data.AngularVelocity = VFXHashPRNG::Range(m_Config.AngularVelocity.Min, m_Config.AngularVelocity.Max,
+                                                      m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::AngularVelocity);
 
             data.UVOffsetScale = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
             data.UVSubFrame = glm::vec4(0.0f);
@@ -199,33 +235,54 @@ namespace Axle {
     }
 
     void ParticleSystem::SpawnParticle(const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot) {
+        const uint32_t uid = m_NextSpawnUID++;
         glm::vec3 offset(0.0f);
         glm::vec3 dir(0.0f, 1.0f, 0.0f);
-        if (m_Config.Modules.Shape) m_Config.Shape.Sample(offset, dir, m_RNG);
+        if (m_Config.Modules.Shape) m_Config.Shape.SampleDeterministic(offset, dir, m_InstanceSeed, m_EmitterSalt, uid);
 
         ParticleSpawnData data;
+        data.ParticleUID = uid;
+        data.RandomFractions = glm::vec4(
+            VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::SizeCurveFraction),
+            VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::SpeedCurveFraction),
+            VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::AlphaCurveFraction),
+            VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::ColorFraction)
+        );
+        const float initialSpeed = VFXHashPRNG::Range(m_Config.InitialSpeed.Min, m_Config.InitialSpeed.Max,
+                                                      m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::InitialSpeed);
         if (m_Config.SimulationSpace == ParticleSimulationSpace::World) {
             data.Position = emitterWorldPos + (emitterWorldRot * (offset * m_WorldScale));
-            data.Velocity = glm::normalize(emitterWorldRot * dir) * m_Config.InitialSpeed.Sample(m_RNG);
+            data.Velocity = glm::normalize(emitterWorldRot * dir) * initialSpeed;
         } else {
             data.Position = offset;
-            data.Velocity = glm::normalize(dir) * m_Config.InitialSpeed.Sample(m_RNG);
+            data.Velocity = glm::normalize(dir) * initialSpeed;
         }
 
         data.Acceleration = m_Config.ConstantAcceleration;
-        data.StartSize = m_Config.StartSize.Sample(m_RNG);
-        data.EndSize = m_Config.EndSize.Sample(m_RNG);
+        data.StartSize = VFXHashPRNG::Range(m_Config.StartSize.Min, m_Config.StartSize.Max,
+                                            m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::StartSize);
+        data.EndSize = VFXHashPRNG::Range(m_Config.EndSize.Min, m_Config.EndSize.Max,
+                                          m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::EndSize);
         if (m_Config.SimulationSpace == ParticleSimulationSpace::World) {
             const float scale =
                 std::max({std::abs(m_WorldScale.x), std::abs(m_WorldScale.y), std::abs(m_WorldScale.z)});
             data.StartSize *= scale;
             data.EndSize *= scale;
         }
-        data.StartColor = m_Config.StartColor * (m_Config.Modules.Color ? m_Config.ColorOverLifetime.Evaluate(0.0f) : glm::vec4(1));
-        data.EndColor = m_Config.StartColor * (m_Config.Modules.Color ? m_Config.ColorOverLifetime.Evaluate(1.0f) : glm::vec4(1));
-        data.StartRotation = m_Config.StartRotation.Sample(m_RNG);
-        data.AngularVelocity = m_Config.AngularVelocity.Sample(m_RNG);
-        data.Lifetime = m_Config.Lifetime.Sample(m_RNG);
+        const glm::vec4 gradStart = m_Config.UseLinearColorGradient
+            ? m_Config.LinearColorGradient.EvaluateLinear(0.0f)
+            : m_Config.ColorOverLifetime.Evaluate(0.0f);
+        const glm::vec4 gradEnd = m_Config.UseLinearColorGradient
+            ? m_Config.LinearColorGradient.EvaluateLinear(1.0f)
+            : m_Config.ColorOverLifetime.Evaluate(1.0f);
+        data.StartColor = m_Config.StartColor * (m_Config.Modules.Color ? gradStart : glm::vec4(1));
+        data.EndColor = m_Config.StartColor * (m_Config.Modules.Color ? gradEnd : glm::vec4(1));
+        data.StartRotation = VFXHashPRNG::Range(m_Config.StartRotation.Min, m_Config.StartRotation.Max,
+                                                m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::StartRotation);
+        data.AngularVelocity = VFXHashPRNG::Range(m_Config.AngularVelocity.Min, m_Config.AngularVelocity.Max,
+                                                  m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::AngularVelocity);
+        data.Lifetime = VFXHashPRNG::Range(m_Config.Lifetime.Min, m_Config.Lifetime.Max,
+                                           m_InstanceSeed, m_EmitterSalt, uid, VFXParamSalt::Lifetime);
 
         float lightingFlag = m_Config.LightingEnabled ? 1.0f : 0.0f;
         if (m_Config.Modules.TextureSheet && m_Config.TotalFrames > 1 && m_Config.TextureCols > 0 && m_Config.TextureRows > 0) {
@@ -282,8 +339,15 @@ namespace Axle {
                 while ((burst.Cycles == 0 || runtime.CompletedCycles < burst.Cycles) &&
                        runtime.NextTriggerTime <= windowEnd && burstEventsLeft > 0) {
                     --burstEventsLeft;
-                    uint32_t count = burst.SampleCount(m_RNG);
-                    if (m_Config.Modules.Emission && count > 0 && (burst.Probability >= 1.0f || VFXRandom::Float(m_RNG, 0.0f, 1.0f) <= burst.Probability)) {
+                    const uint32_t drawSeq = ++m_BurstDrawCounter;
+                    uint32_t count = burst.MinCount;
+                    if (burst.MaxCount > burst.MinCount) {
+                        const float uCount = VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, drawSeq, VFXParamSalt::BurstCount, static_cast<uint32_t>(b));
+                        count = burst.MinCount + std::min(burst.MaxCount - burst.MinCount,
+                                                          static_cast<uint32_t>(uCount * static_cast<float>(burst.MaxCount - burst.MinCount + 1u)));
+                    }
+                    const float uProb = VFXHashPRNG::Float01(m_InstanceSeed, m_EmitterSalt, drawSeq, VFXParamSalt::BurstProb, static_cast<uint32_t>(b));
+                    if (m_Config.Modules.Emission && count > 0 && (burst.Probability >= 1.0f || uProb <= burst.Probability)) {
                         EmitBurst(count, emitterWorldPos, emitterWorldRot, m_WorldScale);
                     }
                     runtime.CompletedCycles++;
@@ -406,7 +470,13 @@ namespace Axle {
             velocities[i] += particleAccel * dt;
 
             // Speed over Lifetime curve modulation
-            float speedCurveScale = m_Config.Modules.Speed ? m_Config.SpeedOverLifetime.Evaluate(t) : 1.0f;
+            const glm::vec4& fracs = m_Pool.GetRandomFractions()[i];
+            float speedCurveScale = 1.0f;
+            if (m_Config.Modules.Speed) {
+                speedCurveScale = m_Config.UseSpeedDistribution
+                    ? m_Config.SpeedDistribution.Evaluate(t, fracs.y)
+                    : m_Config.SpeedOverLifetime.Evaluate(t);
+            }
             glm::vec3 currentVel = velocities[i] * speedCurveScale;
 
             glm::vec3 prevPos = positions[i];
@@ -500,11 +570,20 @@ namespace Axle {
             if (m_Config.Modules.Rotation) rotations[i] += angVels[i] * dt;
 
             // Size & Color curves evaluation
-            float curveSize = m_Config.SizeOverLifetime.Evaluate(t);
+            const glm::vec4& evalFracs = m_Pool.GetRandomFractions()[i];
+            float curveSize = m_Config.UseSizeDistribution
+                ? m_Config.SizeDistribution.Evaluate(t, evalFracs.x)
+                : m_Config.SizeOverLifetime.Evaluate(t);
             sizes[i] = m_Config.Modules.Size ? glm::mix(startSizes[i], endSizes[i], t) * curveSize : startSizes[i];
 
-            colors[i] = m_Config.StartColor * (m_Config.Modules.Color ? m_Config.ColorOverLifetime.Evaluate(t) : glm::vec4(1)) * m_Pool.GetColorMultipliers()[i];
-            if (m_Config.Modules.Alpha) colors[i].a *= m_Config.AlphaOverLifetime.Evaluate(t);
+            const glm::vec4 evalColor = m_Config.UseLinearColorGradient
+                ? m_Config.LinearColorGradient.EvaluateLinear(t)
+                : m_Config.ColorOverLifetime.Evaluate(t);
+            colors[i] = m_Config.StartColor * (m_Config.Modules.Color ? evalColor : glm::vec4(1)) * m_Pool.GetColorMultipliers()[i];
+            const float evalAlpha = m_Config.UseAlphaDistribution
+                ? m_Config.AlphaDistribution.Evaluate(t, evalFracs.z)
+                : m_Config.AlphaOverLifetime.Evaluate(t);
+            if (m_Config.Modules.Alpha) colors[i].a *= evalAlpha;
 
             // Flipbook UV frame interpolation & sub-frame blending
             float lightingFlag = m_Config.LightingEnabled ? 1.0f : 0.0f;

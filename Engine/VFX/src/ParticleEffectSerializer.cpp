@@ -249,6 +249,10 @@ namespace Axle {
         block.SetFloat("particleRadius", config.Collision.ParticleRadius);
         block.SetFloat("floorHeight", config.Collision.FloorHeight);
         block.SetBool("floorKill", config.Collision.FloorKill);
+        block.SetBool("useSizeDistribution", config.UseSizeDistribution);
+        block.SetBool("useSpeedDistribution", config.UseSpeedDistribution);
+        block.SetBool("useAlphaDistribution", config.UseAlphaDistribution);
+        block.SetBool("useLinearColorGradient", config.UseLinearColorGradient);
 
         for (const auto& plane : config.Collision.Planes) {
             auto child = std::make_shared<AssetBlock>();
@@ -326,6 +330,54 @@ namespace Axle {
             akBlock->SetFloat("time", ak.Time);
             akBlock->SetFloat("alpha", ak.Alpha);
             block.Children.push_back(akBlock);
+        }
+
+        auto writeDistribution = [&](const char* slotName, const VFXFloatDistribution& dist) {
+            auto dBlock = std::make_shared<AssetBlock>();
+            dBlock->Type = "ScalarDistribution";
+            dBlock->SetString("slot", slotName);
+            dBlock->SetInt("mode", static_cast<int32_t>(dist.Mode));
+            dBlock->SetFloat("constantValue", dist.ConstantValue);
+            dBlock->SetFloat("minValue", dist.MinValue);
+            dBlock->SetFloat("maxValue", dist.MaxValue);
+            auto writeCurveKeys = [&](const char* blockType, const VFXScalarCurve& curve) {
+                for (const auto& k : curve.Keys) {
+                    auto kBlock = std::make_shared<AssetBlock>();
+                    kBlock->Type = blockType;
+                    kBlock->SetFloat("time", k.Time);
+                    kBlock->SetFloat("value", k.Value);
+                    kBlock->SetFloat("inTangent", k.InTangent);
+                    kBlock->SetFloat("outTangent", k.OutTangent);
+                    kBlock->SetInt("interp", static_cast<int32_t>(k.Mode));
+                    dBlock->Children.push_back(std::move(kBlock));
+                }
+            };
+            writeCurveKeys("MinKey", dist.MinCurve);
+            writeCurveKeys("MaxKey", dist.MaxCurve);
+            block.Children.push_back(std::move(dBlock));
+        };
+        writeDistribution("size", config.SizeDistribution);
+        writeDistribution("speed", config.SpeedDistribution);
+        writeDistribution("alpha", config.AlphaDistribution);
+
+        {
+            auto lgBlock = std::make_shared<AssetBlock>();
+            lgBlock->Type = "LinearColorGradient";
+            for (const auto& cs : config.LinearColorGradient.ColorStops) {
+                auto cBlock = std::make_shared<AssetBlock>();
+                cBlock->Type = "ColorStop";
+                cBlock->SetFloat("time", cs.Time);
+                cBlock->SetVec3("linearRGB", cs.LinearRGB);
+                lgBlock->Children.push_back(std::move(cBlock));
+            }
+            for (const auto& as : config.LinearColorGradient.AlphaStops) {
+                auto aBlock = std::make_shared<AssetBlock>();
+                aBlock->Type = "AlphaStop";
+                aBlock->SetFloat("time", as.Time);
+                aBlock->SetFloat("alpha", as.Alpha);
+                lgBlock->Children.push_back(std::move(aBlock));
+            }
+            block.Children.push_back(std::move(lgBlock));
         }
     }
 
@@ -461,6 +513,10 @@ namespace Axle {
         outConfig.TotalFrames = block.GetUInt("totalFrames", outConfig.TotalFrames);
         outConfig.AnimationCycles = block.GetFloat("animationCycles", outConfig.AnimationCycles);
         outConfig.SubFrameBlending = block.GetBool("subFrameBlending", outConfig.SubFrameBlending);
+        outConfig.UseSizeDistribution = block.GetBool("useSizeDistribution", false);
+        outConfig.UseSpeedDistribution = block.GetBool("useSpeedDistribution", false);
+        outConfig.UseAlphaDistribution = block.GetBool("useAlphaDistribution", false);
+        outConfig.UseLinearColorGradient = block.GetBool("useLinearColorGradient", false);
 
         if (block.HasProperty("blendMode")) {
             outConfig.BlendMode = StringToBlendMode(block.GetString("blendMode"));
@@ -582,6 +638,50 @@ namespace Axle {
                 box.Friction = child->GetFloat("friction", box.Friction);
                 box.KillOnCollision = child->GetBool("kill", box.KillOnCollision);
                 outConfig.Collision.Boxes.push_back(box);
+            } else if (child->Type == "ScalarDistribution") {
+                const std::string slot = child->GetString("slot", "");
+                VFXFloatDistribution* targetDist = nullptr;
+                if (slot == "size") targetDist = &outConfig.SizeDistribution;
+                else if (slot == "speed") targetDist = &outConfig.SpeedDistribution;
+                else if (slot == "alpha") targetDist = &outConfig.AlphaDistribution;
+                if (targetDist) {
+                    targetDist->Mode = static_cast<VFXDistributionMode>(
+                        std::clamp(child->GetInt("mode", 0), 0, 3));
+                    targetDist->ConstantValue = child->GetFloat("constantValue", 1.0f);
+                    targetDist->MinValue = child->GetFloat("minValue", 1.0f);
+                    targetDist->MaxValue = child->GetFloat("maxValue", 1.0f);
+                    targetDist->MinCurve.Keys.clear();
+                    targetDist->MaxCurve.Keys.clear();
+                    for (const auto& kChild : child->Children) {
+                        if (!kChild) continue;
+                        VFXCurveKey k;
+                        k.Time = kChild->GetFloat("time", 0.0f);
+                        k.Value = kChild->GetFloat("value", 1.0f);
+                        k.InTangent = kChild->GetFloat("inTangent", 0.0f);
+                        k.OutTangent = kChild->GetFloat("outTangent", 0.0f);
+                        k.Mode = static_cast<VFXCurveInterpolation>(
+                            std::clamp(kChild->GetInt("interp", 1), 0, 2));
+                        if (kChild->Type == "MinKey") targetDist->MinCurve.Keys.push_back(k);
+                        else if (kChild->Type == "MaxKey") targetDist->MaxCurve.Keys.push_back(k);
+                    }
+                }
+            } else if (child->Type == "LinearColorGradient") {
+                outConfig.LinearColorGradient.ColorStops.clear();
+                outConfig.LinearColorGradient.AlphaStops.clear();
+                for (const auto& gChild : child->Children) {
+                    if (!gChild) continue;
+                    if (gChild->Type == "ColorStop") {
+                        outConfig.LinearColorGradient.ColorStops.push_back({
+                            gChild->GetFloat("time", 0.0f),
+                            gChild->GetVec3("linearRGB", glm::vec3(1.0f))
+                        });
+                    } else if (gChild->Type == "AlphaStop") {
+                        outConfig.LinearColorGradient.AlphaStops.push_back({
+                            gChild->GetFloat("time", 0.0f),
+                            gChild->GetFloat("alpha", 1.0f)
+                        });
+                    }
+                }
             }
         }
 

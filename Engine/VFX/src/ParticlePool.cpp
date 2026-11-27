@@ -9,6 +9,7 @@ namespace Axle {
     void ParticlePool::Allocate(uint32_t capacity) {
         m_Capacity = capacity;
         m_ActiveCount = 0;
+        m_NextParticleUID = 1;
 
         m_Positions.resize(capacity, glm::vec3(0.0f));
         m_Velocities.resize(capacity, glm::vec3(0.0f));
@@ -27,10 +28,13 @@ namespace Axle {
         m_EndSizes.resize(capacity, 1.0f);
         m_CustomFlags.resize(capacity, 0);
         m_ColorMultipliers.resize(capacity, glm::vec4(1));
+        m_ParticleUIDs.resize(capacity, 0);
+        m_RandomFractions.resize(capacity, glm::vec4(0.0f));
     }
 
     void ParticlePool::Reset() {
         m_ActiveCount = 0;
+        m_NextParticleUID = 1;
     }
 
     uint32_t ParticlePool::Spawn(const ParticleSpawnData& data) {
@@ -56,6 +60,12 @@ namespace Axle {
         m_UVSubFrames[idx] = data.UVSubFrame;
         m_CustomFlags[idx] = data.CustomFlags;
         m_ColorMultipliers[idx] = data.ColorMultiplier;
+        const uint32_t uid = (data.ParticleUID != 0) ? data.ParticleUID : m_NextParticleUID++;
+        if (uid >= m_NextParticleUID) {
+            m_NextParticleUID = uid + 1u;
+        }
+        m_ParticleUIDs[idx] = uid;
+        m_RandomFractions[idx] = data.RandomFractions;
 
         return idx;
     }
@@ -84,6 +94,8 @@ namespace Axle {
             m_EndSizes[index] = m_EndSizes[lastIdx];
             m_CustomFlags[index] = m_CustomFlags[lastIdx];
             m_ColorMultipliers[index] = m_ColorMultipliers[lastIdx];
+            m_ParticleUIDs[index] = m_ParticleUIDs[lastIdx];
+            m_RandomFractions[index] = m_RandomFractions[lastIdx];
         }
 
         --m_ActiveCount;

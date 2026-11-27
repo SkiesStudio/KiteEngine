@@ -12,7 +12,10 @@
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/VFXAssetCodec.hpp>
+#include <Axle/VFXBlackboard.hpp>
 #include <Axle/VFXEditorDocument.hpp>
+#include <Axle/VFXHashPRNG.hpp>
+#include <Axle/VFXParameterDistribution.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXStudioDocument.hpp>
 #include <algorithm>
@@ -541,6 +544,208 @@ namespace {
         return true;
     }
 
+    bool TestDeterministicHashPRNGAndInvariance() {
+        // 1. Bit-exact stability & statistical uniformity across 10,000 samples
+        double sum = 0.0;
+        for (uint32_t i = 1; i <= 10000; ++i) {
+            const float u = Axle::VFXHashPRNG::Float01(777u, 123u, i, Axle::VFXParamSalt::InitialSpeed, 0u);
+            VFX_CORE_CHECK(u >= 0.0f && u < 1.0f, "VFXHashPRNG Float01 stays in [0, 1)");
+            const float uRepeat = Axle::VFXHashPRNG::Float01(777u, 123u, i, Axle::VFXParamSalt::InitialSpeed, 0u);
+            VFX_CORE_CHECK(u == uRepeat, "VFXHashPRNG Float01 is bit-exact deterministic");
+            sum += static_cast<double>(u);
+        }
+        const double mean = sum / 10000.0;
+        VFX_CORE_CHECK(std::abs(mean - 0.5) < 0.02, "VFXHashPRNG mean is near 0.5");
+
+        // 2. Persistent ParticleUID & RandomFractions survival across ParticlePool swap-delete
+        Axle::ParticlePool pool(4);
+        for (uint32_t i = 1; i <= 4; ++i) {
+            Axle::ParticleSpawnData s;
+            s.Lifetime = 10.0f;
+            s.ParticleUID = i * 10u;
+            s.RandomFractions = glm::vec4(static_cast<float>(i) * 0.1f, 0.2f, 0.3f, 0.4f);
+            pool.Spawn(s);
+        }
+        VFX_CORE_CHECK(pool.GetParticleUIDs()[0] == 10u && pool.GetParticleUIDs()[3] == 40u, "Spawn records explicit ParticleUIDs");
+        pool.Kill(0);
+        VFX_CORE_CHECK(pool.GetActiveCount() == 3 && pool.GetParticleUIDs()[0] == 40u,
+                       "Swap-delete preserves surviving ParticleUID");
+        VFX_CORE_CHECK(std::abs(pool.GetRandomFractions()[0].x - 0.4f) < 1e-6f,
+                       "Swap-delete preserves surviving RandomFractions");
+
+        // 3. Unrelated module invariance (mutating StartRotation & disabling Rotation leaves Position/Velocity/Lifetime/StartSize bit-identical)
+        Axle::ParticleEmitterConfig cfgA = Axle::ParticleEmitterConfig::CreateNeutral();
+        cfgA.Shape.Type = Axle::ParticleEmitterShapeType::Cone;
+        cfgA.Shape.Radius = 0.5f;
+        cfgA.EmissionRate = 0.0f;
+        cfgA.StartRotation = {0.0f, 3.14f};
+        cfgA.AngularVelocity = {-2.0f, 2.0f};
+        cfgA.InitialSpeed = {1.0f, 5.0f};
+        cfgA.Lifetime = {0.5f, 3.0f};
+        cfgA.StartSize = {0.2f, 1.4f};
+
+        Axle::ParticleEmitterConfig cfgB = cfgA;
+        cfgB.Modules.Rotation = false;
+        cfgB.StartRotation = {1.0f, 1.0f};
+        cfgB.AngularVelocity = {0.0f, 0.0f};
+        cfgB.CurlNoise.Enabled = true;
+        cfgB.CurlNoise.Strength = 5.0f;
+
+        Axle::ParticleSystem sysA(cfgA);
+        Axle::ParticleSystem sysB(cfgB);
+        sysA.SetDeterministicIdentity(999u, Axle::VFXHashPRNG::HashString32("emitter-main"));
+        sysB.SetDeterministicIdentity(999u, Axle::VFXHashPRNG::HashString32("emitter-main"));
+        sysA.EmitBurst(16);
+        sysB.EmitBurst(16);
+
+        VFX_CORE_CHECK(sysA.GetActiveParticleCount() == 16 && sysB.GetActiveParticleCount() == 16, "Both emit 16 particles");
+        for (uint32_t i = 0; i < 16; ++i) {
+            VFX_CORE_CHECK(sysA.GetPool().GetParticleUIDs()[i] == sysB.GetPool().GetParticleUIDs()[i], "UIDs identical");
+            VFX_CORE_CHECK(sysA.GetPool().GetPositions()[i] == sysB.GetPool().GetPositions()[i], "Positions invariant to unrelated modules");
+            VFX_CORE_CHECK(sysA.GetPool().GetVelocities()[i] == sysB.GetPool().GetVelocities()[i], "Velocities invariant to unrelated modules");
+            VFX_CORE_CHECK(sysA.GetPool().GetLifetimes()[i] == sysB.GetPool().GetLifetimes()[i], "Lifetimes invariant to unrelated modules");
+            VFX_CORE_CHECK(sysA.GetPool().GetStartSizes()[i] == sysB.GetPool().GetStartSizes()[i], "StartSizes invariant to unrelated modules");
+        }
+
+        // 4. Emitter reorder invariance ([A, B] vs [B, A] initialized with HashString32(Id))
+        Axle::ParticleEmitterConfig cfgSecond = cfgA;
+        cfgSecond.Name = "Second";
+        cfgSecond.StartSize = {2.0f, 4.0f};
+        Axle::ParticleSystem firstOrderA(cfgA);
+        Axle::ParticleSystem firstOrderB(cfgSecond);
+        Axle::ParticleSystem swappedOrderB(cfgSecond);
+        Axle::ParticleSystem swappedOrderA(cfgA);
+        firstOrderA.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-A"));
+        firstOrderB.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-B"));
+        swappedOrderB.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-B"));
+        swappedOrderA.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-A"));
+        firstOrderA.EmitBurst(10);
+        firstOrderB.EmitBurst(10);
+        swappedOrderB.EmitBurst(10);
+        swappedOrderA.EmitBurst(10);
+        for (uint32_t i = 0; i < 10; ++i) {
+            VFX_CORE_CHECK(firstOrderA.GetPool().GetPositions()[i] == swappedOrderA.GetPool().GetPositions()[i] &&
+                           firstOrderB.GetPool().GetPositions()[i] == swappedOrderB.GetPool().GetPositions()[i],
+                           "Emitter reorder preserves bit-identical particle states");
+        }
+        return true;
+    }
+
+    bool TestDistributionsLinearGradientAndLutPacking() {
+        // 1. Step, Linear, CubicHermite curves & invalid domain validation
+        Axle::VFXScalarCurve stepCurve;
+        stepCurve.Keys = {
+            {0.0f, 1.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Step},
+            {0.5f, 3.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Step},
+            {1.0f, 5.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Step}
+        };
+        VFX_CORE_CHECK(stepCurve.Evaluate(0.25f) == 1.0f && stepCurve.Evaluate(0.75f) == 3.0f, "Step curve evaluates flat holds");
+
+        Axle::VFXScalarCurve hermite;
+        hermite.Keys = {
+            {0.0f, 0.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::CubicHermite},
+            {1.0f, 2.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::CubicHermite}
+        };
+        VFX_CORE_CHECK(std::abs(hermite.Evaluate(0.5f) - 1.0f) < 1e-4f, "Zero-tangent Hermite midpoint is 1.0");
+
+        Axle::VFXScalarCurve badCurve;
+        badCurve.Keys = {{0.8f, 1.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Linear},
+                         {0.2f, std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, Axle::VFXCurveInterpolation::Linear}};
+        std::vector<std::string> errs;
+        VFX_CORE_CHECK(!badCurve.Validate(errs, "Bad") && !errs.empty(), "Curve Validate catches out-of-order keys and NaN");
+
+        // 2. RandomBetweenTwoCurves & particle birth fraction
+        auto dist = Axle::VFXFloatDistribution::MakeRandomBetweenTwoCurves(
+            Axle::VFXScalarCurve::FromLinear(1.0f, 2.0f),
+            Axle::VFXScalarCurve::FromLinear(3.0f, 6.0f));
+        VFX_CORE_CHECK(std::abs(dist.Evaluate(0.5f, 0.5f) - 3.0f) < 1e-4f, "Dual curve interpolates at t=0.5, frac=0.5");
+
+        // 3. Linear-space ColorAlphaGradient (0 -> 1 midpoint in linear space is 0.5, NOT 0.5^2.2)
+        Axle::ColorGradient legacyGrad(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), glm::vec4(1.0f, 1.0f, 1.0f, 0.0f));
+        auto linGrad = Axle::VFXColorAlphaGradient::FromColorGradient(legacyGrad, true);
+        const glm::vec4 midLin = linGrad.EvaluateLinear(0.5f);
+        VFX_CORE_CHECK(std::abs(midLin.r - 0.5f) < 1e-4f && std::abs(midLin.a - 0.5f) < 1e-4f,
+                       "VFXColorAlphaGradient interpolates in scene-linear RGB space");
+
+        // 4. 1D RGBA16F LUT packing & readback accuracy
+        Axle::VFXLutAtlas atlas(128);
+        const uint32_t dualRow = atlas.AddDualCurveRow(dist, nullptr);
+        const uint32_t gradRow = atlas.AddLinearGradientRow(linGrad);
+        const glm::vec4 sampledDual = atlas.SampleRow(dualRow, 0.5f);
+        const glm::vec4 sampledGrad = atlas.SampleRow(gradRow, 0.5f);
+        VFX_CORE_CHECK(std::abs(sampledDual.x - 1.5f) < 2e-3f && std::abs(sampledDual.y - 4.5f) < 2e-3f,
+                       "RGBA16F DualCurve LUT preserves curve bounds");
+        VFX_CORE_CHECK(std::abs(sampledGrad.r - 0.5f) < 5e-3f && std::abs(sampledGrad.a - 0.5f) < 5e-3f,
+                       "RGBA16F LinearGradient LUT preserves linear color and alpha");
+        VFX_CORE_CHECK(atlas.GetRowCount() == 2 && atlas.GetRGBA16FData().size() == 2u * 128u * 4u,
+                       "LUT byte layout matches width * rows * 4 halfs");
+
+        // 5. Disabled distribution settings persist across v3 VFXAssetCodec round-trip
+        auto effect = Axle::CreateDefaultParticleEffect("DistRoundTrip");
+        auto& cfg = effect.Emitters[0].Config;
+        cfg.UseSizeDistribution = false;
+        cfg.SizeDistribution = dist;
+        cfg.UseLinearColorGradient = false;
+        cfg.LinearColorGradient = linGrad;
+        const std::string dsl = Axle::VFXAssetCodec::Serialize(effect);
+        Axle::ParticleEffectDefinition restored;
+        VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, restored), "Deserialize effect with disabled distributions");
+        VFX_CORE_CHECK(!restored.Emitters[0].Config.UseSizeDistribution &&
+                       restored.Emitters[0].Config.SizeDistribution == dist &&
+                       restored.Emitters[0].Config.LinearColorGradient == linGrad,
+                       "Disabled distribution and linear gradient authored state round-trips");
+        return true;
+    }
+
+    bool TestBlackboardValidationAndAtomicRename() {
+        Axle::VFXEditorDocument doc;
+        doc.NewEffect("BlackboardDoc");
+        const auto emitterId = doc.AddEmitter("Main");
+
+        Axle::VFXExposedParameter rateParam;
+        rateParam.ParamId = "intensity";
+        rateParam.DisplayName = "Intensity";
+        rateParam.Type = Axle::VFXValueType::Float;
+        rateParam.DefaultValue = Axle::VFXTypedValue::FromFloat(20.0f);
+        rateParam.HasRange = true;
+        rateParam.MinRange = 0.0f;
+        rateParam.MaxRange = 200.0f;
+        VFX_CORE_CHECK(doc.AddExposedParameter(rateParam), "Add Float parameter");
+
+        VFX_CORE_CHECK(doc.AddParameterBinding({"intensity", emitterId, Axle::VFXBindableTarget::EmissionRate}),
+                       "Bind Intensity -> EmissionRate");
+        VFX_CORE_CHECK(doc.RenameExposedParameter("intensity", "fire_rate"),
+                       "RenameExposedParameter atomically renames parameter + bindings");
+        VFX_CORE_CHECK(doc.GetDefinition().ExposedParameters[0].ParamId == "fire_rate" &&
+                       doc.GetDefinition().ParameterBindings[0].ParamId == "fire_rate",
+                       "Param and binding share renamed ID");
+        VFX_CORE_CHECK(doc.Undo() && doc.GetDefinition().ExposedParameters[0].ParamId == "intensity" &&
+                       doc.GetDefinition().ParameterBindings[0].ParamId == "intensity",
+                       "Single Undo restores both parameter and binding IDs");
+        VFX_CORE_CHECK(doc.Redo() && doc.GetDefinition().ExposedParameters[0].ParamId == "fire_rate" &&
+                       doc.GetDefinition().ParameterBindings[0].ParamId == "fire_rate",
+                       "Single Redo re-applies both");
+
+        const std::string dsl = Axle::VFXAssetCodec::Serialize(doc.GetDefinition());
+        Axle::ParticleEffectDefinition loaded;
+        VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, loaded) && loaded == doc.GetDefinition(),
+                       "ExposedParameters + ParameterBindings round-trip via VFXAssetCodec");
+
+        Axle::VFXParameterOverrides overrides = {
+            {"fire_rate", Axle::VFXTypedValue::FromFloat(999.0f)},
+            {"removed_param", Axle::VFXTypedValue::FromFloat(1.0f)}
+        };
+        Axle::VFXResolvedBlackboard resolved;
+        std::vector<Axle::VFXDiagnostic> diags;
+        Axle::VFXBlackboard::Resolve(loaded, overrides, resolved, &diags);
+        Axle::VFXTypedValue val;
+        VFX_CORE_CHECK(resolved.GetValue("fire_rate", val) && val.VecVal.x == 200.0f,
+                       "Resolve clamps ranged Float override to MaxRange");
+        VFX_CORE_CHECK(diags.size() == 1 && diags[0].Code == "OVERRIDE_PARAM_REMOVED",
+                       "Resolve reports OVERRIDE_PARAM_REMOVED diagnostic cleanly");
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -553,6 +758,9 @@ int main() {
     if (!TestAF01IdentityAndDocumentSaveSaveAs()) return 1;
     if (!TestVFSAndPackageDependencyClosure()) return 1;
     if (!TestVFXResourceCacheAndStudioDocument()) return 1;
+    if (!TestDeterministicHashPRNGAndInvariance()) return 1;
+    if (!TestDistributionsLinearGradientAndLutPacking()) return 1;
+    if (!TestBlackboardValidationAndAtomicRename()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

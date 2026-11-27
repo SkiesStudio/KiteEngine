@@ -21,6 +21,8 @@ namespace Axle {
         glm::vec4 UVSubFrame = glm::vec4(0.0f);
         glm::vec4 ColorMultiplier{1.0f};
         uint32_t CustomFlags = 0;
+        uint32_t ParticleUID = 0;
+        glm::vec4 RandomFractions{0.0f};
     };
 
     class ParticlePool {
@@ -95,9 +97,18 @@ namespace Axle {
         std::vector<uint32_t>& GetCustomFlags() { return m_CustomFlags; }
         const std::vector<uint32_t>& GetCustomFlags() const { return m_CustomFlags; }
 
+        std::vector<uint32_t>& GetParticleUIDs() { return m_ParticleUIDs; }
+        const std::vector<uint32_t>& GetParticleUIDs() const { return m_ParticleUIDs; }
+
+        std::vector<glm::vec4>& GetRandomFractions() { return m_RandomFractions; }
+        const std::vector<glm::vec4>& GetRandomFractions() const { return m_RandomFractions; }
+
+        uint32_t GetNextParticleUID() const { return m_NextParticleUID; }
+
     private:
         uint32_t m_Capacity = 0;
         uint32_t m_ActiveCount = 0;
+        uint32_t m_NextParticleUID = 1;
 
         // SoA contiguous vectors pre-allocated to m_Capacity
         std::vector<glm::vec3> m_Positions;
@@ -117,6 +128,8 @@ namespace Axle {
         std::vector<float> m_StartSizes;
         std::vector<float> m_EndSizes;
         std::vector<uint32_t> m_CustomFlags;
+        std::vector<uint32_t> m_ParticleUIDs;
+        std::vector<glm::vec4> m_RandomFractions;
     };
 
 }
