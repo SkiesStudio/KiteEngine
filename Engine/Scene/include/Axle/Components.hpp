@@ -21,7 +21,6 @@
 #include <Axle/CharacterController.hpp>
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/ParticleEmitter.hpp>
-#include <Axle/ParticleEmitterSerializer.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/ParticleMeshSampler.hpp>
 #include <Axle/CharacterVFX.hpp>
@@ -2130,7 +2129,7 @@ namespace Axle {
         void Initialize(uint32_t baseSeed = 1) {
             if (Config.Shape.Type == ParticleEmitterShapeType::MeshSurface && !Config.Shape.MeshPath.empty() && !Config.Shape.MeshSampler) {
                 Config.Shape.MeshSampler = std::make_shared<ParticleMeshSampler>();
-                Config.Shape.MeshSampler->LoadFromOBJ(FileSystem::ResolveAssetPath(Config.Shape.MeshPath).string());
+                Config.Shape.MeshSampler->LoadFromVFS(Config.Shape.MeshPath);
             }
             if (!System) System = std::make_shared<ParticleSystem>(Config);
             else System->SetConfig(Config);

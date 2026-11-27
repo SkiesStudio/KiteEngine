@@ -1,0 +1,177 @@
+#pragma once
+
+#include <Axle/VFXCommon.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace Axle {
+
+    enum class VFXAuthoringMode : uint8_t {
+        ModuleStack = 0,
+        VisualGraph = 1
+    };
+
+    enum class VFXBoundsPolicy : uint8_t {
+        AuthoredConservative = 0,
+        AutoFitInStudio = 1
+    };
+
+    enum class VFXSignificancePolicy : uint8_t {
+        Cosmetic = 0,
+        AuthoritativeGameplay = 1
+    };
+
+    enum class VFXExecutionRoute : uint8_t {
+        Auto = 0,
+        CPU = 1,
+        GPU = 2
+    };
+
+    enum class VFXOutputKind : uint8_t {
+        Billboard = 0,
+        Ribbon = 1,
+        Mesh = 2
+    };
+
+    enum class VFXValueType : uint8_t {
+        Bool = 0,
+        Int,
+        Float,
+        Vec2,
+        Vec3,
+        Vec4,
+        Color
+    };
+
+    struct VFXTypedValue {
+        VFXValueType Type = VFXValueType::Float;
+        bool BoolVal = false;
+        int32_t IntVal = 0;
+        glm::vec4 VecVal{0.0f};
+
+        bool operator==(const VFXTypedValue&) const = default;
+
+        static VFXTypedValue FromBool(bool v) {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Bool;
+            out.BoolVal = v;
+            return out;
+        }
+        static VFXTypedValue FromInt(int32_t v) {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Int;
+            out.IntVal = v;
+            return out;
+        }
+        static VFXTypedValue FromFloat(float v) {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Float;
+            out.VecVal.x = v;
+            return out;
+        }
+        static VFXTypedValue FromVec2(const glm::vec2& v) {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Vec2;
+            out.VecVal = glm::vec4(v, 0.0f, 0.0f);
+            return out;
+        }
+        static VFXTypedValue FromVec3(const glm::vec3& v) {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Vec3;
+            out.VecVal = glm::vec4(v, 0.0f);
+            return out;
+        }
+        static VFXTypedValue FromVec4(const glm::vec4& v) {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Vec4;
+            out.VecVal = v;
+            return out;
+        }
+        static VFXTypedValue FromColor(const glm::vec4& v) {
+            VFXTypedValue out;
+            out.Type = VFXValueType::Color;
+            out.VecVal = v;
+            return out;
+        }
+    };
+
+    struct VFXExposedParameter {
+        std::string ParamId;
+        std::string DisplayName;
+        VFXValueType Type = VFXValueType::Float;
+        VFXTypedValue DefaultValue;
+        bool HasRange = false;
+        float MinRange = 0.0f;
+        float MaxRange = 1.0f;
+        std::string Tooltip;
+
+        bool operator==(const VFXExposedParameter&) const = default;
+    };
+
+    struct VFXEventLink {
+        std::string ChannelId;
+        std::string SourceEmitterId;
+        SubEmitterTrigger Trigger = SubEmitterTrigger::Collision;
+        std::string TargetEmitterId;
+        uint32_t SpawnCount = 1;
+        bool InheritPosition = true;
+        bool InheritVelocity = false;
+        bool InheritColor = true;
+        float Probability = 1.0f;
+
+        bool operator==(const VFXEventLink&) const = default;
+    };
+
+    struct VFXQualityScaling {
+        float LowMultiplier = 0.35f;
+        float MediumMultiplier = 0.65f;
+        float HighMultiplier = 1.0f;
+        float UltraMultiplier = 1.25f;
+
+        bool operator==(const VFXQualityScaling&) const = default;
+    };
+
+    struct VFXEditorNodeLayout {
+        std::string NodeId;
+        glm::vec2 GraphPosition{0.0f};
+        bool Collapsed = false;
+
+        bool operator==(const VFXEditorNodeLayout&) const = default;
+    };
+
+    struct VFXEditorLayout {
+        std::vector<VFXEditorNodeLayout> Nodes;
+        std::vector<std::string> CommentFrames;
+        std::vector<std::string> EditorOnlyRefs;
+
+        bool operator==(const VFXEditorLayout&) const = default;
+    };
+
+    enum class VFXDependencyRole : uint8_t {
+        RequiredForRuntime = 0,
+        EditorOnly = 1
+    };
+
+    enum class VFXDependencyKind : uint8_t {
+        Texture = 0,
+        NormalMap,
+        Material,
+        MeshSurfaceGeometry,
+        RenderedMesh,
+        ChildEffect,
+        EditorReference
+    };
+
+    struct VFXAssetDependency {
+        VFXDependencyKind Kind = VFXDependencyKind::Texture;
+        VFXDependencyRole Role = VFXDependencyRole::RequiredForRuntime;
+        std::string Path;
+        uint64_t AssetUUID = 0;
+        std::string EmitterId;
+
+        bool operator==(const VFXAssetDependency&) const = default;
+    };
+
+} // namespace Axle

@@ -643,7 +643,7 @@ namespace Axle {
         renderDepth = &depth;
         // Each authored reference is loaded, simulated, saved and reopened through production adapters.
         for (const char *name : {"Campfire_v2", "CollisionSparks", "VehicleBackfire"}) {
-            auto source = root / "Tests" / "Fixtures" / "LegacyAssets" / "VFX" / (std::string(name) + ".axle_vfx");
+            auto source = root / "Tests" / "Fixtures" / "Assets" / "VFX" / (std::string(name) + ".axleasset");
             if (!effect.LoadFromAsset(source.string()))
                 return false;
             for (int tick = 0; tick < 30; ++tick)
@@ -652,7 +652,7 @@ namespace Axle {
             if (!check(sum(before, 0, 128, 0) + sum(before, 0, 128, 1) + sum(before, 0, 128, 2) > 100,
                        "Authored reference renders visible particles"))
                 return false;
-            auto saved = (captures / (std::string(name) + ".axle_vfx")).string();
+            auto saved = (captures / (std::string(name) + ".axleasset")).string();
             if (!effect.SaveToAsset(saved) || !effect.LoadFromAsset(saved))
                 return false;
             for (int tick = 0; tick < 30; ++tick)

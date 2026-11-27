@@ -224,7 +224,7 @@ static bool TestPanelDocumentIntegration() {
     VFX_TEST_CHECK(panel.GetDocument().GetDefinition().Emitters[0].Id == first,
                    "Surviving ID remains stable");
     Axle::VFXTests::ScopedTempDir temp;
-    auto path = (temp.Path / "panel.axle_vfx").string();
+    auto path = (temp.Path / "panel.axleasset").string();
     VFX_TEST_CHECK(panel.SaveDocumentAs(path), "Panel save");
     VFX_TEST_CHECK(!panel.GetDocument().IsDirty(), "Save marks document clean");
     auto before = panel.GetDocument().GetDefinition();

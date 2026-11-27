@@ -1,4 +1,5 @@
 #include <Axle/ParticleEffectSerializer.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/AssetDSL.hpp>
 #include "ParticleAssetFileIO.hpp"
@@ -79,6 +80,36 @@ namespace Axle {
         return ParticleOrientation::CameraFacing;
     }
 
+    static std::string ExecutionRouteToString(VFXExecutionRoute r) {
+        switch (r) {
+            case VFXExecutionRoute::CPU: return "CPU";
+            case VFXExecutionRoute::GPU: return "GPU";
+            case VFXExecutionRoute::Auto:
+            default:                     return "Auto";
+        }
+    }
+
+    static VFXExecutionRoute StringToExecutionRoute(std::string_view s) {
+        if (s == "CPU") return VFXExecutionRoute::CPU;
+        if (s == "GPU") return VFXExecutionRoute::GPU;
+        return VFXExecutionRoute::Auto;
+    }
+
+    static std::string OutputKindToString(VFXOutputKind k) {
+        switch (k) {
+            case VFXOutputKind::Ribbon:    return "Ribbon";
+            case VFXOutputKind::Mesh:      return "Mesh";
+            case VFXOutputKind::Billboard:
+            default:                       return "Billboard";
+        }
+    }
+
+    static VFXOutputKind StringToOutputKind(std::string_view s) {
+        if (s == "Ribbon") return VFXOutputKind::Ribbon;
+        if (s == "Mesh")   return VFXOutputKind::Mesh;
+        return VFXOutputKind::Billboard;
+    }
+
     static FloatRange ParseFloatRange(const AssetBlock& block, const std::string& key, FloatRange defaultVal) {
         if (!block.HasProperty(key)) return defaultVal;
         auto prop = block.GetProperty(key);
@@ -118,7 +149,7 @@ namespace Axle {
         block.SetBool("playOnAwake", config.PlayOnAwake);
 
         if (!config.MaterialPath.empty()) {
-            block.SetString("material", config.MaterialPath);
+            block.SetString("materialRef", config.MaterialPath);
         }
 
         block.SetUInt("burstCount", config.BurstCount);
@@ -141,7 +172,7 @@ namespace Axle {
         block.SetBool("surfaceOnly", config.Shape.SurfaceOnly);
         block.SetVec3("boxExtents", config.Shape.BoxExtents);
         block.SetFloat("lineLength", config.Shape.LineLength);
-        block.SetString("meshPath", config.Shape.MeshPath);
+        block.SetString("meshRef", config.Shape.MeshPath);
         block.SetVec3("direction", config.Shape.Direction);
 
         SerializeFloatRange(block, "startSize", config.StartSize);
@@ -149,7 +180,6 @@ namespace Axle {
         SerializeFloatRange(block, "startRotation", config.StartRotation);
         SerializeFloatRange(block, "angularVelocity", config.AngularVelocity);
 
-        // Curves (Size, Speed, Alpha)
         block.SetVec4("sizeCurveBezier", glm::vec4(config.SizeOverLifetime.P0.y, config.SizeOverLifetime.P1.y, config.SizeOverLifetime.P2.y, config.SizeOverLifetime.P3.y));
         block.SetInt("sizeCurveType", static_cast<int32_t>(config.SizeOverLifetime.Type));
 
@@ -159,11 +189,11 @@ namespace Axle {
         block.SetVec4("alphaCurveBezier", glm::vec4(config.AlphaOverLifetime.P0.y, config.AlphaOverLifetime.P1.y, config.AlphaOverLifetime.P2.y, config.AlphaOverLifetime.P3.y));
         block.SetInt("alphaCurveType", static_cast<int32_t>(config.AlphaOverLifetime.Type));
 
-        auto writeCurve = [&](const char *prefix, const FloatCurve &curve) {
+        auto writeCurve = [&](const char* prefix, const FloatCurve& curve) {
             const auto name = std::string(prefix);
             block.SetVec4(name + "P01", glm::vec4(curve.P0, curve.P1));
             block.SetVec4(name + "P23", glm::vec4(curve.P2, curve.P3));
-            for (const auto &key : curve.Keyframes) {
+            for (const auto& key : curve.Keyframes) {
                 auto child = std::make_shared<AssetBlock>();
                 child->Type = name + "Key";
                 child->SetFloat("time", key.Time);
@@ -179,13 +209,11 @@ namespace Axle {
         block.SetVec4("startColor", config.ColorOverLifetime.StartColor);
         block.SetVec4("endColor", config.ColorOverLifetime.EndColor);
 
-        { // Single-cell animation settings are authored values too.
-            block.SetUInt("textureRows", config.TextureRows);
-            block.SetUInt("textureCols", config.TextureCols);
-            block.SetUInt("totalFrames", config.TotalFrames);
-            block.SetFloat("animationCycles", config.AnimationCycles);
-            block.SetBool("subFrameBlending", config.SubFrameBlending);
-        }
+        block.SetUInt("textureRows", config.TextureRows);
+        block.SetUInt("textureCols", config.TextureCols);
+        block.SetUInt("totalFrames", config.TotalFrames);
+        block.SetFloat("animationCycles", config.AnimationCycles);
+        block.SetBool("subFrameBlending", config.SubFrameBlending);
 
         block.SetString("blendMode", BlendModeToString(config.BlendMode));
         block.SetString("simulationSpace", SimSpaceToString(config.SimulationSpace));
@@ -221,7 +249,8 @@ namespace Axle {
         block.SetFloat("particleRadius", config.Collision.ParticleRadius);
         block.SetFloat("floorHeight", config.Collision.FloorHeight);
         block.SetBool("floorKill", config.Collision.FloorKill);
-        for (const auto &plane : config.Collision.Planes) {
+
+        for (const auto& plane : config.Collision.Planes) {
             auto child = std::make_shared<AssetBlock>();
             child->Type = "CollisionPlane";
             child->SetVec3("normal", plane.Normal);
@@ -231,7 +260,7 @@ namespace Axle {
             child->SetBool("kill", plane.KillOnCollision);
             block.Children.push_back(child);
         }
-        for (const auto &box : config.Collision.Boxes) {
+        for (const auto& box : config.Collision.Boxes) {
             auto child = std::make_shared<AssetBlock>();
             child->Type = "CollisionBox";
             child->SetVec3("min", box.Min);
@@ -242,7 +271,7 @@ namespace Axle {
             child->SetBool("kill", box.KillOnCollision);
             block.Children.push_back(child);
         }
-        for (const auto &field : config.ForceFields) {
+        for (const auto& field : config.ForceFields) {
             auto child = std::make_shared<AssetBlock>();
             child->Type = "ForceField";
             child->SetInt("type", static_cast<int>(field.Type));
@@ -260,7 +289,6 @@ namespace Axle {
             block.Children.push_back(child);
         }
 
-        // Bursts child blocks
         for (const auto& burst : config.Bursts) {
             auto bBlock = std::make_shared<AssetBlock>();
             bBlock->Type = "Burst";
@@ -273,7 +301,6 @@ namespace Axle {
             block.Children.push_back(bBlock);
         }
 
-        // Sub-Emitters child blocks
         for (const auto& sub : config.SubEmitters) {
             auto sBlock = std::make_shared<AssetBlock>();
             sBlock->Type = "SubEmitter";
@@ -286,7 +313,6 @@ namespace Axle {
             block.Children.push_back(sBlock);
         }
 
-        // Color & Alpha gradient keys
         for (const auto& ck : config.ColorOverLifetime.ColorKeys) {
             auto ckBlock = std::make_shared<AssetBlock>();
             ckBlock->Type = "ColorKey";
@@ -306,6 +332,7 @@ namespace Axle {
     bool ParticleEffectSerializer::ReadEmitterConfig(const AssetBlock& block,
                                                      ParticleEmitterConfig& outConfig,
                                                      std::vector<VFXDiagnostic>* outDiagnostics) {
+        (void)outDiagnostics;
         outConfig.StartColor = block.GetVec4("particleStartColor", glm::vec4(1));
         outConfig.Name = block.GetString("name", outConfig.Name);
         outConfig.Modules.Emission = block.GetBool("moduleEmission", true);
@@ -324,11 +351,15 @@ namespace Axle {
         outConfig.Duration = block.GetFloat("duration", outConfig.Duration);
         outConfig.Looping = block.GetBool("looping", outConfig.Looping);
         outConfig.PlayOnAwake = block.GetBool("playOnAwake", outConfig.PlayOnAwake);
-        outConfig.MaterialPath = block.GetString("material", outConfig.MaterialPath);
+        if (block.HasProperty("materialRef")) {
+            outConfig.MaterialPath = block.GetString("materialRef", outConfig.MaterialPath);
+        } else {
+            outConfig.MaterialPath = block.GetString("material", outConfig.MaterialPath);
+        }
         if (block.HasProperty("materialAsset")) {
             try {
                 outConfig.MaterialAsset = std::stoull(block.GetString("materialAsset", "0"));
-            } catch (const std::exception &) {
+            } catch (const std::exception&) {
                 return false;
             }
         }
@@ -358,7 +389,9 @@ namespace Axle {
         outConfig.Shape.LineLength = block.GetFloat("lineLength", outConfig.Shape.LineLength);
         outConfig.Shape.SurfaceOnly = block.GetBool("surfaceOnly", outConfig.Shape.SurfaceOnly);
         outConfig.Shape.Direction = block.GetVec3("direction", outConfig.Shape.Direction);
-        if (block.HasProperty("meshPath")) {
+        if (block.HasProperty("meshRef")) {
+            outConfig.Shape.MeshPath = block.GetString("meshRef");
+        } else if (block.HasProperty("meshPath")) {
             outConfig.Shape.MeshPath = block.GetString("meshPath");
         }
 
@@ -397,7 +430,7 @@ namespace Axle {
             }
         }
 
-        auto readCurve = [&](const char *prefix, FloatCurve &curve) {
+        auto readCurve = [&](const char* prefix, FloatCurve& curve) {
             const auto name = std::string(prefix);
             const auto a = block.GetVec4(name + "P01", glm::vec4(curve.P0, curve.P1));
             const auto b = block.GetVec4(name + "P23", glm::vec4(curve.P2, curve.P3));
@@ -406,11 +439,11 @@ namespace Axle {
             curve.P2 = {b.x, b.y};
             curve.P3 = {b.z, b.w};
             curve.Keyframes.clear();
-            for (const auto &child : block.Children)
+            for (const auto& child : block.Children)
                 if (child && child->Type == name + "Key")
                     curve.Keyframes.push_back({child->GetFloat("time", 0), child->GetFloat("value", 1)});
             std::stable_sort(curve.Keyframes.begin(), curve.Keyframes.end(),
-                             [](const auto &x, const auto &y) { return x.Time < y.Time; });
+                             [](const auto& x, const auto& y) { return x.Time < y.Time; });
         };
         readCurve("SizeCurve", outConfig.SizeOverLifetime);
         readCurve("SpeedCurve", outConfig.SpeedOverLifetime);
@@ -456,10 +489,8 @@ namespace Axle {
         outConfig.CurlNoise.Frequency = block.GetFloat("curlNoiseFrequency", outConfig.CurlNoise.Frequency);
         outConfig.CurlNoise.Strength = block.GetFloat("curlNoiseStrength", outConfig.CurlNoise.Strength);
         outConfig.CurlNoise.Octaves = block.GetUInt("curlNoiseOctaves", outConfig.CurlNoise.Octaves);
-        outConfig.CurlNoise.Lacunarity =
-            block.GetFloat("curlNoiseLacunarity", outConfig.CurlNoise.Lacunarity);
-        outConfig.CurlNoise.Persistence =
-            block.GetFloat("curlNoisePersistence", outConfig.CurlNoise.Persistence);
+        outConfig.CurlNoise.Lacunarity = block.GetFloat("curlNoiseLacunarity", outConfig.CurlNoise.Lacunarity);
+        outConfig.CurlNoise.Persistence = block.GetFloat("curlNoisePersistence", outConfig.CurlNoise.Persistence);
         outConfig.CurlNoise.ScrollSpeed = block.GetVec3("curlNoiseScroll", outConfig.CurlNoise.ScrollSpeed);
 
         outConfig.Wind = block.GetVec3("wind", outConfig.Wind);
@@ -480,7 +511,6 @@ namespace Axle {
         outConfig.Collision.Planes.clear();
         outConfig.Collision.Boxes.clear();
 
-        // Clear child collections before appending
         outConfig.Bursts.clear();
         outConfig.ForceFields.clear();
         outConfig.SubEmitters.clear();
@@ -557,10 +587,10 @@ namespace Axle {
 
         std::stable_sort(outConfig.ColorOverLifetime.ColorKeys.begin(),
                          outConfig.ColorOverLifetime.ColorKeys.end(),
-                         [](const auto &a, const auto &b) { return a.Time < b.Time; });
+                         [](const auto& a, const auto& b) { return a.Time < b.Time; });
         std::stable_sort(outConfig.ColorOverLifetime.AlphaKeys.begin(),
                          outConfig.ColorOverLifetime.AlphaKeys.end(),
-                         [](const auto &a, const auto &b) { return a.Time < b.Time; });
+                         [](const auto& a, const auto& b) { return a.Time < b.Time; });
         return true;
     }
 
@@ -571,6 +601,10 @@ namespace Axle {
         eBlock->SetString("name", emitter.Name);
         eBlock->SetBool("enabled", emitter.Enabled);
         eBlock->SetBool("triggerOnly", emitter.TriggerOnly);
+        eBlock->SetString("requestedRoute", ExecutionRouteToString(emitter.RequestedRoute));
+        eBlock->SetString("outputKind", OutputKindToString(emitter.OutputKind));
+        eBlock->SetInt("sortLayer", emitter.SortLayer);
+        eBlock->SetInt("sortOrder", emitter.SortOrder);
 
         eBlock->SetVec3("translation", emitter.LocalTransform.Translation);
         eBlock->SetVec4("rotation", glm::vec4(emitter.LocalTransform.Rotation.w,
@@ -580,17 +614,29 @@ namespace Axle {
         eBlock->SetVec3("scale", emitter.LocalTransform.Scale);
 
         if (!emitter.Resources.TexturePath.empty()) {
-            eBlock->SetString("texture", emitter.Resources.TexturePath);
+            eBlock->SetString("textureRef", emitter.Resources.TexturePath);
         }
         eBlock->SetBool("useTexture", emitter.Resources.UseTexture);
 
         if (!emitter.Resources.NormalMapPath.empty()) {
-            eBlock->SetString("normalMap", emitter.Resources.NormalMapPath);
+            eBlock->SetString("normalMapRef", emitter.Resources.NormalMapPath);
         }
         eBlock->SetBool("useNormalMap", emitter.Resources.UseNormalMap);
 
         if (!emitter.Resources.MaterialPath.empty()) {
-            eBlock->SetString("material", emitter.Resources.MaterialPath);
+            eBlock->SetString("materialRef", emitter.Resources.MaterialPath);
+        }
+        if (emitter.MaterialAssetUUID != 0) {
+            eBlock->SetString("materialAssetUUID", std::to_string(emitter.MaterialAssetUUID));
+        }
+        if (!emitter.MeshRef.empty()) {
+            eBlock->SetString("meshRef", emitter.MeshRef);
+        }
+        if (!emitter.ShapeMeshRef.empty()) {
+            eBlock->SetString("shapeMeshRef", emitter.ShapeMeshRef);
+        }
+        if (!emitter.ChildEffectRef.empty()) {
+            eBlock->SetString("childEffectRef", emitter.ChildEffectRef);
         }
 
         auto cfgBlock = std::make_shared<AssetBlock>();
@@ -615,161 +661,71 @@ namespace Axle {
         outEmitter.Name = emitterBlock.GetString("name", "Emitter");
         outEmitter.Enabled = emitterBlock.GetBool("enabled", true);
         outEmitter.TriggerOnly = emitterBlock.GetBool("triggerOnly", false);
+        outEmitter.RequestedRoute = StringToExecutionRoute(emitterBlock.GetString("requestedRoute", "Auto"));
+        outEmitter.OutputKind = StringToOutputKind(emitterBlock.GetString("outputKind", "Billboard"));
+        outEmitter.SortLayer = emitterBlock.GetInt("sortLayer", 0);
+        outEmitter.SortOrder = emitterBlock.GetInt("sortOrder", 0);
 
         outEmitter.LocalTransform.Translation = emitterBlock.GetVec3("translation", glm::vec3(0.0f));
         glm::vec4 rot = emitterBlock.GetVec4("rotation", glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
         outEmitter.LocalTransform.Rotation = glm::quat(rot.x, rot.y, rot.z, rot.w);
         outEmitter.LocalTransform.Scale = emitterBlock.GetVec3("scale", glm::vec3(1.0f));
 
-        outEmitter.Resources.TexturePath = emitterBlock.GetString("texture", "");
+        outEmitter.Resources.TexturePath = emitterBlock.HasProperty("textureRef")
+            ? emitterBlock.GetString("textureRef", "")
+            : emitterBlock.GetString("texture", "");
         outEmitter.Resources.UseTexture = emitterBlock.GetBool("useTexture", !outEmitter.Resources.TexturePath.empty());
-        outEmitter.Resources.NormalMapPath = emitterBlock.GetString("normalMap", "");
+        outEmitter.Resources.NormalMapPath = emitterBlock.HasProperty("normalMapRef")
+            ? emitterBlock.GetString("normalMapRef", "")
+            : emitterBlock.GetString("normalMap", "");
         outEmitter.Resources.UseNormalMap = emitterBlock.GetBool("useNormalMap", !outEmitter.Resources.NormalMapPath.empty());
-        outEmitter.Resources.MaterialPath = emitterBlock.GetString("material", "");
-
-        for (const auto& child : emitterBlock.Children) {
-            if (child->Type == "Config") {
-                return ReadEmitterConfig(*child, outEmitter.Config, outDiagnostics);
+        outEmitter.Resources.MaterialPath = emitterBlock.HasProperty("materialRef")
+            ? emitterBlock.GetString("materialRef", "")
+            : emitterBlock.GetString("material", "");
+        if (emitterBlock.HasProperty("materialAssetUUID")) {
+            try {
+                outEmitter.MaterialAssetUUID = std::stoull(emitterBlock.GetString("materialAssetUUID", "0"));
+            } catch (...) {
+                outEmitter.MaterialAssetUUID = 0;
             }
         }
+        outEmitter.MeshRef = emitterBlock.GetString("meshRef", "");
+        outEmitter.ShapeMeshRef = emitterBlock.GetString("shapeMeshRef", "");
+        outEmitter.ChildEffectRef = emitterBlock.GetString("childEffectRef", "");
 
-        // If no Config child block, fallback to reading properties directly from emitterBlock
-        return ReadEmitterConfig(emitterBlock, outEmitter.Config, outDiagnostics);
+        bool ok = false;
+        for (const auto& child : emitterBlock.Children) {
+            if (child->Type == "Config") {
+                ok = ReadEmitterConfig(*child, outEmitter.Config, outDiagnostics);
+                break;
+            }
+        }
+        if (!ok) {
+            ok = ReadEmitterConfig(emitterBlock, outEmitter.Config, outDiagnostics);
+        }
+        return ok;
     }
 
     std::string ParticleEffectSerializer::Serialize(const ParticleEffectDefinition& effect) {
-        AssetDocument doc;
-        doc.Kind = AssetKind::ParticleEmitter;
-        doc.Root = std::make_shared<AssetBlock>();
-        doc.Root->Type = "ParticleEmitter";
-
-        doc.Root->SetUInt("schemaVersion", effect.SchemaVersion);
-        doc.Root->SetString("name", effect.Name.empty() ? "ParticleEffect" : effect.Name);
-        doc.Root->SetUInt("seed", effect.Seed);
-
-        for (const auto& emitter : effect.Emitters) {
-            WriteEmitterBlock(*doc.Root, emitter);
-        }
-
-        return AssetDSL::SerializeDocument(doc);
+        return VFXAssetCodec::Serialize(effect);
     }
 
     bool ParticleEffectSerializer::Deserialize(std::string_view dslText,
                                                ParticleEffectDefinition& outEffect,
                                                std::vector<VFXDiagnostic>* outDiagnostics) {
-        AssetDocument doc;
-        std::string err;
-        if (!AssetDSL::ParseSource(dslText, doc, &err) || !doc.IsValid()) {
-            if (outDiagnostics) {
-                outDiagnostics->push_back({ VFXDiagnosticSeverity::Error, "PARSE_FAILED", "", err.empty() ? "Invalid AssetDSL document" : err });
-            }
-            return false;
-        }
-
-        if (doc.Kind != AssetKind::ParticleEmitter && doc.Root->Type != "ParticleEmitter") {
-            if (outDiagnostics) {
-                outDiagnostics->push_back({ VFXDiagnosticSeverity::Error, "INVALID_ROOT", "", "Root block must be ParticleEmitter" });
-            }
-            return false;
-        }
-
-        ParticleEffectDefinition candidate;
-        const auto& root = *doc.Root;
-
-        if (root.HasProperty("schemaVersion")) {
-            uint32_t version = root.GetUInt("schemaVersion", 1);
-            if (version > 2) {
-                if (outDiagnostics) {
-                    outDiagnostics->push_back({ VFXDiagnosticSeverity::Error, "UNSUPPORTED_VERSION", "schemaVersion", "Schema version " + std::to_string(version) + " is not supported" });
-                }
-                return false;
-            }
-            candidate.SchemaVersion = version;
-        } else {
-            candidate.SchemaVersion = 1;
-        }
-
-        candidate.Name = root.GetString("name", "UnnamedEffect");
-        candidate.Seed = root.GetUInt("seed", 1);
-
-        if (candidate.SchemaVersion >= 2) {
-            for (const auto& child : root.Children) {
-                if (child->Type == "Emitter") {
-                    EmitterDefinition emitter;
-                    if (!ReadEmitterBlock(*child, emitter, outDiagnostics)) {
-                        return false;
-                    }
-                    candidate.Emitters.push_back(std::move(emitter));
-                }
-            }
-        } else {
-            // Legacy v1 single-emitter migration
-            candidate.SchemaVersion = 2; // Migrate to schema 2 in memory
-            EmitterDefinition legacyEmitter;
-            legacyEmitter.Id = "legacy-0001";
-            legacyEmitter.Name = candidate.Name;
-            legacyEmitter.Enabled = true;
-            legacyEmitter.TriggerOnly = false;
-
-            if (!ReadEmitterConfig(root, legacyEmitter.Config, outDiagnostics)) {
-                return false;
-            }
-
-            if (root.HasProperty("texture")) {
-                legacyEmitter.Resources.TexturePath = root.GetString("texture");
-                legacyEmitter.Resources.UseTexture = !legacyEmitter.Resources.TexturePath.empty();
-            }
-            if (root.HasProperty("material")) {
-                legacyEmitter.Resources.MaterialPath = root.GetString("material");
-            }
-            candidate.Emitters.push_back(std::move(legacyEmitter));
-        }
-
-        // Validate complete candidate before replacing outEffect
-        std::vector<std::string> valErrors;
-        if (!ValidateParticleEffectDefinition(candidate, valErrors)) {
-            if (outDiagnostics) {
-                for (const auto& vErr : valErrors) {
-                    outDiagnostics->push_back({ VFXDiagnosticSeverity::Error, "VALIDATION_ERROR", "", vErr });
-                }
-            }
-            return false;
-        }
-
-        outEffect = std::move(candidate);
-        return true;
+        return VFXAssetCodec::Deserialize(dslText, outEffect, outDiagnostics);
     }
 
     bool ParticleEffectSerializer::SerializeToFile(const std::string& filePath,
                                                    const ParticleEffectDefinition& effect,
                                                    std::vector<VFXDiagnostic>* outDiagnostics) {
-        std::vector<std::string> valErrors;
-        if (!ValidateParticleEffectDefinition(effect, valErrors)) {
-            if (outDiagnostics) {
-                for (const auto& vErr : valErrors) {
-                    outDiagnostics->push_back({ VFXDiagnosticSeverity::Error, "VALIDATION_FAILED", "", vErr });
-                }
-            }
-            return false;
-        }
-
-        return Detail::WriteParticleAssetAtomically(filePath, Serialize(effect), outDiagnostics);
+        return VFXAssetCodec::SaveToFile(filePath, effect, nullptr, outDiagnostics, false);
     }
 
     bool ParticleEffectSerializer::DeserializeFromFile(const std::string& filePath,
                                                        ParticleEffectDefinition& outEffect,
                                                        std::vector<VFXDiagnostic>* outDiagnostics) {
-        std::ifstream in(PathFromUtf8(filePath), std::ios::binary);
-        if (!in.is_open()) {
-            if (outDiagnostics) {
-                outDiagnostics->push_back({ VFXDiagnosticSeverity::Error, "FILE_NOT_FOUND", "", "Cannot open file: " + filePath });
-            }
-            return false;
-        }
-
-        std::stringstream ss;
-        ss << in.rdbuf();
-        return Deserialize(ss.str(), outEffect, outDiagnostics);
+        return VFXAssetCodec::LoadFromFile(filePath, outEffect, nullptr, outDiagnostics, false);
     }
 
 } // namespace Axle

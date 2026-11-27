@@ -1,10 +1,26 @@
 #include <Axle/ParticleMeshSampler.hpp>
-#include <fstream>
-#include <sstream>
-#include <cmath>
+#include <Axle/AssetDSL.hpp>
+#include <Axle/AssetSerializer.hpp>
+#include <Axle/FileSystem.hpp>
+#include <Axle/Path.hpp>
 #include <algorithm>
+#include <bit>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
 
 namespace Axle {
+
+    namespace {
+        std::string LowerExt(const std::filesystem::path& p) {
+            std::string ext = p.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            return ext;
+        }
+    } // namespace
 
     void ParticleMeshSampler::Reset() {
         m_Triangles.clear();
@@ -89,63 +105,264 @@ namespace Axle {
         return true;
     }
 
-    bool ParticleMeshSampler::LoadFromOBJ(const std::string& filepath) {
+    bool ParticleMeshSampler::LoadFromAxleBinaryBytes(const uint8_t* data, size_t size) {
         Reset();
-        std::ifstream file(filepath);
-        if (!file.is_open()) {
-            m_LastError = "Failed to open OBJ file: " + filepath;
+        if (!data || size < 8) {
+            m_LastError = "Invalid or empty .axlebin buffer";
             return false;
         }
 
-        std::vector<glm::vec3> temp_positions;
-        std::vector<glm::vec3> temp_normals;
-        std::vector<uint32_t> indices;
+        const uint8_t* ptr = data;
+        size_t remaining = size;
+        if (std::memcmp(ptr, "AXLEBIN", 7) != 0) {
+            m_LastError = "Invalid .axlebin magic";
+            return false;
+        }
+        ptr += 8;
+        remaining -= 8;
 
-        std::string line;
-        while (std::getline(file, line)) {
-            size_t firstNonSpace = line.find_first_not_of(" \t\r\n");
-            if (firstNonSpace == std::string::npos) continue;
-            if (line[firstNonSpace] == '#') continue;
+        if (remaining < sizeof(uint32_t)) {
+            m_LastError = "Truncated .axlebin version";
+            return false;
+        }
+        uint32_t version = 0;
+        std::memcpy(&version, ptr, sizeof(uint32_t));
+        ptr += sizeof(uint32_t);
+        remaining -= sizeof(uint32_t);
+        if (version != 1 && version != 2) {
+            m_LastError = "Unsupported .axlebin version";
+            return false;
+        }
 
-            std::string sub = line.substr(firstNonSpace);
-            if (sub.rfind("v ", 0) == 0) {
-                std::istringstream s(sub.substr(2));
-                glm::vec3 v(0.0f);
-                s >> v.x >> v.y >> v.z;
-                temp_positions.push_back(v);
-            } else if (sub.rfind("vn ", 0) == 0) {
-                std::istringstream s(sub.substr(3));
-                glm::vec3 n(0.0f);
-                s >> n.x >> n.y >> n.z;
-                temp_normals.push_back(n);
-            } else if (sub.rfind("f ", 0) == 0) {
-                std::istringstream s(sub.substr(2));
-                std::string token;
-                std::vector<uint32_t> faceIdx;
-                while (s >> token) {
-                    size_t slash = token.find('/');
-                    std::string idxStr = (slash == std::string::npos) ? token : token.substr(0, slash);
-                    if (!idxStr.empty()) {
-                        try {
-                            int idx = std::stoi(idxStr);
-                            if (idx < 0) {
-                                idx = static_cast<int>(temp_positions.size()) + idx + 1;
-                            }
-                            if (idx > 0 && static_cast<size_t>(idx) <= temp_positions.size()) {
-                                faceIdx.push_back(static_cast<uint32_t>(idx - 1));
-                            }
-                        } catch (...) {}
-                    }
-                }
-                for (size_t i = 1; i + 1 < faceIdx.size(); ++i) {
-                    indices.push_back(faceIdx[0]);
-                    indices.push_back(faceIdx[i]);
-                    indices.push_back(faceIdx[i + 1]);
-                }
+        if (remaining < sizeof(uint32_t)) {
+            m_LastError = "Truncated .axlebin name length";
+            return false;
+        }
+        uint32_t nameLen = 0;
+        std::memcpy(&nameLen, ptr, sizeof(uint32_t));
+        ptr += sizeof(uint32_t);
+        remaining -= sizeof(uint32_t);
+        if (nameLen > remaining) {
+            m_LastError = "Truncated .axlebin name";
+            return false;
+        }
+        ptr += nameLen;
+        remaining -= nameLen;
+
+        struct HeaderProps {
+            int32_t PatternMode;
+            float TileScale;
+            glm::vec4 ColorPrimary;
+            glm::vec4 ColorSecondary;
+            glm::vec3 BoundingSize;
+            glm::vec3 HalfExtent;
+        };
+        if (remaining < sizeof(HeaderProps) + sizeof(uint32_t) * 2) {
+            m_LastError = "Truncated .axlebin header properties";
+            return false;
+        }
+        ptr += sizeof(HeaderProps);
+        remaining -= sizeof(HeaderProps);
+
+        uint32_t vertexCount = 0;
+        uint32_t indexCount = 0;
+        std::memcpy(&vertexCount, ptr, sizeof(uint32_t));
+        std::memcpy(&indexCount, ptr + sizeof(uint32_t), sizeof(uint32_t));
+        ptr += sizeof(uint32_t) * 2;
+        remaining -= sizeof(uint32_t) * 2;
+
+        const uint64_t vertBytes = static_cast<uint64_t>(vertexCount) * sizeof(glm::vec3);
+        const uint64_t idxBytes = static_cast<uint64_t>(indexCount) * sizeof(uint32_t);
+        if (vertexCount == 0 || indexCount < 3 || vertBytes + idxBytes > remaining) {
+            m_LastError = "Invalid or truncated .axlebin geometry payload";
+            return false;
+        }
+
+        std::vector<glm::vec3> positions(vertexCount);
+        std::memcpy(positions.data(), ptr, static_cast<size_t>(vertBytes));
+        ptr += vertBytes;
+        remaining -= static_cast<size_t>(vertBytes);
+
+        std::vector<uint32_t> indices(indexCount);
+        std::memcpy(indices.data(), ptr, static_cast<size_t>(idxBytes));
+        ptr += idxBytes;
+        remaining -= static_cast<size_t>(idxBytes);
+
+        std::vector<glm::vec3> normals;
+        if (version >= 2 && remaining >= sizeof(uint32_t) * 2) {
+            uint32_t normalCount = 0;
+            uint32_t uvCount = 0;
+            std::memcpy(&normalCount, ptr, sizeof(uint32_t));
+            std::memcpy(&uvCount, ptr + sizeof(uint32_t), sizeof(uint32_t));
+            ptr += sizeof(uint32_t) * 2;
+            remaining -= sizeof(uint32_t) * 2;
+            (void)uvCount;
+            const uint64_t normBytes = static_cast<uint64_t>(normalCount) * sizeof(glm::vec3);
+            if (normalCount == vertexCount && normBytes <= remaining) {
+                normals.resize(normalCount);
+                std::memcpy(normals.data(), ptr, static_cast<size_t>(normBytes));
             }
         }
 
-        return Build(temp_positions, indices);
+        return Build(positions, indices, normals);
+    }
+
+    bool ParticleMeshSampler::LoadFromSkelGeomV3Bytes(const uint8_t* data, size_t size) {
+        Reset();
+        if (!data || size < 16) {
+            m_LastError = "Invalid or empty .skelgeom buffer";
+            return false;
+        }
+
+        size_t offset = 0;
+        auto left = [&]() -> size_t { return size - offset; };
+        bool good = true;
+        auto readUInt = [&]() -> uint32_t {
+            if (left() < 4) { good = false; return 0; }
+            uint32_t v = 0;
+            for (int i = 0; i < 4; ++i) v |= static_cast<uint32_t>(data[offset++]) << (i * 8);
+            return v;
+        };
+        auto readFloat = [&]() -> float {
+            return std::bit_cast<float>(readUInt());
+        };
+        auto skipString = [&]() {
+            const uint32_t len = readUInt();
+            if (!good || len > 1048576 || len > left()) { good = false; return; }
+            offset += len;
+        };
+
+        constexpr uint32_t kSkelGeomMagic = 0x424D5341u;
+        if (readUInt() != kSkelGeomMagic) {
+            m_LastError = "Invalid .skelgeom magic";
+            return false;
+        }
+        const uint32_t version = readUInt();
+        if (!good || version != 3) {
+            m_LastError = "Unsupported .skelgeom schema version (expected v3)";
+            return false;
+        }
+        skipString(); // skeleton signature
+        skipString(); // mesh name
+        const uint32_t vertices = readUInt();
+        const uint32_t indices = readUInt();
+        const uint32_t submeshes = readUInt();
+        const uint32_t slots = readUInt();
+        for (int i = 0; i < 6; ++i) (void)readFloat(); // bounds lo/hi
+        (void)submeshes;
+        (void)slots;
+
+        constexpr uint64_t kSkeletalVertexStride = 96;
+        const uint64_t requiredBytes = static_cast<uint64_t>(vertices) * kSkeletalVertexStride +
+                                       static_cast<uint64_t>(indices) * sizeof(uint32_t);
+        if (!good || vertices == 0 || indices < 3 || indices % 3 != 0 || requiredBytes > left()) {
+            m_LastError = "Invalid or truncated .skelgeom v3 geometry payload";
+            return false;
+        }
+
+        std::vector<glm::vec3> positions(vertices);
+        std::vector<glm::vec3> normals(vertices);
+        for (uint32_t i = 0; i < vertices; ++i) {
+            positions[i] = glm::vec3(readFloat(), readFloat(), readFloat());
+            normals[i] = glm::vec3(readFloat(), readFloat(), readFloat());
+            // Skip Tangent(16) + TexCoord(8) + Color(16) + JointIndices(16) + JointWeights(16) = 72 bytes.
+            if (!good || left() < 72) {
+                m_LastError = "Truncated .skelgeom v3 vertex stride";
+                return false;
+            }
+            offset += 72;
+        }
+
+        std::vector<uint32_t> indexVec(indices);
+        for (uint32_t i = 0; i < indices; ++i) {
+            indexVec[i] = readUInt();
+        }
+        if (!good) {
+            m_LastError = "Truncated .skelgeom v3 index buffer";
+            return false;
+        }
+
+        return Build(positions, indexVec, normals);
+    }
+
+    bool ParticleMeshSampler::LoadFromVFS(const std::string& vfsPath) {
+        Reset();
+        if (vfsPath.empty()) {
+            m_LastError = "Empty VFS mesh path";
+            return false;
+        }
+
+        const auto path = PathFromUtf8(vfsPath);
+        const std::string ext = LowerExt(path);
+        if (ext == ".obj") {
+            m_LastError = "Raw .obj meshes are unsupported in VFS/Data.axlepak; use native .axlemesh/.axlebin or .skelgeom v3";
+            return false;
+        }
+
+        if (ext == ".skelgeom") {
+            const auto bytes = FileSystem::ReadBinaryFile(path);
+            if (bytes.empty()) {
+                m_LastError = "Failed to read .skelgeom from VFS: " + vfsPath;
+                return false;
+            }
+            return LoadFromSkelGeomV3Bytes(bytes.data(), bytes.size());
+        }
+
+        if (ext == ".axlebin") {
+            const auto bytes = FileSystem::ReadBinaryFile(path);
+            if (bytes.empty()) {
+                m_LastError = "Failed to read .axlebin from VFS: " + vfsPath;
+                return false;
+            }
+            return LoadFromAxleBinaryBytes(bytes.data(), bytes.size());
+        }
+
+        if (ext == ".axleasset") {
+            const std::string text = FileSystem::ReadTextFile(path);
+            if (text.empty()) {
+                m_LastError = "Failed to read .axleasset from VFS: " + vfsPath;
+                return false;
+            }
+            AssetDocument doc;
+            std::string err;
+            if (!AssetDSL::ParseSource(text, doc, &err) || !doc.Root) {
+                m_LastError = "Failed to parse mesh .axleasset: " + err;
+                return false;
+            }
+            if (doc.Kind == AssetKind::SkeletalMesh || doc.Root->Type == "SkeletalMesh") {
+                const std::string geomRef = doc.Root->GetString("geometryRef");
+                if (geomRef.empty()) {
+                    m_LastError = "SkeletalMesh asset missing geometryRef";
+                    return false;
+                }
+                return LoadFromVFS(geomRef);
+            }
+            const std::string meshRef = doc.Root->HasProperty("geometryRef")
+                ? doc.Root->GetString("geometryRef")
+                : doc.Root->GetString("meshRef", doc.Root->GetString("sourcePath"));
+            if (meshRef.empty()) {
+                m_LastError = "Mesh .axleasset missing geometryRef/meshRef";
+                return false;
+            }
+            return LoadFromVFS(meshRef);
+        }
+
+        if (ext == ".axlemesh" || ext == ".axle") {
+            const auto cachePath = path.parent_path() / ".cache" / (path.stem().wstring() + L".axlebin");
+            const auto cacheBytes = FileSystem::ReadBinaryFile(cachePath);
+            if (!cacheBytes.empty() && LoadFromAxleBinaryBytes(cacheBytes.data(), cacheBytes.size())) {
+                return true;
+            }
+            const auto loaded = AssetSerializer::LoadMesh(path);
+            if (loaded.Success) {
+                return Build(loaded.SourceData.Vertices, loaded.SourceData.Indices, loaded.SourceData.Normals);
+            }
+            m_LastError = "Failed to load native .axlemesh/.axle from VFS: " + vfsPath;
+            return false;
+        }
+
+        m_LastError = "Unsupported VFS mesh extension for ParticleMeshSampler: " + ext;
+        return false;
     }
 
     bool ParticleMeshSampler::Sample(glm::vec3& outPos, glm::vec3& outNormal, std::mt19937& rng) const {
@@ -201,4 +418,3 @@ namespace Axle {
     }
 
 } // namespace Axle
-

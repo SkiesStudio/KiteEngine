@@ -2,12 +2,45 @@
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace Axle {
+
+    namespace {
+        inline void HashBytes(uint64_t& h, const void* data, size_t size) {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            for (size_t i = 0; i < size; ++i) {
+                h ^= static_cast<uint64_t>(bytes[i]);
+                h *= 1099511628211ULL;
+            }
+        }
+        template <typename T>
+        inline void HashValue(uint64_t& h, const T& value) {
+            HashBytes(h, &value, sizeof(T));
+        }
+        inline void HashFloat(uint64_t& h, float v) {
+            const float norm = (v == 0.0f) ? 0.0f : v;
+            HashValue(h, std::bit_cast<uint32_t>(norm));
+        }
+        inline void HashVec2(uint64_t& h, const glm::vec2& v) {
+            HashFloat(h, v.x); HashFloat(h, v.y);
+        }
+        inline void HashVec3(uint64_t& h, const glm::vec3& v) {
+            HashFloat(h, v.x); HashFloat(h, v.y); HashFloat(h, v.z);
+        }
+        inline void HashVec4(uint64_t& h, const glm::vec4& v) {
+            HashFloat(h, v.x); HashFloat(h, v.y); HashFloat(h, v.z); HashFloat(h, v.w);
+        }
+        inline void HashString(uint64_t& h, std::string_view s) {
+            const uint64_t len = s.size();
+            HashValue(h, len);
+            if (len > 0) HashBytes(h, s.data(), len);
+        }
+    } // namespace
 
     static std::atomic<uint64_t> s_EmitterIdCounter{1};
 
@@ -23,6 +56,11 @@ namespace Axle {
             return false;
         if (Resources != other.Resources)
             return false;
+        if (RequestedRoute != other.RequestedRoute || OutputKind != other.OutputKind ||
+            SortLayer != other.SortLayer || SortOrder != other.SortOrder ||
+            MeshRef != other.MeshRef || ShapeMeshRef != other.ShapeMeshRef ||
+            ChildEffectRef != other.ChildEffectRef || MaterialAssetUUID != other.MaterialAssetUUID)
+            return false;
         return ParticleEmitterConfigsEqual(Config, other.Config);
     }
 
@@ -31,14 +69,23 @@ namespace Axle {
         ParticleEffectDefinition left, right;
         left.Emitters.emplace_back();
         right.Emitters.emplace_back();
+        left.Emitters[0].Id = "cmp";
+        right.Emitters[0].Id = "cmp";
         left.Emitters[0].Config = a;
         right.Emitters[0].Config = b;
         return ParticleEffectSerializer::Serialize(left) == ParticleEffectSerializer::Serialize(right);
     }
 
     bool ParticleEffectDefinition::operator==(const ParticleEffectDefinition& other) const {
-        if (SchemaVersion != other.SchemaVersion || Name != other.Name || Seed != other.Seed)
+        if (SchemaVersion != other.SchemaVersion || Name != other.Name || Seed != other.Seed ||
+            AuthoringMode != other.AuthoringMode || BoundsPolicy != other.BoundsPolicy ||
+            BoundsMin != other.BoundsMin || BoundsMax != other.BoundsMax ||
+            WarmStartSeconds != other.WarmStartSeconds || Looping != other.Looping ||
+            Duration != other.Duration || SignificancePolicy != other.SignificancePolicy ||
+            QualityScaling != other.QualityScaling || ExposedParameters != other.ExposedParameters ||
+            EventLinks != other.EventLinks || EditorLayout != other.EditorLayout) {
             return false;
+        }
         if (Emitters.size() != other.Emitters.size())
             return false;
         for (size_t i = 0; i < Emitters.size(); ++i) {
@@ -66,11 +113,66 @@ namespace Axle {
         return nullptr;
     }
 
+    uint64_t ParticleEffectDefinition::ComputeSemanticHash() const {
+        // Serialize semantic-only copy (with EditorLayout cleared) so every authored semantic field participates deterministically.
+        ParticleEffectDefinition semanticCopy = *this;
+        semanticCopy.EditorLayout = VFXEditorLayout{};
+        const std::string canonicalText = ParticleEffectSerializer::Serialize(semanticCopy);
+        uint64_t h = 14695981039346656037ULL;
+        HashString(h, canonicalText);
+        return h;
+    }
+
     bool ValidateParticleEffectDefinition(const ParticleEffectDefinition& definition, std::vector<std::string>& outErrors) {
         outErrors.clear();
 
-        if (definition.SchemaVersion == 0 || definition.SchemaVersion > 2) {
-            outErrors.push_back("Unsupported schema version: " + std::to_string(definition.SchemaVersion));
+        if (definition.SchemaVersion != 3) {
+            outErrors.push_back("Unsupported schema version: " + std::to_string(definition.SchemaVersion) + " (expected 3).");
+        }
+
+        auto finiteVec3 = [](const glm::vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        if (!finiteVec3(definition.BoundsMin) || !finiteVec3(definition.BoundsMax) ||
+            definition.BoundsMin.x > definition.BoundsMax.x ||
+            definition.BoundsMin.y > definition.BoundsMax.y ||
+            definition.BoundsMin.z > definition.BoundsMax.z) {
+            outErrors.push_back("Effect has invalid or inverted conservative bounds.");
+        }
+        if (!std::isfinite(definition.WarmStartSeconds) ||
+            definition.WarmStartSeconds < 0.0f || definition.WarmStartSeconds > 10.0f) {
+            outErrors.push_back("WarmStartSeconds must be finite and within [0.0, 10.0].");
+        }
+        if (!std::isfinite(definition.Duration) || definition.Duration <= 0.0f) {
+            outErrors.push_back("Effect Duration must be positive and finite.");
+        }
+
+        std::unordered_set<std::string> seenParams;
+        for (size_t i = 0; i < definition.ExposedParameters.size(); ++i) {
+            const auto& param = definition.ExposedParameters[i];
+            if (param.ParamId.empty()) {
+                outErrors.push_back("Exposed parameter at index " + std::to_string(i) + " has empty ParamId.");
+            } else if (!seenParams.insert(param.ParamId).second) {
+                outErrors.push_back("Duplicate exposed parameter ID: '" + param.ParamId + "'.");
+            }
+            if (param.Type != param.DefaultValue.Type) {
+                outErrors.push_back("Exposed parameter '" + param.ParamId + "' default value type mismatch.");
+            }
+            if (!std::isfinite(param.DefaultValue.VecVal.x) || !std::isfinite(param.DefaultValue.VecVal.y) ||
+                !std::isfinite(param.DefaultValue.VecVal.z) || !std::isfinite(param.DefaultValue.VecVal.w)) {
+                outErrors.push_back("Exposed parameter '" + param.ParamId + "' has non-finite default value.");
+            }
+            if (param.HasRange && (!std::isfinite(param.MinRange) || !std::isfinite(param.MaxRange) || param.MinRange > param.MaxRange)) {
+                outErrors.push_back("Exposed parameter '" + param.ParamId + "' has invalid range.");
+            }
+        }
+
+        for (float mult : {definition.QualityScaling.LowMultiplier, definition.QualityScaling.MediumMultiplier,
+                           definition.QualityScaling.HighMultiplier, definition.QualityScaling.UltraMultiplier}) {
+            if (!std::isfinite(mult) || mult < 0.0f) {
+                outErrors.push_back("QualityScaling multipliers must be finite and non-negative.");
+                break;
+            }
         }
 
         if (definition.Emitters.size() > 256)
@@ -85,10 +187,8 @@ namespace Axle {
                 outErrors.push_back("Duplicate emitter ID detected: '" + emitter.Id + "'. Emitter IDs must be strictly unique.");
             }
 
-            // Validate transform values for NaNs/Infs
             const auto& t = emitter.LocalTransform;
-            if (std::isnan(t.Translation.x) || std::isnan(t.Translation.y) || std::isnan(t.Translation.z) ||
-                std::isinf(t.Translation.x) || std::isinf(t.Translation.y) || std::isinf(t.Translation.z)) {
+            if (!finiteVec3(t.Translation)) {
                 outErrors.push_back("Emitter '" + emitter.Id + "' has invalid translation (NaN or Inf).");
             }
 
@@ -98,12 +198,10 @@ namespace Axle {
                 outErrors.push_back("Emitter '" + emitter.Id + "' has invalid zero or non-finite rotation quaternion.");
             }
 
-            if (t.Scale.x <= 0.0f || t.Scale.y <= 0.0f || t.Scale.z <= 0.0f || !std::isfinite(t.Scale.x) ||
-                !std::isfinite(t.Scale.y) || !std::isfinite(t.Scale.z)) {
+            if (t.Scale.x <= 0.0f || t.Scale.y <= 0.0f || t.Scale.z <= 0.0f || !finiteVec3(t.Scale)) {
                 outErrors.push_back("Emitter '" + emitter.Id + "' has non-positive or non-finite scale.");
             }
 
-            // Validate basic config
             poolCapacity += emitter.Config.MaxParticles;
             if (emitter.Config.MaxParticles == 0 || emitter.Config.MaxParticles > 1000000) {
                 outErrors.push_back("Emitter '" + emitter.Id + "' has MaxParticles outside [1, 1000000].");
@@ -114,12 +212,12 @@ namespace Axle {
             if (!std::isfinite(emitter.Config.EmissionRate) || emitter.Config.EmissionRate < 0.0f) {
                 outErrors.push_back("Emitter '" + emitter.Id + "' has negative or non-finite EmissionRate.");
             }
-            const auto &config = emitter.Config;
-            auto require = [&](bool valid, const std::string &field) {
+            const auto& config = emitter.Config;
+            auto require = [&](bool valid, const std::string& field) {
                 if (!valid)
                     outErrors.push_back("Emitter '" + emitter.Id + "' has invalid " + field + ".");
             };
-            auto finite = [](const auto &value) {
+            auto finite = [](const auto& value) {
                 for (int axis = 0; axis < value.length(); ++axis)
                     if (!std::isfinite(value[axis]))
                         return false;
@@ -127,7 +225,7 @@ namespace Axle {
             };
             auto unit = [](float value) { return std::isfinite(value) && value >= 0 && value <= 1; };
             require(std::abs(rotNormSq - 1.0f) < 0.001f, "non-unit rotation quaternion");
-            for (const auto *range : {&config.Lifetime, &config.InitialSpeed, &config.StartSize,
+            for (const auto* range : {&config.Lifetime, &config.InitialSpeed, &config.StartSize,
                                       &config.EndSize, &config.StartRotation, &config.AngularVelocity})
                 require(std::isfinite(range->Min) && std::isfinite(range->Max) && range->Min <= range->Max,
                         "numeric range");
@@ -161,51 +259,51 @@ namespace Axle {
                             static_cast<uint64_t>(config.TextureRows) * config.TextureCols &&
                         std::isfinite(config.AnimationCycles),
                     "flipbook dimensions");
-            for (const auto *curve :
+            for (const auto* curve :
                  {&config.SizeOverLifetime, &config.SpeedOverLifetime, &config.AlphaOverLifetime}) {
                 require(finite(curve->P0) && finite(curve->P1) && finite(curve->P2) && finite(curve->P3) &&
                             static_cast<unsigned>(curve->Type) <= 6,
                         "curve controls");
-                for (const auto &key : curve->Keyframes)
+                for (const auto& key : curve->Keyframes)
                     require(unit(key.Time) && std::isfinite(key.Value), "curve key");
             }
             require(finite(config.ColorOverLifetime.StartColor) && finite(config.ColorOverLifetime.EndColor),
                     "gradient endpoints");
-            for (const auto &key : config.ColorOverLifetime.ColorKeys)
+            for (const auto& key : config.ColorOverLifetime.ColorKeys)
                 require(unit(key.Time) && finite(key.Color), "gradient color key");
-            for (const auto &key : config.ColorOverLifetime.AlphaKeys)
+            for (const auto& key : config.ColorOverLifetime.AlphaKeys)
                 require(unit(key.Time) && unit(key.Alpha), "gradient alpha key");
-            for (const auto &burst : config.Bursts)
+            for (const auto& burst : config.Bursts)
                 require(std::isfinite(burst.Time) && burst.Time >= 0 && std::isfinite(burst.Interval) &&
                             burst.Interval >= 0 && burst.MinCount <= burst.MaxCount &&
                             unit(burst.Probability),
                         "burst");
-            for (const auto &link : config.SubEmitters)
+            for (const auto& link : config.SubEmitters)
                 require(static_cast<unsigned>(link.Trigger) <= 2 && unit(link.Probability),
                         "sub-emitter event");
-            const auto &noise = config.CurlNoise;
+            const auto& noise = config.CurlNoise;
             require(std::isfinite(noise.Frequency) && std::isfinite(noise.Strength) &&
                         std::isfinite(noise.Lacunarity) && unit(noise.Persistence) &&
                         finite(noise.ScrollSpeed) && noise.Frequency >= 0 && noise.Strength >= 0 &&
                         noise.Lacunarity > 0 && noise.Octaves >= 1 && noise.Octaves <= 8,
                     "noise settings");
-            const auto &collision = config.Collision;
+            const auto& collision = config.Collision;
             require(static_cast<unsigned>(collision.CollisionMode) <= 2 && unit(collision.Restitution) &&
                         unit(collision.Friction) && std::isfinite(collision.FloorHeight) &&
                         std::isfinite(collision.ParticleRadius) && collision.ParticleRadius >= 0 &&
                         std::isfinite(collision.MinBounceSpeed) && collision.MinBounceSpeed >= 0,
                     "collision settings");
-            for (const auto &plane : collision.Planes)
+            for (const auto& plane : collision.Planes)
                 require(finite(plane.Normal) && glm::dot(plane.Normal, plane.Normal) > 0.000001f &&
                             std::isfinite(plane.Distance) && std::isfinite(plane.Restitution) &&
                             std::isfinite(plane.Friction),
                         "collision plane");
-            for (const auto &box : collision.Boxes)
+            for (const auto& box : collision.Boxes)
                 require(finite(box.Min) && finite(box.Max) && box.Min.x < box.Max.x &&
                             box.Min.y < box.Max.y && box.Min.z < box.Max.z &&
                             std::isfinite(box.Restitution) && std::isfinite(box.Friction),
                         "collision box");
-            for (const auto &field : config.ForceFields)
+            for (const auto& field : config.ForceFields)
                 require(static_cast<unsigned>(field.Type) <= 3 && static_cast<unsigned>(field.Falloff) <= 2 &&
                             finite(field.Position) && finite(field.Direction) &&
                             std::isfinite(field.Strength) && std::isfinite(field.Radius) &&
@@ -219,7 +317,6 @@ namespace Axle {
         if (poolCapacity > 4000000)
             outErrors.push_back("Effect exceeds the aggregate 4000000-particle CPU pool limit.");
 
-        // Sub-Emitter Graph Cycle and Target Validation
         ValidateSubEmitterGraph(definition, outErrors);
 
         return outErrors.empty();
@@ -257,7 +354,7 @@ namespace Axle {
                     if (itName != nameToIndex.end()) {
                         const auto matches = std::count_if(
                             definition.Emitters.begin(), definition.Emitters.end(),
-                            [&](const auto &candidate) { return candidate.Name == sub.TargetEmitterName; });
+                            [&](const auto& candidate) { return candidate.Name == sub.TargetEmitterName; });
                         if (matches == 1)
                             targetIdx = itName->second;
                     }
@@ -277,6 +374,34 @@ namespace Axle {
 
                 adj[i].push_back(targetIdx);
             }
+        }
+
+        std::unordered_set<std::string> seenChannels;
+        for (const auto& link : definition.EventLinks) {
+            if (link.ChannelId.empty()) {
+                outErrors.push_back("EventLink has empty ChannelId.");
+                valid = false;
+            } else if (!seenChannels.insert(link.ChannelId).second) {
+                outErrors.push_back("Duplicate EventLink ChannelId: '" + link.ChannelId + "'.");
+                valid = false;
+            }
+            if (!std::isfinite(link.Probability) || link.Probability < 0.0f || link.Probability > 1.0f) {
+                outErrors.push_back("EventLink '" + link.ChannelId + "' has invalid Probability.");
+                valid = false;
+            }
+            const auto srcIt = idToIndex.find(link.SourceEmitterId);
+            const auto dstIt = idToIndex.find(link.TargetEmitterId);
+            if (srcIt == idToIndex.end() || dstIt == idToIndex.end()) {
+                outErrors.push_back("EventLink '" + link.ChannelId + "' references unknown emitter ID.");
+                valid = false;
+                continue;
+            }
+            if (srcIt->second == dstIt->second) {
+                outErrors.push_back("EventLink '" + link.ChannelId + "' cannot target its own emitter.");
+                valid = false;
+                continue;
+            }
+            adj[srcIt->second].push_back(dstIt->second);
         }
 
         // Cycle detection via 3-color DFS
@@ -310,7 +435,7 @@ namespace Axle {
 
     ParticleEffectDefinition CreateDefaultParticleEffect(const std::string& name) {
         ParticleEffectDefinition def;
-        def.SchemaVersion = 2;
+        def.SchemaVersion = 3;
         def.Name = name.empty() ? "Default Effect" : name;
         def.Seed = 1337;
 

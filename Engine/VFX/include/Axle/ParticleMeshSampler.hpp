@@ -1,10 +1,12 @@
 #pragma once
 
 #include <glm/glm.hpp>
-#include <vector>
-#include <string>
-#include <random>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <random>
+#include <string>
+#include <vector>
 
 namespace Axle {
 
@@ -32,8 +34,12 @@ namespace Axle {
         // Build directly from a list of triangles
         bool BuildFromTriangles(const std::vector<ParticleMeshTriangle>& triangles);
 
-        // Load Wavefront OBJ file directly on CPU (headless / device-free)
-        bool LoadFromOBJ(const std::string& filepath);
+        // VFS-resolved mesh loader supporting .axlemesh/.axle/.axlebin, .axleasset (Mesh/SkeletalMesh), and .skelgeom v3
+        bool LoadFromVFS(const std::string& vfsPath);
+
+        // In-memory binary codecs for .axlebin (v1/v2) and .skelgeom (v3)
+        bool LoadFromAxleBinaryBytes(const uint8_t* data, size_t size);
+        bool LoadFromSkelGeomV3Bytes(const uint8_t* data, size_t size);
 
         void Reset();
 
@@ -52,5 +58,6 @@ namespace Axle {
         mutable std::string m_LastError;
     };
 
-} // namespace Axle
+    using VFXMeshSurfaceSampler = ParticleMeshSampler;
 
+} // namespace Axle

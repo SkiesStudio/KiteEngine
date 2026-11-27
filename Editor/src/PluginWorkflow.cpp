@@ -59,7 +59,7 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         [this](std::string&) {
             if (!m_VFXEditorPanel.GetDocument().GetFilePath().empty()) return m_VFXEditorPanel.SaveDocument();
             const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-            auto path = FileDialogs::SaveFile("VFX (*.axlevfx)\0*.axlevfx\0", root.c_str(), "axlevfx");
+            auto path = FileDialogs::SaveFile("VFX Effect (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
             return !path.empty() && m_VFXEditorPanel.SaveDocumentAs(path);
         }, [this](std::string&) { m_VFXEditorPanel.DiscardDocument(); return true; }});
     for (const auto& tab : m_WorkspaceTabs) {

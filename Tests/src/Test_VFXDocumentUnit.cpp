@@ -56,7 +56,7 @@ namespace {
         std::vector<Axle::VFXDiagnostic> diags;
 
         Axle::VFXTests::ScopedTempDir tempDir;
-        std::string tempPath = (tempDir.Path / "test_vfx_doc_dirty.axle_vfx").string();
+        std::string tempPath = (tempDir.Path / "test_vfx_doc_dirty.axleasset").string();
 
         // 1. Initial state is clean
         VFX_TEST_CHECK(!doc.IsDirty(), "Initial document is clean");
@@ -146,7 +146,7 @@ static bool TestHistoryRestoresValuesAndBranchIdentity() {
     VFX_TEST_CHECK(doc.GetSelectedEmitterId() == added, "Redo restores edited selection");
     Axle::VFXTests::ScopedTempDir temp;
     std::vector<Axle::VFXDiagnostic> diagnostics;
-    VFX_TEST_CHECK(doc.SaveAs((temp.Path / "saved.axle_vfx").string(), diagnostics), "Save history state");
+    VFX_TEST_CHECK(doc.SaveAs((temp.Path / "saved.axleasset").string(), diagnostics), "Save history state");
     VFX_TEST_CHECK(doc.Undo(), "Undo saved edit");
     doc.AddEmitter("Different branch");
     VFX_TEST_CHECK(doc.IsDirty(), "New branch at same history depth is dirty");
@@ -170,7 +170,7 @@ static bool TestHistoryRestoresValuesAndBranchIdentity() {
 static bool TestFailedReplacementPreservesSavedAsset() {
 #ifdef _WIN32
     Axle::VFXTests::ScopedTempDir temporary;
-    const auto path = temporary.Path / "locked.axle_vfx";
+    const auto path = temporary.Path / "locked.axleasset";
     Axle::VFXEditorDocument document;
     std::vector<Axle::VFXDiagnostic> diagnostics;
     VFX_TEST_CHECK(document.SaveAs(path.string(), diagnostics), "Initial atomic save");

@@ -1,17 +1,37 @@
+# AxleFileIdentity: 1 9472610538192401001
 ParticleEmitter {
-    schemaVersion: 2
+    schemaVersion: 3
     name: "Campfire_v2"
     seed: 42
+    authoringMode: "ModuleStack"
+    boundsPolicy: "AuthoredConservative"
+    boundsMin: [-2, -2, -2]
+    boundsMax: [2, 2, 2]
+    warmStartSeconds: 0
+    looping: true
+    duration: 5
+    significancePolicy: "Cosmetic"
+
+    QualityScaling {
+        lowMultiplier: 0.35
+        mediumMultiplier: 0.65
+        highMultiplier: 1
+        ultraMultiplier: 1.25
+    }
 
     Emitter {
         id: "flame-emitter"
         name: "Flame"
         enabled: true
         triggerOnly: false
+        requestedRoute: "Auto"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
         translation: [0, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
-        texture: "Assets/Textures/Particles/Flame.png"
+        textureRef: "Assets/Textures/Particles/Flame.png"
         useTexture: true
         useNormalMap: false
 
@@ -83,10 +103,14 @@ ParticleEmitter {
         name: "Smoke"
         enabled: true
         triggerOnly: false
+        requestedRoute: "Auto"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
         translation: [0, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
-        texture: "Assets/Textures/Particles/Smoke.png"
+        textureRef: "Assets/Textures/Particles/Smoke.png"
         useTexture: true
         useNormalMap: false
 
@@ -150,6 +174,10 @@ ParticleEmitter {
         name: "Sparks"
         enabled: true
         triggerOnly: true
+        requestedRoute: "Auto"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
         translation: [0, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]

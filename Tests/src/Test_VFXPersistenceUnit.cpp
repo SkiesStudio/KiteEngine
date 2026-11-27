@@ -1,5 +1,5 @@
 #include "VFXTestHarness.hpp"
-#include <Axle/ParticleEmitterSerializer.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSerializer.hpp>
@@ -52,27 +52,34 @@ namespace {
     }
 
     bool TestBaselineEmitterSerializer() {
-        Axle::ParticleEmitterConfig config;
-        config.Name = "TestEmitter";
-        config.MaxParticles = 500;
-        config.EmissionRate = 25.0f;
+        Axle::ParticleEffectDefinition effect;
+        effect.SchemaVersion = 3;
+        effect.Name = "BaselineV3";
+        Axle::EmitterDefinition emitter;
+        emitter.Id = "test_emitter";
+        emitter.Name = "TestEmitter";
+        emitter.Config.Name = "TestEmitter";
+        emitter.Config.MaxParticles = 500;
+        emitter.Config.EmissionRate = 25.0f;
+        effect.Emitters.push_back(emitter);
 
         Axle::VFXTests::ScopedTempDir tempDir;
-        auto path = tempDir.Path / "test_legacy.axleasset";
-        VFX_TEST_CHECK(Axle::ParticleEmitterSerializer::SerializeToFile(path.string(), config), "Legacy serializer save");
+        auto path = tempDir.Path / "test_v3.axleasset";
+        VFX_TEST_CHECK(Axle::VFXAssetCodec::SaveToFile(path.string(), effect), "VFXAssetCodec v3 save");
 
-        Axle::ParticleEmitterConfig loaded;
-        std::string outTexture;
-        VFX_TEST_CHECK(Axle::ParticleEmitterSerializer::DeserializeFromFile(path.string(), loaded, outTexture), "Legacy serializer load");
-        VFX_TEST_CHECK(loaded.Name == "TestEmitter", "Name preserved");
-        VFX_TEST_CHECK(loaded.MaxParticles == 500, "MaxParticles preserved");
-        VFX_TEST_APPROX_EQUAL(loaded.EmissionRate, 25.0f, 0.001f, "EmissionRate preserved");
+        Axle::ParticleEffectDefinition loaded;
+        VFX_TEST_CHECK(Axle::VFXAssetCodec::LoadFromFile(path.string(), loaded), "VFXAssetCodec v3 load");
+        VFX_TEST_CHECK(loaded.SchemaVersion == 3, "SchemaVersion is 3");
+        VFX_TEST_CHECK(loaded.Emitters.size() == 1, "Single emitter loaded");
+        VFX_TEST_CHECK(loaded.Emitters[0].Config.Name == "TestEmitter", "Name preserved");
+        VFX_TEST_CHECK(loaded.Emitters[0].Config.MaxParticles == 500, "MaxParticles preserved");
+        VFX_TEST_APPROX_EQUAL(loaded.Emitters[0].Config.EmissionRate, 25.0f, 0.001f, "EmissionRate preserved");
         return true;
     }
 
     bool TestVFXEffectRoundTrip() {
         Axle::ParticleEffectDefinition effect;
-        effect.SchemaVersion = 2;
+        effect.SchemaVersion = 3;
         effect.Name = "CampfireEffect";
         effect.Seed = 1337;
 
@@ -122,7 +129,7 @@ namespace {
         VFX_TEST_CHECK(loadedOk, "ParticleEffectSerializer::DeserializeFromFile should succeed");
 
         // Verify roundtrip equivalence
-        VFX_TEST_CHECK(loaded.SchemaVersion == 2, "Loaded SchemaVersion must be 2");
+        VFX_TEST_CHECK(loaded.SchemaVersion == 3, "Loaded SchemaVersion must be 3");
         VFX_TEST_CHECK(loaded.Name == "CampfireEffect", "Loaded Name must match");
         VFX_TEST_CHECK(loaded.Seed == 1337, "Loaded Seed must match");
         VFX_TEST_CHECK(loaded.Emitters.size() == 2, "Loaded Emitters count must be 2");
@@ -146,31 +153,53 @@ namespace {
     }
 
     bool TestLegacyV1Migration() {
-        // Save a legacy single-emitter v1 asset
-        Axle::ParticleEmitterConfig v1Config;
-        v1Config.Name = "LegacySmoke";
-        v1Config.MaxParticles = 256;
-        v1Config.EmissionRate = 18.0f;
-        std::string v1Tex = "vfx/smoke.png";
+        // Legacy SchemaVersion 1 and SchemaVersion 2 payloads must be rejected cleanly with zero silent fallback.
+        const std::string legacyV1 =
+            "ParticleEmitter {\n"
+            "  name: \"LegacySmoke\"\n"
+            "  maxParticles: 256\n"
+            "  emissionRate: 18.0\n"
+            "  texturePath: \"vfx/smoke.png\"\n"
+            "}\n";
+        Axle::ParticleEffectDefinition outDef;
+        std::vector<Axle::VFXDiagnostic> diags;
+        VFX_TEST_CHECK(!Axle::VFXAssetCodec::Deserialize(legacyV1, outDef, &diags),
+                       "Legacy ParticleEmitter v1 block must be rejected in v3");
+        VFX_TEST_CHECK(!diags.empty(), "Rejection emits diagnostic");
+
+        const std::string legacyV2 =
+            "ParticleEffect {\n"
+            "  schemaVersion: 2\n"
+            "  name: \"LegacyV2Effect\"\n"
+            "  Emitter {\n    id: \"e0\"\n"
+            "    name: \"Main\"\n"
+            "  }\n"
+            "}\n";
+        diags.clear();
+        VFX_TEST_CHECK(!Axle::VFXAssetCodec::Deserialize(legacyV2, outDef, &diags),
+                       "SchemaVersion 2 payload must be rejected in v3");
+        VFX_TEST_CHECK(!diags.empty() && diags.front().Code == "UNSUPPORTED_VERSION", "SchemaVersion 2 rejection emits UNSUPPORTED_VERSION");
+
+        Axle::ParticleEffectDefinition v3Def = Axle::CreateDefaultParticleEffect("ModernSmoke");
+        v3Def.Emitters[0].Config.MaxParticles = 256;
+        v3Def.Emitters[0].Config.EmissionRate = 18.0f;
+        v3Def.Emitters[0].Resources.TexturePath = "vfx/smoke.png";
+        v3Def.Emitters[0].Resources.UseTexture = true;
 
         Axle::VFXTests::ScopedTempDir tempDir;
-        auto filePath = tempDir.Path / "legacy_smoke.axleasset";
-        bool saved = Axle::ParticleEmitterSerializer::SerializeToFile(filePath.string(), v1Config, v1Tex);
-        VFX_TEST_CHECK(saved, "Legacy v1 file must save successfully");
+        auto filePath = tempDir.Path / "modern_smoke.axleasset";
+        VFX_TEST_CHECK(Axle::VFXAssetCodec::SaveToFile(filePath.string(), v3Def), "v3 file must save successfully");
 
-        // Read using v2 ParticleEffectSerializer
-        Axle::ParticleEffectDefinition migrated;
-        std::vector<Axle::VFXDiagnostic> diags;
-        bool ok = Axle::ParticleEffectSerializer::DeserializeFromFile(filePath.string(), migrated, &diags);
-        VFX_TEST_CHECK(ok, "ParticleEffectSerializer should seamlessly migrate legacy v1 asset");
-
-        VFX_TEST_CHECK(migrated.SchemaVersion == 2, "Migrated effect schemaVersion must be upgraded to 2");
-        VFX_TEST_CHECK(migrated.Name == "LegacySmoke", "Migrated effect name matches legacy config");
-        VFX_TEST_CHECK(migrated.Emitters.size() == 1, "Migrated effect must contain exactly 1 emitter");
-        VFX_TEST_CHECK(migrated.Emitters[0].Id == "legacy-0001", "Migrated emitter ID must be deterministic");
-        VFX_TEST_CHECK(migrated.Emitters[0].Config.MaxParticles == 256, "MaxParticles matches");
-        VFX_TEST_APPROX_EQUAL(migrated.Emitters[0].Config.EmissionRate, 18.0f, 0.001f, "EmissionRate matches");
-        VFX_TEST_CHECK(migrated.Emitters[0].Resources.TexturePath == "vfx/smoke.png", "Texture path migrated");
+        Axle::ParticleEffectDefinition loaded;
+        diags.clear();
+        VFX_TEST_CHECK(Axle::VFXAssetCodec::LoadFromFile(filePath.string(), loaded, nullptr, &diags),
+                       "VFXAssetCodec loads canonical v3 asset");
+        VFX_TEST_CHECK(loaded.SchemaVersion == 3, "Loaded effect schemaVersion must be 3");
+        VFX_TEST_CHECK(loaded.Name == "ModernSmoke", "Loaded effect name matches");
+        VFX_TEST_CHECK(loaded.Emitters.size() == 1, "Loaded effect contains 1 emitter");
+        VFX_TEST_CHECK(loaded.Emitters[0].Config.MaxParticles == 256, "MaxParticles matches");
+        VFX_TEST_APPROX_EQUAL(loaded.Emitters[0].Config.EmissionRate, 18.0f, 0.001f, "EmissionRate matches");
+        VFX_TEST_CHECK(loaded.Emitters[0].Resources.TexturePath == "vfx/smoke.png", "Texture path matches");
 
         return true;
     }
@@ -189,7 +218,7 @@ namespace {
 
         // Duplicate emitter IDs should fail validation and preserve targetEffect
         Axle::ParticleEffectDefinition dupEffect;
-        dupEffect.SchemaVersion = 2;
+        dupEffect.SchemaVersion = 3;
         dupEffect.Name = "DupTest";
         Axle::EmitterDefinition e1; e1.Id = "dup-id"; e1.Name = "E1";
         Axle::EmitterDefinition e2; e2.Id = "dup-id"; e2.Name = "E2"; // duplicate ID!
@@ -277,10 +306,10 @@ namespace {
     }
 
     bool TestReferenceVFXAssetsRoundTrip() {
-        // 1. Author and save Campfire_v2.axle_vfx
+        // 1. Author and save Campfire_v2.axleasset
         {
             Axle::ParticleEffectDefinition campfire;
-            campfire.SchemaVersion = 2;
+            campfire.SchemaVersion = 3;
             campfire.Name = "Campfire_v2";
             campfire.Seed = 42;
 
@@ -362,20 +391,20 @@ namespace {
             campfire.Emitters.push_back(std::move(sparks));
 
             Axle::VFXTests::ScopedTempDir fixtureDir;
-            std::filesystem::path campfirePath = fixtureDir.Path / "Campfire_v2.axle_vfx";
-            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(campfirePath.string(), campfire), "Serialize Campfire_v2.axle_vfx");
+            std::filesystem::path campfirePath = fixtureDir.Path / "Campfire_v2.axleasset";
+            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(campfirePath.string(), campfire), "Serialize Campfire_v2.axleasset");
 
             Axle::ParticleEffectDefinition loadedCampfire;
-            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::DeserializeFromFile(campfirePath.string(), loadedCampfire), "Deserialize Campfire_v2.axle_vfx");
+            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::DeserializeFromFile(campfirePath.string(), loadedCampfire), "Deserialize Campfire_v2.axleasset");
             VFX_TEST_CHECK(loadedCampfire.Emitters.size() == 3, "Campfire has 3 emitters");
             std::vector<std::string> errors;
             VFX_TEST_CHECK(Axle::ValidateSubEmitterGraph(loadedCampfire, errors), "Campfire sub-emitter graph is valid DAG");
         }
 
-        // 2. Author and save CollisionSparks.axle_vfx
+        // 2. Author and save CollisionSparks.axleasset
         {
             Axle::ParticleEffectDefinition collisionSparks;
-            collisionSparks.SchemaVersion = 2;
+            collisionSparks.SchemaVersion = 3;
             collisionSparks.Name = "CollisionSparks";
             collisionSparks.Seed = 101;
 
@@ -411,18 +440,18 @@ namespace {
             collisionSparks.Emitters.push_back(std::move(debris));
 
             Axle::VFXTests::ScopedTempDir fixtureDir;
-            std::filesystem::path sparksPath = fixtureDir.Path / "CollisionSparks.axle_vfx";
-            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(sparksPath.string(), collisionSparks), "Serialize CollisionSparks.axle_vfx");
+            std::filesystem::path sparksPath = fixtureDir.Path / "CollisionSparks.axleasset";
+            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(sparksPath.string(), collisionSparks), "Serialize CollisionSparks.axleasset");
 
             Axle::ParticleEffectDefinition loadedSparks;
-            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::DeserializeFromFile(sparksPath.string(), loadedSparks), "Deserialize CollisionSparks.axle_vfx");
+            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::DeserializeFromFile(sparksPath.string(), loadedSparks), "Deserialize CollisionSparks.axleasset");
             VFX_TEST_CHECK(loadedSparks.Emitters.size() == 2, "CollisionSparks has 2 emitters");
         }
 
-        // 3. Author and save VehicleBackfire.axle_vfx
+        // 3. Author and save VehicleBackfire.axleasset
         {
             Axle::ParticleEffectDefinition backfire;
-            backfire.SchemaVersion = 2;
+            backfire.SchemaVersion = 3;
             backfire.Name = "VehicleBackfire";
             backfire.Seed = 202;
 
@@ -454,11 +483,11 @@ namespace {
             backfire.Emitters.push_back(std::move(smokePuff));
 
             Axle::VFXTests::ScopedTempDir fixtureDir;
-            std::filesystem::path backfirePath = fixtureDir.Path / "VehicleBackfire.axle_vfx";
-            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(backfirePath.string(), backfire), "Serialize VehicleBackfire.axle_vfx");
+            std::filesystem::path backfirePath = fixtureDir.Path / "VehicleBackfire.axleasset";
+            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(backfirePath.string(), backfire), "Serialize VehicleBackfire.axleasset");
 
             Axle::ParticleEffectDefinition loadedBackfire;
-            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::DeserializeFromFile(backfirePath.string(), loadedBackfire), "Deserialize VehicleBackfire.axle_vfx");
+            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::DeserializeFromFile(backfirePath.string(), loadedBackfire), "Deserialize VehicleBackfire.axleasset");
             VFX_TEST_CHECK(loadedBackfire.Emitters.size() == 2, "VehicleBackfire has 2 emitters");
         }
 
@@ -482,7 +511,7 @@ static bool TestProductionEffectAdapters() {
     emitter.Config.SizeOverLifetime.P2.x = 0.91f;
     emitter.Config.SpeedOverLifetime.Keyframes = {{0, 0.25f}, {0.3f, 0.8f}, {1, 1}};
     emitter.Config.Bursts.emplace_back(0.2f, 3, 3, 2, 0.5f, 1.0f);
-    auto file = temp.Path / "effect.axle_vfx";
+    auto file = temp.Path / "effect.axleasset";
     VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(file.string(), effect), "Write fixture");
     Axle::ParticleEmitterComponent component;
     VFX_TEST_CHECK(component.LoadFromAsset(file.string()), "Load through production component");
@@ -506,7 +535,7 @@ static bool TestProductionEffectAdapters() {
 static bool TestSharedReferenceVersusUniqueStorage() {
     Axle::VFXTests::ScopedTempDir temp;
     auto definition = Axle::CreateDefaultParticleEffect("Shared");
-    auto asset = temp.Path / "shared.axle_vfx";
+    auto asset = temp.Path / "shared.axleasset";
     VFX_TEST_CHECK(Axle::ParticleEffectSerializer::SerializeToFile(asset.string(), definition),
                    "Write shared asset");
     auto scene = std::make_shared<Axle::Scene>();
@@ -544,24 +573,25 @@ static bool TestSharedReferenceVersusUniqueStorage() {
 }
 
 static bool TestLegacyCodecRetainsCompleteCurves() {
-    Axle::ParticleEmitterConfig source;
+    Axle::ParticleEffectDefinition sourceDef = Axle::CreateDefaultParticleEffect("CurveEffect");
+    auto& source = sourceDef.Emitters[0].Config;
     source.SizeOverLifetime.SetEaseIn(0, 1);
     source.SizeOverLifetime.P1.x = 0.05f;
     source.SpeedOverLifetime.SetEaseOut(0, 1);
     source.AlphaOverLifetime.Keyframes = {{0, 0}, {0.2f, 0.8f}, {1, 1}};
-    auto text = Axle::ParticleEmitterSerializer::Serialize(source);
-    Axle::ParticleEmitterConfig restored;
-    std::string texture;
-    VFX_TEST_CHECK(Axle::ParticleEmitterSerializer::Deserialize(text, restored, texture),
-                   "Read legacy flat container");
-    VFX_TEST_CHECK(Axle::ParticleEmitterConfigsEqual(source, restored),
-                   "Legacy API shares the complete module codec");
-    auto modern = Axle::CreateDefaultParticleEffect();
-    modern.Emitters.push_back(modern.Emitters.front());
-    modern.Emitters.back().Id = "second";
-    VFX_TEST_CHECK(!Axle::ParticleEmitterSerializer::Deserialize(
-                       Axle::ParticleEffectSerializer::Serialize(modern), restored, texture),
-                   "Single-emitter API cannot silently truncate modern effects");
+    auto text = Axle::VFXAssetCodec::Serialize(sourceDef);
+    Axle::ParticleEffectDefinition restoredDef;
+    VFX_TEST_CHECK(Axle::VFXAssetCodec::Deserialize(text, restoredDef) && restoredDef.Emitters.size() == 1,
+                   "Read v3 effect curve container");
+    VFX_TEST_CHECK(Axle::ParticleEmitterConfigsEqual(source, restoredDef.Emitters[0].Config),
+                   "VFXAssetCodec v3 retains complete Bezier and keyframe curves");
+    auto multi = sourceDef;
+    multi.Emitters.push_back(multi.Emitters.front());
+    multi.Emitters.back().Id = "second";
+    Axle::ParticleEffectDefinition restoredMulti;
+    VFX_TEST_CHECK(Axle::VFXAssetCodec::Deserialize(Axle::VFXAssetCodec::Serialize(multi), restoredMulti) &&
+                       restoredMulti.Emitters.size() == 2,
+                   "Multi-emitter v3 effect round-trips cleanly");
     return true;
 }
 

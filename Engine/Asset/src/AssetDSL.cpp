@@ -39,7 +39,7 @@ namespace Axle {
     AssetKind AssetDSL::StringToAssetKind(std::string_view str) {
         if (str == "Material") return AssetKind::Material;
         if (str == "Canvas") return AssetKind::Canvas;
-        if (str == "ParticleEmitter") return AssetKind::ParticleEmitter;
+        if (str == "ParticleEmitter" || str == "ParticleEffect") return AssetKind::ParticleEmitter;
         if (str == "Mesh") return AssetKind::Mesh;
         if (str == "Texture") return AssetKind::Texture;
         if (str == "Terrain") return AssetKind::Terrain;

@@ -462,7 +462,7 @@ namespace Axle::UIIcons {
             DrawMeshIcon(dl, pos, size);
         } else if (k.find("audio") != std::string::npos || k == ".wav" || k == ".ogg" || k == ".mp3") {
             DrawAudioIcon(dl, pos, size);
-        } else if (k.find("vfx") != std::string::npos || k == ".axlevfx") {
+        } else if (k.find("vfx") != std::string::npos || k.find("particle") != std::string::npos) {
             DrawVFXIcon(dl, pos, size);
         } else if (k.find("ui") != std::string::npos) {
             DrawUIIcon(dl, pos, size);

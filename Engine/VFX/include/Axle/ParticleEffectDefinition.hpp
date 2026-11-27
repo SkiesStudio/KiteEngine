@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Axle/ParticleEmitter.hpp>
+#include <Axle/VFXSchemaTypes.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -53,6 +55,16 @@ namespace Axle {
         ParticleEmitterConfig Config;
         EmitterResources Resources;
 
+        // Schema v3 fields
+        VFXExecutionRoute RequestedRoute = VFXExecutionRoute::Auto;
+        VFXOutputKind OutputKind = VFXOutputKind::Billboard;
+        int32_t SortLayer = 0;
+        int32_t SortOrder = 0;
+        std::string MeshRef;
+        std::string ShapeMeshRef;
+        std::string ChildEffectRef;
+        uint64_t MaterialAssetUUID = 0;
+
         bool operator==(const EmitterDefinition& other) const;
         bool operator!=(const EmitterDefinition& other) const {
             return !(*this == other);
@@ -60,10 +72,22 @@ namespace Axle {
     };
 
     struct ParticleEffectDefinition {
-        uint32_t SchemaVersion = 2;
+        uint32_t SchemaVersion = 3;
         std::string Name = "New Effect";
         uint32_t Seed = 1;
+        VFXAuthoringMode AuthoringMode = VFXAuthoringMode::ModuleStack;
+        VFXBoundsPolicy BoundsPolicy = VFXBoundsPolicy::AuthoredConservative;
+        glm::vec3 BoundsMin{-2.0f, -2.0f, -2.0f};
+        glm::vec3 BoundsMax{2.0f, 2.0f, 2.0f};
+        float WarmStartSeconds = 0.0f;
+        bool Looping = true;
+        float Duration = 5.0f;
+        VFXSignificancePolicy SignificancePolicy = VFXSignificancePolicy::Cosmetic;
+        VFXQualityScaling QualityScaling;
+        std::vector<VFXExposedParameter> ExposedParameters;
         std::vector<EmitterDefinition> Emitters;
+        std::vector<VFXEventLink> EventLinks;
+        VFXEditorLayout EditorLayout;
 
         bool operator==(const ParticleEffectDefinition& other) const;
         bool operator!=(const ParticleEffectDefinition& other) const {
@@ -73,6 +97,9 @@ namespace Axle {
         const EmitterDefinition* FindEmitter(const EmitterId& id) const;
         EmitterDefinition* FindEmitter(const EmitterId& id);
         bool HasEmitter(const EmitterId& id) const { return FindEmitter(id) != nullptr; }
+
+        // Deterministic semantic hash excluding EditorLayout (nodes/comments/editor-only refs).
+        uint64_t ComputeSemanticHash() const;
     };
 
     bool ParticleEmitterConfigsEqual(const ParticleEmitterConfig& a, const ParticleEmitterConfig& b);

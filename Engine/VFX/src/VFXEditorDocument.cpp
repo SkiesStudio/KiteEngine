@@ -1,4 +1,5 @@
 #include <Axle/VFXEditorDocument.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <algorithm>
 
 namespace Axle {
@@ -59,7 +60,31 @@ namespace Axle {
             });
             return false;
         }
-        return SaveAs(m_FilePath, diagnostics);
+        std::vector<std::string> valErrors;
+        if (!ValidateParticleEffectDefinition(m_Definition, valErrors)) {
+            for (const auto& err : valErrors) {
+                diagnostics.push_back(VFXDiagnostic{
+                    VFXDiagnosticSeverity::Error,
+                    "ERR_VFX_VALIDATION",
+                    "",
+                    err
+                });
+            }
+            return false;
+        }
+        if (!VFXAssetCodec::SaveToFile(m_FilePath, m_Definition, nullptr, &diagnostics, /*forceNewUUID=*/false)) {
+            diagnostics.push_back(VFXDiagnostic{
+                VFXDiagnosticSeverity::Error,
+                "ERR_VFX_WRITE_FAILED",
+                "",
+                "Failed to write particle effect asset to file: " + m_FilePath
+            });
+            return false;
+        }
+        m_SavedRevision = m_CurrentRevision;
+        m_SavedDefinition = m_Definition;
+        m_IsDirty = false;
+        return true;
     }
 
     bool VFXEditorDocument::SaveAs(const std::string& newPath, std::vector<VFXDiagnostic>& diagnostics) {
@@ -76,7 +101,7 @@ namespace Axle {
             return false;
         }
 
-        if (!ParticleEffectSerializer::SerializeToFile(newPath, m_Definition, &diagnostics)) {
+        if (!VFXAssetCodec::SaveToFile(newPath, m_Definition, nullptr, &diagnostics, /*forceNewUUID=*/true)) {
             diagnostics.push_back(VFXDiagnostic{
                 VFXDiagnosticSeverity::Error,
                 "ERR_VFX_WRITE_FAILED",

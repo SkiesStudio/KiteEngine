@@ -1,13 +1,33 @@
+# AxleFileIdentity: 1 9472610538192401002
 ParticleEmitter {
-    schemaVersion: 2
-    name: "VehicleBackfire"
-    seed: 202
+    schemaVersion: 3
+    name: "CollisionSparks"
+    seed: 101
+    authoringMode: "ModuleStack"
+    boundsPolicy: "AuthoredConservative"
+    boundsMin: [-2, -2, -2]
+    boundsMax: [2, 2, 2]
+    warmStartSeconds: 0
+    looping: true
+    duration: 5
+    significancePolicy: "Cosmetic"
+
+    QualityScaling {
+        lowMultiplier: 0.35
+        mediumMultiplier: 0.65
+        highMultiplier: 1
+        ultraMultiplier: 1.25
+    }
 
     Emitter {
-        id: "flame-jet"
-        name: "FlameJet"
+        id: "flash"
+        name: "Flash"
         enabled: true
         triggerOnly: false
+        requestedRoute: "Auto"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
         translation: [0, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
@@ -15,20 +35,18 @@ ParticleEmitter {
         useNormalMap: false
 
         Config {
-            name: "FlameJet"
+            name: "Flash"
             maxParticles: 5000
             emissionRate: 0
             duration: 5
             looping: true
             playOnAwake: true
-            lifetime: [0.1, 0.2]
-            speed: [8, 15]
+            lifetime: 0.08
+            speed: [2, 5]
             drag: 0.1
-            shape: "Cone"
-            coneAngle: 0.15
-            radius: 1
-            startSize: [0.2, 0.4]
-            endSize: [0.8, 1.2]
+            shape: "Point"
+            startSize: 0.8
+            endSize: 0
             startRotation: [0, 6.28319]
             angularVelocity: [-1.5, 1.5]
             sizeCurveBezier: [1, 0.666667, 0.333333, 0]
@@ -48,8 +66,8 @@ ParticleEmitter {
 
             Burst {
                 time: 0
-                minCount: 25
-                maxCount: 35
+                minCount: 1
+                maxCount: 1
                 cycles: 1
                 interval: 0
                 probability: 1
@@ -78,10 +96,14 @@ ParticleEmitter {
     }
 
     Emitter {
-        id: "smoke-puff"
-        name: "SmokePuff"
+        id: "debris"
+        name: "DebrisSparks"
         enabled: true
         triggerOnly: false
+        requestedRoute: "Auto"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
         translation: [0, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
@@ -89,15 +111,16 @@ ParticleEmitter {
         useNormalMap: false
 
         Config {
-            name: "SmokePuff"
+            name: "DebrisSparks"
             maxParticles: 5000
             emissionRate: 0
             duration: 5
             looping: true
             playOnAwake: true
-            lifetime: [1, 1.8]
-            speed: [2, 5]
-            drag: 0.4
+            lifetime: [0.8, 1.5]
+            speed: [3, 7]
+            gravityModifier: 1.2
+            drag: 0.1
             shape: "Point"
             startSize: [0.2, 0.4]
             endSize: [0.8, 1.2]
@@ -111,18 +134,26 @@ ParticleEmitter {
             alphaCurveType: 0
             startColor: [1, 1, 1, 1]
             endColor: [1, 1, 1, 0]
-            blendMode: "AlphaBlend"
+            blendMode: "Additive"
             simulationSpace: "World"
             orientation: "CameraFacing"
             nearFadeStart: 0.2
             nearFadeEnd: 1
             softnessDistance: 0.5
-            buoyancy: 0.5
+            collisionEnabled: true
+            collisionMode: 1
+            collisionRestitution: 0.7
+            collisionFriction: 0.3
+            killOnCollision: false
+            minBounceSpeed: 0.1
+            particleRadius: 0.05
+            floorHeight: 0
+            floorKill: false
 
             Burst {
-                time: 0.05
-                minCount: 15
-                maxCount: 25
+                time: 0
+                minCount: 30
+                maxCount: 50
                 cycles: 1
                 interval: 0
                 probability: 1

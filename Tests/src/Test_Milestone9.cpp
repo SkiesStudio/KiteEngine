@@ -18,7 +18,7 @@
 #include <Axle/TextureDescriptor.hpp>
 #include <Axle/Package.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/ParticleEmitterSerializer.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/VFXEditorPanel.hpp>
 #include <Axle/UI/UIParser.hpp>
@@ -747,9 +747,20 @@ Mesh {
         emitterCfg.CurlNoise.Enabled = true;
         emitterCfg.CurlNoise.Strength = 2.5f;
 
-        std::string serialized = ParticleEmitterSerializer::Serialize(emitterCfg, "textures/particles/flame.png");
+        ParticleEffectDefinition effectDef;
+        effectDef.SchemaVersion = 3;
+        effectDef.Name = "ExhaustFlameEffect";
+        EmitterDefinition effectEmitter;
+        effectEmitter.Id = "exhaust";
+        effectEmitter.Name = emitterCfg.Name;
+        effectEmitter.Config = emitterCfg;
+        effectEmitter.Resources.TexturePath = "textures/particles/flame.png";
+        effectEmitter.Resources.UseTexture = true;
+        effectDef.Emitters.push_back(effectEmitter);
+
+        std::string serialized = VFXAssetCodec::Serialize(effectDef);
         assert(!serialized.empty());
-        assert(serialized.find("ParticleEmitter {") != std::string::npos);
+        assert(serialized.find("ParticleEffect {") != std::string::npos);
         assert(serialized.find("ExhaustFlame") != std::string::npos);
         assert(serialized.find("Additive") != std::string::npos);
         assert(serialized.find("Cone") != std::string::npos);
@@ -758,10 +769,12 @@ Mesh {
         assert(AssetDSL::PeekAssetKind(serialized) == AssetKind::ParticleEmitter);
 
         // Deserialization round-trip
-        ParticleEmitterConfig loadedCfg;
-        std::string loadedTex;
-        bool desOk = ParticleEmitterSerializer::Deserialize(serialized, loadedCfg, loadedTex);
+        ParticleEffectDefinition loadedEffectDef;
+        bool desOk = VFXAssetCodec::Deserialize(serialized, loadedEffectDef);
         assert(desOk);
+        assert(loadedEffectDef.SchemaVersion == 3);
+        assert(loadedEffectDef.Emitters.size() == 1);
+        const ParticleEmitterConfig& loadedCfg = loadedEffectDef.Emitters[0].Config;
         assert(loadedCfg.Name == "ExhaustFlame");
         assert(loadedCfg.MaxParticles == 500);
         assert(std::abs(loadedCfg.EmissionRate - 80.0f) < 0.01f);
@@ -772,11 +785,12 @@ Mesh {
         assert(loadedCfg.BlendMode == ParticleBlendMode::Additive);
         assert(loadedCfg.CurlNoise.Enabled == true);
         assert(std::abs(loadedCfg.CurlNoise.Strength - 2.5f) < 0.01f);
-        assert(loadedTex == "textures/particles/flame.png");
+        assert(loadedEffectDef.Emitters[0].Resources.TexturePath == "textures/particles/flame.png");
 
         // Component load & save test
         std::filesystem::path tempFile = "temp_exhaust.axleasset";
-        assert(ParticleEmitterSerializer::SerializeToFile(tempFile.string(), emitterCfg, "textures/flame.png"));
+        effectDef.Emitters[0].Resources.TexturePath = "textures/flame.png";
+        assert(VFXAssetCodec::SaveToFile(tempFile.string(), effectDef));
 
         ParticleEmitterComponent comp;
         assert(comp.LoadFromAsset(tempFile.string()));
@@ -803,18 +817,14 @@ Mesh {
 
         ParticleEffectDefinition loadedEffect;
         std::vector<VFXDiagnostic> diags;
-        bool ok = ParticleEffectSerializer::DeserializeFromFile(vfxPath.string(), loadedEffect, &diags);
-        if (ok) {
-            assert(loadedEffect.Name == vfxPath.stem().string());
-        } else {
-            ParticleEmitterConfig loadedCfg;
-            std::string texPath;
-            assert(ParticleEmitterSerializer::DeserializeFromFile(vfxPath.string(), loadedCfg, texPath));
-            assert(loadedCfg.Name == "TestFlameEmitter");
-            assert(loadedCfg.MaxParticles == 1000);
-            assert(loadedCfg.Shape.Type == ParticleEmitterShapeType::Cone);
-            assert(loadedCfg.BlendMode == ParticleBlendMode::Additive);
-        }
+        bool ok = VFXAssetCodec::LoadFromFile(vfxPath.string(), loadedEffect, nullptr, &diags);
+        assert(ok);
+        assert(loadedEffect.SchemaVersion == 3);
+        assert(!loadedEffect.Emitters.empty());
+        assert(loadedEffect.Emitters[0].Config.Name == "TestFlameEmitter");
+        assert(loadedEffect.Emitters[0].Config.MaxParticles == 1000);
+        assert(loadedEffect.Emitters[0].Config.Shape.Type == ParticleEmitterShapeType::Cone);
+        assert(loadedEffect.Emitters[0].Config.BlendMode == ParticleBlendMode::Additive);
 
         std::filesystem::remove_all(tempDir);
     }

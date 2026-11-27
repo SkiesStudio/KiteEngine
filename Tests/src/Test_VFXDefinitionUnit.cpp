@@ -13,7 +13,7 @@ namespace {
 
     bool TestDefaultEffectDefinition() {
         auto def = Axle::CreateDefaultParticleEffect("Campfire");
-        VFX_TEST_CHECK(def.SchemaVersion == 2, "Schema version should be 2");
+        VFX_TEST_CHECK(def.SchemaVersion == 3, "Schema version should be 3");
         VFX_TEST_CHECK(def.Name == "Campfire", "Name preserved");
         VFX_TEST_CHECK(def.Emitters.size() == 1, "Default effect has 1 emitter");
         VFX_TEST_CHECK(!def.Emitters[0].Id.empty(), "Default emitter must have a non-empty ID");
@@ -27,7 +27,7 @@ namespace {
     bool TestDefinitionValidation() {
         // 1. Valid multi-emitter campfire fixture
         Axle::ParticleEffectDefinition campfire;
-        campfire.SchemaVersion = 2;
+        campfire.SchemaVersion = 3;
         campfire.Name = "Campfire_Multi";
         campfire.Seed = 42;
 

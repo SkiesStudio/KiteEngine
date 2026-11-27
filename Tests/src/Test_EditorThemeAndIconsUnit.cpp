@@ -81,7 +81,7 @@ namespace {
         const ImVec4 shd = EditorTheme::GetAssetCategoryColor(".hlsl");
         const ImVec4 tex = EditorTheme::GetAssetCategoryColor(".png");
         const ImVec4 msh = EditorTheme::GetAssetCategoryColor(".obj");
-        const ImVec4 vfx = EditorTheme::GetAssetCategoryColor(".axlevfx");
+        const ImVec4 vfx = EditorTheme::GetAssetCategoryColor("vfx");
         const ImVec4 scn = EditorTheme::GetAssetCategoryColor(".axlescene");
         CHECK(mat.y > mat.x && mat.y > mat.z);
         CHECK(shd.z > shd.x);

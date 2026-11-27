@@ -5,9 +5,9 @@ add_library(AxleVFX STATIC
     src/CurlNoise.cpp
     src/ParticleCollision.cpp
     src/ParticleForceField.cpp
-    src/ParticleEmitterSerializer.cpp
     src/ParticleEffectDefinition.cpp
     src/ParticleEffectSerializer.cpp
+    src/VFXAssetCodec.cpp
     src/VFXEditorDocument.cpp
     src/ParticleMeshSampler.cpp
 )

@@ -1,6 +1,5 @@
 #include <Axle/Path.hpp>
 #include <Axle/TextureDescriptor.hpp>
-#include <Axle/ParticleEmitterSerializer.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
 #include <Axle/UI/UIParser.hpp>
 #include <Axle/ContentBrowserPanel.hpp>
@@ -604,14 +603,6 @@ namespace Axle {
             m_OnOpenHLSLStudioCallback(path);
             SetStatusNotification("Opened HLSL Shader Studio: " + PathToUtf8(path.filename()));
             return true;
-        }
-        if (ext == ".axle_vfx" || ext == ".vfx") {
-            if (m_OnOpenVFXCallback) {
-                m_OnOpenVFXCallback(path);
-                SetStatusNotification("Opened VFX Editor: " + PathToUtf8(path.filename()));
-                return true;
-            }
-            return false;
         }
         if (ext == ".axleasset") {
             const AssetKind kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
@@ -1474,10 +1465,8 @@ namespace Axle {
                                 }
                             }
                             ImGui::Separator();
-                        } else if (ext == ".axle_vfx" || ext == ".vfx" || ext == ".axleasset") {
-                            const auto assetKind = (ext == ".axleasset")
-                                ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path))
-                                : AssetKind::Unknown;
+                        } else if (ext == ".axleasset") {
+                            const auto assetKind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
                             if (assetKind == AssetKind::Canvas) {
                                 if (ImGui::MenuItem("Open in UI Canvas Designer")) {
                                     if (m_OnOpenUICanvasCallback) {
@@ -1485,7 +1474,7 @@ namespace Axle {
                                     }
                                 }
                                 ImGui::Separator();
-                            } else if (ext == ".axle_vfx" || ext == ".vfx" || assetKind == AssetKind::ParticleEmitter) {
+                            } else if (assetKind == AssetKind::ParticleEmitter) {
                                 if (ImGui::MenuItem("Open in Visual FX Editor")) {
                                     if (m_OnOpenVFXCallback) {
                                         m_OnOpenVFXCallback(path);

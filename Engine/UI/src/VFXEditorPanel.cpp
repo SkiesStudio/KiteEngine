@@ -11,7 +11,6 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/ParticleEmitterSerializer.hpp>
 #include <Axle/ParticleMeshSampler.hpp>
 #include <Axle/ShaderDragDropDecoder.hpp>
 #include <Axle/AssetDSL.hpp>
@@ -693,7 +692,7 @@ namespace Axle {
                     if (!it->is_regular_file(error)) continue;
                     const auto path = it->path();
                     const auto extension = PathToUtf8(path.extension());
-                    if (extension == ".axle_vfx" || (extension == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::ParticleEmitter))
+                    if (extension == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::ParticleEmitter)
                         m_EffectFiles.push_back(path);
                 }
                 std::sort(m_EffectFiles.begin(), m_EffectFiles.end());
@@ -1158,12 +1157,11 @@ namespace Axle {
                     ImGui::DragFloat("Line Length", &m_Config.Shape.LineLength, 0.05f, 0.01f, 50.0f, "%.2f m");
                     break;
                 case ParticleEmitterShapeType::MeshSurface: {
-                    if (DrawResourcePicker("Emitter Mesh (.obj)", m_Config.Shape.MeshPath, true)) {
+                    if (DrawResourcePicker("Emitter Mesh (.axlemesh/.skelgeom)", m_Config.Shape.MeshPath, true)) {
                         m_Config.Shape.MeshSampler.reset();
                         if (!m_Config.Shape.MeshPath.empty()) {
                             m_Config.Shape.MeshSampler = std::make_shared<ParticleMeshSampler>();
-                            m_Config.Shape.MeshSampler->LoadFromOBJ(
-                                FileSystem::ResolveAssetPath(m_Config.Shape.MeshPath).string());
+                            m_Config.Shape.MeshSampler->LoadFromVFS(m_Config.Shape.MeshPath);
                         }
                         SyncCurrentStackConfig();
                     }

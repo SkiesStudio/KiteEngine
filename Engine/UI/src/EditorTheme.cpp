@@ -176,7 +176,7 @@ namespace Axle::EditorTheme {
             return CatAudio;
         if (k.find("anim") != std::string::npos || k == ".axleanim")
             return CatAnimation;
-        if (k.find("vfx") != std::string::npos || k.find("particle") != std::string::npos || k == ".axlevfx")
+        if (k.find("vfx") != std::string::npos || k.find("particle") != std::string::npos)
             return CatVFX;
         if (k.find("prefab") != std::string::npos || k.find("assembly") != std::string::npos ||
             k == ".axleprefab" || k == ".axleasm")

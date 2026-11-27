@@ -2,7 +2,7 @@
 #include <Axle/ParticleModules.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/ParticleEmitterSerializer.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/VFXEditorDocument.hpp>
 #include <Axle/VFXEditorPanel.hpp>
@@ -39,11 +39,21 @@ namespace {
                        "Module state effect round trip");
         VFX_TEST_CHECK(ParticleEmitterConfigsEqual(config, loaded.Emitters[0].Config),
                        "Disabled module values and every enable flag survive serialization");
-        ParticleEmitterConfig flat;
-        std::string texture;
-        VFX_TEST_CHECK(ParticleEmitterSerializer::Deserialize(ParticleEmitterSerializer::Serialize(config), flat, texture),
-                       "Single-emitter codec also preserves module flags");
-        VFX_TEST_CHECK(ParticleEmitterConfigsEqual(config, flat), "Shared codec parity");
+        ParticleEffectDefinition v3Def;
+        v3Def.SchemaVersion = 3;
+        v3Def.Name = "SharedCodecParity";
+        EmitterDefinition v3Entry;
+        v3Entry.Id = "emitter_0";
+        v3Entry.Name = "ParityEmitter";
+        v3Entry.Config = config;
+        v3Entry.Resources.TexturePath = "textures/particles/smoke.png";
+        v3Entry.Resources.UseTexture = true;
+        v3Def.Emitters.push_back(v3Entry);
+        ParticleEffectDefinition v3Loaded;
+        VFX_TEST_CHECK(VFXAssetCodec::Deserialize(VFXAssetCodec::Serialize(v3Def), v3Loaded) &&
+                           v3Loaded.Emitters.size() == 1,
+                       "VFXAssetCodec v3 also preserves module flags");
+        VFX_TEST_CHECK(ParticleEmitterConfigsEqual(config, v3Loaded.Emitters[0].Config), "Shared codec parity");
         AssetBlock legacy;
         ParticleEmitterConfig old = ParticleEmitterConfig::CreateNeutral();
         VFX_TEST_CHECK(ParticleEffectSerializer::ReadEmitterConfig(legacy, old), "Legacy config loads");

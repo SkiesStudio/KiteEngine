@@ -102,7 +102,6 @@ namespace Axle {
         if (ext == ".physmat") return AssetType::PhysicsMaterial;
         if (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") return AssetType::Mesh;
         if (ext == ".axle") return AssetType::Assembly;
-        if (ext == ".axle_vfx" || ext == ".vfx") return AssetType::ParticleEmitter;
         if (ext == ".axleterrain") return AssetType::Terrain;
         if (ext == ".hpp" || ext == ".cpp" || ext == ".cs" || ext == ".lua") return AssetType::Script;
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") return AssetType::Texture;

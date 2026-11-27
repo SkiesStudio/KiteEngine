@@ -20,7 +20,7 @@ namespace {
     bool TestSubEmitterGraphValidation() {
         // 1. Valid linear chain A -> B -> C
         Axle::ParticleEffectDefinition def;
-        def.SchemaVersion = 2;
+        def.SchemaVersion = 3;
         def.Name = "ValidChain";
 
         Axle::EmitterDefinition eA; eA.Id = "eA"; eA.Name = "EmitterA";
@@ -360,7 +360,7 @@ namespace {
         // 4. Persistence Round-Trip for Collision Module
         {
             Axle::ParticleEffectDefinition effectDef;
-            effectDef.SchemaVersion = 2;
+            effectDef.SchemaVersion = 3;
             effectDef.Name = "CollisionEffect";
 
             Axle::EmitterDefinition emitter;

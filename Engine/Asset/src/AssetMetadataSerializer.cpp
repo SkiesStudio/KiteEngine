@@ -8,7 +8,7 @@ namespace Axle {
     bool AssetMetadataSerializer::IsNativeAsset(const std::filesystem::path& path) {
         auto ext = path.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
-        static constexpr std::array extensions = {".axleasset", ".axle", ".axlescene", ".scene", ".axle_vfx", ".vfx", ".axlemat", ".amat", ".mat",
+        static constexpr std::array extensions = {".axleasset", ".axle", ".axlescene", ".scene", ".axlemat", ".amat", ".mat",
             ".physmat", ".axleterrain", ".axlemesh"};
         return std::find(extensions.begin(), extensions.end(), ext) != extensions.end();
     }

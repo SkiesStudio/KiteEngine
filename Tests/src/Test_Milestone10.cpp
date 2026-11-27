@@ -30,6 +30,7 @@
 #include <Axle/HLSLStudioPanel.hpp>
 #include <Axle/Material.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/VFXAssetCodec.hpp>
 
 // =============================================================================
 // STEP 101: PHASE 38 - UNITY-STYLE MATERIAL STUDIO & RHI FORWARD PIPELINE
@@ -664,7 +665,18 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
         sourceCfg.Bursts.emplace_back(1.5f, 20, 45, 3, 0.5f, 0.9f);
         sourceCfg.SubEmitters.emplace_back(SubEmitterTrigger::Collision, "CampfireSparks", 15, 0.8f);
 
-        std::string dsl = ParticleEmitterSerializer::Serialize(sourceCfg, "textures/particles/flame.png");
+        ParticleEffectDefinition advDef;
+        advDef.SchemaVersion = 3;
+        advDef.Name = "Campfire_Advanced_Effect";
+        EmitterDefinition advEmitter;
+        advEmitter.Id = "main";
+        advEmitter.Name = sourceCfg.Name;
+        advEmitter.Config = sourceCfg;
+        advEmitter.Resources.TexturePath = "textures/particles/flame.png";
+        advEmitter.Resources.UseTexture = true;
+        advDef.Emitters.push_back(advEmitter);
+
+        std::string dsl = VFXAssetCodec::Serialize(advDef);
         assert(dsl.find("Campfire_Advanced_VFX") != std::string::npos);
         assert(dsl.find("Circle") != std::string::npos);
         assert(dsl.find("sizeCurveBezier") != std::string::npos);
@@ -672,16 +684,17 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
         assert(dsl.find("SubEmitter {") != std::string::npos);
 
         // Deserialization roundtrip
-        ParticleEmitterConfig loadedCfg;
-        std::string loadedTex;
-        bool ok = ParticleEmitterSerializer::Deserialize(dsl, loadedCfg, loadedTex);
+        ParticleEffectDefinition loadedAdvDef;
+        bool ok = VFXAssetCodec::Deserialize(dsl, loadedAdvDef);
         assert(ok);
+        assert(loadedAdvDef.Emitters.size() == 1);
+        const ParticleEmitterConfig& loadedCfg = loadedAdvDef.Emitters[0].Config;
         assert(loadedCfg.Name == "Campfire_Advanced_VFX");
         assert(loadedCfg.MaxParticles == 2500);
         assert(FloatEq(loadedCfg.EmissionRate, 85.0f));
         assert(loadedCfg.Shape.Type == ParticleEmitterShapeType::Circle);
         assert(FloatEq(loadedCfg.Shape.Radius, 1.75f));
-        assert(loadedTex == "textures/particles/flame.png");
+        assert(loadedAdvDef.Emitters[0].Resources.TexturePath == "textures/particles/flame.png");
 
         assert(!loadedCfg.Bursts.empty());
         assert(loadedCfg.Bursts[0].MinCount == 20);
