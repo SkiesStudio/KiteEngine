@@ -21,6 +21,7 @@ namespace Axle::RHI {
         uint32_t MaxBuffers = 256;
         uint32_t MaxStorageBuffers = 256;
         uint32_t MaxStructuredBuffers = 256;
+        uint32_t MaxStorageStructuredBuffers = 256;
         nri::DescriptorPoolBits Flags = nri::DescriptorPoolBits::NONE;
         std::string DebugName = "RHIDescriptorPool";
 

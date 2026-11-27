@@ -86,6 +86,7 @@ namespace Axle::RHI {
         Copy                    = 1 << 7,
         Resolve                 = 1 << 8,
         Host                    = 1 << 9,
+        Indirect                = 1 << 10,
         AllGraphics             = IndexInput | VertexShader | FragmentShader | DepthStencilAttachment | ColorAttachment,
         AllShaders              = VertexShader | FragmentShader | ComputeShader | RayTracing,
         AllCommands             = 0x7FFFFFFF
@@ -119,6 +120,7 @@ namespace Axle::RHI {
 
     RHIAccess GetDefaultAccessForLayout(RHIResourceLayout layout);
     RHIPipelineStage GetDefaultStageForLayout(RHIResourceLayout layout);
+    RHIPipelineStage GetDefaultStageForBufferAccess(RHIAccess access);
 
     // =========================================================================
     // Texture, Buffer, and Global Barriers

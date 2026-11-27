@@ -58,6 +58,7 @@ namespace Axle::RHI {
         if ((stage & RHIPipelineStage::Copy) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::COPY);
         if ((stage & RHIPipelineStage::Resolve) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::RESOLVE);
         if ((stage & RHIPipelineStage::Host) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::HOST);
+        if ((stage & RHIPipelineStage::Indirect) != RHIPipelineStage::None) bits |= static_cast<uint32_t>(nri::StageBits::INDIRECT);
         return static_cast<nri::StageBits>(bits);
     }
 
@@ -124,6 +125,19 @@ namespace Axle::RHI {
             default:
                 return RHIPipelineStage::None;
         }
+    }
+
+    RHIPipelineStage GetDefaultStageForBufferAccess(RHIAccess access) {
+        RHIPipelineStage stages = RHIPipelineStage::None;
+        if ((access & RHIAccess::IndexBuffer) != RHIAccess::None) stages |= RHIPipelineStage::IndexInput;
+        if ((access & RHIAccess::VertexBuffer) != RHIAccess::None) stages |= RHIPipelineStage::VertexShader;
+        if ((access & (RHIAccess::ConstantBuffer | RHIAccess::ShaderResourceRead)) != RHIAccess::None) stages |= RHIPipelineStage::AllShaders;
+        if ((access & RHIAccess::ArgumentBuffer) != RHIAccess::None) stages |= RHIPipelineStage::Indirect;
+        if ((access & RHIAccess::ShaderResourceStorage) != RHIAccess::None) stages |= (RHIPipelineStage::ComputeShader | RHIPipelineStage::FragmentShader);
+        if ((access & (RHIAccess::CopySource | RHIAccess::CopyDest)) != RHIAccess::None) stages |= RHIPipelineStage::Copy;
+        if ((access & (RHIAccess::ResolveSource | RHIAccess::ResolveDest)) != RHIAccess::None) stages |= RHIPipelineStage::Resolve;
+        if ((access & (RHIAccess::HostRead | RHIAccess::HostWrite)) != RHIAccess::None) stages |= RHIPipelineStage::Host;
+        return stages == RHIPipelineStage::None ? RHIPipelineStage::AllCommands : stages;
     }
 
     nri::TextureBarrierDesc RHITextureBarrier::ToNRIDesc() const {

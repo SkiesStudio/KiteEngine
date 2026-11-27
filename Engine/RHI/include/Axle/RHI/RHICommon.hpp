@@ -90,11 +90,13 @@ namespace Axle::RHI {
         bool SupportsDescriptorSets = false;
         bool SupportsHDRFormats = false;
         bool SupportsMSAATargets = false;
+        bool SupportsDrawIndirectCount = false;
 
         // Resource & Compute Limits
         uint32_t MaxTextureDimension2D = 0;
         uint32_t MaxComputeWorkGroupInvocations = 0;
         uint32_t MaxComputeSharedMemorySize = 0;
+        uint32_t MaxDrawIndirectCount = 0;
         uint64_t TimestampFrequencyHz = 0;
     };
 

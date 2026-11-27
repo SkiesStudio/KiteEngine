@@ -71,6 +71,9 @@ namespace Axle::RHI {
         }
 
         nri::AccessBits BufferUploadAccess(RHIBufferUsage usage) {
+            if ((usage & RHIBufferUsage::ShaderResourceStorage) != RHIBufferUsage::None) {
+                return nri::AccessBits::SHADER_RESOURCE_STORAGE;
+            }
             auto access = nri::AccessBits::NONE;
             if ((usage & RHIBufferUsage::Vertex) != RHIBufferUsage::None) access |= nri::AccessBits::VERTEX_BUFFER;
             if ((usage & RHIBufferUsage::Index) != RHIBufferUsage::None) access |= nri::AccessBits::INDEX_BUFFER;

@@ -9,6 +9,7 @@ add_library(AxleRHI STATIC
     src/RHIPipeline.cpp
     src/RHIBarrier.cpp
     src/RHICommandBuffer.cpp
+    src/RHIIndirectCommandBatch.cpp
     src/RHIFrameContext.cpp
     src/RHIPresentationContext.cpp
     src/RHIBuffer.cpp

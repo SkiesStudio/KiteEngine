@@ -618,12 +618,24 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll $<TARGET_FILE_DIR:AxleVFXGPUTests>/dxcompiler.dll
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll $<TARGET_FILE_DIR:AxleVFXGPUTests>/dxil.dll)
 endif()
+
+add_executable(AxleRHIIndirectTests EXCLUDE_FROM_ALL src/Test_RHIIndirectFoundation.cpp)
+target_link_libraries(AxleRHIIndirectTests PRIVATE Axle::Core Axle::RHI Axle::Renderer)
+if(WIN32)
+    add_custom_command(TARGET AxleRHIIndirectTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll $<TARGET_FILE_DIR:AxleRHIIndirectTests>/dxcompiler.dll
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll $<TARGET_FILE_DIR:AxleRHIIndirectTests>/dxil.dll)
+endif()
+
 option(AXLE_ENABLE_VFX_GPU_TESTS "Register physical DX12/Vulkan VFX readback tests" OFF)
 if(AXLE_ENABLE_VFX_GPU_TESTS)
     foreach(backend D3D12 Vulkan)
         add_test(NAME VFXGPU_${backend} COMMAND $<TARGET_FILE:AxleVFXGPUTests>)
         set_tests_properties(VFXGPU_${backend} PROPERTIES ENVIRONMENT "AXLE_VFX_TEST_BACKEND=${backend}" LABELS "gpu;vfx" RUN_SERIAL TRUE)
     endforeach()
+    add_test(NAME RHIIndirectFoundation_D3D12 COMMAND $<TARGET_FILE:AxleRHIIndirectTests> dx12)
+    add_test(NAME RHIIndirectFoundation_Vulkan COMMAND $<TARGET_FILE:AxleRHIIndirectTests> vulkan)
+    set_tests_properties(RHIIndirectFoundation_D3D12 RHIIndirectFoundation_Vulkan PROPERTIES LABELS "gpu;rhi;indirect" RUN_SERIAL TRUE)
 endif()
 
 add_executable(AxleDetachedRuntimeVFXTests EXCLUDE_FROM_ALL src/Test_DetachedRuntimeVFX.cpp)
@@ -1280,7 +1292,7 @@ set_tests_properties(Opt0203ReviewRegressions PROPERTIES LABELS "review;ecs-jobs
 set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxleSceneDataUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
-list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests)
+list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests AxleRHIIndirectTests)
 list(APPEND AXLE_TEST_TARGETS AxleLocalShadowRenderingTests AxleLocalShadowTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleMaterialGraphTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests AxleSkinnedRenderingTests AxleDetachedRuntimeAnimationTests AxleDetachedRuntimeVFXTests AxleAnimationC11ReferenceTests AxleAnimationC12BenchmarkTests)
 if(TARGET AxleVFXStudioTests)
     list(APPEND AXLE_TEST_TARGETS AxleVFXStudioTests)
@@ -1627,6 +1639,9 @@ if(TARGET AxleVFXGPUTests)
 endif()
 if(TARGET AxleDetachedRuntimeVFXTests)
     list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleDetachedRuntimeVFXTests)
+endif()
+if(TARGET AxleRHIIndirectTests)
+    list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleRHIIndirectTests)
 endif()
 add_custom_target(AxleVFXRegressionTests DEPENDS ${AXLE_VFX_REGRESSION_TARGETS})
 

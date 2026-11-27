@@ -73,6 +73,7 @@ namespace Axle::RHI {
         poolDesc.bufferMaxNum = candidate.m_Desc.MaxBuffers;
         poolDesc.storageBufferMaxNum = candidate.m_Desc.MaxStorageBuffers;
         poolDesc.structuredBufferMaxNum = candidate.m_Desc.MaxStructuredBuffers;
+        poolDesc.storageStructuredBufferMaxNum = std::max(candidate.m_Desc.MaxStorageStructuredBuffers, candidate.m_Desc.MaxStructuredBuffers);
         poolDesc.flags = candidate.m_Desc.Flags;
 
         nri::Result res = ScopedRHIFault::Invoke("CreateDescriptorPool", [&] { return nriCore.CreateDescriptorPool(*nativeDevice, poolDesc, candidate.m_Pool); });

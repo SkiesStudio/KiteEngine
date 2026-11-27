@@ -452,6 +452,8 @@ namespace Axle::RHI {
         m_Capabilities.SupportsDescriptorSets = modernBackend;
         m_Capabilities.SupportsHDRFormats = modernBackend;
         m_Capabilities.SupportsMSAATargets = modernBackend;
+        m_Capabilities.SupportsDrawIndirectCount = modernBackend && desc.features.drawIndirectCount;
+        m_Capabilities.MaxDrawIndirectCount = modernBackend ? desc.other.drawIndirectMaxNum : 0u;
 
         AXLE_CORE_INFO("==================================================");
         AXLE_CORE_INFO(" RHI Active Backend: {0}", RHITypeToString(m_Capabilities.ActiveBackend));
@@ -477,6 +479,8 @@ namespace Axle::RHI {
         AXLE_CORE_INFO("  Max Texture 2D: {0}x{0}", m_Capabilities.MaxTextureDimension2D);
         AXLE_CORE_INFO("  Max Compute Group Invocations: {0}", m_Capabilities.MaxComputeWorkGroupInvocations);
         AXLE_CORE_INFO("  Max Compute Shared Memory: {0} KB", m_Capabilities.MaxComputeSharedMemorySize / 1024);
+        AXLE_CORE_INFO("  DrawIndirectCount: {0}; MaxDrawIndirectCount: {1}",
+            m_Capabilities.SupportsDrawIndirectCount ? "YES" : "NO", m_Capabilities.MaxDrawIndirectCount);
         AXLE_CORE_INFO("==================================================");
     }
 

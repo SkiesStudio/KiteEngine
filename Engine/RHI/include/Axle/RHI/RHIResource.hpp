@@ -122,6 +122,7 @@ namespace Axle::RHI {
         bool HasAccessValidator(const void* commands) const;
         bool ValidateAccess(const void* commands, const void* alias, nri::AccessBits access,
             nri::Layout layout = nri::Layout::UNDEFINED);
+        bool ValidateBufferReadyForAccess(const void* commands, const void* bufferAlias, nri::AccessBits requiredAccess);
         bool SnapshotSubmission(const void* const* commands, uint32_t count, RHIRecordingLease& pins) const;
         void MarkSubmitted(const void* const* commands, uint32_t count);
         void AbandonRecording(const void* commands);
@@ -140,6 +141,7 @@ namespace Axle::RHI {
         std::optional<nri::AccessLayoutStage> GetTextureState(RHIResourceHandle resource, uint16_t mip = 0,
                              uint16_t layer = 0, nri::PlaneBits plane = nri::PlaneBits::ALL) const;
         std::optional<nri::AccessStage> GetBufferState(RHIResourceHandle resource) const;
+        bool IsHostBackedBuffer(const RHIResourceLease& resource) const;
         bool BuildTextureBarriers(const void* commands, const nri::TextureBarrierDesc& request, std::vector<nri::TextureBarrierDesc>& barriers);
         bool BuildBufferBarrier(const void* commands, const nri::BufferBarrierDesc& request, std::vector<nri::BufferBarrierDesc>& barriers);
         std::shared_ptr<RHIStateSubmission> PrepareSubmissionStates(const void* const* commands, uint32_t count) const;

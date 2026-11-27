@@ -263,6 +263,7 @@ namespace Axle {
             return Fail(std::string(name) + ": command access scope unavailable");
         m_Commands = native;
         m_CommandLease = commandLease;
+        RHI::RHIBarrierGroup barrierGroup;
         for (const auto& use : m_Passes[m_NextPass].Uses) {
             auto& texture = m_Textures[use.Texture];
             if (!texture.Native) return Fail(std::string(name) + ": missing physical texture: " + texture.Name);
@@ -270,9 +271,33 @@ namespace Axle {
                 return Fail(std::string(name) + ": dead texture generation: " + texture.Name);
             // Undefined is a request to consult the device's transactional state
             // journal, not an instruction to discard an already written image.
-            commands.TransitionTexture(texture.Native, RHI::RHIResourceLayout::Undefined, use.Layout);
+            barrierGroup.AddTexture(texture.Native, RHI::RHIResourceLayout::Undefined, use.Layout);
+        }
+        auto& resources = RHI::RHIDevice::Get().GetResources();
+        std::vector<nri::Buffer*> seenBuffers;
+        for (const auto& use : m_Passes[m_NextPass].Buffers) {
+            if (!use.Lease.IsLive())
+                return Fail(std::string(name) + ": dead buffer generation");
+            if (use.Access == RHI::RHIAccess::ConstantBuffer && resources.IsHostBackedBuffer(use.Lease)) {
+                // Host-upload pass uniforms are frequently updated via RHIBuffer::UpdateData
+                // immediately after BeginPass; SetRootDescriptor / DeclareDescriptorRead retains
+                // their lease cleanly at bind time without forcing an in-use reallocation here.
+                continue;
+            }
+            if (!commands.KeepAlive(use.Lease))
+                return Fail(std::string(name) + ": dead buffer generation");
+            const auto afterStage = RHI::GetDefaultStageForBufferAccess(use.Access);
+            for (const auto& input : resources.GetAccesses(use.Lease)) {
+                if (!input.Buffer) continue;
+                if (std::find(seenBuffers.begin(), seenBuffers.end(), input.Buffer) != seenBuffers.end()) continue;
+                seenBuffers.push_back(input.Buffer);
+                barrierGroup.AddBuffer(input.Buffer, RHI::RHIAccess::None, use.Access, RHI::RHIPipelineStage::None, afterStage);
+            }
+        }
+        if (!barrierGroup.IsEmpty()) {
+            commands.PipelineBarrier(barrierGroup);
             if (!commands.IsRecording())
-                return Fail(std::string(name) + ": transition recording failed: " + texture.Name);
+                return Fail(std::string(name) + ": pre-pass barrier recording failed");
         }
         ++m_NextPass;
         return true;

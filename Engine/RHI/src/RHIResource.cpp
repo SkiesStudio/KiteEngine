@@ -679,6 +679,10 @@ std::optional<nri::AccessStage> RHIResourceService::GetBufferState(RHIResourceHa
     if (!resource.IsLive() || !resource.m_Generation->State.Defined || resource.m_Generation->State.Texture) return {};
     return resource.m_Generation->State.Buffer;
 }
+bool RHIResourceService::IsHostBackedBuffer(const RHIResourceLease& resource) const {
+    if (!resource.IsLive() || !resource.m_Generation->State.Defined || resource.m_Generation->State.Texture) return false;
+    return resource.m_Generation->State.HostAccess != nri::AccessBits::NONE;
+}
 bool RHIResourceService::BuildTextureBarriers(const void* commands, const nri::TextureBarrierDesc& request,
     std::vector<nri::TextureBarrierDesc>& barriers) {
     auto command = AcquireNative(commands), resource = AcquireNative(request.texture);
@@ -774,6 +778,30 @@ bool RHIResourceService::BuildBufferBarrier(const void* commands, const nri::Buf
     // Host access is completed/flushed before submission. Pinned NRI forbids
     // HOST access masks in buffer barriers; the submission provides visibility.
     state.Buffer = after;
+    return true;
+}
+bool RHIResourceService::ValidateBufferReadyForAccess(const void* commands, const void* bufferAlias, nri::AccessBits requiredAccess) {
+    auto command = AcquireNative(commands);
+    auto resource = AcquireNative(bufferAlias);
+    if (!IsRecording(commands) || !HasAccessValidator(commands) || !resource.IsLive() ||
+        !resource.m_Generation->State.Defined || resource.m_Generation->State.Texture) {
+        EndRecording(commands, false);
+        return false;
+    }
+    if (!ValidateAccess(commands, bufferAlias, requiredAccess)) {
+        return false;
+    }
+    auto* target = resource.m_Generation.get();
+    const auto& pending = command.m_Generation->PendingStates;
+    const auto found = pending.find(target);
+    const nri::AccessStage current = (found != pending.end()) ? found->second.State.Buffer : target->State.Buffer;
+    const bool ok = (static_cast<uint32_t>(current.access) & static_cast<uint32_t>(requiredAccess)) ==
+                    static_cast<uint32_t>(requiredAccess) &&
+                    (Writes(requiredAccess) || !Writes(current.access));
+    if (!ok) {
+        EndRecording(commands, false);
+        return false;
+    }
     return true;
 }
 std::shared_ptr<RHIStateSubmission> RHIResourceService::PrepareSubmissionStates(const void* const* commands, uint32_t count) const {

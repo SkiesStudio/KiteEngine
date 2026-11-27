@@ -108,6 +108,16 @@ namespace Axle::RHI {
         void DispatchIndirect(const RHIBuffer& buffer, uint64_t offset);
         void DispatchIndirect(const RHIStreamedBuffer& streamBuffer);
 
+        // Graph-validated indirect recording (zero mid-renderpass barriers; pre-pass buffer
+        // barriers must already be declared and emitted via RenderGraph::BeginPass).
+        bool RecordDrawIndirect(const RHIBuffer& argBuffer, uint64_t argOffset, uint32_t maxDrawNum,
+                                uint32_t stride = sizeof(nri::DrawDesc),
+                                const RHIBuffer* countBuffer = nullptr, uint64_t countOffset = 0);
+        bool RecordDrawIndexedIndirect(const RHIBuffer& argBuffer, uint64_t argOffset, uint32_t maxDrawNum,
+                                       uint32_t stride = sizeof(nri::DrawIndexedDesc),
+                                       const RHIBuffer* countBuffer = nullptr, uint64_t countOffset = 0);
+        bool RecordDispatchIndirect(const RHIBuffer& argBuffer, uint64_t argOffset = 0);
+
         // Submission helper (submits this command buffer to the target queue)
         bool Submit(nri::Queue* queue = nullptr, nri::Fence* waitFence = nullptr, uint64_t waitValue = 0, nri::Fence* signalFence = nullptr, uint64_t signalValue = 0);
 
