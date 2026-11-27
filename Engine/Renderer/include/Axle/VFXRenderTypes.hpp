@@ -107,7 +107,12 @@ namespace Axle {
         glm::vec4 MaterialPBR{0.5f, 0.0f, 1.0f, 0.5f};                   // 80..95 (Roughness, Metallic, AO, AlphaCutoff)
         glm::vec4 CustomAxisAndSoft{0.0f, 1.0f, 0.0f, 0.5f};             // 96..111 (CustomAxis.xyz, SoftnessDist)
         glm::vec4 CameraNearFarScreen{0.1f, 1000.0f, 1.0f / 1280.0f, 1.0f / 720.0f}; // 112..127
-        uint32_t  Padding[32]{};                                         // 128..255
+        glm::vec4 CameraRight{1.0f, 0.0f, 0.0f, 0.0f};                   // 128..143
+        glm::vec4 CameraUp{0.0f, 1.0f, 0.0f, 0.0f};                      // 144..159
+        glm::vec4 CameraForward{0.0f, 0.0f, -1.0f, 0.0f};                // 160..175
+        glm::vec4 CameraPosAndTime{0.0f};                                // 176..191
+        glm::uvec4 CustomDataInfo{0u, 0u, 0u, 0u};                       // 192..207 (x = BaseCustomDataOffset)
+        uint32_t  Padding[12]{};                                         // 208..255
     };
     static_assert(sizeof(VFXDrawConstants) == 256, "VFXDrawConstants must be exactly 256 bytes!");
 
@@ -117,8 +122,9 @@ namespace Axle {
         VFXDrawFlag_HasNormalMap     = 1u << 2,
         VFXDrawFlag_LightingEnabled  = 1u << 3,
         VFXDrawFlag_NearFadeEnabled  = 1u << 4,
-        VFXDrawFlag_FarFadeEnabled   = 1u << 5,
-        VFXDrawFlag_SoftParticles    = 1u << 6,
+        VFXDrawFlag_FarFadeEnabled       = 1u << 5,
+        VFXDrawFlag_SoftParticles        = 1u << 6,
+        VFXDrawFlag_SoftDepthAvailable   = 1u << 13,
     };
 
     inline uint16_t VFXFloatToHalf(float value) {
@@ -235,6 +241,8 @@ namespace Axle {
         uint32_t ParticleOffset = 0;
         uint32_t ParticleCount = 0;
         uint32_t HeaderIndex = 0;
+        uint32_t CustomDataOffset = 0;
+        uint32_t CustomDataCount = 0;
 
         VFXGeometryMode GeometryMode = VFXGeometryMode::Billboard;
         VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
@@ -291,11 +299,13 @@ namespace Axle {
         std::vector<VFXRenderParticle> Particles;
         std::vector<VFXEmitterHeader> EmitterHeaders;
         std::vector<RenderVFXEmitterBatch> Batches;
+        std::vector<glm::vec4> CustomData;
 
         void Clear() {
             Particles.clear();
             EmitterHeaders.clear();
             Batches.clear();
+            CustomData.clear();
         }
 
         bool IsEmpty() const {
@@ -318,7 +328,7 @@ namespace Axle {
 
         bool AnySoftParticles() const {
             for (const auto& b : Batches) {
-                if (b.ParticleCount > 0 && b.SoftnessDistance > 0.0f) return true;
+                if (b.ParticleCount > 0 && (b.SoftnessDistance > 0.0f || b.Material.UseMaterialGraph)) return true;
             }
             return false;
         }

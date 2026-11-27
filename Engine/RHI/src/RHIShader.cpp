@@ -1495,6 +1495,13 @@ namespace Axle::RHI {
             for (UINT i = 0; i < shaderDesc.InputParameters; ++i) {
                 D3D12_SIGNATURE_PARAMETER_DESC paramDesc = {};
                 if (FAILED(pShaderReflection->GetInputParameterDesc(i, &paramDesc))) continue;
+                if (paramDesc.SystemValueType != D3D_NAME_UNDEFINED ||
+                    (paramDesc.SemanticName &&
+                     (paramDesc.SemanticName[0] == 'S' || paramDesc.SemanticName[0] == 's') &&
+                     (paramDesc.SemanticName[1] == 'V' || paramDesc.SemanticName[1] == 'v') &&
+                     paramDesc.SemanticName[2] == '_')) {
+                    continue;
+                }
 
                 RHIVertexAttribute attr;
                 attr.SemanticName = paramDesc.SemanticName ? paramDesc.SemanticName : "";

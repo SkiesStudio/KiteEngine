@@ -125,6 +125,48 @@ namespace {
         output.Outputs["result"] = context.Temporary;
         return true;
     }
+    bool ParticleColor(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["rgba"] = "g_AxleParticleContext.Color";
+        output.Outputs["rgb"] = "g_AxleParticleContext.Color.rgb";
+        output.Outputs["a"] = "g_AxleParticleContext.Color.a";
+        return true;
+    }
+    bool ParticleAge(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["age"] = "g_AxleParticleContext.Age";
+        output.Outputs["normalized"] = "g_AxleParticleContext.Age.x";
+        output.Outputs["seconds"] = "g_AxleParticleContext.Age.y";
+        return true;
+    }
+    bool ParticleVelocity(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["velocity"] = "g_AxleParticleContext.Velocity";
+        output.Outputs["xyz"] = "g_AxleParticleContext.Velocity.xyz";
+        output.Outputs["speed"] = "g_AxleParticleContext.Velocity.w";
+        return true;
+    }
+    bool ParticleRandom(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["random"] = "g_AxleParticleContext.Random";
+        return true;
+    }
+    bool ParticleCustomData(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["data"] = "g_AxleParticleContext.CustomData";
+        return true;
+    }
+    bool FlipbookUV(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["uv0"] = "g_AxleParticleContext.FlipbookUV0";
+        output.Outputs["uv1"] = "g_AxleParticleContext.FlipbookUV1";
+        output.Outputs["blend"] = "g_AxleParticleContext.SubFrameBlend";
+        return true;
+    }
+    bool SoftParticleFade(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["fade"] = "AxleEvaluateSoftParticleFade(" + context.Inputs.at("depthDistance") + ")";
+        return true;
+    }
+    bool CameraDistanceFade(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        output.Outputs["fade"] = "AxleEvaluateCameraDistanceFade(" +
+            context.Inputs.at("nearStart") + ", " + context.Inputs.at("nearEnd") + ", " +
+            context.Inputs.at("farStart") + ", " + context.Inputs.at("farEnd") + ")";
+        return true;
+    }
 }
 
     const MaterialHLSLRegistry& MaterialHLSLRegistry::Builtins() {
@@ -151,6 +193,14 @@ namespace {
             add({"UnpackNormal", 1, 1, UnpackNormal, {}, {}, {}});
             add({"BlendNormal", 1, 1, BlendNormal, {}, {}, {}});
             add({"Fresnel", 1, 1, Fresnel, {}, {}, {}});
+            add({"ParticleColor", 1, 1, ParticleColor, {}, {}, {}});
+            add({"ParticleAge", 1, 1, ParticleAge, {}, {}, {}});
+            add({"ParticleVelocity", 1, 1, ParticleVelocity, {}, {}, {}});
+            add({"ParticleRandom", 1, 1, ParticleRandom, {}, {}, {}});
+            add({"ParticleCustomData", 1, 1, ParticleCustomData, {}, {}, {}});
+            add({"FlipbookUV", 1, 1, FlipbookUV, {}, {}, {}});
+            add({"SoftParticleFade", 1, 1, SoftParticleFade, {}, {}, {}});
+            add({"CameraDistanceFade", 1, 1, CameraDistanceFade, {}, {}, {}});
             add({"PBRMasterOutput", 1, 1, Surface, {}, {}, {}});
             return result;
         }();

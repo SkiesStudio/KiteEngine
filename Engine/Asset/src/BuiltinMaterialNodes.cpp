@@ -139,6 +139,53 @@ namespace {
         Add(registry, std::move(fresnel));
     }
 
+    void RegisterParticle(MaterialNodeRegistry& registry) {
+        {
+            MaterialNodeDefinition n; n.Type = "ParticleColor";
+            n.Signatures = {{{}, {{"rgba", Type::Float4, {}}, {"rgb", Type::Float3, {}}, {"a", Type::Float, {}}}}};
+            Add(registry, std::move(n));
+        }
+        {
+            MaterialNodeDefinition n; n.Type = "ParticleAge";
+            n.Signatures = {{{}, {{"age", Type::Float2, {}}, {"normalized", Type::Float, {}}, {"seconds", Type::Float, {}}}}};
+            Add(registry, std::move(n));
+        }
+        {
+            MaterialNodeDefinition n; n.Type = "ParticleVelocity";
+            n.Signatures = {{{}, {{"velocity", Type::Float4, {}}, {"xyz", Type::Float3, {}}, {"speed", Type::Float, {}}}}};
+            Add(registry, std::move(n));
+        }
+        {
+            MaterialNodeDefinition n; n.Type = "ParticleRandom";
+            n.Signatures = {{{}, {{"random", Type::Float4, {}}}}};
+            Add(registry, std::move(n));
+        }
+        {
+            MaterialNodeDefinition n; n.Type = "ParticleCustomData";
+            n.Signatures = {{{}, {{"data", Type::Float4, {}}}}};
+            Add(registry, std::move(n));
+        }
+        {
+            MaterialNodeDefinition n; n.Type = "FlipbookUV";
+            n.Signatures = {{{}, {{"uv0", Type::Float2, {}}, {"uv1", Type::Float2, {}}, {"blend", Type::Float, {}}}}};
+            Add(registry, std::move(n));
+        }
+        {
+            MaterialNodeDefinition n; n.Type = "SoftParticleFade";
+            n.Signatures = {{{Input("depthDistance", Type::Float, 0.5f)}, {{"fade", Type::Float, {}}}}};
+            Add(registry, std::move(n));
+        }
+        {
+            MaterialNodeDefinition n; n.Type = "CameraDistanceFade";
+            n.Signatures = {{
+                {Input("nearStart", Type::Float, 0.2f), Input("nearEnd", Type::Float, 1.0f),
+                 Input("farStart", Type::Float, 100.0f), Input("farEnd", Type::Float, 200.0f)},
+                {{"fade", Type::Float, {}}}
+            }};
+            Add(registry, std::move(n));
+        }
+    }
+
     void RegisterSurface(MaterialNodeRegistry& registry) {
         MaterialNodeDefinition surface; surface.Type = "PBRMasterOutput"; surface.Role = MaterialNodeRole::SurfaceOutput;
         auto makeCoreInputs = []() {
@@ -203,7 +250,7 @@ namespace {
     const MaterialNodeRegistry& MaterialNodeRegistry::Builtins() {
         static const MaterialNodeRegistry registry = [] {
             MaterialNodeRegistry result;
-            RegisterInputs(result); RegisterArithmetic(result); RegisterChannels(result); RegisterTexture(result); RegisterSurface(result);
+            RegisterInputs(result); RegisterArithmetic(result); RegisterChannels(result); RegisterTexture(result); RegisterParticle(result); RegisterSurface(result);
             return result;
         }();
         return registry;

@@ -37,18 +37,21 @@ namespace Axle {
             material.NormalMapStrength,
             config.VelocityStretch);
 
+        const float nominalLife = std::max(0.001f, 0.5f * (config.Lifetime.Min + config.Lifetime.Max));
+        const uint32_t nominalLife16 = static_cast<uint32_t>(VFXFloatToHalf(nominalLife));
         hdr.ModeFlags = glm::uvec4(
             static_cast<uint32_t>(config.Orientation),
             static_cast<uint32_t>(config.SimulationSpace),
             static_cast<uint32_t>(material.BlendMode),
-            static_cast<uint32_t>(material.ShadingModel));
+            (static_cast<uint32_t>(material.ShadingModel) & 0xFFFFu) | ((nominalLife16 & 0xFFFFu) << 16u));
         return hdr;
     }
 
     uint32_t VFXRenderPlanner::PackPoolParticles(
         const ParticlePool& pool,
         const ParticleEmitterConfig& config,
-        std::vector<VFXRenderParticle>& outParticles)
+        std::vector<VFXRenderParticle>& outParticles,
+        std::vector<glm::vec4>* outCustomData)
     {
         const uint32_t activeCount = pool.GetActiveCount();
         if (activeCount == 0) return 0;
@@ -63,6 +66,7 @@ namespace Axle {
         const auto& uvOffsetScales = pool.GetUVOffsetScales();
         const auto& uvSubFrames = pool.GetUVSubFrames();
         const auto& particleUIDs = pool.GetParticleUIDs();
+        const auto& customData = pool.GetCustomData();
 
         const uint32_t cols = std::max(1u, config.TextureCols);
         const uint32_t rows = std::max(1u, config.TextureRows);
@@ -70,6 +74,11 @@ namespace Axle {
 
         const size_t base = outParticles.size();
         outParticles.resize(base + activeCount);
+        size_t customBase = 0;
+        if (outCustomData) {
+            customBase = outCustomData->size();
+            outCustomData->resize(customBase + activeCount, glm::vec4(0.0f));
+        }
 
         for (uint32_t i = 0; i < activeCount; ++i) {
             VFXRenderParticle& rp = outParticles[base + i];
@@ -107,6 +116,10 @@ namespace Axle {
             const float normAge = std::clamp(ages[i] / life, 0.0f, 1.0f);
             const float subBlend = std::clamp(uv1.z, 0.0f, 1.0f);
             rp.AgeAndSubBlend_Half2 = VFXPackHalf2(normAge, subBlend);
+
+            if (outCustomData && i < customData.size()) {
+                (*outCustomData)[customBase + i] = customData[i];
+            }
         }
 
         return activeCount;

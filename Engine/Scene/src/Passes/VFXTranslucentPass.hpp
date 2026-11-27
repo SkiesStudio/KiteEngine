@@ -19,11 +19,14 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Axle {
     class MaterialTextureCache;
     class ViewContext;
+    struct CustomReadyGeneration;
+    enum class ShaderSamplerPolicy : uint8_t;
 }
 
 namespace Axle::Passes {
@@ -52,6 +55,8 @@ namespace Axle::Passes {
         nri::DescriptorSet* MaterialSet = nullptr;
         nri::Descriptor* TextureSRV = nullptr;
         nri::Descriptor* NormalSRV = nullptr;
+        bool UseMaterialGraph = false;
+        uint32_t GraphDrawIndex = UINT32_MAX;
     };
 
     struct VFXStageBinding {
@@ -71,6 +76,8 @@ namespace Axle::Passes {
         RenderGraph::Resource SoftDepth{};
         RenderGraph::Resource FogIntegrated{};
         RenderGraph::Resource FogResolved{};
+        RenderGraph::Resource DDGIOutput{};
+        RenderGraph::Resource DDGIDistanceOutput{};
         nri::Descriptor* SceneTargetRTV = nullptr;
         nri::Descriptor* SceneDepthDSV = nullptr;
         nri::Texture* SceneDepthTexture = nullptr;
@@ -163,19 +170,35 @@ namespace Axle::Passes {
         uint32_t GetLastRenderedParticleCount() const { return m_LastRenderedParticleCount; }
 
     private:
+        struct VFXGraphDrawResources {
+            std::shared_ptr<const CustomReadyGeneration> Generation;
+            nri::Pipeline* Pipeline = nullptr;
+            RHI::RHIResourceLease PipelineLease;
+            nri::Pipeline* ReactivePipeline = nullptr;
+            RHI::RHIResourceLease ReactivePipelineLease;
+            const RHI::RHIPipelineLayout* Layout = nullptr;
+            std::vector<RHI::RHIBuffer> ConstantBuffers;
+            std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
+            std::vector<nri::DescriptorSet*> Sets;
+        };
+
         struct FrameSlot {
             RHI::RHIBuffer ParticlesBuffer;
             RHI::RHIBuffer IndicesBuffer;
             RHI::RHIBuffer HeadersBuffer;
+            RHI::RHIBuffer CustomDataBuffer;
             RHI::RHIBuffer DrawCBVBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
+            RHI::RHIDescriptorPool GraphDescriptorPool;
             nri::DescriptorSet* Space2Set = nullptr;
             nri::DescriptorSet* Space5Set = nullptr;
             nri::DescriptorSet* Space7Set = nullptr;
             std::vector<nri::DescriptorSet*> Space1Sets;
+            std::vector<VFXGraphDrawResources> GraphDraws;
             uint32_t ParticleCapacity = 0;
             uint32_t IndexCapacity = 0;
             uint32_t HeaderCapacity = 0;
+            uint32_t CustomDataCapacity = 0;
             uint32_t DrawSliceCapacity = 0;
             RHI::RHICompletionToken LastUsedToken{};
             bool NeedsCompletionStamp = false;
@@ -189,6 +212,7 @@ namespace Axle::Passes {
         bool EnsureSlotParticleCapacity(FrameSlot& slot, uint32_t requiredCount, bool& outAllocFailed);
         bool EnsureSlotIndexCapacity(FrameSlot& slot, uint32_t requiredCount);
         bool EnsureSlotHeaderCapacity(FrameSlot& slot, uint32_t requiredCount);
+        bool EnsureSlotCustomDataCapacity(FrameSlot& slot, uint32_t requiredCount);
         bool EnsureSlotDrawCBCapacity(FrameSlot& slot, uint32_t requiredSlices);
         bool RefreshSpace7Set(FrameSlot& slot);
 
@@ -207,6 +231,9 @@ namespace Axle::Passes {
         RHI::RHIBuffer m_DisabledFogCBV;
         RHI::RHIBuffer m_DisabledDDGICBV;
         RHI::RHIBuffer m_DisabledProbeCBV;
+        RHI::RHISampler m_GraphDefaultSampler;
+        RHI::RHISampler m_GraphShadowSampler;
+        std::unordered_map<ShaderSamplerPolicy, RHI::RHISampler> m_GraphPolicySamplers;
 
         std::vector<FrameSlot> m_Slots;
         size_t m_ActiveSlot = 0;
@@ -217,6 +244,7 @@ namespace Axle::Passes {
         std::vector<uint32_t> m_ScratchBatchOrder;
         std::vector<Axle::VFXSortKey> m_ScratchSortKeys;
         std::vector<VFXEmitterHeader> m_ScratchHeaders;
+        std::vector<glm::vec4> m_ScratchCustomData;
         std::vector<uint8_t> m_ScratchDrawCBBytes;
 
         std::vector<VFXPreparedDrawItem> m_PreparedDraws;

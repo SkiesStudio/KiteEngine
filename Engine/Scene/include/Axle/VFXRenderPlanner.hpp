@@ -32,7 +32,8 @@ namespace Axle {
         static uint32_t PackPoolParticles(
             const ParticlePool& pool,
             const ParticleEmitterConfig& config,
-            std::vector<VFXRenderParticle>& outParticles);
+            std::vector<VFXRenderParticle>& outParticles,
+            std::vector<glm::vec4>* outCustomData = nullptr);
 
         // Sorts visible particle indices [0..batch.ParticleCount) for one view
         // into outIndices without heap allocations when scratch is reused.

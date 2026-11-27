@@ -9,6 +9,9 @@
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/GLVFXCompatibilityAdapter.hpp>
+#include "ScopedAssetTestRoot.hpp"
 
 namespace {
     bool TestM20StructSizesAndPacking() {
@@ -353,8 +356,53 @@ static bool TestAuthoredScaleAndDisabledResources() {
     return true;
 }
 
+static bool TestMaterialGraphBindingCustomDataAndGLRouteDiag() {
+    Axle::VFXTests::ScopedTempDir ws("vfx_mg_binding");
+    Axle::Tests::ScopedAssetTestRoot ownedAssets(ws.Path);
+
+    auto doc = Axle::MaterialGraph::Create("VFXUnitGraph");
+    doc.SurfaceType = "Transparent";
+    doc.CullMode = "None";
+    doc.DepthWrite = false;
+    const auto graphPath = ws.Path / "vfx_unit_graph.axleasset";
+    VFX_TEST_CHECK(Axle::MaterialGraph::Save(graphPath, doc), "Save test MaterialGraph asset");
+
+    Axle::ParticleEmitterConfig cfg;
+    cfg.BlendMode = Axle::ParticleBlendMode::PremultipliedAlpha;
+    Axle::EmitterResources res;
+    res.MaterialPath = graphPath.string();
+    const auto mgSettings = Axle::VFXMaterialBinding::Resolve(cfg, res);
+    VFX_TEST_CHECK(mgSettings.UseMaterialGraph, "Detects type: Graph without falling back to flat Material::Load");
+    VFX_TEST_CHECK(mgSettings.BlendMode == Axle::VFXBlendMode::PremultipliedAlpha, "Preserves PremultipliedAlpha on Transparent MaterialGraph");
+    VFX_TEST_CHECK(mgSettings.Diagnostics.empty(), "Valid MaterialGraph produces zero diagnostics");
+
+    const auto badGraphPath = ws.Path / "vfx_bad_graph.axleasset";
+    VFX_TEST_CHECK(Axle::FileSystem::WriteTextFileAtomically(badGraphPath,
+        "# AxleFileIdentity: 1 776655\nMaterial {\n    schemaVersion: 1\n    type: \"Graph\"\n    broken syntax\n"),
+        "Write broken graph file");
+    Axle::EmitterResources badRes;
+    badRes.MaterialPath = badGraphPath.string();
+    const auto badSettings = Axle::VFXMaterialBinding::Resolve(cfg, badRes);
+    VFX_TEST_CHECK(badSettings.UseMaterialGraph, "Broken MaterialGraph still marks UseMaterialGraph");
+    VFX_TEST_CHECK(!badSettings.Diagnostics.empty() && badSettings.Diagnostics[0].Code == "VFX_MATERIAL_GRAPH_INVALID",
+        "Broken MaterialGraph emits VFX_MATERIAL_GRAPH_INVALID");
+
+    // ParticleCustomData end-to-end packing check
+    Axle::ParticlePool pool(4);
+    Axle::ParticleSpawnData sp;
+    sp.CustomData = glm::vec4(0.2f, 0.4f, 0.6f, 0.8f);
+    pool.Spawn(sp);
+    Axle::RenderVFXSnapshot snap;
+    const uint32_t packed = Axle::VFXRenderPlanner::PackPoolParticles(pool, cfg, snap.Particles, &snap.CustomData);
+    VFX_TEST_CHECK(packed == 1 && snap.CustomData.size() == 1 &&
+        std::abs(snap.CustomData[0].y - 0.4f) < 1e-5f,
+        "PackPoolParticles packs ParticleCustomData into RenderVFXSnapshot");
+    return true;
+}
+
 bool RunVFXRenderPlanUnitTests() {
     VFX_TEST_CHECK(TestAuthoredScaleAndDisabledResources(), "Resource/scale regressions");
+    VFX_TEST_CHECK(TestMaterialGraphBindingCustomDataAndGLRouteDiag(), "MaterialGraph binding & CustomData packing");
     std::cout << "  - Running TestM20StructSizesAndPacking ...\n";
     VFX_TEST_CHECK(TestM20StructSizesAndPacking(), "TestM20StructSizesAndPacking failed");
 

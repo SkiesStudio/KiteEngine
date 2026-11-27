@@ -30,6 +30,7 @@ namespace Axle {
         m_ColorMultipliers.resize(capacity, glm::vec4(1));
         m_ParticleUIDs.resize(capacity, 0);
         m_RandomFractions.resize(capacity, glm::vec4(0.0f));
+        m_CustomData.resize(capacity, glm::vec4(0.0f));
     }
 
     void ParticlePool::Reset() {
@@ -66,6 +67,7 @@ namespace Axle {
         }
         m_ParticleUIDs[idx] = uid;
         m_RandomFractions[idx] = data.RandomFractions;
+        m_CustomData[idx] = data.CustomData;
 
         return idx;
     }
@@ -96,6 +98,7 @@ namespace Axle {
             m_ColorMultipliers[index] = m_ColorMultipliers[lastIdx];
             m_ParticleUIDs[index] = m_ParticleUIDs[lastIdx];
             m_RandomFractions[index] = m_RandomFractions[lastIdx];
+            m_CustomData[index] = m_CustomData[lastIdx];
         }
 
         --m_ActiveCount;

@@ -692,6 +692,94 @@ float4 PSMain(Pixel p):SV_Target0 {return float4(u_BaseColor.r,u_Params.x,u_Para
         std::cout<<"PASS native "<<RHITypeToString(backend)<<" reference image max error "<<maximumError<<", all five parameters and three surface defaults, no fallback\n";
         return true;
     }
+
+    bool ParticleStageNodesPolicy() {
+        auto doc = MaterialGraph::Create("ParticleCompilerNodes");
+        doc.SurfaceType = "Transparent";
+        doc.CullMode = "None";
+        doc.DepthWrite = false;
+        const auto* masterDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+        doc.Nodes[0].Inputs.clear();
+        for (const auto& pin : masterDef->Signatures.back().Inputs) {
+            doc.Nodes[0].Inputs.push_back({pin.Name, *pin.Type, pin.Default, {}});
+        }
+        auto addNode = [&](uint64_t id, std::string type, std::vector<MaterialGraphPin> inputs,
+                           std::vector<MaterialGraphPin> outputs) {
+            MaterialGraphNode n; n.ID = id; n.Type = std::move(type);
+            n.Inputs = std::move(inputs); n.Outputs = std::move(outputs);
+            doc.Nodes.push_back(std::move(n));
+        };
+        auto pinF = [](std::string name, float v) -> MaterialGraphPin {
+            return {std::move(name), MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {v}}, {}};
+        };
+        auto pinV3 = [](std::string name, std::vector<float> v) -> MaterialGraphPin {
+            return {std::move(name), MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, std::move(v)}, {}};
+        };
+        auto pinV4 = [](std::string name, std::vector<float> v) -> MaterialGraphPin {
+            return {std::move(name), MaterialValueType::Float4, MaterialValue{MaterialValueType::Float4, std::move(v)}, {}};
+        };
+        addNode(2, "ParticleColor", {}, {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"a", MaterialValueType::Float, {}, {}}});
+        addNode(3, "ParticleAge", {}, {{"age", MaterialValueType::Float2, {}, {}}, {"normalized", MaterialValueType::Float, {}, {}}, {"seconds", MaterialValueType::Float, {}, {}}});
+        addNode(4, "ParticleVelocity", {}, {{"velocity", MaterialValueType::Float4, {}, {}}, {"xyz", MaterialValueType::Float3, {}, {}}, {"speed", MaterialValueType::Float, {}, {}}});
+        addNode(5, "ParticleRandom", {}, {{"random", MaterialValueType::Float4, {}, {}}});
+        addNode(6, "ParticleCustomData", {}, {{"data", MaterialValueType::Float4, {}, {}}});
+        addNode(7, "FlipbookUV", {}, {{"uv0", MaterialValueType::Float2, {}, {}}, {"uv1", MaterialValueType::Float2, {}, {}}, {"blend", MaterialValueType::Float, {}, {}}});
+        addNode(8, "SoftParticleFade", {pinF("depthDistance", 0.5f)}, {{"fade", MaterialValueType::Float, {}, {}}});
+        addNode(9, "CameraDistanceFade",
+            {pinF("nearStart", 0.2f), pinF("nearEnd", 1.0f), pinF("farStart", 100.0f), pinF("farEnd", 200.0f)},
+            {{"fade", MaterialValueType::Float, {}, {}}});
+        addNode(10, "Split", {pinV4("in", {0, 0, 0, 0})},
+            {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}, {"b", MaterialValueType::Float, {}, {}}, {"a", MaterialValueType::Float, {}, {}}});
+        addNode(11, "Split", {pinV4("in", {0, 0, 0, 0})},
+            {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}, {"b", MaterialValueType::Float, {}, {}}, {"a", MaterialValueType::Float, {}, {}}});
+        addNode(12, "Add", {pinV3("a", {0, 0, 0}), pinV3("b", {0, 0, 0})}, {{"result", MaterialValueType::Float3, {}, {}}});
+        addNode(13, "Multiply", {pinF("a", 1.0f), pinF("b", 1.0f)}, {{"result", MaterialValueType::Float, {}, {}}});
+        addNode(14, "Multiply", {pinF("a", 1.0f), pinF("b", 1.0f)}, {{"result", MaterialValueType::Float, {}, {}}});
+        addNode(15, "Split", {{ "in", MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, {0, 0}}, {} }},
+            {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}});
+        doc.Connections = {
+            {{2, "rgb"}, {12, "a"}, {}},
+            {{4, "xyz"}, {12, "b"}, {}},
+            {{12, "result"}, {1, "BaseColor"}, {}},
+            {{5, "random"}, {10, "in"}, {}},
+            {{10, "r"}, {1, "Metallic"}, {}},
+            {{6, "data"}, {11, "in"}, {}},
+            {{11, "r"}, {1, "Roughness"}, {}},
+            {{7, "uv0"}, {15, "in"}, {}},
+            {{15, "r"}, {1, "AO"}, {}},
+            {{3, "normalized"}, {13, "a"}, {}},
+            {{8, "fade"}, {13, "b"}, {}},
+            {{13, "result"}, {14, "a"}, {}},
+            {{9, "fade"}, {14, "b"}, {}},
+            {{14, "result"}, {1, "Opacity"}, {}}
+        };
+
+        for (auto format : {RHIShaderFormat::DXIL, RHIShaderFormat::SPIRV}) {
+            CompiledMaterialGraphProgram compiled;
+            CHECK(Compile(doc, format, compiled));
+            CHECK(compiled.ParticleBillboardVertex.IsValid() &&
+                  compiled.ParticleFragment.IsValid() &&
+                  compiled.ParticleReactiveFragment.IsValid());
+            CHECK(compiled.ParticleBillboardReflection.VertexInputs.empty());
+            const auto* drawCB = compiled.ParticleBillboardReflection.FindConstantBuffer("VFXDrawConstantsBuffer");
+            CHECK(drawCB && drawCB->Space == 0 && drawCB->BindPoint == 11 && drawCB->Size == 256u);
+            CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXParticles") != nullptr);
+            CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXDrawIndices") != nullptr);
+            CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXEmitterHeaders") != nullptr);
+            CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXCustomData") != nullptr);
+            const auto autoLayout = compiled.ParticleBillboardReflection.BuildPipelineLayoutDesc(8);
+            CHECK(autoLayout.RootConstants.empty());
+            CHECK(autoLayout.DescriptorSets.size() <= 7u);
+            CHECK(ComputeAutoPipelineLayoutRootDwords(autoLayout) <= 64u);
+            // Non-particle reflections must never leak VFX space7/b11 bindings.
+            CHECK(!compiled.Reflection.FindConstantBuffer("VFXDrawConstantsBuffer"));
+            CHECK(!compiled.Reflection.FindResource("g_VFXParticles"));
+            CHECK(!compiled.SkinnedReflection.FindConstantBuffer("VFXDrawConstantsBuffer"));
+            CHECK(!compiled.SkinnedReflection.FindResource("g_VFXParticles"));
+        }
+        std::cout << "PASS MaterialGraph Particle* nodes DXIL/SPIR-V lowering, b11/space7 reflection & root DWORD budget\n";
+        return true;
+    }
 }
 
 int main(int argc,char** argv) {
@@ -702,7 +790,7 @@ int main(int argc,char** argv) {
     std::filesystem::create_directories(Workspace);
     try {
         const std::string mode=argv[1];bool success=false;
-        if(mode=="policy")success=CompilerPolicy()&&RegistryPolicy();
+        if(mode=="policy")success=CompilerPolicy()&&RegistryPolicy()&&ParticleStageNodesPolicy();
         else if(mode=="dx12")success=Native(RHIType::Direct3D12);
         else if(mode=="vulkan")success=Native(RHIType::Vulkan);
         else return 2;

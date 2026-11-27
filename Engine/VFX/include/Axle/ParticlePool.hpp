@@ -23,6 +23,7 @@ namespace Axle {
         uint32_t CustomFlags = 0;
         uint32_t ParticleUID = 0;
         glm::vec4 RandomFractions{0.0f};
+        glm::vec4 CustomData{0.0f};
     };
 
     class ParticlePool {
@@ -103,6 +104,9 @@ namespace Axle {
         std::vector<glm::vec4>& GetRandomFractions() { return m_RandomFractions; }
         const std::vector<glm::vec4>& GetRandomFractions() const { return m_RandomFractions; }
 
+        std::vector<glm::vec4>& GetCustomData() { return m_CustomData; }
+        const std::vector<glm::vec4>& GetCustomData() const { return m_CustomData; }
+
         uint32_t GetNextParticleUID() const { return m_NextParticleUID; }
 
     private:
@@ -130,6 +134,7 @@ namespace Axle {
         std::vector<uint32_t> m_CustomFlags;
         std::vector<uint32_t> m_ParticleUIDs;
         std::vector<glm::vec4> m_RandomFractions;
+        std::vector<glm::vec4> m_CustomData;
     };
 
 }

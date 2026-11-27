@@ -3,12 +3,17 @@
 #include "ForwardOpaquePass.hpp"
 #include "NativeVFXShaderSource.hpp"
 #include "SceneFrameState.hpp"
+#include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/MaterialBindingPlan.hpp>
+#include <Axle/MaterialGraphRuntime.hpp>
+#include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/MaterialTextureCache.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/VFXRenderPlanner.hpp>
 #include <Axle/ViewContext.hpp>
+#include <Axle/ViewRequest.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <algorithm>
 #include <array>
@@ -29,7 +34,8 @@ namespace Axle::Passes {
         uint32_t PackRenderFlags(const RenderVFXEmitterBatch& batch,
                                  nri::Descriptor* texSRV,
                                  nri::Descriptor* normSRV,
-                                 bool softEnabled) {
+                                 bool softEnabled,
+                                 bool softDepthAvailable) {
             uint32_t flags = 0u;
             if (texSRV && batch.UseTexture) flags |= VFXDrawFlag_HasTexture;
             if (batch.SubFrameBlending) flags |= VFXDrawFlag_SubFrameBlending;
@@ -38,6 +44,7 @@ namespace Axle::Passes {
             if (batch.NearFadeEnabled) flags |= VFXDrawFlag_NearFadeEnabled;
             if (batch.FarFadeEnabled) flags |= VFXDrawFlag_FarFadeEnabled;
             if (softEnabled && batch.SoftnessDistance > 0.0f) flags |= VFXDrawFlag_SoftParticles;
+            if (softDepthAvailable) flags |= VFXDrawFlag_SoftDepthAvailable;
             flags |= (static_cast<uint32_t>(batch.ShadingModel) & 3u) << 7u;
             flags |= (static_cast<uint32_t>(batch.BlendMode) & 7u) << 9u;
             return flags;
@@ -76,6 +83,9 @@ namespace Axle::Passes {
         m_PostTransparentStage.ClearFrameInputs();
         m_PreparedDraws.clear();
         m_Slots.clear();
+        m_GraphPolicySamplers.clear();
+        m_GraphShadowSampler.Shutdown();
+        m_GraphDefaultSampler.Shutdown();
         m_DisabledProbeCBV.Shutdown();
         m_DisabledDDGICBV.Shutdown();
         m_DisabledFogCBV.Shutdown();
@@ -287,6 +297,21 @@ namespace Axle::Passes {
             return false;
         }
 
+        if (!m_GraphDefaultSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::Repeat)) ||
+            !m_GraphShadowSampler.Init(RHISamplerDesc::ShadowPCF())) {
+            return false;
+        }
+        for (const ShaderSamplerPolicy policy : {
+                ShaderSamplerPolicy::LinearRepeat,
+                ShaderSamplerPolicy::LinearClamp,
+                ShaderSamplerPolicy::PointRepeat,
+                ShaderSamplerPolicy::PointClamp}) {
+            const auto desc = MaterialSamplerDescription(policy);
+            if (!desc || !m_GraphPolicySamplers[policy].Init(*desc)) {
+                return false;
+            }
+        }
+
         m_Slots.resize(4);
         for (size_t i = 0; i < m_Slots.size(); ++i) {
             if (!InitSlot(i)) {
@@ -304,6 +329,7 @@ namespace Axle::Passes {
         slot.ParticleCapacity = 256u;
         slot.IndexCapacity = 256u;
         slot.HeaderCapacity = 32u;
+        slot.CustomDataCapacity = 16u;
         slot.DrawSliceCapacity = 32u;
 
         if (!slot.ParticlesBuffer.Init(RHIBufferDesc::Structured(
@@ -315,6 +341,9 @@ namespace Axle::Passes {
             !slot.HeadersBuffer.Init(RHIBufferDesc::Structured(
                 slot.HeaderCapacity, sizeof(VFXEmitterHeader), false,
                 RHIMemoryLocation::HostUpload, "VFX_Headers_" + suffix)) ||
+            !slot.CustomDataBuffer.Init(RHIBufferDesc::Structured(
+                slot.CustomDataCapacity, sizeof(glm::vec4), false,
+                RHIMemoryLocation::HostUpload, "VFX_CustomData_" + suffix)) ||
             !slot.DrawCBVBuffer.Init(RHIBufferDesc::DynamicConstantPool(
                 slot.DrawSliceCapacity, sizeof(VFXDrawConstants),
                 RHIMemoryLocation::HostUpload, "VFX_DrawCBV_" + suffix))) {
@@ -326,6 +355,15 @@ namespace Axle::Passes {
         poolDesc.MaxSamplers = 0u;
         poolDesc.DebugName = "VFXDescriptorPool_" + suffix;
         if (!slot.DescriptorPool.Init(poolDesc)) {
+            return false;
+        }
+
+        RHIDescriptorPoolDesc graphPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(1024u, 512u);
+        graphPoolDesc.MaxStructuredBuffers = 128u;
+        graphPoolDesc.MaxSamplers = 128u;
+        graphPoolDesc.MaxConstantBuffers = 256u;
+        graphPoolDesc.DebugName = "VFXGraphDescriptorPool_" + suffix;
+        if (!slot.GraphDescriptorPool.Init(graphPoolDesc)) {
             return false;
         }
 
@@ -345,22 +383,27 @@ namespace Axle::Passes {
             !m_DummyRibbonBuffer.IsValid() || !m_DummyCustomDataBuffer.IsValid()) {
             return false;
         }
+        nri::Descriptor* customSRV = slot.CustomDataBuffer.IsValid()
+            ? slot.CustomDataBuffer.GetSRV()
+            : m_DummyCustomDataBuffer.GetSRV();
         return slot.DescriptorPool.UpdateBufferRange(slot.Space7Set, 0u, 0u, {
             slot.ParticlesBuffer.GetSRV(),
             slot.IndicesBuffer.GetSRV(),
             m_DummyRibbonBuffer.GetSRV(),
             slot.HeadersBuffer.GetSRV(),
-            m_DummyCustomDataBuffer.GetSRV()
+            customSRV
         });
     }
 
     bool VFXTranslucentPass::IsSlotBusy(RHIDevice& device, const FrameSlot& slot) const {
-        if (!slot.DescriptorPool.IsValid()) return true;
+        if (!slot.DescriptorPool.IsValid() || !slot.GraphDescriptorPool.IsValid()) return true;
         if (slot.LastUsedToken && !device.IsCompleted(slot.LastUsedToken)) return true;
         return slot.DescriptorPool.IsInUse() ||
+               slot.GraphDescriptorPool.IsInUse() ||
                device.GetResources().IsInUse(slot.ParticlesBuffer.AcquireLease()) ||
                device.GetResources().IsInUse(slot.IndicesBuffer.AcquireLease()) ||
                device.GetResources().IsInUse(slot.HeadersBuffer.AcquireLease()) ||
+               device.GetResources().IsInUse(slot.CustomDataBuffer.AcquireLease()) ||
                device.GetResources().IsInUse(slot.DrawCBVBuffer.AcquireLease());
     }
 
@@ -462,6 +505,23 @@ namespace Axle::Passes {
         }
         slot.HeadersBuffer = std::move(replacement);
         slot.HeaderCapacity = newCap;
+        return RefreshSpace7Set(slot);
+    }
+
+    bool VFXTranslucentPass::EnsureSlotCustomDataCapacity(FrameSlot& slot, uint32_t requiredCount) {
+        if (requiredCount <= slot.CustomDataCapacity && slot.CustomDataBuffer.IsValid()) {
+            return true;
+        }
+        const uint32_t newCap = NextPow2(requiredCount, 16u);
+        RHIBuffer replacement;
+        if (!replacement.Init(RHIBufferDesc::Structured(
+                newCap, sizeof(glm::vec4), false,
+                RHIMemoryLocation::HostUpload,
+                "VFX_CustomData_Slot" + std::to_string(m_ActiveSlot)))) {
+            return false;
+        }
+        slot.CustomDataBuffer = std::move(replacement);
+        slot.CustomDataCapacity = newCap;
         return RefreshSpace7Set(slot);
     }
 
@@ -576,7 +636,19 @@ namespace Axle::Passes {
             m_ScratchParticles.clear();
             m_ScratchSortedIndices.clear();
             m_ScratchHeaders.clear();
+            m_ScratchCustomData.clear();
             m_ScratchDrawCBBytes.clear();
+            m_Slots[m_ActiveSlot].GraphDescriptorPool.Reset();
+            for (auto& gdraw : m_Slots[m_ActiveSlot].GraphDraws) {
+                gdraw.Generation.reset();
+                gdraw.Pipeline = nullptr;
+                gdraw.PipelineLease = {};
+                gdraw.ReactivePipeline = nullptr;
+                gdraw.ReactivePipelineLease = {};
+                gdraw.Layout = nullptr;
+                gdraw.Textures.clear();
+                gdraw.Sets.clear();
+            }
         }
 
         FrameSlot& activeSlot = m_Slots[m_ActiveSlot];
@@ -643,7 +715,15 @@ namespace Axle::Passes {
                 uint32_t particleCursor = 0;
                 uint32_t indexCursor = 0;
                 uint32_t headerCursor = 0;
+                uint32_t customDataCursor = 0;
                 uint32_t drawCursor = 0;
+
+                const glm::mat4& viewMat = fs.Camera->GetViewMatrix();
+                const glm::vec4 camRight(viewMat[0][0], viewMat[1][0], viewMat[2][0], 0.0f);
+                const glm::vec4 camUp(viewMat[0][1], viewMat[1][1], viewMat[2][1], 0.0f);
+                const glm::vec4 camForward(-viewMat[0][2], -viewMat[1][2], -viewMat[2][2], 0.0f);
+                const glm::vec4 camPosAndTime(fs.Camera->GetPosition(), 0.0f);
+                const bool softDepthAvailable = (useSoftDepth && softDepthTex && softDepthTex->IsValid());
 
                 std::vector<uint32_t> localIndices;
                 m_ScratchDrawCBBytes.resize(static_cast<size_t>(batchCount) * sizeof(VFXDrawConstants), 0);
@@ -678,6 +758,20 @@ namespace Axle::Passes {
 
                     m_ScratchHeaders.push_back(batchHdr);
 
+                    uint32_t batchCustomOffset = 0;
+                    uint32_t batchCustomStride = 0;
+                    if (batch.CustomDataCount >= batch.ParticleCount &&
+                        batch.CustomDataOffset + batch.ParticleCount <= vfx.CustomData.size()) {
+                        batchCustomOffset = customDataCursor;
+                        batchCustomStride = 16u;
+                        const size_t prevCSize = m_ScratchCustomData.size();
+                        m_ScratchCustomData.resize(prevCSize + batch.ParticleCount);
+                        std::memcpy(m_ScratchCustomData.data() + prevCSize,
+                                    vfx.CustomData.data() + batch.CustomDataOffset,
+                                    static_cast<size_t>(batch.ParticleCount) * sizeof(glm::vec4));
+                        customDataCursor += batch.ParticleCount;
+                    }
+
                     auto texPtr = (batch.Material.UseTexture && fs.MaterialTextures && !batch.Material.TexturePath.empty())
                         ? fs.MaterialTextures->Get(batch.Material.TexturePath, true) : nullptr;
                     auto normPtr = (batch.Material.UseNormalMap && fs.MaterialTextures && !batch.Material.NormalMapPath.empty())
@@ -705,8 +799,9 @@ namespace Axle::Passes {
                     cb.EmitterHeaderIdx = headerCursor;
                     cb.BaseParticleOffset = particleCursor;
                     cb.BaseIndexOffset = indexCursor;
-                    cb.RenderFlags = PackRenderFlags(batch, texSRV, normSRV, useSoftDepth);
+                    cb.RenderFlags = PackRenderFlags(batch, texSRV, normSRV, useSoftDepth, softDepthAvailable);
                     cb.FrameDeltaSeconds = 1.0f / 60.0f;
+                    cb.CustomDataStride = batchCustomStride;
                     cb.MaterialTint = batch.Material.BaseColor;
                     cb.MaterialEmission = glm::vec4(batch.Material.EmissiveColor, batch.Material.EmissiveIntensity);
                     cb.UVTransform = glm::vec4(batch.Material.UVScale, batch.Material.UVOffset);
@@ -721,6 +816,11 @@ namespace Axle::Passes {
                         fs.Camera->GetFarClip(),
                         1.0f / static_cast<float>(std::max(1u, width)),
                         1.0f / static_cast<float>(std::max(1u, height)));
+                    cb.CameraRight = camRight;
+                    cb.CameraUp = camUp;
+                    cb.CameraForward = camForward;
+                    cb.CameraPosAndTime = camPosAndTime;
+                    cb.CustomDataInfo = glm::uvec4(batchCustomOffset, 0u, 0u, 0u);
 
                     const uint32_t cbOffset = drawCursor * static_cast<uint32_t>(sizeof(VFXDrawConstants));
                     std::memcpy(m_ScratchDrawCBBytes.data() + cbOffset, &cb, sizeof(VFXDrawConstants));
@@ -746,6 +846,7 @@ namespace Axle::Passes {
                 if (!m_PreparedDraws.empty()) {
                     if (!EnsureSlotIndexCapacity(activeSlot, static_cast<uint32_t>(m_ScratchSortedIndices.size())) ||
                         !EnsureSlotHeaderCapacity(activeSlot, static_cast<uint32_t>(m_ScratchHeaders.size())) ||
+                        !EnsureSlotCustomDataCapacity(activeSlot, std::max<uint32_t>(1u, static_cast<uint32_t>(m_ScratchCustomData.size()))) ||
                         !EnsureSlotDrawCBCapacity(activeSlot, drawCursor)) {
                         outError = "VFXTranslucentPass: failed to allocate index/header/CBV buffers";
                         return false;
@@ -766,6 +867,13 @@ namespace Axle::Passes {
                         outError = "VFXTranslucentPass: failed to upload GPU particle buffers";
                         return false;
                     }
+                    if (!m_ScratchCustomData.empty() &&
+                        !activeSlot.CustomDataBuffer.UpdateData(
+                            m_ScratchCustomData.data(),
+                            m_ScratchCustomData.size() * sizeof(glm::vec4))) {
+                        outError = "VFXTranslucentPass: failed to upload GPU particle custom data";
+                        return false;
+                    }
                 }
 
                 // Update space2 and space5 sets for active slot
@@ -778,6 +886,273 @@ namespace Axle::Passes {
                     outError = "VFXTranslucentPass: failed to update scene/fog descriptor sets";
                     return false;
                 }
+
+                // Prepare M16 MaterialGraph draws after space7 buffers reach their final capacity
+                std::unordered_map<std::string, std::string> graphFingerprints;
+                uint32_t graphCursor = 0;
+                for (auto& draw : m_PreparedDraws) {
+                    const auto& batch = vfx.Batches[draw.BatchIndex];
+                    if (!batch.Material.UseMaterialGraph) continue;
+
+                    SelectedMaterialGraph selected;
+                    if (fs.ViewOverrides && fs.ViewOverrides->MaterialGraphGenerationOverride &&
+                        (batch.Material.MaterialPath == "__studio_private_preview__" || batch.Material.MaterialPath.empty())) {
+                        auto directGen = std::static_pointer_cast<const MaterialGraphReadyGeneration>(
+                            fs.ViewOverrides->MaterialGraphGenerationOverride);
+                        if (directGen && directGen->DeviceEpoch == m_Device->GetEpoch() && directGen->Native) {
+                            selected.Generation = std::move(directGen);
+                        } else {
+                            selected.Diagnostic = "Preview Material Graph generation is not ready for the active device epoch.";
+                        }
+                    } else if (fs.ProgramCache && !batch.Material.MaterialPath.empty()) {
+                        selected = fs.ProgramCache->SelectMaterialGraph(batch.Material.MaterialPath, *m_Device, graphFingerprints);
+                    } else {
+                        selected.Diagnostic = "Material Graph asset path is empty or program cache unavailable.";
+                    }
+
+                    if (!selected.Generation || !selected.Generation->Native ||
+                        !selected.Generation->Native->HasParticleBillboardPass ||
+                        !selected.Generation->Native->ParticleBillboardPipelineLayout ||
+                        !selected.Generation->Native->ParticleBillboardPipelineLayout->IsValid()) {
+                        viewCtx.Diagnostics().AddFallback("vfx_material_graph_fallback: " +
+                            (selected.Diagnostic.empty() ? "generation unavailable" : selected.Diagnostic));
+                        continue;
+                    }
+
+                    const auto& generation = *selected.Generation;
+                    const auto& native = *generation.Native;
+
+                    EngineMaterialValues engineValues;
+                    engineValues.Model = glm::mat4(1.0f);
+                    engineValues.ViewProjection = fs.SceneConstants.ViewProjection;
+                    engineValues.View = fs.SceneConstants.View;
+                    engineValues.Projection = fs.SceneConstants.Projection;
+                    engineValues.CameraPosition = fs.SceneConstants.CameraPosition;
+                    engineValues.SunDirection = fs.SceneConstants.SunDirection;
+                    engineValues.SunColor = fs.SceneConstants.SunColor;
+                    engineValues.SubsurfaceObjectKey = 0.0f;
+
+                    auto resolved = MaterialGraphRuntime::ResolveSurface(generation, MaterialGraphInstance{}, engineValues);
+                    const auto* surface = std::get_if<ResolvedShaderSurface>(&resolved);
+                    if (!surface) {
+                        const auto& err = std::get<MaterialBindingError>(resolved);
+                        viewCtx.Diagnostics().AddFallback("vfx_material_graph_fallback: " + err.Code + ": " + err.Message);
+                        continue;
+                    }
+
+                    nri::Pipeline* graphPipe = CreateCustomMaterialParticlePipeline(
+                        native, batch.BlendMode, fs.SceneTargetFormat, fs.DepthFormat, fs.SampleCount, false);
+                    RHIResourceLease pipeLease = graphPipe ? m_Device->GetResources().AcquireNative(graphPipe) : RHIResourceLease{};
+                    if (!graphPipe || !pipeLease.IsLive()) {
+                        viewCtx.Diagnostics().AddFallback("vfx_material_graph_fallback: particle pipeline unavailable");
+                        continue;
+                    }
+
+                    if (graphCursor == activeSlot.GraphDraws.size()) {
+                        activeSlot.GraphDraws.emplace_back();
+                    }
+                    auto& gres = activeSlot.GraphDraws[graphCursor];
+                    gres.Generation = generation.Native;
+                    gres.Pipeline = graphPipe;
+                    gres.PipelineLease = std::move(pipeLease);
+                    gres.Layout = native.ParticleBillboardPipelineLayout.get();
+                    gres.Textures.clear();
+                    gres.Sets.clear();
+                    gres.ReactivePipeline = nullptr;
+                    gres.ReactivePipelineLease = {};
+                    if (fs.UseTAA) {
+                        nri::Pipeline* reactivePipe = CreateCustomMaterialParticlePipeline(
+                            native, batch.BlendMode, nri::Format::R8_UNORM, fs.DepthFormat, fs.SampleCount, true);
+                        if (reactivePipe) {
+                            gres.ReactivePipeline = reactivePipe;
+                            gres.ReactivePipelineLease = m_Device->GetResources().AcquireNative(reactivePipe);
+                        }
+                    }
+
+                    auto buffers = surface->Constants.Buffers;
+                    for (const auto& reflected : native.ParticleBillboardReflection.ConstantBuffers) {
+                        if (reflected.Name == "EngineRefraction" && reflected.Space == 0 && reflected.BindPoint == 9) {
+                            const bool exists = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
+                                return b.Address == ShaderAddress{0, 9};
+                            });
+                            if (!exists) {
+                                const glm::vec4 frameData(
+                                    static_cast<float>(width),
+                                    static_cast<float>(height),
+                                    0.0f,
+                                    static_cast<float>(static_cast<uint8_t>(batch.BlendMode == VFXBlendMode::Additive
+                                        ? SurfaceType::Additive
+                                        : batch.BlendMode == VFXBlendMode::Cutout ? SurfaceType::Cutout : SurfaceType::Transparent)));
+                                std::vector<uint8_t> bytes(sizeof(frameData), 0);
+                                std::memcpy(bytes.data(), &frameData, sizeof(frameData));
+                                buffers.push_back({"EngineRefraction", ShaderAddress{0, 9}, std::move(bytes)});
+                            }
+                        } else if (reflected.Name == "VFXDrawConstantsBuffer" && reflected.Space == 0 && reflected.BindPoint == 11) {
+                            std::vector<uint8_t> bytes(sizeof(VFXDrawConstants), 0);
+                            std::memcpy(bytes.data(), m_ScratchDrawCBBytes.data() + draw.DrawCBOffsetBytes, sizeof(VFXDrawConstants));
+                            buffers.push_back({"VFXDrawConstantsBuffer", ShaderAddress{0, 11}, std::move(bytes)});
+                        }
+                    }
+
+                    bool ok = true;
+                    gres.ConstantBuffers.resize(buffers.size());
+                    for (size_t bi = 0; bi < buffers.size(); ++bi) {
+                        const size_t aligned = (buffers[bi].Bytes.size() + 255u) & ~size_t(255u);
+                        auto& buf = gres.ConstantBuffers[bi];
+                        if ((!buf.IsValid() || buf.GetDesc().Size < aligned) &&
+                            !buf.Init(RHIBufferDesc::Constant(aligned, RHIMemoryLocation::HostUpload, "VFXGraphCB"))) {
+                            ok = false;
+                            break;
+                        }
+                        if (!buf.UpdateData(buffers[bi].Bytes.data(), buffers[bi].Bytes.size())) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok) {
+                        viewCtx.Diagnostics().AddFallback("vfx_material_graph_fallback: cbuffer upload failed");
+                        continue;
+                    }
+
+                    gres.Textures.reserve(surface->Textures.size());
+                    for (const auto& req : surface->Textures) {
+                        std::shared_ptr<const RHITexture> t = req.Native;
+                        if (!t && fs.MaterialTextures && !req.ResolvedPath.empty()) {
+                            t = fs.MaterialTextures->Get(req.ResolvedPath, req.Role == TextureRole::Color);
+                        }
+                        if (t && fs.FeedbackFilter.IsFeedbackTexture(*t)) {
+                            t = t->GetDesc().IsCubeMap ? RHIMaterial::GetDefaultPrefilterCubemap() : RHIMaterial::GetDefaultBlackTexture();
+                        }
+                        if (!t) {
+                            t = (req.Role == TextureRole::TangentNormal) ? flatNormal : whiteTex;
+                        }
+                        if (!t || !t->GetSRV()) {
+                            ok = false;
+                            break;
+                        }
+                        gres.Textures.push_back(std::move(t));
+                    }
+                    if (!ok) {
+                        viewCtx.Diagnostics().AddFallback("vfx_material_graph_fallback: texture binding failed");
+                        continue;
+                    }
+
+                    const auto& layoutDesc = native.ParticleBillboardLayoutDescription;
+                    const auto& probePrefilters = fs.EnvCoordinator->GetActiveProbePrefilters();
+                    for (size_t setIndex = 0; setIndex < layoutDesc.DescriptorSets.size() && ok; ++setIndex) {
+                        auto* set = activeSlot.GraphDescriptorPool.AllocateDescriptorSet(
+                            *gres.Layout, static_cast<uint32_t>(setIndex));
+                        if (!set) {
+                            ok = false;
+                            break;
+                        }
+                        gres.Sets.push_back(set);
+                        const auto& setDesc = layoutDesc.DescriptorSets[setIndex];
+                        for (size_t rangeIndex = 0; rangeIndex < setDesc.Ranges.size(); ++rangeIndex) {
+                            const auto& range = setDesc.Ranges[rangeIndex];
+                            nri::Descriptor* desc = nullptr;
+                            const ShaderAddress address{setDesc.RegisterSpace, range.baseRegisterIndex};
+                            if (range.descriptorType == nri::DescriptorType::CONSTANT_BUFFER) {
+                                for (size_t bi = 0; bi < buffers.size(); ++bi) {
+                                    if (buffers[bi].Address == address) desc = gres.ConstantBuffers[bi].GetCBV();
+                                }
+                                if (!desc && address == ShaderAddress{3, 0}) desc = fs.ForwardPass->GetLightBuffer().GetCBV();
+                                if (!desc && address == ShaderAddress{0, 4}) desc = fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV();
+                                if (!desc && address == ShaderAddress{0, 5}) desc = fs.ShadowsPass->GetLocalShadows().GetConstantsCBV();
+                                if (!desc && address == ShaderAddress{0, 6}) desc = fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
+                                if (!desc && address == ShaderAddress{0, 7}) {
+                                    desc = (batch.BlendMode == VFXBlendMode::Additive && fs.AdditiveFogCBV) ? fs.AdditiveFogCBV : fogCBV;
+                                }
+                                if (!desc && address == ShaderAddress{0, 8}) {
+                                    desc = fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV();
+                                }
+                            } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER && address.RegisterSpace == 7u) {
+                                if (address.RegisterIndex == 0u) desc = activeSlot.ParticlesBuffer.GetSRV();
+                                else if (address.RegisterIndex == 1u) desc = activeSlot.IndicesBuffer.GetSRV();
+                                else if (address.RegisterIndex == 2u) desc = m_DummyRibbonBuffer.GetSRV();
+                                else if (address.RegisterIndex == 3u) desc = activeSlot.HeadersBuffer.GetSRV();
+                                else if (address.RegisterIndex == 4u) {
+                                    desc = activeSlot.CustomDataBuffer.IsValid()
+                                        ? activeSlot.CustomDataBuffer.GetSRV()
+                                        : m_DummyCustomDataBuffer.GetSRV();
+                                }
+                            } else if (range.descriptorType == nri::DescriptorType::TEXTURE) {
+                                for (size_t ti = 0; ti < surface->Textures.size(); ++ti) {
+                                    if (surface->Textures[ti].Address == address) desc = gres.Textures[ti]->GetSRV();
+                                }
+                                if (!desc && address.RegisterSpace == 5u && address.RegisterIndex < 2u) {
+                                    desc = (address.RegisterIndex == 0u) ? fogIntSRV : fogMediaSRV;
+                                }
+                                if (!desc && address.RegisterSpace == 4u) {
+                                    if (address.RegisterIndex == 0u || address.RegisterIndex == 1u) {
+                                        desc = whiteTex->GetSRV();
+                                    } else if (address.RegisterIndex == 6u) {
+                                        desc = fs.ForwardPass->GetAreaLightLTC().IsValid() ? fs.ForwardPass->GetAreaLightLTC().GetSRV() : nullptr;
+                                    } else if (address.RegisterIndex == 7u) {
+                                        desc = (fs.UseDDGI && fs.DDGIIrradTex && fs.DDGIIrradTex->IsValid())
+                                            ? fs.DDGIIrradTex->GetSRV() : whiteTex->GetSRV();
+                                    } else if (address.RegisterIndex == 8u) {
+                                        desc = (fs.UseDDGI && fs.DDGIDistTex && fs.DDGIDistTex->IsValid())
+                                            ? fs.DDGIDistTex->GetSRV() : whiteTex->GetSRV();
+                                    } else if (address.RegisterIndex >= 2u && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
+                                        const uint32_t probeIdx = address.RegisterIndex - 2u;
+                                        const auto& probeTex = probeIdx < probePrefilters.size()
+                                            ? probePrefilters[probeIdx] : std::shared_ptr<RHI::RHITexture>{};
+                                        auto resolvedProbe = (probeTex && probeTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*probeTex))
+                                            ? probeTex : defaultPref;
+                                        desc = resolvedProbe ? resolvedProbe->GetSRV() : nullptr;
+                                    }
+                                }
+                                if (!desc && address.RegisterSpace == 2u) {
+                                    if (address.RegisterIndex == 0u) desc = defaultIrr->GetSRV();
+                                    else if (address.RegisterIndex == 1u) desc = defaultPref->GetSRV();
+                                    else if (address.RegisterIndex == 2u) desc = defaultBRDF->GetSRV();
+                                    else if (address.RegisterIndex == 3u) desc = fs.ShadowsPass->GetCascadedShadows().GetSRV();
+                                    else if (address.RegisterIndex == 4u) desc = fs.ShadowsPass->GetLocalShadows().GetSRV();
+                                    else if (address.RegisterIndex == 5u) desc = opaqueColorSRV;
+                                    else if (address.RegisterIndex == 6u) desc = softDepthSRV;
+                                }
+                            } else if (range.descriptorType == nri::DescriptorType::SAMPLER) {
+                                desc = m_GraphDefaultSampler.GetNative();
+                                if (address.RegisterSpace == 2u && address.RegisterIndex == 1u) {
+                                    desc = m_GraphShadowSampler.GetNative();
+                                } else if (address.RegisterSpace == 2u && (address.RegisterIndex == 0u || address.RegisterIndex == 2u)) {
+                                    desc = m_GraphPolicySamplers.at(ShaderSamplerPolicy::LinearClamp).GetNative();
+                                }
+                                for (const auto& samp : native.BindingPlan.Samplers) {
+                                    if (samp.Address == address && samp.Policy != ShaderSamplerPolicy::Default) {
+                                        const auto it = m_GraphPolicySamplers.find(samp.Policy);
+                                        if (it == m_GraphPolicySamplers.end()) {
+                                            ok = false;
+                                            break;
+                                        }
+                                        desc = it->second.GetNative();
+                                    }
+                                }
+                            }
+                            if (!desc || range.descriptorNum != 1u) {
+                                ok = false;
+                                break;
+                            }
+                            const bool updated = (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER)
+                                ? activeSlot.GraphDescriptorPool.UpdateStructuredBuffer(set, static_cast<uint32_t>(rangeIndex), 0u, desc)
+                                : activeSlot.GraphDescriptorPool.UpdateTexture(set, static_cast<uint32_t>(rangeIndex), 0u, desc);
+                            if (!updated) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!ok) {
+                        viewCtx.Diagnostics().AddFallback("vfx_material_graph_fallback: descriptor set binding failed");
+                        continue;
+                    }
+
+                    draw.UseMaterialGraph = true;
+                    draw.GraphDrawIndex = graphCursor++;
+                }
+
                 activeSlot.NeedsCompletionStamp = true;
             }
         }
@@ -813,18 +1188,71 @@ namespace Axle::Passes {
             !graph.DeclareBuffer(targetPassName, activeSlot.IndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(targetPassName, m_DummyRibbonBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(targetPassName, activeSlot.HeadersBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+            !graph.DeclareBuffer(targetPassName, activeSlot.CustomDataBuffer.IsValid() ? activeSlot.CustomDataBuffer.AcquireLease() : m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(targetPassName, m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead)) {
             outError = "VFXTranslucentPass: failed to declare RenderGraph reads";
             return false;
         }
 
+        bool anyGraphDraw = false;
         for (const auto& draw : m_PreparedDraws) {
             if (draw.PreTransparent != preTransparentStage) continue;
-            if (!graph.DeclareRead(targetPassName, draw.MaterialSet) ||
-                !graph.DeclareRead(targetPassName, draw.TextureSRV) ||
-                !graph.DeclareRead(targetPassName, draw.NormalSRV)) {
-                outError = "VFXTranslucentPass: failed to declare material descriptor reads";
+            if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
+                anyGraphDraw = true;
+                const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
+                for (const auto& buf : gres.ConstantBuffers) {
+                    if (!graph.DeclareRead(targetPassName, buf.GetCBV())) {
+                        outError = "VFXTranslucentPass: failed to declare graph cbuffer read";
+                        return false;
+                    }
+                }
+                for (auto* set : gres.Sets) {
+                    if (!graph.DeclareRead(targetPassName, set)) {
+                        outError = "VFXTranslucentPass: failed to declare graph descriptor set read";
+                        return false;
+                    }
+                }
+                for (const auto& tex : gres.Textures) {
+                    if (tex && tex->GetSRV() && !graph.DeclareRead(targetPassName, tex->GetSRV())) {
+                        outError = "VFXTranslucentPass: failed to declare graph texture read";
+                        return false;
+                    }
+                }
+            } else {
+                if (!graph.DeclareRead(targetPassName, draw.MaterialSet) ||
+                    !graph.DeclareRead(targetPassName, draw.TextureSRV) ||
+                    !graph.DeclareRead(targetPassName, draw.NormalSRV)) {
+                    outError = "VFXTranslucentPass: failed to declare material descriptor reads";
+                    return false;
+                }
+            }
+        }
+        if (anyGraphDraw) {
+            if ((fs.AdditiveFogCBV && !graph.DeclareRead(targetPassName, fs.AdditiveFogCBV)) ||
+                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV()) ||
+                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetLocalShadows().GetConstantsCBV()) ||
+                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetCascadedShadows().GetSRV()) ||
+                !graph.DeclareRead(targetPassName, fs.ShadowsPass->GetLocalShadows().GetSRV()) ||
+                (fs.ForwardPass->GetAreaLightLTC().IsValid() &&
+                 !graph.DeclareRead(targetPassName, fs.ForwardPass->GetAreaLightLTC().GetSRV()))) {
+                outError = "VFXTranslucentPass: failed to declare graph lighting reads";
                 return false;
+            }
+            if (fs.UseDDGI) {
+                if ((fs.DDGIIrradTex && fs.DDGIIrradTex->GetSRV() &&
+                     !graph.DeclareRead(targetPassName, fs.DDGIIrradTex->GetSRV())) ||
+                    (fs.DDGIDistTex && fs.DDGIDistTex->GetSRV() &&
+                     !graph.DeclareRead(targetPassName, fs.DDGIDistTex->GetSRV()))) {
+                    outError = "VFXTranslucentPass: failed to declare graph DDGI reads";
+                    return false;
+                }
+            }
+            for (const auto& probeTex : fs.EnvCoordinator->GetActiveProbePrefilters()) {
+                if (probeTex && probeTex->IsValid() && !fs.FeedbackFilter.IsFeedbackTexture(*probeTex) &&
+                    !graph.DeclareRead(targetPassName, probeTex->GetSRV())) {
+                    outError = "VFXTranslucentPass: failed to declare graph probe reads";
+                    return false;
+                }
             }
         }
 
@@ -855,10 +1283,26 @@ namespace Axle::Passes {
             !graph.DeclareBuffer(passName, activeSlot.IndicesBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(passName, m_DummyRibbonBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(passName, activeSlot.HeadersBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
+            !graph.DeclareBuffer(passName, activeSlot.CustomDataBuffer.IsValid() ? activeSlot.CustomDataBuffer.AcquireLease() : m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead) ||
             !graph.DeclareBuffer(passName, m_DummyCustomDataBuffer.AcquireLease(), RHIAccess::ShaderResourceRead)) {
             return false;
         }
         for (const auto& draw : m_PreparedDraws) {
+            if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
+                const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
+                if (gres.ReactivePipeline) {
+                    for (const auto& buf : gres.ConstantBuffers) {
+                        if (!graph.DeclareRead(passName, buf.GetCBV())) return false;
+                    }
+                    for (auto* set : gres.Sets) {
+                        if (!graph.DeclareRead(passName, set)) return false;
+                    }
+                    for (const auto& tex : gres.Textures) {
+                        if (tex && tex->GetSRV() && !graph.DeclareRead(passName, tex->GetSRV())) return false;
+                    }
+                    continue;
+                }
+            }
             if (!graph.DeclareRead(passName, draw.MaterialSet) ||
                 !graph.DeclareRead(passName, draw.TextureSRV) ||
                 !graph.DeclareRead(passName, draw.NormalSRV)) {
@@ -901,8 +1345,46 @@ namespace Axle::Passes {
         }
         commands.SetIndexBuffer(m_QuadIndexBuffer, 0u, nri::IndexType::UINT16);
 
+        const RHIPipelineLayout* activeLayout = &m_PipelineLayout;
+        nri::Pipeline* activePipeline = pipeline;
+        auto bindBuiltinGlobals = [&]() -> bool {
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
+            activeSlot.DescriptorPool.Bind(commands.GetNative());
+            commands.SetRootDescriptor(1u, fs.ForwardPass->GetSceneConstantBuffer().GetCBV());
+            commands.SetRootDescriptor(2u, fs.ForwardPass->GetLightBuffer().GetCBV());
+            commands.SetRootDescriptor(3u, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV());
+            commands.SetRootDescriptor(4u, fogCBV);
+            commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV());
+            activeLayout = &m_PipelineLayout;
+            return recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
+                   recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
+                   recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
+        };
+
         for (const auto& draw : m_PreparedDraws) {
             if (draw.ParticleCount == 0) continue;
+            if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size() &&
+                activeSlot.GraphDraws[draw.GraphDrawIndex].ReactivePipeline) {
+                const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
+                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *gres.Layout);
+                activeSlot.GraphDescriptorPool.Bind(commands.GetNative());
+                for (size_t i = 0; i < gres.Sets.size(); ++i) {
+                    if (!recorder.BindDescriptor(static_cast<uint32_t>(i), gres.Sets[i], nri::BindPoint::GRAPHICS)) return false;
+                }
+                commands.SetPipeline(gres.ReactivePipeline);
+                commands.DrawIndexed(6u, draw.ParticleCount, 0u, 0, 0u);
+                activeLayout = gres.Layout;
+                activePipeline = gres.ReactivePipeline;
+                drawCallCount += 1u;
+                continue;
+            }
+            if (activeLayout != &m_PipelineLayout) {
+                if (!bindBuiltinGlobals()) return false;
+            }
+            if (activePipeline != pipeline) {
+                commands.SetPipeline(pipeline);
+                activePipeline = pipeline;
+            }
             commands.SetRootDescriptor(0u, activeSlot.DrawCBVBuffer.GetCBV(), draw.DrawCBOffsetBytes);
             if (!recorder.BindDescriptor(0u, draw.MaterialSet, nri::BindPoint::GRAPHICS)) return false;
             commands.DrawIndexed(6u, draw.ParticleCount, 0u, 0, 0u);
@@ -948,6 +1430,18 @@ namespace Axle::Passes {
         if (b.UseFog) {
             uses.push_back({b.FogIntegrated, Layout::ShaderResource});
             uses.push_back({b.FogResolved, Layout::ShaderResource});
+        }
+        if (b.FrameState) {
+            if (b.FrameState->Shadows.SampledCascadeAtlas) {
+                uses.push_back({b.FrameState->Shadows.CascadeAtlas, Layout::ShaderResource});
+            }
+            if (b.FrameState->Shadows.SampledLocalAtlas) {
+                uses.push_back({b.FrameState->Shadows.LocalShadowAtlas, Layout::ShaderResource});
+            }
+            if (b.FrameState->UseDDGI) {
+                uses.push_back({b.DDGIOutput, Layout::ShaderResource});
+                uses.push_back({b.DDGIDistanceOutput, Layout::ShaderResource});
+            }
         }
         graph.AddPass(GetName(), std::move(uses));
     }
@@ -1044,23 +1538,59 @@ namespace Axle::Passes {
 
         nri::Descriptor* fogCBV = (b.UseFog && fs.TransparentFogCBV)
             ? fs.TransparentFogCBV : m_Owner->m_DisabledFogCBV.GetCBV();
-        commands.SetRootDescriptor(1u, fs.ForwardPass->GetSceneConstantBuffer().GetCBV());
-        commands.SetRootDescriptor(2u, fs.ForwardPass->GetLightBuffer().GetCBV());
-        commands.SetRootDescriptor(3u, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV());
-        commands.SetRootDescriptor(4u, fogCBV);
-        commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_Owner->m_DisabledDDGICBV.GetCBV());
-
-        if (!m_Recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) ||
-            !m_Recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) ||
-            !m_Recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS)) {
+        auto bindBuiltinStageGlobals = [&]() -> bool {
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_Owner->m_PipelineLayout);
+            activeSlot.DescriptorPool.Bind(commands.GetNative());
+            commands.SetRootDescriptor(1u, fs.ForwardPass->GetSceneConstantBuffer().GetCBV());
+            commands.SetRootDescriptor(2u, fs.ForwardPass->GetLightBuffer().GetCBV());
+            commands.SetRootDescriptor(3u, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV());
+            commands.SetRootDescriptor(4u, fogCBV);
+            commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_Owner->m_DisabledDDGICBV.GetCBV());
+            return m_Recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
+                   m_Recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
+                   m_Recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
+        };
+        if (!bindBuiltinStageGlobals()) {
             m_Recorder.EndRendering();
             return RenderPassResult::Failed("VFXTranslucent: descriptor binding failed");
         }
         commands.SetIndexBuffer(m_Owner->m_QuadIndexBuffer, 0u, nri::IndexType::UINT16);
 
+        const RHIPipelineLayout* currentLayout = &m_Owner->m_PipelineLayout;
         nri::Pipeline* currentPipeline = nullptr;
         for (const auto& draw : m_Owner->m_PreparedDraws) {
             if (draw.PreTransparent != m_PreTransparent || draw.ParticleCount == 0) continue;
+
+            if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
+                const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
+                if (gres.Layout && gres.Pipeline && gres.PipelineLease.IsLive()) {
+                    commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *gres.Layout);
+                    activeSlot.GraphDescriptorPool.Bind(commands.GetNative());
+                    for (size_t i = 0; i < gres.Sets.size(); ++i) {
+                        if (!m_Recorder.BindDescriptor(static_cast<uint32_t>(i), gres.Sets[i], nri::BindPoint::GRAPHICS)) {
+                            m_Recorder.EndRendering();
+                            return RenderPassResult::Failed("VFXTranslucent: graph descriptor bind failed");
+                        }
+                    }
+                    commands.SetPipeline(gres.Pipeline);
+                    commands.DrawIndexed(6u, draw.ParticleCount, 0u, 0, 0u);
+                    currentLayout = gres.Layout;
+                    currentPipeline = gres.Pipeline;
+                    m_Owner->m_LastDrawCallCount += 1u;
+                    m_Owner->m_LastRenderedParticleCount += draw.ParticleCount;
+                    if (b.DrawCallCount) *b.DrawCallCount += 1u;
+                    continue;
+                }
+            }
+
+            if (currentLayout != &m_Owner->m_PipelineLayout) {
+                if (!bindBuiltinStageGlobals()) {
+                    m_Recorder.EndRendering();
+                    return RenderPassResult::Failed("VFXTranslucent: descriptor binding failed");
+                }
+                currentLayout = &m_Owner->m_PipelineLayout;
+                currentPipeline = nullptr;
+            }
 
             nri::Pipeline* pipeline = m_Owner->GetOrCreatePipeline(
                 draw.BlendMode, b.SceneTargetFormat, b.DepthFormat, b.SampleCount, false);

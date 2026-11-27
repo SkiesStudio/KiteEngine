@@ -99,6 +99,78 @@ static float3 g_AxleGraphWorldNormal = float3(0.0, 1.0, 0.0);
 static float4 g_AxleGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
 static float3 g_AxleGraphViewDir = float3(0.0, 0.0, 1.0);
 
+struct AxleParticleContext {
+    float4 Color;
+    float2 Age;
+    float4 Velocity;
+    float4 Random;
+    float4 CustomData;
+    float2 FlipbookUV0;
+    float2 FlipbookUV1;
+    float  SubFrameBlend;
+    float  ViewDepth;
+    float2 ScreenPos;
+    bool   IsParticle;
+};
+
+static AxleParticleContext g_AxleParticleContext;
+
+void AxleResetParticleContext(float2 uv) {
+    g_AxleParticleContext.Color = float4(1.0, 1.0, 1.0, 1.0);
+    g_AxleParticleContext.Age = float2(0.0, 0.0);
+    g_AxleParticleContext.Velocity = float4(0.0, 0.0, 0.0, 0.0);
+    g_AxleParticleContext.Random = float4(0.0, 0.0, 0.0, 0.0);
+    g_AxleParticleContext.CustomData = float4(0.0, 0.0, 0.0, 0.0);
+    g_AxleParticleContext.FlipbookUV0 = uv;
+    g_AxleParticleContext.FlipbookUV1 = uv;
+    g_AxleParticleContext.SubFrameBlend = 0.0;
+    g_AxleParticleContext.ViewDepth = 0.0;
+    g_AxleParticleContext.ScreenPos = float2(0.0, 0.0);
+    g_AxleParticleContext.IsParticle = false;
+}
+
+#ifdef AXLE_PARTICLE_VERTEX
+#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b11
+#include "VFXVertexPullCommon.hlsli"
+#endif
+
+float4 AxleSampleFlipbookLinear(Texture2D tex, SamplerState samp, float2 uv0, float2 uv1, float blend) {
+    float4 a = tex.Sample(samp, uv0);
+    if (blend <= 0.0) {
+        return a;
+    }
+    float4 b = tex.Sample(samp, uv1);
+    return lerp(a, b, saturate(blend));
+}
+
+float AxleEvaluateSoftParticleFade(float depthDistance) {
+#ifdef AXLE_PARTICLE_VERTEX
+    if ((u_VFXRenderFlags & 8192u) == 0u) {
+        return 1.0;
+    }
+    float2 screenUV = g_AxleParticleContext.ScreenPos * u_VFXCameraNearFarScreen.zw;
+    float sceneDepthRaw = u_OpaqueSceneDepth.SampleLevel(u_ScreenSampler, screenUV, 0).r;
+    float nearClip = u_VFXCameraNearFarScreen.x;
+    float farClip = u_VFXCameraNearFarScreen.y;
+    float sceneLinearZ = (nearClip * farClip) / max(0.0001, farClip - sceneDepthRaw * (farClip - nearClip));
+    float depthDiff = sceneLinearZ - g_AxleParticleContext.ViewDepth;
+    return saturate(depthDiff / max(0.001, depthDistance));
+#else
+    return 1.0;
+#endif
+}
+
+float AxleEvaluateCameraDistanceFade(float nearStart, float nearEnd, float farStart, float farEnd) {
+#ifdef AXLE_PARTICLE_VERTEX
+    float camDist = g_AxleParticleContext.ViewDepth;
+    float nearFade = (nearEnd > nearStart) ? smoothstep(nearStart, nearEnd, camDist) : 1.0;
+    float farFade = (farEnd > farStart) ? (1.0 - smoothstep(farStart, farEnd, camDist)) : 1.0;
+    return saturate(nearFade * farFade);
+#else
+    return 1.0;
+#endif
+}
+
 // @AXLE_GRAPH_DECLARATIONS@
 
 // @AXLE_GRAPH_FUNCTION@
@@ -115,6 +187,15 @@ struct PSInput {
     float3 Normal : NORMAL0;
     float4 Tangent : TANGENT0;
     float2 TexCoord : TEXCOORD0;
+#ifdef AXLE_PARTICLE_VERTEX
+    float4 ParticleColor      : COLOR0;
+    float2 ParticleAge        : TEXCOORD1;
+    float4 ParticleVelocity   : TEXCOORD2;
+    float4 ParticleRandom     : TEXCOORD3;
+    float4 ParticleCustomData : TEXCOORD4;
+    float4 ParticleFlipbookUV : TEXCOORD5;
+    float4 ParticleAux        : TEXCOORD6;
+#endif
 };
 
 float3 AxleEvaluateWorldNormal(PSInput input, MaterialSurface surface) {
@@ -178,6 +259,7 @@ PSInput VSMainSkinned(SkinnedVSInput input) {
 #endif
 
 void AxleSetGraphSurfaceContext(PSInput input) {
+    AxleResetParticleContext(input.TexCoord);
     float3 geomNormal = AxleSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 viewDir = AxleSafeNormal(camPos - input.WorldPos, geomNormal);
@@ -293,3 +375,308 @@ float4 PSNormalMain(PSInput input) : SV_Target0 {
     }
     return float4(AxleEvaluateWorldNormal(input, surface), 1.0);
 }
+
+#ifdef AXLE_PARTICLE_VERTEX
+static const float2 c_VFXQuadCornerPos[4] = {
+    float2(-0.5, -0.5),
+    float2( 0.5, -0.5),
+    float2( 0.5,  0.5),
+    float2(-0.5,  0.5)
+};
+
+static const float2 c_VFXQuadCornerUV[4] = {
+    float2(0.0, 0.0),
+    float2(1.0, 0.0),
+    float2(1.0, 1.0),
+    float2(0.0, 1.0)
+};
+
+PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
+    PSInput output;
+
+    uint corner = vertexID & 3u;
+    float2 quadPos = c_VFXQuadCornerPos[corner];
+    float2 quadUV  = c_VFXQuadCornerUV[corner];
+
+    uint pIdx = g_VFXDrawIndices[u_VFXBaseIndexOffset + instanceID];
+    VFXRenderParticle p = g_VFXParticles[u_VFXBaseParticleOffset + pIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float4 color = VFXUnpackColor(p);
+    float2 ageBlend = VFXUnpackHalf2(p.AgeAndSubBlend_Half2);
+    float4 quat = VFXUnpackQuatSnorm16(p.QuatSnorm16_XY, p.QuatSnorm16_ZW);
+
+    float2 uv0, uv1;
+    VFXComputeFlipbookUVs(p.FlipbookFrames16, hdr.AtlasAndSoftParams.xy, quadUV, uv0, uv1);
+
+    bool isLocal = (hdr.ModeFlags.y == 1u);
+    float3 centerWS = p.Position;
+    float3 velWS = p.Velocity;
+    float scaleFactor = p.ScaleX;
+    if (isLocal) {
+        centerWS = mul(hdr.LocalToWorld, float4(p.Position, 1.0)).xyz;
+        velWS = mul((float3x3)hdr.LocalToWorld, p.Velocity);
+        float sx = length(float3(hdr.LocalToWorld[0][0], hdr.LocalToWorld[1][0], hdr.LocalToWorld[2][0]));
+        float sy = length(float3(hdr.LocalToWorld[0][1], hdr.LocalToWorld[1][1], hdr.LocalToWorld[2][1]));
+        float sz = length(float3(hdr.LocalToWorld[0][2], hdr.LocalToWorld[1][2], hdr.LocalToWorld[2][2]));
+        scaleFactor *= max(sx, max(sy, sz));
+    }
+
+    float cosRot = 1.0 - 2.0 * (quat.y * quat.y + quat.z * quat.z);
+    float sinRot = 2.0 * (quat.w * quat.z + quat.x * quat.y);
+    float2 rotPos = float2(
+        quadPos.x * cosRot - quadPos.y * sinRot,
+        quadPos.x * sinRot + quadPos.y * cosRot) * scaleFactor;
+
+    float3 camRight = AxleSafeNormal(u_VFXCameraRight.xyz, float3(1.0, 0.0, 0.0));
+    float3 camUp    = AxleSafeNormal(u_VFXCameraUp.xyz, float3(0.0, 1.0, 0.0));
+    float3 camFwd   = AxleSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
+    float3 worldRight = camRight;
+    float3 worldUp    = camUp;
+
+    uint orient = hdr.ModeFlags.x;
+    if (orient == 1u) { // AxialY
+        worldUp = float3(0.0, 1.0, 0.0);
+        float3 toCam = u_VFXCameraPosAndTime.xyz - centerWS;
+        toCam.y = 0.0;
+        float dCam = length(toCam);
+        worldRight = (dCam > 0.0001) ? normalize(cross(worldUp, toCam / dCam)) : float3(1.0, 0.0, 0.0);
+    } else if (orient == 2u) { // VelocityAligned
+        float speed = length(velWS);
+        if (speed > 0.001) {
+            float3 dir = velWS / speed;
+            float3 toCamVec = u_VFXCameraPosAndTime.xyz - centerWS;
+            float toCamLen = length(toCamVec);
+            float3 toCam = (toCamLen > 0.0001) ? (toCamVec / toCamLen) : float3(0.0, 0.0, 1.0);
+            float3 rightCandidate = cross(dir, toCam);
+            worldRight = (dot(rightCandidate, rightCandidate) > 1e-6) ? normalize(rightCandidate) : camRight;
+            worldUp = dir;
+            rotPos.y *= max(1.0, speed * hdr.LightingAndStretch.w);
+        }
+    } else if (orient == 3u) { // CustomAxis
+        float3 axis = u_VFXCustomAxisAndSoft.xyz;
+        float axisLen = length(axis);
+        worldUp = (axisLen > 0.0001) ? (axis / axisLen) : float3(0.0, 1.0, 0.0);
+        float3 toCamVec = u_VFXCameraPosAndTime.xyz - centerWS;
+        float3 perpCam = toCamVec - worldUp * dot(toCamVec, worldUp);
+        float dPerp = length(perpCam);
+        worldRight = (dPerp > 0.0001) ? normalize(cross(worldUp, perpCam / dPerp)) : camRight;
+    }
+
+    float3 worldPos = centerWS + worldRight * rotPos.x + worldUp * rotPos.y;
+    output.Position = mul(u_ViewProjection, float4(worldPos, 1.0));
+    output.WorldPos = worldPos;
+
+    float3 forward = AxleSafeNormal(cross(worldRight, worldUp), -camFwd);
+    float2 d = (quadUV - float2(0.5, 0.5)) * 2.0;
+    float r2 = dot(d, d);
+    float3 sphereNormalLocal = float3(d.x, d.y, sqrt(max(0.0, 1.0 - r2)));
+    output.Normal = AxleSafeNormal(worldRight * sphereNormalLocal.x + worldUp * sphereNormalLocal.y + forward * sphereNormalLocal.z, forward);
+    output.Tangent = float4(worldRight, 1.0);
+    output.TexCoord = uv0;
+
+    float nominalLife = f16tof32((hdr.ModeFlags.w >> 16u) & 0xFFFFu);
+    if (nominalLife <= 0.0001) nominalLife = 1.0;
+
+    output.ParticleColor = color;
+    output.ParticleAge = float2(ageBlend.x, ageBlend.x * nominalLife);
+    output.ParticleVelocity = float4(velWS, length(velWS));
+    output.ParticleRandom = VFXHashRandom4(p.ParticleUID);
+
+    float4 customData = float4(0.0, 0.0, 0.0, 0.0);
+    if (u_VFXCustomDataStride > 0u) {
+        customData = g_VFXCustomData[u_VFXCustomDataInfo.x + pIdx];
+    }
+    output.ParticleCustomData = customData;
+    output.ParticleFlipbookUV = float4(uv0, uv1);
+    output.ParticleAux = float4(ageBlend.y, dot(worldPos - u_VFXCameraPosAndTime.xyz, camFwd), quadUV.x, quadUV.y);
+    return output;
+}
+
+void AxleSetParticleGraphContext(PSInput input) {
+    float3 geomNormal = AxleSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
+    float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
+    float3 viewDir = AxleSafeNormal(camPos - input.WorldPos, geomNormal);
+    g_AxleGraphWorldNormal = geomNormal;
+    g_AxleGraphWorldTangent = input.Tangent;
+    g_AxleGraphViewDir = viewDir;
+
+    g_AxleParticleContext.Color = input.ParticleColor;
+    g_AxleParticleContext.Age = input.ParticleAge;
+    g_AxleParticleContext.Velocity = input.ParticleVelocity;
+    g_AxleParticleContext.Random = input.ParticleRandom;
+    g_AxleParticleContext.CustomData = input.ParticleCustomData;
+    g_AxleParticleContext.FlipbookUV0 = input.ParticleFlipbookUV.xy;
+    g_AxleParticleContext.FlipbookUV1 = input.ParticleFlipbookUV.zw;
+    g_AxleParticleContext.SubFrameBlend = input.ParticleAux.x;
+    g_AxleParticleContext.ViewDepth = input.ParticleAux.y;
+    g_AxleParticleContext.ScreenPos = input.Position.xy;
+    g_AxleParticleContext.IsParticle = true;
+}
+
+float3 AxleEvaluateParticleVolumetricWrap(PSInput input, VFXEmitterHeader hdr, MaterialSurface surface) {
+    float3 N = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+    float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
+    float3 viewDir = AxleSafeNormal(camPos - input.WorldPos, N);
+    float3 sunDir = AxleSafeNormal(u_SunLight.DirectionAndIlluminance.xyz, float3(0.0, 1.0, 0.0));
+    float3 sunRadiance = u_SunLight.ColorAndAmbient.rgb * (u_SunLight.DirectionAndIlluminance.w * DIRECT_LUX_TO_RADIANCE);
+    float3 ambientLight = u_SunLight.AmbientColor.rgb * u_SunLight.ColorAndAmbient.w;
+
+    float wrap = max(0.0, hdr.LightingAndStretch.x);
+    float wrappedDiff = saturate((dot(N, sunDir) + wrap) / (1.0 + wrap));
+    float VdotL = max(0.0, dot(-viewDir, sunDir));
+    float forwardScatter = pow(VdotL, 4.0) * hdr.LightingAndStretch.y;
+
+    float3 totalLight = ambientLight + sunRadiance * (wrappedDiff + forwardScatter);
+
+    uint pointLightCount = min(u_LightCounts.x, 16u);
+    for (uint i = 0u; i < pointLightCount; ++i) {
+        if (u_PointLights[i].Params.z > 0.5) continue;
+        float3 lightVec = u_PointLights[i].PositionAndRadius.xyz - input.WorldPos;
+        float dist = length(lightVec);
+        float radius = u_PointLights[i].PositionAndRadius.w;
+        if (dist < radius) {
+            float3 L = lightVec / max(0.0001, dist);
+            float atten = saturate(1.0 - (dist / radius));
+            atten *= atten;
+            float pDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
+            totalLight += u_PointLights[i].ColorAndIntensity.rgb * (pDiff * atten * u_PointLights[i].ColorAndIntensity.w);
+        }
+    }
+
+    uint spotLightCount = min(u_LightCounts.y, 16u);
+    for (uint j = 0u; j < spotLightCount; ++j) {
+        float3 lightVec = u_SpotLights[j].PositionAndRange.xyz - input.WorldPos;
+        float dist = length(lightVec);
+        float range = u_SpotLights[j].PositionAndRange.w;
+        if (dist < range) {
+            float3 L = lightVec / max(0.0001, dist);
+            float spotCos = dot(-L, normalize(u_SpotLights[j].DirectionAndIntensity.xyz));
+            float spotFade = smoothstep(u_SpotLights[j].AngleParams.x, u_SpotLights[j].ColorAndInnerAngle.w, spotCos);
+            float atten = saturate(1.0 - (dist / range));
+            atten = atten * atten * spotFade;
+            float sDiff = saturate((dot(N, L) + wrap) / (1.0 + wrap));
+            totalLight += u_SpotLights[j].ColorAndInnerAngle.rgb * (sDiff * atten * u_SpotLights[j].DirectionAndIntensity.w);
+        }
+    }
+
+    return max(surface.BaseColor, 0.0) * totalLight + max(surface.Emission, 0.0);
+}
+
+float4 PSMainParticle(PSInput input) : SV_Target0 {
+    AxleSetParticleGraphContext(input);
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+
+    uint blendMode = (u_VFXRenderFlags >> 9u) & 7u; // 0=Add, 1=Alpha, 2=Mul, 3=Cutout, 4=PremulAlpha
+    uint shadingModel = (u_VFXRenderFlags >> 7u) & 3u;
+    bool lightingEnabled = ((u_VFXRenderFlags & 8u) != 0u);
+
+    float alpha = saturate(surface.Opacity);
+    float3 baseColor = max(surface.BaseColor, 0.0);
+    float3 emission = max(surface.Emission, 0.0);
+
+    if (blendMode == 3u) {
+        if (alpha < u_VFXMaterialPBR.w) {
+            discard;
+        }
+    } else if (blendMode == 4u) {
+        float3 probeRGB = baseColor + emission;
+        float lumMax = max(probeRGB.r, max(probeRGB.g, probeRGB.b));
+        if (alpha <= 0.001 && lumMax <= 0.001) {
+            discard;
+        }
+    } else if (alpha <= 0.001) {
+        discard;
+    }
+
+    float3 shadedRGB = baseColor + emission;
+    if (lightingEnabled && shadingModel == 1u) {
+        shadedRGB = AxleEvaluateParticleVolumetricWrap(input, hdr, surface);
+    } else if (lightingEnabled && shadingModel == 2u) {
+        float3 normal = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+        float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
+        float3 view = AxleSafeNormal(camPos - input.WorldPos, normal);
+        if (dot(normal, view) < 0.0) {
+            normal = -normal;
+        }
+        float3 tangent, bitangent;
+        AxleBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
+        AxleRotateAnisotropicBasis(tangent, bitangent, surface.AnisotropyRotation);
+
+        AxleSurfaceLightingInput lightInput;
+        lightInput.WorldPos = input.WorldPos;
+        lightInput.PositionCS = input.Position;
+        lightInput.Normal = normal;
+        lightInput.ViewDir = view;
+        lightInput.Tangent = tangent;
+        lightInput.Bitangent = bitangent;
+        lightInput.SpecularToggle = 1.0;
+        lightInput.EnvToggle = 1.0;
+        lightInput.ShadowDepth = AxleComputeViewDepthFromClip(input.WorldPos);
+        lightInput.FogViewDepth = input.ParticleAux.y;
+        lightInput.Alpha = alpha;
+        lightInput.SubsurfaceObjectKey = 0.0;
+        lightInput.IsOpaqueSurface = (blendMode == 3u);
+        lightInput.IsTransparent = (blendMode == 1u || blendMode == 4u || blendMode == 2u);
+        lightInput.IsAdditive = (blendMode == 0u);
+        lightInput.ApplyForwardFog = false;
+        lightInput.HasRefractionBackdrop = false;
+        lightInput.LegacyLuxThreshold = true;
+        shadedRGB = AxleEvaluateSurfaceLighting(surface, lightInput).Color.rgb;
+    }
+
+    if (u_FogParams.x > 0.0) {
+        float2 fogUV = input.Position.xy * u_FogScreenSize.zw;
+        float4 fogSample = EvaluateFroxelFogSample(
+            u_FroxelIntegrated,
+            u_FroxelMedia,
+            u_ScreenSampler,
+            fogUV,
+            input.ParticleAux.y,
+            u_FogInvView,
+            u_FogInvProjection,
+            u_FogParams,
+            u_FogGridParams,
+            u_FogDepthParams);
+        if (blendMode == 0u) {
+            shadedRGB = min(shadedRGB * fogSample.a, 65504.0);
+        } else if (blendMode == 2u) {
+            shadedRGB = lerp(float3(1.0, 1.0, 1.0), shadedRGB, fogSample.a);
+        } else if (blendMode == 4u) {
+            shadedRGB = min(shadedRGB * fogSample.a + fogSample.rgb * alpha, 65504.0);
+        } else {
+            shadedRGB = min(shadedRGB * fogSample.a + fogSample.rgb, 65504.0);
+        }
+    }
+
+    return float4(shadedRGB, alpha);
+}
+
+float4 PSParticleReactiveMain(PSInput input) : SV_Target0 {
+    AxleSetParticleGraphContext(input);
+    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+    uint blendMode = (u_VFXRenderFlags >> 9u) & 7u;
+    float alpha = saturate(surface.Opacity);
+    float3 rgb = max(surface.BaseColor, 0.0) + max(surface.Emission, 0.0);
+
+    if (blendMode == 3u) {
+        if (alpha < u_VFXMaterialPBR.w) {
+            discard;
+        }
+    } else if (blendMode == 4u) {
+        float lumMax = max(rgb.r, max(rgb.g, rgb.b));
+        if (alpha <= 0.001 && lumMax <= 0.001) {
+            discard;
+        }
+    } else if (alpha <= 0.001) {
+        discard;
+    }
+
+    float baseAlpha = (blendMode == 4u)
+        ? max(alpha, max(rgb.r, max(rgb.g, rgb.b)))
+        : alpha;
+    float reactiveScale = (blendMode == 0u) ? 0.95 : 0.85;
+    return float4(saturate(max(baseAlpha, 0.35) * reactiveScale), 0.0, 0.0, 1.0);
+}
+#endif

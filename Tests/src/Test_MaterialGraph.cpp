@@ -917,6 +917,76 @@ namespace {
         CHECK(hlsl.SurfaceFunction.find("surface.SurfaceType = 1u;") != std::string::npos);
         return true;
     }
+
+    bool ParticleContextNodes() {
+        const auto& builtins = MaterialNodeRegistry::Builtins();
+        for (const char* type : {
+                 "ParticleColor", "ParticleAge", "ParticleVelocity", "ParticleRandom",
+                 "ParticleCustomData", "FlipbookUV", "SoftParticleFade", "CameraDistanceFade"}) {
+            CHECK(builtins.Find(type) != nullptr);
+        }
+
+        auto doc = MaterialGraph::Create("ParticleContextNodesRoundtrip");
+        doc.Identity = 3141592653589793ULL;
+        doc.SurfaceType = "Transparent";
+        doc.CullMode = "None";
+        doc.DepthWrite = false;
+
+        auto addNode = [&](uint64_t id, std::string type, std::vector<MaterialGraphPin> inputs,
+                           std::vector<MaterialGraphPin> outputs) {
+            MaterialGraphNode n;
+            n.ID = id; n.Type = std::move(type);
+            n.Inputs = std::move(inputs); n.Outputs = std::move(outputs);
+            doc.Nodes.push_back(std::move(n));
+        };
+        auto pinF = [](std::string name, float v) -> MaterialGraphPin {
+            return {std::move(name), MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {v}}, {}};
+        };
+
+        addNode(2, "ParticleColor", {},
+            {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"a", MaterialValueType::Float, {}, {}}});
+        addNode(3, "ParticleAge", {},
+            {{"age", MaterialValueType::Float2, {}, {}}, {"normalized", MaterialValueType::Float, {}, {}}, {"seconds", MaterialValueType::Float, {}, {}}});
+        addNode(4, "ParticleVelocity", {},
+            {{"velocity", MaterialValueType::Float4, {}, {}}, {"xyz", MaterialValueType::Float3, {}, {}}, {"speed", MaterialValueType::Float, {}, {}}});
+        addNode(5, "ParticleRandom", {}, {{"random", MaterialValueType::Float4, {}, {}}});
+        addNode(6, "ParticleCustomData", {}, {{"data", MaterialValueType::Float4, {}, {}}});
+        addNode(7, "FlipbookUV", {},
+            {{"uv0", MaterialValueType::Float2, {}, {}}, {"uv1", MaterialValueType::Float2, {}, {}}, {"blend", MaterialValueType::Float, {}, {}}});
+        addNode(8, "SoftParticleFade", {pinF("depthDistance", 0.5f)}, {{"fade", MaterialValueType::Float, {}, {}}});
+        addNode(9, "CameraDistanceFade",
+            {pinF("nearStart", 0.2f), pinF("nearEnd", 1.0f), pinF("farStart", 50.0f), pinF("farEnd", 100.0f)},
+            {{"fade", MaterialValueType::Float, {}, {}}});
+
+        // Promote output to include Opacity and connect particle channels cleanly.
+        const auto* masterDef = builtins.Find("PBRMasterOutput");
+        doc.Nodes[0].Inputs.clear();
+        for (const auto& pin : masterDef->Signatures.back().Inputs) {
+            doc.Nodes[0].Inputs.push_back({pin.Name, *pin.Type, pin.Default, {}});
+        }
+        addNode(10, "Multiply",
+            {{ "a", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {1.0f}}, {} },
+             { "b", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {1.0f}}, {} }},
+            {{ "result", MaterialValueType::Float, {}, {} }});
+        doc.Connections = {
+            {{2, "rgb"}, {1, "BaseColor"}, {}},
+            {{8, "fade"}, {10, "a"}, {}},
+            {{9, "fade"}, {10, "b"}, {}},
+            {{10, "result"}, {1, "Opacity"}, {}},
+            {{3, "normalized"}, {1, "Metallic"}, {}},
+            {{4, "xyz"}, {1, "Emission"}, {}}
+        };
+
+        MaterialGraphIR ir;
+        MaterialGraphDiagnostic err;
+        CHECK(MaterialGraph::Validate(doc, ir, &err));
+        const std::string text = Serialized(doc);
+        MaterialGraphDocument parsed;
+        CHECK(MaterialGraph::Parse(text, parsed, &err));
+        CHECK(Serialized(parsed) == text);
+        CHECK(Key(parsed) == ir.SemanticKey);
+        return true;
+    }
 }
 
 int main(int argc,char** argv) {
@@ -936,7 +1006,8 @@ int main(int argc,char** argv) {
         {"expanded authoring nodes",ExpandedAuthoringNodes},
         {"session history and atomic persistence",SessionHistoryAndPersistence},
         {"coat anisotropy and signature promotion",CoatAnisotropyAndSignaturePromotion},
-        {"transparent cutout additive and optical diagnostics",TransparentCutoutAdditiveAndOpticalDiagnostics}};
+        {"transparent cutout additive and optical diagnostics",TransparentCutoutAdditiveAndOpticalDiagnostics},
+        {"particle context nodes",ParticleContextNodes}};
     unsigned failures=0;
     for(const auto& [name,run]:cases) {
         try {if(run()) std::cout<<"PASS "<<name<<"\n";else {++failures;std::cerr<<"FAIL "<<name<<"\n";}}

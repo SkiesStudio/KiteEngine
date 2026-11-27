@@ -4,6 +4,7 @@
 #include <Axle/MaterialGraph.hpp>
 #include <Axle/CustomShaderInterface.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <string>
@@ -46,23 +47,30 @@ namespace Axle {
         MaterialBindingPlan BindingPlan;
         RHI::RHIShaderBytecode VSBytecode;
         RHI::RHIShaderBytecode SkinnedVSBytecode;
+        RHI::RHIShaderBytecode ParticleBillboardVSBytecode;
         RHI::RHIShaderBytecode PSBytecode;
         RHI::RHIShaderBytecode NormalPSBytecode;
         RHI::RHIShaderBytecode ReflectionPSBytecode;
         RHI::RHIShaderBytecode SSSPSBytecode;
         RHI::RHIShaderBytecode ReflectionSSSPSBytecode;
+        RHI::RHIShaderBytecode ParticlePSBytecode;
+        RHI::RHIShaderBytecode ParticleReactivePSBytecode;
         bool HasNormalPass = false;
         bool HasReflectionTerms = false;
         bool HasSSSTerms = false;
         bool HasSkinnedPass = false;
+        bool HasParticleBillboardPass = false;
         RHI::RHIShaderReflection Reflection;
+        RHI::RHIShaderReflection ParticleBillboardReflection;
         // Own range storage referenced by the native layout's descriptor descriptions.
         RHI::RHIAutoPipelineLayout LayoutDescription;
         RHI::RHIAutoPipelineLayout SkinnedLayoutDescription;
+        RHI::RHIAutoPipelineLayout ParticleBillboardLayoutDescription;
 
         // Shared ownership of pipeline layout if backend device is active
         std::shared_ptr<RHI::RHIPipelineLayout> PipelineLayout;
         std::shared_ptr<RHI::RHIPipelineLayout> SkinnedPipelineLayout;
+        std::shared_ptr<RHI::RHIPipelineLayout> ParticleBillboardPipelineLayout;
 
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
@@ -96,6 +104,10 @@ namespace Axle {
         nri::Format colorFormat, nri::Format depthFormat, uint8_t samples,
         SurfaceType surface, CullMode cull, bool depthWrite, bool normalPass = false, bool reflectionTerms = false,
         bool reverseWinding = false, bool sssTerms = false, bool skinned = false);
+
+    nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
+        VFXBlendMode blendMode, nri::Format colorFormat, nri::Format depthFormat,
+        uint8_t sampleCount, bool reactivePass = false);
 
     enum class ProgramSelectionKind : uint8_t {
         BuiltIn = 0,

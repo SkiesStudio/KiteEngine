@@ -1398,7 +1398,8 @@ namespace Axle {
             if (resources.MaterialPath.empty()) resources.MaterialPath = stack.Config.MaterialPath;
 
             const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
-            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles);
+            const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
+            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles, &world.VFX.CustomData);
             if (packedCount == 0) return;
 
             RenderVFXEmitterBatch batch{};
@@ -1407,6 +1408,8 @@ namespace Axle {
             batch.ParticleOffset = particleOffset;
             batch.ParticleCount = packedCount;
             batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
+            batch.CustomDataOffset = customOffset;
+            batch.CustomDataCount = packedCount;
             batch.GeometryMode = VFXGeometryMode::Billboard;
             batch.Orientation = ToVFXOrientationMode(stack.Config.Orientation);
             batch.SimulationSpace = ToVFXSimulationSpaceMode(stack.Config.SimulationSpace);
@@ -1453,7 +1456,8 @@ namespace Axle {
 
             const auto& cfg = system->GetConfig();
             const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
-            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, cfg, world.VFX.Particles);
+            const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
+            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, cfg, world.VFX.Particles, &world.VFX.CustomData);
             if (packedCount == 0) return;
 
             RenderVFXEmitterBatch batch{};
@@ -1462,6 +1466,8 @@ namespace Axle {
             batch.ParticleOffset = particleOffset;
             batch.ParticleCount = packedCount;
             batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
+            batch.CustomDataOffset = customOffset;
+            batch.CustomDataCount = packedCount;
             batch.GeometryMode = VFXGeometryMode::Billboard;
             batch.Orientation = ToVFXOrientationMode(cfg.Orientation);
             batch.SimulationSpace = ToVFXSimulationSpaceMode(cfg.SimulationSpace);

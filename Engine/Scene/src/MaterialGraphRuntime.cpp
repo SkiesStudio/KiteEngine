@@ -1,4 +1,5 @@
 #include <Axle/MaterialGraphRuntime.hpp>
+#include <Axle/MaterialSurfaceShader.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -97,6 +98,47 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         Surface(candidate.Program.SurfaceType),Cull(candidate.Program.CullMode),candidate.Program.DepthWrite,
         false,false,false,false,true))
         return Fail(error,"MG_RELOAD_PIPELINE","Native skinned graph pipeline validation failed",{},"NativePipeline");
+    if(candidate.Program.ParticleBillboardVertex.IsValid() && candidate.Program.ParticleFragment.IsValid()) {
+        native->ParticleBillboardVSBytecode=candidate.Program.ParticleBillboardVertex;
+        native->ParticlePSBytecode=candidate.Program.ParticleFragment;
+        native->ParticleReactivePSBytecode=candidate.Program.ParticleReactiveFragment;
+        native->ParticleBillboardReflection=candidate.Program.ParticleBillboardReflection;
+        native->HasParticleBillboardPass=true;
+        uint32_t particleRootSpace=0;
+        for(const auto& r:candidate.Program.ParticleBillboardReflection.Resources) {
+            particleRootSpace=std::max(particleRootSpace,r.Space+1);
+        }
+        native->ParticleBillboardLayoutDescription=candidate.Program.ParticleBillboardReflection.BuildPipelineLayoutDesc(particleRootSpace);
+        if(!native->ParticleBillboardLayoutDescription.RootConstants.empty())
+            return Fail(error,"MG_RELOAD_LAYOUT","Particle graph cbuffers must use descriptors",{},"Layout");
+        if(native->ParticleBillboardLayoutDescription.DescriptorSets.size()>7u)
+            return Fail(error,"MG_RELOAD_LAYOUT","Particle graph descriptor set count exceeds Vulkan/D3D12 budget (7)",{},"Layout");
+        if(ComputeAutoPipelineLayoutRootDwords(native->ParticleBillboardLayoutDescription)>64u)
+            return Fail(error,"MG_RELOAD_LAYOUT","Particle graph root signature exceeds 64 DWORD budget",{},"Layout");
+        auto sameParticleLayout=[&](const RHI::RHIShaderReflection& a,const RHI::RHIShaderReflection& b) {
+            if(a.Resources.size()!=b.Resources.size()) return false;
+            for(size_t i=0;i<a.Resources.size();++i) {
+                const auto& ra=a.Resources[i]; const auto& rb=b.Resources[i];
+                if(ra.Type!=rb.Type || ra.Space!=rb.Space || ra.BindPoint!=rb.BindPoint || ra.BindCount!=rb.BindCount ||
+                   (RHI::RHIShaderCompiler::StageToNRI(ra.Stage)|ra.AdditionalStages)!=(RHI::RHIShaderCompiler::StageToNRI(rb.Stage)|rb.AdditionalStages))
+                    return false;
+            }
+            return true;
+        };
+        if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch &&
+           previousReady->Native && previousReady->Native->ParticleBillboardPipelineLayout &&
+           previousReady->Native->ParticleBillboardPipelineLayout->IsValid() &&
+           sameParticleLayout(previousReady->Program.ParticleBillboardReflection, candidate.Program.ParticleBillboardReflection)) {
+            native->ParticleBillboardPipelineLayout=previousReady->Native->ParticleBillboardPipelineLayout;
+        } else {
+            native->ParticleBillboardPipelineLayout=std::make_shared<RHI::RHIPipelineLayout>();
+            if(!native->ParticleBillboardPipelineLayout->Init(native->ParticleBillboardLayoutDescription))
+                return Fail(error,"MG_RELOAD_LAYOUT","Native particle graph layout creation failed",{},"Layout");
+        }
+        if(!CreateCustomMaterialParticlePipeline(*native, VFXBlendMode::AlphaBlend,
+                candidate.Target.Color, candidate.Target.Depth, candidate.Target.Samples, false))
+            return Fail(error,"MG_RELOAD_PIPELINE","Native particle graph pipeline validation failed",{},"NativePipeline");
+    }
     if(resolveCpuResources) {
         std::vector<std::string> symbols;
         for(const auto& texture:candidate.Program.BindingPlan.Textures)symbols.push_back(texture.ResourceName);
@@ -173,9 +215,15 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
         const auto code=m_Shaders.find(program.ShaderKey);
         if(code!=m_Shaders.end()) {
             ++m_Stats.ShaderCacheHits;
-            program.Vertex=code->second.Vertex;program.SkinnedVertex=code->second.SkinnedVertex;program.Fragment=code->second.Fragment;program.NormalFragment=code->second.NormalFragment;
+            program.Vertex=code->second.Vertex;program.SkinnedVertex=code->second.SkinnedVertex;
+            program.ParticleBillboardVertex=code->second.ParticleBillboardVertex;
+            program.Fragment=code->second.Fragment;program.NormalFragment=code->second.NormalFragment;
             program.ReflectionFragment=code->second.ReflectionFragment;program.SSSFragment=code->second.SSSFragment;
-            program.ReflectionSSSFragment=code->second.ReflectionSSSFragment;program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
+            program.ReflectionSSSFragment=code->second.ReflectionSSSFragment;
+            program.ParticleFragment=code->second.ParticleFragment;
+            program.ParticleReactiveFragment=code->second.ParticleReactiveFragment;
+            program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
+            program.ParticleBillboardReflection=code->second.ParticleBillboardReflection;
         } else {
             ++m_Stats.ShaderCompiles;
             if(!MaterialGraphProgram::CompilePrepared(document,program,&m_Diagnostic))return false;
@@ -191,7 +239,11 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
         if(code==m_Shaders.end() && m_ShaderCapacity) {
             while(m_Shaders.size()>=m_ShaderCapacity){m_Shaders.erase(m_ShaderOrder.front());m_ShaderOrder.pop_front();}
             m_ShaderOrder.push_back(program.ShaderKey);
-            m_Shaders.emplace(program.ShaderKey,ShaderCode{program.Vertex,program.SkinnedVertex,program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,program.ReflectionSSSFragment,program.Reflection,program.SkinnedReflection});
+            m_Shaders.emplace(program.ShaderKey,ShaderCode{
+                program.Vertex,program.SkinnedVertex,program.ParticleBillboardVertex,
+                program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,program.ReflectionSSSFragment,
+                program.ParticleFragment,program.ParticleReactiveFragment,
+                program.Reflection,program.SkinnedReflection,program.ParticleBillboardReflection});
         }
         if(m_Ready && m_Ready->PipelineKey==candidate->PipelineKey && m_Ready->DeviceEpoch==candidate->DeviceEpoch &&
            m_Ready->Resources.Key==candidate->Resources.Key &&

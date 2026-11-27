@@ -1356,6 +1356,7 @@ namespace Axle {
                 hasVFXPre, true, vfxPreCopyDepth, copyVFXDepth, useFog,
                 activeSampleCount, width, height, viewportPixelRect, sceneTargetFormat, m_CurrentDepthFormat,
                 baseSceneColorRes, sceneDepth, vfxPreDepthRes, fogIntegrated, fogResolved,
+                ddgiOutput, ddgiDistanceOutput,
                 baseSceneTargetRTV, sceneDepthDSV, sceneDepthTexture, vfxPreDepthTex,
                 &fs, &m_LastDrawCallCount
             });
@@ -1363,6 +1364,7 @@ namespace Axle {
                 hasVFXPost, false, vfxPostCopyDepth, copyVFXDepth, useFog,
                 activeSampleCount, width, height, viewportPixelRect, sceneTargetFormat, m_CurrentDepthFormat,
                 baseSceneColorRes, sceneDepth, vfxPostDepthRes, fogIntegrated, fogResolved,
+                ddgiOutput, ddgiDistanceOutput,
                 baseSceneTargetRTV, sceneDepthDSV, sceneDepthTexture, vfxPostDepthTex,
                 &fs, &m_LastDrawCallCount
             });

@@ -1,6 +1,7 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
 #include <Axle/MaterialGraphRuntime.hpp>
+#include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
@@ -230,6 +231,64 @@ bool Native(RHIType backend) {
     auto old=runtime.Ready();auto* firstPipeline=MaterialGraphRuntime::GetPipeline(*old);CHECK(firstPipeline);
     CHECK(old->Native->GenerationID==old->ID);
     CHECK(old->Program.NormalFragment.IsValid()&&old->Native->HasNormalPass&&old->Native->NormalPSBytecode.IsValid());
+    CHECK(old->Native->HasParticleBillboardPass&&
+          old->Native->ParticleBillboardPipelineLayout &&
+          old->Native->ParticleBillboardPipelineLayout->IsValid());
+    CHECK(old->Native->ParticleBillboardLayoutDescription.RootConstants.empty());
+    CHECK(old->Native->ParticleBillboardLayoutDescription.DescriptorSets.size() <= 7u);
+    CHECK(ComputeAutoPipelineLayoutRootDwords(old->Native->ParticleBillboardLayoutDescription) <= 64u);
+    for (auto bm : {VFXBlendMode::Additive, VFXBlendMode::AlphaBlend, VFXBlendMode::Multiply,
+                    VFXBlendMode::Cutout, VFXBlendMode::PremultipliedAlpha}) {
+        CHECK(CreateCustomMaterialParticlePipeline(*old->Native, bm,
+            nri::Format::RGBA8_UNORM, nri::Format::D32_SFLOAT, 1, false) != nullptr);
+    }
+    CHECK(CreateCustomMaterialParticlePipeline(*old->Native, VFXBlendMode::AlphaBlend,
+        nri::Format::R8_UNORM, nri::Format::D32_SFLOAT, 1, true) != nullptr);
+    {
+        // Non-particle static mesh draw with ParticleColor + SoftParticleFade + CameraDistanceFade compiles to safe neutral 1.0 constants.
+        auto neutralDoc = MaterialGraph::Create("NeutralParticleContextOnMesh");
+        neutralDoc.Identity = 9988776611223344ULL;
+        neutralDoc.CullMode = "None";
+        for (auto& input : neutralDoc.Nodes[0].Inputs) {
+            if (input.Name == "BaseColor") input.Default->Components = {0.0f, 0.0f, 0.0f};
+        }
+        MaterialGraphNode pc; pc.ID = 2; pc.Type = "ParticleColor";
+        pc.Outputs = {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"a", MaterialValueType::Float, {}, {}}};
+        MaterialGraphNode soft; soft.ID = 3; soft.Type = "SoftParticleFade";
+        soft.Inputs = {{"depthDistance", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {0.5f}}, {}}};
+        soft.Outputs = {{"fade", MaterialValueType::Float, {}, {}}};
+        MaterialGraphNode camFade; camFade.ID = 4; camFade.Type = "CameraDistanceFade";
+        camFade.Inputs = {
+            {"nearStart", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {5.0f}}, {}},
+            {"nearEnd", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {10.0f}}, {}},
+            {"farStart", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {20.0f}}, {}},
+            {"farEnd", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {30.0f}}, {}}
+        };
+        camFade.Outputs = {{"fade", MaterialValueType::Float, {}, {}}};
+        MaterialGraphNode mul; mul.ID = 5; mul.Type = "Multiply";
+        mul.Inputs = {{"a", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0,0,0}}, {}},
+                      {"b", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {1}}, {}}};
+        mul.Outputs = {{"result", MaterialValueType::Float3, {}, {}}};
+        MaterialGraphNode mul2; mul2.ID = 6; mul2.Type = "Multiply";
+        mul2.Inputs = {{"a", MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, {0,0,0}}, {}},
+                       {"b", MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {1}}, {}}};
+        mul2.Outputs = {{"result", MaterialValueType::Float3, {}, {}}};
+        neutralDoc.Nodes.push_back(pc);
+        neutralDoc.Nodes.push_back(soft);
+        neutralDoc.Nodes.push_back(camFade);
+        neutralDoc.Nodes.push_back(mul);
+        neutralDoc.Nodes.push_back(mul2);
+        neutralDoc.Connections = {
+            {{2, "rgb"}, {5, "a"}, {}},
+            {{3, "fade"}, {5, "b"}, {}},
+            {{5, "result"}, {6, "a"}, {}},
+            {{4, "fade"}, {6, "b"}, {}},
+            {{6, "result"}, {1, "Emission"}, {}}
+        };
+        MaterialGraphRuntime neutralRT(neutralDoc.Identity, target);
+        CHECK(Reload(neutralRT, neutralDoc));
+        CHECK(Pixel(Draw(neutralRT.Ready()), {255, 255, 255}));
+    }
     CHECK(Pixel(Draw(old),{51,102,153}));
     auto updated=doc;Parameter(updated,"Glow").Default.Components={0.6f,0.1f,0.3f};CHECK(Reload(runtime,updated));
     CHECK(runtime.Ready()->ID!=old->ID&&runtime.Stats().ShaderCompiles==1&&runtime.Stats().LayoutBuilds==1);

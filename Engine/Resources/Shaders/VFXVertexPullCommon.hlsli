@@ -49,7 +49,12 @@ cbuffer VFXDrawConstantsBuffer : register(AXLE_VFX_DRAW_CONSTANTS_REGISTER, spac
     float4 u_VFXMaterialPBR;          // Roughness, Metallic, AO, AlphaCutoff
     float4 u_VFXCustomAxisAndSoft;    // CustomAxis.xyz, SoftnessDist
     float4 u_VFXCameraNearFarScreen;  // Near, Far, InvScreenW, InvScreenH
-    uint4  u_VFXReserved[8];
+    float4 u_VFXCameraRight;          // Camera right vector
+    float4 u_VFXCameraUp;             // Camera up vector
+    float4 u_VFXCameraForward;        // Camera forward vector
+    float4 u_VFXCameraPosAndTime;     // Camera world pos xyz, time w
+    uint4  u_VFXCustomDataInfo;       // x = BaseCustomDataOffset
+    uint4  u_VFXReserved[3];
 };
 
 StructuredBuffer<VFXRenderParticle> g_VFXParticles      : register(t0, space7);
@@ -100,6 +105,24 @@ void VFXComputeFlipbookUVs(uint frames16, float2 colsRows, float2 quadUV, out fl
     float2 o1 = float2(float(f1 % uCols), float(f1 / uCols)) * cellSize;
     uv0 = o0 + quadUV * cellSize;
     uv1 = o1 + quadUV * cellSize;
+}
+
+uint VFXHashPCG(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float4 VFXHashRandom4(uint uid) {
+    uint h0 = VFXHashPCG(uid ^ 0x9E3779B9u);
+    uint h1 = VFXHashPCG(uid ^ 0x85EBCA6Bu);
+    uint h2 = VFXHashPCG(uid ^ 0xC2B2AE35u);
+    uint h3 = VFXHashPCG(uid ^ 0x27D4EB2Fu);
+    return float4(
+        float(h0 & 0x00FFFFFFu) / 16777215.0,
+        float(h1 & 0x00FFFFFFu) / 16777215.0,
+        float(h2 & 0x00FFFFFFu) / 16777215.0,
+        float(h3 & 0x00FFFFFFu) / 16777215.0);
 }
 
 #endif // AXLE_VFX_VERTEX_PULL_COMMON_HLSLI

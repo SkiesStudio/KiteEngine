@@ -787,6 +787,43 @@ namespace {
         return true;
     }
 
+    bool TestParticleCatalogAndAuthoring() {
+        ImGuiTestContext ctx;
+        auto& io = ImGui::GetIO();
+        MaterialGraphStudioPanel panel;
+        bool open = true;
+        const auto runFrame = [&] {
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(1400.0f, 840.0f), ImGuiCond_Once);
+            panel.OnImGuiRender(&open);
+            ImGui::Render();
+        };
+        runFrame();
+
+        for (const char* type : {
+                 "ParticleColor", "ParticleAge", "ParticleVelocity", "ParticleRandom",
+                 "ParticleCustomData", "FlipbookUV", "SoftParticleFade", "CameraDistanceFade"}) {
+            const bool inCatalog = std::any_of(panel.Catalog().begin(), panel.Catalog().end(),
+                [&](const auto& entry) { return entry.TypeID == type; });
+            CHECK(inCatalog);
+        }
+
+        const uint64_t colorID = panel.Session().AddNode("ParticleColor", {220.0f, 140.0f});
+        const uint64_t ageID = panel.Session().AddNode("ParticleAge", {220.0f, 260.0f});
+        CHECK(colorID != 0 && ageID != 0);
+        CHECK(panel.Session().ConnectPins({colorID, "rgb"}, {1, "BaseColor"}));
+        CHECK(panel.Session().ConnectPins({ageID, "normalized"}, {1, "Metallic"}));
+        runFrame();
+        CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
+        CHECK(panel.Apply(RHI::RHIShaderFormat::DXIL));
+        CHECK(panel.LastCompiledProgram().has_value());
+        CHECK(panel.LastCompiledProgram()->ParticleBillboardVertex.IsValid());
+        panel.Shutdown();
+        return true;
+    }
+
 }
 
 int main() {
@@ -847,10 +884,16 @@ int main() {
         ++failures;
         std::cerr << "FAIL Workspace view routing, background tick & multi-tab isolation\n";
     }
+    if (TestParticleCatalogAndAuthoring())
+        std::cout << "PASS Particle* node catalog & authoring compile round-trip\n";
+    else {
+        ++failures;
+        std::cerr << "FAIL Particle* node catalog & authoring compile round-trip\n";
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(workspace, ec);
     RHI::RHIShaderCompiler::Get().Shutdown();
-    std::cout << (9 - failures) << "/9 passed\n";
+    std::cout << (10 - failures) << "/10 passed\n";
     return failures == 0 ? 0 : 1;
 }

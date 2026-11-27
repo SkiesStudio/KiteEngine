@@ -97,6 +97,75 @@ namespace Axle {
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
+    nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
+        VFXBlendMode blendMode, nri::Format colorFormat, nri::Format depthFormat,
+        uint8_t sampleCount, bool reactivePass) {
+        using namespace RHI;
+        if (!generation.HasParticleBillboardPass || !generation.ParticleBillboardPipelineLayout ||
+            !generation.ParticleBillboardPipelineLayout->IsValid() || !generation.ParticleBillboardVSBytecode.IsValid()) {
+            return nullptr;
+        }
+        const auto& psBytecode = reactivePass ? generation.ParticleReactivePSBytecode : generation.ParticlePSBytecode;
+        if (!psBytecode.IsValid()) {
+            return nullptr;
+        }
+
+        RHIGraphicsPipelineDesc gfxDesc;
+        gfxDesc.Layout = generation.ParticleBillboardPipelineLayout.get();
+        gfxDesc.Shaders = { generation.ParticleBillboardVSBytecode, psBytecode };
+
+        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
+        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
+        gfxDesc.Rasterizer.FrontCounterClockwise = false;
+
+        gfxDesc.DepthStencil.DepthTestEnable = true;
+        gfxDesc.DepthStencil.DepthWriteEnable = (!reactivePass && blendMode == VFXBlendMode::Cutout);
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS_EQUAL;
+        gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
+
+        RHIBlendAttachmentDesc blendDesc;
+        if (reactivePass) {
+            blendDesc.BlendEnabled = true;
+            blendDesc.SrcColor = nri::BlendFactor::ONE;
+            blendDesc.DstColor = nri::BlendFactor::ONE;
+            blendDesc.ColorOp = nri::BlendOp::MAX;
+            blendDesc.SrcAlpha = nri::BlendFactor::ONE;
+            blendDesc.DstAlpha = nri::BlendFactor::ONE;
+            blendDesc.AlphaOp = nri::BlendOp::MAX;
+        } else {
+            switch (blendMode) {
+                case VFXBlendMode::Additive:
+                    blendDesc = RHIBlendAttachmentDesc::Additive();
+                    break;
+                case VFXBlendMode::PremultipliedAlpha:
+                    blendDesc = RHIBlendAttachmentDesc::PremultipliedAlpha();
+                    break;
+                case VFXBlendMode::Multiply:
+                    blendDesc.BlendEnabled = true;
+                    blendDesc.SrcColor = nri::BlendFactor::DST_COLOR;
+                    blendDesc.DstColor = nri::BlendFactor::ZERO;
+                    blendDesc.ColorOp = nri::BlendOp::ADD;
+                    blendDesc.SrcAlpha = nri::BlendFactor::DST_ALPHA;
+                    blendDesc.DstAlpha = nri::BlendFactor::ZERO;
+                    blendDesc.AlphaOp = nri::BlendOp::ADD;
+                    break;
+                case VFXBlendMode::Cutout:
+                    blendDesc = RHIBlendAttachmentDesc::Opaque();
+                    break;
+                case VFXBlendMode::AlphaBlend:
+                default:
+                    blendDesc = RHIBlendAttachmentDesc::AlphaBlend();
+                    break;
+            }
+        }
+        gfxDesc.ColorAttachments = { blendDesc };
+        gfxDesc.ColorAttachmentFormats = { colorFormat };
+        gfxDesc.SampleCount = sampleCount;
+        // Zero vertex streams: vertex shader pulls all attributes from space7 StructuredBuffers!
+        gfxDesc.VertexInput = RHIVertexInputDesc{};
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
+
     CustomProgramCache::CustomProgramCache() {
         m_CandidateBuilder = [this](const CustomProgramKey& key, const std::string& fingerprint) {
             return DefaultBuildCandidate(key, fingerprint);

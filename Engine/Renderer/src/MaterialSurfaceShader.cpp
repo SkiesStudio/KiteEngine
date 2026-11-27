@@ -9,6 +9,7 @@ namespace Axle {
         return (buffer.Name == "MultiLightBuffer" && buffer.Space == 3 && buffer.BindPoint == 0) ||
                (buffer.Name == "EngineRefraction" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "SkinnedDrawConstants" && buffer.Space == 0 && buffer.BindPoint == 10) ||
+               (buffer.Name == "VFXDrawConstantsBuffer" && buffer.Space == 0 && buffer.BindPoint == 11) ||
                (buffer.Name == "CascadeReceiver" && buffer.Space == 0 && buffer.BindPoint == 4) ||
                (buffer.Name == "LocalShadowReceiver" && buffer.Space == 0 && buffer.BindPoint == 5) ||
                (buffer.Name == "ReflectionProbeBuffer" && buffer.Space == 0 && buffer.BindPoint == 6) ||
@@ -22,6 +23,7 @@ namespace Axle {
             return (resource.Name == "MultiLightBuffer" && resource.Space == 3 && resource.BindPoint == 0) ||
                    (resource.Name == "EngineRefraction" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "SkinnedDrawConstants" && resource.Space == 0 && resource.BindPoint == 10) ||
+                   (resource.Name == "VFXDrawConstantsBuffer" && resource.Space == 0 && resource.BindPoint == 11) ||
                    (resource.Name == "CascadeReceiver" && resource.Space == 0 && resource.BindPoint == 4) ||
                    (resource.Name == "LocalShadowReceiver" && resource.Space == 0 && resource.BindPoint == 5) ||
                    (resource.Name == "ReflectionProbeBuffer" && resource.Space == 0 && resource.BindPoint == 6) ||
@@ -29,6 +31,13 @@ namespace Axle {
                    (resource.Name == "DDGIConstants" && resource.Space == 0 && resource.BindPoint == 8);
         if (resource.Type == RHIResourceType::StructuredBuffer && resource.Space == 6) {
             return resource.BindPoint == 0 && resource.Name == "g_SkinBonePalette";
+        }
+        if (resource.Type == RHIResourceType::StructuredBuffer && resource.Space == 7) {
+            return (resource.BindPoint == 0 && resource.Name == "g_VFXParticles") ||
+                   (resource.BindPoint == 1 && resource.Name == "g_VFXDrawIndices") ||
+                   (resource.BindPoint == 2 && resource.Name == "g_VFXRibbonNodes") ||
+                   (resource.BindPoint == 3 && resource.Name == "g_VFXEmitterHeaders") ||
+                   (resource.BindPoint == 4 && resource.Name == "g_VFXCustomData");
         }
         if (resource.Type == RHIResourceType::Texture && resource.Space == 5) {
             return (resource.BindPoint == 0 && resource.Name == "u_FroxelIntegrated") ||
@@ -69,6 +78,7 @@ namespace Axle {
             const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2304u
                 : buffer.Name == "EngineRefraction" ? 16u
                 : buffer.Name == "SkinnedDrawConstants" ? 16u
+                : buffer.Name == "VFXDrawConstantsBuffer" ? 256u
                 : buffer.Name == "CascadeReceiver" ? 304u
                 : buffer.Name == "ReflectionProbeBuffer" ? 512u
                 : buffer.Name == "VolumetricFogConstants" ? 352u
@@ -94,5 +104,27 @@ namespace Axle {
         replace("// @AXLE_GRAPH_FUNCTION@", surfaceFunction);
         replace("// @AXLE_GRAPH_DECLARATIONS@", declarations);
         return result + body;
+    }
+
+    uint32_t ComputeAutoPipelineLayoutRootDwords(const RHI::RHIAutoPipelineLayout& layout) {
+        uint32_t dwords = 0u;
+        for (const auto& rc : layout.RootConstants) {
+            dwords += (rc.size + 3u) / 4u;
+        }
+        dwords += static_cast<uint32_t>(layout.RootDescriptors.size()) * 2u;
+        for (const auto& set : layout.DescriptorSets) {
+            bool hasSampler = false;
+            bool hasNonSampler = false;
+            for (const auto& range : set.Ranges) {
+                if (range.descriptorType == nri::DescriptorType::SAMPLER) {
+                    hasSampler = true;
+                } else {
+                    hasNonSampler = true;
+                }
+            }
+            // D3D12 cannot mix SAMPLER and CBV_SRV_UAV ranges inside a single descriptor table.
+            dwords += (hasSampler ? 1u : 0u) + (hasNonSampler ? 1u : 0u);
+        }
+        return dwords;
     }
 }

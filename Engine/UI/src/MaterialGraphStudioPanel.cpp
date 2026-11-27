@@ -108,6 +108,11 @@ namespace {
         if (node.Type == "BlendNormal" || node.Type == "UnpackNormal" || node.Type == "Fresnel") {
             return IM_COL32(72, 66, 114, 255);
         }
+        if (node.Type == "ParticleColor" || node.Type == "ParticleAge" || node.Type == "ParticleVelocity" ||
+            node.Type == "ParticleRandom" || node.Type == "ParticleCustomData" || node.Type == "FlipbookUV" ||
+            node.Type == "SoftParticleFade" || node.Type == "CameraDistanceFade") {
+            return IM_COL32(110, 68, 38, 255);
+        }
         return IM_COL32(46, 78, 116, 255);
     }
 
@@ -522,7 +527,15 @@ namespace {
             {"SampleTexture2D", "Texture", "image map albedo normal"},
             {"UnpackNormal", "Normal", "tangent"},
             {"BlendNormal", "Normal", "rnm detail strength"},
-            {"Fresnel", "Surface", "rim view grazing"}
+            {"Fresnel", "Surface", "rim view grazing"},
+            {"ParticleColor", "Particle", "vfx particle color rgba alpha"},
+            {"ParticleAge", "Particle", "vfx particle age lifetime normalized seconds"},
+            {"ParticleVelocity", "Particle", "vfx particle velocity speed direction"},
+            {"ParticleRandom", "Particle", "vfx particle random hash seed"},
+            {"ParticleCustomData", "Particle", "vfx particle custom data payload"},
+            {"FlipbookUV", "Particle", "vfx particle flipbook subuv atlas blend"},
+            {"SoftParticleFade", "Particle", "vfx particle soft depth fade intersection"},
+            {"CameraDistanceFade", "Particle", "vfx particle camera distance near far fade"}
         };
         for (const auto& seed : builtins) {
             if (m_Session.Registry().Find(seed.type)) {

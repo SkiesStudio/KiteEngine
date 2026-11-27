@@ -135,6 +135,7 @@ namespace Axle {
         const MaterialGraphSession& Session() const noexcept { return m_Session; }
         NodeCanvasWidget& Canvas() noexcept { return m_Canvas; }
         const NodeCanvasWidget& Canvas() const noexcept { return m_Canvas; }
+        const std::vector<NodeCanvasCreateEntry>& Catalog() const noexcept { return m_Catalog; }
 
         std::vector<MaterialGraphInstance>& PreviewInstances() noexcept { return m_PreviewInstances; }
         const std::vector<MaterialGraphInstance>& PreviewInstances() const noexcept { return m_PreviewInstances; }

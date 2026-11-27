@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -6,6 +7,7 @@ namespace Axle::RHI {
     struct RHIShaderResourceBinding;
     struct RHIShaderConstantBuffer;
     struct RHIShaderReflection;
+    struct RHIAutoPipelineLayout;
 }
 
 namespace Axle {
@@ -18,4 +20,5 @@ namespace Axle {
     bool IsMaterialSurfaceEngineBuffer(const RHI::RHIShaderConstantBuffer& buffer);
     bool ValidateMaterialSurfaceEngineBuffers(const RHI::RHIShaderReflection& reflection, std::string& diagnostic);
     void StripMaterialSurfaceEngineBindings(RHI::RHIShaderReflection& editableReflection);
+    uint32_t ComputeAutoPipelineLayoutRootDwords(const RHI::RHIAutoPipelineLayout& layout);
 }

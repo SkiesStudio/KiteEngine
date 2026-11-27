@@ -2,6 +2,8 @@
 #include <Axle/AssetDSL.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/MaterialCache.hpp>
+#include <Axle/MaterialGraph.hpp>
+#include <Axle/MaterialGraphSession.hpp>
 #include <Axle/Path.hpp>
 
 namespace Axle {
@@ -97,15 +99,54 @@ namespace Axle {
         std::shared_ptr<Material> mat = nullptr;
         bool isGraphMaterial = false;
         const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(resources.MaterialPath));
-        if (FileSystem::Exists(resolved)) {
+        const bool existsOnVfs = FileSystem::Exists(resolved);
+        if (existsOnVfs) {
             isGraphMaterial = DetectGraphMaterialText(FileSystem::ReadTextFile(resolved));
         }
+
+        if (isGraphMaterial) {
+            settings.UseMaterialGraph = true;
+            MaterialGraphDocument graphDoc;
+            MaterialGraphDiagnostic graphDiag;
+            if (!MaterialGraph::Load(resolved, graphDoc, &graphDiag)) {
+                settings.Diagnostics.push_back({
+                    true,
+                    "VFX_MATERIAL_GRAPH_INVALID",
+                    "materialRef",
+                    (graphDiag.Code.empty() ? std::string("MG_PARSE") : graphDiag.Code) + ": " + graphDiag.Message
+                });
+                return settings;
+            }
+            if (graphDoc.SurfaceType == "Cutout" || graphDoc.SurfaceType == "AlphaCutout") {
+                settings.BlendMode = VFXBlendMode::Cutout;
+                settings.AlphaCutoff = 0.5f;
+                settings.DepthWrite = true;
+            } else if (graphDoc.SurfaceType == "Additive") {
+                settings.BlendMode = VFXBlendMode::Additive;
+                settings.DepthWrite = false;
+            } else if (graphDoc.SurfaceType == "Opaque") {
+                settings.BlendMode = VFXBlendMode::Cutout;
+                settings.AlphaCutoff = 0.0f;
+                settings.DepthWrite = true;
+            } else {
+                if (config.BlendMode == ParticleBlendMode::PremultipliedAlpha) {
+                    settings.BlendMode = VFXBlendMode::PremultipliedAlpha;
+                } else if (config.BlendMode == ParticleBlendMode::Multiply) {
+                    settings.BlendMode = VFXBlendMode::Multiply;
+                } else {
+                    settings.BlendMode = VFXBlendMode::AlphaBlend;
+                }
+                settings.DepthWrite = false;
+            }
+            return settings;
+        }
+
         if (materialLoader) {
             mat = materialLoader(resources.MaterialPath);
         } else {
             if (auto loaded = MaterialCache::FindLoadedMaterial(resources.MaterialPath)) {
                 mat = std::make_shared<Material>(*loaded);
-            } else if (FileSystem::Exists(resolved)) {
+            } else if (existsOnVfs) {
                 mat = std::make_shared<Material>(resolved.stem().string());
                 if (!mat->Load(resolved, false)) {
                     mat.reset();

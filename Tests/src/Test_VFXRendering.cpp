@@ -17,6 +17,7 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/ImGuiLayer.hpp>
 #include <Axle/VFXEditorPanel.hpp>
+#include <Axle/MaterialGraph.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <cstring>
@@ -711,6 +712,333 @@ namespace Axle {
         }
         if (!check(renderer.GetDrawCallCount() > 0, "New VFX survives continuous particle buffer growth"))
             return false;
+
+        // =========================================================================
+        // M20-B2.2: Unified VFX x M16 MaterialGraph Particle* Stage Nodes
+        // =========================================================================
+        {
+            auto mgScene = std::make_shared<Scene>();
+            auto sunEnt = mgScene->CreateEntity("MG Sun");
+            auto& dirLight = sunEnt.AddComponent<DirectionalLightComponent>();
+            dirLight.CastShadows = false;
+            dirLight.Intensity = 1.0f;
+            dirLight.AmbientIntensity = 0.25f;
+
+            auto mgEnt = mgScene->CreateEntity("MG Particle Entity");
+            auto& mgComp = mgEnt.AddComponent<VFXComponent>();
+
+            auto writeWhiteTex = writeTexture("mg_white.tga", {255, 255, 255, 255});
+            auto addPinF = [](std::string n, float v) -> MaterialGraphPin {
+                return {std::move(n), MaterialValueType::Float, MaterialValue{MaterialValueType::Float, {v}}, {}};
+            };
+            auto addPinV2 = [](std::string n, std::vector<float> v) -> MaterialGraphPin {
+                return {std::move(n), MaterialValueType::Float2, MaterialValue{MaterialValueType::Float2, std::move(v)}, {}};
+            };
+            auto addPinV3 = [](std::string n, std::vector<float> v) -> MaterialGraphPin {
+                return {std::move(n), MaterialValueType::Float3, MaterialValue{MaterialValueType::Float3, std::move(v)}, {}};
+            };
+            auto promoteOutput = [](MaterialGraphDocument& doc) {
+                const auto* masterDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+                doc.Nodes[0].Inputs.clear();
+                for (const auto& pin : masterDef->Signatures.back().Inputs) {
+                    doc.Nodes[0].Inputs.push_back({pin.Name, *pin.Type, pin.Default, {}});
+                }
+            };
+            auto makeNode = [](uint64_t id, std::string type, std::vector<MaterialGraphPin> inputs,
+                               std::vector<MaterialGraphPin> outputs, std::vector<MaterialNodeProperty> props = {}) {
+                MaterialGraphNode n;
+                n.ID = id; n.Type = std::move(type);
+                n.Inputs = std::move(inputs); n.Outputs = std::move(outputs);
+                n.Properties = std::move(props);
+                return n;
+            };
+
+            // 1. Parity graph: BaseColor = SampleTexture2D(mg_white, FlipbookUV.uv0).rgb * ParticleColor.rgb,
+            //    Opacity = SampleTexture2D.a * ParticleColor.a (exact match to VFXParticleUber Flat path!)
+            const auto parityGraphPath = captures / "mg_vfx_parity.axleasset";
+            {
+                auto doc = MaterialGraph::Create("MG_VFX_Parity");
+                doc.Identity = 81000011ULL;
+                doc.SurfaceType = "Transparent";
+                doc.CullMode = "None";
+                doc.DepthWrite = false;
+                promoteOutput(doc);
+
+                doc.Nodes.push_back(makeNode(2, "ParticleColor", {},
+                    {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"a", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(3, "FlipbookUV", {},
+                    {{"uv0", MaterialValueType::Float2, {}, {}}, {"uv1", MaterialValueType::Float2, {}, {}}, {"blend", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(4, "SampleTexture2D", {addPinV2("uv", {0, 0})},
+                    {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"a", MaterialValueType::Float, {}, {}}},
+                    {{"texturePath", std::string("mg_white.tga"), {}},
+                     {"colorSpace", std::string("sRGB"), {}},
+                     {"sampler", std::string("LinearClamp"), {}},
+                     {"fallback", std::string("White"), {}}}));
+                doc.Nodes.push_back(makeNode(5, "Multiply",
+                    {addPinV3("a", {1, 1, 1}), addPinV3("b", {1, 1, 1})},
+                    {{"result", MaterialValueType::Float3, {}, {}}}));
+                doc.Nodes.push_back(makeNode(6, "Multiply",
+                    {addPinF("a", 1.0f), addPinF("b", 1.0f)},
+                    {{"result", MaterialValueType::Float, {}, {}}}));
+                doc.Connections = {
+                    {{3, "uv0"}, {4, "uv"}, {}},
+                    {{4, "rgb"}, {5, "a"}, {}},
+                    {{2, "rgb"}, {5, "b"}, {}},
+                    {{5, "result"}, {1, "BaseColor"}, {}},
+                    {{4, "a"}, {6, "a"}, {}},
+                    {{2, "a"}, {6, "b"}, {}},
+                    {{6, "result"}, {1, "Opacity"}, {}}
+                };
+                if (!check(MaterialGraph::Save(parityGraphPath, doc), "Save MG_VFX_Parity graph")) return false;
+            }
+
+            ParticleEffectDefinition mgDef;
+            mgDef.SchemaVersion = 3;
+            mgDef.Name = "MGParityFixture";
+            EmitterDefinition em;
+            em.Id = "mg";
+            em.Name = "MG";
+            em.Config.EmissionRate = 0;
+            em.Config.LightingEnabled = false;
+            em.Config.SoftnessDistance = 0.0f;
+            em.Config.NearFadeEnabled = false;
+            em.Config.FarFadeEnabled = false;
+            em.Config.SimulationSpace = ParticleSimulationSpace::World;
+            em.Config.ShadingModel = ParticleShadingModel::Unlit;
+            em.Resources.UseTexture = true;
+            em.Resources.TexturePath = writeWhiteTex;
+            mgDef.Emitters.push_back(em);
+            mgComp.SetInlineDefinition(mgDef);
+
+            const auto mgHandle = mgScene->GetVFXSystem().EnsureInstance(*mgScene, static_cast<entt::entity>(mgEnt));
+            auto* mgInst = mgScene->GetVFXSystem().GetInstance(mgHandle);
+            if (!check(mgInst && !mgInst->Emitters.empty(), "Instantiate MG parity fixture")) return false;
+
+            auto spawnOne = [&](const glm::vec4& col, const glm::vec3& vel = {0, 0, 0},
+                                const glm::vec4& customData = {0, 0, 0, 0}, uint32_t uid = 1,
+                                float lifetime = 2.0f) {
+                auto& pool = mgInst->Emitters[0].System->GetPool();
+                pool.Reset();
+                ParticleSpawnData sp;
+                sp.Position = {0.0f, 0.0f, 0.0f};
+                sp.Velocity = vel;
+                sp.StartSize = sp.EndSize = 1.6f;
+                sp.StartColor = sp.EndColor = col;
+                sp.Lifetime = lifetime;
+                sp.CustomData = customData;
+                sp.ParticleUID = uid;
+                pool.Spawn(sp);
+            };
+            auto renderMG = [&]() {
+                renderer.RenderScene(mgScene, camera, renderTarget, renderDepth, settings);
+                const auto w = renderTarget->GetWidth(), h = renderTarget->GetHeight();
+                const auto imageLayout = GetVFXReadbackLayout(w, h, false);
+                if (!copy.Reset() || !copy.Begin()) return std::vector<uint8_t>{};
+                copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                nri::TextureDataLayoutDesc tl{}; tl.rowPitch = imageLayout.RowPitch; tl.slicePitch = imageLayout.SlicePitch;
+                nri::TextureRegionDesc rg{}; rg.width = w; rg.height = h; rg.depth = 1;
+                copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *renderTarget->GetNative(), rg);
+                copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                if (!copy.End() || !copy.Submit()) return std::vector<uint8_t>{};
+                device.WaitIdle();
+                auto* mapped = static_cast<const uint8_t*>(readback.Map());
+                if (!mapped) return std::vector<uint8_t>{};
+                std::vector<uint8_t> px(w * h * 4);
+                for (uint32_t y = 0; y < h; ++y) std::memcpy(px.data() + y * w * 4, mapped + y * imageLayout.RowPitch, w * 4);
+                readback.Unmap();
+                return px;
+            };
+            auto maxDiff = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) -> int {
+                if (a.size() != b.size()) return 255;
+                int d = 0;
+                for (size_t i = 0; i < a.size(); ++i) d = std::max(d, std::abs(int(a[i]) - int(b[i])));
+                return d;
+            };
+
+            settings.ClearColor = {0, 0, 0, 1};
+            spawnOne({0.8f, 0.25f, 0.1f, 0.9f});
+            mgInst->Emitters[0].Resources.MaterialPath.clear();
+            const auto flatUnlit = renderMG();
+            mgInst->Emitters[0].Resources.MaterialPath = parityGraphPath.string();
+            const auto graphUnlit = renderMG();
+            if (!check(sum(graphUnlit, 0, resolution, 0) > 1000 && maxDiff(flatUnlit, graphUnlit) <= 2,
+                       "Unlit Flat vs MaterialGraph particle pixel parity within <= 2/255"))
+                return false;
+
+            // VolumetricWrap Flat vs MaterialGraph parity
+            mgInst->Emitters[0].Config.LightingEnabled = true;
+            mgInst->Emitters[0].Config.ShadingModel = ParticleShadingModel::VolumetricWrap;
+            mgInst->Emitters[0].Resources.MaterialPath.clear();
+            const auto flatWrap = renderMG();
+            mgInst->Emitters[0].Resources.MaterialPath = parityGraphPath.string();
+            const auto graphWrap = renderMG();
+            if (!check(sum(graphWrap, 0, resolution, 0) > 500 && maxDiff(flatWrap, graphWrap) <= 4,
+                       "VolumetricWrap Flat vs MaterialGraph particle pixel parity within <= 4/255"))
+                return false;
+
+            // StandardPBR MaterialGraph + MultiLightBuffer point light response
+            mgInst->Emitters[0].Config.ShadingModel = ParticleShadingModel::StandardPBR;
+            const auto pbrNoPoint = renderMG();
+            auto ptEnt = mgScene->CreateEntity("MG Point Light");
+            ptEnt.GetComponent<TransformComponent>().Translation = {0.0f, 0.0f, 1.5f};
+            auto& pt = ptEnt.AddComponent<PointLightComponent>();
+            pt.Color = {0.0f, 1.0f, 0.0f};
+            pt.Intensity = 40.0f;
+            pt.Radius = 10.0f;
+            const auto pbrLit = renderMG();
+            if (!check(sum(pbrLit, 0, resolution, 1) > sum(pbrNoPoint, 0, resolution, 1) + 500,
+                       "StandardPBR MaterialGraph particle responds to MultiLightBuffer point light"))
+                return false;
+            mgScene->DestroyEntity(ptEnt);
+            mgInst->Emitters[0].Config.LightingEnabled = false;
+            mgInst->Emitters[0].Config.ShadingModel = ParticleShadingModel::Unlit;
+
+            // 2. Live GPU proof of ParticleAge, ParticleVelocity, ParticleCustomData, SoftParticleFade & CameraDistanceFade
+            const auto channelsGraphPath = captures / "mg_vfx_channels.axleasset";
+            {
+                auto doc = MaterialGraph::Create("MG_VFX_Channels");
+                doc.Identity = 81000022ULL;
+                doc.SurfaceType = "Transparent";
+                doc.CullMode = "None";
+                doc.DepthWrite = false;
+                promoteOutput(doc);
+
+                doc.Nodes.push_back(makeNode(2, "ParticleAge", {},
+                    {{"age", MaterialValueType::Float2, {}, {}}, {"normalized", MaterialValueType::Float, {}, {}}, {"seconds", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(3, "ParticleVelocity", {},
+                    {{"velocity", MaterialValueType::Float4, {}, {}}, {"xyz", MaterialValueType::Float3, {}, {}}, {"speed", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(4, "ParticleCustomData", {}, {{"data", MaterialValueType::Float4, {}, {}}}));
+                doc.Nodes.push_back(makeNode(5, "SoftParticleFade", {addPinF("depthDistance", 1.0f)}, {{"fade", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(6, "CameraDistanceFade",
+                    {addPinF("nearStart", 1.0f), addPinF("nearEnd", 2.0f), addPinF("farStart", 10.0f), addPinF("farEnd", 20.0f)},
+                    {{"fade", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(7, "Multiply", {addPinF("a", 0.0f), addPinF("b", 0.25f)}, {{"result", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(8, "Split",
+                    {{"in", MaterialValueType::Float4, MaterialValue{MaterialValueType::Float4, {0, 0, 0, 0}}, {}}},
+                    {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}, {"b", MaterialValueType::Float, {}, {}}, {"a", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(9, "Combine",
+                    {addPinF("r", 0), addPinF("g", 0), addPinF("b", 0), addPinF("a", 1)},
+                    {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"rg", MaterialValueType::Float2, {}, {}}}));
+                doc.Nodes.push_back(makeNode(10, "Multiply", {addPinF("a", 1.0f), addPinF("b", 1.0f)}, {{"result", MaterialValueType::Float, {}, {}}}));
+                doc.Connections = {
+                    {{3, "speed"}, {7, "a"}, {}},
+                    {{4, "data"}, {8, "in"}, {}},
+                    {{2, "normalized"}, {9, "r"}, {}},
+                    {{7, "result"}, {9, "g"}, {}},
+                    {{8, "b"}, {9, "b"}, {}},
+                    {{9, "rgb"}, {1, "BaseColor"}, {}},
+                    {{5, "fade"}, {10, "a"}, {}},
+                    {{6, "fade"}, {10, "b"}, {}},
+                    {{10, "result"}, {1, "Opacity"}, {}}
+                };
+                if (!check(MaterialGraph::Save(channelsGraphPath, doc), "Save MG_VFX_Channels graph")) return false;
+            }
+            mgInst->Emitters[0].Resources.MaterialPath = channelsGraphPath.string();
+            spawnOne({1, 1, 1, 1}, {0, 3.0f, 0}, {0.0f, 0.0f, 0.85f, 0.0f}, 11u, 2.0f);
+            const auto age0 = renderMG();
+            mgInst->Emitters[0].System->GetPool().GetAges()[0] = 1.5f; // normalized age = 0.75
+            const auto ageLate = renderMG();
+            if (!check(sum(ageLate, 0, resolution, 0) > sum(age0, 0, resolution, 0) + 1000 &&
+                       sum(age0, 0, resolution, 1) > 1000 && sum(age0, 0, resolution, 2) > 1000,
+                       "ParticleAge, ParticleVelocity and ParticleCustomData drive live MaterialGraph shader channels"))
+                return false;
+
+            // CameraDistanceFade reduces alpha/energy at equal distance and at center pixel when entering near fade zone
+            camera.SetViewMatrix(glm::lookAt(glm::vec3(0, 0, 1.4f), glm::vec3(0), glm::vec3(0, 1, 0)), glm::vec3(0, 0, 1.4f));
+            mgInst->Emitters[0].Resources.MaterialPath = parityGraphPath.string();
+            const auto nearUnfaded = renderMG();
+            mgInst->Emitters[0].Resources.MaterialPath = channelsGraphPath.string();
+            const auto nearFaded = renderMG();
+            const uint32_t midIdx = ((resolution / 2) * resolution + (resolution / 2)) * 4u;
+            if (!check(sum(nearFaded, 0, resolution, 2) * 2 < sum(nearUnfaded, 0, resolution, 2) &&
+                       nearFaded[midIdx + 2] + 40u < age0[midIdx + 2],
+                       "CameraDistanceFade attenuates MaterialGraph particle near camera"))
+                return false;
+            camera.SetViewMatrix(glm::lookAt(glm::vec3(0, 0, 4.0f), glm::vec3(0), glm::vec3(0, 1, 0)), glm::vec3(0, 0, 4.0f));
+
+            // SoftParticleFade attenuates against opaque geometry
+            auto mgOcc = mgScene->CreateEntity("MG Soft Occluder");
+            mgOcc.AddComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
+            mgOcc.GetComponent<TransformComponent>().Translation = {0.0f, 0.0f, -0.35f};
+            mgOcc.GetComponent<TransformComponent>().Scale = {0.8f, 0.8f, 0.05f};
+            auto& mgOccMat = mgOcc.AddComponent<MaterialComponent>();
+            mgOccMat.AlbedoColor = {0, 0, 0, 1};
+            mgOccMat.EnableSpecularHighlights = false;
+            mgOccMat.EnableEnvironmentReflections = false;
+            const auto softMG = renderMG();
+            if (!check(sum(softMG, 0, resolution, 2) + 500 < sum(age0, 0, resolution, 2),
+                       "SoftParticleFade attenuates MaterialGraph particle against OpaqueSceneDepth"))
+                return false;
+            mgScene->DestroyEntity(mgOcc);
+
+            // ParticleRandom varies deterministically with ParticleUID
+            const auto randomGraphPath = captures / "mg_vfx_random.axleasset";
+            {
+                auto doc = MaterialGraph::Create("MG_VFX_Random");
+                doc.Identity = 81000033ULL;
+                doc.SurfaceType = "Transparent";
+                doc.CullMode = "None";
+                doc.DepthWrite = false;
+                promoteOutput(doc);
+                doc.Nodes.push_back(makeNode(2, "ParticleRandom", {}, {{"random", MaterialValueType::Float4, {}, {}}}));
+                doc.Nodes.push_back(makeNode(3, "Split",
+                    {{"in", MaterialValueType::Float4, MaterialValue{MaterialValueType::Float4, {0, 0, 0, 0}}, {}}},
+                    {{"r", MaterialValueType::Float, {}, {}}, {"g", MaterialValueType::Float, {}, {}}, {"b", MaterialValueType::Float, {}, {}}, {"a", MaterialValueType::Float, {}, {}}}));
+                doc.Nodes.push_back(makeNode(4, "Combine",
+                    {addPinF("r", 0), addPinF("g", 0), addPinF("b", 0), addPinF("a", 1)},
+                    {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"rg", MaterialValueType::Float2, {}, {}}}));
+                doc.Connections = {
+                    {{2, "random"}, {3, "in"}, {}},
+                    {{3, "r"}, {4, "r"}, {}},
+                    {{3, "g"}, {4, "g"}, {}},
+                    {{3, "b"}, {4, "b"}, {}},
+                    {{4, "rgb"}, {1, "BaseColor"}, {}}
+                };
+                if (!check(MaterialGraph::Save(randomGraphPath, doc), "Save MG_VFX_Random")) return false;
+            }
+            mgInst->Emitters[0].Resources.MaterialPath = randomGraphPath.string();
+            spawnOne({1, 1, 1, 1}, {0, 0, 0}, {0, 0, 0, 0}, 17u, 2.0f);
+            const auto rndA = renderMG();
+            spawnOne({1, 1, 1, 1}, {0, 0, 0}, {0, 0, 0, 0}, 991u, 2.0f);
+            const auto rndB = renderMG();
+            if (!check(rndA != rndB, "ParticleRandom produces distinct deterministic output per ParticleUID"))
+                return false;
+
+            // 3. FlipbookUV + FroxelFog + SortLayer < 0 + Multi-Camera + Broken Graph Resilience
+            auto fogEnt = mgScene->CreateEntity("MG Fog");
+            auto& fog = fogEnt.AddComponent<VolumetricFogComponent>();
+            fog.Enabled = true;
+            fog.Density = 0.25f;
+            fog.Color = {0.1f, 0.5f, 1.0f};
+            fog.Intensity = 2.0f;
+            settings.EnableVolumetricFog = true;
+            mgInst->Emitters[0].Resources.MaterialPath = parityGraphPath.string();
+            mgInst->Emitters[0].Config.TextureCols = 2;
+            mgInst->Emitters[0].Config.TextureRows = 1;
+            mgInst->Emitters[0].Config.SortLayer = -1;
+            mgInst->Emitters[0].Config.BlendMode = ParticleBlendMode::PremultipliedAlpha;
+            spawnOne({0.9f, 0.2f, 0.1f, 0.8f});
+            const auto fogPremul = renderMG();
+            if (!check(sum(fogPremul, 0, resolution, 0) > 1000 && sum(fogPremul, 0, resolution, 2) > 500,
+                       "MaterialGraph particle integrates PremultipliedAlpha + FroxelFog + SortLayer < 0"))
+                return false;
+            PerspectiveCamera camera2(45.0f, 1.0f, 0.1f, 100.0f);
+            camera2.SetViewMatrix(glm::lookAt(glm::vec3(1.0f, 0.2f, 4.0f), glm::vec3(0), glm::vec3(0, 1, 0)), glm::vec3(1.0f, 0.2f, 4.0f));
+            renderer.RenderScene(mgScene, camera2, renderTarget, renderDepth, settings);
+
+            const auto badGraphPath = captures / "mg_vfx_broken.axleasset";
+            FileSystem::WriteTextFileAtomically(badGraphPath,
+                "# AxleFileIdentity: 1 9123456\nMaterial {\n    schemaVersion: 1\n    type: \"Graph\"\n    invalid syntax\n");
+            mgInst->Emitters[0].Config.BlendMode = ParticleBlendMode::AlphaBlend;
+            mgInst->Emitters[0].Config.SortLayer = 0;
+            mgInst->Emitters[0].Resources.MaterialPath = badGraphPath.string();
+            const auto brokenPx = renderMG();
+            if (!check(sum(brokenPx, 0, resolution, 0) > 1000 &&
+                       !renderer.GetDiagnostics().GetFrame().Fallbacks.empty(),
+                       "Broken MaterialGraph records fallback diagnostic and renders safe flat fallback"))
+                return false;
+            settings.EnableVolumetricFog = false;
+        }
 
         timings.clear();
         for (int frame = 0; frame < 10; ++frame)
