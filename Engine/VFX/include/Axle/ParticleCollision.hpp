@@ -40,6 +40,29 @@ namespace Axle {
               Restitution(restitution), Friction(friction), KillOnCollision(kill) {}
     };
 
+    struct ParticleCollisionSphere {
+        glm::vec3 Center = glm::vec3(0.0f);
+        float Radius = 0.5f;
+        float Restitution = 0.5f;
+        float Friction = 0.2f;
+        bool KillOnCollision = false;
+        bool CollideInside = false;
+
+        ParticleCollisionSphere() = default;
+        ParticleCollisionSphere(const glm::vec3& center,
+                                float radius,
+                                bool collideInside = false,
+                                float restitution = 0.5f,
+                                float friction = 0.2f,
+                                bool kill = false)
+            : Center(center),
+              Radius(radius),
+              Restitution(restitution),
+              Friction(friction),
+              KillOnCollision(kill),
+              CollideInside(collideInside) {}
+    };
+
     using ParticleRaycastFn = std::function<bool(const glm::vec3& rayOrigin,
                                                  const glm::vec3& rayDir,
                                                  float maxDist,
@@ -62,9 +85,16 @@ namespace Axle {
         bool KillOnCollision = false;    // Kill particles on impact if true
         float FloorHeight = 0.0f;        // Floor plane Y position for Floor mode
         bool FloorKill = false;          // Kill particles when hitting floor
+        bool PrimitivesInLocalSpace = false; // Authored planes/boxes/spheres evaluated in emitter-local space when true
+        uint64_t CollisionLayerMask = 0xFFFFFFFFFFFFFFFFull; // 64-layer collision mask for ScenePhysics
+        bool IgnoreTriggers = true;      // Ignore sensor/trigger colliders in ScenePhysics
+        bool IgnoreOwnerBody = true;     // Ignore owner RigidBody / CharacterController body
+        bool UseSphereCast = false;      // Use SphereCast(ParticleRadius) instead of ray in ScenePhysics
+        uint32_t MaxQueriesPerTick = 256; // Per-emitter ScenePhysics ray/sphere query cap
 
         std::vector<ParticleCollisionPlane> Planes;
         std::vector<ParticleCollisionBox> Boxes;
+        std::vector<ParticleCollisionSphere> Spheres;
         ParticleRaycastFn WorldRaycast = nullptr;
     };
 
@@ -77,7 +107,8 @@ namespace Axle {
                                  float radius,
                                  float restitution,
                                  float friction,
-                                 float minBounceSpeed);
+                                 float minBounceSpeed,
+                                 glm::vec3* outHitNormal = nullptr);
 
         // Resolves collision against an AABB box (interior or exterior). Returns true if collision occurred.
         static bool ResolveBox(const ParticleCollisionBox& box,
@@ -86,7 +117,18 @@ namespace Axle {
                                float radius,
                                float restitution,
                                float friction,
-                               float minBounceSpeed);
+                               float minBounceSpeed,
+                               glm::vec3* outHitNormal = nullptr);
+
+        // Resolves collision against a static sphere (interior containment or exterior bounce).
+        static bool ResolveSphere(const ParticleCollisionSphere& sphere,
+                                  glm::vec3& pos,
+                                  glm::vec3& vel,
+                                  float radius,
+                                  float restitution,
+                                  float friction,
+                                  float minBounceSpeed,
+                                  glm::vec3* outHitNormal = nullptr);
 
         // Resolves continuous swept collision along path from prevPos to current pos using raycast.
         static bool ResolveRaycast(const ParticleRaycastFn& raycast,
@@ -96,7 +138,8 @@ namespace Axle {
                                    float radius,
                                    float restitution,
                                    float friction,
-                                   float minBounceSpeed);
+                                   float minBounceSpeed,
+                                   glm::vec3* outHitNormal = nullptr);
     };
 
 }

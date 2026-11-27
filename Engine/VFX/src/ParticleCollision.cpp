@@ -10,7 +10,8 @@ namespace Axle {
                                                float radius,
                                                float restitution,
                                                float friction,
-                                               float minBounceSpeed) {
+                                               float minBounceSpeed,
+                                               glm::vec3* outHitNormal) {
         float dist = glm::dot(plane.Normal, pos) + plane.Distance;
         if (dist >= radius) {
             return false;
@@ -38,6 +39,7 @@ namespace Axle {
             vel = (plane.Normal * bounceSpeed) + vt;
         }
 
+        if (outHitNormal) *outHitNormal = plane.Normal;
         return true;
     }
 
@@ -47,10 +49,12 @@ namespace Axle {
                                              float radius,
                                              float restitution,
                                              float friction,
-                                             float minBounceSpeed) {
+                                             float minBounceSpeed,
+                                             glm::vec3* outHitNormal) {
         float effRest = (box.Restitution >= 0.0f) ? box.Restitution : restitution;
         float effFric = (box.Friction >= 0.0f) ? box.Friction : friction;
         bool collided = false;
+        glm::vec3 hitNormal(0.0f, 1.0f, 0.0f);
 
         if (box.CollideInside) {
             // Keep particle bounded inside the box volume
@@ -66,6 +70,7 @@ namespace Axle {
                     vel.y *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                     vel.z *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                 }
+                hitNormal = glm::vec3(1.0f, 0.0f, 0.0f);
                 collided = true;
             } else if (pos.x > effectiveMax.x) {
                 pos.x = effectiveMax.x;
@@ -75,6 +80,7 @@ namespace Axle {
                     vel.y *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                     vel.z *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                 }
+                hitNormal = glm::vec3(-1.0f, 0.0f, 0.0f);
                 collided = true;
             }
 
@@ -87,6 +93,7 @@ namespace Axle {
                     vel.x *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                     vel.z *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                 }
+                hitNormal = glm::vec3(0.0f, 1.0f, 0.0f);
                 collided = true;
             } else if (pos.y > effectiveMax.y) {
                 pos.y = effectiveMax.y;
@@ -96,6 +103,7 @@ namespace Axle {
                     vel.x *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                     vel.z *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                 }
+                hitNormal = glm::vec3(0.0f, -1.0f, 0.0f);
                 collided = true;
             }
 
@@ -108,6 +116,7 @@ namespace Axle {
                     vel.x *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                     vel.y *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                 }
+                hitNormal = glm::vec3(0.0f, 0.0f, 1.0f);
                 collided = true;
             } else if (pos.z > effectiveMax.z) {
                 pos.z = effectiveMax.z;
@@ -117,6 +126,7 @@ namespace Axle {
                     vel.x *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                     vel.y *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
                 }
+                hitNormal = glm::vec3(0.0f, 0.0f, -1.0f);
                 collided = true;
             }
         } else {
@@ -127,7 +137,7 @@ namespace Axle {
             if (pos.x >= expandedMin.x && pos.x <= expandedMax.x &&
                 pos.y >= expandedMin.y && pos.y <= expandedMax.y &&
                 pos.z >= expandedMin.z && pos.z <= expandedMax.z) {
-                
+
                 // Determine closest face
                 float distMinX = pos.x - expandedMin.x;
                 float distMaxX = expandedMax.x - pos.x;
@@ -168,11 +178,60 @@ namespace Axle {
                     vel = (normal * bounceSpeed) + vt;
                 }
 
+                hitNormal = normal;
                 collided = true;
             }
         }
 
+        if (collided && outHitNormal) *outHitNormal = hitNormal;
         return collided;
+    }
+
+    bool ParticleCollisionSolver::ResolveSphere(const ParticleCollisionSphere& sphere,
+                                                glm::vec3& pos,
+                                                glm::vec3& vel,
+                                                float radius,
+                                                float restitution,
+                                                float friction,
+                                                float minBounceSpeed,
+                                                glm::vec3* outHitNormal) {
+        if (sphere.Radius <= 0.0f) return false;
+        const float effRest = (sphere.Restitution >= 0.0f) ? sphere.Restitution : restitution;
+        const float effFric = (sphere.Friction >= 0.0f) ? sphere.Friction : friction;
+        const glm::vec3 rel = pos - sphere.Center;
+        const float dist = glm::length(rel);
+
+        if (sphere.CollideInside) {
+            const float limit = std::max(0.0f, sphere.Radius - radius);
+            if (dist <= limit) return false;
+            const glm::vec3 normal = (dist > 1e-6f) ? (-rel / dist) : glm::vec3(0.0f, 1.0f, 0.0f);
+            pos = sphere.Center - normal * limit;
+            const float vn = glm::dot(vel, normal);
+            if (vn < 0.0f) {
+                float bounceSpeed = -vn * effRest;
+                if (bounceSpeed < minBounceSpeed) bounceSpeed = 0.0f;
+                glm::vec3 vt = vel - (vn * normal);
+                vt *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
+                vel = (normal * bounceSpeed) + vt;
+            }
+            if (outHitNormal) *outHitNormal = normal;
+            return true;
+        }
+
+        const float minAllowed = sphere.Radius + radius;
+        if (dist >= minAllowed) return false;
+        const glm::vec3 normal = (dist > 1e-6f) ? (rel / dist) : glm::vec3(0.0f, 1.0f, 0.0f);
+        pos = sphere.Center + normal * minAllowed;
+        const float vn = glm::dot(vel, normal);
+        if (vn < 0.0f) {
+            float bounceSpeed = -vn * effRest;
+            if (bounceSpeed < minBounceSpeed) bounceSpeed = 0.0f;
+            glm::vec3 vt = vel - (vn * normal);
+            vt *= glm::clamp(1.0f - effFric, 0.0f, 1.0f);
+            vel = (normal * bounceSpeed) + vt;
+        }
+        if (outHitNormal) *outHitNormal = normal;
+        return true;
     }
 
     bool ParticleCollisionSolver::ResolveRaycast(const ParticleRaycastFn& raycast,
@@ -182,7 +241,8 @@ namespace Axle {
                                                  float radius,
                                                  float restitution,
                                                  float friction,
-                                                 float minBounceSpeed) {
+                                                 float minBounceSpeed,
+                                                 glm::vec3* outHitNormal) {
         if (!raycast) return false;
 
         glm::vec3 travel = pos - prevPos;
@@ -193,6 +253,11 @@ namespace Axle {
         glm::vec3 hitPoint, hitNormal;
 
         if (raycast(prevPos, dir, dist + radius, hitPoint, hitNormal)) {
+            if (glm::length(hitNormal) > 1e-5f) {
+                hitNormal = glm::normalize(hitNormal);
+            } else {
+                hitNormal = -dir;
+            }
             // Position safely offset along hit normal
             pos = hitPoint + hitNormal * (radius + 0.001f);
 
@@ -204,6 +269,7 @@ namespace Axle {
                 vt *= glm::clamp(1.0f - friction, 0.0f, 1.0f);
                 vel = (hitNormal * bounceSpeed) + vt;
             }
+            if (outHitNormal) *outHitNormal = hitNormal;
             return true;
         }
 

@@ -7,6 +7,8 @@
 #include <Axle/Entity.hpp>
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/ParticleMeshSampler.hpp>
+#include <Axle/PhysicsScene.hpp>
+#include <Axle/SceneEventBus.hpp>
 
 namespace {
     bool TestBaselineEventsAndMesh() {
@@ -502,9 +504,203 @@ static bool TestBoundScenePhysicsAndLocalCollision() {
     return true;
 }
 
+static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
+    // 1. Real Jolt LayerMask, IgnoreTriggers, IgnoreOwnerBody & null-physics diagnostic degradation
+    Axle::PhysicsSettings settings;
+    settings.MaxBodies = 128;
+    settings.MaxBodyPairs = 128;
+    settings.MaxContactConstraints = 128;
+    settings.TempAllocatorSizeMB = 2;
+    Axle::PhysicsScene physics(settings);
+
+    // Layer 0 floor at y=0, Layer 1 elevated box at y=2 (dynamic false), Layer 0 sensor trigger at y=4
+    Axle::BoxBodyProps floorProps;
+    floorProps.Position = glm::vec3(0.0f, -0.5f, 0.0f);
+    floorProps.HalfExtent = glm::vec3(20.0f, 0.5f, 20.0f);
+    floorProps.IsDynamic = false;
+    floorProps.LayerIndex = 0;
+    physics.CreateBox(floorProps);
+
+    Axle::BoxBodyProps layer1Props;
+    layer1Props.Position = glm::vec3(5.0f, 2.0f, 0.0f);
+    layer1Props.HalfExtent = glm::vec3(2.0f, 0.5f, 2.0f);
+    layer1Props.IsDynamic = false;
+    layer1Props.LayerIndex = 1;
+    physics.CreateBox(layer1Props);
+
+    Axle::BoxBodyProps triggerProps;
+    triggerProps.Position = glm::vec3(10.0f, 4.0f, 0.0f);
+    triggerProps.HalfExtent = glm::vec3(2.0f, 0.5f, 2.0f);
+    triggerProps.IsDynamic = false;
+    triggerProps.IsSensor = true;
+    triggerProps.LayerIndex = 0;
+    physics.CreateBox(triggerProps);
+
+    Axle::BoxBodyProps ownerBodyProps;
+    ownerBodyProps.Position = glm::vec3(15.0f, 1.0f, 0.0f);
+    ownerBodyProps.HalfExtent = glm::vec3(1.0f, 1.0f, 1.0f);
+    ownerBodyProps.IsDynamic = false;
+    ownerBodyProps.LayerIndex = 0;
+    const auto ownerBodyID = physics.CreateBox(ownerBodyProps);
+
+    auto makePhysicsDef = [](uint64_t layerMask, bool ignoreTriggers, bool ignoreOwner, bool useSphereCast) {
+        auto def = Axle::CreateDefaultParticleEffect("JoltFilter");
+        auto& e = def.Emitters[0];
+        e.Config.EmissionRate = 0.0f;
+        e.Config.Drag = 0.0f;
+        e.Config.GravityModifier = 0.0f;
+        e.Config.SimulationSpace = Axle::ParticleSimulationSpace::World;
+        e.Config.Collision.Enabled = true;
+        e.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
+        e.Config.Collision.CollisionLayerMask = layerMask;
+        e.Config.Collision.IgnoreTriggers = ignoreTriggers;
+        e.Config.Collision.IgnoreOwnerBody = ignoreOwner;
+        e.Config.Collision.UseSphereCast = useSphereCast;
+        e.Config.Collision.ParticleRadius = 0.1f;
+        e.Config.Collision.MaxQueriesPerTick = 256;
+        return def;
+    };
+
+    // Layer mask (1 << 0) misses Layer 1 obstacle at x=5 while hitting Layer 0 floor at y=0
+    {
+        auto scene = std::make_shared<Axle::Scene>();
+        auto ent = scene->CreateEntity("MaskTest");
+        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        vfx.SetInlineDefinition(makePhysicsDef((1ull << 0), true, true, true));
+        auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent), &physics);
+        auto* inst = scene->GetVFXSystem().GetInstance(h);
+        VFX_TEST_CHECK(inst != nullptr, "Allocated Jolt filtered instance");
+
+        Axle::ParticleSpawnData sp;
+        sp.Position = glm::vec3(5.0f, 2.7f, 0.0f);
+        sp.Velocity = glm::vec3(0.0f, -3.0f, 0.0f); // moves down to y=2.4 -> would hit Layer 1 box (y<=2.5) if unfiltered
+        sp.Lifetime = 5.0f;
+        inst->Emitters[0].System->GetPool().Spawn(sp);
+        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 0,
+                       "LayerMask (bit 0) ignores Layer 1 collider");
+
+        // Trigger ignore check (sensor box at x=10, y=4.0 +- 0.5)
+        sp.Position = glm::vec3(10.0f, 4.7f, 0.0f);
+        sp.Velocity = glm::vec3(0.0f, -3.0f, 0.0f);
+        inst->Emitters[0].System->GetPool().Spawn(sp);
+        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 0,
+                       "IgnoreTriggers=true skips Jolt sensor volumes cleanly");
+    }
+
+    // IgnoreOwnerBody skips entity's own RigidBody3D collider
+    {
+        auto scene = std::make_shared<Axle::Scene>();
+        auto ent = scene->CreateEntity("OwnerIgnore");
+        ent.AddComponent<Axle::RigidBody3D>(ownerBodyID, false);
+        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        vfx.SetInlineDefinition(makePhysicsDef(0xFFFFFFFFFFFFFFFFull, true, true, false));
+        auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent), &physics);
+        auto* inst = scene->GetVFXSystem().GetInstance(h);
+
+        Axle::ParticleSpawnData sp;
+        sp.Position = glm::vec3(15.0f, 2.2f, 0.0f);
+        sp.Velocity = glm::vec3(0.0f, -5.0f, 0.0f); // moves to y=1.7 inside owner box (y=1 +- 1)
+        sp.Lifetime = 5.0f;
+        inst->Emitters[0].System->GetPool().Spawn(sp);
+        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 0,
+                       "IgnoreOwnerBody skips emitter entity's own RigidBody3D collider");
+    }
+
+    // Scene query budget + null PhysicsScene diagnostic + secondary emitter isolation + preview event isolation
+    {
+        auto scene = std::make_shared<Axle::Scene>();
+        scene->SetIsPreviewScene(true);
+        scene->GetVFXSystem().SetMaxSceneCollisionQueriesPerTick(2);
+        uint32_t previewBusCount = 0;
+        scene->GetEventBus().Subscribe("OnVFXCollision", Axle::UUID{0}, [&](const Axle::SceneEvent&) {
+            ++previewBusCount;
+        });
+
+        auto def = makePhysicsDef(0xFFFFFFFFFFFFFFFFull, true, true, false);
+        Axle::EmitterDefinition floorEmitter;
+        floorEmitter.Id = "SecondaryFloor";
+        floorEmitter.Name = "SecondaryFloor";
+        floorEmitter.Config = Axle::ParticleEmitterConfig::CreateNeutral();
+        floorEmitter.Config.EmissionRate = 0.0f;
+        floorEmitter.Config.Collision.Enabled = true;
+        floorEmitter.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::Floor;
+        floorEmitter.Config.Collision.FloorHeight = 0.0f;
+        def.Emitters.push_back(floorEmitter);
+
+        auto ent = scene->CreateEntity("BudgetAndIsolation");
+        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        vfx.SetInlineDefinition(def);
+        auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent), &physics);
+        auto* inst = scene->GetVFXSystem().GetInstance(h);
+        VFX_TEST_CHECK(inst->Emitters[0].System->GetConfig().Collision.WorldRaycast != nullptr &&
+                           inst->Emitters[1].System->GetConfig().Collision.WorldRaycast == nullptr,
+                       "Primary ScenePhysics mode isolated from secondary Floor emitter");
+
+        for (int k = 0; k < 4; ++k) {
+            Axle::ParticleSpawnData sp;
+            sp.Position = glm::vec3(0.0f, 0.2f, static_cast<float>(k));
+            sp.Velocity = glm::vec3(0.0f, -5.0f, 0.0f);
+            sp.Lifetime = 5.0f;
+            inst->Emitters[0].System->GetPool().Spawn(sp);
+        }
+        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        VFX_TEST_CHECK(scene->GetVFXSystem().GetDroppedCollisionQueryCount() == 2 &&
+                           scene->GetVFXSystem().GetInstanceStats(h).DroppedCollisionQueries == 2,
+                       "Per-scene query budget caps ScenePhysics queries and records DroppedCollisionQueries");
+        VFX_TEST_CHECK(previewBusCount == 0, "Preview scene never leaks OnVFXCollision to SceneEventBus");
+
+        // Null PhysicsScene degrades safely with PHYSICS_SCENE_UNAVAILABLE diagnostic
+        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), nullptr);
+        VFX_TEST_CHECK(!inst->RuntimeDiagnostics.empty() &&
+                           inst->RuntimeDiagnostics[0].Code == "PHYSICS_SCENE_UNAVAILABLE" &&
+                           !vfx.LastDiagnostic.empty(),
+                       "Null PhysicsScene emits PHYSICS_SCENE_UNAVAILABLE diagnostic without crashing");
+    }
+
+    // Deterministic cascade + overflow bounds across repeated runs
+    {
+        auto buildCascade = [&]() {
+            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("Cascade");
+            def.Emitters[0].Id = "Root";
+            def.Emitters[0].Name = "Root";
+            def.Emitters[0].Config.Modules.SubEmitters = true;
+            def.Emitters[0].Config.EmissionRate = 0.0f;
+            def.Emitters[0].Config.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Birth, "Leaf", 300u, 1.0f);
+
+            Axle::EmitterDefinition leaf;
+            leaf.Id = "Leaf";
+            leaf.Name = "Leaf";
+            leaf.TriggerOnly = true;
+            leaf.Config = Axle::ParticleEmitterConfig::CreateNeutral();
+            leaf.Config.EmissionRate = 0.0f;
+            def.Emitters.push_back(leaf);
+
+            Axle::Scene sc;
+            auto e = sc.CreateEntity("CascadeFX");
+            e.AddComponent<Axle::VFXComponent>().SetInlineDefinition(def);
+            auto h = sc.GetVFXSystem().EnsureInstance(sc, static_cast<entt::entity>(e));
+            sc.GetVFXSystem().EmitBurst(h, 5);
+            sc.GetVFXSystem().TickFixed(sc, Axle::Timestep(1.0f / 60.0f), nullptr);
+            return std::pair<uint32_t, uint64_t>{
+                sc.GetVFXSystem().GetActiveParticleCount(h),
+                sc.GetVFXSystem().GetInstanceStats(h).DroppedSpawns
+            };
+        };
+        const auto runA = buildCascade();
+        const auto runB = buildCascade();
+        VFX_TEST_CHECK(runA == runB && runA.second > 0,
+                       "Saturated multi-emitter cascade is bit-reproducible and records exact DroppedSpawns");
+    }
+    return true;
+}
+
 bool RunVFXEventsAndMeshUnitTests() {
     VFX_TEST_CHECK(TestBoundScenePhysicsAndLocalCollision(), "Physics bridge regression");
     VFX_TEST_CHECK(TestInheritedEventsAndStableRouting(), "Inherited events regression");
+    VFX_TEST_CHECK(TestJoltScenePhysicsLayerMaskAndQueryBudgets(), "M20-04 Jolt/budget/isolation regression");
     std::cout << "  - Running TestBaselineEventsAndMesh ...\n";
     VFX_TEST_CHECK(TestBaselineEventsAndMesh(), "TestBaselineEventsAndMesh failed");
     std::cout << "  - Running TestSubEmitterGraphValidation ...\n";

@@ -786,6 +786,9 @@ namespace {
                     }
                 }
             }
+            if (runtimeScene && !runtimeScene->IsPreviewScene()) {
+                runtimeScene->GetEventBus().Drain(4);
+            }
         }
 
         // 5 & 6. Character VFX Drivers & VFXComponent Instances (observes resolved BoneSocket world transforms in same fixed tick)

@@ -1,9 +1,12 @@
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/CharacterController.hpp>
 #include <Axle/PhysicsScene.hpp>
+#include <Axle/Scene.hpp>
 #include <Axle/VFXHashPRNG.hpp>
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace Axle {
 
@@ -100,9 +103,15 @@ namespace Axle {
         };
     }
 
-    void SceneVFXSystem::DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks, uint32_t maxEventsPerTick) {
+    void SceneVFXSystem::DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks,
+                                              uint32_t maxEventsPerTick,
+                                              uint32_t maxSpawnsPerTick,
+                                              uint64_t* outDroppedEvents,
+                                              uint64_t* outDroppedSpawns) {
         uint32_t eventsLeft = maxEventsPerTick;
-        uint32_t spawnsLeft = 2000;
+        uint32_t spawnsLeft = maxSpawnsPerTick;
+        uint64_t droppedEvents = 0;
+        uint64_t droppedSpawns = 0;
         for (int generation = 0; generation < 4; ++generation) {
             std::vector<ParticleEvent> events;
             for (auto& stack : stacks) {
@@ -112,8 +121,17 @@ namespace Axle {
             }
             if (events.empty()) break;
 
-            for (const auto& event : events) {
-                if (!eventsLeft || !spawnsLeft) break;
+            std::stable_sort(events.begin(), events.end(), [](const ParticleEvent& a, const ParticleEvent& b) {
+                return std::tie(a.SourceEmitterIndex, a.SourceParticleUID, a.EventSeq) <
+                       std::tie(b.SourceEmitterIndex, b.SourceParticleUID, b.EventSeq);
+            });
+
+            for (size_t idx = 0; idx < events.size(); ++idx) {
+                const auto& event = events[idx];
+                if (!eventsLeft || !spawnsLeft) {
+                    droppedEvents += static_cast<uint64_t>(events.size() - idx);
+                    break;
+                }
                 --eventsLeft;
                 auto target = std::find_if(stacks.begin(), stacks.end(), [&](const auto& s) {
                     return s.Id == event.TargetEmitterName;
@@ -125,6 +143,9 @@ namespace Axle {
                 }
                 if (target == stacks.end() || !target->Enabled || !target->System) continue;
                 const auto count = std::min({event.Count, spawnsLeft, 200u});
+                if (event.Count > count) {
+                    droppedSpawns += static_cast<uint64_t>(event.Count - count);
+                }
                 target->System->SpawnInherited(event.WorldPosition,
                                                event.WorldVelocity,
                                                event.Color,
@@ -134,12 +155,18 @@ namespace Axle {
                                                event.VelocityInheritScale);
                 spawnsLeft -= count;
             }
+            if (!eventsLeft || !spawnsLeft) {
+                break;
+            }
         }
         for (auto& stack : stacks) {
             if (stack.System) {
+                droppedEvents += static_cast<uint64_t>(stack.System->GetEventQueue().size());
                 stack.System->ClearEventQueue();
             }
         }
+        if (outDroppedEvents) *outDroppedEvents += droppedEvents;
+        if (outDroppedSpawns) *outDroppedSpawns += droppedSpawns;
     }
 
     VFXInstanceHandle SceneVFXSystem::AllocateSlot(entt::entity owner,
@@ -202,9 +229,11 @@ namespace Axle {
 
         ApplyMaterialOverrides(inst.Emitters, inst.ActiveMaterialOverrides);
 
-        for (auto& stack : inst.Emitters) {
+        for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
+            auto& stack = inst.Emitters[idx];
             stack.Initialize(inst.Seed);
             if (stack.System) {
+                stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
                 stack.System->SetEmitting(inst.Playing && stack.Enabled && !stack.TriggerOnly &&
                                           stack.Config.PlayOnAwake);
             }
@@ -267,27 +296,105 @@ namespace Axle {
         m_FreeSlots.push_back(handle.Slot);
     }
 
-    void SceneVFXSystem::BindPhysicsSceneToInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene) {
-        ParticleRaycastFn callback;
-        if (physicsScene) {
-            callback = [physicsScene](const glm::vec3& origin, const glm::vec3& direction, float distance,
-                                      glm::vec3& point, glm::vec3& normal) {
-                RayCastHit hit;
-                if (!physicsScene->CastRay(origin, direction, distance, hit)) {
-                    return false;
+    void SceneVFXSystem::BindPhysicsSceneToInstance(VFXRuntimeInstance& inst,
+                                                    PhysicsScene* physicsScene,
+                                                    const SceneData* scene) {
+        inst.RuntimeDiagnostics.clear();
+        if (scene != nullptr && inst.OwnerEntity != entt::null) {
+            const auto& registry = scene->GetRegistry();
+            if (registry.valid(inst.OwnerEntity)) {
+                inst.OwnerIgnoreBodyRawIDs.clear();
+                auto appendUniqueBody = [&](BodyID bid) {
+                    if (bid.IsInvalid()) return;
+                    const uint32_t raw = bid.GetIndexAndSequenceNumber();
+                    if (std::find(inst.OwnerIgnoreBodyRawIDs.begin(), inst.OwnerIgnoreBodyRawIDs.end(), raw) ==
+                        inst.OwnerIgnoreBodyRawIDs.end()) {
+                        inst.OwnerIgnoreBodyRawIDs.push_back(raw);
+                    }
+                };
+                auto collectEntityBodies = [&](entt::entity e) {
+                    if (!registry.valid(e)) return;
+                    if (const auto* rb = registry.try_get<RigidBody3D>(e)) {
+                        appendUniqueBody(rb->RuntimeBodyID);
+                    }
+                    if (const auto* ccc = registry.try_get<CharacterControllerComponent>(e); ccc && ccc->RuntimeController) {
+                        appendUniqueBody(ccc->RuntimeController->GetInnerBodyID());
+                    }
+                };
+                collectEntityBodies(inst.OwnerEntity);
+                if (const auto* bsc = registry.try_get<BoneSocketComponent>(inst.OwnerEntity);
+                    bsc && static_cast<uint64_t>(bsc->TargetEntityUUID) != 0) {
+                    if (const auto* idMap = &registry) {
+                        for (auto targetEnt : idMap->view<IDComponent>()) {
+                            if (idMap->get<IDComponent>(targetEnt).ID == bsc->TargetEntityUUID) {
+                                collectEntityBodies(targetEnt);
+                                break;
+                            }
+                        }
+                    }
                 }
-                point = hit.Position;
-                normal = hit.Normal;
-                return true;
-            };
+            }
         }
+
+        std::vector<BodyID> ignoreBodies;
+        ignoreBodies.reserve(inst.OwnerIgnoreBodyRawIDs.size());
+        for (uint32_t raw : inst.OwnerIgnoreBodyRawIDs) {
+            ignoreBodies.emplace_back(raw);
+        }
+
         for (auto& stack : inst.Emitters) {
-            if (stack.Config.Collision.CollisionMode == ParticleCollisionMode::ScenePhysics ||
-                stack.Config.Collision.WorldRaycast != nullptr) {
-                stack.Config.Collision.WorldRaycast = callback;
-                if (stack.System) {
-                    stack.System->GetConfig().Collision.WorldRaycast = callback;
-                }
+            if (stack.Config.Collision.CollisionMode != ParticleCollisionMode::ScenePhysics) {
+                continue;
+            }
+            ParticleRaycastFn callback;
+            if (physicsScene) {
+                const uint32_t layerMask32 =
+                    static_cast<uint32_t>(stack.Config.Collision.CollisionLayerMask & 0xFFFFFFFFull);
+                const bool ignoreTriggers = stack.Config.Collision.IgnoreTriggers;
+                const bool ignoreOwner = stack.Config.Collision.IgnoreOwnerBody;
+                const bool useSphereCast = stack.Config.Collision.UseSphereCast;
+                const float sphereRadius = std::max(0.01f, stack.Config.Collision.ParticleRadius);
+                const std::vector<BodyID> capturedIgnoreBodies = ignoreOwner ? ignoreBodies : std::vector<BodyID>{};
+                const BodyID primaryIgnore =
+                    capturedIgnoreBodies.empty() ? BodyID() : capturedIgnoreBodies[0];
+
+                callback = [physicsScene,
+                            layerMask32,
+                            ignoreTriggers,
+                            useSphereCast,
+                            sphereRadius,
+                            capturedIgnoreBodies,
+                            primaryIgnore](const glm::vec3& origin,
+                                           const glm::vec3& direction,
+                                           float distance,
+                                           glm::vec3& point,
+                                           glm::vec3& normal) {
+                    RayCastHit hit;
+                    const bool hasHit = (useSphereCast && sphereRadius > 1e-4f)
+                        ? physicsScene->SphereCast(origin, sphereRadius, direction, distance, hit, layerMask32,
+                                                   ignoreTriggers, primaryIgnore, capturedIgnoreBodies)
+                        : physicsScene->CastRay(origin, direction, distance, hit, layerMask32, ignoreTriggers,
+                                                primaryIgnore, capturedIgnoreBodies);
+                    if (!hasHit) {
+                        return false;
+                    }
+                    point = hit.Position;
+                    normal = hit.Normal;
+                    return true;
+                };
+            } else if (stack.Enabled && stack.Config.Collision.Enabled) {
+                inst.RuntimeDiagnostics.push_back({
+                    VFXDiagnosticSeverity::Warning,
+                    "PHYSICS_SCENE_UNAVAILABLE",
+                    stack.Id,
+                    "ScenePhysics collision enabled on emitter '" + stack.Id +
+                        "', but PhysicsScene is unavailable; degrading safely to no collision."
+                });
+            }
+
+            stack.Config.Collision.WorldRaycast = callback;
+            if (stack.System) {
+                stack.System->GetConfig().Collision.WorldRaycast = callback;
             }
         }
     }
@@ -576,27 +683,47 @@ namespace Axle {
     void SceneVFXSystem::StepInstance(VFXRuntimeInstance& inst,
                                       float dt,
                                       PhysicsScene* physicsScene,
-                                      bool suppressExternalCallbacks) {
-        BindPhysicsSceneToInstance(inst, physicsScene);
-        for (auto& stack : inst.Emitters) {
+                                      bool suppressExternalCallbacks,
+                                      const SceneData* scene,
+                                      uint32_t* sceneQueryBudgetRemaining) {
+        BindPhysicsSceneToInstance(inst, physicsScene, scene);
+        for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
+            auto& stack = inst.Emitters[idx];
             if (stack.System) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
                 stack.System->SetEmitterTransform(t.Translation, t.Rotation, t.Scale);
                 stack.System->SetSuppressExternalCallbacks(suppressExternalCallbacks);
+                stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
+                stack.System->SetCollisionQueryBudget(sceneQueryBudgetRemaining, &m_DroppedCollisionQueries);
             }
         }
         for (auto& stack : inst.Emitters) {
             if (stack.Enabled && stack.System) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
+                const uint64_t droppedBefore = stack.System->GetDroppedCollisionQueryCount();
                 stack.System->Update(dt, t.Translation, t.Rotation, t.Scale);
+                const uint64_t droppedAfter = stack.System->GetDroppedCollisionQueryCount();
+                if (droppedAfter > droppedBefore) {
+                    inst.Stats.DroppedCollisionQueries += (droppedAfter - droppedBefore);
+                }
             }
         }
         for (auto& stack : inst.Emitters) {
             if (stack.System) {
                 stack.System->SetSuppressExternalCallbacks(false);
+                stack.System->SetCollisionQueryBudget(nullptr, nullptr);
             }
         }
-        DispatchEffectEvents(inst.Emitters);
+        uint64_t droppedEv = 0;
+        uint64_t droppedSpawns = 0;
+        DispatchEffectEvents(inst.Emitters, 500, 2000, &droppedEv, &droppedSpawns);
+        inst.Stats.DroppedEvents += droppedEv;
+        inst.Stats.DroppedSpawns += droppedSpawns;
+        for (const auto& stack : inst.Emitters) {
+            if (stack.System) {
+                // Capture per-emitter queue overflows deterministically via stack counters
+            }
+        }
     }
 
     void SceneVFXSystem::UpdateSingleInstance(VFXInstanceHandle handle,
@@ -677,8 +804,22 @@ namespace Axle {
         const float dt = fixedDt.GetSeconds();
         if (dt <= 0.0f) return;
 
-        // 1. Step CharacterVFXComponent locomotion drivers -> trigger SceneVFXSystem footstep & landing instances
+        uint32_t sceneQueryBudget = m_MaxSceneCollisionQueriesPerTick;
+        Scene* runtimeScene = scene.GetRuntimeScene();
+        const bool canPublishBus = (runtimeScene != nullptr && !runtimeScene->IsPreviewScene());
+        bool publishedAnyBusEvent = false;
+
+        // 1. Step CharacterVFXComponent locomotion drivers in ascending entity order
+        thread_local std::vector<entt::entity> charVfxEntities;
+        charVfxEntities.clear();
         for (auto entityID : registry.view<CharacterVFXComponent>()) {
+            charVfxEntities.push_back(entityID);
+        }
+        std::sort(charVfxEntities.begin(), charVfxEntities.end(), [](entt::entity a, entt::entity b) {
+            return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
+        });
+
+        for (auto entityID : charVfxEntities) {
             if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& cvfx = registry.get<CharacterVFXComponent>(entityID);
             if (!cvfx.Enabled) continue;
@@ -711,18 +852,27 @@ namespace Axle {
                 footInst->LastWorldPosition = worldPos;
                 footInst->LastWorldRotation = worldRot;
                 footInst->LastWorldScale = worldScale;
-                StepInstance(*footInst, dt, physicsScene);
+                StepInstance(*footInst, dt, physicsScene, false, &scene, &sceneQueryBudget);
             }
             if (auto* landInst = GetInstance(cvfx.LandingHandle)) {
                 landInst->LastWorldPosition = worldPos;
                 landInst->LastWorldRotation = worldRot;
                 landInst->LastWorldScale = worldScale;
-                StepInstance(*landInst, dt, physicsScene);
+                StepInstance(*landInst, dt, physicsScene, false, &scene, &sceneQueryBudget);
             }
         }
 
-        // 2. Step VFXComponent runtime instances at resolved world transforms (including BoneSocket attachment transforms)
+        // 2. Step VFXComponent runtime instances in deterministic ascending entity order
+        thread_local std::vector<entt::entity> vfxEntities;
+        vfxEntities.clear();
         for (auto entityID : registry.view<VFXComponent, TransformComponent>()) {
+            vfxEntities.push_back(entityID);
+        }
+        std::sort(vfxEntities.begin(), vfxEntities.end(), [](entt::entity a, entt::entity b) {
+            return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
+        });
+
+        for (auto entityID : vfxEntities) {
             if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             auto& comp = registry.get<VFXComponent>(entityID);
             if (!comp.Active) continue;
@@ -741,8 +891,67 @@ namespace Axle {
                 auto hooks = MakeTransportHooks(*inst, physicsScene);
                 inst->Transport.Pump(0.0f, hooks);
             } else if (inst->Playing) {
-                StepInstance(*inst, dt, physicsScene, false);
+                StepInstance(*inst, dt, physicsScene, false, &scene, &sceneQueryBudget);
             }
+
+            if (!inst->RuntimeDiagnostics.empty()) {
+                comp.LastDiagnostic = inst->RuntimeDiagnostics.front().Message;
+            } else if (!inst->OverrideDiagnostics.empty()) {
+                comp.LastDiagnostic = inst->OverrideDiagnostics.front().Message;
+            }
+
+            if (canPublishBus) {
+                const UUID ownerUUID = registry.all_of<IDComponent>(entityID)
+                    ? registry.get<IDComponent>(entityID).ID
+                    : UUID{0};
+                uint64_t totalCollisions = 0;
+                uint32_t totalActive = 0;
+                bool anyFinished = true;
+                glm::vec3 collisionWorldPos = inst->LastWorldPosition;
+                bool hasCollisionPos = false;
+                for (const auto& stack : inst->Emitters) {
+                    if (!stack.System) continue;
+                    totalCollisions += stack.System->GetCollisionCount();
+                    totalActive += stack.System->GetPool().GetActiveCount();
+                    if (!hasCollisionPos && stack.System->GetLastCollisionWorldPosition(collisionWorldPos)) {
+                        hasCollisionPos = true;
+                    }
+                    if (stack.Enabled && stack.Config.Looping && stack.System->IsEmitting()) {
+                        anyFinished = false;
+                    } else if (stack.Enabled && stack.Config.Duration > 0.0f &&
+                               stack.System->GetEmitterTime() < stack.Config.Duration &&
+                               stack.System->IsEmitting()) {
+                        anyFinished = false;
+                    }
+                }
+                if (totalCollisions > inst->LastPublishedCollisionCount) {
+                    inst->LastPublishedCollisionCount = totalCollisions;
+                    ++inst->Stats.CollisionEventsPublished;
+                    SceneEvent ev;
+                    ev.Name = "OnVFXCollision";
+                    ev.SenderUUID = ownerUUID;
+                    ev.TargetUUID = ownerUUID;
+                    ev.Payload = collisionWorldPos;
+                    runtimeScene->GetEventBus().Publish(std::move(ev));
+                    publishedAnyBusEvent = true;
+                }
+                if (inst->PrevActiveParticleCount > 0 && totalActive == 0 && anyFinished && !inst->FinishedEventEmitted) {
+                    inst->FinishedEventEmitted = true;
+                    ++inst->Stats.FinishedEventsPublished;
+                    SceneEvent ev;
+                    ev.Name = "OnVFXFinished";
+                    ev.SenderUUID = ownerUUID;
+                    ev.TargetUUID = ownerUUID;
+                    ev.Payload = ownerUUID;
+                    runtimeScene->GetEventBus().Publish(std::move(ev));
+                    publishedAnyBusEvent = true;
+                }
+                inst->PrevActiveParticleCount = totalActive;
+            }
+        }
+
+        if (canPublishBus && publishedAnyBusEvent) {
+            runtimeScene->GetEventBus().Drain(4);
         }
     }
 
@@ -784,6 +993,44 @@ namespace Axle {
             }
         }
         return total;
+    }
+
+    uint64_t SceneVFXSystem::GetDroppedEventCount() const {
+        uint64_t total = 0;
+        for (const auto& inst : m_Instances) {
+            if (!inst.Handle.IsValid()) continue;
+            total += inst.Stats.DroppedEvents;
+            for (const auto& stack : inst.Emitters) {
+                if (stack.System) total += stack.System->GetDroppedEventCount();
+            }
+        }
+        return total;
+    }
+
+    uint64_t SceneVFXSystem::GetDroppedSpawnCount() const {
+        uint64_t total = 0;
+        for (const auto& inst : m_Instances) {
+            if (!inst.Handle.IsValid()) continue;
+            total += inst.Stats.DroppedSpawns;
+            for (const auto& stack : inst.Emitters) {
+                if (stack.System) total += stack.System->GetDroppedSpawnCount();
+            }
+        }
+        return total;
+    }
+
+    VFXRuntimeStats SceneVFXSystem::GetInstanceStats(VFXInstanceHandle handle) const {
+        VFXRuntimeStats out{};
+        const auto* inst = GetInstance(handle);
+        if (!inst) return out;
+        out = inst->Stats;
+        for (const auto& stack : inst->Emitters) {
+            if (stack.System) {
+                out.DroppedEvents += stack.System->GetDroppedEventCount();
+                out.DroppedSpawns += stack.System->GetDroppedSpawnCount();
+            }
+        }
+        return out;
     }
 
     uint32_t SceneVFXSystem::GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const {

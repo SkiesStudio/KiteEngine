@@ -262,6 +262,12 @@ namespace Axle {
         block.SetFloat("particleRadius", config.Collision.ParticleRadius);
         block.SetFloat("floorHeight", config.Collision.FloorHeight);
         block.SetBool("floorKill", config.Collision.FloorKill);
+        block.SetBool("primitivesInLocalSpace", config.Collision.PrimitivesInLocalSpace);
+        block.SetString("collisionLayerMask", std::to_string(config.Collision.CollisionLayerMask));
+        block.SetBool("ignoreTriggers", config.Collision.IgnoreTriggers);
+        block.SetBool("ignoreOwnerBody", config.Collision.IgnoreOwnerBody);
+        block.SetBool("useSphereCast", config.Collision.UseSphereCast);
+        block.SetUInt("maxQueriesPerTick", config.Collision.MaxQueriesPerTick);
         block.SetBool("useSizeDistribution", config.UseSizeDistribution);
         block.SetBool("useSpeedDistribution", config.UseSpeedDistribution);
         block.SetBool("useAlphaDistribution", config.UseAlphaDistribution);
@@ -286,6 +292,17 @@ namespace Axle {
             child->SetFloat("restitution", box.Restitution);
             child->SetFloat("friction", box.Friction);
             child->SetBool("kill", box.KillOnCollision);
+            block.Children.push_back(child);
+        }
+        for (const auto& sphere : config.Collision.Spheres) {
+            auto child = std::make_shared<AssetBlock>();
+            child->Type = "CollisionSphere";
+            child->SetVec3("center", sphere.Center);
+            child->SetFloat("radius", sphere.Radius);
+            child->SetBool("inside", sphere.CollideInside);
+            child->SetFloat("restitution", sphere.Restitution);
+            child->SetFloat("friction", sphere.Friction);
+            child->SetBool("kill", sphere.KillOnCollision);
             block.Children.push_back(child);
         }
         for (const auto& field : config.ForceFields) {
@@ -614,8 +631,22 @@ namespace Axle {
         outConfig.Collision.ParticleRadius = block.GetFloat("particleRadius", outConfig.Collision.ParticleRadius);
         outConfig.Collision.FloorHeight = block.GetFloat("floorHeight", outConfig.Collision.FloorHeight);
         outConfig.Collision.FloorKill = block.GetBool("floorKill", outConfig.Collision.FloorKill);
+        outConfig.Collision.PrimitivesInLocalSpace =
+            block.GetBool("primitivesInLocalSpace", outConfig.Collision.PrimitivesInLocalSpace);
+        if (block.HasProperty("collisionLayerMask")) {
+            try {
+                outConfig.Collision.CollisionLayerMask = std::stoull(block.GetString("collisionLayerMask", "18446744073709551615"));
+            } catch (const std::exception&) {
+                outConfig.Collision.CollisionLayerMask = 0xFFFFFFFFFFFFFFFFull;
+            }
+        }
+        outConfig.Collision.IgnoreTriggers = block.GetBool("ignoreTriggers", outConfig.Collision.IgnoreTriggers);
+        outConfig.Collision.IgnoreOwnerBody = block.GetBool("ignoreOwnerBody", outConfig.Collision.IgnoreOwnerBody);
+        outConfig.Collision.UseSphereCast = block.GetBool("useSphereCast", outConfig.Collision.UseSphereCast);
+        outConfig.Collision.MaxQueriesPerTick = block.GetUInt("maxQueriesPerTick", outConfig.Collision.MaxQueriesPerTick);
         outConfig.Collision.Planes.clear();
         outConfig.Collision.Boxes.clear();
+        outConfig.Collision.Spheres.clear();
 
         outConfig.Bursts.clear();
         outConfig.ForceFields.clear();
@@ -689,6 +720,15 @@ namespace Axle {
                 box.Friction = child->GetFloat("friction", box.Friction);
                 box.KillOnCollision = child->GetBool("kill", box.KillOnCollision);
                 outConfig.Collision.Boxes.push_back(box);
+            } else if (child->Type == "CollisionSphere") {
+                ParticleCollisionSphere sphere;
+                sphere.Center = child->GetVec3("center", sphere.Center);
+                sphere.Radius = child->GetFloat("radius", sphere.Radius);
+                sphere.CollideInside = child->GetBool("inside", sphere.CollideInside);
+                sphere.Restitution = child->GetFloat("restitution", sphere.Restitution);
+                sphere.Friction = child->GetFloat("friction", sphere.Friction);
+                sphere.KillOnCollision = child->GetBool("kill", sphere.KillOnCollision);
+                outConfig.Collision.Spheres.push_back(sphere);
             } else if (child->Type == "ScalarDistribution") {
                 const std::string slot = child->GetString("slot", "");
                 VFXFloatDistribution* targetDist = nullptr;

@@ -2,6 +2,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/SceneCommandBuffer.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <cassert>
 
 namespace Axle {
@@ -175,6 +176,175 @@ namespace Axle {
             return runtimeScene->GetPossessedPawn(m_Entity);
         }
         return {};
+    }
+
+    namespace {
+        inline VFXInstanceHandle ToVFXHandle(ScriptVFXHandle h) {
+            return VFXInstanceHandle{h.Slot, h.Generation};
+        }
+        inline ScriptVFXHandle ToScriptVFXHandle(VFXInstanceHandle h) {
+            return ScriptVFXHandle{h.Slot, h.Generation};
+        }
+    } // namespace
+
+    ScriptVFXHandle ScriptableEntity::SpawnVFXAtWorld(const std::string& assetPath,
+                                                      const glm::vec3& worldPos,
+                                                      const glm::quat& worldRot,
+                                                      bool autoPlay) {
+        if (!m_Entity || !m_Entity.GetSceneData() || !m_Entity.GetScene()) return {};
+        auto* sceneData = m_Entity.GetSceneData();
+        auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene();
+        if (!runtimeScene) return {};
+
+        Entity fxEntity = sceneData->CreateEntity("ScriptSpawnedVFX");
+        auto& tc = fxEntity.GetComponent<TransformComponent>();
+        tc.Translation = worldPos;
+        tc.Rotation = worldRot;
+        fxEntity.RecomputeWorldTransform();
+
+        auto& comp = fxEntity.AddComponent<VFXComponent>();
+        if (!assetPath.empty()) {
+            comp.SetReference(UUID{0}, assetPath);
+        }
+        comp.AutoPlay = autoPlay;
+        const auto h = runtimeScene->GetVFXSystem().EnsureInstance(
+            *sceneData, static_cast<entt::entity>(fxEntity), runtimeScene->GetPhysicsScene());
+        if (auto* inst = runtimeScene->GetVFXSystem().GetInstance(h)) {
+            inst->LastWorldPosition = worldPos;
+            inst->LastWorldRotation = worldRot;
+        }
+        return ToScriptVFXHandle(h);
+    }
+
+    ScriptVFXHandle ScriptableEntity::SpawnVFXAtSocket(Entity socketEntity,
+                                                       const std::string& assetPath,
+                                                       bool autoPlay) {
+        if (!m_Entity || !m_Entity.GetSceneData() || !m_Entity.GetScene()) return {};
+        auto* sceneData = m_Entity.GetSceneData();
+        auto* runtimeScene = m_Entity.GetScene()->GetRuntimeScene();
+        if (!runtimeScene) return {};
+
+        Entity fxEntity = sceneData->CreateEntity("SocketSpawnedVFX");
+        if (socketEntity) {
+            fxEntity.SetParent(socketEntity, false);
+            auto& tc = fxEntity.GetComponent<TransformComponent>();
+            tc.Translation = glm::vec3(0.0f);
+            tc.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            tc.Scale = glm::vec3(1.0f);
+        }
+        const glm::mat4 worldMat = fxEntity.RecomputeWorldTransform();
+
+        auto& comp = fxEntity.AddComponent<VFXComponent>();
+        if (!assetPath.empty()) {
+            comp.SetReference(UUID{0}, assetPath);
+        }
+        comp.AutoPlay = autoPlay;
+        const auto h = runtimeScene->GetVFXSystem().EnsureInstance(
+            *sceneData, static_cast<entt::entity>(fxEntity), runtimeScene->GetPhysicsScene());
+        if (auto* inst = runtimeScene->GetVFXSystem().GetInstance(h)) {
+            inst->LastWorldPosition = glm::vec3(worldMat[3]);
+            glm::vec3 scale{
+                glm::length(glm::vec3(worldMat[0])),
+                glm::length(glm::vec3(worldMat[1])),
+                glm::length(glm::vec3(worldMat[2]))
+            };
+            glm::mat3 axes(worldMat);
+            for (int a = 0; a < 3; ++a) axes[a] /= std::max(scale[a], 0.0001f);
+            inst->LastWorldScale = scale;
+            inst->LastWorldRotation = glm::normalize(glm::quat_cast(axes));
+        }
+        return ToScriptVFXHandle(h);
+    }
+
+    ScriptVFXHandle ScriptableEntity::GetEntityVFXHandle(Entity targetEntity) const {
+        Entity e = targetEntity ? targetEntity : m_Entity;
+        if (!e || !e.GetScene() || !e.GetScene()->GetRuntimeScene() || !e.GetSceneData()) return {};
+        auto* runtimeScene = e.GetScene()->GetRuntimeScene();
+        if (auto* inst = runtimeScene->GetVFXSystem().GetEntityInstance(*e.GetSceneData(), static_cast<entt::entity>(e))) {
+            return ToScriptVFXHandle(inst->Handle);
+        }
+        return {};
+    }
+
+    bool ScriptableEntity::IsVFXHandleValid(ScriptVFXHandle handle) const {
+        if (!handle.IsValid() || !m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) {
+            return false;
+        }
+        return m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().GetInstance(ToVFXHandle(handle)) != nullptr;
+    }
+
+    void ScriptableEntity::PlayVFX(ScriptVFXHandle handle) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().Play(ToVFXHandle(handle));
+    }
+
+    void ScriptableEntity::PauseVFX(ScriptVFXHandle handle) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().Pause(ToVFXHandle(handle));
+    }
+
+    void ScriptableEntity::ResumeVFX(ScriptVFXHandle handle) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().Resume(ToVFXHandle(handle));
+    }
+
+    void ScriptableEntity::StopVFXEmitting(ScriptVFXHandle handle) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().StopEmitting(ToVFXHandle(handle));
+    }
+
+    void ScriptableEntity::StopVFXAndClear(ScriptVFXHandle handle) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().StopAndClear(ToVFXHandle(handle));
+    }
+
+    void ScriptableEntity::RestartVFX(ScriptVFXHandle handle) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        auto* rt = m_Entity.GetScene()->GetRuntimeScene();
+        rt->GetVFXSystem().Restart(ToVFXHandle(handle), rt->GetPhysicsScene());
+    }
+
+    void ScriptableEntity::EmitVFXBurst(ScriptVFXHandle handle,
+                                          uint32_t count,
+                                          const glm::vec3& worldPos,
+                                          const glm::quat& worldRot) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().EmitBurst(ToVFXHandle(handle), count, worldPos, worldRot);
+    }
+
+    void ScriptableEntity::NotifyVFXTeleportCut(ScriptVFXHandle handle) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return;
+        m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().NotifyTeleportCut(ToVFXHandle(handle));
+    }
+
+    bool ScriptableEntity::SetVFXFloat(ScriptVFXHandle handle, const std::string& paramId, float value) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return false;
+        return m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().SetInstanceParameter(
+            ToVFXHandle(handle), paramId, VFXTypedValue::FromFloat(value));
+    }
+
+    bool ScriptableEntity::SetVFXBool(ScriptVFXHandle handle, const std::string& paramId, bool value) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return false;
+        return m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().SetInstanceParameter(
+            ToVFXHandle(handle), paramId, VFXTypedValue::FromBool(value));
+    }
+
+    bool ScriptableEntity::SetVFXInt(ScriptVFXHandle handle, const std::string& paramId, int32_t value) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return false;
+        return m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().SetInstanceParameter(
+            ToVFXHandle(handle), paramId, VFXTypedValue::FromInt(value));
+    }
+
+    bool ScriptableEntity::SetVFXVec3(ScriptVFXHandle handle, const std::string& paramId, const glm::vec3& value) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return false;
+        return m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().SetInstanceParameter(
+            ToVFXHandle(handle), paramId, VFXTypedValue::FromVec3(value));
+    }
+
+    bool ScriptableEntity::SetVFXColor(ScriptVFXHandle handle, const std::string& paramId, const glm::vec4& value) {
+        if (!m_Entity || !m_Entity.GetScene() || !m_Entity.GetScene()->GetRuntimeScene()) return false;
+        return m_Entity.GetScene()->GetRuntimeScene()->GetVFXSystem().SetInstanceParameter(
+            ToVFXHandle(handle), paramId, VFXTypedValue::FromColor(value));
     }
 
 }

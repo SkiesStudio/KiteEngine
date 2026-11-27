@@ -321,6 +321,10 @@ namespace Axle {
                             box.Min.y < box.Max.y && box.Min.z < box.Max.z &&
                             std::isfinite(box.Restitution) && std::isfinite(box.Friction),
                         "collision box");
+            for (const auto& sphere : collision.Spheres)
+                require(finite(sphere.Center) && std::isfinite(sphere.Radius) && sphere.Radius > 0.0f &&
+                            std::isfinite(sphere.Restitution) && std::isfinite(sphere.Friction),
+                        "collision sphere");
             for (const auto& field : config.ForceFields)
                 require(static_cast<unsigned>(field.Type) <= 3 && static_cast<unsigned>(field.Falloff) <= 2 &&
                             finite(field.Position) && finite(field.Direction) &&

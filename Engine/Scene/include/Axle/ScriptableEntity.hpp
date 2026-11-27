@@ -3,6 +3,7 @@
 #include <Axle/SceneEventBus.hpp>
 #include <Axle/Timestep.hpp>
 #include <Axle/UI/UIDataContext.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <filesystem>
 #include <functional>
 #include <string_view>
@@ -20,6 +21,15 @@ namespace Axle {
         glm::vec3 ContactPoint{ 0.0f };
         glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
         float Impulse = 0.0f;
+    };
+
+    // ABI-safe POD handle matching VFXInstanceHandle slot/generation layout without pulling Engine/VFX headers.
+    struct ScriptVFXHandle {
+        uint32_t Slot = UINT32_MAX;
+        uint32_t Generation = 0;
+
+        bool IsValid() const { return Slot != UINT32_MAX && Generation != 0; }
+        bool operator==(const ScriptVFXHandle&) const = default;
     };
 
     class ScriptableEntity {
@@ -95,6 +105,33 @@ namespace Axle {
         void PossessPawn(Entity pawn);
         void UnpossessPawn();
         Entity GetPossessedPawn() const;
+
+        // Non-virtual ABI-safe VFX Gameplay Control & Socket Spawning (M20-04.3, keeps AXLE_SCRIPT_ABI_VERSION == 5)
+        ScriptVFXHandle SpawnVFXAtWorld(const std::string& assetPath,
+                                        const glm::vec3& worldPos,
+                                        const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                                        bool autoPlay = true);
+        ScriptVFXHandle SpawnVFXAtSocket(Entity socketEntity,
+                                         const std::string& assetPath,
+                                         bool autoPlay = true);
+        ScriptVFXHandle GetEntityVFXHandle(Entity targetEntity = {}) const;
+        bool IsVFXHandleValid(ScriptVFXHandle handle) const;
+        void PlayVFX(ScriptVFXHandle handle);
+        void PauseVFX(ScriptVFXHandle handle);
+        void ResumeVFX(ScriptVFXHandle handle);
+        void StopVFXEmitting(ScriptVFXHandle handle);
+        void StopVFXAndClear(ScriptVFXHandle handle);
+        void RestartVFX(ScriptVFXHandle handle);
+        void EmitVFXBurst(ScriptVFXHandle handle,
+                          uint32_t count,
+                          const glm::vec3& worldPos,
+                          const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        void NotifyVFXTeleportCut(ScriptVFXHandle handle);
+        bool SetVFXFloat(ScriptVFXHandle handle, const std::string& paramId, float value);
+        bool SetVFXBool(ScriptVFXHandle handle, const std::string& paramId, bool value);
+        bool SetVFXInt(ScriptVFXHandle handle, const std::string& paramId, int32_t value);
+        bool SetVFXVec3(ScriptVFXHandle handle, const std::string& paramId, const glm::vec3& value);
+        bool SetVFXColor(ScriptVFXHandle handle, const std::string& paramId, const glm::vec4& value);
 
         // Gameplay SDK Helpers (deferred mutations, sibling scripts, prefab spawning)
         SceneCommandBuffer& GetCommandBuffer();

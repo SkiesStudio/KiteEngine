@@ -14,6 +14,7 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/RenderCapabilities.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/RenderParticleData.hpp>
 #include <Axle/RenderWorld.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -1441,6 +1442,125 @@ namespace {
         return true;
     }
 
+    class SocketSlashVFXScript final : public Axle::ScriptableEntity {
+    public:
+        Axle::ScriptVFXHandle SpawnedHandle{};
+        int MarkerFireCount = 0;
+        bool FloatSetOk = false;
+
+        void OnCreate() override {
+            SubscribeEvent("SlashImpact", [this](const Axle::SceneEvent& ev) {
+                if (ev.SenderUUID != GetEntity().GetUUID()) return;
+                ++MarkerFireCount;
+                const auto children = GetChildren();
+                if (children.empty()) return;
+                const Axle::Entity socketTarget = children[0];
+                SpawnedHandle = SpawnVFXAtSocket(socketTarget, "", true);
+                if (IsVFXHandleValid(SpawnedHandle)) {
+                    const glm::vec3 socketPos = glm::vec3(socketTarget.GetWorldTransform()[3]);
+                    EmitVFXBurst(SpawnedHandle, 8, socketPos);
+                    SetVFXVec3(SpawnedHandle, "nonexistent", glm::vec3(1.0f));
+                    FloatSetOk = SetVFXFloat(SpawnedHandle, "intensity", 2.0f);
+                    (void)FloatSetOk;
+                }
+            });
+        }
+    };
+
+    bool TestM19MarkerSocketSpawnLerpAndScriptVFXAPI() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m20-slash";
+        clipDef.Name = "SlashClip";
+        clipDef.Duration = 1.0f;
+        clipDef.FrameRate = 60.0f;
+        {
+            AnimationChannel handChan;
+            handChan.BoneName = "HandR";
+            handChan.Positions = {
+                {0.0f, glm::vec3(0.0f, 0.0f, 0.0f)},
+                {1.0f, glm::vec3(2.0f, 0.0f, 0.0f)}
+            };
+            clipDef.Channels.push_back(handChan);
+        }
+        clipDef.Events = { {"ev-slash", "SlashImpact", 0.45f, "", 0.0f, 0} };
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m20-ctrl";
+        ctrl.Name = "SlashCtrl";
+        ctrl.EntryStateId = "s-slash";
+        ctrl.States = { {"s-slash", "SlashClip", AnimationNodeType::Clip, "inline:slash", 1.0f, false} };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips;
+        clips["inline:slash"] = BuildBatch4Clip(clipDef, rig.get());
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled SlashCtrl state machine");
+
+        auto scene = std::make_shared<Scene>();
+        auto hero = scene->CreateEntity("SlashHero");
+        auto animator = std::make_shared<Animator>(rig);
+        animator->SetStateMachine(sm);
+        hero.AddComponent<AnimatorComponent>(animator);
+
+        auto sword = scene->CreateEntity("SlashSocket");
+        sword.SetParent(hero, false);
+        auto& bsc = sword.AddComponent<BoneSocketComponent>();
+        bsc.SocketId = "hand-r-sock";
+        bsc.SocketName = "RightHand";
+        bsc.TargetEntityUUID = hero.GetUUID();
+        bsc.BoneName = "HandR";
+
+        auto& ssc = hero.AddComponent<ScriptStackComponent>();
+        ssc.AddScript<SocketSlashVFXScript>("SocketSlashVFXScript");
+
+        scene->OnRuntimeStart(nullptr);
+        auto* script = ssc.GetScript<SocketSlashVFXScript>();
+        ANIMATION_CHECK(script != nullptr, "Initialized SocketSlashVFXScript instance");
+
+        // Step 1: 0.4s (< 0.45s marker) establishes PrevTickPose
+        scene->ExecuteFixedTick(Timestep(0.4f), nullptr);
+        ANIMATION_CHECK(script->MarkerFireCount == 0 && !script->SpawnedHandle.IsValid(),
+                        "SlashImpact does not fire before trigger time 0.45s");
+
+        // Step 2: 0.4s -> 0.5s crosses 0.45s marker; ExecuteAnimationVFXPhase drains bus and steps VFX in SAME tick
+        scene->ExecuteFixedTick(Timestep(0.1f), nullptr);
+        ANIMATION_CHECK(script->MarkerFireCount == 1 && script->IsVFXHandleValid(script->SpawnedHandle),
+                        "M19 SlashImpact marker fires exactly once and spawns socket VFX in the same tick");
+
+        const VFXInstanceHandle vfxHandle{script->SpawnedHandle.Slot, script->SpawnedHandle.Generation};
+        ANIMATION_CHECK(scene->GetVFXSystem().GetActiveParticleCount(vfxHandle) >= 8,
+                        "Spawned socket VFX emits particles immediately on trigger tick (zero 1-tick lag)");
+
+        // Multiple SceneExtraction calls at PresentationAlpha 0.0, 0.5, 1.0 interpolate smoothly without double-drain
+        SceneExtractionOptions opt0; opt0.PresentationAlphaOverride = 0.0f;
+        SceneExtractionOptions optHalf; optHalf.PresentationAlphaOverride = 0.5f;
+        SceneExtractionOptions opt1; opt1.PresentationAlphaOverride = 1.0f;
+        const auto world0 = ExtractRenderWorld(*scene, opt0);
+        const auto worldHalf = ExtractRenderWorld(*scene, optHalf);
+        const auto world1 = ExtractRenderWorld(*scene, opt1);
+        ANIMATION_CHECK(script->MarkerFireCount == 1, "Multiple ExtractRenderWorld views never double-drain events");
+        ANIMATION_CHECK(!world0.Particles.empty() && !worldHalf.Particles.empty() && !world1.Particles.empty(),
+                        "Presentation interpolation extracts socket VFX across all alpha weights");
+        ANIMATION_CHECK(world0.Particles[0]->Position.x < worldHalf.Particles[0]->Position.x &&
+                            worldHalf.Particles[0]->Position.x < world1.Particles[0]->Position.x,
+                        "Socket VFX extraction interpolates cleanly between PrevTickPose and CurrTickPose");
+
+        // Entity/slot teardown and runtime stop invalidate ScriptVFXHandle safely with zero UAF or leaked listeners
+        const Axle::ScriptVFXHandle staleHandle = script->SpawnedHandle;
+        scene->GetVFXSystem().TeardownEntity(*scene, scene->GetVFXSystem().GetInstance(vfxHandle)->OwnerEntity);
+        ANIMATION_CHECK(!script->IsVFXHandleValid(staleHandle),
+                        "Entity VFX teardown invalidates ScriptVFXHandle cleanly while script stays alive");
+        script->PlayVFX(staleHandle);
+        script->StopVFXAndClear(staleHandle);
+
+        scene->OnRuntimeStop(nullptr);
+        ANIMATION_CHECK(scene->GetVFXSystem().GetInstance(vfxHandle) == nullptr &&
+                            scene->GetEventBus().GetSubscriptionCount() == 0,
+                        "OnRuntimeStop clears runtime instances and unsubscribes script event listeners cleanly");
+        return true;
+    }
+
 } // namespace
 
 bool RunAnimationBatch4Tests() {
@@ -1458,5 +1578,6 @@ bool RunAnimationBatch4Tests() {
     if (!TestAnimatorComponentHelpersAndRequiresPrePhysicsPoseSerialization()) return false;
     if (!TestM19A21SkinnedExtractionPalettesOverridesAndDeformedBounds()) return false;
     if (!TestM19A33CaptureFilteringRTAndOpenGLCompatibility()) return false;
+    if (!TestM19MarkerSocketSpawnLerpAndScriptVFXAPI()) return false;
     return true;
 }

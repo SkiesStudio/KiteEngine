@@ -1028,6 +1028,120 @@ namespace {
         return true;
     }
 
+    bool TestBoundedCollisionPrimitivesAndEventOrder() {
+        // 1. Authored CollisionSphere exterior bounce + interior containment + PrimitivesInLocalSpace + WorldNormal
+        {
+            Axle::ParticleEmitterConfig worldCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            worldCfg.Modules.SubEmitters = true;
+            worldCfg.EmissionRate = 0.0f;
+            worldCfg.Drag = 0.0f;
+            worldCfg.Lifetime = {5.0f, 5.0f};
+            worldCfg.Collision.Enabled = true;
+            worldCfg.Collision.CollisionMode = Axle::ParticleCollisionMode::PlanesAndBoxes;
+            worldCfg.Collision.PrimitivesInLocalSpace = false;
+            worldCfg.Collision.ParticleRadius = 0.1f;
+            worldCfg.Collision.Restitution = 1.0f;
+            worldCfg.Collision.Friction = 0.0f;
+            worldCfg.Collision.Spheres.emplace_back(glm::vec3(0.0f, 0.0f, 0.0f), 1.0f, false, 1.0f, 0.0f, false);
+            worldCfg.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Collision, "Sparks", 1u, 1.0f);
+
+            Axle::ParticleSystem worldSys(worldCfg);
+            Axle::ParticleSpawnData p;
+            p.Position = glm::vec3(0.0f, 0.9f, 0.0f);
+            p.Velocity = glm::vec3(0.0f, -5.0f, 0.0f);
+            p.Lifetime = 5.0f;
+            worldSys.GetPool().Spawn(p);
+            worldSys.Update(0.1f);
+            VFX_CORE_CHECK(worldSys.GetCollisionCount() == 1 && worldSys.GetPool().GetVelocities()[0].y > 0.0f,
+                           "Exterior CollisionSphere reflects particle outward cleanly");
+            VFX_CORE_CHECK(worldSys.GetEventQueue().size() == 1 &&
+                               worldSys.GetEventQueue()[0].WorldNormal.y > 0.95f &&
+                               worldSys.GetEventQueue()[0].SourceParticleUID != 0,
+                           "Collision event carries surface WorldNormal and persistent SourceParticleUID");
+
+            // Local-space containment sphere with shifted emitter origin (10, 0, 0)
+            Axle::ParticleEmitterConfig localCfg = worldCfg;
+            localCfg.SimulationSpace = Axle::ParticleSimulationSpace::World;
+            localCfg.Collision.PrimitivesInLocalSpace = true;
+            localCfg.Collision.Spheres.clear();
+            localCfg.Collision.Spheres.emplace_back(glm::vec3(0.0f), 2.0f, true, 1.0f, 0.0f, false);
+
+            Axle::ParticleSystem localSys(localCfg);
+            Axle::ParticleSpawnData lp;
+            lp.Position = glm::vec3(11.95f, 0.0f, 0.0f);
+            lp.Velocity = glm::vec3(5.0f, 0.0f, 0.0f);
+            lp.Lifetime = 5.0f;
+            localSys.GetPool().Spawn(lp);
+            localSys.Update(0.1f, glm::vec3(10.0f, 0.0f, 0.0f));
+            VFX_CORE_CHECK(localSys.GetCollisionCount() == 1 && localSys.GetPool().GetPositions()[0].x <= 12.0f &&
+                               localSys.GetPool().GetVelocities()[0].x < 0.0f,
+                           "PrimitivesInLocalSpace evaluates CollisionSphere containment relative to emitter origin");
+        }
+
+        // 2. Per-emitter & scene-wide MaxQueriesPerTick + DroppedCollisionQueries + DroppedEvents
+        {
+            Axle::ParticleEmitterConfig qCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            qCfg.Modules.SubEmitters = true;
+            qCfg.EmissionRate = 0.0f;
+            qCfg.Lifetime = {5.0f, 5.0f};
+            qCfg.Collision.Enabled = true;
+            qCfg.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
+            qCfg.Collision.MaxQueriesPerTick = 3;
+            qCfg.Collision.WorldRaycast = [](const glm::vec3& origin, const glm::vec3& dir, float, glm::vec3& hitPt,
+                                             glm::vec3& hitNrm) -> bool {
+                hitPt = origin + dir * 0.01f;
+                hitNrm = glm::vec3(0.0f, 1.0f, 0.0f);
+                return true;
+            };
+            qCfg.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Collision, "Sparks", 1u, 1.0f);
+
+            Axle::ParticleSystem qSys(qCfg);
+            qSys.SetMaxQueuedEvents(2);
+            for (int k = 0; k < 5; ++k) {
+                Axle::ParticleSpawnData sp;
+                sp.ParticleUID = static_cast<uint32_t>(k + 1);
+                sp.Position = glm::vec3(static_cast<float>(k), 0.1f, 0.0f);
+                sp.Velocity = glm::vec3(0.0f, -2.0f, 0.0f);
+                sp.Lifetime = 5.0f;
+                qSys.GetPool().Spawn(sp);
+            }
+            qSys.Update(0.1f);
+            VFX_CORE_CHECK(qSys.GetCollisionCount() == 3 && qSys.GetDroppedCollisionQueryCount() == 2,
+                           "MaxQueriesPerTick caps ScenePhysics queries cleanly and records DroppedCollisionQueries");
+            VFX_CORE_CHECK(qSys.GetEventQueue().size() == 2 && qSys.GetDroppedEventCount() == 1,
+                           "Bounded event queue caps queued events and records DroppedEvents cleanly");
+            VFX_CORE_CHECK(qSys.GetEventQueue()[0].EventSeq < qSys.GetEventQueue()[1].EventSeq &&
+                               qSys.GetEventQueue()[0].SourceParticleUID != qSys.GetEventQueue()[1].SourceParticleUID,
+                           "ParticleEvents record monotonic EventSeq and stable SourceParticleUID");
+        }
+
+        // 3. CollisionSphere & 64-layer settings serialization + negative radius validation rejection
+        {
+            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("CollisionSchema");
+            auto& col = def.Emitters[0].Config.Collision;
+            col.Enabled = true;
+            col.CollisionMode = Axle::ParticleCollisionMode::PlanesAndBoxes;
+            col.PrimitivesInLocalSpace = true;
+            col.CollisionLayerMask = (1ull << 0) | (1ull << 3);
+            col.IgnoreTriggers = false;
+            col.IgnoreOwnerBody = false;
+            col.UseSphereCast = true;
+            col.MaxQueriesPerTick = 64;
+            col.Spheres.emplace_back(glm::vec3(1.0f, 2.0f, -1.0f), 1.75f, true, 0.4f, 0.25f, true);
+
+            const std::string dsl = Axle::VFXAssetCodec::Serialize(def);
+            Axle::ParticleEffectDefinition reloaded;
+            VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, reloaded) && reloaded == def,
+                           "M20-04.1 CollisionSphere & query budget schema round-trips losslessly");
+
+            reloaded.Emitters[0].Config.Collision.Spheres[0].Radius = -0.5f;
+            std::vector<std::string> errors;
+            VFX_CORE_CHECK(!Axle::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
+                           "Negative CollisionSphere radius fails validation cleanly");
+        }
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -1045,6 +1159,7 @@ int main() {
     if (!TestBlackboardValidationAndAtomicRename()) return 1;
     if (!TestMotionContinuityAndKinematicModules()) return 1;
     if (!TestSharedTransportAndDeterministicSeek()) return 1;
+    if (!TestBoundedCollisionPrimitivesAndEventOrder()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

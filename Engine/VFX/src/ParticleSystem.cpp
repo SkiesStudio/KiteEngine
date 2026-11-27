@@ -81,10 +81,16 @@ namespace Axle {
         m_TotalSimulationTime = 0.0f;
         m_EmitterTime = 0.0f;
         m_CollisionCount = 0;
+        m_DroppedCollisionQueries = 0;
+        m_DroppedEvents = 0;
+        m_DroppedSpawns = 0;
         m_NextSpawnUID = 1;
+        m_NextEventSeq = 1;
         m_BurstDrawCounter = 0;
         m_EventDrawCounter = 0;
         m_HasPrevWorldTransform = false;
+        m_HasLastCollisionWorldPos = false;
+        m_LastCollisionWorldPos = glm::vec3(0.0f);
         m_PrevWorldPosition = glm::vec3(0.0f);
         m_PrevWorldScale = glm::vec3(1.0f);
         m_PrevWorldRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
@@ -173,7 +179,12 @@ namespace Axle {
         return (it != m_ChildSystems.end()) ? it->second : nullptr;
     }
 
-    void ParticleSystem::DispatchSubEmitters(SubEmitterTrigger trigger, const glm::vec3& pos, const glm::vec3& vel, const glm::vec4& color) {
+    void ParticleSystem::DispatchSubEmitters(SubEmitterTrigger trigger,
+                                             const glm::vec3& pos,
+                                             const glm::vec3& vel,
+                                             const glm::vec4& color,
+                                             const glm::vec3& surfaceNormal,
+                                             uint32_t sourceParticleUID) {
         if (!m_Config.Modules.SubEmitters) return;
         for (const auto& sub : m_Config.SubEmitters) {
             if (sub.Trigger == trigger) {
@@ -183,13 +194,34 @@ namespace Axle {
                     const auto worldPos =
                         local ? m_WorldPosition + m_WorldRotation * (pos * m_WorldScale) : pos;
                     const auto worldVel = local ? m_WorldRotation * (vel * m_WorldScale) : vel;
+                    const glm::vec3 worldNormal = local
+                        ? (glm::length(m_WorldRotation * surfaceNormal) > 1e-5f
+                               ? glm::normalize(m_WorldRotation * surfaceNormal)
+                               : glm::vec3(0.0f, 1.0f, 0.0f))
+                        : surfaceNormal;
                     if (m_SubEmitterCallback && !m_SuppressExternalCallbacks)
                         m_SubEmitterCallback(trigger, sub.TargetEmitterName, worldPos, worldVel, color,
                                              sub.EmitCount);
-                    if (m_EventQueue.size() < 500)
-                        m_EventQueue.push_back({m_Config.Name, sub.TargetEmitterName, trigger, worldPos,
-                                                worldVel, color, sub.EmitCount, sub.InheritColor,
-                                                sub.InheritVelocity, sub.VelocityInheritance});
+                    if (m_EventQueue.size() < m_MaxQueuedEvents) {
+                        ParticleEvent ev;
+                        ev.SourceEmitterName = m_Config.Name;
+                        ev.TargetEmitterName = sub.TargetEmitterName;
+                        ev.Trigger = trigger;
+                        ev.WorldPosition = worldPos;
+                        ev.WorldVelocity = worldVel;
+                        ev.Color = color;
+                        ev.Count = sub.EmitCount;
+                        ev.InheritColor = sub.InheritColor;
+                        ev.InheritVelocity = sub.InheritVelocity;
+                        ev.VelocityInheritScale = sub.VelocityInheritance;
+                        ev.WorldNormal = worldNormal;
+                        ev.SourceParticleUID = sourceParticleUID;
+                        ev.EventSeq = m_NextEventSeq++;
+                        ev.SourceEmitterIndex = m_EmitterIndex;
+                        m_EventQueue.push_back(std::move(ev));
+                    } else {
+                        ++m_DroppedEvents;
+                    }
                     auto it = m_ChildSystems.find(sub.TargetEmitterName);
                     if (it != m_ChildSystems.end() && it->second) {
                         it->second->SetEmitterTransform(m_WorldPosition, m_WorldRotation, m_WorldScale);
@@ -266,8 +298,12 @@ namespace Axle {
             data.UVSubFrame = glm::vec4(0.0f);
 
             uint32_t spawnedIdx = m_Pool.Spawn(data);
-            if (spawnedIdx == ParticlePool::INVALID_INDEX) break;
-            DispatchSubEmitters(SubEmitterTrigger::Birth, data.Position, data.Velocity, data.StartColor);
+            if (spawnedIdx == ParticlePool::INVALID_INDEX) {
+                ++m_DroppedSpawns;
+                break;
+            }
+            DispatchSubEmitters(SubEmitterTrigger::Birth, data.Position, data.Velocity, data.StartColor,
+                                glm::vec3(0.0f, 1.0f, 0.0f), uid);
         }
     }
 
@@ -351,10 +387,14 @@ namespace Axle {
             data.UVSubFrame = glm::vec4(0.0f, 0.0f, 0.0f, lightingFlag);
         }
 
-        if (m_Pool.Spawn(data) == ParticlePool::INVALID_INDEX) return;
+        if (m_Pool.Spawn(data) == ParticlePool::INVALID_INDEX) {
+            ++m_DroppedSpawns;
+            return;
+        }
 
         // Only successful births generate events.
-        DispatchSubEmitters(SubEmitterTrigger::Birth, data.Position, data.Velocity, data.StartColor);
+        DispatchSubEmitters(SubEmitterTrigger::Birth, data.Position, data.Velocity, data.StartColor,
+                            glm::vec3(0.0f, 1.0f, 0.0f), uid);
     }
 
     void ParticleSystem::Update(float dt, const glm::vec3& emitterWorldPos, const glm::quat& emitterWorldRot, const glm::vec3& emitterWorldScale) {
@@ -544,12 +584,15 @@ namespace Axle {
         }
 
         float dragFactor = (m_Config.Drag > 0.0f) ? glm::clamp(1.0f - m_Config.Drag * dt, 0.0f, 1.0f) : 1.0f;
+        uint32_t emitterQueriesUsed = 0;
 
         while (i < m_Pool.GetActiveCount()) {
+            const uint32_t particleUID = m_Pool.GetParticleUIDs()[i];
             ages[i] += dt;
             if (ages[i] >= lifetimes[i]) {
                 // Sub-Emitter Trigger on Death
-                DispatchSubEmitters(SubEmitterTrigger::Death, positions[i], velocities[i], colors[i]);
+                DispatchSubEmitters(SubEmitterTrigger::Death, positions[i], velocities[i], colors[i],
+                                    glm::vec3(0.0f, 1.0f, 0.0f), particleUID);
                 m_Pool.Kill(i);
                 continue; // Element at last slot was swapped to index i, re-evaluate index i
             }
@@ -632,7 +675,10 @@ namespace Axle {
             if (m_Config.Collision.Enabled) {
                 bool collided = false;
                 bool killParticle = m_Config.Collision.KillOnCollision;
-                float radius = (m_Config.Collision.ParticleRadius > 0.0f) ? m_Config.Collision.ParticleRadius : (sizes[i] * 0.5f);
+                const float rawRadius = (m_Config.Collision.ParticleRadius > 0.0f)
+                    ? m_Config.Collision.ParticleRadius
+                    : (sizes[i] * 0.5f);
+                float radius = rawRadius;
                 float rest = m_Config.Collision.Restitution;
                 float fric = m_Config.Collision.Friction;
                 float minBounce = m_Config.Collision.MinBounceSpeed;
@@ -642,39 +688,72 @@ namespace Axle {
                 for (int axis = 0; axis < 3; ++axis)
                     if (std::abs(safeScale[axis]) < 0.0001f)
                         safeScale[axis] = 0.0001f;
+                const float maxScale = std::max({std::abs(safeScale.x), std::abs(safeScale.y), std::abs(safeScale.z)});
                 auto collisionPrev =
                     local ? m_WorldPosition + m_WorldRotation * (prevPos * m_WorldScale) : prevPos;
                 auto collisionPos =
                     local ? m_WorldPosition + m_WorldRotation * (nextPos * m_WorldScale) : nextPos;
                 auto collisionVel = local ? m_WorldRotation * (velocities[i] * m_WorldScale) : velocities[i];
                 if (local)
-                    radius *= std::max({std::abs(safeScale.x), std::abs(safeScale.y), std::abs(safeScale.z)});
+                    radius *= maxScale;
+                glm::vec3 hitWorldNormal(0.0f, 1.0f, 0.0f);
 
                 // 1. Floor plane (Floor mode)
                 if (m_Config.Collision.CollisionMode == ParticleCollisionMode::Floor) {
                     ParticleCollisionPlane floorPlane(glm::vec3(0.0f, 1.0f, 0.0f), -m_Config.Collision.FloorHeight, rest, fric, m_Config.Collision.FloorKill);
+                    glm::vec3 floorNormal(0.0f, 1.0f, 0.0f);
                     if (ParticleCollisionSolver::ResolvePlane(floorPlane, collisionPos, collisionVel, radius,
-                                                              rest, fric, minBounce)) {
+                                                              rest, fric, minBounce, &floorNormal)) {
                         collided = true;
+                        hitWorldNormal = floorNormal;
                         if (floorPlane.KillOnCollision) killParticle = true;
                     }
                 }
 
-                // 2. Continuous swept raycast (ScenePhysics or explicit raycast)
+                // 2. Continuous swept raycast / spherecast with per-emitter & per-scene query budget (ScenePhysics)
                 if ((m_Config.Collision.CollisionMode == ParticleCollisionMode::ScenePhysics || m_Config.Collision.WorldRaycast) && m_Config.Collision.WorldRaycast) {
-                    if (ParticleCollisionSolver::ResolveRaycast(m_Config.Collision.WorldRaycast,
-                                                                collisionPrev, collisionPos, collisionVel,
-                                                                radius, rest, fric, minBounce)) {
-                        collided = true;
+                    const bool withinEmitterBudget = (emitterQueriesUsed < m_Config.Collision.MaxQueriesPerTick);
+                    const bool withinSceneBudget =
+                        (m_SceneQueryBudgetRemaining == nullptr) || (*m_SceneQueryBudgetRemaining > 0u);
+                    if (withinEmitterBudget && withinSceneBudget) {
+                        ++emitterQueriesUsed;
+                        if (m_SceneQueryBudgetRemaining != nullptr) {
+                            --(*m_SceneQueryBudgetRemaining);
+                        }
+                        glm::vec3 rayNormal(0.0f, 1.0f, 0.0f);
+                        if (ParticleCollisionSolver::ResolveRaycast(m_Config.Collision.WorldRaycast,
+                                                                    collisionPrev, collisionPos, collisionVel,
+                                                                    radius, rest, fric, minBounce, &rayNormal)) {
+                            collided = true;
+                            hitWorldNormal = rayNormal;
+                        }
+                    } else {
+                        ++m_DroppedCollisionQueries;
+                        if (m_SceneDroppedQueries != nullptr) {
+                            ++(*m_SceneDroppedQueries);
+                        }
                     }
                 }
 
-                // 3. Static Collision Planes
-                if (m_Config.Collision.CollisionMode == ParticleCollisionMode::PlanesAndBoxes)
-                    for (const auto &plane : m_Config.Collision.Planes) {
-                        if (ParticleCollisionSolver::ResolvePlane(plane, collisionPos, collisionVel, radius,
-                                                                  rest, fric, minBounce)) {
-                            collided = true;
+                // 3. Authored Collision Primitives (Planes, Boxes, Spheres) in local or world space
+                if (m_Config.Collision.CollisionMode == ParticleCollisionMode::PlanesAndBoxes) {
+                    const bool evalLocal = m_Config.Collision.PrimitivesInLocalSpace;
+                    glm::vec3 evalPos = evalLocal
+                        ? (local ? nextPos : glm::inverse(m_WorldRotation) * (collisionPos - m_WorldPosition) / safeScale)
+                        : collisionPos;
+                    glm::vec3 evalVel = evalLocal
+                        ? (local ? velocities[i] : glm::inverse(m_WorldRotation) * collisionVel / safeScale)
+                        : collisionVel;
+                    const float evalRadius = evalLocal ? rawRadius : radius;
+                    bool primCollided = false;
+                    glm::vec3 primNormal(0.0f, 1.0f, 0.0f);
+
+                    for (const auto& plane : m_Config.Collision.Planes) {
+                        glm::vec3 n(0.0f, 1.0f, 0.0f);
+                        if (ParticleCollisionSolver::ResolvePlane(plane, evalPos, evalVel, evalRadius,
+                                                                  rest, fric, minBounce, &n)) {
+                            primCollided = true;
+                            primNormal = n;
                             if (plane.KillOnCollision) {
                                 killParticle = true;
                                 break;
@@ -682,28 +761,69 @@ namespace Axle {
                         }
                     }
 
-                // 4. Collision Boxes
-                if (m_Config.Collision.CollisionMode == ParticleCollisionMode::PlanesAndBoxes)
-                    for (const auto &box : m_Config.Collision.Boxes) {
-                        if (ParticleCollisionSolver::ResolveBox(box, collisionPos, collisionVel, radius, rest,
-                                                                fric, minBounce)) {
-                            collided = true;
-                            if (box.KillOnCollision) {
-                                killParticle = true;
-                                break;
+                    if (!killParticle) {
+                        for (const auto& box : m_Config.Collision.Boxes) {
+                            glm::vec3 n(0.0f, 1.0f, 0.0f);
+                            if (ParticleCollisionSolver::ResolveBox(box, evalPos, evalVel, evalRadius, rest,
+                                                                    fric, minBounce, &n)) {
+                                primCollided = true;
+                                primNormal = n;
+                                if (box.KillOnCollision) {
+                                    killParticle = true;
+                                    break;
+                                }
                             }
                         }
                     }
 
+                    if (!killParticle) {
+                        for (const auto& sphere : m_Config.Collision.Spheres) {
+                            glm::vec3 n(0.0f, 1.0f, 0.0f);
+                            if (ParticleCollisionSolver::ResolveSphere(sphere, evalPos, evalVel, evalRadius, rest,
+                                                                       fric, minBounce, &n)) {
+                                primCollided = true;
+                                primNormal = n;
+                                if (sphere.KillOnCollision) {
+                                    killParticle = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (primCollided) {
+                        collided = true;
+                        collisionPos = evalLocal
+                            ? (m_WorldPosition + m_WorldRotation * (evalPos * m_WorldScale))
+                            : evalPos;
+                        collisionVel = evalLocal
+                            ? (m_WorldRotation * (evalVel * m_WorldScale))
+                            : evalVel;
+                        hitWorldNormal = evalLocal
+                            ? (glm::length(m_WorldRotation * primNormal) > 1e-5f
+                                   ? glm::normalize(m_WorldRotation * primNormal)
+                                   : glm::vec3(0.0f, 1.0f, 0.0f))
+                            : primNormal;
+                    }
+                }
+
                 if (collided) {
+                    m_LastCollisionWorldPos = collisionPos;
+                    m_HasLastCollisionWorldPos = true;
                     nextPos =
                         local ? glm::inverse(m_WorldRotation) * (collisionPos - m_WorldPosition) / safeScale
                               : collisionPos;
                     velocities[i] =
                         local ? glm::inverse(m_WorldRotation) * collisionVel / safeScale : collisionVel;
+                    const glm::vec3 simNormal = local
+                        ? (glm::length(glm::inverse(m_WorldRotation) * hitWorldNormal) > 1e-5f
+                               ? glm::normalize(glm::inverse(m_WorldRotation) * hitWorldNormal)
+                               : glm::vec3(0.0f, 1.0f, 0.0f))
+                        : hitWorldNormal;
                     m_CollisionCount++;
                     // Sub-Emitter Trigger on Collision
-                    DispatchSubEmitters(SubEmitterTrigger::Collision, nextPos, velocities[i], colors[i]);
+                    DispatchSubEmitters(SubEmitterTrigger::Collision, nextPos, velocities[i], colors[i],
+                                        simNormal, particleUID);
 
                     if (killParticle) {
                         m_Pool.Kill(i);

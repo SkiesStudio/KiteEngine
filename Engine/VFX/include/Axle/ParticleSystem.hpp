@@ -24,6 +24,10 @@ namespace Axle {
         bool InheritColor = true;
         bool InheritVelocity = false;
         float VelocityInheritScale = 1.0f;
+        glm::vec3 WorldNormal{ 0.0f, 1.0f, 0.0f };
+        uint32_t SourceParticleUID = 0;
+        uint32_t EventSeq = 0;
+        uint32_t SourceEmitterIndex = 0;
     };
 
     class ParticleSystem {
@@ -68,6 +72,22 @@ namespace Axle {
         float GetTotalSimulationTime() const { return m_TotalSimulationTime; }
         float GetEmitterTime() const { return m_EmitterTime; }
         uint64_t GetCollisionCount() const { return m_CollisionCount; }
+        uint64_t GetDroppedCollisionQueryCount() const { return m_DroppedCollisionQueries; }
+        uint64_t GetDroppedEventCount() const { return m_DroppedEvents; }
+        uint64_t GetDroppedSpawnCount() const { return m_DroppedSpawns; }
+        void SetMaxQueuedEvents(uint32_t maxEvents) { m_MaxQueuedEvents = std::max(1u, maxEvents); }
+        uint32_t GetMaxQueuedEvents() const { return m_MaxQueuedEvents; }
+        void SetEmitterIndex(uint32_t index) { m_EmitterIndex = index; }
+        uint32_t GetEmitterIndex() const { return m_EmitterIndex; }
+        void SetCollisionQueryBudget(uint32_t* sceneBudgetRemaining, uint64_t* sceneDroppedQueries) {
+            m_SceneQueryBudgetRemaining = sceneBudgetRemaining;
+            m_SceneDroppedQueries = sceneDroppedQueries;
+        }
+        bool GetLastCollisionWorldPosition(glm::vec3& outWorldPos) const {
+            if (!m_HasLastCollisionWorldPos) return false;
+            outWorldPos = m_LastCollisionWorldPos;
+            return true;
+        }
 
         void SetSeed(uint32_t seed);
         uint32_t GetSeed() const { return m_InitialSeed; }
@@ -102,7 +122,12 @@ namespace Axle {
         void SpawnParticleAt(const glm::vec3& emitterWorldPos,
                              const glm::quat& emitterWorldRot,
                              const glm::vec3& emitterWorldScale);
-        void DispatchSubEmitters(SubEmitterTrigger trigger, const glm::vec3& pos, const glm::vec3& vel, const glm::vec4& color);
+        void DispatchSubEmitters(SubEmitterTrigger trigger,
+                                 const glm::vec3& pos,
+                                 const glm::vec3& vel,
+                                 const glm::vec4& color,
+                                 const glm::vec3& surfaceNormal = glm::vec3(0.0f, 1.0f, 0.0f),
+                                 uint32_t sourceParticleUID = 0);
 
     private:
         ParticleEmitterConfig m_Config;
@@ -113,7 +138,9 @@ namespace Axle {
         glm::vec3 m_PrevWorldPosition{0}, m_PrevWorldScale{1};
         glm::quat m_PrevWorldRotation{1,0,0,0};
         glm::vec3 m_EmitterWorldVelocity{0};
+        glm::vec3 m_LastCollisionWorldPos{0};
         bool m_HasPrevWorldTransform = false;
+        bool m_HasLastCollisionWorldPos = false;
         float m_SpawnAccumulator = 0.0f;
         float m_DistanceAccumulator = 0.0f;
         float m_DelayElapsed = 0.0f;
@@ -121,9 +148,17 @@ namespace Axle {
         float m_TotalSimulationTime = 0.0f;
         float m_EmitterTime = 0.0f;
         uint64_t m_CollisionCount = 0;
+        uint64_t m_DroppedCollisionQueries = 0;
+        uint64_t m_DroppedEvents = 0;
+        uint64_t m_DroppedSpawns = 0;
         uint64_t m_TeleportCutCount = 0;
         uint32_t m_ContinuityEpoch = 0;
         uint32_t m_LastContinuityEpoch = 0;
+        uint32_t m_EmitterIndex = 0;
+        uint32_t m_NextEventSeq = 1;
+        uint32_t m_MaxQueuedEvents = 500;
+        uint32_t* m_SceneQueryBudgetRemaining = nullptr;
+        uint64_t* m_SceneDroppedQueries = nullptr;
         bool m_SuppressExternalCallbacks = false;
         bool m_IsEmitting = true;
 

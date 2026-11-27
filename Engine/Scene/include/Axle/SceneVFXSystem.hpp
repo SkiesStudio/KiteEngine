@@ -24,6 +24,14 @@ namespace Axle {
     struct VFXComponent;
     struct CharacterVFXComponent;
 
+    struct VFXRuntimeStats {
+        uint64_t DroppedCollisionQueries = 0;
+        uint64_t DroppedEvents = 0;
+        uint64_t DroppedSpawns = 0;
+        uint64_t CollisionEventsPublished = 0;
+        uint64_t FinishedEventsPublished = 0;
+    };
+
     struct VFXRuntimeEmitterStack {
         EmitterId Id;
         std::string Name = "Emitter";
@@ -55,9 +63,15 @@ namespace Axle {
         VFXMaterialOverrides ActiveMaterialOverrides;
         VFXResolvedBlackboard ResolvedBlackboard;
         std::vector<VFXDiagnostic> OverrideDiagnostics;
+        std::vector<VFXDiagnostic> RuntimeDiagnostics;
+        VFXRuntimeStats Stats{};
+        std::vector<uint32_t> OwnerIgnoreBodyRawIDs;
         uint32_t Seed = 1;
         bool Playing = true;
         bool IsCharacterEffect = false;
+        bool FinishedEventEmitted = false;
+        uint32_t PrevActiveParticleCount = 0;
+        uint64_t LastPublishedCollisionCount = 0;
         glm::vec3 LastWorldPosition{ 0.0f };
         glm::quat LastWorldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         glm::vec3 LastWorldScale{ 1.0f };
@@ -121,11 +135,17 @@ namespace Axle {
                                   const glm::quat& worldRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                                   const glm::vec3& worldScale = glm::vec3(1.0f));
 
-        // Queries
+        // Queries & Collision / Event Budgets (M20-04)
         uint32_t GetActiveParticleCount(VFXInstanceHandle handle) const;
         uint32_t GetCharacterActiveParticleCount(const CharacterVFXComponent& cvfx) const;
         uint32_t GetTotalActiveParticleCount() const;
         const std::vector<VFXRuntimeInstance>& GetInstances() const { return m_Instances; }
+        void SetMaxSceneCollisionQueriesPerTick(uint32_t maxQueries) { m_MaxSceneCollisionQueriesPerTick = maxQueries; }
+        uint32_t GetMaxSceneCollisionQueriesPerTick() const { return m_MaxSceneCollisionQueriesPerTick; }
+        uint64_t GetDroppedCollisionQueryCount() const { return m_DroppedCollisionQueries; }
+        uint64_t GetDroppedEventCount() const;
+        uint64_t GetDroppedSpawnCount() const;
+        VFXRuntimeStats GetInstanceStats(VFXInstanceHandle handle) const;
 
         // Hot-reload (retains previous valid generation if reload fails)
         bool ReloadAsset(SceneData& scene,
@@ -150,7 +170,11 @@ namespace Axle {
         bool GetEffectiveParameter(VFXInstanceHandle handle, const std::string& paramId, VFXTypedValue& outValue) const;
 
         // Helper for intra-effect sub-emitter routing
-        static void DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks, uint32_t maxEventsPerTick = 500);
+        static void DispatchEffectEvents(std::vector<VFXRuntimeEmitterStack>& stacks,
+                                         uint32_t maxEventsPerTick = 500,
+                                         uint32_t maxSpawnsPerTick = 2000,
+                                         uint64_t* outDroppedEvents = nullptr,
+                                         uint64_t* outDroppedSpawns = nullptr);
 
     private:
         VFXInstanceHandle AllocateSlot(entt::entity owner,
@@ -172,11 +196,15 @@ namespace Axle {
                                                              const std::string& assetPath,
                                                              const ParticleEffectDefinition& fallbackDef,
                                                              PhysicsScene* physicsScene);
-        void BindPhysicsSceneToInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
+        void BindPhysicsSceneToInstance(VFXRuntimeInstance& inst,
+                                        PhysicsScene* physicsScene,
+                                        const SceneData* scene = nullptr);
         void StepInstance(VFXRuntimeInstance& inst,
                           float dt,
                           PhysicsScene* physicsScene,
-                          bool suppressExternalCallbacks = false);
+                          bool suppressExternalCallbacks = false,
+                          const SceneData* scene = nullptr,
+                          uint32_t* sceneQueryBudgetRemaining = nullptr);
         VFXTransportHooks MakeTransportHooks(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
         void PrewarmInstance(VFXRuntimeInstance& inst, PhysicsScene* physicsScene);
 
@@ -184,6 +212,8 @@ namespace Axle {
         std::vector<VFXRuntimeInstance> m_Instances;
         std::vector<uint32_t> m_FreeSlots;
         uint32_t m_NextGeneration = 1;
+        uint32_t m_MaxSceneCollisionQueriesPerTick = 2048;
+        uint64_t m_DroppedCollisionQueries = 0;
     };
 
 } // namespace Axle
