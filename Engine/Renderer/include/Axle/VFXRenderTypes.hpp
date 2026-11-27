@@ -255,6 +255,7 @@ namespace Axle {
         uint32_t RibbonIndexCount = 0;
 
         bool IsGpuIndirect = false;
+        bool RequiresViewSort = false;
         uint64_t GpuPoolKey = 0;
         uint32_t GpuPoolCapacity = 0;
 
@@ -379,6 +380,22 @@ namespace Axle {
         uint32_t IndirectInstanceNum = 0u;
     };
 
+    struct VFXGpuAsyncPoolTelemetry {
+        uint64_t PoolKey = 0ull;
+        uint32_t AliveCount = 0u;
+        uint32_t Capacity = 0u;
+        uint64_t GpuPoolBytes = 0ull;
+    };
+
+    struct VFXGpuViewSortReadback {
+        bool Valid = false;
+        uint32_t VisibleCount = 0u;
+        uint32_t SortCapacity = 0u;
+        uint32_t IndirectInstanceNum = 0u;
+        std::vector<uint32_t> SortKeys;
+        std::vector<uint32_t> SortedIndices;
+    };
+
     struct RenderVFXGpuEmitterStep {
         uint64_t PersistentPoolKey = 0ull;
         uint64_t LogicalTickID = 0ull;
@@ -388,6 +405,7 @@ namespace Axle {
         uint32_t BridgeSpawnCount = 0u;
         bool ResetPool = false;
         bool SimulateStep = true;
+        bool RequiresViewSort = false;
         VFXGpuUberParams Params{};
     };
 

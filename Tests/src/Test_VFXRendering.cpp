@@ -1881,9 +1881,274 @@ namespace Axle {
                 mixScene->OnRuntimeStop(nullptr);
             }
 
+            // 4. M20-C2.2 Per-View Back-to-Front GPU Bitonic Sort (512 & 128K), Multi-Camera Isolation, Async Telemetry, Resize & Rewind
+            {
+                // 4a. 128K (131,072) Monotonic GPU Back-to-Front Bitonic Sort Parity
+                auto sortScene = std::make_shared<Scene>();
+                auto ent = sortScene->CreateEntity("Gpu128kSortedAlpha");
+                auto& comp = ent.AddComponent<VFXComponent>();
+                comp.InlineDefinition = CreateDefaultParticleEffect("M20C22_128KSort");
+                auto& ed = comp.InlineDefinition.Emitters[0];
+                ed.RequestedRoute = VFXExecutionRoute::GPU;
+                ed.OutputKind = VFXOutputKind::Billboard;
+                ed.Config.MaxParticles = 131072u;
+                ed.Config.EmissionRate = 0.0f;
+                ed.Config.Lifetime = {2.0f, 2.0f};
+                ed.Config.StartSize = {0.15f, 0.15f};
+                ed.Config.EndSize = {0.15f, 0.15f};
+                ed.Config.InitialSpeed = {0.0f, 0.0f};
+                ed.Config.GravityModifier = 0.0f;
+                ed.Config.BlendMode = ParticleBlendMode::AlphaBlend;
+                ed.Config.Shape.Type = ParticleEmitterShapeType::Box;
+                ed.Config.Shape.BoxExtents = {1.5f, 1.5f, 8.0f};
+                ed.Config.StartColor = {0.2f, 0.7f, 1.0f, 0.5f};
+                ed.Config.ColorOverLifetime.SetSimple({0.2f, 0.7f, 1.0f, 0.5f}, {0.2f, 0.7f, 1.0f, 0.5f});
+                ed.Config.Modules.Shape = true;
+                ed.Config.Modules.Size = true;
+                ed.Config.Modules.Color = true;
+
+                sortScene->OnRuntimeStart(nullptr);
+                sortScene->GetVFXSystem().EmitBurst(comp.RuntimeHandle, 131072u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                sortScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+
+                renderer.RenderScene(sortScene, camera, renderTarget, renderDepth, gpuSettings);
+                auto* sInst = sortScene->GetVFXSystem().GetInstance(comp.RuntimeHandle);
+                const uint64_t sortPoolKey = sInst->Emitters[0].GpuPoolKey;
+                const uint64_t sortViewKey = renderer.GetLastProductVFXViewKey();
+                VFXGpuViewSortReadback sort128RB{};
+                if (!check(renderer.InspectVFXViewSortForTest(sortViewKey, sortPoolKey, sort128RB) &&
+                               sort128RB.Valid && sort128RB.SortCapacity == 131072u &&
+                               sort128RB.VisibleCount > 100000u &&
+                               sort128RB.IndirectInstanceNum == sort128RB.VisibleCount,
+                           "M20-C2.2 128K GPU view sort produces valid culled visible count and indirect args")) {
+                    return false;
+                }
+                bool monotonic = true;
+                bool sentinelsOk = true;
+                for (uint32_t i = 0u; i + 1u < sort128RB.VisibleCount; ++i) {
+                    if (sort128RB.SortKeys[i] > sort128RB.SortKeys[i + 1u]) {
+                        monotonic = false;
+                        break;
+                    }
+                }
+                for (uint32_t i = sort128RB.VisibleCount; i < sort128RB.SortCapacity; ++i) {
+                    if (sort128RB.SortKeys[i] != 0xFFFFFFFFu) {
+                        sentinelsOk = false;
+                        break;
+                    }
+                }
+                if (!check(monotonic && sentinelsOk,
+                           "M20-C2.2 128K GPU bitonic sort preserves monotonic back-to-front ordering and 0xFFFFFFFF sentinel tail")) {
+                    return false;
+                }
+                sortScene->OnRuntimeStop(nullptr);
+            }
+
+            {
+                // 4b. Simultaneous Multi-Camera Isolation (Main +Z, CameraPiP -Z, SecondaryCamera Preview +Z) + Overlap Visual Order
+                auto multiScene = std::make_shared<Scene>();
+                auto ent = multiScene->CreateEntity("MultiViewSortedAlpha");
+                auto& comp = ent.AddComponent<VFXComponent>();
+                comp.InlineDefinition = CreateDefaultParticleEffect("M20C22_MultiView");
+                auto& ed = comp.InlineDefinition.Emitters[0];
+                ed.RequestedRoute = VFXExecutionRoute::GPU;
+                ed.OutputKind = VFXOutputKind::Billboard;
+                ed.Config.MaxParticles = 512u;
+                ed.Config.EmissionRate = 0.0f;
+                ed.Config.Lifetime = {4.0f, 4.0f};
+                ed.Config.StartSize = {1.0f, 1.0f};
+                ed.Config.EndSize = {1.0f, 1.0f};
+                ed.Config.InitialSpeed = {0.0f, 0.0f};
+                ed.Config.GravityModifier = 0.0f;
+                ed.Config.BlendMode = ParticleBlendMode::AlphaBlend;
+                ed.Config.StartColor = {1.0f, 1.0f, 1.0f, 1.0f};
+                ed.Config.ColorOverLifetime.SetSimple({1.0f, 1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f, 1.0f});
+                ed.Config.Modules.Size = true;
+                ed.Config.Modules.Color = true;
+                ed.Config.Modules.Alpha = true;
+
+                multiScene->OnRuntimeStart(nullptr);
+                auto* mInst = multiScene->GetVFXSystem().GetInstance(comp.RuntimeHandle);
+                const uint64_t multiPoolKey = mInst->Emitters[0].GpuPoolKey;
+                auto& stk = mInst->Emitters[0];
+                uint32_t salt1 = 101u, salt2 = 202u;
+                float fSalt1 = 0.0f, fSalt2 = 0.0f;
+                std::memcpy(&fSalt1, &salt1, 4);
+                std::memcpy(&fSalt2, &salt2, 4);
+                // Particle 0 at Z=+2 (RED, near to +Z camera), Particle 1 at Z=-2 (BLUE, near to -Z camera)
+                stk.GpuBridgePositionsAndScales.push_back({0.0f, 0.0f, 2.0f, 3.5f});
+                stk.GpuBridgeVelocitiesAndSalts.push_back({0.0f, 0.0f, 0.0f, fSalt1});
+                stk.GpuBridgeColors.push_back({1.0f, 0.05f, 0.05f, 0.85f});
+                stk.GpuBridgePositionsAndScales.push_back({0.0f, 0.0f, -2.0f, 3.5f});
+                stk.GpuBridgeVelocitiesAndSalts.push_back({0.0f, 0.0f, 0.0f, fSalt2});
+                stk.GpuBridgeColors.push_back({0.05f, 0.05f, 1.0f, 0.85f});
+
+                multiScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                RenderWorld multiWorld = ExtractRenderWorld(*multiScene);
+                (void)ResolveRenderWorldResources(multiWorld);
+
+                RHITexture pipColor, previewColor;
+                if (!check(pipColor.Init(RHITextureDesc::RenderTarget2D(resolution, resolution)) &&
+                               previewColor.Init(RHITextureDesc::RenderTarget2D(resolution, resolution)),
+                           "M20-C2.2 Init multi-camera color targets")) {
+                    return false;
+                }
+
+                PerspectiveCamera mainCam = camera;
+                mainCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f), glm::vec3(0, 1, 0)),
+                                      glm::vec3(0.0f, 0.0f, 6.0f));
+                PerspectiveCamera pipCam = camera;
+                pipCam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, -6.0f), glm::vec3(0.0f), glm::vec3(0, 1, 0)),
+                                     glm::vec3(0.0f, 0.0f, -6.0f));
+                PerspectiveCamera previewCam = mainCam;
+
+                device.WaitIdle();
+                // Render Main, PiP, SecondaryCamera Preview back-to-back with ZERO WaitIdle between views!
+                renderer.RenderWorldView(multiWorld, mainCam, renderTarget, renderDepth, gpuSettings,
+                                         nullptr, {}, false, RenderViewKind::Main);
+                const uint64_t mainViewKey = renderer.GetLastProductVFXViewKey();
+                renderer.RenderWorldView(multiWorld, pipCam, &pipColor, renderDepth, gpuSettings,
+                                         nullptr, {}, false, RenderViewKind::CameraPiP);
+                const uint64_t pipViewKey = renderer.GetLastProductVFXViewKey();
+                renderer.RenderWorldView(multiWorld, previewCam, &previewColor, renderDepth, gpuSettings,
+                                         nullptr, {}, false, RenderViewKind::SecondaryCamera);
+                const uint64_t previewViewKey = renderer.GetLastProductVFXViewKey();
+
+                if (!check(mainViewKey != pipViewKey && pipViewKey != previewViewKey && mainViewKey != previewViewKey,
+                           "M20-C2.2 Distinct VFX view keys generated across Main, CameraPiP, SecondaryCamera")) {
+                    return false;
+                }
+
+                VFXGpuViewSortReadback rbMain{}, rbPip{}, rbPrev{};
+                if (!check(renderer.InspectVFXViewSortForTest(mainViewKey, multiPoolKey, rbMain) &&
+                               renderer.InspectVFXViewSortForTest(pipViewKey, multiPoolKey, rbPip) &&
+                               renderer.InspectVFXViewSortForTest(previewViewKey, multiPoolKey, rbPrev) &&
+                               rbMain.Valid && rbPip.Valid && rbPrev.Valid &&
+                               rbMain.VisibleCount == 2u && rbPip.VisibleCount == 2u && rbPrev.VisibleCount == 2u &&
+                               rbMain.SortedIndices[0] != rbPip.SortedIndices[0] &&
+                               rbMain.SortedIndices[0] == rbPrev.SortedIndices[0],
+                           "M20-C2.2 Simultaneous Main, PiP, and Preview views maintain independent isolated sort orders without clobbering")) {
+                    return false;
+                }
+
+                auto readTargetPixels = [&](RHITexture* tgt) {
+                    const auto lay = GetVFXReadbackLayout(resolution, resolution, false);
+                    std::vector<uint8_t> px;
+                    if (!copy.Reset() || !copy.Begin()) return px;
+                    copy.TransitionTexture(tgt->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                    nri::TextureDataLayoutDesc tl{};
+                    tl.rowPitch = lay.RowPitch;
+                    tl.slicePitch = lay.SlicePitch;
+                    nri::TextureRegionDesc tr{};
+                    tr.width = resolution;
+                    tr.height = resolution;
+                    tr.depth = 1;
+                    copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *tgt->GetNative(), tr);
+                    copy.TransitionTexture(tgt->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                    if (!copy.End() || !copy.Submit()) return px;
+                    device.WaitIdle();
+                    if (const auto* mapped = static_cast<const uint8_t*>(readback.Map())) {
+                        px.resize(resolution * resolution * 4);
+                        for (uint32_t y = 0; y < resolution; ++y) {
+                            std::memcpy(px.data() + y * resolution * 4, mapped + y * lay.RowPitch, resolution * 4);
+                        }
+                        readback.Unmap();
+                    }
+                    return px;
+                };
+                auto sumRGB = [&](const std::vector<uint8_t>& px, uint64_t& outR, uint64_t& outB) {
+                    outR = 0; outB = 0;
+                    for (size_t i = 0; i + 3 < px.size(); i += 4) {
+                        outR += px[i];
+                        outB += px[i + 2];
+                    }
+                };
+                uint64_t rMain = 0, bMain = 0, rPip = 0, bPip = 0, rPrev = 0, bPrev = 0;
+                sumRGB(readTargetPixels(renderTarget), rMain, bMain);
+                sumRGB(readTargetPixels(&pipColor), rPip, bPip);
+                sumRGB(readTargetPixels(&previewColor), rPrev, bPrev);
+                if (!check(rMain > bMain * 2 && bPip > rPip * 2 && rPrev > bPrev * 2,
+                           "M20-C2.2 Multi-view visual alpha compositing: Main & Preview RED-over-BLUE, PiP BLUE-over-RED")) {
+                    return false;
+                }
+                pipColor.Shutdown();
+                previewColor.Shutdown();
+                multiScene->OnRuntimeStop(nullptr);
+            }
+
+            {
+                // 4c. 3-Slot Async Telemetry Parity + Resize + Preview Rewind (zero queue drains inside RenderScene)
+                auto telScene = std::make_shared<Scene>();
+                auto ent = telScene->CreateEntity("AsyncTelResizeRewind");
+                auto& comp = ent.AddComponent<VFXComponent>();
+                comp.InlineDefinition = CreateDefaultParticleEffect("M20C22_Telemetry");
+                auto& ed = comp.InlineDefinition.Emitters[0];
+                ed.RequestedRoute = VFXExecutionRoute::GPU;
+                ed.OutputKind = VFXOutputKind::Billboard;
+                ed.Config.MaxParticles = 4096u;
+                ed.Config.EmissionRate = 0.0f;
+                ed.Config.Lifetime = {4.0f, 4.0f};
+                ed.Config.StartSize = {0.4f, 0.4f};
+                ed.Config.EndSize = {0.4f, 0.4f};
+                ed.Config.BlendMode = ParticleBlendMode::AlphaBlend;
+                ed.Config.Modules.Size = true;
+                ed.Config.Modules.Color = true;
+
+                telScene->OnRuntimeStart(nullptr);
+                device.WaitIdle();
+                telScene->GetVFXSystem().EmitBurst(comp.RuntimeHandle, 2048u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+
+                const uint64_t drainsBefore = device.GetQueueDrainCount();
+                for (int frame = 0; frame < 4; ++frame) {
+                    telScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                    renderer.RenderScene(telScene, camera, renderTarget, renderDepth, gpuSettings);
+                }
+                const uint64_t drainsAfter = device.GetQueueDrainCount();
+
+                const auto& sceneTel = telScene->GetVFXSystem().GetTelemetry();
+                const auto instTel = telScene->GetVFXSystem().GetInstanceTelemetry(comp.RuntimeHandle);
+                if (!check(drainsAfter == drainsBefore,
+                           "M20-C2.2 3-slot async telemetry harvests completed counters with ZERO synchronous queue drains") ||
+                    !check(sceneTel.EffectiveRoute == VFXExecutionRoute::GPU &&
+                               sceneTel.GpuPoolBytes > 0u && sceneTel.AliveParticles >= 2048u &&
+                               instTel.GpuPoolBytes > 0u && instTel.AliveParticles == 2048u,
+                           "M20-C2.2 Async telemetry reports accurate GPU AliveParticles and GpuPoolBytes")) {
+                    return false;
+                }
+
+                // Viewport resize survival under sorted GPU indirect rendering
+                RHITexture rColor, rDepth;
+                if (!check(rColor.Init(RHITextureDesc::RenderTarget2D(256u, 192u)) &&
+                               rDepth.Init(RHITextureDesc::DepthStencil2D(256u, 192u)),
+                           "M20-C2.2 Init resized targets")) {
+                    return false;
+                }
+                camera.SetPerspective(60.0f, 256.0f / 192.0f, 0.1f, 300.0f);
+                telScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                renderer.RenderScene(telScene, camera, &rColor, &rDepth, gpuSettings);
+                camera.SetPerspective(60.0f, 1.0f, 0.1f, 300.0f);
+                device.WaitIdle();
+                rColor.Shutdown();
+                rDepth.Shutdown();
+
+                // Preview rewind / Restart resets GPU pool cleanly
+                telScene->GetVFXSystem().Restart(comp.RuntimeHandle, nullptr);
+                telScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                renderer.RenderScene(telScene, camera, renderTarget, renderDepth, gpuSettings);
+                auto* rInst = telScene->GetVFXSystem().GetInstance(comp.RuntimeHandle);
+                VFXGpuPoolCountersReadback rbRewind{};
+                if (!check(renderer.InspectVFXGpuPoolCountersForTest(rInst->Emitters[0].GpuPoolKey, rbRewind) &&
+                               rbRewind.Valid && rbRewind.AliveCount == 0u &&
+                               rbRewind.FreeCount == 4096u && rbRewind.IndirectInstanceNum == 0u,
+                           "M20-C2.2 Preview rewind/Restart cleanly resets GPU pool and indirect draw count to 0")) {
+                    return false;
+                }
+                telScene->OnRuntimeStop(nullptr);
+            }
+
             device.WaitIdle();
             if (!check(GetRHIValidationErrorCount() == 0,
-                       "M20-C2.1 All GPU compute simulation & indirect tests complete with 0 NRI validation errors")) {
+                       "M20-C2.1 & M20-C2.2 GPU compute, bitonic sort, multi-camera & async telemetry pass with 0 NRI errors")) {
                 return false;
             }
         }
@@ -1900,7 +2165,88 @@ namespace Axle {
                   "tint/cutout/emission/UVs, multiply/alpha/additive blending, normal maps, camera fades, "
                   "opaque depth, MSAA, SDR/HDR readback, odd resize, reference save-reopen, "
                   "continuous particle growth and partial-allocation failure recovery.\n";
-        return check(report.good(), "Capture metadata written");
+        if (!check(report.good(), "Capture metadata written")) {
+            return false;
+        }
+
+        // M20-C2.2 DeviceEpoch Reset Stress: clean teardown of Epoch-1 RHI objects, backend re-init, and sorted GPU render on Epoch-2
+        {
+            const RHIType activeBackend = device.GetBackend();
+            const uint64_t epoch1 = device.GetEpoch();
+            device.WaitIdle();
+            copy.Shutdown();
+            readback.Shutdown();
+            hdrColor.Shutdown();
+            oddDepth.Shutdown();
+            oddColor.Shutdown();
+            depth.Shutdown();
+            color.Shutdown();
+            renderer.Shutdown();
+            RHIMeshRegistry::Get().Shutdown();
+            RHIPipelineCache::Get().Clear();
+            RHIMaterial::ReleaseDefaultTextures();
+            if (!check(device.Shutdown(), "M20-C2.2 Epoch-1 RHIDevice shutdown cleanly")) {
+                return false;
+            }
+
+            RHIDeviceDesc reinitDesc{};
+            reinitDesc.PreferredBackend = activeBackend;
+            reinitDesc.AllowFallback = false;
+            reinitDesc.Headless = true;
+            if (!check(device.Init(reinitDesc) && device.GetEpoch() > epoch1,
+                       "M20-C2.2 RHIDevice re-initialized with bumped DeviceEpoch")) {
+                return false;
+            }
+
+            RHISceneRenderer renderer2;
+            RHITexture color2, depth2;
+            if (!check(renderer2.Init(device) &&
+                           color2.Init(RHITextureDesc::RenderTarget2D(resolution, resolution)) &&
+                           depth2.Init(RHITextureDesc::DepthStencil2D(resolution, resolution)),
+                       "M20-C2.2 Epoch-2 RHISceneRenderer initialized with VFXSimulationPass & VFXViewPreparePass")) {
+                return false;
+            }
+
+            auto epochScene = std::make_shared<Scene>();
+            auto ent = epochScene->CreateEntity("Epoch2GpuSorted");
+            auto& comp = ent.AddComponent<VFXComponent>();
+            comp.InlineDefinition = CreateDefaultParticleEffect("M20C22_Epoch2");
+            auto& ed = comp.InlineDefinition.Emitters[0];
+            ed.RequestedRoute = VFXExecutionRoute::GPU;
+            ed.OutputKind = VFXOutputKind::Billboard;
+            ed.Config.MaxParticles = 512u;
+            ed.Config.EmissionRate = 0.0f;
+            ed.Config.Lifetime = {2.0f, 2.0f};
+            ed.Config.StartSize = {0.5f, 0.5f};
+            ed.Config.EndSize = {0.5f, 0.5f};
+            ed.Config.BlendMode = ParticleBlendMode::AlphaBlend;
+            ed.Config.Modules.Size = true;
+            ed.Config.Modules.Color = true;
+
+            epochScene->OnRuntimeStart(nullptr);
+            epochScene->GetVFXSystem().EmitBurst(comp.RuntimeHandle, 64u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+            epochScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+
+            SceneRenderSettings eSettings = settings;
+            eSettings.EnableToneMapping = false;
+            eSettings.EnableBloom = false;
+            eSettings.EnableShadows = false;
+            eSettings.ClearColor = {0.0f, 0.0f, 0.0f, 1.0f};
+            renderer2.RenderScene(epochScene, camera, &color2, &depth2, eSettings);
+            auto* eInst = epochScene->GetVFXSystem().GetInstance(comp.RuntimeHandle);
+            VFXGpuViewSortReadback rbEpoch2{};
+            if (!check(renderer2.InspectVFXViewSortForTest(renderer2.GetLastProductVFXViewKey(), eInst->Emitters[0].GpuPoolKey, rbEpoch2) &&
+                           rbEpoch2.Valid && rbEpoch2.VisibleCount == 64u && rbEpoch2.IndirectInstanceNum == 64u,
+                       "M20-C2.2 Epoch-2 GPU sorted VFX renders cleanly after DeviceEpoch reset")) {
+                return false;
+            }
+            epochScene->OnRuntimeStop(nullptr);
+            device.WaitIdle();
+            color2.Shutdown();
+            depth2.Shutdown();
+            renderer2.Shutdown();
+        }
+        return check(GetRHIValidationErrorCount() == 0, "M20-C2.2 DeviceEpoch recovery completes with 0 NRI errors");
     }
 
 } // namespace Axle

@@ -68,6 +68,7 @@ namespace Axle {
         class SceneDrawListBuilder;
         class GeometrySurfacePass;
         class VFXSimulationPass;
+        class VFXViewPreparePass;
         class VFXTranslucentPass;
     }
 
@@ -448,8 +449,11 @@ namespace Axle {
 
         // Unified SM 6.0 space7 VFX Passes
         Passes::VFXSimulationPass* GetVFXSimulationPass() const { return m_VFXSimulationPass.get(); }
+        Passes::VFXViewPreparePass* GetVFXViewPreparePass() const { return m_VFXViewPreparePass.get(); }
         Passes::VFXTranslucentPass* GetVFXTranslucentPass() const { return m_VFXTranslucentPass.get(); }
         bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
+        bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
+        uint64_t GetLastProductVFXViewKey() const { return m_LastVFXViewKey; }
 
         // RHI Physics Debug Wireframe Renderer
         RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }
@@ -579,7 +583,9 @@ namespace Axle {
         uint8_t m_CurrentMSAASamples = 1;
 
         std::unique_ptr<Passes::VFXSimulationPass> m_VFXSimulationPass;
+        std::unique_ptr<Passes::VFXViewPreparePass> m_VFXViewPreparePass;
         std::unique_ptr<Passes::VFXTranslucentPass> m_VFXTranslucentPass;
+        uint64_t m_LastVFXViewKey = 0ull;
         std::unique_ptr<RHIPhysicsDebugRenderer> m_PhysicsDebugRenderer;
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
 

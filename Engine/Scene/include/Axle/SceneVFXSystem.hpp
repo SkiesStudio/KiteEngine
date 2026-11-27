@@ -6,6 +6,7 @@
 #include <Axle/Timestep.hpp>
 #include <Axle/VFXBlackboard.hpp>
 #include <Axle/VFXInstancePool.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXRibbonBuilder.hpp>
 #include <Axle/VFXScalability.hpp>
@@ -19,6 +20,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Axle {
@@ -170,6 +172,10 @@ namespace Axle {
         void SetAutoGpuMinMaxParticles(uint32_t minParticles) { m_AutoGpuMinMaxParticles = minParticles; }
         uint32_t GetAutoGpuMinMaxParticles() const { return m_AutoGpuMinMaxParticles; }
         void AcknowledgeGpuSimulatedTick(uint64_t poolKey, uint64_t logicalTickID);
+        void PublishGpuTelemetry(const std::vector<VFXGpuAsyncPoolTelemetry>& pools,
+                                 double gpuSimUs,
+                                 double gpuSortUs,
+                                 double gpuRenderUs);
         void Restart(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
         void Reset(VFXInstanceHandle handle);
         void Seek(VFXInstanceHandle handle, float targetTimeSeconds, PhysicsScene* physicsScene = nullptr);
@@ -321,6 +327,10 @@ namespace Axle {
         VFXSignificanceObserver m_ManualObserver{};
         bool m_HasManualObserver = false;
         VFXRuntimeTelemetry m_Telemetry{};
+        std::unordered_map<uint64_t, VFXGpuAsyncPoolTelemetry> m_GpuPoolAsyncStats;
+        double m_LatestGpuSimUs = 0.0;
+        double m_LatestGpuSortUs = 0.0;
+        double m_LatestGpuRenderUs = 0.0;
         uint32_t m_AutoGpuMinMaxParticles = 16384u;
         bool m_AllowAutoGpuRoute = true;
         bool m_GpuSimulationAvailable = true;

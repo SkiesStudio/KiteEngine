@@ -1472,6 +1472,7 @@ namespace Axle {
                 uint32_t packedCount = 0u;
                 if (isGpuIndirect) {
                     batch.IsGpuIndirect = true;
+                    batch.RequiresViewSort = false;
                     batch.GpuPoolKey = stack.GpuPoolKey;
                     batch.GpuPoolCapacity = stack.GpuPoolCapacity;
                     batch.ParticleOffset = 0u;
@@ -1576,13 +1577,19 @@ namespace Axle {
             VFXEmitterHeader header{};
             ResolveBatchMaterialAndHeader(batch, header, stack.Config, resources);
             batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
+            batch.RequiresViewSort = batch.IsGpuIndirect && !batch.IsOpaqueOrCutoutMesh &&
+                (batch.BlendMode == VFXBlendMode::AlphaBlend ||
+                 batch.BlendMode == VFXBlendMode::PremultipliedAlpha ||
+                 batch.BlendMode == VFXBlendMode::Multiply);
             const uint32_t batchIndex = static_cast<uint32_t>(world.VFX.Batches.size());
             const bool emitGpuStep = batch.IsGpuIndirect;
+            const bool batchRequiresSort = batch.RequiresViewSort;
             world.VFX.EmitterHeaders.push_back(header);
             world.VFX.Batches.push_back(std::move(batch));
 
             if (emitGpuStep) {
                 RenderVFXGpuEmitterStep step{};
+                step.RequiresViewSort = batchRequiresSort;
                 step.PersistentPoolKey = stack.GpuPoolKey;
                 step.LogicalTickID = stack.GpuLogicalTickID;
                 step.PoolCapacity = stack.GpuPoolCapacity;

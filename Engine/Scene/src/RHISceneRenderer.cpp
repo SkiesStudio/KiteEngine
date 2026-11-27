@@ -19,6 +19,7 @@
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
+#include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include <Axle/Log.hpp>
 #include <Axle/MeshResourceResolver.hpp>
@@ -269,6 +270,13 @@ namespace Axle {
             return false;
         }
 
+        m_VFXViewPreparePass = std::make_unique<Passes::VFXViewPreparePass>();
+        if (!m_VFXViewPreparePass->Init(device)) {
+            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXViewPreparePass!");
+            Shutdown();
+            return false;
+        }
+
         m_VFXTranslucentPass = std::make_unique<Passes::VFXTranslucentPass>();
         if (!m_VFXTranslucentPass->Init(device)) {
             AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Unified space7 VFXTranslucentPass!");
@@ -329,6 +337,10 @@ namespace Axle {
         if (m_VFXTranslucentPass) {
             m_VFXTranslucentPass->Shutdown();
             m_VFXTranslucentPass.reset();
+        }
+        if (m_VFXViewPreparePass) {
+            m_VFXViewPreparePass->Shutdown();
+            m_VFXViewPreparePass.reset();
         }
         if (m_VFXSimulationPass) {
             m_VFXSimulationPass->Shutdown();
@@ -801,6 +813,16 @@ namespace Axle {
         return m_VFXSimulationPass->ReadbackPoolDiagnosticsForTest(poolKey, out);
     }
 
+    bool RHISceneRenderer::InspectVFXViewSortForTest(uint64_t viewKey,
+                                                   uint64_t poolKey,
+                                                   VFXGpuViewSortReadback& out) const {
+        if (!m_VFXViewPreparePass || !m_VFXViewPreparePass->IsInitialized()) {
+            out = {};
+            return false;
+        }
+        return m_VFXViewPreparePass->ReadbackViewSortDiagnosticsForTest(viewKey, poolKey, out);
+    }
+
     void RHISceneRenderer::SetSkyboxParameters(const SkyboxComponent& skybox) {
         m_SkyboxAndResolvePass->SetSkyboxParameters(skybox);
     }
@@ -982,6 +1004,10 @@ namespace Axle {
                     scene->GetVFXSystem().AcknowledgeGpuSimulatedTick(
                         gpuStep.PersistentPoolKey, gpuStep.LogicalTickID);
                 }
+            }
+            if (m_VFXSimulationPass) {
+                scene->GetVFXSystem().PublishGpuTelemetry(
+                    m_VFXSimulationPass->GetLatestAsyncTelemetry(), 0.0, 0.0, 0.0);
             }
         }
     }
@@ -1407,11 +1433,14 @@ namespace Axle {
             }
         }
         m_LastDrawCallCount = 0;
+        m_LastVFXViewKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
         if (!m_EnvironmentCoordinator->BeginFrame() || !m_ForwardOpaquePass->BeginFrame() ||
             !m_SkyboxAndResolvePass->BeginFrame() || !m_DDGIPass->BeginFrame() ||
             !m_SkinningPalettePool.BeginFrame() ||
             !m_DrawListBuilder->ResetCustomDescriptorPool() ||
-            (m_VFXSimulationPass && !m_VFXSimulationPass->PrepareFrame(world))) {
+            (m_VFXSimulationPass && !m_VFXSimulationPass->PrepareFrame(world)) ||
+            (m_VFXViewPreparePass && m_VFXSimulationPass &&
+             !m_VFXViewPreparePass->PrepareView(world, camera, m_LastVFXViewKey, *m_VFXSimulationPass))) {
             viewCtx.AbandonFrame();
             return;
         }

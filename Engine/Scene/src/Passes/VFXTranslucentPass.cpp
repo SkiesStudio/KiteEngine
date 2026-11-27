@@ -5,6 +5,7 @@
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
 #include "VFXSimulationPass.hpp"
+#include "VFXViewPreparePass.hpp"
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -1076,9 +1077,14 @@ namespace Axle::Passes {
                         ribbonNodeCursor += batch.RibbonNodeCount;
                         ribbonIndexCursor += batch.RibbonIndexCount;
                     } else if (batch.IsGpuIndirect) {
-                        const VFXGpuPoolRenderView gpuView = fs.VFXSimPass
-                            ? fs.VFXSimPass->GetEmitterRenderView(batch.GpuPoolKey)
-                            : VFXGpuPoolRenderView{};
+                        VFXGpuPoolRenderView gpuView{};
+                        if (batch.RequiresViewSort && fs.VFXViewPass && fs.ActiveVFXViewKey != 0ull) {
+                            gpuView = fs.VFXViewPass->GetViewEmitterRenderView(fs.ActiveVFXViewKey, batch.GpuPoolKey);
+                        }
+                        if ((!gpuView.RenderParticlesBuffer || !gpuView.AliveIndicesBuffer || !gpuView.IndirectArgsBuffer) &&
+                            fs.VFXSimPass) {
+                            gpuView = fs.VFXSimPass->GetEmitterRenderView(batch.GpuPoolKey);
+                        }
                         if (!gpuView.RenderParticlesBuffer || !gpuView.RenderParticlesBuffer->IsValid() ||
                             !gpuView.AliveIndicesBuffer || !gpuView.AliveIndicesBuffer->IsValid() ||
                             !gpuView.IndirectArgsBuffer || !gpuView.IndirectArgsBuffer->IsValid()) {

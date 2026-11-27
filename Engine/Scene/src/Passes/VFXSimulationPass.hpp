@@ -25,6 +25,7 @@ namespace Axle::Passes {
         const RHI::RHIBuffer* RenderParticlesBuffer = nullptr;
         const RHI::RHIBuffer* AliveIndicesBuffer = nullptr;
         const RHI::RHIBuffer* IndirectArgsBuffer = nullptr;
+        const RHI::RHIBuffer* CountersBuffer = nullptr;
         uint32_t PoolCapacity = 0u;
         uint64_t LastSimulatedLogicalTickID = 0ull;
     };
@@ -59,6 +60,9 @@ namespace Axle::Passes {
 
         VFXGpuPoolRenderView GetEmitterRenderView(uint64_t poolKey) const;
         bool HasPendingOrActiveGpuWork() const { return !m_PreparedSteps.empty(); }
+        const std::vector<VFXGpuAsyncPoolTelemetry>& GetLatestAsyncTelemetry() const {
+            return m_LatestAsyncTelemetry;
+        }
 
         // Test-only post-frame counter inspection (WaitIdle + Copy; NEVER called inside RenderScene).
         bool ReadbackPoolDiagnosticsForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
@@ -97,11 +101,16 @@ namespace Axle::Passes {
         struct FrameSlot {
             RHI::RHIBuffer ParamsCBVBuffer;
             RHI::RHIBuffer BridgeSpawnBuffer;
+            RHI::RHIBuffer AsyncCountersReadbackBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
             nri::DescriptorSet* BridgeSet = nullptr;
             std::vector<nri::DescriptorSet*> UavSets;
+            std::vector<uint64_t> AsyncReadbackPoolKeys;
+            std::vector<uint32_t> AsyncReadbackCapacities;
             uint32_t ParamsCapacityCount = 0u;
             uint32_t BridgeCapacityCount = 0u;
+            uint32_t AsyncReadbackCapacityCount = 0u;
+            bool AsyncReadbackPending = false;
             RHI::RHICompletionToken LastUsedToken{};
         };
 
@@ -109,12 +118,16 @@ namespace Axle::Passes {
         bool CreateFrameResources(RHI::RHIDevice& device);
         GpuPool* AcquireOrResizePool(uint64_t poolKey, uint32_t capacity, bool forceReset);
         void DestroyPool(GpuPool& pool);
+        uint64_t ComputePoolBytes(uint32_t capacity) const;
+        void HarvestCompletedAsyncReadbacks();
         bool EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotParamsCapacity(FrameSlot& slot, uint32_t emitterCount);
         bool EnsureSlotBridgeCapacity(FrameSlot& slot, uint32_t spawnCount);
+        bool EnsureSlotAsyncReadbackCapacity(FrameSlot& slot, uint32_t poolCount);
         void DispatchGlobalComputeBarrier(RHI::RHICommandBuffer& commands) const;
 
         RHI::RHIDevice* m_Device = nullptr;
+        uint64_t m_DeviceEpoch = 0ull;
         bool m_Initialized = false;
         uint64_t m_FrameCounter = 0ull;
         uint32_t m_ActiveSlot = 0u;
@@ -139,6 +152,7 @@ namespace Axle::Passes {
         std::vector<FrameSlot> m_Slots;
         std::unordered_map<uint64_t, GpuPool> m_Pools;
         std::vector<PreparedStep> m_PreparedSteps;
+        std::vector<VFXGpuAsyncPoolTelemetry> m_LatestAsyncTelemetry;
         FrameInputs m_PendingInputs{};
     };
 

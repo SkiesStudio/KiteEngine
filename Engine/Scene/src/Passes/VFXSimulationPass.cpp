@@ -27,6 +27,7 @@ namespace Axle::Passes {
     bool VFXSimulationPass::Init(RHIDevice& device) {
         Shutdown();
         m_Device = &device;
+        m_DeviceEpoch = device.GetEpoch();
 
         if (!CompileComputePipelines(device) || !CreateFrameResources(device)) {
             Shutdown();
@@ -42,15 +43,21 @@ namespace Axle::Passes {
         }
         m_Pools.clear();
         m_PreparedSteps.clear();
+        m_LatestAsyncTelemetry.clear();
 
         for (auto& slot : m_Slots) {
             slot.DescriptorPool.Shutdown();
             slot.ParamsCBVBuffer.Shutdown();
             slot.BridgeSpawnBuffer.Shutdown();
+            slot.AsyncCountersReadbackBuffer.Shutdown();
             slot.BridgeSet = nullptr;
             slot.UavSets.clear();
+            slot.AsyncReadbackPoolKeys.clear();
+            slot.AsyncReadbackCapacities.clear();
             slot.ParamsCapacityCount = 0u;
             slot.BridgeCapacityCount = 0u;
+            slot.AsyncReadbackCapacityCount = 0u;
+            slot.AsyncReadbackPending = false;
         }
         m_Slots.clear();
         m_DummyBridgeBuffer.Shutdown();
@@ -157,7 +164,9 @@ namespace Axle::Passes {
         m_Slots.resize(kFrameSlotCount);
         for (uint32_t i = 0u; i < kFrameSlotCount; ++i) {
             auto& slot = m_Slots[i];
-            if (!EnsureSlotParamsCapacity(slot, 16u) || !EnsureSlotBridgeCapacity(slot, 64u)) {
+            if (!EnsureSlotParamsCapacity(slot, 16u) ||
+                !EnsureSlotBridgeCapacity(slot, 64u) ||
+                !EnsureSlotAsyncReadbackCapacity(slot, 16u)) {
                 return false;
             }
             RHIDescriptorPoolDesc poolDesc{};
@@ -248,6 +257,63 @@ namespace Axle::Passes {
         return true;
     }
 
+    bool VFXSimulationPass::EnsureSlotAsyncReadbackCapacity(FrameSlot& slot, uint32_t poolCount) {
+        if (poolCount <= slot.AsyncReadbackCapacityCount && slot.AsyncCountersReadbackBuffer.IsValid()) {
+            return true;
+        }
+        const uint32_t newCap = NextPow2(poolCount, 16u);
+        slot.AsyncCountersReadbackBuffer.Shutdown();
+        RHIBufferDesc rbDesc{};
+        rbDesc.Size = static_cast<uint64_t>(newCap) * 16ull;
+        rbDesc.Usage = RHIBufferUsage::None;
+        rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "VFXSim_AsyncCountersRB";
+        if (!slot.AsyncCountersReadbackBuffer.Init(rbDesc)) {
+            slot.AsyncReadbackCapacityCount = 0u;
+            return false;
+        }
+        slot.AsyncReadbackCapacityCount = newCap;
+        return true;
+    }
+
+    uint64_t VFXSimulationPass::ComputePoolBytes(uint32_t capacity) const {
+        // State(96) + FreeStack(4) + AliveA(4) + AliveB(4) + RenderParticle(64) = 172 B/particle + 52B headers
+        return static_cast<uint64_t>(capacity) * 172ull + 52ull;
+    }
+
+    void VFXSimulationPass::HarvestCompletedAsyncReadbacks() {
+        if (!m_Device) return;
+        for (auto& slot : m_Slots) {
+            if (!slot.AsyncReadbackPending || !slot.LastUsedToken) continue;
+            if (!m_Device->IsCompleted(slot.LastUsedToken)) continue;
+            if (slot.AsyncCountersReadbackBuffer.IsValid() && !slot.AsyncReadbackPoolKeys.empty()) {
+                if (const void* mapped = slot.AsyncCountersReadbackBuffer.Map()) {
+                    const auto* words = static_cast<const uint32_t*>(mapped);
+                    for (size_t i = 0u; i < slot.AsyncReadbackPoolKeys.size(); ++i) {
+                        const uint64_t pk = slot.AsyncReadbackPoolKeys[i];
+                        const uint32_t cap = (i < slot.AsyncReadbackCapacities.size()) ? slot.AsyncReadbackCapacities[i] : 0u;
+                        const uint32_t alive = words[i * 4u];
+                        VFXGpuAsyncPoolTelemetry entry{};
+                        entry.PoolKey = pk;
+                        entry.AliveCount = alive;
+                        entry.Capacity = cap;
+                        entry.GpuPoolBytes = ComputePoolBytes(cap);
+
+                        auto it = std::find_if(m_LatestAsyncTelemetry.begin(), m_LatestAsyncTelemetry.end(),
+                            [pk](const VFXGpuAsyncPoolTelemetry& e) { return e.PoolKey == pk; });
+                        if (it != m_LatestAsyncTelemetry.end()) {
+                            *it = entry;
+                        } else {
+                            m_LatestAsyncTelemetry.push_back(entry);
+                        }
+                    }
+                    slot.AsyncCountersReadbackBuffer.Unmap();
+                }
+            }
+            slot.AsyncReadbackPending = false;
+        }
+    }
+
     VFXSimulationPass::GpuPool* VFXSimulationPass::AcquireOrResizePool(uint64_t poolKey,
                                                                        uint32_t capacity,
                                                                        bool forceReset) {
@@ -323,26 +389,40 @@ namespace Axle::Passes {
     bool VFXSimulationPass::PrepareFrame(const RenderWorld& world) {
         m_PreparedSteps.clear();
         if (!m_Initialized || !m_Device) return false;
+        if (m_DeviceEpoch != m_Device->GetEpoch()) return false;
+
+        HarvestCompletedAsyncReadbacks();
 
         ++m_FrameCounter;
         if (world.VFX.GpuEmitters.empty()) {
             return true;
         }
 
+        bool foundFree = false;
         for (size_t i = 0u; i < m_Slots.size(); ++i) {
             const size_t candidate = (m_ActiveSlot + 1u + i) % m_Slots.size();
             if (!m_Slots[candidate].LastUsedToken || m_Device->IsCompleted(m_Slots[candidate].LastUsedToken)) {
                 m_ActiveSlot = static_cast<uint32_t>(candidate);
+                foundFree = true;
                 break;
             }
         }
+        if (!foundFree && !m_Slots.empty()) {
+            m_ActiveSlot = (m_ActiveSlot + 1u) % static_cast<uint32_t>(m_Slots.size());
+        }
         auto& slot = m_Slots[m_ActiveSlot];
         if (slot.LastUsedToken && !m_Device->IsCompleted(slot.LastUsedToken)) {
-            m_Device->WaitIdle();
+            m_Device->WaitForCompletion(slot.LastUsedToken);
         }
+        HarvestCompletedAsyncReadbacks();
+        slot.AsyncReadbackPoolKeys.clear();
+        slot.AsyncReadbackCapacities.clear();
+        slot.AsyncReadbackPending = false;
 
         const uint32_t stepCount = static_cast<uint32_t>(world.VFX.GpuEmitters.size());
-        if (!EnsureSlotParamsCapacity(slot, stepCount) || !EnsureSlotDescriptorSets(slot, stepCount)) {
+        if (!EnsureSlotParamsCapacity(slot, stepCount) ||
+            !EnsureSlotDescriptorSets(slot, stepCount) ||
+            !EnsureSlotAsyncReadbackCapacity(slot, stepCount)) {
             return false;
         }
 
@@ -440,6 +520,7 @@ namespace Axle::Passes {
         view.RenderParticlesBuffer = &it->second.RenderParticlesBuffer;
         view.AliveIndicesBuffer = &it->second.AliveABuffer;
         view.IndirectArgsBuffer = &it->second.IndirectArgsBuffer;
+        view.CountersBuffer = &it->second.CountersBuffer;
         view.PoolCapacity = it->second.Capacity;
         view.LastSimulatedLogicalTickID = it->second.LastSimulatedLogicalTickID;
         return view;
@@ -479,6 +560,7 @@ namespace Axle::Passes {
         }
 
         bool anyBridge = false;
+        bool hasAsyncReadback = false;
         for (size_t i = 0u; i < m_PreparedSteps.size(); ++i) {
             const auto& step = m_PreparedSteps[i];
             if (!step.NeedsInit && !step.NeedsSimulate) continue;
@@ -488,6 +570,9 @@ namespace Axle::Passes {
 
             if (step.BridgeSpawnCount > 0u) {
                 anyBridge = true;
+            }
+            if (slot.AsyncCountersReadbackBuffer.IsValid() && i < slot.AsyncReadbackCapacityCount) {
+                hasAsyncReadback = true;
             }
             (void)graph.DeclareBuffer(GetName(), pool.StateBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
             (void)graph.DeclareBuffer(GetName(), pool.FreeStackBuffer.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::ReadWrite, true);
@@ -503,6 +588,20 @@ namespace Axle::Passes {
             (void)graph.DeclareBuffer(GetName(), slot.BridgeSpawnBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
         } else if (m_DummyBridgeBuffer.IsValid()) {
             (void)graph.DeclareBuffer(GetName(), m_DummyBridgeBuffer.AcquireLease(), RHIAccess::ShaderResourceRead);
+        }
+
+        if (hasAsyncReadback) {
+            graph.AddPass("VFXSimReadback", {});
+            (void)graph.DeclareBuffer("VFXSimReadback", slot.AsyncCountersReadbackBuffer.AcquireLease(),
+                                      RHIAccess::CopyDest, RenderGraph::Access::Write, false);
+            for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!step.NeedsInit && !step.NeedsSimulate) continue;
+                auto it = m_Pools.find(step.PoolKey);
+                if (it == m_Pools.end()) continue;
+                (void)graph.DeclareBuffer("VFXSimReadback", it->second.CountersBuffer.AcquireLease(),
+                                          RHIAccess::CopySource, RenderGraph::Access::Read, true);
+            }
         }
     }
 
@@ -591,6 +690,52 @@ namespace Axle::Passes {
                 if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
 
                 pool.LastSimulatedLogicalTickID = step.LogicalTickID;
+            }
+        }
+
+        if (!cmd.IsRecording()) {
+            return RenderPassResult::Failed("VFXSimulation: command recording failed");
+        }
+
+        bool hasAsyncReadback = false;
+        if (slot.AsyncCountersReadbackBuffer.IsValid()) {
+            for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!step.NeedsInit && !step.NeedsSimulate) continue;
+                if (m_Pools.find(step.PoolKey) != m_Pools.end()) {
+                    hasAsyncReadback = true;
+                    break;
+                }
+            }
+        }
+
+        if (hasAsyncReadback) {
+            if (!m_Recorder.BeginPass("VFXSimReadback")) {
+                return RenderPassResult::Failed("VFXSimReadback: BeginPass failed");
+            }
+            for (size_t i = 0u; i < m_PreparedSteps.size() && i < slot.AsyncReadbackCapacityCount; ++i) {
+                const auto& step = m_PreparedSteps[i];
+                if (!step.NeedsInit && !step.NeedsSimulate) continue;
+                auto it = m_Pools.find(step.PoolKey);
+                if (it == m_Pools.end()) continue;
+
+                cmd.CopyBuffer(
+                    *slot.AsyncCountersReadbackBuffer.GetNative(),
+                    static_cast<uint64_t>(i) * 16ull,
+                    *it->second.CountersBuffer.GetNative(),
+                    0u,
+                    16u);
+
+                if (slot.AsyncReadbackPoolKeys.size() <= i) {
+                    slot.AsyncReadbackPoolKeys.resize(i + 1u, 0ull);
+                    slot.AsyncReadbackCapacities.resize(i + 1u, 0u);
+                }
+                slot.AsyncReadbackPoolKeys[i] = step.PoolKey;
+                slot.AsyncReadbackCapacities[i] = step.PoolCapacity;
+                slot.AsyncReadbackPending = true;
+            }
+            if (!cmd.IsRecording()) {
+                return RenderPassResult::Failed("VFXSimReadback: copy recording failed");
             }
         }
 

@@ -885,6 +885,64 @@ namespace Axle {
         scan(m_TransientInstances);
     }
 
+    void SceneVFXSystem::PublishGpuTelemetry(const std::vector<VFXGpuAsyncPoolTelemetry>& pools,
+                                             double gpuSimUs,
+                                             double gpuSortUs,
+                                             double gpuRenderUs) {
+        m_LatestGpuSimUs = gpuSimUs;
+        m_LatestGpuSortUs = gpuSortUs;
+        m_LatestGpuRenderUs = gpuRenderUs;
+        for (const auto& p : pools) {
+            if (p.PoolKey != 0ull) {
+                m_GpuPoolAsyncStats[p.PoolKey] = p;
+            }
+        }
+
+        uint32_t gpuAlive = 0u;
+        uint64_t gpuBytes = 0ull;
+        bool anyGpu = false;
+        auto addList = [&](const std::vector<VFXRuntimeInstance>& list) {
+            for (const auto& inst : list) {
+                if (!inst.Handle.IsValid()) continue;
+                for (const auto& s : inst.Emitters) {
+                    if (s.ResolvedRoute == VFXExecutionRoute::GPU && s.GpuPoolKey != 0ull) {
+                        anyGpu = true;
+                        if (const auto it = m_GpuPoolAsyncStats.find(s.GpuPoolKey);
+                            it != m_GpuPoolAsyncStats.end()) {
+                            gpuAlive += it->second.AliveCount;
+                            gpuBytes += it->second.GpuPoolBytes;
+                        }
+                    }
+                }
+            }
+        };
+        addList(m_Instances);
+        addList(m_TransientInstances);
+
+        uint32_t cpuAlive = 0u;
+        auto addCpu = [&](const std::vector<VFXRuntimeInstance>& list) {
+            for (const auto& inst : list) {
+                if (!inst.Handle.IsValid()) continue;
+                for (const auto& s : inst.Emitters) {
+                    if (s.ResolvedRoute != VFXExecutionRoute::GPU && s.System) {
+                        cpuAlive += s.System->GetActiveParticleCount();
+                    }
+                }
+            }
+        };
+        addCpu(m_Instances);
+        addCpu(m_TransientInstances);
+
+        m_Telemetry.AliveParticles = cpuAlive + gpuAlive;
+        m_Telemetry.GpuPoolBytes = gpuBytes;
+        m_Telemetry.GpuSimMicroseconds = gpuSimUs;
+        m_Telemetry.GpuSortMicroseconds = gpuSortUs;
+        m_Telemetry.GpuRenderMicroseconds = gpuRenderUs;
+        if (anyGpu) {
+            m_Telemetry.EffectiveRoute = VFXExecutionRoute::GPU;
+        }
+    }
+
     void SceneVFXSystem::UpdateInstanceWorldBounds(VFXRuntimeInstance& inst) {
         const auto localB = VFXBounds::ComputeConservativeLocalBounds(inst.EffectiveDefinition);
         if (!localB.Valid) {
@@ -1657,7 +1715,14 @@ namespace Axle {
             tel.CollisionQueriesUsed += inst.CollisionQueriesUsedThisTick;
             tel.EventsDispatched += inst.EventsDispatchedThisTick;
             for (const auto& s : inst.Emitters) {
-                if (s.System) {
+                if (s.ResolvedRoute == VFXExecutionRoute::GPU) {
+                    tel.EffectiveRoute = VFXExecutionRoute::GPU;
+                    if (const auto it = m_GpuPoolAsyncStats.find(s.GpuPoolKey);
+                        it != m_GpuPoolAsyncStats.end()) {
+                        tel.AliveParticles += it->second.AliveCount;
+                        tel.GpuPoolBytes += it->second.GpuPoolBytes;
+                    }
+                } else if (s.System) {
                     tel.AliveParticles += s.System->GetActiveParticleCount();
                     tel.CpuPoolBytes += s.System->GetPool().GetMemoryUsageBytes();
                 }
@@ -1665,6 +1730,10 @@ namespace Axle {
         };
         for (const auto& inst : m_Instances) accumulateInstanceTel(inst);
         for (const auto& inst : m_TransientInstances) accumulateInstanceTel(inst);
+
+        tel.GpuSimMicroseconds = m_LatestGpuSimUs;
+        tel.GpuSortMicroseconds = m_LatestGpuSortUs;
+        tel.GpuRenderMicroseconds = m_LatestGpuRenderUs;
 
         const auto tickEnd = std::chrono::steady_clock::now();
         tel.CpuTickMicroseconds = std::chrono::duration<double, std::micro>(tickEnd - tickStart).count();
@@ -1779,7 +1848,13 @@ namespace Axle {
         out.DroppedEvents = inst->Stats.DroppedEvents;
         out.DroppedSpawns = inst->Stats.DroppedSpawns;
         for (const auto& s : inst->Emitters) {
-            if (s.System) {
+            if (s.ResolvedRoute == VFXExecutionRoute::GPU) {
+                if (const auto it = m_GpuPoolAsyncStats.find(s.GpuPoolKey);
+                    it != m_GpuPoolAsyncStats.end()) {
+                    out.AliveParticles += it->second.AliveCount;
+                    out.GpuPoolBytes += it->second.GpuPoolBytes;
+                }
+            } else if (s.System) {
                 out.AliveParticles += s.System->GetActiveParticleCount();
                 out.DroppedSpawns += s.System->GetDroppedSpawnCount();
                 out.DroppedEvents += s.System->GetDroppedEventCount();
