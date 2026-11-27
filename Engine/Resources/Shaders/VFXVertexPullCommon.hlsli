@@ -54,7 +54,8 @@ cbuffer VFXDrawConstantsBuffer : register(AXLE_VFX_DRAW_CONSTANTS_REGISTER, spac
     float4 u_VFXCameraForward;        // Camera forward vector
     float4 u_VFXCameraPosAndTime;     // Camera world pos xyz, time w
     uint4  u_VFXCustomDataInfo;       // x = BaseCustomDataOffset
-    uint4  u_VFXReserved[3];
+    float4 u_VFXAtlasAndRibbonParams; // xy = InvAtlasTexSize, z = MaxMiterRatio, w = RibbonFlags
+    uint4  u_VFXReserved[2];
 };
 
 StructuredBuffer<VFXRenderParticle> g_VFXParticles      : register(t0, space7);
@@ -94,17 +95,71 @@ float3 VFXRotateByQuat(float3 v, float4 q) {
     return v + q.w * t + cross(q.xyz, t);
 }
 
-void VFXComputeFlipbookUVs(uint frames16, float2 colsRows, float2 quadUV, out float2 uv0, out float2 uv1) {
+void VFXComputeFlipbookUVs(uint frames16, float2 colsRows, float2 quadUV, float2 invAtlasSize, out float2 uv0, out float2 uv1) {
     float cols = max(colsRows.x, 1.0);
     float rows = max(colsRows.y, 1.0);
     uint uCols = max(uint(cols), 1u);
+    uint uRows = max(uint(rows), 1u);
     uint f0 = frames16 & 0xFFFFu;
     uint f1 = (frames16 >> 16u) & 0xFFFFu;
+    uint c0 = f0 % uCols;
+    uint c1 = f1 % uCols;
+    uint r0 = (uRows - 1u) - min(f0 / uCols, uRows - 1u);
+    uint r1 = (uRows - 1u) - min(f1 / uCols, uRows - 1u);
     float2 cellSize = float2(1.0 / cols, 1.0 / rows);
-    float2 o0 = float2(float(f0 % uCols), float(f0 / uCols)) * cellSize;
-    float2 o1 = float2(float(f1 % uCols), float(f1 / uCols)) * cellSize;
-    uv0 = o0 + quadUV * cellSize;
-    uv1 = o1 + quadUV * cellSize;
+    float2 halfTexel = (cols > 1.5 || rows > 1.5) ? min(0.5 * max(invAtlasSize, float2(0.0, 0.0)), cellSize * 0.45) : float2(0.0, 0.0);
+    float2 usableSize = max(cellSize - 2.0 * halfTexel, float2(1e-5, 1e-5));
+    float2 o0 = float2(float(c0), float(r0)) * cellSize + halfTexel;
+    float2 o1 = float2(float(c1), float(r1)) * cellSize + halfTexel;
+    uv0 = o0 + quadUV * usableSize;
+    uv1 = o1 + quadUV * usableSize;
+}
+
+float4 VFXUnpackRibbonColor(VFXRibbonNode node) {
+    float2 rg = VFXUnpackHalf2(node.ColorRG_Half);
+    float2 ba = VFXUnpackHalf2(node.ColorBA_Half);
+    return float4(rg.x, rg.y, ba.x, ba.y);
+}
+
+void VFXTransformMeshParticle(
+    VFXRenderParticle p,
+    VFXEmitterHeader hdr,
+    float3 localPos,
+    float3 localNormal,
+    float4 localTangent,
+    out float3 worldPos,
+    out float3 worldNormal,
+    out float4 worldTangent,
+    out float3 velWS)
+{
+    float4 quat = VFXUnpackQuatSnorm16(p.QuatSnorm16_XY, p.QuatSnorm16_ZW);
+    float3 scale3 = float3(p.ScaleX, p.ScaleY, p.ScaleZ);
+    float3 scaledLocal = localPos * scale3;
+    float3 rotatedLocal = VFXRotateByQuat(scaledLocal, quat);
+    float3 simPos = p.Position + rotatedLocal;
+
+    float3 invSafeScale = float3(
+        (abs(scale3.x) > 1e-5) ? (1.0 / scale3.x) : 0.0,
+        (abs(scale3.y) > 1e-5) ? (1.0 / scale3.y) : 0.0,
+        (abs(scale3.z) > 1e-5) ? (1.0 / scale3.z) : 0.0);
+    float3 simNormal = VFXRotateByQuat(localNormal * invSafeScale, quat);
+    float3 simTangent = VFXRotateByQuat(localTangent.xyz * scale3, quat);
+
+    if (hdr.ModeFlags.y == 1u) {
+        worldPos = mul(hdr.LocalToWorld, float4(simPos, 1.0)).xyz;
+        velWS = mul((float3x3)hdr.LocalToWorld, p.Velocity);
+        worldNormal = mul((float3x3)hdr.LocalToWorld, simNormal);
+        worldTangent = float4(mul((float3x3)hdr.LocalToWorld, simTangent), localTangent.w);
+    } else {
+        worldPos = simPos;
+        velWS = p.Velocity;
+        worldNormal = simNormal;
+        worldTangent = float4(simTangent, localTangent.w);
+    }
+    float nLenSq = dot(worldNormal, worldNormal);
+    worldNormal = (nLenSq > 1e-8) ? (worldNormal * rsqrt(nLenSq)) : float3(0.0, 1.0, 0.0);
+    float tLenSq = dot(worldTangent.xyz, worldTangent.xyz);
+    worldTangent.xyz = (tLenSq > 1e-8) ? (worldTangent.xyz * rsqrt(tLenSq)) : float3(1.0, 0.0, 0.0);
 }
 
 uint VFXHashPCG(uint v) {

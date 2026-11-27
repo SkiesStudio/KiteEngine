@@ -6,6 +6,7 @@
 #include <Axle/Timestep.hpp>
 #include <Axle/VFXBlackboard.hpp>
 #include <Axle/VFXResourceCache.hpp>
+#include <Axle/VFXRibbonBuilder.hpp>
 #include <Axle/VFXSchemaTypes.hpp>
 #include <Axle/VFXTransportController.hpp>
 
@@ -38,10 +39,16 @@ namespace Axle {
         bool Enabled = true;
         bool Visible = true;
         bool TriggerOnly = false;
+        VFXOutputKind OutputKind = VFXOutputKind::Billboard;
+        std::string MeshRef;
+        int32_t SortLayer = 0;
+        int32_t SortOrder = 0;
         EmitterTransform LocalTransform;
         ParticleEmitterConfig Config;
         EmitterResources Resources;
         std::shared_ptr<ParticleSystem> System;
+        VFXRibbonBuilder RibbonBuilder;
+        uint64_t ObservedTeleportCount = 0;
         std::shared_ptr<Texture2D> Texture;
         std::shared_ptr<Texture2D> NormalMap;
 

@@ -238,6 +238,34 @@ namespace Axle {
         block.SetUInt("totalFrames", config.TotalFrames);
         block.SetFloat("animationCycles", config.AnimationCycles);
         block.SetBool("subFrameBlending", config.SubFrameBlending);
+        block.SetString("flipbookLoopMode", config.FlipbookLoopMode == ParticleFlipbookLoopMode::Clamp ? "Clamp" : "Wrap");
+        block.SetBool("castShadows", config.CastShadows);
+        block.SetBool("enable3DOrientation", config.Enable3DOrientation);
+        if (config.StartScale3D != glm::vec3(1.0f)) {
+            block.SetVec3("startScale3D", config.StartScale3D);
+        }
+        if (config.StartRotation3DEuler != glm::vec3(0.0f)) {
+            block.SetVec3("startRotation3DEuler", config.StartRotation3DEuler);
+        }
+        if (config.AngularVelocity3D != glm::vec3(0.0f)) {
+            block.SetVec3("angularVelocity3D", config.AngularVelocity3D);
+        }
+        {
+            auto rBlock = std::make_shared<AssetBlock>();
+            rBlock->Type = "Ribbon";
+            rBlock->SetFloat("width", config.Ribbon.Width);
+            rBlock->SetFloat("minVertexDistance", config.Ribbon.MinVertexDistance);
+            rBlock->SetFloat("maxLifetime", config.Ribbon.MaxLifetime);
+            rBlock->SetUInt("maxNodesPerTrail", config.Ribbon.MaxNodesPerTrail);
+            rBlock->SetFloat("maxMiterRatio", config.Ribbon.MaxMiterRatio);
+            rBlock->SetFloat("uvTileLength", config.Ribbon.UVTileLength);
+            rBlock->SetString("uvMode", config.Ribbon.UVMode == VFXRibbonUVMode::Wrap ? "Wrap" : "Stretch");
+            rBlock->SetString("alignment", config.Ribbon.Alignment == VFXRibbonAlignment::Axial ? "Axial" : "CameraFacing");
+            rBlock->SetVec3("axialAxis", config.Ribbon.AxialAxis);
+            rBlock->SetBool("taperTailWidth", config.Ribbon.TaperTailWidth);
+            rBlock->SetBool("fadeTailAlpha", config.Ribbon.FadeTailAlpha);
+            block.Children.push_back(std::move(rBlock));
+        }
 
         block.SetString("blendMode", BlendModeToString(config.BlendMode));
         block.SetString("simulationSpace", SimSpaceToString(config.SimulationSpace));
@@ -599,6 +627,14 @@ namespace Axle {
         outConfig.TotalFrames = block.GetUInt("totalFrames", outConfig.TotalFrames);
         outConfig.AnimationCycles = block.GetFloat("animationCycles", outConfig.AnimationCycles);
         outConfig.SubFrameBlending = block.GetBool("subFrameBlending", outConfig.SubFrameBlending);
+        outConfig.FlipbookLoopMode = (block.GetString("flipbookLoopMode", "Wrap") == "Clamp")
+            ? ParticleFlipbookLoopMode::Clamp
+            : ParticleFlipbookLoopMode::Wrap;
+        outConfig.CastShadows = block.GetBool("castShadows", outConfig.CastShadows);
+        outConfig.Enable3DOrientation = block.GetBool("enable3DOrientation", outConfig.Enable3DOrientation);
+        outConfig.StartScale3D = block.GetVec3("startScale3D", outConfig.StartScale3D);
+        outConfig.StartRotation3DEuler = block.GetVec3("startRotation3DEuler", outConfig.StartRotation3DEuler);
+        outConfig.AngularVelocity3D = block.GetVec3("angularVelocity3D", outConfig.AngularVelocity3D);
         outConfig.UseSizeDistribution = block.GetBool("useSizeDistribution", false);
         outConfig.UseSpeedDistribution = block.GetBool("useSpeedDistribution", false);
         outConfig.UseAlphaDistribution = block.GetBool("useAlphaDistribution", false);
@@ -831,6 +867,20 @@ namespace Axle {
                         });
                     }
                 }
+            } else if (child->Type == "Ribbon") {
+                outConfig.Ribbon.Width = child->GetFloat("width", outConfig.Ribbon.Width);
+                outConfig.Ribbon.MinVertexDistance = child->GetFloat("minVertexDistance", outConfig.Ribbon.MinVertexDistance);
+                outConfig.Ribbon.MaxLifetime = child->GetFloat("maxLifetime", outConfig.Ribbon.MaxLifetime);
+                outConfig.Ribbon.MaxNodesPerTrail = child->GetUInt("maxNodesPerTrail", outConfig.Ribbon.MaxNodesPerTrail);
+                outConfig.Ribbon.MaxMiterRatio = child->GetFloat("maxMiterRatio", outConfig.Ribbon.MaxMiterRatio);
+                outConfig.Ribbon.UVTileLength = child->GetFloat("uvTileLength", outConfig.Ribbon.UVTileLength);
+                outConfig.Ribbon.UVMode = (child->GetString("uvMode", "Stretch") == "Wrap")
+                    ? VFXRibbonUVMode::Wrap : VFXRibbonUVMode::Stretch;
+                outConfig.Ribbon.Alignment = (child->GetString("alignment", "CameraFacing") == "Axial")
+                    ? VFXRibbonAlignment::Axial : VFXRibbonAlignment::CameraFacing;
+                outConfig.Ribbon.AxialAxis = child->GetVec3("axialAxis", outConfig.Ribbon.AxialAxis);
+                outConfig.Ribbon.TaperTailWidth = child->GetBool("taperTailWidth", outConfig.Ribbon.TaperTailWidth);
+                outConfig.Ribbon.FadeTailAlpha = child->GetBool("fadeTailAlpha", outConfig.Ribbon.FadeTailAlpha);
             }
         }
 

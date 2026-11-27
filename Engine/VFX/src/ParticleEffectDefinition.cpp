@@ -249,10 +249,19 @@ namespace Axle {
             require(config.Lifetime.Min > 0 && config.StartSize.Min >= 0 && config.EndSize.Min >= 0,
                     "lifetime or size range");
             require(static_cast<unsigned>(config.SimulationSpace) <= 1 &&
-                        static_cast<unsigned>(config.BlendMode) <= 3 &&
-                        static_cast<unsigned>(config.Orientation) <= 2 &&
+                        static_cast<unsigned>(config.BlendMode) <= 4 &&
+                        static_cast<unsigned>(config.Orientation) <= 3 &&
                         static_cast<unsigned>(config.Shape.Type) <= 7,
                     "enum value");
+            require(std::isfinite(config.Ribbon.Width) && config.Ribbon.Width >= 0.0f &&
+                        std::isfinite(config.Ribbon.MinVertexDistance) && config.Ribbon.MinVertexDistance >= 0.0f &&
+                        std::isfinite(config.Ribbon.MaxLifetime) && config.Ribbon.MaxLifetime > 0.0f &&
+                        config.Ribbon.MaxNodesPerTrail >= 2u &&
+                        std::isfinite(config.Ribbon.MaxMiterRatio) && config.Ribbon.MaxMiterRatio >= 1.0f &&
+                        std::isfinite(config.Ribbon.UVTileLength) && config.Ribbon.UVTileLength > 0.0f &&
+                        finite(config.Ribbon.AxialAxis) && finite(config.StartScale3D) &&
+                        finite(config.StartRotation3DEuler) && finite(config.AngularVelocity3D),
+                    "ribbon or 3d transform settings");
             require(finite(config.StartColor) && config.StartColor.a >= 0 && config.StartColor.a <= 1, "start color");
             require(finite(config.ConstantAcceleration) && finite(config.Wind) &&
                         finite(config.Shape.Direction) && finite(config.Shape.BoxExtents),

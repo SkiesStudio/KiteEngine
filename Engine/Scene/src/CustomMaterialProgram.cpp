@@ -99,32 +99,73 @@ namespace Axle {
 
     nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
         VFXBlendMode blendMode, nri::Format colorFormat, nri::Format depthFormat,
-        uint8_t sampleCount, bool reactivePass) {
+        uint8_t sampleCount, bool reactivePass,
+        VFXGeometryMode geometryMode, bool normalPass, CullMode cull, bool depthWrite,
+        bool reflectionTerms, bool sssTerms, bool reverseWinding) {
         using namespace RHI;
-        if (!generation.HasParticleBillboardPass || !generation.ParticleBillboardPipelineLayout ||
-            !generation.ParticleBillboardPipelineLayout->IsValid() || !generation.ParticleBillboardVSBytecode.IsValid()) {
-            return nullptr;
+        const RHIShaderBytecode* vsBytecode = nullptr;
+        const RHIPipelineLayout* layout = nullptr;
+        if (geometryMode == VFXGeometryMode::Ribbon) {
+            if (!generation.HasParticleRibbonPass || !generation.ParticleRibbonPipelineLayout ||
+                !generation.ParticleRibbonPipelineLayout->IsValid() || !generation.ParticleRibbonVSBytecode.IsValid()) {
+                return nullptr;
+            }
+            vsBytecode = &generation.ParticleRibbonVSBytecode;
+            layout = generation.ParticleRibbonPipelineLayout.get();
+        } else if (geometryMode == VFXGeometryMode::Mesh) {
+            if (!generation.HasParticleMeshPass || !generation.ParticleMeshPipelineLayout ||
+                !generation.ParticleMeshPipelineLayout->IsValid() || !generation.ParticleMeshVSBytecode.IsValid()) {
+                return nullptr;
+            }
+            vsBytecode = &generation.ParticleMeshVSBytecode;
+            layout = generation.ParticleMeshPipelineLayout.get();
+        } else {
+            if (!generation.HasParticleBillboardPass || !generation.ParticleBillboardPipelineLayout ||
+                !generation.ParticleBillboardPipelineLayout->IsValid() || !generation.ParticleBillboardVSBytecode.IsValid()) {
+                return nullptr;
+            }
+            vsBytecode = &generation.ParticleBillboardVSBytecode;
+            layout = generation.ParticleBillboardPipelineLayout.get();
         }
-        const auto& psBytecode = reactivePass ? generation.ParticleReactivePSBytecode : generation.ParticlePSBytecode;
+        const auto& psBytecode = normalPass
+            ? generation.ParticleNormalPSBytecode
+            : (reactivePass ? generation.ParticleReactivePSBytecode : generation.ParticlePSBytecode);
         if (!psBytecode.IsValid()) {
             return nullptr;
         }
 
         RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = generation.ParticleBillboardPipelineLayout.get();
-        gfxDesc.Shaders = { generation.ParticleBillboardVSBytecode, psBytecode };
+        gfxDesc.Layout = layout;
+        gfxDesc.Shaders = { *vsBytecode, psBytecode };
 
         gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        gfxDesc.Rasterizer.FrontCounterClockwise = false;
+        if (geometryMode == VFXGeometryMode::Mesh) {
+            if (cull == CullMode::Back) gfxDesc.Rasterizer.CullMode = nri::CullMode::BACK;
+            else if (cull == CullMode::Front) gfxDesc.Rasterizer.CullMode = nri::CullMode::FRONT;
+            else gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
+            gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
+        } else {
+            gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
+            gfxDesc.Rasterizer.FrontCounterClockwise = false;
+        }
 
         gfxDesc.DepthStencil.DepthTestEnable = true;
-        gfxDesc.DepthStencil.DepthWriteEnable = (!reactivePass && blendMode == VFXBlendMode::Cutout);
-        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS_EQUAL;
+        if (normalPass) {
+            gfxDesc.DepthStencil.DepthWriteEnable = depthWrite;
+            gfxDesc.DepthStencil.DepthCompareOp = depthWrite ? nri::CompareOp::LESS : nri::CompareOp::LESS_EQUAL;
+        } else {
+            const bool writeDepth = !reactivePass && (blendMode == VFXBlendMode::Cutout || depthWrite);
+            gfxDesc.DepthStencil.DepthWriteEnable = writeDepth;
+            gfxDesc.DepthStencil.DepthCompareOp = (geometryMode == VFXGeometryMode::Mesh && writeDepth)
+                ? nri::CompareOp::LESS
+                : nri::CompareOp::LESS_EQUAL;
+        }
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
 
         RHIBlendAttachmentDesc blendDesc;
-        if (reactivePass) {
+        if (normalPass) {
+            blendDesc = RHIBlendAttachmentDesc::Opaque();
+        } else if (reactivePass) {
             blendDesc.BlendEnabled = true;
             blendDesc.SrcColor = nri::BlendFactor::ONE;
             blendDesc.DstColor = nri::BlendFactor::ONE;
@@ -160,9 +201,28 @@ namespace Axle {
         }
         gfxDesc.ColorAttachments = { blendDesc };
         gfxDesc.ColorAttachmentFormats = { colorFormat };
+        if (!normalPass && !reactivePass) {
+            RHIBlendAttachmentDesc unusedMRT = RHIBlendAttachmentDesc::Opaque();
+            unusedMRT.ColorWriteMask = nri::ColorWriteBits::NONE;
+            if (reflectionTerms) {
+                for (int i = 0; i < 2; ++i) {
+                    gfxDesc.ColorAttachments.push_back(unusedMRT);
+                    gfxDesc.ColorAttachmentFormats.push_back(nri::Format::RGBA16_SFLOAT);
+                }
+            }
+            if (sssTerms) {
+                for (int i = 0; i < 3; ++i) {
+                    gfxDesc.ColorAttachments.push_back(unusedMRT);
+                    gfxDesc.ColorAttachmentFormats.push_back(nri::Format::RGBA16_SFLOAT);
+                }
+            }
+        }
         gfxDesc.SampleCount = sampleCount;
-        // Zero vertex streams: vertex shader pulls all attributes from space7 StructuredBuffers!
-        gfxDesc.VertexInput = RHIVertexInputDesc{};
+        // Billboard & Ribbon pull vertices purely from space7 StructuredBuffers;
+        // 64B indexed mesh particles use the canonical RHIVertex3D input layout.
+        gfxDesc.VertexInput = (geometryMode == VFXGeometryMode::Mesh)
+            ? VertexLayoutContract::GetCanonicalVertexInputDesc()
+            : RHIVertexInputDesc{};
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 

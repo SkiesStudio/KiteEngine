@@ -11,6 +11,7 @@
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
 #include <Axle/RHI/RHIShader.hpp>
@@ -48,10 +49,18 @@ namespace Axle::Passes {
     struct VFXPreparedDrawItem {
         uint32_t BatchIndex = 0;
         uint32_t ParticleCount = 0;
+        uint32_t RibbonIndexCount = 0;
+        uint32_t RibbonIndexOffset = 0;
         uint32_t DrawCBOffsetBytes = 0;
+        uint32_t VelocityMatSliceOffset = 0;
+        VFXGeometryMode GeometryMode = VFXGeometryMode::Billboard;
         VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
+        CullMode Cull = CullMode::None;
         int32_t SortLayer = 0;
         bool PreTransparent = false;
+        bool IsOpaqueOrCutoutMesh = false;
+        bool CastShadows = false;
+        std::shared_ptr<const RHI::RHIMeshView> MeshView;
         nri::DescriptorSet* MaterialSet = nullptr;
         nri::Descriptor* TextureSRV = nullptr;
         nri::Descriptor* NormalSRV = nullptr;
@@ -126,6 +135,7 @@ namespace Axle::Passes {
         bool BeginFrame();
         void ResetViewPreparation() {
             m_PreparedThisView = false;
+            m_PreparedGeometryThisView = false;
             m_PreparedDraws.clear();
         }
         void StampCompletion(RHI::RHICompletionToken token);
@@ -135,6 +145,16 @@ namespace Axle::Passes {
 
         const VFXShaderReflectionAudit& GetReflectionAudit() const { return m_ReflectionAudit; }
         const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_PipelineLayout; }
+
+        // Pack & upload shared space7 buffers, DrawCBVs, Ribbon buffers, and Graph draws once per view
+        bool PrepareSharedGeometryAndDraws(SceneFrameState& fs,
+                                           bool useSoftDepth,
+                                           bool useFog,
+                                           RHI::RHITexture* softDepthTex,
+                                           uint32_t width,
+                                           uint32_t height,
+                                           ViewContext& viewCtx,
+                                           std::string& outError);
 
         // Prepare shared space7 buffers, DrawCBVs, and descriptor sets once per view
         bool PrepareViewData(RenderGraph& graph,
@@ -148,6 +168,43 @@ namespace Axle::Passes {
                              uint32_t height,
                              ViewContext& viewCtx,
                              std::string& outError);
+
+        bool HasOpaqueMeshDraws() const;
+
+        bool DeclareOpaqueMeshReads(RenderGraph& graph,
+                                    const char* passName,
+                                    const SceneFrameState& fs,
+                                    bool includeGraphDraws,
+                                    bool forVelocity = false) const;
+
+        bool RecordOpaqueMeshDraws(RHI::RHICommandBuffer& commands,
+                                   PassRecorder& recorder,
+                                   SceneFrameState& fs,
+                                   nri::Format colorFormat,
+                                   nri::Format depthFormat,
+                                   uint8_t sampleCount,
+                                   bool reflectionTerms,
+                                   bool sssTerms,
+                                   bool reverseWinding,
+                                   uint32_t& drawCallCount);
+
+        bool RecordOpaqueMeshNormalDraws(RHI::RHICommandBuffer& commands,
+                                         PassRecorder& recorder,
+                                         SceneFrameState& fs,
+                                         nri::Format normalFormat,
+                                         nri::Format depthFormat,
+                                         uint8_t sampleCount,
+                                         bool useGTAO,
+                                         bool reverseWinding,
+                                         uint32_t& drawCallCount);
+
+        bool RecordOpaqueMeshVelocityDraws(RHI::RHICommandBuffer& commands,
+                                           PassRecorder& recorder,
+                                           SceneFrameState& fs,
+                                           nri::Descriptor* velocitySceneCBV,
+                                           nri::Format depthFormat,
+                                           bool reverseWinding,
+                                           uint32_t& drawCallCount);
 
         bool DeclareReactiveReads(RenderGraph& graph,
                                   const char* passName,
@@ -164,7 +221,18 @@ namespace Axle::Passes {
                                            nri::Format colorFormat,
                                            nri::Format depthFormat,
                                            uint8_t sampleCount,
-                                           bool reactivePass = false);
+                                           bool reactivePass = false,
+                                           VFXGeometryMode geometryMode = VFXGeometryMode::Billboard,
+                                           bool normalPass = false,
+                                           CullMode cull = CullMode::None,
+                                           bool depthWrite = false,
+                                           bool reflectionTerms = false,
+                                           bool sssTerms = false,
+                                           bool reverseWinding = false);
+
+        nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat,
+                                                       CullMode cull = CullMode::None,
+                                                       bool reverseWinding = false);
 
         uint32_t GetLastDrawCallCount() const { return m_LastDrawCallCount; }
         uint32_t GetLastRenderedParticleCount() const { return m_LastRenderedParticleCount; }
@@ -176,6 +244,8 @@ namespace Axle::Passes {
             RHI::RHIResourceLease PipelineLease;
             nri::Pipeline* ReactivePipeline = nullptr;
             RHI::RHIResourceLease ReactivePipelineLease;
+            nri::Pipeline* NormalPipeline = nullptr;
+            RHI::RHIResourceLease NormalPipelineLease;
             const RHI::RHIPipelineLayout* Layout = nullptr;
             std::vector<RHI::RHIBuffer> ConstantBuffers;
             std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
@@ -188,6 +258,9 @@ namespace Axle::Passes {
             RHI::RHIBuffer HeadersBuffer;
             RHI::RHIBuffer CustomDataBuffer;
             RHI::RHIBuffer DrawCBVBuffer;
+            RHI::RHIBuffer RibbonNodesBuffer;
+            RHI::RHIBuffer RibbonIndexBuffer;
+            RHI::RHIBuffer VelocityMatBuffer;
             RHI::RHIDescriptorPool DescriptorPool;
             RHI::RHIDescriptorPool GraphDescriptorPool;
             nri::DescriptorSet* Space2Set = nullptr;
@@ -195,11 +268,15 @@ namespace Axle::Passes {
             nri::DescriptorSet* Space7Set = nullptr;
             std::vector<nri::DescriptorSet*> Space1Sets;
             std::vector<VFXGraphDrawResources> GraphDraws;
+            std::vector<std::shared_ptr<const RHI::RHIMeshView>> RetainedMeshes;
             uint32_t ParticleCapacity = 0;
             uint32_t IndexCapacity = 0;
             uint32_t HeaderCapacity = 0;
             uint32_t CustomDataCapacity = 0;
             uint32_t DrawSliceCapacity = 0;
+            uint32_t RibbonNodeCapacity = 0;
+            uint32_t RibbonIndexCapacity = 0;
+            uint32_t VelocityMatSliceCapacity = 0;
             RHI::RHICompletionToken LastUsedToken{};
             bool NeedsCompletionStamp = false;
         };
@@ -214,16 +291,25 @@ namespace Axle::Passes {
         bool EnsureSlotHeaderCapacity(FrameSlot& slot, uint32_t requiredCount);
         bool EnsureSlotCustomDataCapacity(FrameSlot& slot, uint32_t requiredCount);
         bool EnsureSlotDrawCBCapacity(FrameSlot& slot, uint32_t requiredSlices);
+        bool EnsureSlotRibbonNodeCapacity(FrameSlot& slot, uint32_t requiredNodes);
+        bool EnsureSlotRibbonIndexCapacity(FrameSlot& slot, uint32_t requiredIndices);
+        bool EnsureSlotVelocityMatCapacity(FrameSlot& slot, uint32_t requiredSlices);
         bool RefreshSpace7Set(FrameSlot& slot);
 
         RHI::RHIDevice* m_Device = nullptr;
         bool m_Initialized = false;
 
         RHI::RHIShaderBytecode m_VertexShader;
+        RHI::RHIShaderBytecode m_RibbonVertexShader;
+        RHI::RHIShaderBytecode m_MeshVertexShader;
         RHI::RHIShaderBytecode m_PixelShader;
         RHI::RHIShaderBytecode m_ReactivePixelShader;
+        RHI::RHIShaderBytecode m_NormalPixelShader;
+        RHI::RHIShaderBytecode m_VelocityMeshVertexShader;
+        RHI::RHIShaderBytecode m_VelocityMeshPixelShader;
         VFXShaderReflectionAudit m_ReflectionAudit{};
         RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIPipelineLayout m_VelocityParticlePipelineLayout;
 
         RHI::RHIBuffer m_QuadIndexBuffer;
         RHI::RHIBuffer m_DummyRibbonBuffer;
@@ -238,14 +324,18 @@ namespace Axle::Passes {
         std::vector<FrameSlot> m_Slots;
         size_t m_ActiveSlot = 0;
         bool m_PreparedThisView = false;
+        bool m_PreparedGeometryThisView = false;
 
         std::vector<VFXRenderParticle> m_ScratchParticles;
+        std::vector<VFXRibbonNode> m_ScratchRibbonNodes;
+        std::vector<uint32_t> m_ScratchRibbonIndices;
         std::vector<uint32_t> m_ScratchSortedIndices;
         std::vector<uint32_t> m_ScratchBatchOrder;
         std::vector<Axle::VFXSortKey> m_ScratchSortKeys;
         std::vector<VFXEmitterHeader> m_ScratchHeaders;
         std::vector<glm::vec4> m_ScratchCustomData;
         std::vector<uint8_t> m_ScratchDrawCBBytes;
+        std::vector<uint8_t> m_ScratchVelocityMatBytes;
 
         std::vector<VFXPreparedDrawItem> m_PreparedDraws;
 

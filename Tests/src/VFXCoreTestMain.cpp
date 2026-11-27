@@ -17,6 +17,7 @@
 #include <Axle/VFXHashPRNG.hpp>
 #include <Axle/VFXParameterDistribution.hpp>
 #include <Axle/VFXResourceCache.hpp>
+#include <Axle/VFXRibbonBuilder.hpp>
 #include <Axle/VFXStudioDocument.hpp>
 #include <Axle/VFXTransportController.hpp>
 #include <algorithm>
@@ -1142,6 +1143,183 @@ namespace {
         return true;
     }
 
+    bool TestRibbonsFlipbookClampAnd3DTransforms() {
+        // 1. VFXRibbonBuilder: continuity keyed by (ParticleUID, InstanceGeneration, ContinuityEpoch)
+        //    across pool slot reuse, miter clamping, bounds, Stretch/Wrap UVs, death fade & teleport breaks.
+        Axle::ParticleEmitterConfig ribCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        ribCfg.TextureCols = 3;
+        ribCfg.TextureRows = 2;
+        ribCfg.FlipbookLoopMode = Axle::ParticleFlipbookLoopMode::Clamp;
+        ribCfg.SubFrameBlending = true;
+        ribCfg.Enable3DOrientation = true;
+        ribCfg.StartScale3D = {1.2f, 2.5f, 0.75f};
+        ribCfg.StartRotation3DEuler = {0.25f, 0.5f, -0.35f};
+        ribCfg.AngularVelocity3D = {0.0f, 3.14159265f, 0.0f};
+        ribCfg.CastShadows = true;
+        ribCfg.Ribbon.Width = 0.6f;
+        ribCfg.Ribbon.MinVertexDistance = 0.05f;
+        ribCfg.Ribbon.MaxNodesPerTrail = 32u;
+        ribCfg.Ribbon.MaxMiterRatio = 1.5f;
+        ribCfg.Ribbon.MaxLifetime = 0.5f;
+        ribCfg.Ribbon.UVMode = Axle::VFXRibbonUVMode::Stretch;
+        ribCfg.Ribbon.Alignment = Axle::VFXRibbonAlignment::Axial;
+
+        Axle::ParticlePool pool(4);
+        Axle::VFXRibbonBuilder builder;
+
+        Axle::ParticleSpawnData p1;
+        p1.ParticleUID = 1001u;
+        p1.Position = {0.0f, 0.0f, 0.0f};
+        p1.Lifetime = 2.0f;
+        p1.StartColor = {1.0f, 0.5f, 0.25f, 1.0f};
+        const uint32_t slotA = pool.Spawn(p1);
+        VFX_CORE_CHECK(slotA == 0u, "First particle occupies pool slot 0");
+        builder.Update(pool, ribCfg, 1u, 1.0f / 60.0f);
+
+        pool.GetPositions()[slotA] = {1.0f, 0.0f, 0.0f};
+        builder.Update(pool, ribCfg, 1u, 1.0f / 60.0f);
+        // Sharp acute turn (> 150 deg bend) tests MaxMiterRatio width clamp
+        pool.GetPositions()[slotA] = {0.2f, 0.08f, 0.0f};
+        builder.Update(pool, ribCfg, 1u, 1.0f / 60.0f);
+
+        const auto& outStretch = builder.GetOutput();
+        VFX_CORE_CHECK(outStretch.Nodes.size() == 3u && outStretch.Indices.size() == 12u,
+                       "Three ribbon samples produce 3 nodes and 2 quads (12 indices)");
+        VFX_CORE_CHECK(outStretch.HasBounds &&
+                       outStretch.BoundsMax.x >= 1.0f && outStretch.BoundsMin.x <= 0.0f,
+                       "Ribbon world bounds conservatively cover all trail nodes");
+        VFX_CORE_CHECK(std::abs(outStretch.Nodes.front().VCoord - 0.0f) < 1e-4f &&
+                       std::abs(outStretch.Nodes.back().VCoord - 1.0f) < 1e-4f,
+                       "Stretch UVMode spans V=[0..1]");
+        for (const auto& node : outStretch.Nodes) {
+            VFX_CORE_CHECK(node.HalfWidth <= 0.3f * ribCfg.Ribbon.MaxMiterRatio + 1e-4f,
+                           "Acute miter expansion obeys MaxMiterRatio clamp");
+            VFX_CORE_CHECK((node.SegmentFlags & Axle::VFXRibbonSegmentFlag_AxialAlign) != 0u,
+                           "Axial ribbon sets AxialAlign flag");
+        }
+
+        // Reuse pool slot 0 with a NEW ParticleUID at a far position — must NOT stitch to UID 1001
+        pool.Kill(slotA);
+        Axle::ParticleSpawnData p2;
+        p2.ParticleUID = 2002u;
+        p2.Position = {10.0f, 0.0f, 0.0f};
+        p2.Lifetime = 2.0f;
+        const uint32_t slotB = pool.Spawn(p2);
+        VFX_CORE_CHECK(slotB == slotA, "Free slot 0 is reused by new particle");
+        builder.Update(pool, ribCfg, 1u, 0.05f);
+        pool.GetPositions()[slotB] = {11.0f, 0.0f, 0.0f};
+        builder.Update(pool, ribCfg, 1u, 0.05f);
+        VFX_CORE_CHECK(builder.GetActiveTrailCount() == 1u && builder.GetOutput().Nodes.size() == 5u,
+                       "Dead UID 1001 fades as detached trail while UID 2002 forms distinct live trail");
+        const auto& outDisjoint = builder.GetOutput();
+        // Verify no triangle index bridges nodes belonging to UID 1001 (x <= 2) with UID 2002 (x >= 9)
+        for (size_t i = 0; i + 2 < outDisjoint.Indices.size(); i += 3) {
+            const float x0 = outDisjoint.Nodes[outDisjoint.Indices[i] >> 1u].Position.x;
+            const float x1 = outDisjoint.Nodes[outDisjoint.Indices[i + 1] >> 1u].Position.x;
+            const float x2 = outDisjoint.Nodes[outDisjoint.Indices[i + 2] >> 1u].Position.x;
+            VFX_CORE_CHECK(std::max({x0, x1, x2}) - std::min({x0, x1, x2}) < 5.0f,
+                           "Pool slot reuse never stitches unrelated UID ribbons");
+        }
+
+        // Teleport cut starts a new ContinuityEpoch and separates pre/post segments
+        builder.NotifyTeleportCut();
+        pool.GetPositions()[slotB] = {25.0f, 0.0f, 0.0f};
+        builder.Update(pool, ribCfg, 1u, 0.05f);
+        pool.GetPositions()[slotB] = {26.0f, 0.0f, 0.0f};
+        builder.Update(pool, ribCfg, 1u, 0.05f);
+        for (size_t i = 0; i + 2 < builder.GetOutput().Indices.size(); i += 3) {
+            const float x0 = builder.GetOutput().Nodes[builder.GetOutput().Indices[i] >> 1u].Position.x;
+            const float x1 = builder.GetOutput().Nodes[builder.GetOutput().Indices[i + 1] >> 1u].Position.x;
+            const float x2 = builder.GetOutput().Nodes[builder.GetOutput().Indices[i + 2] >> 1u].Position.x;
+            VFX_CORE_CHECK(std::max({x0, x1, x2}) - std::min({x0, x1, x2}) < 5.0f,
+                           "NotifyTeleportCut breaks ribbon strip cleanly across discontinuity");
+        }
+
+        // Death fade detaches on kill tick and prunes completely once DeathFadeDuration elapses
+        pool.Kill(slotB);
+        builder.Update(pool, ribCfg, 1u, 0.05f);
+        VFX_CORE_CHECK(builder.GetActiveTrailCount() == 0u && !builder.GetOutput().Nodes.empty(),
+                       "Death tick detaches ribbon trail cleanly for smooth fade");
+        builder.Update(pool, ribCfg, 1u, 0.3f);
+        VFX_CORE_CHECK(builder.GetActiveTrailCount() == 0u && builder.GetOutput().Nodes.empty(),
+                       "Expired detached ribbon trails prune cleanly");
+
+        // Wrap UVMode + Reset clears all trails
+        auto wrapCfg = ribCfg;
+        wrapCfg.Ribbon.UVMode = Axle::VFXRibbonUVMode::Wrap;
+        wrapCfg.Ribbon.UVTileLength = 0.5f;
+        pool.Spawn(p2);
+        builder.Update(pool, wrapCfg, 1u, 0.05f);
+        pool.GetPositions()[0] = {12.0f, 0.0f, 0.0f};
+        builder.Update(pool, wrapCfg, 1u, 0.05f);
+        VFX_CORE_CHECK(std::abs(builder.GetOutput().Nodes.back().VCoord - 4.0f) < 1e-3f,
+                       "Wrap UVMode scales VCoord linearly by arc length / UVTileLength");
+        builder.Reset();
+        VFX_CORE_CHECK(builder.GetActiveTrailCount() == 0u, "Reset clears all active ribbon trails");
+
+        // 2. Flipbook Clamp vs Wrap + !SubFrameBlending + 3D transforms in ParticleSystem
+        Axle::ParticleEmitterConfig flipCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        flipCfg.EmissionRate = 0.0f;
+        flipCfg.Lifetime = {1.0f, 1.0f};
+        flipCfg.Modules.TextureSheet = true;
+        flipCfg.TextureCols = 3;
+        flipCfg.TextureRows = 2;
+        flipCfg.TotalFrames = 6;
+        flipCfg.AnimationCycles = 2.0f;
+        flipCfg.FlipbookLoopMode = Axle::ParticleFlipbookLoopMode::Clamp;
+        flipCfg.SubFrameBlending = true;
+        flipCfg.Enable3DOrientation = true;
+        flipCfg.StartScale3D = {1.5f, 0.5f, 2.0f};
+        flipCfg.AngularVelocity3D = {0.0f, 1.5f, 0.0f};
+        {
+            Axle::ParticleSystem sys(flipCfg);
+            sys.EmitBurst(1);
+            VFX_CORE_CHECK(sys.GetPool().GetActiveCount() == 1u, "EmitBurst spawns 1 particle");
+            sys.Update(0.9f); // t=0.9 * AnimationCycles=2.0 -> 1.8 (> 1.0): Clamp holds final frame 5 (col=2,row=1)
+            const auto uv0 = sys.GetPool().GetUVOffsetScales()[0];
+            const auto uvSub = sys.GetPool().GetUVSubFrames()[0];
+            VFX_CORE_CHECK(sys.GetPool().GetActiveCount() == 1u &&
+                           std::abs(uv0.x - (2.0f / 3.0f)) < 1e-4f &&
+                           std::abs(uv0.y - 0.5f) < 1e-4f &&
+                           std::abs(uvSub.z - 0.0f) < 1e-4f,
+                           "Flipbook Clamp holds terminal frame with zero blend");
+            VFX_CORE_CHECK(sys.GetPool().GetHas3DTransforms()[0] != 0u &&
+                           std::abs(sys.GetPool().GetScale3D()[0].y - 0.5f) < 1e-4f &&
+                           std::abs(glm::length(sys.GetPool().GetOrientations3D()[0]) - 1.0f) < 1e-4f,
+                           "3D scale & unit quaternion orientation integrate cleanly");
+        }
+        {
+            flipCfg.FlipbookLoopMode = Axle::ParticleFlipbookLoopMode::Wrap;
+            flipCfg.SubFrameBlending = false;
+            Axle::ParticleSystem sys(flipCfg);
+            sys.EmitBurst(1);
+            sys.Update(0.75f);
+            const auto uv0 = sys.GetPool().GetUVOffsetScales()[0];
+            const auto uvSub = sys.GetPool().GetUVSubFrames()[0];
+            VFX_CORE_CHECK(std::abs(uvSub.x - uv0.x) < 1e-5f &&
+                           std::abs(uvSub.y - uv0.y) < 1e-5f &&
+                           uvSub.z == 0.0f,
+                           "!SubFrameBlending snaps NextFrame==Frame and zeros SubFrameBlend");
+        }
+
+        // 3. VFXAssetCodec round-trip + validation for Ribbon/FlipbookLoopMode/CastShadows/3D transforms
+        {
+            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("M20B23Schema");
+            def.Emitters[0].OutputKind = Axle::VFXOutputKind::Ribbon;
+            def.Emitters[0].Config = ribCfg;
+            const std::string text = Axle::VFXAssetCodec::Serialize(def);
+            Axle::ParticleEffectDefinition reloaded;
+            VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(text, reloaded) && reloaded == def,
+                           "M20-B2.3 Ribbon, FlipbookLoopMode, CastShadows and 3D transforms round-trip cleanly");
+
+            reloaded.Emitters[0].Config.Ribbon.MaxMiterRatio = 0.5f;
+            std::vector<std::string> errors;
+            VFX_CORE_CHECK(!Axle::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
+                           "Ribbon MaxMiterRatio < 1.0 fails validation");
+        }
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -1160,6 +1338,7 @@ int main() {
     if (!TestMotionContinuityAndKinematicModules()) return 1;
     if (!TestSharedTransportAndDeterministicSeek()) return 1;
     if (!TestBoundedCollisionPrimitivesAndEventOrder()) return 1;
+    if (!TestRibbonsFlipbookClampAnd3DTransforms()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

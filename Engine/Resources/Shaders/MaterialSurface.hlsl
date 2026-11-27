@@ -407,7 +407,7 @@ PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : S
     float4 quat = VFXUnpackQuatSnorm16(p.QuatSnorm16_XY, p.QuatSnorm16_ZW);
 
     float2 uv0, uv1;
-    VFXComputeFlipbookUVs(p.FlipbookFrames16, hdr.AtlasAndSoftParams.xy, quadUV, uv0, uv1);
+    VFXComputeFlipbookUVs(p.FlipbookFrames16, hdr.AtlasAndSoftParams.xy, quadUV, u_VFXAtlasAndRibbonParams.xy, uv0, uv1);
 
     bool isLocal = (hdr.ModeFlags.y == 1u);
     float3 centerWS = p.Position;
@@ -492,6 +492,127 @@ PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : S
     output.ParticleAux = float4(ageBlend.y, dot(worldPos - u_VFXCameraPosAndTime.xyz, camFwd), quadUV.x, quadUV.y);
     return output;
 }
+
+#ifdef AXLE_PARTICLE_RIBBON_VERTEX
+PSInput VSMainParticleRibbon(uint vertexID : SV_VertexID) {
+    PSInput output;
+
+    uint nodeIdx = u_VFXBaseParticleOffset + (vertexID >> 1u);
+    uint sideBit = vertexID & 1u;
+    VFXRibbonNode node = g_VFXRibbonNodes[nodeIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float3 posWS = node.Position;
+    float3 tanWS = node.Tangent;
+    float halfW = node.HalfWidth;
+    if (hdr.ModeFlags.y == 1u) {
+        posWS = mul(hdr.LocalToWorld, float4(node.Position, 1.0)).xyz;
+        tanWS = mul((float3x3)hdr.LocalToWorld, node.Tangent);
+        float sx = length(float3(hdr.LocalToWorld[0][0], hdr.LocalToWorld[1][0], hdr.LocalToWorld[2][0]));
+        float sy = length(float3(hdr.LocalToWorld[0][1], hdr.LocalToWorld[1][1], hdr.LocalToWorld[2][1]));
+        float sz = length(float3(hdr.LocalToWorld[0][2], hdr.LocalToWorld[1][2], hdr.LocalToWorld[2][2]));
+        halfW *= max(sx, max(sy, sz));
+    }
+    tanWS = AxleSafeNormal(tanWS, float3(0.0, 1.0, 0.0));
+
+    float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
+    float3 camRight = AxleSafeNormal(u_VFXCameraRight.xyz, float3(1.0, 0.0, 0.0));
+    float3 camFwd = AxleSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
+    float3 viewDir = AxleSafeNormal(camPos - posWS, float3(0.0, 0.0, 1.0));
+    float3 sideRaw = ((node.SegmentFlags & 4u) != 0u)
+        ? cross(AxleSafeNormal(u_VFXCustomAxisAndSoft.xyz, float3(0.0, 1.0, 0.0)), tanWS)
+        : cross(viewDir, tanWS);
+    float3 sideDir = AxleSafeNormal(sideRaw, camRight);
+
+    float sideSign = (sideBit == 0u) ? -1.0 : 1.0;
+    float3 worldPos = posWS + sideDir * (sideSign * halfW);
+    float3 normalWS = AxleSafeNormal(cross(sideDir, tanWS), viewDir);
+    if (dot(normalWS, viewDir) < 0.0) {
+        normalWS = -normalWS;
+    }
+
+    float2 ribbonUV = float2(float(sideBit), node.VCoord);
+    float2 ageFade = VFXUnpackHalf2(node.AgeAndFade_Half2);
+    float4 col = VFXUnpackRibbonColor(node);
+    col.a *= saturate(ageFade.y);
+    float nominalLife = f16tof32((hdr.ModeFlags.w >> 16u) & 0xFFFFu);
+    if (nominalLife <= 0.0001) nominalLife = 1.0;
+
+    output.Position = mul(u_ViewProjection, float4(worldPos, 1.0));
+    output.WorldPos = worldPos;
+    output.Normal = normalWS;
+    output.Tangent = float4(sideDir, 1.0);
+    output.TexCoord = ribbonUV;
+    output.ParticleColor = col;
+    output.ParticleAge = float2(ageFade.x, ageFade.x * nominalLife);
+    output.ParticleVelocity = float4(tanWS, 1.0);
+    output.ParticleRandom = float4(0.5, 0.5, 0.5, 0.5);
+    output.ParticleCustomData = float4(0.0, 0.0, 0.0, 0.0);
+    output.ParticleFlipbookUV = float4(ribbonUV, ribbonUV);
+    output.ParticleAux = float4(0.0, dot(worldPos - camPos, camFwd), float(sideBit), node.VCoord);
+    return output;
+}
+#endif
+
+#ifdef AXLE_PARTICLE_MESH_VERTEX
+struct ParticleMeshVSInput {
+    float3 Position : POSITION;
+    float3 Normal   : NORMAL;
+    float4 Tangent  : TANGENT;
+    float2 TexCoord : TEXCOORD0;
+    float4 Color    : COLOR0;
+};
+
+PSInput VSMainParticleMesh(ParticleMeshVSInput input, uint instanceID : SV_InstanceID) {
+    PSInput output;
+
+    uint pIdx = g_VFXDrawIndices[u_VFXBaseIndexOffset + instanceID];
+    VFXRenderParticle p = g_VFXParticles[u_VFXBaseParticleOffset + pIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float3 worldPos;
+    float3 worldNormal;
+    float4 worldTangent;
+    float3 velWS;
+    VFXTransformMeshParticle(p, hdr, input.Position, input.Normal, input.Tangent,
+                             worldPos, worldNormal, worldTangent, velWS);
+
+    float4 color = VFXUnpackColor(p) * input.Color;
+    float2 ageBlend = VFXUnpackHalf2(p.AgeAndSubBlend_Half2);
+    float2 uv0, uv1;
+    if (hdr.AtlasAndSoftParams.x > 1.5 || hdr.AtlasAndSoftParams.y > 1.5) {
+        VFXComputeFlipbookUVs(p.FlipbookFrames16, hdr.AtlasAndSoftParams.xy, input.TexCoord, u_VFXAtlasAndRibbonParams.xy, uv0, uv1);
+    } else {
+        uv0 = input.TexCoord;
+        uv1 = input.TexCoord;
+    }
+
+    float nominalLife = f16tof32((hdr.ModeFlags.w >> 16u) & 0xFFFFu);
+    if (nominalLife <= 0.0001) nominalLife = 1.0;
+
+    float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
+    float3 camFwd = AxleSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
+
+    float4 customData = float4(0.0, 0.0, 0.0, 0.0);
+    if (u_VFXCustomDataStride > 0u) {
+        customData = g_VFXCustomData[u_VFXCustomDataInfo.x + pIdx];
+    }
+
+    output.Position = mul(u_ViewProjection, float4(worldPos, 1.0));
+    output.WorldPos = worldPos;
+    output.Normal = worldNormal;
+    output.Tangent = worldTangent;
+    output.TexCoord = uv0;
+    output.ParticleColor = color;
+    output.ParticleAge = float2(ageBlend.x, ageBlend.x * nominalLife);
+    output.ParticleVelocity = float4(velWS, length(velWS));
+    output.ParticleRandom = VFXHashRandom4(p.ParticleUID);
+    output.ParticleCustomData = customData;
+    output.ParticleFlipbookUV = float4(uv0, uv1);
+    output.ParticleAux = float4(ageBlend.y, dot(worldPos - camPos, camFwd), input.TexCoord.x, input.TexCoord.y);
+    return output;
+}
+#endif
 
 void AxleSetParticleGraphContext(PSInput input) {
     float3 geomNormal = AxleSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
@@ -678,5 +799,18 @@ float4 PSParticleReactiveMain(PSInput input) : SV_Target0 {
         : alpha;
     float reactiveScale = (blendMode == 0u) ? 0.95 : 0.85;
     return float4(saturate(max(baseAlpha, 0.35) * reactiveScale), 0.0, 0.0, 1.0);
+}
+
+float4 PSParticleNormalMain(PSInput input) : SV_Target0 {
+    AxleSetParticleGraphContext(input);
+    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+    uint blendMode = (u_VFXRenderFlags >> 9u) & 7u;
+    if (blendMode == 3u && u_VFXMaterialPBR.w > 0.0) {
+        float alpha = saturate(surface.Opacity);
+        if (alpha < u_VFXMaterialPBR.w) {
+            discard;
+        }
+    }
+    return float4(AxleEvaluateWorldNormal(input, surface), 1.0);
 }
 #endif

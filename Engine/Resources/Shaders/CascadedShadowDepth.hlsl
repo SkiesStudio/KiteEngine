@@ -65,6 +65,30 @@ Pixel VSMainSkinned(SkinnedInput input) {
     return p;
 }
 #endif
+#ifdef AXLE_PARTICLE_MESH_VERTEX
+#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b11
+#include "VFXVertexPullCommon.hlsli"
+
+Pixel VSMainParticleMesh(Input input, uint instanceID : SV_InstanceID) {
+    Pixel p;
+    uint pIdx = g_VFXDrawIndices[u_VFXBaseIndexOffset + instanceID];
+    VFXRenderParticle rp = g_VFXParticles[u_VFXBaseParticleOffset + pIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float3 worldPos;
+    float3 worldNormal;
+    float4 worldTangent;
+    float3 velWS;
+    VFXTransformMeshParticle(rp, hdr, input.Position, input.Normal, input.Tangent,
+                             worldPos, worldNormal, worldTangent, velWS);
+    p.Position = mul(LightViewProjection, float4(worldPos, 1.0));
+    p.World = worldPos;
+    p.Local = input.Position;
+    p.UV = input.UV;
+    p.Color = VFXUnpackColor(rp) * input.Color;
+    return p;
+}
+#endif
 void PSMain(Pixel p) {
     if ((int)Object.Extra.w!=1) return; // Opaque ignores texture alpha.
     int mode=(int)Object.Params.y;

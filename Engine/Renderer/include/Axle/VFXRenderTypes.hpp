@@ -10,6 +10,10 @@
 #include <vector>
 
 namespace Axle {
+    namespace RHI {
+        class RHIMesh;
+        class RHIMeshView;
+    }
 
     enum class VFXBlendMode : uint8_t {
         Additive = 0,
@@ -112,7 +116,8 @@ namespace Axle {
         glm::vec4 CameraForward{0.0f, 0.0f, -1.0f, 0.0f};                // 160..175
         glm::vec4 CameraPosAndTime{0.0f};                                // 176..191
         glm::uvec4 CustomDataInfo{0u, 0u, 0u, 0u};                       // 192..207 (x = BaseCustomDataOffset)
-        uint32_t  Padding[12]{};                                         // 208..255
+        glm::vec4 AtlasAndRibbonParams{0.0f, 0.0f, 2.0f, 0.0f};          // 208..223 (xy=InvAtlasTexSize, z=MaxMiter, w=RibbonFlags)
+        uint32_t  Padding[8]{};                                          // 224..255
     };
     static_assert(sizeof(VFXDrawConstants) == 256, "VFXDrawConstants must be exactly 256 bytes!");
 
@@ -237,12 +242,17 @@ namespace Axle {
 
     struct RenderVFXEmitterBatch {
         uint32_t EntityID = 0;
+        uint64_t EntityUUID = 0;
         uint32_t EmitterStableOrder = 0;
         uint32_t ParticleOffset = 0;
         uint32_t ParticleCount = 0;
         uint32_t HeaderIndex = 0;
         uint32_t CustomDataOffset = 0;
         uint32_t CustomDataCount = 0;
+        uint32_t RibbonNodeOffset = 0;
+        uint32_t RibbonNodeCount = 0;
+        uint32_t RibbonIndexOffset = 0;
+        uint32_t RibbonIndexCount = 0;
 
         VFXGeometryMode GeometryMode = VFXGeometryMode::Billboard;
         VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
@@ -254,6 +264,10 @@ namespace Axle {
         int32_t SortOrder = 0;
         bool IncludeInReflectionCaptures = false;
         bool HasLocalWorldRaycast = false; // Always false on snapshot; for extraction audit parity
+        bool CastShadows = false;
+        bool IsOpaqueOrCutoutMesh = false;
+        bool RibbonAxial = false;
+        float MaxMiterRatio = 2.0f;
 
         // Rendering params copied cleanly on CPU (zero ParticlePool copy!)
         bool SubFrameBlending = false;
@@ -283,6 +297,9 @@ namespace Axle {
         std::string TexturePath;
         std::string NormalMapPath;
         std::string MaterialPath;
+        std::string MeshPath;
+        std::shared_ptr<RHI::RHIMesh> MeshAsset;
+        std::shared_ptr<const RHI::RHIMeshView> MeshView;
         bool UseTexture = false;
         bool UseNormalMap = false;
 
@@ -297,38 +314,62 @@ namespace Axle {
 
     struct RenderVFXSnapshot {
         std::vector<VFXRenderParticle> Particles;
+        std::vector<VFXRibbonNode> RibbonNodes;
+        std::vector<uint32_t> RibbonIndices;
         std::vector<VFXEmitterHeader> EmitterHeaders;
         std::vector<RenderVFXEmitterBatch> Batches;
         std::vector<glm::vec4> CustomData;
 
         void Clear() {
             Particles.clear();
+            RibbonNodes.clear();
+            RibbonIndices.clear();
             EmitterHeaders.clear();
             Batches.clear();
             CustomData.clear();
         }
 
         bool IsEmpty() const {
-            return Batches.empty() || Particles.empty();
+            return Batches.empty() || (Particles.empty() && RibbonNodes.empty());
         }
 
         bool HasPreTransparent() const {
             for (const auto& b : Batches) {
-                if (b.ParticleCount > 0 && b.SortLayer < 0) return true;
+                if (b.IsOpaqueOrCutoutMesh) continue;
+                const bool hasGeom = (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0) : (b.ParticleCount > 0);
+                if (hasGeom && b.SortLayer < 0) return true;
             }
             return false;
         }
 
         bool HasPostTransparent() const {
             for (const auto& b : Batches) {
-                if (b.ParticleCount > 0 && b.SortLayer >= 0) return true;
+                if (b.IsOpaqueOrCutoutMesh) continue;
+                const bool hasGeom = (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0) : (b.ParticleCount > 0);
+                if (hasGeom && b.SortLayer >= 0) return true;
+            }
+            return false;
+        }
+
+        bool HasOpaqueMeshes() const {
+            for (const auto& b : Batches) {
+                if (b.IsOpaqueOrCutoutMesh && b.ParticleCount > 0 && b.MeshView) return true;
+            }
+            return false;
+        }
+
+        bool HasShadowCastingMeshes() const {
+            for (const auto& b : Batches) {
+                if (b.IsOpaqueOrCutoutMesh && b.CastShadows && b.ParticleCount > 0 && b.MeshView) return true;
             }
             return false;
         }
 
         bool AnySoftParticles() const {
             for (const auto& b : Batches) {
-                if (b.ParticleCount > 0 && (b.SoftnessDistance > 0.0f || b.Material.UseMaterialGraph)) return true;
+                if (b.IsOpaqueOrCutoutMesh) continue;
+                const bool hasGeom = (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0) : (b.ParticleCount > 0);
+                if (hasGeom && (b.SoftnessDistance > 0.0f || b.Material.UseMaterialGraph)) return true;
             }
             return false;
         }

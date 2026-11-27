@@ -13,6 +13,7 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/MeshResourceResolver.hpp>
+#include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/AssetSerializer.hpp>
@@ -814,6 +815,23 @@ namespace Axle {
                 else if (!batch.Material.NormalMapPath.empty()) batch.GLNormal = load(batch.Material.NormalMapPath, false);
                 batch.GLTexturesResolved = true;
             }
+            if (RHI::RHIDevice::Get().IsNativeReady() &&
+                batch.GeometryMode == VFXGeometryMode::Mesh &&
+                !batch.MeshPath.empty() &&
+                (!batch.MeshView || !batch.MeshView->IsValid())) {
+                batch.MeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(batch.MeshPath);
+                if (batch.MeshAsset && batch.MeshAsset->IsValid()) {
+                    batch.MeshView = batch.MeshAsset->CaptureView();
+                } else {
+                    batch.Material.Diagnostics.push_back({
+                        true,
+                        "VFX_RESOURCE_MISSING",
+                        "meshRef",
+                        "Referenced mesh asset not found or invalid: " + batch.MeshPath
+                    });
+                }
+            }
+            batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
         }
         return true;
     }
@@ -1392,29 +1410,64 @@ namespace Axle {
             if (!stack.Visible || !stack.Enabled || !stack.System) return;
             const auto& pool = stack.System->GetPool();
             const uint32_t activeCount = pool.GetActiveCount();
-            if (activeCount == 0) return;
+            const auto& ribbonOut = stack.RibbonBuilder.GetOutput();
+            const bool isRibbon = (stack.OutputKind == VFXOutputKind::Ribbon);
+            if (isRibbon ? ribbonOut.Indices.empty() : (activeCount == 0)) return;
 
             EmitterResources resources = stack.Resources;
             if (resources.MaterialPath.empty()) resources.MaterialPath = stack.Config.MaterialPath;
 
-            const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
-            const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
-            const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles, &world.VFX.CustomData);
-            if (packedCount == 0) return;
-
             RenderVFXEmitterBatch batch{};
             batch.EntityID = entityId;
+            if (const auto uuidIt = world.EntityToStableUUID.find(entityId); uuidIt != world.EntityToStableUUID.end()) {
+                batch.EntityUUID = static_cast<uint64_t>(uuidIt->second);
+            }
             batch.EmitterStableOrder = nextStableOrder++;
-            batch.ParticleOffset = particleOffset;
-            batch.ParticleCount = packedCount;
             batch.HeaderIndex = static_cast<uint32_t>(world.VFX.EmitterHeaders.size());
-            batch.CustomDataOffset = customOffset;
-            batch.CustomDataCount = packedCount;
-            batch.GeometryMode = VFXGeometryMode::Billboard;
+            if (isRibbon) {
+                batch.GeometryMode = VFXGeometryMode::Ribbon;
+                batch.RibbonAxial = (stack.Config.Ribbon.Alignment == VFXRibbonAlignment::Axial);
+                batch.MaxMiterRatio = stack.Config.Ribbon.MaxMiterRatio;
+                batch.CustomAxis = batch.RibbonAxial ? stack.Config.Ribbon.AxialAxis : stack.Config.CustomAxis;
+                VFXRenderPlanner::PackRibbonOutput(
+                    ribbonOut, world.VFX.RibbonNodes, world.VFX.RibbonIndices,
+                    batch.RibbonNodeOffset, batch.RibbonNodeCount,
+                    batch.RibbonIndexOffset, batch.RibbonIndexCount);
+                if (batch.RibbonIndexCount == 0u) return;
+                if (ribbonOut.HasBounds) {
+                    batch.BoundsMin = ribbonOut.BoundsMin;
+                    batch.BoundsMax = ribbonOut.BoundsMax;
+                }
+            } else {
+                const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
+                const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
+                const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles, &world.VFX.CustomData);
+                if (packedCount == 0) return;
+
+                batch.ParticleOffset = particleOffset;
+                batch.ParticleCount = packedCount;
+                batch.CustomDataOffset = customOffset;
+                batch.CustomDataCount = packedCount;
+                batch.GeometryMode = (stack.OutputKind == VFXOutputKind::Mesh)
+                    ? VFXGeometryMode::Mesh
+                    : VFXGeometryMode::Billboard;
+                batch.CustomAxis = stack.Config.CustomAxis;
+                batch.MeshPath = stack.MeshRef;
+                batch.CastShadows = stack.Config.CastShadows;
+                if (batch.GeometryMode == VFXGeometryMode::Mesh &&
+                    RHI::RHIDevice::Get().IsNativeReady() &&
+                    !batch.MeshPath.empty()) {
+                    batch.MeshAsset = RHIMeshRegistry::Get().GetOrCreateMesh(batch.MeshPath);
+                    if (batch.MeshAsset && batch.MeshAsset->IsValid()) {
+                        batch.MeshView = batch.MeshAsset->CaptureView();
+                    }
+                }
+            }
+
             batch.Orientation = ToVFXOrientationMode(stack.Config.Orientation);
             batch.SimulationSpace = ToVFXSimulationSpaceMode(stack.Config.SimulationSpace);
-            batch.SortLayer = stack.Config.SortLayer;
-            batch.SortOrder = stack.Config.SortOrder;
+            batch.SortLayer = stack.SortLayer != 0 ? stack.SortLayer : stack.Config.SortLayer;
+            batch.SortOrder = stack.SortOrder != 0 ? stack.SortOrder : stack.Config.SortOrder;
             batch.IncludeInReflectionCaptures = stack.Config.IncludeInReflectionCaptures;
             batch.HasLocalWorldRaycast = false;
             batch.SubFrameBlending = stack.Config.SubFrameBlending;
@@ -1428,7 +1481,6 @@ namespace Axle {
             batch.VelocityStretch = stack.Config.VelocityStretch;
             batch.TextureCols = stack.Config.TextureCols;
             batch.TextureRows = stack.Config.TextureRows;
-            batch.CustomAxis = stack.Config.CustomAxis;
             batch.EmitterName = stack.Name;
             batch.MaterialPath = resources.MaterialPath;
             batch.TexturePath = resources.TexturePath;
@@ -1445,6 +1497,7 @@ namespace Axle {
 
             VFXEmitterHeader header{};
             ResolveBatchMaterialAndHeader(batch, header, stack.Config, resources);
+            batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
             world.VFX.EmitterHeaders.push_back(header);
             world.VFX.Batches.push_back(std::move(batch));
         };
@@ -1462,6 +1515,9 @@ namespace Axle {
 
             RenderVFXEmitterBatch batch{};
             batch.EntityID = entityId;
+            if (const auto uuidIt = world.EntityToStableUUID.find(entityId); uuidIt != world.EntityToStableUUID.end()) {
+                batch.EntityUUID = static_cast<uint64_t>(uuidIt->second);
+            }
             batch.EmitterStableOrder = nextStableOrder++;
             batch.ParticleOffset = particleOffset;
             batch.ParticleCount = packedCount;
@@ -1503,6 +1559,9 @@ namespace Axle {
             if (!vfx.Visible) continue;
             const auto* inst = vfxSystem.GetInstance(vfx.RuntimeHandle);
             if (!inst) continue;
+            if (registry.all_of<IDComponent>(entity)) {
+                world.EntityToStableUUID[static_cast<uint32_t>(entity)] = registry.get<IDComponent>(entity).ID;
+            }
             const auto owner = resolvePresentationEntityWorld(entity);
             glm::vec3 scale(glm::length(glm::vec3(owner[0])), glm::length(glm::vec3(owner[1])), glm::length(glm::vec3(owner[2])));
             auto axes = glm::mat3(owner);
@@ -1518,6 +1577,9 @@ namespace Axle {
             if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
             const auto& vfx = registry.get<CharacterVFXComponent>(entity);
             if (!vfx.Enabled) continue;
+            if (registry.all_of<IDComponent>(entity)) {
+                world.EntityToStableUUID[static_cast<uint32_t>(entity)] = registry.get<IDComponent>(entity).ID;
+            }
             for (VFXInstanceHandle h : {vfx.FootstepHandle, vfx.LandingHandle}) {
                 const auto* inst = vfxSystem.GetInstance(h);
                 if (!inst) continue;

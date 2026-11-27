@@ -2,6 +2,7 @@
 #include "Test_VFXAcceptance.hpp"
 #include "Test_AssetInspectorLifetimeGPU.hpp"
 #include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIDiagnostics.hpp>
 #include <Axle/VFXRenderTypes.hpp>
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/ParticleEffectDefinition.hpp>
@@ -9,9 +10,15 @@
 #include <Axle/VFXAssetCodec.hpp>
 #include <Axle/ParticleSystem.hpp>
 #include <Axle/RHISceneRenderer.hpp>
+#include <Axle/RenderContracts.hpp>
+#include <Axle/RenderQualityPreset.hpp>
 #include <Axle/Scene.hpp>
+#include <Axle/SceneExtraction.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/RHIObjectPicker.hpp>
+#include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/Entity.hpp>
+#include <glm/gtc/packing.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/FileSystem.hpp>
@@ -1038,6 +1045,546 @@ namespace Axle {
                        "Broken MaterialGraph records fallback diagnostic and renders safe flat fallback"))
                 return false;
             settings.EnableVolumetricFog = false;
+
+            // =====================================================================
+            // M20-B2.3: Native Ribbons, 64B Indexed Mesh Particles & Linear Flipbook
+            // =====================================================================
+            {
+                // A. Linear-Space Flipbook (M20-06.3): 3x2 sRGB TGA atlas
+                const auto atlasPath = captures / "m20_flipbook_3x2.tga";
+                {
+                    constexpr uint32_t kAtlasW = 24, kAtlasH = 16, kCellW = 8, kCellH = 8;
+                    uint8_t header[18] = {};
+                    header[2] = 2; // Uncompressed true-color
+                    header[12] = static_cast<uint8_t>(kAtlasW & 0xffu);
+                    header[13] = static_cast<uint8_t>((kAtlasW >> 8) & 0xffu);
+                    header[14] = static_cast<uint8_t>(kAtlasH & 0xffu);
+                    header[15] = static_cast<uint8_t>((kAtlasH >> 8) & 0xffu);
+                    header[16] = 32;
+                    header[17] = 0x28; // Top-down RGBA (BGRA order in TGA)
+                    // Cells in top-to-bottom row-major order (cols=3, rows=2):
+                    // 0: sRGB(255,0,0) -> lin(1,0,0), 1: sRGB(0,188,0) -> lin(0,0.50289,0)
+                    // 2: sRGB(0,0,255), 3: sRGB(255,255,0), 4: sRGB(0,255,255), 5: sRGB(255,0,255)
+                    const std::array<std::array<uint8_t, 4>, 6> cellRGBA = {{
+                        {255, 0, 0, 255},
+                        {0, 188, 0, 255},
+                        {0, 0, 255, 255},
+                        {255, 255, 0, 255},
+                        {0, 255, 255, 255},
+                        {255, 0, 255, 255}
+                    }};
+                    std::ofstream tgaFile(atlasPath, std::ios::binary);
+                    tgaFile.write(reinterpret_cast<const char*>(header), 18);
+                    for (uint32_t y = 0; y < kAtlasH; ++y) {
+                        const uint32_t cellRow = y / kCellH;
+                        for (uint32_t x = 0; x < kAtlasW; ++x) {
+                            const uint32_t cellCol = x / kCellW;
+                            const auto& c = cellRGBA[cellRow * 3u + cellCol];
+                            const uint8_t bgra[4] = {c[2], c[1], c[0], c[3]};
+                            tgaFile.write(reinterpret_cast<const char*>(bgra), 4);
+                        }
+                    }
+                    if (!check(bool(tgaFile), "Write 3x2 sRGB flipbook TGA atlas")) return false;
+                }
+
+                auto srgbToLinear = [](float c) -> float {
+                    return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
+                };
+                const float linG1 = srgbToLinear(188.0f / 255.0f);
+
+                auto flipScene = std::make_shared<Scene>();
+                auto flipEnt = flipScene->CreateEntity("M20 Linear Flipbook");
+                auto& flipComp = flipEnt.AddComponent<VFXComponent>();
+                ParticleEffectDefinition flipDef;
+                flipDef.SchemaVersion = 3;
+                flipDef.Name = "M20Flipbook";
+                EmitterDefinition fEm;
+                fEm.Id = "flip";
+                fEm.Name = "Flip";
+                fEm.Config.EmissionRate = 0.0f;
+                fEm.Config.ColorOverLifetime = { glm::vec4(1.0f), glm::vec4(1.0f) };
+                fEm.Config.AlphaOverLifetime = FloatCurve(1.0f, 1.0f);
+                fEm.Config.SizeOverLifetime = FloatCurve(1.0f, 1.0f);
+                fEm.Config.LightingEnabled = false;
+                fEm.Config.ShadingModel = ParticleShadingModel::Unlit;
+                fEm.Config.SoftnessDistance = 0.0f;
+                fEm.Config.NearFadeEnabled = false;
+                fEm.Config.FarFadeEnabled = false;
+                fEm.Config.Modules.TextureSheet = true;
+                fEm.Config.TextureCols = 3;
+                fEm.Config.TextureRows = 2;
+                fEm.Config.TotalFrames = 6;
+                fEm.Config.AnimationCycles = 1.0f;
+                fEm.Config.SubFrameBlending = true;
+                fEm.Config.FlipbookLoopMode = ParticleFlipbookLoopMode::Wrap;
+                fEm.Config.BlendMode = ParticleBlendMode::AlphaBlend;
+                fEm.Resources.UseTexture = true;
+                fEm.Resources.TexturePath = atlasPath.string();
+                flipDef.Emitters.push_back(fEm);
+                flipComp.SetInlineDefinition(flipDef);
+
+                const auto flipHandle = flipScene->GetVFXSystem().EnsureInstance(*flipScene, static_cast<entt::entity>(flipEnt));
+                auto* flipInst = flipScene->GetVFXSystem().GetInstance(flipHandle);
+                if (!check(flipInst && !flipInst->Emitters.empty(), "Instantiate linear flipbook fixture")) return false;
+
+                SceneRenderSettings flipSettings = settings;
+                flipSettings.EnableToneMapping = false;
+                flipSettings.EnableBloom = false;
+                flipSettings.ClearColor = {0, 0, 0, 1};
+                camera.SetViewMatrix(glm::lookAt(glm::vec3(0, 0, 4.0f), glm::vec3(0), glm::vec3(0, 1, 0)), glm::vec3(0, 0, 4.0f));
+
+                for (float w : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+                    auto& pool = flipInst->Emitters[0].System->GetPool();
+                    pool.Reset();
+                    ParticleSpawnData sp;
+                    sp.Position = {0, 0, 0};
+                    sp.StartSize = sp.EndSize = 2.0f;
+                    sp.StartColor = sp.EndColor = {1, 1, 1, 1};
+                    sp.Lifetime = 6.0f;
+                    pool.Spawn(sp);
+                    flipScene->GetVFXSystem().UpdateSingleInstance(flipHandle, std::max(1e-4f, w));
+
+                    renderer.RenderScene(flipScene, camera, renderTarget, renderDepth, flipSettings);
+                    const auto rw = renderTarget->GetWidth(), rh = renderTarget->GetHeight();
+                    const auto lay = GetVFXReadbackLayout(rw, rh, false);
+                    if (!copy.Reset() || !copy.Begin()) return false;
+                    copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                    nri::TextureDataLayoutDesc tl{}; tl.rowPitch = lay.RowPitch; tl.slicePitch = lay.SlicePitch;
+                    nri::TextureRegionDesc rg{}; rg.width = rw; rg.height = rh; rg.depth = 1;
+                    copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *renderTarget->GetNative(), rg);
+                    copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                    if (!copy.End() || !copy.Submit()) return false;
+                    device.WaitIdle();
+                    auto* mapped = static_cast<const uint8_t*>(readback.Map());
+                    if (!mapped) return false;
+                    const uint8_t* cpx = mapped + (rh / 2) * lay.RowPitch + (rw / 2) * 4;
+                    const uint8_t actualR = cpx[0], actualG = cpx[1], actualB = cpx[2];
+                    readback.Unmap();
+
+                    const int expR = static_cast<int>(std::lround((1.0f - w) * 255.0f));
+                    const int expG = static_cast<int>(std::lround(w * linG1 * 255.0f));
+                    if (!check(std::abs(int(actualR) - expR) <= 2 &&
+                               std::abs(int(actualG) - expG) <= 2 &&
+                               actualB == 0,
+                               "M20-06.3 Linear-space flipbook blend matches linear RGB <= 2/255 with zero neighbor bleed")) {
+                        std::cerr << "    w=" << w << " actual=(" << int(actualR) << "," << int(actualG) << "," << int(actualB)
+                                  << ") expected=(" << expR << "," << expG << ",0)\n";
+                        return false;
+                    }
+                }
+
+                // Clamp mode near end-of-life holds final cell 5: (255, 0, 255)
+                flipInst->Emitters[0].Config.FlipbookLoopMode = ParticleFlipbookLoopMode::Clamp;
+                flipInst->Emitters[0].Config.AnimationCycles = 2.0f;
+                flipInst->Emitters[0].System->SetConfig(flipInst->Emitters[0].Config);
+                {
+                    auto& pool = flipInst->Emitters[0].System->GetPool();
+                    pool.Reset();
+                    ParticleSpawnData sp;
+                    sp.Position = {0, 0, 0};
+                    sp.StartSize = sp.EndSize = 2.0f;
+                    sp.StartColor = sp.EndColor = {1, 1, 1, 1};
+                    sp.Lifetime = 1.0f;
+                    pool.Spawn(sp);
+                    flipScene->GetVFXSystem().UpdateSingleInstance(flipHandle, 0.9f);
+                    renderer.RenderScene(flipScene, camera, renderTarget, renderDepth, flipSettings);
+                    const auto rw = renderTarget->GetWidth(), rh = renderTarget->GetHeight();
+                    const auto lay = GetVFXReadbackLayout(rw, rh, false);
+                    if (!copy.Reset() || !copy.Begin()) return false;
+                    copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                    nri::TextureDataLayoutDesc tl{}; tl.rowPitch = lay.RowPitch; tl.slicePitch = lay.SlicePitch;
+                    nri::TextureRegionDesc rg{}; rg.width = rw; rg.height = rh; rg.depth = 1;
+                    copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *renderTarget->GetNative(), rg);
+                    copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                    if (!copy.End() || !copy.Submit()) return false;
+                    device.WaitIdle();
+                    auto* mapped = static_cast<const uint8_t*>(readback.Map());
+                    const uint8_t* cpx = mapped + (rh / 2) * lay.RowPitch + (rw / 2) * 4;
+                    const bool okClamp = (cpx[0] > 240 && cpx[1] < 10 && cpx[2] > 240);
+                    readback.Unmap();
+                    if (!check(okClamp, "M20-06.3 Flipbook Clamp holds cell 5 magenta at end of life")) return false;
+                }
+
+                // B. Native Ribbon Strips (M20-05.1): Flat + MaterialGraph + Teleport cut break
+                auto ribScene = std::make_shared<Scene>();
+                auto ribEnt = ribScene->CreateEntity("M20 Ribbon");
+                auto& ribComp = ribEnt.AddComponent<VFXComponent>();
+                ParticleEffectDefinition ribDef;
+                ribDef.SchemaVersion = 3;
+                ribDef.Name = "M20Ribbon";
+                EmitterDefinition rEm;
+                rEm.Id = "rib";
+                rEm.Name = "Rib";
+                rEm.OutputKind = VFXOutputKind::Ribbon;
+                rEm.Config.EmissionRate = 0.0f;
+                rEm.Config.ColorOverLifetime = { glm::vec4(1.0f), glm::vec4(1.0f) };
+                rEm.Config.AlphaOverLifetime = FloatCurve(1.0f, 1.0f);
+                rEm.Config.SizeOverLifetime = FloatCurve(1.0f, 1.0f);
+                rEm.Config.LightingEnabled = false;
+                rEm.Config.ShadingModel = ParticleShadingModel::Unlit;
+                rEm.Config.SoftnessDistance = 0.0f;
+                rEm.Config.NearFadeEnabled = false;
+                rEm.Config.FarFadeEnabled = false;
+                rEm.Config.Ribbon.Width = 0.7f;
+                rEm.Config.Ribbon.MinVertexDistance = 0.05f;
+                rEm.Config.Ribbon.UVMode = VFXRibbonUVMode::Stretch;
+                rEm.Resources.UseTexture = false;
+                ribDef.Emitters.push_back(rEm);
+                ribComp.SetInlineDefinition(ribDef);
+
+                const auto ribHandle = ribScene->GetVFXSystem().EnsureInstance(*ribScene, static_cast<entt::entity>(ribEnt));
+                auto* ribInst = ribScene->GetVFXSystem().GetInstance(ribHandle);
+                if (!check(ribInst && !ribInst->Emitters.empty(), "Instantiate ribbon fixture")) return false;
+
+                auto feedRibbonPoint = [&](const glm::vec3& pos) {
+                    auto& p = ribInst->Emitters[0].System->GetPool();
+                    if (p.GetActiveCount() == 0) {
+                        ParticleSpawnData sp;
+                        sp.ParticleUID = 101u;
+                        sp.Position = pos;
+                        sp.StartColor = sp.EndColor = {1.0f, 0.1f, 0.0f, 1.0f};
+                        sp.Lifetime = 5.0f;
+                        p.Spawn(sp);
+                    } else {
+                        p.GetPositions()[0] = pos;
+                    }
+                    ribScene->GetVFXSystem().UpdateSingleInstance(ribHandle, 1.0f / 60.0f);
+                };
+                feedRibbonPoint({-1.4f, 0.0f, 0.0f});
+                feedRibbonPoint({ 0.0f, 0.0f, 0.0f});
+                feedRibbonPoint({ 1.4f, 0.0f, 0.0f});
+
+                auto readbackTarget = [&](RHITexture* tgt) {
+                    const auto rw = tgt->GetWidth(), rh = tgt->GetHeight();
+                    const auto lay = GetVFXReadbackLayout(rw, rh, false);
+                    std::vector<uint8_t> px;
+                    if (!copy.Reset() || !copy.Begin()) return px;
+                    copy.TransitionTexture(tgt->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                    nri::TextureDataLayoutDesc tl{}; tl.rowPitch = lay.RowPitch; tl.slicePitch = lay.SlicePitch;
+                    nri::TextureRegionDesc rg{}; rg.width = rw; rg.height = rh; rg.depth = 1;
+                    copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *tgt->GetNative(), rg);
+                    copy.TransitionTexture(tgt->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                    if (!copy.End() || !copy.Submit()) return px;
+                    device.WaitIdle();
+                    auto* mapped = static_cast<const uint8_t*>(readback.Map());
+                    if (!mapped) return px;
+                    px.resize(rw * rh * 4);
+                    for (uint32_t y = 0; y < rh; ++y) std::memcpy(px.data() + y * rw * 4, mapped + y * lay.RowPitch, rw * 4);
+                    readback.Unmap();
+                    return px;
+                };
+
+                renderer.RenderScene(ribScene, camera, renderTarget, renderDepth, flipSettings);
+                const auto ribFlatPx = readbackTarget(renderTarget);
+                if (!check(sum(ribFlatPx, 0, resolution, 0) > 1000,
+                           "M20-05.1 Native Ribbon renders via Flat VFX vertex-pulling path"))
+                    return false;
+
+                ribInst->Emitters[0].Resources.MaterialPath = parityGraphPath.string();
+                renderer.RenderScene(ribScene, camera, renderTarget, renderDepth, flipSettings);
+                const auto ribGraphPx = readbackTarget(renderTarget);
+                if (!check(sum(ribGraphPx, 0, resolution, 0) > 1000,
+                           "M20-05.1 Native Ribbon renders via M16 MaterialGraph ParticleRibbonVertex path"))
+                    return false;
+
+                // Teleport break gap test: two disjoint segments on left & right with zero bridge across x=0
+                ribInst->Emitters[0].Resources.MaterialPath.clear();
+                ribInst->Emitters[0].System->GetPool().Reset();
+                ribInst->Emitters[0].RibbonBuilder.Reset();
+                feedRibbonPoint({-1.5f, 0.0f, 0.0f});
+                feedRibbonPoint({-0.9f, 0.0f, 0.0f});
+                ribInst->Emitters[0].RibbonBuilder.NotifyTeleportCut();
+                feedRibbonPoint({ 0.9f, 0.0f, 0.0f});
+                feedRibbonPoint({ 1.5f, 0.0f, 0.0f});
+                renderer.RenderScene(ribScene, camera, renderTarget, renderDepth, flipSettings);
+                const auto ribGapPx = readbackTarget(renderTarget);
+                uint64_t midGapSum = 0;
+                for (uint32_t y = 56; y < 72; ++y) {
+                    for (uint32_t x = 62; x < 66; ++x) {
+                        midGapSum += ribGapPx[(y * resolution + x) * 4];
+                    }
+                }
+                if (!check(sum(ribGapPx, 10, 46, 0) > 200 &&
+                           sum(ribGapPx, 82, 118, 0) > 200 &&
+                           midGapSum == 0,
+                           "M20-05.1 Ribbon teleport break leaves clean gap at midpoint"))
+                    return false;
+
+                // C. 64B Indexed Mesh Particles (M20-06.1):
+                //    ForwardOpaquePass (Flat + MaterialGraph), Shadows, SurfaceNormals, MotionVectors, RHIObjectPicker, Translucent + Lease survival
+                auto meshScene = std::make_shared<Scene>();
+                auto mSun = meshScene->CreateEntity("M20 Mesh Sun");
+                auto& mSunL = mSun.AddComponent<DirectionalLightComponent>();
+                mSunL.CastShadows = true;
+                mSunL.Intensity = 6.0f;
+                mSunL.AmbientIntensity = 0.05f;
+                mSunL.ShadowBias = 0.001f;
+                mSun.GetComponent<TransformComponent>().Rotation = glm::quat(glm::vec3(-glm::half_pi<float>(), 0.0f, 0.0f));
+
+                auto floorEnt = meshScene->CreateEntity("Shadow Receiver Floor");
+                floorEnt.AddComponent<MeshInstance3D>().RHIMeshAsset = RHIMeshRegistry::Get().GetCube();
+                floorEnt.GetComponent<TransformComponent>().Translation = {0.0f, -1.5f, 0.0f};
+                floorEnt.GetComponent<TransformComponent>().Scale = {5.0f, 0.2f, 5.0f};
+                auto& floorMat = floorEnt.AddComponent<MaterialComponent>();
+                floorMat.AlbedoColor = {1.0f, 1.0f, 1.0f, 1.0f};
+                floorMat.Roughness = 0.9f;
+                floorMat.EnableEnvironmentReflections = false;
+
+                auto meshEnt = meshScene->CreateEntity("M20 Mesh Particle Caster");
+                const uint32_t meshEntID = static_cast<uint32_t>(static_cast<entt::entity>(meshEnt));
+                const UUID meshEntUUID = meshEnt.GetComponent<IDComponent>().ID;
+                auto& meshComp = meshEnt.AddComponent<VFXComponent>();
+                ParticleEffectDefinition meshDef;
+                meshDef.SchemaVersion = 3;
+                meshDef.Name = "M20MeshParticle";
+                const auto opaqueMeshMatPath = (captures / "m20_mesh_opaque.axleasset").string();
+                {
+                    Material mMat("M20MeshOpaque");
+                    mMat.SetSurfaceType(SurfaceType::Cutout);
+                    mMat.SetAlphaCutoff(0.0f);
+                    if (!check(mMat.Save(opaqueMeshMatPath), "Save M20MeshOpaque material")) return false;
+                }
+                EmitterDefinition mEm;
+                mEm.Id = "mesh";
+                mEm.Name = "Mesh";
+                mEm.OutputKind = VFXOutputKind::Mesh;
+                mEm.MeshRef = "builtin://cube";
+                mEm.Config.EmissionRate = 0.0f;
+                mEm.Config.ColorOverLifetime = { glm::vec4(1.0f), glm::vec4(1.0f) };
+                mEm.Config.AlphaOverLifetime = FloatCurve(1.0f, 1.0f);
+                mEm.Config.SizeOverLifetime = FloatCurve(1.0f, 1.0f);
+                mEm.Config.BlendMode = ParticleBlendMode::Cutout;
+                mEm.Config.CastShadows = false;
+                mEm.Config.Enable3DOrientation = true;
+                mEm.Config.StartScale3D = {1.5f, 1.5f, 1.5f};
+                mEm.Config.ShadingModel = ParticleShadingModel::VolumetricWrap;
+                mEm.Config.LightingEnabled = true;
+                mEm.Resources.UseTexture = false;
+                mEm.Resources.MaterialPath = opaqueMeshMatPath;
+                meshDef.Emitters.push_back(mEm);
+                meshComp.SetInlineDefinition(meshDef);
+
+                const auto meshHandle = meshScene->GetVFXSystem().EnsureInstance(*meshScene, static_cast<entt::entity>(meshEnt));
+                auto* meshInst = meshScene->GetVFXSystem().GetInstance(meshHandle);
+                if (!check(meshInst && !meshInst->Emitters.empty(), "Instantiate 64B mesh particle fixture")) return false;
+                {
+                    auto& p = meshInst->Emitters[0].System->GetPool();
+                    ParticleSpawnData sp;
+                    sp.ParticleUID = 5001u;
+                    sp.Position = {0.0f, 0.4f, 0.0f};
+                    sp.StartSize = sp.EndSize = 1.5f;
+                    sp.StartColor = sp.EndColor = {0.9f, 0.2f, 0.1f, 1.0f};
+                    sp.Lifetime = 5.0f;
+                    p.Spawn(sp);
+                    p.GetScale3D()[0] = {1.5f, 1.5f, 1.5f};
+                    p.GetHas3DTransforms()[0] = 1u;
+                }
+
+                // Shadow check: CastShadows=false vs CastShadows=true
+                camera.SetViewMatrix(glm::lookAt(glm::vec3(0.0f, 1.2f, 4.5f), glm::vec3(0.0f, -1.2f, 0.0f), glm::vec3(0, 1, 0)),
+                                     glm::vec3(0.0f, 1.2f, 4.5f));
+                SceneRenderSettings shSettings = settings;
+                shSettings.EnableShadows = true;
+                shSettings.EnableToneMapping = false;
+                shSettings.EnableBloom = false;
+                shSettings.ClearColor = {0, 0, 0, 1};
+                renderer.RenderScene(meshScene, camera, renderTarget, renderDepth, shSettings);
+                const auto noShadowPx = readbackTarget(renderTarget);
+
+                meshInst->Emitters[0].Config.CastShadows = true;
+                meshInst->Emitters[0].System->SetConfig(meshInst->Emitters[0].Config);
+                renderer.RenderScene(meshScene, camera, renderTarget, renderDepth, shSettings);
+                const auto withShadowPx = readbackTarget(renderTarget);
+
+                auto sumFloorRect = [&](const std::vector<uint8_t>& px) {
+                    uint64_t s = 0;
+                    for (uint32_t y = 80; y < 120; ++y) {
+                        for (uint32_t x = 44; x < 84; ++x) {
+                            const size_t o = (y * resolution + x) * 4;
+                            s += px[o] + px[o + 1] + px[o + 2];
+                        }
+                    }
+                    return s;
+                };
+                if (!check(sumFloorRect(withShadowPx) + 200 < sumFloorRect(noShadowPx),
+                           "M20-06.1 Opaque 64B mesh particle casts measurable shadow onto receiver")) {
+                    return false;
+                }
+
+                // ForwardOpaquePass MaterialGraph parity on opaque mesh particle + SurfaceNormals + MotionVectors + Picker
+                meshScene->DestroyEntity(floorEnt);
+                camera.SetViewMatrix(glm::lookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f), glm::vec3(0, 1, 0)),
+                                     glm::vec3(0.0f, 0.0f, 4.0f));
+                const auto opaqueMeshGraphPath = captures / "mg_vfx_opaque_mesh.axleasset";
+                {
+                    auto doc = MaterialGraph::Create("MG_VFX_OpaqueMesh");
+                    doc.Identity = 81000044ULL;
+                    doc.SurfaceType = "Opaque";
+                    doc.CullMode = "None";
+                    doc.DepthWrite = true;
+                    promoteOutput(doc);
+                    doc.Nodes.push_back(makeNode(2, "ParticleColor", {},
+                        {{"rgba", MaterialValueType::Float4, {}, {}}, {"rgb", MaterialValueType::Float3, {}, {}}, {"a", MaterialValueType::Float, {}, {}}}));
+                    doc.Connections = {
+                        {{2, "rgb"}, {1, "BaseColor"}, {}},
+                        {{1, "Opacity"}, {1, "Opacity"}, {}}
+                    };
+                    // Wire constant 1.0 to Opacity cleanly
+                    doc.Connections.clear();
+                    doc.Nodes[0].Inputs[6].Default = MaterialValue{MaterialValueType::Float, {1.0f}};
+                    doc.Connections = {{{2, "rgb"}, {1, "BaseColor"}, {}}};
+                    if (!check(MaterialGraph::Save(opaqueMeshGraphPath, doc), "Save MG_VFX_OpaqueMesh")) return false;
+                }
+
+                // RHIObjectPicker for opaque 64B mesh particle
+                meshInst->Emitters[0].Resources.MaterialPath = opaqueMeshMatPath;
+                {
+                    auto& p = meshInst->Emitters[0].System->GetPool();
+                    p.Reset();
+                    ParticleSpawnData sp;
+                    sp.ParticleUID = 6001u;
+                    sp.Position = {0.0f, 0.0f, 0.0f};
+                    sp.StartSize = sp.EndSize = 1.5f;
+                    sp.StartColor = sp.EndColor = {0.9f, 0.1f, 0.1f, 1.0f};
+                    sp.Lifetime = 5.0f;
+                    p.Spawn(sp);
+                    p.GetScale3D()[0] = {1.5f, 1.5f, 1.5f};
+                    p.GetHas3DTransforms()[0] = 1u;
+
+                    RHIObjectPicker picker;
+                    if (!check(picker.Init(device), "Init RHIObjectPicker")) return false;
+                    const RenderWorld wPick = ExtractRenderWorld(*meshScene);
+                    const auto pickRes = picker.PickDetailed(wPick, camera, resolution, resolution, resolution / 2, resolution / 2);
+                    picker.Shutdown();
+                    if (!check(pickRes.Valid && pickRes.EntityID == meshEntID && pickRes.StableUUID == meshEntUUID,
+                               "M20-06.1 RHIObjectPicker identifies owning entity EntityID + StableUUID for opaque 64B mesh particle")) {
+                        return false;
+                    }
+                }
+
+                // SurfaceNormals + MotionVectors (newborn vs moving velocity check) + MaterialGraph Opaque forward
+                SceneRenderSettings gSettings = flipSettings;
+                gSettings.EnableGTAO = true;
+                gSettings.EnableTAA = true;
+                gSettings.EnableShadows = false;
+                const auto backendPolicy = RenderBackendPolicy::FromDevice(device.GetCapabilities());
+                const auto gEffective = ViewTargetContract::ResolveEffectiveSettings(
+                    backendPolicy.ResolveSettings(gSettings), false, true, nullptr);
+                ViewTargetContract::ViewTargetPolicyInput gTi{};
+                gTi.Width = resolution;
+                gTi.Height = resolution;
+                gTi.ColorFormat = RHITextureFormat::RGBA8_UNORM;
+                gTi.DepthFormat = RHITextureFormat::D32_FLOAT;
+                gTi.EnableDepth = true;
+                gTi.OwnPrimary = false;
+                gTi.IsSubCapture = false;
+                gTi.WantsSubsurface = false;
+                const RHIViewTargetDesc vtDesc = ViewTargetContract::BuildViewTargetDesc(gEffective, gTi);
+                auto vt = std::make_shared<RHIViewTargets>();
+                if (!check(vt->Configure(vtDesc, renderTarget, renderDepth, FroxelHistoryPolicy::AllowStaticFog), "Configure RHIViewTargets for SurfaceNormal + MotionVectors")) return false;
+                meshInst->Emitters[0].Resources.MaterialPath = opaqueMeshGraphPath.string();
+                {
+                    auto& p = meshInst->Emitters[0].System->GetPool();
+                    p.Reset();
+                    ParticleSpawnData sp;
+                    sp.ParticleUID = 7001u;
+                    sp.Position = {0.0f, 0.0f, 0.0f};
+                    sp.Velocity = {6.0f, 0.0f, 0.0f};
+                    sp.StartSize = sp.EndSize = 1.5f;
+                    sp.StartColor = sp.EndColor = {0.2f, 0.9f, 0.2f, 1.0f};
+                    sp.Lifetime = 5.0f;
+                    p.Spawn(sp);
+                    p.GetScale3D()[0] = {1.5f, 1.5f, 1.5f};
+                    p.GetHas3DTransforms()[0] = 1u;
+
+                    // Frame 1 seeds temporal history
+                    renderer.RenderScene(meshScene, camera, renderTarget, renderDepth, gSettings, nullptr, vt);
+                    const auto normPx = [&]() -> std::vector<uint8_t> {
+                        auto* nt = vt->Get(RHIViewTarget::ScreenNormal);
+                        const auto lay = GetVFXReadbackLayout(resolution, resolution, true);
+                        std::vector<uint8_t> out;
+                        if (!nt || !copy.Reset() || !copy.Begin()) return out;
+                        copy.TransitionTexture(nt->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                        nri::TextureDataLayoutDesc tl{}; tl.rowPitch = lay.RowPitch; tl.slicePitch = lay.SlicePitch;
+                        nri::TextureRegionDesc rg{}; rg.width = resolution; rg.height = resolution; rg.depth = 1;
+                        copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *nt->GetNative(), rg);
+                        copy.TransitionTexture(nt->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                        if (!copy.End() || !copy.Submit()) return out;
+                        device.WaitIdle();
+                        auto* m = static_cast<const uint8_t*>(readback.Map());
+                        if (!m) return out;
+                        out.resize(resolution * resolution * 8);
+                        for (uint32_t y = 0; y < resolution; ++y) std::memcpy(out.data() + y * resolution * 8, m + y * lay.RowPitch, resolution * 8);
+                        readback.Unmap();
+                        return out;
+                    }();
+                    if (!check(normPx.size() == resolution * resolution * 8, "Readback ScreenNormal")) return false;
+                    uint16_t nh[4]{};
+                    std::memcpy(nh, normPx.data() + ((resolution / 2) * resolution + (resolution / 2)) * 8, 8);
+                    const glm::vec4 nVec(glm::unpackHalf1x16(nh[0]), glm::unpackHalf1x16(nh[1]),
+                                         glm::unpackHalf1x16(nh[2]), glm::unpackHalf1x16(nh[3]));
+                    const float nLen = glm::length(glm::vec3(nVec));
+                    if (!check(nVec.w > 0.5f && nLen > 0.85f && nLen < 1.15f,
+                               "M20-06.1 Opaque 64B mesh particle writes valid world normal into SurfaceNormal target")) {
+                        return false;
+                    }
+
+                    // Frame 2: newborn particle (age = 0.0 <= dt) -> velocity spike prevented (~0, 0)
+                    const auto rwVel = vt->GetVelocity();
+                    auto readVelCenter = [&]() -> glm::vec2 {
+                        const auto lay = GetVFXReadbackLayout(resolution, resolution, false);
+                        if (!rwVel || !copy.Reset() || !copy.Begin()) return {99.0f, 99.0f};
+                        copy.TransitionTexture(rwVel->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                        nri::TextureDataLayoutDesc tl{}; tl.rowPitch = lay.RowPitch; tl.slicePitch = lay.SlicePitch;
+                        nri::TextureRegionDesc rg{}; rg.width = resolution; rg.height = resolution; rg.depth = 1;
+                        copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *rwVel->GetNative(), rg);
+                        copy.TransitionTexture(rwVel->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                        if (!copy.End() || !copy.Submit()) return {99.0f, 99.0f};
+                        device.WaitIdle();
+                        auto* m = static_cast<const uint8_t*>(readback.Map());
+                        if (!m) return {99.0f, 99.0f};
+                        uint16_t vh[2]{};
+                        std::memcpy(vh, m + (resolution / 2) * lay.RowPitch + (resolution / 2) * 4, 4);
+                        readback.Unmap();
+                        return {glm::unpackHalf1x16(vh[0]), glm::unpackHalf1x16(vh[1])};
+                    };
+                    renderer.RenderScene(meshScene, camera, renderTarget, renderDepth, gSettings, nullptr, vt);
+                    const glm::vec2 vNewborn = readVelCenter();
+                    if (!check(std::abs(vNewborn.x) < 0.005f && std::abs(vNewborn.y) < 0.005f,
+                               "M20-06.1 Newborn opaque 64B mesh particle clamps motion vector to zero (no velocity spike)")) {
+                        return false;
+                    }
+
+                    // Frame 3: age > dt (0.5s) -> non-zero +X screen velocity matching +X motion
+                    p.GetAges()[0] = 0.5f;
+                    renderer.RenderScene(meshScene, camera, renderTarget, renderDepth, gSettings, nullptr, vt);
+                    const glm::vec2 vMoving = readVelCenter();
+                    if (!check(vMoving.x > 0.002f && std::abs(vMoving.y) < 0.005f,
+                               "M20-06.1 Moving opaque 64B mesh particle emits accurate +X screen-space motion vector")) {
+                        return false;
+                    }
+                }
+                vt.reset();
+
+                // Translucent mesh particle + in-flight mesh lease survival
+                {
+                    auto tempMesh = RHIMesh::CreateCube(1.0f);
+                    auto worldLease = ExtractRenderWorld(*meshScene);
+                    worldLease.VFX.Batches[0].IsOpaqueOrCutoutMesh = false;
+                    worldLease.VFX.Batches[0].BlendMode = VFXBlendMode::AlphaBlend;
+                    worldLease.VFX.Batches[0].MeshAsset = tempMesh;
+                    worldLease.VFX.Batches[0].MeshView = tempMesh->CaptureView();
+                    renderer.RenderWorldView(worldLease, camera, renderTarget, renderDepth, flipSettings);
+                    worldLease.VFX.Batches[0].MeshAsset.reset();
+                    worldLease.VFX.Batches[0].MeshView.reset();
+                    tempMesh->Shutdown();
+                    tempMesh.reset();
+                    device.WaitIdle();
+                    if (!check(GetRHIValidationErrorCount() == 0,
+                               "M20-06.1 Translucent 64B mesh particle & in-flight lease survival produce 0 NRI errors"))
+                        return false;
+                }
+            }
         }
 
         timings.clear();

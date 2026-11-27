@@ -125,7 +125,7 @@ PSInput VSMain(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
     float4 quat = VFXUnpackQuatSnorm16(p.QuatSnorm16_XY, p.QuatSnorm16_ZW);
 
     float2 uv0, uv1;
-    VFXComputeFlipbookUVs(p.FlipbookFrames16, hdr.AtlasAndSoftParams.xy, quadUV, uv0, uv1);
+    VFXComputeFlipbookUVs(p.FlipbookFrames16, hdr.AtlasAndSoftParams.xy, quadUV, u_VFXAtlasAndRibbonParams.xy, uv0, uv1);
     output.TexCoord = uv0;
     output.TexCoordNext = uv1;
     output.SubFrameBlend = ageBlend.y;
@@ -205,6 +205,110 @@ PSInput VSMain(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID) {
     return output;
 }
 
+PSInput VSMainRibbon(uint vertexID : SV_VertexID) {
+    PSInput output;
+
+    uint nodeIdx = u_VFXBaseParticleOffset + (vertexID >> 1u);
+    uint sideBit = vertexID & 1u;
+    VFXRibbonNode node = g_VFXRibbonNodes[nodeIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float3 posWS = node.Position;
+    float3 tanWS = node.Tangent;
+    float halfW = node.HalfWidth;
+    if (hdr.ModeFlags.y == 1u) {
+        posWS = mul(hdr.LocalToWorld, float4(node.Position, 1.0)).xyz;
+        tanWS = mul((float3x3)hdr.LocalToWorld, node.Tangent);
+        float sx = length(float3(hdr.LocalToWorld[0][0], hdr.LocalToWorld[1][0], hdr.LocalToWorld[2][0]));
+        float sy = length(float3(hdr.LocalToWorld[0][1], hdr.LocalToWorld[1][1], hdr.LocalToWorld[2][1]));
+        float sz = length(float3(hdr.LocalToWorld[0][2], hdr.LocalToWorld[1][2], hdr.LocalToWorld[2][2]));
+        halfW *= max(sx, max(sy, sz));
+    }
+    float tanLenSq = dot(tanWS, tanWS);
+    tanWS = (tanLenSq > 1e-8) ? (tanWS * rsqrt(tanLenSq)) : float3(0.0, 1.0, 0.0);
+
+    float3 viewVec = u_CameraPosition.xyz - posWS;
+    float viewLenSq = dot(viewVec, viewVec);
+    float3 viewDir = (viewLenSq > 1e-8) ? (viewVec * rsqrt(viewLenSq)) : float3(0.0, 0.0, 1.0);
+    float3 camRight = normalize(float3(u_View[0][0], u_View[0][1], u_View[0][2]));
+
+    float3 sideRaw = ((node.SegmentFlags & 4u) != 0u)
+        ? cross(normalize(length(u_VFXCustomAxisAndSoft.xyz) > 1e-4 ? u_VFXCustomAxisAndSoft.xyz : float3(0.0, 1.0, 0.0)), tanWS)
+        : cross(viewDir, tanWS);
+    float sideLenSq = dot(sideRaw, sideRaw);
+    float3 sideDir = (sideLenSq > 1e-8) ? (sideRaw * rsqrt(sideLenSq)) : camRight;
+
+    float sideSign = (sideBit == 0u) ? -1.0 : 1.0;
+    float3 worldPos = posWS + sideDir * (sideSign * halfW);
+    float3 normalWS = normalize(cross(sideDir, tanWS));
+    if (dot(normalWS, viewDir) < 0.0) {
+        normalWS = -normalWS;
+    }
+
+    float2 ribbonUV = float2(float(sideBit), node.VCoord);
+    output.Position = mul(u_ViewProjection, float4(worldPos, 1.0));
+    output.WorldPos = worldPos;
+    output.ViewPos = mul(u_View, float4(worldPos, 1.0)).xyz;
+    output.TexCoord = ribbonUV;
+    output.TexCoordNext = ribbonUV;
+    output.SubFrameBlend = 0.0;
+    output.QuadCoord = float2(0.5, 0.5);
+    float2 ageFade = VFXUnpackHalf2(node.AgeAndFade_Half2);
+    float4 col = VFXUnpackRibbonColor(node);
+    col.a *= saturate(ageFade.y);
+    output.Color = col;
+    output.Tangent = sideDir;
+    output.Bitangent = tanWS;
+    output.Normal = normalWS;
+    return output;
+}
+
+struct VFXMeshVSInput {
+    float3 Position : POSITION;
+    float3 Normal   : NORMAL;
+    float4 Tangent  : TANGENT;
+    float2 TexCoord : TEXCOORD0;
+    float4 Color    : COLOR0;
+};
+
+PSInput VSMainMesh(VFXMeshVSInput input, uint instanceID : SV_InstanceID) {
+    PSInput output;
+
+    uint pIdx = g_VFXDrawIndices[u_VFXBaseIndexOffset + instanceID];
+    VFXRenderParticle p = g_VFXParticles[u_VFXBaseParticleOffset + pIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float3 worldPos;
+    float3 worldNormal;
+    float4 worldTangent;
+    float3 velWS;
+    VFXTransformMeshParticle(p, hdr, input.Position, input.Normal, input.Tangent,
+                             worldPos, worldNormal, worldTangent, velWS);
+
+    float4 color = VFXUnpackColor(p) * input.Color;
+    float2 ageBlend = VFXUnpackHalf2(p.AgeAndSubBlend_Half2);
+    float2 uv0, uv1;
+    if (hdr.AtlasAndSoftParams.x > 1.5 || hdr.AtlasAndSoftParams.y > 1.5) {
+        VFXComputeFlipbookUVs(p.FlipbookFrames16, hdr.AtlasAndSoftParams.xy, input.TexCoord, u_VFXAtlasAndRibbonParams.xy, uv0, uv1);
+    } else {
+        uv0 = input.TexCoord;
+        uv1 = input.TexCoord;
+    }
+
+    output.Position = mul(u_ViewProjection, float4(worldPos, 1.0));
+    output.WorldPos = worldPos;
+    output.ViewPos = mul(u_View, float4(worldPos, 1.0)).xyz;
+    output.TexCoord = uv0;
+    output.TexCoordNext = uv1;
+    output.SubFrameBlend = ageBlend.y;
+    output.QuadCoord = float2(0.5, 0.5);
+    output.Color = color;
+    output.Normal = worldNormal;
+    output.Tangent = worldTangent.xyz;
+    output.Bitangent = normalize(cross(worldNormal, worldTangent.xyz) * (worldTangent.w < 0.0 ? -1.0 : 1.0));
+    return output;
+}
+
 float4 SampleParticleFlipbook(PSInput input, VFXEmitterHeader hdr) {
     if ((u_VFXRenderFlags & 1u) == 0u) {
         float2 centerCoord = (input.QuadCoord - float2(0.5, 0.5)) * 2.0;
@@ -218,22 +322,6 @@ float4 SampleParticleFlipbook(PSInput input, VFXEmitterHeader hdr) {
 
     float2 uv0 = input.TexCoord * u_VFXUVTransform.xy + u_VFXUVTransform.zw;
     float2 uv1 = input.TexCoordNext * u_VFXUVTransform.xy + u_VFXUVTransform.zw;
-
-    // Half-texel cell clamping when using Flipbook grids (>1x1) prevents neighbor bleed
-    if (hdr.AtlasAndSoftParams.x > 1.5 || hdr.AtlasAndSoftParams.y > 1.5) {
-        uint texW = 0, texH = 0;
-        u_ParticleTexture.GetDimensions(texW, texH);
-        if (texW > 0 && texH > 0) {
-            float cols = max(hdr.AtlasAndSoftParams.x, 1.0);
-            float rows = max(hdr.AtlasAndSoftParams.y, 1.0);
-            float2 cellSize = float2(1.0 / cols, 1.0 / rows);
-            float2 halfTexel = float2(0.5 / float(texW), 0.5 / float(texH));
-            float2 cellMin0 = floor(saturate(input.TexCoord) * float2(cols, rows)) * cellSize;
-            uv0 = clamp(uv0, cellMin0 + halfTexel, cellMin0 + cellSize - halfTexel);
-            float2 cellMin1 = floor(saturate(input.TexCoordNext) * float2(cols, rows)) * cellSize;
-            uv1 = clamp(uv1, cellMin1 + halfTexel, cellMin1 + cellSize - halfTexel);
-        }
-    }
 
     float4 colA = u_ParticleTexture.Sample(u_LinearClampSampler, uv0);
     if ((u_VFXRenderFlags & 2u) != 0u && input.SubFrameBlend > 0.0) {
@@ -472,4 +560,27 @@ float4 PSReactive(PSInput input) : SV_Target0 {
     float alpha = ApplyParticleDistanceFade(input, hdr, baseAlpha);
     float reactiveScale = (blendMode == 0u) ? 0.95 : 0.85;
     return float4(saturate(max(alpha, 0.35) * reactiveScale), 0.0, 0.0, 1.0);
+}
+
+float4 PSNormal(PSInput input) : SV_Target0 {
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+    uint blendMode = (u_VFXRenderFlags >> 9u) & 7u;
+    if (blendMode == 3u && u_VFXMaterialPBR.w > 0.0) {
+        float4 texColor = SampleParticleFlipbook(input, hdr);
+        float alpha = (input.Color * texColor * u_VFXMaterialTint).a;
+        if (alpha < u_VFXMaterialPBR.w) {
+            discard;
+        }
+    }
+    float3 N = normalize(input.Normal);
+    if ((u_VFXRenderFlags & 4u) != 0u) {
+        float3 normalTex = u_ParticleNormalMap.Sample(u_LinearClampSampler, input.TexCoord * u_VFXUVTransform.xy + u_VFXUVTransform.zw).xyz * 2.0 - 1.0;
+        float str = max(0.0, hdr.LightingAndStretch.z);
+        normalTex.xy *= str;
+        normalTex.z = lerp(1.0, normalTex.z, saturate(str));
+        float3 fwd = normalize(cross(input.Tangent, input.Bitangent));
+        float3 mappedNormal = normalize(input.Tangent * normalTex.x + input.Bitangent * normalTex.y + fwd * normalTex.z);
+        N = normalize(lerp(N, mappedNormal, saturate(str)));
+    }
+    return float4(N, 1.0);
 }

@@ -66,6 +66,7 @@ namespace Axle::Passes {
         SkyboxAndResolvePass* SkyboxPass = nullptr;
         ShadowPass* ShadowsPass = nullptr;
         EnvironmentCoordinator* EnvCoordinator = nullptr;
+        VFXTranslucentPass* VFXPass = nullptr;
         GIFrame* LastGIFrame = nullptr;
         TemporalHistorySelection* TemporalSelection = nullptr;
         const RenderViewOverrides* ViewOverrides = nullptr;

@@ -42,6 +42,9 @@ namespace Axle::Passes {
         bool UseGTAO = false;
         bool ReverseWinding = false;
         const char* PassName = "SurfaceNormal";
+        bool RenderParticles = false;
+        VFXTranslucentPass* VFXPass = nullptr;
+        SceneFrameState* FrameState = nullptr;
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::DescriptorSet* DefaultDescriptorSet = nullptr;
         nri::Descriptor* SceneConstantCBV = nullptr;
@@ -61,6 +64,9 @@ namespace Axle::Passes {
         uint32_t Width = 0;
         uint32_t Height = 0;
         bool ReverseWinding = false;
+        bool RenderParticles = false;
+        VFXTranslucentPass* VFXPass = nullptr;
+        SceneFrameState* FrameState = nullptr;
         const glm::mat4& ViewProjectionZO;
         const glm::mat4& UnjitteredViewProjectionZO;
         const TemporalHistorySelection& TemporalSelection;

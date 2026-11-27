@@ -100,10 +100,10 @@ namespace Axle {
     private:
         friend class MaterialGraphCompileQueue;
         struct ShaderCode {
-            RHI::RHIShaderBytecode Vertex, SkinnedVertex, ParticleBillboardVertex;
+            RHI::RHIShaderBytecode Vertex, SkinnedVertex, ParticleBillboardVertex, ParticleRibbonVertex, ParticleMeshVertex;
             RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment;
-            RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment;
-            RHI::RHIShaderReflection Reflection, SkinnedReflection, ParticleBillboardReflection;
+            RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment, ParticleNormalFragment;
+            RHI::RHIShaderReflection Reflection, SkinnedReflection, ParticleBillboardReflection, ParticleRibbonReflection, ParticleMeshReflection;
         };
         uint64_t m_Identity;
         MaterialGraphTarget m_Target;

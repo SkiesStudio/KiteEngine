@@ -1,11 +1,13 @@
 #include <Axle/RHIShadowDepthAtlas.hpp>
 #include <Axle/ResolvedSurface.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/VFXRenderTypes.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/Log.hpp>
 #include "CascadeDepthSource.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace Axle {
 using namespace RHI;
@@ -37,32 +39,48 @@ using namespace RHI;
         desc.EntryPoint="VSMainSkinned"; desc.Stage=RHIShaderStage::Vertex;
         desc.Macros={{"AXLE_SKINNED_VERTEX","1"}};
         const auto vsSkinned=compiler.Compile(desc);
+        desc.EntryPoint="VSMainParticleMesh"; desc.Stage=RHIShaderStage::Vertex;
+        desc.Macros={{"AXLE_PARTICLE_MESH_VERTEX","1"}};
+        const auto vsParticleMesh=compiler.Compile(desc);
         desc.Macros.clear();
         desc.EntryPoint="PSMain"; desc.Stage=RHIShaderStage::Fragment;
         const auto ps=compiler.Compile(desc);
-        if (!vs.Success || !vsSkinned.Success || !ps.Success) { AXLE_CORE_ERROR("Cascade depth shader: {0} {1} {2}",vs.ErrorMessage,vsSkinned.ErrorMessage,ps.ErrorMessage); return false; }
+        if (!vs.Success || !vsSkinned.Success || !vsParticleMesh.Success || !ps.Success) {
+            AXLE_CORE_ERROR("Cascade depth shader: {0} {1} {2} {3}",vs.ErrorMessage,vsSkinned.ErrorMessage,vsParticleMesh.ErrorMessage,ps.ErrorMessage);
+            return false;
+        }
         nri::RootConstantDesc object{}; object.registerIndex=0; object.size=sizeof(RHIObjectPushConstants); object.shaderStages=nri::StageBits::ALL;
-        nri::RootDescriptorDesc roots[3]{};
+        nri::RootDescriptorDesc roots[4]{};
         roots[0].registerIndex=1; roots[0].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[0].shaderStages=nri::StageBits::ALL;
         roots[1].registerIndex=3; roots[1].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[1].shaderStages=nri::StageBits::ALL;
         roots[2].registerIndex=2; roots[2].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[2].shaderStages=nri::StageBits::VERTEX_SHADER;
+        roots[3].registerIndex=11; roots[3].descriptorType=nri::DescriptorType::CONSTANT_BUFFER; roots[3].shaderStages=nri::StageBits::VERTEX_SHADER;
         nri::DescriptorRangeDesc range{};range.baseRegisterIndex=0;range.descriptorNum=1;
         range.descriptorType=nri::DescriptorType::TEXTURE;range.shaderStages=nri::StageBits::FRAGMENT_SHADER;
         nri::DescriptorRangeDesc skinRange{};skinRange.baseRegisterIndex=0;skinRange.descriptorNum=1;
         skinRange.descriptorType=nri::DescriptorType::STRUCTURED_BUFFER;skinRange.shaderStages=nri::StageBits::VERTEX_SHADER;
-        nri::DescriptorSetDesc sets[2]{};
+        nri::DescriptorRangeDesc vfxRange{};vfxRange.baseRegisterIndex=0;vfxRange.descriptorNum=5;
+        vfxRange.descriptorType=nri::DescriptorType::STRUCTURED_BUFFER;vfxRange.shaderStages=nri::StageBits::VERTEX_SHADER;
+        nri::DescriptorSetDesc sets[3]{};
         sets[0].registerSpace=1;sets[0].ranges=&range;sets[0].rangeNum=1;
         sets[1].registerSpace=6;sets[1].ranges=&skinRange;sets[1].rangeNum=1;
+        sets[2].registerSpace=7;sets[2].ranges=&vfxRange;sets[2].rangeNum=1;
         nri::RootSamplerDesc sampler{};sampler.registerIndex=0;sampler.shaderStages=nri::StageBits::FRAGMENT_SHADER;
         sampler.desc=RHISamplerDesc::Anisotropic16x().ToNRIDesc();
         nri::PipelineLayoutDesc layout{};layout.rootRegisterSpace=0;layout.rootConstants=&object;layout.rootConstantNum=1;
-        layout.rootDescriptors=roots;layout.rootDescriptorNum=3;layout.descriptorSets=sets;layout.descriptorSetNum=2;
+        layout.rootDescriptors=roots;layout.rootDescriptorNum=4;layout.descriptorSets=sets;layout.descriptorSetNum=3;
         layout.rootSamplers=&sampler;layout.rootSamplerNum=1;layout.shaderStages=nri::StageBits::VERTEX_SHADER|nri::StageBits::FRAGMENT_SHADER;
         if (!m_Layout.Init(layout)) return false;
+        const VFXRibbonNode dummyRibbon{};
+        const glm::vec4 dummyCustom{0.0f};
+        if (!m_VFXDummyRibbonBuffer.Init(RHIBufferDesc::Structured(1u,sizeof(VFXRibbonNode),false,RHIMemoryLocation::HostUpload,"ShadowVFXDummyRibbon"),&dummyRibbon) ||
+            !m_VFXDummyCustomDataBuffer.Init(RHIBufferDesc::Structured(1u,sizeof(glm::vec4),false,RHIMemoryLocation::HostUpload,"ShadowVFXDummyCustom"),&dummyCustom)) {
+            return false;
+        }
         RHI::RHIDescriptorRingDesc ringDesc{};
-        ringDesc.PoolDesc.MaxDescriptorSets=4096+16;
+        ringDesc.PoolDesc.MaxDescriptorSets=4096+32;
         ringDesc.PoolDesc.MaxTextures=4096;
-        ringDesc.PoolDesc.MaxStructuredBuffers=16;
+        ringDesc.PoolDesc.MaxStructuredBuffers=64;
         ringDesc.PoolDesc.MaxSamplers=0;
         ringDesc.MinSlots=3;
         ringDesc.MaxSlots=8;
@@ -85,6 +103,11 @@ using namespace RHI;
             pipeline.VertexInput=VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
             m_SkinnedPipelines[c]=RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(pipeline);
             if (!m_SkinnedPipelines[c]) return false;
+
+            pipeline.Shaders={vsParticleMesh.Bytecode,ps.Bytecode};
+            pipeline.VertexInput=VertexLayoutContract::GetCanonicalVertexInputDesc();
+            m_ParticleMeshPipelines[c]=RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(pipeline);
+            if (!m_ParticleMeshPipelines[c]) return false;
         }
         return true;
     }
@@ -98,12 +121,72 @@ using namespace RHI;
         slot.CamerasInitialized = true;
         return true;
     }
+    bool RHIShadowDepthAtlas::EnsureSlotVFXBuffers(PoolSlotData& slot, size_t slotIdx, uint32_t pCap, uint32_t iCap, uint32_t hCap, uint32_t dCap) {
+        auto nextPow2 = [](uint32_t v, uint32_t minV) {
+            uint32_t c = std::max(minV, 1u);
+            while (c < v && c < (1u << 26)) c *= 2u;
+            return std::max(c, v);
+        };
+        const std::string suffix = "Slot" + std::to_string(slotIdx);
+        bool refreshed = false;
+        if (pCap > slot.VFXParticleCapacity || !slot.VFXParticlesBuffer.IsValid()) {
+            const uint32_t cap = nextPow2(pCap, 64u);
+            RHIBuffer buf;
+            if (!buf.Init(RHIBufferDesc::Structured(cap, sizeof(VFXRenderParticle), false, RHIMemoryLocation::HostUpload, "ShadowVFX_P_" + suffix))) return false;
+            slot.VFXParticlesBuffer = std::move(buf);
+            slot.VFXParticleCapacity = cap;
+            refreshed = true;
+        }
+        if (iCap > slot.VFXIndexCapacity || !slot.VFXIndicesBuffer.IsValid()) {
+            const uint32_t cap = nextPow2(iCap, 64u);
+            RHIBuffer buf;
+            if (!buf.Init(RHIBufferDesc::Structured(cap, sizeof(uint32_t), false, RHIMemoryLocation::HostUpload, "ShadowVFX_I_" + suffix))) return false;
+            slot.VFXIndicesBuffer = std::move(buf);
+            slot.VFXIndexCapacity = cap;
+            refreshed = true;
+        }
+        if (hCap > slot.VFXHeaderCapacity || !slot.VFXHeadersBuffer.IsValid()) {
+            const uint32_t cap = nextPow2(hCap, 16u);
+            RHIBuffer buf;
+            if (!buf.Init(RHIBufferDesc::Structured(cap, sizeof(VFXEmitterHeader), false, RHIMemoryLocation::HostUpload, "ShadowVFX_H_" + suffix))) return false;
+            slot.VFXHeadersBuffer = std::move(buf);
+            slot.VFXHeaderCapacity = cap;
+            refreshed = true;
+        }
+        if (dCap > slot.VFXDrawSliceCapacity || !slot.VFXDrawCBVBuffer.IsValid()) {
+            const uint32_t cap = nextPow2(dCap, 16u);
+            RHIBuffer buf;
+            if (!buf.Init(RHIBufferDesc::DynamicConstantPool(cap, sizeof(VFXDrawConstants), RHIMemoryLocation::HostUpload, "ShadowVFX_CB_" + suffix))) return false;
+            slot.VFXDrawCBVBuffer = std::move(buf);
+        }
+        if (!slot.VFXSpace7Set) {
+            auto* pool = m_PoolRing.GetActivePool();
+            if (!pool) return false;
+            slot.VFXSpace7Set = pool->AllocateDescriptorSet(m_Layout, 2);
+            if (!slot.VFXSpace7Set) return false;
+            refreshed = true;
+        }
+        if (refreshed) {
+            auto* pool = m_PoolRing.GetActivePool();
+            if (!pool || !pool->UpdateBufferRange(slot.VFXSpace7Set, 0, 0, {
+                    slot.VFXParticlesBuffer.GetSRV(),
+                    slot.VFXIndicesBuffer.GetSRV(),
+                    m_VFXDummyRibbonBuffer.GetSRV(),
+                    slot.VFXHeadersBuffer.GetSRV(),
+                    m_VFXDummyCustomDataBuffer.GetSRV()})) {
+                return false;
+            }
+        }
+        return true;
+    }
     void RHIShadowDepthAtlas::Shutdown() {
         m_Draws.clear();m_SlotSets.clear();m_Atlas.reset();m_DisabledAtlas.reset();m_PoolRing.Shutdown();m_Layout.Shutdown();
+        m_VFXDummyRibbonBuffer.Shutdown();m_VFXDummyCustomDataBuffer.Shutdown();
         for (auto& pipeline:m_Pipelines) pipeline=nullptr;
         for (auto& pipeline:m_SkinnedPipelines) pipeline=nullptr;
+        for (auto& pipeline:m_ParticleMeshPipelines) pipeline=nullptr;
         m_Views.clear();m_LastKey.clear();m_PendingKey.clear();m_Supported=false;m_Diagnostic.clear();m_DrawCount=0;m_CasterCount=0;m_NeedsRender=false;
-        m_SkinDrawConstantsCBV=nullptr;m_HasSkinnedDraws=false;
+        m_SkinDrawConstantsCBV=nullptr;m_HasSkinnedDraws=false;m_HasParticleMeshDraws=false;
     }
     nri::Descriptor* RHIShadowDepthAtlas::GetSRV() const {
         const auto* atlas=IsActive()?m_Atlas.get():m_DisabledAtlas.get();
@@ -121,7 +204,7 @@ using namespace RHI;
         const auto white=RHIMaterial::GetDefaultWhiteTexture();
         const auto whiteHandle=white?RHI::RHIDevice::Get().GetResources().AcquireNative(white->GetSRV()).GetHandle():RHI::RHIResourceHandle{};
         for (size_t i=m_CasterCount;i<m_Draws.size();++i) {
-            auto& draw=m_Draws[i];draw.Mesh.reset();draw.SkinnedMesh.reset();draw.IsSkinned=false;
+            auto& draw=m_Draws[i];draw.Mesh.reset();draw.SkinnedMesh.reset();draw.IsSkinned=false;draw.IsParticleMesh=false;draw.ParticleCount=1;
             if (draw.Albedo) {
                 if (pool && slot<m_SlotSets.size() && i<m_SlotSets[slot].Draws.size() && m_SlotSets[slot].Draws[i].Set) {
                     if (!white || !white->GetSRV()) return false;
@@ -138,7 +221,7 @@ using namespace RHI;
     bool RHIShadowDepthAtlas::Prepare(const RenderWorld& world,MaterialTextureCache& textures,
         const std::vector<ShadowDepthView>& views,uint32_t size,bool cullCasters,bool cache,const ShadowSkinningInputs* skinning) {
         m_DrawCount=0;m_CasterCount=0;m_Diagnostic.clear();m_Views=views;m_NeedsRender=false;
-        m_HasSkinnedDraws=false;m_SkinDrawConstantsCBV=skinning?skinning->DrawConstantsCBV:nullptr;
+        m_HasSkinnedDraws=false;m_HasParticleMeshDraws=false;m_SkinDrawConstantsCBV=skinning?skinning->DrawConstantsCBV:nullptr;
         for(auto& visible:m_Visible)visible.clear();
         if(!m_PoolRing.EnsureIdleSlot(false)){m_Diagnostic="SHADOW_DESCRIPTORS: failed to acquire idle descriptor slot";return false;}
         if(m_SlotSets.size()<m_PoolRing.GetSlotCount())m_SlotSets.resize(m_PoolRing.GetSlotCount());
@@ -297,6 +380,123 @@ using namespace RHI;
                 }
             }
         }
+        if (world.VFX.HasShadowCastingMeshes()) {
+            std::vector<VFXRenderParticle> vfxParticles;
+            std::vector<uint32_t> vfxIndices;
+            std::vector<VFXEmitterHeader> vfxHeaders;
+            std::vector<VFXDrawConstants> vfxDrawCBs;
+            uint32_t pCursor = 0, iCursor = 0, hCursor = 0;
+
+            for (const auto& batch : world.VFX.Batches) {
+                if (!batch.IsOpaqueOrCutoutMesh || !batch.CastShadows ||
+                    batch.GeometryMode != VFXGeometryMode::Mesh ||
+                    batch.ParticleCount == 0 || !batch.MeshView || !batch.MeshView->IsValid() ||
+                    batch.HeaderIndex >= world.VFX.EmitterHeaders.size() ||
+                    batch.ParticleOffset + batch.ParticleCount > world.VFX.Particles.size()) {
+                    continue;
+                }
+                std::array<bool,16> visible{}; bool any = false;
+                for (size_t v = 0; v < m_Views.size(); ++v) {
+                    visible[v] = !cullCasters || ShadowIntersects(
+                        m_Views[v].Matrix, glm::mat4(1.0f), batch.BoundsMin, batch.BoundsMax);
+                    any |= visible[v];
+                }
+                if (!any) continue;
+                if (m_CasterCount >= 4096) {
+                    m_Diagnostic = "SHADOW_CASTERS: descriptor budget exhausted";
+                    return false;
+                }
+
+                const uint32_t drawIdx = static_cast<uint32_t>(vfxDrawCBs.size());
+                vfxParticles.insert(vfxParticles.end(),
+                    world.VFX.Particles.begin() + batch.ParticleOffset,
+                    world.VFX.Particles.begin() + batch.ParticleOffset + batch.ParticleCount);
+                for (uint32_t k = 0; k < batch.ParticleCount; ++k) vfxIndices.push_back(k);
+                vfxHeaders.push_back(world.VFX.EmitterHeaders[batch.HeaderIndex]);
+
+                VFXDrawConstants cb{};
+                cb.EmitterHeaderIdx = hCursor;
+                cb.BaseParticleOffset = pCursor;
+                cb.BaseIndexOffset = iCursor;
+                vfxDrawCBs.push_back(cb);
+
+                pCursor += batch.ParticleCount;
+                iCursor += batch.ParticleCount;
+                hCursor += 1u;
+
+                if (m_CasterCount == m_Draws.size()) m_Draws.emplace_back();
+                auto& draw = m_Draws[m_CasterCount++];
+                draw.Albedo.reset();
+                draw.Object = RHIObjectPushConstants{};
+                draw.IsSkinned = false;
+                draw.IsParticleMesh = true;
+                draw.ParticleCount = batch.ParticleCount;
+                draw.VFXDrawCBOffset = drawIdx * static_cast<uint32_t>(sizeof(VFXDrawConstants));
+                draw.Mesh = batch.MeshView;
+                draw.SkinnedMesh.reset();
+
+                const bool isCutout = (batch.Material.AlphaCutoff > 0.0f);
+                draw.Object.ColorPrimary = batch.Material.BaseColor;
+                draw.Object.Params = glm::vec4(1.0f, 5.0f, 0.5f, 0.0f);
+                draw.Object.MaterialExtra = glm::vec4(0.0f, 0.0f, batch.Material.AlphaCutoff,
+                    isCutout ? float(SurfaceType::Cutout) : float(SurfaceType::Opaque));
+
+                RHIMaterialConstants constants{};
+                constants.UVTransform = glm::vec4(batch.Material.UVScale, batch.Material.UVOffset);
+                if (isCutout && batch.Material.UseTexture && !batch.Material.TexturePath.empty()) {
+                    draw.Albedo = textures.Get(batch.Material.TexturePath, true);
+                }
+                if (draw.Albedo && draw.Albedo->IsValid()) {
+                    constants.Flags.x = 1u;
+                } else {
+                    draw.Albedo = RHIMaterial::GetDefaultWhiteTexture();
+                }
+
+                const size_t drawSlotIndex = m_CasterCount - 1u;
+                const size_t activePoolSlot = m_PoolRing.GetActiveSlotIndex();
+                auto* activePool = m_PoolRing.GetActivePool();
+                if (!activePool || activePoolSlot >= m_SlotSets.size()) return false;
+                auto& slotDraws = m_SlotSets[activePoolSlot].Draws;
+                if (slotDraws.size() <= drawSlotIndex) slotDraws.resize(drawSlotIndex + 1u);
+                auto& slotDraw = slotDraws[drawSlotIndex];
+                if (!draw.Albedo || !draw.Albedo->GetSRV() ||
+                    (!slotDraw.Material.IsValid() && !slotDraw.Material.Init(RHIBufferDesc::Constant(sizeof(constants), RHIMemoryLocation::HostUpload, "CascadeVFXMaterial")))) {
+                    return false;
+                }
+                if (!slotDraw.Material.UpdateData(&constants, sizeof(constants))) return false;
+                if (!slotDraw.Set) slotDraw.Set = activePool->AllocateDescriptorSet(m_Layout, 0);
+                if (!slotDraw.Set) return false;
+                const auto albedoHandle = RHIDevice::Get().GetResources().AcquireNative(draw.Albedo->GetSRV()).GetHandle();
+                if (slotDraw.BoundAlbedoSRV != albedoHandle) {
+                    if (!activePool->UpdateTexture(slotDraw.Set, 0, 0, draw.Albedo->GetSRV())) return false;
+                    slotDraw.BoundAlbedoSRV = albedoHandle;
+                }
+
+                draw.Pipeline = m_ParticleMeshPipelines[0];
+                for (size_t v = 0; v < m_Views.size(); ++v) {
+                    if (visible[v]) m_Visible[v].push_back(drawSlotIndex);
+                }
+                m_HasParticleMeshDraws = true;
+                cacheable = false;
+            }
+
+            if (m_HasParticleMeshDraws) {
+                const size_t activePoolSlot = m_PoolRing.GetActiveSlotIndex();
+                auto& slotData = m_SlotSets[activePoolSlot];
+                if (!EnsureSlotVFXBuffers(slotData, activePoolSlot,
+                        static_cast<uint32_t>(vfxParticles.size()),
+                        static_cast<uint32_t>(vfxIndices.size()),
+                        static_cast<uint32_t>(vfxHeaders.size()),
+                        static_cast<uint32_t>(vfxDrawCBs.size())) ||
+                    !slotData.VFXParticlesBuffer.UpdateData(vfxParticles.data(), vfxParticles.size() * sizeof(VFXRenderParticle)) ||
+                    !slotData.VFXIndicesBuffer.UpdateData(vfxIndices.data(), vfxIndices.size() * sizeof(uint32_t)) ||
+                    !slotData.VFXHeadersBuffer.UpdateData(vfxHeaders.data(), vfxHeaders.size() * sizeof(VFXEmitterHeader)) ||
+                    !slotData.VFXDrawCBVBuffer.UpdateData(vfxDrawCBs.data(), vfxDrawCBs.size() * sizeof(VFXDrawConstants))) {
+                    return false;
+                }
+            }
+        }
+
         append(m_CasterCount);
         if(!ReleaseUnusedOwners())return false;
         m_NeedsRender=!cacheable||m_PendingKey!=m_LastKey;return true;
@@ -312,6 +512,18 @@ using namespace RHI;
             if (!slotData.SkinningSet || !m_SkinDrawConstantsCBV ||
                 !graph.DeclareRead(pass, slotData.SkinningSet) ||
                 !graph.DeclareRead(pass, m_SkinDrawConstantsCBV)) {
+                return false;
+            }
+        }
+        if (m_HasParticleMeshDraws) {
+            if (!slotData.VFXSpace7Set || !slotData.VFXDrawCBVBuffer.IsValid() ||
+                !graph.DeclareRead(pass, slotData.VFXSpace7Set) ||
+                !graph.DeclareRead(pass, slotData.VFXDrawCBVBuffer.GetCBV()) ||
+                !graph.DeclareBuffer(pass, slotData.VFXParticlesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(pass, slotData.VFXIndicesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(pass, m_VFXDummyRibbonBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(pass, slotData.VFXHeadersBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) ||
+                !graph.DeclareBuffer(pass, m_VFXDummyCustomDataBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
                 return false;
             }
         }
@@ -351,6 +563,9 @@ using namespace RHI;
         if (m_HasSkinnedDraws && slotData.SkinningSet) {
             RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),1,slotData.SkinningSet);
         }
+        if (m_HasParticleMeshDraws && slotData.VFXSpace7Set) {
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),2,slotData.VFXSpace7Set);
+        }
         for(size_t v=0;v<m_Views.size();++v) {
             const auto& view=m_Views[v];
             commands.SetViewport({float(view.X),float(view.Y),float(view.Size),float(view.Size),0,1});
@@ -365,6 +580,10 @@ using namespace RHI;
                 if (draw.IsSkinned) {
                     commands.SetRootDescriptor(2,m_SkinDrawConstantsCBV,draw.SkinDrawCBOffset);
                     draw.SkinnedMesh->Bind(commands);draw.SkinnedMesh->DrawSubmesh(commands,draw.SubmeshIndex,1u);
+                    m_DrawCount+=1u;
+                } else if (draw.IsParticleMesh) {
+                    commands.SetRootDescriptor(3,slotData.VFXDrawCBVBuffer.GetCBV(),draw.VFXDrawCBOffset);
+                    draw.Mesh->Bind(commands);draw.Mesh->Draw(commands,draw.ParticleCount);
                     m_DrawCount+=1u;
                 } else {
                     draw.Mesh->Bind(commands);draw.Mesh->Draw(commands);

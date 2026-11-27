@@ -48,6 +48,8 @@ namespace Axle {
         RHI::RHIShaderBytecode VSBytecode;
         RHI::RHIShaderBytecode SkinnedVSBytecode;
         RHI::RHIShaderBytecode ParticleBillboardVSBytecode;
+        RHI::RHIShaderBytecode ParticleRibbonVSBytecode;
+        RHI::RHIShaderBytecode ParticleMeshVSBytecode;
         RHI::RHIShaderBytecode PSBytecode;
         RHI::RHIShaderBytecode NormalPSBytecode;
         RHI::RHIShaderBytecode ReflectionPSBytecode;
@@ -55,22 +57,32 @@ namespace Axle {
         RHI::RHIShaderBytecode ReflectionSSSPSBytecode;
         RHI::RHIShaderBytecode ParticlePSBytecode;
         RHI::RHIShaderBytecode ParticleReactivePSBytecode;
+        RHI::RHIShaderBytecode ParticleNormalPSBytecode;
         bool HasNormalPass = false;
         bool HasReflectionTerms = false;
         bool HasSSSTerms = false;
         bool HasSkinnedPass = false;
         bool HasParticleBillboardPass = false;
+        bool HasParticleRibbonPass = false;
+        bool HasParticleMeshPass = false;
+        bool HasParticleNormalPass = false;
         RHI::RHIShaderReflection Reflection;
         RHI::RHIShaderReflection ParticleBillboardReflection;
+        RHI::RHIShaderReflection ParticleRibbonReflection;
+        RHI::RHIShaderReflection ParticleMeshReflection;
         // Own range storage referenced by the native layout's descriptor descriptions.
         RHI::RHIAutoPipelineLayout LayoutDescription;
         RHI::RHIAutoPipelineLayout SkinnedLayoutDescription;
         RHI::RHIAutoPipelineLayout ParticleBillboardLayoutDescription;
+        RHI::RHIAutoPipelineLayout ParticleRibbonLayoutDescription;
+        RHI::RHIAutoPipelineLayout ParticleMeshLayoutDescription;
 
         // Shared ownership of pipeline layout if backend device is active
         std::shared_ptr<RHI::RHIPipelineLayout> PipelineLayout;
         std::shared_ptr<RHI::RHIPipelineLayout> SkinnedPipelineLayout;
         std::shared_ptr<RHI::RHIPipelineLayout> ParticleBillboardPipelineLayout;
+        std::shared_ptr<RHI::RHIPipelineLayout> ParticleRibbonPipelineLayout;
+        std::shared_ptr<RHI::RHIPipelineLayout> ParticleMeshPipelineLayout;
 
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
@@ -107,7 +119,10 @@ namespace Axle {
 
     nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
         VFXBlendMode blendMode, nri::Format colorFormat, nri::Format depthFormat,
-        uint8_t sampleCount, bool reactivePass = false);
+        uint8_t sampleCount, bool reactivePass = false,
+        VFXGeometryMode geometryMode = VFXGeometryMode::Billboard,
+        bool normalPass = false, CullMode cull = CullMode::None, bool depthWrite = false,
+        bool reflectionTerms = false, bool sssTerms = false, bool reverseWinding = false);
 
     enum class ProgramSelectionKind : uint8_t {
         BuiltIn = 0,

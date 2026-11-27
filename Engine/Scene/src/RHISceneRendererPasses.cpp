@@ -1109,6 +1109,7 @@ namespace Axle {
         fs.SkyboxPass = m_SkyboxAndResolvePass.get();
         fs.ShadowsPass = m_ShadowPass.get();
         fs.EnvCoordinator = m_EnvironmentCoordinator.get();
+        fs.VFXPass = m_VFXTranslucentPass.get();
         fs.LastGIFrame = &m_LastGIFrame;
         fs.TemporalSelection = &temporalSelection;
         fs.ViewOverrides = m_ActiveViewOverrides;
@@ -1240,7 +1241,7 @@ namespace Axle {
             useGTAO, &fs.DrawList, m_DrawListBuilder.get(),
             m_OpaqueSceneNormal, m_OpaqueSceneDepth, nullptr, nullptr, nullptr,
             sceneDepthDSV, m_CurrentDepthFormat, activeSampleCount, width, height,
-            useGTAO, reverseWinding, false, nullptr,
+            useGTAO, reverseWinding, settings.EnableParticles, m_VFXTranslucentPass.get(),
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
             m_ForwardOpaquePass->GetSceneConstantBuffer().GetCBV(),
@@ -1279,7 +1280,7 @@ namespace Axle {
             false, &fs.DrawList, m_DrawListBuilder.get(),
             nullptr, nullptr, velocityTex, motionPreviousDepth, nullptr,
             sceneDepthDSV, m_CurrentDepthFormat, activeSampleCount, width, height,
-            false, reverseWinding, false, nullptr,
+            false, reverseWinding, settings.EnableParticles, m_VFXTranslucentPass.get(),
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
             nullptr, nullptr, &m_LastDrawCallCount, &fs

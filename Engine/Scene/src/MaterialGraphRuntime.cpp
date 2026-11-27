@@ -100,21 +100,18 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         return Fail(error,"MG_RELOAD_PIPELINE","Native skinned graph pipeline validation failed",{},"NativePipeline");
     if(candidate.Program.ParticleBillboardVertex.IsValid() && candidate.Program.ParticleFragment.IsValid()) {
         native->ParticleBillboardVSBytecode=candidate.Program.ParticleBillboardVertex;
+        native->ParticleRibbonVSBytecode=candidate.Program.ParticleRibbonVertex;
+        native->ParticleMeshVSBytecode=candidate.Program.ParticleMeshVertex;
         native->ParticlePSBytecode=candidate.Program.ParticleFragment;
         native->ParticleReactivePSBytecode=candidate.Program.ParticleReactiveFragment;
+        native->ParticleNormalPSBytecode=candidate.Program.ParticleNormalFragment;
         native->ParticleBillboardReflection=candidate.Program.ParticleBillboardReflection;
+        native->ParticleRibbonReflection=candidate.Program.ParticleRibbonReflection;
+        native->ParticleMeshReflection=candidate.Program.ParticleMeshReflection;
         native->HasParticleBillboardPass=true;
-        uint32_t particleRootSpace=0;
-        for(const auto& r:candidate.Program.ParticleBillboardReflection.Resources) {
-            particleRootSpace=std::max(particleRootSpace,r.Space+1);
-        }
-        native->ParticleBillboardLayoutDescription=candidate.Program.ParticleBillboardReflection.BuildPipelineLayoutDesc(particleRootSpace);
-        if(!native->ParticleBillboardLayoutDescription.RootConstants.empty())
-            return Fail(error,"MG_RELOAD_LAYOUT","Particle graph cbuffers must use descriptors",{},"Layout");
-        if(native->ParticleBillboardLayoutDescription.DescriptorSets.size()>7u)
-            return Fail(error,"MG_RELOAD_LAYOUT","Particle graph descriptor set count exceeds Vulkan/D3D12 budget (7)",{},"Layout");
-        if(ComputeAutoPipelineLayoutRootDwords(native->ParticleBillboardLayoutDescription)>64u)
-            return Fail(error,"MG_RELOAD_LAYOUT","Particle graph root signature exceeds 64 DWORD budget",{},"Layout");
+        native->HasParticleRibbonPass=candidate.Program.ParticleRibbonVertex.IsValid();
+        native->HasParticleMeshPass=candidate.Program.ParticleMeshVertex.IsValid();
+        native->HasParticleNormalPass=candidate.Program.ParticleNormalFragment.IsValid();
         auto sameParticleLayout=[&](const RHI::RHIShaderReflection& a,const RHI::RHIShaderReflection& b) {
             if(a.Resources.size()!=b.Resources.size()) return false;
             for(size_t i=0;i<a.Resources.size();++i) {
@@ -125,19 +122,59 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             }
             return true;
         };
-        if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch &&
-           previousReady->Native && previousReady->Native->ParticleBillboardPipelineLayout &&
-           previousReady->Native->ParticleBillboardPipelineLayout->IsValid() &&
-           sameParticleLayout(previousReady->Program.ParticleBillboardReflection, candidate.Program.ParticleBillboardReflection)) {
-            native->ParticleBillboardPipelineLayout=previousReady->Native->ParticleBillboardPipelineLayout;
-        } else {
-            native->ParticleBillboardPipelineLayout=std::make_shared<RHI::RHIPipelineLayout>();
-            if(!native->ParticleBillboardPipelineLayout->Init(native->ParticleBillboardLayoutDescription))
-                return Fail(error,"MG_RELOAD_LAYOUT","Native particle graph layout creation failed",{},"Layout");
-        }
+        auto buildParticleLayout=[&](const RHI::RHIShaderReflection& refl,
+                                     const RHI::RHIShaderReflection* prevRefl,
+                                     const std::shared_ptr<RHI::RHIPipelineLayout>& prevLayout,
+                                     RHI::RHIAutoPipelineLayout& outAutoDesc,
+                                     std::shared_ptr<RHI::RHIPipelineLayout>& outLayout) -> bool {
+            uint32_t rootSpace=0;
+            for(const auto& r:refl.Resources) rootSpace=std::max(rootSpace,r.Space+1);
+            outAutoDesc=refl.BuildPipelineLayoutDesc(rootSpace);
+            if(!outAutoDesc.RootConstants.empty())
+                return Fail(error,"MG_RELOAD_LAYOUT","Particle graph cbuffers must use descriptors",{},"Layout");
+            if(outAutoDesc.DescriptorSets.size()>7u)
+                return Fail(error,"MG_RELOAD_LAYOUT","Particle graph descriptor set count exceeds Vulkan/D3D12 budget (7)",{},"Layout");
+            if(ComputeAutoPipelineLayoutRootDwords(outAutoDesc)>64u)
+                return Fail(error,"MG_RELOAD_LAYOUT","Particle graph root signature exceeds 64 DWORD budget",{},"Layout");
+            if(previousReady && previousReady->DeviceEpoch==candidate.DeviceEpoch && prevRefl && prevLayout &&
+               prevLayout->IsValid() && sameParticleLayout(*prevRefl, refl)) {
+                outLayout=prevLayout;
+            } else {
+                outLayout=std::make_shared<RHI::RHIPipelineLayout>();
+                if(!outLayout->Init(outAutoDesc))
+                    return Fail(error,"MG_RELOAD_LAYOUT","Native particle graph layout creation failed",{},"Layout");
+            }
+            return true;
+        };
+        const auto* prevNative = (previousReady && previousReady->Native) ? previousReady->Native.get() : nullptr;
+        if(!buildParticleLayout(candidate.Program.ParticleBillboardReflection,
+                prevNative ? &previousReady->Program.ParticleBillboardReflection : nullptr,
+                prevNative ? prevNative->ParticleBillboardPipelineLayout : nullptr,
+                native->ParticleBillboardLayoutDescription, native->ParticleBillboardPipelineLayout))
+            return false;
         if(!CreateCustomMaterialParticlePipeline(*native, VFXBlendMode::AlphaBlend,
-                candidate.Target.Color, candidate.Target.Depth, candidate.Target.Samples, false))
-            return Fail(error,"MG_RELOAD_PIPELINE","Native particle graph pipeline validation failed",{},"NativePipeline");
+                candidate.Target.Color, candidate.Target.Depth, candidate.Target.Samples, false, VFXGeometryMode::Billboard))
+            return Fail(error,"MG_RELOAD_PIPELINE","Native particle billboard pipeline validation failed",{},"NativePipeline");
+        if(native->HasParticleRibbonPass) {
+            if(!buildParticleLayout(candidate.Program.ParticleRibbonReflection,
+                    prevNative ? &previousReady->Program.ParticleRibbonReflection : nullptr,
+                    prevNative ? prevNative->ParticleRibbonPipelineLayout : nullptr,
+                    native->ParticleRibbonLayoutDescription, native->ParticleRibbonPipelineLayout))
+                return false;
+            if(!CreateCustomMaterialParticlePipeline(*native, VFXBlendMode::AlphaBlend,
+                    candidate.Target.Color, candidate.Target.Depth, candidate.Target.Samples, false, VFXGeometryMode::Ribbon))
+                return Fail(error,"MG_RELOAD_PIPELINE","Native particle ribbon pipeline validation failed",{},"NativePipeline");
+        }
+        if(native->HasParticleMeshPass) {
+            if(!buildParticleLayout(candidate.Program.ParticleMeshReflection,
+                    prevNative ? &previousReady->Program.ParticleMeshReflection : nullptr,
+                    prevNative ? prevNative->ParticleMeshPipelineLayout : nullptr,
+                    native->ParticleMeshLayoutDescription, native->ParticleMeshPipelineLayout))
+                return false;
+            if(!CreateCustomMaterialParticlePipeline(*native, VFXBlendMode::AlphaBlend,
+                    candidate.Target.Color, candidate.Target.Depth, candidate.Target.Samples, false, VFXGeometryMode::Mesh))
+                return Fail(error,"MG_RELOAD_PIPELINE","Native particle mesh pipeline validation failed",{},"NativePipeline");
+        }
     }
     if(resolveCpuResources) {
         std::vector<std::string> symbols;
@@ -217,13 +254,18 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             ++m_Stats.ShaderCacheHits;
             program.Vertex=code->second.Vertex;program.SkinnedVertex=code->second.SkinnedVertex;
             program.ParticleBillboardVertex=code->second.ParticleBillboardVertex;
+            program.ParticleRibbonVertex=code->second.ParticleRibbonVertex;
+            program.ParticleMeshVertex=code->second.ParticleMeshVertex;
             program.Fragment=code->second.Fragment;program.NormalFragment=code->second.NormalFragment;
             program.ReflectionFragment=code->second.ReflectionFragment;program.SSSFragment=code->second.SSSFragment;
             program.ReflectionSSSFragment=code->second.ReflectionSSSFragment;
             program.ParticleFragment=code->second.ParticleFragment;
             program.ParticleReactiveFragment=code->second.ParticleReactiveFragment;
+            program.ParticleNormalFragment=code->second.ParticleNormalFragment;
             program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
             program.ParticleBillboardReflection=code->second.ParticleBillboardReflection;
+            program.ParticleRibbonReflection=code->second.ParticleRibbonReflection;
+            program.ParticleMeshReflection=code->second.ParticleMeshReflection;
         } else {
             ++m_Stats.ShaderCompiles;
             if(!MaterialGraphProgram::CompilePrepared(document,program,&m_Diagnostic))return false;
@@ -241,9 +283,11 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             m_ShaderOrder.push_back(program.ShaderKey);
             m_Shaders.emplace(program.ShaderKey,ShaderCode{
                 program.Vertex,program.SkinnedVertex,program.ParticleBillboardVertex,
+                program.ParticleRibbonVertex,program.ParticleMeshVertex,
                 program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,program.ReflectionSSSFragment,
-                program.ParticleFragment,program.ParticleReactiveFragment,
-                program.Reflection,program.SkinnedReflection,program.ParticleBillboardReflection});
+                program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
+                program.Reflection,program.SkinnedReflection,program.ParticleBillboardReflection,
+                program.ParticleRibbonReflection,program.ParticleMeshReflection});
         }
         if(m_Ready && m_Ready->PipelineKey==candidate->PipelineKey && m_Ready->DeviceEpoch==candidate->DeviceEpoch &&
            m_Ready->Resources.Key==candidate->Resources.Key &&

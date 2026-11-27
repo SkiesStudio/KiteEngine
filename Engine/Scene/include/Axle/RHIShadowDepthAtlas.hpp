@@ -42,7 +42,10 @@ namespace Axle {
             std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedMesh;
             uint32_t SubmeshIndex = 0;
             uint32_t SkinDrawCBOffset = 0;
+            uint32_t VFXDrawCBOffset = 0;
+            uint32_t ParticleCount = 1;
             bool IsSkinned = false;
+            bool IsParticleMesh = false;
             RHI::RHIObjectPushConstants Object;
             std::shared_ptr<const RHI::RHITexture> Albedo;
             RHI::RHIResourceRef<nri::Pipeline> Pipeline;
@@ -58,14 +61,27 @@ namespace Axle {
             RHI::RHIResourceHandle BoundPaletteSRV{};
             std::array<RHI::RHIBuffer, 16> Cameras;
             bool CamerasInitialized = false;
+            nri::DescriptorSet* VFXSpace7Set = nullptr;
+            RHI::RHIBuffer VFXParticlesBuffer;
+            RHI::RHIBuffer VFXIndicesBuffer;
+            RHI::RHIBuffer VFXHeadersBuffer;
+            RHI::RHIBuffer VFXDrawCBVBuffer;
+            uint32_t VFXParticleCapacity = 0;
+            uint32_t VFXIndexCapacity = 0;
+            uint32_t VFXHeaderCapacity = 0;
+            uint32_t VFXDrawSliceCapacity = 0;
         };
         static bool EnsureSlotCameras(PoolSlotData& slot);
+        bool EnsureSlotVFXBuffers(PoolSlotData& slot, size_t slotIdx, uint32_t pCap, uint32_t iCap, uint32_t hCap, uint32_t dCap);
         std::unique_ptr<RHI::RHITexture> m_Atlas,m_DisabledAtlas;
         RHI::RHIPipelineLayout m_Layout;
         RHI::RHIDescriptorRing m_PoolRing;
         std::vector<PoolSlotData> m_SlotSets;
         std::array<RHI::RHIResourceRef<nri::Pipeline>,3> m_Pipelines;
         std::array<RHI::RHIResourceRef<nri::Pipeline>,3> m_SkinnedPipelines;
+        std::array<RHI::RHIResourceRef<nri::Pipeline>,3> m_ParticleMeshPipelines;
+        RHI::RHIBuffer m_VFXDummyRibbonBuffer;
+        RHI::RHIBuffer m_VFXDummyCustomDataBuffer;
         std::vector<ShadowDepthView> m_Views;
         std::array<std::vector<size_t>,16> m_Visible;
         std::vector<Draw> m_Draws;
@@ -74,6 +90,7 @@ namespace Axle {
         uint32_t m_DrawCount=0;
         nri::Descriptor* m_SkinDrawConstantsCBV = nullptr;
         bool m_HasSkinnedDraws = false;
+        bool m_HasParticleMeshDraws = false;
         bool m_Supported=false,m_NeedsRender=false;
     };
 }

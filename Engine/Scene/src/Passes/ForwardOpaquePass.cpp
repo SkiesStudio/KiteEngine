@@ -3,6 +3,7 @@
 #include "SceneFrameState.hpp"
 #include "ShadowPass.hpp"
 #include "SkyboxAndResolvePass.hpp"
+#include "VFXTranslucentPass.hpp"
 #include "NativeForwardSource.hpp"
 #include <Axle/GIService.hpp>
 #include <Axle/LightingService.hpp>
@@ -974,6 +975,18 @@ namespace Axle::Passes {
              !graph.DeclareRead("OpaqueAndSky", m_SkyboxPass->GetSkyboxConstantBuffer().GetCBV()))) {
             return RenderPassResult::Failed("OpaqueAndSky: skybox resource declaration failed");
         }
+        if (context.Settings->EnableParticles && fs.VFXPass && context.World->VFX.HasOpaqueMeshes()) {
+            std::string vfxErr;
+            if (!fs.VFXPass->PrepareSharedGeometryAndDraws(
+                    fs, false, false, nullptr, fs.Width, fs.Height, *context.View, vfxErr)) {
+                return RenderPassResult::Failed(vfxErr.empty()
+                    ? "OpaqueAndSky: opaque mesh VFX prepare failed"
+                    : vfxErr);
+            }
+            if (!fs.VFXPass->DeclareOpaqueMeshReads(graph, "OpaqueAndSky", fs, true, false)) {
+                return RenderPassResult::Failed("OpaqueAndSky: opaque mesh VFX read declaration failed");
+            }
+        }
         return {};
     }
 
@@ -1120,6 +1133,16 @@ namespace Axle::Passes {
                                                     drawRef, entityRef, byteRef)) {
             m_Recorder.EndRendering();
             return RenderPassResult::Failed("OpaqueAndSky: opaque draw recording failed");
+        }
+
+        if (context.Settings->EnableParticles && fs.VFXPass && fs.VFXPass->HasOpaqueMeshDraws()) {
+            if (!fs.VFXPass->RecordOpaqueMeshDraws(
+                    commands, m_Recorder, fs,
+                    f.SceneTargetFormat, f.DepthFormat, f.SampleCount,
+                    reflectionMRT, sssMRT, fs.ReverseWinding, drawRef)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("OpaqueAndSky: opaque mesh VFX recording failed");
+            }
         }
 
         const bool linearHdrOutput = context.Settings->EnableToneMapping || fs.CaptureLinearHdr;

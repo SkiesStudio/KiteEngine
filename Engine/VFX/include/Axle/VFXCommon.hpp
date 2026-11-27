@@ -37,6 +37,11 @@ namespace Axle {
         CustomAxis
     };
 
+    enum class ParticleFlipbookLoopMode : uint8_t {
+        Wrap = 0,
+        Clamp = 1
+    };
+
     enum class ParticleEmitterShapeType : uint8_t {
         Point = 0,
         Sphere,

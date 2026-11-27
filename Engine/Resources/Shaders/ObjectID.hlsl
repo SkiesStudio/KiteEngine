@@ -97,6 +97,29 @@ VSOutput VSMainSkinned(SkinnedVSInput input) {
 }
 #endif
 
+#ifdef AXLE_PARTICLE_MESH_VERTEX
+#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b11
+#include "VFXVertexPullCommon.hlsli"
+
+VSOutput VSMainParticleMesh(VSInput input, uint instanceID : SV_InstanceID) {
+    VSOutput output;
+    uint pIdx = g_VFXDrawIndices[u_VFXBaseIndexOffset + instanceID];
+    VFXRenderParticle p = g_VFXParticles[u_VFXBaseParticleOffset + pIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float3 worldPos;
+    float3 worldNormal;
+    float4 worldTangent;
+    float3 velWS;
+    VFXTransformMeshParticle(p, hdr, input.Position, input.Normal, input.Tangent,
+                             worldPos, worldNormal, worldTangent, velWS);
+
+    output.Position = mul(u_ModelViewProjection, float4(worldPos, 1.0f));
+    output.TexCoord = input.TexCoord;
+    return output;
+}
+#endif
+
 // -----------------------------------------------------------------------------
 // Pixel Shader: Apply alpha-cutout discard when enabled, then emit picking slot
 // -----------------------------------------------------------------------------

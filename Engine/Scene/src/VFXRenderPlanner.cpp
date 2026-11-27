@@ -67,6 +67,9 @@ namespace Axle {
         const auto& uvSubFrames = pool.GetUVSubFrames();
         const auto& particleUIDs = pool.GetParticleUIDs();
         const auto& customData = pool.GetCustomData();
+        const auto& scale3D = pool.GetScale3D();
+        const auto& orient3D = pool.GetOrientations3D();
+        const auto& has3D = pool.GetHas3DTransforms();
 
         const uint32_t cols = std::max(1u, config.TextureCols);
         const uint32_t rows = std::max(1u, config.TextureRows);
@@ -83,13 +86,21 @@ namespace Axle {
         for (uint32_t i = 0; i < activeCount; ++i) {
             VFXRenderParticle& rp = outParticles[base + i];
             rp.Position = positions[i];
-            const float sz = sizes[i];
-            rp.ScaleX = sz;
-            rp.ScaleY = sz;
-            rp.ScaleZ = sz;
             rp.Velocity = velocities[i];
-
-            VFXPackQuatFrom2DRotation(rotations[i], rp.QuatSnorm16_XY, rp.QuatSnorm16_ZW);
+            const bool use3D = (i < has3D.size() && has3D[i] != 0u);
+            if (use3D) {
+                const float sz = sizes[i];
+                rp.ScaleX = scale3D[i].x * sz;
+                rp.ScaleY = scale3D[i].y * sz;
+                rp.ScaleZ = scale3D[i].z * sz;
+                VFXPackQuatSnorm16(orient3D[i], rp.QuatSnorm16_XY, rp.QuatSnorm16_ZW);
+            } else {
+                const float sz = sizes[i];
+                rp.ScaleX = sz;
+                rp.ScaleY = sz;
+                rp.ScaleZ = sz;
+                VFXPackQuatFrom2DRotation(rotations[i], rp.QuatSnorm16_XY, rp.QuatSnorm16_ZW);
+            }
             rp.ParticleUID = (i < particleUIDs.size() && particleUIDs[i] != 0) ? particleUIDs[i] : (i + 1u);
 
             const glm::vec4& c = colors[i];
@@ -123,6 +134,41 @@ namespace Axle {
         }
 
         return activeCount;
+    }
+
+    void VFXRenderPlanner::PackRibbonOutput(
+        const VFXRibbonBuildOutput& ribbonOut,
+        std::vector<VFXRibbonNode>& outNodes,
+        std::vector<uint32_t>& outIndices,
+        uint32_t& outNodeOffset,
+        uint32_t& outNodeCount,
+        uint32_t& outIndexOffset,
+        uint32_t& outIndexCount)
+    {
+        outNodeOffset = static_cast<uint32_t>(outNodes.size());
+        outNodeCount = static_cast<uint32_t>(ribbonOut.Nodes.size());
+        outIndexOffset = static_cast<uint32_t>(outIndices.size());
+        outIndexCount = static_cast<uint32_t>(ribbonOut.Indices.size());
+        if (outNodeCount == 0u || outIndexCount == 0u) {
+            outNodeCount = 0u;
+            outIndexCount = 0u;
+            return;
+        }
+
+        outNodes.reserve(outNodes.size() + ribbonOut.Nodes.size());
+        for (const auto& src : ribbonOut.Nodes) {
+            VFXRibbonNode dst{};
+            dst.Position = src.Position;
+            dst.HalfWidth = src.HalfWidth;
+            dst.Tangent = src.Tangent;
+            dst.VCoord = src.VCoord;
+            dst.ColorRG_Half = VFXPackHalf2(src.Color.r, src.Color.g);
+            dst.ColorBA_Half = VFXPackHalf2(src.Color.b, src.Color.a);
+            dst.AgeAndFade_Half2 = VFXPackHalf2(src.AgeNorm, src.TailFade);
+            dst.SegmentFlags = src.SegmentFlags;
+            outNodes.push_back(dst);
+        }
+        outIndices.insert(outIndices.end(), ribbonOut.Indices.begin(), ribbonOut.Indices.end());
     }
 
     void VFXRenderPlanner::BuildSortedIndices(
@@ -198,7 +244,9 @@ namespace Axle {
 
         for (uint32_t i = 0; i < static_cast<uint32_t>(snapshot.Batches.size()); ++i) {
             const auto& b = snapshot.Batches[i];
-            if (b.ParticleCount == 0) continue;
+            if (b.IsOpaqueOrCutoutMesh) continue;
+            const bool hasGeom = (b.GeometryMode == VFXGeometryMode::Ribbon) ? (b.RibbonIndexCount > 0u) : (b.ParticleCount > 0u);
+            if (!hasGeom) continue;
             if (preTransparentOnly && b.SortLayer >= 0) continue;
             if (!preTransparentOnly && b.SortLayer < 0) continue;
 

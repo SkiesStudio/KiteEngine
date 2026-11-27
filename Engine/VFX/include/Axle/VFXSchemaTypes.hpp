@@ -35,6 +35,32 @@ namespace Axle {
         Mesh = 2
     };
 
+    enum class VFXRibbonUVMode : uint8_t {
+        Stretch = 0,
+        Wrap = 1
+    };
+
+    enum class VFXRibbonAlignment : uint8_t {
+        CameraFacing = 0,
+        Axial = 1
+    };
+
+    struct VFXRibbonConfig {
+        float Width = 0.25f;
+        float MinVertexDistance = 0.05f;
+        float MaxLifetime = 1.0f;
+        uint32_t MaxNodesPerTrail = 64u;
+        float MaxMiterRatio = 2.0f;
+        float UVTileLength = 1.0f;
+        VFXRibbonUVMode UVMode = VFXRibbonUVMode::Stretch;
+        VFXRibbonAlignment Alignment = VFXRibbonAlignment::CameraFacing;
+        glm::vec3 AxialAxis{0.0f, 1.0f, 0.0f};
+        bool TaperTailWidth = true;
+        bool FadeTailAlpha = true;
+
+        bool operator==(const VFXRibbonConfig&) const = default;
+    };
+
     enum class VFXValueType : uint8_t {
         Bool = 0,
         Int,

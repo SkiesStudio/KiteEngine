@@ -78,12 +78,14 @@ namespace Axle {
                 v.Rotation = 2.0f * std::atan2(q.z, q.w);
                 v.Orientation = static_cast<int>(batch.Orientation);
 
+                const uint32_t uCols = static_cast<uint32_t>(cols);
+                const uint32_t uRows = static_cast<uint32_t>(rows);
                 const uint32_t f0 = rp.FlipbookFrames16 & 0xFFFFu;
                 const uint32_t f1 = (rp.FlipbookFrames16 >> 16u) & 0xFFFFu;
-                const uint32_t col0 = f0 % static_cast<uint32_t>(cols);
-                const uint32_t row0 = f0 / static_cast<uint32_t>(cols);
-                const uint32_t col1 = f1 % static_cast<uint32_t>(cols);
-                const uint32_t row1 = f1 / static_cast<uint32_t>(cols);
+                const uint32_t col0 = f0 % uCols;
+                const uint32_t row0 = (uRows - 1u) - std::min(f0 / uCols, uRows - 1u);
+                const uint32_t col1 = f1 % uCols;
+                const uint32_t row1 = (uRows - 1u) - std::min(f1 / uCols, uRows - 1u);
                 const glm::vec2 ageBlend = VFXUnpackHalf2(rp.AgeAndSubBlend_Half2);
 
                 v.UVOffsetScale = glm::vec4(col0 * cellW, row0 * cellH, cellW, cellH);
@@ -91,6 +93,13 @@ namespace Axle {
             }
 
             glRenderer.RenderPreparedBatch(batch, instances, batch.GLTexture, batch.GLNormal);
+        }
+
+        for (const auto& batch : snapshot.Batches) {
+            if (batch.IsOpaqueOrCutoutMesh && batch.ParticleCount > 0) {
+                diag.Warnings.push_back("VFX_ROUTE_UNSUPPORTED_OPENGL: Opaque/Cutout Mesh geometry mode (" +
+                    batch.EmitterName + ") requires D3D12/Vulkan SM 6.0 backend.");
+            }
         }
 
         glRenderer.End();

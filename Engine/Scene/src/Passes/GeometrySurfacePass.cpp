@@ -575,6 +575,15 @@ namespace Axle::Passes {
                 }
             }
         }
+        if (i.RenderParticles && i.VFXPass && i.FrameState && i.VFXPass->HasOpaqueMeshDraws()) {
+            if (!i.VFXPass->RecordOpaqueMeshNormalDraws(
+                    commands, recorder, *i.FrameState,
+                    normalFormat, i.DepthFormat, i.SampleCount,
+                    i.UseGTAO, i.ReverseWinding, i.DrawCallCount)) {
+                recorder.EndRendering();
+                return false;
+            }
+        }
         recorder.EndRendering();
         return true;
     }
@@ -684,7 +693,8 @@ namespace Axle::Passes {
         ++i.DrawCallCount;
         recorder.EndRendering();
 
-        const bool anyMesh = std::any_of(i.DrawList->OpaqueQueue.begin(), i.DrawList->OpaqueQueue.end(),
+        const bool hasOpaqueVFXMeshes = i.RenderParticles && i.VFXPass && i.FrameState && i.VFXPass->HasOpaqueMeshDraws();
+        const bool anyMesh = hasOpaqueVFXMeshes || std::any_of(i.DrawList->OpaqueQueue.begin(), i.DrawList->OpaqueQueue.end(),
             [](const DrawItem& item) {
                 return item.DepthWrite &&
                     (item.IsSkinned ? (item.SkinnedMesh && item.SkinnedMesh->IsValid())
@@ -807,6 +817,14 @@ namespace Axle::Passes {
                     }
                     item.Mesh->Draw(commands);
                     i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
+                }
+            }
+            if (hasOpaqueVFXMeshes) {
+                if (!i.VFXPass->RecordOpaqueMeshVelocityDraws(
+                        commands, recorder, *i.FrameState,
+                        ubo.GetCBV(), i.DepthFormat, i.ReverseWinding, i.DrawCallCount)) {
+                    recorder.EndRendering();
+                    return false;
                 }
             }
             recorder.EndRendering();
@@ -1080,6 +1098,17 @@ namespace Axle::Passes {
         recorder.Reset(&context);
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
+                if (f.RenderParticles && f.VFXPass && f.FrameState &&
+                    context.World && context.World->VFX.HasOpaqueMeshes()) {
+                    std::string vfxErr;
+                    if (!f.VFXPass->PrepareSharedGeometryAndDraws(
+                            *f.FrameState, false, false, nullptr, f.Width, f.Height, *context.View, vfxErr) ||
+                        !f.VFXPass->DeclareOpaqueMeshReads(*context.Graph, f.SurfaceNormalPassName, *f.FrameState, true, false)) {
+                        return RenderPassResult::Failed(vfxErr.empty()
+                            ? "GeometrySurfacePass: SurfaceNormal VFX prepare failed"
+                            : vfxErr);
+                    }
+                }
                 return PrepareSurfaceNormal(*context.Graph, device, f.SurfaceNormalPassName,
                                             *f.DrawList, *f.Builder, f.DefaultDescriptorSet,
                                             f.SceneConstantCBV, f.DefaultInstanceCBV,
@@ -1093,6 +1122,17 @@ namespace Axle::Passes {
                                           f.SkinningPaletteSet, f.SkinDrawConstantsCBV) ||
                     !passUniform) {
                     return RenderPassResult::Failed("GeometrySurfacePass: MotionVectors prepare failed");
+                }
+                if (f.RenderParticles && f.VFXPass && f.FrameState &&
+                    context.World && context.World->VFX.HasOpaqueMeshes()) {
+                    std::string vfxErr;
+                    if (!f.VFXPass->PrepareSharedGeometryAndDraws(
+                            *f.FrameState, false, false, nullptr, f.Width, f.Height, *context.View, vfxErr) ||
+                        !f.VFXPass->DeclareOpaqueMeshReads(*context.Graph, "MotionVectors", *f.FrameState, false, true)) {
+                        return RenderPassResult::Failed(vfxErr.empty()
+                            ? "GeometrySurfacePass: MotionVectors VFX prepare failed"
+                            : vfxErr);
+                    }
                 }
                 return recorder.RegisterUniform("MotionVectors", passUniform)
                     ? RenderPassResult{}
@@ -1131,6 +1171,7 @@ namespace Axle::Passes {
                     { f.DrawList, f.Builder, f.OpaqueSceneNormal, f.OpaqueSceneDepth,
                       f.SceneDepthDSV, f.DepthFormat, f.SampleCount, f.Width, f.Height,
                       f.UseGTAO, f.ReverseWinding, f.SurfaceNormalPassName,
+                      f.RenderParticles, f.VFXPass, f.FrameState,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SceneConstantCBV,
                       f.DefaultInstanceCBV, f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef },
                     recorder);
@@ -1139,6 +1180,7 @@ namespace Axle::Passes {
                 ok = RecordMotionVectors(*context.Commands, *context.View,
                     { f.DrawList, f.Builder, f.VelocityTexture, f.MotionPreviousDepthTexture,
                       f.SceneDepthDSV, f.DepthFormat, f.Width, f.Height, f.ReverseWinding,
+                      f.RenderParticles, f.VFXPass, f.FrameState,
                       f.ViewProjectionZO, f.UnjitteredViewProjectionZO, f.TemporalSelection,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef },
                     recorder);

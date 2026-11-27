@@ -79,8 +79,9 @@ namespace {
         candidate.ParameterSchema=document.Parameters;
         candidate.SurfaceType=document.SurfaceType;
         candidate.CullMode=document.CullMode; candidate.DepthWrite=document.DepthWrite;
-        candidate.Vertex.Format=candidate.SkinnedVertex.Format=candidate.ParticleBillboardVertex.Format=candidate.Fragment.Format=format;
-        candidate.ParticleFragment.Format=candidate.ParticleReactiveFragment.Format=format;
+        candidate.Vertex.Format=candidate.SkinnedVertex.Format=candidate.ParticleBillboardVertex.Format=
+            candidate.ParticleRibbonVertex.Format=candidate.ParticleMeshVertex.Format=candidate.Fragment.Format=format;
+        candidate.ParticleFragment.Format=candidate.ParticleReactiveFragment.Format=candidate.ParticleNormalFragment.Format=format;
         candidate.Compiler=compiler;
         std::string compilerIdentity="DXC:graph-contract-1";
         if(compiler==MaterialGraphCompilerBackend::Slang) {
@@ -91,7 +92,7 @@ namespace {
         // Collision-free, process-local content identity. The fixed compiler contract
         // is part of this version: SM6_0, HLSL2021, O3, VSMain/PSMain/PSNormalMain,
         // Vulkan1.3 DX layout.
-        candidate.ShaderKey="MaterialGraphShader:5:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
+        candidate.ShaderKey="MaterialGraphShader:6:"+std::to_string(compilerIdentity.size())+":"+compilerIdentity+":"+std::to_string(static_cast<unsigned>(format))+":"+
             std::to_string(candidate.Graph.CompilerKey.size())+":"+candidate.Graph.CompilerKey+candidate.HLSL;
         return true;
     }
@@ -134,6 +135,14 @@ namespace {
         description.Macros={{"AXLE_PARTICLE_VERTEX","1"},{"AXLE_PARTICLE_BILLBOARD_VERTEX","1"}};
         auto particleBillboardVS=compile();
         if(!particleBillboardVS.Success || !particleBillboardVS.Bytecode.IsValid()) return fail("Particle billboard vertex compilation failed: "+particleBillboardVS.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexParticleBillboard");
+        description.EntryPoint="VSMainParticleRibbon";
+        description.Macros={{"AXLE_PARTICLE_VERTEX","1"},{"AXLE_PARTICLE_RIBBON_VERTEX","1"}};
+        auto particleRibbonVS=compile();
+        if(!particleRibbonVS.Success || !particleRibbonVS.Bytecode.IsValid()) return fail("Particle ribbon vertex compilation failed: "+particleRibbonVS.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexParticleRibbon");
+        description.EntryPoint="VSMainParticleMesh";
+        description.Macros={{"AXLE_PARTICLE_VERTEX","1"},{"AXLE_PARTICLE_MESH_VERTEX","1"}};
+        auto particleMeshVS=compile();
+        if(!particleMeshVS.Success || !particleMeshVS.Bytecode.IsValid()) return fail("Particle mesh vertex compilation failed: "+particleMeshVS.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexParticleMesh");
         description.Stage=RHI::RHIShaderStage::Fragment;
         description.EntryPoint="PSMainParticle";
         description.Macros={{"AXLE_PARTICLE_VERTEX","1"}};
@@ -141,49 +150,59 @@ namespace {
         if(!particleFrag.Success || !particleFrag.Bytecode.IsValid()) return fail("Particle fragment compilation failed: "+particleFrag.ErrorMessage,slang?"MG_SLANG_FRAGMENT":"MG_DXC_FRAGMENT","ShaderCompile:ParticleFragment");
         description.EntryPoint="PSParticleReactiveMain";
         auto particleReactiveFrag=compile();
-        description.Macros.clear();
         if(!particleReactiveFrag.Success || !particleReactiveFrag.Bytecode.IsValid()) return fail("Particle reactive fragment compilation failed: "+particleReactiveFrag.ErrorMessage,slang?"MG_SLANG_FRAGMENT":"MG_DXC_FRAGMENT","ShaderCompile:ParticleReactive");
+        description.EntryPoint="PSParticleNormalMain";
+        auto particleNormalFrag=compile();
+        description.Macros.clear();
+        if(!particleNormalFrag.Success || !particleNormalFrag.Bytecode.IsValid()) return fail("Particle normal fragment compilation failed: "+particleNormalFrag.ErrorMessage,slang?"MG_SLANG_NORMAL":"MG_DXC_NORMAL","ShaderCompile:ParticleNormal");
         candidate.Vertex=std::move(vertex.Bytecode); candidate.SkinnedVertex=std::move(skinnedVertex.Bytecode);
         candidate.ParticleBillboardVertex=std::move(particleBillboardVS.Bytecode);
+        candidate.ParticleRibbonVertex=std::move(particleRibbonVS.Bytecode);
+        candidate.ParticleMeshVertex=std::move(particleMeshVS.Bytecode);
         candidate.Fragment=std::move(fragment.Bytecode); candidate.NormalFragment=std::move(normal.Bytecode);
         candidate.ReflectionFragment=std::move(reflectionFrag.Bytecode);
         candidate.SSSFragment=std::move(sssFrag.Bytecode);
         candidate.ReflectionSSSFragment=std::move(reflectionSSSFrag.Bytecode);
         candidate.ParticleFragment=std::move(particleFrag.Bytecode);
         candidate.ParticleReactiveFragment=std::move(particleReactiveFrag.Bytecode);
+        candidate.ParticleNormalFragment=std::move(particleNormalFrag.Bytecode);
         candidate.Reflection=RHI::RHIShaderReflection::Merge({vertex.Reflection,fragment.Reflection});
         candidate.SkinnedReflection=RHI::RHIShaderReflection::Merge({skinnedVertex.Reflection,fragment.Reflection});
         candidate.ParticleBillboardReflection=RHI::RHIShaderReflection::Merge({particleBillboardVS.Reflection,particleFrag.Reflection});
+        candidate.ParticleRibbonReflection=RHI::RHIShaderReflection::Merge({particleRibbonVS.Reflection,particleFrag.Reflection});
+        candidate.ParticleMeshReflection=RHI::RHIShaderReflection::Merge({particleMeshVS.Reflection,particleFrag.Reflection});
         return true;
     }
 
     bool MaterialGraphProgram::Finalize(CompiledMaterialGraphProgram& candidate, MaterialGraphDiagnostic* error) {
         // Native descriptor range indices must agree when compatible layouts are
         // reused, even if reflection enumeration order changes after recompilation.
-        std::sort(candidate.Reflection.Resources.begin(),candidate.Reflection.Resources.end(),[](const auto& a,const auto& b){
-            return std::tie(a.Space,a.Type,a.BindPoint,a.Name)<std::tie(b.Space,b.Type,b.BindPoint,b.Name);
-        });
-        std::sort(candidate.Reflection.ConstantBuffers.begin(),candidate.Reflection.ConstantBuffers.end(),[](const auto& a,const auto& b){
-            return std::tie(a.Space,a.BindPoint,a.Name)<std::tie(b.Space,b.BindPoint,b.Name);
-        });
-        std::sort(candidate.SkinnedReflection.Resources.begin(),candidate.SkinnedReflection.Resources.end(),[](const auto& a,const auto& b){
-            return std::tie(a.Space,a.Type,a.BindPoint,a.Name)<std::tie(b.Space,b.Type,b.BindPoint,b.Name);
-        });
-        std::sort(candidate.SkinnedReflection.ConstantBuffers.begin(),candidate.SkinnedReflection.ConstantBuffers.end(),[](const auto& a,const auto& b){
-            return std::tie(a.Space,a.BindPoint,a.Name)<std::tie(b.Space,b.BindPoint,b.Name);
-        });
-        std::sort(candidate.ParticleBillboardReflection.Resources.begin(),candidate.ParticleBillboardReflection.Resources.end(),[](const auto& a,const auto& b){
-            return std::tie(a.Space,a.Type,a.BindPoint,a.Name)<std::tie(b.Space,b.Type,b.BindPoint,b.Name);
-        });
-        std::sort(candidate.ParticleBillboardReflection.ConstantBuffers.begin(),candidate.ParticleBillboardReflection.ConstantBuffers.end(),[](const auto& a,const auto& b){
-            return std::tie(a.Space,a.BindPoint,a.Name)<std::tie(b.Space,b.BindPoint,b.Name);
-        });
-        if(candidate.ParticleBillboardVertex.IsValid()) {
-            std::string particleEngineDiag;
-            if(!ValidateMaterialSurfaceEngineBuffers(candidate.ParticleBillboardReflection,particleEngineDiag)) {
-                if(error)*error={"MG_LAYOUT",std::move(particleEngineDiag),{},0,{},"Layout"};
+        auto sortReflection = [](RHI::RHIShaderReflection& refl) {
+            std::sort(refl.Resources.begin(),refl.Resources.end(),[](const auto& a,const auto& b){
+                return std::tie(a.Space,a.Type,a.BindPoint,a.Name)<std::tie(b.Space,b.Type,b.BindPoint,b.Name);
+            });
+            std::sort(refl.ConstantBuffers.begin(),refl.ConstantBuffers.end(),[](const auto& a,const auto& b){
+                return std::tie(a.Space,a.BindPoint,a.Name)<std::tie(b.Space,b.BindPoint,b.Name);
+            });
+        };
+        sortReflection(candidate.Reflection);
+        sortReflection(candidate.SkinnedReflection);
+        sortReflection(candidate.ParticleBillboardReflection);
+        sortReflection(candidate.ParticleRibbonReflection);
+        sortReflection(candidate.ParticleMeshReflection);
+        auto validateParticleEngine = [&](const RHI::RHIShaderBytecode& vs, const RHI::RHIShaderReflection& refl) -> bool {
+            if (!vs.IsValid()) return true;
+            std::string diag;
+            if (!ValidateMaterialSurfaceEngineBuffers(refl, diag)) {
+                if (error) *error = {"MG_LAYOUT", std::move(diag), {}, 0, {}, "Layout"};
                 return false;
             }
+            return true;
+        };
+        if (!validateParticleEngine(candidate.ParticleBillboardVertex, candidate.ParticleBillboardReflection) ||
+            !validateParticleEngine(candidate.ParticleRibbonVertex, candidate.ParticleRibbonReflection) ||
+            !validateParticleEngine(candidate.ParticleMeshVertex, candidate.ParticleMeshReflection)) {
+            return false;
         }
         if(!BuildLayout(candidate.Graph,candidate.Reflection,candidate.BindingPlan,candidate.LayoutKey,error)) return false;
         candidate.DefaultProperties=Defaults(candidate.Graph,candidate.Reflection);

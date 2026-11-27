@@ -4,6 +4,7 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/VFXHashPRNG.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <tuple>
@@ -51,6 +52,10 @@ namespace Axle {
         Name = def.Name;
         Enabled = def.Enabled;
         TriggerOnly = def.TriggerOnly;
+        OutputKind = def.OutputKind;
+        MeshRef = def.MeshRef;
+        SortLayer = def.SortLayer;
+        SortOrder = def.SortOrder;
         LocalTransform = def.LocalTransform;
         Config = def.Config;
         if (!def.ShapeMeshRef.empty() && Config.Shape.MeshPath.empty()) {
@@ -68,6 +73,10 @@ namespace Axle {
         def.Name = Name;
         def.Enabled = Enabled;
         def.TriggerOnly = TriggerOnly;
+        def.OutputKind = OutputKind;
+        def.MeshRef = MeshRef;
+        def.SortLayer = SortLayer;
+        def.SortOrder = SortOrder;
         def.LocalTransform = LocalTransform;
         def.Config = Config;
         def.Config.Collision.WorldRaycast = nullptr;
@@ -88,6 +97,8 @@ namespace Axle {
         } else {
             System->SetConfig(Config);
         }
+        RibbonBuilder.Reset();
+        ObservedTeleportCount = System->GetTeleportCutCount();
         System->SetSeed(HashEmitterSeed(baseSeed, Id));
         System->SetDeterministicIdentity(baseSeed, VFXHashPRNG::HashString32(Id.empty() ? Name : Id));
         System->SetEmitting(Enabled && !TriggerOnly && Config.PlayOnAwake);
@@ -215,6 +226,10 @@ namespace Axle {
             stack.Enabled = ed.Enabled;
             stack.Visible = true;
             stack.TriggerOnly = ed.TriggerOnly;
+            stack.OutputKind = ed.OutputKind;
+            stack.MeshRef = ed.MeshRef;
+            stack.SortLayer = ed.SortLayer;
+            stack.SortOrder = ed.SortOrder;
             stack.LocalTransform = ed.LocalTransform;
             stack.Config = ed.Config;
             if (!ed.ShapeMeshRef.empty() && stack.Config.Shape.MeshPath.empty()) {
@@ -531,7 +546,9 @@ namespace Axle {
             for (auto& stack : inst.Emitters) {
                 if (stack.System) {
                     stack.System->Reset();
+                    stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
                 }
+                stack.RibbonBuilder.Reset();
             }
         };
         hooks.SetEmitting = [this, &inst](bool emitting) {
@@ -627,7 +644,9 @@ namespace Axle {
         for (auto& stack : inst->Emitters) {
             if (stack.System) {
                 stack.System->Reset();
+                stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
             }
+            stack.RibbonBuilder.Reset();
         }
         inst->Transport.NotifyExternalReset(inst->Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
     }
@@ -666,6 +685,7 @@ namespace Axle {
             if (stack.System) {
                 stack.System->NotifyTeleportCut();
             }
+            stack.RibbonBuilder.NotifyTeleportCut();
         }
     }
 
@@ -705,6 +725,17 @@ namespace Axle {
                 const uint64_t droppedAfter = stack.System->GetDroppedCollisionQueryCount();
                 if (droppedAfter > droppedBefore) {
                     inst.Stats.DroppedCollisionQueries += (droppedAfter - droppedBefore);
+                }
+                const uint64_t currentTp = stack.System->GetTeleportCutCount();
+                const bool tpCut = (currentTp != stack.ObservedTeleportCount);
+                stack.ObservedTeleportCount = currentTp;
+                if (stack.OutputKind == VFXOutputKind::Ribbon) {
+                    const glm::mat4 localToWorld =
+                        glm::translate(glm::mat4(1.0f), t.Translation) *
+                        glm::mat4_cast(t.Rotation) *
+                        glm::scale(glm::mat4(1.0f), t.Scale);
+                    stack.RibbonBuilder.Update(
+                        stack.System->GetPool(), stack.Config, inst.Handle.Generation, dt, tpCut, localToWorld);
                 }
             }
         }

@@ -31,6 +31,10 @@ namespace Axle {
         m_ParticleUIDs.resize(capacity, 0);
         m_RandomFractions.resize(capacity, glm::vec4(0.0f));
         m_CustomData.resize(capacity, glm::vec4(0.0f));
+        m_Scale3D.resize(capacity, glm::vec3(1.0f));
+        m_Orientations3D.resize(capacity, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        m_AngularVelocities3D.resize(capacity, glm::vec3(0.0f));
+        m_Has3DTransforms.resize(capacity, 0u);
     }
 
     void ParticlePool::Reset() {
@@ -68,6 +72,10 @@ namespace Axle {
         m_ParticleUIDs[idx] = uid;
         m_RandomFractions[idx] = data.RandomFractions;
         m_CustomData[idx] = data.CustomData;
+        m_Scale3D[idx] = data.Scale3D;
+        m_Orientations3D[idx] = data.Orientation3D;
+        m_AngularVelocities3D[idx] = data.AngularVelocity3D;
+        m_Has3DTransforms[idx] = data.Has3DTransform ? 1u : 0u;
 
         return idx;
     }
@@ -99,6 +107,10 @@ namespace Axle {
             m_ParticleUIDs[index] = m_ParticleUIDs[lastIdx];
             m_RandomFractions[index] = m_RandomFractions[lastIdx];
             m_CustomData[index] = m_CustomData[lastIdx];
+            m_Scale3D[index] = m_Scale3D[lastIdx];
+            m_Orientations3D[index] = m_Orientations3D[lastIdx];
+            m_AngularVelocities3D[index] = m_AngularVelocities3D[lastIdx];
+            m_Has3DTransforms[index] = m_Has3DTransforms[lastIdx];
         }
 
         --m_ActiveCount;

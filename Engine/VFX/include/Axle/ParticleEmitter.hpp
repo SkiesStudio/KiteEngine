@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/VFXCommon.hpp>
+#include <Axle/VFXSchemaTypes.hpp>
 #include <Axle/VFXParameterDistribution.hpp>
 #include <Axle/CurlNoise.hpp>
 #include <Axle/ParticleCollision.hpp>
@@ -116,6 +117,15 @@ namespace Axle {
         uint32_t TotalFrames = 1;
         float AnimationCycles = 1.0f;
         bool SubFrameBlending = false;
+        ParticleFlipbookLoopMode FlipbookLoopMode = ParticleFlipbookLoopMode::Wrap;
+
+        // Native Ribbon & Indexed Mesh Output Controls (M20-B2.3)
+        VFXRibbonConfig Ribbon;
+        bool CastShadows = false;
+        bool Enable3DOrientation = false;
+        glm::vec3 StartScale3D{1.0f, 1.0f, 1.0f};
+        glm::vec3 StartRotation3DEuler{0.0f, 0.0f, 0.0f};
+        glm::vec3 AngularVelocity3D{0.0f, 0.0f, 0.0f};
 
         // Volumetric Lighting & Shading
         bool LightingEnabled = false;

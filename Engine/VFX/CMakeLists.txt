@@ -14,6 +14,7 @@ add_library(AxleVFX STATIC
     src/VFXTransportController.cpp
     src/VFXEditorDocument.cpp
     src/ParticleMeshSampler.cpp
+    src/VFXRibbonBuilder.cpp
 )
 add_library(Axle::VFX ALIAS AxleVFX)
 

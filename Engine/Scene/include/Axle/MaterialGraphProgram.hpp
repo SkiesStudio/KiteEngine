@@ -13,6 +13,8 @@ namespace Axle {
         RHI::RHIShaderBytecode Vertex;
         RHI::RHIShaderBytecode SkinnedVertex;
         RHI::RHIShaderBytecode ParticleBillboardVertex;
+        RHI::RHIShaderBytecode ParticleRibbonVertex;
+        RHI::RHIShaderBytecode ParticleMeshVertex;
         RHI::RHIShaderBytecode Fragment;
         // Companion fragment entry point used by the screen-space normal pass.
         // It is generated from the same graph and TBN path as Fragment.
@@ -22,9 +24,12 @@ namespace Axle {
         RHI::RHIShaderBytecode ReflectionSSSFragment;
         RHI::RHIShaderBytecode ParticleFragment;
         RHI::RHIShaderBytecode ParticleReactiveFragment;
+        RHI::RHIShaderBytecode ParticleNormalFragment;
         RHI::RHIShaderReflection Reflection;
         RHI::RHIShaderReflection SkinnedReflection;
         RHI::RHIShaderReflection ParticleBillboardReflection;
+        RHI::RHIShaderReflection ParticleRibbonReflection;
+        RHI::RHIShaderReflection ParticleMeshReflection;
         std::vector<ShaderPropertyInstance> DefaultProperties;
         std::vector<MaterialGraphParameter> ParameterSchema;
         MaterialBindingPlan BindingPlan;

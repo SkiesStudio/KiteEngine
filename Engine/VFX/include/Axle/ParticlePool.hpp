@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/VFXCommon.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <vector>
 #include <cstdint>
 
@@ -24,6 +25,10 @@ namespace Axle {
         uint32_t ParticleUID = 0;
         glm::vec4 RandomFractions{0.0f};
         glm::vec4 CustomData{0.0f};
+        glm::vec3 Scale3D{1.0f, 1.0f, 1.0f};
+        glm::quat Orientation3D{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 AngularVelocity3D{0.0f, 0.0f, 0.0f};
+        bool Has3DTransform = false;
     };
 
     class ParticlePool {
@@ -107,6 +112,18 @@ namespace Axle {
         std::vector<glm::vec4>& GetCustomData() { return m_CustomData; }
         const std::vector<glm::vec4>& GetCustomData() const { return m_CustomData; }
 
+        std::vector<glm::vec3>& GetScale3D() { return m_Scale3D; }
+        const std::vector<glm::vec3>& GetScale3D() const { return m_Scale3D; }
+
+        std::vector<glm::quat>& GetOrientations3D() { return m_Orientations3D; }
+        const std::vector<glm::quat>& GetOrientations3D() const { return m_Orientations3D; }
+
+        std::vector<glm::vec3>& GetAngularVelocities3D() { return m_AngularVelocities3D; }
+        const std::vector<glm::vec3>& GetAngularVelocities3D() const { return m_AngularVelocities3D; }
+
+        std::vector<uint8_t>& GetHas3DTransforms() { return m_Has3DTransforms; }
+        const std::vector<uint8_t>& GetHas3DTransforms() const { return m_Has3DTransforms; }
+
         uint32_t GetNextParticleUID() const { return m_NextParticleUID; }
 
     private:
@@ -135,6 +152,10 @@ namespace Axle {
         std::vector<uint32_t> m_ParticleUIDs;
         std::vector<glm::vec4> m_RandomFractions;
         std::vector<glm::vec4> m_CustomData;
+        std::vector<glm::vec3> m_Scale3D;
+        std::vector<glm::quat> m_Orientations3D;
+        std::vector<glm::vec3> m_AngularVelocities3D;
+        std::vector<uint8_t> m_Has3DTransforms;
     };
 
 }

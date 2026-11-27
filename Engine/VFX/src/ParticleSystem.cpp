@@ -378,13 +378,26 @@ namespace Axle {
             float scaleU = 1.0f / static_cast<float>(m_Config.TextureCols);
             float scaleV = 1.0f / static_cast<float>(m_Config.TextureRows);
             data.UVOffsetScale = glm::vec4(0.0f, 0.0f, scaleU, scaleV);
-            uint32_t frameB = (m_Config.TotalFrames > 1) ? 1 : 0;
+            uint32_t frameB = m_Config.SubFrameBlending ? std::min<uint32_t>(1u, m_Config.TotalFrames - 1u) : 0u;
             data.UVSubFrame = glm::vec4((frameB % m_Config.TextureCols) * scaleU,
                                         (frameB / m_Config.TextureCols) * scaleV,
                                         0.0f, lightingFlag);
         } else {
             data.UVOffsetScale = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
             data.UVSubFrame = glm::vec4(0.0f, 0.0f, 0.0f, lightingFlag);
+        }
+
+        if (m_Config.Enable3DOrientation ||
+            m_Config.StartScale3D != glm::vec3(1.0f) ||
+            m_Config.AngularVelocity3D != glm::vec3(0.0f) ||
+            m_Config.StartRotation3DEuler != glm::vec3(0.0f)) {
+            data.Has3DTransform = true;
+            data.Scale3D = m_Config.StartScale3D;
+            const glm::quat localQ = glm::quat(m_Config.StartRotation3DEuler);
+            data.Orientation3D = (m_Config.SimulationSpace == ParticleSimulationSpace::World)
+                ? glm::normalize(emitterWorldRot * localQ)
+                : glm::normalize(localQ);
+            data.AngularVelocity3D = m_Config.AngularVelocity3D;
         }
 
         if (m_Pool.Spawn(data) == ParticlePool::INVALID_INDEX) {
@@ -833,7 +846,19 @@ namespace Axle {
             }
 
             positions[i] = nextPos;
-            if (m_Config.Modules.Rotation) rotations[i] += angVels[i] * dt;
+            if (m_Config.Modules.Rotation) {
+                rotations[i] += angVels[i] * dt;
+                auto& has3D = m_Pool.GetHas3DTransforms();
+                if (i < has3D.size() && has3D[i] != 0u) {
+                    const glm::vec3& av3 = m_Pool.GetAngularVelocities3D()[i];
+                    const float avLenSq = glm::dot(av3, av3);
+                    if (avLenSq > 1e-10f) {
+                        const float avLen = std::sqrt(avLenSq);
+                        const glm::quat dq = glm::angleAxis(avLen * dt, av3 / avLen);
+                        m_Pool.GetOrientations3D()[i] = glm::normalize(dq * m_Pool.GetOrientations3D()[i]);
+                    }
+                }
+            }
 
             // Size & Color curves evaluation
             const glm::vec4& evalFracs = m_Pool.GetRandomFractions()[i];
@@ -854,13 +879,25 @@ namespace Axle {
             // Flipbook UV frame interpolation & sub-frame blending
             float lightingFlag = m_Config.LightingEnabled ? 1.0f : 0.0f;
             if (m_Config.Modules.TextureSheet && m_Config.TotalFrames > 1 && m_Config.TextureCols > 0 && m_Config.TextureRows > 0) {
-                float cycleProgress = std::fmod(t * m_Config.AnimationCycles, 1.0f);
-                float continuousFrame = cycleProgress * static_cast<float>(m_Config.TotalFrames);
-                uint32_t frameA = static_cast<uint32_t>(continuousFrame);
-                if (frameA >= m_Config.TotalFrames) frameA = m_Config.TotalFrames - 1;
+                const float rawProgress = t * m_Config.AnimationCycles;
+                uint32_t frameA = 0;
+                uint32_t frameB = 0;
+                float subFrameBlend = 0.0f;
 
-                uint32_t frameB = (frameA + 1) % m_Config.TotalFrames;
-                float subFrameBlend = continuousFrame - static_cast<float>(frameA);
+                if (m_Config.FlipbookLoopMode == ParticleFlipbookLoopMode::Clamp) {
+                    const float clamped = std::clamp(rawProgress, 0.0f, 1.0f);
+                    const float continuousFrame = clamped * static_cast<float>(m_Config.TotalFrames - 1u);
+                    frameA = std::min(static_cast<uint32_t>(continuousFrame), m_Config.TotalFrames - 1u);
+                    frameB = std::min(frameA + 1u, m_Config.TotalFrames - 1u);
+                    subFrameBlend = (frameA == frameB) ? 0.0f : (continuousFrame - static_cast<float>(frameA));
+                } else {
+                    float cycleProgress = std::fmod(rawProgress, 1.0f);
+                    if (cycleProgress < 0.0f) cycleProgress += 1.0f;
+                    const float continuousFrame = cycleProgress * static_cast<float>(m_Config.TotalFrames);
+                    frameA = std::min(static_cast<uint32_t>(continuousFrame), m_Config.TotalFrames - 1u);
+                    frameB = (frameA + 1u) % m_Config.TotalFrames;
+                    subFrameBlend = continuousFrame - static_cast<float>(frameA);
+                }
 
                 uint32_t colA = frameA % m_Config.TextureCols;
                 uint32_t rowA = frameA / m_Config.TextureCols;
@@ -874,7 +911,7 @@ namespace Axle {
                     uint32_t rowB = frameB / m_Config.TextureCols;
                     uvSubFrames[i] = glm::vec4(colB * scaleU, rowB * scaleV, subFrameBlend, lightingFlag);
                 } else {
-                    uvSubFrames[i] = glm::vec4(0.0f, 0.0f, 0.0f, lightingFlag);
+                    uvSubFrames[i] = glm::vec4(colA * scaleU, rowA * scaleV, 0.0f, lightingFlag);
                 }
             } else {
                 uvOffsets[i] = glm::vec4(0, 0, 1, 1);

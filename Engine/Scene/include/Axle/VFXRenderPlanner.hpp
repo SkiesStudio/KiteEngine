@@ -5,6 +5,7 @@
 #include <Axle/ParticlePool.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/VFXRenderTypes.hpp>
+#include <Axle/VFXRibbonBuilder.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <cstdint>
@@ -34,6 +35,16 @@ namespace Axle {
             const ParticleEmitterConfig& config,
             std::vector<VFXRenderParticle>& outParticles,
             std::vector<glm::vec4>* outCustomData = nullptr);
+
+        // Converts pure-CPU VFXRibbonBuildOutput into 48B VFXRibbonNodes + index spans.
+        static void PackRibbonOutput(
+            const VFXRibbonBuildOutput& ribbonOut,
+            std::vector<VFXRibbonNode>& outNodes,
+            std::vector<uint32_t>& outIndices,
+            uint32_t& outNodeOffset,
+            uint32_t& outNodeCount,
+            uint32_t& outIndexOffset,
+            uint32_t& outIndexCount);
 
         // Sorts visible particle indices [0..batch.ParticleCount) for one view
         // into outIndices without heap allocations when scratch is reused.

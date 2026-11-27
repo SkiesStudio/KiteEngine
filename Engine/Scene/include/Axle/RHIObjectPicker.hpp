@@ -129,6 +129,7 @@ namespace Axle {
         bool CompileShaders(RHI::RHIDevice& device);
         bool CreatePipelineLayout(RHI::RHIDevice& device);
         bool CreateGraphicsPipeline(RHI::RHIDevice& device);
+        bool EnsureVFXBuffers(uint32_t pCap, uint32_t iCap, uint32_t hCap, uint32_t dCap);
         bool ReadbackPickingSlot(uint32_t x, uint32_t y, uint32_t& outSlot) const;
 
     private:
@@ -143,16 +144,30 @@ namespace Axle {
         RHI::RHIPipelineLayout m_PipelineLayout;
         std::array<RHI::RHIResourceRef<nri::Pipeline>, 3> m_Pipelines;
         std::array<RHI::RHIResourceRef<nri::Pipeline>, 3> m_SkinnedPipelines;
+        std::array<RHI::RHIResourceRef<nri::Pipeline>, 3> m_ParticleMeshPipelines;
 
         RHI::RHIShaderBytecode m_VertexShader;
         RHI::RHIShaderBytecode m_SkinnedVertexShader;
+        RHI::RHIShaderBytecode m_ParticleMeshVertexShader;
         RHI::RHIShaderBytecode m_PixelShader;
 
         RHI::RHIDescriptorPool m_DescriptorPool;
         nri::DescriptorSet* m_DefaultAlbedoSet = nullptr;
         nri::DescriptorSet* m_SkinningPaletteSet = nullptr;
+        nri::DescriptorSet* m_VFXSpace7Set = nullptr;
         RHI::RHIResourceHandle m_BoundSkinningPaletteSRV;
         std::vector<AlbedoSetSlot> m_AlbedoSlots;
+
+        RHI::RHIBuffer m_VFXParticlesBuffer;
+        RHI::RHIBuffer m_VFXIndicesBuffer;
+        RHI::RHIBuffer m_VFXHeadersBuffer;
+        RHI::RHIBuffer m_VFXDrawCBVBuffer;
+        RHI::RHIBuffer m_VFXDummyRibbonBuffer;
+        RHI::RHIBuffer m_VFXDummyCustomDataBuffer;
+        uint32_t m_VFXParticleCapacity = 0;
+        uint32_t m_VFXIndexCapacity = 0;
+        uint32_t m_VFXHeaderCapacity = 0;
+        uint32_t m_VFXDrawSliceCapacity = 0;
 
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
         RHI::RHICommandBuffer m_CommandBuffer;

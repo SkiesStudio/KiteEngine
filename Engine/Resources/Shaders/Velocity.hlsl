@@ -165,6 +165,40 @@ MeshVSOutput VSMeshSkinned(SkinnedMeshVSInput input) {
 }
 #endif
 
+#ifdef AXLE_PARTICLE_MESH_VERTEX
+#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b11
+#include "VFXVertexPullCommon.hlsli"
+
+MeshVSOutput VSMeshParticle(MeshVSInput input, uint instanceID : SV_InstanceID) {
+    MeshVSOutput output;
+    uint pIdx = g_VFXDrawIndices[u_VFXBaseIndexOffset + instanceID];
+    VFXRenderParticle p = g_VFXParticles[u_VFXBaseParticleOffset + pIdx];
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+
+    float3 currWorld;
+    float3 worldNormal;
+    float4 worldTangent;
+    float3 velWS;
+    VFXTransformMeshParticle(p, hdr, input.Position, input.Normal, input.Tangent,
+                             currWorld, worldNormal, worldTangent, velWS);
+
+    float2 ageBlend = VFXUnpackHalf2(p.AgeAndSubBlend_Half2);
+    float nominalLife = f16tof32((hdr.ModeFlags.w >> 16u) & 0xFFFFu);
+    if (nominalLife <= 0.0001) nominalLife = 1.0;
+    float ageSeconds = ageBlend.x * nominalLife;
+
+    // Newly birthed particles clamp previous position to current to avoid 1-frame velocity spikes
+    float dt = max(0.0, u_VFXFrameDeltaSeconds);
+    float3 prevWorld = (ageSeconds <= dt + 1e-6) ? currWorld : (currWorld - velWS * dt);
+
+    output.PositionCS  = mul(u_CurrJitteredVP, float4(currWorld, 1.0));
+    output.CurrClipPos = mul(u_CurrUnjitteredVP, float4(currWorld, 1.0));
+    output.PrevClipPos = mul(u_PrevUnjitteredVP, float4(prevWorld, 1.0));
+    output.TexCoord    = input.TexCoord;
+    return output;
+}
+#endif
+
 float SampleSurfaceAlpha(float2 texCoord) {
     float tileScale = max(0.01, u_MaterialReserved[3].w);
     float2 uv = (u_MaterialFlags.y != 0)

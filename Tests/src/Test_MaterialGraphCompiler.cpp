@@ -758,19 +758,33 @@ float4 PSMain(Pixel p):SV_Target0 {return float4(u_BaseColor.r,u_Params.x,u_Para
             CompiledMaterialGraphProgram compiled;
             CHECK(Compile(doc, format, compiled));
             CHECK(compiled.ParticleBillboardVertex.IsValid() &&
+                  compiled.ParticleRibbonVertex.IsValid() &&
+                  compiled.ParticleMeshVertex.IsValid() &&
                   compiled.ParticleFragment.IsValid() &&
-                  compiled.ParticleReactiveFragment.IsValid());
+                  compiled.ParticleReactiveFragment.IsValid() &&
+                  compiled.ParticleNormalFragment.IsValid());
             CHECK(compiled.ParticleBillboardReflection.VertexInputs.empty());
-            const auto* drawCB = compiled.ParticleBillboardReflection.FindConstantBuffer("VFXDrawConstantsBuffer");
-            CHECK(drawCB && drawCB->Space == 0 && drawCB->BindPoint == 11 && drawCB->Size == 256u);
+            CHECK(compiled.ParticleRibbonReflection.VertexInputs.empty());
+            CHECK(compiled.ParticleMeshReflection.VertexInputs.size() == 5u);
             CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXParticles") != nullptr);
             CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXDrawIndices") != nullptr);
-            CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXEmitterHeaders") != nullptr);
             CHECK(compiled.ParticleBillboardReflection.FindResource("g_VFXCustomData") != nullptr);
-            const auto autoLayout = compiled.ParticleBillboardReflection.BuildPipelineLayoutDesc(8);
-            CHECK(autoLayout.RootConstants.empty());
-            CHECK(autoLayout.DescriptorSets.size() <= 7u);
-            CHECK(ComputeAutoPipelineLayoutRootDwords(autoLayout) <= 64u);
+            CHECK(compiled.ParticleMeshReflection.FindResource("g_VFXParticles") != nullptr);
+            CHECK(compiled.ParticleMeshReflection.FindResource("g_VFXDrawIndices") != nullptr);
+            CHECK(compiled.ParticleMeshReflection.FindResource("g_VFXCustomData") != nullptr);
+            CHECK(compiled.ParticleRibbonReflection.FindResource("g_VFXRibbonNodes") != nullptr);
+            for (const auto* refl : {
+                    &compiled.ParticleBillboardReflection,
+                    &compiled.ParticleRibbonReflection,
+                    &compiled.ParticleMeshReflection}) {
+                const auto* drawCB = refl->FindConstantBuffer("VFXDrawConstantsBuffer");
+                CHECK(drawCB && drawCB->Space == 0 && drawCB->BindPoint == 11 && drawCB->Size == 256u);
+                CHECK(refl->FindResource("g_VFXEmitterHeaders") != nullptr);
+                const auto autoLayout = refl->BuildPipelineLayoutDesc(8);
+                CHECK(autoLayout.RootConstants.empty());
+                CHECK(autoLayout.DescriptorSets.size() <= 7u);
+                CHECK(ComputeAutoPipelineLayoutRootDwords(autoLayout) <= 64u);
+            }
             // Non-particle reflections must never leak VFX space7/b11 bindings.
             CHECK(!compiled.Reflection.FindConstantBuffer("VFXDrawConstantsBuffer"));
             CHECK(!compiled.Reflection.FindResource("g_VFXParticles"));
