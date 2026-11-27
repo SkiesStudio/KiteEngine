@@ -14,9 +14,12 @@
 #include <Axle/VFXAssetCodec.hpp>
 #include <Axle/VFXBlackboard.hpp>
 #include <Axle/VFXEditorDocument.hpp>
+#include <Axle/VFXGraph.hpp>
 #include <Axle/VFXHashPRNG.hpp>
+#include <Axle/VFXHlslGenerator.hpp>
 #include <Axle/VFXInstancePool.hpp>
 #include <Axle/VFXParameterDistribution.hpp>
+#include <Axle/VFXProgramIR.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXRibbonBuilder.hpp>
 #include <Axle/VFXRoutePolicy.hpp>
@@ -1551,6 +1554,186 @@ namespace {
         return true;
     }
 
+    bool TestVFXProgramIRAndHlslGenerator() {
+        using namespace Axle;
+
+        // 1. Default Stack-equivalent graph lowers cleanly with zero custom shader ops
+        ParticleEffectDefinition fx = CreateDefaultParticleEffect("M20C31_ProgramIR");
+        fx.Emitters[0].RequestedRoute = VFXExecutionRoute::GPU;
+        fx.Emitters[0].VisualGraph = VFXEmitterGraph::CreateDefaultStackEquivalent();
+
+        VFXCompiledEmitterIR defaultIR;
+        std::vector<VFXGraphDiagnostic> diags;
+        VFX_CORE_CHECK(VFXEffectCompiler::CompileEmitter(fx, fx.Emitters[0], 1u, defaultIR, diags),
+                       "Default stack-equivalent VisualGraph compiles cleanly");
+        VFX_CORE_CHECK(!defaultIR.UsesCustomShader && defaultIR.PrewarmKey == "vfx_uber_cs_v1" && diags.empty(),
+                       "Default stack-equivalent VisualGraph routes to zero-compile uber shader fast path");
+
+        // 2. Wire math DAG + ExposedParam -> Initialize & Update sinks, test round-trip & layout invariance
+        VFXExposedParameter speedParam;
+        speedParam.ParamId = "BoostX";
+        speedParam.DisplayName = "Boost X";
+        speedParam.Type = VFXValueType::Float;
+        speedParam.DefaultValue = VFXTypedValue::FromFloat(2.5f);
+        fx.ExposedParameters.push_back(speedParam);
+
+        auto& vg = fx.Emitters[0].VisualGraph;
+        auto makeNode = [](std::string id, VFXGraphNodeKind kind, VFXGraphStage stage, glm::vec2 pos) {
+            VFXGraphNode n;
+            n.NodeId = std::move(id);
+            n.Kind = kind;
+            n.Stage = stage;
+            n.Label = n.NodeId;
+            n.EditorPosition = pos;
+            return n;
+        };
+
+        VFXGraphNode nParam = makeNode("p_boost", VFXGraphNodeKind::ExposedParam, VFXGraphStage::Update, {10.0f, 20.0f});
+        nParam.ParamId = "BoostX";
+        VFXGraphNode nConstScale = makeNode("c_two", VFXGraphNodeKind::Constant, VFXGraphStage::Update, {10.0f, 90.0f});
+        nConstScale.ConstantValue = VFXTypedValue::FromFloat(2.0f);
+        VFXGraphNode nMul = makeNode("op_mul", VFXGraphNodeKind::Mul, VFXGraphStage::Update, {180.0f, 50.0f});
+        VFXGraphNode nZero = makeNode("c_zero", VFXGraphNodeKind::Constant, VFXGraphStage::Update, {180.0f, 120.0f});
+        nZero.ConstantValue = VFXTypedValue::FromFloat(0.0f);
+        VFXGraphNode nCombine = makeNode("op_vec3", VFXGraphNodeKind::VectorCombine, VFXGraphStage::Update, {350.0f, 70.0f});
+        VFXGraphNode nAge = makeNode("in_age", VFXGraphNodeKind::ParticleAge, VFXGraphStage::Update, {180.0f, 200.0f});
+        VFXGraphNode nOne = makeNode("c_one", VFXGraphNodeKind::Constant, VFXGraphStage::Update, {180.0f, 260.0f});
+        nOne.ConstantValue = VFXTypedValue::FromFloat(1.0f);
+        VFXGraphNode nSub = makeNode("op_sub", VFXGraphNodeKind::Sub, VFXGraphStage::Update, {350.0f, 220.0f});
+        VFXGraphNode nInitColor = makeNode("c_col", VFXGraphNodeKind::Constant, VFXGraphStage::Initialize, {120.0f, 320.0f});
+        nInitColor.ConstantValue = VFXTypedValue::FromColor({0.25f, 0.75f, 0.5f, 1.0f});
+
+        vg.Nodes.push_back(nParam);
+        vg.Nodes.push_back(nConstScale);
+        vg.Nodes.push_back(nMul);
+        vg.Nodes.push_back(nZero);
+        vg.Nodes.push_back(nCombine);
+        vg.Nodes.push_back(nAge);
+        vg.Nodes.push_back(nOne);
+        vg.Nodes.push_back(nSub);
+        vg.Nodes.push_back(nInitColor);
+
+        vg.Links.push_back({"l1", "p_boost", "value", "op_mul", "a"});
+        vg.Links.push_back({"l2", "c_two", "value", "op_mul", "b"});
+        vg.Links.push_back({"l3", "op_mul", "out", "op_vec3", "x"});
+        vg.Links.push_back({"l4", "c_zero", "value", "op_vec3", "y"});
+        vg.Links.push_back({"l5", "c_zero", "value", "op_vec3", "z"});
+        vg.Links.push_back({"l6", "op_vec3", "vec3", "ctx_update", "accelOffset"});
+        vg.Links.push_back({"l7", "c_one", "value", "op_sub", "a"});
+        vg.Links.push_back({"l8", "in_age", "normalized", "op_sub", "b"});
+        vg.Links.push_back({"l9", "op_sub", "out", "ctx_update", "sizeScale"});
+        vg.Links.push_back({"l10", "c_col", "value", "ctx_init", "colorOverride"});
+
+        // Serializer round-trip of VisualGraph
+        const std::string dsl = VFXAssetCodec::Serialize(fx);
+        ParticleEffectDefinition fxRt;
+        std::vector<VFXDiagnostic> codecDiags;
+        VFX_CORE_CHECK(VFXAssetCodec::Deserialize(dsl, fxRt, &codecDiags) && fxRt == fx,
+                       "VisualGraph nodes and links round-trip losslessly through VFXAssetCodec");
+
+        // Compile before and after layout-only move/label change
+        VFXCompiledEmitterIR irBefore, irAfterLayout;
+        VFX_CORE_CHECK(VFXEffectCompiler::CompileEmitter(fx, fx.Emitters[0], 10u, irBefore, diags) &&
+                           irBefore.Valid && irBefore.UsesCustomShader,
+                       "Custom expression VisualGraph compiles to valid VFXCompiledEmitterIR");
+
+        const uint64_t semBefore = fx.ComputeSemanticHash();
+        for (auto& n : fx.Emitters[0].VisualGraph.Nodes) {
+            n.EditorPosition += glm::vec2(250.0f, -120.0f);
+            n.Label = "Moved_" + n.NodeId;
+        }
+        const uint64_t semAfter = fx.ComputeSemanticHash();
+        VFX_CORE_CHECK(VFXEffectCompiler::CompileEmitter(fx, fx.Emitters[0], 11u, irAfterLayout, diags),
+                       "Moved VisualGraph compiles cleanly");
+        VFX_CORE_CHECK(semBefore == semAfter &&
+                           irBefore.StructuralHash == irAfterLayout.StructuralHash &&
+                           irBefore.PrewarmKey == irAfterLayout.PrewarmKey,
+                       "EditorPosition and Label edits leave SemanticHash, StructuralHash and PrewarmKey bit-identical");
+
+        // Evaluate CPU IR deterministically
+        VFXIrEvalContext evalCtx{};
+        evalCtx.Age = 0.25f;
+        evalCtx.Lifetime = 1.0f;
+        const auto initOut = VFXEffectCompiler::EvaluateInitializeCpu(irBefore, evalCtx);
+        const auto updOut = VFXEffectCompiler::EvaluateUpdateCpu(irBefore, evalCtx);
+        VFX_CORE_CHECK(initOut.HasColorOverride && std::abs(initOut.ColorOverride.g - 0.75f) < 1e-5f &&
+                           updOut.HasAccelOffset && std::abs(updOut.AccelOffset.x - 5.0f) < 1e-5f &&
+                           updOut.HasSizeScale && std::abs(updOut.SizeScale - 0.75f) < 1e-5f,
+                       "CPU IR evaluation matches exact math DAG outputs");
+
+        // Generate HLSL + Prewarm descriptors
+        const auto gen = VFXHlslGenerator::GenerateComputeShader(irBefore);
+        VFX_CORE_CHECK(gen.Success &&
+                           gen.HlslSource.find("SpawnCS") != std::string::npos &&
+                           gen.HlslSource.find("UpdateAndCompactCS") != std::string::npos &&
+                           gen.HlslSource.find("#include") == std::string::npos,
+                       "VFXHlslGenerator emits self-contained SM 6.0 HLSL with SpawnCS & UpdateAndCompactCS");
+        const auto prewarmA = VFXHlslGenerator::ExportPrewarmDescriptors(fxRt);
+        const auto prewarmB = VFXHlslGenerator::ExportPrewarmDescriptors(fx);
+        VFX_CORE_CHECK(prewarmA.size() == 1u && prewarmB.size() == 1u &&
+                           prewarmA[0].PrewarmKey == prewarmB[0].PrewarmKey &&
+                           prewarmA[0].StructuralHash == prewarmB[0].StructuralHash &&
+                           prewarmA[0].RequiresCustomShader,
+                       "ExportPrewarmDescriptors exports deterministic M21-B3 prewarm keys");
+
+        // 3. Static diagnostics: type mismatch, cycle, stage violation, route violation, unknown param
+        {
+            ParticleEffectDefinition badType = fxRt;
+            auto& links = badType.Emitters[0].VisualGraph.Links;
+            links.erase(std::remove_if(links.begin(), links.end(), [](const VFXGraphLink& l) {
+                return l.ToNodeId == "ctx_update" && l.ToPinId == "sizeScale";
+            }), links.end());
+            links.push_back({"l_bad_type", "op_vec3", "vec3", "ctx_update", "sizeScale"});
+            VFXCompiledEmitterIR badIR;
+            VFX_CORE_CHECK(!VFXEffectCompiler::CompileEmitter(badType, badType.Emitters[0], 1u, badIR, diags) &&
+                               !diags.empty() && diags[0].Code == "VFX_GRAPH_TYPE_MISMATCH" &&
+                               diags[0].NodeId == "ctx_update" && diags[0].PinId == "sizeScale",
+                           "Type mismatch reports exact (NodeId, PinId, VFX_GRAPH_TYPE_MISMATCH)");
+        }
+        {
+            ParticleEffectDefinition badCycle = fxRt;
+            badCycle.Emitters[0].VisualGraph.Links[1] = {"l2", "op_mul", "out", "op_mul", "b"};
+            VFXCompiledEmitterIR badIR;
+            VFX_CORE_CHECK(!VFXEffectCompiler::CompileEmitter(badCycle, badCycle.Emitters[0], 1u, badIR, diags) &&
+                               !diags.empty() && diags[0].Code == "VFX_GRAPH_CYCLE" &&
+                               diags[0].NodeId == "op_mul" && diags[0].PinId == "b",
+                           "Cycle detection reports exact (NodeId, PinId, VFX_GRAPH_CYCLE)");
+        }
+        {
+            ParticleEffectDefinition badStage = fxRt;
+            badStage.Emitters[0].VisualGraph.Links.push_back({"bad_st", "in_age", "normalized", "ctx_init", "sizeOverride"});
+            VFXCompiledEmitterIR badIR;
+            VFX_CORE_CHECK(!VFXEffectCompiler::CompileEmitter(badStage, badStage.Emitters[0], 1u, badIR, diags) &&
+                               !diags.empty() && diags[0].Code == "VFX_GRAPH_STAGE_VIOLATION" &&
+                               diags[0].NodeId == "in_age",
+                           "Cross-stage ParticleAge -> Initialize reports VFX_GRAPH_STAGE_VIOLATION");
+        }
+        {
+            ParticleEffectDefinition badRoute = fxRt;
+            VFXGraphNode jolt;
+            jolt.NodeId = "n_jolt";
+            jolt.Kind = VFXGraphNodeKind::JoltRaycast;
+            jolt.Stage = VFXGraphStage::Update;
+            badRoute.Emitters[0].VisualGraph.Nodes.push_back(jolt);
+            VFXCompiledEmitterIR badIR;
+            VFX_CORE_CHECK(!VFXEffectCompiler::CompileEmitter(badRoute, badRoute.Emitters[0], 1u, badIR, diags) &&
+                               !diags.empty() && diags[0].Code == "VFX_GRAPH_ROUTE_VIOLATION" &&
+                               diags[0].NodeId == "n_jolt",
+                           "JoltRaycast on GPU-pinned emitter reports VFX_GRAPH_ROUTE_VIOLATION");
+        }
+        {
+            ParticleEffectDefinition badParam = fxRt;
+            badParam.ExposedParameters.clear();
+            VFXCompiledEmitterIR badIR;
+            VFX_CORE_CHECK(!VFXEffectCompiler::CompileEmitter(badParam, badParam.Emitters[0], 1u, badIR, diags) &&
+                               !diags.empty() && diags[0].Code == "VFX_GRAPH_UNKNOWN_PARAM" &&
+                               diags[0].NodeId == "p_boost",
+                           "Missing Blackboard param reports VFX_GRAPH_UNKNOWN_PARAM");
+        }
+
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -1572,6 +1755,7 @@ int main() {
     if (!TestRibbonsFlipbookClampAnd3DTransforms()) return 1;
     if (!TestScalabilityBoundsSignificanceAndPool()) return 1;
     if (!TestVFXRoutePolicyAndCapacity()) return 1;
+    if (!TestVFXProgramIRAndHlslGenerator()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

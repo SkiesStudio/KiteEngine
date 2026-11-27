@@ -84,6 +84,7 @@ namespace Axle {
     class PhysicsScene;
     class RHIPhysicsDebugRenderer;
     class RHIObjectPicker;
+    struct VFXReadyGeneration;
 
     struct DynamicReflectionProbeGeneration {
         std::string ProbeKey;
@@ -454,6 +455,9 @@ namespace Axle {
         bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
         bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
         uint64_t GetLastProductVFXViewKey() const { return m_LastVFXViewKey; }
+        const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
+        void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
+        void UnregisterVFXCustomGeneration(uint64_t customKey);
 
         // RHI Physics Debug Wireframe Renderer
         RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }

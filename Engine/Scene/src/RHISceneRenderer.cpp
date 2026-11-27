@@ -1733,4 +1733,23 @@ namespace Axle {
         }
         return pick.EntityID;
     }
+
+    const RHI::RHIPipelineLayout* RHISceneRenderer::GetVFXSimulationPipelineLayout() const {
+        return (m_VFXSimulationPass && m_VFXSimulationPass->IsInitialized())
+            ? &m_VFXSimulationPass->GetPipelineLayout()
+            : nullptr;
+    }
+
+    void RHISceneRenderer::RegisterVFXCustomGeneration(uint64_t customKey,
+                                                       std::shared_ptr<const VFXReadyGeneration> generation) {
+        if (m_VFXSimulationPass) {
+            m_VFXSimulationPass->RegisterCustomGeneration(customKey, std::move(generation));
+        }
+    }
+
+    void RHISceneRenderer::UnregisterVFXCustomGeneration(uint64_t customKey) {
+        if (m_VFXSimulationPass) {
+            m_VFXSimulationPass->UnregisterCustomGeneration(customKey);
+        }
+    }
 }

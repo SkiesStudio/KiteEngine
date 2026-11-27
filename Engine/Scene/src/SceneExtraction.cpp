@@ -1591,6 +1591,7 @@ namespace Axle {
                 RenderVFXGpuEmitterStep step{};
                 step.RequiresViewSort = batchRequiresSort;
                 step.PersistentPoolKey = stack.GpuPoolKey;
+                step.CustomShaderKey = stack.GpuCustomShaderKey;
                 step.LogicalTickID = stack.GpuLogicalTickID;
                 step.PoolCapacity = stack.GpuPoolCapacity;
                 step.BatchIndex = batchIndex;

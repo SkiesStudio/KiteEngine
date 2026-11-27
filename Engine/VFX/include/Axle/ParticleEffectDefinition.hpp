@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/ParticleEmitter.hpp>
+#include <Axle/VFXGraph.hpp>
 #include <Axle/VFXSchemaTypes.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -64,6 +65,7 @@ namespace Axle {
         std::string ShapeMeshRef;
         std::string ChildEffectRef;
         uint64_t MaterialAssetUUID = 0;
+        VFXEmitterGraph VisualGraph;
 
         bool operator==(const EmitterDefinition& other) const;
         bool operator!=(const EmitterDefinition& other) const {

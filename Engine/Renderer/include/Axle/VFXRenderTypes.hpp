@@ -399,6 +399,7 @@ namespace Axle {
     struct RenderVFXGpuEmitterStep {
         uint64_t PersistentPoolKey = 0ull;
         uint64_t LogicalTickID = 0ull;
+        uint64_t CustomShaderKey = 0ull;
         uint32_t PoolCapacity = 0u;
         uint32_t BatchIndex = 0u;
         uint32_t BridgeSpawnOffset = 0u;

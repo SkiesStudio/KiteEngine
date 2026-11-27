@@ -7,6 +7,7 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/VFXHashPRNG.hpp>
+#include <Axle/VFXProgramIR.hpp>
 #include <Axle/VFXRoutePolicy.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -67,11 +68,25 @@ namespace Axle {
                 if (stack.ResolvedRoute == VFXExecutionRoute::GPU) {
                     stack.GpuPoolKey = MakeGpuPoolKey(inst.Handle, static_cast<uint32_t>(idx));
                     stack.GpuPoolCapacity = VFXRoutePolicy::ComputeGpuPoolCapacity(stack.Config.MaxParticles);
+                    if (stack.VisualGraph.HasCustomExpressions()) {
+                        VFXCompiledEmitterIR ir;
+                        std::vector<VFXGraphDiagnostic> irDiags;
+                        if (VFXEffectCompiler::CompileEmitter(
+                                inst.EffectiveDefinition, ed, inst.EffectiveDefinition.ComputeSemanticHash(), ir, irDiags) &&
+                            ir.Valid && ir.UsesCustomShader) {
+                            stack.GpuCustomShaderKey = ir.StructuralHash;
+                        } else {
+                            stack.GpuCustomShaderKey = 0ull;
+                        }
+                    } else {
+                        stack.GpuCustomShaderKey = 0ull;
+                    }
                     if (stack.Enabled) {
                         anyGpu = true;
                     }
                 } else {
                     stack.GpuPoolKey = 0ull;
+                    stack.GpuCustomShaderKey = 0ull;
                     stack.GpuPoolCapacity = 0u;
                 }
 
@@ -146,6 +161,7 @@ namespace Axle {
             Config.MaterialAsset = def.MaterialAssetUUID;
         }
         Resources = def.Resources;
+        VisualGraph = def.VisualGraph;
     }
 
     EmitterDefinition VFXRuntimeEmitterStack::GetDefinition() const {
@@ -165,6 +181,7 @@ namespace Axle {
         def.Resources = Resources;
         def.ShapeMeshRef = Config.Shape.MeshPath;
         def.MaterialAssetUUID = Config.MaterialAsset;
+        def.VisualGraph = VisualGraph;
         return def;
     }
 
@@ -347,6 +364,7 @@ namespace Axle {
                 stack.Config.MaterialAsset = ed.MaterialAssetUUID;
             }
             stack.Resources = ed.Resources;
+            stack.VisualGraph = ed.VisualGraph;
             inst.Emitters.push_back(std::move(stack));
         }
 
@@ -398,6 +416,7 @@ namespace Axle {
             stack.Config = ed.Config;
             stack.Config.Collision.WorldRaycast = prevRaycast;
             stack.Resources = ed.Resources;
+            stack.VisualGraph = ed.VisualGraph;
             if (!ed.ShapeMeshRef.empty() && stack.Config.Shape.MeshPath.empty()) {
                 stack.Config.Shape.MeshPath = ed.ShapeMeshRef;
             }
@@ -1268,6 +1287,7 @@ namespace Axle {
                 const auto& ed = inst.EffectiveDefinition.Emitters[idx];
                 stack.Config = ed.Config;
                 stack.Resources = ed.Resources;
+                stack.VisualGraph = ed.VisualGraph;
                 stack.Enabled = ed.Enabled;
                 stack.Visible = true;
                 stack.TriggerOnly = ed.TriggerOnly;

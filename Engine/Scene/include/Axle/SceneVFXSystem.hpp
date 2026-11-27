@@ -63,6 +63,7 @@ namespace Axle {
         std::string RouteDiagnosticCode;
         std::string RouteDiagnosticReason;
         uint64_t GpuPoolKey = 0ull;
+        uint64_t GpuCustomShaderKey = 0ull;
         uint32_t GpuPoolCapacity = 0u;
         uint64_t GpuLogicalTickID = 0ull;
         uint64_t GpuConsumedTickID = 0ull;
@@ -72,6 +73,7 @@ namespace Axle {
         float GpuEmissionAccumulator = 0.0f;
         uint32_t GpuPendingSpawns = 0u;
         bool GpuResetPending = true;
+        VFXEmitterGraph VisualGraph;
         std::vector<glm::vec4> GpuBridgePositionsAndScales;
         std::vector<glm::vec4> GpuBridgeVelocitiesAndSalts;
         std::vector<glm::vec4> GpuBridgeColors;

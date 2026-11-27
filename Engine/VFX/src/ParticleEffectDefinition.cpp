@@ -60,7 +60,8 @@ namespace Axle {
         if (RequestedRoute != other.RequestedRoute || OutputKind != other.OutputKind ||
             SortLayer != other.SortLayer || SortOrder != other.SortOrder ||
             MeshRef != other.MeshRef || ShapeMeshRef != other.ShapeMeshRef ||
-            ChildEffectRef != other.ChildEffectRef || MaterialAssetUUID != other.MaterialAssetUUID)
+            ChildEffectRef != other.ChildEffectRef || MaterialAssetUUID != other.MaterialAssetUUID ||
+            VisualGraph != other.VisualGraph)
             return false;
         return ParticleEmitterConfigsEqual(Config, other.Config);
     }
@@ -117,9 +118,16 @@ namespace Axle {
     }
 
     uint64_t ParticleEffectDefinition::ComputeSemanticHash() const {
-        // Serialize semantic-only copy (with EditorLayout cleared) so every authored semantic field participates deterministically.
+        // Serialize semantic-only copy (with EditorLayout & graph layout coordinates cleared)
+        // so every authored semantic field participates deterministically without layout noise.
         ParticleEffectDefinition semanticCopy = *this;
         semanticCopy.EditorLayout = VFXEditorLayout{};
+        for (auto& emitter : semanticCopy.Emitters) {
+            for (auto& node : emitter.VisualGraph.Nodes) {
+                node.EditorPosition = glm::vec2(0.0f);
+                node.Label.clear();
+            }
+        }
         const std::string canonicalText = ParticleEffectSerializer::Serialize(semanticCopy);
         uint64_t h = 14695981039346656037ULL;
         HashString(h, canonicalText);

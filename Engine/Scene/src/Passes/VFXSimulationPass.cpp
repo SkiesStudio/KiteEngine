@@ -1,6 +1,7 @@
 #include "VFXSimulationPass.hpp"
 #include <Axle/Log.hpp>
 #include <Axle/RenderWorld.hpp>
+#include <Axle/VFXCompileQueue.hpp>
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
 #include <algorithm>
@@ -44,6 +45,7 @@ namespace Axle::Passes {
         m_Pools.clear();
         m_PreparedSteps.clear();
         m_LatestAsyncTelemetry.clear();
+        m_CustomGenerations.clear();
 
         for (auto& slot : m_Slots) {
             slot.DescriptorPool.Shutdown();
@@ -464,6 +466,7 @@ namespace Axle::Passes {
             PreparedStep step{};
             step.PoolKey = src.PersistentPoolKey;
             step.LogicalTickID = src.LogicalTickID;
+            step.CustomShaderKey = src.CustomShaderKey;
             step.PoolCapacity = pool->Capacity;
             step.ParamsCBOffsetBytes = idx * paramsStride;
             step.PendingRateSpawns = src.Params.CountsAndSeed.y;
@@ -503,6 +506,20 @@ namespace Axle::Passes {
         }
 
         return true;
+    }
+
+    void VFXSimulationPass::RegisterCustomGeneration(uint64_t customKey,
+                                                     std::shared_ptr<const VFXReadyGeneration> generation) {
+        if (customKey == 0ull || !generation) return;
+        m_CustomGenerations[customKey] = std::move(generation);
+    }
+
+    void VFXSimulationPass::UnregisterCustomGeneration(uint64_t customKey) {
+        m_CustomGenerations.erase(customKey);
+    }
+
+    void VFXSimulationPass::ClearCustomGenerations() {
+        m_CustomGenerations.clear();
     }
 
     void VFXSimulationPass::StampCompletion(const RHICompletionToken& token) {
@@ -662,12 +679,26 @@ namespace Axle::Passes {
             }
 
             if (step.NeedsSimulate) {
+                nri::Pipeline* updatePipe = m_UpdateAndCompactPipeline;
+                nri::Pipeline* spawnPipe = m_SpawnPipeline;
+                if (step.CustomShaderKey != 0ull) {
+                    const auto cIt = m_CustomGenerations.find(step.CustomShaderKey);
+                    if (cIt != m_CustomGenerations.end() && cIt->second &&
+                        cIt->second->DeviceEpoch == m_DeviceEpoch &&
+                        cIt->second->UsesCustomShader &&
+                        cIt->second->UpdateAndCompactPipeline &&
+                        cIt->second->SpawnPipeline) {
+                        updatePipe = cIt->second->UpdateAndCompactPipeline;
+                        spawnPipe = cIt->second->SpawnPipeline;
+                    }
+                }
+
                 cmd.SetPipeline(m_PrepareTickPipeline);
                 cmd.Dispatch(1u, 1u, 1u);
                 if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
                 DispatchGlobalComputeBarrier(cmd);
 
-                cmd.SetPipeline(m_UpdateAndCompactPipeline);
+                cmd.SetPipeline(updatePipe);
                 cmd.Dispatch(poolGroups, 1u, 1u);
                 if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
                 DispatchGlobalComputeBarrier(cmd);
@@ -679,7 +710,7 @@ namespace Axle::Passes {
                     if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
                     DispatchGlobalComputeBarrier(cmd);
 
-                    cmd.SetPipeline(m_SpawnPipeline);
+                    cmd.SetPipeline(spawnPipe);
                     cmd.Dispatch((desiredSpawns + kThreadGroupSize - 1u) / kThreadGroupSize, 1u, 1u);
                     if (m_PendingInputs.DispatchCount) *m_PendingInputs.DispatchCount += 1u;
                     DispatchGlobalComputeBarrier(cmd);

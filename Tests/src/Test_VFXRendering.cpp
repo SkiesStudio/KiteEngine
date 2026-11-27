@@ -22,6 +22,7 @@
 #include <Axle/Entity.hpp>
 #include <glm/gtc/packing.hpp>
 #include <Axle/AssetManager.hpp>
+#include <Axle/VFXCompileQueue.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/ImGuiLayer.hpp>
@@ -2146,9 +2147,359 @@ namespace Axle {
                 telScene->OnRuntimeStop(nullptr);
             }
 
+            // 5. M20-C3.1 Hybrid Async DXC Compiler: Stack vs Custom Graph GPU Parity, Out-of-Order/Epoch Discard,
+            //    Valid->Invalid->Valid Zero-Blanking Retention, Cancel-on-Close & Prewarm Keys
+            {
+                const RHIShaderFormat shaderFmt = (device.GetBackend() == RHIType::Vulkan)
+                    ? RHIShaderFormat::SPIRV
+                    : RHIShaderFormat::DXIL;
+                const RHI::RHIPipelineLayout* simLayout = renderer.GetVFXSimulationPipelineLayout();
+                const uint64_t activeEpoch = device.GetEpoch();
+                if (!check(simLayout != nullptr, "M20-C3.1 RHISceneRenderer exposes VFXSimulation pipeline layout")) {
+                    return false;
+                }
+
+                VFXCompileQueue compileQueue;
+                VFXGenerationStore genStore;
+                const uint64_t customAssetUUID = 0xC31000001234ull;
+                const uint64_t studioSessionId = 4242ull;
+
+                auto makeCustomBaseEffect = [](const std::string& name, glm::vec4 overrideColor) {
+                    ParticleEffectDefinition def = CreateDefaultParticleEffect(name);
+                    def.ExposedParameters.push_back({
+                        "GraphTint",
+                        "Graph Tint",
+                        VFXValueType::Color,
+                        VFXTypedValue::FromColor(overrideColor),
+                        false, 0.0f, 1.0f, ""
+                    });
+                    auto& ed = def.Emitters[0];
+                    ed.RequestedRoute = VFXExecutionRoute::GPU;
+                    ed.OutputKind = VFXOutputKind::Billboard;
+                    ed.Config.MaxParticles = 128u;
+                    ed.Config.EmissionRate = 0.0f;
+                    ed.Config.Lifetime = {2.0f, 2.0f};
+                    ed.Config.StartSize = {0.8f, 0.8f};
+                    ed.Config.EndSize = {0.8f, 0.8f};
+                    ed.Config.InitialSpeed = {0.0f, 0.0f};
+                    ed.Config.GravityModifier = 0.0f;
+                    ed.Config.BlendMode = ParticleBlendMode::Additive;
+                    ed.Config.StartColor = {1.0f, 0.05f, 0.05f, 1.0f};
+                    ed.Config.ColorOverLifetime.SetSimple({1.0f, 0.05f, 0.05f, 1.0f}, {1.0f, 0.05f, 0.05f, 1.0f});
+                    ed.Config.Modules.Size = true;
+                    ed.Config.Modules.Color = true;
+                    ed.VisualGraph = VFXEmitterGraph::CreateDefaultStackEquivalent();
+                    return def;
+                };
+
+                // 5a. Stack vs Custom-Graph GPU Equivalence (zero extra accel offset vs Stack)
+                ParticleEffectDefinition stackDef = makeCustomBaseEffect("M20C31_StackEquiv", {1, 1, 1, 1});
+                stackDef.Emitters[0].VisualGraph.Enabled = false;
+
+                ParticleEffectDefinition graphEquivDef = makeCustomBaseEffect("M20C31_GraphEquiv", {1, 1, 1, 1});
+                {
+                    auto& vg = graphEquivDef.Emitters[0].VisualGraph;
+                    VFXGraphNode nZero;
+                    nZero.NodeId = "zero_acc";
+                    nZero.Kind = VFXGraphNodeKind::Constant;
+                    nZero.Stage = VFXGraphStage::Update;
+                    nZero.ConstantValue = VFXTypedValue::FromVec3({0.0f, 0.0f, 0.0f});
+                    nZero.EditorPosition = {100.0f, 100.0f};
+                    vg.Nodes.push_back(nZero);
+                    vg.Links.push_back({"l_equiv", "zero_acc", "value", "ctx_update", "accelOffset"});
+                }
+
+                VFXCompileRequest reqEquiv{};
+                reqEquiv.AssetUUID = customAssetUUID;
+                reqEquiv.SemanticRevision = 1u;
+                reqEquiv.DeviceEpoch = activeEpoch;
+                reqEquiv.SessionID = studioSessionId;
+                reqEquiv.EmitterId = graphEquivDef.Emitters[0].Id;
+                reqEquiv.Target = {shaderFmt, device.GetBackend(), true};
+                reqEquiv.EffectSnapshot = graphEquivDef;
+                compileQueue.Enqueue(reqEquiv);
+                compileQueue.WaitForIdle();
+
+                std::vector<VFXCompileResult> results;
+                if (!check(compileQueue.PollCompleted(results) && results.size() == 1u &&
+                               results[0].Success && results[0].UsesCustomShader &&
+                               genStore.AcceptResult(results[0], activeEpoch, simLayout, &compileQueue),
+                           "M20-C3.1 Async DXC compiles custom graph shader cleanly on background worker & finalizes PSO on RHI thread")) {
+                    return false;
+                }
+                auto equivGen = genStore.GetActiveGeneration(customAssetUUID, graphEquivDef.Emitters[0].Id);
+                renderer.RegisterVFXCustomGeneration(equivGen->StructuralHash, equivGen);
+
+                auto runSingleBurstCheck = [&](const ParticleEffectDefinition& def, uint32_t& outLitPixels, uint64_t& outPoolKey) {
+                    auto sc = std::make_shared<Scene>();
+                    auto e = sc->CreateEntity("EquivEnt");
+                    auto& c = e.AddComponent<VFXComponent>();
+                    c.InlineDefinition = def;
+                    sc->OnRuntimeStart(nullptr);
+                    sc->GetVFXSystem().EmitBurst(c.RuntimeHandle, 64u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                    sc->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                    renderer.RenderScene(sc, camera, renderTarget, renderDepth, gpuSettings);
+                    auto* ins = sc->GetVFXSystem().GetInstance(c.RuntimeHandle);
+                    outPoolKey = ins->Emitters[0].GpuPoolKey;
+                    VFXGpuPoolCountersReadback rb{};
+                    const bool ok = renderer.InspectVFXGpuPoolCountersForTest(outPoolKey, rb) &&
+                                    rb.Valid && rb.AliveCount == 64u && rb.IndirectInstanceNum == 64u;
+                    outLitPixels = countLitPixels(readbackColorTarget());
+                    sc->OnRuntimeStop(nullptr);
+                    return ok;
+                };
+                uint32_t litStack = 0u, litGraph = 0u;
+                uint64_t pkStack = 0ull, pkGraph = 0ull;
+                if (!check(runSingleBurstCheck(stackDef, litStack, pkStack) &&
+                               runSingleBurstCheck(graphEquivDef, litGraph, pkGraph) &&
+                               litStack > 20u &&
+                               std::abs(static_cast<int>(litStack) - static_cast<int>(litGraph)) <= 4,
+                           "M20-C3.1 Stack vs Custom-Graph GPU simulation & pixel output parity confirmed")) {
+                    return false;
+                }
+
+                // 5b. Live Custom Math Shader (Green color override + size scale) + Cache Hit on Layout-Only Move
+                ParticleEffectDefinition customGreenDef = makeCustomBaseEffect("M20C31_CustomGreen", {0.0f, 1.0f, 0.0f, 1.0f});
+                {
+                    auto& vg = customGreenDef.Emitters[0].VisualGraph;
+                    VFXGraphNode nParam;
+                    nParam.NodeId = "p_tint";
+                    nParam.Kind = VFXGraphNodeKind::ExposedParam;
+                    nParam.Stage = VFXGraphStage::Initialize;
+                    nParam.ParamId = "GraphTint";
+                    nParam.EditorPosition = {20.0f, 40.0f};
+                    VFXGraphNode nScale;
+                    nScale.NodeId = "c_scale";
+                    nScale.Kind = VFXGraphNodeKind::Constant;
+                    nScale.Stage = VFXGraphStage::Update;
+                    nScale.ConstantValue = VFXTypedValue::FromFloat(1.5f);
+                    nScale.EditorPosition = {20.0f, 140.0f};
+                    vg.Nodes.push_back(nParam);
+                    vg.Nodes.push_back(nScale);
+                    vg.Links.push_back({"l_col", "p_tint", "value", "ctx_init", "colorOverride"});
+                    vg.Links.push_back({"l_sz", "c_scale", "value", "ctx_update", "sizeScale"});
+                }
+
+                VFXCompileRequest reqGreen{};
+                reqGreen.AssetUUID = customAssetUUID;
+                reqGreen.SemanticRevision = 10u;
+                reqGreen.DeviceEpoch = activeEpoch;
+                reqGreen.SessionID = studioSessionId;
+                reqGreen.EmitterId = customGreenDef.Emitters[0].Id;
+                reqGreen.Target = {shaderFmt, device.GetBackend(), true};
+                reqGreen.EffectSnapshot = customGreenDef;
+                compileQueue.Enqueue(reqGreen);
+                compileQueue.WaitForIdle();
+                if (!check(compileQueue.PollCompleted(results) && results.size() == 1u &&
+                               genStore.AcceptResult(results[0], activeEpoch, simLayout, &compileQueue),
+                           "M20-C3.1 Custom Green math graph compiled & accepted at rev 10")) {
+                    return false;
+                }
+                auto greenGen = genStore.GetActiveGeneration(customAssetUUID, customGreenDef.Emitters[0].Id);
+                renderer.RegisterVFXCustomGeneration(greenGen->StructuralHash, greenGen);
+
+                // Layout-only EditorPosition move triggers ZERO new DXC compiles (CacheHit)
+                const uint64_t compilesBeforeLayout = compileQueue.ShaderCompileCount();
+                const uint64_t cacheHitsBeforeLayout = compileQueue.ShaderCacheHitCount();
+                ParticleEffectDefinition movedLayoutDef = customGreenDef;
+                for (auto& n : movedLayoutDef.Emitters[0].VisualGraph.Nodes) {
+                    n.EditorPosition += glm::vec2(180.0f, 95.0f);
+                }
+                VFXCompileRequest reqLayoutMove = reqGreen;
+                reqLayoutMove.SemanticRevision = 11u;
+                reqLayoutMove.EffectSnapshot = movedLayoutDef;
+                compileQueue.Enqueue(reqLayoutMove);
+                compileQueue.WaitForIdle();
+                if (!check(compileQueue.PollCompleted(results) && results.size() == 1u && results[0].CacheHit &&
+                               genStore.AcceptResult(results[0], activeEpoch, simLayout, &compileQueue) &&
+                               compileQueue.ShaderCompileCount() == compilesBeforeLayout &&
+                               compileQueue.ShaderCacheHitCount() == cacheHitsBeforeLayout + 1u,
+                           "M20-C3.1 Layout-only EditorPosition edit hits bytecode cache with 0 DXC invocations")) {
+                    return false;
+                }
+
+                // Verify live green GPU pixels executed by custom shader
+                {
+                    auto gScene = std::make_shared<Scene>();
+                    auto ge = gScene->CreateEntity("CustomGreenEnt");
+                    auto& gc = ge.AddComponent<VFXComponent>();
+                    gc.InlineDefinition = customGreenDef;
+                    gScene->OnRuntimeStart(nullptr);
+                    gScene->GetVFXSystem().EmitBurst(gc.RuntimeHandle, 32u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                    gScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                    renderer.RenderScene(gScene, camera, renderTarget, renderDepth, gpuSettings);
+                    const auto pxG = readbackColorTarget();
+                    uint64_t sumR = 0, sumG = 0, sumB = 0;
+                    for (size_t i = 0; i + 3 < pxG.size(); i += 4) {
+                        sumR += pxG[i];
+                        sumG += pxG[i + 1];
+                        sumB += pxG[i + 2];
+                    }
+                    if (!check(sumG > 500ull && sumG > sumR * 3ull && sumG > sumB * 2ull,
+                               "M20-C3.1 Custom graph ExposedParam colorOverride & sizeScale produce live green GPU pixels")) {
+                        std::printf("  [VFX GPU] Debug RGB sums: R=%llu G=%llu B=%llu\n",
+                                    static_cast<unsigned long long>(sumR),
+                                    static_cast<unsigned long long>(sumG),
+                                    static_cast<unsigned long long>(sumB));
+                        return false;
+                    }
+                    gScene->OnRuntimeStop(nullptr);
+                }
+
+                // 5c. Out-of-order / stale SemanticRevision & stale DeviceEpoch discard
+                {
+                    VFXCompileResult staleRevRes = results[0];
+                    staleRevRes.SemanticRevision = 9u; // older than rev 11
+                    VFXCompileResult staleEpochRes = results[0];
+                    staleEpochRes.SemanticRevision = 12u;
+                    staleEpochRes.DeviceEpoch = activeEpoch + 99u; // mismatched epoch
+
+                    const bool revRejected = !genStore.AcceptResult(staleRevRes, activeEpoch, simLayout, &compileQueue);
+                    const bool epochRejected = !genStore.AcceptResult(staleEpochRes, activeEpoch, simLayout, &compileQueue);
+
+                    // Queue coalescing/superseding test (delayed rev 12 superseded immediately by rev 13)
+                    VFXCompileRequest rSlow = reqGreen;
+                    rSlow.SemanticRevision = 12u;
+                    rSlow.ArtificialDelayMsForTest = 60u;
+                    VFXCompileRequest rFast = reqGreen;
+                    rFast.SemanticRevision = 13u;
+                    const uint64_t staleBefore = compileQueue.DiscardedStaleCount();
+                    compileQueue.Enqueue(rSlow);
+                    compileQueue.Enqueue(rFast);
+                    compileQueue.WaitForIdle();
+                    std::vector<VFXCompileResult> supersedeRes;
+                    const bool gotOne = compileQueue.PollCompleted(supersedeRes) &&
+                                        supersedeRes.size() == 1u &&
+                                        supersedeRes[0].SemanticRevision == 13u &&
+                                        genStore.AcceptResult(supersedeRes[0], activeEpoch, simLayout, &compileQueue);
+
+                    if (!check(revRejected && genStore.OutOfOrderDiscardCount() > 0u &&
+                               epochRejected && genStore.StaleEpochDiscardCount() > 0u &&
+                               gotOne && compileQueue.DiscardedStaleCount() > staleBefore,
+                           "M20-C3.1 Out-of-order stale revisions, stale DeviceEpoch & superseded compile jobs discarded cleanly")) {
+                        return false;
+                    }
+                }
+
+                // 5d. Valid -> Invalid -> Valid Zero-Blanking Generation Retention
+                {
+                    const auto retainedGenBefore = genStore.GetActiveGeneration(customAssetUUID, customGreenDef.Emitters[0].Id);
+                    ParticleEffectDefinition invalidDef = customGreenDef;
+                    // Introduce a pin type mismatch error at rev 14
+                    invalidDef.Emitters[0].VisualGraph.Links[1] = {"l_bad", "c_scale", "value", "ctx_update", "accelOffset"};
+                    VFXCompileRequest reqInvalid = reqGreen;
+                    reqInvalid.SemanticRevision = 14u;
+                    reqInvalid.EffectSnapshot = invalidDef;
+                    compileQueue.Enqueue(reqInvalid);
+                    compileQueue.WaitForIdle();
+
+                    std::vector<VFXCompileResult> invRes;
+                    const bool polledInv = compileQueue.PollCompleted(invRes) && invRes.size() == 1u;
+                    const bool acceptedInv = polledInv && genStore.AcceptResult(invRes[0], activeEpoch, simLayout, &compileQueue);
+                    const auto retainedAfterInvalid = genStore.GetActiveGeneration(customAssetUUID, customGreenDef.Emitters[0].Id);
+                    const auto& diagsAfterInvalid = genStore.GetLatestDiagnostics(customAssetUUID, customGreenDef.Emitters[0].Id);
+
+                    if (!check(polledInv && !acceptedInv &&
+                               !diagsAfterInvalid.empty() && diagsAfterInvalid[0].Code == "VFX_GRAPH_TYPE_MISMATCH" &&
+                               retainedAfterInvalid != nullptr &&
+                               retainedAfterInvalid.get() == retainedGenBefore.get(),
+                           "M20-C3.1 Invalid graph edit records diagnostic while preserving prior valid VFXReadyGeneration (zero blanking)")) {
+                        return false;
+                    }
+
+                    // Render with retained valid generation during invalid authoring edit (still draws green particles!)
+                    {
+                        auto rScene = std::make_shared<Scene>();
+                        auto re = rScene->CreateEntity("RetainedGenEnt");
+                        auto& rc = re.AddComponent<VFXComponent>();
+                        rc.InlineDefinition = customGreenDef;
+                        rScene->OnRuntimeStart(nullptr);
+                        rScene->GetVFXSystem().EmitBurst(rc.RuntimeHandle, 32u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                        rScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                        renderer.RenderScene(rScene, camera, renderTarget, renderDepth, gpuSettings);
+                        const uint32_t litDuringInvalid = countLitPixels(readbackColorTarget());
+                        rScene->OnRuntimeStop(nullptr);
+                        if (!check(litDuringInvalid > 20u,
+                                   "M20-C3.1 Scene continues rendering retained generation particles with zero blanking across invalid edit")) {
+                            return false;
+                        }
+                    }
+
+                    // Recover cleanly on rev 15 with a new valid color (Red)
+                    ParticleEffectDefinition validRecoverDef = makeCustomBaseEffect("M20C31_RecoverRed", {1.0f, 0.05f, 0.05f, 1.0f});
+                    validRecoverDef.Emitters[0].Id = customGreenDef.Emitters[0].Id;
+                    {
+                        auto& vg = validRecoverDef.Emitters[0].VisualGraph;
+                        VFXGraphNode nParam;
+                        nParam.NodeId = "p_tint_red";
+                        nParam.Kind = VFXGraphNodeKind::ExposedParam;
+                        nParam.Stage = VFXGraphStage::Initialize;
+                        nParam.ParamId = "GraphTint";
+                        vg.Nodes.push_back(nParam);
+                        vg.Links.push_back({"l_red", "p_tint_red", "value", "ctx_init", "colorOverride"});
+                    }
+                    VFXCompileRequest reqValid15 = reqGreen;
+                    reqValid15.SemanticRevision = 15u;
+                    reqValid15.EffectSnapshot = validRecoverDef;
+                    compileQueue.Enqueue(reqValid15);
+                    compileQueue.WaitForIdle();
+
+                    std::vector<VFXCompileResult> recRes;
+                    if (!check(compileQueue.PollCompleted(recRes) && recRes.size() == 1u &&
+                                   genStore.AcceptResult(recRes[0], activeEpoch, simLayout, &compileQueue),
+                               "M20-C3.1 Valid edit rev 15 compiles and upgrades VFXReadyGeneration cleanly")) {
+                        return false;
+                    }
+                    const auto upgradedGen = genStore.GetActiveGeneration(customAssetUUID, validRecoverDef.Emitters[0].Id);
+                    if (!check(upgradedGen != nullptr && upgradedGen->SemanticRevision == 15u &&
+                                   genStore.GetLatestDiagnostics(customAssetUUID, validRecoverDef.Emitters[0].Id).empty(),
+                               "M20-C3.1 Valid->Invalid->Valid transitions upgrade cleanly with 0 diagnostics")) {
+                        return false;
+                    }
+                    renderer.RegisterVFXCustomGeneration(upgradedGen->StructuralHash, upgradedGen);
+                    renderer.UnregisterVFXCustomGeneration(upgradedGen->StructuralHash);
+                }
+
+                // 5e. Cancel-on-Close cancels active/pending preview session compiles
+                {
+                    VFXCompileRequest reqCancel = reqGreen;
+                    reqCancel.SessionID = 777ull;
+                    reqCancel.AssetUUID = customAssetUUID + 1ull;
+                    reqCancel.SemanticRevision = 1u;
+                    reqCancel.ArtificialDelayMsForTest = 80u;
+                    const uint64_t discBefore = compileQueue.DiscardedStaleCount();
+                    compileQueue.Enqueue(reqCancel);
+                    compileQueue.CancelSession(777ull);
+                    compileQueue.WaitForIdle();
+                    std::vector<VFXCompileResult> cancelRes;
+                    const bool emptyAfterCancel = !compileQueue.PollCompleted(cancelRes) && cancelRes.empty();
+                    if (!check(emptyAfterCancel && compileQueue.DiscardedStaleCount() > discBefore,
+                               "M20-C3.1 Cancel-on-Close discards pending preview compile without publishing")) {
+                        return false;
+                    }
+                }
+
+                // 5f. Deterministic M21-B3 shader prewarm key export invariant across layout edits
+                {
+                    const auto p1 = VFXHlslGenerator::ExportPrewarmDescriptors(customGreenDef);
+                    const auto p2 = VFXHlslGenerator::ExportPrewarmDescriptors(movedLayoutDef);
+                    if (!check(p1.size() == 1u && p2.size() == 1u &&
+                                   p1[0].RequiresCustomShader &&
+                                   p1[0].PrewarmKey == p2[0].PrewarmKey &&
+                                   p1[0].StructuralHash == p2[0].StructuralHash,
+                               "M20-C3.1 Deterministic M21-B3 shader prewarm key export matches across layout edits")) {
+                        return false;
+                    }
+                }
+
+                renderer.UnregisterVFXCustomGeneration(equivGen->StructuralHash);
+                renderer.UnregisterVFXCustomGeneration(greenGen->StructuralHash);
+                compileQueue.Shutdown();
+            }
+
             device.WaitIdle();
             if (!check(GetRHIValidationErrorCount() == 0,
-                       "M20-C2.1 & M20-C2.2 GPU compute, bitonic sort, multi-camera & async telemetry pass with 0 NRI errors")) {
+                       "M20-C2.1 & M20-C2.2 & M20-C3.1 GPU compute, bitonic sort, custom DXC shaders & async telemetry pass with 0 NRI errors")) {
                 return false;
             }
         }

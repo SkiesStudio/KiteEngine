@@ -943,6 +943,42 @@ namespace Axle {
         WriteEmitterConfig(*cfgBlock, emitter.Config);
         eBlock->Children.push_back(cfgBlock);
 
+        if (emitter.VisualGraph.Enabled || !emitter.VisualGraph.Nodes.empty() || !emitter.VisualGraph.Links.empty()) {
+            auto vgBlock = std::make_shared<AssetBlock>();
+            vgBlock->Type = "VisualGraph";
+            vgBlock->SetBool("enabled", emitter.VisualGraph.Enabled);
+            for (const auto& node : emitter.VisualGraph.Nodes) {
+                auto nBlock = std::make_shared<AssetBlock>();
+                nBlock->Type = "GraphNode";
+                nBlock->SetString("id", node.NodeId);
+                nBlock->SetString("kind", VFXGraphNodeKindToString(node.Kind));
+                nBlock->SetString("stage", VFXGraphStageToString(node.Stage));
+                if (!node.Label.empty()) {
+                    nBlock->SetString("label", node.Label);
+                }
+                if (!node.ParamId.empty()) {
+                    nBlock->SetString("paramId", node.ParamId);
+                }
+                nBlock->SetVec2("pos", node.EditorPosition);
+                nBlock->SetInt("valueType", static_cast<int32_t>(node.ConstantValue.Type));
+                nBlock->SetBool("constBool", node.ConstantValue.BoolVal);
+                nBlock->SetInt("constInt", node.ConstantValue.IntVal);
+                nBlock->SetVec4("constVec", node.ConstantValue.VecVal);
+                vgBlock->Children.push_back(nBlock);
+            }
+            for (const auto& link : emitter.VisualGraph.Links) {
+                auto lBlock = std::make_shared<AssetBlock>();
+                lBlock->Type = "GraphLink";
+                lBlock->SetString("id", link.LinkId);
+                lBlock->SetString("fromNode", link.FromNodeId);
+                lBlock->SetString("fromPin", link.FromPinId);
+                lBlock->SetString("toNode", link.ToNodeId);
+                lBlock->SetString("toPin", link.ToPinId);
+                vgBlock->Children.push_back(lBlock);
+            }
+            eBlock->Children.push_back(vgBlock);
+        }
+
         parentBlock.Children.push_back(eBlock);
     }
 
@@ -991,12 +1027,40 @@ namespace Axle {
         outEmitter.MeshRef = emitterBlock.GetString("meshRef", "");
         outEmitter.ShapeMeshRef = emitterBlock.GetString("shapeMeshRef", "");
         outEmitter.ChildEffectRef = emitterBlock.GetString("childEffectRef", "");
+        outEmitter.VisualGraph = VFXEmitterGraph{};
 
         bool ok = false;
         for (const auto& child : emitterBlock.Children) {
             if (child->Type == "Config") {
                 ok = ReadEmitterConfig(*child, outEmitter.Config, outDiagnostics);
-                break;
+            } else if (child->Type == "VisualGraph") {
+                outEmitter.VisualGraph.Enabled = child->GetBool("enabled", true);
+                for (const auto& vgChild : child->Children) {
+                    if (!vgChild) continue;
+                    if (vgChild->Type == "GraphNode") {
+                        VFXGraphNode node;
+                        node.NodeId = vgChild->GetString("id", "");
+                        node.Kind = StringToVFXGraphNodeKind(vgChild->GetString("kind", "Constant"));
+                        node.Stage = StringToVFXGraphStage(vgChild->GetString("stage", "Update"));
+                        node.Label = vgChild->GetString("label", "");
+                        node.ParamId = vgChild->GetString("paramId", "");
+                        node.EditorPosition = vgChild->GetVec2("pos", glm::vec2(0.0f));
+                        node.ConstantValue.Type = static_cast<VFXValueType>(
+                            std::clamp(vgChild->GetInt("valueType", 2), 0, static_cast<int32_t>(VFXValueType::Color)));
+                        node.ConstantValue.BoolVal = vgChild->GetBool("constBool", false);
+                        node.ConstantValue.IntVal = vgChild->GetInt("constInt", 0);
+                        node.ConstantValue.VecVal = vgChild->GetVec4("constVec", glm::vec4(0.0f));
+                        outEmitter.VisualGraph.Nodes.push_back(std::move(node));
+                    } else if (vgChild->Type == "GraphLink") {
+                        VFXGraphLink link;
+                        link.LinkId = vgChild->GetString("id", "");
+                        link.FromNodeId = vgChild->GetString("fromNode", "");
+                        link.FromPinId = vgChild->GetString("fromPin", "");
+                        link.ToNodeId = vgChild->GetString("toNode", "");
+                        link.ToPinId = vgChild->GetString("toPin", "");
+                        outEmitter.VisualGraph.Links.push_back(std::move(link));
+                    }
+                }
             }
         }
         if (!ok) {

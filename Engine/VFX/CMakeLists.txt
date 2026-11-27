@@ -18,6 +18,9 @@ add_library(AxleVFX STATIC
     src/VFXScalability.cpp
     src/VFXInstancePool.cpp
     src/VFXRoutePolicy.cpp
+    src/VFXGraph.cpp
+    src/VFXProgramIR.cpp
+    src/VFXHlslGenerator.cpp
 )
 add_library(Axle::VFX ALIAS AxleVFX)
 

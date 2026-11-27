@@ -122,6 +122,7 @@ add_library(AxleScene STATIC
     src/VFXSceneBinding.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
+    src/VFXCompileQueue.cpp
     src/GLVFXCompatibilityAdapter.cpp
     src/ParticleRenderer.cpp
     src/CustomMaterialProgram.cpp

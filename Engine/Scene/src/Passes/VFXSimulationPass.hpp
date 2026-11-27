@@ -17,6 +17,7 @@
 
 namespace Axle {
     class RenderWorld;
+    struct VFXReadyGeneration;
 }
 
 namespace Axle::Passes {
@@ -67,6 +68,11 @@ namespace Axle::Passes {
         // Test-only post-frame counter inspection (WaitIdle + Copy; NEVER called inside RenderScene).
         bool ReadbackPoolDiagnosticsForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
 
+        const RHI::RHIPipelineLayout& GetPipelineLayout() const { return m_PipelineLayout; }
+        void RegisterCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
+        void UnregisterCustomGeneration(uint64_t customKey);
+        void ClearCustomGenerations();
+
     private:
         struct GpuPool {
             uint64_t PoolKey = 0ull;
@@ -88,6 +94,7 @@ namespace Axle::Passes {
         struct PreparedStep {
             uint64_t PoolKey = 0ull;
             uint64_t LogicalTickID = 0ull;
+            uint64_t CustomShaderKey = 0ull;
             uint32_t PoolCapacity = 0u;
             uint32_t ParamsCBOffsetBytes = 0u;
             uint32_t PendingRateSpawns = 0u;
@@ -153,6 +160,7 @@ namespace Axle::Passes {
         std::unordered_map<uint64_t, GpuPool> m_Pools;
         std::vector<PreparedStep> m_PreparedSteps;
         std::vector<VFXGpuAsyncPoolTelemetry> m_LatestAsyncTelemetry;
+        std::unordered_map<uint64_t, std::shared_ptr<const VFXReadyGeneration>> m_CustomGenerations;
         FrameInputs m_PendingInputs{};
     };
 

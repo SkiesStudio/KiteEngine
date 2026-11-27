@@ -1,0 +1,624 @@
+#include <Axle/VFXHlslGenerator.hpp>
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <locale>
+#include <sstream>
+
+namespace Axle {
+
+    namespace {
+        const char* HlslTypeName(VFXGraphPinType t) {
+            switch (t) {
+                case VFXGraphPinType::Vec2:  return "float2";
+                case VFXGraphPinType::Vec3:  return "float3";
+                case VFXGraphPinType::Vec4:  return "float4";
+                case VFXGraphPinType::Bool:  return "bool";
+                case VFXGraphPinType::Int:   return "int";
+                case VFXGraphPinType::Float:
+                default:                     return "float";
+            }
+        }
+
+        std::string FormatFloat(float v) {
+            if (!std::isfinite(v)) v = 0.0f;
+            if (v == 0.0f) v = 0.0f;
+            std::ostringstream ss;
+            ss.imbue(std::locale::classic());
+            ss << std::fixed << std::setprecision(6) << v;
+            return ss.str();
+        }
+
+        std::string FormatVecExpr(VFXGraphPinType t, const glm::vec4& v, bool bVal, int32_t iVal) {
+            switch (t) {
+                case VFXGraphPinType::Bool:
+                    return bVal ? "true" : "false";
+                case VFXGraphPinType::Int:
+                    return std::to_string(iVal);
+                case VFXGraphPinType::Vec2:
+                    return "float2(" + FormatFloat(v.x) + ", " + FormatFloat(v.y) + ")";
+                case VFXGraphPinType::Vec3:
+                    return "float3(" + FormatFloat(v.x) + ", " + FormatFloat(v.y) + ", " + FormatFloat(v.z) + ")";
+                case VFXGraphPinType::Vec4:
+                    return "float4(" + FormatFloat(v.x) + ", " + FormatFloat(v.y) + ", " + FormatFloat(v.z) + ", " + FormatFloat(v.w) + ")";
+                case VFXGraphPinType::Float:
+                default:
+                    return FormatFloat(v.x);
+            }
+        }
+
+        std::string RegRef(int32_t reg, const char* fallback = "0.0") {
+            return (reg >= 0) ? ("r" + std::to_string(reg)) : std::string(fallback);
+        }
+
+        std::string CastScalarIfNeeded(const std::string& expr, VFXGraphPinType srcType, VFXGraphPinType dstType) {
+            if (srcType == dstType) return expr;
+            if (srcType == VFXGraphPinType::Float) {
+                switch (dstType) {
+                    case VFXGraphPinType::Vec2: return "float2((" + expr + "), (" + expr + "))";
+                    case VFXGraphPinType::Vec3: return "float3((" + expr + "), (" + expr + "), (" + expr + "))";
+                    case VFXGraphPinType::Vec4: return "float4((" + expr + "), (" + expr + "), (" + expr + "), (" + expr + "))";
+                    default: break;
+                }
+            }
+            return expr;
+        }
+
+        void EmitStageFunctionBody(std::ostringstream& out,
+                                   const VFXIrStageProgram& stage,
+                                   bool isUpdateStage) {
+            out.imbue(std::locale::classic());
+            for (const VFXIrInstruction& ins : stage.Instructions) {
+                const std::string rName = "r" + std::to_string(ins.Reg);
+                const char* typeStr = HlslTypeName(ins.OutType);
+                out << "    " << typeStr << " " << rName << " = ";
+
+                switch (ins.Op) {
+                    case VFXGraphNodeKind::Constant:
+                    case VFXGraphNodeKind::ExposedParam:
+                        out << FormatVecExpr(ins.OutType, ins.ConstVec, ins.ConstBool, ins.ConstInt);
+                        break;
+                    case VFXGraphNodeKind::ParticleAge:
+                        if (ins.SubIndex == 1u) {
+                            out << (isUpdateStage ? "s.Age" : "0.0");
+                        } else {
+                            out << (isUpdateStage ? "clamp(s.Age / max(s.Lifetime, 1e-4), 0.0, 1.0)" : "0.0");
+                        }
+                        break;
+                    case VFXGraphNodeKind::ParticleRandom:
+                        out << "VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_CUSTOM_DATA, " << ins.SubIndex << "u)";
+                        break;
+                    case VFXGraphNodeKind::ParticlePosition:
+                        out << "s.Position";
+                        break;
+                    case VFXGraphNodeKind::ParticleVelocity:
+                        out << "s.Velocity";
+                        break;
+                    case VFXGraphNodeKind::ParticleSize:
+                        out << "s.StartSize";
+                        break;
+                    case VFXGraphNodeKind::ParticleColor:
+                        out << "s.StartColor";
+                        break;
+                    case VFXGraphNodeKind::SimTime:
+                        out << "u_TimeAndDrag.y";
+                        break;
+                    case VFXGraphNodeKind::DeltaTime:
+                        out << (isUpdateStage ? "dt" : "0.0");
+                        break;
+                    case VFXGraphNodeKind::Add:
+                        out << "(" << CastScalarIfNeeded(RegRef(ins.SrcA), ins.InTypeA, ins.OutType)
+                            << " + " << CastScalarIfNeeded(RegRef(ins.SrcB), ins.InTypeB, ins.OutType) << ")";
+                        break;
+                    case VFXGraphNodeKind::Sub:
+                        out << "(" << CastScalarIfNeeded(RegRef(ins.SrcA), ins.InTypeA, ins.OutType)
+                            << " - " << CastScalarIfNeeded(RegRef(ins.SrcB), ins.InTypeB, ins.OutType) << ")";
+                        break;
+                    case VFXGraphNodeKind::Mul:
+                        out << "(" << CastScalarIfNeeded(RegRef(ins.SrcA), ins.InTypeA, ins.OutType)
+                            << " * " << CastScalarIfNeeded(RegRef(ins.SrcB), ins.InTypeB, ins.OutType) << ")";
+                        break;
+                    case VFXGraphNodeKind::Div:
+                        out << "VFXSafeDiv(" << CastScalarIfNeeded(RegRef(ins.SrcA), ins.InTypeA, ins.OutType)
+                            << ", " << CastScalarIfNeeded(RegRef(ins.SrcB), ins.InTypeB, ins.OutType) << ")";
+                        break;
+                    case VFXGraphNodeKind::Lerp:
+                        out << "lerp(" << CastScalarIfNeeded(RegRef(ins.SrcA), ins.InTypeA, ins.OutType)
+                            << ", " << CastScalarIfNeeded(RegRef(ins.SrcB), ins.InTypeB, ins.OutType)
+                            << ", " << RegRef(ins.SrcC, "0.5") << ")";
+                        break;
+                    case VFXGraphNodeKind::Clamp:
+                        out << "clamp(" << RegRef(ins.SrcA, "0.0")
+                            << ", " << CastScalarIfNeeded(RegRef(ins.SrcB, "0.0"), VFXGraphPinType::Float, ins.OutType)
+                            << ", " << CastScalarIfNeeded(RegRef(ins.SrcC, "1.0"), VFXGraphPinType::Float, ins.OutType) << ")";
+                        break;
+                    case VFXGraphNodeKind::Sin:
+                        out << "sin(" << RegRef(ins.SrcA, "0.0") << ")";
+                        break;
+                    case VFXGraphNodeKind::Cos:
+                        out << "cos(" << RegRef(ins.SrcA, "0.0") << ")";
+                        break;
+                    case VFXGraphNodeKind::Dot:
+                        out << "dot(" << RegRef(ins.SrcA, "float3(0,0,0)") << ", " << RegRef(ins.SrcB, "float3(0,0,0)") << ")";
+                        break;
+                    case VFXGraphNodeKind::Cross:
+                        out << "cross(" << RegRef(ins.SrcA, "float3(0,1,0)") << ", " << RegRef(ins.SrcB, "float3(1,0,0)") << ")";
+                        break;
+                    case VFXGraphNodeKind::Normalize: {
+                        const std::string v = RegRef(ins.SrcA, "float3(0,1,0)");
+                        out << "normalize(dot(" << v << ", " << v << ") > 1e-12 ? " << v << " : float3(0.0, 1.0, 0.0))";
+                        break;
+                    }
+                    case VFXGraphNodeKind::Length:
+                        out << "length(" << RegRef(ins.SrcA, "float3(0,0,0)") << ")";
+                        break;
+                    case VFXGraphNodeKind::VectorSplit: {
+                        static constexpr const char* kComps[4] = {".x", ".y", ".z", ".w"};
+                        const uint32_t c = std::min(ins.SubIndex, 3u);
+                        if (ins.InTypeA == VFXGraphPinType::Vec2 && c >= 2u) {
+                            out << "0.0";
+                        } else if (ins.InTypeA == VFXGraphPinType::Vec3 && c >= 3u) {
+                            out << "0.0";
+                        } else {
+                            out << RegRef(ins.SrcA, "float4(0,0,0,0)") << kComps[c];
+                        }
+                        break;
+                    }
+                    case VFXGraphNodeKind::VectorCombine:
+                        if (ins.OutType == VFXGraphPinType::Vec2) {
+                            out << "float2(" << RegRef(ins.SrcA) << ", " << RegRef(ins.SrcB) << ")";
+                        } else if (ins.OutType == VFXGraphPinType::Vec3) {
+                            out << "float3(" << RegRef(ins.SrcA) << ", " << RegRef(ins.SrcB) << ", " << RegRef(ins.SrcC) << ")";
+                        } else {
+                            out << "float4(" << RegRef(ins.SrcA) << ", " << RegRef(ins.SrcB) << ", " << RegRef(ins.SrcC) << ", " << RegRef(ins.SrcD) << ")";
+                        }
+                        break;
+                    case VFXGraphNodeKind::CurlNoise3D:
+                        out << "VFXSampleCurlNoise3D(" << RegRef(ins.SrcA, "s.Position") << " * " << RegRef(ins.SrcB, "1.0") << ")";
+                        break;
+                    case VFXGraphNodeKind::JoltRaycast:
+                    default:
+                        out << "false";
+                        break;
+                }
+                out << ";\n";
+            }
+        }
+    } // namespace
+
+    VFXHlslGenerateResult VFXHlslGenerator::GenerateComputeShader(const VFXCompiledEmitterIR& ir) {
+        VFXHlslGenerateResult res;
+        res.PrewarmKey = ir.PrewarmKey;
+        res.StructuralHash = ir.StructuralHash;
+        if (!ir.Valid) {
+            res.Error = "Cannot generate HLSL from invalid VFXCompiledEmitterIR.";
+            return res;
+        }
+
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << "// =============================================================================\n"
+            << "// Axle Engine - Generated VFXGpuCustomGraphCS (" << ir.PrewarmKey << ")\n"
+            << "// Self-contained SM 6.0 Compute Shader for D3D12 DXIL & Vulkan 1.3 SPIR-V\n"
+            << "// =============================================================================\n\n"
+            << "#define VFX_SALT_SHAPE               1u\n"
+            << "#define VFX_SALT_INITIAL_SPEED       2u\n"
+            << "#define VFX_SALT_LIFETIME            3u\n"
+            << "#define VFX_SALT_START_SIZE          4u\n"
+            << "#define VFX_SALT_END_SIZE            5u\n"
+            << "#define VFX_SALT_START_ROTATION      6u\n"
+            << "#define VFX_SALT_ANGULAR_VELOCITY    7u\n"
+            << "#define VFX_SALT_CUSTOM_DATA         15u\n\n"
+            << "uint VFXMixU32(uint h, uint k) {\n"
+            << "    k *= 0xCC9E2D51u;\n"
+            << "    k = (k << 15) | (k >> 17);\n"
+            << "    k *= 0x1B873593u;\n"
+            << "    h ^= k;\n"
+            << "    h = (h << 13) | (h >> 19);\n"
+            << "    h = h * 5u + 0xE6546B64u;\n"
+            << "    return h;\n"
+            << "}\n\n"
+            << "uint VFXFinalizeU32(uint h) {\n"
+            << "    h ^= h >> 16;\n"
+            << "    h *= 0x85EBCA6Bu;\n"
+            << "    h ^= h >> 13;\n"
+            << "    h *= 0xC2B2AE35u;\n"
+            << "    h ^= h >> 16;\n"
+            << "    return h;\n"
+            << "}\n\n"
+            << "uint VFXHash5(uint instanceSeed, uint emitterSalt, uint particleUID, uint paramSalt, uint subStream) {\n"
+            << "    uint h = 0x9E3779B9u;\n"
+            << "    h = VFXMixU32(h, instanceSeed);\n"
+            << "    h = VFXMixU32(h, emitterSalt);\n"
+            << "    h = VFXMixU32(h, particleUID);\n"
+            << "    h = VFXMixU32(h, paramSalt);\n"
+            << "    h = VFXMixU32(h, subStream);\n"
+            << "    return VFXFinalizeU32(h);\n"
+            << "}\n\n"
+            << "float VFXRandFloat01(uint instanceSeed, uint emitterSalt, uint particleUID, uint paramSalt, uint subStream) {\n"
+            << "    uint bits = VFXHash5(instanceSeed, emitterSalt, particleUID, paramSalt, subStream);\n"
+            << "    return float(bits >> 8) * (1.0 / 16777216.0);\n"
+            << "}\n\n"
+            << "float VFXRandRange(float minVal, float maxVal, uint instanceSeed, uint emitterSalt, uint particleUID, uint paramSalt, uint subStream) {\n"
+            << "    if (minVal >= maxVal) return minVal;\n"
+            << "    float u = VFXRandFloat01(instanceSeed, emitterSalt, particleUID, paramSalt, subStream);\n"
+            << "    return minVal + u * (maxVal - minVal);\n"
+            << "}\n\n"
+            << "float3 VFXRandUnitVector(uint instanceSeed, uint emitterSalt, uint particleUID, uint paramSalt, uint subStreamBase) {\n"
+            << "    float z = VFXRandRange(-1.0, 1.0, instanceSeed, emitterSalt, particleUID, paramSalt, subStreamBase);\n"
+            << "    float phi = VFXRandRange(0.0, 6.28318530718, instanceSeed, emitterSalt, particleUID, paramSalt, subStreamBase + 1u);\n"
+            << "    float r = sqrt(max(0.0, 1.0 - z * z));\n"
+            << "    return float3(r * cos(phi), r * sin(phi), z);\n"
+            << "}\n\n"
+            << "float VFXSafeDiv(float a, float b) { return a / ((abs(b) > 1e-6) ? b : (b < 0.0 ? -1e-6 : 1e-6)); }\n"
+            << "float2 VFXSafeDiv(float2 a, float2 b) { return float2(VFXSafeDiv(a.x, b.x), VFXSafeDiv(a.y, b.y)); }\n"
+            << "float3 VFXSafeDiv(float3 a, float3 b) { return float3(VFXSafeDiv(a.x, b.x), VFXSafeDiv(a.y, b.y), VFXSafeDiv(a.z, b.z)); }\n"
+            << "float4 VFXSafeDiv(float4 a, float4 b) { return float4(VFXSafeDiv(a.x, b.x), VFXSafeDiv(a.y, b.y), VFXSafeDiv(a.z, b.z), VFXSafeDiv(a.w, b.w)); }\n\n"
+            << "float3 VFXNoisePotential(float3 p) {\n"
+            << "    return float3(\n"
+            << "        sin(p.y * 1.37 + cos(p.z * 1.91)) + cos(p.x * 0.83),\n"
+            << "        sin(p.z * 1.43 + cos(p.x * 1.79)) + cos(p.y * 0.89),\n"
+            << "        sin(p.x * 1.51 + cos(p.y * 1.67)) + cos(p.z * 0.97));\n"
+            << "}\n\n"
+            << "float3 VFXSampleCurlNoise3D(float3 p) {\n"
+            << "    const float eps = 0.01;\n"
+            << "    float3 px0 = VFXNoisePotential(p - float3(eps, 0.0, 0.0));\n"
+            << "    float3 px1 = VFXNoisePotential(p + float3(eps, 0.0, 0.0));\n"
+            << "    float3 py0 = VFXNoisePotential(p - float3(0.0, eps, 0.0));\n"
+            << "    float3 py1 = VFXNoisePotential(p + float3(0.0, eps, 0.0));\n"
+            << "    float3 pz0 = VFXNoisePotential(p - float3(0.0, 0.0, eps));\n"
+            << "    float3 pz1 = VFXNoisePotential(p + float3(0.0, 0.0, eps));\n"
+            << "    float inv2e = 0.5 / eps;\n"
+            << "    float dFz_dy = (py1.z - py0.z) * inv2e;\n"
+            << "    float dFy_dz = (pz1.y - pz0.y) * inv2e;\n"
+            << "    float dFx_dz = (pz1.x - pz0.x) * inv2e;\n"
+            << "    float dFz_dx = (px1.z - px0.z) * inv2e;\n"
+            << "    float dFy_dx = (px1.y - px0.y) * inv2e;\n"
+            << "    float dFx_dy = (py1.x - py0.x) * inv2e;\n"
+            << "    return float3(dFz_dy - dFy_dz, dFx_dz - dFz_dx, dFy_dx - dFx_dy);\n"
+            << "}\n\n"
+            << "struct VFXGpuParticleState {\n"
+            << "    float3 Position;\n"
+            << "    float  Age;\n"
+            << "    float3 Velocity;\n"
+            << "    float  Lifetime;\n"
+            << "    float  StartSize;\n"
+            << "    float  EndSize;\n"
+            << "    float  Rotation;\n"
+            << "    float  AngularVelocity;\n"
+            << "    float4 StartColor;\n"
+            << "    float4 CustomData;\n"
+            << "    uint   SeedUID;\n"
+            << "    uint   AliveFlags;\n"
+            << "    uint   Pad0;\n"
+            << "    uint   Pad1;\n"
+            << "};\n\n"
+            << "struct VFXGpuBridgeSpawn {\n"
+            << "    float3 Position;\n"
+            << "    float  Scale;\n"
+            << "    float3 Velocity;\n"
+            << "    uint   SeedSalt;\n"
+            << "    float4 Color;\n"
+            << "};\n\n"
+            << "struct VFXRenderParticle {\n"
+            << "    float3 Position;         float ScaleX;\n"
+            << "    float3 Velocity;         float ScaleY;\n"
+            << "    float  ScaleZ;           uint  QuatSnorm16_XY;\n"
+            << "    uint   QuatSnorm16_ZW;   uint  ParticleUID;\n"
+            << "    uint   ColorRG_Half;     uint  ColorBA_Half;\n"
+            << "    uint   FlipbookFrames16; uint  AgeAndSubBlend_Half2;\n"
+            << "};\n\n"
+            << "struct DrawIndexedCommand {\n"
+            << "    uint indexNum;\n"
+            << "    uint instanceNum;\n"
+            << "    uint baseIndex;\n"
+            << "    int  baseVertex;\n"
+            << "    uint baseInstance;\n"
+            << "};\n\n"
+            << "cbuffer VFXGpuUberParams : register(b0, space0) {\n"
+            << "    float4x4 u_LocalToWorld;\n"
+            << "    float4   u_ConstantAccelAndGravity;\n"
+            << "    float4   u_TimeAndDrag;\n"
+            << "    float4   u_Ranges0;\n"
+            << "    float4   u_Ranges1;\n"
+            << "    float4   u_RotRanges;\n"
+            << "    float4   u_StartColor;\n"
+            << "    float4   u_EndColor;\n"
+            << "    float4   u_ShapeParams;\n"
+            << "    float4   u_ShapeDirAndSurface;\n"
+            << "    uint4    u_CountsAndSeed;\n"
+            << "    uint4    u_FlagsAndBridge;\n"
+            << "    uint4    u_IndirectAndFlipbook;\n"
+            << "};\n\n"
+            << "RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);\n"
+            << "RWStructuredBuffer<uint>                g_FreeStack       : register(u1, space1);\n"
+            << "RWStructuredBuffer<uint>                g_FreeCount       : register(u2, space1);\n"
+            << "RWStructuredBuffer<uint>                g_AliveA          : register(u3, space1);\n"
+            << "RWStructuredBuffer<uint>                g_AliveB          : register(u4, space1);\n"
+            << "RWStructuredBuffer<uint>                g_Counters        : register(u5, space1);\n"
+            << "RWStructuredBuffer<VFXRenderParticle>   g_RenderParticles : register(u6, space1);\n"
+            << "RWStructuredBuffer<DrawIndexedCommand>  g_IndirectArgs    : register(u7, space1);\n"
+            << "StructuredBuffer<VFXGpuBridgeSpawn>     g_BridgeSpawns    : register(t0, space2);\n\n"
+            << "uint PackHalf2(float2 v) {\n"
+            << "    uint lo = f32tof16(v.x) & 0xFFFFu;\n"
+            << "    uint hi = f32tof16(v.y) & 0xFFFFu;\n"
+            << "    return lo | (hi << 16u);\n"
+            << "}\n\n"
+            << "uint PackSnorm16Pair(float a, float b) {\n"
+            << "    int qa = int(round(clamp(a, -1.0, 1.0) * 32767.0));\n"
+            << "    int qb = int(round(clamp(b, -1.0, 1.0) * 32767.0));\n"
+            << "    return (uint(qa) & 0xFFFFu) | ((uint(qb) & 0xFFFFu) << 16u);\n"
+            << "}\n\n"
+            << "VFXRenderParticle PackRenderParticleWithMod(VFXGpuParticleState s, float sizeScale, float4 colorMul) {\n"
+            << "    float normAge = clamp(s.Age / max(s.Lifetime, 1e-4), 0.0, 1.0);\n"
+            << "    float size = (((u_FlagsAndBridge.w & 1u) != 0u) ? lerp(s.StartSize, s.EndSize, normAge) : s.StartSize) * max(sizeScale, 0.0);\n"
+            << "    size = max(size, 0.0);\n"
+            << "    float4 col = s.StartColor;\n"
+            << "    if ((u_FlagsAndBridge.w & 2u) != 0u) {\n"
+            << "        col = lerp(s.StartColor, float4(u_EndColor.rgb * (s.StartColor.rgb / max(u_StartColor.rgb, float3(1e-4, 1e-4, 1e-4))), u_EndColor.a), normAge);\n"
+            << "        if (max(u_StartColor.r, max(u_StartColor.g, u_StartColor.b)) <= 1e-4) {\n"
+            << "            col = lerp(s.StartColor, u_EndColor, normAge);\n"
+            << "        }\n"
+            << "    }\n"
+            << "    col *= colorMul;\n"
+            << "    float halfRot = s.Rotation * 0.5;\n"
+            << "    float qz = sin(halfRot);\n"
+            << "    float qw = cos(halfRot);\n"
+            << "    uint totalFrames = max(1u, u_IndirectAndFlipbook.y);\n"
+            << "    float animCycles = float(u_IndirectAndFlipbook.z) * 0.001;\n"
+            << "    bool clampFlip = (u_IndirectAndFlipbook.w & (1u << 16u)) != 0u;\n"
+            << "    float rawFrame = normAge * animCycles * float(totalFrames);\n"
+            << "    float fFrame = clampFlip ? clamp(rawFrame, 0.0, float(totalFrames - 1u)) : fmod(max(rawFrame, 0.0), float(totalFrames));\n"
+            << "    uint frame0 = min(uint(floor(fFrame)), totalFrames - 1u);\n"
+            << "    uint frame1 = clampFlip ? min(frame0 + 1u, totalFrames - 1u) : ((frame0 + 1u) % totalFrames);\n"
+            << "    float subBlend = frac(fFrame);\n"
+            << "    VFXRenderParticle rp;\n"
+            << "    rp.Position = s.Position;\n"
+            << "    rp.ScaleX = size;\n"
+            << "    rp.Velocity = s.Velocity;\n"
+            << "    rp.ScaleY = size;\n"
+            << "    rp.ScaleZ = size;\n"
+            << "    rp.QuatSnorm16_XY = PackSnorm16Pair(0.0, 0.0);\n"
+            << "    rp.QuatSnorm16_ZW = PackSnorm16Pair(qz, qw);\n"
+            << "    rp.ParticleUID = s.SeedUID;\n"
+            << "    rp.ColorRG_Half = PackHalf2(col.rg);\n"
+            << "    rp.ColorBA_Half = PackHalf2(col.ba);\n"
+            << "    rp.FlipbookFrames16 = (frame0 & 0xFFFFu) | ((frame1 & 0xFFFFu) << 16u);\n"
+            << "    rp.AgeAndSubBlend_Half2 = PackHalf2(float2(s.Age, subBlend));\n"
+            << "    return rp;\n"
+            << "}\n\n"
+            << "void BuildBasis(float3 n, out float3 t, out float3 b) {\n"
+            << "    float3 up = (abs(n.y) < 0.999) ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);\n"
+            << "    t = normalize(cross(up, n));\n"
+            << "    b = cross(n, t);\n"
+            << "}\n\n"
+            << "void SampleEmitterShape(uint seed, uint emitterSalt, uint uid, out float3 outOffset, out float3 outDir) {\n"
+            << "    uint shapeType = u_FlagsAndBridge.y;\n"
+            << "    float3 axis = normalize(u_ShapeDirAndSurface.xyz);\n"
+            << "    bool surfaceOnly = u_ShapeDirAndSurface.w > 0.5;\n"
+            << "    outOffset = float3(0.0, 0.0, 0.0);\n"
+            << "    outDir = axis;\n"
+            << "    if (shapeType == 0u) {\n"
+            << "        outDir = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 0u);\n"
+            << "    } else if (shapeType == 1u) {\n"
+            << "        float3 d = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 1u);\n"
+            << "        float rScale = surfaceOnly ? 1.0 : pow(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 2u), 1.0 / 3.0);\n"
+            << "        outOffset = d * (u_ShapeParams.x * rScale);\n"
+            << "        outDir = d;\n"
+            << "    } else if (shapeType == 2u) {\n"
+            << "        float3 d = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 3u);\n"
+            << "        if (dot(d, axis) < 0.0) d = -d;\n"
+            << "        float rScale = surfaceOnly ? 1.0 : pow(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 4u), 1.0 / 3.0);\n"
+            << "        outOffset = d * (u_ShapeParams.x * rScale);\n"
+            << "        outDir = d;\n"
+            << "    } else if (shapeType == 3u) {\n"
+            << "        float3 u = float3(\n"
+            << "            VFXRandRange(-1.0, 1.0, seed, emitterSalt, uid, VFX_SALT_SHAPE, 5u),\n"
+            << "            VFXRandRange(-1.0, 1.0, seed, emitterSalt, uid, VFX_SALT_SHAPE, 6u),\n"
+            << "            VFXRandRange(-1.0, 1.0, seed, emitterSalt, uid, VFX_SALT_SHAPE, 7u));\n"
+            << "        outOffset = u * (u_ShapeParams.xyz * 0.5);\n"
+            << "        outDir = axis;\n"
+            << "    } else if (shapeType == 4u) {\n"
+            << "        float3 t, b;\n"
+            << "        BuildBasis(axis, t, b);\n"
+            << "        float phi = VFXRandRange(0.0, 6.28318530718, seed, emitterSalt, uid, VFX_SALT_SHAPE, 8u);\n"
+            << "        float rad = surfaceOnly ? u_ShapeParams.x : (u_ShapeParams.x * sqrt(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 9u)));\n"
+            << "        float cosTheta = lerp(cos(clamp(u_ShapeParams.z, 0.0, 1.56)), 1.0, VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 10u));\n"
+            << "        float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));\n"
+            << "        outOffset = (cos(phi) * t + sin(phi) * b) * rad;\n"
+            << "        outDir = normalize(axis * cosTheta + (cos(phi) * t + sin(phi) * b) * sinTheta);\n"
+            << "    } else if (shapeType == 5u) {\n"
+            << "        float st = VFXRandRange(-0.5, 0.5, seed, emitterSalt, uid, VFX_SALT_SHAPE, 11u);\n"
+            << "        outOffset = axis * (st * u_ShapeParams.w);\n"
+            << "        outDir = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 12u);\n"
+            << "    } else {\n"
+            << "        float3 t, b;\n"
+            << "        BuildBasis(axis, t, b);\n"
+            << "        float phi = VFXRandRange(0.0, 6.28318530718, seed, emitterSalt, uid, VFX_SALT_SHAPE, 13u);\n"
+            << "        float rad = surfaceOnly ? u_ShapeParams.x : (u_ShapeParams.x * sqrt(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 14u)));\n"
+            << "        outOffset = (cos(phi) * t + sin(phi) * b) * rad;\n"
+            << "        outDir = axis;\n"
+            << "    }\n"
+            << "}\n\n";
+
+        out << "void VFXGraphApplyInit(inout VFXGpuParticleState s, uint seed, uint emitterSalt, uint uid) {\n";
+        EmitStageFunctionBody(out, ir.InitStage, false);
+        if (ir.InitStage.RegPositionOffset >= 0) {
+            out << "    s.Position += r" << ir.InitStage.RegPositionOffset << ";\n";
+        }
+        if (ir.InitStage.RegVelocityOffset >= 0) {
+            out << "    s.Velocity += r" << ir.InitStage.RegVelocityOffset << ";\n";
+        }
+        if (ir.InitStage.RegSizeOverride >= 0) {
+            out << "    s.StartSize = max(0.0, r" << ir.InitStage.RegSizeOverride << ");\n";
+            out << "    s.EndSize = s.StartSize;\n";
+        }
+        if (ir.InitStage.RegColorOverride >= 0) {
+            out << "    s.StartColor = r" << ir.InitStage.RegColorOverride << ";\n";
+        }
+        out << "}\n\n";
+
+        out << "void VFXGraphApplyUpdate(inout VFXGpuParticleState s, float dt, float simTime, uint seed, uint emitterSalt, inout bool killParticle, inout float outSizeScale, inout float4 outColorMul) {\n"
+            << "    uint uid = s.SeedUID;\n";
+        EmitStageFunctionBody(out, ir.UpdateStage, true);
+        if (ir.UpdateStage.RegAccelOffset >= 0) {
+            out << "    s.Velocity += r" << ir.UpdateStage.RegAccelOffset << " * dt;\n";
+        }
+        if (ir.UpdateStage.RegSizeScale >= 0) {
+            out << "    outSizeScale = r" << ir.UpdateStage.RegSizeScale << ";\n";
+        }
+        if (ir.UpdateStage.RegColorMultiply >= 0) {
+            out << "    outColorMul = r" << ir.UpdateStage.RegColorMultiply << ";\n";
+        }
+        if (ir.UpdateStage.RegKillCondition >= 0) {
+            out << "    if (r" << ir.UpdateStage.RegKillCondition << ") killParticle = true;\n";
+        }
+        if (ir.UpdateStage.RegCustomData >= 0) {
+            out << "    s.CustomData = r" << ir.UpdateStage.RegCustomData << ";\n";
+        }
+        out << "}\n\n";
+
+        out << "[numthreads(64, 1, 1)]\n"
+            << "void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID) {\n"
+            << "    uint idx = tid.x;\n"
+            << "    uint prevAlive = g_Counters[2];\n"
+            << "    if (idx >= prevAlive) return;\n"
+            << "    uint slot = g_AliveA[idx];\n"
+            << "    if (slot >= u_CountsAndSeed.x) return;\n"
+            << "    VFXGpuParticleState s = g_StateBuffer[slot];\n"
+            << "    if ((s.AliveFlags & 1u) == 0u) return;\n"
+            << "    float dt = max(u_TimeAndDrag.x, 0.0);\n"
+            << "    s.Age += dt;\n"
+            << "    if (s.Age >= s.Lifetime) {\n"
+            << "        s.AliveFlags = 0u;\n"
+            << "        g_StateBuffer[slot] = s;\n"
+            << "        uint pushIdx = 0u;\n"
+            << "        InterlockedAdd(g_FreeCount[0], 1u, pushIdx);\n"
+            << "        if (pushIdx < u_CountsAndSeed.x) g_FreeStack[pushIdx] = slot;\n"
+            << "        return;\n"
+            << "    }\n"
+            << "    bool graphKill = false;\n"
+            << "    float graphSizeScale = 1.0;\n"
+            << "    float4 graphColorMul = float4(1.0, 1.0, 1.0, 1.0);\n"
+            << "    VFXGraphApplyUpdate(s, dt, u_TimeAndDrag.y, u_CountsAndSeed.z, u_CountsAndSeed.w, graphKill, graphSizeScale, graphColorMul);\n"
+            << "    if (graphKill) {\n"
+            << "        s.AliveFlags = 0u;\n"
+            << "        g_StateBuffer[slot] = s;\n"
+            << "        uint pushIdx = 0u;\n"
+            << "        InterlockedAdd(g_FreeCount[0], 1u, pushIdx);\n"
+            << "        if (pushIdx < u_CountsAndSeed.x) g_FreeStack[pushIdx] = slot;\n"
+            << "        return;\n"
+            << "    }\n"
+            << "    float3 accel = float3(u_ConstantAccelAndGravity.x, u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w, u_ConstantAccelAndGravity.z);\n"
+            << "    s.Velocity += accel * dt;\n"
+            << "    float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);\n"
+            << "    s.Velocity *= dragFactor;\n"
+            << "    s.Position += s.Velocity * dt;\n"
+            << "    s.Rotation += s.AngularVelocity * dt;\n"
+            << "    g_StateBuffer[slot] = s;\n"
+            << "    g_RenderParticles[slot] = PackRenderParticleWithMod(s, graphSizeScale, graphColorMul);\n"
+            << "    uint outIdx = 0u;\n"
+            << "    InterlockedAdd(g_Counters[1], 1u, outIdx);\n"
+            << "    if (outIdx < u_CountsAndSeed.x) g_AliveB[outIdx] = slot;\n"
+            << "}\n\n"
+            << "[numthreads(64, 1, 1)]\n"
+            << "void SpawnCS(uint3 tid : SV_DispatchThreadID) {\n"
+            << "    uint spawnIdx = tid.x;\n"
+            << "    uint actualSpawns = g_Counters[3];\n"
+            << "    if (spawnIdx >= actualSpawns) return;\n"
+            << "    uint popIdx = g_Counters[2] + spawnIdx;\n"
+            << "    if (popIdx >= u_CountsAndSeed.x) return;\n"
+            << "    uint slot = g_FreeStack[popIdx];\n"
+            << "    if (slot >= u_CountsAndSeed.x) return;\n"
+            << "    uint uid = g_FreeCount[1] + spawnIdx;\n"
+            << "    uint seed = u_CountsAndSeed.z;\n"
+            << "    uint salt = u_CountsAndSeed.w;\n"
+            << "    bool simLocal = (u_FlagsAndBridge.x != 0u);\n"
+            << "    uint bridgeCount = u_FlagsAndBridge.z;\n"
+            << "    float3 localOffset = float3(0.0, 0.0, 0.0);\n"
+            << "    float3 localDir = float3(0.0, 1.0, 0.0);\n"
+            << "    SampleEmitterShape(seed, salt, uid, localOffset, localDir);\n"
+            << "    float speed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt, uid, VFX_SALT_INITIAL_SPEED, 0u);\n"
+            << "    float life = max(0.01, VFXRandRange(u_Ranges0.x, u_Ranges0.y, seed, salt, uid, VFX_SALT_LIFETIME, 0u));\n"
+            << "    float startSize = VFXRandRange(u_Ranges1.x, u_Ranges1.y, seed, salt, uid, VFX_SALT_START_SIZE, 0u);\n"
+            << "    float endSize = VFXRandRange(u_Ranges1.z, u_Ranges1.w, seed, salt, uid, VFX_SALT_END_SIZE, 0u);\n"
+            << "    float startRot = VFXRandRange(u_RotRanges.x, u_RotRanges.y, seed, salt, uid, VFX_SALT_START_ROTATION, 0u);\n"
+            << "    float angVel = VFXRandRange(u_RotRanges.z, u_RotRanges.w, seed, salt, uid, VFX_SALT_ANGULAR_VELOCITY, 0u);\n"
+            << "    VFXGpuParticleState s;\n"
+            << "    s.Age = 0.0;\n"
+            << "    s.Lifetime = life;\n"
+            << "    s.StartSize = startSize;\n"
+            << "    s.EndSize = endSize;\n"
+            << "    s.Rotation = startRot;\n"
+            << "    s.AngularVelocity = angVel;\n"
+            << "    s.StartColor = u_StartColor;\n"
+            << "    s.CustomData = float4(0.0, 0.0, 0.0, 0.0);\n"
+            << "    s.SeedUID = uid;\n"
+            << "    s.AliveFlags = 1u;\n"
+            << "    s.Pad0 = 0u;\n"
+            << "    s.Pad1 = 0u;\n"
+            << "    if (spawnIdx < bridgeCount) {\n"
+            << "        VFXGpuBridgeSpawn b = g_BridgeSpawns[spawnIdx];\n"
+            << "        uint bridgeUid = uid ^ b.SeedSalt;\n"
+            << "        SampleEmitterShape(seed, salt ^ 0x9E37u, bridgeUid, localOffset, localDir);\n"
+            << "        float bSpeed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt ^ 0x9E37u, bridgeUid, VFX_SALT_INITIAL_SPEED, 0u);\n"
+            << "        s.Position = b.Position + localOffset;\n"
+            << "        s.Velocity = b.Velocity + localDir * bSpeed;\n"
+            << "        s.StartColor = b.Color * u_StartColor;\n"
+            << "        s.StartSize *= max(b.Scale, 0.01);\n"
+            << "        s.EndSize *= max(b.Scale, 0.01);\n"
+            << "    } else if (simLocal) {\n"
+            << "        s.Position = localOffset;\n"
+            << "        s.Velocity = localDir * speed;\n"
+            << "    } else {\n"
+            << "        s.Position = mul(u_LocalToWorld, float4(localOffset, 1.0)).xyz;\n"
+            << "        s.Velocity = mul((float3x3)u_LocalToWorld, localDir * speed);\n"
+            << "    }\n"
+            << "    VFXGraphApplyInit(s, seed, salt, uid);\n"
+            << "    g_StateBuffer[slot] = s;\n"
+            << "    g_RenderParticles[slot] = PackRenderParticleWithMod(s, 1.0, float4(1.0, 1.0, 1.0, 1.0));\n"
+            << "    uint outIdx = 0u;\n"
+            << "    InterlockedAdd(g_Counters[1], 1u, outIdx);\n"
+            << "    if (outIdx < u_CountsAndSeed.x) g_AliveB[outIdx] = slot;\n"
+            << "}\n";
+
+        res.HlslSource = out.str();
+        res.Success = true;
+        return res;
+    }
+
+    std::vector<VFXShaderPrewarmDescriptor> VFXHlslGenerator::ExportPrewarmDescriptors(
+        const ParticleEffectDefinition& effect,
+        std::vector<VFXGraphDiagnostic>* outDiagnostics) {
+        std::vector<VFXShaderPrewarmDescriptor> out;
+        const uint64_t semHash = effect.ComputeSemanticHash();
+        for (const auto& emitter : effect.Emitters) {
+            if (!emitter.Enabled) continue;
+            VFXCompiledEmitterIR ir;
+            std::vector<VFXGraphDiagnostic> diags;
+            const bool ok = VFXEffectCompiler::CompileEmitter(effect, emitter, semHash, ir, diags);
+            if (outDiagnostics && !diags.empty()) {
+                outDiagnostics->insert(outDiagnostics->end(), diags.begin(), diags.end());
+            }
+            if (!ok) continue;
+
+            VFXShaderPrewarmDescriptor desc;
+            desc.PrewarmKey = ir.PrewarmKey;
+            desc.StructuralHash = ir.StructuralHash;
+            desc.EmitterId = emitter.Id;
+            desc.RequiresCustomShader = ir.UsesCustomShader;
+            desc.EntryPoints = ir.UsesCustomShader
+                ? std::vector<std::string>{"SpawnCS", "UpdateAndCompactCS"}
+                : std::vector<std::string>{"InitPoolCS", "PrepareTickCS", "UpdateAndCompactCS", "ReserveSpawnCS", "SpawnCS", "FinalizeIndirectCS"};
+            if (ir.UsesCustomShader) {
+                const auto gen = GenerateComputeShader(ir);
+                if (gen.Success) {
+                    desc.HlslSource = gen.HlslSource;
+                }
+            }
+            out.push_back(std::move(desc));
+        }
+        return out;
+    }
+
+} // namespace Axle
