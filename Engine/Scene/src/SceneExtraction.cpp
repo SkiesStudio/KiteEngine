@@ -11,6 +11,7 @@
 #include <Axle/VFXComponents.hpp>
 #include <Axle/VFXMaterialBinding.hpp>
 #include <Axle/VFXRenderPlanner.hpp>
+#include <Axle/VFXHashPRNG.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/MaterialGraph.hpp>
 #include <Axle/MaterialGraphSession.hpp>
@@ -1413,12 +1414,19 @@ namespace Axle {
                                const glm::quat& rot,
                                const glm::vec3& scale,
                                float maxRenderDistance) {
-            if (!stack.Visible || !stack.Enabled || !stack.System) return;
-            const auto& pool = stack.System->GetPool();
-            const uint32_t activeCount = pool.GetActiveCount();
+            const bool isGpuIndirect = (stack.ResolvedRoute == VFXExecutionRoute::GPU &&
+                                        stack.GpuPoolKey != 0ull &&
+                                        stack.GpuPoolCapacity > 0u);
+            if (!stack.Visible || !stack.Enabled || (!isGpuIndirect && !stack.System)) return;
             const auto& ribbonOut = stack.RibbonBuilder.GetOutput();
             const bool isRibbon = (stack.OutputKind == VFXOutputKind::Ribbon);
-            if (isRibbon ? ribbonOut.Indices.empty() : (activeCount == 0)) return;
+            if (!isGpuIndirect) {
+                const auto& pool = stack.System->GetPool();
+                const uint32_t activeCount = pool.GetActiveCount();
+                if (isRibbon ? ribbonOut.Indices.empty() : (activeCount == 0)) return;
+            } else if (isRibbon) {
+                return;
+            }
 
             EmitterResources resources = stack.Resources;
             if (resources.MaterialPath.empty()) resources.MaterialPath = stack.Config.MaterialPath;
@@ -1460,15 +1468,28 @@ namespace Axle {
                     }
                 }
             } else {
-                const uint32_t particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
-                const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
-                const uint32_t packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles, &world.VFX.CustomData);
-                if (packedCount == 0) return;
+                uint32_t particleOffset = 0u;
+                uint32_t packedCount = 0u;
+                if (isGpuIndirect) {
+                    batch.IsGpuIndirect = true;
+                    batch.GpuPoolKey = stack.GpuPoolKey;
+                    batch.GpuPoolCapacity = stack.GpuPoolCapacity;
+                    batch.ParticleOffset = 0u;
+                    batch.ParticleCount = 1u;
+                    batch.CustomDataOffset = 0u;
+                    batch.CustomDataCount = 0u;
+                } else {
+                    const auto& pool = stack.System->GetPool();
+                    particleOffset = static_cast<uint32_t>(world.VFX.Particles.size());
+                    const uint32_t customOffset = static_cast<uint32_t>(world.VFX.CustomData.size());
+                    packedCount = VFXRenderPlanner::PackPoolParticles(pool, stack.Config, world.VFX.Particles, &world.VFX.CustomData);
+                    if (packedCount == 0) return;
 
-                batch.ParticleOffset = particleOffset;
-                batch.ParticleCount = packedCount;
-                batch.CustomDataOffset = customOffset;
-                batch.CustomDataCount = packedCount;
+                    batch.ParticleOffset = particleOffset;
+                    batch.ParticleCount = packedCount;
+                    batch.CustomDataOffset = customOffset;
+                    batch.CustomDataCount = packedCount;
+                }
                 batch.GeometryMode = (stack.OutputKind == VFXOutputKind::Mesh)
                     ? VFXGeometryMode::Mesh
                     : VFXGeometryMode::Billboard;
@@ -1491,12 +1512,10 @@ namespace Axle {
                 const glm::mat4 l2w = glm::translate(glm::mat4(1.0f), transform.Translation) *
                                       glm::mat4_cast(transform.Rotation) *
                                       glm::scale(glm::mat4(1.0f), transform.Scale);
-                for (uint32_t pi = 0; pi < packedCount; ++pi) {
-                    const VFXRenderParticle& rp = world.VFX.Particles[particleOffset + pi];
-                    const glm::vec3 wp = simLocal ? glm::vec3(l2w * glm::vec4(rp.Position, 1.0f)) : rp.Position;
-                    const float pad = std::max({std::abs(rp.ScaleX), std::abs(rp.ScaleY), std::abs(rp.ScaleZ), 0.1f});
-                    const glm::vec3 pMin = wp - glm::vec3(pad);
-                    const glm::vec3 pMax = wp + glm::vec3(pad);
+                if (isGpuIndirect) {
+                    const glm::vec3 halfExt(5.0f);
+                    const glm::vec3 pMin = transform.Translation - halfExt;
+                    const glm::vec3 pMax = transform.Translation + halfExt;
                     if (!batch.HasValidBounds) {
                         batch.BoundsMin = pMin;
                         batch.BoundsMax = pMax;
@@ -1504,6 +1523,22 @@ namespace Axle {
                     } else {
                         batch.BoundsMin = glm::min(batch.BoundsMin, pMin);
                         batch.BoundsMax = glm::max(batch.BoundsMax, pMax);
+                    }
+                } else {
+                    for (uint32_t pi = 0; pi < packedCount; ++pi) {
+                        const VFXRenderParticle& rp = world.VFX.Particles[particleOffset + pi];
+                        const glm::vec3 wp = simLocal ? glm::vec3(l2w * glm::vec4(rp.Position, 1.0f)) : rp.Position;
+                        const float pad = std::max({std::abs(rp.ScaleX), std::abs(rp.ScaleY), std::abs(rp.ScaleZ), 0.1f});
+                        const glm::vec3 pMin = wp - glm::vec3(pad);
+                        const glm::vec3 pMax = wp + glm::vec3(pad);
+                        if (!batch.HasValidBounds) {
+                            batch.BoundsMin = pMin;
+                            batch.BoundsMax = pMax;
+                            batch.HasValidBounds = true;
+                        } else {
+                            batch.BoundsMin = glm::min(batch.BoundsMin, pMin);
+                            batch.BoundsMax = glm::max(batch.BoundsMax, pMax);
+                        }
                     }
                 }
             }
@@ -1541,8 +1576,115 @@ namespace Axle {
             VFXEmitterHeader header{};
             ResolveBatchMaterialAndHeader(batch, header, stack.Config, resources);
             batch.IsOpaqueOrCutoutMesh = (batch.GeometryMode == VFXGeometryMode::Mesh && batch.Material.DepthWrite);
+            const uint32_t batchIndex = static_cast<uint32_t>(world.VFX.Batches.size());
+            const bool emitGpuStep = batch.IsGpuIndirect;
             world.VFX.EmitterHeaders.push_back(header);
             world.VFX.Batches.push_back(std::move(batch));
+
+            if (emitGpuStep) {
+                RenderVFXGpuEmitterStep step{};
+                step.PersistentPoolKey = stack.GpuPoolKey;
+                step.LogicalTickID = stack.GpuLogicalTickID;
+                step.PoolCapacity = stack.GpuPoolCapacity;
+                step.BatchIndex = batchIndex;
+                step.BridgeSpawnOffset = static_cast<uint32_t>(world.VFX.GpuBridgeSpawns.size());
+                step.BridgeSpawnCount = static_cast<uint32_t>(stack.GpuBridgePositionsAndScales.size());
+                for (size_t bi = 0; bi < step.BridgeSpawnCount; ++bi) {
+                    VFXGpuBridgeSpawn bs{};
+                    const glm::vec4 ps = stack.GpuBridgePositionsAndScales[bi];
+                    const glm::vec4 vs = stack.GpuBridgeVelocitiesAndSalts[bi];
+                    bs.Position = glm::vec3(ps);
+                    bs.Scale = ps.w;
+                    bs.Velocity = glm::vec3(vs);
+                    std::memcpy(&bs.SeedSalt, &vs.w, sizeof(uint32_t));
+                    bs.Color = stack.GpuBridgeColors[bi];
+                    world.VFX.GpuBridgeSpawns.push_back(bs);
+                }
+                step.ResetPool = stack.GpuResetPending;
+                step.SimulateStep = (step.ResetPool ||
+                                     stack.GpuLogicalTickID > stack.GpuConsumedTickID ||
+                                     stack.GpuPendingDeltaTime > 0.0f ||
+                                     stack.GpuPendingSpawns > 0u ||
+                                     step.BridgeSpawnCount > 0u);
+
+                auto& params = step.Params;
+                params.LocalToWorld = header.LocalToWorld;
+                params.ConstantAccelAndGravity = glm::vec4(
+                    stack.Config.Modules.Forces ? stack.Config.ConstantAcceleration : glm::vec3(0.0f),
+                    stack.Config.Modules.Forces ? (stack.Config.GravityModifier * -9.81f) : 0.0f);
+                params.TimeAndDrag = glm::vec4(
+                    stack.GpuPendingDeltaTime,
+                    stack.GpuSimulationTime,
+                    stack.Config.Modules.Forces ? std::max(0.0f, stack.Config.Drag) : 0.0f,
+                    stack.Config.EmissionRate);
+                params.Ranges0 = glm::vec4(
+                    std::max(0.01f, stack.Config.Lifetime.Min),
+                    std::max(std::max(0.01f, stack.Config.Lifetime.Min), stack.Config.Lifetime.Max),
+                    stack.Config.InitialSpeed.Min,
+                    std::max(stack.Config.InitialSpeed.Min, stack.Config.InitialSpeed.Max));
+                params.Ranges1 = glm::vec4(
+                    stack.Config.StartSize.Min,
+                    std::max(stack.Config.StartSize.Min, stack.Config.StartSize.Max),
+                    stack.Config.EndSize.Min,
+                    std::max(stack.Config.EndSize.Min, stack.Config.EndSize.Max));
+                params.RotRanges = glm::vec4(
+                    stack.Config.StartRotation.Min,
+                    std::max(stack.Config.StartRotation.Min, stack.Config.StartRotation.Max),
+                    stack.Config.AngularVelocity.Min,
+                    std::max(stack.Config.AngularVelocity.Min, stack.Config.AngularVelocity.Max));
+                params.StartColor = stack.Config.Modules.Color
+                    ? (stack.Config.ColorOverLifetime.ColorKeys.empty()
+                        ? stack.Config.StartColor
+                        : glm::vec4(stack.Config.ColorOverLifetime.Evaluate(0.0f)))
+                    : glm::vec4(1.0f);
+                params.EndColor = stack.Config.Modules.Color
+                    ? stack.Config.ColorOverLifetime.Evaluate(1.0f)
+                    : glm::vec4(1.0f);
+
+                const glm::vec3 rawDir = stack.Config.Shape.Direction;
+                const float dirLen = glm::length(rawDir);
+                const glm::vec3 normDir = (dirLen > 1e-5f) ? (rawDir / dirLen) : glm::vec3(0.0f, 1.0f, 0.0f);
+                if (stack.Config.Shape.Type == ParticleEmitterShapeType::Box) {
+                    params.ShapeParams = glm::vec4(stack.Config.Shape.BoxExtents, stack.Config.Shape.LineLength);
+                } else {
+                    params.ShapeParams = glm::vec4(
+                        stack.Config.Shape.Radius,
+                        stack.Config.Shape.Radius,
+                        stack.Config.Shape.ConeAngle,
+                        stack.Config.Shape.LineLength);
+                }
+                params.ShapeDirAndSurface = glm::vec4(normDir, stack.Config.Shape.SurfaceOnly ? 1.0f : 0.0f);
+
+                const std::string& eid = stack.Id.empty() ? stack.Name : stack.Id;
+                const uint32_t emitterSalt = VFXHashPRNG::HashString32(eid);
+                params.CountsAndSeed = glm::uvec4(
+                    stack.GpuPoolCapacity,
+                    stack.GpuPendingSpawns,
+                    parentInst ? parentInst->Seed : 1u,
+                    emitterSalt);
+
+                uint32_t simFlags = 0u;
+                if (stack.Config.Modules.Size) simFlags |= 1u;
+                if (stack.Config.Modules.Color || stack.Config.Modules.Alpha) simFlags |= 2u;
+                if (step.ResetPool) simFlags |= 4u;
+                params.FlagsAndBridge = glm::uvec4(
+                    (stack.Config.SimulationSpace == ParticleSimulationSpace::Local) ? 1u : 0u,
+                    static_cast<uint32_t>(stack.Config.Shape.Type),
+                    step.BridgeSpawnCount,
+                    simFlags);
+
+                uint32_t flipFlags = (std::max(1u, stack.Config.TextureCols) & 0xFFu) |
+                                     ((std::max(1u, stack.Config.TextureRows) & 0xFFu) << 8u);
+                if (stack.Config.FlipbookLoopMode == ParticleFlipbookLoopMode::Clamp) flipFlags |= (1u << 16u);
+                if (stack.Config.SubFrameBlending) flipFlags |= (1u << 17u);
+                params.IndirectAndFlipbook = glm::uvec4(
+                    6u,
+                    std::max(1u, stack.Config.TotalFrames),
+                    static_cast<uint32_t>(std::max(0.0f, stack.Config.AnimationCycles) * 1000.0f),
+                    flipFlags);
+
+                world.VFX.GpuEmitters.push_back(std::move(step));
+            }
         };
         auto appendSystem = [&](uint32_t entityId, const std::shared_ptr<ParticleSystem>& system) {
             if (!system) return;

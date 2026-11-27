@@ -37,6 +37,7 @@ namespace Axle::Passes {
     class EnvironmentCoordinator;
     class ForwardOpaquePass;
     class SkyboxAndResolvePass;
+    class VFXSimulationPass;
     class VFXTranslucentPass;
 
     struct SceneFrameState {
@@ -66,6 +67,7 @@ namespace Axle::Passes {
         SkyboxAndResolvePass* SkyboxPass = nullptr;
         ShadowPass* ShadowsPass = nullptr;
         EnvironmentCoordinator* EnvCoordinator = nullptr;
+        VFXSimulationPass* VFXSimPass = nullptr;
         VFXTranslucentPass* VFXPass = nullptr;
         GIFrame* LastGIFrame = nullptr;
         TemporalHistorySelection* TemporalSelection = nullptr;

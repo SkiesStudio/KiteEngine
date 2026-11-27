@@ -254,6 +254,10 @@ namespace Axle {
         uint32_t RibbonIndexOffset = 0;
         uint32_t RibbonIndexCount = 0;
 
+        bool IsGpuIndirect = false;
+        uint64_t GpuPoolKey = 0;
+        uint32_t GpuPoolCapacity = 0;
+
         VFXGeometryMode GeometryMode = VFXGeometryMode::Billboard;
         VFXBlendMode BlendMode = VFXBlendMode::AlphaBlend;
         VFXShadingModel ShadingModel = VFXShadingModel::VolumetricWrap;
@@ -314,8 +318,83 @@ namespace Axle {
         std::shared_ptr<class Texture2D> GLNormal;
     };
 
+    struct alignas(16) VFXGpuParticleState {
+        glm::vec3 Position{0.0f};
+        float Age = 0.0f;
+
+        glm::vec3 Velocity{0.0f};
+        float Lifetime = 1.0f;
+
+        float StartSize = 0.25f;
+        float EndSize = 0.25f;
+        float Rotation = 0.0f;
+        float AngularVelocity = 0.0f;
+
+        glm::vec4 StartColor{1.0f};
+        glm::vec4 CustomData{0.0f};
+
+        uint32_t SeedUID = 0u;
+        uint32_t AliveFlags = 0u; // bit 0 = alive
+        uint32_t Pad0 = 0u;
+        uint32_t Pad1 = 0u;
+    };
+    static_assert(sizeof(VFXGpuParticleState) == 96, "VFXGpuParticleState ABI must be 96 bytes");
+
+    struct alignas(16) VFXGpuBridgeSpawn {
+        glm::vec3 Position{0.0f};
+        float Scale = 1.0f;
+
+        glm::vec3 Velocity{0.0f};
+        uint32_t SeedSalt = 0u;
+
+        glm::vec4 Color{1.0f};
+    };
+    static_assert(sizeof(VFXGpuBridgeSpawn) == 48, "VFXGpuBridgeSpawn ABI must be 48 bytes");
+
+    struct alignas(16) VFXGpuUberParams {
+        glm::mat4 LocalToWorld{1.0f};
+
+        glm::vec4 ConstantAccelAndGravity{0.0f}; // xyz = ConstAccel, w = GravityModifier * -9.81f
+        glm::vec4 TimeAndDrag{0.0f};             // x = DeltaTime, y = SimTime, z = Drag, w = EmissionRate
+        glm::vec4 Ranges0{1.0f, 1.0f, 0.0f, 0.0f}; // x = LifeMin, y = LifeMax, z = SpeedMin, w = SpeedMax
+        glm::vec4 Ranges1{0.25f, 0.25f, 0.25f, 0.25f}; // x = StartSizeMin, y = StartSizeMax, z = EndSizeMin, w = EndSizeMax
+        glm::vec4 RotRanges{0.0f};               // x = StartRotMin, y = StartRotMax, z = AngVelMin, w = AngVelMax
+        glm::vec4 StartColor{1.0f};
+        glm::vec4 EndColor{1.0f};
+        glm::vec4 ShapeParams{0.0f, 1.0f, 0.52359877f, 1.0f}; // x=Ext.x/Radius, y=Ext.y/Radius, z=Ext.z/ConeAngle, w=LineLength
+        glm::vec4 ShapeDirAndSurface{0.0f, 1.0f, 0.0f, 0.0f};  // xyz=NormDir, w=SurfaceOnly
+
+        glm::uvec4 CountsAndSeed{0u};          // x=Capacity, y=PendingRateSpawns, z=InstanceSeed, w=EmitterSalt
+        glm::uvec4 FlagsAndBridge{0u};         // x=SimSpace(0=World,1=Local), y=ShapeType, z=BridgeSpawnCount, w=Flags(bit0=SizeOverLife,bit1=ColorOverLife,bit2=ResetPool,bit3=PingPongParity)
+        glm::uvec4 IndirectAndFlipbook{6u, 1u, 1000u, 0u}; // x=DrawIndexCount, y=TotalFrames, z=AnimCyclesScaled1000, w=Cols|(Rows<<8)|(LoopClamp<<16)|(SubBlend<<17)
+    };
+    static_assert(sizeof(VFXGpuUberParams) == 256, "VFXGpuUberParams ABI must be 256 bytes");
+
+    struct VFXGpuPoolCountersReadback {
+        bool Valid = false;
+        uint32_t AliveCount = 0u;
+        uint32_t FreeCount = 0u;
+        uint32_t Capacity = 0u;
+        uint32_t IndirectIndexNum = 0u;
+        uint32_t IndirectInstanceNum = 0u;
+    };
+
+    struct RenderVFXGpuEmitterStep {
+        uint64_t PersistentPoolKey = 0ull;
+        uint64_t LogicalTickID = 0ull;
+        uint32_t PoolCapacity = 0u;
+        uint32_t BatchIndex = 0u;
+        uint32_t BridgeSpawnOffset = 0u;
+        uint32_t BridgeSpawnCount = 0u;
+        bool ResetPool = false;
+        bool SimulateStep = true;
+        VFXGpuUberParams Params{};
+    };
+
     struct RenderVFXSnapshot {
         std::vector<VFXRenderParticle> Particles;
+        std::vector<RenderVFXGpuEmitterStep> GpuEmitters;
+        std::vector<VFXGpuBridgeSpawn> GpuBridgeSpawns;
         std::vector<VFXRibbonNode> RibbonNodes;
         std::vector<uint32_t> RibbonIndices;
         std::vector<VFXEmitterHeader> EmitterHeaders;
@@ -324,6 +403,8 @@ namespace Axle {
 
         void Clear() {
             Particles.clear();
+            GpuEmitters.clear();
+            GpuBridgeSpawns.clear();
             RibbonNodes.clear();
             RibbonIndices.clear();
             EmitterHeaders.clear();
@@ -332,7 +413,7 @@ namespace Axle {
         }
 
         bool IsEmpty() const {
-            return Batches.empty() || (Particles.empty() && RibbonNodes.empty());
+            return Batches.empty() || (Particles.empty() && RibbonNodes.empty() && GpuEmitters.empty());
         }
 
         bool HasPreTransparent() const {

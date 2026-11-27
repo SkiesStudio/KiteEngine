@@ -19,6 +19,7 @@
 #include <Axle/VFXParameterDistribution.hpp>
 #include <Axle/VFXResourceCache.hpp>
 #include <Axle/VFXRibbonBuilder.hpp>
+#include <Axle/VFXRoutePolicy.hpp>
 #include <Axle/VFXScalability.hpp>
 #include <Axle/VFXStudioDocument.hpp>
 #include <Axle/VFXTransportController.hpp>
@@ -1487,6 +1488,69 @@ namespace {
         return true;
     }
 
+    bool TestVFXRoutePolicyAndCapacity() {
+        Axle::ParticleEffectDefinition effect = Axle::CreateDefaultParticleEffect("RoutePolicyEffect");
+        Axle::EmitterDefinition gpuEmitter = effect.Emitters[0];
+        gpuEmitter.Id = "GpuSparks";
+        gpuEmitter.Name = "GpuSparks";
+        gpuEmitter.RequestedRoute = Axle::VFXExecutionRoute::GPU;
+        gpuEmitter.OutputKind = Axle::VFXOutputKind::Billboard;
+        gpuEmitter.Config.MaxParticles = 128000u;
+
+        const auto gpuRes = Axle::VFXRoutePolicy::ResolveEmitter(gpuEmitter, &effect);
+        VFX_CORE_CHECK(gpuRes.ResolvedRoute == Axle::VFXExecutionRoute::GPU &&
+                           !gpuRes.FallbackUsed && !gpuRes.CpuSimulationRequired,
+                       "Supported Billboard GPU emitter resolves to GPU without fallback");
+
+        Axle::EmitterDefinition autoEmitter = gpuEmitter;
+        autoEmitter.RequestedRoute = Axle::VFXExecutionRoute::Auto;
+        VFX_CORE_CHECK(Axle::VFXRoutePolicy::ResolveEmitter(autoEmitter, &effect).ResolvedRoute == Axle::VFXExecutionRoute::GPU,
+                       "Auto route picks GPU when supported and context allows GPU");
+
+        Axle::VFXRouteContext thresholdCtx{};
+        thresholdCtx.AutoGpuMinMaxParticles = 200000u;
+        VFX_CORE_CHECK(Axle::VFXRoutePolicy::ResolveEmitter(autoEmitter, &effect, thresholdCtx).ResolvedRoute == Axle::VFXExecutionRoute::CPU,
+                       "Auto route honors AutoGpuMinMaxParticles threshold cleanly");
+
+        Axle::EmitterDefinition ribbonGpu = gpuEmitter;
+        ribbonGpu.RequestedRoute = Axle::VFXExecutionRoute::GPU;
+        ribbonGpu.OutputKind = Axle::VFXOutputKind::Ribbon;
+        const auto ribbonRes = Axle::VFXRoutePolicy::ResolveEmitter(ribbonGpu, &effect);
+        VFX_CORE_CHECK(ribbonRes.ResolvedRoute == Axle::VFXExecutionRoute::CPU &&
+                           ribbonRes.FallbackUsed &&
+                           !ribbonRes.DiagnosticReason.empty() &&
+                           ribbonRes.DiagnosticCode == "VFX_ROUTE_RIBBON_CPU_ONLY",
+                       "Unsupported Ribbon GPU request falls back to CPU with explicit diagnostic");
+
+        Axle::EmitterDefinition physGpu = gpuEmitter;
+        physGpu.RequestedRoute = Axle::VFXExecutionRoute::GPU;
+        physGpu.Config.Collision.Enabled = true;
+        physGpu.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
+        const auto physRes = Axle::VFXRoutePolicy::ResolveEmitter(physGpu, &effect);
+        VFX_CORE_CHECK(physRes.ResolvedRoute == Axle::VFXExecutionRoute::CPU &&
+                           physRes.FallbackUsed &&
+                           physRes.DiagnosticCode == "VFX_ROUTE_SCENE_PHYSICS_CPU_ONLY",
+                       "Unsupported ScenePhysics GPU request falls back to CPU with explicit diagnostic");
+
+        Axle::EmitterDefinition parentEventSrc = gpuEmitter;
+        parentEventSrc.Id = "ParentCollisionSource";
+        parentEventSrc.RequestedRoute = Axle::VFXExecutionRoute::GPU;
+        parentEventSrc.Config.Modules.SubEmitters = true;
+        parentEventSrc.Config.SubEmitters.push_back(
+            Axle::SubEmitterConfig(Axle::SubEmitterTrigger::Collision, "GpuChildBurst", 4u));
+        const auto evRes = Axle::VFXRoutePolicy::ResolveEmitter(parentEventSrc, &effect);
+        VFX_CORE_CHECK(evRes.ResolvedRoute == Axle::VFXExecutionRoute::CPU &&
+                           evRes.FallbackUsed &&
+                           evRes.DiagnosticCode == "VFX_ROUTE_SUBEMITTER_SOURCE_CPU_ONLY",
+                       "SubEmitter source emitter falls back to CPU with explicit diagnostic");
+
+        VFX_CORE_CHECK(Axle::VFXRoutePolicy::ComputeGpuPoolCapacity(0u, 524288u) == 1u &&
+                           Axle::VFXRoutePolicy::ComputeGpuPoolCapacity(524288u, 524288u) == 524288u &&
+                           Axle::VFXRoutePolicy::ComputeGpuPoolCapacity(1000000u, 524288u) == 524288u,
+                       "ComputeGpuPoolCapacity bounds requested counts cleanly within [1, cap]");
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -1507,6 +1571,7 @@ int main() {
     if (!TestBoundedCollisionPrimitivesAndEventOrder()) return 1;
     if (!TestRibbonsFlipbookClampAnd3DTransforms()) return 1;
     if (!TestScalabilityBoundsSignificanceAndPool()) return 1;
+    if (!TestVFXRoutePolicyAndCapacity()) return 1;
     std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

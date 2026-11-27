@@ -1589,6 +1589,305 @@ namespace Axle {
             }
         }
 
+        {
+            // M20-C2.1 Bounded GPU Compute Simulation, Indirect Draw, Idempotence & CPU->GPU Collision Bridge
+            SceneRenderSettings gpuSettings = settings;
+            gpuSettings.EnableToneMapping = false;
+            gpuSettings.EnableBloom = false;
+            gpuSettings.EnableShadows = false;
+            gpuSettings.ClearColor = {0.0f, 0.0f, 0.0f, 1.0f};
+
+            auto readbackColorTarget = [&]() {
+                const auto lay = GetVFXReadbackLayout(resolution, resolution, false);
+                std::vector<uint8_t> px;
+                if (!copy.Reset() || !copy.Begin()) return px;
+                copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+                nri::TextureDataLayoutDesc tl{};
+                tl.rowPitch = lay.RowPitch;
+                tl.slicePitch = lay.SlicePitch;
+                nri::TextureRegionDesc tr{};
+                tr.width = resolution;
+                tr.height = resolution;
+                tr.depth = 1;
+                copy.ReadbackTextureToBuffer(*readback.GetNative(), tl, *renderTarget->GetNative(), tr);
+                copy.TransitionTexture(renderTarget->GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+                if (!copy.End() || !copy.Submit()) return px;
+                device.WaitIdle();
+                if (const auto* mapped = static_cast<const uint8_t*>(readback.Map())) {
+                    px.resize(resolution * resolution * 4);
+                    for (uint32_t y = 0; y < resolution; ++y) {
+                        std::memcpy(px.data() + y * resolution * 4, mapped + y * lay.RowPitch, resolution * 4);
+                    }
+                    readback.Unmap();
+                }
+                return px;
+            };
+
+            auto countLitPixels = [](const std::vector<uint8_t>& px, uint8_t minChannelSum = 12u) -> uint32_t {
+                uint32_t hits = 0u;
+                for (size_t i = 0; i + 3 < px.size(); i += 4) {
+                    const uint32_t sum = static_cast<uint32_t>(px[i]) + px[i + 1] + px[i + 2];
+                    if (sum >= minChannelSum) ++hits;
+                }
+                return hits;
+            };
+
+            camera.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f), glm::vec3(0, 1, 0)),
+                                 glm::vec3(0.0f, 0.0f, 6.0f));
+
+            // 1. Empty GPU Pool + Pool Conservation + Saturation Overflow + Expiry
+            {
+                auto gpuScene = std::make_shared<Scene>();
+                auto ent = gpuScene->CreateEntity("GpuBoundedEmitter");
+                auto& comp = ent.AddComponent<VFXComponent>();
+                comp.InlineDefinition = CreateDefaultParticleEffect("M20C21_Bounded");
+                auto& ed = comp.InlineDefinition.Emitters[0];
+                ed.RequestedRoute = VFXExecutionRoute::GPU;
+                ed.OutputKind = VFXOutputKind::Billboard;
+                ed.Config.MaxParticles = 64u;
+                ed.Config.EmissionRate = 0.0f;
+                ed.Config.Lifetime = {0.20f, 0.20f};
+                ed.Config.StartSize = {0.5f, 0.5f};
+                ed.Config.EndSize = {0.5f, 0.5f};
+                ed.Config.InitialSpeed = {0.0f, 0.0f};
+                ed.Config.GravityModifier = 0.0f;
+                ed.Config.BlendMode = ParticleBlendMode::Additive;
+                ed.Config.StartColor = {1.0f, 0.2f, 0.1f, 1.0f};
+                ed.Config.ColorOverLifetime.SetSimple({1.0f, 0.2f, 0.1f, 1.0f}, {1.0f, 0.2f, 0.1f, 1.0f});
+
+                gpuScene->OnRuntimeStart(nullptr);
+                gpuScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                auto* inst = gpuScene->GetVFXSystem().GetInstance(comp.RuntimeHandle);
+                if (!check(inst && inst->Emitters.size() == 1 &&
+                               inst->Emitters[0].ResolvedRoute == VFXExecutionRoute::GPU,
+                           "M20-C2.1 Bounded GPU emitter resolves to GPU")) {
+                    return false;
+                }
+                const uint64_t poolKey = inst->Emitters[0].GpuPoolKey;
+
+                // Empty tick
+                renderer.RenderScene(gpuScene, camera, renderTarget, renderDepth, gpuSettings);
+                VFXGpuPoolCountersReadback rbEmpty{};
+                if (!check(renderer.InspectVFXGpuPoolCountersForTest(poolKey, rbEmpty) && rbEmpty.Valid &&
+                               rbEmpty.Capacity == 64u && rbEmpty.AliveCount == 0u &&
+                               rbEmpty.FreeCount == 64u && rbEmpty.IndirectInstanceNum == 0u,
+                           "M20-C2.1 Empty GPU pool preserves Alive(0) + Free(64) == Capacity(64) and IndirectInstance(0)")) {
+                    return false;
+                }
+
+                // Partial fill (32)
+                gpuScene->GetVFXSystem().EmitBurst(comp.RuntimeHandle, 32u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                gpuScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                renderer.RenderScene(gpuScene, camera, renderTarget, renderDepth, gpuSettings);
+                VFXGpuPoolCountersReadback rbHalf{};
+                if (!check(renderer.InspectVFXGpuPoolCountersForTest(poolKey, rbHalf) && rbHalf.Valid &&
+                               rbHalf.AliveCount == 32u && rbHalf.FreeCount == 32u &&
+                               (rbHalf.AliveCount + rbHalf.FreeCount == rbHalf.Capacity) &&
+                               rbHalf.IndirectInstanceNum == 32u,
+                           "M20-C2.1 Partial fill (32) maintains Alive+Free==Capacity and IndirectInstance==32")) {
+                    return false;
+                }
+
+                // Overflow saturation (burst 128 into remaining 32 slots -> clamp cleanly to 64 alive, 0 free)
+                gpuScene->GetVFXSystem().EmitBurst(comp.RuntimeHandle, 128u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                gpuScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                renderer.RenderScene(gpuScene, camera, renderTarget, renderDepth, gpuSettings);
+                VFXGpuPoolCountersReadback rbSat{};
+                if (!check(renderer.InspectVFXGpuPoolCountersForTest(poolKey, rbSat) && rbSat.Valid &&
+                               rbSat.AliveCount == 64u && rbSat.FreeCount == 0u &&
+                               (rbSat.AliveCount + rbSat.FreeCount == rbSat.Capacity) &&
+                               rbSat.IndirectInstanceNum == 64u,
+                           "M20-C2.1 Overflow spawn saturates cleanly at Capacity(64) with Free==0")) {
+                    return false;
+                }
+
+                // Expire existing 64 first, then test 1 tick idempotence on fresh particles
+                for (int k = 0; k < 20; ++k) {
+                    gpuScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                }
+                renderer.RenderScene(gpuScene, camera, renderTarget, renderDepth, gpuSettings);
+                VFXGpuPoolCountersReadback rbExpired{};
+                if (!check(renderer.InspectVFXGpuPoolCountersForTest(poolKey, rbExpired) && rbExpired.Valid &&
+                               rbExpired.AliveCount == 0u && rbExpired.FreeCount == 64u &&
+                               rbExpired.IndirectInstanceNum == 0u,
+                           "M20-C2.1 Particle expiry reclaims all slots: Alive(0) + Free(64) == Capacity(64)")) {
+                    return false;
+                }
+
+                gpuScene->GetVFXSystem().EmitBurst(comp.RuntimeHandle, 10u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                gpuScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                auto worldSnap = ExtractRenderWorld(*gpuScene);
+                (void)ResolveRenderWorldResources(worldSnap);
+                renderer.RenderWorldView(worldSnap, camera, renderTarget, renderDepth, gpuSettings);
+                VFXGpuPoolCountersReadback rbIdem1{};
+                (void)renderer.InspectVFXGpuPoolCountersForTest(poolKey, rbIdem1);
+                // Render exact same LogicalTickID twice (e.g. secondary view)
+                renderer.RenderWorldView(worldSnap, camera, renderTarget, renderDepth, gpuSettings);
+                VFXGpuPoolCountersReadback rbIdem2{};
+                (void)renderer.InspectVFXGpuPoolCountersForTest(poolKey, rbIdem2);
+                if (!check(rbIdem1.Valid && rbIdem2.Valid &&
+                               rbIdem1.AliveCount == 10u && rbIdem2.AliveCount == 10u &&
+                               rbIdem1.FreeCount == 54u && rbIdem2.FreeCount == 54u,
+                           "M20-C2.1 Duplicate view RenderWorldView with same LogicalTickID is strictly idempotent")) {
+                    return false;
+                }
+                gpuScene->OnRuntimeStop(nullptr);
+            }
+
+            // 2. 512K Additive GPU Indirect Draw Parity with ZERO synchronous queue drains during RenderScene
+            {
+                auto stressScene = std::make_shared<Scene>();
+                auto ent = stressScene->CreateEntity("Gpu512kStress");
+                auto& comp = ent.AddComponent<VFXComponent>();
+                comp.InlineDefinition = CreateDefaultParticleEffect("M20C21_512K");
+                auto& ed = comp.InlineDefinition.Emitters[0];
+                ed.RequestedRoute = VFXExecutionRoute::GPU;
+                ed.OutputKind = VFXOutputKind::Billboard;
+                ed.Config.MaxParticles = 524288u;
+                ed.Config.EmissionRate = 0.0f;
+                ed.Config.Lifetime = {2.0f, 2.0f};
+                ed.Config.StartSize = {0.35f, 0.35f};
+                ed.Config.EndSize = {0.35f, 0.35f};
+                ed.Config.InitialSpeed = {0.0f, 0.0f};
+                ed.Config.GravityModifier = 0.0f;
+                ed.Config.BlendMode = ParticleBlendMode::Additive;
+                ed.Config.Shape.Type = ParticleEmitterShapeType::Box;
+                ed.Config.Shape.BoxExtents = {1.5f, 1.5f, 0.2f};
+                ed.Config.StartColor = {0.05f, 0.25f, 1.0f, 1.0f};
+                ed.Config.ColorOverLifetime.SetSimple({0.05f, 0.25f, 1.0f, 1.0f}, {0.05f, 0.25f, 1.0f, 1.0f});
+                ed.Config.Modules.Shape = true;
+                ed.Config.Modules.Size = true;
+                ed.Config.Modules.Color = true;
+
+                stressScene->OnRuntimeStart(nullptr);
+                device.WaitIdle(); // Ensure 3-slot frame rings have free slots before checking drain count
+
+                stressScene->GetVFXSystem().EmitBurst(comp.RuntimeHandle, 512000u, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0));
+                stressScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+
+                const uint64_t drainsBefore = device.GetQueueDrainCount();
+                renderer.RenderScene(stressScene, camera, renderTarget, renderDepth, gpuSettings);
+                const uint64_t drainsAfter = device.GetQueueDrainCount();
+
+                auto* inst = stressScene->GetVFXSystem().GetInstance(comp.RuntimeHandle);
+                const uint64_t poolKey512 = inst->Emitters[0].GpuPoolKey;
+                VFXGpuPoolCountersReadback rb512{};
+                const auto px512 = readbackColorTarget();
+                const uint32_t lit512 = countLitPixels(px512);
+                if (!check(drainsAfter == drainsBefore,
+                           "M20-C2.1 512K RenderScene executes compute->indirect draw with ZERO CPU queue drains") ||
+                    !check(renderer.InspectVFXGpuPoolCountersForTest(poolKey512, rb512) && rb512.Valid &&
+                               rb512.AliveCount == 512000u && rb512.IndirectInstanceNum == 512000u &&
+                               (rb512.AliveCount + rb512.FreeCount == rb512.Capacity),
+                           "M20-C2.1 512K additive GPU simulation reports Alive=512000 & IndirectInstanceNum=512000") ||
+                    !check(lit512 > 100u,
+                           "M20-C2.1 512K additive GPU particles render visible pixels via RecordDrawIndexedIndirect")) {
+                    return false;
+                }
+                stressScene->OnRuntimeStop(nullptr);
+            }
+
+            // 3. Mixed CPU->GPU Bridge (SubEmitterTrigger::Collision spawns GPU child on exact collision frame) + Route Fallbacks
+            {
+                auto mixScene = std::make_shared<Scene>();
+                auto ent = mixScene->CreateEntity("MixedCollisionBridge");
+                auto& comp = ent.AddComponent<VFXComponent>();
+                comp.InlineDefinition = CreateDefaultParticleEffect("M20C21_MixedBridge");
+
+                auto& parentEd = comp.InlineDefinition.Emitters[0];
+                parentEd.Id = "CpuCollisionParent";
+                parentEd.Name = "CpuCollisionParent";
+                parentEd.RequestedRoute = VFXExecutionRoute::CPU;
+                parentEd.Config.EmissionRate = 0.0f;
+                parentEd.Config.Lifetime = {2.0f, 2.0f};
+                parentEd.Config.StartSize = {0.1f, 0.1f};
+                parentEd.Config.EndSize = {0.1f, 0.1f};
+                parentEd.Config.Collision.Enabled = true;
+                parentEd.Config.Collision.CollisionMode = ParticleCollisionMode::Floor;
+                parentEd.Config.Collision.FloorHeight = 0.0f;
+                parentEd.Config.Collision.FloorKill = true;
+                parentEd.Config.Modules.SubEmitters = true;
+                parentEd.Config.SubEmitters.clear();
+                parentEd.Config.SubEmitters.push_back(
+                    SubEmitterConfig(SubEmitterTrigger::Collision, "GpuChildBurst", 6u, 1.0f, false, false, 0.0f));
+
+                EmitterDefinition childEd = CreateDefaultParticleEffect("ChildTmp").Emitters[0];
+                childEd.Id = "GpuChildBurst";
+                childEd.Name = "GpuChildBurst";
+                childEd.TriggerOnly = true;
+                childEd.RequestedRoute = VFXExecutionRoute::GPU;
+                childEd.OutputKind = VFXOutputKind::Billboard;
+                childEd.Config.MaxParticles = 128u;
+                childEd.Config.EmissionRate = 0.0f;
+                childEd.Config.Lifetime = {1.5f, 1.5f};
+                childEd.Config.StartSize = {1.2f, 1.2f};
+                childEd.Config.EndSize = {1.2f, 1.2f};
+                childEd.Config.InitialSpeed = {0.0f, 0.0f};
+                childEd.Config.GravityModifier = 0.0f;
+                childEd.Config.BlendMode = ParticleBlendMode::Additive;
+                childEd.Config.StartColor = {0.1f, 1.0f, 0.15f, 1.0f};
+                childEd.Config.ColorOverLifetime.SetSimple({0.1f, 1.0f, 0.15f, 1.0f}, {0.1f, 1.0f, 0.15f, 1.0f});
+                childEd.Config.Modules.Size = true;
+                childEd.Config.Modules.Color = true;
+                comp.InlineDefinition.Emitters.push_back(childEd);
+
+                // Unsupported GPU route fallbacks (Ribbon + ScenePhysics)
+                auto fbEnt = mixScene->CreateEntity("UnsupportedGpuFallback");
+                auto& fbComp = fbEnt.AddComponent<VFXComponent>();
+                fbComp.InlineDefinition = CreateDefaultParticleEffect("M20C21_RibbonFallback");
+                fbComp.InlineDefinition.Emitters[0].RequestedRoute = VFXExecutionRoute::GPU;
+                fbComp.InlineDefinition.Emitters[0].OutputKind = VFXOutputKind::Ribbon;
+
+                mixScene->OnRuntimeStart(nullptr);
+                auto* mixInst = mixScene->GetVFXSystem().GetInstance(comp.RuntimeHandle);
+                const auto fbTel = mixScene->GetVFXSystem().GetInstanceTelemetry(fbComp.RuntimeHandle);
+                if (!check(mixInst && mixInst->Emitters.size() == 2 &&
+                               mixInst->Emitters[0].ResolvedRoute == VFXExecutionRoute::CPU &&
+                               mixInst->Emitters[1].ResolvedRoute == VFXExecutionRoute::GPU,
+                           "M20-C2.1 Mixed effect resolves parent CPU + child GPU routes") ||
+                    !check(fbTel.EffectiveRoute == VFXExecutionRoute::CPU && !fbTel.FallbackOrFailureReason.empty(),
+                           "M20-C2.1 Explicit GPU Ribbon falls back to CPU with non-empty diagnostic")) {
+                    return false;
+                }
+
+                // Spawn 1 parent particle guaranteed to cross FloorHeight=0.0f during this single 1/60s tick
+                ParticleSpawnData fallSp;
+                fallSp.ParticleUID = 9001u;
+                fallSp.Position = {0.0f, 0.08f, 0.0f};
+                fallSp.Velocity = {0.0f, -20.0f, 0.0f};
+                fallSp.Lifetime = 2.0f;
+                fallSp.StartSize = 0.1f;
+                fallSp.EndSize = 0.1f;
+                mixInst->Emitters[0].System->GetPool().Spawn(fallSp);
+
+                mixScene->ExecuteAnimationVFXPhase(Timestep(1.0f / 60.0f), nullptr);
+                if (!check(mixInst->Emitters[1].GpuBridgePositionsAndScales.size() == 6u,
+                           "M20-C2.1 CPU collision event bridges 6 child spawns onto GPU bridge queue on collision frame")) {
+                    return false;
+                }
+
+                renderer.RenderScene(mixScene, camera, renderTarget, renderDepth, gpuSettings);
+                VFXGpuPoolCountersReadback rbBridge{};
+                const auto pxBridge = readbackColorTarget();
+                const uint32_t litGreen = countLitPixels(pxBridge);
+                if (!check(renderer.InspectVFXGpuPoolCountersForTest(mixInst->Emitters[1].GpuPoolKey, rbBridge) &&
+                               rbBridge.Valid && rbBridge.AliveCount == 6u && rbBridge.IndirectInstanceNum == 6u &&
+                               (rbBridge.AliveCount + rbBridge.FreeCount == rbBridge.Capacity),
+                           "M20-C2.1 GPU child burst simulates all 6 bridged particles on the exact collision frame") ||
+                    !check(litGreen > 20u,
+                           "M20-C2.1 Bridged GPU child burst renders visible pixels on exact collision frame")) {
+                    return false;
+                }
+                mixScene->OnRuntimeStop(nullptr);
+            }
+
+            device.WaitIdle();
+            if (!check(GetRHIValidationErrorCount() == 0,
+                       "M20-C2.1 All GPU compute simulation & indirect tests complete with 0 NRI validation errors")) {
+                return false;
+            }
+        }
+
         timings.clear();
         for (int frame = 0; frame < 10; ++frame)
             render();

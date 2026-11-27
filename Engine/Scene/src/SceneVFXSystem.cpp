@@ -7,6 +7,7 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/VFXHashPRNG.hpp>
+#include <Axle/VFXRoutePolicy.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <chrono>
@@ -32,6 +33,79 @@ namespace Axle {
                 axes[a] /= std::max(scale[a], 0.0001f);
             }
             return glm::normalize(glm::quat_cast(axes));
+        }
+
+        uint64_t MakeGpuPoolKey(VFXInstanceHandle handle, uint32_t emitterIndex) {
+            return (static_cast<uint64_t>(handle.Slot) << 32u) |
+                   (static_cast<uint64_t>(handle.Generation & 0xFFFFu) << 16u) |
+                   static_cast<uint64_t>(emitterIndex & 0xFFFFu);
+        }
+
+        void ResolveInstanceRoutes(VFXRuntimeInstance& inst,
+                                   bool gpuAvailable,
+                                   bool allowAutoGpu,
+                                   uint32_t autoMinMaxParticles) {
+            inst.RuntimeDiagnostics.clear();
+            inst.FallbackOrFailureReason.clear();
+            bool anyGpu = false;
+            std::string firstFallback;
+
+            for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
+                auto& stack = inst.Emitters[idx];
+                VFXRouteContext ctx{};
+                ctx.GpuSimulationAvailable = gpuAvailable;
+                ctx.AllowAutoToGpu = allowAutoGpu;
+                ctx.AutoGpuMinMaxParticles = autoMinMaxParticles;
+
+                const EmitterDefinition ed = stack.GetDefinition();
+                const VFXRouteResolution res = VFXRoutePolicy::ResolveEmitter(ed, &inst.EffectiveDefinition, ctx);
+                stack.ResolvedRoute = res.ResolvedRoute;
+                stack.RouteFallbackUsed = res.FallbackUsed;
+                stack.RouteDiagnosticCode = res.DiagnosticCode;
+                stack.RouteDiagnosticReason = res.DiagnosticReason;
+
+                if (stack.ResolvedRoute == VFXExecutionRoute::GPU) {
+                    stack.GpuPoolKey = MakeGpuPoolKey(inst.Handle, static_cast<uint32_t>(idx));
+                    stack.GpuPoolCapacity = VFXRoutePolicy::ComputeGpuPoolCapacity(stack.Config.MaxParticles);
+                    if (stack.Enabled) {
+                        anyGpu = true;
+                    }
+                } else {
+                    stack.GpuPoolKey = 0ull;
+                    stack.GpuPoolCapacity = 0u;
+                }
+
+                if (res.FallbackUsed && !res.DiagnosticReason.empty()) {
+                    if (firstFallback.empty()) {
+                        firstFallback = res.DiagnosticReason;
+                    }
+                    inst.RuntimeDiagnostics.push_back({
+                        VFXDiagnosticSeverity::Warning,
+                        res.DiagnosticCode,
+                        stack.Id,
+                        res.DiagnosticReason
+                    });
+                }
+            }
+
+            inst.EffectiveRoute = anyGpu ? VFXExecutionRoute::GPU : VFXExecutionRoute::CPU;
+            inst.FallbackOrFailureReason = firstFallback;
+        }
+
+        void ResetGpuStackState(VFXRuntimeEmitterStack& stack) {
+            stack.GpuSimulationTime = 0.0f;
+            stack.GpuCycleTime = 0.0f;
+            stack.GpuPendingDeltaTime = 0.0f;
+            stack.GpuEmissionAccumulator = 0.0f;
+            stack.GpuPendingSpawns = 0u;
+            stack.GpuResetPending = true;
+            stack.GpuLogicalTickID += 1ull;
+            stack.GpuBridgePositionsAndScales.clear();
+            stack.GpuBridgeVelocitiesAndSalts.clear();
+            stack.GpuBridgeColors.clear();
+            for (auto& burst : stack.Config.Bursts) {
+                burst.Reset();
+            }
         }
 
         void ApplyMaterialOverrides(std::vector<VFXRuntimeEmitterStack>& emitters,
@@ -163,10 +237,26 @@ namespace Axle {
                         return s.Name == event.TargetEmitterName;
                     });
                 }
-                if (target == stacks.end() || !target->Enabled || !target->System) continue;
+                if (target == stacks.end() || !target->Enabled || (!target->System && target->ResolvedRoute != VFXExecutionRoute::GPU)) continue;
                 const auto count = std::min({event.Count, spawnsLeft, 200u});
                 if (event.Count > count) {
                     droppedSpawns += static_cast<uint64_t>(event.Count - count);
+                }
+                if (target->ResolvedRoute == VFXExecutionRoute::GPU) {
+                    const glm::vec3 inheritVel = event.InheritVelocity
+                        ? (event.WorldVelocity * event.VelocityInheritScale)
+                        : glm::vec3(0.0f);
+                    const glm::vec4 bridgeColor = event.InheritColor ? event.Color : glm::vec4(1.0f);
+                    for (uint32_t ci = 0u; ci < count; ++ci) {
+                        target->GpuBridgePositionsAndScales.push_back(glm::vec4(event.WorldPosition, 1.0f));
+                        const uint32_t salt = static_cast<uint32_t>(target->GpuBridgePositionsAndScales.size()) + ci * 17u;
+                        float saltBits = 0.0f;
+                        std::memcpy(&saltBits, &salt, sizeof(uint32_t));
+                        target->GpuBridgeVelocitiesAndSalts.push_back(glm::vec4(inheritVel, saltBits));
+                        target->GpuBridgeColors.push_back(bridgeColor);
+                    }
+                    spawnsLeft -= count;
+                    continue;
                 }
                 target->System->SpawnInherited(event.WorldPosition,
                                                event.WorldVelocity,
@@ -234,9 +324,6 @@ namespace Axle {
             inst.RequestedRoute = inst.EffectiveDefinition.Emitters.front().RequestedRoute;
         }
         inst.EffectiveRoute = VFXExecutionRoute::CPU;
-        if (inst.RequestedRoute == VFXExecutionRoute::GPU) {
-            inst.FallbackOrFailureReason = "cpu_simulation_active_pending_gpu_route";
-        }
 
         inst.Emitters.reserve(inst.EffectiveDefinition.Emitters.size());
         for (const auto& ed : inst.EffectiveDefinition.Emitters) {
@@ -246,6 +333,7 @@ namespace Axle {
             stack.Enabled = ed.Enabled;
             stack.Visible = true;
             stack.TriggerOnly = ed.TriggerOnly;
+            stack.RequestedRoute = ed.RequestedRoute;
             stack.OutputKind = ed.OutputKind;
             stack.MeshRef = ed.MeshRef;
             stack.SortLayer = ed.SortLayer;
@@ -272,8 +360,10 @@ namespace Axle {
                 stack.System->SetEmitting(inst.Playing && stack.Enabled && !stack.TriggerOnly &&
                                           stack.Config.PlayOnAwake);
             }
+            ResetGpuStackState(stack);
         }
 
+        ResolveInstanceRoutes(inst, m_GpuSimulationAvailable, m_AllowAutoGpuRoute, m_AutoGpuMinMaxParticles);
         BindPhysicsSceneToInstance(inst, physicsScene);
         UpdateInstanceWorldBounds(inst);
         inst.Transport.NotifyExternalReset(inst.Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
@@ -303,6 +393,8 @@ namespace Axle {
             auto& stack = inst.Emitters[i];
             const auto& ed = inst.EffectiveDefinition.Emitters[i];
             const auto prevRaycast = stack.Config.Collision.WorldRaycast;
+            stack.RequestedRoute = ed.RequestedRoute;
+            stack.OutputKind = ed.OutputKind;
             stack.Config = ed.Config;
             stack.Config.Collision.WorldRaycast = prevRaycast;
             stack.Resources = ed.Resources;
@@ -314,6 +406,10 @@ namespace Axle {
             }
         }
         ApplyMaterialOverrides(inst.Emitters, inst.ActiveMaterialOverrides);
+        if (!inst.EffectiveDefinition.Emitters.empty()) {
+            inst.RequestedRoute = inst.EffectiveDefinition.Emitters.front().RequestedRoute;
+        }
+        ResolveInstanceRoutes(inst, m_GpuSimulationAvailable, m_AllowAutoGpuRoute, m_AutoGpuMinMaxParticles);
         for (auto& stack : inst.Emitters) {
             if (stack.System) {
                 stack.System->SetConfig(stack.Config);
@@ -604,6 +700,7 @@ namespace Axle {
                     stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
                 }
                 stack.RibbonBuilder.Reset();
+                ResetGpuStackState(stack);
             }
         };
         hooks.SetEmitting = [this, &inst](bool emitting) {
@@ -702,6 +799,7 @@ namespace Axle {
                 stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
             }
             stack.RibbonBuilder.Reset();
+            ResetGpuStackState(stack);
         }
         inst->Transport.NotifyExternalReset(inst->Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
     }
@@ -750,9 +848,41 @@ namespace Axle {
                                    const glm::quat& worldRot) {
         auto* inst = GetInstance(handle);
         if (!inst || inst->Emitters.empty()) return;
-        if (inst->Emitters[0].System) {
-            inst->Emitters[0].System->EmitBurst(count, worldPos, worldRot);
+        auto& stack = inst->Emitters[0];
+        if (stack.ResolvedRoute == VFXExecutionRoute::GPU) {
+            const uint32_t room = (stack.GpuPoolCapacity > stack.GpuPendingSpawns)
+                ? (stack.GpuPoolCapacity - stack.GpuPendingSpawns)
+                : 0u;
+            stack.GpuPendingSpawns += std::min(count, room);
+            return;
         }
+        if (stack.System) {
+            stack.System->EmitBurst(count, worldPos, worldRot);
+        }
+    }
+
+    void SceneVFXSystem::AcknowledgeGpuSimulatedTick(uint64_t poolKey, uint64_t logicalTickID) {
+        if (poolKey == 0ull || logicalTickID == 0ull) return;
+        auto scan = [&](std::vector<VFXRuntimeInstance>& list) {
+            for (auto& inst : list) {
+                if (!inst.Handle.IsValid()) continue;
+                for (auto& stack : inst.Emitters) {
+                    if (stack.ResolvedRoute == VFXExecutionRoute::GPU &&
+                        stack.GpuPoolKey == poolKey &&
+                        stack.GpuLogicalTickID == logicalTickID) {
+                        stack.GpuPendingDeltaTime = 0.0f;
+                        stack.GpuPendingSpawns = 0u;
+                        stack.GpuResetPending = false;
+                        stack.GpuConsumedTickID = logicalTickID;
+                        stack.GpuBridgePositionsAndScales.clear();
+                        stack.GpuBridgeVelocitiesAndSalts.clear();
+                        stack.GpuBridgeColors.clear();
+                    }
+                }
+            }
+        };
+        scan(m_Instances);
+        scan(m_TransientInstances);
     }
 
     void SceneVFXSystem::UpdateInstanceWorldBounds(VFXRuntimeInstance& inst) {
@@ -797,6 +927,58 @@ namespace Axle {
         uint64_t instSpawnedThisTick = 0u;
         uint64_t instQueriesThisTick = 0u;
         for (auto& stack : inst.Emitters) {
+            if (stack.Enabled && stack.ResolvedRoute == VFXExecutionRoute::GPU) {
+                const float effectiveEmitScale = stack.System ? stack.System->GetEmissionScale() : 1.0f;
+                stack.GpuSimulationTime += dt;
+                stack.GpuCycleTime += dt;
+                stack.GpuPendingDeltaTime += dt;
+                stack.GpuLogicalTickID += 1ull;
+
+                const float duration = std::max(0.01f, stack.Config.Duration);
+                const bool delayElapsed = (stack.GpuSimulationTime >= stack.Config.StartDelay);
+                const float emitAge = std::max(0.0f, stack.GpuSimulationTime - stack.Config.StartDelay);
+                const bool activeTimeWindow = delayElapsed && (stack.Config.Looping || emitAge <= duration);
+                const bool canEmit = !stack.TriggerOnly &&
+                                     stack.Config.Modules.Emission &&
+                                     (!stack.System || stack.System->IsEmitting()) &&
+                                     activeTimeWindow;
+
+                uint32_t spawnsThisTick = 0u;
+                if (canEmit && effectiveEmitScale > 0.0f) {
+                    stack.GpuEmissionAccumulator +=
+                        std::max(0.0f, stack.Config.EmissionRate) * effectiveEmitScale * dt;
+                    const uint32_t rateCount = static_cast<uint32_t>(std::floor(stack.GpuEmissionAccumulator));
+                    stack.GpuEmissionAccumulator -= static_cast<float>(rateCount);
+                    spawnsThisTick += rateCount;
+
+                    for (auto& burst : stack.Config.Bursts) {
+                        while ((burst.Cycles == 0u || burst.CompletedCycles < burst.Cycles) &&
+                               emitAge + 1e-5f >= burst.NextTriggerTime) {
+                            uint32_t bCount = (burst.MinCount >= burst.MaxCount)
+                                ? burst.MinCount
+                                : ((burst.MinCount + burst.MaxCount) / 2u);
+                            if (effectiveEmitScale < 1.0f) {
+                                bCount = static_cast<uint32_t>(
+                                    std::round(static_cast<float>(bCount) * effectiveEmitScale));
+                            }
+                            spawnsThisTick += bCount;
+                            ++burst.CompletedCycles;
+                            if (burst.Interval > 0.0f) {
+                                burst.NextTriggerTime += burst.Interval;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+                const uint32_t headroom = (stack.GpuPoolCapacity > stack.GpuPendingSpawns)
+                    ? (stack.GpuPoolCapacity - stack.GpuPendingSpawns)
+                    : 0u;
+                const uint32_t accepted = std::min(spawnsThisTick, headroom);
+                stack.GpuPendingSpawns += accepted;
+                instSpawnedThisTick += accepted;
+                continue;
+            }
             if (stack.Enabled && stack.System) {
                 const auto t = stack.GetWorldTransform(inst.LastWorldPosition, inst.LastWorldRotation, inst.LastWorldScale);
                 const uint64_t droppedBefore = stack.System->GetDroppedCollisionQueryCount();
@@ -1086,7 +1268,9 @@ namespace Axle {
                 if (inst.Emitters[idx].System) {
                     inst.Emitters[idx].System->SetEmitterIndex(static_cast<uint32_t>(idx));
                 }
+                ResetGpuStackState(inst.Emitters[idx]);
             }
+            ResolveInstanceRoutes(inst, m_GpuSimulationAvailable, m_AllowAutoGpuRoute, m_AutoGpuMinMaxParticles);
             BindPhysicsSceneToInstance(inst, physicsScene);
             UpdateInstanceWorldBounds(inst);
             inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
@@ -1258,7 +1442,13 @@ namespace Axle {
             UpdateInstanceWorldBounds(inst);
             uint32_t curAlive = 0u;
             for (const auto& s : inst.Emitters) {
-                if (s.System) curAlive += s.System->GetActiveParticleCount();
+                if (s.ResolvedRoute == VFXExecutionRoute::GPU) {
+                    if (s.GpuPendingSpawns > 0u || !s.GpuBridgePositionsAndScales.empty() || s.GpuLogicalTickID > 0u) {
+                        curAlive += 1u;
+                    }
+                } else if (s.System) {
+                    curAlive += s.System->GetActiveParticleCount();
+                }
             }
             const VFXSignificanceDecision decision = VFXScalability::EvaluateSignificance(
                 inst.EffectiveDefinition.SignificancePolicy,

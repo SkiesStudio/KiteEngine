@@ -1,0 +1,373 @@
+// =============================================================================
+// Axle Engine - VFXGpuUberCS.hlsl
+// SM 6.0 Bounded GPU Compute Simulation Shader (D3D12 DXIL & Vulkan SPIR-V)
+// Zero Push Constants (256B Root Descriptor CBV at b0, space0)
+// Guarantees AliveCount + FreeCount == PoolCapacity at every step.
+// =============================================================================
+
+#include "VFXHashPRNG.hlsli"
+
+struct VFXGpuParticleState {
+    float3 Position;
+    float  Age;
+    float3 Velocity;
+    float  Lifetime;
+    float  StartSize;
+    float  EndSize;
+    float  Rotation;
+    float  AngularVelocity;
+    float4 StartColor;
+    float4 CustomData;
+    uint   SeedUID;
+    uint   AliveFlags;
+    uint   Pad0;
+    uint   Pad1;
+};
+
+struct VFXGpuBridgeSpawn {
+    float3 Position;
+    float  Scale;
+    float3 Velocity;
+    uint   SeedSalt;
+    float4 Color;
+};
+
+struct VFXRenderParticle {
+    float3 Position;         float ScaleX;
+    float3 Velocity;         float ScaleY;
+    float  ScaleZ;           uint  QuatSnorm16_XY;
+    uint   QuatSnorm16_ZW;   uint  ParticleUID;
+    uint   ColorRG_Half;     uint  ColorBA_Half;
+    uint   FlipbookFrames16; uint  AgeAndSubBlend_Half2;
+};
+
+struct DrawIndexedCommand {
+    uint indexNum;
+    uint instanceNum;
+    uint baseIndex;
+    int  baseVertex;
+    uint baseInstance;
+};
+
+cbuffer VFXGpuUberParams : register(b0, space0) {
+    float4x4 u_LocalToWorld;
+    float4   u_ConstantAccelAndGravity; // xyz = ConstAccel, w = Gravity * -9.81
+    float4   u_TimeAndDrag;             // x = dt, y = simTime, z = drag, w = emissionRate
+    float4   u_Ranges0;                 // x = lifeMin, y = lifeMax, z = speedMin, w = speedMax
+    float4   u_Ranges1;                 // x = startSizeMin, y = startSizeMax, z = endSizeMin, w = endSizeMax
+    float4   u_RotRanges;               // x = startRotMin, y = startRotMax, z = angVelMin, w = angVelMax
+    float4   u_StartColor;
+    float4   u_EndColor;
+    float4   u_ShapeParams;             // x = radius/ext.x, y = radius/ext.y, z = coneAngle/ext.z, w = lineLength
+    float4   u_ShapeDirAndSurface;      // xyz = direction, w = surfaceOnly
+    uint4    u_CountsAndSeed;           // x = capacity, y = pendingRateSpawns, z = instanceSeed, w = emitterSalt
+    uint4    u_FlagsAndBridge;          // x = simSpace(1=Local), y = shapeType, z = bridgeSpawnCount, w = simFlags
+    uint4    u_IndirectAndFlipbook;     // x = drawIndexCount, y = totalFrames, z = animCycles1000, w = flipbookPacked
+};
+
+RWStructuredBuffer<VFXGpuParticleState> g_StateBuffer     : register(u0, space1);
+RWStructuredBuffer<uint>                g_FreeStack       : register(u1, space1);
+RWStructuredBuffer<uint>                g_FreeCount       : register(u2, space1);
+RWStructuredBuffer<uint>                g_AliveA          : register(u3, space1);
+RWStructuredBuffer<uint>                g_AliveB          : register(u4, space1);
+RWStructuredBuffer<uint>                g_Counters        : register(u5, space1);
+RWStructuredBuffer<VFXRenderParticle>   g_RenderParticles : register(u6, space1);
+RWStructuredBuffer<DrawIndexedCommand>  g_IndirectArgs    : register(u7, space1);
+
+StructuredBuffer<VFXGpuBridgeSpawn>   g_BridgeSpawns    : register(t0, space2);
+
+uint PackHalf2(float2 v) {
+    uint lo = f32tof16(v.x) & 0xFFFFu;
+    uint hi = f32tof16(v.y) & 0xFFFFu;
+    return lo | (hi << 16u);
+}
+
+uint PackSnorm16Pair(float a, float b) {
+    int qa = int(round(clamp(a, -1.0, 1.0) * 32767.0));
+    int qb = int(round(clamp(b, -1.0, 1.0) * 32767.0));
+    return (uint(qa) & 0xFFFFu) | ((uint(qb) & 0xFFFFu) << 16u);
+}
+
+VFXRenderParticle PackRenderParticle(VFXGpuParticleState s) {
+    float normAge = clamp(s.Age / max(s.Lifetime, 1e-4), 0.0, 1.0);
+    float size = (((u_FlagsAndBridge.w & 1u) != 0u) ? lerp(s.StartSize, s.EndSize, normAge) : s.StartSize);
+    size = max(size, 0.0);
+
+    float4 col = s.StartColor;
+    if ((u_FlagsAndBridge.w & 2u) != 0u) {
+        col = lerp(s.StartColor, float4(u_EndColor.rgb * (s.StartColor.rgb / max(u_StartColor.rgb, float3(1e-4, 1e-4, 1e-4))), u_EndColor.a), normAge);
+        if (max(u_StartColor.r, max(u_StartColor.g, u_StartColor.b)) <= 1e-4) {
+            col = lerp(s.StartColor, u_EndColor, normAge);
+        }
+    }
+
+    float halfRot = s.Rotation * 0.5;
+    float qz = sin(halfRot);
+    float qw = cos(halfRot);
+
+    uint totalFrames = max(1u, u_IndirectAndFlipbook.y);
+    float animCycles = float(u_IndirectAndFlipbook.z) * 0.001;
+    bool clampFlip = (u_IndirectAndFlipbook.w & (1u << 16u)) != 0u;
+    float rawFrame = normAge * animCycles * float(totalFrames);
+    float fFrame = clampFlip ? clamp(rawFrame, 0.0, float(totalFrames - 1u)) : fmod(max(rawFrame, 0.0), float(totalFrames));
+    uint frame0 = min(uint(floor(fFrame)), totalFrames - 1u);
+    uint frame1 = clampFlip ? min(frame0 + 1u, totalFrames - 1u) : ((frame0 + 1u) % totalFrames);
+    float subBlend = frac(fFrame);
+
+    VFXRenderParticle rp;
+    rp.Position = s.Position;
+    rp.ScaleX = size;
+    rp.Velocity = s.Velocity;
+    rp.ScaleY = size;
+    rp.ScaleZ = size;
+    rp.QuatSnorm16_XY = PackSnorm16Pair(0.0, 0.0);
+    rp.QuatSnorm16_ZW = PackSnorm16Pair(qz, qw);
+    rp.ParticleUID = s.SeedUID;
+    rp.ColorRG_Half = PackHalf2(col.rg);
+    rp.ColorBA_Half = PackHalf2(col.ba);
+    rp.FlipbookFrames16 = (frame0 & 0xFFFFu) | ((frame1 & 0xFFFFu) << 16u);
+    rp.AgeAndSubBlend_Half2 = PackHalf2(float2(s.Age, subBlend));
+    return rp;
+}
+
+void BuildBasis(float3 n, out float3 t, out float3 b) {
+    float3 up = (abs(n.y) < 0.999) ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    t = normalize(cross(up, n));
+    b = cross(n, t);
+}
+
+void SampleEmitterShape(uint seed, uint emitterSalt, uint uid, out float3 outOffset, out float3 outDir) {
+    uint shapeType = u_FlagsAndBridge.y;
+    float3 axis = normalize(u_ShapeDirAndSurface.xyz);
+    bool surfaceOnly = u_ShapeDirAndSurface.w > 0.5;
+    outOffset = float3(0.0, 0.0, 0.0);
+    outDir = axis;
+
+    if (shapeType == 0u) {
+        outDir = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 0u);
+    } else if (shapeType == 1u) {
+        float3 d = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 1u);
+        float rScale = surfaceOnly ? 1.0 : pow(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 2u), 1.0 / 3.0);
+        outOffset = d * (u_ShapeParams.x * rScale);
+        outDir = d;
+    } else if (shapeType == 2u) {
+        float3 d = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 3u);
+        if (dot(d, axis) < 0.0) d = -d;
+        float rScale = surfaceOnly ? 1.0 : pow(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 4u), 1.0 / 3.0);
+        outOffset = d * (u_ShapeParams.x * rScale);
+        outDir = d;
+    } else if (shapeType == 3u) {
+        float3 u = float3(
+            VFXRandRange(-1.0, 1.0, seed, emitterSalt, uid, VFX_SALT_SHAPE, 5u),
+            VFXRandRange(-1.0, 1.0, seed, emitterSalt, uid, VFX_SALT_SHAPE, 6u),
+            VFXRandRange(-1.0, 1.0, seed, emitterSalt, uid, VFX_SALT_SHAPE, 7u));
+        outOffset = u * (u_ShapeParams.xyz * 0.5);
+        outDir = axis;
+    } else if (shapeType == 4u) {
+        float3 t, b;
+        BuildBasis(axis, t, b);
+        float phi = VFXRandRange(0.0, 6.28318530718, seed, emitterSalt, uid, VFX_SALT_SHAPE, 8u);
+        float rad = surfaceOnly ? u_ShapeParams.x : (u_ShapeParams.x * sqrt(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 9u)));
+        float cosTheta = lerp(cos(clamp(u_ShapeParams.z, 0.0, 1.56)), 1.0, VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 10u));
+        float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+        outOffset = (cos(phi) * t + sin(phi) * b) * rad;
+        outDir = normalize(axis * cosTheta + (cos(phi) * t + sin(phi) * b) * sinTheta);
+    } else if (shapeType == 5u) {
+        float s = VFXRandRange(-0.5, 0.5, seed, emitterSalt, uid, VFX_SALT_SHAPE, 11u);
+        outOffset = axis * (s * u_ShapeParams.w);
+        outDir = VFXRandUnitVector(seed, emitterSalt, uid, VFX_SALT_SHAPE, 12u);
+    } else {
+        float3 t, b;
+        BuildBasis(axis, t, b);
+        float phi = VFXRandRange(0.0, 6.28318530718, seed, emitterSalt, uid, VFX_SALT_SHAPE, 13u);
+        float rad = surfaceOnly ? u_ShapeParams.x : (u_ShapeParams.x * sqrt(VFXRandFloat01(seed, emitterSalt, uid, VFX_SALT_SHAPE, 14u)));
+        outOffset = (cos(phi) * t + sin(phi) * b) * rad;
+        outDir = axis;
+    }
+}
+
+[numthreads(64, 1, 1)]
+void InitPoolCS(uint3 tid : SV_DispatchThreadID) {
+    uint idx = tid.x;
+    uint capacity = u_CountsAndSeed.x;
+    if (idx < capacity) {
+        VFXGpuParticleState emptyState = (VFXGpuParticleState)0;
+        g_StateBuffer[idx] = emptyState;
+        g_FreeStack[idx] = (capacity - 1u) - idx;
+        g_AliveA[idx] = 0u;
+        g_AliveB[idx] = 0u;
+    }
+    if (idx == 0u) {
+        g_FreeCount[0] = capacity;
+        g_FreeCount[1] = 0u;
+        g_FreeCount[2] = 1u;
+        g_FreeCount[3] = 0u;
+        g_Counters[0] = 0u;
+        g_Counters[1] = 0u;
+        g_Counters[2] = 0u;
+        g_Counters[3] = 0u;
+        DrawIndexedCommand cmd;
+        cmd.indexNum = u_IndirectAndFlipbook.x;
+        cmd.instanceNum = 0u;
+        cmd.baseIndex = 0u;
+        cmd.baseVertex = 0;
+        cmd.baseInstance = 0u;
+        g_IndirectArgs[0] = cmd;
+    }
+}
+
+[numthreads(1, 1, 1)]
+void PrepareTickCS(uint3 tid : SV_DispatchThreadID) {
+    uint prevAlive = min(g_Counters[0], u_CountsAndSeed.x);
+    g_Counters[2] = prevAlive; // Update input count
+    g_Counters[1] = 0u;        // Compacted output alive count
+}
+
+[numthreads(64, 1, 1)]
+void UpdateAndCompactCS(uint3 tid : SV_DispatchThreadID) {
+    uint idx = tid.x;
+    uint prevAlive = g_Counters[2];
+    if (idx >= prevAlive) return;
+
+    uint slot = g_AliveA[idx];
+    if (slot >= u_CountsAndSeed.x) return;
+
+    VFXGpuParticleState s = g_StateBuffer[slot];
+    if ((s.AliveFlags & 1u) == 0u) return;
+
+    float dt = max(u_TimeAndDrag.x, 0.0);
+    s.Age += dt;
+    if (s.Age >= s.Lifetime) {
+        s.AliveFlags = 0u;
+        g_StateBuffer[slot] = s;
+        uint pushIdx = 0u;
+        InterlockedAdd(g_FreeCount[0], 1u, pushIdx);
+        if (pushIdx < u_CountsAndSeed.x) {
+            g_FreeStack[pushIdx] = slot;
+        }
+        return;
+    }
+
+    float3 accel = float3(
+        u_ConstantAccelAndGravity.x,
+        u_ConstantAccelAndGravity.y + u_ConstantAccelAndGravity.w,
+        u_ConstantAccelAndGravity.z);
+    s.Velocity += accel * dt;
+    float dragFactor = max(0.0, 1.0 - u_TimeAndDrag.z * dt);
+    s.Velocity *= dragFactor;
+    s.Position += s.Velocity * dt;
+    s.Rotation += s.AngularVelocity * dt;
+
+    g_StateBuffer[slot] = s;
+    g_RenderParticles[slot] = PackRenderParticle(s);
+
+    uint outIdx = 0u;
+    InterlockedAdd(g_Counters[1], 1u, outIdx);
+    if (outIdx < u_CountsAndSeed.x) {
+        g_AliveB[outIdx] = slot;
+    }
+}
+
+[numthreads(1, 1, 1)]
+void ReserveSpawnCS(uint3 tid : SV_DispatchThreadID) {
+    uint freeAvail = min(g_FreeCount[0], u_CountsAndSeed.x);
+    uint desired = u_CountsAndSeed.y + u_FlagsAndBridge.z;
+    uint actualSpawns = min(desired, freeAvail);
+    uint reservedBase = freeAvail - actualSpawns;
+    g_FreeCount[0] = reservedBase;
+    g_Counters[2] = reservedBase;
+    g_Counters[3] = actualSpawns;
+    uint uidBase = 0u;
+    InterlockedAdd(g_FreeCount[2], actualSpawns, uidBase);
+    g_FreeCount[1] = uidBase;
+}
+
+[numthreads(64, 1, 1)]
+void SpawnCS(uint3 tid : SV_DispatchThreadID) {
+    uint spawnIdx = tid.x;
+    uint actualSpawns = g_Counters[3];
+    if (spawnIdx >= actualSpawns) return;
+
+    uint popIdx = g_Counters[2] + spawnIdx;
+    if (popIdx >= u_CountsAndSeed.x) return;
+
+    uint slot = g_FreeStack[popIdx];
+    if (slot >= u_CountsAndSeed.x) return;
+
+    uint uid = g_FreeCount[1] + spawnIdx;
+    uint seed = u_CountsAndSeed.z;
+    uint salt = u_CountsAndSeed.w;
+    bool simLocal = (u_FlagsAndBridge.x != 0u);
+    uint bridgeCount = u_FlagsAndBridge.z;
+
+    float3 localOffset = float3(0.0, 0.0, 0.0);
+    float3 localDir = float3(0.0, 1.0, 0.0);
+    SampleEmitterShape(seed, salt, uid, localOffset, localDir);
+
+    float speed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt, uid, VFX_SALT_INITIAL_SPEED, 0u);
+    float life = max(0.01, VFXRandRange(u_Ranges0.x, u_Ranges0.y, seed, salt, uid, VFX_SALT_LIFETIME, 0u));
+    float startSize = VFXRandRange(u_Ranges1.x, u_Ranges1.y, seed, salt, uid, VFX_SALT_START_SIZE, 0u);
+    float endSize = VFXRandRange(u_Ranges1.z, u_Ranges1.w, seed, salt, uid, VFX_SALT_END_SIZE, 0u);
+    float startRot = VFXRandRange(u_RotRanges.x, u_RotRanges.y, seed, salt, uid, VFX_SALT_START_ROTATION, 0u);
+    float angVel = VFXRandRange(u_RotRanges.z, u_RotRanges.w, seed, salt, uid, VFX_SALT_ANGULAR_VELOCITY, 0u);
+
+    VFXGpuParticleState s;
+    s.Age = 0.0;
+    s.Lifetime = life;
+    s.StartSize = startSize;
+    s.EndSize = endSize;
+    s.Rotation = startRot;
+    s.AngularVelocity = angVel;
+    s.StartColor = u_StartColor;
+    s.CustomData = float4(0.0, 0.0, 0.0, 0.0);
+    s.SeedUID = uid;
+    s.AliveFlags = 1u;
+    s.Pad0 = 0u;
+    s.Pad1 = 0u;
+
+    if (spawnIdx < bridgeCount) {
+        VFXGpuBridgeSpawn b = g_BridgeSpawns[spawnIdx];
+        uint bridgeUid = uid ^ b.SeedSalt;
+        SampleEmitterShape(seed, salt ^ 0x9E37u, bridgeUid, localOffset, localDir);
+        float bSpeed = VFXRandRange(u_Ranges0.z, u_Ranges0.w, seed, salt ^ 0x9E37u, bridgeUid, VFX_SALT_INITIAL_SPEED, 0u);
+        s.Position = b.Position + localOffset;
+        s.Velocity = b.Velocity + localDir * bSpeed;
+        s.StartColor = b.Color * u_StartColor;
+        s.StartSize *= max(b.Scale, 0.01);
+        s.EndSize *= max(b.Scale, 0.01);
+    } else if (simLocal) {
+        s.Position = localOffset;
+        s.Velocity = localDir * speed;
+    } else {
+        s.Position = mul(u_LocalToWorld, float4(localOffset, 1.0)).xyz;
+        s.Velocity = mul((float3x3)u_LocalToWorld, localDir * speed);
+    }
+
+    g_StateBuffer[slot] = s;
+    g_RenderParticles[slot] = PackRenderParticle(s);
+
+    uint outIdx = 0u;
+    InterlockedAdd(g_Counters[1], 1u, outIdx);
+    if (outIdx < u_CountsAndSeed.x) {
+        g_AliveB[outIdx] = slot;
+    }
+}
+
+[numthreads(64, 1, 1)]
+void FinalizeIndirectCS(uint3 tid : SV_DispatchThreadID) {
+    uint idx = tid.x;
+    uint finalAlive = min(g_Counters[1], u_CountsAndSeed.x);
+    if (idx < finalAlive) {
+        g_AliveA[idx] = g_AliveB[idx];
+    }
+    if (idx == 0u) {
+        g_Counters[0] = finalAlive;
+        DrawIndexedCommand cmd;
+        cmd.indexNum = u_IndirectAndFlipbook.x;
+        cmd.instanceNum = finalAlive;
+        cmd.baseIndex = 0u;
+        cmd.baseVertex = 0;
+        cmd.baseInstance = 0u;
+        g_IndirectArgs[0] = cmd;
+    }
+}

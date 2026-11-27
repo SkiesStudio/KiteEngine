@@ -17,6 +17,7 @@
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
+#include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include <Axle/Log.hpp>
 #include <Axle/PhysicsScene.hpp>
@@ -1109,6 +1110,7 @@ namespace Axle {
         fs.SkyboxPass = m_SkyboxAndResolvePass.get();
         fs.ShadowsPass = m_ShadowPass.get();
         fs.EnvCoordinator = m_EnvironmentCoordinator.get();
+        fs.VFXSimPass = m_VFXSimulationPass.get();
         fs.VFXPass = m_VFXTranslucentPass.get();
         fs.LastGIFrame = &m_LastGIFrame;
         fs.TemporalSelection = &temporalSelection;
@@ -1226,6 +1228,12 @@ namespace Axle {
             ~SchedulerScopeGuard() { Scheduler.Clear(); }
         } schedulerScope{m_PassScheduler};
 
+        if (m_VFXSimulationPass) {
+            m_VFXSimulationPass->SetFrameInputs({
+                settings.EnableParticles && m_VFXSimulationPass->HasPendingOrActiveGpuWork(),
+                &fs.DispatchCount
+            });
+        }
         if (m_VFXTranslucentPass) {
             m_VFXTranslucentPass->ResetViewPreparation();
         }
@@ -1448,6 +1456,9 @@ namespace Axle {
         });
 
         // Register persistent IRenderPass objects / stages cleanly with RenderPassScheduler.
+        if (m_VFXSimulationPass) {
+            m_PassScheduler.AddBorrowed(*m_VFXSimulationPass);
+        }
         m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->LightingAndShadowsStage());
         if (useGTAO) {
             m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->SurfaceNormalStage());
@@ -1556,6 +1567,7 @@ namespace Axle {
         }
         m_EnvironmentCoordinator->StampCompletion(frameCompletion);
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
+        if (m_VFXSimulationPass) m_VFXSimulationPass->StampCompletion(frameCompletion);
         if (m_VFXTranslucentPass) m_VFXTranslucentPass->StampCompletion(frameCompletion);
         m_SkyboxAndResolvePass->StampCompletion(frameCompletion);
         m_DrawListBuilder->StampCompletion(frameCompletion);

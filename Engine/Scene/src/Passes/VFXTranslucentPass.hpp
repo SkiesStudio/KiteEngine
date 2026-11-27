@@ -66,6 +66,12 @@ namespace Axle::Passes {
         nri::Descriptor* NormalSRV = nullptr;
         bool UseMaterialGraph = false;
         uint32_t GraphDrawIndex = UINT32_MAX;
+        bool IsGpuIndirect = false;
+        uint64_t GpuPoolKey = 0ull;
+        const RHI::RHIBuffer* GpuParticlesBuffer = nullptr;
+        const RHI::RHIBuffer* GpuAliveIndicesBuffer = nullptr;
+        const RHI::RHIBuffer* GpuIndirectArgsBuffer = nullptr;
+        nri::DescriptorSet* GpuSpace7Set = nullptr;
     };
 
     struct VFXStageBinding {
@@ -267,6 +273,7 @@ namespace Axle::Passes {
             nri::DescriptorSet* Space5Set = nullptr;
             nri::DescriptorSet* Space7Set = nullptr;
             std::vector<nri::DescriptorSet*> Space1Sets;
+            std::vector<nri::DescriptorSet*> GpuSpace7Sets;
             std::vector<VFXGraphDrawResources> GraphDraws;
             std::vector<std::shared_ptr<const RHI::RHIMeshView>> RetainedMeshes;
             uint32_t ParticleCapacity = 0;

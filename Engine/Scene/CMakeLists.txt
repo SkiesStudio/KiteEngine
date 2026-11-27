@@ -94,6 +94,7 @@ add_library(AxleScene STATIC
     src/Passes/CaptureCoordinator.cpp
     src/Passes/ForwardOpaquePass.cpp
     src/Passes/TransparentAndRefractionPass.cpp
+    src/Passes/VFXSimulationPass.cpp
     src/Passes/VFXTranslucentPass.cpp
     src/Passes/SkyboxAndResolvePass.cpp
     src/Passes/SceneFrameState.cpp

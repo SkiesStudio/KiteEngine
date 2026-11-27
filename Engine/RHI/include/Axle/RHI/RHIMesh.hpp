@@ -30,6 +30,7 @@ namespace Axle::RHI {
         bool IsValid() const { return m_Vertices.IsLive() && m_Indices.IsLive() && m_IndexCount>0; }
         void Bind(RHICommandBuffer& commands) const;
         void Draw(RHICommandBuffer& commands, uint32_t instances = 1) const;
+        uint32_t GetIndexCount() const { return m_IndexCount; }
         size_t GetSubmeshCount() const { return m_SubmeshCount; }
         const glm::vec3& GetBoundingMin() const {return m_BoundingMin;}
         const glm::vec3& GetBoundingMax() const {return m_BoundingMax;}

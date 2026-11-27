@@ -1,0 +1,145 @@
+#pragma once
+
+#include "PassShaderUtils.hpp"
+#include <Axle/RenderGraph.hpp>
+#include <Axle/RenderPass.hpp>
+#include <Axle/VFXRenderTypes.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorPool.hpp>
+#include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <cstdint>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace Axle {
+    class RenderWorld;
+}
+
+namespace Axle::Passes {
+
+    struct VFXGpuPoolRenderView {
+        const RHI::RHIBuffer* RenderParticlesBuffer = nullptr;
+        const RHI::RHIBuffer* AliveIndicesBuffer = nullptr;
+        const RHI::RHIBuffer* IndirectArgsBuffer = nullptr;
+        uint32_t PoolCapacity = 0u;
+        uint64_t LastSimulatedLogicalTickID = 0ull;
+    };
+
+    class VFXSimulationPass final : public IRenderPass {
+    public:
+        struct FrameInputs {
+            bool Enabled = false;
+            uint32_t* DispatchCount = nullptr;
+        };
+
+        VFXSimulationPass() = default;
+        ~VFXSimulationPass() override { Shutdown(); }
+
+        VFXSimulationPass(const VFXSimulationPass&) = delete;
+        VFXSimulationPass& operator=(const VFXSimulationPass&) = delete;
+
+        bool Init(RHI::RHIDevice& device);
+        void Shutdown();
+        bool IsInitialized() const { return m_Initialized; }
+
+        bool PrepareFrame(const RenderWorld& world);
+        void SetFrameInputs(const FrameInputs& inputs) { m_PendingInputs = inputs; }
+        void StampCompletion(const RHI::RHICompletionToken& token);
+
+        const char* GetName() const override { return "VFXSimulation"; }
+        RenderPassResult Configure(const RenderPassContext& context) override;
+        void Declare(RenderGraph& graph) override;
+        RenderPassResult Prepare(const RenderPassContext& context) override;
+        RenderPassResult Record(const RenderPassContext& context) override;
+        void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        VFXGpuPoolRenderView GetEmitterRenderView(uint64_t poolKey) const;
+        bool HasPendingOrActiveGpuWork() const { return !m_PreparedSteps.empty(); }
+
+        // Test-only post-frame counter inspection (WaitIdle + Copy; NEVER called inside RenderScene).
+        bool ReadbackPoolDiagnosticsForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
+
+    private:
+        struct GpuPool {
+            uint64_t PoolKey = 0ull;
+            uint32_t Capacity = 0u;
+            uint64_t LastSimulatedLogicalTickID = 0ull;
+            uint64_t LastTouchedFrame = 0ull;
+            bool Initialized = false;
+
+            RHI::RHIBuffer StateBuffer;
+            RHI::RHIBuffer FreeStackBuffer;
+            RHI::RHIBuffer FreeCountBuffer;
+            RHI::RHIBuffer AliveABuffer;
+            RHI::RHIBuffer AliveBBuffer;
+            RHI::RHIBuffer CountersBuffer;
+            RHI::RHIBuffer RenderParticlesBuffer;
+            RHI::RHIBuffer IndirectArgsBuffer;
+        };
+
+        struct PreparedStep {
+            uint64_t PoolKey = 0ull;
+            uint64_t LogicalTickID = 0ull;
+            uint32_t PoolCapacity = 0u;
+            uint32_t ParamsCBOffsetBytes = 0u;
+            uint32_t PendingRateSpawns = 0u;
+            uint32_t BridgeSpawnOffset = 0u;
+            uint32_t BridgeSpawnCount = 0u;
+            bool NeedsInit = false;
+            bool NeedsSimulate = false;
+            VFXGpuUberParams Params{};
+        };
+
+        struct FrameSlot {
+            RHI::RHIBuffer ParamsCBVBuffer;
+            RHI::RHIBuffer BridgeSpawnBuffer;
+            RHI::RHIDescriptorPool DescriptorPool;
+            nri::DescriptorSet* BridgeSet = nullptr;
+            std::vector<nri::DescriptorSet*> UavSets;
+            uint32_t ParamsCapacityCount = 0u;
+            uint32_t BridgeCapacityCount = 0u;
+            RHI::RHICompletionToken LastUsedToken{};
+        };
+
+        bool CompileComputePipelines(RHI::RHIDevice& device);
+        bool CreateFrameResources(RHI::RHIDevice& device);
+        GpuPool* AcquireOrResizePool(uint64_t poolKey, uint32_t capacity, bool forceReset);
+        void DestroyPool(GpuPool& pool);
+        bool EnsureSlotDescriptorSets(FrameSlot& slot, uint32_t emitterCount);
+        bool EnsureSlotParamsCapacity(FrameSlot& slot, uint32_t emitterCount);
+        bool EnsureSlotBridgeCapacity(FrameSlot& slot, uint32_t spawnCount);
+        void DispatchGlobalComputeBarrier(RHI::RHICommandBuffer& commands) const;
+
+        RHI::RHIDevice* m_Device = nullptr;
+        bool m_Initialized = false;
+        uint64_t m_FrameCounter = 0ull;
+        uint32_t m_ActiveSlot = 0u;
+        PassRecorder m_Recorder;
+
+        RHI::RHIShaderBytecode m_InitPoolCS;
+        RHI::RHIShaderBytecode m_PrepareTickCS;
+        RHI::RHIShaderBytecode m_UpdateAndCompactCS;
+        RHI::RHIShaderBytecode m_ReserveSpawnCS;
+        RHI::RHIShaderBytecode m_SpawnCS;
+        RHI::RHIShaderBytecode m_FinalizeIndirectCS;
+
+        RHI::RHIPipelineLayout m_PipelineLayout;
+        nri::Pipeline* m_InitPoolPipeline = nullptr;
+        nri::Pipeline* m_PrepareTickPipeline = nullptr;
+        nri::Pipeline* m_UpdateAndCompactPipeline = nullptr;
+        nri::Pipeline* m_ReserveSpawnPipeline = nullptr;
+        nri::Pipeline* m_SpawnPipeline = nullptr;
+        nri::Pipeline* m_FinalizeIndirectPipeline = nullptr;
+
+        RHI::RHIBuffer m_DummyBridgeBuffer;
+        std::vector<FrameSlot> m_Slots;
+        std::unordered_map<uint64_t, GpuPool> m_Pools;
+        std::vector<PreparedStep> m_PreparedSteps;
+        FrameInputs m_PendingInputs{};
+    };
+
+} // namespace Axle::Passes

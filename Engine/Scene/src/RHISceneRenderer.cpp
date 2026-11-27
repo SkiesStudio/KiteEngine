@@ -18,6 +18,7 @@
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
+#include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include <Axle/Log.hpp>
 #include <Axle/MeshResourceResolver.hpp>
@@ -30,6 +31,7 @@
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneExtraction.hpp>
+#include <Axle/SceneVFXSystem.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/LightingComponents.hpp>
 #include <Axle/CameraComponents.hpp>
@@ -260,6 +262,13 @@ namespace Axle {
             }
         }
 
+        m_VFXSimulationPass = std::make_unique<Passes::VFXSimulationPass>();
+        if (!m_VFXSimulationPass->Init(device)) {
+            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXSimulationPass!");
+            Shutdown();
+            return false;
+        }
+
         m_VFXTranslucentPass = std::make_unique<Passes::VFXTranslucentPass>();
         if (!m_VFXTranslucentPass->Init(device)) {
             AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Unified space7 VFXTranslucentPass!");
@@ -320,6 +329,10 @@ namespace Axle {
         if (m_VFXTranslucentPass) {
             m_VFXTranslucentPass->Shutdown();
             m_VFXTranslucentPass.reset();
+        }
+        if (m_VFXSimulationPass) {
+            m_VFXSimulationPass->Shutdown();
+            m_VFXSimulationPass.reset();
         }
 
         if (m_PostProcessPass) m_PostProcessPass->Shutdown();
@@ -780,6 +793,14 @@ namespace Axle {
             world, mainCamera, reflector, targetWidth, targetHeight, settings);
     }
 
+    bool RHISceneRenderer::InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const {
+        if (!m_VFXSimulationPass || !m_VFXSimulationPass->IsInitialized()) {
+            out = {};
+            return false;
+        }
+        return m_VFXSimulationPass->ReadbackPoolDiagnosticsForTest(poolKey, out);
+    }
+
     void RHISceneRenderer::SetSkyboxParameters(const SkyboxComponent& skybox) {
         m_SkyboxAndResolvePass->SetSkyboxParameters(skybox);
     }
@@ -954,7 +975,15 @@ namespace Axle {
         if (!ResolveRenderWorldResources(world)) return;
         RenderWorldView(world, camera, colorTarget, colorRTV, depthTarget, depthDSV,
                         width, height, settings, physicsScene, std::move(viewTargets));
-        if (m_LastRenderSucceeded) PublishMaterialFeedback(*scene, world);
+        if (m_LastRenderSucceeded) {
+            PublishMaterialFeedback(*scene, world);
+            for (const auto& gpuStep : world.VFX.GpuEmitters) {
+                if (gpuStep.SimulateStep) {
+                    scene->GetVFXSystem().AcknowledgeGpuSimulatedTick(
+                        gpuStep.PersistentPoolKey, gpuStep.LogicalTickID);
+                }
+            }
+        }
     }
 
     void RHISceneRenderer::RenderWorldView(const RenderWorld& world,
@@ -1381,7 +1410,8 @@ namespace Axle {
         if (!m_EnvironmentCoordinator->BeginFrame() || !m_ForwardOpaquePass->BeginFrame() ||
             !m_SkyboxAndResolvePass->BeginFrame() || !m_DDGIPass->BeginFrame() ||
             !m_SkinningPalettePool.BeginFrame() ||
-            !m_DrawListBuilder->ResetCustomDescriptorPool()) {
+            !m_DrawListBuilder->ResetCustomDescriptorPool() ||
+            (m_VFXSimulationPass && !m_VFXSimulationPass->PrepareFrame(world))) {
             viewCtx.AbandonFrame();
             return;
         }

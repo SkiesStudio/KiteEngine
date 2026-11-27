@@ -56,6 +56,24 @@ namespace Axle {
         std::shared_ptr<Texture2D> Texture;
         std::shared_ptr<Texture2D> NormalMap;
 
+        VFXExecutionRoute ResolvedRoute = VFXExecutionRoute::CPU;
+        bool RouteFallbackUsed = false;
+        std::string RouteDiagnosticCode;
+        std::string RouteDiagnosticReason;
+        uint64_t GpuPoolKey = 0ull;
+        uint32_t GpuPoolCapacity = 0u;
+        uint64_t GpuLogicalTickID = 0ull;
+        uint64_t GpuConsumedTickID = 0ull;
+        float GpuSimulationTime = 0.0f;
+        float GpuCycleTime = 0.0f;
+        float GpuPendingDeltaTime = 0.0f;
+        float GpuEmissionAccumulator = 0.0f;
+        uint32_t GpuPendingSpawns = 0u;
+        bool GpuResetPending = true;
+        std::vector<glm::vec4> GpuBridgePositionsAndScales;
+        std::vector<glm::vec4> GpuBridgeVelocitiesAndSalts;
+        std::vector<glm::vec4> GpuBridgeColors;
+
         void SetDefinition(const EmitterDefinition& def);
         EmitterDefinition GetDefinition() const;
         void Initialize(uint32_t baseSeed = 1);
@@ -145,6 +163,13 @@ namespace Axle {
         void Stop(VFXInstanceHandle handle);
         void StopEmitting(VFXInstanceHandle handle);
         void StopAndClear(VFXInstanceHandle handle);
+        void SetGpuSimulationAvailable(bool available) { m_GpuSimulationAvailable = available; }
+        bool IsGpuSimulationAvailable() const { return m_GpuSimulationAvailable; }
+        void SetAllowAutoGpuRoute(bool allow) { m_AllowAutoGpuRoute = allow; }
+        bool GetAllowAutoGpuRoute() const { return m_AllowAutoGpuRoute; }
+        void SetAutoGpuMinMaxParticles(uint32_t minParticles) { m_AutoGpuMinMaxParticles = minParticles; }
+        uint32_t GetAutoGpuMinMaxParticles() const { return m_AutoGpuMinMaxParticles; }
+        void AcknowledgeGpuSimulatedTick(uint64_t poolKey, uint64_t logicalTickID);
         void Restart(VFXInstanceHandle handle, PhysicsScene* physicsScene = nullptr);
         void Reset(VFXInstanceHandle handle);
         void Seek(VFXInstanceHandle handle, float targetTimeSeconds, PhysicsScene* physicsScene = nullptr);
@@ -296,6 +321,9 @@ namespace Axle {
         VFXSignificanceObserver m_ManualObserver{};
         bool m_HasManualObserver = false;
         VFXRuntimeTelemetry m_Telemetry{};
+        uint32_t m_AutoGpuMinMaxParticles = 16384u;
+        bool m_AllowAutoGpuRoute = true;
+        bool m_GpuSimulationAvailable = true;
     };
 
 } // namespace Axle

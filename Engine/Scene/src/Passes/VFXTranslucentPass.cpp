@@ -4,6 +4,7 @@
 #include "NativeVFXShaderSource.hpp"
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
+#include "VFXSimulationPass.hpp"
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -64,6 +65,24 @@ namespace Axle::Passes {
                                 const RHIBuffer& ribbonIndexBuffer,
                                 nri::Buffer*& boundQuadOrRibbonIB,
                                 nri::IndexType& boundIndexType) {
+            if (draw.IsGpuIndirect) {
+                if (!draw.GpuIndirectArgsBuffer || !draw.GpuIndirectArgsBuffer->IsValid()) return;
+                if (draw.GeometryMode == VFXGeometryMode::Mesh) {
+                    if (!draw.MeshView || !draw.MeshView->IsValid()) return;
+                    boundQuadOrRibbonIB = nullptr;
+                    draw.MeshView->Bind(commands);
+                } else {
+                    if (!quadIndexBuffer.IsValid()) return;
+                    if (boundQuadOrRibbonIB != quadIndexBuffer.GetNative() || boundIndexType != nri::IndexType::UINT16) {
+                        commands.SetIndexBuffer(quadIndexBuffer, 0u, nri::IndexType::UINT16);
+                        boundQuadOrRibbonIB = quadIndexBuffer.GetNative();
+                        boundIndexType = nri::IndexType::UINT16;
+                    }
+                }
+                (void)commands.RecordDrawIndexedIndirect(
+                    *draw.GpuIndirectArgsBuffer, 0ull, 1u, static_cast<uint32_t>(sizeof(nri::DrawIndexedDesc)));
+                return;
+            }
             if (draw.GeometryMode == VFXGeometryMode::Mesh) {
                 if (!draw.MeshView || !draw.MeshView->IsValid() || draw.ParticleCount == 0u) return;
                 boundQuadOrRibbonIB = nullptr;
@@ -458,7 +477,7 @@ namespace Axle::Passes {
         }
 
         RHIDescriptorPoolDesc poolDesc = RHIDescriptorPoolDesc::Tier2Bindless(1024u, 256u);
-        poolDesc.MaxStructuredBuffers = 128u;
+        poolDesc.MaxStructuredBuffers = 512u;
         poolDesc.MaxSamplers = 0u;
         poolDesc.DebugName = "VFXDescriptorPool_" + suffix;
         if (!slot.DescriptorPool.Init(poolDesc)) {
@@ -966,7 +985,7 @@ namespace Axle::Passes {
                     if (b.GeometryMode == VFXGeometryMode::Ribbon) {
                         totalRibbonNodesRequested += b.RibbonNodeCount;
                         totalRibbonIndicesRequested += b.RibbonIndexCount;
-                    } else {
+                    } else if (!b.IsGpuIndirect) {
                         totalParticlesRequested += b.ParticleCount;
                     }
                     if (b.IsOpaqueOrCutoutMesh) {
@@ -1028,6 +1047,10 @@ namespace Axle::Passes {
                     uint32_t batchCustomOffset = 0;
                     uint32_t batchCustomStride = 0;
 
+                    const RHI::RHIBuffer* gpuParticlesBuf = nullptr;
+                    const RHI::RHIBuffer* gpuAliveIndicesBuf = nullptr;
+                    const RHI::RHIBuffer* gpuIndirectArgsBuf = nullptr;
+
                     if (batch.GeometryMode == VFXGeometryMode::Ribbon) {
                         if (batch.RibbonNodeCount == 0 || batch.RibbonIndexCount == 0 ||
                             batch.RibbonNodeOffset + batch.RibbonNodeCount > vfx.RibbonNodes.size() ||
@@ -1052,6 +1075,27 @@ namespace Axle::Passes {
 
                         ribbonNodeCursor += batch.RibbonNodeCount;
                         ribbonIndexCursor += batch.RibbonIndexCount;
+                    } else if (batch.IsGpuIndirect) {
+                        const VFXGpuPoolRenderView gpuView = fs.VFXSimPass
+                            ? fs.VFXSimPass->GetEmitterRenderView(batch.GpuPoolKey)
+                            : VFXGpuPoolRenderView{};
+                        if (!gpuView.RenderParticlesBuffer || !gpuView.RenderParticlesBuffer->IsValid() ||
+                            !gpuView.AliveIndicesBuffer || !gpuView.AliveIndicesBuffer->IsValid() ||
+                            !gpuView.IndirectArgsBuffer || !gpuView.IndirectArgsBuffer->IsValid()) {
+                            continue;
+                        }
+                        if (batch.GeometryMode == VFXGeometryMode::Mesh &&
+                            (!batch.MeshView || !batch.MeshView->IsValid())) {
+                            continue;
+                        }
+                        batchBaseOffset = 0u;
+                        batchBaseIndexOffset = 0u;
+                        gpuParticlesBuf = gpuView.RenderParticlesBuffer;
+                        gpuAliveIndicesBuf = gpuView.AliveIndicesBuffer;
+                        gpuIndirectArgsBuf = gpuView.IndirectArgsBuffer;
+                        if (batch.MeshView) {
+                            activeSlot.RetainedMeshes.push_back(batch.MeshView);
+                        }
                     } else {
                         if (batch.ParticleCount == 0 ||
                             batch.ParticleOffset + batch.ParticleCount > vfx.Particles.size()) {
@@ -1188,6 +1232,26 @@ namespace Axle::Passes {
                     item.MaterialSet = matSet;
                     item.TextureSRV = texSRV ? texSRV : whiteTex->GetSRV();
                     item.NormalSRV = normSRV ? normSRV : flatNormal->GetSRV();
+                    item.IsGpuIndirect = batch.IsGpuIndirect;
+                    item.GpuPoolKey = batch.GpuPoolKey;
+                    item.GpuParticlesBuffer = gpuParticlesBuf;
+                    item.GpuAliveIndicesBuffer = gpuAliveIndicesBuf;
+                    item.GpuIndirectArgsBuffer = gpuIndirectArgsBuf;
+                    if (item.IsGpuIndirect) {
+                        uint32_t gpuSetIdx = 0u;
+                        for (const auto& existing : m_PreparedDraws) {
+                            if (existing.IsGpuIndirect) ++gpuSetIdx;
+                        }
+                        while (activeSlot.GpuSpace7Sets.size() <= gpuSetIdx) {
+                            nri::DescriptorSet* gset = activeSlot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 3u);
+                            if (!gset) {
+                                outError = "VFXTranslucentPass: failed to allocate GPU indirect space7 descriptor set";
+                                return false;
+                            }
+                            activeSlot.GpuSpace7Sets.push_back(gset);
+                        }
+                        item.GpuSpace7Set = activeSlot.GpuSpace7Sets[gpuSetIdx];
+                    }
 
                     if (batch.IsOpaqueOrCutoutMesh && velMatCursor < totalVelMatSlices) {
                         RHIMaterialConstants velMat{};
@@ -1450,9 +1514,15 @@ namespace Axle::Passes {
                                     desc = fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV();
                                 }
                             } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER && address.RegisterSpace == 7u) {
-                                if (address.RegisterIndex == 0u) desc = activeSlot.ParticlesBuffer.GetSRV();
-                                else if (address.RegisterIndex == 1u) desc = activeSlot.IndicesBuffer.GetSRV();
-                                else if (address.RegisterIndex == 2u) {
+                                if (address.RegisterIndex == 0u) {
+                                    desc = (draw.IsGpuIndirect && draw.GpuParticlesBuffer)
+                                        ? draw.GpuParticlesBuffer->GetSRV()
+                                        : activeSlot.ParticlesBuffer.GetSRV();
+                                } else if (address.RegisterIndex == 1u) {
+                                    desc = (draw.IsGpuIndirect && draw.GpuAliveIndicesBuffer)
+                                        ? draw.GpuAliveIndicesBuffer->GetSRV()
+                                        : activeSlot.IndicesBuffer.GetSRV();
+                                } else if (address.RegisterIndex == 2u) {
                                     desc = activeSlot.RibbonNodesBuffer.IsValid()
                                         ? activeSlot.RibbonNodesBuffer.GetSRV()
                                         : m_DummyRibbonBuffer.GetSRV();
@@ -1604,6 +1674,28 @@ namespace Axle::Passes {
                         outError = "VFXTranslucentPass: failed to upload GPU velocity material buffer";
                         return false;
                     }
+
+                    nri::Descriptor* dummyRibbonSRV = activeSlot.RibbonNodesBuffer.IsValid()
+                        ? activeSlot.RibbonNodesBuffer.GetSRV()
+                        : m_DummyRibbonBuffer.GetSRV();
+                    nri::Descriptor* dummyCustomSRV = activeSlot.CustomDataBuffer.IsValid()
+                        ? activeSlot.CustomDataBuffer.GetSRV()
+                        : m_DummyCustomDataBuffer.GetSRV();
+                    for (const auto& draw : m_PreparedDraws) {
+                        if (!draw.IsGpuIndirect || !draw.GpuSpace7Set ||
+                            !draw.GpuParticlesBuffer || !draw.GpuAliveIndicesBuffer) {
+                            continue;
+                        }
+                        if (!activeSlot.DescriptorPool.UpdateBufferRange(draw.GpuSpace7Set, 0u, 0u, {
+                                draw.GpuParticlesBuffer->GetSRV(),
+                                draw.GpuAliveIndicesBuffer->GetSRV(),
+                                dummyRibbonSRV,
+                                activeSlot.HeadersBuffer.GetSRV(),
+                                dummyCustomSRV})) {
+                            outError = "VFXTranslucentPass: failed to update GPU indirect space7 descriptor set";
+                            return false;
+                        }
+                    }
                 }
 
                 // Update space2 and space5 sets for active slot
@@ -1720,6 +1812,16 @@ namespace Axle::Passes {
         bool anyGraphDraw = false;
         for (const auto& draw : m_PreparedDraws) {
             if (draw.IsOpaqueOrCutoutMesh || draw.PreTransparent != preTransparentStage) continue;
+            if (draw.IsGpuIndirect) {
+                if (!draw.GpuSpace7Set || !draw.GpuParticlesBuffer || !draw.GpuAliveIndicesBuffer || !draw.GpuIndirectArgsBuffer ||
+                    !graph.DeclareRead(targetPassName, draw.GpuSpace7Set) ||
+                    !graph.DeclareBuffer(targetPassName, draw.GpuParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !graph.DeclareBuffer(targetPassName, draw.GpuAliveIndicesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !graph.DeclareBuffer(targetPassName, draw.GpuIndirectArgsBuffer->AcquireLease(), RHIAccess::ArgumentBuffer)) {
+                    outError = "VFXTranslucentPass: failed to declare GPU indirect buffer reads";
+                    return false;
+                }
+            }
             if (draw.GeometryMode == VFXGeometryMode::Mesh && draw.MeshView &&
                 !SceneDrawListBuilder::DeclareMesh(graph, *m_Device, targetPassName, *draw.MeshView)) {
                 outError = "VFXTranslucentPass: failed to declare translucent mesh buffers";
@@ -1829,6 +1931,15 @@ namespace Axle::Passes {
 
         for (const auto& draw : m_PreparedDraws) {
             if (!draw.IsOpaqueOrCutoutMesh || !draw.MeshView || !draw.MeshView->IsValid()) continue;
+            if (draw.IsGpuIndirect) {
+                if (!draw.GpuSpace7Set || !draw.GpuParticlesBuffer || !draw.GpuAliveIndicesBuffer || !draw.GpuIndirectArgsBuffer ||
+                    !graph.DeclareRead(passName, draw.GpuSpace7Set) ||
+                    !graph.DeclareBuffer(passName, draw.GpuParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !graph.DeclareBuffer(passName, draw.GpuAliveIndicesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !graph.DeclareBuffer(passName, draw.GpuIndirectArgsBuffer->AcquireLease(), RHIAccess::ArgumentBuffer)) {
+                    return false;
+                }
+            }
             if (!SceneDrawListBuilder::DeclareMesh(graph, *m_Device, passName, *draw.MeshView)) return false;
             if (includeGraphDraws && draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
                 const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
@@ -1868,6 +1979,7 @@ namespace Axle::Passes {
 
         const RHIPipelineLayout* currentLayout = nullptr;
         nri::Pipeline* currentPipeline = nullptr;
+        nri::DescriptorSet* currentSpace7Set = activeSlot.Space7Set;
         auto bindBuiltinOpaqueGlobals = [&]() -> bool {
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
             activeSlot.DescriptorPool.Bind(commands.GetNative());
@@ -1877,6 +1989,7 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(4u, m_DisabledFogCBV.GetCBV());
             commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV());
             currentLayout = &m_PipelineLayout;
+            currentSpace7Set = activeSlot.Space7Set;
             return recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
@@ -1902,7 +2015,12 @@ namespace Axle::Passes {
                     }
                     commands.SetPipeline(gpipe);
                     draw.MeshView->Bind(commands);
-                    draw.MeshView->Draw(commands, draw.ParticleCount);
+                    if (draw.IsGpuIndirect && draw.GpuIndirectArgsBuffer) {
+                        (void)commands.RecordDrawIndexedIndirect(
+                            *draw.GpuIndirectArgsBuffer, 0ull, 1u, static_cast<uint32_t>(sizeof(nri::DrawIndexedDesc)));
+                    } else {
+                        draw.MeshView->Draw(commands, draw.ParticleCount);
+                    }
                     currentLayout = gres.Layout;
                     currentPipeline = gpipe;
                     drawCallCount += 1u;
@@ -1916,6 +2034,11 @@ namespace Axle::Passes {
                 if (!bindBuiltinOpaqueGlobals()) return false;
                 currentPipeline = nullptr;
             }
+            nri::DescriptorSet* targetSpace7 = (draw.IsGpuIndirect && draw.GpuSpace7Set) ? draw.GpuSpace7Set : activeSlot.Space7Set;
+            if (targetSpace7 != currentSpace7Set) {
+                if (!recorder.BindDescriptor(3u, targetSpace7, nri::BindPoint::GRAPHICS)) return false;
+                currentSpace7Set = targetSpace7;
+            }
             nri::Pipeline* pipeline = GetOrCreatePipeline(
                 draw.BlendMode, colorFormat, depthFormat, sampleCount,
                 false, VFXGeometryMode::Mesh, false, draw.Cull, true,
@@ -1928,7 +2051,12 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(0u, activeSlot.DrawCBVBuffer.GetCBV(), draw.DrawCBOffsetBytes);
             if (!recorder.BindDescriptor(0u, draw.MaterialSet, nri::BindPoint::GRAPHICS)) return false;
             draw.MeshView->Bind(commands);
-            draw.MeshView->Draw(commands, draw.ParticleCount);
+            if (draw.IsGpuIndirect && draw.GpuIndirectArgsBuffer) {
+                (void)commands.RecordDrawIndexedIndirect(
+                    *draw.GpuIndirectArgsBuffer, 0ull, 1u, static_cast<uint32_t>(sizeof(nri::DrawIndexedDesc)));
+            } else {
+                draw.MeshView->Draw(commands, draw.ParticleCount);
+            }
             drawCallCount += 1u;
             m_LastDrawCallCount += 1u;
             m_LastRenderedParticleCount += draw.ParticleCount;
@@ -1951,6 +2079,7 @@ namespace Axle::Passes {
 
         const RHIPipelineLayout* currentLayout = nullptr;
         nri::Pipeline* currentPipeline = nullptr;
+        nri::DescriptorSet* currentSpace7Set = activeSlot.Space7Set;
         auto bindBuiltinNormalGlobals = [&]() -> bool {
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
             activeSlot.DescriptorPool.Bind(commands.GetNative());
@@ -1960,6 +2089,7 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(4u, m_DisabledFogCBV.GetCBV());
             commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV());
             currentLayout = &m_PipelineLayout;
+            currentSpace7Set = activeSlot.Space7Set;
             return recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
@@ -1997,6 +2127,11 @@ namespace Axle::Passes {
                 if (!bindBuiltinNormalGlobals()) return false;
                 currentPipeline = nullptr;
             }
+            nri::DescriptorSet* targetSpace7 = (draw.IsGpuIndirect && draw.GpuSpace7Set) ? draw.GpuSpace7Set : activeSlot.Space7Set;
+            if (targetSpace7 != currentSpace7Set) {
+                if (!recorder.BindDescriptor(3u, targetSpace7, nri::BindPoint::GRAPHICS)) return false;
+                currentSpace7Set = targetSpace7;
+            }
             nri::Pipeline* pipeline = GetOrCreatePipeline(
                 draw.BlendMode, normalFormat, depthFormat, sampleCount,
                 false, VFXGeometryMode::Mesh, true, draw.Cull, useGTAO, false, false, reverseWinding);
@@ -2008,7 +2143,12 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(0u, activeSlot.DrawCBVBuffer.GetCBV(), draw.DrawCBOffsetBytes);
             if (!recorder.BindDescriptor(0u, draw.MaterialSet, nri::BindPoint::GRAPHICS)) return false;
             draw.MeshView->Bind(commands);
-            draw.MeshView->Draw(commands, draw.ParticleCount);
+            if (draw.IsGpuIndirect && draw.GpuIndirectArgsBuffer) {
+                (void)commands.RecordDrawIndexedIndirect(
+                    *draw.GpuIndirectArgsBuffer, 0ull, 1u, static_cast<uint32_t>(sizeof(nri::DrawIndexedDesc)));
+            } else {
+                draw.MeshView->Draw(commands, draw.ParticleCount);
+            }
             drawCallCount += 1u;
         }
         return commands.IsRecording();
@@ -2034,8 +2174,14 @@ namespace Axle::Passes {
         }
 
         nri::Pipeline* currentPipeline = nullptr;
+        nri::DescriptorSet* currentSpace7Set = activeSlot.Space7Set;
         for (const auto& draw : m_PreparedDraws) {
             if (!draw.IsOpaqueOrCutoutMesh || draw.ParticleCount == 0u || !draw.MeshView || !draw.MeshView->IsValid()) continue;
+            nri::DescriptorSet* targetSpace7 = (draw.IsGpuIndirect && draw.GpuSpace7Set) ? draw.GpuSpace7Set : activeSlot.Space7Set;
+            if (targetSpace7 != currentSpace7Set) {
+                if (!recorder.BindDescriptor(1u, targetSpace7, nri::BindPoint::GRAPHICS)) return false;
+                currentSpace7Set = targetSpace7;
+            }
             nri::Pipeline* pipeline = GetOrCreateVelocityMeshPipeline(depthFormat, draw.Cull, reverseWinding);
             if (!pipeline) return false;
             if (pipeline != currentPipeline) {
@@ -2046,7 +2192,12 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(2u, activeSlot.DrawCBVBuffer.GetCBV(), draw.DrawCBOffsetBytes);
             if (!recorder.BindDescriptor(0u, draw.MaterialSet, nri::BindPoint::GRAPHICS)) return false;
             draw.MeshView->Bind(commands);
-            draw.MeshView->Draw(commands, draw.ParticleCount);
+            if (draw.IsGpuIndirect && draw.GpuIndirectArgsBuffer) {
+                (void)commands.RecordDrawIndexedIndirect(
+                    *draw.GpuIndirectArgsBuffer, 0ull, 1u, static_cast<uint32_t>(sizeof(nri::DrawIndexedDesc)));
+            } else {
+                draw.MeshView->Draw(commands, draw.ParticleCount);
+            }
             drawCallCount += 1u;
         }
         return commands.IsRecording();
@@ -2082,6 +2233,15 @@ namespace Axle::Passes {
         }
         for (const auto& draw : m_PreparedDraws) {
             if (draw.IsOpaqueOrCutoutMesh) continue;
+            if (draw.IsGpuIndirect) {
+                if (!draw.GpuSpace7Set || !draw.GpuParticlesBuffer || !draw.GpuAliveIndicesBuffer || !draw.GpuIndirectArgsBuffer ||
+                    !graph.DeclareRead(passName, draw.GpuSpace7Set) ||
+                    !graph.DeclareBuffer(passName, draw.GpuParticlesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !graph.DeclareBuffer(passName, draw.GpuAliveIndicesBuffer->AcquireLease(), RHIAccess::ShaderResourceRead) ||
+                    !graph.DeclareBuffer(passName, draw.GpuIndirectArgsBuffer->AcquireLease(), RHIAccess::ArgumentBuffer)) {
+                    return false;
+                }
+            }
             if (draw.UseMaterialGraph && draw.GraphDrawIndex < activeSlot.GraphDraws.size()) {
                 const auto& gres = activeSlot.GraphDraws[draw.GraphDrawIndex];
                 if (gres.ReactivePipeline) {
@@ -2143,6 +2303,7 @@ namespace Axle::Passes {
         nri::Pipeline* activePipeline = nullptr;
         nri::Buffer* boundIB = nullptr;
         nri::IndexType boundIT = nri::IndexType::UINT16;
+        nri::DescriptorSet* currentSpace7Set = activeSlot.Space7Set;
         auto bindBuiltinGlobals = [&]() -> bool {
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
             activeSlot.DescriptorPool.Bind(commands.GetNative());
@@ -2152,6 +2313,7 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(4u, fogCBV);
             commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV());
             activeLayout = &m_PipelineLayout;
+            currentSpace7Set = activeSlot.Space7Set;
             return recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
                    recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
@@ -2185,6 +2347,11 @@ namespace Axle::Passes {
             }
             if (activeLayout != &m_PipelineLayout) {
                 if (!bindBuiltinGlobals()) return false;
+            }
+            nri::DescriptorSet* targetSpace7 = (draw.IsGpuIndirect && draw.GpuSpace7Set) ? draw.GpuSpace7Set : activeSlot.Space7Set;
+            if (targetSpace7 != currentSpace7Set) {
+                if (!recorder.BindDescriptor(3u, targetSpace7, nri::BindPoint::GRAPHICS)) return false;
+                currentSpace7Set = targetSpace7;
             }
             nri::Pipeline* reactivePipe = GetOrCreatePipeline(
                 VFXBlendMode::AlphaBlend, nri::Format::R8_UNORM, depthFormat, sampleCount, true,
@@ -2348,6 +2515,7 @@ namespace Axle::Passes {
 
         nri::Descriptor* fogCBV = (b.UseFog && fs.TransparentFogCBV)
             ? fs.TransparentFogCBV : m_Owner->m_DisabledFogCBV.GetCBV();
+        nri::DescriptorSet* currentSpace7Set = activeSlot.Space7Set;
         auto bindBuiltinStageGlobals = [&]() -> bool {
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_Owner->m_PipelineLayout);
             activeSlot.DescriptorPool.Bind(commands.GetNative());
@@ -2356,6 +2524,7 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(3u, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV());
             commands.SetRootDescriptor(4u, fogCBV);
             commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_Owner->m_DisabledDDGICBV.GetCBV());
+            currentSpace7Set = activeSlot.Space7Set;
             return m_Recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) &&
                    m_Recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) &&
                    m_Recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS);
@@ -2403,6 +2572,14 @@ namespace Axle::Passes {
                 }
                 currentLayout = &m_Owner->m_PipelineLayout;
                 currentPipeline = nullptr;
+            }
+            nri::DescriptorSet* targetSpace7 = (draw.IsGpuIndirect && draw.GpuSpace7Set) ? draw.GpuSpace7Set : activeSlot.Space7Set;
+            if (targetSpace7 != currentSpace7Set) {
+                if (!m_Recorder.BindDescriptor(3u, targetSpace7, nri::BindPoint::GRAPHICS)) {
+                    m_Recorder.EndRendering();
+                    return RenderPassResult::Failed("VFXTranslucent: gpu space7 descriptor bind failed");
+                }
+                currentSpace7Set = targetSpace7;
             }
 
             nri::Pipeline* pipeline = m_Owner->GetOrCreatePipeline(
