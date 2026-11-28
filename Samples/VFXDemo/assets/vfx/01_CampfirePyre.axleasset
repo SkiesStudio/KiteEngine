@@ -163,8 +163,8 @@ ParticleEmitter {
                 taperTailWidth: true
                 fadeTailAlpha: true
             }
-            ColorKey { time: 0.0 color: [1, 1, 1] }
-            ColorKey { time: 1.0 color: [1, 1, 1] }
+            ColorKey { time: 0.0 color: [1, 0.42, 0.05] }
+            ColorKey { time: 1.0 color: [0.45, 0.08, 0.01] }
             AlphaKey { time: 0.0 alpha: 1.0 }
             AlphaKey { time: 1.0 alpha: 0.0 }
             LinearColorGradient {
@@ -328,9 +328,9 @@ ParticleEmitter {
                 taperTailWidth: true
                 fadeTailAlpha: true
             }
-            ColorKey { time: 0.0 color: [1, 1, 1] }
-            ColorKey { time: 1.0 color: [1, 1, 1] }
-            AlphaKey { time: 0.0 alpha: 1.0 }
+            ColorKey { time: 0.0 color: [0.05, 0.04, 0.03] }
+            ColorKey { time: 1.0 color: [0.02, 0.02, 0.025] }
+            AlphaKey { time: 0.0 alpha: 0.3 }
             AlphaKey { time: 1.0 alpha: 0.0 }
             LinearColorGradient {
                 ColorStop { time: 0.0 linearRGB: [0.032, 0.024, 0.02] }

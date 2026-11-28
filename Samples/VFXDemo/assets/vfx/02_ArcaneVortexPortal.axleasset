@@ -41,8 +41,8 @@ ParticleEmitter {
             moduleForces: true
             moduleTextureSheet: false
             moduleSubEmitters: false
-            maxParticles: 16
-            emissionRate: 2.4
+            maxParticles: 12
+            emissionRate: 1.6
             rateOverDistance: 0
             teleportThreshold: 10
             startDelay: 0
@@ -54,8 +54,8 @@ ParticleEmitter {
             burstCount: 0
             burstInterval: 0
             materialAsset: "13794395307685246723"
-            lifetime: [1.1, 1.4]
-            speed: [0, 0.04]
+            lifetime: [1.1, 1.3]
+            speed: [0, 0.03]
             acceleration: [0, 0, 0]
             gravityModifier: 0
             drag: 0.05
@@ -67,10 +67,10 @@ ParticleEmitter {
             lineLength: 1
             meshRef: ""
             direction: [0, 1, 0]
-            startSize: [1.65, 1.95]
-            endSize: [0.45, 0.65]
+            startSize: [1.35, 1.65]
+            endSize: [0.35, 0.55]
             startRotation: [0, 6.28318]
-            angularVelocity: [3, 4]
+            angularVelocity: [2.8, 3.6]
             sizeCurveBezier: [1, 1, 1, 1]
             sizeCurveType: 6
             speedCurveBezier: [1, 1, 1, 1]
@@ -166,12 +166,12 @@ ParticleEmitter {
             AlphaKey { time: 0.0 alpha: 1.0 }
             AlphaKey { time: 1.0 alpha: 0.0 }
             LinearColorGradient {
-                ColorStop { time: 0.0 linearRGB: [0.06, 0.58, 1.15] }
-                ColorStop { time: 0.5 linearRGB: [0.62, 0.14, 1.15] }
-                ColorStop { time: 1.0 linearRGB: [0.75, 0.06, 0.85] }
+                ColorStop { time: 0.0 linearRGB: [0.05, 0.48, 1.05] }
+                ColorStop { time: 0.5 linearRGB: [0.58, 0.12, 1.15] }
+                ColorStop { time: 1.0 linearRGB: [0.7, 0.05, 0.85] }
                 AlphaStop { time: 0.0 alpha: 0.0 }
-                AlphaStop { time: 0.2 alpha: 0.46 }
-                AlphaStop { time: 0.8 alpha: 0.34 }
+                AlphaStop { time: 0.2 alpha: 0.36 }
+                AlphaStop { time: 0.8 alpha: 0.26 }
                 AlphaStop { time: 1.0 alpha: 0.0 }
             }
         }
@@ -181,7 +181,7 @@ ParticleEmitter {
         name: "Arcane Rune Rings"
         enabled: true
         triggerOnly: false
-        requestedRoute: "GPU"
+        requestedRoute: "CPU"
         outputKind: "Billboard"
         sortLayer: 0
         sortOrder: 1
@@ -205,12 +205,12 @@ ParticleEmitter {
             moduleForces: true
             moduleTextureSheet: false
             moduleSubEmitters: false
-            maxParticles: 6
-            emissionRate: 0.9
+            maxParticles: 2
+            emissionRate: 0.85
             rateOverDistance: 0
             teleportThreshold: 10
             startDelay: 0
-            prewarmTime: 0
+            prewarmTime: 1.2
             emitterVelocityInheritance: 0
             duration: 5
             looping: true
@@ -218,8 +218,8 @@ ParticleEmitter {
             burstCount: 0
             burstInterval: 0
             materialAsset: "17844785645603452876"
-            lifetime: [2.2, 2.4]
-            speed: [0, 0.01]
+            lifetime: [2.1, 2.3]
+            speed: [0, 0]
             acceleration: [0, 0, 0]
             gravityModifier: 0
             drag: 0.05
@@ -231,10 +231,10 @@ ParticleEmitter {
             lineLength: 1
             meshRef: ""
             direction: [0, 1, 0]
-            startSize: [2.2, 2.4]
-            endSize: [2.6, 2.8]
-            startRotation: [0, 6.28318]
-            angularVelocity: [-0.55, 0.55]
+            startSize: [2.25, 2.35]
+            endSize: [2.55, 2.75]
+            startRotation: [0, 0.35]
+            angularVelocity: [0.65, 0.85]
             sizeCurveBezier: [1, 1, 1, 1]
             sizeCurveType: 6
             speedCurveBezier: [1, 1, 1, 1]
@@ -325,17 +325,17 @@ ParticleEmitter {
                 taperTailWidth: true
                 fadeTailAlpha: true
             }
-            ColorKey { time: 0.0 color: [1, 1, 1] }
-            ColorKey { time: 1.0 color: [1, 1, 1] }
+            ColorKey { time: 0.0 color: [0.08, 0.88, 1.55] }
+            ColorKey { time: 1.0 color: [0.22, 0.2, 1.15] }
             AlphaKey { time: 0.0 alpha: 1.0 }
             AlphaKey { time: 1.0 alpha: 0.0 }
             LinearColorGradient {
-                ColorStop { time: 0.0 linearRGB: [0.05, 0.85, 1.55] }
-                ColorStop { time: 0.5 linearRGB: [0.12, 0.55, 1.65] }
-                ColorStop { time: 1.0 linearRGB: [0.22, 0.12, 1.15] }
+                ColorStop { time: 0.0 linearRGB: [0.08, 0.88, 1.55] }
+                ColorStop { time: 0.5 linearRGB: [0.16, 0.58, 1.65] }
+                ColorStop { time: 1.0 linearRGB: [0.28, 0.16, 1.15] }
                 AlphaStop { time: 0.0 alpha: 0.0 }
-                AlphaStop { time: 0.18 alpha: 0.78 }
-                AlphaStop { time: 0.78 alpha: 0.62 }
+                AlphaStop { time: 0.18 alpha: 0.85 }
+                AlphaStop { time: 0.78 alpha: 0.68 }
                 AlphaStop { time: 1.0 alpha: 0.0 }
             }
         }

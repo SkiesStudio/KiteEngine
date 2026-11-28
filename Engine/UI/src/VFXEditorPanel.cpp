@@ -24,6 +24,7 @@
 #include <imgui.h>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <iostream>
 #include <algorithm>
@@ -471,6 +472,12 @@ namespace Axle {
                 maximum = glm::max(maximum, position + glm::vec3(radius));
                 found = true;
             }
+            if (stack.OutputKind == VFXOutputKind::Ribbon && stack.RibbonBuilder.GetOutput().HasBounds) {
+                const auto& rbOut = stack.RibbonBuilder.GetOutput();
+                minimum = glm::min(minimum, rbOut.BoundsMin);
+                maximum = glm::max(maximum, rbOut.BoundsMax);
+                found = true;
+            }
         }
         return found;
     }
@@ -596,6 +603,16 @@ namespace Axle {
                     stack.System->Reset();
                     stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly);
                 }
+                stack.GpuSimulationTime = 0.0f;
+                stack.GpuCycleTime = 0.0f;
+                stack.GpuPendingDeltaTime = 0.0f;
+                stack.GpuEmissionAccumulator = 0.0f;
+                stack.GpuPendingSpawns = 0u;
+                stack.GpuResetPending = true;
+                stack.GpuLogicalTickID += 1ull;
+                stack.GpuBridgePositionsAndScales.clear();
+                stack.GpuBridgeVelocitiesAndSalts.clear();
+                stack.GpuBridgeColors.clear();
             }
         };
         hooks.SetEmitting = [this](bool emitting) {
@@ -667,6 +684,17 @@ namespace Axle {
                     }
                 } else {
                     stack.System->Update(stepTime, t.Translation, t.Rotation, t.Scale);
+                    const uint64_t currentTp = stack.System->GetTeleportCutCount();
+                    const bool tpCut = (currentTp != stack.ObservedTeleportCount);
+                    stack.ObservedTeleportCount = currentTp;
+                    if (stack.OutputKind == VFXOutputKind::Ribbon) {
+                        const glm::mat4 localToWorld =
+                            glm::translate(glm::mat4(1.0f), t.Translation) *
+                            glm::mat4_cast(t.Rotation) *
+                            glm::scale(glm::mat4(1.0f), t.Scale);
+                        stack.RibbonBuilder.Update(
+                            stack.System->GetPool(), stack.Config, 1u, stepTime, tpCut, localToWorld);
+                    }
                 }
             }
             stack.System->SetSuppressExternalCallbacks(false);
@@ -859,6 +887,8 @@ namespace Axle {
                 renderStack.SetDefinition(stack.GetDefinition());
                 renderStack.Visible = stack.Visible;
                 renderStack.System = stack.System;
+                renderStack.RibbonBuilder = stack.RibbonBuilder;
+                renderStack.ObservedTeleportCount = stack.ObservedTeleportCount;
                 renderStack.Texture = stack.Texture;
                 renderStack.NormalMap = stack.NormalMap;
                 renderStack.ResolvedRoute = stack.ResolvedRoute;
@@ -870,6 +900,12 @@ namespace Axle {
                 renderStack.GpuPendingDeltaTime = stack.GpuPendingDeltaTime;
                 renderStack.GpuPendingSpawns = stack.GpuPendingSpawns;
                 renderStack.GpuResetPending = stack.GpuResetPending;
+                renderStack.GpuBridgePositionsAndScales = std::move(stack.GpuBridgePositionsAndScales);
+                renderStack.GpuBridgeVelocitiesAndSalts = std::move(stack.GpuBridgeVelocitiesAndSalts);
+                renderStack.GpuBridgeColors = std::move(stack.GpuBridgeColors);
+                stack.GpuBridgePositionsAndScales.clear();
+                stack.GpuBridgeVelocitiesAndSalts.clear();
+                stack.GpuBridgeColors.clear();
                 stack.GpuPendingDeltaTime = 0.0f;
                 stack.GpuPendingSpawns = 0u;
                 stack.GpuResetPending = false;

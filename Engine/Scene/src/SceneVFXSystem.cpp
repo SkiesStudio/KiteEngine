@@ -1832,7 +1832,8 @@ namespace Axle {
 
     void SceneVFXSystem::TickEditPreview(SceneData& scene, Timestep dt, PhysicsScene* physicsScene) {
         auto& registry = scene.GetRegistry();
-        const float seconds = dt.GetSeconds();
+        // Clamp large frame hitches (e.g. startup shader pipeline compile) so Edit Mode preview stays steady.
+        const float seconds = std::min(dt.GetSeconds(), 0.05f);
         if (seconds <= 0.0f) return;
 
         for (auto entityID : registry.view<VFXComponent, TransformComponent>()) {
