@@ -13,7 +13,9 @@ namespace Axle {
     namespace {
         struct TransformPropagationState {
             entt::sparse_set Dirty;
+            entt::sparse_set PublishedChanges;
             TransformPropagationMetrics Metrics;
+            ParallelECS::TransformChangeBuffers Changes;
             bool HierarchyDirty = true;
             bool ReconciliationEnabled = false;
 
@@ -29,6 +31,7 @@ namespace Axle {
             static void OnTransformDestroyed(entt::registry& registry, entt::entity entity) {
                 auto& propagation = registry.ctx().get<TransformPropagationState>();
                 propagation.Dirty.remove(entity);
+                propagation.PublishedChanges.remove(entity);
                 propagation.HierarchyDirty = true;
             }
         };
@@ -99,6 +102,8 @@ namespace Axle {
         m_Registry.clear();
         auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
         propagation.Dirty.clear();
+        propagation.PublishedChanges.clear();
+        for (auto& changeBuffer : propagation.Changes) changeBuffer.clear();
         propagation.HierarchyDirty = false;
     }
 
@@ -134,7 +139,7 @@ namespace Axle {
                 UnindexEntityID(registry, entity);
             }
         }
-        if (identity) identity->ID = uuid;
+        if (identity) registry.patch<IDComponent>(entity, [uuid](auto& value) { value.ID = uuid; });
         else registry.emplace<IDComponent>(entity, uuid);
         return true;
     }
@@ -278,6 +283,10 @@ namespace Axle {
             if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
                 transform.LocalMatrix = nextLocal;
                 transform.WorldMatrix = nextWorld;
+                auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
+                if (!propagation.Changes.empty() && !propagation.PublishedChanges.contains(*it)) {
+                    propagation.PublishedChanges.push(*it);
+                }
                 MarkTransformDirty(*it);
                 anyMatrixChanged = true;
             }
@@ -335,22 +344,45 @@ namespace Axle {
         return m_Registry.ctx().get<TransformPropagationState>().Metrics;
     }
 
+    void SceneData::EnableWorldTransformChangeTracking() {
+        auto& changes = m_Registry.ctx().get<TransformPropagationState>().Changes;
+        if (changes.empty()) changes.resize(1);
+    }
+
+    void SceneData::ConsumeWorldTransformChanges(const std::function<void(entt::entity)>& consume) {
+        auto& published = m_Registry.ctx().get<TransformPropagationState>().PublishedChanges;
+        for (auto entity : published) consume(entity);
+        published.clear();
+    }
+
     void SceneData::PropagateWorldTransforms(u32 minBatchSize,
         const std::function<void(entt::entity, const glm::mat4&)>& editLocal) {
         if (!CanMutate()) return;
         auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
+        auto* changes = propagation.Changes.empty() ? nullptr : &propagation.Changes;
+        if (changes && changes->size() < JobSystem::GetTotalThreadCount()) {
+            changes->resize(JobSystem::GetTotalThreadCount());
+        }
         bool anyChanged;
         if (propagation.HierarchyDirty || propagation.ReconciliationEnabled) {
             if (propagation.ReconciliationEnabled) ++propagation.Metrics.AuditPasses;
             ++propagation.Metrics.HierarchyRebuilds;
             propagation.Metrics.VisitedTransforms += m_Registry.view<TransformComponent>().size();
-            anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, minBatchSize, editLocal);
+            anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, minBatchSize, editLocal, changes);
             propagation.HierarchyDirty = false;
         } else {
             anyChanged = ParallelECS::UpdateDirtyWorldTransforms(m_Registry, propagation.Dirty, minBatchSize,
-                propagation.Metrics.VisitedTransforms, editLocal);
+                propagation.Metrics.VisitedTransforms, editLocal, changes);
         }
         propagation.Dirty.clear();
+        if (changes) {
+            for (auto& buffer : *changes) {
+                for (auto entity : buffer) {
+                    if (!propagation.PublishedChanges.contains(entity)) propagation.PublishedChanges.push(entity);
+                }
+                buffer.clear();
+            }
+        }
         ++m_TransformRevision;
         if (anyChanged) ++m_EffectiveTransformRevision;
     }

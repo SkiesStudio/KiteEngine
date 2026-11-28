@@ -83,6 +83,14 @@ runs at full rate by default.
   PostStepSync at 25.2 µs (A1.1 recorded 53.0 µs). Local logs:
   `build/m22-b11-{Debug,Release}-test.log` and
   `build/m22-b11-{Debug,Release}-baseline.log`.
+- **M22-B1.2:** Scene publishes transform deltas and lifecycle changes to its
+  sparse 64 m grid. Radius queries return UUID-ordered center matches.
+  Frustum queries accept a world-space enclosing box and inward planes and
+  filter supplied AABBs. Scene entities use point bounds at their committed
+  transform until a bounds provider supplies volume bounds. The brute-force
+  oracle covers signed coordinates, movement, reparenting, copy, destruction,
+  spawn, and clear. Architecture checks and 12 CTest suites passed in Debug
+  and Release. Local logs: `build/m22-b12-{Debug,Release}-gate-test.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

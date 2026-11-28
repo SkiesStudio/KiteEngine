@@ -17,6 +17,7 @@ namespace Axle {
     /// into Axle::JobSystem worker threads with zero lock contention.
     class ParallelECS {
     public:
+        using TransformChangeBuffers = std::vector<std::vector<entt::entity>>;
         // Helper to query size or size_hint across EnTT storage/multi-component views
         template<typename View>
         static size_t GetViewSizeHint(const View& view) {
@@ -126,7 +127,8 @@ namespace Axle {
         /// Identifies root entities and distributes disjoint subtrees across worker threads.
         /// Returns true if any entity matrix or hierarchy link changed.
         static bool UpdateWorldTransforms(entt::registry& registry, uint32_t minBatchSize = 64,
-            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}) {
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {},
+            TransformChangeBuffers* changes = nullptr) {
             auto view = registry.view<TransformComponent>();
             if (view.begin() == view.end()) return false;
 
@@ -177,13 +179,14 @@ namespace Axle {
                 const uint32_t count = static_cast<uint32_t>(entities.size());
                 if (count == 0) return hierarchyRepaired;
 
-                auto updateFlat = [&registry, &editLocal](entt::entity entityID) -> bool {
+                auto updateFlat = [&registry, &editLocal, changes](entt::entity entityID, uint32_t worker) -> bool {
                     if (editLocal) editLocal(entityID, glm::mat4(1.0f));
                     auto& transform = registry.get<TransformComponent>(entityID);
                     const glm::mat4 nextLocal = transform.GetLocalTransform();
                     if (!(nextLocal == transform.LocalMatrix && nextLocal == transform.WorldMatrix)) {
                         transform.LocalMatrix = nextLocal;
                         transform.WorldMatrix = nextLocal;
+                        if (changes) (*changes)[worker].push_back(entityID);
                         return true;
                     }
                     return false;
@@ -192,17 +195,17 @@ namespace Axle {
                 if (editLocal || !JobSystem::IsInitialized() || count < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
                     bool changed = hierarchyRepaired;
                     for (uint32_t i = 0; i < count; ++i) {
-                        if (updateFlat(entities[i])) changed = true;
+                        if (updateFlat(entities[i], 0)) changed = true;
                     }
                     return changed;
                 }
 
                 std::atomic<bool> anyChanged{hierarchyRepaired};
                 const entt::entity* entityData = entities.data();
-                JobSystem::ParallelForRange(count, [entityData, &updateFlat, &anyChanged](uint32_t start, uint32_t end, uint32_t) {
+                JobSystem::ParallelForRange(count, [entityData, &updateFlat, &anyChanged](uint32_t start, uint32_t end, uint32_t worker) {
                     bool localChanged = false;
                     for (uint32_t i = start; i < end; ++i) {
-                        if (updateFlat(entityData[i])) localChanged = true;
+                        if (updateFlat(entityData[i], worker)) localChanged = true;
                     }
                     if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
                 }, minBatchSize);
@@ -248,7 +251,8 @@ namespace Axle {
             if (editLocal || !JobSystem::IsInitialized() || rootCount < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
                 bool changed = hierarchyRepaired;
                 for (uint32_t i = 0; i < rootCount; ++i) {
-                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), editLocal)) changed = true;
+                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), editLocal,
+                        nullptr, changes ? &(*changes)[0] : nullptr)) changed = true;
                 }
                 return changed;
             }
@@ -256,11 +260,11 @@ namespace Axle {
             // 4. Parallel evaluation: Each thread processes its slice of root subtrees (disjoint memory)
             std::atomic<bool> anyChanged{hierarchyRepaired};
             const entt::entity* rootData = rootEntities.data();
-            JobSystem::ParallelForRange(rootCount, [&registry, rootData, &anyChanged](uint32_t start, uint32_t end, uint32_t threadNum) {
-                (void)threadNum;
+            JobSystem::ParallelForRange(rootCount, [&registry, rootData, &anyChanged, changes](uint32_t start, uint32_t end, uint32_t threadNum) {
                 bool localChanged = false;
                 for (uint32_t i = start; i < end; ++i) {
-                    if (UpdateEntitySubtree(registry, rootData[i], glm::mat4(1.0f))) localChanged = true;
+                    if (UpdateEntitySubtree(registry, rootData[i], glm::mat4(1.0f), {},
+                        nullptr, changes ? &(*changes)[threadNum] : nullptr)) localChanged = true;
                 }
                 if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
             }, minBatchSize);
@@ -270,7 +274,8 @@ namespace Axle {
         // The owner validates/rebuilds hierarchy links at structural boundaries.
         static bool UpdateDirtyWorldTransforms(entt::registry& registry, const entt::sparse_set& dirty,
             uint32_t minBatchSize, uint64_t& visited,
-            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}) {
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {},
+            TransformChangeBuffers* changes = nullptr) {
             thread_local std::vector<std::pair<entt::entity, glm::mat4>> roots;
             roots.clear();
             roots.reserve(dirty.size());
@@ -295,19 +300,21 @@ namespace Axle {
             if (editLocal || !JobSystem::IsInitialized() || count < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
                 bool changed = false;
                 for (const auto& [entity, inherited] : roots) {
-                    changed |= UpdateEntitySubtree(registry, entity, inherited, editLocal, &visited);
+                    changed |= UpdateEntitySubtree(registry, entity, inherited, editLocal, &visited,
+                        changes ? &(*changes)[0] : nullptr);
                 }
                 return changed;
             }
             const auto* work = roots.data();
             std::atomic<bool> changed{false};
             std::atomic<uint64_t> nodeCount{0};
-            JobSystem::ParallelForRange(count, [&](uint32_t start, uint32_t end, uint32_t) {
+            JobSystem::ParallelForRange(count, [&](uint32_t start, uint32_t end, uint32_t threadNum) {
                 uint64_t localVisited = 0;
                 bool localChanged = false;
                 for (auto i = start; i < end; ++i) {
                     const auto& [entity, inherited] = work[i];
-                    localChanged |= UpdateEntitySubtree(registry, entity, inherited, {}, &localVisited);
+                    localChanged |= UpdateEntitySubtree(registry, entity, inherited, {}, &localVisited,
+                        changes ? &(*changes)[threadNum] : nullptr);
                 }
                 nodeCount.fetch_add(localVisited, std::memory_order_relaxed);
                 if (localChanged) changed.store(true, std::memory_order_relaxed);
@@ -393,7 +400,8 @@ namespace Axle {
         struct always_false : std::false_type {};
 
         static bool UpdateEntitySubtree(entt::registry& registry, entt::entity entityID, const glm::mat4& parentWorld,
-            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}, uint64_t* visited = nullptr) {
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}, uint64_t* visited = nullptr,
+            std::vector<entt::entity>* changes = nullptr) {
             bool anyChanged = false;
             thread_local std::vector<std::pair<entt::entity, glm::mat4>> pending;
             pending.clear();
@@ -410,6 +418,7 @@ namespace Axle {
                 if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
                     transform.LocalMatrix = nextLocal;
                     transform.WorldMatrix = nextWorld;
+                    if (changes) changes->push_back(current);
                     anyChanged = true;
                 }
                 if (!registry.all_of<HierarchyComponent>(current)) continue;

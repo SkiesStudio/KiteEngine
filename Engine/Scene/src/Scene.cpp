@@ -1,4 +1,5 @@
 #include <Axle/Scene.hpp>
+#include <Axle/SceneSpatialGrid.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -48,8 +49,15 @@ namespace Axle {
 
     Scene::Scene()
         : SceneData(),
-          m_VFXSystem(std::make_unique<SceneVFXSystem>()) {
+          m_VFXSystem(std::make_unique<SceneVFXSystem>()),
+          m_SpatialGrid(std::make_unique<SceneSpatialGrid>()) {
         ScenePhysicsBridge::InitializeBodyIndex(*this);
+        EnableWorldTransformChangeTracking();
+        m_Registry.on_construct<TransformComponent>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_construct<IDComponent>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_update<IDComponent>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_destroy<TransformComponent>().connect<&Scene::RemoveSpatialEntity>(*this);
+        m_Registry.on_destroy<IDComponent>().connect<&Scene::RemoveSpatialEntity>(*this);
         ScriptHotReloadManager::Get().RegisterScene(this);
         RegisterRuntimeComponentCodecs();
         MaterialCache::SetUUIDPathResolver([](UUID id) { return AssetManager::GetAssetPath(id); });
@@ -58,6 +66,11 @@ namespace Axle {
 
     Scene::~Scene() {
         Clear();
+        m_Registry.on_construct<TransformComponent>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_construct<IDComponent>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_update<IDComponent>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_destroy<TransformComponent>().disconnect<&Scene::RemoveSpatialEntity>(*this);
+        m_Registry.on_destroy<IDComponent>().disconnect<&Scene::RemoveSpatialEntity>(*this);
         m_Extensions.clear();
         ScriptHotReloadManager::Get().UnregisterScene(this);
     }
@@ -187,6 +200,29 @@ namespace Axle {
         m_CameraDirector.Reset();
 
         ClearData();
+        m_SpatialGrid->Clear();
+        m_PendingSpatialEntities.clear();
+    }
+
+    void Scene::QueueSpatialEntity(entt::registry&, entt::entity entity) {
+        if (!m_PendingSpatialEntities.contains(entity)) m_PendingSpatialEntities.push(entity);
+    }
+
+    void Scene::RemoveSpatialEntity(entt::registry&, entt::entity entity) {
+        m_PendingSpatialEntities.remove(entity);
+        m_SpatialGrid->Remove(entity);
+    }
+
+    void Scene::RefreshSpatialGrid() {
+        const auto publish = [&](entt::entity entity) {
+            if (!m_Registry.valid(entity) || !m_Registry.all_of<TransformComponent, IDComponent>(entity)) return;
+            const auto& [transform, identity] = m_Registry.get<TransformComponent, IDComponent>(entity);
+            const auto position = glm::vec3(transform.WorldMatrix[3]);
+            m_SpatialGrid->Upsert({entity, identity.ID, position, {position, position}});
+        };
+        for (auto entity : m_PendingSpatialEntities) publish(entity);
+        m_PendingSpatialEntities.clear();
+        ConsumeWorldTransformChanges(publish);
     }
 
     Entity Scene::FindEntityByBodyID(BodyID bodyID) {
@@ -267,6 +303,7 @@ namespace Axle {
         newScene->m_IsPreviewScene = other->m_IsPreviewScene;
         newScene->PropagateEntityState();
         newScene->UpdateWorldTransforms();
+        newScene->RefreshSpatialGrid();
         return newScene;
     }
 
@@ -381,6 +418,8 @@ namespace Axle {
             AXLE_ERROR("Scene runtime stopped: native extension initialization failed"); return;
         }
         OnCommandsApplied();
+        UpdateWorldTransforms();
+        RefreshSpatialGrid();
     }
 
     void Scene::ExecuteFrameScriptPhase(Timestep dt) {
@@ -477,6 +516,7 @@ namespace Axle {
         ExecutePostStepSyncPhase(physicsScene);
         ExecuteAnimationVFXPhase(fixedDt, physicsScene);
         if (m_ActiveFixedTick && !m_SimulationFaulted) {
+            RefreshSpatialGrid();
             m_LastCommittedTickId = m_ActiveFixedTick->TickIndex;
             ++m_CommittedTickCount;
         }

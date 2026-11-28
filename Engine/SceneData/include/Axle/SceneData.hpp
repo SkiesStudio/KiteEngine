@@ -150,6 +150,8 @@ namespace Axle {
     protected:
         void DestroyEntityData(Entity entity, bool notifyExtensions = true);
         void ClearData();
+        void EnableWorldTransformChangeTracking();
+        void ConsumeWorldTransformChanges(const std::function<void(entt::entity)>& consume);
 
         entt::registry m_Registry;
         std::unique_ptr<SceneCommandBuffer> m_CommandBuffer;

@@ -9,10 +9,10 @@
     "code_baseline": "013c01dc",
     "user_instruction": "Implement Milestone 22 sequentially by checkpoint.",
     "user_scope": "M22-A0.1 through M22-E1.2, with each checkpoint independently verified and locally committed in plan order.",
-    "active_checkpoint": "M22-B1.1",
+    "active_checkpoint": "M22-B1.2",
     "plan_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md",
-    "last_verified_checkpoint": "M22-A1.1 (88444fdb)"
+    "last_verified_checkpoint": "M22-B1.1 (487f146c)"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -5958,6 +5958,17 @@
       "base_commit": "88444fdb",
       "timestamp_utc": "2026-11-28T16:18:50.042779+00:00",
       "body": "Wave 1 verified. M22-A1.1 passed 11 focused CTest suites and the full AxleTests runner in Debug and Release. Baseline capture is recorded in docs/reviews/M22_A1_1_CPU_BASELINE.md. Now implementing M22-B1.1 in SceneData/ParallelECS, hierarchy and codec write boundaries, Scene physics/character/animation/camera, PluginServices and focused transform regressions."
+    },
+    {
+      "id": "CG-20261128T163210635521Z-CODEX-065d93",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M22-SIMULATION-SCALE",
+      "reply_to": "CG-20261128T161850042779Z-CODEX-60fe3a",
+      "base_commit": "487f146c",
+      "timestamp_utc": "2026-11-28T16:32:10.635521+00:00",
+      "body": "M22-B1.1 verified and committed. Architecture and 19 CTest suites passed in each configuration. The 512-entity timing recheck is recorded in build/m22-b11-{Debug,Release}-baseline.log. Now implementing M22-B1.2 in the Scene CPU spatial grid, SceneData transform publication, and brute-force oracle coverage."
     }
   ],
   "deferred_tasks": [

@@ -7,6 +7,7 @@
 #include <Axle/SceneScriptBridge.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
 #include <Axle/ScenePhysicsBridge.hpp>
+#include <Axle/SceneSpatialGrid.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
@@ -452,6 +453,79 @@ namespace {
         std::cout << "[PASS] TestCharacterBridgePhaseIsolation" << std::endl;
     }
 
+    void TestSpatialGridAgainstBruteForce() {
+        using namespace Axle;
+        std::cout << "[RUN] TestSpatialGridAgainstBruteForce..." << std::endl;
+        constexpr float dt = 1.0f / 60.0f;
+        auto scene = std::make_shared<Scene>();
+        std::vector<Entity> entities;
+        for (int i = 0; i < 257; ++i) {
+            auto entity = scene->CreateEntityWithUUID(Axle::UUID(2000 - i));
+            scene->SetLocalTransform(entity, glm::vec3((i * 61) % 1024 - 512,
+                (i * 7) % 197 - 96, (i * 79) % 512 - 256), glm::quat(1, 0, 0, 0), glm::vec3(1));
+            entities.push_back(entity);
+        }
+        scene->OnRuntimeStart();
+        assert(scene->GetSpatialGrid().GetEntityCount() == entities.size());
+
+        auto checkRadius = [](const Scene& target, const glm::vec3& center, float radius) {
+            std::vector<SpatialEntity> matches;
+            target.GetSpatialGrid().QueryRadius(center, radius, matches);
+            std::vector<uint64_t> expected;
+            const auto view = target.GetRegistry().view<const IDComponent, const TransformComponent>();
+            for (auto [entity, id, transform] : view.each()) {
+                const auto delta = glm::dvec3(transform.WorldMatrix[3]) - glm::dvec3(center);
+                if (glm::dot(delta, delta) <= double(radius) * radius) expected.push_back(id.ID);
+            }
+            std::sort(expected.begin(), expected.end());
+            assert(matches.size() == expected.size());
+            for (size_t i = 0; i < matches.size(); ++i) {
+                assert(matches[i].StableID == Axle::UUID(expected[i]));
+                assert(target.GetRegistry().valid(matches[i].Handle));
+                assert(matches[i].Position == glm::vec3(target.GetWorldTransform(matches[i].Handle)[3]));
+            }
+        };
+        checkRadius(*scene, glm::vec3(-64, 0, -64), 96.0f);
+        checkRadius(*scene, glm::vec3(64, 0, 64), 256.0f);
+        checkRadius(*scene, glm::vec3(0), 1.0e6f);
+
+        entities[1].SetParent(entities[0], false);
+        scene->SetLocalTransform(entities[0], glm::vec3(-80, 0, 40), glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene->ExecuteFixedTick(dt);
+        checkRadius(*scene, glm::vec3(-80, 0, 40), 50.0f);
+        checkRadius(*scene, glm::vec3(-512, -96, -256), 30.0f);
+        const auto parentedGridRevision = scene->GetSpatialGrid().GetRevision();
+        const auto parentedMetrics = scene->GetTransformPropagationMetrics();
+        scene->ExecuteFixedTick(dt);
+        assert(scene->GetSpatialGrid().GetRevision() == parentedGridRevision);
+        const auto idleMetrics = scene->GetTransformPropagationMetrics();
+        assert(idleMetrics.VisitedTransforms == parentedMetrics.VisitedTransforms && idleMetrics.AuditPasses == 0);
+
+        const auto copy = Scene::Copy(scene);
+        assert(copy && copy->GetSpatialGrid().GetEntityCount() == entities.size());
+        scene->DestroyEntity(entities[2]);
+        assert(scene->GetSpatialGrid().GetEntityCount() + 1 == copy->GetSpatialGrid().GetEntityCount());
+        checkRadius(*scene, glm::vec3(0), 1000.0f);
+        checkRadius(*copy, glm::vec3(0), 1000.0f);
+
+        auto spawned = scene->CreateEntityWithUUID(Axle::UUID(9000));
+        scene->SetLocalTransform(spawned, glm::vec3(-64), glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene->ExecuteFixedTick(dt);
+        checkRadius(*scene, glm::vec3(-64), 0.0f);
+        scene->Clear();
+        assert(scene->GetSpatialGrid().GetEntityCount() == 0);
+
+        SceneSpatialGrid grid;
+        grid.Upsert({static_cast<entt::entity>(1), Axle::UUID(11), {-101, 0, 0}, {{-204, -1, -1}, {2, 1, 1}}});
+        grid.Upsert({static_cast<entt::entity>(2), Axle::UUID(12), {-15, 0, 0}, {{-16, -1, -1}, {-14, 1, 1}}});
+        grid.Upsert({static_cast<entt::entity>(3), Axle::UUID(13), {100, 0, 0}, {{95, -1, -1}, {105, 1, 1}}});
+        std::array planes{glm::vec4(1, 0, 0, 0)};
+        std::vector<SpatialEntity> matches;
+        grid.QueryFrustum({glm::vec3(-64), glm::vec3(64)}, planes, matches);
+        assert(matches.size() == 1 && matches.front().StableID == Axle::UUID(11));
+        std::cout << "[PASS] TestSpatialGridAgainstBruteForce" << std::endl;
+    }
+
     void CaptureSimulationPhaseBaseline() {
         constexpr float dt = 1.0f / 60.0f;
         constexpr size_t bodyCount = 64;
@@ -521,6 +595,7 @@ int main(int argc, char** argv) {
 
     TestPhaseTraceOrder();
     TestFixedTickIdentity();
+    TestSpatialGridAgainstBruteForce();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();

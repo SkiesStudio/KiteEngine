@@ -137,6 +137,7 @@ add_library(AxleScene STATIC
     src/SimulationClock.cpp
     src/SimulationInput.cpp
     src/SimulationDriver.cpp
+    src/SceneSpatialGrid.cpp
 )
 add_library(Axle::Scene ALIAS AxleScene)
 
