@@ -1898,6 +1898,16 @@ list(APPEND AXLE_TEST_TARGETS AxleDerivedCacheUnitTests)
 add_test(NAME DerivedCacheUnitTests COMMAND $<TARGET_FILE:AxleDerivedCacheUnitTests>)
 set_tests_properties(DerivedCacheUnitTests PROPERTIES LABELS "cooker;cache;cpu" TIMEOUT 60)
 
+add_executable(AxlePackageV2UnitTests EXCLUDE_FROM_ALL src/Test_PackageV2Unit.cpp)
+target_link_libraries(AxlePackageV2UnitTests PRIVATE Axle::Core)
+target_compile_definitions(AxlePackageV2UnitTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
+if(MSVC)
+    target_compile_options(AxlePackageV2UnitTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxlePackageV2UnitTests)
+add_test(NAME PackageV2UnitTests COMMAND $<TARGET_FILE:AxlePackageV2UnitTests>)
+set_tests_properties(PackageV2UnitTests PROPERTIES LABELS "core;package;cpu" TIMEOUT 90)
+
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

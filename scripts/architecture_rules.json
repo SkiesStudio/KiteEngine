@@ -92,7 +92,8 @@
   "allowed_target_links": {
     "Core": [
       "spdlog::spdlog",
-      "enkiTS"
+      "enkiTS",
+      "AxleLZ4"
     ],
     "Platform": [
       "Axle::Core",

@@ -22,9 +22,12 @@ target_include_directories(AxleCore PUBLIC
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
 )
 
-target_link_libraries(AxleCore PUBLIC
-    spdlog::spdlog
-    enkiTS
+target_link_libraries(AxleCore
+    PUBLIC
+        spdlog::spdlog
+        enkiTS
+    PRIVATE
+        AxleLZ4
 )
 
 set_source_files_properties(src/stb_image.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)

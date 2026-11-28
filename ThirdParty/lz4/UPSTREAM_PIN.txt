@@ -1,0 +1,10 @@
+Upstream repository: https://github.com/lz4/lz4.git
+Pinned tag: v1.10.0
+Pinned commit SHA: ebb370ca83af193212df4dc6ad5d6e3bc1a885e8
+License: BSD-2-Clause (see LICENSE in this directory)
+Library files copied cleanly:
+  - lz4.h
+  - lz4.c
+  - lz4hc.h
+  - lz4hc.c
+  - LICENSE

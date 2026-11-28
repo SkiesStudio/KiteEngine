@@ -84,6 +84,7 @@ add_subdirectory(ThirdParty/enkiTS)
 add_subdirectory(ThirdParty/JoltPhysics/Build ThirdParty/JoltPhysics)
 add_subdirectory(ThirdParty/NRI)
 add_subdirectory(ThirdParty/bc7enc_rdo)
+add_subdirectory(ThirdParty/lz4)
 
 
 # Load engine modules according to architectural hierarchy
