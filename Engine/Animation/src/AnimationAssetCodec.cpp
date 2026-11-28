@@ -10,6 +10,7 @@
 #include <limits>
 #include <iomanip>
 #include <locale>
+#include <unordered_set>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -1246,6 +1247,120 @@ namespace Axle {
         AssetDocument doc;
         if (!AssetDSL::ParseSource(text, doc, outError)) return false;
         return DecodeAnimatorController(doc, outDef, outError);
+    }
+
+    namespace {
+
+        void AppendUniqueAnimEdge(std::vector<AnimationDependencyEdge>& outDeps,
+                                  std::unordered_set<std::string>& seenKeys,
+                                  const AnimationDependencyEdge& edge) {
+            if (edge.TargetReference.empty()) return;
+            const std::string key = std::to_string(static_cast<uint32_t>(edge.TargetKind)) + ":" +
+                                    (edge.RequiredForRuntime ? "1:" : "0:") +
+                                    edge.TargetReference;
+            if (seenKeys.insert(key).second) {
+                outDeps.push_back(edge);
+            }
+        }
+
+        std::vector<AnimationDependencyEdge> DeduplicateAnimEdges(const std::vector<AnimationDependencyEdge>& raw) {
+            std::vector<AnimationDependencyEdge> out;
+            std::unordered_set<std::string> seen;
+            for (const auto& e : raw) {
+                AppendUniqueAnimEdge(out, seen, e);
+            }
+            return out;
+        }
+
+        bool LooksLikeAssetFilePath(const std::string& ref) {
+            return !ref.empty() &&
+                   (ref.find('/') != std::string::npos ||
+                    ref.find('\\') != std::string::npos ||
+                    ref.find('.') != std::string::npos);
+        }
+
+    } // namespace
+
+    std::vector<AnimationDependencyEdge> AnimationAssetCodec::EnumerateAnimationDependencies(const SkeletonDefinition&) {
+        return {};
+    }
+
+    std::vector<AnimationDependencyEdge> AnimationAssetCodec::EnumerateAnimationDependencies(const SkeletalMeshDefinition& def) {
+        std::vector<AnimationDependencyEdge> raw;
+        EnumerateSkeletalMeshDependencies(def, raw);
+        return DeduplicateAnimEdges(raw);
+    }
+
+    std::vector<AnimationDependencyEdge> AnimationAssetCodec::EnumerateAnimationDependencies(const AnimationClipDefinition& def) {
+        std::vector<AnimationDependencyEdge> raw;
+        EnumerateAnimationClipDependencies(def, raw);
+        return DeduplicateAnimEdges(raw);
+    }
+
+    std::vector<AnimationDependencyEdge> AnimationAssetCodec::EnumerateAnimationDependencies(const AnimatorControllerDefinition& def) {
+        std::vector<AnimationDependencyEdge> raw;
+        EnumerateAnimatorControllerDependencies(def, raw);
+        for (size_t i = 0; i < def.PoseGraphNodes.size(); ++i) {
+            const auto& node = def.PoseGraphNodes[i];
+            if (LooksLikeAssetFilePath(node.TargetRef)) {
+                raw.push_back(AnimationDependencyEdge{
+                    "poseGraphNodes[" + node.Id + "].targetRef",
+                    node.TargetRef,
+                    AnimationDependencyKind::AnimationClip,
+                    true
+                });
+            }
+        }
+        return DeduplicateAnimEdges(raw);
+    }
+
+    std::vector<AnimationDependencyEdge> AnimationAssetCodec::EnumerateAnimationDependencies(const AnimationRetargetProfileDefinition& def) {
+        std::vector<AnimationDependencyEdge> raw;
+        EnumerateRetargetProfileDependencies(def, raw);
+        return DeduplicateAnimEdges(raw);
+    }
+
+    bool AnimationAssetCodec::EnumerateAnimationDependenciesFromFile(const std::filesystem::path& filepath,
+                                                                     std::vector<AnimationDependencyEdge>& outDeps,
+                                                                     std::string* outError) {
+        outDeps.clear();
+        const std::string pathStr = PathToUtf8(filepath);
+        const AssetKind kind = AssetDSL::PeekAssetKindFromFile(pathStr);
+        switch (kind) {
+            case AssetKind::Skeleton: {
+                SkeletonDefinition def;
+                if (!LoadSkeleton(pathStr, def, outError)) return false;
+                outDeps = EnumerateAnimationDependencies(def);
+                return true;
+            }
+            case AssetKind::SkeletalMesh: {
+                SkeletalMeshDefinition def;
+                if (!LoadSkeletalMesh(pathStr, def, outError)) return false;
+                outDeps = EnumerateAnimationDependencies(def);
+                return true;
+            }
+            case AssetKind::AnimationClip: {
+                AnimationClipDefinition def;
+                if (!LoadAnimationClip(pathStr, def, outError)) return false;
+                outDeps = EnumerateAnimationDependencies(def);
+                return true;
+            }
+            case AssetKind::AnimatorController: {
+                AnimatorControllerDefinition def;
+                if (!LoadAnimatorController(pathStr, def, outError)) return false;
+                outDeps = EnumerateAnimationDependencies(def);
+                return true;
+            }
+            case AssetKind::AnimationRetargetProfile: {
+                AnimationRetargetProfileDefinition def;
+                if (!LoadRetargetProfile(pathStr, def, outError)) return false;
+                outDeps = EnumerateAnimationDependencies(def);
+                return true;
+            }
+            default:
+                if (outError) *outError = "File is not a recognized animation asset: " + pathStr;
+                return false;
+        }
     }
 
 }

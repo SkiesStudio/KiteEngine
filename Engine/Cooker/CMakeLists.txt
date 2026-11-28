@@ -1,4 +1,5 @@
 add_library(AxleCookerLib STATIC
+    src/CookGraphBuilder.cpp
     src/ProjectCooker.cpp
 )
 add_library(Axle::Cooker ALIAS AxleCookerLib)

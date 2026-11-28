@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Axle/AnimationDefinition.hpp>
+#include <Axle/AnimationResources.hpp>
 #include <Axle/SkeletalMesh.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <string>
@@ -68,6 +69,16 @@ namespace Axle {
         // --- Binary Cooked Geometry Baking & Loading ---
         static bool BakeSkeletalMeshGeometry(const std::string& binaryPath, const SkeletalMeshData& data, const std::string& skeletonSignature, std::string* outError = nullptr);
         static bool LoadSkeletalMeshGeometry(const std::string& binaryPath, SkeletalMeshData& outData, std::string* outSignature = nullptr, std::string* outError = nullptr);
+
+        // --- Dependency Graph Enumeration (M21-A1.3) ---
+        static std::vector<AnimationDependencyEdge> EnumerateAnimationDependencies(const SkeletonDefinition& def);
+        static std::vector<AnimationDependencyEdge> EnumerateAnimationDependencies(const SkeletalMeshDefinition& def);
+        static std::vector<AnimationDependencyEdge> EnumerateAnimationDependencies(const AnimationClipDefinition& def);
+        static std::vector<AnimationDependencyEdge> EnumerateAnimationDependencies(const AnimatorControllerDefinition& def);
+        static std::vector<AnimationDependencyEdge> EnumerateAnimationDependencies(const AnimationRetargetProfileDefinition& def);
+        static bool EnumerateAnimationDependenciesFromFile(const std::filesystem::path& filepath,
+                                                           std::vector<AnimationDependencyEdge>& outDeps,
+                                                           std::string* outError = nullptr);
     };
 
 }
