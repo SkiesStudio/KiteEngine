@@ -101,11 +101,6 @@ namespace Axle::Passes {
     }
 
     bool SkyboxAndResolvePass::CompileSkyboxShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized()) {
-            compiler.Init();
-        }
-
         std::filesystem::path shaderPath;
         std::string shaderSource;
         LoadSceneShaderSource("AtmosphericSkybox.hlsl", shaderPath, shaderSource, "SkyboxAndResolvePass");

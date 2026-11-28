@@ -62,9 +62,6 @@ namespace Axle::Passes {
         if (!LoadSceneShaderSource("VolumetricFog.hlsl", shaderPath, shaderSource, "FroxelFogPass")) return false;
 
         auto& compiler = RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized()) {
-            compiler.Init();
-        }
         const RHIShaderFormat format = (device.GetCapabilities().ActiveBackend == RHIType::Vulkan)
             ? RHIShaderFormat::SPIRV
             : RHIShaderFormat::DXIL;

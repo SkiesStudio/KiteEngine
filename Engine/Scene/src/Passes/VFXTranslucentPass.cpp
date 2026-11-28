@@ -171,11 +171,6 @@ namespace Axle::Passes {
     }
 
     bool VFXTranslucentPass::CompileShaders(RHIDevice& device) {
-        auto& compiler = RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized() && !compiler.Init()) {
-            return false;
-        }
-
         std::string source;
         std::filesystem::path sourcePath = "shaders/VFXParticleUber.hlsl";
         if (FileSystem::Exists(sourcePath)) {
@@ -192,14 +187,16 @@ namespace Axle::Passes {
             sourcePath.clear();
         }
 
+        RHIShaderReflection vsRefl;
+        RHIShaderReflection psRefl;
         if (!CompileSceneShaderEntry(device, source, sourcePath, "VSMain", RHIShaderStage::Vertex,
-                                     m_VertexShader, "VFXTranslucentPass VS") ||
+                                     m_VertexShader, "VFXTranslucentPass VS", {}, &vsRefl) ||
             !CompileSceneShaderEntry(device, source, sourcePath, "VSMainRibbon", RHIShaderStage::Vertex,
                                      m_RibbonVertexShader, "VFXTranslucentPass VSRibbon") ||
             !CompileSceneShaderEntry(device, source, sourcePath, "VSMainMesh", RHIShaderStage::Vertex,
                                      m_MeshVertexShader, "VFXTranslucentPass VSMesh") ||
             !CompileSceneShaderEntry(device, source, sourcePath, "PSMain", RHIShaderStage::Fragment,
-                                     m_PixelShader, "VFXTranslucentPass PS") ||
+                                     m_PixelShader, "VFXTranslucentPass PS", {}, &psRefl) ||
             !CompileSceneShaderEntry(device, source, sourcePath, "PSReactive", RHIShaderStage::Fragment,
                                      m_ReactivePixelShader, "VFXTranslucentPass PSReactive") ||
             !CompileSceneShaderEntry(device, source, sourcePath, "PSNormal", RHIShaderStage::Fragment,
@@ -219,25 +216,6 @@ namespace Axle::Passes {
         }
 
         // Reflect & audit space7 contract and root signature DWORD budget (<= 64 DWORDs, 0 push constants)
-        RHIShaderReflection vsRefl;
-        RHIShaderReflection psRefl;
-        if (device.GetBackend() == RHIType::Vulkan) {
-            RHIShaderCompileDesc reflDesc;
-            reflDesc.Source = source;
-            reflDesc.SourcePath = sourcePath.string();
-            reflDesc.HLSLVersion = "2021";
-            reflDesc.ShaderModel = "6_0";
-            reflDesc.Format = RHIShaderFormat::DXIL;
-            reflDesc.EntryPoint = "VSMain";
-            reflDesc.Stage = RHIShaderStage::Vertex;
-            vsRefl = compiler.ReflectFromSource(reflDesc);
-            reflDesc.EntryPoint = "PSMain";
-            reflDesc.Stage = RHIShaderStage::Fragment;
-            psRefl = compiler.ReflectFromSource(reflDesc);
-        } else {
-            vsRefl = compiler.Reflect(m_VertexShader);
-            psRefl = compiler.Reflect(m_PixelShader);
-        }
         m_ReflectionAudit = {};
         m_ReflectionAudit.RootConstantCount = 0;
         m_ReflectionAudit.RootDescriptorCount = 6; // b0, b1, b2, b6, b7, b8

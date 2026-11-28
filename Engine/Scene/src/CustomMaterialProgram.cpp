@@ -671,13 +671,6 @@ namespace Axle {
         }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized()) {
-            if (!compiler.Init()) {
-                result.Success = false;
-                result.Diagnostic = "Failed to initialize DXC shader compiler.";
-                return result;
-            }
-        }
 
         std::string source = FileSystem::ReadTextFile(resolvedNative);
         if (source.empty()) {
@@ -686,41 +679,70 @@ namespace Axle {
             return result;
         }
 
+        const std::string rawNormalized = CustomShaderInterface::NormalizeLegacyBindings(source);
         RHI::RHIShaderCompileDesc vsDesc;
-        vsDesc.Source = source;
+        vsDesc.Source = rawNormalized;
         vsDesc.SourcePath = resolvedPath;
         vsDesc.EntryPoint = key.EntryPointVS;
         vsDesc.Stage = RHI::RHIShaderStage::Vertex;
         vsDesc.Format = (key.Backend == RHI::RHIType::Vulkan) ? RHI::RHIShaderFormat::SPIRV : RHI::RHIShaderFormat::DXIL;
-        std::string expanded,preprocessError;
-        if (!compiler.Preprocess(vsDesc,expanded,preprocessError)) {
-            static const std::regex missingInclude(R"deps(['"]([^'"]+)['"] file not found)deps");
-            std::smatch missing;
-            if(std::regex_search(preprocessError,missing,missingInclude))
-                result.Dependencies.push_back((resolvedNative.parent_path()/PathFromUtf8(missing[1].str())).lexically_normal());
-            result.Diagnostic=preprocessError; return result;
-        }
-        // DXC reports active includes after macro expansion, including nested includes.
-        static const std::regex lineDirective(R"deps(^\s*#\s*(?:line\s+)?\d+\s+"([^"]+)")deps");
-        std::istringstream preprocessed(expanded);
-        std::string line;
-        while(std::getline(preprocessed,line)) {
-            std::smatch match;
-            if(!std::regex_search(line,match,lineDirective))continue;
-            auto dependency=PathFromUtf8(match[1].str());
-            if(dependency.is_relative())dependency=resolvedNative.parent_path()/dependency;
-            dependency=std::filesystem::weakly_canonical(dependency,ec);
-            if(!ec && std::filesystem::is_regular_file(dependency,ec))result.Dependencies.push_back(dependency);
-        }
-        std::sort(result.Dependencies.begin(),result.Dependencies.end());
-        result.Dependencies.erase(std::unique(result.Dependencies.begin(),result.Dependencies.end()),result.Dependencies.end());
-        vsDesc.Source=CustomShaderInterface::NormalizeLegacyBindings(expanded);
 
-        auto vsResult = compiler.Compile(vsDesc);
-        if (!vsResult.Success) {
-            result.Success = false;
-            result.Diagnostic = "Vertex shader compilation failed: " + vsResult.ErrorMessage;
-            return result;
+        RHI::RHIShaderCompileResult vsResult;
+        bool vsPrewarmed = compiler.TryLoadPrewarmed(vsDesc, vsResult);
+        if (!vsPrewarmed) {
+            RHI::RHIShaderCompileDesc rawVsDesc = vsDesc;
+            rawVsDesc.Source = source;
+            if (compiler.TryLoadPrewarmed(rawVsDesc, vsResult)) {
+                vsDesc.Source = std::move(rawVsDesc.Source);
+                vsPrewarmed = true;
+            }
+        }
+
+        std::string inspectSource = vsDesc.Source;
+        if (vsPrewarmed) {
+            result.Dependencies = RHI::RHIShaderCompiler::ExtractIncludeDependencies(resolvedNative, vsDesc.IncludeDirs);
+            std::sort(result.Dependencies.begin(), result.Dependencies.end());
+            result.Dependencies.erase(std::unique(result.Dependencies.begin(), result.Dependencies.end()), result.Dependencies.end());
+        } else {
+            if (!compiler.IsDXCFallbackAllowed()) {
+                result.Success = false;
+                result.Diagnostic = "Prewarmed vertex shader cache miss and runtime DXC fallback is disabled.";
+                return result;
+            }
+            RHI::RHIShaderCompileDesc preprocessDesc = vsDesc;
+            preprocessDesc.Source = source;
+            std::string expanded, preprocessError;
+            if (!compiler.Preprocess(preprocessDesc, expanded, preprocessError)) {
+                static const std::regex missingInclude(R"deps(['"]([^'"]+)['"] file not found)deps");
+                std::smatch missing;
+                if(std::regex_search(preprocessError,missing,missingInclude))
+                    result.Dependencies.push_back((resolvedNative.parent_path()/PathFromUtf8(missing[1].str())).lexically_normal());
+                result.Diagnostic=preprocessError; return result;
+            }
+            // DXC reports active includes after macro expansion, including nested includes.
+            static const std::regex lineDirective(R"deps(^\s*#\s*(?:line\s+)?\d+\s+"([^"]+)")deps");
+            std::istringstream preprocessed(expanded);
+            std::string line;
+            while(std::getline(preprocessed,line)) {
+                std::smatch match;
+                if(!std::regex_search(line,match,lineDirective))continue;
+                auto dependency=PathFromUtf8(match[1].str());
+                if(dependency.is_relative())dependency=resolvedNative.parent_path()/dependency;
+                dependency=std::filesystem::weakly_canonical(dependency,ec);
+                if(!ec && std::filesystem::is_regular_file(dependency,ec))result.Dependencies.push_back(dependency);
+            }
+            std::sort(result.Dependencies.begin(),result.Dependencies.end());
+            result.Dependencies.erase(std::unique(result.Dependencies.begin(),result.Dependencies.end()),result.Dependencies.end());
+            const std::string expandedNormalized = CustomShaderInterface::NormalizeLegacyBindings(expanded);
+            vsDesc.Source = (expandedNormalized == expanded) ? rawNormalized : expandedNormalized;
+            inspectSource = expandedNormalized;
+
+            vsResult = compiler.Compile(vsDesc);
+            if (!vsResult.Success) {
+                result.Success = false;
+                result.Diagnostic = "Vertex shader compilation failed: " + vsResult.ErrorMessage;
+                return result;
+            }
         }
 
         RHI::RHIShaderCompileDesc psDesc;
@@ -739,7 +761,7 @@ namespace Axle {
 
         RHI::RHIShaderCompileResult normalResult;
         static const std::regex normalMainRegex(R"(\bPSNormalMain\s*\()");
-        const bool hasNormalPass = std::regex_search(vsDesc.Source, normalMainRegex);
+        const bool hasNormalPass = std::regex_search(inspectSource, normalMainRegex);
         if (hasNormalPass) {
             auto normalDesc = psDesc;
             normalDesc.EntryPoint = "PSNormalMain";
@@ -750,7 +772,7 @@ namespace Axle {
             }
         }
         static const std::regex reflectionMainRegex(R"(ReflectionSurfaceOutput\s+PSReflectionMain\s*\()");
-        const bool hasReflectionTerms = key.EntryPointPS == "PSMain" && std::regex_search(vsDesc.Source, reflectionMainRegex);
+        const bool hasReflectionTerms = key.EntryPointPS == "PSMain" && std::regex_search(inspectSource, reflectionMainRegex);
         RHI::RHIShaderCompileResult reflectionResult;
         if (hasReflectionTerms) {
             auto reflectionDesc = psDesc;
@@ -764,9 +786,9 @@ namespace Axle {
         static const std::regex sssMainRegex(R"(SubsurfaceSurfaceOutput\s+PSSSSMain\s*\()");
         static const std::regex reflectionSSSMainRegex(R"(ReflectionSubsurfaceSurfaceOutput\s+PSReflectionSSSMain\s*\()");
         const bool hasSSSTerms = key.EntryPointPS == "PSMain" &&
-            vsDesc.Source.find("u_SubsurfaceObjectKey") != std::string::npos &&
-            std::regex_search(vsDesc.Source, sssMainRegex) &&
-            (!hasReflectionTerms || std::regex_search(vsDesc.Source, reflectionSSSMainRegex));
+            inspectSource.find("u_SubsurfaceObjectKey") != std::string::npos &&
+            std::regex_search(inspectSource, sssMainRegex) &&
+            (!hasReflectionTerms || std::regex_search(inspectSource, reflectionSSSMainRegex));
         RHI::RHIShaderCompileResult sssResult;
         RHI::RHIShaderCompileResult reflectionSSSResult;
         if (hasSSSTerms) {

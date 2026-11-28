@@ -5,6 +5,7 @@ add_library(AxleRHI STATIC
     src/RHISurface.cpp
     src/RHISwapChain.cpp
     src/RHIShader.cpp
+    src/RHIShaderCache.cpp
     src/RHISlangCompiler.cpp
     src/RHIPipeline.cpp
     src/RHIBarrier.cpp

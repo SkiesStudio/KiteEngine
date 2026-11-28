@@ -31,7 +31,6 @@ using namespace RHI;
         if (!initialize.End() || !initialize.Submit() || !device.WaitIdle()) return false;
         m_DisabledAtlas=std::move(atlas);
         auto& compiler=RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized() && !compiler.Init()) return false;
         RHIShaderCompileDesc desc; desc.Source=kCascadeDepthSource; desc.SourcePath="CascadedShadowDepth.hlsl";
         desc.Format=device.GetBackend()==RHIType::Vulkan?RHIShaderFormat::SPIRV:RHIShaderFormat::DXIL;
         desc.EntryPoint="VSMain"; desc.Stage=RHIShaderStage::Vertex;

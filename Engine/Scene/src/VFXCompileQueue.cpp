@@ -282,18 +282,6 @@ namespace Axle {
         }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized()) {
-            out.Diagnostics.push_back({
-                VFXDiagnosticSeverity::Error,
-                job.Request.SemanticRevision,
-                emitter->Id,
-                "",
-                "",
-                "VFX_COMPILE_COMPILER_UNINITIALIZED",
-                "RHIShaderCompiler is not initialized."
-            });
-            return out;
-        }
 
         auto compileEntry = [&](const char* entryName, RHI::RHIShaderBytecode& outBc) -> bool {
             RHI::RHIShaderCompileDesc desc{};

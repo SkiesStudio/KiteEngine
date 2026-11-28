@@ -1,4 +1,5 @@
 #pragma once
+#include <Axle/CryptoHash.hpp>
 #include <Axle/RHI/RHICommon.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 
@@ -101,6 +102,8 @@ namespace Axle::RHI {
         uint32_t Columns = 1;
         uint32_t Elements = 0;
         bool RowMajor = false;
+
+        bool operator==(const RHIShaderVariable&) const = default;
     };
 
     struct RHIShaderConstantBuffer {
@@ -109,6 +112,8 @@ namespace Axle::RHI {
         uint32_t Space = 0;
         uint32_t Size = 0;
         std::vector<RHIShaderVariable> Variables;
+
+        bool operator==(const RHIShaderConstantBuffer&) const = default;
     };
 
     struct RHIShaderResourceBinding {
@@ -121,6 +126,8 @@ namespace Axle::RHI {
         // Zero means unspecified (legacy/synthetic metadata); 2 means Texture2D.
         uint32_t TextureDimension = 0;
         nri::StageBits AdditionalStages{}; // Concrete merged stages; zero means single Stage above.
+
+        bool operator==(const RHIShaderResourceBinding&) const = default;
     };
 
     struct RHIVertexAttribute {
@@ -128,6 +135,8 @@ namespace Axle::RHI {
         uint32_t SemanticIndex = 0;
         uint32_t Register = 0;
         uint32_t ComponentCount = 4;
+
+        bool operator==(const RHIVertexAttribute&) const = default;
     };
 
     struct RHIAutoPipelineLayout {
@@ -162,6 +171,8 @@ namespace Axle::RHI {
         uint32_t ThreadGroupSizeX = 1;
         uint32_t ThreadGroupSizeY = 1;
         uint32_t ThreadGroupSizeZ = 1;
+
+        bool operator==(const RHIShaderReflection&) const = default;
 
 #ifdef FindResource
 #undef FindResource
@@ -263,6 +274,53 @@ namespace Axle::RHI {
         // Clear all cached shader bytecode files (.dxil and .spv) in cache directory
         size_t ClearCache(const std::filesystem::path& cacheDir = {});
 
+        // Content-addressed prewarmed .axleshader VFS cache lookup (zero DXC dependency on hit)
+        SHA256Digest ComputeIncludesHash(const RHIShaderCompileDesc& desc) const;
+        SHA256Digest ComputeContentKey(const RHIShaderCompileDesc& desc) const;
+        std::string GetPrewarmedVirtualPath(const RHIShaderCompileDesc& desc) const;
+        bool TryLoadPrewarmed(const RHIShaderCompileDesc& desc, RHIShaderCompileResult& outResult) const;
+
+        void SetAllowDXCFallback(bool allow) {
+            std::scoped_lock lock(m_Mutex);
+            m_AllowDXCFallback = allow;
+        }
+        bool IsDXCFallbackAllowed() const {
+            std::scoped_lock lock(m_Mutex);
+            return m_AllowDXCFallback;
+        }
+
+        void SetWritePrewarmOnCompile(bool enable) {
+            std::scoped_lock lock(m_Mutex);
+            m_WritePrewarmOnCompile = enable;
+        }
+        bool IsWritePrewarmOnCompile() const {
+            std::scoped_lock lock(m_Mutex);
+            return m_WritePrewarmOnCompile;
+        }
+
+        void SetPrewarmDirectory(std::string virtualDir) {
+            std::scoped_lock lock(m_Mutex);
+            m_PrewarmDirectory = std::move(virtualDir);
+        }
+        std::string GetPrewarmDirectory() const {
+            std::scoped_lock lock(m_Mutex);
+            return m_PrewarmDirectory;
+        }
+
+        uint64_t GetPrewarmHitCount() const {
+            std::scoped_lock lock(m_Mutex);
+            return m_PrewarmHitCount;
+        }
+        uint64_t GetDXCCompileCount() const {
+            std::scoped_lock lock(m_Mutex);
+            return m_DXCCompileCount;
+        }
+        void ResetStats() {
+            std::scoped_lock lock(m_Mutex);
+            m_PrewarmHitCount = 0;
+            m_DXCCompileCount = 0;
+        }
+
         // Extract shader reflection directly from compiled shader reflection blob or DXIL container
         RHIShaderReflection Reflect(const void* reflectionData, size_t reflectionSize, RHIShaderStage stage, RHIShaderFormat format, const std::string& entryPoint = "main");
 
@@ -290,6 +348,11 @@ namespace Axle::RHI {
     private:
         mutable std::recursive_mutex m_Mutex;
         bool m_Initialized = false;
+        bool m_AllowDXCFallback = true;
+        bool m_WritePrewarmOnCompile = false;
+        std::string m_PrewarmDirectory = "shaders/compiled";
+        mutable uint64_t m_PrewarmHitCount = 0;
+        mutable uint64_t m_DXCCompileCount = 0;
         std::filesystem::path m_DefaultCacheDirectory = std::filesystem::temp_directory_path() / "AxleEngine" / "ShaderCache";
         void* m_DxcDll = nullptr;
         void* m_DxilDll = nullptr;

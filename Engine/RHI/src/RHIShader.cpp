@@ -1,4 +1,5 @@
 #include <Axle/RHI/RHIShader.hpp>
+#include <Axle/RHI/RHIShaderCache.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
@@ -532,6 +533,21 @@ namespace Axle::RHI {
         std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
 
+        if (desc.Source.empty()) {
+            result.ErrorMessage = "Shader compilation failed: source code is empty.";
+            return result;
+        }
+
+        if (TryLoadPrewarmed(desc, result)) {
+            return result;
+        }
+
+        if (!m_AllowDXCFallback) {
+            result.ErrorMessage = "Prewarmed shader cache miss and runtime DXC fallback is disabled (" +
+                GetPrewarmedVirtualPath(desc) + ").";
+            return result;
+        }
+
         if (!m_Initialized) {
             if (!Init()) {
                 result.ErrorMessage = "RHIShaderCompiler is not initialized and dxcompiler.dll could not be loaded.";
@@ -539,10 +555,7 @@ namespace Axle::RHI {
             }
         }
 
-        if (desc.Source.empty()) {
-            result.ErrorMessage = "Shader compilation failed: source code is empty.";
-            return result;
-        }
+        ++m_DXCCompileCount;
 
         auto* pCompiler = static_cast<IDxcCompiler3*>(m_DxcCompiler);
         Microsoft::WRL::ComPtr<VfsDxcIncludeHandler> vfsIncludeHandler(
@@ -731,28 +744,312 @@ namespace Axle::RHI {
         }
 
         pCompileResult->Release();
+
+        if (m_WritePrewarmOnCompile && result.Success && result.Bytecode.IsValid()) {
+            CookedShaderMetadata meta;
+            meta.Format = desc.Format;
+            meta.Stage = desc.Stage;
+            meta.Optimization = desc.Optimization;
+            meta.GenerateDebugInfo = desc.GenerateDebugInfo;
+            meta.EnableVulkanDXLayout = desc.EnableVulkanDXLayout;
+            meta.BytecodeSize = static_cast<uint32_t>(result.Bytecode.Data.size());
+            meta.ContentKey = ComputeContentKey(desc);
+            meta.EntryPoint = desc.EntryPoint;
+            meta.ShaderModel = desc.ShaderModel;
+            meta.HLSLVersion = desc.HLSLVersion;
+            meta.VulkanTargetEnv = desc.VulkanTargetEnv;
+            meta.SourcePath = desc.SourcePath;
+
+            std::vector<uint8_t> cookedBytes;
+            std::string serErr;
+            if (CookedShaderCodec::Serialize(meta, result.Bytecode.Data, result.Reflection, cookedBytes, &serErr)) {
+                const std::string virtPath = GetPrewarmedVirtualPath(desc);
+                std::string ioErr;
+                if (!FileSystem::WriteBinaryFileAtomically(PathFromUtf8(virtPath), cookedBytes.data(), cookedBytes.size(), &ioErr)) {
+                    AXLE_CORE_WARN("RHIShaderCompiler: Failed to persist prewarmed shader '{}': {}", virtPath, ioErr);
+                }
+            } else {
+                AXLE_CORE_WARN("RHIShaderCompiler: Failed to serialize prewarmed shader: {}", serErr);
+            }
+        }
+
         return result;
+    }
+
+    namespace {
+        bool ReadShaderTextAny(const std::filesystem::path& filepath, std::string& outText) {
+            outText.clear();
+            if (filepath.empty()) {
+                return false;
+            }
+            if (FileSystem::Exists(filepath)) {
+                outText = FileSystem::ReadTextFile(filepath);
+                if (!outText.empty() || FileSystem::StatFile(filepath).Exists) {
+                    return true;
+                }
+            }
+            const auto resolved = FileSystem::ResolveAssetPath(filepath);
+            if (!resolved.empty() && FileSystem::Exists(resolved)) {
+                outText = FileSystem::ReadTextFile(resolved);
+                if (!outText.empty() || FileSystem::StatFile(resolved).Exists) {
+                    return true;
+                }
+            }
+            if (std::filesystem::exists(filepath)) {
+                std::ifstream file(filepath, std::ios::binary);
+                if (file.is_open()) {
+                    std::stringstream buffer;
+                    buffer << file.rdbuf();
+                    outText = buffer.str();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool ReadBinaryFileAny(const std::filesystem::path& filepath, std::vector<uint8_t>& outBytes) {
+            outBytes.clear();
+            if (filepath.empty()) {
+                return false;
+            }
+            if (FileSystem::Exists(filepath)) {
+                outBytes = FileSystem::ReadBinaryFile(filepath);
+                if (!outBytes.empty()) {
+                    return true;
+                }
+            }
+            if (std::filesystem::exists(filepath)) {
+                std::ifstream file(filepath, std::ios::binary | std::ios::ate);
+                if (file.is_open()) {
+                    const auto size = file.tellg();
+                    if (size > 0) {
+                        file.seekg(0, std::ios::beg);
+                        outBytes.resize(static_cast<size_t>(size));
+                        file.read(reinterpret_cast<char*>(outBytes.data()), size);
+                        return file.good() || file.eof();
+                    }
+                }
+            }
+            return false;
+        }
+
+        void CollectIncludeHashesRecursive(
+            std::string_view sourceText,
+            const std::string& currentSourcePath,
+            const std::vector<std::string>& includeDirs,
+            std::unordered_set<std::string>& visited,
+            SHA256Hasher& hasher)
+        {
+            std::istringstream stream{std::string(sourceText)};
+            std::string line;
+            while (std::getline(stream, line)) {
+                const size_t start = line.find_first_not_of(" \t\r");
+                if (start == std::string::npos || line.compare(start, 8, "#include") != 0) {
+                    continue;
+                }
+                const size_t quoteStart = line.find_first_of("\"<", start + 8);
+                if (quoteStart == std::string::npos) {
+                    continue;
+                }
+                const char closeQuote = (line[quoteStart] == '\"') ? '\"' : '>';
+                const size_t quoteEnd = line.find_first_of(closeQuote, quoteStart + 1);
+                if (quoteEnd == std::string::npos) {
+                    continue;
+                }
+
+                std::string req = line.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
+                std::replace(req.begin(), req.end(), '\\', '/');
+                while (req.size() >= 2 && req[0] == '.' && req[1] == '/') {
+                    req.erase(0, 2);
+                }
+                if (req.empty()) {
+                    continue;
+                }
+
+                const std::string baseName = std::filesystem::path(req).filename().generic_string();
+                std::vector<std::filesystem::path> candidates;
+                candidates.push_back(PathFromUtf8(req));
+                if (req.rfind("shaders/", 0) != 0) {
+                    candidates.push_back(PathFromUtf8("shaders/" + req));
+                }
+                if (!baseName.empty()) {
+                    candidates.push_back(PathFromUtf8("shaders/" + baseName));
+                }
+                if (!currentSourcePath.empty()) {
+                    const auto srcParent = PathFromUtf8(currentSourcePath).parent_path();
+                    if (!srcParent.empty()) {
+                        candidates.push_back(srcParent / PathFromUtf8(req));
+                        if (!baseName.empty()) {
+                            candidates.push_back(srcParent / PathFromUtf8(baseName));
+                        }
+                    }
+                }
+                for (const auto& dir : includeDirs) {
+                    const auto dirPath = PathFromUtf8(dir);
+                    candidates.push_back(dirPath / PathFromUtf8(req));
+                    if (!baseName.empty()) {
+                        candidates.push_back(dirPath / PathFromUtf8(baseName));
+                    }
+                }
+
+                for (const auto& candidate : candidates) {
+                    if (candidate.empty()) {
+                        continue;
+                    }
+                    std::filesystem::path resolvedTarget;
+                    std::string incText;
+                    if (FileSystem::Exists(candidate)) {
+                        resolvedTarget = candidate.lexically_normal();
+                        incText = FileSystem::ReadTextFile(candidate);
+                    } else {
+                        const auto vfsResolved = FileSystem::ResolveAssetPath(candidate);
+                        if (!vfsResolved.empty() && FileSystem::Exists(vfsResolved)) {
+                            resolvedTarget = vfsResolved.lexically_normal();
+                            incText = FileSystem::ReadTextFile(vfsResolved);
+                        } else if (std::filesystem::exists(candidate)) {
+                            resolvedTarget = candidate.lexically_normal();
+                            std::ifstream f(candidate, std::ios::binary);
+                            if (f.is_open()) {
+                                std::stringstream sbuf;
+                                sbuf << f.rdbuf();
+                                incText = sbuf.str();
+                            }
+                        }
+                    }
+                    if (resolvedTarget.empty()) {
+                        continue;
+                    }
+
+                    const std::string visitKey = req + "|" + NormalizeShaderTextLineEndings(incText);
+                    if (!visited.insert(visitKey).second) {
+                        break;
+                    }
+
+                    const std::string normalizedInc = NormalizeShaderTextLineEndings(incText);
+                    const SHA256Digest incDigest = SHA256Hasher::ComputeString(normalizedInc);
+                    hasher.UpdateLengthFramed(req);
+                    hasher.Update(incDigest.Bytes.data(), incDigest.Bytes.size());
+
+                    CollectIncludeHashesRecursive(normalizedInc,
+                                                  PathToUtf8(resolvedTarget),
+                                                  includeDirs,
+                                                  visited,
+                                                  hasher);
+                    break;
+                }
+            }
+        }
+    } // namespace
+
+    SHA256Digest RHIShaderCompiler::ComputeIncludesHash(const RHIShaderCompileDesc& desc) const {
+        SHA256Hasher hasher;
+        std::unordered_set<std::string> visited;
+        CollectIncludeHashesRecursive(desc.Source, desc.SourcePath, desc.IncludeDirs, visited, hasher);
+        return hasher.Finalize();
+    }
+
+    SHA256Digest RHIShaderCompiler::ComputeContentKey(const RHIShaderCompileDesc& desc) const {
+        const std::string normalizedSource = NormalizeShaderTextLineEndings(desc.Source);
+        const SHA256Digest includesHash = ComputeIncludesHash(desc);
+
+        std::vector<RHIShaderMacro> sortedMacros = desc.Macros;
+        std::sort(sortedMacros.begin(), sortedMacros.end(), [](const RHIShaderMacro& a, const RHIShaderMacro& b) {
+            if (a.Name != b.Name) {
+                return a.Name < b.Name;
+            }
+            return a.Definition < b.Definition;
+        });
+
+        SHA256Hasher hasher;
+        hasher.UpdateLengthFramed("AXSHDR_V1");
+        hasher.UpdateLengthFramed(normalizedSource);
+        hasher.UpdateLengthFramed(desc.EntryPoint);
+        hasher.UpdateU32(static_cast<uint32_t>(desc.Stage));
+        hasher.UpdateU32(static_cast<uint32_t>(desc.Format));
+        hasher.UpdateLengthFramed(desc.ShaderModel);
+        hasher.UpdateLengthFramed(desc.HLSLVersion);
+        hasher.UpdateU32(desc.Optimization ? 1u : 0u);
+        hasher.UpdateU32(desc.GenerateDebugInfo ? 1u : 0u);
+        hasher.UpdateU32(desc.EnableVulkanDXLayout ? 1u : 0u);
+        hasher.UpdateLengthFramed(desc.VulkanTargetEnv);
+        hasher.UpdateU32(static_cast<uint32_t>(sortedMacros.size()));
+        for (const auto& macro : sortedMacros) {
+            hasher.UpdateLengthFramed(macro.Name);
+            hasher.UpdateLengthFramed(macro.Definition);
+        }
+        hasher.Update(includesHash.Bytes.data(), includesHash.Bytes.size());
+        return hasher.Finalize();
+    }
+
+    std::string RHIShaderCompiler::GetPrewarmedVirtualPath(const RHIShaderCompileDesc& desc) const {
+        std::string dir;
+        {
+            std::scoped_lock lock(m_Mutex);
+            dir = m_PrewarmDirectory;
+        }
+        std::replace(dir.begin(), dir.end(), '\\', '/');
+        while (!dir.empty() && dir.back() == '/') {
+            dir.pop_back();
+        }
+        const std::string hex = ComputeContentKey(desc).ToHex();
+        return dir.empty() ? (hex + ".axleshader") : (dir + "/" + hex + ".axleshader");
+    }
+
+    bool RHIShaderCompiler::TryLoadPrewarmed(const RHIShaderCompileDesc& desc, RHIShaderCompileResult& outResult) const {
+        if (desc.Source.empty()) {
+            return false;
+        }
+
+        const SHA256Digest contentKey = ComputeContentKey(desc);
+        const std::string virtPath = GetPrewarmedVirtualPath(desc);
+
+        std::vector<uint8_t> cookedBytes;
+        if (!ReadBinaryFileAny(PathFromUtf8(virtPath), cookedBytes) || cookedBytes.empty()) {
+            return false;
+        }
+
+        CookedShaderMetadata meta;
+        RHIShaderBytecode bytecode;
+        RHIShaderReflection reflection;
+        std::string error;
+        if (!CookedShaderCodec::Deserialize(cookedBytes, meta, bytecode, reflection, &error)) {
+            AXLE_CORE_WARN("RHIShaderCompiler: Corrupt prewarmed shader '{}': {}", virtPath, error);
+            return false;
+        }
+
+        if (meta.ContentKey != contentKey ||
+            meta.Format != desc.Format ||
+            meta.Stage != desc.Stage ||
+            meta.EntryPoint != desc.EntryPoint) {
+            AXLE_CORE_WARN("RHIShaderCompiler: Metadata/key mismatch in prewarmed shader '{}'", virtPath);
+            return false;
+        }
+
+        outResult = RHIShaderCompileResult{};
+        outResult.Success = true;
+        outResult.IsCacheHit = true;
+        outResult.CachedPath = PathFromUtf8(virtPath);
+        outResult.Bytecode = std::move(bytecode);
+        outResult.Reflection = std::move(reflection);
+
+        {
+            std::scoped_lock lock(m_Mutex);
+            ++m_PrewarmHitCount;
+        }
+        return true;
     }
 
     RHIShaderCompileResult RHIShaderCompiler::CompileFromFile(const std::filesystem::path& filepath, const RHIShaderCompileDesc& desc) {
         std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
-        if (!std::filesystem::exists(filepath)) {
-            result.ErrorMessage = "Shader file does not exist: " + PathToUtf8(filepath);
+        std::string source;
+        if (!ReadShaderTextAny(filepath, source)) {
+            result.ErrorMessage = "Shader file does not exist or failed to open: " + PathToUtf8(filepath);
             return result;
         }
-
-        std::ifstream file(filepath);
-        if (!file.is_open()) {
-            result.ErrorMessage = "Failed to open shader file: " + PathToUtf8(filepath);
-            return result;
-        }
-
-        std::stringstream buffer;
-        buffer << file.rdbuf();
 
         RHIShaderCompileDesc fullDesc = desc;
-        fullDesc.Source = buffer.str();
+        fullDesc.Source = std::move(source);
         fullDesc.SourcePath = PathToUtf8(filepath);
 
         return Compile(fullDesc);
@@ -922,7 +1219,19 @@ namespace Axle::RHI {
     {
         std::scoped_lock lock(m_Mutex);
         RHIShaderCompileResult result;
-        if (!std::filesystem::exists(filepath)) {
+
+        std::string sourceText;
+        const bool hasSource = ReadShaderTextAny(filepath, sourceText);
+        if (!forceRecompile && hasSource) {
+            RHIShaderCompileDesc fullDesc = desc;
+            fullDesc.Source = sourceText;
+            fullDesc.SourcePath = PathToUtf8(filepath);
+            if (TryLoadPrewarmed(fullDesc, result)) {
+                return result;
+            }
+        }
+
+        if (!hasSource && !std::filesystem::exists(filepath)) {
             result.ErrorMessage = "Shader source file does not exist: " + PathToUtf8(filepath);
             return result;
         }

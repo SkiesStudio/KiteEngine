@@ -114,7 +114,8 @@ namespace Axle::Passes {
                                         RHI::RHIShaderStage stage,
                                         RHI::RHIShaderBytecode& outBytecode,
                                         std::string_view diagnosticLabel,
-                                        std::vector<RHI::RHIShaderMacro> macros = {}) {
+                                        std::vector<RHI::RHIShaderMacro> macros = {},
+                                        RHI::RHIShaderReflection* outReflection = nullptr) {
         RHI::RHIShaderCompileDesc desc;
         desc.Source = source;
         desc.SourcePath = PathToUtf8(sourcePath);
@@ -134,6 +135,9 @@ namespace Axle::Passes {
             return false;
         }
         outBytecode = result.Bytecode;
+        if (outReflection) {
+            *outReflection = result.Reflection;
+        }
         return true;
     }
 

@@ -102,7 +102,6 @@ namespace {
         auto fail=[&](std::string message,const char* code,std::string stage) {if(error)*error=CompileError(document,std::move(message),code,std::move(stage));return false;};
         auto& compiler=RHI::RHIShaderCompiler::Get();
         const bool slang=candidate.Compiler==MaterialGraphCompilerBackend::Slang;
-        if(!slang && !compiler.IsInitialized() && !compiler.Init()) return fail("DXC initialization failed","MG_DXC_INIT","Route");
         RHI::RHIShaderCompileDesc description; description.Source=candidate.HLSL;
         description.SourcePath="mg_generated_material.hlsl"; description.Format=candidate.Vertex.Format;
         description.Stage=RHI::RHIShaderStage::Vertex; description.EntryPoint="VSMain";

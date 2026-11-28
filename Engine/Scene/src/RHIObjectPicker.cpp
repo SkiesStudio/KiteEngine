@@ -193,9 +193,6 @@ namespace {
 
     bool RHIObjectPicker::CompileShaders(RHI::RHIDevice& device) {
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.IsInitialized()) {
-            compiler.Init();
-        }
 
         std::string shaderSource;
         auto shaderPath = FileSystem::ResolveAssetPath("shaders/ObjectID.hlsl");

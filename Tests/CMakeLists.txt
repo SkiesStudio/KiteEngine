@@ -843,6 +843,27 @@ foreach(backend dx12 vulkan opengl)
     set_tests_properties(AxleTextureGPU_${backend} PROPERTIES LABELS "render;bcn;cooker;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 60)
 endforeach()
 
+# Dedicated M21-B3.1 Runtime .axleshader Hook & Zero-DXC Caller Tests
+add_executable(AxleShaderPrewarmHookTests EXCLUDE_FROM_ALL rendering/ShaderPrewarmHookMain.cpp)
+target_include_directories(AxleShaderPrewarmHookTests PRIVATE rendering "${CMAKE_SOURCE_DIR}/Engine/Scene/src")
+target_link_libraries(AxleShaderPrewarmHookTests PRIVATE Axle::Scene Axle::Renderer Axle::Asset Axle::RHI glad glfw)
+target_compile_definitions(AxleShaderPrewarmHookTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleShaderPrewarmHookTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleShaderPrewarmHookTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleShaderPrewarmHookTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleShaderPrewarmHookTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleShaderPrewarmHookTests)
+add_test(NAME ShaderPrewarmHookCPU COMMAND $<TARGET_FILE:AxleShaderPrewarmHookTests> cpu)
+set_tests_properties(ShaderPrewarmHookCPU PROPERTIES LABELS "render;shader;cpu" TIMEOUT 30)
+foreach(backend dx12 vulkan)
+    add_test(NAME ShaderPrewarmHook_${backend} COMMAND $<TARGET_FILE:AxleShaderPrewarmHookTests> ${backend})
+    set_tests_properties(ShaderPrewarmHook_${backend} PROPERTIES LABELS "render;shader;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 90)
+endforeach()
+
 add_executable(AxleRHIResourceViewTests EXCLUDE_FROM_ALL rendering/RHIResourceViewMain.cpp)
 target_include_directories(AxleRHIResourceViewTests PRIVATE rendering)
 target_link_libraries(AxleRHIResourceViewTests PRIVATE Axle::UI Axle::Scene)
