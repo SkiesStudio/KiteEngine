@@ -4641,6 +4641,8 @@ void EditorLayer::RenderExportGameModal() {
         }
 
         ImGui::Spacing();
+        const char* cookProfiles[] = { "Development", "Shipping" };
+        ImGui::Combo("Cook Profile", &m_ExportProfileIndex, cookProfiles, 2);
         ImGui::Checkbox("Pre-compile text meshes into binary .axlebin", &m_ExportBakeMeshes);
         ImGui::Checkbox("Bundle Engine Shaders (PBR & Atmospheric Skybox)", &m_ExportIncludeShaders);
         ImGui::Checkbox("Build and bundle standalone player", &m_ExportCopyExecutables);
@@ -4656,6 +4658,24 @@ void EditorLayer::RenderExportGameModal() {
                 ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), "%s", m_ExportStatusMessage.c_str());
             } else {
                 ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "%s", m_ExportStatusMessage.c_str());
+                if (!m_LastExportLintReport.Diagnostics.empty()) {
+                    ImGui::Spacing();
+                    if (ImGui::BeginChild("##ExportLintDiagnostics", ImVec2(0.0f, 130.0f), true)) {
+                        for (const auto& d : m_LastExportLintReport.Diagnostics) {
+                            const char* sev = (d.Severity == Axle::CookGraphDiagnosticSeverity::Error) ? "[ERR]" : "[WARN]";
+                            ImGui::TextWrapped("%s [%s] %s: %s", sev, d.Code.c_str(), d.SourcePath.c_str(), d.Message.c_str());
+                            if (!d.ProvenanceChain.empty()) {
+                                std::string chain = "  via: ";
+                                for (size_t i = 0; i < d.ProvenanceChain.size(); ++i) {
+                                    if (i > 0) chain += " -> ";
+                                    chain += d.ProvenanceChain[i];
+                                }
+                                ImGui::TextDisabled("%s", chain.c_str());
+                            }
+                        }
+                    }
+                    ImGui::EndChild();
+                }
             }
         }
 

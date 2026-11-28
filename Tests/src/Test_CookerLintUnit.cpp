@@ -1,0 +1,523 @@
+#include <Axle/AnimationAssetCodec.hpp>
+#include <Axle/AnimationDefinition.hpp>
+#include <Axle/AssetLinter.hpp>
+#include <Axle/FileSystem.hpp>
+#include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
+#include <Axle/ProjectCooker.hpp>
+#include <Axle/VFXAssetCodec.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#define LINT_CHECK(cond, msg)                                                         \
+    do {                                                                              \
+        if (!(cond)) {                                                                \
+            std::cerr << "[FAIL] " << (msg) << " (" << __FILE__ << ":" << __LINE__    \
+                      << ")\n";                                                       \
+            return false;                                                             \
+        }                                                                             \
+    } while (0)
+
+namespace {
+
+    struct ScopedTempDir {
+        std::filesystem::path Root;
+        explicit ScopedTempDir(const std::string& tag) {
+            const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+            Root = std::filesystem::temp_directory_path() / (tag + "_" + std::to_string(tick));
+            std::filesystem::create_directories(Root);
+        }
+        ~ScopedTempDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(Root, ec);
+        }
+    };
+
+    struct ProcessResult {
+        bool Launched = false;
+        int ExitCode = -1;
+        std::string StdOut;
+        std::string StdErr;
+    };
+
+    std::wstring QuoteArgW(const std::wstring& arg) {
+        if (arg.find_first_of(L" \t\"") == std::wstring::npos && !arg.empty()) {
+            return arg;
+        }
+        std::wstring out = L"\"";
+        for (wchar_t c : arg) {
+            if (c == L'"') out += L"\\\"";
+            else out += c;
+        }
+        out += L"\"";
+        return out;
+    }
+
+    ProcessResult RunCookerProcess(const std::vector<std::string>& args,
+                                   const std::filesystem::path& cwd) {
+        ProcessResult res;
+#ifdef _WIN32
+        const std::filesystem::path exe = AXLE_COOKER_EXE;
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
+
+        HANDLE outRead = nullptr, outWrite = nullptr;
+        HANDLE errRead = nullptr, errWrite = nullptr;
+        if (!CreatePipe(&outRead, &outWrite, &sa, 0)) return res;
+        if (!CreatePipe(&errRead, &errWrite, &sa, 0)) {
+            CloseHandle(outRead);
+            CloseHandle(outWrite);
+            return res;
+        }
+        SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0);
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = outWrite;
+        si.hStdError = errWrite;
+        si.hStdInput = nullptr;
+
+        std::wstring cmdLine = QuoteArgW(exe.wstring());
+        for (const auto& a : args) {
+            cmdLine += L" ";
+            cmdLine += QuoteArgW(Axle::PathFromUtf8(a).wstring());
+        }
+
+        PROCESS_INFORMATION pi{};
+        const std::wstring cwdW = cwd.empty() ? std::filesystem::current_path().wstring() : cwd.wstring();
+        std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
+        cmdBuf.push_back(L'\0');
+
+        BOOL ok = CreateProcessW(
+            exe.wstring().c_str(),
+            cmdBuf.data(),
+            nullptr,
+            nullptr,
+            TRUE,
+            CREATE_NO_WINDOW,
+            nullptr,
+            cwdW.c_str(),
+            &si,
+            &pi);
+        CloseHandle(outWrite);
+        CloseHandle(errWrite);
+        if (!ok) {
+            CloseHandle(outRead);
+            CloseHandle(errRead);
+            return res;
+        }
+
+        res.Launched = true;
+        auto drainPipe = [](HANDLE h, std::string& dst) {
+            char buffer[4096];
+            DWORD bytesRead = 0;
+            while (ReadFile(h, buffer, sizeof(buffer), &bytesRead, nullptr) && bytesRead > 0) {
+                dst.append(buffer, bytesRead);
+            }
+        };
+        drainPipe(outRead, res.StdOut);
+        drainPipe(errRead, res.StdErr);
+        CloseHandle(outRead);
+        CloseHandle(errRead);
+
+        WaitForSingleObject(pi.hProcess, 60000);
+        DWORD exitCode = 1;
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        res.ExitCode = static_cast<int>(exitCode);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+#endif
+        return res;
+    }
+
+    bool WriteValidTga(const std::filesystem::path& path, uint16_t width, uint16_t height) {
+        std::vector<uint8_t> bytes(18 + static_cast<size_t>(width) * height * 4, 0);
+        std::fill(bytes.begin() + 18, bytes.end(), static_cast<uint8_t>(255));
+        bytes[2] = 2; // uncompressed true-color image
+        bytes[12] = static_cast<uint8_t>(width & 0xFF);
+        bytes[13] = static_cast<uint8_t>((width >> 8) & 0xFF);
+        bytes[14] = static_cast<uint8_t>(height & 0xFF);
+        bytes[15] = static_cast<uint8_t>((height >> 8) & 0xFF);
+        bytes[16] = 32; // 32 bpp
+        bytes[17] = 8;  // 8 alpha bits
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return out.good();
+    }
+
+    void WriteBaseValidProject(const std::filesystem::path& root,
+                               uint32_t devMaxRes = 2048,
+                               bool devRejectOversized = false,
+                               uint32_t shipMaxRes = 2048,
+                               bool shipRejectOversized = false) {
+        using namespace Axle;
+        const auto assets = root / "assets";
+        const auto scripts = root / "Scripts";
+        std::filesystem::create_directories(assets / "scenes");
+        std::filesystem::create_directories(assets / "materials");
+        std::filesystem::create_directories(assets / "textures");
+        std::filesystem::create_directories(assets / "prefabs");
+        std::filesystem::create_directories(assets / "ui");
+        std::filesystem::create_directories(assets / "vfx");
+        std::filesystem::create_directories(scripts);
+
+        std::string projYaml =
+            "Project:\n"
+            "  SchemaVersion: 2\n"
+            "  Name: LintFixture\n"
+            "  StartScene: scenes/Start.axlescene\n"
+            "  AssetDirectory: assets\n"
+            "  ScriptDirectory: Scripts\n"
+            "  DefaultCookProfile: Development\n"
+            "  CookProfiles:\n"
+            "    - Name: Development\n"
+            "      MaxTextureResolution: " + std::to_string(devMaxRes) + "\n"
+            "      TextureCompressionPolicy: BCn\n"
+            "      CompressionLevel: 3\n"
+            "      RejectOversizedTextures: " + std::string(devRejectOversized ? "true" : "false") + "\n"
+            "    - Name: Shipping\n"
+            "      MaxTextureResolution: " + std::to_string(shipMaxRes) + "\n"
+            "      TextureCompressionPolicy: BCn\n"
+            "      CompressionLevel: 9\n"
+            "      RejectOversizedTextures: " + std::string(shipRejectOversized ? "true" : "false") + "\n";
+        FileSystem::WriteTextFile(root / "Game.axleproj", projYaml);
+
+        WriteValidTga(assets / "textures" / "albedo.tga", 8, 8);
+        WriteValidTga(assets / "textures" / "normal.tga", 8, 8);
+        WriteValidTga(assets / "textures" / "vfx_spark.tga", 8, 8);
+
+        FileSystem::WriteTextFile(assets / "materials" / "M_Prop.axleasset",
+            "# AxleFileIdentity: 1 3001\n"
+            "Material {\n"
+            "  schemaVersion: 1\n"
+            "  albedoMap: \"textures/albedo.tga\"\n"
+            "  normalMap: \"textures/normal.tga\"\n"
+            "}\n");
+
+        ParticleEffectDefinition vfxDef;
+        vfxDef.Name = "Spark";
+        EmitterDefinition emitter;
+        emitter.Id = "Main";
+        emitter.Name = "Main";
+        emitter.Resources.UseTexture = true;
+        emitter.Resources.TexturePath = "textures/vfx_spark.tga";
+        vfxDef.Emitters.push_back(emitter);
+        VFXAssetCodec::SaveToFile((assets / "vfx" / "Spark.axleasset").string(), vfxDef);
+
+        FileSystem::WriteTextFile(assets / "ui" / "HUD.axleasset",
+            "# AxleFileIdentity: 1 4001\n"
+            "Canvas {\n"
+            "  id: \"root\"\n"
+            "  Image { id: \"rtPrev\" texture: \"rt://minimap\" }\n"
+            "}\n");
+
+        FileSystem::WriteTextFile(assets / "prefabs" / "BaseProp.axleasset",
+            "# AxleFileIdentity: 1 6001\n"
+            "Prefab {\n"
+            "  schemaVersion: 1\n"
+            "  name: \"BaseProp\"\n"
+            "  rootNodeUUID: 1\n"
+            "  Node {\n"
+            "    nodeUUID: 1\n"
+            "    parentUUID: 0\n"
+            "    tag: \"PropRoot\"\n"
+            "    Component {\n"
+            "      name: \"MaterialComponent\"\n"
+            "      Property { path: \"AssetPath\" type: \"string\" value: \"materials/M_Prop.axleasset\" }\n"
+            "    }\n"
+            "    Component {\n"
+            "      name: \"VFXComponent\"\n"
+            "      Property { path: \"EffectRef\" type: \"string\" value: \"vfx/Spark.axleasset\" }\n"
+            "    }\n"
+            "    Component {\n"
+            "      name: \"ScriptStackComponent\"\n"
+            "      Property { path: \"Slots[0].ScriptName\" type: \"string\" value: \"PlayerScript\" }\n"
+            "    }\n"
+            "  }\n"
+            "}\n");
+
+        FileSystem::WriteTextFile(scripts / "PlayerScript.cpp",
+            "class PlayerScript {};\n"
+            "AXLE_REGISTER_SCRIPT(PlayerScript)\n");
+
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
+            "# AxleFileIdentity: 1 1001\n"
+            "Scene: Start\n"
+            "Entities:\n"
+            "  - Entity: 100\n"
+            "    TagComponent:\n"
+            "      Tag: PropInstance\n"
+            "    TransformComponent:\n"
+            "      Translation: [0, 0, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    PrefabInstanceComponent:\n"
+            "      SourceUUID: 6001\n"
+            "      SourceAssetPath: prefabs/BaseProp.axleasset\n"
+            "      InstanceNodeUUID: 1\n"
+            "      IsRoot: true\n"
+            "    UICanvasComponent:\n"
+            "      AssetPath: ui/HUD.axleasset\n");
+    }
+
+    bool TestPositiveAndDeterminism() {
+        ScopedTempDir sandbox("axle_lint_pass");
+        WriteBaseValidProject(sandbox.Root);
+        const auto projPath = sandbox.Root / "Game.axleproj";
+
+        const auto res1 = RunCookerProcess(
+            { "lint", "--project", Axle::PathToUtf8(projPath), "--format", "json" },
+            sandbox.Root);
+        const auto res2 = RunCookerProcess(
+            { "lint", "--project", Axle::PathToUtf8(projPath), "--format", "json" },
+            sandbox.Root);
+
+        LINT_CHECK(res1.Launched && res1.ExitCode == 0,
+                   "Positive project lint exits 0; stderr=" + res1.StdErr + " stdout=" + res1.StdOut);
+        LINT_CHECK(!res1.StdOut.empty() && res1.StdOut.front() == '{' &&
+                   res1.StdOut.find("[APP]") == std::string::npos &&
+                   res1.StdOut.find("[AXLE]") == std::string::npos,
+                   "JSON stdout contains no logger pollution");
+        LINT_CHECK(res1.StdOut.find("\"schemaVersion\":1") != std::string::npos &&
+                   res1.StdOut.find("\"status\":\"pass\"") != std::string::npos &&
+                   res1.StdOut.find("\"exitCode\":0") != std::string::npos &&
+                   res1.StdOut.find("\"errorCount\":0") != std::string::npos &&
+                   res1.StdOut.find("\"warningCount\":0") != std::string::npos &&
+                   res1.StdOut.find("\"diagnostics\":[]") != std::string::npos,
+                   "Positive JSON v1 fields match exact spec");
+        LINT_CHECK(res1.StdOut == res2.StdOut,
+                   "Repeat lint JSON output is byte-identical");
+
+        const auto textRes = RunCookerProcess(
+            { "lint", "--project", Axle::PathToUtf8(projPath), "--format", "text" },
+            sandbox.Root);
+        LINT_CHECK(textRes.Launched && textRes.ExitCode == 0 &&
+                   textRes.StdOut.find("AxleCooker lint PASS") != std::string::npos,
+                   "Text format exits 0 cleanly");
+        return true;
+    }
+
+    bool TestWarningsAsErrorsAndProfiles() {
+        using namespace Axle;
+        ScopedTempDir sandbox("axle_lint_profile");
+        // Development allows downscaling 16x16 (> max 8); Shipping rejects > max 8.
+        WriteBaseValidProject(sandbox.Root, 64, false, 64, true);
+        WriteValidTga(sandbox.Root / "assets" / "textures" / "albedo.tga", 128, 128);
+        const auto projPath = sandbox.Root / "Game.axleproj";
+
+        const auto devWarn = RunCookerProcess(
+            { "lint", "--project", PathToUtf8(projPath), "--profile", "Development", "--format", "json" },
+            sandbox.Root);
+        LINT_CHECK(devWarn.Launched && devWarn.ExitCode == 0 &&
+                   devWarn.StdOut.find("\"status\":\"pass\"") != std::string::npos &&
+                   devWarn.StdOut.find("\"warningCount\":1") != std::string::npos &&
+                   devWarn.StdOut.find("LINT_OVERSIZED_TEXTURE_WILL_DOWNSCALE") != std::string::npos,
+                   "Oversized texture emits warning and exits 0 without --warnings-as-errors");
+
+        const auto devStrict = RunCookerProcess(
+            { "lint", "--project", PathToUtf8(projPath), "--profile", "Development", "--warnings-as-errors", "--format", "json" },
+            sandbox.Root);
+        LINT_CHECK(devStrict.Launched && devStrict.ExitCode == 1 &&
+                   devStrict.StdOut.find("\"status\":\"fail\"") != std::string::npos &&
+                   devStrict.StdOut.find("\"warningsAsErrors\":true") != std::string::npos,
+                   "--warnings-as-errors elevates warning to exit 1");
+
+        const auto shipFail = RunCookerProcess(
+            { "lint", "--project", PathToUtf8(projPath), "--profile", "Shipping", "--format", "json" },
+            sandbox.Root);
+        LINT_CHECK(shipFail.Launched && shipFail.ExitCode == 1 &&
+                   shipFail.StdOut.find("LINT_INVALID_PROFILE_TEXTURE") != std::string::npos &&
+                   shipFail.StdOut.find("\"provenance\":[") != std::string::npos,
+                   "Shipping RejectOversizedTextures fails oversized texture with LINT_INVALID_PROFILE_TEXTURE");
+        return true;
+    }
+
+    bool TestFailingCasesAndCliExitCodes() {
+        using namespace Axle;
+        const std::filesystem::path cookerExe = AXLE_COOKER_EXE;
+        LINT_CHECK(std::filesystem::is_regular_file(cookerExe), "AxleCooker.exe exists");
+
+        // CLI / project load failures => exit code 2
+        LINT_CHECK(RunCookerProcess({ "lint" }, cookerExe.parent_path()).ExitCode == 2,
+                   "Missing --project returns exit 2");
+        LINT_CHECK(RunCookerProcess({ "lint", "--project", "nonexistent_proj.axleproj" }, cookerExe.parent_path()).ExitCode == 2,
+                   "Missing project file returns exit 2");
+        LINT_CHECK(RunCookerProcess({ "lint", "--project", "x.axleproj", "--format", "xml" }, cookerExe.parent_path()).ExitCode == 2,
+                   "Invalid --format returns exit 2");
+
+        {
+            ScopedTempDir badProj("axle_lint_badproj");
+            WriteBaseValidProject(badProj.Root);
+            LINT_CHECK(RunCookerProcess({ "lint", "--project", PathToUtf8(badProj.Root / "Game.axleproj"), "--profile", "NoSuchProfile" }, badProj.Root).ExitCode == 2,
+                       "Unknown --profile returns exit 2");
+            FileSystem::WriteTextFile(badProj.Root / "Legacy.axleproj", "Project:\n  SchemaVersion: 1\n  Name: Old\n");
+            LINT_CHECK(RunCookerProcess({ "lint", "--project", PathToUtf8(badProj.Root / "Legacy.axleproj") }, badProj.Root).ExitCode == 2,
+                       "Legacy SchemaVersion 1 project returns exit 2");
+        }
+
+        // 1. MissingRequired
+        {
+            ScopedTempDir sandbox("axle_lint_missing");
+            WriteBaseValidProject(sandbox.Root);
+            std::filesystem::remove(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset");
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_MISSING_REQUIRED") != std::string::npos &&
+                       res.StdOut.find("scenes/Start.axlescene") != std::string::npos,
+                       "MissingRequired returns exit 1 with provenance");
+        }
+
+        // 2. PrefabCycle
+        {
+            ScopedTempDir sandbox("axle_lint_cycle");
+            WriteBaseValidProject(sandbox.Root);
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "prefabs" / "CycA.axleasset",
+                "# AxleFileIdentity: 1 7001\nPrefab {\n  schemaVersion: 1\n  name: \"CycA\"\n  basePrefabUUID: 7002\n  basePrefabRef: \"prefabs/CycB.axleasset\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "prefabs" / "CycB.axleasset",
+                "# AxleFileIdentity: 1 7002\nPrefab {\n  schemaVersion: 1\n  name: \"CycB\"\n  basePrefabUUID: 7001\n  basePrefabRef: \"prefabs/CycA.axleasset\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
+                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 7001\n      SourceAssetPath: prefabs/CycA.axleasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_PREFAB_CYCLE") != std::string::npos,
+                       "PrefabCycle returns exit 1");
+        }
+
+        // 3. UnresolvedPrefabOverride
+        {
+            ScopedTempDir sandbox("axle_lint_unresolved");
+            WriteBaseValidProject(sandbox.Root);
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
+                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 6001\n      SourceAssetPath: prefabs/BaseProp.axleasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n      UnresolvedOverrides:\n        - TargetNodeUUID: 999999\n          ComponentName: TransformComponent\n          PropertyPath: Translation\n          Value: \"[0, 1, 0]\"\n");
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_UNRESOLVED_PREFAB_OVERRIDE") != std::string::npos,
+                       "UnresolvedPrefabOverride returns exit 1");
+        }
+
+        // 4. ConflictingTextureUsage
+        {
+            ScopedTempDir sandbox("axle_lint_conflict");
+            WriteBaseValidProject(sandbox.Root);
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset",
+                "# AxleFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/albedo.tga\"\n  normalMap: \"textures/albedo.tga\"\n}\n");
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_CONFLICTING_TEXTURE_USAGE") != std::string::npos,
+                       "ConflictingTextureUsage returns exit 1");
+        }
+
+        // 5. Corrupt image header + bad TextureDescriptor compression => LINT_INVALID_PROFILE_TEXTURE
+        {
+            ScopedTempDir sandbox("axle_lint_badtex");
+            WriteBaseValidProject(sandbox.Root);
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "textures" / "albedo.tga", "CORRUPT_IMAGE_BYTES");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "textures" / "normal.tex.axleasset",
+                "# AxleFileIdentity: 1 3501\nTexture {\n  name: \"norm\"\n  source: \"textures/normal.tga\"\n  type: \"NormalMap\"\n  compression: \"BOGUS_CODEC\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset",
+                "# AxleFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/albedo.tga\"\n  normalMap: \"textures/normal.tex.axleasset\"\n}\n");
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_INVALID_PROFILE_TEXTURE") != std::string::npos,
+                       "Corrupt texture & invalid TextureDescriptor codec return exit 1");
+        }
+
+        // 6. MissingScriptSymbol & EditorOnlyLeak
+        {
+            ScopedTempDir sandbox("axle_lint_script_leak");
+            WriteBaseValidProject(sandbox.Root);
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
+                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    ScriptStackComponent:\n      Slots:\n        - ScriptName: UnregisteredBossAI\n    MeshInstance3D:\n      AssetPath: meshes/raw_source.fbx\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "meshes" / "raw_source.fbx", "FBX");
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.ExitCode == 1 &&
+                       res.StdOut.find("LINT_MISSING_SCRIPT_SYMBOL") != std::string::npos &&
+                       res.StdOut.find("LINT_RAW_DCC_LEAK") != std::string::npos,
+                       "MissingScriptSymbol and EditorOnly/raw DCC leak return exit 1");
+        }
+
+        // 7. Shared Editor Export Preflight blocks cleanly before touching output/staging
+        {
+            ScopedTempDir sandbox("axle_lint_preflight");
+            WriteBaseValidProject(sandbox.Root);
+            // Break scene with missing script symbol
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
+                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    ScriptStackComponent:\n      Slots:\n        - ScriptName: MissingRuntimeScript\n");
+
+            std::string preflightErr;
+            AssetLintReport report;
+            AssetLintOptions opts;
+            LINT_CHECK(!AssetLinter::RunExportPreflight(sandbox.Root / "Game.axleproj", opts, preflightErr, &report),
+                       "RunExportPreflight fails on failing project");
+            LINT_CHECK(preflightErr.find("LINT_MISSING_SCRIPT_SYMBOL") != std::string::npos &&
+                       !report.Passed(),
+                       "RunExportPreflight surfaces diagnostic code cleanly");
+
+            const auto freshExport = sandbox.Root / "FreshExport";
+            CookSettings freshSettings;
+            freshSettings.ProjectPath = sandbox.Root / "Game.axleproj";
+            freshSettings.AssetDirectory = sandbox.Root / "assets";
+            freshSettings.OutputDirectory = freshExport;
+            freshSettings.CopyExecutables = false;
+            freshSettings.IncludeShaders = false;
+            freshSettings.BakeMeshesToBinary = false;
+            freshSettings.RunAssetLintPreflight = true;
+            const auto freshRes = ProjectCooker::CookProject(freshSettings);
+            LINT_CHECK(!freshRes.Success && !std::filesystem::exists(freshExport),
+                       "Failing preflight never creates OutputDirectory");
+
+            const auto existingExport = sandbox.Root / "ExistingExport";
+            std::filesystem::create_directories(existingExport);
+            FileSystem::WriteTextFile(existingExport / "Data.axlepak", "PRIOR_GOOD_PAK");
+            CookSettings preserveSettings = freshSettings;
+            preserveSettings.OutputDirectory = existingExport;
+            const auto preserveRes = ProjectCooker::CookProject(preserveSettings);
+            LINT_CHECK(!preserveRes.Success &&
+                       FileSystem::ReadTextFile(existingExport / "Data.axlepak") == "PRIOR_GOOD_PAK",
+                       "Failing preflight preserves existing Data.axlepak untouched");
+        }
+
+        return true;
+    }
+
+} // namespace
+
+int main() {
+    Axle::Log::Init();
+
+    bool ok = true;
+    ok &= TestPositiveAndDeterminism();
+    ok &= TestWarningsAsErrorsAndProfiles();
+    ok &= TestFailingCasesAndCliExitCodes();
+
+    if (!ok) {
+        std::cerr << "AxleCookerLintTests FAILED\n";
+        return 1;
+    }
+    std::cout << "AxleCookerLintTests PASSED\n";
+    return 0;
+}

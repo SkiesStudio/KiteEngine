@@ -14,6 +14,28 @@ namespace Axle {
         for (auto byte : bytes) { value ^= byte; value *= 1099511628211ull; }
         return value;
     }
+    bool ProbeImageInfo(std::span<const uint8_t> bytes, ImageInfo& outInfo, std::string* error) {
+        outInfo = {};
+        if (error) error->clear();
+        if (bytes.empty() || bytes.size() > static_cast<size_t>((std::numeric_limits<int>::max)())) {
+            if (error) *error = "Empty or oversized image source";
+            return false;
+        }
+        int width = 0, height = 0, channels = 0;
+        const int size = static_cast<int>(bytes.size());
+        if (stbi_info_from_memory(bytes.data(), size, &width, &height, &channels) == 0 ||
+            width <= 0 || height <= 0) {
+            if (error) {
+                *error = stbi_failure_reason() ? stbi_failure_reason() : "Unsupported or corrupt image header";
+            }
+            return false;
+        }
+        outInfo.Width = static_cast<uint32_t>(width);
+        outInfo.Height = static_cast<uint32_t>(height);
+        outInfo.Channels = static_cast<uint32_t>(channels > 0 ? channels : 4);
+        outInfo.HDR = stbi_is_hdr_from_memory(bytes.data(), size) != 0;
+        return true;
+    }
     std::shared_ptr<const DecodedImage> DecodeImage(std::span<const uint8_t> bytes,
         const ImageDecodeOptions& options, std::string* error) {
         auto fail = [&](const char* reason) -> std::shared_ptr<const DecodedImage> { if (error) *error = reason; return {}; };

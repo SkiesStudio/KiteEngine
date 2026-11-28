@@ -1,4 +1,5 @@
 add_library(AxleCookerLib STATIC
+    src/AssetLinter.cpp
     src/CookGraphBuilder.cpp
     src/ProjectCooker.cpp
 )

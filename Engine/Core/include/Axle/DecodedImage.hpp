@@ -34,6 +34,13 @@ namespace Axle {
         std::string RequestKey;
         std::filesystem::path SourcePath;
     };
+    struct ImageInfo {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t Channels = 0;
+        bool HDR = false;
+    };
+    bool ProbeImageInfo(std::span<const uint8_t> bytes, ImageInfo& outInfo, std::string* error = nullptr);
     ImageSourceData LoadRawImageSource(const std::filesystem::path& path, const ImageDecodeOptions& options = {});
     std::shared_ptr<const DecodedImage> DecodeImage(std::span<const uint8_t> bytes,
         const ImageDecodeOptions& options = {}, std::string* error = nullptr);

@@ -42,6 +42,7 @@
 #include <memory>
 #include <future>
 #include <atomic>
+#include <Axle/AssetLinter.hpp>
 #include <Axle/ProjectCooker.hpp>
 #include "RuntimeBuild.hpp"
 #include "PluginsPanel.hpp"
@@ -484,9 +485,11 @@ private:
     bool m_ExportBakeMeshes = true;
     bool m_ExportIncludeShaders = true;
     bool m_ExportCopyExecutables = true;
+    int m_ExportProfileIndex = 0; // 0 = Development, 1 = Shipping
     std::string m_ExportStatusMessage;
     bool m_ExportStatusSuccess = false;
     std::string m_ExportLastOutputDir;
+    Axle::AssetLintReport m_LastExportLintReport;
 
     void RenderExportGameModal();
     void FinishExportGame(const Axle::CookSettings& settings);

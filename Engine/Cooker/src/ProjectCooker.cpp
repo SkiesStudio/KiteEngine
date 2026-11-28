@@ -1,4 +1,5 @@
 #include <Axle/ProjectCooker.hpp>
+#include <Axle/AssetLinter.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetSerializer.hpp>
@@ -163,6 +164,15 @@ namespace Axle {
 
             try {
                 if (settings.Preflight && !settings.Preflight(result.ErrorMessage)) return result;
+                if (settings.RunAssetLintPreflight && !settings.ProjectPath.empty()) {
+                    AssetLintOptions lintOpts;
+                    lintOpts.ProfileName = (settings.Profile == CookProfile::Shipping) ? "Shipping" : "Development";
+                    lintOpts.WarningsAsErrors = settings.LintWarningsAsErrors;
+                    lintOpts.GraphOptions.EnginePluginRoot = settings.EnginePluginRoot;
+                    if (!AssetLinter::RunExportPreflight(settings.ProjectPath, lintOpts, result.ErrorMessage)) {
+                        return result;
+                    }
+                }
                 if (!std::filesystem::is_directory(effectiveAssets)) {
                     result.ErrorMessage = "Asset directory is unavailable: " + PathToUtf8(effectiveAssets);
                     return result;

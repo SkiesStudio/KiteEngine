@@ -1,3 +1,4 @@
+#include <Axle/AssetLinter.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/Project.hpp>
@@ -32,11 +33,13 @@ namespace {
             << "  --shaders-dir <dir>         Explicit shader directory\n"
             << "  --copy-executables          Copy standalone player binaries when available\n"
             << "  --executable-dir <dir>      Explicit executable directory for standalone binaries\n"
-            << "  --require-scripts-dll       Require AxleScripts.dll alongside AxleRuntime.exe\n\n"
+            << "  --require-scripts-dll       Require AxleScripts.dll alongside AxleRuntime.exe\n"
+            << "  --no-lint                   Skip pre-cook AssetLinter preflight\n\n"
             << "Lint Options:\n"
             << "  --project <path>            Required path to .axleproj file\n"
-            << "  --profile <Dev|Shipping>    Target cook profile (default: Development)\n"
+            << "  --profile <name>            Target cook profile (Development, Shipping, or custom)\n"
             << "  --format <text|json>        Diagnostic output format (default: text)\n"
+            << "  --engine-plugins <dir>      Optional Engine/Plugins root for overlay discovery\n"
             << "  --warnings-as-errors        Treat warnings as failures (exit 1)\n";
     }
 
@@ -66,6 +69,7 @@ namespace {
         Axle::CookSettings settings;
         settings.CopyExecutables = false;
         settings.RequireScriptsDll = false;
+        settings.RunAssetLintPreflight = true;
 
         std::filesystem::path projectPath;
         std::filesystem::path outputDir;
@@ -123,6 +127,8 @@ namespace {
                 settings.ExecutableDirectory = Axle::PathFromUtf8(val);
             } else if (arg == "--require-scripts-dll") {
                 settings.RequireScriptsDll = true;
+            } else if (arg == "--no-lint") {
+                settings.RunAssetLintPreflight = false;
             } else if (arg == "--help" || arg == "-h") {
                 PrintUsage();
                 return 0;
@@ -179,8 +185,8 @@ namespace {
 
     int HandleLint(const std::vector<std::string>& args) {
         std::filesystem::path projectPath;
-        Axle::CookProfile profile = Axle::CookProfile::Development;
-        std::string profileName = "Development";
+        std::filesystem::path enginePluginRoot;
+        std::string requestedProfile;
         std::string format = "text";
         bool warningsAsErrors = false;
 
@@ -202,10 +208,7 @@ namespace {
             } else if (arg == "--profile") {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
-                if (!ParseProfileArg(val, profile, profileName)) {
-                    std::cerr << "AxleCooker error: Invalid --profile '" << val << "'\n";
-                    return 2;
-                }
+                requestedProfile = val;
             } else if (arg == "--format") {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
@@ -215,6 +218,10 @@ namespace {
                     return 2;
                 }
                 format = lower;
+            } else if (arg == "--engine-plugins") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                enginePluginRoot = Axle::PathFromUtf8(val);
             } else if (arg == "--warnings-as-errors") {
                 warningsAsErrors = true;
             } else if (arg == "--help" || arg == "-h") {
@@ -225,13 +232,15 @@ namespace {
                 return 2;
             }
         }
-        (void)profile;
-        (void)warningsAsErrors;
 
         if (projectPath.empty()) {
             std::cerr << "AxleCooker error: 'lint' requires --project <path.axleproj>\n";
             return 2;
         }
+
+        // Silence stdout logger output so --format json emits pure RFC 8259 JSON cleanly.
+        if (auto& core = Axle::Log::GetCoreLogger()) core->set_level(spdlog::level::off);
+        if (auto& client = Axle::Log::GetClientLogger()) client->set_level(spdlog::level::off);
 
         std::error_code ec;
         if (!std::filesystem::is_regular_file(projectPath, ec)) {
@@ -246,29 +255,33 @@ namespace {
             return 2;
         }
 
-        auto assetDir = project->GetConfig().AssetDirectory;
-        if (assetDir.empty()) assetDir = "assets";
-        if (assetDir.is_relative()) assetDir = projectPath.parent_path() / assetDir;
-        if (!std::filesystem::is_directory(assetDir, ec)) {
-            if (format == "json") {
-                std::cout << "{\"schemaVersion\":1,\"profile\":\"" << profileName
-                          << "\",\"status\":\"fail\",\"errorCount\":1,\"warningCount\":0,"
-                          << "\"diagnostics\":[{\"severity\":\"error\",\"code\":\"LINT_MISSING_ASSET_ROOT\","
-                          << "\"message\":\"Asset directory does not exist\"}]}\n";
-            } else {
-                std::cerr << "AxleCooker lint FAIL [" << profileName << "]: Asset directory does not exist: "
-                          << Axle::PathToUtf8(assetDir) << "\n";
+        if (!requestedProfile.empty()) {
+            Axle::ProjectCookProfileConfig resolvedProfile{};
+            std::string resolvedName;
+            if (!Axle::AssetLinter::ResolveProfile(project->GetConfig(), requestedProfile, resolvedProfile, resolvedName)) {
+                std::cerr << "AxleCooker error: Unknown --profile '" << requestedProfile
+                          << "' (not defined in ProjectConfig CookProfiles)\n";
+                return 2;
             }
-            return 1;
         }
 
+        Axle::AssetLintOptions lintOptions;
+        lintOptions.ProfileName = requestedProfile;
+        lintOptions.WarningsAsErrors = warningsAsErrors;
+        lintOptions.ValidateTextures = true;
+        lintOptions.GraphOptions.EnginePluginRoot = enginePluginRoot;
+
+        const Axle::AssetLintReport report = Axle::AssetLinter::LintProject(projectPath, lintOptions);
         if (format == "json") {
-            std::cout << "{\"schemaVersion\":1,\"profile\":\"" << profileName
-                      << "\",\"status\":\"pass\",\"errorCount\":0,\"warningCount\":0,\"diagnostics\":[]}\n";
+            std::cout << report.FormatJsonV1() << "\n";
         } else {
-            std::cout << "AxleCooker lint PASS [" << profileName << "]: 0 errors, 0 warnings\n";
+            if (report.Passed()) {
+                std::cout << report.FormatText();
+            } else {
+                std::cerr << report.FormatText();
+            }
         }
-        return 0;
+        return static_cast<int>(report.ExitCode);
     }
 
 } // namespace

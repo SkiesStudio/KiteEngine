@@ -33,6 +33,9 @@ namespace Axle {
         CookProfile Profile = CookProfile::Development;    // Development vs Shipping cook profile
         std::string TargetBackends = "dx12,vulkan";        // Shader prewarm backends
         bool EnableDerivedCache = true;                    // Enable <ProjectRoot>/Intermediate/DerivedCache when active
+        bool RunAssetLintPreflight = false;                // Run AssetLinter before writing staging/output directories
+        bool LintWarningsAsErrors = false;                 // Elevate lint warnings when RunAssetLintPreflight is true
+        std::filesystem::path EnginePluginRoot;            // Engine Plugins root forwarded to AssetLinter / CookGraphBuilder
         const std::atomic_bool* CancelFlag = nullptr;      // Optional cooperative cancellation flag
         // Composition-owned validation runs before opening or modifying output.
         std::function<bool(std::string&)> Preflight;

@@ -1,0 +1,68 @@
+#pragma once
+
+#include <Axle/CookGraph.hpp>
+#include <Axle/Project.hpp>
+#include <Axle/Types.hpp>
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Axle {
+
+    enum class LintExitCode : int {
+        Pass = 0,
+        LintFailed = 1,
+        CliOrProjectError = 2,
+        InternalIOError = 3
+    };
+
+    struct AssetLintOptions {
+        std::string ProfileName;
+        bool WarningsAsErrors = false;
+        bool ValidateTextures = true;
+        CookGraphBuildOptions GraphOptions;
+    };
+
+    struct AssetLintReport {
+        int SchemaVersion = 1;
+        std::string ProjectPath;
+        std::string ProfileName;
+        bool WarningsAsErrors = false;
+        size_t ErrorCount = 0;
+        size_t WarningCount = 0;
+        size_t ReachableAssetCount = 0;
+        size_t ExcludedEditorOnlyAssetCount = 0;
+        size_t PrunedEditorOnlyEntityCount = 0;
+        std::vector<CookGraphDiagnostic> Diagnostics;
+        LintExitCode ExitCode = LintExitCode::Pass;
+
+        bool Passed() const { return ExitCode == LintExitCode::Pass; }
+        std::string FormatText() const;
+        std::string FormatJsonV1() const;
+    };
+
+    class AssetLinter {
+    public:
+        static bool ResolveProfile(const ProjectConfig& config,
+                                   std::string_view requestedName,
+                                   ProjectCookProfileConfig& outProfile,
+                                   std::string& outResolvedName);
+
+        static AssetLintReport LintSnapshot(const CookSnapshot& snapshot,
+                                            const CookGraph& graph,
+                                            const AssetLintOptions& options = {});
+
+        static AssetLintReport LintProject(const std::filesystem::path& projectPath,
+                                           const AssetLintOptions& options = {},
+                                           CookSnapshot* outSnapshot = nullptr,
+                                           CookGraph* outGraph = nullptr);
+
+        static bool RunExportPreflight(const std::filesystem::path& projectPath,
+                                       const AssetLintOptions& options,
+                                       std::string& outError,
+                                       AssetLintReport* outReport = nullptr);
+    };
+
+} // namespace Axle

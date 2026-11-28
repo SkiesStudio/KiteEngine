@@ -1761,6 +1761,18 @@ list(APPEND AXLE_TEST_TARGETS AxleCookerGraphUnitTests)
 add_test(NAME CookGraphUnitTests COMMAND $<TARGET_FILE:AxleCookerGraphUnitTests>)
 set_tests_properties(CookGraphUnitTests PROPERTIES LABELS "cooker;graph;cpu" TIMEOUT 60)
 
+add_executable(AxleCookerLintTests EXCLUDE_FROM_ALL src/Test_CookerLintUnit.cpp)
+target_link_libraries(AxleCookerLintTests PRIVATE
+    Axle::Cooker Axle::Core Axle::Asset Axle::Animation Axle::VFX Axle::Project Axle::Plugin)
+add_dependencies(AxleCookerLintTests AxleCooker)
+target_compile_definitions(AxleCookerLintTests PRIVATE AXLE_COOKER_EXE="$<TARGET_FILE:AxleCooker>")
+if(MSVC)
+    target_compile_options(AxleCookerLintTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleCookerLintTests)
+add_test(NAME AxleCookerLintTests COMMAND $<TARGET_FILE:AxleCookerLintTests>)
+set_tests_properties(AxleCookerLintTests PROPERTIES LABELS "cooker;lint;cpu" TIMEOUT 60)
+
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

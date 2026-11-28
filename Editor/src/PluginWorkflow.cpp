@@ -4,6 +4,7 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/Application.hpp>
+#include <Axle/AssetLinter.hpp>
 #include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/VFXAssetCodec.hpp>
@@ -255,11 +256,22 @@ void EditorLayer::StartExportGame() {
     settings.ProjectPath = m_CurrentProjectPath; settings.AssetDirectory = Project::GetAssetDirectory();
     settings.OutputDirectory = PathFromUtf8(m_ExportDirectoryBuffer); settings.BakeMeshesToBinary = m_ExportBakeMeshes;
     settings.IncludeShaders = m_ExportIncludeShaders; settings.CopyExecutables = m_ExportCopyExecutables;
-    settings.Preflight = [this, copy = settings.CopyExecutables](std::string& error) {
+    settings.Profile = (m_ExportProfileIndex == 1) ? CookProfile::Shipping : CookProfile::Development;
+    settings.EnginePluginRoot = GetPluginSessionEnvironment().EnginePlugins;
+    settings.RunAssetLintPreflight = true;
+    m_LastExportLintReport = AssetLintReport{};
+    settings.Preflight = [this, copy = settings.CopyExecutables, profile = settings.Profile,
+                          enginePlugins = settings.EnginePluginRoot](std::string& error) {
         if (!m_PluginSession || !m_PluginSession->MatchesDesired()) { error = "Build and restart to activate Desired plugins before exporting"; return false; }
         std::vector<std::string> errors;
         if (m_EditorScene && !m_EditorScene->ExtensionsReady(errors)) { error = errors.empty() ? "Scene plugin data is not ready" : errors.front(); return false; }
         if (!SceneUISystem::ValidateProjectCanvasAssets(Project::GetAssetDirectory(), error)) { return false; }
+        AssetLintOptions lintOpts;
+        lintOpts.ProfileName = (profile == CookProfile::Shipping) ? "Shipping" : "Development";
+        lintOpts.GraphOptions.EnginePluginRoot = enginePlugins;
+        if (!AssetLinter::RunExportPreflight(m_CurrentProjectPath, lintOpts, error, &m_LastExportLintReport)) {
+            return false;
+        }
         return true;
     };
     settings.ValidatePluginDocument = ValidatePluginAssetDocument;
