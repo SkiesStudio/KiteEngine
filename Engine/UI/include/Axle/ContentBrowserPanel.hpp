@@ -26,7 +26,7 @@ namespace Axle {
         void SetCompileAssetsCallback(std::function<void()> callback) { m_OnCompileAssetsCallback = callback; }
         void SetOpenSceneCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenSceneCallback = callback; }
         void SetOpenProjectCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenProjectCallback = callback; }
-        void SetOpenAssemblyCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenAssemblyCallback = callback; }
+        void SetOpenPrefabStudioCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenPrefabStudioCallback = callback; }
         void SetInstantiatePrefabCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnInstantiatePrefabCallback = callback; }
         void SetSelectAssetCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnSelectAssetCallback = callback; }
         void SetPackageEntityCallback(std::function<void(uint32_t, const std::filesystem::path&)> callback) { m_OnPackageEntityCallback = callback; }
@@ -84,7 +84,7 @@ namespace Axle {
         std::function<void()> m_OnCompileAssetsCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenSceneCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenProjectCallback;
-        std::function<void(const std::filesystem::path&)> m_OnOpenAssemblyCallback;
+        std::function<void(const std::filesystem::path&)> m_OnOpenPrefabStudioCallback;
         std::function<void(const std::filesystem::path&)> m_OnInstantiatePrefabCallback;
         std::function<void(const std::filesystem::path&)> m_OnSelectAssetCallback;
         std::function<void(uint32_t, const std::filesystem::path&)> m_OnPackageEntityCallback;

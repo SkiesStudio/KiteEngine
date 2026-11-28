@@ -16,7 +16,7 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/UI/UIParser.hpp>
-#include <Axle/AssemblyEditorPanel.hpp>
+#include <Axle/PrefabStudioPanel.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <imgui.h>
 #include <chrono>
@@ -144,7 +144,7 @@ int Run(int argc, wchar_t** argv) {
             reflTree.Properties["EdgeFadeDistance"] = PropertyValue::FromFloat(0.20f);
             data.RootNode.SetComponentTree(std::move(reflTree));
             const auto file = root / "assets/Wide.axleasset"; CHECK(PrefabSerializer::SavePrefabDocument(file,data));
-            AssemblyEditorPanel panel; panel.SetAssembly(file); CHECK(panel.GetPrefabDocument().IsValid);
+            PrefabStudioPanel panel; panel.SetPrefab(file); CHECK(panel.GetPrefabDocument().IsValid);
             const auto preview = panel.GetPreviewScene(); CHECK(preview && preview->GetEntityByUUID(UUID(20000)) && preview->GetEntityByUUID(UUID(10200)));
             auto previewLamp = preview->GetEntityByUUID(UUID(10000));
             CHECK(previewLamp && previewLamp.HasComponent<RectLightComponent>());

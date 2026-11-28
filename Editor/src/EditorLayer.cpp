@@ -156,7 +156,10 @@ void EditorLayer::OnAttach() {
     auto* imguiLayer = dynamic_cast<Axle::ImGuiLayer*>(Axle::Application::Get().GetUIContext());
     m_ImGuiLayer = imguiLayer;
     m_AssetPreviewPanel.InitRHI(imguiLayer);
-    m_AssemblyEditorPanel.InitRHI(imguiLayer);
+    m_PrefabStudioPanel.InitRHI(imguiLayer);
+    m_PrefabStudioPanel.SetOpenPrefabCallback([this](const std::filesystem::path& path) {
+        OpenPrefabDocument(path);
+    });
     m_SceneHierarchyPanel.SetImGuiLayer(imguiLayer);
     m_ContentBrowserPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
     m_ContentBrowserPanel.SetImGuiLayer(imguiLayer);
@@ -220,7 +223,7 @@ void EditorLayer::OnAttach() {
     m_SerializerContext.CustomEntitySerializer = nullptr;
     m_SerializerContext.CustomSectionDeserializer = nullptr;
 
-    m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
+    m_PrefabStudioPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
 
     m_ContentBrowserPanel.SetCompileAssetsCallback([this]() {
         CompileAndHotReloadAssets(false);
@@ -231,8 +234,8 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetOpenProjectCallback([this](const std::filesystem::path& path) {
         OpenProject(path);
     });
-    m_ContentBrowserPanel.SetOpenAssemblyCallback([this](const std::filesystem::path& path) {
-        OpenAssemblyDocument(path);
+    m_ContentBrowserPanel.SetOpenPrefabStudioCallback([this](const std::filesystem::path& path) {
+        OpenPrefabDocument(path);
     });
     m_ContentBrowserPanel.SetOpenHLSLStudioCallback([this](const std::filesystem::path& path) {
         OpenShaderDocument(path);
@@ -331,8 +334,8 @@ void EditorLayer::OnAttach() {
         }
     });
 
-    m_SceneHierarchyPanel.SetOpenAssemblyEditorCallback([this](const std::filesystem::path& path) {
-        OpenAssemblyDocument(path);
+    m_SceneHierarchyPanel.SetOpenPrefabStudioCallback([this](const std::filesystem::path& path) {
+        OpenPrefabDocument(path);
     });
     m_SceneHierarchyPanel.SetOpenHLSLStudioCallback([this](const std::filesystem::path& path) {
         OpenShaderDocument(path);
@@ -391,7 +394,7 @@ void EditorLayer::OnAttach() {
     m_PluginsPanel.SetNeedsRestart(m_PluginSession->GetStatus() != Axle::PluginProjectSession::Status::Active);
     m_PluginsPanel.SetSafeMode(m_PluginSession->IsSafeMode());
     if (m_PluginSession->IsSafeMode()) m_ShowPluginsPanel = true;
-    m_AssemblyEditorPanel.SetComponentDrawers(
+    m_PrefabStudioPanel.SetComponentDrawers(
         [this](Axle::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawComponents(entity); },
         [this](Axle::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawAddComponents(entity); });
     m_SceneSavedData = SerializeEditorScene();
@@ -452,9 +455,9 @@ void EditorLayer::OnDetach() {
     m_SceneHierarchyPanel.SetContext(nullptr, nullptr);
     m_UIPalettePanel.SetContext(nullptr);
     m_AssetPreviewPanel.SetSceneContext(nullptr, nullptr, nullptr, nullptr);
-    m_AssemblyEditorPanel.SetSceneContext(nullptr, nullptr, nullptr);
+    m_PrefabStudioPanel.SetSceneContext(nullptr, nullptr, nullptr);
     m_AssetPreviewPanel.ShutdownPreview();
-    m_AssemblyEditorPanel.ShutdownPreview();
+    m_PrefabStudioPanel.ShutdownPreview();
     m_EditorCanvas.Shutdown();
     ShutdownWorkspaceTabs();
     m_ImGuiLayer = nullptr;
@@ -968,7 +971,7 @@ void EditorLayer::NewScene() {
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
-    m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
+    m_PrefabStudioPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
     PropagateSceneContextToWorkspaceTabs();
     m_CompileNotificationMessage = "Created new empty scene";
     m_SceneSavedData = SerializeEditorScene();
@@ -1046,7 +1049,7 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
     }
         m_UIPalettePanel.SetContext(m_Scene.get());
         m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
-        m_AssemblyEditorPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
+        m_PrefabStudioPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
         PropagateSceneContextToWorkspaceTabs();
 
         m_CompileNotificationMessage = "Loaded scene: " + Axle::PathToUtf8(targetPath.filename());
@@ -2675,7 +2678,7 @@ void EditorLayer::OnImGuiRender() {
             ImGui::MenuItem("Inspector", nullptr, &m_ShowProperties);
             ImGui::MenuItem("Console", nullptr, &m_ShowConsole);
             ImGui::MenuItem("Project", nullptr, &m_ShowContentBrowser);
-            ImGui::MenuItem("Assembly Editor", nullptr, &m_ShowAssemblyEditor);
+            ImGui::MenuItem("Prefab Studio", nullptr, &m_ShowPrefabStudio);
             ImGui::MenuItem("UI Library", nullptr, &m_ShowUIPalette);
             const WorkspaceTab* activeStudio = FindWorkspaceTab(m_ActiveWorkspaceTabID);
             const bool canvasWorkspaceActive = (activeStudio && activeStudio->Kind == WorkspaceTabKind::CanvasStudio);
@@ -3852,8 +3855,8 @@ void EditorLayer::OnImGuiRender() {
         m_UIPalettePanel.OnImGuiRender(nullptr);
     }
 
-    // 10. Assembly Editor Panel (Phase 12)
-    m_AssemblyEditorPanel.OnImGuiRender(&m_ShowAssemblyEditor);
+    // 10. Prefab Studio Panel (M21-A0.4)
+    m_PrefabStudioPanel.OnImGuiRender(&m_ShowPrefabStudio);
 
     // 10d. HLSL Shader Studio Panel (Phase 38.1 Step 4)
     if (m_ShowHLSLStudio) {

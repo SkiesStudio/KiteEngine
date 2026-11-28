@@ -1,7 +1,7 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
 #include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/AssemblyEditorPanel.hpp>
+#include <Axle/PrefabStudioPanel.hpp>
 #include <Axle/VFXEditorPanel.hpp>
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/VFXComponents.hpp>
@@ -82,7 +82,7 @@ static bool Run(const std::string& mode) {
         auto path = root / "hierarchy.axleasset";
         Require(PrefabSerializer::Serialize(path, rootEnt), "authored prefab fixture");
         Scene main;auto marker=main.CreateEntity("Untouched main");const auto markerID=marker.GetUUID();
-        auto assembly=std::make_unique<AssemblyEditorPanel>();assembly->SetSceneContext(&main,nullptr,nullptr);assembly->InitRHI(&ui);assembly->SetAssembly(path);
+        auto assembly=std::make_unique<PrefabStudioPanel>();assembly->SetSceneContext(&main,nullptr,nullptr);assembly->InitRHI(&ui);assembly->SetPrefab(path);
         auto asset=std::make_unique<AssetPreviewPanel>();asset->SetSceneContext(&main,nullptr,nullptr);asset->InitRHI(&ui);asset->SetAsset(path);
         for(int frame=0;frame<3;++frame) {
             ui.Begin();const float width=frame==1?397.0f:320.0f;
@@ -112,7 +112,7 @@ static bool Run(const std::string& mode) {
             Require(marker&&marker.GetUUID()==markerID&&main.GetRegistry().view<MeshInstance3D>().size()==0,"preview never inserts into the main scene");
             if(frame==2){asset.reset();assembly.reset();}
             Finish(ui,native);
-            if(frame==1){assembly->SetOpen(false);assembly->SetAssembly(path);asset->SetAsset(path);}
+            if(frame==1){assembly->SetOpen(false);assembly->SetPrefab(path);asset->SetAsset(path);}
         }
         // A model package contains two actual imported parts, not builtin cube
         // substitutions. Its file identity survives private view recreation.

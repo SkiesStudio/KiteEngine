@@ -13,7 +13,7 @@
 #include <Axle/ConsolePanel.hpp>
 #include <Axle/ContentBrowserPanel.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/AssemblyEditorPanel.hpp>
+#include <Axle/PrefabStudioPanel.hpp>
 #include <Axle/VFXStudioPanel.hpp>
 #include <Axle/UIPalettePanel.hpp>
 #include <Axle/UICanvasDesignerPanel.hpp>
@@ -314,7 +314,7 @@ private:
     Axle::ConsolePanel m_ConsolePanel;
     Axle::ContentBrowserPanel m_ContentBrowserPanel;
     Axle::AssetPreviewPanel m_AssetPreviewPanel;
-    Axle::AssemblyEditorPanel m_AssemblyEditorPanel;
+    Axle::PrefabStudioPanel m_PrefabStudioPanel;
     Axle::DebugPanel m_DebugPanel;
     Axle::UIPalettePanel m_UIPalettePanel;
     Axle::RectTransformGizmo m_Viewport2DGizmo;
@@ -350,7 +350,7 @@ private:
     bool m_ShowProperties = true;
     bool m_ShowConsole = true;
     bool m_ShowContentBrowser = true;
-    bool m_ShowAssemblyEditor = false;
+    bool m_ShowPrefabStudio = false;
     bool m_ShowHLSLStudio = false;
     bool m_ShowUIPalette = true;
     bool m_ShowPluginsPanel = false;
@@ -383,7 +383,7 @@ private:
     void LaunchProjectRestart(const std::filesystem::path& project, const std::string& backend);
     void RequestClose();
     void RelocateCleanDocuments(const std::filesystem::path& oldAssets, const std::filesystem::path& newAssets);
-    void OpenAssemblyDocument(const std::filesystem::path& path);
+    void OpenPrefabDocument(const std::filesystem::path& path);
     void OpenShaderDocument(const std::filesystem::path& path);
     void OpenVFXDocument(const std::filesystem::path& path);
     void OpenMaterialGraphDocument(const std::filesystem::path& path);

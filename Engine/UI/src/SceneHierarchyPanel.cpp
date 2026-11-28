@@ -17,6 +17,7 @@
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/PrefabSerializer.hpp>
+#include <Axle/PrefabComposer.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -1012,8 +1013,35 @@ namespace Axle {
                 }
             }
             if (entity.HasComponent<PrefabInstanceComponent>()) {
+                Entity instRoot = PrefabComposer::FindPrefabInstanceRoot(entity);
+                Entity targetRoot = instRoot ? instRoot : entity;
+                const auto& rootPic = targetRoot.GetComponent<PrefabInstanceComponent>();
+                std::filesystem::path prefabResolved;
+                if (static_cast<u64>(rootPic.SourceUUID) != 0) {
+                    prefabResolved = AssetManager::GetAssetPath(rootPic.SourceUUID);
+                }
+                if (prefabResolved.empty() && !rootPic.SourceAssetPath.empty()) {
+                    prefabResolved = FileSystem::ResolveAssetPath(PathFromUtf8(rootPic.SourceAssetPath));
+                }
+                if (m_OnOpenPrefabStudioCallback && !prefabResolved.empty() && FileSystem::Exists(prefabResolved)) {
+                    if (ImGui::MenuItem("Open in Prefab Studio")) {
+                        m_OnOpenPrefabStudioCallback(prefabResolved);
+                    }
+                }
+                PrefabInstanceComponent delta;
+                if (PrefabComposer::ComputeInstanceDelta(targetRoot, delta, m_PhysicsScene) &&
+                    (!delta.PropertyOverrides.empty() || !delta.ComponentOverrides.empty() || !delta.RemovedNodeUUIDs.empty())) {
+                    if (ImGui::MenuItem("Apply Overrides to Base")) {
+                        PrefabComposer::ApplyOverridesToBase(targetRoot, m_PhysicsScene);
+                    }
+                    if (ImGui::MenuItem("Revert All Overrides")) {
+                        PrefabComposer::RevertAllOverrides(targetRoot, m_PhysicsScene, nullptr, true);
+                    }
+                }
                 if (ImGui::MenuItem("Unpack Prefab")) {
-                    entity.RemoveComponent<PrefabInstanceComponent>();
+                    if (!PrefabComposer::UnpackPrefab(targetRoot, true)) {
+                        entity.RemoveComponent<PrefabInstanceComponent>();
+                    }
                 }
             }
             ImGui::Separator();

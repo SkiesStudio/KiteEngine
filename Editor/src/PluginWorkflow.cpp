@@ -78,10 +78,10 @@ std::string EditorLayer::SerializeEditorScene() const {
 std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
     using namespace Axle;
     std::vector<GuardedDocument> documents;
-    documents.push_back({"assembly", "Assembly", m_AssemblyEditorPanel.GetCurrentAsset(),
-        [this] { return m_AssemblyEditorPanel.IsDirty(); },
-        [this](std::string&) { return m_AssemblyEditorPanel.SaveDocument(); },
-        [this](std::string&) { m_AssemblyEditorPanel.DiscardChanges(); return !m_AssemblyEditorPanel.IsDirty(); }});
+    documents.push_back({"prefab", "Prefab", m_PrefabStudioPanel.GetCurrentAsset(),
+        [this] { return m_PrefabStudioPanel.IsDirty(); },
+        [this](std::string&) { return m_PrefabStudioPanel.SaveDocument(); },
+        [this](std::string&) { m_PrefabStudioPanel.DiscardChanges(); return !m_PrefabStudioPanel.IsDirty(); }});
     documents.push_back({"hlsl", "HLSL source", m_HLSLStudioPanel.GetCurrentFilePath(),
         [this] { return m_HLSLStudioPanel.IsDirty(); },
         [this](std::string&) { return m_HLSLStudioPanel.SaveFile(); },
@@ -275,9 +275,9 @@ void EditorLayer::StartExportGame() {
         } catch (const std::exception& error) { m_ExportStatusMessage = error.what(); }
     } else if (BindRuntimeCook(request, settings, m_ExportStatusMessage)) FinishExportGame(settings);
 }
-void EditorLayer::OpenAssemblyDocument(const std::filesystem::path& path) {
-    if (!CheckDocuments("open-assembly", "Save or discard Assembly edits before opening another file.", [this, path] { OpenAssemblyDocument(path); }, "assembly")) return;
-    m_AssemblyEditorPanel.SetAssembly(path); m_ShowAssemblyEditor = true;
+void EditorLayer::OpenPrefabDocument(const std::filesystem::path& path) {
+    if (!CheckDocuments("open-prefab", "Save or discard Prefab edits before opening another file.", [this, path] { OpenPrefabDocument(path); }, "prefab")) return;
+    m_PrefabStudioPanel.SetPrefab(path); m_ShowPrefabStudio = true;
 }
 void EditorLayer::OpenShaderDocument(const std::filesystem::path& path) {
     if (!CheckDocuments("open-hlsl", "Save or discard shader edits before opening another file.", [this, path] { OpenShaderDocument(path); }, "hlsl")) return;
@@ -396,7 +396,7 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
         if (document) document->SetFilePath(Axle::PathToUtf8(rebase(Axle::PathFromUtf8(document->GetFilePath()))));
     }
     m_HLSLStudioPanel.RelocateCleanDocument(rebase(m_HLSLStudioPanel.GetCurrentFilePath()));
-    m_AssemblyEditorPanel.RelocateCleanDocument(rebase(m_AssemblyEditorPanel.GetCurrentAsset()));
+    m_PrefabStudioPanel.RelocateCleanDocument(rebase(m_PrefabStudioPanel.GetCurrentAsset()));
     for (auto& tab : m_WorkspaceTabs) {
         if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel) {
             tab.AnimationPanel->RelocateCleanDocuments(oldAssets, newAssets);

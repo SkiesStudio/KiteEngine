@@ -48,7 +48,7 @@ add_library(AxleUI STATIC
     src/ContentBrowserPanel.cpp
     src/AssetThumbnailManager.cpp
     src/AssetPreviewPanel.cpp
-    src/AssemblyEditorPanel.cpp
+    src/PrefabStudioPanel.cpp
     src/VFXEditorPanel.cpp
     src/CurveEditorWidget.cpp
     src/NodeCanvasWidget.cpp

@@ -341,7 +341,7 @@ namespace Axle::RenderTests {
         auto mainEnt = mainScene.CreateEntity("GamePlayer");
         mainEnt.AddComponent<TransformComponent>();
 
-        // Build private preview scene mirroring AssemblyEditorPanel
+        // Build private preview scene mirroring PrefabStudioPanel
         Scene previewScene;
 
         // 1. Studio Lights

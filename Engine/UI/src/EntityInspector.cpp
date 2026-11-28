@@ -17,6 +17,7 @@
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
+#include <Axle/PrefabComposer.hpp>
 #include <Axle/PrefabSerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -312,18 +313,137 @@ namespace Axle {
             ImGui::Spacing();
         }
 
-        // Prefab Instance Identity Banner & Animation Override Controls
+        // Prefab Instance Identity Banner, Variant Overrides & Repair UI
         if (entity.HasComponent<PrefabInstanceComponent>()) {
             auto& pic = entity.GetComponent<PrefabInstanceComponent>();
+            Entity instanceRoot = PrefabComposer::FindPrefabInstanceRoot(entity);
+
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.2f, 1.0f));
-            ImGui::Text("[Prefab Instance]");
+            ImGui::Text(pic.IsRoot ? "[Prefab Instance]" : "[Prefab Member]");
             ImGui::PopStyleColor();
             ImGui::SameLine();
             ImGui::TextDisabled("(%s)", std::filesystem::path(pic.SourceAssetPath).filename().string().c_str());
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Unpack")) {
+
+            std::filesystem::path sourceResolvedPath;
+            if (static_cast<u64>(pic.SourceUUID) != 0) {
+                sourceResolvedPath = AssetManager::GetAssetPath(pic.SourceUUID);
+            }
+            if (sourceResolvedPath.empty() && !pic.SourceAssetPath.empty()) {
+                sourceResolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(pic.SourceAssetPath));
+            }
+            if (m_OnOpenPrefabStudioCallback && !sourceResolvedPath.empty() && FileSystem::Exists(sourceResolvedPath)) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Open Studio##Prefab")) {
+                    m_OnOpenPrefabStudioCallback(sourceResolvedPath);
+                }
+            }
+
+            PrefabInstanceComponent liveDelta;
+            const bool hasDelta = instanceRoot && PrefabComposer::ComputeInstanceDelta(instanceRoot, liveDelta, m_PhysicsScene);
+            const size_t totalDeltas = hasDelta
+                ? (liveDelta.PropertyOverrides.size() + liveDelta.ComponentOverrides.size() + liveDelta.RemovedNodeUUIDs.size())
+                : 0u;
+            if (hasDelta) {
+                ImGui::TextDisabled("Overrides: %zu prop(s), %zu comp(s), %zu removed",
+                    liveDelta.PropertyOverrides.size(),
+                    liveDelta.ComponentOverrides.size(),
+                    liveDelta.RemovedNodeUUIDs.size());
+            }
+
+            if (instanceRoot) {
+                if (totalDeltas > 0) {
+                    if (ImGui::SmallButton("Apply to Base##Prefab")) {
+                        PrefabComposer::ApplyOverridesToBase(instanceRoot, m_PhysicsScene);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Revert All##Prefab")) {
+                        PrefabComposer::RevertAllOverrides(instanceRoot, m_PhysicsScene, nullptr, true);
+                    }
+                    ImGui::SameLine();
+                }
+                if (ImGui::SmallButton("Unpack##Prefab")) {
+                    PrefabComposer::UnpackPrefab(instanceRoot, true);
+                }
+            } else if (ImGui::SmallButton("Unpack")) {
                 entity.RemoveComponent<PrefabInstanceComponent>();
             }
+
+            // Selected entity's instance overrides + per-item revert
+            if (hasDelta && entity.HasComponent<PrefabInstanceComponent>()) {
+                const UUID nodeUUID = entity.GetComponent<PrefabInstanceComponent>().InstanceNodeUUID;
+                size_t nodeOverrideCount = 0;
+                for (const auto& co : liveDelta.ComponentOverrides) {
+                    if (co.TargetNodeUUID == nodeUUID) ++nodeOverrideCount;
+                }
+                for (const auto& po : liveDelta.PropertyOverrides) {
+                    if (po.TargetNodeUUID == nodeUUID) ++nodeOverrideCount;
+                }
+                if (nodeOverrideCount > 0) {
+                    std::string header = "Instance Overrides (" + std::to_string(nodeOverrideCount) + ")###NodeInstOvs";
+                    if (ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                        for (size_t i = 0; i < liveDelta.ComponentOverrides.size(); ++i) {
+                            const auto& co = liveDelta.ComponentOverrides[i];
+                            if (co.TargetNodeUUID != nodeUUID) continue;
+                            ImGui::PushID(static_cast<int>(i));
+                            ImGui::Text("[%s] %s", co.Added ? "Added" : "Removed", co.ComponentName.c_str());
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Revert##InstComp")) {
+                                PrefabComposer::RevertComponent(entity, co.ComponentName, m_PhysicsScene);
+                                ImGui::PopID();
+                                break;
+                            }
+                            ImGui::PopID();
+                        }
+                        for (size_t i = 0; i < liveDelta.PropertyOverrides.size(); ++i) {
+                            const auto& po = liveDelta.PropertyOverrides[i];
+                            if (po.TargetNodeUUID != nodeUUID) continue;
+                            ImGui::PushID(static_cast<int>(10000 + i));
+                            const std::string valStr = CodecYaml::FormatPropertyValue(po.Value);
+                            ImGui::TextWrapped("%s.%s = %s", po.ComponentName.c_str(), po.PropertyPath.c_str(), valStr.c_str());
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Revert##InstProp")) {
+                                PrefabComposer::RevertProperty(entity, po.ComponentName, po.PropertyPath, m_PhysicsScene);
+                                ImGui::PopID();
+                                break;
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                }
+            }
+
+            // Unresolved overrides repair UI on instance root
+            if (instanceRoot && instanceRoot.HasComponent<PrefabInstanceComponent>()) {
+                const auto& uos = instanceRoot.GetComponent<PrefabInstanceComponent>().UnresolvedOverrides;
+                if (!uos.empty()) {
+                    std::string unresLabel = "Unresolved Overrides (" + std::to_string(uos.size()) + ")###InstUnres";
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.72f, 0.25f, 1.0f));
+                    const bool openUnres = ImGui::CollapsingHeader(unresLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+                    ImGui::PopStyleColor();
+                    if (openUnres) {
+                        if (ImGui::SmallButton("Clear All Unresolved##Prefab")) {
+                            PrefabComposer::ClearAllUnresolvedOverrides(instanceRoot);
+                        }
+                        for (size_t i = 0; i < uos.size(); ++i) {
+                            const auto& uo = uos[i];
+                            ImGui::PushID(static_cast<int>(20000 + i));
+                            ImGui::BulletText("Node %llu | %s.%s | %s",
+                                static_cast<unsigned long long>(static_cast<u64>(uo.TargetNodeUUID)),
+                                uo.ComponentName.c_str(),
+                                uo.PropertyPath.c_str(),
+                                uo.Reason.c_str());
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Clear##InstUnresItem")) {
+                                PrefabComposer::ClearUnresolvedOverride(instanceRoot, i);
+                                ImGui::PopID();
+                                break;
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                }
+            }
+
             if (entity.HasComponent<SkeletalMeshComponent>() || entity.HasComponent<AnimatorComponent>()) {
                 const size_t slotOvCount = entity.HasComponent<SkeletalMeshComponent>()
                     ? entity.GetComponent<SkeletalMeshComponent>().MaterialOverrides.size() : 0u;

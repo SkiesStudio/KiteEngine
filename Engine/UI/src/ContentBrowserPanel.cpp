@@ -11,6 +11,7 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetTypes.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/PrefabComposer.hpp>
 #include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/PhysicsMaterial.hpp>
@@ -623,8 +624,8 @@ namespace Axle {
                 }
                 return false;
             }
-            if (kind == AssetKind::Prefab && m_OnOpenAssemblyCallback) {
-                m_OnOpenAssemblyCallback(path);
+            if (kind == AssetKind::Prefab && m_OnOpenPrefabStudioCallback) {
+                m_OnOpenPrefabStudioCallback(path);
                 SetStatusNotification("Opened Prefab: " + PathToUtf8(path.filename()));
                 return true;
             }
@@ -1153,8 +1154,8 @@ namespace Axle {
                 if (PrefabSerializer::CreateEmptyPrefab(newPrefabPath, PathToUtf8(newPrefabPath.stem()))) {
                     AssetManager::GetOrCreateMetadata(newPrefabPath);
                     SetStatusNotification("Created Prefab: " + PathToUtf8(newPrefabPath.filename()));
-                    if (m_OnOpenAssemblyCallback) {
-                        m_OnOpenAssemblyCallback(newPrefabPath);
+                    if (m_OnOpenPrefabStudioCallback) {
+                        m_OnOpenPrefabStudioCallback(newPrefabPath);
                     }
                 }
             }
@@ -1488,9 +1489,27 @@ namespace Axle {
                                 }
                                 ImGui::Separator();
                             } else if (assetKind == AssetKind::Prefab) {
-                                if (ImGui::MenuItem("Open in Prefab Editor")) {
-                                    if (m_OnOpenAssemblyCallback) {
-                                        m_OnOpenAssemblyCallback(path);
+                                if (ImGui::MenuItem("Open in Prefab Studio")) {
+                                    if (m_OnOpenPrefabStudioCallback) {
+                                        m_OnOpenPrefabStudioCallback(path);
+                                    }
+                                }
+                                if (ImGui::MenuItem("Create Prefab Variant")) {
+                                    std::filesystem::path varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant.axleasset");
+                                    int counter = 1;
+                                    while (FileSystem::Exists(varPath)) {
+                                        varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant_" + std::to_string(counter++) + ".axleasset");
+                                    }
+                                    PrefabDocument variantDoc = PrefabComposer::CreateVariantDocument(path, PathToUtf8(varPath.stem()));
+                                    if (variantDoc.IsValid && PrefabSerializer::SavePrefabDocument(varPath, variantDoc)) {
+                                        if (!AssetManager::GetAssetDirectory().empty()) {
+                                            AssetManager::GetOrCreateMetadata(varPath);
+                                        }
+                                        SetStatusNotification("Created Variant: " + PathToUtf8(varPath.filename()));
+                                        RefreshThumbnails();
+                                        if (m_OnOpenPrefabStudioCallback) {
+                                            m_OnOpenPrefabStudioCallback(varPath);
+                                        }
                                     }
                                 }
                                 if (ImGui::MenuItem("Instantiate into Active Scene")) {
@@ -1964,8 +1983,8 @@ namespace Axle {
                         if (PrefabSerializer::CreateEmptyPrefab(newPrefabPath, PathToUtf8(newPrefabPath.stem()))) {
                             AssetManager::GetOrCreateMetadata(newPrefabPath);
                             SetStatusNotification("Created Prefab: " + PathToUtf8(newPrefabPath.filename()));
-                            if (m_OnOpenAssemblyCallback) {
-                                m_OnOpenAssemblyCallback(newPrefabPath);
+                            if (m_OnOpenPrefabStudioCallback) {
+                                m_OnOpenPrefabStudioCallback(newPrefabPath);
                             }
                             RefreshThumbnails();
                         }

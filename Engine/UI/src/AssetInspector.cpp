@@ -1,5 +1,6 @@
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
+#include <Axle/PrefabComposer.hpp>
 #include <Axle/AssetThumbnailManager.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/AnimationComponents.hpp>
@@ -534,9 +535,25 @@ namespace Axle {
             ImGui::PopStyleColor(3);
 
             ImGui::Spacing();
-            if (ImGui::Button("Open in Prefab Editor", ImVec2(availW, 26.0f))) {
-                if (m_OnOpenAssemblyEditorCallback) {
-                    m_OnOpenAssemblyEditorCallback(path);
+            if (ImGui::Button("Open in Prefab Studio", ImVec2(availW, 26.0f))) {
+                if (m_OnOpenPrefabStudioCallback) {
+                    m_OnOpenPrefabStudioCallback(path);
+                }
+            }
+            if (ImGui::Button("Create Prefab Variant", ImVec2(availW, 26.0f))) {
+                std::filesystem::path varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant.axleasset");
+                int counter = 1;
+                while (FileSystem::Exists(varPath)) {
+                    varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant_" + std::to_string(counter++) + ".axleasset");
+                }
+                PrefabDocument variantDoc = PrefabComposer::CreateVariantDocument(path, PathToUtf8(varPath.stem()));
+                if (variantDoc.IsValid && PrefabSerializer::SavePrefabDocument(varPath, variantDoc)) {
+                    if (!AssetManager::GetAssetDirectory().empty()) {
+                        AssetManager::GetOrCreateMetadata(varPath);
+                    }
+                    if (m_OnOpenPrefabStudioCallback) {
+                        m_OnOpenPrefabStudioCallback(varPath);
+                    }
                 }
             }
         } else if (isMesh && m_AssetPreviewPanel && m_AssetPreviewPanel->HasAsset()) {
