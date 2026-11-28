@@ -74,7 +74,7 @@ namespace Axle::MaterialParameterBounds {
     }
 
     inline float ClampMinFinite(float v, float lo, float fallback) {
-        return std::isfinite(v) ? std::max(v, lo) : fallback;
+        return std::isfinite(v) ? (std::max)(v, lo) : fallback;
     }
 
     inline glm::vec2 SanitizeVec2(const glm::vec2& v, const glm::vec2& fallback = glm::vec2(0.0f)) {

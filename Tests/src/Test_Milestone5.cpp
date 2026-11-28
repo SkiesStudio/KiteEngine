@@ -1,6 +1,6 @@
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/LightingComponents.hpp>
-﻿#include "TestCommon.hpp"
+#include "TestCommon.hpp"
 
 // =============================================================================
 // STEP 22: PHASE 19.2 CORE JOBSYSTEM ENGINE & PARALLEL PROCESSING

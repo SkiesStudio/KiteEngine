@@ -160,7 +160,7 @@ namespace Axle {
     }
 
     inline float VFXUnpackSnorm16Scalar(int16_t s) {
-        return std::max(-1.0f, static_cast<float>(s) / 32767.0f);
+        return (std::max)(-1.0f, static_cast<float>(s) / 32767.0f);
     }
 
     inline uint32_t VFXPackSnorm16Pair(float a, float b) {

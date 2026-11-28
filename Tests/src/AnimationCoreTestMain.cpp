@@ -26,7 +26,6 @@
 #include <fstream>
 #include <new>
 #include <vector>
-#include <Axle/AnimationComponents.hpp>
 
 namespace {
     std::atomic<bool> g_TrackSteadyAllocs{ false };

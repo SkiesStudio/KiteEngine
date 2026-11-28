@@ -10,6 +10,7 @@
 #include <Axle/JobSystem.hpp>
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RHIObjectPicker.hpp>
+#include <Axle/SceneExtraction.hpp>
 #include <Axle/RHI/RHISwitcher.hpp>
 #include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/RenderCommand.hpp>
@@ -145,7 +146,13 @@ static bool Pixels(const std::filesystem::path& root, bool gl) {
             RENDER_CHECK(Near(mesh->GetBoundingSize(), expected, .001f), "native builtin bounds match the canonical GL unit geometry");
             RHIMeshRegistry::Get().Shutdown();
             RENDER_CHECK(mesh->IsValid() && draw(reopened, restored) == pixels, "cache shutdown cannot invalidate a scene's shared mesh");
-            picker.RenderPickingPass(reopened, camera, 96, 96);
+            SceneExtractionOptions pickOpts;
+            pickOpts.CameraOverride = &camera;
+            pickOpts.UpdateTransforms = true;
+            pickOpts.FallbackAspectRatio = 1.0f;
+            RenderWorld pickWorld = ExtractRenderWorld(*reopened, pickOpts);
+            RENDER_CHECK(ResolveRenderWorldResources(pickWorld), "picking world resources resolve cleanly");
+            picker.RenderPickingPass(pickWorld, camera, 96, 96);
             RENDER_CHECK(picker.ReadPixel(48, 48) == static_cast<uint32_t>(static_cast<entt::entity>(restored)), "picking resolves the same primitive identity after rename");
         }
         std::ofstream output(root / ("primitive-" + std::to_string(i) + ".rgba"), std::ios::binary);

@@ -1,3 +1,7 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #if defined(AXLE_HAS_VULKAN)
 #if !defined(VK_NO_PROTOTYPES)
 #define VK_NO_PROTOTYPES 1
@@ -6,10 +10,6 @@
 #define VK_USE_PLATFORM_WIN32_KHR 1
 #endif
 #include <vulkan/vulkan.h>
-#endif
-
-#ifndef NOMINMAX
-#define NOMINMAX
 #endif
 #include "TestCommon.hpp"
 #include "ScopedAssetTestRoot.hpp"

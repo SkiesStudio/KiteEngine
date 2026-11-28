@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(engine / "Engine");
     std::filesystem::create_directories(engine / "Runtime");
     std::filesystem::create_directories(control);
+    Write(engine / "cmake/Fixture.cmake", "# frozen cmake fixture\n");
     Write(engine / "Engine/Resources/Shaders/fixture.hlsl", "// frozen shader fixture\n");
     Write(engine / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.22)\nproject(ProductFixture NONE)\nadd_custom_target(AxleRuntime COMMAND \"${CMAKE_COMMAND}\" \"-DOUTPUT=${AXLE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>\" \"-DFLAGS=" + control.generic_string() + "\" -P \"${CMAKE_SOURCE_DIR}/ThirdParty/WriteRuntime.cmake\" VERBATIM)\n");
     Write(engine / "ThirdParty/WriteRuntime.cmake", "if(EXISTS \"${FLAGS}/fail\")\nmessage(FATAL_ERROR \"Intentional compiler failure\")\nendif()\nif(EXISTS \"${FLAGS}/slow\")\nexecute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 20)\nendif()\nfile(MAKE_DIRECTORY \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(AXLE_TEST_RUNTIME_EXE).generic_string() + "\" DESTINATION \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(AXLE_TEST_RUNTIME_HOST).generic_string() + "\" DESTINATION \"${OUTPUT}\")\n");
