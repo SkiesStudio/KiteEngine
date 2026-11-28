@@ -42,7 +42,7 @@
 #include <memory>
 #include <future>
 #include <atomic>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include "RuntimeBuild.hpp"
 #include "PluginsPanel.hpp"
 #include "PluginSession.hpp"

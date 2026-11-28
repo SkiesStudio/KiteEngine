@@ -5,7 +5,7 @@
 #include <Axle/AnimationDocumentCommon.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationRetargeter.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetMetadataSerializer.hpp>
 #include <Axle/AssetTypes.hpp>
@@ -459,7 +459,7 @@ namespace {
         cookSettings.BakeMeshesToBinary = false;
         cookSettings.IncludeShaders = false;
         cookSettings.CopyExecutables = false;
-        const CookResult cookRes = AssetCooker::CookProject(cookSettings);
+        const CookResult cookRes = ProjectCooker::CookProject(cookSettings);
         ANIMATION_CHECK(cookRes.Success, "AssetCooker cooked target package");
 
         Package pkg;

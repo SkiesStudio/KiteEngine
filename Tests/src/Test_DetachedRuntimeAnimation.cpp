@@ -1,6 +1,6 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationDefinition.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/LightingComponents.hpp>
@@ -491,7 +491,7 @@ namespace {
         settings.BakeMeshesToBinary = false;
         settings.IncludeShaders = false;
         settings.CopyExecutables = false;
-        const CookResult res = AssetCooker::CookProject(settings);
+        const CookResult res = ProjectCooker::CookProject(settings);
         DETACH_CHECK(res.Success, "Negative fixture cooked without .skelgeom");
         DETACH_CHECK(VerifyPackagedEntriesAndExclusions(res.PackagePath, false),
                      "Negative .axlepak confirmed missing .skelgeom and raw exclusions");
@@ -725,7 +725,7 @@ namespace {
         cookSettings.ExecutableDirectory = AXLE_DETACHED_RUNTIME_DIR;
         cookSettings.CopyExecutables = true;
         cookSettings.RequireScriptsDll = true;
-        const CookResult cookRes = AssetCooker::CookProject(cookSettings);
+        const CookResult cookRes = ProjectCooker::CookProject(cookSettings);
         DETACH_CHECK(cookRes.Success && cookRes.RuntimeCopied && cookRes.ScriptsCopied,
                      ("AssetCooker produced detached package & executables: " + cookRes.ErrorMessage).c_str());
 

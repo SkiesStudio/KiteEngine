@@ -28,6 +28,7 @@ target_link_libraries(AxleEditor PRIVATE
     Axle::Renderer
     Axle::Audio
     Axle::Asset
+    Axle::Cooker
     Axle::UI
     Axle::Physics
     Axle::Scene

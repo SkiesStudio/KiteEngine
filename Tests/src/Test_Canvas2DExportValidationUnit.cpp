@@ -1,4 +1,4 @@
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/UIComponents.hpp>
 #include <Axle/FileSystem.hpp>
@@ -83,7 +83,7 @@ namespace {
             return Axle::SceneUISystem::ValidateProjectCanvasAssets(settings.AssetDirectory, preflightErr);
         };
 
-        const auto result = Axle::AssetCooker::CookProject(settings);
+        const auto result = Axle::ProjectCooker::CookProject(settings);
         CHECK(result.Success && std::filesystem::exists(result.PackagePath),
               "AssetCooker packages canonical M18 HUD fixture: " + result.ErrorMessage);
 
@@ -142,7 +142,7 @@ namespace {
             settings.Preflight = [&](std::string& preErr) {
                 return Axle::SceneUISystem::ValidateProjectCanvasAssets(settings.AssetDirectory, preErr);
             };
-            const auto res = Axle::AssetCooker::CookProject(settings);
+            const auto res = Axle::ProjectCooker::CookProject(settings);
             CHECK(!res.Success, "AssetCooker preflight refuses export when required UI font is missing");
         }
 

@@ -63,6 +63,9 @@ def module_for(path, root, config):
 def target_modules(root, config, parsed):
     mapping = {f"Axle{name}": name for name in config["module_roots"]}
     mapping.update({f"Axle::{name}": name for name in config["module_roots"]})
+    for name in config["module_roots"]:
+        if name.startswith("Axle"):
+            mapping[name] = name
     mapping["AxleScripts"] = "Scripts"
     mapping.update({"AxleSDK::Runtime": "PluginSDK", "AxleSDK::Editor": "PluginSDK"})
     for path, entries in parsed.items():
@@ -243,6 +246,13 @@ def scan_includes(root, config, reference_root):
         # Preserve line numbers while discarding block comments.
         content = re.sub(r"/\*.*?\*/", lambda m: "\n"*m[0].count("\n"), content, flags=re.S)
         for line, text in enumerate(content.splitlines(), 1):
+            code_line = re.sub(r"//.*$", "", text)
+            for pattern_rule in config.get("forbidden_source_patterns", []):
+                if module in pattern_rule.get("modules", []):
+                    for pat in pattern_rule.get("patterns", []):
+                        if pat in code_line:
+                            errors.append(dict(kind="SourceBoundary", file=rel, line=line, from_module=module,
+                                               to=pat, details=pattern_rule.get("reason", "forbidden source pattern")))
             match = re.match(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', text)
             if not match:
                 if re.match(r"^\s*#\s*include\b", text):

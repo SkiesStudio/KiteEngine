@@ -6,7 +6,7 @@
 #include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/MaterialGraphSession.hpp>
 #include <Axle/MaterialGraphStudioPanel.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/LightingComponents.hpp>
@@ -897,7 +897,7 @@ namespace {
         cookSettings.CopyExecutables = false;
         cookSettings.IncludeShaders = true;
         cookSettings.BakeMeshesToBinary = true;
-        const auto cookRes = AssetCooker::CookProject(cookSettings);
+        const auto cookRes = ProjectCooker::CookProject(cookSettings);
         CHECK(cookRes.Success && std::filesystem::exists(cookRes.PackagePath));
 
         {

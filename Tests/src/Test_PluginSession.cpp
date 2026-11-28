@@ -12,7 +12,7 @@
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Log.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/UI/UIParser.hpp>
@@ -182,7 +182,7 @@ int Run(int argc, wchar_t** argv) {
         cook.BakeMeshesToBinary = false;
         cook.OutputDirectory = root / "Cooked"; cook.CopyExecutables = false; cook.IncludeShaders = false;
         cook.ValidatePluginDocument = ValidatePluginAssetDocument;
-        CHECK(AssetCooker::CookProject(cook).Success);
+        CHECK(ProjectCooker::CookProject(cook).Success);
         auto reopened = std::make_shared<Scene>(); SceneSerializer reload(reopened.get());
         CHECK(reload.Deserialize(root / "assets/scenes/Mover.axlescene")); CHECK(reopened->ExtensionsReady(errors));
         auto play = Scene::Copy(reopened); CHECK(play);

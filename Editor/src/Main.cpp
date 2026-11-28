@@ -4,7 +4,7 @@
 #include <Axle/Application.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/ImGuiLayer.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/Path.hpp>
@@ -253,7 +253,7 @@ int EditorMain(int argc, char** argv) {
                 AXLE_INFO("Runtime product build: {0}; generation: {1}", Axle::PathToUtf8(built.ProductBuildDirectory), Axle::PathToUtf8(built.GenerationDirectory));
             } else if (!Axle::BindRuntimeCook(request, settings, error)) { AXLE_ERROR("Snapshot cook failed: {0}", error); return 1; }
 
-            auto res = Axle::AssetCooker::CookProject(settings);
+            auto res = Axle::ProjectCooker::CookProject(settings);
             if (res.Success) {
                 AXLE_INFO("CLI Export Succeeded! Created {0} ({1} assets, {2} KB)",
                     Axle::PathToUtf8(res.PackagePath), res.TotalAssetsCooked, res.PackageSizeBytes / 1024);

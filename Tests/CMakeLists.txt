@@ -95,7 +95,7 @@ endif()
 
 add_executable(AxleDetachedRuntimeAnimationTests EXCLUDE_FROM_ALL src/Test_DetachedRuntimeAnimation.cpp)
 target_link_libraries(AxleDetachedRuntimeAnimationTests PRIVATE
-    Axle::Core Axle::Asset Axle::Animation Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+    Axle::Core Axle::Asset Axle::Cooker Axle::Animation Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
 add_dependencies(AxleDetachedRuntimeAnimationTests AxleRuntime AxleRuntimeScripts)
 target_compile_definitions(AxleDetachedRuntimeAnimationTests PRIVATE
     AXLE_DETACHED_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
@@ -105,7 +105,7 @@ set_tests_properties(AnimationDetachedCookUnitTests PROPERTIES LABELS "animation
 
 add_executable(AxleAnimationC11ReferenceTests EXCLUDE_FROM_ALL src/Test_AnimationC11Reference.cpp)
 target_link_libraries(AxleAnimationC11ReferenceTests PRIVATE
-    Axle::Core Axle::Asset Axle::Animation Axle::Physics Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+    Axle::Core Axle::Asset Axle::Cooker Axle::Animation Axle::Physics Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
 add_dependencies(AxleAnimationC11ReferenceTests AxleRuntime AxleRuntimeScripts)
 target_compile_definitions(AxleAnimationC11ReferenceTests PRIVATE
     AXLE_DETACHED_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
@@ -519,6 +519,7 @@ if(TARGET Axle::UI)
     target_link_libraries(AxleAnimationStudioB22Tests PRIVATE
         Axle::Core
         Axle::Asset
+        Axle::Cooker
         Axle::Animation
         Axle::Project
         Axle::Scene
@@ -561,7 +562,7 @@ if(TARGET Axle::UI)
 
     add_executable(AxleMaterialGraphAcceptanceTests EXCLUDE_FROM_ALL src/Test_MaterialGraphAcceptance.cpp)
     target_include_directories(AxleMaterialGraphAcceptanceTests PRIVATE src)
-    target_link_libraries(AxleMaterialGraphAcceptanceTests PRIVATE Axle::Core Axle::Asset Axle::Project Axle::Scene Axle::UI glad glfw)
+    target_link_libraries(AxleMaterialGraphAcceptanceTests PRIVATE Axle::Core Axle::Asset Axle::Cooker Axle::Project Axle::Scene Axle::UI glad glfw)
     target_compile_definitions(AxleMaterialGraphAcceptanceTests PRIVATE
         AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>"
         AXLE_MATERIAL_GRAPH_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/MaterialGraph")
@@ -640,7 +641,7 @@ endif()
 
 add_executable(AxleDetachedRuntimeVFXTests EXCLUDE_FROM_ALL src/Test_DetachedRuntimeVFX.cpp)
 target_link_libraries(AxleDetachedRuntimeVFXTests PRIVATE
-    Axle::Core Axle::Asset Axle::VFX Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+    Axle::Core Axle::Asset Axle::Cooker Axle::VFX Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
 add_dependencies(AxleDetachedRuntimeVFXTests AxleRuntime AxleRuntimeScripts)
 target_compile_definitions(AxleDetachedRuntimeVFXTests PRIVATE
     AXLE_DETACHED_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
@@ -689,7 +690,7 @@ set_tests_properties(AnimationCoreTests PROPERTIES LABELS "animation;cpu")
 add_executable(AxleAnimationUnitTests EXCLUDE_FROM_ALL src/AnimationUnitTestMain.cpp src/Test_AnimationCorrections.cpp src/Test_AnimationAssetCorrections.cpp src/Test_AnimationImporterCorrections.cpp src/Test_AnimationControllerCorrections.cpp src/Test_AnimationSceneCorrections.cpp src/Test_AnimationPackageCorrections.cpp src/Test_AnimationBakeValidation.cpp src/Test_AnimationDocumentUnit.cpp src/Test_AnimationBatch2.cpp src/Test_AnimationBatch3.cpp src/Test_AnimationBatch4.cpp src/Test_AnimationBatch5.cpp)
 target_include_directories(AxleAnimationUnitTests PRIVATE src "${CMAKE_SOURCE_DIR}/ThirdParty/ufbx")
 target_compile_definitions(AxleAnimationUnitTests PRIVATE AXLE_ANIMATION_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-target_link_libraries(AxleAnimationUnitTests PRIVATE Axle::Animation Axle::Scene Axle::Physics)
+target_link_libraries(AxleAnimationUnitTests PRIVATE Axle::Animation Axle::Scene Axle::Physics Axle::Cooker)
 if(MSVC)
     target_compile_options(AxleAnimationUnitTests PRIVATE /bigobj /FS)
 endif()
@@ -1360,7 +1361,7 @@ list(APPEND AXLE_TEST_TARGETS AxleRenderAcceptanceTests)
 if(WIN32)
     add_executable(AxleBuildWorkflowTests EXCLUDE_FROM_ALL src/Test_BuildWorkflow.cpp "${CMAKE_SOURCE_DIR}/Editor/src/RuntimeBuild.cpp" "${CMAKE_SOURCE_DIR}/Editor/src/OwnedProcess.cpp")
     target_include_directories(AxleBuildWorkflowTests PRIVATE src "${CMAKE_SOURCE_DIR}/Editor/src" "${CMAKE_BINARY_DIR}/Editor/generated/$<CONFIG>")
-    target_link_libraries(AxleBuildWorkflowTests PRIVATE Axle::Asset Axle::Project Axle::Plugin)
+    target_link_libraries(AxleBuildWorkflowTests PRIVATE Axle::Asset Axle::Cooker Axle::Project Axle::Plugin)
     add_dependencies(AxleBuildWorkflowTests AxleRuntime)
     target_compile_definitions(AxleBuildWorkflowTests PRIVATE AXLE_TEST_RUNTIME_EXE="$<TARGET_FILE:AxleRuntime>" AXLE_TEST_RUNTIME_HOST="$<TARGET_FILE:AxleRuntimeHost>")
     list(APPEND AXLE_TEST_TARGETS AxleBuildWorkflowTests AxleScriptLifecycleReviewTests)
@@ -1405,7 +1406,7 @@ if(WIN32)
         "${CMAKE_SOURCE_DIR}/Editor/src/PluginSession.cpp" "${CMAKE_SOURCE_DIR}/Editor/src/PluginBuild.cpp"
         "${CMAKE_SOURCE_DIR}/Editor/src/PluginEditorServices.cpp" "${CMAKE_SOURCE_DIR}/Editor/src/OwnedProcess.cpp")
     target_include_directories(AxlePluginSessionTests PRIVATE "${CMAKE_SOURCE_DIR}/Editor/src" "${CMAKE_BINARY_DIR}/PluginSDK/$<CONFIG>")
-    target_link_libraries(AxlePluginSessionTests PRIVATE Axle::PluginServices Axle::UI Axle::EditorHost)
+    target_link_libraries(AxlePluginSessionTests PRIVATE Axle::PluginServices Axle::Cooker Axle::UI Axle::EditorHost)
     add_dependencies(AxlePluginSessionTests AxlePluginSDKPackage)
     add_custom_command(TARGET AxlePluginSessionTests POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:AxleRuntimeHost>" "$<TARGET_FILE_DIR:AxlePluginSessionTests>"
@@ -1585,7 +1586,7 @@ add_test(NAME Canvas2DFontAndPacketUnitTests COMMAND $<TARGET_FILE:AxleCanvas2DF
 set_tests_properties(Canvas2DFontAndPacketUnitTests PROPERTIES LABELS "ui;renderer;cpu" TIMEOUT 30)
 
 add_executable(AxleCanvas2DExportValidationTests EXCLUDE_FROM_ALL src/Test_Canvas2DExportValidationUnit.cpp)
-target_link_libraries(AxleCanvas2DExportValidationTests PRIVATE Axle::Core Axle::Asset Axle::Scene Axle::UI2D)
+target_link_libraries(AxleCanvas2DExportValidationTests PRIVATE Axle::Core Axle::Asset Axle::Cooker Axle::Scene Axle::UI2D)
 if(MSVC)
     target_compile_options(AxleCanvas2DExportValidationTests PRIVATE /bigobj /FS)
 endif()
@@ -1738,6 +1739,17 @@ if(TARGET AxleVFXBenchmarkTests)
     list(APPEND AXLE_VFX_REGRESSION_TARGETS AxleVFXBenchmarkTests)
 endif()
 add_custom_target(AxleVFXRegressionTests DEPENDS ${AXLE_VFX_REGRESSION_TARGETS})
+
+add_executable(AxleCookerCLIUnitTests EXCLUDE_FROM_ALL src/Test_CookerCLIUnit.cpp)
+target_link_libraries(AxleCookerCLIUnitTests PRIVATE Axle::Cooker Axle::Core Axle::Asset Axle::Project)
+add_dependencies(AxleCookerCLIUnitTests AxleCooker)
+target_compile_definitions(AxleCookerCLIUnitTests PRIVATE AXLE_COOKER_EXE="$<TARGET_FILE:AxleCooker>")
+if(MSVC)
+    target_compile_options(AxleCookerCLIUnitTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleCookerCLIUnitTests)
+add_test(NAME CookerCLIUnitTests COMMAND $<TARGET_FILE:AxleCookerCLIUnitTests>)
+set_tests_properties(CookerCLIUnitTests PROPERTIES LABELS "cooker;cli;cpu" TIMEOUT 60)
 
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

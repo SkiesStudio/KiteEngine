@@ -9,7 +9,7 @@
 #include <Axle/AnimationStudioPanel.hpp>
 #include <Axle/Animator.hpp>
 #include <Axle/PrefabSerializer.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/AnimationComponents.hpp>
@@ -547,7 +547,7 @@ namespace {
             cookSettings.BakeMeshesToBinary = false;
             cookSettings.IncludeShaders = false;
             cookSettings.CopyExecutables = false;
-            const CookResult cookRes = AssetCooker::CookProject(cookSettings);
+            const CookResult cookRes = ProjectCooker::CookProject(cookSettings);
             B22_CHECK(cookRes.Success);
 
             Package pkg;

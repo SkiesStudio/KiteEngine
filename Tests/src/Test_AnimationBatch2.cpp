@@ -3,7 +3,7 @@
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/PrefabSerializer.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetMetadataSerializer.hpp>
@@ -323,7 +323,7 @@ namespace {
         cookSettings.BakeMeshesToBinary = false;
         cookSettings.IncludeShaders = false;
         cookSettings.CopyExecutables = false;
-        const auto cookResult = AssetCooker::CookProject(cookSettings);
+        const auto cookResult = ProjectCooker::CookProject(cookSettings);
         ANIMATION_CHECK(cookResult.Success, "AssetCooker packages project");
 
         Package pkg;

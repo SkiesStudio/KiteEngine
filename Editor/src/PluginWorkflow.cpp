@@ -4,7 +4,7 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/Application.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/VFXAssetCodec.hpp>
 #include <Axle/FileSystem.hpp>

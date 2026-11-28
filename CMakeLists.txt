@@ -11,6 +11,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(AXLE_BUILD_EDITOR "Build the Editor product" ON)
 option(AXLE_BUILD_RUNTIME "Configure the standalone Runtime product" ON)
 option(AXLE_BUILD_TESTS "Configure explicit regression targets" ON)
+option(AXLE_BUILD_COOKER "Build Engine/Cooker and standalone Tools/AxleCooker CLI even when Editor and Tests are disabled" OFF)
 option(AXLE_ENABLE_GL_COMPATIBILITY "Allow the OpenGL compatibility backend" ON)
 option(AXLE_ENABLE_PCH "Enable precompiled headers for core libraries and multi-file test targets" ON)
 option(AXLE_ENABLE_SCCACHE "Use sccache compiler launcher (uses MSVC /Z7 Embedded debug info)" OFF)
@@ -113,6 +114,12 @@ endif()
 # Load Editor-only Script Tooling
 if(AXLE_BUILD_EDITOR OR AXLE_BUILD_TESTS)
     add_subdirectory(Engine/ScriptTooling)
+endif()
+
+# Load Editor/CI Cooker library and standalone headless CLI (excluded from shipping Runtime builds)
+if(AXLE_BUILD_EDITOR OR AXLE_BUILD_TESTS OR AXLE_BUILD_COOKER)
+    add_subdirectory(Engine/Cooker)
+    add_subdirectory(Tools/AxleCooker)
 endif()
 
 # Load Axle Editor

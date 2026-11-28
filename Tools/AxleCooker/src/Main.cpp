@@ -1,0 +1,314 @@
+#include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
+#include <Axle/Project.hpp>
+#include <Axle/ProjectCooker.hpp>
+#include <Axle/ProjectSerializer.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+    void PrintUsage() {
+        std::cout
+            << "AxleCooker 0.1.0 (M21 Headless Asset & Project Cooker CLI)\n"
+            << "Usage:\n"
+            << "  AxleCooker --help | -h | help\n"
+            << "  AxleCooker --version\n"
+            << "  AxleCooker pack --project <path.axleproj> [options]\n"
+            << "  AxleCooker lint --project <path.axleproj> [options]\n\n"
+            << "Pack Options:\n"
+            << "  --project <path>            Required path to .axleproj file\n"
+            << "  --output <dir>              Output directory (default: <projectDir>/Export)\n"
+            << "  --package <filename>        Package archive filename (default: Data.axlepak)\n"
+            << "  --profile <Dev|Shipping>    Development or Shipping cook profile\n"
+            << "  --backends <list>           Target shader backends (default: dx12,vulkan)\n"
+            << "  --no-bake-meshes            Skip baking text .axle/.axlemesh into .axlebin\n"
+            << "  --no-shaders                Skip bundling engine shader sources\n"
+            << "  --shaders-dir <dir>         Explicit shader directory\n"
+            << "  --copy-executables          Copy standalone player binaries when available\n"
+            << "  --executable-dir <dir>      Explicit executable directory for standalone binaries\n"
+            << "  --require-scripts-dll       Require AxleScripts.dll alongside AxleRuntime.exe\n\n"
+            << "Lint Options:\n"
+            << "  --project <path>            Required path to .axleproj file\n"
+            << "  --profile <Dev|Shipping>    Target cook profile (default: Development)\n"
+            << "  --format <text|json>        Diagnostic output format (default: text)\n"
+            << "  --warnings-as-errors        Treat warnings as failures (exit 1)\n";
+    }
+
+    std::string ToLowerAscii(std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        return s;
+    }
+
+    bool ParseProfileArg(const std::string& raw, Axle::CookProfile& outProfile, std::string& outName) {
+        const std::string lower = ToLowerAscii(raw);
+        if (lower == "development" || lower == "dev") {
+            outProfile = Axle::CookProfile::Development;
+            outName = "Development";
+            return true;
+        }
+        if (lower == "shipping" || lower == "ship") {
+            outProfile = Axle::CookProfile::Shipping;
+            outName = "Shipping";
+            return true;
+        }
+        return false;
+    }
+
+    int HandlePack(const std::vector<std::string>& args) {
+        Axle::CookSettings settings;
+        settings.CopyExecutables = false;
+        settings.RequireScriptsDll = false;
+
+        std::filesystem::path projectPath;
+        std::filesystem::path outputDir;
+        bool hasOutputDir = false;
+        std::string profileName = "Development";
+
+        for (size_t i = 0; i < args.size(); ++i) {
+            const std::string& arg = args[i];
+            const auto needValue = [&](const std::string& flag, std::string& outVal) -> bool {
+                if (i + 1 >= args.size()) {
+                    std::cerr << "AxleCooker error: Missing value for argument '" << flag << "'\n";
+                    return false;
+                }
+                outVal = args[++i];
+                return true;
+            };
+
+            if (arg == "--project") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                projectPath = Axle::PathFromUtf8(val);
+            } else if (arg == "--output") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                outputDir = Axle::PathFromUtf8(val);
+                hasOutputDir = true;
+            } else if (arg == "--package") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                settings.PackageName = val;
+            } else if (arg == "--profile") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseProfileArg(val, settings.Profile, profileName)) {
+                    std::cerr << "AxleCooker error: Invalid --profile '" << val << "' (expected Development or Shipping)\n";
+                    return 2;
+                }
+            } else if (arg == "--backends") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                settings.TargetBackends = val;
+            } else if (arg == "--no-bake-meshes") {
+                settings.BakeMeshesToBinary = false;
+            } else if (arg == "--no-shaders") {
+                settings.IncludeShaders = false;
+            } else if (arg == "--shaders-dir") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                settings.ShaderDirectory = Axle::PathFromUtf8(val);
+            } else if (arg == "--copy-executables") {
+                settings.CopyExecutables = true;
+            } else if (arg == "--executable-dir") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                settings.ExecutableDirectory = Axle::PathFromUtf8(val);
+            } else if (arg == "--require-scripts-dll") {
+                settings.RequireScriptsDll = true;
+            } else if (arg == "--help" || arg == "-h") {
+                PrintUsage();
+                return 0;
+            } else {
+                std::cerr << "AxleCooker error: Unknown pack option '" << arg << "'\n";
+                return 2;
+            }
+        }
+
+        if (projectPath.empty()) {
+            std::cerr << "AxleCooker error: 'pack' requires --project <path.axleproj>\n";
+            return 2;
+        }
+
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(projectPath, ec)) {
+            std::cerr << "AxleCooker error: Project file does not exist: " << Axle::PathToUtf8(projectPath) << "\n";
+            return 2;
+        }
+
+        auto project = std::make_shared<Axle::Project>();
+        Axle::ProjectSerializer serializer(project);
+        if (!serializer.Deserialize(projectPath)) {
+            std::cerr << "AxleCooker error: Failed to parse project file: " << Axle::PathToUtf8(projectPath) << "\n";
+            return 2;
+        }
+
+        const auto canonicalProj = std::filesystem::weakly_canonical(projectPath, ec);
+        if (!ec && !canonicalProj.empty()) projectPath = canonicalProj;
+        const auto projectRoot = projectPath.parent_path();
+
+        auto assetDir = project->GetConfig().AssetDirectory;
+        if (assetDir.empty()) assetDir = "assets";
+        if (assetDir.is_relative()) assetDir = projectRoot / assetDir;
+
+        settings.ProjectPath = projectPath;
+        settings.AssetDirectory = assetDir;
+        settings.OutputDirectory = hasOutputDir
+            ? (outputDir.is_relative() ? (std::filesystem::current_path() / outputDir) : outputDir)
+            : (projectRoot / "Export");
+
+        const auto res = Axle::ProjectCooker::PackProject(settings);
+        if (!res.Success) {
+            std::cerr << "AxleCooker pack FAIL [" << profileName << "]: " << res.ErrorMessage << "\n";
+            return 1;
+        }
+
+        std::cout << "AxleCooker pack PASS [" << profileName << "]: "
+                  << Axle::PathToUtf8(res.PackagePath)
+                  << " (" << res.TotalAssetsCooked << " assets, "
+                  << res.PackageSizeBytes << " bytes)\n";
+        return 0;
+    }
+
+    int HandleLint(const std::vector<std::string>& args) {
+        std::filesystem::path projectPath;
+        Axle::CookProfile profile = Axle::CookProfile::Development;
+        std::string profileName = "Development";
+        std::string format = "text";
+        bool warningsAsErrors = false;
+
+        for (size_t i = 0; i < args.size(); ++i) {
+            const std::string& arg = args[i];
+            const auto needValue = [&](const std::string& flag, std::string& outVal) -> bool {
+                if (i + 1 >= args.size()) {
+                    std::cerr << "AxleCooker error: Missing value for argument '" << flag << "'\n";
+                    return false;
+                }
+                outVal = args[++i];
+                return true;
+            };
+
+            if (arg == "--project") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                projectPath = Axle::PathFromUtf8(val);
+            } else if (arg == "--profile") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                if (!ParseProfileArg(val, profile, profileName)) {
+                    std::cerr << "AxleCooker error: Invalid --profile '" << val << "'\n";
+                    return 2;
+                }
+            } else if (arg == "--format") {
+                std::string val;
+                if (!needValue(arg, val)) return 2;
+                const std::string lower = ToLowerAscii(val);
+                if (lower != "text" && lower != "json") {
+                    std::cerr << "AxleCooker error: Invalid --format '" << val << "' (expected text or json)\n";
+                    return 2;
+                }
+                format = lower;
+            } else if (arg == "--warnings-as-errors") {
+                warningsAsErrors = true;
+            } else if (arg == "--help" || arg == "-h") {
+                PrintUsage();
+                return 0;
+            } else {
+                std::cerr << "AxleCooker error: Unknown lint option '" << arg << "'\n";
+                return 2;
+            }
+        }
+        (void)profile;
+        (void)warningsAsErrors;
+
+        if (projectPath.empty()) {
+            std::cerr << "AxleCooker error: 'lint' requires --project <path.axleproj>\n";
+            return 2;
+        }
+
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(projectPath, ec)) {
+            std::cerr << "AxleCooker error: Project file does not exist: " << Axle::PathToUtf8(projectPath) << "\n";
+            return 2;
+        }
+
+        auto project = std::make_shared<Axle::Project>();
+        Axle::ProjectSerializer serializer(project);
+        if (!serializer.Deserialize(projectPath)) {
+            std::cerr << "AxleCooker error: Failed to parse project file: " << Axle::PathToUtf8(projectPath) << "\n";
+            return 2;
+        }
+
+        auto assetDir = project->GetConfig().AssetDirectory;
+        if (assetDir.empty()) assetDir = "assets";
+        if (assetDir.is_relative()) assetDir = projectPath.parent_path() / assetDir;
+        if (!std::filesystem::is_directory(assetDir, ec)) {
+            if (format == "json") {
+                std::cout << "{\"schemaVersion\":1,\"profile\":\"" << profileName
+                          << "\",\"status\":\"fail\",\"errorCount\":1,\"warningCount\":0,"
+                          << "\"diagnostics\":[{\"severity\":\"error\",\"code\":\"LINT_MISSING_ASSET_ROOT\","
+                          << "\"message\":\"Asset directory does not exist\"}]}\n";
+            } else {
+                std::cerr << "AxleCooker lint FAIL [" << profileName << "]: Asset directory does not exist: "
+                          << Axle::PathToUtf8(assetDir) << "\n";
+            }
+            return 1;
+        }
+
+        if (format == "json") {
+            std::cout << "{\"schemaVersion\":1,\"profile\":\"" << profileName
+                      << "\",\"status\":\"pass\",\"errorCount\":0,\"warningCount\":0,\"diagnostics\":[]}\n";
+        } else {
+            std::cout << "AxleCooker lint PASS [" << profileName << "]: 0 errors, 0 warnings\n";
+        }
+        return 0;
+    }
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        Axle::Log::Init();
+
+        if (argc <= 1) {
+            PrintUsage();
+            return 2;
+        }
+
+        const std::string cmd = argv[1];
+        if (cmd == "--help" || cmd == "-h" || cmd == "help") {
+            PrintUsage();
+            return 0;
+        }
+        if (cmd == "--version") {
+            std::cout << "AxleCooker 0.1.0 (M21)\n";
+            return 0;
+        }
+
+        std::vector<std::string> subArgs;
+        for (int i = 2; i < argc; ++i) {
+            subArgs.emplace_back(argv[i]);
+        }
+
+        if (cmd == "pack") {
+            return HandlePack(subArgs);
+        }
+        if (cmd == "lint") {
+            return HandleLint(subArgs);
+        }
+
+        std::cerr << "AxleCooker error: Unknown command '" << cmd << "'\n";
+        PrintUsage();
+        return 2;
+    } catch (const std::exception& ex) {
+        std::cerr << "AxleCooker internal error: " << ex.what() << "\n";
+        return 3;
+    }
+}

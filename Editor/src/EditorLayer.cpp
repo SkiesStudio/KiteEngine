@@ -29,7 +29,7 @@
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/VFXAssetCodec.hpp>
 #include <Axle/SceneExtraction.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationResources.hpp>
@@ -4574,7 +4574,7 @@ void EditorLayer::RenderImportModal() {
 }
 
 void EditorLayer::FinishExportGame(const Axle::CookSettings& settings) {
-    auto res = Axle::AssetCooker::CookProject(settings);
+    auto res = Axle::ProjectCooker::CookProject(settings);
     m_ExportStatusSuccess = res.Success;
     if (res.Success) {
         m_ExportLastOutputDir = Axle::PathToUtf8(res.PackagePath.parent_path());

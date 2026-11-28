@@ -1,4 +1,4 @@
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/AnimationComponents.hpp>
@@ -438,7 +438,7 @@ namespace {
         settings.ShaderDirectory = AXLE_SHADER_DIR;
         settings.CopyExecutables = false;
         settings.InspectAssetDependencies = InspectVFXForCook;
-        const CookResult res = AssetCooker::CookProject(settings);
+        const CookResult res = ProjectCooker::CookProject(settings);
         DETACH_VFX_CHECK(res.Success, ("Negative fixture cooked cleanly: " + res.ErrorMessage).c_str());
         DETACH_VFX_CHECK(VerifyPackagedEntriesAndExclusions(res.PackagePath, false),
                          "Verified negative Data.axlepak omits MultiBurst.axleasset and excludes EditorOnly/raw");
@@ -1370,7 +1370,7 @@ namespace {
             settings.ShaderDirectory = AXLE_SHADER_DIR;
             settings.CopyExecutables = false;
             settings.InspectAssetDependencies = InspectVFXForCook;
-            const CookResult cookRes = AssetCooker::CookProject(settings);
+            const CookResult cookRes = ProjectCooker::CookProject(settings);
             DETACH_VFX_CHECK(cookRes.Success, ("Cooked committed M20_VFXShowcase cleanly: " + cookRes.ErrorMessage).c_str());
 
             Package pkg;
@@ -1434,7 +1434,7 @@ namespace {
         cookSettings.CopyExecutables = true;
         cookSettings.RequireScriptsDll = true;
         cookSettings.InspectAssetDependencies = InspectVFXForCook;
-        const CookResult cookRes = AssetCooker::CookProject(cookSettings);
+        const CookResult cookRes = ProjectCooker::CookProject(cookSettings);
         DETACH_VFX_CHECK(cookRes.Success && cookRes.RuntimeCopied && cookRes.ScriptsCopied,
                          ("AssetCooker produced detached package & executables: " + cookRes.ErrorMessage).c_str());
 

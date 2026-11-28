@@ -1,6 +1,6 @@
 #include "TestWorkspace.hpp"
 #include "RuntimeBuild.hpp"
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
 #include <Axle/UUID.hpp>
@@ -50,22 +50,22 @@ int main(int argc, char** argv) {
     CHECK(Read(built.ReceiptPath).find("schema=2") != std::string::npos, "Receipt binds exact static product");
     Axle::CookSettings settings; settings.OutputDirectory = project / "Export"; settings.BakeMeshesToBinary = false; settings.IncludeShaders = false;
     CHECK(Axle::BindRuntimeExport(request, built, settings, error), error);
-    auto cooked = Axle::AssetCooker::CookProject(settings);
+    auto cooked = Axle::ProjectCooker::CookProject(settings);
     CHECK(cooked.Success && cooked.RuntimeCopied && !cooked.ScriptsCopied, cooked.ErrorMessage);
     CHECK(!std::filesystem::exists(settings.OutputDirectory / "AxleScripts.dll"), "Static exports do not ship script DLLs");
     const auto goodPackage = Read(cooked.PackagePath), goodPlayer = Read(settings.OutputDirectory / "AxleRuntime.exe");
     Axle::Package package; CHECK(package.Open(cooked.PackagePath), "Read cooked package");
     CHECK(package.ReadEntryAsText("fixture.txt") == "authored content", "Cooked payload uses frozen bytes"); package.Close();
     Write(built.GenerationDirectory / "project/assets/fixture.txt", "mixed generation");
-    CHECK(!Axle::AssetCooker::CookProject(settings).Success, "Modified frozen data is rejected");
+    CHECK(!Axle::ProjectCooker::CookProject(settings).Success, "Modified frozen data is rejected");
     CHECK(Read(cooked.PackagePath) == goodPackage, "Rejected generation preserves successful package");
     Write(built.GenerationDirectory / "project/assets/fixture.txt", "authored content");
     Write(built.GenerationDirectory / "project/assets/injected.axlebin", "unrelated binary");
-    CHECK(!Axle::AssetCooker::CookProject(settings).Success, "Untracked binary caches cannot enter a frozen package");
+    CHECK(!Axle::ProjectCooker::CookProject(settings).Success, "Untracked binary caches cannot enter a frozen package");
     std::filesystem::remove(built.GenerationDirectory / "project/assets/injected.axlebin");
     const auto playerBytes = Read(built.ExecutableDirectory / "AxleRuntime.exe");
     Write(built.ExecutableDirectory / "AxleRuntime.exe", "stale artifact");
-    CHECK(!Axle::AssetCooker::CookProject(settings).Success, "Stale artifact receipt is rejected");
+    CHECK(!Axle::ProjectCooker::CookProject(settings).Success, "Stale artifact receipt is rejected");
     Write(built.ExecutableDirectory / "AxleRuntime.exe", playerBytes);
     auto overlap = settings; overlap.OutputDirectory = project / "assets/Export";
     CHECK(!Axle::BindRuntimeExport(request, built, overlap, error), "Original authored asset roots remain protected");
@@ -75,18 +75,18 @@ int main(int argc, char** argv) {
     CHECK(!Axle::BindRuntimeExport(request, built, overlap, error), "Authored Engine source roots remain protected");
     auto dataOnly = settings; dataOnly.OutputDirectory = project / "CookOnly"; dataOnly.Preflight = {};
     CHECK(Axle::BindRuntimeCook(request, dataOnly, error), error);
-    CHECK(Axle::AssetCooker::CookProject(dataOnly).Success, "Asset-only cook uses a frozen product snapshot without a compiler");
+    CHECK(Axle::ProjectCooker::CookProject(dataOnly).Success, "Asset-only cook uses a frozen product snapshot without a compiler");
     Write(dataOnly.ShaderDirectory / "injected.hlsl", "untracked shader");
-    CHECK(!Axle::AssetCooker::CookProject(dataOnly).Success, "Asset-only resource inventory rejects injected shaders");
+    CHECK(!Axle::ProjectCooker::CookProject(dataOnly).Success, "Asset-only resource inventory rejects injected shaders");
     std::filesystem::remove(dataOnly.ShaderDirectory / "injected.hlsl");
     auto collision = settings; collision.OutputDirectory = project / "foreign"; Write(collision.OutputDirectory / "mine.txt", "owned by user");
-    CHECK(!Axle::AssetCooker::CookProject(collision).Success && Read(collision.OutputDirectory / "mine.txt") == "owned by user", "Foreign output collision is preserved");
+    CHECK(!Axle::ProjectCooker::CookProject(collision).Success && Read(collision.OutputDirectory / "mine.txt") == "owned by user", "Foreign output collision is preserved");
     auto copyFailure = settings; copyFailure.Preflight = {};
     copyFailure.ExecutableDirectory = root / "missing-player";
-    CHECK(!Axle::AssetCooker::CookProject(copyFailure).Success && Read(cooked.PackagePath) == goodPackage, "Copy preflight failure preserves export");
+    CHECK(!Axle::ProjectCooker::CookProject(copyFailure).Success && Read(cooked.PackagePath) == goodPackage, "Copy preflight failure preserves export");
     auto lateFailure = settings; int checks = 0;
     lateFailure.Preflight = [&](std::string& diagnostic) { if (++checks == 2) { diagnostic = "Content changed before commit"; return false; } return true; };
-    CHECK(!Axle::AssetCooker::CookProject(lateFailure).Success && Read(cooked.PackagePath) == goodPackage, "Late failure rolls back staged export");
+    CHECK(!Axle::ProjectCooker::CookProject(lateFailure).Success && Read(cooked.PackagePath) == goodPackage, "Late failure rolls back staged export");
     Write(control / "fail", "fail");
     const auto failed = Axle::BuildRuntime(request, cancel);
     CHECK(!failed.Success && failed.ExitCode != 0 && Read(settings.OutputDirectory / "AxleRuntime.exe") == goodPlayer, "Compiler failure preserves successful export");
@@ -103,7 +103,7 @@ int main(int argc, char** argv) {
     CHECK(Axle::FreezeRuntimeBuildRequest(request, error), error);
     Axle::CookSettings contentOnly; contentOnly.OutputDirectory = project / "ContentCook"; contentOnly.IncludeShaders = false;
     CHECK(Axle::BindRuntimeCook(request, contentOnly, error), error);
-    cooked = Axle::AssetCooker::CookProject(contentOnly); CHECK(cooked.Success, cooked.ErrorMessage);
+    cooked = Axle::ProjectCooker::CookProject(contentOnly); CHECK(cooked.Success, cooked.ErrorMessage);
     CHECK(package.Open(cooked.PackagePath), "Open content-only package");
     CHECK(package.ReadEntryAsText("Plugins/test.content/fixture.dat") == "selected plugin content", "Selected plugin content is mounted in an asset-only cook"); package.Close();
     std::cout << "Frozen selection/content, static receipt, transactional failures/collision/cancellation: PASS\n";

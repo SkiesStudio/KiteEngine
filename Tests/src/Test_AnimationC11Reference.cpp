@@ -5,7 +5,7 @@
 #include <Axle/AnimationRetargeter.hpp>
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/Animator.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/PrefabSerializer.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
@@ -1180,7 +1180,7 @@ namespace {
         settings.BakeMeshesToBinary = false;
         settings.IncludeShaders = false;
         settings.CopyExecutables = false;
-        const CookResult res = AssetCooker::CookProject(settings);
+        const CookResult res = ProjectCooker::CookProject(settings);
         C11_CHECK(res.Success, "Negative fixture cooked");
         C11_CHECK(VerifyPackagedEntriesAndExclusions(res.PackagePath, false, false),
                   "Negative .axlepak confirmed missing RefHero_Geo.skelgeom and Companion_Retargeted.axleasset");
@@ -1437,7 +1437,7 @@ namespace {
         cookSettings.ExecutableDirectory = AXLE_DETACHED_RUNTIME_DIR;
         cookSettings.CopyExecutables = true;
         cookSettings.RequireScriptsDll = true;
-        const CookResult cookRes = AssetCooker::CookProject(cookSettings);
+        const CookResult cookRes = ProjectCooker::CookProject(cookSettings);
         C11_CHECK(cookRes.Success && cookRes.RuntimeCopied && cookRes.ScriptsCopied,
                   ("AssetCooker staged detached C11 package: " + cookRes.ErrorMessage).c_str());
 

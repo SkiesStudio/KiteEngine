@@ -2,7 +2,7 @@
 #include "RuntimeBuildConfig.hpp"
 #include "OwnedProcess.hpp"
 #include <Axle/BuildEnvironment.hpp>
-#include <Axle/AssetCooker.hpp>
+#include <Axle/ProjectCooker.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Plugin.hpp>
 #include <Axle/PluginArtifact.hpp>
