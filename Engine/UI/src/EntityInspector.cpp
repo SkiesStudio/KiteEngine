@@ -167,7 +167,33 @@ namespace Axle {
 
     void SceneHierarchyPanel::DrawComponents(Entity entity) {
         if (!entity || !m_Scene || !m_Scene->GetRegistry().valid((entt::entity)entity)) {
+            if (m_InspectorWidgetTxOpen && m_OnCommitSceneTransaction) {
+                m_OnCommitSceneTransaction(false);
+                m_InspectorWidgetTxOpen = false;
+            }
             return;
+        }
+
+        if (m_InspectorWidgetTxOpen && m_InspectorWidgetEntityUUID != entity.GetUUID()) {
+            if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+            m_InspectorWidgetTxOpen = false;
+        }
+
+        if (!m_InspectorWidgetTxOpen && m_OnBeginSceneTransaction) {
+            const bool interacting = ImGui::IsMouseClicked(0) ||
+                                     ImGui::IsMouseDown(0) ||
+                                     ImGui::IsMouseReleased(0) ||
+                                     ImGui::IsAnyItemActive() ||
+                                     ImGui::GetIO().WantTextInput;
+            if (interacting) {
+                Entity txScope = entity.HasComponent<PrefabInstanceComponent>() ? Entity{} : entity;
+                m_OnBeginSceneTransaction(
+                    "Inspector Edit",
+                    "Inspector|" + std::to_string(static_cast<u64>(entity.GetUUID())),
+                    txScope);
+                m_InspectorWidgetTxOpen = true;
+                m_InspectorWidgetEntityUUID = entity.GetUUID();
+            }
         }
 
         // UE5 Details Entity Header Banner (Entity Icon + Editable Name + Type Badge + UUID)
@@ -3751,6 +3777,14 @@ namespace Axle {
         }
 
         DrawAddComponentPopup(entity);
+
+        if (m_InspectorWidgetTxOpen && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(0) &&
+            !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen("AddComponentPopup")) {
+            if (m_OnCommitSceneTransaction) {
+                m_OnCommitSceneTransaction(false);
+            }
+            m_InspectorWidgetTxOpen = false;
+        }
     }
 
     void SceneHierarchyPanel::DrawAddComponentPopup(Entity entity) {

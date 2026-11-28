@@ -87,6 +87,14 @@ namespace Axle {
             m_IsPilotingCameraCallback = std::move(isPiloting);
             m_TogglePilotCameraCallback = std::move(togglePilot);
         }
+        void SetSceneTransactionCallbacks(
+            std::function<void(const std::string& label, const std::string& coalesceKey, Entity targetEntity)> beginFn,
+            std::function<void(bool allowCoalesce)> commitFn,
+            std::function<void()> cancelFn = {}) {
+            m_OnBeginSceneTransaction = std::move(beginFn);
+            m_OnCommitSceneTransaction = std::move(commitFn);
+            m_OnCancelSceneTransaction = std::move(cancelFn);
+        }
 
         void StopAudioPreview();
 
@@ -165,6 +173,11 @@ namespace Axle {
         std::function<void(Entity)> m_CustomAddComponentDrawer;
         std::function<bool(Entity)> m_IsPilotingCameraCallback;
         std::function<void(Entity)> m_TogglePilotCameraCallback;
+        std::function<void(const std::string& label, const std::string& coalesceKey, Entity targetEntity)> m_OnBeginSceneTransaction;
+        std::function<void(bool allowCoalesce)> m_OnCommitSceneTransaction;
+        std::function<void()> m_OnCancelSceneTransaction;
+        bool m_InspectorWidgetTxOpen = false;
+        UUID m_InspectorWidgetEntityUUID{ 0 };
 
         std::shared_ptr<VertexArray> m_CubeMesh;
         std::shared_ptr<VertexArray> m_SphereMesh;

@@ -182,6 +182,9 @@ namespace Axle {
     Entity SceneHierarchyPanel::CreatePrimitive(int primitiveType, const glm::vec3& position, bool isDynamic) {
         if (!m_Scene) return {};
 
+        if (m_OnBeginSceneTransaction) {
+            m_OnBeginSceneTransaction("Create Primitive", "", {});
+        }
         Entity entity{};
         const glm::vec4 defaultPrimaryColor{ 0.88f, 0.89f, 0.92f, 1.0f };   // Studio Light Silver
         const glm::vec4 defaultSecondaryColor{ 0.45f, 0.48f, 0.52f, 1.0f }; // Subtle Slate Accent
@@ -290,6 +293,10 @@ namespace Axle {
         }
 
         m_SelectedEntity = entity;
+        if (m_OnCommitSceneTransaction) {
+            if (entity) m_OnCommitSceneTransaction(false);
+            else if (m_OnCancelSceneTransaction) m_OnCancelSceneTransaction();
+        }
         return entity;
     }
 
@@ -298,13 +305,17 @@ namespace Axle {
         bool hasSelected = m_SelectedEntity && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity);
 
         if (ImGui::MenuItem("Create Empty")) {
+            if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Entity", "", {});
             m_SelectedEntity = m_Scene->CreateEntity("GameObject");
+            if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
         }
         if (ImGui::MenuItem("Create Empty Child", nullptr, false, hasSelected)) {
             if (hasSelected) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Child Entity", "", {});
                 auto child = m_Scene->CreateEntity("Child");
                 child.SetParent(m_SelectedEntity);
                 m_SelectedEntity = child;
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
             }
         }
         ImGui::Separator();
@@ -339,70 +350,94 @@ namespace Axle {
         }
 
         if (ImGui::BeginMenu("Light")) {
+            auto spawnSimple = [&](auto&& fn, const char* label) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction(label, "", {});
+                fn();
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+            };
             if (ImGui::MenuItem("Directional Light")) {
-                auto lightEntity = m_Scene->CreateEntity("Directional Light");
-                lightEntity.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 25.0f, 0.0f);
-                lightEntity.AddComponent<DirectionalLightComponent>();
-                m_SelectedEntity = lightEntity;
+                spawnSimple([&]() {
+                    auto lightEntity = m_Scene->CreateEntity("Directional Light");
+                    lightEntity.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 25.0f, 0.0f);
+                    lightEntity.AddComponent<DirectionalLightComponent>();
+                    m_SelectedEntity = lightEntity;
+                }, "Create Directional Light");
             }
             if (ImGui::MenuItem("Point Light")) {
-                auto pointLight = m_Scene->CreateEntity("Point Light");
-                pointLight.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 3.0f, 0.0f);
-                pointLight.AddComponent<PointLightComponent>();
-                m_SelectedEntity = pointLight;
+                spawnSimple([&]() {
+                    auto pointLight = m_Scene->CreateEntity("Point Light");
+                    pointLight.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 3.0f, 0.0f);
+                    pointLight.AddComponent<PointLightComponent>();
+                    m_SelectedEntity = pointLight;
+                }, "Create Point Light");
             }
             if (ImGui::MenuItem("Spot Light")) {
-                auto spotLight = m_Scene->CreateEntity("Spot Light");
-                spotLight.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 4.0f, 0.0f);
-                spotLight.AddComponent<SpotLightComponent>();
-                m_SelectedEntity = spotLight;
+                spawnSimple([&]() {
+                    auto spotLight = m_Scene->CreateEntity("Spot Light");
+                    spotLight.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 4.0f, 0.0f);
+                    spotLight.AddComponent<SpotLightComponent>();
+                    m_SelectedEntity = spotLight;
+                }, "Create Spot Light");
             }
             if (ImGui::MenuItem("Area Light (LTC)")) {
-                auto rectLight = m_Scene->CreateEntity("Area Light");
-                rectLight.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 4.0f, 0.0f);
-                rectLight.AddComponent<RectLightComponent>();
-                m_SelectedEntity = rectLight;
+                spawnSimple([&]() {
+                    auto rectLight = m_Scene->CreateEntity("Area Light");
+                    rectLight.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 4.0f, 0.0f);
+                    rectLight.AddComponent<RectLightComponent>();
+                    m_SelectedEntity = rectLight;
+                }, "Create Area Light");
             }
             if (ImGui::MenuItem("Planar Reflector")) {
-                auto planar = m_Scene->CreateEntity("Planar Reflector");
-                planar.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
-                planar.AddComponent<PlanarReflectionComponent>();
-                m_SelectedEntity = planar;
+                spawnSimple([&]() {
+                    auto planar = m_Scene->CreateEntity("Planar Reflector");
+                    planar.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+                    planar.AddComponent<PlanarReflectionComponent>();
+                    m_SelectedEntity = planar;
+                }, "Create Planar Reflector");
             }
             if (ImGui::MenuItem("Reflection Probe")) {
-                auto probeEnt = m_Scene->CreateEntity("Reflection Probe");
-                probeEnt.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 2.0f, 0.0f);
-                auto& rpc = probeEnt.AddComponent<ReflectionProbeComponent>();
-                rpc.DynamicCapture = true;
-                m_SelectedEntity = probeEnt;
+                spawnSimple([&]() {
+                    auto probeEnt = m_Scene->CreateEntity("Reflection Probe");
+                    probeEnt.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 2.0f, 0.0f);
+                    auto& rpc = probeEnt.AddComponent<ReflectionProbeComponent>();
+                    rpc.DynamicCapture = true;
+                    m_SelectedEntity = probeEnt;
+                }, "Create Reflection Probe");
             }
             ImGui::EndMenu();
         }
 
         if (ImGui::MenuItem("Canvas")) {
+            if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Canvas", "", {});
             Entity canvasEntity = UIPalettePanel::GetOrCreateCanvasEntity(m_Scene);
             m_SelectedEntity = canvasEntity;
+            if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
         }
 
         if (ImGui::MenuItem("Camera")) {
+            if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Camera", "", {});
             auto camEntity = m_Scene->CreateEntity("Camera");
             camEntity.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 2.0f, 5.0f);
             camEntity.AddComponent<CameraComponent>(45.0f, 0.1f, 1000.0f, false);
             m_SelectedEntity = camEntity;
+            if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
         }
 
         if (ImGui::BeginMenu("Effects")) {
             if (ImGui::MenuItem("Particle Emitter")) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Particle Emitter", "", {});
                 auto vfxEntity = m_Scene->CreateEntity("Particle Emitter");
                 vfxEntity.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
                 vfxEntity.AddComponent<VFXComponent>();
                 m_SelectedEntity = vfxEntity;
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
             }
             ImGui::EndMenu();
         }
 
         if (ImGui::BeginMenu("Environment")) {
             if (ImGui::MenuItem("Atmospheric Skybox")) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Skybox", "", {});
                 auto skyEntity = m_Scene->CreateEntity("Atmospheric Skybox");
                 // Editor-created environments are intended to be immediately useful for
                 // material authoring. Runtime/serialized defaults remain background-only;
@@ -410,6 +445,7 @@ namespace Axle {
                 auto& skybox = skyEntity.AddComponent<SkyboxComponent>();
                 skybox.EnvironmentLighting = true;
                 m_SelectedEntity = skyEntity;
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
             }
             ImGui::EndMenu();
         }
@@ -758,10 +794,14 @@ namespace Axle {
             // Ctrl+D: Deep recursive duplication of selected entity
             if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D)) {
                 if (m_SelectedEntity && m_Scene && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity)) {
+                    if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Duplicate Entity", "", {});
                     Entity duplicated = m_Scene->DuplicateEntity(m_SelectedEntity, m_PhysicsScene);
                     if (duplicated) {
                         m_SelectedEntity = duplicated;
+                        if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
                         AXLE_INFO("Duplicated Entity '{0}' via Ctrl+D", duplicated.GetName());
+                    } else if (m_OnCancelSceneTransaction) {
+                        m_OnCancelSceneTransaction();
                     }
                 }
             }
@@ -775,15 +815,19 @@ namespace Axle {
         }
 
         // Process end-of-frame deferred deletion queue
-        for (auto entityToDestroy : m_EntitiesToDestroy) {
-            if (m_Scene && entityToDestroy && m_Scene->GetRegistry().valid((entt::entity)entityToDestroy)) {
-                if (m_SelectedEntity == entityToDestroy || (m_SelectedEntity && m_SelectedEntity.IsChildOf(entityToDestroy))) {
-                    m_SelectedEntity = {};
+        if (!m_EntitiesToDestroy.empty()) {
+            if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Delete Entity", "", {});
+            for (auto entityToDestroy : m_EntitiesToDestroy) {
+                if (m_Scene && entityToDestroy && m_Scene->GetRegistry().valid((entt::entity)entityToDestroy)) {
+                    if (m_SelectedEntity == entityToDestroy || (m_SelectedEntity && m_SelectedEntity.IsChildOf(entityToDestroy))) {
+                        m_SelectedEntity = {};
+                    }
+                    m_Scene->DestroyEntity(entityToDestroy, m_PhysicsScene);
                 }
-                m_Scene->DestroyEntity(entityToDestroy, m_PhysicsScene);
             }
+            if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+            m_EntitiesToDestroy.clear();
         }
-        m_EntitiesToDestroy.clear();
     }
 
     void SceneHierarchyPanel::DrawEntityNode(Entity entity) {
@@ -851,8 +895,10 @@ namespace Axle {
                 uint32_t draggedID = *(const uint32_t*)payload->Data;
                 Entity draggedEntity{ (entt::entity)draggedID, m_Scene };
                 if (draggedEntity && draggedEntity != entity && !entity.IsChildOf(draggedEntity)) {
+                    if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Reparent Entity", "", {});
                     draggedEntity.SetParent(entity);
                     m_SelectedEntity = draggedEntity;
+                    if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
                     AXLE_INFO("Reparented Entity '{0}' under '{1}' via Tree Drag & Drop", draggedEntity.GetName(), entity.GetName());
                 }
             }
@@ -899,9 +945,11 @@ namespace Axle {
             m_SelectedAsset.clear();
 
             if (ImGui::MenuItem("Create Empty Child")) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Create Child Entity", "", {});
                 auto child = m_Scene->CreateEntity("Child");
                 child.SetParent(entity);
                 m_SelectedEntity = child;
+                if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
             }
 
             if (ImGui::BeginMenu("3D Object")) {
@@ -986,7 +1034,9 @@ namespace Axle {
                 auto& hc = entity.GetComponent<HierarchyComponent>();
                 if (hc.Parent != entt::null && m_Scene->GetRegistry().valid(hc.Parent)) {
                     if (ImGui::MenuItem("Detach from Parent")) {
+                        if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Unparent Entity", "", {});
                         entity.Unparent();
+                        if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
                     }
                 }
             }
@@ -994,10 +1044,14 @@ namespace Axle {
             ImGui::Separator();
 
             if (ImGui::MenuItem("Duplicate Entity", "Ctrl+D")) {
+                if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Duplicate Entity", "", {});
                 Entity duplicated = m_Scene->DuplicateEntity(entity, m_PhysicsScene);
                 if (duplicated) {
                     m_SelectedEntity = duplicated;
+                    if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
                     AXLE_INFO("Duplicated Entity '{0}' via Context Menu", duplicated.GetName());
+                } else if (m_OnCancelSceneTransaction) {
+                    m_OnCancelSceneTransaction();
                 }
             }
 
@@ -1035,13 +1089,17 @@ namespace Axle {
                         PrefabComposer::ApplyOverridesToBase(targetRoot, m_PhysicsScene);
                     }
                     if (ImGui::MenuItem("Revert All Overrides")) {
+                        if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Revert Prefab Overrides", "", {});
                         PrefabComposer::RevertAllOverrides(targetRoot, m_PhysicsScene, nullptr, true);
+                        if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
                     }
                 }
                 if (ImGui::MenuItem("Unpack Prefab")) {
+                    if (m_OnBeginSceneTransaction) m_OnBeginSceneTransaction("Unpack Prefab", "", {});
                     if (!PrefabComposer::UnpackPrefab(targetRoot, true)) {
                         entity.RemoveComponent<PrefabInstanceComponent>();
                     }
+                    if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
                 }
             }
             ImGui::Separator();

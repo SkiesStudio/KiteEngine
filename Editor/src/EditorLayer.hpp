@@ -14,6 +14,7 @@
 #include <Axle/ContentBrowserPanel.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/PrefabStudioPanel.hpp>
+#include <Axle/SceneTransactionHistory.hpp>
 #include <Axle/VFXStudioPanel.hpp>
 #include <Axle/UIPalettePanel.hpp>
 #include <Axle/UICanvasDesignerPanel.hpp>
@@ -361,6 +362,9 @@ public:
     void OpenUICanvasDesigner(const std::filesystem::path& path);
     Axle::UICanvasDesignerPanel& GetCanvasDesignerPanel();
     const std::shared_ptr<Axle::Scene>& GetActiveScene() const { return m_Scene; }
+    bool UndoSceneEdit();
+    bool RedoSceneEdit();
+    Axle::SceneTransactionHistory& GetSceneTransactionHistory() { return m_SceneHistory; }
     void OpenPluginsPanel() { m_ShowPluginsPanel = true; }
     Axle::PluginsPanel& GetPluginsPanel() { return m_PluginsPanel; }
     const Axle::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }
@@ -427,6 +431,11 @@ private:
     std::optional<Axle::PluginRestartSnapshot> m_ExpectedPluginSnapshot;
     Axle::PluginRestart m_PluginRestart;
     Axle::DocumentGuard m_DocumentGuard;
+    Axle::SceneTransactionHistory m_SceneHistory;
+    bool m_GizmoTransactionActive = false;
+    bool m_PilotTransactionActive = false;
+    bool m_ZKeyWasPressed = false;
+    bool m_YKeyWasPressed = false;
     std::string m_SceneSavedData;
     bool m_Attaching = true, m_Closing = false;
     bool m_CloseAfterWork = false;

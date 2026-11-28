@@ -85,6 +85,7 @@ add_library(AxleScene STATIC
     src/SceneSerializer.cpp
     src/PrefabSerializer.cpp
     src/PrefabComposer.cpp
+    src/SceneTransactionHistory.cpp
     src/MaterialComponentCodec.cpp
     src/ScriptRegistry.cpp
     src/ScriptHotReloadManager.cpp

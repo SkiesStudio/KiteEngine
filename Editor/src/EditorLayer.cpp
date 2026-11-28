@@ -241,10 +241,19 @@ void EditorLayer::OnAttach() {
         OpenShaderDocument(path);
     });
     m_ContentBrowserPanel.SetInstantiatePrefabCallback([this](const std::filesystem::path& path) {
+        if (m_SceneState == SceneState::Edit && m_Scene && !WorkFrozen()) {
+            m_SceneHistory.BeginTransaction(*m_Scene, "Instantiate Prefab", {}, m_PhysicsScene.get(), &m_SerializerContext);
+        }
         auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
         if (ent) {
             m_SceneHierarchyPanel.SetSelectedEntity(ent);
+            if (m_SceneState == SceneState::Edit && m_Scene) {
+                m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+            }
+        } else {
+            m_SceneHistory.CancelTransaction();
         }
+        UpdateWindowTitle();
     });
 
     // Asset Selection from Content Browser -> Properties Panel
@@ -358,6 +367,27 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetCustomAddComponentDrawer([this](Axle::Entity entity) {
         if (m_PluginSession && !WorkFrozen()) m_PluginSession->EditorServices().DrawAddComponents(entity);
     });
+    m_SceneHierarchyPanel.SetSceneTransactionCallbacks(
+        [this](const std::string& label, const std::string& coalesceKey, Axle::Entity targetEntity) {
+            if (m_SceneState != SceneState::Edit || !m_Scene || WorkFrozen()) return;
+            if (targetEntity) {
+                m_SceneHistory.BeginEntityTransaction(*m_Scene, targetEntity, label, coalesceKey, m_PhysicsScene.get(), &m_SerializerContext);
+            } else {
+                m_SceneHistory.BeginTransaction(*m_Scene, label, coalesceKey, m_PhysicsScene.get(), &m_SerializerContext);
+            }
+        },
+        [this](bool allowCoalesce) {
+            if (m_SceneState == SceneState::Edit && m_Scene) {
+                if (m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, allowCoalesce)) {
+                    UpdateWindowTitle();
+                }
+            } else {
+                m_SceneHistory.CancelTransaction();
+            }
+        },
+        [this]() {
+            m_SceneHistory.CancelTransaction();
+        });
 
     // Default startup is an unsaved, empty project; reopening is always explicit.
     m_DocumentGuard.SetCollector([this] { return CollectDocuments(); });
@@ -450,7 +480,15 @@ void EditorLayer::OnDetach() {
     AXLE_INFO("EditorLayer::OnDetach -> [3/14] Detach and clear panel contexts");
     m_SceneHierarchyPanel.SetSelectedEntity({});
     m_SceneHierarchyPanel.ClearSelectedAsset();
+    if (m_SceneState == SceneState::Edit && m_GizmoTransactionActive && m_Scene) {
+        m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+        m_GizmoTransactionActive = false;
+    }
+    if (m_SceneHistory.IsTransactionOpen()) {
+        m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+    }
     StopPilotingCamera();
+    m_SceneHistory.SetRecordingSuspended(true);
     m_SceneHierarchyPanel.StopAudioPreview();
     m_SceneHierarchyPanel.SetContext(nullptr, nullptr);
     m_UIPalettePanel.SetContext(nullptr);
@@ -687,7 +725,15 @@ void EditorLayer::OnScenePlay() {
         m_ConsolePanel.Clear();
     }
 
+    if (m_SceneState == SceneState::Edit && m_GizmoTransactionActive && m_Scene) {
+        m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+        m_GizmoTransactionActive = false;
+    }
+    if (m_SceneHistory.IsTransactionOpen()) {
+        m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+    }
     StopPilotingCamera();
+    m_SceneHistory.SetRecordingSuspended(true);
     m_SceneHierarchyPanel.StopAudioPreview();
 
     CompileAndHotReloadAssets(false);
@@ -975,6 +1021,8 @@ void EditorLayer::NewScene() {
     PropagateSceneContextToWorkspaceTabs();
     m_CompileNotificationMessage = "Created new empty scene";
     m_SceneSavedData = SerializeEditorScene();
+    m_SceneHistory.Clear();
+    m_SceneHistory.MarkSaved();
     m_CompileNotificationTimer = 3.5f;
     UpdateWindowTitle();
     AXLE_INFO("Editor: Created new empty scene");
@@ -1031,6 +1079,8 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
     if (serializer.Deserialize(targetPath)) {
         m_CurrentScenePath = targetPath;
         m_SceneSavedData = SerializeEditorScene();
+        m_SceneHistory.Clear();
+        m_SceneHistory.MarkSaved();
 
         // Cache initial dynamic states for ResetSimulation()
         auto rbView = m_Scene->GetRegistry().view<Axle::RigidBody3D, Axle::TransformComponent>();
@@ -1080,6 +1130,7 @@ bool EditorLayer::SaveScene(const std::filesystem::path& filepath) {
     if (serializer.Serialize(targetPath)) {
         m_CurrentScenePath = targetPath;
         m_SceneSavedData = SerializeEditorScene();
+        m_SceneHistory.MarkSaved();
         m_CompileNotificationMessage = "Saved scene: " + Axle::PathToUtf8(targetPath.filename());
         m_CompileNotificationTimer = 3.5f;
         UpdateWindowTitle();
@@ -1278,7 +1329,50 @@ void EditorLayer::UpdateWindowTitle() {
         projName = active->GetConfig().Name;
     }
     std::string sceneName = m_CurrentScenePath.empty() ? "Untitled" : Axle::PathToUtf8(m_CurrentScenePath.filename());
+    if (m_SceneHistory.IsDirty()) {
+        sceneName += "*";
+    }
     Axle::Application::Get().GetWindow().SetTitle("Axle Engine - " + projName + " - [" + sceneName + "]");
+}
+
+bool EditorLayer::UndoSceneEdit() {
+    if (m_SceneState != SceneState::Edit || !m_Scene || WorkFrozen()) return false;
+    if (m_GizmoTransactionActive || m_PilotTransactionActive || m_SceneHistory.IsTransactionOpen()) {
+        m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+        m_GizmoTransactionActive = false;
+        m_PilotTransactionActive = false;
+    }
+    Axle::UUID selectedUUID{ 0 };
+    if (const auto sel = m_SceneHierarchyPanel.GetSelectedEntity(); sel && sel.HasComponent<Axle::IDComponent>()) {
+        selectedUUID = sel.GetUUID();
+    }
+    if (!m_SceneHistory.Undo(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext)) {
+        return false;
+    }
+    m_SceneHierarchyPanel.SetSelectedEntity(
+        static_cast<Axle::u64>(selectedUUID) != 0 ? m_Scene->GetEntityByUUID(selectedUUID) : Axle::Entity{});
+    UpdateWindowTitle();
+    return true;
+}
+
+bool EditorLayer::RedoSceneEdit() {
+    if (m_SceneState != SceneState::Edit || !m_Scene || WorkFrozen()) return false;
+    if (m_GizmoTransactionActive || m_PilotTransactionActive || m_SceneHistory.IsTransactionOpen()) {
+        m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+        m_GizmoTransactionActive = false;
+        m_PilotTransactionActive = false;
+    }
+    Axle::UUID selectedUUID{ 0 };
+    if (const auto sel = m_SceneHierarchyPanel.GetSelectedEntity(); sel && sel.HasComponent<Axle::IDComponent>()) {
+        selectedUUID = sel.GetUUID();
+    }
+    if (!m_SceneHistory.Redo(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext)) {
+        return false;
+    }
+    m_SceneHierarchyPanel.SetSelectedEntity(
+        static_cast<Axle::u64>(selectedUUID) != 0 ? m_Scene->GetEntityByUUID(selectedUUID) : Axle::Entity{});
+    UpdateWindowTitle();
+    return true;
 }
 
 void EditorLayer::OnScenePause() {
@@ -1328,6 +1422,9 @@ void EditorLayer::OnSceneStop() {
     m_SceneHierarchyPanel.SetSelectedEntity({});
 
     m_UseEditorCameraInPlay = false;
+    m_GizmoTransactionActive = false;
+    m_PilotTransactionActive = false;
+    m_SceneHistory.SetRecordingSuspended(false);
     AXLE_INFO("Simulation stopped (Edit Mode). Restored pristine Editor Scene with zero physics drift.");
 }
 
@@ -1574,11 +1671,43 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             } else {
                 m_CtrlOKeyWasPressed = false;
             }
+
+            if (m_SceneState == SceneState::Edit && !WorkFrozen()) {
+                if (Axle::Input::IsKeyPressed(Axle::KeyCode::Z)) {
+                    if (!m_ZKeyWasPressed) {
+                        if (isShiftDown) {
+                            RedoSceneEdit();
+                        } else {
+                            UndoSceneEdit();
+                        }
+                        m_ZKeyWasPressed = true;
+                    }
+                } else {
+                    m_ZKeyWasPressed = false;
+                }
+
+                if (Axle::Input::IsKeyPressed(Axle::KeyCode::Y)) {
+                    if (!m_YKeyWasPressed) {
+                        RedoSceneEdit();
+                        m_YKeyWasPressed = true;
+                    }
+                } else {
+                    m_YKeyWasPressed = false;
+                }
+            } else {
+                m_ZKeyWasPressed = false;
+                m_YKeyWasPressed = false;
+            }
         } else {
             m_SKeyWasPressed = false;
             m_NKeyWasPressed = false;
             m_CtrlOKeyWasPressed = false;
+            m_ZKeyWasPressed = false;
+            m_YKeyWasPressed = false;
         }
+    } else {
+        m_ZKeyWasPressed = false;
+        m_YKeyWasPressed = false;
     }
 
     if (Axle::Input::IsKeyPressed(Axle::KeyCode::R)) {
@@ -2561,6 +2690,20 @@ void EditorLayer::OnImGuiRender() {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Edit")) {
+            const bool canEditHistory = (m_SceneState == SceneState::Edit && !WorkFrozen());
+            const std::string undoLabel = m_SceneHistory.CanUndo()
+                ? ("Undo " + std::string(m_SceneHistory.GetUndoLabel()))
+                : "Undo";
+            const std::string redoLabel = m_SceneHistory.CanRedo()
+                ? ("Redo " + std::string(m_SceneHistory.GetRedoLabel()))
+                : "Redo";
+            if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, canEditHistory && m_SceneHistory.CanUndo())) {
+                UndoSceneEdit();
+            }
+            if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, canEditHistory && m_SceneHistory.CanRedo())) {
+                RedoSceneEdit();
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem("Editor Preferences...")) {
                 m_EditorPreferences.Open();
             }
@@ -2598,9 +2741,17 @@ void EditorLayer::OnImGuiRender() {
         }
         if (ImGui::BeginMenu("Entity")) {
             if (ImGui::MenuItem("Create Empty Entity")) {
+                if (m_SceneState == SceneState::Edit && m_Scene && !WorkFrozen()) {
+                    m_SceneHistory.BeginTransaction(*m_Scene, "Create Entity", {}, m_PhysicsScene.get(), &m_SerializerContext);
+                }
                 auto entity = m_Scene->CreateEntity("Empty Entity");
                 entity.AddComponent<Axle::TransformComponent>();
                 m_SceneHierarchyPanel.SetSelectedEntity(entity);
+                if (m_SceneState == SceneState::Edit && m_Scene) {
+                    if (m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false)) {
+                        UpdateWindowTitle();
+                    }
+                }
             }
             ImGui::Separator();
             if (ImGui::BeginMenu("3D Object")) {
@@ -3458,6 +3609,17 @@ void EditorLayer::OnImGuiRender() {
                 }
             }
 
+            if (m_SceneState == SceneState::Edit && ImGuizmo::IsUsing() && !m_GizmoTransactionActive && selectedEntity) {
+                m_SceneHistory.BeginEntityTransaction(
+                    *m_Scene,
+                    selectedEntity,
+                    "Transform Gizmo",
+                    std::to_string(static_cast<Axle::u64>(selectedEntity.GetUUID())) + "|TransformComponent|Gizmo",
+                    m_PhysicsScene.get(),
+                    &m_SerializerContext);
+                m_GizmoTransactionActive = true;
+            }
+
             if (ImGuizmo::Manipulate(
                     glm::value_ptr(cameraView),
                     glm::value_ptr(cameraProj),
@@ -3467,6 +3629,16 @@ void EditorLayer::OnImGuiRender() {
                     nullptr,
                     m_SnapEnabled ? snapValues : nullptr
                 )) {
+                if (m_SceneState == SceneState::Edit && !m_GizmoTransactionActive && selectedEntity) {
+                    m_SceneHistory.BeginEntityTransaction(
+                        *m_Scene,
+                        selectedEntity,
+                        "Transform Gizmo",
+                        std::to_string(static_cast<Axle::u64>(selectedEntity.GetUUID())) + "|TransformComponent|Gizmo",
+                        m_PhysicsScene.get(),
+                        &m_SerializerContext);
+                    m_GizmoTransactionActive = true;
+                }
                 if (selectedEntity.HasComponent<Axle::HierarchyComponent>() &&
                     selectedEntity.GetComponent<Axle::HierarchyComponent>().InheritTransform &&
                     selectedEntity.GetComponent<Axle::HierarchyComponent>().Parent != entt::null &&
@@ -3503,6 +3675,12 @@ void EditorLayer::OnImGuiRender() {
                         }
                     }
                 }
+            }
+            if (m_GizmoTransactionActive && (!ImGuizmo::IsUsing() || m_SceneState != SceneState::Edit)) {
+                if (m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false)) {
+                    UpdateWindowTitle();
+                }
+                m_GizmoTransactionActive = false;
             }
         }
     }
@@ -5166,6 +5344,14 @@ void EditorLayer::StartPilotingCamera(Axle::Entity entity) {
     tmp.SetWorldTransform(worldMat);
     m_CameraController->SetPosition(tmp.GetPosition());
     m_CameraController->SetRotation(tmp.GetRotation());
+    m_SceneHistory.BeginEntityTransaction(
+        *m_Scene,
+        entity,
+        "Pilot Camera",
+        std::to_string(static_cast<Axle::u64>(entity.GetUUID())) + "|TransformComponent|PilotCamera",
+        m_PhysicsScene.get(),
+        &m_SerializerContext);
+    m_PilotTransactionActive = true;
     m_PilotedCameraEntity = static_cast<entt::entity>(entity);
     m_PendingViewCameraCut = true;
 }
@@ -5174,6 +5360,10 @@ void EditorLayer::StopPilotingCamera() {
     if (m_PilotedCameraEntity != entt::null) {
         SyncPilotedCameraFromController();
         m_PilotedCameraEntity = entt::null;
+        if (m_PilotTransactionActive && m_Scene) {
+            m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false);
+            m_PilotTransactionActive = false;
+        }
         m_PendingViewCameraCut = true;
         UpdateWindowTitle();
     }

@@ -206,7 +206,10 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
             Axle::SceneSerializer serializer(m_EditorScene.get(), EditorPhysics());
             serializer.SetContext(m_SerializerContext);
             if (!serializer.DeserializeFromString(m_SceneSavedData)) { error = "Could not restore the saved scene"; return false; }
-            m_SceneSavedData = SerializeEditorScene(); return true;
+            m_SceneSavedData = SerializeEditorScene();
+            m_SceneHistory.Clear();
+            m_SceneHistory.MarkSaved();
+            return true;
         }});
     return documents;
 }
