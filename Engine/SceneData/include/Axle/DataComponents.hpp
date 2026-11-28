@@ -1,10 +1,12 @@
 #pragma once
 #include <Axle/Types.hpp>
 #include <Axle/UUID.hpp>
+#include <Axle/SceneComponentCodec.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -213,16 +215,105 @@ namespace Axle {
     };
 
     /**
-     * @brief Prefab instance provenance tracking (source asset & node identity for M21 variants).
+     * @brief Deterministic, order-sensitive, non-zero combiner for nested prefab node UUIDs.
+     */
+    inline UUID CombinePrefabNodeUUID(UUID mountNodeUUID, UUID childNodeUUID) {
+        uint64_t h = static_cast<uint64_t>(mountNodeUUID) ^
+                     (static_cast<uint64_t>(childNodeUUID) + 0x9E3779B97F4A7C15ULL);
+        h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        h = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
+        h = h ^ (h >> 31);
+        if (h == 0) h = 1;
+        return UUID(h);
+    }
+
+    /**
+     * @brief Sparse property-level override targeting a composed PrefabNode UUID.
+     */
+    struct PrefabPropertyOverride {
+        UUID TargetNodeUUID{ 0 };
+        std::string ComponentName;
+        std::string PropertyPath;
+        PropertyValue Value;
+        bool Remove = false;
+
+        bool operator==(const PrefabPropertyOverride& other) const {
+            return TargetNodeUUID == other.TargetNodeUUID &&
+                   ComponentName == other.ComponentName &&
+                   PropertyPath == other.PropertyPath &&
+                   Remove == other.Remove &&
+                   Value == other.Value;
+        }
+        bool operator!=(const PrefabPropertyOverride& other) const { return !(*this == other); }
+    };
+
+    /**
+     * @brief Sparse component-level add/remove override targeting a composed PrefabNode UUID.
+     */
+    struct PrefabComponentOverride {
+        UUID TargetNodeUUID{ 0 };
+        std::string ComponentName;
+        bool Added = true;
+        ComponentPropertyTree InitialValues;
+
+        bool operator==(const PrefabComponentOverride& other) const {
+            return TargetNodeUUID == other.TargetNodeUUID &&
+                   ComponentName == other.ComponentName &&
+                   Added == other.Added &&
+                   InitialValues.ComponentName == other.InitialValues.ComponentName &&
+                   InitialValues.Properties == other.InitialValues.Properties;
+        }
+        bool operator!=(const PrefabComponentOverride& other) const { return !(*this == other); }
+    };
+
+    /**
+     * @brief Non-destructive record of a variant/instance override whose base target was removed or renamed.
+     */
+    struct PrefabUnresolvedOverride {
+        UUID TargetNodeUUID{ 0 };
+        std::string ComponentName;
+        std::string PropertyPath;
+        PropertyValue Value;
+        bool Remove = false;
+        std::string Reason;
+
+        bool operator==(const PrefabUnresolvedOverride& other) const {
+            return TargetNodeUUID == other.TargetNodeUUID &&
+                   ComponentName == other.ComponentName &&
+                   PropertyPath == other.PropertyPath &&
+                   Remove == other.Remove &&
+                   Reason == other.Reason &&
+                   Value == other.Value;
+        }
+        bool operator!=(const PrefabUnresolvedOverride& other) const { return !(*this == other); }
+    };
+
+    /**
+     * @brief Prefab instance provenance & scene delta tracking (source asset, 3-ID model & overrides for M21).
      */
     struct PrefabInstanceComponent {
         std::string SourceAssetPath;
         UUID SourceUUID{ 0 };
         UUID InstanceNodeUUID{ 0 };
         bool IsRoot = false;
+        bool IsDeltaInstance = false;
+
+        std::map<UUID, UUID> NodeEntityUUIDMap;
+        std::vector<PrefabComponentOverride> ComponentOverrides;
+        std::vector<PrefabPropertyOverride> PropertyOverrides;
+        std::vector<UUID> RemovedNodeUUIDs;
+        std::vector<PrefabUnresolvedOverride> UnresolvedOverrides;
 
         PrefabInstanceComponent() = default;
-        PrefabInstanceComponent(std::string sourcePath, UUID sourceUUID = UUID(0), UUID instanceNodeUUID = UUID(0), bool isRoot = false)
-            : SourceAssetPath(std::move(sourcePath)), SourceUUID(sourceUUID), InstanceNodeUUID(instanceNodeUUID), IsRoot(isRoot) {}
+        PrefabInstanceComponent(std::string sourcePath,
+                                UUID sourceUUID = UUID(0),
+                                UUID instanceNodeUUID = UUID(0),
+                                bool isRoot = false,
+                                bool isDeltaInstance = false)
+            : SourceAssetPath(std::move(sourcePath)),
+              SourceUUID(sourceUUID),
+              InstanceNodeUUID(instanceNodeUUID),
+              IsRoot(isRoot),
+              IsDeltaInstance(isDeltaInstance) {}
     };
 }

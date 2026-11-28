@@ -30,6 +30,31 @@ namespace Axle {
             return registry.emplace<T>(entity);
         }
 
+        bool IsEntityRefPropertyPath(std::string_view compName, std::string_view propPath) {
+            if (compName == "PlayerControllerComponent" && propPath == "PossessedPawnUUID") return true;
+            if (compName == "CameraFollowComponent" && (propPath == "FollowTarget" || propPath == "LookAtTarget")) return true;
+            if (compName == "BoneSocketComponent" && propPath == "TargetEntityUUID") return true;
+            if (compName == "UICanvasComponent" && propPath == "DataSourceEntityID") return true;
+            if (compName == "ScriptStackComponent" && propPath.starts_with("Slots[")) {
+                const size_t pos = propPath.find("].EntityFields.");
+                if (pos != std::string_view::npos) return true;
+            }
+            return false;
+        }
+
+        void RemapCopiedEntityRefProperty(std::string_view compName,
+                                          std::string_view propPath,
+                                          PropertyValue& val,
+                                          const ComponentCopyContext& ctx) {
+            if (!IsEntityRefPropertyPath(compName, propPath) || val.Kind != PropertyValueKind::UInt64) return;
+            const u64 oldId = val.AsUInt64(0);
+            if (oldId == 0) return;
+            const auto it = ctx.UUIDMap.find(UUID(oldId));
+            if (it != ctx.UUIDMap.end() && ctx.DstRegistry.valid(it->second) && ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+                val = PropertyValue::FromUInt64(static_cast<u64>(ctx.DstRegistry.get<IDComponent>(it->second).ID));
+            }
+        }
+
     } // namespace
 
     ComponentCodecRegistry& ComponentCodecRegistry::Get() {
@@ -387,20 +412,161 @@ namespace Axle {
         // 6. PrefabInstanceComponent
         {
             auto cb = MakeSimpleCallbacks<PrefabInstanceComponent>("PrefabInstanceComponent");
+            cb.CopyFn = [](const ComponentCopyContext& ctx) {
+                const auto& src = ctx.SrcRegistry.get<PrefabInstanceComponent>(ctx.SrcEntity);
+                PrefabInstanceComponent dst = src;
+                if (src.IsRoot && !src.NodeEntityUUIDMap.empty() && !ctx.UUIDMap.empty()) {
+                    dst.NodeEntityUUIDMap.clear();
+                    for (const auto& [nodeID, oldSceneID] : src.NodeEntityUUIDMap) {
+                        const auto it = ctx.UUIDMap.find(oldSceneID);
+                        if (it != ctx.UUIDMap.end() &&
+                            ctx.DstRegistry.valid(it->second) &&
+                            ctx.DstRegistry.all_of<IDComponent>(it->second)) {
+                            dst.NodeEntityUUIDMap.emplace(nodeID, ctx.DstRegistry.get<IDComponent>(it->second).ID);
+                        }
+                    }
+                    for (auto& po : dst.PropertyOverrides) {
+                        RemapCopiedEntityRefProperty(po.ComponentName, po.PropertyPath, po.Value, ctx);
+                    }
+                    for (auto& co : dst.ComponentOverrides) {
+                        for (auto& [propPath, propVal] : co.InitialValues.Properties) {
+                            RemapCopiedEntityRefProperty(co.ComponentName, propPath, propVal, ctx);
+                        }
+                    }
+                }
+                ctx.DstRegistry.emplace_or_replace<PrefabInstanceComponent>(ctx.DstEntity, std::move(dst));
+            };
             cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
                 const auto& pic = ctx.Registry.get<PrefabInstanceComponent>(ctx.Entity);
                 out.Properties["SourceAssetPath"] = PropertyValue::FromString(pic.SourceAssetPath);
                 out.Properties["SourceUUID"] = PropertyValue::FromUInt64(static_cast<u64>(pic.SourceUUID));
                 out.Properties["InstanceNodeUUID"] = PropertyValue::FromUInt64(static_cast<u64>(pic.InstanceNodeUUID));
                 out.Properties["IsRoot"] = PropertyValue::FromBool(pic.IsRoot);
+                out.Properties["IsDeltaInstance"] = PropertyValue::FromBool(pic.IsDeltaInstance);
+
+                for (const auto& [nodeID, entID] : pic.NodeEntityUUIDMap) {
+                    out.Properties["NodeEntityUUIDMap." + std::to_string(static_cast<u64>(nodeID))] =
+                        PropertyValue::FromUInt64(static_cast<u64>(entID));
+                }
+
+                if (!pic.RemovedNodeUUIDs.empty()) {
+                    std::vector<std::string> removed;
+                    removed.reserve(pic.RemovedNodeUUIDs.size());
+                    for (const UUID id : pic.RemovedNodeUUIDs) {
+                        removed.push_back(std::to_string(static_cast<u64>(id)));
+                    }
+                    out.Properties["RemovedNodeUUIDs"] = PropertyValue::FromStringList(std::move(removed));
+                }
+
+                for (size_t i = 0; i < pic.ComponentOverrides.size(); ++i) {
+                    const auto& co = pic.ComponentOverrides[i];
+                    const std::string prefix = "ComponentOverrides[" + std::to_string(i) + "].";
+                    out.Properties[prefix + "TargetNodeUUID"] = PropertyValue::FromUInt64(static_cast<u64>(co.TargetNodeUUID));
+                    out.Properties[prefix + "ComponentName"] = PropertyValue::FromString(co.ComponentName);
+                    out.Properties[prefix + "Added"] = PropertyValue::FromBool(co.Added);
+                    for (const auto& [pPath, pVal] : co.InitialValues.Properties) {
+                        out.Properties[prefix + "Prop." + pPath] = pVal;
+                    }
+                }
+
+                for (size_t i = 0; i < pic.PropertyOverrides.size(); ++i) {
+                    const auto& po = pic.PropertyOverrides[i];
+                    const std::string prefix = "PropertyOverrides[" + std::to_string(i) + "].";
+                    out.Properties[prefix + "TargetNodeUUID"] = PropertyValue::FromUInt64(static_cast<u64>(po.TargetNodeUUID));
+                    out.Properties[prefix + "ComponentName"] = PropertyValue::FromString(po.ComponentName);
+                    out.Properties[prefix + "PropertyPath"] = PropertyValue::FromString(po.PropertyPath);
+                    out.Properties[prefix + "Remove"] = PropertyValue::FromBool(po.Remove);
+                    out.Properties[prefix + "Value"] = po.Value;
+                }
+
+                for (size_t i = 0; i < pic.UnresolvedOverrides.size(); ++i) {
+                    const auto& uo = pic.UnresolvedOverrides[i];
+                    const std::string prefix = "UnresolvedOverrides[" + std::to_string(i) + "].";
+                    out.Properties[prefix + "TargetNodeUUID"] = PropertyValue::FromUInt64(static_cast<u64>(uo.TargetNodeUUID));
+                    out.Properties[prefix + "ComponentName"] = PropertyValue::FromString(uo.ComponentName);
+                    out.Properties[prefix + "PropertyPath"] = PropertyValue::FromString(uo.PropertyPath);
+                    out.Properties[prefix + "Remove"] = PropertyValue::FromBool(uo.Remove);
+                    out.Properties[prefix + "Value"] = uo.Value;
+                    out.Properties[prefix + "Reason"] = PropertyValue::FromString(uo.Reason);
+                }
                 return true;
             };
             cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
                 auto& pic = EnsureComp<PrefabInstanceComponent>(ctx.Registry, ctx.Entity);
+                pic.NodeEntityUUIDMap.clear();
+                pic.RemovedNodeUUIDs.clear();
+                pic.ComponentOverrides.clear();
+                pic.PropertyOverrides.clear();
+                pic.UnresolvedOverrides.clear();
+
                 if (const auto it = tree.Properties.find("SourceAssetPath"); it != tree.Properties.end()) pic.SourceAssetPath = it->second.AsString();
                 if (const auto it = tree.Properties.find("SourceUUID"); it != tree.Properties.end()) pic.SourceUUID = UUID(it->second.AsUInt64(0));
                 if (const auto it = tree.Properties.find("InstanceNodeUUID"); it != tree.Properties.end()) pic.InstanceNodeUUID = UUID(it->second.AsUInt64(0));
                 if (const auto it = tree.Properties.find("IsRoot"); it != tree.Properties.end()) pic.IsRoot = it->second.AsBool(pic.IsRoot);
+                if (const auto it = tree.Properties.find("IsDeltaInstance"); it != tree.Properties.end()) pic.IsDeltaInstance = it->second.AsBool(false);
+
+                for (const auto& [k, v] : tree.Properties) {
+                    if (k.starts_with("NodeEntityUUIDMap.")) {
+                        try {
+                            const u64 nodeID = std::stoull(k.substr(18));
+                            if (nodeID != 0) pic.NodeEntityUUIDMap[UUID(nodeID)] = UUID(v.AsUInt64(0));
+                        } catch (...) {}
+                    }
+                }
+
+                if (const auto it = tree.Properties.find("RemovedNodeUUIDs"); it != tree.Properties.end()) {
+                    for (const auto& s : it->second.AsStringList()) {
+                        try {
+                            const u64 id = std::stoull(s);
+                            if (id != 0) pic.RemovedNodeUUIDs.push_back(UUID(id));
+                        } catch (...) {}
+                    }
+                }
+
+                for (size_t i = 0; ; ++i) {
+                    const std::string prefix = "ComponentOverrides[" + std::to_string(i) + "].";
+                    const auto compIt = tree.Properties.find(prefix + "ComponentName");
+                    if (compIt == tree.Properties.end()) break;
+                    PrefabComponentOverride co;
+                    co.ComponentName = compIt->second.AsString();
+                    if (const auto it = tree.Properties.find(prefix + "TargetNodeUUID"); it != tree.Properties.end()) co.TargetNodeUUID = UUID(it->second.AsUInt64(0));
+                    if (const auto it = tree.Properties.find(prefix + "Added"); it != tree.Properties.end()) co.Added = it->second.AsBool(true);
+                    co.InitialValues.ComponentName = co.ComponentName;
+                    const std::string propPrefix = prefix + "Prop.";
+                    for (const auto& [k, v] : tree.Properties) {
+                        if (k.starts_with(propPrefix)) {
+                            co.InitialValues.Properties[k.substr(propPrefix.size())] = v;
+                        }
+                    }
+                    pic.ComponentOverrides.push_back(std::move(co));
+                }
+
+                for (size_t i = 0; ; ++i) {
+                    const std::string prefix = "PropertyOverrides[" + std::to_string(i) + "].";
+                    const auto pathIt = tree.Properties.find(prefix + "PropertyPath");
+                    if (pathIt == tree.Properties.end()) break;
+                    PrefabPropertyOverride po;
+                    po.PropertyPath = pathIt->second.AsString();
+                    if (const auto it = tree.Properties.find(prefix + "TargetNodeUUID"); it != tree.Properties.end()) po.TargetNodeUUID = UUID(it->second.AsUInt64(0));
+                    if (const auto it = tree.Properties.find(prefix + "ComponentName"); it != tree.Properties.end()) po.ComponentName = it->second.AsString();
+                    if (const auto it = tree.Properties.find(prefix + "Remove"); it != tree.Properties.end()) po.Remove = it->second.AsBool(false);
+                    if (const auto it = tree.Properties.find(prefix + "Value"); it != tree.Properties.end()) po.Value = it->second;
+                    pic.PropertyOverrides.push_back(std::move(po));
+                }
+
+                for (size_t i = 0; ; ++i) {
+                    const std::string prefix = "UnresolvedOverrides[" + std::to_string(i) + "].";
+                    const auto compIt = tree.Properties.find(prefix + "ComponentName");
+                    if (compIt == tree.Properties.end()) break;
+                    PrefabUnresolvedOverride uo;
+                    uo.ComponentName = compIt->second.AsString();
+                    if (const auto it = tree.Properties.find(prefix + "TargetNodeUUID"); it != tree.Properties.end()) uo.TargetNodeUUID = UUID(it->second.AsUInt64(0));
+                    if (const auto it = tree.Properties.find(prefix + "PropertyPath"); it != tree.Properties.end()) uo.PropertyPath = it->second.AsString();
+                    if (const auto it = tree.Properties.find(prefix + "Remove"); it != tree.Properties.end()) uo.Remove = it->second.AsBool(false);
+                    if (const auto it = tree.Properties.find(prefix + "Value"); it != tree.Properties.end()) uo.Value = it->second;
+                    if (const auto it = tree.Properties.find(prefix + "Reason"); it != tree.Properties.end()) uo.Reason = it->second.AsString();
+                    pic.UnresolvedOverrides.push_back(std::move(uo));
+                }
                 return true;
             };
             cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
@@ -412,26 +578,297 @@ namespace Axle {
                     const auto it = tree.Properties.find(std::string(k));
                     return it != tree.Properties.end() ? it->second.AsUInt64(0) : 0ull;
                 };
-                const auto itR = tree.Properties.find("IsRoot");
-                const bool isRoot = itR != tree.Properties.end() ? itR->second.AsBool(false) : false;
+                auto getB = [&](std::string_view k, bool fallback) {
+                    const auto it = tree.Properties.find(std::string(k));
+                    return it != tree.Properties.end() ? it->second.AsBool(fallback) : fallback;
+                };
+                const bool isRoot = getB("IsRoot", false);
+                const bool isDelta = getB("IsDeltaInstance", false);
                 out << "    PrefabInstanceComponent:\n";
                 out << "      SourceAssetPath: " << getS("SourceAssetPath") << "\n";
                 out << "      SourceUUID: " << getU("SourceUUID") << "\n";
                 out << "      InstanceNodeUUID: " << getU("InstanceNodeUUID") << "\n";
                 out << "      IsRoot: " << (isRoot ? "true" : "false") << "\n";
+
+                const bool hasNodeMap = std::any_of(tree.Properties.begin(), tree.Properties.end(),
+                    [](const auto& kv) { return kv.first.starts_with("NodeEntityUUIDMap."); });
+                const bool hasRemoved = tree.Properties.contains("RemovedNodeUUIDs");
+                const bool hasCompOv = tree.Properties.contains("ComponentOverrides[0].ComponentName");
+                const bool hasPropOv = tree.Properties.contains("PropertyOverrides[0].PropertyPath");
+                const bool hasUnresOv = tree.Properties.contains("UnresolvedOverrides[0].ComponentName");
+
+                if (!isDelta && !hasNodeMap && !hasRemoved && !hasCompOv && !hasPropOv && !hasUnresOv) {
+                    return true;
+                }
+
+                out << "      IsDeltaInstance: " << (isDelta ? "true" : "false") << "\n";
+
+                if (hasNodeMap) {
+                    out << "      NodeEntityUUIDMap:\n";
+                    for (const auto& [k, v] : tree.Properties) {
+                        if (!k.starts_with("NodeEntityUUIDMap.")) continue;
+                        out << "        - Node: " << k.substr(18) << "\n";
+                        out << "          Entity: " << v.AsUInt64(0) << "\n";
+                    }
+                }
+
+                if (hasRemoved) {
+                    const auto& list = tree.Properties.at("RemovedNodeUUIDs").AsStringList();
+                    if (!list.empty()) {
+                        out << "      RemovedNodeUUIDs:\n";
+                        for (const auto& item : list) {
+                            out << "        - " << item << "\n";
+                        }
+                    }
+                }
+
+                if (hasCompOv) {
+                    out << "      ComponentOverrides:\n";
+                    for (size_t i = 0; ; ++i) {
+                        const std::string prefix = "ComponentOverrides[" + std::to_string(i) + "].";
+                        const auto compIt = tree.Properties.find(prefix + "ComponentName");
+                        if (compIt == tree.Properties.end()) break;
+                        out << "        - TargetNodeUUID: " << getU(prefix + "TargetNodeUUID") << "\n";
+                        out << "          Component: " << CodecYaml::EscapeQuotedString(compIt->second.AsString()) << "\n";
+                        out << "          Added: " << (getB(prefix + "Added", true) ? "true" : "false") << "\n";
+                        const std::string propPrefix = prefix + "Prop.";
+                        bool anyProp = false;
+                        for (const auto& [k, _] : tree.Properties) {
+                            if (k.starts_with(propPrefix)) {
+                                anyProp = true;
+                                break;
+                            }
+                        }
+                        if (anyProp) {
+                            out << "          Properties:\n";
+                            for (const auto& [k, v] : tree.Properties) {
+                                if (!k.starts_with(propPrefix)) continue;
+                                out << "            - Path: " << CodecYaml::EscapeQuotedString(k.substr(propPrefix.size())) << "\n";
+                                out << "              Kind: " << CodecYaml::PropertyKindToString(v.Kind) << "\n";
+                                out << "              Value: " << CodecYaml::FormatPropertyValue(v) << "\n";
+                            }
+                        }
+                    }
+                }
+
+                if (hasPropOv) {
+                    out << "      PropertyOverrides:\n";
+                    for (size_t i = 0; ; ++i) {
+                        const std::string prefix = "PropertyOverrides[" + std::to_string(i) + "].";
+                        const auto pathIt = tree.Properties.find(prefix + "PropertyPath");
+                        if (pathIt == tree.Properties.end()) break;
+                        const auto valIt = tree.Properties.find(prefix + "Value");
+                        const PropertyValue val = (valIt != tree.Properties.end()) ? valIt->second : PropertyValue::Null();
+                        out << "        - TargetNodeUUID: " << getU(prefix + "TargetNodeUUID") << "\n";
+                        out << "          Component: " << CodecYaml::EscapeQuotedString(getS(prefix + "ComponentName")) << "\n";
+                        out << "          Path: " << CodecYaml::EscapeQuotedString(pathIt->second.AsString()) << "\n";
+                        out << "          Kind: " << CodecYaml::PropertyKindToString(val.Kind) << "\n";
+                        out << "          Value: " << CodecYaml::FormatPropertyValue(val) << "\n";
+                        out << "          Remove: " << (getB(prefix + "Remove", false) ? "true" : "false") << "\n";
+                    }
+                }
+
+                if (hasUnresOv) {
+                    out << "      UnresolvedOverrides:\n";
+                    for (size_t i = 0; ; ++i) {
+                        const std::string prefix = "UnresolvedOverrides[" + std::to_string(i) + "].";
+                        const auto compIt = tree.Properties.find(prefix + "ComponentName");
+                        if (compIt == tree.Properties.end()) break;
+                        const auto valIt = tree.Properties.find(prefix + "Value");
+                        const PropertyValue val = (valIt != tree.Properties.end()) ? valIt->second : PropertyValue::Null();
+                        out << "        - TargetNodeUUID: " << getU(prefix + "TargetNodeUUID") << "\n";
+                        out << "          Component: " << CodecYaml::EscapeQuotedString(compIt->second.AsString()) << "\n";
+                        out << "          Path: " << CodecYaml::EscapeQuotedString(getS(prefix + "PropertyPath")) << "\n";
+                        out << "          Kind: " << CodecYaml::PropertyKindToString(val.Kind) << "\n";
+                        out << "          Value: " << CodecYaml::FormatPropertyValue(val) << "\n";
+                        out << "          Remove: " << (getB(prefix + "Remove", false) ? "true" : "false") << "\n";
+                        out << "          Reason: " << CodecYaml::EscapeQuotedString(getS(prefix + "Reason")) << "\n";
+                    }
+                }
                 return true;
             };
             cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
                 out.ComponentName = "PrefabInstanceComponent";
+                enum class Section {
+                    Top,
+                    NodeMap,
+                    RemovedNodes,
+                    ComponentOverrides,
+                    ComponentOverrideProps,
+                    PropertyOverrides,
+                    UnresolvedOverrides
+                };
+                Section sec = Section::Top;
+                std::vector<std::string> removedNodes;
+
+                std::string curNodeKey;
+                int compOvIdx = -1;
+                std::string curCompPropPath;
+                PropertyValueKind curCompPropKind = PropertyValueKind::Null;
+
+                int propOvIdx = -1;
+                PropertyValueKind curPropOvKind = PropertyValueKind::Null;
+                std::string curPropOvRawVal;
+                bool hasCurPropOvVal = false;
+
+                int unresOvIdx = -1;
+                PropertyValueKind curUnresKind = PropertyValueKind::Null;
+                std::string curUnresRawVal;
+                bool hasCurUnresVal = false;
+
+                auto flushPropOvVal = [&]() {
+                    if (propOvIdx >= 0 && hasCurPropOvVal) {
+                        PropertyValue parsed;
+                        if (CodecYaml::ParsePropertyValue(curPropOvKind, curPropOvRawVal, parsed)) {
+                            out.Properties["PropertyOverrides[" + std::to_string(propOvIdx) + "].Value"] = std::move(parsed);
+                        }
+                    }
+                    curPropOvKind = PropertyValueKind::Null;
+                    curPropOvRawVal.clear();
+                    hasCurPropOvVal = false;
+                };
+                auto flushUnresVal = [&]() {
+                    if (unresOvIdx >= 0 && hasCurUnresVal) {
+                        PropertyValue parsed;
+                        if (CodecYaml::ParsePropertyValue(curUnresKind, curUnresRawVal, parsed)) {
+                            out.Properties["UnresolvedOverrides[" + std::to_string(unresOvIdx) + "].Value"] = std::move(parsed);
+                        }
+                    }
+                    curUnresKind = PropertyValueKind::Null;
+                    curUnresRawVal.clear();
+                    hasCurUnresVal = false;
+                };
+                std::string curCompPropRawVal;
+                bool hasCurCompPropVal = false;
+                auto flushCompPropVal = [&]() {
+                    if (compOvIdx >= 0 && !curCompPropPath.empty() && hasCurCompPropVal) {
+                        PropertyValue parsed;
+                        if (CodecYaml::ParsePropertyValue(curCompPropKind, curCompPropRawVal, parsed)) {
+                            out.Properties["ComponentOverrides[" + std::to_string(compOvIdx) + "].Prop." + curCompPropPath] = std::move(parsed);
+                        }
+                    }
+                    curCompPropPath.clear();
+                    curCompPropKind = PropertyValueKind::Null;
+                    curCompPropRawVal.clear();
+                    hasCurCompPropVal = false;
+                };
+
                 for (const auto& line : lines) {
+                    const std::string trimmed = CodecYaml::Trim(line);
+                    if (trimmed.empty()) continue;
+
+                    const size_t indent = line.find_first_not_of(" \t");
+                    if (indent <= 6 && !trimmed.starts_with("- ")) {
+                        flushPropOvVal();
+                        flushUnresVal();
+                        flushCompPropVal();
+                        if (trimmed == "NodeEntityUUIDMap:") { sec = Section::NodeMap; curNodeKey.clear(); continue; }
+                        if (trimmed == "RemovedNodeUUIDs:") { sec = Section::RemovedNodes; continue; }
+                        if (trimmed == "ComponentOverrides:") { sec = Section::ComponentOverrides; continue; }
+                        if (trimmed == "PropertyOverrides:") { sec = Section::PropertyOverrides; continue; }
+                        if (trimmed == "UnresolvedOverrides:") { sec = Section::UnresolvedOverrides; continue; }
+                        sec = Section::Top;
+                    }
+
+                    if (sec == Section::RemovedNodes && trimmed.starts_with("- ")) {
+                        const std::string idStr = CodecYaml::Trim(std::string_view(trimmed).substr(2));
+                        if (!idStr.empty()) removedNodes.push_back(idStr);
+                        continue;
+                    }
+
+                    const bool isListItem = trimmed.starts_with("- ");
+                    std::string cleanLine = isListItem ? CodecYaml::Trim(std::string_view(trimmed).substr(2)) : trimmed;
+
+                    if (sec == Section::ComponentOverrides || sec == Section::ComponentOverrideProps) {
+                        if (indent <= 8 && isListItem) {
+                            flushCompPropVal();
+                            sec = Section::ComponentOverrides;
+                            ++compOvIdx;
+                        } else if (trimmed == "Properties:") {
+                            flushCompPropVal();
+                            sec = Section::ComponentOverrideProps;
+                            continue;
+                        }
+                    } else if (sec == Section::PropertyOverrides && isListItem) {
+                        flushPropOvVal();
+                        ++propOvIdx;
+                    } else if (sec == Section::UnresolvedOverrides && isListItem) {
+                        flushUnresVal();
+                        ++unresOvIdx;
+                    } else if (sec == Section::NodeMap && isListItem) {
+                        curNodeKey.clear();
+                    }
+
                     std::string k, v;
-                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                    std::string_view rawAfterColon;
+                    if (!CodecYaml::TrySplitKeyValue(cleanLine, k, v, &rawAfterColon)) continue;
+
                     try {
                         bool b = false;
-                        if (k == "SourceAssetPath") out.Properties[k] = PropertyValue::FromString(v);
-                        else if (k == "SourceUUID" || k == "InstanceNodeUUID") out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
-                        else if (k == "IsRoot" && CodecYaml::ParseBool(v, b)) out.Properties[k] = PropertyValue::FromBool(b);
+                        switch (sec) {
+                            case Section::Top:
+                                if (k == "SourceAssetPath") out.Properties[k] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(rawAfterColon));
+                                else if (k == "SourceUUID" || k == "InstanceNodeUUID") out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
+                                else if ((k == "IsRoot" || k == "IsDeltaInstance") && CodecYaml::ParseBool(v, b)) out.Properties[k] = PropertyValue::FromBool(b);
+                                break;
+                            case Section::NodeMap:
+                                if (k == "Node") curNodeKey = v;
+                                else if (k == "Entity" && !curNodeKey.empty()) {
+                                    out.Properties["NodeEntityUUIDMap." + curNodeKey] = PropertyValue::FromUInt64(std::stoull(v));
+                                }
+                                break;
+                            case Section::ComponentOverrides:
+                                if (compOvIdx >= 0) {
+                                    const std::string p = "ComponentOverrides[" + std::to_string(compOvIdx) + "].";
+                                    if (k == "TargetNodeUUID") out.Properties[p + "TargetNodeUUID"] = PropertyValue::FromUInt64(std::stoull(v));
+                                    else if (k == "Component") out.Properties[p + "ComponentName"] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(rawAfterColon));
+                                    else if (k == "Added" && CodecYaml::ParseBool(v, b)) out.Properties[p + "Added"] = PropertyValue::FromBool(b);
+                                }
+                                break;
+                            case Section::ComponentOverrideProps:
+                                if (compOvIdx >= 0) {
+                                    if (isListItem) flushCompPropVal();
+                                    if (k == "Path") curCompPropPath = CodecYaml::UnescapeQuotedString(rawAfterColon);
+                                    else if (k == "Kind") curCompPropKind = CodecYaml::StringToPropertyKind(v);
+                                    else if (k == "Value") {
+                                        curCompPropRawVal = std::string(rawAfterColon);
+                                        hasCurCompPropVal = true;
+                                    }
+                                }
+                                break;
+                            case Section::PropertyOverrides:
+                                if (propOvIdx >= 0) {
+                                    const std::string p = "PropertyOverrides[" + std::to_string(propOvIdx) + "].";
+                                    if (k == "TargetNodeUUID") out.Properties[p + "TargetNodeUUID"] = PropertyValue::FromUInt64(std::stoull(v));
+                                    else if (k == "Component") out.Properties[p + "ComponentName"] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(rawAfterColon));
+                                    else if (k == "Path") out.Properties[p + "PropertyPath"] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(rawAfterColon));
+                                    else if (k == "Kind") curPropOvKind = CodecYaml::StringToPropertyKind(v);
+                                    else if (k == "Value") { curPropOvRawVal = std::string(rawAfterColon); hasCurPropOvVal = true; }
+                                    else if (k == "Remove" && CodecYaml::ParseBool(v, b)) out.Properties[p + "Remove"] = PropertyValue::FromBool(b);
+                                }
+                                break;
+                            case Section::UnresolvedOverrides:
+                                if (unresOvIdx >= 0) {
+                                    const std::string p = "UnresolvedOverrides[" + std::to_string(unresOvIdx) + "].";
+                                    if (k == "TargetNodeUUID") out.Properties[p + "TargetNodeUUID"] = PropertyValue::FromUInt64(std::stoull(v));
+                                    else if (k == "Component") out.Properties[p + "ComponentName"] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(rawAfterColon));
+                                    else if (k == "Path") out.Properties[p + "PropertyPath"] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(rawAfterColon));
+                                    else if (k == "Kind") curUnresKind = CodecYaml::StringToPropertyKind(v);
+                                    else if (k == "Value") { curUnresRawVal = std::string(rawAfterColon); hasCurUnresVal = true; }
+                                    else if (k == "Remove" && CodecYaml::ParseBool(v, b)) out.Properties[p + "Remove"] = PropertyValue::FromBool(b);
+                                    else if (k == "Reason") out.Properties[p + "Reason"] = PropertyValue::FromString(CodecYaml::UnescapeQuotedString(rawAfterColon));
+                                }
+                                break;
+                            case Section::RemovedNodes:
+                                break;
+                        }
                     } catch (...) {}
+                }
+                flushCompPropVal();
+                flushPropOvVal();
+                flushUnresVal();
+                if (!removedNodes.empty()) {
+                    out.Properties["RemovedNodeUUIDs"] = PropertyValue::FromStringList(std::move(removedNodes));
                 }
                 return true;
             };

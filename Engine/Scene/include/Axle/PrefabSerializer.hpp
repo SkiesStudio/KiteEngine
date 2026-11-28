@@ -25,10 +25,16 @@ namespace Axle {
         TransformComponent Transform;
         bool InheritTransform = true;
         bool InheritScale = true;
+        UUID NestedPrefabUUID{ 0 };
+        std::string NestedPrefabRef;
 
         std::map<std::string, ComponentPropertyTree> Components;
         std::vector<UnknownComponentSection> PassiveSections;
         std::vector<PrefabNode> Children;
+
+        bool IsNestedPrefabMount() const {
+            return static_cast<u64>(NestedPrefabUUID) != 0 || !NestedPrefabRef.empty();
+        }
 
         bool HasComponent(std::string_view name) const {
             return Components.find(std::string(name)) != Components.end();
@@ -70,7 +76,15 @@ namespace Axle {
         UUID BasePrefabUUID{ 0 };
         std::string BasePrefabRef;
         PrefabNode RootNode;
+        std::vector<PrefabNode> AddedNodes;
+        std::vector<UUID> RemovedNodeUUIDs;
+        std::vector<PrefabComponentOverride> ComponentOverrides;
+        std::vector<PrefabPropertyOverride> PropertyOverrides;
         bool IsValid = false;
+
+        bool IsVariant() const {
+            return static_cast<u64>(BasePrefabUUID) != 0 || !BasePrefabRef.empty();
+        }
     };
 
     class PrefabSerializer {

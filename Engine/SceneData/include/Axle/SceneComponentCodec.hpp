@@ -145,6 +145,10 @@ namespace Axle {
         void WriteVec4(std::ostream& out, std::string_view key, const glm::vec4& v);
         void WriteQuat(std::ostream& out, std::string_view key, const glm::quat& q);
         void WriteIVec3(std::ostream& out, std::string_view key, const glm::ivec3& v);
+        std::string_view PropertyKindToString(PropertyValueKind kind);
+        PropertyValueKind StringToPropertyKind(std::string_view text);
+        std::string FormatPropertyValue(const PropertyValue& val);
+        bool ParsePropertyValue(PropertyValueKind kind, std::string_view rawValue, PropertyValue& outValue);
     } // namespace CodecYaml
 
     class SceneComponentCodec {

@@ -114,6 +114,12 @@ namespace Axle {
                 if (line.find('{') != std::string::npos || line.find('}') != std::string::npos) {
                     currentPropPath.clear();
                 }
+                {
+                    const size_t first = line.find_first_not_of(" \t");
+                    if (first != std::string::npos && line.compare(first, 2, "- ") == 0) {
+                        currentPropPath.clear();
+                    }
+                }
                 std::smatch match;
                 if (std::regex_match(line, match, property)) {
                     auto key = match[2].str(), value = match[3].str();
@@ -122,6 +128,8 @@ namespace Axle {
                     const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
                     if (key == "path") {
                         currentPropPath = plain;
+                    } else if (key == "targetnodeuuid" || key == "component") {
+                        currentPropPath.clear();
                     } else if (ShouldRewritePathField(key) ||
                                (key == "value" && !currentPropPath.empty() && ShouldRewritePropertyPath(currentPropPath))) {
                         if (!IsVirtualOrInlineRef(plain)) {
@@ -170,6 +178,12 @@ namespace Axle {
                 if (line.find('{') != std::string::npos || line.find('}') != std::string::npos) {
                     currentPropPath.clear();
                 }
+                {
+                    const size_t first = line.find_first_not_of(" \t");
+                    if (first != std::string::npos && line.compare(first, 2, "- ") == 0) {
+                        currentPropPath.clear();
+                    }
+                }
                 std::smatch match;
                 if (std::regex_match(line, match, property)) {
                     auto key = match[2].str(), value = match[3].str();
@@ -178,6 +192,8 @@ namespace Axle {
                     const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
                     if (key == "path") {
                         currentPropPath = plain;
+                    } else if (key == "targetnodeuuid" || key == "component") {
+                        currentPropPath.clear();
                     } else if (ShouldRewritePathField(key) ||
                                (key == "value" && !currentPropPath.empty() && ShouldRewritePropertyPath(currentPropPath))) {
                         std::string replaced;

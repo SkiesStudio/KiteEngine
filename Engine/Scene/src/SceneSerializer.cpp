@@ -4,6 +4,7 @@
 #include <map>
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/SceneSerializer.hpp>
+#include <Axle/PrefabComposer.hpp>
 #include <Axle/ComponentCodec.hpp>
 #include <Axle/SceneComponentCodec.hpp>
 #include <Axle/Components.hpp>
@@ -121,21 +122,66 @@ namespace Axle {
         std::string writeError;
         SceneCodecUserContext userCtx{ &m_Context, m_PhysicsScene, false, &writeError };
 
+        std::unordered_map<entt::entity, PrefabInstanceComponent> deltaRootMap;
+        std::unordered_set<entt::entity> omittedPrefabMembers;
+        for (auto rootID : registry.view<IDComponent, PrefabInstanceComponent>()) {
+            const auto& pic = registry.get<PrefabInstanceComponent>(rootID);
+            if (!pic.IsRoot || !pic.IsDeltaInstance) continue;
+            Entity rootEnt{ rootID, m_Scene };
+            PrefabInstanceComponent computedDelta;
+            if (PrefabComposer::ComputeInstanceDelta(rootEnt, computedDelta, m_PhysicsScene, &m_Context, nullptr)) {
+                deltaRootMap.emplace(rootID, std::move(computedDelta));
+                std::vector<Entity> members;
+                PrefabComposer::CollectPrefabInstanceMembers(rootEnt, members);
+                for (Entity m : members) {
+                    if (m != rootEnt) {
+                        omittedPrefabMembers.insert(static_cast<entt::entity>(m));
+                    }
+                }
+            }
+        }
+
+        const auto picCodecReg = ComponentCodecRegistry::Get().FindCodec("PrefabInstanceComponent");
+
         auto idView = registry.view<IDComponent>();
         for (auto entityID : idView) {
+            if (omittedPrefabMembers.contains(entityID)) continue;
             Entity entity{ entityID, m_Scene };
             u64 uuid = entity.GetComponent<IDComponent>().ID;
 
             ss << "  - Entity: " << uuid << "\n";
 
             ComponentWriteContext writeCtx{ registry, entityID, &userCtx, true };
-            for (const auto& reg : codecs) {
-                if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
-                if (!reg->Codec->HasComponent(registry, entityID)) continue;
-                ComponentPropertyTree tree;
-                tree.ComponentName = std::string(reg->Codec->GetComponentName());
-                if (!reg->Codec->WritePropertyTree(writeCtx, tree)) return "";
-                if (!reg->Codec->WriteYamlSection(writeCtx, tree, ss)) return "";
+            const auto deltaIt = deltaRootMap.find(entityID);
+            if (deltaIt != deltaRootMap.end()) {
+                for (const std::string_view compName : { std::string_view("TagComponent"), std::string_view("TransformComponent"), std::string_view("HierarchyComponent") }) {
+                    const auto reg = ComponentCodecRegistry::Get().FindCodec(compName);
+                    if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
+                    if (!reg->Codec->HasComponent(registry, entityID)) continue;
+                    ComponentPropertyTree tree;
+                    tree.ComponentName = std::string(compName);
+                    if (!reg->Codec->WritePropertyTree(writeCtx, tree)) return "";
+                    if (!reg->Codec->WriteYamlSection(writeCtx, tree, ss)) return "";
+                }
+                if (picCodecReg && picCodecReg->Codec && picCodecReg->Codec->SupportsPropertyTree()) {
+                    entt::registry scratchReg;
+                    const entt::entity scratchEnt = scratchReg.create();
+                    scratchReg.emplace<PrefabInstanceComponent>(scratchEnt, deltaIt->second);
+                    ComponentWriteContext scratchCtx{ scratchReg, scratchEnt, &userCtx, false };
+                    ComponentPropertyTree picTree;
+                    picTree.ComponentName = "PrefabInstanceComponent";
+                    if (!picCodecReg->Codec->WritePropertyTree(scratchCtx, picTree)) return "";
+                    if (!picCodecReg->Codec->WriteYamlSection(scratchCtx, picTree, ss)) return "";
+                }
+            } else {
+                for (const auto& reg : codecs) {
+                    if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
+                    if (!reg->Codec->HasComponent(registry, entityID)) continue;
+                    ComponentPropertyTree tree;
+                    tree.ComponentName = std::string(reg->Codec->GetComponentName());
+                    if (!reg->Codec->WritePropertyTree(writeCtx, tree)) return "";
+                    if (!reg->Codec->WriteYamlSection(writeCtx, tree, ss)) return "";
+                }
             }
 
             // Custom Entity Serializer Hook (for plugins e.g. SplineComponent, TerrainComponent)
@@ -309,6 +355,37 @@ namespace Axle {
 
             if (indent <= 2 && trimmed.rfind("- Entity:", 0) == 0) {
                 if (!flushSection()) return false;
+
+        // Pass 2: Expand delta-backed PrefabInstance roots before resolving Resource/EntityRef/Hierarchy links.
+        std::vector<std::pair<Entity, std::vector<Entity>>> authoredPrefabOrders;
+        {
+            std::vector<Entity> deltaRoots;
+            for (auto entityID : m_Scene->GetRegistry().view<IDComponent, PrefabInstanceComponent>()) {
+                const auto& pic = m_Scene->GetRegistry().get<PrefabInstanceComponent>(entityID);
+                if (pic.IsRoot && pic.IsDeltaInstance) {
+                    deltaRoots.emplace_back(entityID, m_Scene);
+                }
+            }
+            std::sort(deltaRoots.begin(), deltaRoots.end(), [](Entity a, Entity b) {
+                return static_cast<u64>(a.GetUUID()) < static_cast<u64>(b.GetUUID());
+            });
+            for (Entity rootEnt : deltaRoots) {
+                std::string expandError;
+                if (!PrefabComposer::ExpandScenePrefabInstance(
+                        rootEnt,
+                        m_Scene,
+                        m_PhysicsScene,
+                        &m_Context,
+                        PathFromUtf8(m_ResourceOwnerPath),
+                        false,
+                        &authoredPrefabOrders,
+                        &expandError)) {
+                    AXLE_ERROR("SceneSerializer: Failed expanding prefab instance: {0}", expandError);
+                    m_Scene->Clear();
+                    return false;
+                }
+            }
+        }
                 u64 uuid = 0;
                 try {
                     uuid = std::stoull(CodecYaml::Trim(trimmed.substr(9)));
@@ -320,6 +397,37 @@ namespace Axle {
                 continue;
             } else if (indent <= 4 && trimmed.back() == ':' && trimmed.find(' ') == std::string::npos) {
                 if (!flushSection()) return false;
+
+        // Pass 2: Expand delta-backed PrefabInstance roots before resolving Resource/EntityRef/Hierarchy links.
+        std::vector<std::pair<Entity, std::vector<Entity>>> authoredPrefabOrders;
+        {
+            std::vector<Entity> deltaRoots;
+            for (auto entityID : m_Scene->GetRegistry().view<IDComponent, PrefabInstanceComponent>()) {
+                const auto& pic = m_Scene->GetRegistry().get<PrefabInstanceComponent>(entityID);
+                if (pic.IsRoot && pic.IsDeltaInstance) {
+                    deltaRoots.emplace_back(entityID, m_Scene);
+                }
+            }
+            std::sort(deltaRoots.begin(), deltaRoots.end(), [](Entity a, Entity b) {
+                return static_cast<u64>(a.GetUUID()) < static_cast<u64>(b.GetUUID());
+            });
+            for (Entity rootEnt : deltaRoots) {
+                std::string expandError;
+                if (!PrefabComposer::ExpandScenePrefabInstance(
+                        rootEnt,
+                        m_Scene,
+                        m_PhysicsScene,
+                        &m_Context,
+                        PathFromUtf8(m_ResourceOwnerPath),
+                        false,
+                        &authoredPrefabOrders,
+                        &expandError)) {
+                    AXLE_ERROR("SceneSerializer: Failed expanding prefab instance: {0}", expandError);
+                    m_Scene->Clear();
+                    return false;
+                }
+            }
+        }
                 currentSectionName = trimmed.substr(0, trimmed.length() - 1);
             } else if (!currentSectionName.empty()) {
                 if (currentSectionName == "VFXComponent" && trimmed == "InlineEffectBegin:") {
@@ -330,6 +438,37 @@ namespace Axle {
         }
 
         if (!flushSection()) return false;
+
+        // Pass 2: Expand delta-backed PrefabInstance roots before resolving Resource/EntityRef/Hierarchy links.
+        std::vector<std::pair<Entity, std::vector<Entity>>> authoredPrefabOrders;
+        {
+            std::vector<Entity> deltaRoots;
+            for (auto entityID : m_Scene->GetRegistry().view<IDComponent, PrefabInstanceComponent>()) {
+                const auto& pic = m_Scene->GetRegistry().get<PrefabInstanceComponent>(entityID);
+                if (pic.IsRoot && pic.IsDeltaInstance) {
+                    deltaRoots.emplace_back(entityID, m_Scene);
+                }
+            }
+            std::sort(deltaRoots.begin(), deltaRoots.end(), [](Entity a, Entity b) {
+                return static_cast<u64>(a.GetUUID()) < static_cast<u64>(b.GetUUID());
+            });
+            for (Entity rootEnt : deltaRoots) {
+                std::string expandError;
+                if (!PrefabComposer::ExpandScenePrefabInstance(
+                        rootEnt,
+                        m_Scene,
+                        m_PhysicsScene,
+                        &m_Context,
+                        PathFromUtf8(m_ResourceOwnerPath),
+                        false,
+                        &authoredPrefabOrders,
+                        &expandError)) {
+                    AXLE_ERROR("SceneSerializer: Failed expanding prefab instance: {0}", expandError);
+                    m_Scene->Clear();
+                    return false;
+                }
+            }
+        }
 
         // Resolve canvas resources through FileSystem (VFS safe) + AF-01 UUID handles.
         for (auto entityID : m_Scene->GetRegistry().view<UICanvasComponent>()) {
@@ -518,6 +657,30 @@ namespace Axle {
 
         m_Scene->PropagateEntityState();
         m_Scene->UpdateWorldTransforms();
+
+        // Restore authored prefab sibling ordering while preserving any scene-added children.
+        auto& regAfter = m_Scene->GetRegistry();
+        for (const auto& [parentEnt, authoredList] : authoredPrefabOrders) {
+            const entt::entity parentHandle = static_cast<entt::entity>(parentEnt);
+            if (!parentEnt || !regAfter.valid(parentHandle) || !regAfter.all_of<HierarchyComponent>(parentHandle)) continue;
+            auto& hc = regAfter.get<HierarchyComponent>(parentHandle);
+            std::vector<entt::entity> ordered;
+            ordered.reserve(hc.Children.size());
+            std::unordered_set<entt::entity> seen;
+            for (Entity ch : authoredList) {
+                const entt::entity h = static_cast<entt::entity>(ch);
+                if (h != entt::null && regAfter.valid(h) && regAfter.all_of<HierarchyComponent>(h) &&
+                    regAfter.get<HierarchyComponent>(h).Parent == parentHandle && seen.insert(h).second) {
+                    ordered.push_back(h);
+                }
+            }
+            for (const entt::entity h : hc.Children) {
+                if (h != entt::null && regAfter.valid(h) && seen.insert(h).second) {
+                    ordered.push_back(h);
+                }
+            }
+            hc.Children = std::move(ordered);
+        }
         return true;
     }
 

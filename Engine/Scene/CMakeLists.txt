@@ -84,6 +84,7 @@ add_library(AxleScene STATIC
     src/GLSkeletalMeshAdapter.cpp
     src/SceneSerializer.cpp
     src/PrefabSerializer.cpp
+    src/PrefabComposer.cpp
     src/MaterialComponentCodec.cpp
     src/ScriptRegistry.cpp
     src/ScriptHotReloadManager.cpp

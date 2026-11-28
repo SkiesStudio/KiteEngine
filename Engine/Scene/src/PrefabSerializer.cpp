@@ -1,4 +1,5 @@
 #include <Axle/PrefabSerializer.hpp>
+#include <Axle/PrefabComposer.hpp>
 #include "SceneCodecUserContext.hpp"
 
 #include <Axle/AnimationSceneBinding.hpp>
@@ -346,6 +347,98 @@ namespace Axle {
             return true;
         }
 
+        std::shared_ptr<AssetBlock> BuildNodeBlock(const PrefabNode& node, const std::string& blockType) {
+            auto nodeBlock = std::make_shared<AssetBlock>();
+            nodeBlock->Type = blockType;
+            nodeBlock->SetUInt64("nodeUUID", static_cast<u64>(node.NodeUUID));
+            nodeBlock->SetUInt64("parentUUID", static_cast<u64>(node.ParentUUID));
+            nodeBlock->SetString("tag", node.Tag);
+            nodeBlock->SetBool("inheritTransform", node.InheritTransform);
+            nodeBlock->SetBool("inheritScale", node.InheritScale);
+            if (node.IsNestedPrefabMount()) {
+                nodeBlock->SetUInt64("nestedPrefabUUID", static_cast<u64>(node.NestedPrefabUUID));
+                nodeBlock->SetString("nestedPrefabRef", node.NestedPrefabRef);
+            }
+
+            for (const auto& [compName, compTree] : node.Components) {
+                if (compName == "HierarchyComponent" || compName == "PrefabInstanceComponent") continue;
+                auto compBlock = std::make_shared<AssetBlock>();
+                compBlock->Type = "Component";
+                compBlock->SetString("type", compName);
+                for (const auto& [propPath, propVal] : compTree.Properties) {
+                    auto propBlock = std::make_shared<AssetBlock>();
+                    propBlock->Type = "Property";
+                    WritePropertyValueBlock(*propBlock, propPath, propVal);
+                    compBlock->Children.push_back(std::move(propBlock));
+                }
+                nodeBlock->Children.push_back(std::move(compBlock));
+            }
+
+            for (const auto& sec : node.PassiveSections) {
+                auto secBlock = std::make_shared<AssetBlock>();
+                secBlock->Type = "PassiveSection";
+                secBlock->SetString("sectionName", sec.SectionName);
+                secBlock->SetStringArray("lines", sec.Lines);
+                nodeBlock->Children.push_back(std::move(secBlock));
+            }
+            return nodeBlock;
+        }
+
+        bool ParseNodeBlock(const AssetBlock& block, PrefabNode& outNode, std::string* outError) {
+            const u64 nodeUUID = block.GetUInt64("nodeUUID", 0);
+            if (nodeUUID == 0) {
+                if (outError) *outError = "Prefab Node has zero nodeUUID";
+                return false;
+            }
+            outNode = PrefabNode{};
+            outNode.NodeUUID = UUID(nodeUUID);
+            outNode.ParentUUID = UUID(block.GetUInt64("parentUUID", 0));
+            outNode.Tag = block.GetString("tag", "Entity");
+            outNode.InheritTransform = block.GetBool("inheritTransform", true);
+            outNode.InheritScale = block.GetBool("inheritScale", true);
+            outNode.NestedPrefabUUID = UUID(block.GetUInt64("nestedPrefabUUID", 0));
+            outNode.NestedPrefabRef = block.GetString("nestedPrefabRef", "");
+
+            for (const auto& sub : block.Children) {
+                if (!sub) continue;
+                if (sub->Type == "Component") {
+                    const std::string compType = sub->GetString("type", "");
+                    if (compType.empty() || compType == "HierarchyComponent" || compType == "PrefabInstanceComponent") continue;
+                    ComponentPropertyTree tree;
+                    tree.ComponentName = compType;
+                    for (const auto& propChild : sub->Children) {
+                        if (!propChild || propChild->Type != "Property") continue;
+                        std::string pPath;
+                        PropertyValue pVal;
+                        if (ReadPropertyValueBlock(*propChild, pPath, pVal)) {
+                            tree.Properties[std::move(pPath)] = std::move(pVal);
+                        }
+                    }
+                    outNode.Components.emplace(compType, std::move(tree));
+                } else if (sub->Type == "PassiveSection") {
+                    const std::string secName = sub->GetString("sectionName", "");
+                    if (secName.empty()) continue;
+                    const auto* linesProp = sub->GetProperty("lines");
+                    UnknownComponentSection sec;
+                    sec.SectionName = secName;
+                    if (linesProp) sec.Lines = linesProp->AsStringArray();
+                    outNode.PassiveSections.push_back(std::move(sec));
+                }
+            }
+
+            SyncComponentsToTagAndTransform(outNode);
+            SyncTagAndTransformToComponents(outNode);
+            return true;
+        }
+
+        bool HasAnyNestedMount(const PrefabNode& node) {
+            if (node.IsNestedPrefabMount()) return true;
+            for (const auto& child : node.Children) {
+                if (HasAnyNestedMount(child)) return true;
+            }
+            return false;
+        }
+
         struct EntityRollbackGuard {
             Scene* TargetScene = nullptr;
             PhysicsScene* TargetPhysics = nullptr;
@@ -500,9 +593,24 @@ namespace Axle {
         }
 
         std::vector<PrefabNode> flatNodes;
+        std::vector<PrefabNode> flatAddedNodes;
         std::unordered_set<u64> seenUUIDs;
-        if (!FlattenAndValidateNodes(copy.RootNode, UUID(0), flatNodes, seenUUIDs, outError) || flatNodes.empty()) {
-            return {};
+        const bool isVariant = copy.IsVariant();
+        if (!isVariant) {
+            if (!FlattenAndValidateNodes(copy.RootNode, UUID(0), flatNodes, seenUUIDs, outError) || flatNodes.empty()) {
+                return {};
+            }
+        } else if (static_cast<u64>(copy.RootNode.NodeUUID) != 0) {
+            if (!FlattenAndValidateNodes(copy.RootNode, UUID(0), flatNodes, seenUUIDs, outError)) {
+                return {};
+            }
+        }
+
+        for (auto& addedRoot : copy.AddedNodes) {
+            const UUID preservedParent = addedRoot.ParentUUID;
+            if (!FlattenAndValidateNodes(addedRoot, preservedParent, flatAddedNodes, seenUUIDs, outError)) {
+                return {};
+            }
         }
 
         AssetDocument doc;
@@ -516,37 +624,45 @@ namespace Axle {
         doc.Root->SetString("basePrefabRef", copy.BasePrefabRef);
 
         for (const auto& node : flatNodes) {
-            auto nodeBlock = std::make_shared<AssetBlock>();
-            nodeBlock->Type = "Node";
-            nodeBlock->SetUInt64("nodeUUID", static_cast<u64>(node.NodeUUID));
-            nodeBlock->SetUInt64("parentUUID", static_cast<u64>(node.ParentUUID));
-            nodeBlock->SetString("tag", node.Tag);
-            nodeBlock->SetBool("inheritTransform", node.InheritTransform);
-            nodeBlock->SetBool("inheritScale", node.InheritScale);
+            doc.Root->Children.push_back(BuildNodeBlock(node, "Node"));
+        }
 
-            for (const auto& [compName, compTree] : node.Components) {
-                if (compName == "HierarchyComponent" || compName == "PrefabInstanceComponent") continue;
-                auto compBlock = std::make_shared<AssetBlock>();
-                compBlock->Type = "Component";
-                compBlock->SetString("type", compName);
-                for (const auto& [propPath, propVal] : compTree.Properties) {
+        for (const auto& added : flatAddedNodes) {
+            doc.Root->Children.push_back(BuildNodeBlock(added, "AddedNode"));
+        }
+
+        for (const UUID removedID : copy.RemovedNodeUUIDs) {
+            auto remBlock = std::make_shared<AssetBlock>();
+            remBlock->Type = "RemovedNode";
+            remBlock->SetUInt64("nodeUUID", static_cast<u64>(removedID));
+            doc.Root->Children.push_back(std::move(remBlock));
+        }
+
+        for (const auto& co : copy.ComponentOverrides) {
+            auto compOvBlock = std::make_shared<AssetBlock>();
+            compOvBlock->Type = "ComponentOverride";
+            compOvBlock->SetUInt64("targetNodeUUID", static_cast<u64>(co.TargetNodeUUID));
+            compOvBlock->SetString("component", co.ComponentName);
+            compOvBlock->SetString("action", co.Added ? "add" : "remove");
+            if (co.Added) {
+                for (const auto& [propPath, propVal] : co.InitialValues.Properties) {
                     auto propBlock = std::make_shared<AssetBlock>();
                     propBlock->Type = "Property";
                     WritePropertyValueBlock(*propBlock, propPath, propVal);
-                    compBlock->Children.push_back(std::move(propBlock));
+                    compOvBlock->Children.push_back(std::move(propBlock));
                 }
-                nodeBlock->Children.push_back(std::move(compBlock));
             }
+            doc.Root->Children.push_back(std::move(compOvBlock));
+        }
 
-            for (const auto& sec : node.PassiveSections) {
-                auto secBlock = std::make_shared<AssetBlock>();
-                secBlock->Type = "PassiveSection";
-                secBlock->SetString("sectionName", sec.SectionName);
-                secBlock->SetStringArray("lines", sec.Lines);
-                nodeBlock->Children.push_back(std::move(secBlock));
-            }
-
-            doc.Root->Children.push_back(std::move(nodeBlock));
+        for (const auto& po : copy.PropertyOverrides) {
+            auto propOvBlock = std::make_shared<AssetBlock>();
+            propOvBlock->Type = "PropertyOverride";
+            propOvBlock->SetUInt64("targetNodeUUID", static_cast<u64>(po.TargetNodeUUID));
+            propOvBlock->SetString("component", po.ComponentName);
+            WritePropertyValueBlock(*propOvBlock, po.PropertyPath, po.Value);
+            propOvBlock->SetBool("remove", po.Remove);
+            doc.Root->Children.push_back(std::move(propOvBlock));
         }
 
         return AssetDSL::SerializeDocument(doc);
@@ -588,122 +704,191 @@ namespace Axle {
             return result;
         }
 
-        const UUID rootNodeUUID(dsl.Root->GetUInt64("rootNodeUUID", 0));
-        if (static_cast<u64>(rootNodeUUID) == 0) {
-            if (outError) *outError = "Prefab rootNodeUUID is missing or zero";
-            return result;
-        }
-
         result.SchemaVersion = schemaVersion;
         result.Name = dsl.Root->GetString("name", sourcePath.empty() ? "Prefab" : PathToUtf8(sourcePath.stem()));
         result.BasePrefabUUID = UUID(dsl.Root->GetUInt64("basePrefabUUID", 0));
         result.BasePrefabRef = dsl.Root->GetString("basePrefabRef", "");
+        const UUID rootNodeUUID(dsl.Root->GetUInt64("rootNodeUUID", 0));
+
+        if (!result.IsVariant() && static_cast<u64>(rootNodeUUID) == 0) {
+            if (outError) *outError = "Prefab rootNodeUUID is missing or zero";
+            return result;
+        }
 
         std::vector<u64> order;
         std::unordered_map<u64, PrefabNode> parsedNodes;
+        std::vector<u64> addedOrder;
+        std::unordered_map<u64, PrefabNode> parsedAddedNodes;
+
         for (const auto& child : dsl.Root->Children) {
-            if (!child || child->Type != "Node") continue;
-
-            const u64 nodeUUID = child->GetUInt64("nodeUUID", 0);
-            if (nodeUUID == 0) {
-                if (outError) *outError = "Prefab Node has zero nodeUUID";
-                return result;
-            }
-            if (parsedNodes.contains(nodeUUID)) {
-                if (outError) *outError = "Duplicate Prefab Node UUID: " + std::to_string(nodeUUID);
-                return result;
-            }
-
-            PrefabNode node;
-            node.NodeUUID = UUID(nodeUUID);
-            node.ParentUUID = UUID(child->GetUInt64("parentUUID", 0));
-            node.Tag = child->GetString("tag", "Entity");
-            node.InheritTransform = child->GetBool("inheritTransform", true);
-            node.InheritScale = child->GetBool("inheritScale", true);
-
-            for (const auto& sub : child->Children) {
-                if (!sub) continue;
-                if (sub->Type == "Component") {
-                    const std::string compType = sub->GetString("type", "");
-                    if (compType.empty() || compType == "HierarchyComponent" || compType == "PrefabInstanceComponent") continue;
-                    ComponentPropertyTree tree;
-                    tree.ComponentName = compType;
-                    for (const auto& propChild : sub->Children) {
+            if (!child) continue;
+            if (child->Type == "Node") {
+                PrefabNode node;
+                if (!ParseNodeBlock(*child, node, outError)) return result;
+                const u64 id = static_cast<u64>(node.NodeUUID);
+                if (parsedNodes.contains(id) || parsedAddedNodes.contains(id)) {
+                    if (outError) *outError = "Duplicate Prefab Node UUID: " + std::to_string(id);
+                    return result;
+                }
+                order.push_back(id);
+                parsedNodes.emplace(id, std::move(node));
+            } else if (child->Type == "AddedNode") {
+                PrefabNode node;
+                if (!ParseNodeBlock(*child, node, outError)) return result;
+                const u64 id = static_cast<u64>(node.NodeUUID);
+                if (parsedNodes.contains(id) || parsedAddedNodes.contains(id)) {
+                    if (outError) *outError = "Duplicate Prefab AddedNode UUID: " + std::to_string(id);
+                    return result;
+                }
+                addedOrder.push_back(id);
+                parsedAddedNodes.emplace(id, std::move(node));
+            } else if (child->Type == "RemovedNode") {
+                const u64 id = child->GetUInt64("nodeUUID", 0);
+                if (id != 0) result.RemovedNodeUUIDs.push_back(UUID(id));
+            } else if (child->Type == "ComponentOverride") {
+                PrefabComponentOverride co;
+                co.TargetNodeUUID = UUID(child->GetUInt64("targetNodeUUID", 0));
+                co.ComponentName = child->GetString("component", "");
+                const std::string action = child->GetString("action", "add");
+                co.Added = (action != "remove");
+                if (static_cast<u64>(co.TargetNodeUUID) == 0 || co.ComponentName.empty()) continue;
+                if (co.Added) {
+                    co.InitialValues.ComponentName = co.ComponentName;
+                    for (const auto& propChild : child->Children) {
                         if (!propChild || propChild->Type != "Property") continue;
                         std::string pPath;
                         PropertyValue pVal;
                         if (ReadPropertyValueBlock(*propChild, pPath, pVal)) {
-                            tree.Properties[std::move(pPath)] = std::move(pVal);
+                            co.InitialValues.Properties[std::move(pPath)] = std::move(pVal);
                         }
                     }
-                    node.Components.emplace(compType, std::move(tree));
-                } else if (sub->Type == "PassiveSection") {
-                    const std::string secName = sub->GetString("sectionName", "");
-                    if (secName.empty()) continue;
-                    const auto* linesProp = sub->GetProperty("lines");
-                    UnknownComponentSection sec;
-                    sec.SectionName = secName;
-                    if (linesProp) sec.Lines = linesProp->AsStringArray();
-                    node.PassiveSections.push_back(std::move(sec));
+                }
+                result.ComponentOverrides.push_back(std::move(co));
+            } else if (child->Type == "PropertyOverride") {
+                PrefabPropertyOverride po;
+                po.TargetNodeUUID = UUID(child->GetUInt64("targetNodeUUID", 0));
+                po.ComponentName = child->GetString("component", "");
+                po.Remove = child->GetBool("remove", false);
+                std::string pPath;
+                PropertyValue pVal;
+                if (static_cast<u64>(po.TargetNodeUUID) != 0 &&
+                    !po.ComponentName.empty() &&
+                    ReadPropertyValueBlock(*child, pPath, pVal)) {
+                    po.PropertyPath = std::move(pPath);
+                    po.Value = std::move(pVal);
+                    result.PropertyOverrides.push_back(std::move(po));
                 }
             }
-
-            SyncComponentsToTagAndTransform(node);
-            SyncTagAndTransformToComponents(node);
-            order.push_back(nodeUUID);
-            parsedNodes.emplace(nodeUUID, std::move(node));
         }
 
-        if (order.empty() || !parsedNodes.contains(static_cast<u64>(rootNodeUUID))) {
+        if (!order.empty()) {
+            if (static_cast<u64>(rootNodeUUID) == 0 || !parsedNodes.contains(static_cast<u64>(rootNodeUUID))) {
+                if (outError) *outError = "Prefab is missing root node";
+                return result;
+            }
+            if (static_cast<u64>(parsedNodes.at(static_cast<u64>(rootNodeUUID)).ParentUUID) != 0) {
+                if (outError) *outError = "Prefab root node cannot declare a parent";
+                return result;
+            }
+
+            std::unordered_map<u64, std::vector<u64>> childrenByParent;
+            for (u64 id : order) {
+                const u64 parent = static_cast<u64>(parsedNodes.at(id).ParentUUID);
+                if (id == static_cast<u64>(rootNodeUUID)) continue;
+                if (parent == 0 || parent == id || !parsedNodes.contains(parent)) {
+                    if (outError) *outError = "Prefab hierarchy contains invalid parentUUID link";
+                    return result;
+                }
+                childrenByParent[parent].push_back(id);
+            }
+
+            std::unordered_set<u64> visited;
+            std::unordered_set<u64> visiting;
+            std::function<bool(u64, PrefabNode&)> assembleTree = [&](u64 id, PrefabNode& outNode) -> bool {
+                if (!visiting.insert(id).second || !visited.insert(id).second) {
+                    if (outError) *outError = "Cycle detected in Prefab node hierarchy";
+                    return false;
+                }
+                outNode = std::move(parsedNodes.at(id));
+                const auto chIt = childrenByParent.find(id);
+                if (chIt != childrenByParent.end()) {
+                    for (u64 childId : chIt->second) {
+                        PrefabNode childNode;
+                        if (!assembleTree(childId, childNode)) return false;
+                        outNode.Children.push_back(std::move(childNode));
+                    }
+                }
+                visiting.erase(id);
+                return true;
+            };
+
+            if (!assembleTree(static_cast<u64>(rootNodeUUID), result.RootNode)) {
+                result = PrefabDocument{};
+                result.SourcePath = sourcePath;
+                return result;
+            }
+            if (visited.size() != order.size()) {
+                if (outError) *outError = "Disconnected or cyclic nodes exist in Prefab document";
+                result = PrefabDocument{};
+                result.SourcePath = sourcePath;
+                return result;
+            }
+        } else if (!result.IsVariant()) {
             if (outError) *outError = "Prefab is missing root node";
             return result;
         }
-        if (static_cast<u64>(parsedNodes.at(static_cast<u64>(rootNodeUUID)).ParentUUID) != 0) {
-            if (outError) *outError = "Prefab root node cannot declare a parent";
-            return result;
-        }
 
-        std::unordered_map<u64, std::vector<u64>> childrenByParent;
-        for (u64 id : order) {
-            const u64 parent = static_cast<u64>(parsedNodes.at(id).ParentUUID);
-            if (id == static_cast<u64>(rootNodeUUID)) continue;
-            if (parent == 0 || parent == id || !parsedNodes.contains(parent)) {
-                if (outError) *outError = "Prefab hierarchy contains invalid parentUUID link";
-                return result;
-            }
-            childrenByParent[parent].push_back(id);
-        }
-
-        std::unordered_set<u64> visited;
-        std::unordered_set<u64> visiting;
-        std::function<bool(u64, PrefabNode&)> assembleTree = [&](u64 id, PrefabNode& outNode) -> bool {
-            if (!visiting.insert(id).second || !visited.insert(id).second) {
-                if (outError) *outError = "Cycle detected in Prefab node hierarchy";
-                return false;
-            }
-            outNode = std::move(parsedNodes.at(id));
-            const auto chIt = childrenByParent.find(id);
-            if (chIt != childrenByParent.end()) {
-                for (u64 childId : chIt->second) {
-                    PrefabNode childNode;
-                    if (!assembleTree(childId, childNode)) return false;
-                    outNode.Children.push_back(std::move(childNode));
+        if (!addedOrder.empty()) {
+            std::unordered_map<u64, std::vector<u64>> addedChildrenByParent;
+            std::vector<u64> topLevelAdded;
+            for (u64 id : addedOrder) {
+                const u64 parent = static_cast<u64>(parsedAddedNodes.at(id).ParentUUID);
+                if (parent == id) {
+                    if (outError) *outError = "AddedNode cannot parent itself";
+                    result = PrefabDocument{};
+                    result.SourcePath = sourcePath;
+                    return result;
+                }
+                if (parsedAddedNodes.contains(parent)) {
+                    addedChildrenByParent[parent].push_back(id);
+                } else {
+                    topLevelAdded.push_back(id);
                 }
             }
-            visiting.erase(id);
-            return true;
-        };
-
-        if (!assembleTree(static_cast<u64>(rootNodeUUID), result.RootNode)) {
-            result = PrefabDocument{};
-            result.SourcePath = sourcePath;
-            return result;
-        }
-        if (visited.size() != order.size()) {
-            if (outError) *outError = "Disconnected or cyclic nodes exist in Prefab document";
-            result = PrefabDocument{};
-            result.SourcePath = sourcePath;
-            return result;
+            std::unordered_set<u64> addedVisited;
+            std::unordered_set<u64> addedVisiting;
+            std::function<bool(u64, PrefabNode&)> assembleAdded = [&](u64 id, PrefabNode& outNode) -> bool {
+                if (!addedVisiting.insert(id).second || !addedVisited.insert(id).second) {
+                    if (outError) *outError = "Cycle detected in Prefab AddedNodes hierarchy";
+                    return false;
+                }
+                outNode = std::move(parsedAddedNodes.at(id));
+                const auto chIt = addedChildrenByParent.find(id);
+                if (chIt != addedChildrenByParent.end()) {
+                    for (u64 cid : chIt->second) {
+                        PrefabNode cNode;
+                        if (!assembleAdded(cid, cNode)) return false;
+                        outNode.Children.push_back(std::move(cNode));
+                    }
+                }
+                addedVisiting.erase(id);
+                return true;
+            };
+            for (u64 topID : topLevelAdded) {
+                PrefabNode topAdded;
+                if (!assembleAdded(topID, topAdded)) {
+                    result = PrefabDocument{};
+                    result.SourcePath = sourcePath;
+                    return result;
+                }
+                result.AddedNodes.push_back(std::move(topAdded));
+            }
+            if (addedVisited.size() != addedOrder.size()) {
+                if (outError) *outError = "Cycle detected in Prefab AddedNodes hierarchy";
+                result = PrefabDocument{};
+                result.SourcePath = sourcePath;
+                return result;
+            }
         }
 
         result.IsValid = true;
@@ -735,13 +920,7 @@ namespace Axle {
                                          const SceneSerializerContext* context,
                                          std::string* outError) {
         if (!targetScene) return {};
-        const PrefabDocument doc = LoadPrefabDocument(filepath, outError);
-        if (!doc.IsValid) {
-            AXLE_ERROR("PrefabSerializer: Failed to load prefab '{0}': {1}",
-                PathToUtf8(filepath), outError ? *outError : "invalid prefab");
-            return {};
-        }
-        return InstantiateDocument(doc, targetScene, physicsScene, spawnPosition, context, false, true, outError);
+        return PrefabComposer::InstantiatePrefab(filepath, targetScene, physicsScene, spawnPosition, context, nullptr, outError);
     }
 
     Entity PrefabSerializer::InstantiateDocument(const PrefabDocument& data,
@@ -755,6 +934,22 @@ namespace Axle {
         if (!data.IsValid || !targetScene || !targetScene->CanMutate()) {
             if (outError) *outError = "Invalid prefab document or immutable target scene";
             return {};
+        }
+
+        ComposedPrefabResult composed;
+        const PrefabDocument* effectiveDoc = &data;
+        const bool needsCompose = data.IsVariant() ||
+                                  !data.AddedNodes.empty() ||
+                                  !data.RemovedNodeUUIDs.empty() ||
+                                  !data.ComponentOverrides.empty() ||
+                                  !data.PropertyOverrides.empty() ||
+                                  HasAnyNestedMount(data.RootNode);
+        if (needsCompose) {
+            if (!PrefabComposer::ComposeDocument(data, composed)) {
+                if (outError) *outError = composed.ErrorMessage.empty() ? "Prefab composition failed" : composed.ErrorMessage;
+                return {};
+            }
+            effectiveDoc = &composed.ComposedDocument;
         }
 
         RegisterRuntimeComponentCodecs();
@@ -773,7 +968,7 @@ namespace Axle {
             }
             return true;
         };
-        if (!flatten(data.RootNode) || flatNodes.empty()) return {};
+        if (!flatten(effectiveDoc->RootNode) || flatNodes.empty()) return {};
 
         SceneData::ExtensionTransaction transaction(*targetScene);
         EntityRollbackGuard rollback{ targetScene, physicsScene };
@@ -803,14 +998,17 @@ namespace Axle {
             uuidHandleMap.emplace(UUID(oldID), static_cast<entt::entity>(entity));
         }
 
-        std::string sourceAssetRef = PathToUtf8(data.SourcePath);
-        if (!data.SourcePath.empty()) {
+        std::string sourceAssetRef = PathToUtf8(effectiveDoc->SourcePath);
+        if (!effectiveDoc->SourcePath.empty()) {
             std::string relRef;
-            if (FileSystem::MakeAssetReference(data.SourcePath, relRef)) {
+            if (FileSystem::MakeAssetReference(effectiveDoc->SourcePath, relRef)) {
                 sourceAssetRef = std::move(relRef);
             }
         }
-        const UUID prefabSourceUUID = static_cast<u64>(data.AssetUUID) != 0 ? data.AssetUUID : data.RootNode.NodeUUID;
+        const UUID prefabSourceUUID = static_cast<u64>(effectiveDoc->AssetUUID) != 0
+            ? effectiveDoc->AssetUUID
+            : effectiveDoc->RootNode.NodeUUID;
+        const bool enableDeltaPersistence = !effectiveDoc->SourcePath.empty() && !sourceAssetRef.empty();
 
         auto& registry = targetScene->GetRegistry();
         SceneCodecUserContext userCtx{ context, physicsScene, false, nullptr };
@@ -845,11 +1043,19 @@ namespace Axle {
             }
 
             if (stampPrefabInstance) {
-                entity.AddOrReplaceComponent<PrefabInstanceComponent>(
+                auto& pic = entity.AddOrReplaceComponent<PrefabInstanceComponent>(
                     sourceAssetRef,
                     prefabSourceUUID,
                     node->NodeUUID,
-                    (i == 0));
+                    (i == 0),
+                    (i == 0 && enableDeltaPersistence));
+                if (i == 0) {
+                    pic.NodeEntityUUIDMap.clear();
+                    for (const auto& [nodeID, entID] : oldToNewUUID) {
+                        pic.NodeEntityUUIDMap.emplace(UUID(nodeID), UUID(entID));
+                    }
+                    pic.UnresolvedOverrides = composed.UnresolvedOverrides;
+                }
             }
 
             // Clear runtime caches & bind script slots cleanly.
@@ -882,7 +1088,7 @@ namespace Axle {
                 ResolveAnimationBinding(
                     registry.try_get<SkeletalMeshComponent>(entHandle),
                     registry.try_get<AnimatorComponent>(entHandle),
-                    PathToUtf8(data.SourcePath));
+                    PathToUtf8(effectiveDoc->SourcePath));
             }
             if (entity.HasComponent<UICanvasComponent>()) {
                 auto& uic = entity.GetComponent<UICanvasComponent>();
@@ -998,7 +1204,7 @@ namespace Axle {
             }
         }
 
-        Entity rootEntity = oldToEntity.at(static_cast<u64>(data.RootNode.NodeUUID));
+        Entity rootEntity = oldToEntity.at(static_cast<u64>(effectiveDoc->RootNode.NodeUUID));
         if (!transaction.Commit()) {
             targetScene->StopAfterExtensionFailure();
             if (outError) *outError = "Scene extension commit failed during Prefab instantiation";
@@ -1007,7 +1213,7 @@ namespace Axle {
         rollback.Committed = true;
 
         AXLE_INFO("PrefabSerializer: Instantiated Prefab '{0}' ({1} entities) into scene at ({2:.2f}, {3:.2f}, {4:.2f})",
-            data.RootNode.Tag, flatNodes.size(), spawnPosition.x, spawnPosition.y, spawnPosition.z);
+            effectiveDoc->RootNode.Tag, flatNodes.size(), spawnPosition.x, spawnPosition.y, spawnPosition.z);
         return rootEntity;
     }
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iomanip>
 #include <sstream>
 #include <unordered_set>
 
@@ -389,6 +390,233 @@ namespace Axle {
 
         void WriteIVec3(std::ostream& out, std::string_view key, const glm::ivec3& v) {
             out << "      " << key << ": [ " << v.x << " , " << v.y << " , " << v.z << " ]\n";
+        }
+
+        std::string_view PropertyKindToString(PropertyValueKind kind) {
+            switch (kind) {
+                case PropertyValueKind::Null:       return "null";
+                case PropertyValueKind::Bool:       return "bool";
+                case PropertyValueKind::Int64:      return "int64";
+                case PropertyValueKind::UInt64:     return "uint64";
+                case PropertyValueKind::Float:      return "float";
+                case PropertyValueKind::Double:     return "double";
+                case PropertyValueKind::String:     return "string";
+                case PropertyValueKind::Vec2:       return "vec2";
+                case PropertyValueKind::Vec3:       return "vec3";
+                case PropertyValueKind::Vec4:       return "vec4";
+                case PropertyValueKind::Quat:       return "quat";
+                case PropertyValueKind::IVec3:      return "ivec3";
+                case PropertyValueKind::StringList: return "stringList";
+                default:                            return "null";
+            }
+        }
+
+        PropertyValueKind StringToPropertyKind(std::string_view text) {
+            if (text == "bool")       return PropertyValueKind::Bool;
+            if (text == "int64")      return PropertyValueKind::Int64;
+            if (text == "uint64")     return PropertyValueKind::UInt64;
+            if (text == "float")      return PropertyValueKind::Float;
+            if (text == "double")     return PropertyValueKind::Double;
+            if (text == "string")     return PropertyValueKind::String;
+            if (text == "vec2")       return PropertyValueKind::Vec2;
+            if (text == "vec3")       return PropertyValueKind::Vec3;
+            if (text == "vec4")       return PropertyValueKind::Vec4;
+            if (text == "quat")       return PropertyValueKind::Quat;
+            if (text == "ivec3")      return PropertyValueKind::IVec3;
+            if (text == "stringList") return PropertyValueKind::StringList;
+            return PropertyValueKind::Null;
+        }
+
+        std::string FormatPropertyValue(const PropertyValue& val) {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(6);
+            switch (val.Kind) {
+                case PropertyValueKind::Null:
+                    return "\"\"";
+                case PropertyValueKind::Bool:
+                    return val.BoolVal ? "true" : "false";
+                case PropertyValueKind::Int64:
+                    return std::to_string(val.IntVal);
+                case PropertyValueKind::UInt64:
+                    return std::to_string(val.UIntVal);
+                case PropertyValueKind::Float:
+                    oss << val.AsFloat();
+                    return oss.str();
+                case PropertyValueKind::Double:
+                    oss << std::setprecision(9) << val.DoubleVal;
+                    return oss.str();
+                case PropertyValueKind::String:
+                    return EscapeQuotedString(val.StringVal);
+                case PropertyValueKind::Vec2: {
+                    const glm::vec2 v = val.AsVec2();
+                    oss << "[ " << v.x << " , " << v.y << " ]";
+                    return oss.str();
+                }
+                case PropertyValueKind::Vec3: {
+                    const glm::vec3 v = val.AsVec3();
+                    oss << "[ " << v.x << " , " << v.y << " , " << v.z << " ]";
+                    return oss.str();
+                }
+                case PropertyValueKind::Vec4: {
+                    const glm::vec4 v = val.AsVec4();
+                    oss << "[ " << v.x << " , " << v.y << " , " << v.z << " , " << v.w << " ]";
+                    return oss.str();
+                }
+                case PropertyValueKind::Quat: {
+                    const glm::quat q = val.AsQuat();
+                    oss << "[ " << q.w << " , " << q.x << " , " << q.y << " , " << q.z << " ]";
+                    return oss.str();
+                }
+                case PropertyValueKind::IVec3: {
+                    const glm::ivec3 iv = val.AsIVec3();
+                    oss << "[ " << iv.x << " , " << iv.y << " , " << iv.z << " ]";
+                    return oss.str();
+                }
+                case PropertyValueKind::StringList: {
+                    oss << "[";
+                    for (size_t i = 0; i < val.StringListVal.size(); ++i) {
+                        if (i > 0) oss << ", ";
+                        oss << EscapeQuotedString(val.StringListVal[i]);
+                    }
+                    oss << "]";
+                    return oss.str();
+                }
+            }
+            return "\"\"";
+        }
+
+        bool ParsePropertyValue(PropertyValueKind kind, std::string_view rawValue, PropertyValue& outValue) {
+            const std::string trimmed = Trim(rawValue);
+            switch (kind) {
+                case PropertyValueKind::Null:
+                    outValue = PropertyValue::Null();
+                    return true;
+                case PropertyValueKind::Bool: {
+                    bool b = false;
+                    if (!ParseBool(trimmed, b)) return false;
+                    outValue = PropertyValue::FromBool(b);
+                    return true;
+                }
+                case PropertyValueKind::Int64: {
+                    if (trimmed.empty()) return false;
+                    try {
+                        size_t idx = 0;
+                        long long parsed = std::stoll(trimmed, &idx, 10);
+                        if (idx != trimmed.size()) return false;
+                        outValue = PropertyValue::FromInt(static_cast<int64_t>(parsed));
+                        return true;
+                    } catch (...) {
+                        return false;
+                    }
+                }
+                case PropertyValueKind::UInt64: {
+                    if (trimmed.empty() || trimmed.front() == '-') return false;
+                    try {
+                        size_t idx = 0;
+                        unsigned long long parsed = std::stoull(trimmed, &idx, 10);
+                        if (idx != trimmed.size()) return false;
+                        outValue = PropertyValue::FromUInt64(static_cast<uint64_t>(parsed));
+                        return true;
+                    } catch (...) {
+                        return false;
+                    }
+                }
+                case PropertyValueKind::Float: {
+                    if (trimmed.empty()) return false;
+                    try {
+                        size_t idx = 0;
+                        float parsed = std::stof(trimmed, &idx);
+                        if (idx != trimmed.size() || !std::isfinite(parsed)) return false;
+                        outValue = PropertyValue::FromFloat(parsed);
+                        return true;
+                    } catch (...) {
+                        return false;
+                    }
+                }
+                case PropertyValueKind::Double: {
+                    if (trimmed.empty()) return false;
+                    try {
+                        size_t idx = 0;
+                        double parsed = std::stod(trimmed, &idx);
+                        if (idx != trimmed.size() || !std::isfinite(parsed)) return false;
+                        outValue = PropertyValue::FromDouble(parsed);
+                        return true;
+                    } catch (...) {
+                        return false;
+                    }
+                }
+                case PropertyValueKind::String:
+                    outValue = PropertyValue::FromString(UnescapeQuotedString(rawValue));
+                    return true;
+                case PropertyValueKind::Vec2: {
+                    glm::vec2 v(0.0f);
+                    if (!ParseVec2(trimmed, v)) return false;
+                    outValue = PropertyValue::FromVec2(v);
+                    return true;
+                }
+                case PropertyValueKind::Vec3: {
+                    glm::vec3 v(0.0f);
+                    if (!ParseVec3(trimmed, v)) return false;
+                    outValue = PropertyValue::FromVec3(v);
+                    return true;
+                }
+                case PropertyValueKind::Vec4: {
+                    glm::vec4 v(0.0f);
+                    if (!ParseVec4(trimmed, v)) return false;
+                    outValue = PropertyValue::FromVec4(v);
+                    return true;
+                }
+                case PropertyValueKind::Quat: {
+                    glm::quat q(1.0f, 0.0f, 0.0f, 0.0f);
+                    if (!ParseQuat(trimmed, q)) return false;
+                    outValue = PropertyValue::FromQuat(q);
+                    return true;
+                }
+                case PropertyValueKind::IVec3: {
+                    glm::ivec3 iv(0);
+                    if (!ParseIVec3(trimmed, iv)) return false;
+                    outValue = PropertyValue::FromIVec3(iv);
+                    return true;
+                }
+                case PropertyValueKind::StringList: {
+                    std::vector<std::string> items;
+                    std::string_view inner = trimmed;
+                    if (inner.size() >= 2 && inner.front() == '[' && inner.back() == ']') {
+                        inner = inner.substr(1, inner.size() - 2);
+                    }
+                    size_t i = 0;
+                    while (i < inner.size()) {
+                        while (i < inner.size() && (std::isspace(static_cast<unsigned char>(inner[i])) || inner[i] == ',')) {
+                            ++i;
+                        }
+                        if (i >= inner.size()) break;
+                        if (inner[i] == '"') {
+                            size_t start = i++;
+                            while (i < inner.size()) {
+                                if (inner[i] == '\\' && i + 1 < inner.size()) {
+                                    i += 2;
+                                } else if (inner[i] == '"') {
+                                    ++i;
+                                    break;
+                                } else {
+                                    ++i;
+                                }
+                            }
+                            items.push_back(UnescapeQuotedString(inner.substr(start, i - start)));
+                        } else {
+                            size_t start = i;
+                            while (i < inner.size() && inner[i] != ',') {
+                                ++i;
+                            }
+                            const std::string item = Trim(inner.substr(start, i - start));
+                            if (!item.empty()) items.push_back(item);
+                        }
+                    }
+                    outValue = PropertyValue::FromStringList(std::move(items));
+                    return true;
+                }
+            }
+            return false;
         }
 
     } // namespace CodecYaml

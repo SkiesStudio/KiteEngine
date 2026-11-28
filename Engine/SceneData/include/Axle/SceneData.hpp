@@ -148,6 +148,7 @@ namespace Axle {
         friend class Entity;
         friend class SceneExtensionRegistry;
         friend class PrefabSerializer;
+        friend class PrefabComposer;
         void BeginExtensionTransaction();
         bool EndExtensionTransaction(bool commit);
     };
