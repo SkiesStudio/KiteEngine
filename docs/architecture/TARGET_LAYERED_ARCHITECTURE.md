@@ -9,11 +9,14 @@ explicit prerequisites and architecture exit criteria before feature expansion;
 the [NRI contract](../design/NRI_INTEGRATION_CONTRACT.md) fixes the vendor boundary.
 These are plans, not production changes or implementation assignments.
 
-**Rendering specialization (2026-11-03):** The detailed
+**Rendering specialization (2026-11-03) & `SceneRendering` cutover plan (2026-11-28):** The detailed
 [RHI-primary rendering architecture](../design/RHI_PRIMARY_RENDERER_ARCHITECTURE.md)
 and [Phase 41 package plan](../design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md)
-specialize this proposal for the rendering workstream. They define
-incremental implementation gates; this broader module proposal remains unimplemented.
+specialize this proposal for the rendering workstream. Following the M12/M14
+architecture enforcement (`check_architecture.py`), [M23 Phase 52.0 (`M23-A0` / `C23-00`)](../milestones/MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md#1-pre-m23-module-boundary-enginescene-vs-enginescenerendering-m23-a0--c23-00)
+schedules the concrete `Engine/SceneRendering` extraction out of `Engine/Scene`
+alongside the pure-simulation `CameraDirector` vs GPU `SceneViewDispatcher` split
+and legacy `Scene` render seam cleanup.
 
 **Plugin design specialization (2026-11-04):** The
 [plugin architecture](../design/PLUGIN_SYSTEM_ARCHITECTURE.md),

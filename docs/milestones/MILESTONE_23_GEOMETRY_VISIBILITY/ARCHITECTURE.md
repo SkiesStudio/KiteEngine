@@ -3,12 +3,56 @@
 **Status** — Proposed architecture for the checkpoints in [PLAN.md](PLAN.md).
 **Inputs** — Accepted M15 U11-E renderer contracts, M16 RT-08D, M19 skeletal geometry and pose publication, M20 native indirect foundation, M21 cooked-product contract and packaged fixture, and M22 CPU simulation scale for dense-scene benchmarks.
 
-## 1. Ownership and reference routes
+## 1. Pre-M23 Module Boundary: `Engine/Scene` vs `Engine/SceneRendering` (`M23-A0` / `C23-00`)
+
+Before freezing M23 graph contracts (`M23-A1`) and adding Visibility Buffer, Two-Phase Hi-Z occlusion, GPU instance streams, and Clustered Forward+ passes, M23 begins with a structural clean cutover (`M23-A0` / Phase `52.0`) that extracts scene rendering out of `Engine/Scene` into a dedicated **`Engine/SceneRendering`** (`Axle::SceneRendering`) module and resolves the remaining rendering/GPU seams inside `Engine/Scene`.
+
+### 1.1 Target layered ownership
+
+```mermaid
+flowchart TB
+    Products["Level 5 Applications: Editor / Runtime / UI / Cooker / Tests"]
+    Scripts["Level 5 Gameplay Scripts (AxleScripts.dll)"]
+    SceneRendering["Level 4 Scene Rendering (Engine/SceneRendering: RenderService, SceneViewDispatcher, SceneExtraction, RHISceneRenderer, Passes/*)"]
+    Scene["Level 3 Scene Simulation (Engine/Scene: Scene, SimulationDriver, CameraDirector, Bridges, Codecs, Prefabs, Scripts Runtime)"]
+    Lower["Level 1–3 Foundations & Subsystems: SceneData, Core, Renderer, RHI, Physics, PhysicsDebug, Animation, VFX, Audio, Asset, UI2D"]
+
+    Products --> SceneRendering
+    Products --> Scene
+    Scripts --> Scene
+    SceneRendering --> Scene
+    SceneRendering --> Lower
+    Scene --> Lower
+```
+
+* **`Engine/Scene` (`Axle::Scene`)** owns scene runtime lifecycle, `SimulationDriver`/`SimulationClock`/`SimulationInput`, pure-CPU ECS domain bridges (`ScenePhysicsBridge`, `SceneAudioBridge`, `SceneScriptBridge`, `SceneCharacterBridge`, `SceneAnimationSystem`, `SceneVFXSystem`, `SceneUISystem`), **pure-simulation `CameraRigSystem` & `CameraDirector`**, unified `SceneComponentCodecs`, `SceneSerializer`, `PrefabSerializer`/`PrefabComposer`, `SceneTransactionHistory`, and native scripting (`ScriptableEntity`, `ScriptRegistry`, `ScriptHotReloadManager`).
+* **`Engine/SceneRendering` (`Axle::SceneRendering`)** sits strictly above `Engine/Scene`, `Engine/Renderer`, `Engine/RHI`, and `Engine/PhysicsDebug`. It owns `RenderService`, `RenderRollout`, `RenderSnapshotQueue`, `RenderWorker`/`RenderWorkerCapture`, `SceneExtraction`, `SceneViewDispatcher`, `RHISceneRenderer` (retaining the `U11-B4` friendless thin facade contract), `RHISceneRendererPasses`, all `Passes/*` (including M23's Visibility Buffer, Two-Phase Hi-Z, and Clustered Forward+ passes), `RHIMeshRegistry`, `RHIObjectPicker`, `RHIEnvironment`, `RHILocalShadows`, `RHIShadowDepthAtlas`, `RHICascadedShadows`, OpenGL compatibility adapters (`SceneRenderer`, `SceneRenderBridge`, `GLSkeletalMeshAdapter`, `GLVFXCompatibilityAdapter`, `ParticleRenderer`), `VFXRenderPlanner`/`VFXCompileQueue`/`VFXMaterialBinding`, `MaterialTextureCache`/`CustomMaterialProgram`/`MaterialGraph*` runtime rendering & compile queues, and embedded HLSL shader sources (`NativeSkySource`, `NativeForwardSource`, `CascadeDepthSource`, `NativeVFXShaderSource`).
+* **Dependency isolation:** `Engine/Scene` must **never** include or link `Engine/SceneRendering` or `Engine/PhysicsDebug`. `AxleScripts.dll` (`Scripts`) and `Engine/PluginServices` link `Axle::Scene` without pulling `Engine/SceneRendering` or `Passes/*`. `m14_boundary_rules` continue forbidding `Editor`, `Runtime`, `UI`, and `Scripts` from including `RHISceneRenderer.hpp` or `SceneRenderer.hpp` directly (`RenderService` and `SceneViewDispatcher` remain the sole product entry points).
+
+### 1.2 `CameraDirector` vs `SceneViewDispatcher` split (`C23-00.2`)
+
+`CameraDirector` currently mixes two distinct layer responsibilities in one class:
+1. **Simulation / Gameplay Camera Resolution (stays in `Engine/Scene`)**: `CameraRigSystem` (spring-arm, follow, shake) and `CameraDirector::Evaluate()` compute the active camera, blend state machine, `CameraPose`, and pure view descriptors (`DirectedCameraView` with view/projection matrices, `ViewportRect`, `ClearMode`, `CullingMask`, `TargetTextureId`, and `CameraPostProcessOverrides`). `Scene::ExecuteLatePresentationPhase`, `SceneAudioBridge`, `SceneVFXSystem`, and M22's `C22-02` Significance Policy consume this state directly with zero dependency on `RenderService`, `RuntimeRenderTargetRegistry`, or GPU target pointers.
+2. **GPU View Dispatch (moves to `Engine/SceneRendering::SceneViewDispatcher`)**: `ViewDispatchParams` (carrying `RHI::RHITexture*`, `RHIViewTargets`, `Framebuffer`) and the former `CameraDirector::SubmitViews()` logic—acquiring offscreen targets from `RuntimeRenderTargetRegistry` and submitting `ViewRequest`s to `RenderService::RenderView()`—move out of `CameraDirector` into `SceneViewDispatcher` inside `Engine/SceneRendering`. `EditorLayer` and `RuntimeLayer` call `SceneViewDispatcher::SubmitViews(*m_Scene, params)` instead of `m_Scene->GetCameraDirector().SubmitViews(...)`.
+
+### 1.3 Other `Engine/Scene` boundary cleanups (`C23-00.3`)
+
+| Current `Engine/Scene` item | Coupling issue | Clean `M23-A0` resolution |
+|---|---|---|
+| `Scene::RenderGeometryPass`, `Scene::RenderShadowPass`, `Scene::RenderSkeletalMeshes`, `Scene::m_ExtractionMaterialCache` | Legacy OpenGL render bridge methods and opaque `std::shared_ptr<void>` extraction cache live on `Scene` (`Scene.hpp`). | Remove all three `Render*` methods and `m_ExtractionMaterialCache` from `Scene`; migrate remaining legacy test callers to `SceneRenderBridge` / `SceneRendering`, and own extraction material caches inside `SceneRendering` (`SceneExtraction` / `RenderService`) keyed by scene instance/revision. |
+| `MeshResourceResolver` called by `SceneSerializer`, `PrefabSerializer`, `PrefabComposer`, `SceneTransactionHistory`, `SceneComponentCodecs` | Serialization, prefab composition, and zero-disk Undo/Redo trigger eager GPU uploads (`RHIDevice`, `RHIMeshRegistry`, `PrimitiveMesh`, `SceneRenderBridge`). | Keep pure-CPU mesh identity/URI canonicalization (`ParseBuiltinMesh`, `MeshSourceRevision`, optional `BuiltinMeshURIResolver` callback) in `Engine/Scene`; move GPU `RHIMeshAsset` / `VAO` creation (`RHIMeshRegistry`, `CreateVertexArrayFromMeshSource`, `PrimitiveMesh`) to `Engine/SceneRendering` (resolved lazily during `SceneExtraction` / `ResolveRenderWorldResources`, or via an explicitly installed runtime hook). |
+| `Cooker -> Axle::Scene` via `MaterialGraphProgram` | `Engine/Cooker/src/ShaderPrewarmer.cpp` links `Axle::Scene` only for pure-CPU/DXC `MaterialGraphProgram` (`EnumerateCompileDescs`, `ValidatePrewarmedReflections`), while `CookGraphBuilder` already uses Level-0 `SceneData` + `AssetDSL`. | Isolate `MaterialGraphProgram` (CPU/DXC lowering + reflection with zero ECS/GPU-device dependency) into a pure-CPU compile seam (under `SceneRendering` or `Renderer`/`ShaderTooling` CPU slice with `RHIDevice::Init` forbidden in `Cooker`) and remove `Axle::Scene` from `Engine/Cooker` if unused, ensuring `Cooker` never pulls scene runtime/passes. |
+| Stale persistence/codec includes (`SceneSerializer.cpp` -> `RHIMeshRegistry.hpp`, `LightingComponentPersistence.hpp` -> `SceneRenderBridge.hpp`) | Unused or transitive header pulls block strict `Scene` isolation. | Remove stale headers and lock `Scene` against `SceneRendering` and GPU-pass includes in `scripts/architecture_rules.json` (`check_architecture.py` Zero Allowance). |
+
+---
+
+## 2. Ownership and reference routes
 
 | Owner | Contract |
 |---|---|
+| Scene (Simulation) | Authoritative ECS world, `CameraDirector` pure-simulation pose/view descriptors, CPU domain bridges, serialization/prefabs, and scripting without GPU/rendering pass dependencies. |
+| SceneRendering & Renderer | `RenderService`, `SceneViewDispatcher`, `SceneExtraction`, immutable `RenderWorld` consumers, frame-owned instance/material streams, view-local culling and lighting, visibility raster/resolve (`Passes/*`) and effective route policy. |
 | Asset import and cooker | Derived static and skeletal LODs, flat meshlets, cluster hierarchy, cache provenance and validated packaged payloads. |
-| Renderer | Immutable RenderWorld consumers, frame-owned instance/material streams, view-local culling and lighting, visibility raster/resolve and effective route policy. |
 | RHI | Native feature/limit discovery, compiled shader layouts, indexed indirect and Task/Mesh commands, barriers, descriptor generations and completion ownership. |
 | M15 | Shared surface/lighting evaluation, view and capture policies, raster reflection chain, pass scheduling, frame lifetime and transient resources. |
 | M16 | Backend-neutral feature matrix, RT acceleration structures and shader tables, proxy eligibility, receiver inputs, shadow visibility, reflection radiance and coverage policy. |
@@ -18,7 +62,7 @@
 
 CPU indexed Forward is the geometry reference. Fixed-slot ForwardPBR with the same material, light set and selected LOD is the shading reference. Flat indexed meshlets are the first visibility route. The hierarchy adds selectable cluster cuts to that route. Task/Mesh consumes the same selected cut and produces the same identities.
 
-## 2. Cooked geometry and LOD selection
+## 3. Cooked geometry and LOD selection
 
 Import and package cooking call the same derived-geometry builder. Key generated data by canonical source identity, revision or content, cook profile, schema and meshoptimizer version. Keep derived data under the existing generated-cache and package conventions. Store authored settings in the existing authored asset where applicable and load runtime payloads through the usual mesh binary or skeletal codec. Validate section bounds, counts, indices and material mapping before publishing the product. A valid base product provides LOD0 when optional sections are absent or incompatible. Mounted packages use the same decode path and remain read-only.
 
@@ -34,7 +78,7 @@ Admit complete cooked geometry generations within a declared GPU memory budget. 
 
 An optional M23-derived RT proxy carries the M16 source linkage, proxy generation, vertex attributes, material/alpha mapping and triangle-budget contract. M16 can use its own proxy and continues to own proxy selection and AS lifetime. TLAS classification consumes eligible whole-scene instances, including off-camera casters and reflection hits. The view-culled raster working set is a separate consumer of the same snapshot.
 
-## 3. GPU instance data and culling
+## 4. GPU instance data and culling
 
 `GPUInstanceData` is a packed renderer record derived from immutable `RenderWorld`. It holds stable instance identity and generation, current and previous transforms, conservative bounds, geometry and material references, meshlet/LOD ranges and flags. Keep the C++ and shader layouts explicitly tested. Frame-owned upload slices and draw metadata retain the exact geometry, material and descriptor generations until completion. State carried between views or frames is keyed by its compatible identity. Publish replacements only after their inputs are valid.
 
@@ -51,9 +95,9 @@ For the engine's forward depth convention of near 0 and far 1, the occlusion pyr
 1. Use compatible previous view depth to defer candidates that may be occluded. Record first-phase depth from eligible occluders with current projection, clipping and coverage that remains valid for final rasterization. If an occluder changes LOD or route and invalidates that coverage, retest affected work or keep it visible. Grids and history are view-local, including same-size views.
 2. Build the current occlusion pyramid and retest deferred work before final coverage. Draw recovered candidates in the same frame. Near-plane intersections, invalid history and unproven occlusion retain candidates. Publish completed conservative history for the next frame. Reuse the early pyramid only when it remains conservative against final coverage. Camera cuts, resize, incompatible scene/geometry changes and device epochs invalidate history. Compare against an occlusion-disabled reference with the same geometry and camera.
 
-## 4. Coverage, clustered shading and RT integration
+## 5. Coverage, clustered shading and RT integration
 
-### 4.1 Pass dependencies
+### 5.1 Pass dependencies
 
 The ordered scheduler hosts stateful passes with explicit graph edges. Each arrow represents a resource or ordering dependency on the applicable route. The previous occlusion pyramid supplies history for the first split. The current pyramid uses depth from the same view and frame, and the second raster phase completes coverage before surface preparation. Forward fallback contributes its applicable coverage under the same final depth and ownership rule.
 
@@ -94,7 +138,7 @@ Track previous-surface correspondence separately from per-frame visibility IDs. 
 
 Use M16's visibility for the matching light before direct shading. Pass reflection radiance and coverage to the shared indirect-specular resolve and apply the receiver response once. Keep M16's coverage diagnostics and raster fallback for incomplete RT effects. Camera-frustum light lists are valid for raster receivers, while off-screen reflection hits use the M16 hit-lighting policy. Preview, planar and probe captures follow their declared view and recursion policies.
 
-### 4.2 Visibility identity and resolve
+### 5.2 Visibility identity and resolve
 
 Freeze the integer attachment and depth formats, background sentinel, instance/cluster/primitive encoding, partitioning, sample count, maximum capacities and overflow route before implementing the shaders. Visibility entries refer to frame-retained instance and geometry tables. A multi-draw partition or repeated asset instance must still decode to one unambiguous primitive. Treat integer overflow and invalid generation lookups as explicit fallback conditions.
 
@@ -104,7 +148,7 @@ Start with supported opaque, single-sample views. Route cutout, blended and inco
 
 Use typed texture/sampler tables on a validated descriptor-indexing tier. Define table index domains, generation checks, defaults and retirement for transitive resources. Validate DXIL and SPIR-V reflection and nonuniform access. Supported generated Material Graphs can emit dynamically indexed bindings under the same contract. Their compatible fixed-slot Forward programs provide the fallback and the material parity reference. Select effective routes per view and material without changing authored settings.
 
-### 4.3 Clustered Forward+
+### 5.3 Clustered Forward+
 
 Build the grid from the view frustum and frozen tile dimensions, logarithmic depth slices, clip range and projection conventions. Reuse equivalent M15 froxel projection math and allocate the cluster grid with its own identity and budgets. Use conservative light bounds and stable light identities from `RenderWorld`. Classify directional, point, spot and rect lights explicitly. Keep global light handling and shadow-map allocation distinct from local cluster list capacity.
 
@@ -112,7 +156,7 @@ Build the grid from the view frustum and frozen tile dimensions, logarithmic dep
 
 Begin with the generic material resolve as the reference. Add measured tile/material bins and a capped set of built-in PBR shader families. Same-material waves can use a common-key fast path. Mixed waves, unsupported features and bin overflow use the generic path. Promotion requires both output parity and a measured cost improvement under the published workload.
 
-## 5. Effective renderer routes
+## 6. Effective renderer routes
 
 | Condition | Effective route |
 |---|---|
@@ -126,13 +170,13 @@ Begin with the generic material resolve as the reference. Add measured tile/mate
 
 Preflight selects routes with complete resource and capability inputs. Resolve bounded overflow at the declared scope. If an unexpected recording failure prevents a complete result, use the frame transaction to discard invalid work and select the recoverable route. Preserve authored settings and report effective backend, route and fallback reason.
 
-## 6. Graph resources and completion
+## 7. Graph resources and completion
 
 Declare the physical usages, lifetime and generation for instance uploads, candidate and command buffers, indirect count, depth pyramids, visibility attachments, cluster lists, material tables and diagnostics/readbacks. Prepare declares access before recording. Validate producer/consumer order, buffer and texture usage, compatible view identity and descriptor transitive resources. Record and verify storage-to-indirect and storage-to-shader barriers on the native backends.
 
 Frame completion owns in-flight slices, descriptors and all referenced resource generations. Imported history and published products remain usable while their exact generation is retained. Keep per-view history and resize/reset behavior explicit. Use M15 transient allocation for eligible frame-local resources and M16 graph states for RT producers. The M23 baseline uses explicit ordered scheduling, with acceptance independent of new async queues or a general graph scheduler.
 
-## 7. Acceptance
+## 8. Acceptance
 
 Use the [batch and final evidence matrix](PLAN.md#4-verification-and-evidence) for native and product testing. Verify semantic parity at identical LOD or cluster cut, then measure quality bounds separately for LOD transitions, overflow and proxy approximation. Archive backend-specific GPU arguments and IDs, cluster/overflow readbacks, deterministic images and motion sequences, effective routes, resource lifetime and dense-scene scorecards.
 

@@ -6,7 +6,7 @@
 
 ## 1. Scope and dependencies
 
-Phase 52.1 owns cooked autoLOD. Phase 52.2 owns GPU-driven geometry, meshlets, Visibility Buffer and its resolve. Phase 52.3 owns clustered lighting shared by Forward and visibility shading. These phases identify scope. The execution order below brings forward resource contracts and clustered lighting where another feature needs them.
+Phase 52.0 (`M23-A0` / `C23-00`) establishes the clean module boundary before M23 feature expansion by extracting scene rendering (`RenderService`, `SceneExtraction`, `RHISceneRenderer`, `Passes/*`) from `Engine/Scene` into **`Engine/SceneRendering`** (`Axle::SceneRendering`), splitting pure-simulation `CameraDirector` (`Engine/Scene`) from GPU view dispatch (`SceneViewDispatcher` in `Engine/SceneRendering`), and removing legacy `Scene::Render*` seams and eager GPU mesh resolution from scene serialization/prefabs/undo. Phase 52.1 owns cooked autoLOD. Phase 52.2 owns GPU-driven geometry, meshlets, Visibility Buffer and its resolve. Phase 52.3 owns clustered lighting shared by Forward and visibility shading. These phases identify scope. The execution order below brings forward module isolation, resource contracts and clustered lighting where another feature needs them.
 
 Phase 52.2 selects continuous LOD from cooked geometry generations admitted to GPU memory. Fine-grained, on-demand geometry page streaming is a separate feature scope.
 
@@ -17,12 +17,13 @@ Phase 52.2 selects continuous LOD from cooked geometry generations admitted to G
 
 ## 2. Execution batches
 
-Groups A–I define the delivery order. Each of the 22 numbered batches below owns the listed atomic leaves and delivers a buildable checkpoint. In the table, `NN.n` means `C23-NN.n`. The checklist in Section 3 carries acceptance status.
+Groups A–I define the delivery order. Each of the 23 numbered batches below owns the listed atomic leaves and delivers a buildable checkpoint. In the table, `NN.n` means `C23-NN.n`. The checklist in Section 3 carries acceptance status.
 
-### A–E — Contracts, autoLOD and indexed geometry
+### A–E — Module boundary, contracts, autoLOD and indexed geometry
 
 | Batch | Atomic leaves | Deliverable and batch gate |
 |---|---|---|
+| **M23-A0** | `00.1`, `00.2`, `00.3` | Extract `Engine/SceneRendering` (`Axle::SceneRendering`) from `Engine/Scene`, split `CameraDirector` (`Scene`) from `SceneViewDispatcher` (`SceneRendering`), and retire legacy `Scene::Render*` seams and eager GPU uploads in codecs/prefabs/undo. Verify `check_architecture.py` (Zero Allowance) and full Debug/Release suite with zero behavior regression. |
 | **M23-A1** | `11.1`, `18.1` | Freeze capability branches, supported view policies and graph contracts. Test rejection of undeclared reads, incompatible generations and invalid resource order. |
 | **M23-A2** | `11.2`, `18.2` | Extend and rerun the M20 compute-to-indexed-indirect fixture for geometry argument ABI, count modes, barriers and leases across overlapping frames on D3D12 and Vulkan. |
 | **M23-B1** | `01.1`, `03.1` | Static-mesh LOD generation and versioned derived cache. Verify reimport, cache invalidation, package parity and LOD0 recovery. |
@@ -52,6 +53,17 @@ Groups A–I define the delivery order. Each of the 22 numbered batches below ow
 | **M23-I3** | `12.3` | Consolidated independent review, corrections and required rechecks on the final source. Publish the supported configurations and defaults with evidence. |
 
 ## 3. Canonical atomic checklist
+
+### Phase 52.0 — Scene & SceneRendering Module Separation
+
+#### C23-00 — `Engine/SceneRendering` extraction, `CameraDirector` split & `Scene` cleanup
+
+- [ ] **C23-00.1 — Extract `Engine/SceneRendering` (`Axle::SceneRendering`) and lock module boundaries.** Move `RenderService`, `RenderRollout`, `RenderSnapshotQueue`, `RenderWorker`, `RenderWorkerCapture`, `SceneExtraction`, `RHISceneRenderer`, `RHISceneRendererPasses`, `Passes/*`, RHI/GL scene adapters (`SceneRenderer`, `SceneRenderBridge`, `RHIMeshRegistry`, `RHIObjectPicker`, `RHIEnvironment`, `RHILocalShadows`, `RHIShadowDepthAtlas`, `RHICascadedShadows`, `GLSkeletalMeshAdapter`, `GLVFXCompatibilityAdapter`, `ParticleRenderer`), `VFXRenderPlanner`/`VFXCompileQueue`/`VFXMaterialBinding`, `MaterialTextureCache`/`CustomMaterialProgram`/`MaterialGraph*` runtime rendering queues, and embedded HLSL sources into `Engine/SceneRendering` above `Engine/Scene`, `Engine/Renderer`, `Engine/RHI`, and `Engine/PhysicsDebug`. Isolate `MaterialGraphProgram` (CPU/DXC lowering+reflection) so `Engine/Cooker` (`ShaderPrewarmer`) never links `Engine/Scene` or pulls `RHIDevice::Init`. Update `CMakeLists.txt`, `scripts/architecture_rules.json` (forbidding `Scene -> SceneRendering`, `Scene -> PhysicsDebug`, and `Scripts`/`PluginServices` -> `SceneRendering`, while preserving `m14_boundary_rules`), and all `Editor`, `Runtime`, `UI`, and `Tests` link edges.
+  - **PASS when** `python scripts/check_architecture.py` passes with `0` allowances, `Scripts` (`AxleScripts.dll`), `PluginServices`, and `Cooker` compile/link without `SceneRendering` or `PhysicsDebug`, `RHISceneRenderer.hpp` preserves the `U11-B4` friendless facade test, and Debug/Release `AxleAllTests` (`ctest`) and `scripts/verify_runtime_export.py` pass with zero functional regression.
+- [ ] **C23-00.2 — Split `CameraDirector` (Simulation) from `SceneViewDispatcher` (Rendering).** Retain `CameraRigSystem` and `CameraDirector::Evaluate()` (plus `CameraPose` and pure `DirectedCameraView` descriptors) in `Engine/Scene` with zero dependency on `RenderService`, `RuntimeRenderTargetRegistry`, `RHIDevice`, `RHITexture`, `RHIViewTargets`, or `Framebuffer`. Move `ViewDispatchParams` and `SubmitViews()` into `SceneViewDispatcher` inside `Engine/SceneRendering`, and cut over `EditorLayer`, `RuntimeLayer`, and camera dispatch tests.
+  - **PASS when** `CameraDirector.hpp` and `CameraDirector.cpp` compile with zero RHI/GPU/RenderService includes, `SceneAudioBridge`, `SceneVFXSystem`, and `Scene::ExecuteLatePresentationPhase` read `CameraDirector` unchanged, and `Test_CameraDirectorUnit` plus multi-view/RT/overlay Editor & Runtime parity checks pass in Debug & Release.
+- [ ] **C23-00.3 — Clean legacy `Scene` render seams and eager GPU mesh resolution in codecs/prefabs/undo.** Remove `Scene::RenderGeometryPass`, `Scene::RenderShadowPass`, `Scene::RenderSkeletalMeshes`, and `Scene::m_ExtractionMaterialCache` from `Scene.hpp/.cpp` (migrating remaining legacy test callers onto `SceneRenderBridge`/`SceneRendering` and owning extraction material cache state inside `SceneRendering`). Split pure-CPU mesh identity/URI canonicalization (`ParseBuiltinMesh`, `MeshSourceRevision`, optional `BuiltinMeshURIResolver`) in `Engine/Scene` from lazy GPU mesh upload (`RHIMeshRegistry`, `PrimitiveMesh`, `CreateVertexArrayFromMeshSource`) in `Engine/SceneRendering` so `SceneSerializer`, `PrefabSerializer`, `PrefabComposer`, `SceneTransactionHistory`, and `SceneComponentCodecs` never touch `RHIDevice` or `SceneRenderBridge` during pure-CPU operations. Remove stale `RHIMeshRegistry.hpp` / `SceneRenderBridge.hpp` includes from `SceneSerializer.cpp` and `LightingComponentPersistence.hpp`.
+  - **PASS when** `Scene.hpp` has zero `Render*Pass`/`RenderSkeletalMeshes`/`void*` extraction cache members, `PrefabUnitTests`, `PrefabVariantUnitTests`, `SceneUndoUnitTests`, and `SceneCodecUnitTests` execute headless without GPU/RHI initialization, and all scene/mesh/animation/environment rendering tests pass in Debug & Release.
 
 ### Phase 52.1 — Cooked autoLOD
 

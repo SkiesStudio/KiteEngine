@@ -4,7 +4,7 @@
 
 Reuse [M16's Studio and graph publication contracts](../MILESTONE_16_RAY_TRACING/ARCHITECTURE.md#material-graph-studio) for authoring, diagnostics, preview, native persistence and raster/RT advanced surface nodes, and [M21's dependency & cooker pipeline](../MILESTONE_21_COOKER/ARCHITECTURE.md) for canonical asset resolution and packaging (Prefab Variants and Scene Undo/Redo are owned by `M21-00`).
 
-Use the shared compiler and M15 material/surface evaluation across Preview, Scene and Runtime. Verify accepted opaque, cutout and refractive graphs across M23's final Clustered Forward+, Visibility Buffer and Forward fallback policies. Route graphs or resource combinations outside the visibility contract cleanly onto their matching Forward route and surface the effective route in Studio diagnostics.
+Use the shared compiler and M15 material/surface evaluation across Preview, Scene (`Engine/SceneRendering` extracted in `M23-A0`), and Runtime. Verify accepted opaque, cutout and refractive graphs across M23's final Clustered Forward+, Visibility Buffer and Forward fallback policies. Route graphs or resource combinations outside the visibility contract cleanly onto their matching Forward route and surface the effective route in Studio diagnostics.
 
 ## 2. Reflection probes and decal volumes
 
