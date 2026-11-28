@@ -45,6 +45,7 @@ namespace {
         Axle::Entity e2 = scene.CreateEntityWithUUID(Axle::UUID(9999), "Entity2");
         TEST_ASSERT(e2.GetUUID() == Axle::UUID(9999), "UUID mismatch for e2");
         TEST_ASSERT(scene.GetEntityByUUID(Axle::UUID(9999)) == e2, "Lookup for 9999 must succeed");
+        TEST_ASSERT(!scene.CreateEntityWithUUID(Axle::UUID(9999)), "Duplicate scene UUID must be rejected");
 
         uint32_t genBefore = scene.GetSceneGeneration();
         uint64_t revBefore = scene.GetTransformRevision();
@@ -55,6 +56,9 @@ namespace {
 
         scene.Clear();
         TEST_ASSERT(!scene.GetEntityByUUID(Axle::UUID(9999)), "All entities cleared");
+        auto recreated = scene.CreateEntityWithUUID(Axle::UUID(9999));
+        TEST_ASSERT(recreated && scene.GetEntityByUUID(Axle::UUID(9999)) == recreated,
+            "A UUID is reusable after clearing the scene");
 
         std::cout << "[PASS] TestSceneDataLifecycle" << std::endl;
         return true;

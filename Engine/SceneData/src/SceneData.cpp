@@ -17,6 +17,9 @@ namespace Axle {
     }
 
     SceneData::SceneData() {
+        m_Registry.ctx().emplace<EntityUUIDIndex>();
+        m_Registry.on_construct<IDComponent>().connect<&SceneData::IndexEntityID>();
+        m_Registry.on_destroy<IDComponent>().connect<&SceneData::UnindexEntityID>();
         m_CommandBuffer = std::make_unique<SceneCommandBuffer>();
         m_InstanceId = Detail::NextSceneInstance();
         for (const auto& [key, factory] : Detail::ExtensionFactories()) m_Extensions.emplace(key, factory(*this));
@@ -34,7 +37,7 @@ namespace Axle {
     }
 
     Entity SceneData::CreateEntityWithUUID(UUID uuid, const std::string& name) {
-        if (!CanMutate()) return {};
+        if (!CanMutate() || m_Registry.ctx().get<EntityUUIDIndex>().contains(uuid)) return {};
         Entity entity = { m_Registry.create(), this };
         entity.AddComponent<IDComponent>(uuid);
         entity.AddComponent<TagComponent>(name.empty() ? "Entity" : name);
@@ -66,13 +69,35 @@ namespace Axle {
     }
 
     Entity SceneData::GetEntityByUUID(UUID uuid) {
-        auto view = m_Registry.view<IDComponent>();
-        for (auto entity : view) {
-            if (view.get<IDComponent>(entity).ID == uuid) {
-                return { entity, this };
+        const auto& index = m_Registry.ctx().get<EntityUUIDIndex>();
+        const auto it = index.find(uuid);
+        return it == index.end() ? Entity{} : Entity{it->second, this};
+    }
+
+    void SceneData::IndexEntityID(entt::registry& registry, entt::entity entity) {
+        registry.ctx().get<EntityUUIDIndex>().try_emplace(registry.get<IDComponent>(entity).ID, entity);
+    }
+
+    void SceneData::UnindexEntityID(entt::registry& registry, entt::entity entity) {
+        auto& index = registry.ctx().get<EntityUUIDIndex>();
+        const auto it = index.find(registry.get<IDComponent>(entity).ID);
+        if (it != index.end() && it->second == entity) index.erase(it);
+    }
+
+    bool SceneData::RestoreEntityUUID(entt::registry& registry, entt::entity entity, UUID uuid) {
+        auto* identity = registry.try_get<IDComponent>(entity);
+        if (identity && identity->ID == uuid) return true;
+        if (auto* index = registry.ctx().find<EntityUUIDIndex>()) {
+            // A same-scene snapshot applied to a clone keeps the clone's identity.
+            if (index->contains(uuid)) return identity != nullptr;
+            if (identity) {
+                index->emplace(uuid, entity);
+                UnindexEntityID(registry, entity);
             }
         }
-        return {};
+        if (identity) identity->ID = uuid;
+        else registry.emplace<IDComponent>(entity, uuid);
+        return true;
     }
 
     Entity SceneData::InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition) {
@@ -231,6 +256,14 @@ namespace Axle {
         if (!CanMutate()) return;
         const bool anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, minBatchSize);
         m_TransformRevision++;
+        if (anyChanged) ++m_EffectiveTransformRevision;
+    }
+
+    void SceneData::UpdateWorldTransformsWithLocalEdits(
+        const std::function<void(entt::entity, const glm::mat4&)>& editLocal) {
+        if (!CanMutate()) return;
+        const bool anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, 64, editLocal);
+        ++m_TransformRevision;
         if (anyChanged) ++m_EffectiveTransformRevision;
     }
 

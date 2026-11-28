@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <atomic>
 #include <filesystem>
+#include <functional>
 #include <thread>
 #include <unordered_set>
 
@@ -64,6 +65,9 @@ namespace Axle {
         glm::mat4 RecomputeWorldTransform(entt::entity entityID);
         void UpdateWorldTransforms();
         void UpdateWorldTransformsParallel(u32 minBatchSize = 64);
+        // Apply owner-thread pose changes before each node is propagated to its children.
+        void UpdateWorldTransformsWithLocalEdits(
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal);
         uint64_t GetTransformRevision() const { return m_TransformRevision; }
         uint64_t GetEffectiveTransformRevision() const { return m_EffectiveTransformRevision; }
 
@@ -149,6 +153,11 @@ namespace Axle {
         friend class SceneExtensionRegistry;
         friend class PrefabSerializer;
         friend class PrefabComposer;
+        friend class SceneComponentCodec;
+        using EntityUUIDIndex = std::unordered_map<UUID, entt::entity>;
+        static void IndexEntityID(entt::registry& registry, entt::entity entity);
+        static void UnindexEntityID(entt::registry& registry, entt::entity entity);
+        static bool RestoreEntityUUID(entt::registry& registry, entt::entity entity, UUID uuid);
         void BeginExtensionTransaction();
         bool EndExtensionTransaction(bool commit);
     };

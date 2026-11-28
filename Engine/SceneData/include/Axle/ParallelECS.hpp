@@ -125,7 +125,8 @@ namespace Axle {
         /// Evaluates local and world transforms in parallel without lock contention.
         /// Identifies root entities and distributes disjoint subtrees across worker threads.
         /// Returns true if any entity matrix or hierarchy link changed.
-        static bool UpdateWorldTransforms(entt::registry& registry, uint32_t minBatchSize = 64) {
+        static bool UpdateWorldTransforms(entt::registry& registry, uint32_t minBatchSize = 64,
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}) {
             auto view = registry.view<TransformComponent>();
             if (view.begin() == view.end()) return false;
 
@@ -176,7 +177,8 @@ namespace Axle {
                 const uint32_t count = static_cast<uint32_t>(entities.size());
                 if (count == 0) return hierarchyRepaired;
 
-                auto updateFlat = [&registry](entt::entity entityID) -> bool {
+                auto updateFlat = [&registry, &editLocal](entt::entity entityID) -> bool {
+                    if (editLocal) editLocal(entityID, glm::mat4(1.0f));
                     auto& transform = registry.get<TransformComponent>(entityID);
                     const glm::mat4 nextLocal = transform.GetLocalTransform();
                     if (!(nextLocal == transform.LocalMatrix && nextLocal == transform.WorldMatrix)) {
@@ -187,7 +189,7 @@ namespace Axle {
                     return false;
                 };
 
-                if (!JobSystem::IsInitialized() || count < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
+                if (editLocal || !JobSystem::IsInitialized() || count < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
                     bool changed = hierarchyRepaired;
                     for (uint32_t i = 0; i < count; ++i) {
                         if (updateFlat(entities[i])) changed = true;
@@ -243,10 +245,10 @@ namespace Axle {
             if (rootCount == 0) return hierarchyRepaired;
 
             // 3. Sequential fallback if small, single thread, or JobSystem uninitialized
-            if (!JobSystem::IsInitialized() || rootCount < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
+            if (editLocal || !JobSystem::IsInitialized() || rootCount < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
                 bool changed = hierarchyRepaired;
                 for (uint32_t i = 0; i < rootCount; ++i) {
-                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), 0)) changed = true;
+                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), editLocal)) changed = true;
                 }
                 return changed;
             }
@@ -258,7 +260,7 @@ namespace Axle {
                 (void)threadNum;
                 bool localChanged = false;
                 for (uint32_t i = start; i < end; ++i) {
-                    if (UpdateEntitySubtree(registry, rootData[i], glm::mat4(1.0f), 0)) localChanged = true;
+                    if (UpdateEntitySubtree(registry, rootData[i], glm::mat4(1.0f))) localChanged = true;
                 }
                 if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
             }, minBatchSize);
@@ -341,13 +343,15 @@ namespace Axle {
         template<typename...>
         struct always_false : std::false_type {};
 
-        static bool UpdateEntitySubtree(entt::registry& registry, entt::entity entityID, const glm::mat4& parentWorld, uint32_t = 0) {
+        static bool UpdateEntitySubtree(entt::registry& registry, entt::entity entityID, const glm::mat4& parentWorld,
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}) {
             bool anyChanged = false;
             std::vector<std::pair<entt::entity, glm::mat4>> pending{{entityID, parentWorld}};
             while (!pending.empty()) {
                 auto [current, parent] = pending.back();
                 pending.pop_back();
                 if (!registry.valid(current) || !registry.all_of<TransformComponent>(current)) continue;
+                if (editLocal) editLocal(current, parent);
                 auto& transform = registry.get<TransformComponent>(current);
                 const glm::mat4 nextLocal = transform.GetLocalTransform();
                 const glm::mat4 nextWorld = parent * nextLocal;

@@ -50,17 +50,27 @@ def commands(path):
         yield name.lower(), args, line
 
 
-def module_for(path, root, config):
-    path = path.resolve()
-    for prefix, module in config.get("path_module_overrides", {}).items():
-        if path.is_relative_to((root/prefix).resolve()):
-            return module
-    candidates = [(len(Path(rel).parts), module) for module, rel in config["module_roots"].items()
-                  if path.is_relative_to((root/rel).resolve())]
-    return max(candidates)[1] if candidates else None
+def module_resolver(root, config):
+    overrides = [(root.joinpath(prefix).resolve(), module)
+                 for prefix, module in config.get("path_module_overrides", {}).items()]
+    roots = sorted([(len(Path(rel).parts), module, root.joinpath(rel).resolve())
+                    for module, rel in config["module_roots"].items()], reverse=True)
+
+    def module_for(path):
+        path = path.resolve()
+        for prefix, module in overrides:
+            if path.is_relative_to(prefix):
+                return module
+        for _, module, prefix in roots:
+            if path.is_relative_to(prefix):
+                return module
+        return None
+
+    return module_for
 
 
 def target_modules(root, config, parsed):
+    module_for = module_resolver(root, config)
     mapping = {f"Axle{name}": name for name in config["module_roots"]}
     mapping.update({f"Axle::{name}": name for name in config["module_roots"]})
     for name in config["module_roots"]:
@@ -71,7 +81,7 @@ def target_modules(root, config, parsed):
     for path, entries in parsed.items():
         for name, args, _ in entries:
             if name in {"add_library", "add_executable", "axle_add_plugin_module"} and args and "$" not in args[0]:
-                module = module_for(path, root, config)
+                module = module_for(path)
                 if module:
                     mapping.setdefault(args[0], module)
     # Aliases must follow their target's ownership, never the file adding a link.
@@ -224,6 +234,10 @@ def scan_cmake(root, config):
 
 def scan_includes(root, config, reference_root):
     headers = defaultdict(set)
+    resolvers = {tree: module_resolver(tree, config) for tree in {reference_root, root}}
+    module_for = resolvers[root]
+    vendor_roots = [((root/directory).resolve(), prefix)
+                    for directory, prefix in config.get("vendor_include_roots", {}).items()]
     # Reference headers make minimal mutation fixtures resolve existing public includes.
     for tree in {reference_root, root}:
         for module, relative in config["module_roots"].items():
@@ -231,7 +245,7 @@ def scan_includes(root, config, reference_root):
                 if directory.exists():
                     for path in directory.rglob("*"):
                         if path.is_file() and path.suffix in {".h", ".hpp", ".inl"}:
-                            headers[path.relative_to(directory).as_posix()].add(module_for(path, tree, config))
+                            headers[path.relative_to(directory).as_posix()].add(resolvers[tree](path))
     files = set()
     for relative in config["module_roots"].values():
         directory = root/relative
@@ -240,7 +254,7 @@ def scan_includes(root, config, reference_root):
                          p.suffix in {".h", ".hpp", ".cpp", ".cc", ".cxx", ".inl"})
     edges, errors = [], []
     for path in sorted(files):
-        module = module_for(path, root, config)
+        module = module_for(path)
         rel = path.relative_to(root).as_posix()
         content = path.read_text(encoding="utf-8-sig")
         # Preserve line numbers while discarding block comments.
@@ -265,15 +279,14 @@ def scan_includes(root, config, reference_root):
                                        to=spelling, details=rule.get("reason", "M14 boundary violation")))
             relative_header = (path.parent/spelling).resolve()
             vendor_spellings = [spelling]
-            for directory, prefix in config.get("vendor_include_roots", {}).items():
-                vendor_root = (root/directory).resolve()
+            for vendor_root, prefix in vendor_roots:
                 if relative_header.is_relative_to(vendor_root):
                     vendor_spellings.append(prefix + relative_header.relative_to(vendor_root).as_posix())
             if any(candidate == prefix or candidate.startswith(prefix) for candidate in vendor_spellings
                    for prefix in config.get("forbidden_vendor_includes", {}).get(module, [])):
                 errors.append(dict(kind="SourceInclude", file=rel, line=line, from_module=module,
                                    to=spelling, details=f"{module} -> {spelling} violates vendor ownership"))
-            target = module_for(relative_header, root, config) if relative_header.is_file() else None
+            target = module_for(relative_header) if relative_header.is_file() else None
             if not target:
                 owners = headers.get(spelling, set())
                 if len(owners) == 1:

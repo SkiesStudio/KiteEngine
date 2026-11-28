@@ -138,16 +138,11 @@ namespace {
         shape.ShapeType = Axle::CollisionShapeType::Box;
         shape.HalfExtent = glm::vec3(0.5f);
 
-        Axle::BoxBodyProps bProps;
-        bProps.Position = glm::vec3(0.0f);
-        bProps.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-        bProps.HalfExtent = shape.HalfExtent;
-        bProps.IsDynamic = rb.IsDynamic;
-        bProps.Mass = rb.Mass;
-        rb.RuntimeBodyID = physicsScene->CreateBox(bProps);
+        scene.OnCommandsApplied();
 
         TEST_ASSERT(!rb.RuntimeBodyID.IsInvalid(), "Physics body must be valid");
         TEST_ASSERT(physicsScene->IsBodyValid(rb.RuntimeBodyID), "Body must be valid in physicsScene");
+        TEST_ASSERT(scene.FindEntityByBodyID(rb.RuntimeBodyID) == entity, "The new body must resolve to its owner");
 
         Axle::BodyID savedBodyID = rb.RuntimeBodyID;
 
@@ -157,6 +152,14 @@ namespace {
         TEST_ASSERT(MockTestScript::s_DestroyCalls.load() == 1, "Script OnDestroy must be called on destruction");
         TEST_ASSERT(!entity, "Entity handle must be invalidated after DestroyEntity");
         TEST_ASSERT(!physicsScene->IsBodyValid(savedBodyID), "Physics body must be destroyed from physicsScene");
+        TEST_ASSERT(!scene.FindEntityByBodyID(savedBodyID), "Destroyed body must be removed from the index");
+
+        auto external = scene.CreateEntity("Externally created body");
+        const auto externalID = physicsScene->CreateBox(glm::vec3(0.0f), glm::vec3(0.5f), false);
+        external.AddComponent<Axle::RigidBody3D>(externalID, false);
+        TEST_ASSERT(scene.FindEntityByBodyID(externalID) == external, "An attached external body must be indexed");
+        external.RemoveComponent<Axle::RigidBody3D>();
+        TEST_ASSERT(!scene.FindEntityByBodyID(externalID), "Removing the body component must erase its index");
 
         physicsScene.reset();
         Axle::PhysicsEngine::Shutdown();

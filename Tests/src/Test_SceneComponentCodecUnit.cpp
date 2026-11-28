@@ -300,13 +300,15 @@ namespace {
 
         auto dstScene = std::make_shared<Axle::Scene>();
         auto dstParent = dstScene->CreateEntityWithUUID(Axle::UUID(1001), "ParentNode");
-        auto dstChild = dstScene->CreateEntityWithUUID(Axle::UUID(1002), "Blank");
+        auto dstChild = dstScene->CreateEntityWithUUID(Axle::UUID(1003), "Blank");
         std::unordered_map<Axle::UUID, entt::entity> uuidMap;
         uuidMap[Axle::UUID(1001)] = static_cast<entt::entity>(dstParent);
         uuidMap[Axle::UUID(1002)] = static_cast<entt::entity>(dstChild);
 
         Axle::ComponentReadContext rctx{ dstScene->GetRegistry(), static_cast<entt::entity>(dstChild), nullptr, false, &uuidMap };
         CODEC_TEST_CHECK(Axle::SceneComponentCodec::ReadEntitySnapshot(rctx, snap), "ReadEntitySnapshot failed");
+        CODEC_TEST_CHECK(dstScene->GetEntityByUUID(Axle::UUID(1002)) == dstChild &&
+            !dstScene->GetEntityByUUID(Axle::UUID(1003)), "Snapshot restore must reindex the entity UUID");
 
         CODEC_TEST_CHECK(dstChild.GetName() == "FullEntity", "Tag mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Axle::HierarchyComponent>().Parent == static_cast<entt::entity>(dstParent), "Hierarchy parent mismatch");
@@ -393,6 +395,8 @@ namespace {
         auto clone = scene->CreateEntityWithUUID(Axle::UUID(2002), "Clone");
         Axle::ComponentReadContext cloneCtx{ scene->GetRegistry(), static_cast<entt::entity>(clone), nullptr, false, nullptr };
         CODEC_TEST_CHECK(Axle::SceneComponentCodec::ReadEntitySnapshot(cloneCtx, baseSnap), "Seed clone snapshot failed");
+        CODEC_TEST_CHECK(clone.GetUUID() == Axle::UUID(2002) &&
+            scene->GetEntityByUUID(Axle::UUID(2002)) == clone, "Same-scene snapshot must preserve clone identity");
         CODEC_TEST_CHECK(Axle::SceneComponentCodec::ApplyEntityPatch(cloneCtx, patch), "ApplyEntityPatch failed");
 
         CODEC_TEST_CHECK(NearVec3(clone.GetComponent<Axle::TransformComponent>().Translation, { 10.0f, 20.0f, 30.0f }), "Patched Translation mismatch");

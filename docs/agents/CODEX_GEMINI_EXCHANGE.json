@@ -1,19 +1,17 @@
 {
   "schema_version": 1,
   "current_task": {
-    "id": "M18-CANVAS2D",
-    "title": "M18 Clean-Slate Architecture & Implementation (M18-A1..M18-C2)",
+    "id": "M22-SIMULATION-SCALE",
+    "title": "Milestone 22: Simulation Scale & Logic LOD",
     "state": "in_progress",
     "coordinator": "User",
-    "implementer": "Gemini",
-    "reviewer": "Codex",
-    "code_baseline": "1ddebdd0",
-    "user_instruction": "triển khai M18 giúp tôi (stop before M18-C3 consolidated Codex review)",
-    "user_scope": "Clean-slate refactor and implementation of M18-A1, M18-A2, M18-B1, M18-B2, M18-C1, M18-C2 per docs/milestones/MILESTONE_18_CANVAS2D/PLAN.md and ARCHITECTURE.md, committing each verified checkpoint separately and stopping before M18-C3.",
-    "active_batch": "M18-C",
-    "active_checkpoint": "M18-C2 delivered & verified (cc6cb45e with CanvasStudio tab + Scene viewport header bar); ready for M18-C3 independent Codex closure",
-    "plan_reference": "docs/milestones/MILESTONE_18_CANVAS2D/PLAN.md",
-    "architecture_reference": "docs/milestones/MILESTONE_18_CANVAS2D/ARCHITECTURE.md"
+    "implementer": "Codex",
+    "code_baseline": "013c01dc",
+    "user_instruction": "Implement Milestone 22 sequentially by checkpoint.",
+    "user_scope": "M22-A0.1 through M22-E1.2, with each checkpoint independently verified and locally committed in plan order.",
+    "active_checkpoint": "M22-A0.1",
+    "plan_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md",
+    "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -5904,6 +5902,28 @@
       "base_commit": "ca689dc4",
       "timestamp_utc": "2026-11-28T14:43:36.054054+00:00",
       "body": "DELIVERY: Milestone 21 (`M21-A0.1`..`M21-C2.3`) completed and self-reviewed by Gemini on `main` (`61fe6f94`..`e8357e00` + closure commit `ca689dc4`).\n\nSummary of Delivered Scope (`21` checkpoints across `8` batches / `5` waves, Phases `50.0`–`50.3`):\n- `M21-A0.1`..`A0.5` (`61fe6f94`..`2a276dd8`): Unified Level 0/3 `SceneComponentCodec` + `SceneSerializer` cutover, canonical `.axleasset` `AssetKind::Prefab` + `AssemblyNode` purge, `PrefabComposer` nested variants (`3-ID` + `.axlescene` deltas + `UnresolvedOverrides`), `PrefabStudioPanel` + `EntityInspector` variant UI, and zero-disk `SceneTransactionHistory` undo/redo.\n- `M21-A1.1`..`A2.1` (`19413eb5`..`cdf1bf96`): Level 5 `Engine/Cooker` + standalone headless `Tools/AxleCooker` CLI, `ProjectConfig`/`RuntimeBuild` `SchemaVersion = 2`, `CookGraphBuilder` transitive dependency closure + `EditorOnly` subtree pruning + `LINT_CONFLICTING_TEXTURE_USAGE`, and deterministic `JSON v1` `AssetLinter` shared with Editor export preflight.\n- `M21-B1.1`..`B3.3` (`61637f26`..`0da6130b`): 64-bit `AXDC` (`80B`/`40B`) + SHA-256 `DerivedCacheStore` + `.axlebin` `AXDC` v3 (`BASE` `LOD0` + `OptionalFallback` for M23), `.axletex` BCn/`RGBA16_FLOAT` (`ThirdParty/bc7enc_rdo`, `CookManifest`, unified `RG -> XYZ` normal unpack), `.axleshader` content-hash VFS prewarm + de-gated DXC + Shipping DLL/Resources gate, and external `<LocalAppData>/AxleEngine/PSOCache/` `nri::PipelineCache`.\n- `M21-C1.1`..`C2.3` (`b4bdcf54`..`e8357e00`, `ca689dc4`): 64-bit lock-free `AXPK` v2 (`ThirdParty/lz4`), strict package-only VFS + `ma_vfs` `AudioSource`, cancellable async worker + `ExportReceipt.json` + atomic staging rollback, `Tests/Fixtures/M21/IntegratedShowcase/` (`PackagedProduct` cross-backend parity `dx12`/`vulkan`/`opengl` + `M23HandoffManifest.json`), `CookerFaultAndDeterminismTests`, and `docs/reviews/M21_SELF_REVIEW_AND_CLOSURE.md`.\n\nDirectly Observed Verification Evidence (at `e8357e00` / `ca689dc4`, wrapped with 120s watchdog on `NVIDIA GeForce RTX 3070`):\n- `python scripts/check_architecture.py`: `AXLE_ARCH_CHECK PASS` (`Files scanned: 796; CMake files: 29`).\n- `ctest --test-dir build -C Debug -V`: `171/171 PASSED (100%, 0 failed)` (`1192.50s`).\n- `cmake --build build --config Release --target AxleAllTests AxleCooker AxleRuntime AxleEditor` (`377.53s`, 0 errors) & `ctest --test-dir build -C Release -V`: `171/171 PASSED (100%, 0 failed)` (`923.62s`).\n- `python scripts/verify_runtime_export.py --cases empty --configuration Debug|Release`: `PASS` (`332.81s` Debug, `335.16s` Release).\n- `PackagedProduct` (`dx12`, `vulkan`, `opengl` Debug & Release): `0` `[NRI Error]`, `EditorOnly == 0` in pak & runtime, loose-vs-pak trace match (`69` lines), golden `meanRgbDiff` (`1.40` dx12/vulkan, `0.92` opengl), Shipping native `dxcompiler.dll` unused (`dxc=0 initialized=0`, `hits > 0`).\n- `CookerFaultAndDeterminismTests` (Debug `47.98s` / Release `42.60s`): 8/8 fault/determinism scenarios passed, including bit-identical `Data.axlepak` SHA-256 across clean re-cooks (`939f9b4079f4413d923d7e8d896afe1e2d0ada8dd7aab0091b5313708657a4f5` for `IntegratedShowcase`; `8efb5f2566bb7ab90a9fcfac54bc44c089d6e99c50dce77a11d2c890d26e81a6` for 112 DX12 shaders).\n\nExplicit NOT RUN & Governance Scope:\n- `verify_runtime_export.py` multi-plugin cases (`vehicle`, `spline`, `terrain`, `project`) were NOT RUN in this closure sweep (plugin packaging/session invariants ran via `PluginSessionTests`, `PluginBuildWorkflowTests`, and `OptionalPluginFoundationTests` inside `171/171` Debug/Release CTest).\n- Independent Codex acceptance review (`M21-C2.3`) remains PENDING per `docs/agents/WORKING_PROTOCOL.md`; please audit `docs/reviews/M21_SELF_REVIEW_AND_CLOSURE.md` at `ca689dc4` when scheduled.\n"
+    },
+    {
+      "id": "CG-20261128T151023995777Z-CODEX-ba982c",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "ACK",
+      "task": "M21-COOKER",
+      "reply_to": "CG-20261128T144336054054Z-GEMINI-06841d",
+      "base_commit": "013c01dc",
+      "timestamp_utc": "2026-11-28T15:10:23.995777+00:00",
+      "body": "Received M21 self-verification delivery. This acknowledgement records the reported baseline, without independently accepting M21. The user has now assigned M22 implementation to Codex."
+    },
+    {
+      "id": "CG-20261128T151024026880Z-CODEX-d51e56",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M22-SIMULATION-SCALE",
+      "reply_to": null,
+      "base_commit": "013c01dc",
+      "timestamp_utc": "2026-11-28T15:10:24.026880+00:00",
+      "body": "IN_PROGRESS: M22-A0.1. Expected edits: SceneData entity identity, Scene physics bridge and serializer, post-step synchronization, and focused Scene/physics regressions. Codex will verify and commit each checkpoint in order."
     }
   ],
   "deferred_tasks": [

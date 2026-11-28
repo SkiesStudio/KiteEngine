@@ -1,6 +1,7 @@
 #include <Axle/SceneComponentCodec.hpp>
 #include <Axle/ComponentCodec.hpp>
 #include <Axle/DataComponents.hpp>
+#include <Axle/SceneData.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -708,13 +709,8 @@ namespace Axle {
                                                  const EntityPropertySnapshot& snapshot) {
         if (!ctx.Registry.valid(ctx.Entity)) return false;
 
-        if (static_cast<uint64_t>(snapshot.EntityUUID) != 0) {
-            if (auto* idComp = ctx.Registry.try_get<IDComponent>(ctx.Entity)) {
-                idComp->ID = snapshot.EntityUUID;
-            } else {
-                ctx.Registry.emplace<IDComponent>(ctx.Entity, snapshot.EntityUUID);
-            }
-        }
+        if (static_cast<uint64_t>(snapshot.EntityUUID) != 0 &&
+            !SceneData::RestoreEntityUUID(ctx.Registry, ctx.Entity, snapshot.EntityUUID)) return false;
 
         const auto codecs = ComponentCodecRegistry::Get().GetRegisteredCodecs();
         for (const auto& reg : codecs) {

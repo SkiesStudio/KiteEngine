@@ -8,50 +8,67 @@
 #include <Axle/ScriptableEntity.hpp>
 #include <algorithm>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace Axle {
+    namespace {
+        struct BodyEntityIndex {
+            std::unordered_map<BodyID, entt::entity> Entities;
+            std::unordered_map<entt::entity, BodyID> Bodies;
+
+            static void Unbind(entt::registry& registry, entt::entity entity) {
+                auto& index = registry.ctx().get<BodyEntityIndex>();
+                const auto body = index.Bodies.find(entity);
+                if (body == index.Bodies.end()) return;
+                const auto owner = index.Entities.find(body->second);
+                if (owner != index.Entities.end() && owner->second == entity) index.Entities.erase(owner);
+                index.Bodies.erase(body);
+            }
+
+            static void Bind(entt::registry& registry, entt::entity entity) {
+                Unbind(registry, entity);
+                const auto body = registry.get<RigidBody3D>(entity).RuntimeBodyID;
+                if (body.IsInvalid()) return;
+                auto& index = registry.ctx().get<BodyEntityIndex>();
+                index.Entities.insert_or_assign(body, entity);
+                index.Bodies.emplace(entity, body);
+            }
+        };
+    }
+
+    void ScenePhysicsBridge::InitializeBodyIndex(SceneData& scene) {
+        auto& registry = scene.GetRegistry();
+        if (registry.ctx().contains<BodyEntityIndex>()) return;
+        registry.ctx().emplace<BodyEntityIndex>();
+        registry.on_construct<RigidBody3D>().connect<&BodyEntityIndex::Bind>();
+        registry.on_update<RigidBody3D>().connect<&BodyEntityIndex::Bind>();
+        registry.on_destroy<RigidBody3D>().connect<&BodyEntityIndex::Unbind>();
+    }
 
     void ScenePhysicsBridge::SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene) {
         if (!physicsScene || !scene.CanMutate()) return;
         auto& registry = scene.GetRegistry();
-        // Validate the forest, then consume body poses from roots to leaves so
-        // a child's local pose uses its parent's current post-step world pose.
-        scene.UpdateWorldTransforms();
-        std::vector<std::pair<entt::entity, glm::mat4>> pending;
-        for (auto entity : registry.view<TransformComponent>()) {
-            const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
-            if (!hierarchy || hierarchy->Parent == entt::null) pending.emplace_back(entity, glm::mat4(1.0f));
-        }
-        while (!pending.empty()) {
-            auto [entity, parentWorld] = pending.back();
-            pending.pop_back();
-            auto& transform = registry.get<TransformComponent>(entity);
-            const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
-            const auto inherited = hierarchy ? InheritedParentTransform(parentWorld, *hierarchy) : parentWorld;
+        // Update each local body pose before propagating its world pose to children.
+        scene.UpdateWorldTransformsWithLocalEdits([&](entt::entity entity, const glm::mat4& inherited) {
             const auto* body = registry.try_get<RigidBody3D>(entity);
-            if (body && body->MotionType != BodyMotionType::Static && !registry.all_of<CharacterControllerComponent>(entity) &&
-                !body->RuntimeBodyID.IsInvalid() && physicsScene->IsBodyValid(body->RuntimeBodyID)) {
-                auto position = physicsScene->GetBodyPosition(body->RuntimeBodyID);
-                const auto rotation = physicsScene->GetBodyRotation(body->RuntimeBodyID);
-                if (const auto* shape = registry.try_get<CollisionShape3D>(entity)) position -= rotation * shape->Offset;
-                const auto local = glm::inverse(inherited) *
-                    (glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation));
-                transform.Translation = glm::vec3(local[3]);
-                auto axes = glm::mat3(local);
-                for (int axis = 0; axis < 3; ++axis) {
-                    const auto length = glm::length(axes[axis]);
-                    axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
-                }
-                transform.Rotation = glm::normalize(glm::quat_cast(axes));
+            if (!body || body->MotionType == BodyMotionType::Static || registry.all_of<CharacterControllerComponent>(entity) ||
+                body->RuntimeBodyID.IsInvalid() || !physicsScene->IsBodyValid(body->RuntimeBodyID)) return;
+
+            auto position = physicsScene->GetBodyPosition(body->RuntimeBodyID);
+            const auto rotation = physicsScene->GetBodyRotation(body->RuntimeBodyID);
+            if (const auto* shape = registry.try_get<CollisionShape3D>(entity)) position -= rotation * shape->Offset;
+            const auto local = glm::inverse(inherited) *
+                (glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation));
+            auto& transform = registry.get<TransformComponent>(entity);
+            transform.Translation = glm::vec3(local[3]);
+            auto axes = glm::mat3(local);
+            for (int axis = 0; axis < 3; ++axis) {
+                const auto length = glm::length(axes[axis]);
+                axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
             }
-            transform.LocalMatrix = transform.GetTransform();
-            transform.WorldMatrix = inherited * transform.LocalMatrix;
-            if (hierarchy) {
-                for (auto child : hierarchy->Children) pending.emplace_back(child, transform.WorldMatrix);
-            }
-        }
-        scene.UpdateWorldTransformsParallel(64);
+            transform.Rotation = glm::normalize(glm::quat_cast(axes));
+        });
     }
 
     void ScenePhysicsBridge::RestoreBodies(SceneData& scene, PhysicsScene* physicsScene) {
@@ -85,7 +102,7 @@ namespace Axle {
                 auto& rb = registry.get<RigidBody3D>(entityID);
                 if (!rb.RuntimeBodyID.IsInvalid()) {
                     physicsScene->DestroyBody(rb.RuntimeBodyID);
-                    rb.RuntimeBodyID = {};
+                    SetRuntimeBody(scene, entityID, {});
                 }
             }
         }
@@ -95,14 +112,19 @@ namespace Axle {
         if (bodyID.IsInvalid()) return {};
 
         auto& registry = scene.GetRegistry();
-        auto view = registry.view<RigidBody3D>();
-        for (auto entityID : view) {
-            const auto& rb = view.get<RigidBody3D>(entityID);
-            if (rb.RuntimeBodyID == bodyID) {
-                return { entityID, &scene };
-            }
-        }
-        return {};
+        const auto* index = registry.ctx().find<BodyEntityIndex>();
+        if (!index) return {};
+        const auto it = index->Entities.find(bodyID);
+        if (it == index->Entities.end()) return {};
+        const auto* body = registry.try_get<RigidBody3D>(it->second);
+        return body && body->RuntimeBodyID == bodyID ? Entity{it->second, &scene} : Entity{};
+    }
+
+    void ScenePhysicsBridge::SetRuntimeBody(SceneData& scene, entt::entity entityID, BodyID bodyID) {
+        InitializeBodyIndex(scene);
+        scene.GetRegistry().patch<RigidBody3D>(entityID, [bodyID](RigidBody3D& body) {
+            body.RuntimeBodyID = bodyID;
+        });
     }
 
     void ScenePhysicsBridge::CreateBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
@@ -222,7 +244,7 @@ namespace Axle {
         }
 
         if (!newBodyID.IsInvalid()) {
-            rb.RuntimeBodyID = newBodyID;
+            SetRuntimeBody(scene, entityID, newBodyID);
             if (startInSim) {
                 physicsScene->SetBodyPositionAndRotation(newBodyID, position, rotation, true);
             }

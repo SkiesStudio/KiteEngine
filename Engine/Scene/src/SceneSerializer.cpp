@@ -4,6 +4,7 @@
 #include <map>
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/SceneSerializer.hpp>
+#include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/PrefabComposer.hpp>
 #include <Axle/ComponentCodec.hpp>
 #include <Axle/SceneComponentCodec.hpp>
@@ -362,6 +363,11 @@ namespace Axle {
                     uuid = UUID();
                 }
                 currentEntity = m_Scene->CreateEntityWithUUID(uuid, "Entity");
+                if (!currentEntity) {
+                    AXLE_ERROR("SceneSerializer: Could not create entity with UUID {0}", uuid);
+                    m_Scene->Clear();
+                    return false;
+                }
             } else if (!currentEntity) {
                 continue;
             } else if (indent <= 4 && trimmed.back() == ':' && trimmed.find(' ') == std::string::npos) {
@@ -550,7 +556,7 @@ namespace Axle {
 
                 if (!bodyID.IsInvalid()) {
                     m_PhysicsScene->SetBodyPositionAndRotation(bodyID, spawnPos, tc.Rotation);
-                    rb.RuntimeBodyID = bodyID;
+                    ScenePhysicsBridge::SetRuntimeBody(*m_Scene, entityID, bodyID);
                 }
             }
 

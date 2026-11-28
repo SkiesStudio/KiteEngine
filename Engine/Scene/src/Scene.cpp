@@ -30,6 +30,7 @@ namespace Axle {
     Scene::Scene()
         : SceneData(),
           m_VFXSystem(std::make_unique<SceneVFXSystem>()) {
+        ScenePhysicsBridge::InitializeBodyIndex(*this);
         ScriptHotReloadManager::Get().RegisterScene(this);
         RegisterRuntimeComponentCodecs();
         MaterialCache::SetUUIDPathResolver([](UUID id) { return AssetManager::GetAssetPath(id); });
@@ -394,8 +395,8 @@ namespace Axle {
         if (!CanMutate() || m_SimulationFaulted) return;
         RecordPhase(SimulationPhase::PostStepSync);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
-        ScenePhysicsBridge::SynchronizeTransforms(*this, ps);
-        UpdateWorldTransformsParallel(64);
+        if (ps) ScenePhysicsBridge::SynchronizeTransforms(*this, ps);
+        else UpdateWorldTransformsParallel(64);
         SceneCharacterBridge::OnPostStepSync(*this, ps);
         ScenePhysicsBridge::DispatchContactEvents(*this, ps);
         m_EventBus.Drain(4);

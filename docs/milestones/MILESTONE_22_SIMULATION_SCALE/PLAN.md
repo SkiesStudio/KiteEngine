@@ -1,6 +1,6 @@
 # Milestone 22 — Simulation Scale & Logic LOD Plan
 
-**Proposed.** Package release remains explicit.
+**In progress.** The user released M22 in checkpoint order.
 **Execution Structure** — **5 Release Waves / 8 Batches / 18 Atomic Checkpoints (`M22-A0.1` → `M22-E1.2`)** across Phases `51.0`–`51.4`.
 
 The source baseline is AxleEngine post-M21 (`63287583` / `ca689dc4`), with
@@ -51,7 +51,13 @@ runs at full rate by default.
 
 ## 2. Completed Work Packages
 
-None. All checkpoints below are proposed.
+- **M22-A0.1:** Scene UUID and rigid-body ID hash indexes cover creation,
+  attachment, removal, copy, and clear. The post-step bridge applies body
+  poses during a single parent-first transform propagation. The watchdog-
+  guarded gate passed 13 CTest suites in Debug and 13 in Release, including
+  architecture boundary and forbidden-edge checks, SceneData, Scene codecs,
+  prefab variants, runtime phases, and physics regressions. Local logs:
+  `build/m22-a01-Debug-gate-test.log` and `build/m22-a01-Release-gate-test.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

@@ -275,7 +275,11 @@ void ComponentLifecycleRegression() {
         const float desiredX = inheritScale ? 26.0f : 23.0f;
         physics.SetBodyPositionAndRotation(parent.GetComponent<RigidBody3D>().RuntimeBodyID, glm::vec3(20, 0, 0));
         physics.SetBodyPositionAndRotation(child.GetComponent<RigidBody3D>().RuntimeBodyID, glm::vec3(desiredX, 0, 0));
+        const auto transformRevision = scene.GetTransformRevision();
+        const auto effectiveRevision = scene.GetEffectiveTransformRevision();
         scene.ExecutePostStepSyncPhase(&physics);
+        CHECK(scene.GetTransformRevision() == transformRevision + 1);
+        CHECK(scene.GetEffectiveTransformRevision() > effectiveRevision);
         CHECK(std::abs(child.GetWorldTransform()[3].x - desiredX) < 1e-4f);
         scene.Clear();
     }
