@@ -1,11 +1,14 @@
 #pragma once
+#include <Axle/CryptoHash.hpp>
+#include <Axle/SectionedBinaryContainer.hpp>
 #include <Axle/Types.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <filesystem>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
-#include <memory>
-#include <filesystem>
 
 namespace Axle {
 
@@ -69,15 +72,35 @@ namespace Axle {
         bool Success = false;
     };
 
+    struct AxleBinaryLoadDiagnostics {
+        uint32_t FormatVersion = 0;
+        bool UsedOptionalFallback = false;
+        std::vector<std::string> Warnings;
+    };
+
     class AssetSerializer {
     public:
+        static constexpr uint32_t AXLEBIN_BASE_SCHEMA_VERSION = 3;
+        static constexpr uint32_t AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION = 1;
+
         // Structured text format (.axle) - AI & Human Editable
         static bool SaveToAxleText(const std::filesystem::path& path, const AxleMeshSource& mesh);
         static bool LoadFromAxleText(const std::filesystem::path& path, AxleMeshSource& outMesh);
 
-        // Binary cache format (.axlebin) - Ultra-fast 1ms reading
+        // Binary cache format (.axlebin AXDC v3) - Ultra-fast reading with M23 optional fallback
+        static bool SerializeAxleBinaryToMemory(
+            const AxleMeshSource& mesh,
+            std::vector<uint8_t>& outBytes,
+            const SHA256Digest& productKey = {},
+            const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections = {});
+        static bool DeserializeAxleBinaryFromMemory(
+            std::span<const uint8_t> bytes,
+            AxleMeshSource& outMesh,
+            AxleBinaryLoadDiagnostics* outDiagnostics = nullptr);
         static bool SaveToAxleBinary(const std::filesystem::path& binaryPath, const AxleMeshSource& mesh);
-        static bool LoadFromAxleBinary(const std::filesystem::path& binaryPath, AxleMeshSource& outMesh);
+        static bool LoadFromAxleBinary(const std::filesystem::path& binaryPath,
+                                       AxleMeshSource& outMesh,
+                                       AxleBinaryLoadDiagnostics* outDiagnostics = nullptr);
 
         // High-level smart loader with automatic cache validation & re-baking
         static AxleLoadedMesh LoadMesh(const std::filesystem::path& axleTextPath);

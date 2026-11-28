@@ -4,9 +4,13 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/AssetTypes.hpp>
+#include <Axle/CryptoHash.hpp>
+#include <Axle/DerivedCacheStore.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
+#include <Axle/Project.hpp>
+#include <Axle/ProjectSerializer.hpp>
 #include <Axle/UUID.hpp>
 #include <Axle/VFXAssetCodec.hpp>
 
@@ -305,6 +309,35 @@ namespace Axle {
                         assetFiles.push_back(entry.path());
                     }
                 }
+                std::sort(assetFiles.begin(), assetFiles.end(), [&](const auto& a, const auto& b) {
+                    const auto na = NormalizeCookRef(PathToUtf8(std::filesystem::relative(a, assetDir)));
+                    const auto nb = NormalizeCookRef(PathToUtf8(std::filesystem::relative(b, assetDir)));
+                    if (na != nb) return na < nb;
+                    return PathToUtf8(a) < PathToUtf8(b);
+                });
+
+                ProjectCookProfileConfig activeProfile{};
+                activeProfile.Name = (settings.Profile == CookProfile::Shipping) ? "Shipping" : "Development";
+                if (!projFile.empty() && std::filesystem::is_regular_file(projFile, ec)) {
+                    auto cfgProj = std::make_shared<Project>();
+                    ProjectSerializer cfgSer(cfgProj);
+                    if (cfgSer.Deserialize(projFile)) {
+                        std::string resolvedProfName;
+                        AssetLinter::ResolveProfile(cfgProj->GetConfig(), activeProfile.Name, activeProfile, resolvedProfName);
+                    }
+                }
+                const SHA256Digest profileHash = DerivedCacheStore::ComputeCookProfileHash(activeProfile);
+
+                std::unique_ptr<DerivedCacheStore> derivedCache;
+                if (settings.EnableDerivedCache) {
+                    std::filesystem::path cacheRoot = settings.DerivedCacheDirectory;
+                    if (cacheRoot.empty() && !projFile.empty()) {
+                        cacheRoot = DerivedCacheStore::DefaultCacheRootForProject(projFile);
+                    }
+                    if (!cacheRoot.empty()) {
+                        derivedCache = std::make_unique<DerivedCacheStore>(cacheRoot);
+                    }
+                }
 
                 std::unordered_set<std::string> requiredRuntimeSet;
                 std::unordered_set<std::string> editorOnlySet;
@@ -385,13 +418,47 @@ namespace Axle {
 
                     if ((ext == ".axle" || ext == ".axlemesh") && settings.BakeMeshesToBinary) {
                         const auto cacheRel = relPath.parent_path() / ".cache" / (relPath.stem().wstring() + L".axlebin");
-                        const auto cachePath = outputDir / ".cook-cache" / relPath;
-                        std::filesystem::create_directories(cachePath.parent_path());
-                        AxleMeshSource mesh;
-                        if (!AssetSerializer::LoadFromAxleText(path, mesh) || !AssetSerializer::SaveToAxleBinary(cachePath, mesh)) {
-                            throw std::runtime_error("Required mesh cannot be baked: " + PathToUtf8(path));
+                        bool hashOk = false;
+                        const SHA256Digest srcHash = SHA256Hasher::ComputeFile(path, &hashOk);
+                        if (!hashOk) {
+                            throw std::runtime_error("Failed hashing mesh source: " + PathToUtf8(path));
                         }
-                        if (!writer.AddFile(PathToUtf8(cacheRel), cachePath, uuid, assetType)) {
+                        DerivedProductKeyInput keyInput;
+                        keyInput.CanonicalAssetUUID = static_cast<uint64_t>(uuid);
+                        keyInput.NormalizedPath = normVirt;
+                        keyInput.SourceContentHash = srcHash;
+                        keyInput.CookProfileHash = profileHash;
+                        keyInput.ProducerTag = "MeshAxleBin";
+                        keyInput.ProducerSchemaVersion = AssetSerializer::AXLEBIN_BASE_SCHEMA_VERSION;
+                        keyInput.ProducerToolVersion = 1;
+                        const SHA256Digest productKey = DerivedCacheStore::ComputeProductKey(keyInput);
+
+                        auto produceMesh = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                            AxleMeshSource mesh;
+                            if (!AssetSerializer::LoadFromAxleText(path, mesh) ||
+                                !AssetSerializer::SerializeAxleBinaryToMemory(mesh, outBytes, productKey)) {
+                                outErr = "Required mesh cannot be baked: " + PathToUtf8(path);
+                                return false;
+                            }
+                            return true;
+                        };
+
+                        std::vector<uint8_t> axdcBytes;
+                        std::string cacheErr;
+                        if (derivedCache) {
+                            bool fromCache = false;
+                            if (!derivedCache->GetOrBuild(productKey, "MESH", produceMesh, axdcBytes, &fromCache, &cacheErr)) {
+                                throw std::runtime_error(cacheErr.empty() ? ("Failed derived mesh cache build: " + PathToUtf8(path)) : cacheErr);
+                            }
+                            if (fromCache) ++result.DerivedCacheHits;
+                            else ++result.DerivedCacheMisses;
+                        } else {
+                            if (!produceMesh(axdcBytes, cacheErr)) {
+                                throw std::runtime_error(cacheErr);
+                            }
+                        }
+
+                        if (!writer.AddData(PathToUtf8(cacheRel), axdcBytes.data(), axdcBytes.size(), uuid, assetType)) {
                             throw std::runtime_error("Failed to append baked mesh");
                         }
                         result.TotalAssetsCooked++;

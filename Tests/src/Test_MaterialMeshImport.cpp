@@ -23,19 +23,22 @@ bool VerifyMaterialMeshImport(const std::filesystem::path& root) {
     if (!check(AssetSerializer::LoadFromAxleText(converted,text) && text.Vertices.size()==6 && text.UVs.size()==6 && text.Normals.size()==6,"OBJ corners retain UV seams and authored normals")) return false;
     if (!check(text.UVs[0]==glm::vec2(0,0) && text.UVs[3]==glm::vec2(1,0) && text.Normals[0]==glm::vec3(0,0,1),"OBJ negative indices preserve corner attributes")) return false;
     auto cache=AssetSerializer::GetCachePathFor(converted);
-    if (!check(AssetSerializer::LoadFromAxleBinary(cache,binary) && binary.UVs==text.UVs && binary.Normals==text.Normals,"Mesh v2 cache round trip")) return false;
+    AxleBinaryLoadDiagnostics diag;
+    if (!check(AssetSerializer::LoadFromAxleBinary(cache,binary,&diag) && diag.FormatVersion==AssetSerializer::AXLEBIN_BASE_SCHEMA_VERSION && binary.UVs==text.UVs && binary.Normals==text.Normals,"Mesh AXDC v3 cache round trip")) return false;
     auto legacyText=root/"uv_seams.axle";
     AxleMeshSource legacy;
     if (!check(AssetSerializer::SaveToAxleText(legacyText,text) && AssetSerializer::LoadFromAxleText(legacyText,legacy) && legacy.UVs==text.UVs && legacy.Normals==text.Normals,"Legacy text extension round trip")) return false;
-    // A genuine version-1 payload has no attribute counts or trailing arrays.
     std::ifstream input(cache,std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(input)),{});
-    bytes.resize(bytes.size()-8-text.Normals.size()*sizeof(glm::vec3)-text.UVs.size()*sizeof(glm::vec2));
-    uint32_t version=1;
-    std::memcpy(bytes.data()+8,&version,sizeof(version));
-    auto oldCache=root/"legacy_v1.axlebin";
-    { std::ofstream file(oldCache,std::ios::binary); file.write(bytes.data(),bytes.size()); }
-    if (!check(AssetSerializer::LoadFromAxleBinary(oldCache,binary) && binary.UVs.empty() && binary.Normals.empty() && binary.Vertices==text.Vertices,"Version-1 caches remain readable and clear stale attributes")) return false;
+    if (!check(bytes.size() >= sizeof(AXDCHeader) && std::memcmp(bytes.data(),"AXDC",4)==0,"Binary mesh cache uses AXDC v3 header")) return false;
+    auto corruptHeader=root/"corrupt_header.axlebin";
+    {
+        auto corrupted = bytes;
+        corrupted[12] ^= 0xFF;
+        std::ofstream file(corruptHeader,std::ios::binary);
+        file.write(corrupted.data(),corrupted.size());
+    }
+    if (!check(!AssetSerializer::LoadFromAxleBinary(corruptHeader,binary),"Corrupt AXDC header is rejected")) return false;
     auto truncated=root/"truncated.axlebin";
     { std::ofstream file(truncated,std::ios::binary); file.write(bytes.data(),bytes.size()-1); }
     if (!check(!AssetSerializer::LoadFromAxleBinary(truncated,binary),"Truncated mesh cache is rejected")) return false;

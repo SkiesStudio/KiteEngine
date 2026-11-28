@@ -341,90 +341,135 @@ namespace Axle {
         return true;
     }
 
-    bool AssetSerializer::SaveToAxleBinary(const std::filesystem::path& binaryPath, const AxleMeshSource& mesh) {
-        if (!binaryPath.parent_path().empty()) {
-            std::error_code ec;
-            std::filesystem::create_directories(binaryPath.parent_path(), ec);
-        }
-        std::ofstream file(binaryPath, std::ios::binary);
-        if (!file.is_open()) {
-            AXLE_ERROR("AssetSerializer: Failed to create binary cache '{0}'", binaryPath.string());
-            return false;
-        }
+    bool AssetSerializer::SerializeAxleBinaryToMemory(
+        const AxleMeshSource& mesh,
+        std::vector<uint8_t>& outBytes,
+        const SHA256Digest& productKey,
+        const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections) {
+        outBytes.clear();
 
-        const char magic[8] = "AXLEBIN";
-        const u32 version = 2;
+        const u32 vertexCount = static_cast<u32>(mesh.Vertices.size());
+        const u32 indexCount = static_cast<u32>(mesh.Indices.size());
+        const u32 normalCount = (mesh.Normals.size() == vertexCount) ? vertexCount : 0u;
+        const u32 uvCount = (mesh.UVs.size() == vertexCount) ? vertexCount : 0u;
 
-        file.write(magic, 8);
-        file.write(reinterpret_cast<const char*>(&version), sizeof(version));
+        std::vector<uint8_t> basePayload;
+        auto appendBytes = [&](const void* src, size_t n) {
+            if (n == 0) return;
+            const auto* b = static_cast<const uint8_t*>(src);
+            basePayload.insert(basePayload.end(), b, b + n);
+        };
+        auto appendVal = [&](const auto& v) {
+            appendBytes(&v, sizeof(v));
+        };
 
-        // Name
-        u32 nameLen = static_cast<u32>(mesh.Name.size());
-        file.write(reinterpret_cast<const char*>(&nameLen), sizeof(nameLen));
+        const u32 nameLen = static_cast<u32>(mesh.Name.size());
+        appendVal(nameLen);
         if (nameLen > 0) {
-            file.write(mesh.Name.data(), nameLen);
+            appendBytes(mesh.Name.data(), nameLen);
         }
-
-        // Material & Bounds
-        file.write(reinterpret_cast<const char*>(&mesh.PatternMode), sizeof(mesh.PatternMode));
-        file.write(reinterpret_cast<const char*>(&mesh.TileScale), sizeof(mesh.TileScale));
-        file.write(reinterpret_cast<const char*>(&mesh.ColorPrimary), sizeof(mesh.ColorPrimary));
-        file.write(reinterpret_cast<const char*>(&mesh.ColorSecondary), sizeof(mesh.ColorSecondary));
-        file.write(reinterpret_cast<const char*>(&mesh.BoundingSize), sizeof(mesh.BoundingSize));
-        file.write(reinterpret_cast<const char*>(&mesh.HalfExtent), sizeof(mesh.HalfExtent));
-
-        // Geometry
-        u32 vertexCount = static_cast<u32>(mesh.Vertices.size());
-        u32 indexCount = static_cast<u32>(mesh.Indices.size());
-        file.write(reinterpret_cast<const char*>(&vertexCount), sizeof(vertexCount));
-        file.write(reinterpret_cast<const char*>(&indexCount), sizeof(indexCount));
-
+        appendVal(mesh.PatternMode);
+        appendVal(mesh.TileScale);
+        appendVal(mesh.ColorPrimary);
+        appendVal(mesh.ColorSecondary);
+        appendVal(mesh.BoundingSize);
+        appendVal(mesh.HalfExtent);
+        appendVal(vertexCount);
+        appendVal(indexCount);
         if (vertexCount > 0) {
-            file.write(reinterpret_cast<const char*>(mesh.Vertices.data()), vertexCount * sizeof(glm::vec3));
+            appendBytes(mesh.Vertices.data(), static_cast<size_t>(vertexCount) * sizeof(glm::vec3));
         }
         if (indexCount > 0) {
-            file.write(reinterpret_cast<const char*>(mesh.Indices.data()), indexCount * sizeof(u32));
+            appendBytes(mesh.Indices.data(), static_cast<size_t>(indexCount) * sizeof(u32));
+        }
+        appendVal(normalCount);
+        appendVal(uvCount);
+        if (normalCount > 0) {
+            appendBytes(mesh.Normals.data(), static_cast<size_t>(normalCount) * sizeof(glm::vec3));
+        }
+        if (uvCount > 0) {
+            appendBytes(mesh.UVs.data(), static_cast<size_t>(uvCount) * sizeof(glm::vec2));
         }
 
-        u32 normalCount=mesh.Normals.size()==vertexCount?vertexCount:0;
-        u32 uvCount=mesh.UVs.size()==vertexCount?vertexCount:0;
-        file.write(reinterpret_cast<const char*>(&normalCount),sizeof(normalCount));
-        file.write(reinterpret_cast<const char*>(&uvCount),sizeof(uvCount));
-        if (normalCount) file.write(reinterpret_cast<const char*>(mesh.Normals.data()),size_t(normalCount)*sizeof(glm::vec3));
-        if (uvCount) file.write(reinterpret_cast<const char*>(mesh.UVs.data()),size_t(uvCount)*sizeof(glm::vec2));
+        std::vector<SectionedBinaryWriter::SectionInput> sections;
+        sections.reserve(1 + extraOptionalSections.size());
+        SectionedBinaryWriter::SectionInput baseSec{};
+        std::memcpy(baseSec.FourCC, "BASE", 4);
+        baseSec.SchemaVersion = AXLEBIN_BASE_SCHEMA_VERSION;
+        baseSec.Flags = AXDC_SECTION_MANDATORY;
+        baseSec.Data = std::move(basePayload);
+        sections.push_back(std::move(baseSec));
 
-        AXLE_INFO("AssetSerializer: Baked binary cache '{0}' ({1} bytes)",
-            binaryPath.filename().string(), static_cast<uint64_t>(file.tellp()));
+        for (const auto& extra : extraOptionalSections) {
+            SectionedBinaryWriter::SectionInput copy = extra;
+            copy.Flags |= AXDC_SECTION_OPTIONAL_FALLBACK;
+            sections.push_back(std::move(copy));
+        }
 
+        std::string err;
+        if (!SectionedBinaryWriter::Serialize("MESH", productKey, sections, outBytes, 0, &err)) {
+            AXLE_ERROR("AssetSerializer: Failed serializing AXDC .axlebin v3: {0}", err);
+            return false;
+        }
         return true;
     }
 
-    bool AssetSerializer::LoadFromAxleBinary(const std::filesystem::path& binaryPath, AxleMeshSource& outMesh) {
-        auto buffer = FileSystem::ReadBinaryFile(binaryPath);
-        if (buffer.empty()) return false;
+    bool AssetSerializer::DeserializeAxleBinaryFromMemory(
+        std::span<const uint8_t> bytes,
+        AxleMeshSource& outMesh,
+        AxleBinaryLoadDiagnostics* outDiagnostics) {
+        outMesh = AxleMeshSource{};
+        if (outDiagnostics) *outDiagnostics = {};
 
-        const uint8_t* ptr = buffer.data();
-        size_t remaining = buffer.size();
+        SectionedBinaryReader reader;
+        std::string parseErr;
+        if (!reader.Parse(bytes, "MESH", &parseErr)) {
+            return false;
+        }
+        if (!reader.ValidateMandatorySections(&parseErr)) {
+            return false;
+        }
 
-        if (remaining < 8) return false;
-        char magic[8];
-        memcpy(magic, ptr, 8);
-        ptr += 8; remaining -= 8;
-        if (std::string(magic, 7) != "AXLEBIN") return false;
+        // Check any optional M23 sections (LODS / MSHL / CDAG) so corrupt or mismatched ones fall back cleanly to BASE.
+        for (const auto& sec : reader.Sections()) {
+            if (std::memcmp(sec.SectionFourCC, "BASE", 4) == 0) continue;
+            if ((sec.SectionFlags & AXDC_SECTION_OPTIONAL_FALLBACK) != 0) {
+                std::span<const uint8_t> optPayload;
+                std::string optDiag;
+                const auto st = reader.ReadSection(
+                    sec.SectionFourCC, AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION, optPayload, &optDiag);
+                if (st != SectionedBinaryReader::SectionReadStatus::Ok) {
+                    const std::string msg = "Optional AXDC section '" +
+                        std::string(sec.SectionFourCC, 4) + "' fallback to BASE LOD0 (" + optDiag + ")";
+                    AXLE_WARN("AssetSerializer: {0}", msg);
+                    if (outDiagnostics) {
+                        outDiagnostics->UsedOptionalFallback = true;
+                        outDiagnostics->Warnings.push_back(msg);
+                    }
+                }
+            }
+        }
+
+        std::span<const uint8_t> basePayload;
+        std::string baseDiag;
+        if (reader.ReadSection("BASE", AXLEBIN_BASE_SCHEMA_VERSION, basePayload, &baseDiag) !=
+            SectionedBinaryReader::SectionReadStatus::Ok) {
+            return false;
+        }
+
+        const uint8_t* ptr = basePayload.data();
+        size_t remaining = basePayload.size();
 
         if (remaining < sizeof(u32)) return false;
-        u32 version = *reinterpret_cast<const u32*>(ptr);
-        ptr += sizeof(u32); remaining -= sizeof(u32);
-        if (version!=1 && version!=2) return false;
-        outMesh=AxleMeshSource{};
-
-        if (remaining < sizeof(u32)) return false;
-        u32 nameLen = *reinterpret_cast<const u32*>(ptr);
-        ptr += sizeof(u32); remaining -= sizeof(u32);
+        u32 nameLen = 0;
+        std::memcpy(&nameLen, ptr, sizeof(u32));
+        ptr += sizeof(u32);
+        remaining -= sizeof(u32);
+        if (nameLen > remaining) return false;
         if (nameLen > 0) {
-            if (remaining < nameLen) return false;
             outMesh.Name.assign(reinterpret_cast<const char*>(ptr), nameLen);
-            ptr += nameLen; remaining -= nameLen;
+            ptr += nameLen;
+            remaining -= nameLen;
         }
 
         struct HeaderProps {
@@ -435,48 +480,96 @@ namespace Axle {
             glm::vec3 BoundingSize;
             glm::vec3 HalfExtent;
         };
-        if (remaining < sizeof(HeaderProps)) return false;
-        const auto* props = reinterpret_cast<const HeaderProps*>(ptr);
-        outMesh.PatternMode = props->PatternMode;
-        outMesh.TileScale = props->TileScale;
-        outMesh.ColorPrimary = props->ColorPrimary;
-        outMesh.ColorSecondary = props->ColorSecondary;
-        outMesh.BoundingSize = props->BoundingSize;
-        outMesh.HalfExtent = props->HalfExtent;
-        ptr += sizeof(HeaderProps); remaining -= sizeof(HeaderProps);
+        if (remaining < sizeof(HeaderProps) + sizeof(u32) * 2) return false;
+        HeaderProps props{};
+        std::memcpy(&props, ptr, sizeof(HeaderProps));
+        outMesh.PatternMode = props.PatternMode;
+        outMesh.TileScale = props.TileScale;
+        outMesh.ColorPrimary = props.ColorPrimary;
+        outMesh.ColorSecondary = props.ColorSecondary;
+        outMesh.BoundingSize = props.BoundingSize;
+        outMesh.HalfExtent = props.HalfExtent;
+        ptr += sizeof(HeaderProps);
+        remaining -= sizeof(HeaderProps);
 
-        if (remaining < sizeof(u32) * 2) return false;
-        u32 vertexCount = *reinterpret_cast<const u32*>(ptr);
-        ptr += sizeof(u32); remaining -= sizeof(u32);
-        u32 indexCount = *reinterpret_cast<const u32*>(ptr);
-        ptr += sizeof(u32); remaining -= sizeof(u32);
+        u32 vertexCount = 0;
+        u32 indexCount = 0;
+        std::memcpy(&vertexCount, ptr, sizeof(u32));
+        std::memcpy(&indexCount, ptr + sizeof(u32), sizeof(u32));
+        ptr += sizeof(u32) * 2;
+        remaining -= sizeof(u32) * 2;
 
         if (vertexCount == 0 || indexCount == 0) return false;
-        if (remaining < vertexCount * sizeof(glm::vec3) + indexCount * sizeof(u32)) return false;
+        const size_t vertBytes = static_cast<size_t>(vertexCount) * sizeof(glm::vec3);
+        const size_t idxBytes = static_cast<size_t>(indexCount) * sizeof(u32);
+        if (vertBytes / sizeof(glm::vec3) != vertexCount || idxBytes / sizeof(u32) != indexCount) return false;
+        if (remaining < vertBytes + idxBytes) return false;
 
         outMesh.Vertices.resize(vertexCount);
-        memcpy(outMesh.Vertices.data(), ptr, vertexCount * sizeof(glm::vec3));
-        ptr += vertexCount * sizeof(glm::vec3);
-
+        std::memcpy(outMesh.Vertices.data(), ptr, vertBytes);
+        ptr += vertBytes;
         outMesh.Indices.resize(indexCount);
-        memcpy(outMesh.Indices.data(), ptr, indexCount * sizeof(u32));
-        ptr+=size_t(indexCount)*sizeof(u32);
-        remaining-=size_t(vertexCount)*sizeof(glm::vec3)+size_t(indexCount)*sizeof(u32);
-        if (version>=2) {
-            if (remaining<sizeof(u32)*2) return false;
-            u32 normalCount=0,uvCount=0;
-            memcpy(&normalCount,ptr,sizeof(u32)); memcpy(&uvCount,ptr+sizeof(u32),sizeof(u32));
-            ptr+=sizeof(u32)*2; remaining-=sizeof(u32)*2;
-            if ((normalCount && normalCount!=vertexCount)||(uvCount && uvCount!=vertexCount)) return false;
-            size_t normalBytes=size_t(normalCount)*sizeof(glm::vec3),uvBytes=size_t(uvCount)*sizeof(glm::vec2);
-            if (remaining<normalBytes+uvBytes) return false;
-            outMesh.Normals.resize(normalCount); outMesh.UVs.resize(uvCount);
-            if (normalBytes) memcpy(outMesh.Normals.data(),ptr,normalBytes);
-            if (uvBytes) memcpy(outMesh.UVs.data(),ptr+normalBytes,uvBytes);
+        std::memcpy(outMesh.Indices.data(), ptr, idxBytes);
+        ptr += idxBytes;
+        remaining -= (vertBytes + idxBytes);
+
+        if (remaining < sizeof(u32) * 2) return false;
+        u32 normalCount = 0;
+        u32 uvCount = 0;
+        std::memcpy(&normalCount, ptr, sizeof(u32));
+        std::memcpy(&uvCount, ptr + sizeof(u32), sizeof(u32));
+        ptr += sizeof(u32) * 2;
+        remaining -= sizeof(u32) * 2;
+
+        if ((normalCount && normalCount != vertexCount) || (uvCount && uvCount != vertexCount)) {
+            return false;
         }
+        const size_t normalBytes = static_cast<size_t>(normalCount) * sizeof(glm::vec3);
+        const size_t uvBytes = static_cast<size_t>(uvCount) * sizeof(glm::vec2);
+        if (remaining < normalBytes + uvBytes) return false;
 
+        outMesh.Normals.resize(normalCount);
+        outMesh.UVs.resize(uvCount);
+        if (normalBytes) std::memcpy(outMesh.Normals.data(), ptr, normalBytes);
+        if (uvBytes) std::memcpy(outMesh.UVs.data(), ptr + normalBytes, uvBytes);
 
+        if (outDiagnostics) {
+            outDiagnostics->FormatVersion = AXLEBIN_BASE_SCHEMA_VERSION;
+        }
         return true;
+    }
+
+    bool AssetSerializer::SaveToAxleBinary(const std::filesystem::path& binaryPath, const AxleMeshSource& mesh) {
+        std::vector<uint8_t> bytes;
+        if (!SerializeAxleBinaryToMemory(mesh, bytes)) {
+            return false;
+        }
+        if (!binaryPath.parent_path().empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(binaryPath.parent_path(), ec);
+        }
+        std::ofstream file(binaryPath, std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) {
+            AXLE_ERROR("AssetSerializer: Failed to create binary cache '{0}'", binaryPath.string());
+            return false;
+        }
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        file.flush();
+        if (!file.good()) {
+            AXLE_ERROR("AssetSerializer: Failed writing binary cache '{0}'", binaryPath.string());
+            return false;
+        }
+        AXLE_INFO("AssetSerializer: Baked AXDC v3 binary cache '{0}' ({1} bytes)",
+            binaryPath.filename().string(), bytes.size());
+        return true;
+    }
+
+    bool AssetSerializer::LoadFromAxleBinary(const std::filesystem::path& binaryPath,
+                                             AxleMeshSource& outMesh,
+                                             AxleBinaryLoadDiagnostics* outDiagnostics) {
+        auto buffer = FileSystem::ReadBinaryFile(binaryPath);
+        if (buffer.empty()) return false;
+        return DeserializeAxleBinaryFromMemory(buffer, outMesh, outDiagnostics);
     }
 
     AxleLoadedMesh AssetSerializer::LoadMesh(const std::filesystem::path& axleTextPath) {

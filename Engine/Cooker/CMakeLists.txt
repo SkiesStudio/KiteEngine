@@ -1,6 +1,7 @@
 add_library(AxleCookerLib STATIC
     src/AssetLinter.cpp
     src/CookGraphBuilder.cpp
+    src/DerivedCacheStore.cpp
     src/ProjectCooker.cpp
 )
 add_library(Axle::Cooker ALIAS AxleCookerLib)

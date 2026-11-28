@@ -1773,6 +1773,16 @@ list(APPEND AXLE_TEST_TARGETS AxleCookerLintTests)
 add_test(NAME AxleCookerLintTests COMMAND $<TARGET_FILE:AxleCookerLintTests>)
 set_tests_properties(AxleCookerLintTests PROPERTIES LABELS "cooker;lint;cpu" TIMEOUT 60)
 
+add_executable(AxleDerivedCacheUnitTests EXCLUDE_FROM_ALL src/Test_DerivedCacheUnit.cpp)
+target_link_libraries(AxleDerivedCacheUnitTests PRIVATE
+    Axle::Cooker Axle::Core Axle::Asset Axle::Project)
+if(MSVC)
+    target_compile_options(AxleDerivedCacheUnitTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleDerivedCacheUnitTests)
+add_test(NAME DerivedCacheUnitTests COMMAND $<TARGET_FILE:AxleDerivedCacheUnitTests>)
+set_tests_properties(DerivedCacheUnitTests PROPERTIES LABELS "cooker;cache;cpu" TIMEOUT 60)
+
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

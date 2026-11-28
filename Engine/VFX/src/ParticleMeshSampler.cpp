@@ -107,104 +107,19 @@ namespace Axle {
 
     bool ParticleMeshSampler::LoadFromAxleBinaryBytes(const uint8_t* data, size_t size) {
         Reset();
-        if (!data || size < 8) {
+        if (!data || size < sizeof(AXDCHeader)) {
             m_LastError = "Invalid or empty .axlebin buffer";
             return false;
         }
 
-        const uint8_t* ptr = data;
-        size_t remaining = size;
-        if (std::memcmp(ptr, "AXLEBIN", 7) != 0) {
-            m_LastError = "Invalid .axlebin magic";
+        AxleMeshSource mesh;
+        AxleBinaryLoadDiagnostics diag;
+        if (!AssetSerializer::DeserializeAxleBinaryFromMemory(
+                std::span<const uint8_t>(data, size), mesh, &diag)) {
+            m_LastError = "Failed decoding AXDC v3 .axlebin payload";
             return false;
         }
-        ptr += 8;
-        remaining -= 8;
-
-        if (remaining < sizeof(uint32_t)) {
-            m_LastError = "Truncated .axlebin version";
-            return false;
-        }
-        uint32_t version = 0;
-        std::memcpy(&version, ptr, sizeof(uint32_t));
-        ptr += sizeof(uint32_t);
-        remaining -= sizeof(uint32_t);
-        if (version != 1 && version != 2) {
-            m_LastError = "Unsupported .axlebin version";
-            return false;
-        }
-
-        if (remaining < sizeof(uint32_t)) {
-            m_LastError = "Truncated .axlebin name length";
-            return false;
-        }
-        uint32_t nameLen = 0;
-        std::memcpy(&nameLen, ptr, sizeof(uint32_t));
-        ptr += sizeof(uint32_t);
-        remaining -= sizeof(uint32_t);
-        if (nameLen > remaining) {
-            m_LastError = "Truncated .axlebin name";
-            return false;
-        }
-        ptr += nameLen;
-        remaining -= nameLen;
-
-        struct HeaderProps {
-            int32_t PatternMode;
-            float TileScale;
-            glm::vec4 ColorPrimary;
-            glm::vec4 ColorSecondary;
-            glm::vec3 BoundingSize;
-            glm::vec3 HalfExtent;
-        };
-        if (remaining < sizeof(HeaderProps) + sizeof(uint32_t) * 2) {
-            m_LastError = "Truncated .axlebin header properties";
-            return false;
-        }
-        ptr += sizeof(HeaderProps);
-        remaining -= sizeof(HeaderProps);
-
-        uint32_t vertexCount = 0;
-        uint32_t indexCount = 0;
-        std::memcpy(&vertexCount, ptr, sizeof(uint32_t));
-        std::memcpy(&indexCount, ptr + sizeof(uint32_t), sizeof(uint32_t));
-        ptr += sizeof(uint32_t) * 2;
-        remaining -= sizeof(uint32_t) * 2;
-
-        const uint64_t vertBytes = static_cast<uint64_t>(vertexCount) * sizeof(glm::vec3);
-        const uint64_t idxBytes = static_cast<uint64_t>(indexCount) * sizeof(uint32_t);
-        if (vertexCount == 0 || indexCount < 3 || vertBytes + idxBytes > remaining) {
-            m_LastError = "Invalid or truncated .axlebin geometry payload";
-            return false;
-        }
-
-        std::vector<glm::vec3> positions(vertexCount);
-        std::memcpy(positions.data(), ptr, static_cast<size_t>(vertBytes));
-        ptr += vertBytes;
-        remaining -= static_cast<size_t>(vertBytes);
-
-        std::vector<uint32_t> indices(indexCount);
-        std::memcpy(indices.data(), ptr, static_cast<size_t>(idxBytes));
-        ptr += idxBytes;
-        remaining -= static_cast<size_t>(idxBytes);
-
-        std::vector<glm::vec3> normals;
-        if (version >= 2 && remaining >= sizeof(uint32_t) * 2) {
-            uint32_t normalCount = 0;
-            uint32_t uvCount = 0;
-            std::memcpy(&normalCount, ptr, sizeof(uint32_t));
-            std::memcpy(&uvCount, ptr + sizeof(uint32_t), sizeof(uint32_t));
-            ptr += sizeof(uint32_t) * 2;
-            remaining -= sizeof(uint32_t) * 2;
-            (void)uvCount;
-            const uint64_t normBytes = static_cast<uint64_t>(normalCount) * sizeof(glm::vec3);
-            if (normalCount == vertexCount && normBytes <= remaining) {
-                normals.resize(normalCount);
-                std::memcpy(normals.data(), ptr, static_cast<size_t>(normBytes));
-            }
-        }
-
-        return Build(positions, indices, normals);
+        return Build(mesh.Vertices, mesh.Indices, mesh.Normals);
     }
 
     bool ParticleMeshSampler::LoadFromSkelGeomV3Bytes(const uint8_t* data, size_t size) {
