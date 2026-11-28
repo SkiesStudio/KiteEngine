@@ -267,6 +267,55 @@ namespace Axle {
             return anyChanged.load(std::memory_order_relaxed);
         }
 
+        // The owner validates/rebuilds hierarchy links at structural boundaries.
+        static bool UpdateDirtyWorldTransforms(entt::registry& registry, const entt::sparse_set& dirty,
+            uint32_t minBatchSize, uint64_t& visited,
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}) {
+            thread_local std::vector<std::pair<entt::entity, glm::mat4>> roots;
+            roots.clear();
+            roots.reserve(dirty.size());
+            for (const auto entity : dirty) {
+                if (!registry.valid(entity) || !registry.all_of<TransformComponent>(entity)) continue;
+                const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+                auto parent = hierarchy ? hierarchy->Parent : entt::null;
+                const auto immediateParent = parent;
+                while (parent != entt::null && !dirty.contains(parent)) {
+                    const auto* ancestor = registry.try_get<HierarchyComponent>(parent);
+                    parent = ancestor ? ancestor->Parent : entt::null;
+                }
+                if (parent != entt::null) continue;
+                const auto* transform = registry.try_get<TransformComponent>(immediateParent);
+                const glm::mat4 inherited = transform
+                    ? InheritedParentTransform(transform->WorldMatrix, *hierarchy) : glm::mat4(1.0f);
+                roots.emplace_back(entity, inherited);
+            }
+
+            const auto count = static_cast<uint32_t>(roots.size());
+            if (count == 0) return false;
+            if (editLocal || !JobSystem::IsInitialized() || count < minBatchSize || JobSystem::GetTotalThreadCount() <= 1) {
+                bool changed = false;
+                for (const auto& [entity, inherited] : roots) {
+                    changed |= UpdateEntitySubtree(registry, entity, inherited, editLocal, &visited);
+                }
+                return changed;
+            }
+            const auto* work = roots.data();
+            std::atomic<bool> changed{false};
+            std::atomic<uint64_t> nodeCount{0};
+            JobSystem::ParallelForRange(count, [&](uint32_t start, uint32_t end, uint32_t) {
+                uint64_t localVisited = 0;
+                bool localChanged = false;
+                for (auto i = start; i < end; ++i) {
+                    const auto& [entity, inherited] = work[i];
+                    localChanged |= UpdateEntitySubtree(registry, entity, inherited, {}, &localVisited);
+                }
+                nodeCount.fetch_add(localVisited, std::memory_order_relaxed);
+                if (localChanged) changed.store(true, std::memory_order_relaxed);
+            }, minBatchSize);
+            visited += nodeCount.load(std::memory_order_relaxed);
+            return changed.load(std::memory_order_relaxed);
+        }
+
         // =====================================================================
         // PARALLEL COMMAND BUFFER (Thread-Safe Structural Mutations)
         // =====================================================================
@@ -344,13 +393,16 @@ namespace Axle {
         struct always_false : std::false_type {};
 
         static bool UpdateEntitySubtree(entt::registry& registry, entt::entity entityID, const glm::mat4& parentWorld,
-            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}) {
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal = {}, uint64_t* visited = nullptr) {
             bool anyChanged = false;
-            std::vector<std::pair<entt::entity, glm::mat4>> pending{{entityID, parentWorld}};
+            thread_local std::vector<std::pair<entt::entity, glm::mat4>> pending;
+            pending.clear();
+            pending.emplace_back(entityID, parentWorld);
             while (!pending.empty()) {
                 auto [current, parent] = pending.back();
                 pending.pop_back();
                 if (!registry.valid(current) || !registry.all_of<TransformComponent>(current)) continue;
+                if (visited) ++*visited;
                 if (editLocal) editLocal(current, parent);
                 auto& transform = registry.get<TransformComponent>(current);
                 const glm::mat4 nextLocal = transform.GetLocalTransform();

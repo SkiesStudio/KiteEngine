@@ -124,17 +124,18 @@ namespace {
             ccc.Update(dt, appliedRootMotion ? &rootMotionHorizVel : nullptr);
 
             if (ccc.RuntimeController) {
-                tc.Translation = ccc.RuntimeController->GetPosition();
+                glm::quat rotation = tc.Rotation;
 
                 if (appliedRootMotion && std::abs(rootMotionYawDelta) > 1e-6f) {
                     const glm::quat yawQ = glm::angleAxis(rootMotionYawDelta, glm::vec3(0.0f, 1.0f, 0.0f));
-                    tc.Rotation = glm::normalize(yawQ * tc.Rotation);
-                    ccc.RuntimeController->SetRotation(tc.Rotation);
+                    rotation = glm::normalize(yawQ * rotation);
+                    ccc.RuntimeController->SetRotation(rotation);
                 } else if (ccc.OrientRotationToMovement && glm::length(ccc.MoveDirection) > 0.001f) {
                     const glm::quat targetRot = glm::angleAxis(std::atan2(ccc.MoveDirection.x, ccc.MoveDirection.z), glm::vec3(0.0f, 1.0f, 0.0f));
-                    tc.Rotation = glm::slerp(tc.Rotation, targetRot, std::min(1.0f, dt * ccc.TurnSmoothing));
-                    ccc.RuntimeController->SetRotation(tc.Rotation);
+                    rotation = glm::slerp(rotation, targetRot, std::min(1.0f, dt * ccc.TurnSmoothing));
+                    ccc.RuntimeController->SetRotation(rotation);
                 }
+                scene.SetLocalTransform(entityID, ccc.RuntimeController->GetPosition(), rotation, tc.Scale);
             }
         }
     }

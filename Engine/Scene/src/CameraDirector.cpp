@@ -167,6 +167,8 @@ namespace Axle {
                 if (!IsEntityActive(reg, entity, isRuntime)) continue;
                 auto& follow = view.get<CameraFollowComponent>(entity);
                 auto& tc = view.get<TransformComponent>(entity);
+                const auto originalTranslation = tc.Translation;
+                const auto originalRotation = tc.Rotation;
 
                 const glm::mat4 currentWorld = scene.GetWorldTransform(entity);
                 const glm::vec3 currentWorldPos = glm::vec3(currentWorld[3]);
@@ -259,6 +261,9 @@ namespace Axle {
                         tc.Rotation = hasParent ? glm::normalize(glm::inverse(parentWorldRot) * nextWorldRot) : nextWorldRot;
                     }
                 }
+                if (tc.Translation != originalTranslation || tc.Rotation != originalRotation) {
+                    scene.MarkTransformDirty(entity);
+                }
             }
         }
 
@@ -342,9 +347,10 @@ namespace Axle {
 
                 // Apply desired arm orientation to arm TransformComponent (preserving non-drifting translation)
                 if (arm.UsePawnControlRotation || hasParent) {
-                    tc.Rotation = hasParent
+                    const auto rotation = hasParent
                         ? glm::normalize(glm::inverse(parentWorldRot) * arm.SmoothedWorldRotation)
                         : arm.SmoothedWorldRotation;
+                    scene.SetLocalTransform(entity, tc.Translation, rotation, tc.Scale);
                 }
 
                 // Collision probe backwards along local +Z (since Axle cameras look down -Z)
@@ -381,8 +387,8 @@ namespace Axle {
                     const glm::vec3 socketLocal = localLagDelta + glm::vec3(0.0f, 0.0f, arm.EffectiveLength) + arm.SocketOffset;
                     const auto& children = reg.get<HierarchyComponent>(entity).Children;
                     for (entt::entity childID : children) {
-                        if (reg.valid(childID) && reg.all_of<TransformComponent>(childID)) {
-                            reg.get<TransformComponent>(childID).Translation = socketLocal;
+                        if (const auto* child = reg.try_get<TransformComponent>(childID)) {
+                            scene.SetLocalTransform(childID, socketLocal, child->Rotation, child->Scale);
                         }
                     }
                 }

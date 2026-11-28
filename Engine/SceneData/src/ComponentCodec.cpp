@@ -890,6 +890,7 @@ namespace Axle {
                 if (const auto it = tree.Properties.find("Translation"); it != tree.Properties.end()) tc.Translation = it->second.AsVec3(tc.Translation);
                 if (const auto it = tree.Properties.find("Rotation"); it != tree.Properties.end()) tc.Rotation = it->second.AsQuat(tc.Rotation);
                 if (const auto it = tree.Properties.find("Scale"); it != tree.Properties.end()) tc.Scale = it->second.AsVec3(tc.Scale);
+                ctx.Registry.patch<TransformComponent>(ctx.Entity);
                 return true;
             };
             cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
@@ -972,6 +973,7 @@ namespace Axle {
                         }
                     }
                 }
+                ctx.Registry.patch<HierarchyComponent>(ctx.Entity);
                 return true;
             };
             cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {

@@ -74,6 +74,15 @@ runs at full rate by default.
   Eleven focused suites and full `AxleTests` passed in Debug and Release. See
   the [CPU baseline](../../reviews/M22_A1_1_CPU_BASELINE.md) for capture data
   and reproduction commands.
+- **M22-B1.1:** SceneData propagates dirty subtrees and validates hierarchy
+  topology on structural edits. Physics, character controllers, animation
+  sockets, camera rigs, component codecs, and the Plugin SDK use tracked
+  writes. An explicit reconciliation mode covers raw registry writes and
+  reports its scan count. Architecture checks and 19 CTest suites passed in
+  Debug and Release. The 512-entity reference fixture measured Release p50
+  PostStepSync at 25.2 µs (A1.1 recorded 53.0 µs). Local logs:
+  `build/m22-b11-{Debug,Release}-test.log` and
+  `build/m22-b11-{Debug,Release}-baseline.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

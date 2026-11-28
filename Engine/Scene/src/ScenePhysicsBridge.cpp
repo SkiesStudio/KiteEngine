@@ -49,6 +49,12 @@ namespace Axle {
     void ScenePhysicsBridge::SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene) {
         if (!physicsScene || !scene.CanMutate()) return;
         auto& registry = scene.GetRegistry();
+        for (auto [entity, body] : registry.view<RigidBody3D>().each()) {
+            if (body.MotionType != BodyMotionType::Static && !body.RuntimeBodyID.IsInvalid() &&
+                !registry.all_of<CharacterControllerComponent>(entity) && physicsScene->IsBodyValid(body.RuntimeBodyID)) {
+                scene.MarkTransformDirty(entity);
+            }
+        }
         // Update each local body pose before propagating its world pose to children.
         scene.UpdateWorldTransformsWithLocalEdits([&](entt::entity entity, const glm::mat4& inherited) {
             const auto* body = registry.try_get<RigidBody3D>(entity);

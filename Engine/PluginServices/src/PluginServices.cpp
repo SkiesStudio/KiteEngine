@@ -419,10 +419,10 @@ bool PluginServiceSession::Bind(std::string& error) {
             for (float v : input->Position) if (!std::isfinite(v)) return false;
             for (float v : input->Rotation) if (!std::isfinite(v)) return false;
             for (float v : input->Scale) if (!std::isfinite(v)) return false;
-            auto& value = entity.GetComponent<TransformComponent>();
-            value.Translation = {input->Position[0], input->Position[1], input->Position[2]};
-            value.Rotation = {input->Rotation[0], input->Rotation[1], input->Rotation[2], input->Rotation[3]};
-            value.Scale = {input->Scale[0], input->Scale[1], input->Scale[2]}; return true; });
+            return entity.GetSceneData()->SetLocalTransform(entity,
+                {input->Position[0], input->Position[1], input->Position[2]},
+                {input->Rotation[0], input->Rotation[1], input->Rotation[2], input->Rotation[3]},
+                {input->Scale[0], input->Scale[1], input->Scale[2]}); });
     };
     api.GetLinearVelocity = [](void* user, std::uint64_t owner, SDK::EntityRef ref, float* output) -> bool {
         return Checked([&] { if (!Access(user, owner) || !output) return false; auto entity = Find(ref);

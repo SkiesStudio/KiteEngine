@@ -321,17 +321,21 @@ namespace {
 
         Axle::Scene scene;
         Axle::Entity flat = scene.CreateEntity("Flat");
+        for (int i = 0; i < 128; ++i) scene.CreateEntity("Static prop");
         flat.GetComponent<Axle::TransformComponent>().Translation = {1.0f, 2.0f, 3.0f};
         scene.UpdateWorldTransforms();
 
         const uint64_t eff0 = scene.GetEffectiveTransformRevision();
         const uint64_t rev0 = scene.GetTransformRevision();
+        const auto initialMetrics = scene.GetTransformPropagationMetrics();
         for (int i = 0; i < 10; ++i) {
             scene.UpdateWorldTransforms();
         }
         TEST_ASSERT(scene.GetTransformRevision() > rev0, "Legacy transform revision preserves call progression");
         TEST_ASSERT(scene.GetEffectiveTransformRevision() == eff0,
             "U11-A4: idle static flat scene keeps EffectiveTransformRevision unchanged across repeated updates");
+        TEST_ASSERT(scene.GetTransformPropagationMetrics().VisitedTransforms == initialMetrics.VisitedTransforms,
+            "Idle transform propagation visits zero transforms");
 
         flat.GetComponent<Axle::TransformComponent>().Translation.x = 4.0f;
         scene.UpdateWorldTransforms();
@@ -343,6 +347,7 @@ namespace {
         scene.UpdateWorldTransforms();
         const uint64_t eff2 = scene.GetEffectiveTransformRevision();
         TEST_ASSERT(eff2 > eff1, "U11-A4: structural parenting increments EffectiveTransformRevision");
+        const auto parented = scene.GetTransformPropagationMetrics();
 
         for (int i = 0; i < 10; ++i) {
             scene.UpdateWorldTransforms();
@@ -354,6 +359,26 @@ namespace {
         scene.UpdateWorldTransforms();
         TEST_ASSERT(scene.GetEffectiveTransformRevision() > eff2,
             "U11-A4: moving parent increments EffectiveTransformRevision on hierarchical scene");
+        const auto moved = scene.GetTransformPropagationMetrics();
+        TEST_ASSERT(moved.VisitedTransforms == parented.VisitedTransforms + 2,
+            "A tracked parent edit visits only the parent and its child");
+        TEST_ASSERT(moved.HierarchyRebuilds == parented.HierarchyRebuilds && moved.AuditPasses == 0,
+            "Tracked transform edits skip hierarchy rebuild and reconciliation");
+        TEST_ASSERT(child.GetWorldTransform()[3].y == 9.0f, "The tracked child inherits the new world position");
+
+        child.GetComponent<Axle::HierarchyComponent>().InheritTransform = false;
+        scene.UpdateWorldTransforms();
+        TEST_ASSERT(child.GetWorldTransform()[3].y == 0.0f, "An inheritance edit is reflected at the next boundary");
+
+        auto& untracked = scene.GetRegistry().get<Axle::TransformComponent>(flat);
+        untracked.Translation.x = 12.0f;
+        scene.UpdateWorldTransforms();
+        TEST_ASSERT(flat.GetWorldTransform()[3].x == 4.0f, "Default propagation uses tracked writes");
+        scene.SetTransformReconciliationEnabled(true);
+        scene.UpdateWorldTransforms();
+        TEST_ASSERT(flat.GetWorldTransform()[3].x == 12.0f &&
+            scene.GetTransformPropagationMetrics().AuditPasses == 1, "Opt-in audit reconciles a raw registry write");
+        scene.SetTransformReconciliationEnabled(false);
 
         std::cout << "[PASS] TestDirtyOnlyEffectiveTransformRevision" << std::endl;
         return true;

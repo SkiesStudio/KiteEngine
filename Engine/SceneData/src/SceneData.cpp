@@ -10,6 +10,30 @@
 #include <Axle/Log.hpp>
 
 namespace Axle {
+    namespace {
+        struct TransformPropagationState {
+            entt::sparse_set Dirty;
+            TransformPropagationMetrics Metrics;
+            bool HierarchyDirty = true;
+            bool ReconciliationEnabled = false;
+
+            static void OnTopologyChanged(entt::registry& registry, entt::entity) {
+                registry.ctx().get<TransformPropagationState>().HierarchyDirty = true;
+            }
+
+            static void OnLocalChanged(entt::registry& registry, entt::entity entity) {
+                auto& dirty = registry.ctx().get<TransformPropagationState>().Dirty;
+                if (!dirty.contains(entity)) dirty.push(entity);
+            }
+
+            static void OnTransformDestroyed(entt::registry& registry, entt::entity entity) {
+                auto& propagation = registry.ctx().get<TransformPropagationState>();
+                propagation.Dirty.remove(entity);
+                propagation.HierarchyDirty = true;
+            }
+        };
+    }
+
     namespace Detail {
         std::vector<SceneData*>& LiveScenes();
         std::map<std::string, SceneExtensionRegistry::Factory>& ExtensionFactories();
@@ -20,6 +44,13 @@ namespace Axle {
         m_Registry.ctx().emplace<EntityUUIDIndex>();
         m_Registry.on_construct<IDComponent>().connect<&SceneData::IndexEntityID>();
         m_Registry.on_destroy<IDComponent>().connect<&SceneData::UnindexEntityID>();
+        m_Registry.ctx().emplace<TransformPropagationState>();
+        m_Registry.on_construct<TransformComponent>().connect<&TransformPropagationState::OnTopologyChanged>();
+        m_Registry.on_destroy<TransformComponent>().connect<&TransformPropagationState::OnTransformDestroyed>();
+        m_Registry.on_update<TransformComponent>().connect<&TransformPropagationState::OnLocalChanged>();
+        m_Registry.on_construct<HierarchyComponent>().connect<&TransformPropagationState::OnTopologyChanged>();
+        m_Registry.on_destroy<HierarchyComponent>().connect<&TransformPropagationState::OnTopologyChanged>();
+        m_Registry.on_update<HierarchyComponent>().connect<&TransformPropagationState::OnTopologyChanged>();
         m_CommandBuffer = std::make_unique<SceneCommandBuffer>();
         m_InstanceId = Detail::NextSceneInstance();
         for (const auto& [key, factory] : Detail::ExtensionFactories()) m_Extensions.emplace(key, factory(*this));
@@ -66,12 +97,20 @@ namespace Axle {
         m_EffectiveTransformRevision++;
 
         m_Registry.clear();
+        auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
+        propagation.Dirty.clear();
+        propagation.HierarchyDirty = false;
     }
 
     Entity SceneData::GetEntityByUUID(UUID uuid) {
+        const auto entity = FindEntityHandleByUUID(uuid);
+        return entity == entt::null ? Entity{} : Entity{entity, this};
+    }
+
+    entt::entity SceneData::FindEntityHandleByUUID(UUID uuid) const {
         const auto& index = m_Registry.ctx().get<EntityUUIDIndex>();
         const auto it = index.find(uuid);
-        return it == index.end() ? Entity{} : Entity{it->second, this};
+        return it == index.end() ? entt::null : it->second;
     }
 
     void SceneData::IndexEntityID(entt::registry& registry, entt::entity entity) {
@@ -222,6 +261,7 @@ namespace Axle {
             if (parent == entt::null) break;
             if (!m_Registry.valid(parent) || !m_Registry.all_of<TransformComponent>(parent) || visited.count(parent)) {
                 hierarchy.Parent = entt::null;
+                MarkHierarchyDirty();
                 break;
             }
             current = parent;
@@ -238,6 +278,7 @@ namespace Axle {
             if (!(nextLocal == transform.LocalMatrix && nextWorld == transform.WorldMatrix)) {
                 transform.LocalMatrix = nextLocal;
                 transform.WorldMatrix = nextWorld;
+                MarkTransformDirty(*it);
                 anyMatrixChanged = true;
             }
             world = transform.WorldMatrix;
@@ -254,16 +295,62 @@ namespace Axle {
     }
 
     void SceneData::UpdateWorldTransformsParallel(u32 minBatchSize) {
-        if (!CanMutate()) return;
-        const bool anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, minBatchSize);
-        m_TransformRevision++;
-        if (anyChanged) ++m_EffectiveTransformRevision;
+        PropagateWorldTransforms(minBatchSize, {});
     }
 
     void SceneData::UpdateWorldTransformsWithLocalEdits(
         const std::function<void(entt::entity, const glm::mat4&)>& editLocal) {
+        PropagateWorldTransforms(64, editLocal);
+    }
+
+    void SceneData::MarkTransformDirty(entt::entity entityID) {
+        if (!IsOwnerThread() || !m_Registry.valid(entityID) || !m_Registry.all_of<TransformComponent>(entityID)) return;
+        TransformPropagationState::OnLocalChanged(m_Registry, entityID);
+    }
+
+    void SceneData::MarkHierarchyDirty() {
+        if (IsOwnerThread()) m_Registry.ctx().get<TransformPropagationState>().HierarchyDirty = true;
+    }
+
+    bool SceneData::SetLocalTransform(entt::entity entityID, const glm::vec3& translation,
+        const glm::quat& rotation, const glm::vec3& scale) {
+        if (!IsOwnerThread() || !m_Registry.valid(entityID)) return false;
+        auto* transform = m_Registry.try_get<TransformComponent>(entityID);
+        if (!transform) return false;
+        if (transform->Translation == translation && transform->Rotation == rotation && transform->Scale == scale) {
+            return true;
+        }
+        transform->Translation = translation;
+        transform->Rotation = rotation;
+        transform->Scale = scale;
+        MarkTransformDirty(entityID);
+        return true;
+    }
+
+    void SceneData::SetTransformReconciliationEnabled(bool enabled) {
+        if (IsOwnerThread()) m_Registry.ctx().get<TransformPropagationState>().ReconciliationEnabled = enabled;
+    }
+
+    TransformPropagationMetrics SceneData::GetTransformPropagationMetrics() const {
+        return m_Registry.ctx().get<TransformPropagationState>().Metrics;
+    }
+
+    void SceneData::PropagateWorldTransforms(u32 minBatchSize,
+        const std::function<void(entt::entity, const glm::mat4&)>& editLocal) {
         if (!CanMutate()) return;
-        const bool anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, 64, editLocal);
+        auto& propagation = m_Registry.ctx().get<TransformPropagationState>();
+        bool anyChanged;
+        if (propagation.HierarchyDirty || propagation.ReconciliationEnabled) {
+            if (propagation.ReconciliationEnabled) ++propagation.Metrics.AuditPasses;
+            ++propagation.Metrics.HierarchyRebuilds;
+            propagation.Metrics.VisitedTransforms += m_Registry.view<TransformComponent>().size();
+            anyChanged = ParallelECS::UpdateWorldTransforms(m_Registry, minBatchSize, editLocal);
+            propagation.HierarchyDirty = false;
+        } else {
+            anyChanged = ParallelECS::UpdateDirtyWorldTransforms(m_Registry, propagation.Dirty, minBatchSize,
+                propagation.Metrics.VisitedTransforms, editLocal);
+        }
+        propagation.Dirty.clear();
         ++m_TransformRevision;
         if (anyChanged) ++m_EffectiveTransformRevision;
     }
@@ -305,6 +392,7 @@ namespace Axle {
         }
 
         if (childHC.Parent != parentID) {
+            MarkHierarchyDirty();
             ++m_SceneGeneration;
             ++m_EffectiveTransformRevision;
         }

@@ -504,7 +504,6 @@ namespace {
                 continue;
             }
 
-            auto& tc = registry.get<TransformComponent>(socketEntity);
             glm::mat4 localMat = desiredWorld;
             if (auto* hc = registry.try_get<HierarchyComponent>(socketEntity);
                 hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(hc->Parent)) {
@@ -525,11 +524,7 @@ namespace {
                 continue;
             }
 
-            tc.Translation = localT;
-            tc.Rotation = localR;
-            tc.Scale = localS;
-            tc.LocalMatrix = localMat;
-            tc.WorldMatrix = desiredWorld;
+            scene.SetLocalTransform(socketEntity, localT, localR, localS);
             bsc.LastValidWorldTransform = desiredWorld;
             bsc.HasValidWorldTransform = true;
             bsc.BindingDiagnostic.clear();

@@ -490,12 +490,7 @@ namespace Axle {
                 collectEntityBodies(inst.OwnerEntity);
                 if (const auto* bsc = registry.try_get<BoneSocketComponent>(inst.OwnerEntity);
                     bsc && static_cast<uint64_t>(bsc->TargetEntityUUID) != 0) {
-                    for (auto targetEnt : registry.view<IDComponent>()) {
-                        if (registry.get<IDComponent>(targetEnt).ID == bsc->TargetEntityUUID) {
-                            collectEntityBodies(targetEnt);
-                            break;
-                        }
-                    }
+                    collectEntityBodies(scene->FindEntityHandleByUUID(bsc->TargetEntityUUID));
                 }
             }
         }

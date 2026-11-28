@@ -13,6 +13,8 @@
 namespace Axle {
 
     class Scene;
+    struct TransformComponent;
+    struct HierarchyComponent;
 
     class Entity {
     public:
@@ -44,6 +46,8 @@ namespace Axle {
 
         template<typename T>
         T& GetComponent() {
+            if constexpr (std::is_same_v<T, TransformComponent>) m_Scene->MarkTransformDirty(m_EntityHandle);
+            if constexpr (std::is_same_v<T, HierarchyComponent>) m_Scene->MarkHierarchyDirty();
             return m_Scene->m_Registry.get<T>(m_EntityHandle);
         }
 

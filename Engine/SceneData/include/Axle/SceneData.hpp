@@ -5,6 +5,7 @@
 #include <Axle/SceneExtension.hpp>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <memory>
 #include <string>
@@ -24,6 +25,12 @@ namespace Axle {
     class PhysicsScene;
     struct SceneLifetime {
         std::atomic<uint64_t> Epoch{1};
+    };
+
+    struct TransformPropagationMetrics {
+        uint64_t HierarchyRebuilds = 0;
+        uint64_t AuditPasses = 0;
+        uint64_t VisitedTransforms = 0;
     };
 
     class SceneData {
@@ -55,6 +62,7 @@ namespace Axle {
         };
 
         Entity GetEntityByUUID(UUID uuid);
+        entt::entity FindEntityHandleByUUID(UUID uuid) const;
 
         // Registry queries
         entt::registry& GetRegistry() { return m_Registry; }
@@ -63,6 +71,12 @@ namespace Axle {
         // Hierarchical world transform calculation (propagating parent transforms - EJ-10)
         glm::mat4 GetWorldTransform(entt::entity entityID) const;
         glm::mat4 RecomputeWorldTransform(entt::entity entityID);
+        void MarkTransformDirty(entt::entity entityID);
+        void MarkHierarchyDirty();
+        bool SetLocalTransform(entt::entity entityID, const glm::vec3& translation,
+            const glm::quat& rotation, const glm::vec3& scale);
+        void SetTransformReconciliationEnabled(bool enabled);
+        TransformPropagationMetrics GetTransformPropagationMetrics() const;
         void UpdateWorldTransforms();
         void UpdateWorldTransformsParallel(u32 minBatchSize = 64);
         // Apply owner-thread pose changes before each node is propagated to its children.
@@ -158,6 +172,8 @@ namespace Axle {
         static void IndexEntityID(entt::registry& registry, entt::entity entity);
         static void UnindexEntityID(entt::registry& registry, entt::entity entity);
         static bool RestoreEntityUUID(entt::registry& registry, entt::entity entity, UUID uuid);
+        void PropagateWorldTransforms(u32 minBatchSize,
+            const std::function<void(entt::entity, const glm::mat4&)>& editLocal);
         void BeginExtensionTransaction();
         bool EndExtensionTransaction(bool commit);
     };
