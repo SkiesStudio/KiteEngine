@@ -1,0 +1,672 @@
+# AxleFileIdentity: 1 672722752418033707
+# Axle Scene Definition File
+Scene: VFXGallery
+Entities:
+  - Entity: 18214528355745039689
+    TagComponent:
+      Tag: MainCamera
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 0.000000 , 4.100000 , 11.800000 ]
+      Rotation: [ 0.989000 , -0.147800 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    CameraComponent:
+      Projection: Perspective
+      Primary: true
+      Priority: 0
+      FOV: 52.000000
+      NearClip: 0.100000
+      FarClip: 300.000000
+  - Entity: 2484250238901852349
+    TagComponent:
+      Tag: MoonRimLight
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 0.000000 , 20.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    DirectionalLightComponent:
+      Color: [ 0.450000 , 0.620000 , 0.960000 ]
+      Intensity: 0.340000
+      AmbientIntensity: 0.090000
+      Azimuth: 38.000000
+      Elevation: 42.000000
+      CastShadows: true
+      ShadowOrthoSize: 28.000000
+      ShadowBias: 0.001200
+      ShadowSlopeBias: 0.002000
+      ShadowNormalBias: 0.015000
+      ShadowFilterRadius: 2.000000
+      ShadowQuality: 1
+  - Entity: 11703512225906793369
+    TagComponent:
+      Tag: NightHDRISkybox
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    SkyboxComponent:
+      Enabled: true
+      EnvironmentLighting: true
+      SkyboxType: 1
+      HDRPath: lighting/rogland_clear_night_1k.hdr
+      Intensity: 0.720000
+      Exposure: 0.850000
+      EnvironmentRotation: 0.000000
+  - Entity: 1033288803864546405
+    TagComponent:
+      Tag: ArenaFloor
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 0.000000 , -0.500000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 34.000000 , 1.000000 , 26.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.34,0.35,0.38,1]
+      Color2: [0.22,0.23,0.26,1]
+    MaterialComponent:
+      MaterialHandle: 17540071028665604494
+      AssetPath: materials/Arena_ConcreteFloor.axleasset
+      AlbedoColor: [0.34, 0.35, 0.38, 1]
+      UseAlbedoMap: true
+      AlbedoPath: textures/concrete_diff.jpg
+      UseNormalMap: true
+      NormalPath: textures/concrete_nor.jpg
+      UseRoughnessMap: true
+      RoughnessPath: textures/concrete_rough.jpg
+      Metallic: 0.0
+      Roughness: 0.72
+      AO: 1
+      UVScale: [ 16 , 12 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+    RigidBody3D:
+      MotionType: Static
+      IsDynamic: false
+      Mass: 1.000000
+    CollisionShape3D:
+      ShapeType: Box
+      HalfExtent: [ 17.000000 , 0.500000 , 13.000000 ]
+  - Entity: 2387207738149424692
+    TagComponent:
+      Tag: Pedestal_Campfire
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ -7.500000 , 0.350000 , 0.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 2.600000 , 0.700000 , 2.600000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.07,0.08,0.10,1]
+      Color2: [0.04,0.05,0.07,1]
+    MaterialComponent:
+      MaterialHandle: 7505145756299352224
+      AssetPath: materials/Pedestal_DarkMetal.axleasset
+      AlbedoColor: [0.07, 0.08, 0.10, 1]
+      UseAlbedoMap: false
+      AlbedoPath: 
+      UseNormalMap: false
+      NormalPath: 
+      UseRoughnessMap: false
+      RoughnessPath: 
+      Metallic: 0.82
+      Roughness: 0.28
+      AO: 1
+      UVScale: [ 1 , 1 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+  - Entity: 1206754488212601637
+    TagComponent:
+      Tag: Dais_Portal
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ -2.500000 , 0.250000 , -1.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 3.400000 , 0.500000 , 3.400000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.07,0.08,0.10,1]
+      Color2: [0.04,0.05,0.07,1]
+    MaterialComponent:
+      MaterialHandle: 7505145756299352224
+      AssetPath: materials/Pedestal_DarkMetal.axleasset
+      AlbedoColor: [0.07, 0.08, 0.10, 1]
+      UseAlbedoMap: false
+      AlbedoPath: 
+      UseNormalMap: false
+      NormalPath: 
+      UseRoughnessMap: false
+      RoughnessPath: 
+      Metallic: 0.82
+      Roughness: 0.28
+      AO: 1
+      UVScale: [ 1 , 1 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+  - Entity: 1219372232320270563
+    TagComponent:
+      Tag: Dais_Ribbons
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 2.800000 , 0.250000 , -0.800000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 3.200000 , 0.500000 , 3.200000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.07,0.08,0.10,1]
+      Color2: [0.04,0.05,0.07,1]
+    MaterialComponent:
+      MaterialHandle: 7505145756299352224
+      AssetPath: materials/Pedestal_DarkMetal.axleasset
+      AlbedoColor: [0.07, 0.08, 0.10, 1]
+      UseAlbedoMap: false
+      AlbedoPath: 
+      UseNormalMap: false
+      NormalPath: 
+      UseRoughnessMap: false
+      RoughnessPath: 
+      Metallic: 0.82
+      Roughness: 0.28
+      AO: 1
+      UVScale: [ 1 , 1 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+  - Entity: 1728733410957276399
+    TagComponent:
+      Tag: Dais_Fountain
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 7.500000 , 0.250000 , 0.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 3.400000 , 0.500000 , 3.400000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.07,0.08,0.10,1]
+      Color2: [0.04,0.05,0.07,1]
+    MaterialComponent:
+      MaterialHandle: 7505145756299352224
+      AssetPath: materials/Pedestal_DarkMetal.axleasset
+      AlbedoColor: [0.07, 0.08, 0.10, 1]
+      UseAlbedoMap: false
+      AlbedoPath: 
+      UseNormalMap: false
+      NormalPath: 
+      UseRoughnessMap: false
+      RoughnessPath: 
+      Metallic: 0.82
+      Roughness: 0.28
+      AO: 1
+      UVScale: [ 1 , 1 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+  - Entity: 12921043822738073071
+    TagComponent:
+      Tag: BackPillar_Left
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ -11.500000 , 3.500000 , -7.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.200000 , 7.000000 , 1.200000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.32,0.33,0.36,1]
+      Color2: [0.20,0.21,0.24,1]
+    MaterialComponent:
+      MaterialHandle: 17540071028665604494
+      AssetPath: materials/Arena_ConcreteFloor.axleasset
+      AlbedoColor: [0.32, 0.33, 0.36, 1]
+      UseAlbedoMap: true
+      AlbedoPath: textures/concrete_diff.jpg
+      UseNormalMap: true
+      NormalPath: textures/concrete_nor.jpg
+      UseRoughnessMap: true
+      RoughnessPath: textures/concrete_rough.jpg
+      Metallic: 0.0
+      Roughness: 0.72
+      AO: 1
+      UVScale: [ 16 , 12 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+  - Entity: 5533065235089466715
+    TagComponent:
+      Tag: BackPillar_Center
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 0.000000 , 4.000000 , -8.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.600000 , 8.000000 , 1.600000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.32,0.33,0.36,1]
+      Color2: [0.20,0.21,0.24,1]
+    MaterialComponent:
+      MaterialHandle: 17540071028665604494
+      AssetPath: materials/Arena_ConcreteFloor.axleasset
+      AlbedoColor: [0.32, 0.33, 0.36, 1]
+      UseAlbedoMap: true
+      AlbedoPath: textures/concrete_diff.jpg
+      UseNormalMap: true
+      NormalPath: textures/concrete_nor.jpg
+      UseRoughnessMap: true
+      RoughnessPath: textures/concrete_rough.jpg
+      Metallic: 0.0
+      Roughness: 0.72
+      AO: 1
+      UVScale: [ 16 , 12 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+  - Entity: 185757764498600716
+    TagComponent:
+      Tag: BackPillar_Right
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 11.500000 , 3.500000 , -7.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.200000 , 7.000000 , 1.200000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://cube
+      PatternMode: 0
+      TileScale: 1.000000
+      Color1: [0.32,0.33,0.36,1]
+      Color2: [0.20,0.21,0.24,1]
+    MaterialComponent:
+      MaterialHandle: 17540071028665604494
+      AssetPath: materials/Arena_ConcreteFloor.axleasset
+      AlbedoColor: [0.32, 0.33, 0.36, 1]
+      UseAlbedoMap: true
+      AlbedoPath: textures/concrete_diff.jpg
+      UseNormalMap: true
+      NormalPath: textures/concrete_nor.jpg
+      UseRoughnessMap: true
+      RoughnessPath: textures/concrete_rough.jpg
+      Metallic: 0.0
+      Roughness: 0.72
+      AO: 1
+      UVScale: [ 16 , 12 ]
+      SurfaceType: Opaque
+      CullMode: Back
+      DepthWrite: true
+  - Entity: 2083086861864797678
+    TagComponent:
+      Tag: VFX_01_CampfirePyre
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ -7.500000 , 0.750000 , 0.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    VFXComponent:
+      BindingMode: Reference
+      EffectAsset: 13508732157110197703
+      EffectRef: vfx/01_CampfirePyre.axleasset
+      Active: true
+      AutoPlay: true
+      Visible: true
+      SeedOverride: 0
+      MaxRenderDistance: 0.000000
+  - Entity: 4323030463270376983
+    TagComponent:
+      Tag: VFX_02_ArcaneVortexPortal
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ -2.500000 , 2.150000 , -1.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    VFXComponent:
+      BindingMode: Reference
+      EffectAsset: 9297668395140872434
+      EffectRef: vfx/02_ArcaneVortexPortal.axleasset
+      Active: true
+      AutoPlay: true
+      Visible: true
+      SeedOverride: 0
+      MaxRenderDistance: 0.000000
+  - Entity: 15527521518581898896
+    TagComponent:
+      Tag: VFX_03_OrbitalRibbonComets
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 2.800000 , 0.600000 , -0.800000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    VFXComponent:
+      BindingMode: Reference
+      EffectAsset: 16771892199358615567
+      EffectRef: vfx/03_OrbitalRibbonComets.axleasset
+      Active: true
+      AutoPlay: true
+      Visible: true
+      SeedOverride: 0
+      MaxRenderDistance: 0.000000
+  - Entity: 5960854286611481367
+    TagComponent:
+      Tag: VFX_04_SparkFountainCollision
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 7.500000 , 0.700000 , 0.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    VFXComponent:
+      BindingMode: Reference
+      EffectAsset: 15310524584460483094
+      EffectRef: vfx/04_SparkFountainCollision.axleasset
+      Active: true
+      AutoPlay: true
+      Visible: true
+      SeedOverride: 0
+      MaxRenderDistance: 0.000000
+  - Entity: 6510667678771334704
+    TagComponent:
+      Tag: VFX_05_CourtyardFireflies
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 0.000000 , 2.000000 , 0.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    VFXComponent:
+      BindingMode: Reference
+      EffectAsset: 14226222747289350721
+      EffectRef: vfx/05_FloatingCourtyardFireflies.axleasset
+      Active: true
+      AutoPlay: true
+      Visible: true
+      SeedOverride: 0
+      MaxRenderDistance: 0.000000
+  - Entity: 7192268069536943467
+    TagComponent:
+      Tag: Light_Campfire
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ -7.500000 , 2.000000 , 0.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    PointLightComponent:
+      Color: [ 1.0000 , 0.3800 , 0.0600 ]
+      Intensity: 1.3500
+      Radius: 6.5000
+      Falloff: 1.000000
+      CastShadows: false
+      ShadowBias: 0.002000
+      ShadowSlopeBias: 0.005000
+      ShadowNormalBias: 0.010000
+      ShadowFilterRadius: 1.000000
+      ShadowNearPlane: 0.050000
+  - Entity: 18095320229144732005
+    TagComponent:
+      Tag: Light_Portal
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ -2.500000 , 2.300000 , -1.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    PointLightComponent:
+      Color: [ 0.1000 , 0.5600 , 1.0000 ]
+      Intensity: 1.3500
+      Radius: 6.8000
+      Falloff: 1.000000
+      CastShadows: false
+      ShadowBias: 0.002000
+      ShadowSlopeBias: 0.005000
+      ShadowNormalBias: 0.010000
+      ShadowFilterRadius: 1.000000
+      ShadowNearPlane: 0.050000
+  - Entity: 12579194757853346979
+    TagComponent:
+      Tag: Light_Ribbons
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 2.800000 , 2.100000 , -0.800000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    PointLightComponent:
+      Color: [ 0.6200 , 0.2000 , 1.0000 ]
+      Intensity: 1.2500
+      Radius: 6.2000
+      Falloff: 1.000000
+      CastShadows: false
+      ShadowBias: 0.002000
+      ShadowSlopeBias: 0.005000
+      ShadowNormalBias: 0.010000
+      ShadowFilterRadius: 1.000000
+      ShadowNearPlane: 0.050000
+  - Entity: 761789717043879659
+    TagComponent:
+      Tag: Light_Fountain
+    EntityStateComponent:
+      EnabledSelf: true
+      VisibleSelf: true
+      HiddenInGame: false
+      EditorOnly: false
+    LayerComponent:
+      Layer: 0
+    TransformComponent:
+      Translation: [ 7.500000 , 1.900000 , 0.500000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    PointLightComponent:
+      Color: [ 1.0000 , 0.6500 , 0.1400 ]
+      Intensity: 1.3500
+      Radius: 6.5000
+      Falloff: 1.000000
+      CastShadows: false
+      ShadowBias: 0.002000
+      ShadowSlopeBias: 0.005000
+      ShadowNormalBias: 0.010000
+      ShadowFilterRadius: 1.000000
+      ShadowNearPlane: 0.050000

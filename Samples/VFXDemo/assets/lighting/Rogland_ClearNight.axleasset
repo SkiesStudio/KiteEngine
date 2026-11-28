@@ -1,0 +1,13 @@
+Texture {
+    name: "Rogland_ClearNight"
+    source: "lighting/rogland_clear_night_1k.hdr"
+    type: "CubemapHDR"
+    filter: "Linear"
+    wrapU: "Clamp"
+    wrapV: "Clamp"
+    generateMips: true
+    maxResolution: 2048
+    compression: "None"
+    exposure: 1.0
+    generatePrefilter: true
+}

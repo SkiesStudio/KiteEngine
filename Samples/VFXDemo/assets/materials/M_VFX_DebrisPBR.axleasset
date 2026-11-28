@@ -1,0 +1,43 @@
+# AxleFileIdentity: 1 13640093359709026016
+Material {
+    schemaVersion: 1
+    name: "M_VFX_DebrisPBR"
+    type: "Graph"
+    shadingModel: "DefaultLit"
+    surfaceType: "Opaque"
+    cullMode: "Back"
+    depthWrite: true
+
+    Parameters {
+    }
+
+    Graph {
+        Node {
+            id: 1
+            type: "PBRMasterOutput"
+            editorPos: [0, 0]
+            inputs {
+                Pin { name: "BaseColor" type: "Float3" default: [0.24, 0.16, 0.12] }
+                Pin { name: "Metallic" type: "Float" default: 0.68 }
+                Pin { name: "Roughness" type: "Float" default: 0.34 }
+                Pin { name: "Normal" type: "Float3" default: [0, 0, 1] }
+                Pin { name: "Emission" type: "Float3" default: [0.12, 0.04, 0.006] }
+                Pin { name: "AO" type: "Float" default: 1 }
+                Pin { name: "Opacity" type: "Float" default: 1 }
+            }
+        }
+        Node {
+            id: 2
+            type: "ParticleColor"
+            editorPos: [-220, 0]
+            outputs {
+                Pin { name: "rgba" type: "Float4" }
+                Pin { name: "rgb" type: "Float3" }
+                Pin { name: "a" type: "Float" }
+            }
+        }
+        Connections {
+            Connection { from: "2.rgb" to: "1.BaseColor" }
+        }
+    }
+}

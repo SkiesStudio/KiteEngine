@@ -1,0 +1,538 @@
+# AxleFileIdentity: 1 15310524584460483094
+ParticleEmitter {
+    schemaVersion: 3
+    name: "SparkFountainCollision"
+    seed: 404
+    authoringMode: "ModuleStack"
+    boundsPolicy: "AuthoredConservative"
+    boundsMin: [-4, -1.5, -4]
+    boundsMax: [4, 6, 4]
+    warmStartSeconds: 0
+    looping: true
+    duration: 4
+    significancePolicy: "AuthoritativeGameplay"
+    QualityScaling { lowMultiplier: 0.4 mediumMultiplier: 0.7 highMultiplier: 1 ultraMultiplier: 1.25 }
+    Emitter {
+        id: "fountain_shards"
+        name: "Bouncing 3D Shards"
+        enabled: true
+        triggerOnly: false
+        requestedRoute: "CPU"
+        outputKind: "Mesh"
+        sortLayer: 0
+        sortOrder: 0
+        translation: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        useTexture: false
+        useNormalMap: false
+        materialRef: "materials/M_VFX_DebrisPBR.axleasset"
+        materialAssetUUID: "13640093359709026016"
+        meshRef: "meshes/debris_shard.axlemesh"
+        Config {
+            name: "Bouncing 3D Shards"
+            moduleEmission: true
+            moduleShape: true
+            moduleSize: true
+            moduleSpeed: true
+            moduleColor: true
+            moduleAlpha: true
+            moduleRotation: true
+            moduleForces: true
+            moduleTextureSheet: false
+            moduleSubEmitters: true
+            maxParticles: 96
+            emissionRate: 12
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "13640093359709026016"
+            lifetime: [2.2, 3]
+            speed: [3.6, 5.2]
+            acceleration: [0, 0, 0]
+            gravityModifier: 1.2
+            drag: 0.04
+            shape: "Cone"
+            coneAngle: 0.25
+            radius: 0.12
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: [0.95, 1.35]
+            endSize: [0.7, 1]
+            startRotation: [0, 6.28318]
+            angularVelocity: [-0.6, 0.6]
+            sizeCurveBezier: [1, 1, 1, 1]
+            sizeCurveType: 6
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 6
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 6
+            SizeCurveP01: [0, 1, 0.33, 1]
+            SizeCurveP23: [0.66, 1, 1, 1]
+            SpeedCurveP01: [0, 1, 0.33, 1]
+            SpeedCurveP23: [0.66, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.33, 1]
+            AlphaCurveP23: [0.66, 1, 1, 1]
+            particleStartColor: [1, 1, 1, 1]
+            startColor: [1, 1, 1, 1]
+            endColor: [1, 1, 1, 0]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: true
+            enable3DOrientation: true
+            angularVelocity3D: [3.8, 5.6, 3.1]
+            blendMode: "AlphaBlend"
+            simulationSpace: "World"
+            orientation: "CameraFacing"
+            velocityStretch: 0.35
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.45
+            scatteringFactor: 0.35
+            normalMapStrength: 1
+            nearFadeEnabled: false
+            nearFadeStart: 0.2
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 40
+            farFadeEnd: 70
+            softnessDistance: 0.4
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1.0
+            curlNoiseOctaves: 2
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0.3, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: false
+            orbitalVelocity: [0, 0, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: 0
+            collisionEnabled: true
+            collisionMode: 0
+            collisionRestitution: 0.64
+            collisionFriction: 0.2
+            killOnCollision: false
+            minBounceSpeed: 0.1
+            particleRadius: 0.05
+            floorHeight: 0.5
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: true
+            Ribbon {
+                width: 0.25
+                minVertexDistance: 0.04
+                maxLifetime: 1.1
+                maxNodesPerTrail: 64
+                maxMiterRatio: 2.5
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+            CollisionPlane {
+                normal: [0, 1, 0]
+                distance: -0.5
+                restitution: 0.64
+                friction: 0.2
+                kill: false
+            }
+            SubEmitter {
+                trigger: "Collision"
+                target: "collision_sparks"
+                emitCount: 6
+                probability: 1
+                inheritColor: true
+                inheritVelocity: false
+                velocityInheritance: 0.3
+            }
+            ColorKey { time: 0.0 color: [1, 1, 1] }
+            ColorKey { time: 1.0 color: [1, 1, 1] }
+            AlphaKey { time: 0.0 alpha: 1.0 }
+            AlphaKey { time: 1.0 alpha: 0.0 }
+            LinearColorGradient {
+                ColorStop { time: 0.0 linearRGB: [0.46, 0.26, 0.11] }
+                ColorStop { time: 0.5 linearRGB: [0.28, 0.16, 0.09] }
+                ColorStop { time: 1.0 linearRGB: [0.12, 0.09, 0.08] }
+                AlphaStop { time: 0.0 alpha: 1.0 }
+                AlphaStop { time: 0.9 alpha: 1.0 }
+                AlphaStop { time: 1.0 alpha: 0.0 }
+            }
+        }
+    }
+    Emitter {
+        id: "fountain_sparks"
+        name: "Molten Gold Fountain Sparks"
+        enabled: true
+        triggerOnly: false
+        requestedRoute: "CPU"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 1
+        translation: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        textureRef: "textures/vfx_spark_streak.png"
+        useTexture: true
+        useNormalMap: false
+        materialRef: "materials/M_VFX_SparkStreak.axleasset"
+        materialAssetUUID: "10288085872878018733"
+        Config {
+            name: "Molten Gold Fountain Sparks"
+            moduleEmission: true
+            moduleShape: true
+            moduleSize: true
+            moduleSpeed: true
+            moduleColor: true
+            moduleAlpha: true
+            moduleRotation: true
+            moduleForces: true
+            moduleTextureSheet: false
+            moduleSubEmitters: false
+            maxParticles: 384
+            emissionRate: 50
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "10288085872878018733"
+            lifetime: [1.5, 2.4]
+            speed: [3.8, 5.8]
+            acceleration: [0, 0, 0]
+            gravityModifier: 1.15
+            drag: 0.06
+            shape: "Cone"
+            coneAngle: 0.25
+            radius: 0.12
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: [0.14, 0.22]
+            endSize: [0.04, 0.08]
+            startRotation: [0, 6.28318]
+            angularVelocity: [-0.6, 0.6]
+            sizeCurveBezier: [1, 1, 1, 1]
+            sizeCurveType: 6
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 6
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 6
+            SizeCurveP01: [0, 1, 0.33, 1]
+            SizeCurveP23: [0.66, 1, 1, 1]
+            SpeedCurveP01: [0, 1, 0.33, 1]
+            SpeedCurveP23: [0.66, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.33, 1]
+            AlphaCurveP23: [0.66, 1, 1, 1]
+            particleStartColor: [1, 1, 1, 1]
+            startColor: [1, 1, 1, 1]
+            endColor: [1, 1, 1, 0]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: false
+            enable3DOrientation: false
+            angularVelocity3D: [0, 0, 0]
+            blendMode: "Additive"
+            simulationSpace: "World"
+            orientation: "VelocityAligned"
+            velocityStretch: 0.65
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.45
+            scatteringFactor: 0.35
+            normalMapStrength: 1
+            nearFadeEnabled: false
+            nearFadeStart: 0.2
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 40
+            farFadeEnd: 70
+            softnessDistance: 0.4
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1.0
+            curlNoiseOctaves: 2
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0.3, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: false
+            orbitalVelocity: [0, 0, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: 0
+            collisionEnabled: true
+            collisionMode: 0
+            collisionRestitution: 0.65
+            collisionFriction: 0.15
+            killOnCollision: false
+            minBounceSpeed: 0.1
+            particleRadius: 0.05
+            floorHeight: 0.5
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: true
+            Ribbon {
+                width: 0.25
+                minVertexDistance: 0.04
+                maxLifetime: 1.1
+                maxNodesPerTrail: 64
+                maxMiterRatio: 2.5
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+            CollisionPlane {
+                normal: [0, 1, 0]
+                distance: -0.5
+                restitution: 0.65
+                friction: 0.15
+                kill: false
+            }
+            ColorKey { time: 0.0 color: [1, 1, 1] }
+            ColorKey { time: 1.0 color: [1, 1, 1] }
+            AlphaKey { time: 0.0 alpha: 1.0 }
+            AlphaKey { time: 1.0 alpha: 0.0 }
+            LinearColorGradient {
+                ColorStop { time: 0.0 linearRGB: [1.85, 1.05, 0.18] }
+                ColorStop { time: 0.45 linearRGB: [1.55, 0.45, 0.04] }
+                ColorStop { time: 1.0 linearRGB: [0.85, 0.1, 0.01] }
+                AlphaStop { time: 0.0 alpha: 0.85 }
+                AlphaStop { time: 0.85 alpha: 0.7 }
+                AlphaStop { time: 1.0 alpha: 0.0 }
+            }
+        }
+    }
+    Emitter {
+        id: "collision_sparks"
+        name: "Floor Impact Micro-Sparks"
+        enabled: true
+        triggerOnly: true
+        requestedRoute: "GPU"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 2
+        translation: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        textureRef: "textures/vfx_flare_core.png"
+        useTexture: true
+        useNormalMap: false
+        materialRef: "materials/M_VFX_FlareCore.axleasset"
+        materialAssetUUID: "2061985590858566626"
+        Config {
+            name: "Floor Impact Micro-Sparks"
+            moduleEmission: true
+            moduleShape: true
+            moduleSize: true
+            moduleSpeed: true
+            moduleColor: true
+            moduleAlpha: true
+            moduleRotation: true
+            moduleForces: true
+            moduleTextureSheet: false
+            moduleSubEmitters: false
+            maxParticles: 512
+            emissionRate: 0
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "2061985590858566626"
+            lifetime: [0.35, 0.65]
+            speed: [1.4, 2.8]
+            acceleration: [0, 0, 0]
+            gravityModifier: 0.8
+            drag: 0.05
+            shape: "Hemisphere"
+            coneAngle: 0.523599
+            radius: 0.06
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: [0.1, 0.16]
+            endSize: [0.02, 0.04]
+            startRotation: [0, 6.28318]
+            angularVelocity: [-0.6, 0.6]
+            sizeCurveBezier: [1, 1, 1, 1]
+            sizeCurveType: 6
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 6
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 6
+            SizeCurveP01: [0, 1, 0.33, 1]
+            SizeCurveP23: [0.66, 1, 1, 1]
+            SpeedCurveP01: [0, 1, 0.33, 1]
+            SpeedCurveP23: [0.66, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.33, 1]
+            AlphaCurveP23: [0.66, 1, 1, 1]
+            particleStartColor: [1, 1, 1, 1]
+            startColor: [1, 1, 1, 1]
+            endColor: [1, 1, 1, 0]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: false
+            enable3DOrientation: false
+            angularVelocity3D: [0, 0, 0]
+            blendMode: "Additive"
+            simulationSpace: "World"
+            orientation: "VelocityAligned"
+            velocityStretch: 0.45
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.45
+            scatteringFactor: 0.35
+            normalMapStrength: 1
+            nearFadeEnabled: false
+            nearFadeStart: 0.2
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 40
+            farFadeEnd: 70
+            softnessDistance: 0.4
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1.0
+            curlNoiseOctaves: 2
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0.3, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: false
+            orbitalVelocity: [0, 0, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: 0
+            collisionEnabled: false
+            collisionMode: 1
+            collisionRestitution: 0.5
+            collisionFriction: 0.15
+            killOnCollision: false
+            minBounceSpeed: 0.1
+            particleRadius: 0.05
+            floorHeight: 0.05
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: true
+            Ribbon {
+                width: 0.25
+                minVertexDistance: 0.04
+                maxLifetime: 1.1
+                maxNodesPerTrail: 64
+                maxMiterRatio: 2.5
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+            ColorKey { time: 0.0 color: [1, 1, 1] }
+            ColorKey { time: 1.0 color: [1, 1, 1] }
+            AlphaKey { time: 0.0 alpha: 1.0 }
+            AlphaKey { time: 1.0 alpha: 0.0 }
+            LinearColorGradient {
+                ColorStop { time: 0.0 linearRGB: [1.8, 1.1, 0.22] }
+                ColorStop { time: 0.6 linearRGB: [1.4, 0.45, 0.04] }
+                ColorStop { time: 1.0 linearRGB: [0.6, 0.08, 0.01] }
+                AlphaStop { time: 0.0 alpha: 0.85 }
+                AlphaStop { time: 0.7 alpha: 0.65 }
+                AlphaStop { time: 1.0 alpha: 0.0 }
+            }
+        }
+    }
+    EventLink {
+        channelId: "shard_floor_bounce"
+        sourceEmitterId: "fountain_shards"
+        trigger: "Collision"
+        targetEmitterId: "collision_sparks"
+        spawnCount: 6
+        inheritPosition: true
+        inheritVelocity: false
+        inheritColor: true
+        probability: 1
+    }
+}

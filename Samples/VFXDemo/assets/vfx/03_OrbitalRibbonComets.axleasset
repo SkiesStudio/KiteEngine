@@ -1,0 +1,342 @@
+# AxleFileIdentity: 1 16771892199358615567
+ParticleEmitter {
+    schemaVersion: 3
+    name: "OrbitalRibbonComets"
+    seed: 303
+    authoringMode: "ModuleStack"
+    boundsPolicy: "AuthoredConservative"
+    boundsMin: [-3.5, -1, -3.5]
+    boundsMax: [3.5, 5, 3.5]
+    warmStartSeconds: 0
+    looping: true
+    duration: 5
+    significancePolicy: "Cosmetic"
+    QualityScaling { lowMultiplier: 0.4 mediumMultiplier: 0.7 highMultiplier: 1 ultraMultiplier: 1.25 }
+    Emitter {
+        id: "comet_ribbons"
+        name: "Orbital Plasma Ribbons"
+        enabled: true
+        triggerOnly: false
+        requestedRoute: "CPU"
+        outputKind: "Ribbon"
+        sortLayer: 0
+        sortOrder: 0
+        translation: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        textureRef: "textures/vfx_ribbon_beam.png"
+        useTexture: true
+        useNormalMap: false
+        materialRef: "materials/M_VFX_RibbonBeam.axleasset"
+        materialAssetUUID: "431872189638659342"
+        Config {
+            name: "Orbital Plasma Ribbons"
+            moduleEmission: true
+            moduleShape: true
+            moduleSize: true
+            moduleSpeed: true
+            moduleColor: true
+            moduleAlpha: true
+            moduleRotation: true
+            moduleForces: true
+            moduleTextureSheet: false
+            moduleSubEmitters: false
+            maxParticles: 64
+            emissionRate: 9
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "431872189638659342"
+            lifetime: [2, 2.5]
+            speed: [2.4, 3.2]
+            acceleration: [0, 0, 0]
+            gravityModifier: -0.1
+            drag: 0.12
+            shape: "Circle"
+            coneAngle: 0.523599
+            radius: 0.55
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: [0.24, 0.34]
+            endSize: [0.06, 0.12]
+            startRotation: [0, 6.28318]
+            angularVelocity: [-0.6, 0.6]
+            sizeCurveBezier: [1, 1, 1, 1]
+            sizeCurveType: 6
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 6
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 6
+            SizeCurveP01: [0, 1, 0.33, 1]
+            SizeCurveP23: [0.66, 1, 1, 1]
+            SpeedCurveP01: [0, 1, 0.33, 1]
+            SpeedCurveP23: [0.66, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.33, 1]
+            AlphaCurveP23: [0.66, 1, 1, 1]
+            particleStartColor: [1, 1, 1, 1]
+            startColor: [1, 1, 1, 1]
+            endColor: [1, 1, 1, 0]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: false
+            enable3DOrientation: false
+            angularVelocity3D: [0, 0, 0]
+            blendMode: "Additive"
+            simulationSpace: "World"
+            orientation: "CameraFacing"
+            velocityStretch: 0.35
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.45
+            scatteringFactor: 0.35
+            normalMapStrength: 1
+            nearFadeEnabled: false
+            nearFadeStart: 0.2
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 40
+            farFadeEnd: 70
+            softnessDistance: 0.4
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1.0
+            curlNoiseOctaves: 2
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0.3, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: true
+            orbitalVelocity: [0, 5.2, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: -0.22
+            collisionEnabled: false
+            collisionMode: 1
+            collisionRestitution: 0.5
+            collisionFriction: 0.15
+            killOnCollision: false
+            minBounceSpeed: 0.1
+            particleRadius: 0.05
+            floorHeight: 0.05
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: true
+            Ribbon {
+                width: 0.36
+                minVertexDistance: 0.03
+                maxLifetime: 1.45
+                maxNodesPerTrail: 72
+                maxMiterRatio: 2.5
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+            ColorKey { time: 0.0 color: [1, 1, 1] }
+            ColorKey { time: 1.0 color: [1, 1, 1] }
+            AlphaKey { time: 0.0 alpha: 1.0 }
+            AlphaKey { time: 1.0 alpha: 0.0 }
+            LinearColorGradient {
+                ColorStop { time: 0.0 linearRGB: [0.06, 0.95, 1.35] }
+                ColorStop { time: 0.45 linearRGB: [0.95, 0.18, 1.25] }
+                ColorStop { time: 1.0 linearRGB: [0.35, 0.06, 0.95] }
+                AlphaStop { time: 0.0 alpha: 0.0 }
+                AlphaStop { time: 0.12 alpha: 0.95 }
+                AlphaStop { time: 0.75 alpha: 0.72 }
+                AlphaStop { time: 1.0 alpha: 0.0 }
+            }
+        }
+    }
+    Emitter {
+        id: "comet_heads"
+        name: "Comet Flare Heads"
+        enabled: true
+        triggerOnly: false
+        requestedRoute: "CPU"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 1
+        translation: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        textureRef: "textures/vfx_flare_core.png"
+        useTexture: true
+        useNormalMap: false
+        materialRef: "materials/M_VFX_FlareCore.axleasset"
+        materialAssetUUID: "2061985590858566626"
+        Config {
+            name: "Comet Flare Heads"
+            moduleEmission: true
+            moduleShape: true
+            moduleSize: true
+            moduleSpeed: true
+            moduleColor: true
+            moduleAlpha: true
+            moduleRotation: true
+            moduleForces: true
+            moduleTextureSheet: false
+            moduleSubEmitters: false
+            maxParticles: 64
+            emissionRate: 9
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "2061985590858566626"
+            lifetime: [2, 2.5]
+            speed: [2.4, 3.2]
+            acceleration: [0, 0, 0]
+            gravityModifier: -0.1
+            drag: 0.12
+            shape: "Circle"
+            coneAngle: 0.523599
+            radius: 0.55
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: [0.16, 0.22]
+            endSize: [0.05, 0.08]
+            startRotation: [0, 6.28318]
+            angularVelocity: [-0.6, 0.6]
+            sizeCurveBezier: [1, 1, 1, 1]
+            sizeCurveType: 6
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 6
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 6
+            SizeCurveP01: [0, 1, 0.33, 1]
+            SizeCurveP23: [0.66, 1, 1, 1]
+            SpeedCurveP01: [0, 1, 0.33, 1]
+            SpeedCurveP23: [0.66, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.33, 1]
+            AlphaCurveP23: [0.66, 1, 1, 1]
+            particleStartColor: [1, 1, 1, 1]
+            startColor: [1, 1, 1, 1]
+            endColor: [1, 1, 1, 0]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: false
+            enable3DOrientation: false
+            angularVelocity3D: [0, 0, 0]
+            blendMode: "Additive"
+            simulationSpace: "World"
+            orientation: "CameraFacing"
+            velocityStretch: 0.35
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.45
+            scatteringFactor: 0.35
+            normalMapStrength: 1
+            nearFadeEnabled: false
+            nearFadeStart: 0.2
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 40
+            farFadeEnd: 70
+            softnessDistance: 0.4
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1.0
+            curlNoiseOctaves: 2
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0.3, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: true
+            orbitalVelocity: [0, 5.2, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: -0.22
+            collisionEnabled: false
+            collisionMode: 1
+            collisionRestitution: 0.5
+            collisionFriction: 0.15
+            killOnCollision: false
+            minBounceSpeed: 0.1
+            particleRadius: 0.05
+            floorHeight: 0.05
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: true
+            Ribbon {
+                width: 0.25
+                minVertexDistance: 0.04
+                maxLifetime: 1.1
+                maxNodesPerTrail: 64
+                maxMiterRatio: 2.5
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+            ColorKey { time: 0.0 color: [1, 1, 1] }
+            ColorKey { time: 1.0 color: [1, 1, 1] }
+            AlphaKey { time: 0.0 alpha: 1.0 }
+            AlphaKey { time: 1.0 alpha: 0.0 }
+            LinearColorGradient {
+                ColorStop { time: 0.0 linearRGB: [0.85, 1.35, 1.65] }
+                ColorStop { time: 0.5 linearRGB: [0.15, 0.85, 1.45] }
+                ColorStop { time: 1.0 linearRGB: [0.95, 0.18, 1.05] }
+                AlphaStop { time: 0.0 alpha: 0.95 }
+                AlphaStop { time: 0.85 alpha: 0.7 }
+                AlphaStop { time: 1.0 alpha: 0.0 }
+            }
+        }
+    }
+}
