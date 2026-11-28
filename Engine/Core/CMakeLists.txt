@@ -7,6 +7,8 @@ add_library(AxleCore STATIC
     src/Package.cpp
     src/CryptoHash.cpp
     src/SectionedBinaryContainer.cpp
+    src/CookManifest.cpp
+    src/CookedTexture.cpp
     src/BuildEnvironment.cpp
     src/DecodedImage.cpp
     src/stb_image.cpp

@@ -9,6 +9,44 @@
 #include <unordered_map>
 
 namespace Axle {
+    const char* ImageUsageHintToString(ImageUsageHint hint) {
+        switch (hint) {
+            case ImageUsageHint::Color_sRGB:  return "Color_sRGB";
+            case ImageUsageHint::NormalMap:   return "NormalMap";
+            case ImageUsageHint::Data_Linear: return "Data_Linear";
+            case ImageUsageHint::HDR:         return "HDR";
+            case ImageUsageHint::UI:          return "UI";
+            default:                          return "";
+        }
+    }
+    const char* CookedPixelFormatToString(CookedPixelFormat fmt) {
+        switch (fmt) {
+            case CookedPixelFormat::RGBA8_UNORM:  return "RGBA8_UNORM";
+            case CookedPixelFormat::RGBA8_SRGB:   return "RGBA8_SRGB";
+            case CookedPixelFormat::RGBA16_FLOAT: return "RGBA16_FLOAT";
+            case CookedPixelFormat::RGBA32_FLOAT: return "RGBA32_FLOAT";
+            case CookedPixelFormat::BC1_UNORM:    return "BC1_UNORM";
+            case CookedPixelFormat::BC1_SRGB:     return "BC1_SRGB";
+            case CookedPixelFormat::BC3_UNORM:    return "BC3_UNORM";
+            case CookedPixelFormat::BC3_SRGB:     return "BC3_SRGB";
+            case CookedPixelFormat::BC4_UNORM:    return "BC4_UNORM";
+            case CookedPixelFormat::BC5_UNORM:    return "BC5_UNORM";
+            case CookedPixelFormat::BC6H_UFLOAT:  return "BC6H_UFLOAT";
+            case CookedPixelFormat::BC7_UNORM:    return "BC7_UNORM";
+            case CookedPixelFormat::BC7_SRGB:     return "BC7_SRGB";
+            default:                              return "Unknown";
+        }
+    }
+    bool TryParseCookedPixelFormat(std::string_view name, CookedPixelFormat& outFormat) {
+        for (uint8_t i = 0; i <= static_cast<uint8_t>(CookedPixelFormat::BC7_SRGB); ++i) {
+            const auto fmt = static_cast<CookedPixelFormat>(i);
+            if (name == CookedPixelFormatToString(fmt)) {
+                outFormat = fmt;
+                return true;
+            }
+        }
+        return false;
+    }
     bool IsBlockCompressedFormat(CookedPixelFormat fmt) {
         switch (fmt) {
             case CookedPixelFormat::BC1_UNORM:
@@ -247,7 +285,7 @@ namespace Axle {
         return std::to_string(options.FlipVertically) + ":" + std::to_string(options.SRGB) + ":" +
             std::to_string(options.GenerateMips) + ":" + std::to_string(options.AlphaWeighted) + ":" +
             std::to_string(options.ForceFloat) + ":" + std::to_string(options.RenormalizeNormals) + ":" +
-            std::to_string(options.MaxResolution);
+            std::to_string(options.MaxResolution) + ":" + std::to_string(static_cast<uint32_t>(options.UsageHint));
     }
     ImageSourceData LoadRawImageSource(const std::filesystem::path& path, const ImageDecodeOptions& options) {
         static std::mutex mutex;

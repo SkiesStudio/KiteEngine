@@ -295,7 +295,8 @@
       "Axle::Plugin",
       "Axle::PluginRuntime",
       "Axle::PluginServices",
-      "Axle::Scene"
+      "Axle::Scene",
+      "AxleBCnEncode"
     ],
     "AxleCooker": [
       "Axle::Cooker",

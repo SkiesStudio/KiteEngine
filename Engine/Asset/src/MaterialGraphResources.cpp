@@ -1,4 +1,6 @@
 #include <Axle/MaterialGraphResources.hpp>
+#include <Axle/CookManifest.hpp>
+#include <Axle/CookedTexture.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/Package.hpp>
@@ -114,6 +116,7 @@ bool MaterialGraphResources::Resolve(const MaterialGraphDocument& document,const
                (texture.Fallback!="Error" && texture.Fallback!="White" && texture.Fallback!="FlatNormal" && texture.Fallback!="Magenta") ||
                (texture.Fallback=="FlatNormal" && texture.ColorSpace!="Linear"))Fail("MG_RESOURCE","Invalid sampling/fallback contract");
             ImageDecodeOptions options;options.FlipVertically=true;options.SRGB=texture.ColorSpace=="sRGB";options.GenerateMips=true;
+            options.UsageHint=options.SRGB?ImageUsageHint::Color_sRGB:ImageUsageHint::Data_Linear;
             auto bytes=Read(texture.Path);const bool descriptor=Extension(texture.Path)==".axleasset";
             const auto authoredRevision=ImageContentRevision(bytes);
             candidate.Dependencies.push_back({texture.NodeID,texture.Path,descriptor,!bytes.empty(),authoredRevision});
@@ -122,11 +125,31 @@ bool MaterialGraphResources::Resolve(const MaterialGraphDocument& document,const
                 const auto desc=Descriptor(bytes);
                 if((desc.Type=="Data" || desc.Type=="NormalMap") && options.SRGB)Fail("MG_TEXTURE_COLORSPACE","Data/NormalMap descriptors require Linear sampling");
                 options.GenerateMips=desc.GenerateMips;options.MaxResolution=desc.MaxResolution;
+                if(desc.Type=="NormalMap"){options.UsageHint=ImageUsageHint::NormalMap;options.RenormalizeNormals=true;}
+                else if(desc.Type=="Data"){options.UsageHint=ImageUsageHint::Data_Linear;}
+                else{options.UsageHint=ImageUsageHint::Color_sRGB;}
                 source=desc.Source;bytes=Read(source);
                 candidate.Dependencies.push_back({texture.NodeID,source,false,!bytes.empty(),ImageContentRevision(bytes)});
             }
-            const auto revision=ImageContentRevision(bytes);
-            std::string decodeError;auto image=DecodeImage(bytes,options,&decodeError);
+            ImageSourceData cookedSource;
+            std::shared_ptr<const DecodedImage> image;
+            uint64_t revision=ImageContentRevision(bytes);
+            std::string decodeError;
+            auto tryCooked=[&]() {
+                if(TryLoadCookedTexture(PathFromUtf8(texture.Path),options,cookedSource))return true;
+                if(!descriptor && !options.SRGB) {
+                    auto normalOpts=options;normalOpts.UsageHint=ImageUsageHint::NormalMap;normalOpts.RenormalizeNormals=true;
+                    if(TryLoadCookedTexture(PathFromUtf8(texture.Path),normalOpts,cookedSource))return true;
+                }
+                if(descriptor && TryLoadCookedTexture(PathFromUtf8(source),options,cookedSource))return true;
+                return false;
+            };
+            if(tryCooked() && cookedSource.Image) {
+                image=cookedSource.Image;
+                if(revision==0)revision=cookedSource.Revision;
+            } else {
+                image=DecodeImage(bytes,options,&decodeError);
+            }
             bool fallback=false;
             if(!image) {
                 if(texture.Fallback=="Error")Fail(bytes.empty()?"MG_TEXTURE_MISSING":"MG_TEXTURE_DECODE",source+": "+decodeError);
@@ -134,9 +157,18 @@ bool MaterialGraphResources::Resolve(const MaterialGraphDocument& document,const
                 locate(warning);candidate.Warnings.push_back(std::move(warning));fallback=true;image=Fallback(texture,options);
             }
             if(image->HDR && options.SRGB)Fail("MG_TEXTURE_COLORSPACE","Floating-point HDR images require Linear sampling");
-            if(image->HDR)for(const auto& mip:image->Mips)for(size_t index=0;index<mip.Pixels.size();index+=sizeof(float)) {
-                float value;std::memcpy(&value,mip.Pixels.data()+index,sizeof(value));
-                if(!std::isfinite(value))Fail("MG_TEXTURE_VALUE","HDR image values must be finite");
+            if(image->HDR) {
+                if(image->EffectiveFormat()==CookedPixelFormat::RGBA16_FLOAT) {
+                    for(const auto& mip:image->Mips)for(size_t index=0;index+1<mip.Pixels.size();index+=sizeof(uint16_t)) {
+                        uint16_t h=0;std::memcpy(&h,mip.Pixels.data()+index,sizeof(h));
+                        if(!std::isfinite(DecodeHalfFloat(h)))Fail("MG_TEXTURE_VALUE","HDR image values must be finite");
+                    }
+                } else {
+                    for(const auto& mip:image->Mips)for(size_t index=0;index+3<mip.Pixels.size();index+=sizeof(float)) {
+                        float value;std::memcpy(&value,mip.Pixels.data()+index,sizeof(value));
+                        if(!std::isfinite(value))Fail("MG_TEXTURE_VALUE","HDR image values must be finite");
+                    }
+                }
             }
             std::string key="GraphImage:1";Field(key,std::to_string(FileSystem::GetSourceGeneration()));
             const auto sourcePath=Rooted(source);

@@ -27,6 +27,7 @@ namespace Axle {
             return RHI::RHIMaterial::GetDefaultWhiteTexture();
         }
         ImageDecodeOptions options; options.FlipVertically = true; options.SRGB = color; options.GenerateMips = true;
+        options.UsageHint = color ? ImageUsageHint::Color_sRGB : ImageUsageHint::Auto;
         const auto source = LoadImageSource(path, options);
         auto texture = ImageTextureCache::GetNative(source);
         if (diagnostic && (source.UsedLastGood || !source.Error.empty() || !texture))

@@ -170,8 +170,19 @@ namespace {
             "  AssetDirectory: assets\n");
         FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
             "Scene: Start\nEntities:\n  - Entity: 100\n    TagComponent:\n      Tag: Root\n");
-        FileSystem::WriteTextFile(assets / "textures" / "RuntimeSpark.png", "RUNTIME_TEX_BYTES");
-        FileSystem::WriteTextFile(assets / "textures" / "EditorPreviewOnly.png", "EDITOR_ONLY_BYTES");
+        auto writeValidTga4x4 = [](const std::filesystem::path& filePath, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+            std::vector<uint8_t> bytes(18 + 4 * 4 * 4, 0);
+            bytes[2] = 2; bytes[12] = 4; bytes[14] = 4; bytes[16] = 32; bytes[17] = 0x28;
+            for (size_t i = 0; i < 16; ++i) {
+                bytes[18 + i * 4 + 0] = b;
+                bytes[18 + i * 4 + 1] = g;
+                bytes[18 + i * 4 + 2] = r;
+                bytes[18 + i * 4 + 3] = a;
+            }
+            return FileSystem::WriteBinaryFileAtomically(filePath, bytes.data(), bytes.size());
+        };
+        CC_CHECK(writeValidTga4x4(assets / "textures" / "RuntimeSpark.png", 255, 180, 80, 255), "Write RuntimeSpark image");
+        CC_CHECK(writeValidTga4x4(assets / "textures" / "EditorPreviewOnly.png", 100, 120, 140, 255), "Write EditorPreviewOnly image");
         FileSystem::WriteTextFile(assets / "raw_source.fbx", "RAW_FBX_SHOULD_STRIP");
 
         FileSystem::WriteTextFile(assets / "vfx" / "Fire.axleasset",

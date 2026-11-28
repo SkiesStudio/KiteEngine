@@ -3,6 +3,7 @@ add_library(AxleCookerLib STATIC
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
     src/ProjectCooker.cpp
+    src/TextureCooker.cpp
 )
 add_library(Axle::Cooker ALIAS AxleCookerLib)
 
@@ -20,6 +21,7 @@ target_link_libraries(AxleCookerLib
         Axle::Animation
         Axle::VFX
         Axle::Plugin
+        AxleBCnEncode
 )
 
 if(MSVC)

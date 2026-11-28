@@ -4,6 +4,9 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/AssetTypes.hpp>
+#include <Axle/CookGraph.hpp>
+#include <Axle/CookManifest.hpp>
+#include <Axle/CookedTexture.hpp>
 #include <Axle/CryptoHash.hpp>
 #include <Axle/DerivedCacheStore.hpp>
 #include <Axle/FileSystem.hpp>
@@ -11,6 +14,9 @@
 #include <Axle/Path.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/ProjectSerializer.hpp>
+#include <Axle/SectionedBinaryContainer.hpp>
+#include <Axle/TextureCooker.hpp>
+#include <Axle/TextureDescriptor.hpp>
 #include <Axle/UUID.hpp>
 #include <Axle/VFXAssetCodec.hpp>
 
@@ -339,6 +345,111 @@ namespace Axle {
                     }
                 }
 
+                auto isRawTextureExt = [](const std::string& e) {
+                    return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".tga" || e == ".bmp" || e == ".hdr";
+                };
+                auto usageTagToString = [](TextureUsageTag tag) -> std::string {
+                    switch (tag) {
+                        case TextureUsageTag::Color_sRGB: return "Color_sRGB";
+                        case TextureUsageTag::NormalMap: return "NormalMap";
+                        case TextureUsageTag::Data_Linear: return "Data_Linear";
+                        case TextureUsageTag::HDR: return "HDR";
+                        default: return {};
+                    }
+                };
+
+                CookGraph discoveredGraph;
+                if (settings.CookTextures && !projFile.empty() && std::filesystem::is_regular_file(projFile, ec)) {
+                    CookSnapshot discSnap;
+                    CookGraphBuildOptions gOpts;
+                    gOpts.EnginePluginRoot = settings.EnginePluginRoot;
+                    gOpts.ValidateScriptSymbols = false;
+                    CookGraphBuilder::BuildFromProject(projFile, discSnap, discoveredGraph, gOpts);
+                }
+
+                CookManifest cookManifest;
+                std::unordered_set<std::string> emittedDerivedTexPaths;
+                const bool highQualityBC7 = (settings.Profile == CookProfile::Shipping);
+
+                auto cookAndEmitTexture = [&](const std::filesystem::path& srcDiskPath,
+                                              const TextureCookRequest& req) {
+                    bool hashOk = false;
+                    const SHA256Digest srcHash = SHA256Hasher::ComputeFile(srcDiskPath, &hashOk);
+                    if (!hashOk) {
+                        throw std::runtime_error("Failed hashing texture source: " + PathToUtf8(srcDiskPath));
+                    }
+                    const SHA256Digest productKey = TextureCooker::ComputeTextureProductKey(req, srcHash);
+                    const std::string hex16 = productKey.ToHex().substr(0, 16);
+                    const std::string derivedPath = "derived/tex/" + hex16 + ".axletex";
+
+                    std::vector<uint8_t> axdcBytes;
+                    TextureCookResult produced;
+                    std::string cacheErr;
+                    auto produceTex = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                        const std::vector<uint8_t> raw = FileSystem::ReadBinaryFile(srcDiskPath);
+                        if (raw.empty()) {
+                            outErr = "TEXTURE_READ: empty or unreadable image '" + PathToUtf8(srcDiskPath) + "'";
+                            return false;
+                        }
+                        produced = TextureCooker::CookImageBytes(raw, req, &srcHash);
+                        if (!produced.Success) {
+                            outErr = produced.ErrorMessage;
+                            return false;
+                        }
+                        outBytes = std::move(produced.AxleTexBytes);
+                        return true;
+                    };
+
+                    if (derivedCache) {
+                        bool fromCache = false;
+                        if (!derivedCache->GetOrBuild(productKey, "TEX2", produceTex, axdcBytes, &fromCache, &cacheErr)) {
+                            throw std::runtime_error(cacheErr.empty() ? ("Failed texture cook: " + req.AuthoredRef) : cacheErr);
+                        }
+                        if (fromCache) ++result.DerivedCacheHits;
+                        else ++result.DerivedCacheMisses;
+                    } else {
+                        if (!produceTex(axdcBytes, cacheErr)) {
+                            throw std::runtime_error(cacheErr);
+                        }
+                    }
+
+                    CookManifestEntry entry;
+                    entry.AuthoredRef = req.AuthoredRef;
+                    entry.UsageTag = req.UsageTag;
+                    entry.DerivedPath = derivedPath;
+                    entry.SourceRevision = ImageContentRevision(axdcBytes);
+
+                    if (produced.Success) {
+                        entry.PixelFormat = CookedPixelFormatToString(produced.PixelFormat);
+                        entry.Width = produced.Width;
+                        entry.Height = produced.Height;
+                        entry.MipCount = produced.MipCount;
+                    } else {
+                        SectionedBinaryReader reader;
+                        std::span<const uint8_t> metaSpan;
+                        AxleTextureMetaHeaderV1 hdr{};
+                        if (reader.Parse(axdcBytes, "TEX2") &&
+                            reader.ReadSection("META", CookedTextureCodec::SchemaVersion, metaSpan) == SectionedBinaryReader::SectionReadStatus::Ok &&
+                            metaSpan.size() >= sizeof(AxleTextureMetaHeaderV1)) {
+                            std::memcpy(&hdr, metaSpan.data(), sizeof(AxleTextureMetaHeaderV1));
+                            entry.PixelFormat = CookedPixelFormatToString(static_cast<CookedPixelFormat>(hdr.Format));
+                            entry.Width = hdr.Width;
+                            entry.Height = hdr.Height;
+                            entry.MipCount = hdr.MipCount;
+                        }
+                    }
+
+                    if (emittedDerivedTexPaths.insert(derivedPath).second) {
+                        if (!writer.AddData(derivedPath, axdcBytes.data(), axdcBytes.size(),
+                                            UUID(req.SourceUUID), static_cast<uint16_t>(AssetType::Texture))) {
+                            throw std::runtime_error("Failed to append cooked texture: " + derivedPath);
+                        }
+                        result.TotalAssetsCooked++;
+                        result.TexturesCooked++;
+                    }
+                    cookManifest.AddTexture(std::move(entry));
+                };
+
                 std::unordered_set<std::string> requiredRuntimeSet;
                 std::unordered_set<std::string> editorOnlySet;
                 std::vector<std::pair<std::string, std::string>> requiredRuntimeRaw;
@@ -462,6 +573,63 @@ namespace Axle {
                             throw std::runtime_error("Failed to append baked mesh");
                         }
                         result.TotalAssetsCooked++;
+                    } else if (settings.CookTextures && ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Texture) {
+                        TextureDescriptor td;
+                        const std::string tdText = FileSystem::ReadTextFile(path);
+                        if (TextureDescriptor::Deserialize(tdText, td) && !td.Source.empty()) {
+                            std::filesystem::path srcDisk = assetDir / PathFromUtf8(NormalizeCookRef(td.Source));
+                            if (!std::filesystem::is_regular_file(srcDisk, ec)) {
+                                srcDisk = FileSystem::ResolveAssetPath(PathFromUtf8(td.Source));
+                            }
+                            if (std::filesystem::is_regular_file(srcDisk, ec)) {
+                                TextureCookRequest req;
+                                req.AuthoredRef = normVirt;
+                                req.UsageTag = (td.Type == "NormalMap") ? "NormalMap"
+                                    : (td.Type == "Data") ? "Data_Linear"
+                                    : (td.Type == "CubemapHDR") ? "HDR" : "Color_sRGB";
+                                req.CompressionHint = td.Compression;
+                                req.GenerateMips = td.GenerateMips;
+                                req.FlipVertically = (req.UsageTag != "HDR" && req.UsageTag != "UI");
+                                req.DescriptorMaxResolution = td.MaxResolution;
+                                req.HighQualityBC7 = highQualityBC7;
+                                req.Profile = activeProfile;
+                                req.ProfileHash = profileHash;
+                                req.SourceUUID = static_cast<uint64_t>(uuid);
+                                cookAndEmitTexture(srcDisk, req);
+                            }
+                        }
+                    }
+
+                    if (settings.CookTextures && isRawTextureExt(ext)) {
+                        std::vector<std::string> usages;
+                        if (auto itU = discoveredGraph.TextureUsagesByRawPath.find(normVirt);
+                            itU != discoveredGraph.TextureUsagesByRawPath.end()) {
+                            for (const auto& rec : itU->second) {
+                                const std::string u = usageTagToString(rec.Usage);
+                                if (!u.empty() && std::find(usages.begin(), usages.end(), u) == usages.end()) {
+                                    usages.push_back(u);
+                                }
+                            }
+                        }
+                        if (usages.empty()) {
+                            usages.push_back(ext == ".hdr" ? "HDR" : "Color_sRGB");
+                        }
+                        for (const auto& usage : usages) {
+                            TextureCookRequest req;
+                            req.AuthoredRef = normVirt;
+                            req.UsageTag = usage;
+                            req.GenerateMips = true;
+                            req.FlipVertically = (usage != "HDR" && usage != "UI");
+                            req.HighQualityBC7 = highQualityBC7;
+                            req.Profile = activeProfile;
+                            req.ProfileHash = profileHash;
+                            req.SourceUUID = static_cast<uint64_t>(uuid);
+                            cookAndEmitTexture(path, req);
+                        }
+                        if (settings.StripRawCookedTextures) {
+                            packagedNormPaths.insert(normVirt);
+                            continue;
+                        }
                     }
 
                     if (!writer.AddFile(virtPath, path, uuid, assetType)) throw std::runtime_error("Failed to append required package input");
@@ -498,6 +666,15 @@ namespace Axle {
                     } else {
                         AXLE_WARN("ProjectCooker: Required dependency '{0}' not found in asset tree", rawReq);
                     }
+                }
+
+                if (!cookManifest.IsEmpty()) {
+                    std::string manifestText;
+                    cookManifest.Serialize(manifestText);
+                    if (!writer.AddData(CookManifest::CanonicalPackagePath, manifestText.data(), manifestText.size())) {
+                        throw std::runtime_error("Failed to append derived CookManifest");
+                    }
+                    result.TotalAssetsCooked++;
                 }
             }
 

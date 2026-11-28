@@ -23,6 +23,18 @@ namespace Axle {
         BC7_SRGB = 12
     };
 
+    enum class ImageUsageHint : uint8_t {
+        Auto = 0,
+        Color_sRGB = 1,
+        NormalMap = 2,
+        Data_Linear = 3,
+        HDR = 4,
+        UI = 5
+    };
+
+    const char* ImageUsageHintToString(ImageUsageHint hint);
+    const char* CookedPixelFormatToString(CookedPixelFormat fmt);
+    bool TryParseCookedPixelFormat(std::string_view name, CookedPixelFormat& outFormat);
     bool IsBlockCompressedFormat(CookedPixelFormat fmt);
     bool IsSRGBFormat(CookedPixelFormat fmt);
     bool IsHDRFormat(CookedPixelFormat fmt);
@@ -38,6 +50,7 @@ namespace Axle {
         bool ForceFloat = false;
         bool RenormalizeNormals = false;
         uint32_t MaxResolution = 0;
+        ImageUsageHint UsageHint = ImageUsageHint::Auto;
         bool operator==(const ImageDecodeOptions&) const = default;
     };
     struct ImageMipData {

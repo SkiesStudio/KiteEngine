@@ -25,6 +25,8 @@ namespace Axle {
         std::filesystem::path OutputDirectory = "Export";  // Target export directory
         std::string PackageName = "Data.axlepak";          // Name of monolithic package archive
         bool BakeMeshesToBinary = true;                    // Pre-compile text .axle to fast binary .axlebin
+        bool CookTextures = true;                          // Compress/cook textures into .axletex + CookManifest
+        bool StripRawCookedTextures = false;               // Omit raw .png/.tga/.hdr from Data.axlepak when cooked
         bool IncludeShaders = true;                        // Bundle Engine shaders (Checkerboard, Skybox, etc.)
         std::filesystem::path ShaderDirectory;             // Explicit product resources; no cwd fallback when supplied
         std::filesystem::path ExecutableDirectory;         // Explicit build output; no cross-config fallback when set
@@ -49,6 +51,7 @@ namespace Axle {
         bool Cancelled = false;
         std::filesystem::path PackagePath;
         size_t TotalAssetsCooked = 0;
+        size_t TexturesCooked = 0;
         size_t DerivedCacheHits = 0;
         size_t DerivedCacheMisses = 0;
         uint64_t PackageSizeBytes = 0;

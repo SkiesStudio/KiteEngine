@@ -1,16 +1,49 @@
 #include <Axle/ImageSource.hpp>
+#include <Axle/CookedTexture.hpp>
 #include <Axle/TextureDescriptor.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/Path.hpp>
 #include <algorithm>
 #include <mutex>
 #include <unordered_map>
 
 namespace Axle {
+    namespace {
+        ImageUsageHint UsageHintFromDescriptorType(std::string_view type) {
+            if (type == "NormalMap") return ImageUsageHint::NormalMap;
+            if (type == "Data") return ImageUsageHint::Data_Linear;
+            if (type == "CubemapHDR") return ImageUsageHint::HDR;
+            return ImageUsageHint::Color_sRGB;
+        }
+    }
+
     ImageSourceData LoadImageSource(const std::filesystem::path& path, const ImageDecodeOptions& options) {
         auto source = FileSystem::ResolveAssetPath(path);
         auto extension = source.extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (extension != ".axleasset") return LoadRawImageSource(source, options);
+        if (extension == ".axletex") {
+            const auto bytes = FileSystem::ReadBinaryFile(source);
+            ImageSourceData direct{};
+            direct.SourceKey = "axletex:" + source.lexically_normal().generic_string();
+            direct.RequestKey = direct.SourceKey;
+            direct.SourcePath = source;
+            direct.Revision = ImageContentRevision(bytes);
+            std::shared_ptr<DecodedImage> img;
+            std::string err;
+            if (!bytes.empty() && CookedTextureCodec::Deserialize(bytes, img, &err) && img) {
+                direct.Image = std::move(img);
+            } else {
+                direct.Error = err.empty() ? "Failed decoding .axletex image" : err;
+            }
+            return direct;
+        }
+        if (extension != ".axleasset") {
+            ImageSourceData cooked;
+            if (TryLoadCookedTexture(path, options, cooked)) {
+                return cooked;
+            }
+            return LoadRawImageSource(source, options);
+        }
         static std::mutex mutex;
         static std::unordered_map<std::string, ImageSourceData> lastGood;
         const auto authoredKey = std::to_string(FileSystem::GetSourceGeneration()) + ":" + source.lexically_normal().generic_string() + "|" + ImageInterpretationKey(options);
@@ -19,10 +52,21 @@ namespace Axle {
         ImageSourceData result;
         if (!TextureDescriptor::Load(source.string(), descriptor) || descriptor.Source.empty()) result.Error = "Invalid texture descriptor";
         else {
+            const ImageUsageHint descHint = UsageHintFromDescriptorType(descriptor.Type);
             effective.SRGB = options.SRGB && descriptor.GetColorSpace() == TextureColorSpace::sRGB;
             effective.GenerateMips = options.GenerateMips && descriptor.GenerateMips;
             effective.MaxResolution = options.MaxResolution ? (std::min)(options.MaxResolution, descriptor.MaxResolution ? descriptor.MaxResolution : options.MaxResolution) : descriptor.MaxResolution;
-            result = LoadRawImageSource(FileSystem::ResolveAssetPath(descriptor.Source), effective);
+            effective.UsageHint = descHint;
+            if (descHint == ImageUsageHint::NormalMap) effective.RenormalizeNormals = true;
+            if (descHint == ImageUsageHint::HDR) {
+                effective.ForceFloat = true;
+                effective.FlipVertically = false;
+                effective.SRGB = false;
+            }
+            if (!TryLoadCookedTexture(path, effective, result) &&
+                !TryLoadCookedTexture(PathFromUtf8(descriptor.Source), effective, result)) {
+                result = LoadRawImageSource(FileSystem::ResolveAssetPath(descriptor.Source), effective);
+            }
             result.ImportKey = descriptor.Type + "|" + descriptor.Filter + "|" + descriptor.WrapU + "|" + descriptor.WrapV +
                 "|" + descriptor.Compression + "|" + std::to_string(descriptor.Exposure) + "|" + std::to_string(descriptor.GeneratePrefilter);
         }

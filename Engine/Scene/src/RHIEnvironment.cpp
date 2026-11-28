@@ -1,4 +1,5 @@
 #include <Axle/RHIEnvironment.hpp>
+#include <Axle/CookedTexture.hpp>
 #include <Axle/ImageSource.hpp>
 #include <Axle/TextureDescriptor.hpp>
 #include <Axle/FileSystem.hpp>
@@ -114,7 +115,7 @@ bool RHIEnvironment::Prepare(const RenderSkyboxData& sky) {
     const auto path=FileSystem::ResolveAssetPath(PathFromUtf8(sky.HDRPath));
     std::string request=std::to_string(FileSystem::GetSourceGeneration())+":"+PathToUtf8(path.lexically_normal());
     auto sourcePath=path;
-    ImageDecodeOptions options;options.GenerateMips=true;options.MaxResolution=2048;
+    ImageDecodeOptions options;options.GenerateMips=true;options.MaxResolution=2048;options.FlipVertically=false;options.ForceFloat=true;options.UsageHint=ImageUsageHint::HDR;
     auto extension=PathToUtf8(path.extension());std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return char(std::tolower(c));});
     if(extension==".axleasset") {
         TextureDescriptor descriptor;
@@ -127,9 +128,11 @@ bool RHIEnvironment::Prepare(const RenderSkyboxData& sky) {
         options.GenerateMips=descriptor.GenerateMips;
         if(descriptor.MaxResolution)options.MaxResolution=std::min(options.MaxResolution,descriptor.MaxResolution);
     }
-    // Resolve descriptors here so a newly authored missing source cannot reuse
-    // a different source from the generic descriptor last-good cache.
-    const auto source=LoadRawImageSource(sourcePath,options);
+    // Resolve cooked .axletex / ImageSource here (preserving descriptor last-good isolation).
+    ImageSourceData source;
+    if(extension!=".axleasset" || !TryLoadCookedTexture(path,options,source)) {
+        source=LoadImageSource(sourcePath,options);
+    }
     if(!source.Image)return Fallback(request,"ENV_SOURCE: "+source.Error);
     if(!source.Image->HDR)return Fallback(request,"ENV_FORMAT: floating-point HDR source required");
     const auto key=request+"|"+source.SourceKey+"|"+std::to_string(source.Revision)+"|"+ImageInterpretationKey(source.Image->Options)+"|"+SettingsKey(m_Settings);

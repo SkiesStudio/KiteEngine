@@ -1,0 +1,327 @@
+#include <Axle/CookedTexture.hpp>
+#include <Axle/CookManifest.hpp>
+#include <Axle/FileSystem.hpp>
+#include <Axle/Package.hpp>
+#include <Axle/SectionedBinaryContainer.hpp>
+
+#include <algorithm>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+
+namespace Axle {
+
+    namespace {
+
+        bool IsValidCookedPixelFormatValue(uint32_t raw) {
+            return raw <= static_cast<uint32_t>(CookedPixelFormat::BC7_SRGB);
+        }
+
+        uint64_t AlignUp16(uint64_t value) {
+            return (value + 15ull) & ~15ull;
+        }
+
+    } // namespace
+
+    bool CookedTextureCodec::Serialize(const DecodedImage& image,
+                                         const SHA256Digest& productKey,
+                                         std::vector<uint8_t>& outBytes,
+                                         std::string* outError) {
+        if (image.Mips.empty()) {
+            if (outError) *outError = "Cannot serialize DecodedImage with 0 mip levels";
+            return false;
+        }
+        if (image.Mips.size() > 32) {
+            if (outError) *outError = "Mip count exceeds maximum supported (32)";
+            return false;
+        }
+        const CookedPixelFormat fmt = image.EffectiveFormat();
+        if (fmt == CookedPixelFormat::BC6H_UFLOAT) {
+            if (outError) *outError = "BC6H_UFLOAT encoding is reserved and unsupported in M21";
+            return false;
+        }
+
+        AxleTextureMetaHeaderV1 hdr{};
+        hdr.Version = SchemaVersion;
+        hdr.Format = static_cast<uint32_t>(fmt);
+        hdr.Width = image.Mips[0].Width;
+        hdr.Height = image.Mips[0].Height;
+        hdr.MipCount = static_cast<uint32_t>(image.Mips.size());
+        hdr.SourceChannels = image.SourceChannels;
+        hdr.MaxResolution = image.Options.MaxResolution;
+        if (image.HDR || IsHDRFormat(fmt)) hdr.Flags |= AXLETEX_FLAG_HDR;
+        if (image.Options.SRGB || IsSRGBFormat(fmt)) hdr.Flags |= AXLETEX_FLAG_SRGB;
+        if (image.Options.FlipVertically) hdr.Flags |= AXLETEX_FLAG_FLIP_VERTICALLY;
+        if (image.Options.RenormalizeNormals) hdr.Flags |= AXLETEX_FLAG_RENORMALIZE_NORMALS;
+        if (image.Options.AlphaWeighted) hdr.Flags |= AXLETEX_FLAG_ALPHA_WEIGHTED;
+        if (image.Options.GenerateMips) hdr.Flags |= AXLETEX_FLAG_GENERATE_MIPS;
+
+        std::vector<AxleTextureMipEntryV1> mipEntries(image.Mips.size());
+        uint64_t totalMipsBytes = 0;
+        uint32_t expectedW = hdr.Width;
+        uint32_t expectedH = hdr.Height;
+        for (size_t i = 0; i < image.Mips.size(); ++i) {
+            const auto& mip = image.Mips[i];
+            if (mip.Width == 0 || mip.Height == 0 || mip.Width != expectedW || mip.Height != expectedH) {
+                if (outError) *outError = "Invalid or non-monotonic mip chain dimensions";
+                return false;
+            }
+            const uint32_t rowPitch = ComputeRowPitchBytes(fmt, mip.Width);
+            const uint64_t sliceBytes = ComputeSliceSizeBytes(fmt, mip.Width, mip.Height);
+            if (sliceBytes == 0 || mip.Pixels.size() != sliceBytes) {
+                if (outError) *outError = "Mip pixel buffer size does not match format pitch/slice layout";
+                return false;
+            }
+            const uint64_t alignedOffset = AlignUp16(totalMipsBytes);
+            mipEntries[i].Width = mip.Width;
+            mipEntries[i].Height = mip.Height;
+            mipEntries[i].RowPitchBytes = rowPitch;
+            mipEntries[i].OffsetInMipsSection = alignedOffset;
+            mipEntries[i].SizeBytes = sliceBytes;
+            totalMipsBytes = alignedOffset + sliceBytes;
+
+            expectedW = (std::max)(1u, expectedW / 2u);
+            expectedH = (std::max)(1u, expectedH / 2u);
+        }
+
+        std::vector<uint8_t> metaData(sizeof(AxleTextureMetaHeaderV1) + mipEntries.size() * sizeof(AxleTextureMipEntryV1), 0);
+        std::memcpy(metaData.data(), &hdr, sizeof(AxleTextureMetaHeaderV1));
+        std::memcpy(metaData.data() + sizeof(AxleTextureMetaHeaderV1),
+                    mipEntries.data(), mipEntries.size() * sizeof(AxleTextureMipEntryV1));
+
+        std::vector<uint8_t> mipsData(static_cast<size_t>(totalMipsBytes), 0);
+        for (size_t i = 0; i < image.Mips.size(); ++i) {
+            std::memcpy(mipsData.data() + mipEntries[i].OffsetInMipsSection,
+                        image.Mips[i].Pixels.data(),
+                        static_cast<size_t>(mipEntries[i].SizeBytes));
+        }
+
+        const char domain[4] = { 'T', 'E', 'X', '2' };
+        std::vector<SectionedBinaryWriter::SectionInput> sections;
+        SectionedBinaryWriter::SectionInput metaSec;
+        std::memcpy(metaSec.FourCC, "META", 4);
+        metaSec.SchemaVersion = SchemaVersion;
+        metaSec.Flags = AXDC_SECTION_MANDATORY;
+        metaSec.Data = std::move(metaData);
+
+        SectionedBinaryWriter::SectionInput mipsSec;
+        std::memcpy(mipsSec.FourCC, "MIPS", 4);
+        mipsSec.SchemaVersion = SchemaVersion;
+        mipsSec.Flags = AXDC_SECTION_MANDATORY;
+        mipsSec.Data = std::move(mipsData);
+
+        sections.push_back(std::move(metaSec));
+        sections.push_back(std::move(mipsSec));
+
+        return SectionedBinaryWriter::Serialize(domain, productKey, sections, outBytes, 0, outError);
+    }
+
+    bool CookedTextureCodec::Deserialize(std::span<const uint8_t> bytes,
+                                           std::shared_ptr<DecodedImage>& outImage,
+                                           std::string* outError) {
+        SectionedBinaryReader reader;
+        if (!reader.Parse(bytes, "TEX2", outError)) {
+            return false;
+        }
+        if (!reader.ValidateMandatorySections(outError)) {
+            return false;
+        }
+
+        std::span<const uint8_t> metaPayload, mipsPayload;
+        if (reader.ReadSection("META", SchemaVersion, metaPayload, outError) != SectionedBinaryReader::SectionReadStatus::Ok ||
+            reader.ReadSection("MIPS", SchemaVersion, mipsPayload, outError) != SectionedBinaryReader::SectionReadStatus::Ok) {
+            return false;
+        }
+        if (metaPayload.size() < sizeof(AxleTextureMetaHeaderV1)) {
+            if (outError) *outError = "Truncated TEX2 META section";
+            return false;
+        }
+
+        AxleTextureMetaHeaderV1 hdr{};
+        std::memcpy(&hdr, metaPayload.data(), sizeof(AxleTextureMetaHeaderV1));
+        if (hdr.Version != SchemaVersion || hdr.Width == 0 || hdr.Height == 0 || hdr.MipCount == 0 || hdr.MipCount > 32) {
+            if (outError) *outError = "Invalid TEX2 META header values";
+            return false;
+        }
+        if (!IsValidCookedPixelFormatValue(hdr.Format)) {
+            if (outError) *outError = "Unsupported TEX2 CookedPixelFormat";
+            return false;
+        }
+        const auto fmt = static_cast<CookedPixelFormat>(hdr.Format);
+        if (fmt == CookedPixelFormat::BC6H_UFLOAT) {
+            if (outError) *outError = "BC6H_UFLOAT is reserved and cannot be uploaded in M21";
+            return false;
+        }
+
+        const size_t expectedMetaSize = sizeof(AxleTextureMetaHeaderV1) + static_cast<size_t>(hdr.MipCount) * sizeof(AxleTextureMipEntryV1);
+        if (metaPayload.size() != expectedMetaSize) {
+            if (outError) *outError = "TEX2 META section size mismatch for MipCount";
+            return false;
+        }
+
+        auto image = std::make_shared<DecodedImage>();
+        image->Format = fmt;
+        image->HDR = (hdr.Flags & AXLETEX_FLAG_HDR) != 0 || IsHDRFormat(fmt);
+        image->SourceChannels = hdr.SourceChannels;
+        image->Options.SRGB = (hdr.Flags & AXLETEX_FLAG_SRGB) != 0 || IsSRGBFormat(fmt);
+        image->Options.FlipVertically = (hdr.Flags & AXLETEX_FLAG_FLIP_VERTICALLY) != 0;
+        image->Options.RenormalizeNormals = (hdr.Flags & AXLETEX_FLAG_RENORMALIZE_NORMALS) != 0;
+        image->Options.AlphaWeighted = (hdr.Flags & AXLETEX_FLAG_ALPHA_WEIGHTED) != 0;
+        image->Options.GenerateMips = (hdr.Flags & AXLETEX_FLAG_GENERATE_MIPS) != 0 || hdr.MipCount > 1;
+        image->Options.ForceFloat = image->HDR;
+        image->Options.MaxResolution = hdr.MaxResolution;
+        image->Mips.resize(hdr.MipCount);
+
+        uint32_t expectedW = hdr.Width;
+        uint32_t expectedH = hdr.Height;
+        for (uint32_t i = 0; i < hdr.MipCount; ++i) {
+            AxleTextureMipEntryV1 entry{};
+            std::memcpy(&entry, metaPayload.data() + sizeof(AxleTextureMetaHeaderV1) + static_cast<size_t>(i) * sizeof(AxleTextureMipEntryV1),
+                        sizeof(AxleTextureMipEntryV1));
+            if (entry.Width != expectedW || entry.Height != expectedH) {
+                if (outError) *outError = "Invalid mip dimensions inside TEX2 META";
+                return false;
+            }
+            const uint32_t expectedRowPitch = ComputeRowPitchBytes(fmt, entry.Width);
+            const uint64_t expectedSlice = ComputeSliceSizeBytes(fmt, entry.Width, entry.Height);
+            if (entry.RowPitchBytes != expectedRowPitch || entry.SizeBytes != expectedSlice) {
+                if (outError) *outError = "TEX2 mip pitch/slice mismatch";
+                return false;
+            }
+            if (entry.OffsetInMipsSection > mipsPayload.size() ||
+                entry.SizeBytes > mipsPayload.size() - entry.OffsetInMipsSection) {
+                if (outError) *outError = "TEX2 mip slice out of MIPS section bounds";
+                return false;
+            }
+
+            ImageMipData mip;
+            mip.Width = entry.Width;
+            mip.Height = entry.Height;
+            mip.Pixels.resize(static_cast<size_t>(entry.SizeBytes));
+            std::memcpy(mip.Pixels.data(), mipsPayload.data() + entry.OffsetInMipsSection, static_cast<size_t>(entry.SizeBytes));
+            image->Mips[i] = std::move(mip);
+
+            expectedW = (std::max)(1u, expectedW / 2u);
+            expectedH = (std::max)(1u, expectedH / 2u);
+        }
+
+        outImage = std::move(image);
+        return true;
+    }
+
+    bool TryLoadCookedTexture(const std::filesystem::path& authoredPath,
+                              const ImageDecodeOptions& options,
+                              ImageSourceData& outData,
+                              std::string* outDerivedPath) {
+        const auto manifest = CookManifest::GetMounted();
+        if (!manifest) {
+            return false;
+        }
+        const Package* pkg = FileSystem::GetMountedPackage();
+        if (!pkg || !pkg->IsOpen()) {
+            return false;
+        }
+
+        const std::string normRef = CookManifest::NormalizePathRelativeToAssets(authoredPath);
+        if (normRef.empty()) {
+            return false;
+        }
+
+        const CookManifestEntry* foundEntry = nullptr;
+        if (options.UsageHint != ImageUsageHint::Auto) {
+            const char* explicitTag = ImageUsageHintToString(options.UsageHint);
+            if (explicitTag && explicitTag[0] != '\0') {
+                foundEntry = manifest->FindTexture(normRef, explicitTag);
+            }
+        } else {
+            const char* candidates[3]{ nullptr, nullptr, nullptr };
+            size_t count = 0;
+            if (options.ForceFloat) {
+                candidates[count++] = "HDR";
+            } else if (options.RenormalizeNormals) {
+                candidates[count++] = "NormalMap";
+                candidates[count++] = "Data_Linear";
+            } else if (options.SRGB) {
+                candidates[count++] = "Color_sRGB";
+                candidates[count++] = "UI";
+            } else {
+                candidates[count++] = "Data_Linear";
+                candidates[count++] = "NormalMap";
+            }
+            for (size_t i = 0; i < count && !foundEntry; ++i) {
+                foundEntry = manifest->FindTexture(normRef, candidates[i]);
+            }
+        }
+
+        if (!foundEntry) {
+            return false;
+        }
+
+        const PackageEntry* pkgEntry = pkg->GetEntry(foundEntry->DerivedPath);
+        if (!pkgEntry) {
+            return false;
+        }
+
+        const uint64_t sourceGen = FileSystem::GetSourceGeneration();
+        const std::string cacheKey = std::to_string(sourceGen) + ":" + foundEntry->DerivedPath + "|" +
+            normRef + "|" + foundEntry->UsageTag + "|" + ImageInterpretationKey(options);
+
+        static std::mutex mutex;
+        struct CachedTex {
+            ImageSourceData Data;
+            uint64_t Used = 0;
+        };
+        static std::unordered_map<std::string, CachedTex> cache;
+        static uint64_t clock = 0;
+
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (auto it = cache.find(cacheKey); it != cache.end() && it->second.Data.Image) {
+                it->second.Used = ++clock;
+                outData = it->second.Data;
+                if (outDerivedPath) *outDerivedPath = foundEntry->DerivedPath;
+                return true;
+            }
+        }
+
+        const std::vector<uint8_t> bytes = pkg->ReadEntry(*pkgEntry);
+        if (bytes.empty()) {
+            return false;
+        }
+        std::shared_ptr<DecodedImage> decoded;
+        std::string err;
+        if (!CookedTextureCodec::Deserialize(bytes, decoded, &err) || !decoded) {
+            return false;
+        }
+
+        ImageSourceData data;
+        data.SourceKey = "axletex:" + foundEntry->DerivedPath;
+        data.ImportKey = foundEntry->UsageTag + "|" + foundEntry->PixelFormat;
+        data.Revision = ImageContentRevision(bytes);
+        data.Image = decoded;
+        data.UsedLastGood = false;
+        data.RequestKey = cacheKey;
+        data.SourcePath = foundEntry->DerivedPath;
+
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            auto& slot = cache[cacheKey];
+            slot.Data = data;
+            slot.Used = ++clock;
+            if (cache.size() > 256) {
+                auto oldest = cache.end();
+                for (auto it = cache.begin(); it != cache.end(); ++it) {
+                    if (it->first != cacheKey && (oldest == cache.end() || it->second.Used < oldest->second.Used)) {
+                        oldest = it;
+                    }
+                }
+                if (oldest != cache.end()) cache.erase(oldest);
+            }
+        }
+
+        outData = std::move(data);
+        if (outDerivedPath) *outDerivedPath = foundEntry->DerivedPath;
+        return true;
+    }
+
+} // namespace Axle
