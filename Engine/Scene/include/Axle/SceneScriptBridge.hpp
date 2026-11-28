@@ -21,6 +21,8 @@ namespace Axle {
         // Execute late presentation updates for native scripts (OnLateUpdate)
         static void OnLateUpdate(SceneData& scene, Timestep ts);
 
+        static u64 GetSlotOrderRebuildCount(const SceneData& scene);
+
         // Teardown and destroy all active native script instances
         static void OnRuntimeStop(SceneData& scene);
 

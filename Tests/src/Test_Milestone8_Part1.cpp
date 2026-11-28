@@ -1234,6 +1234,8 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     std::cout << "\n[47.1] Testing VFXEditorPanel Lifecycle & Defaults..." << std::endl;
     {
         Axle::VFXEditorPanel panel;
+        assert(panel.IsOpen()); // VFX Studio opens as an active workspace tab.
+        panel.SetOpen(false);
         assert(!panel.IsOpen());
         panel.SetOpen(true);
         assert(panel.IsOpen());

@@ -662,7 +662,7 @@ bool RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation() {
 
     // Entity 2: BeaconBeta
     auto beaconBeta = scene->CreateEntity("BeaconBeta");
-    auto& stackBeta = beaconBeta.AddComponent<Axle::ScriptStackComponent>("RotatorScript");
+    auto& stackBeta = beaconBeta.AddComponent<Axle::ScriptStackComponent>("RotatorScript", 0, false);
     auto& slotBeta = *stackBeta.PrimarySlot();
     slotBeta.FloatFields["RotationSpeed"] = -120.0f;
     slotBeta.Vec3Fields["Axis"] = glm::vec3(0.0f, 1.0f, 0.0f);

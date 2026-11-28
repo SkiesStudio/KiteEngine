@@ -174,6 +174,7 @@ namespace Axle {
 
         // Deep copy components via ComponentCodecRegistry
         ComponentCodecRegistry::Get().CopyAllComponents(ctx);
+        newEntity.GetComponent<TagComponent>().Tag = name;
         if (!CopyExtensions(newEntity, entity, {{static_cast<std::uint64_t>(entity.GetUUID()), static_cast<std::uint64_t>(newEntity.GetUUID())}})) {
             DestroyEntity(newEntity); return {};
         }

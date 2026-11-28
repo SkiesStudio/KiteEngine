@@ -8,6 +8,7 @@
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/ScriptHotReloadManager.hpp>
 #include <algorithm>
+#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -20,6 +21,23 @@ namespace Axle {
             u64 EntityUUID = 0;
             u64 SlotID = 0;
             entt::entity EntityHandle = entt::null;
+            size_t SlotIndex = size_t(-1);
+            bool operator==(const OrderedSlotRef&) const = default;
+        };
+
+        using SlotList = std::vector<OrderedSlotRef>;
+
+        struct SlotObservation {
+            OrderedSlotRef Ref;
+            bool Dispatchable;
+        };
+
+        struct ScriptDispatchIndex {
+            std::vector<SlotObservation> Observed;
+            std::shared_ptr<const SlotList> Ordered = std::make_shared<const SlotList>();
+            std::shared_ptr<const SlotList> Active = Ordered;
+            u64 OrderRebuilds = 0;
+            bool NeedsLifecycle = false;
         };
 
         u64 ResolveEntityUUID(const entt::registry& registry, entt::entity entityID) {
@@ -29,33 +47,82 @@ namespace Axle {
             return static_cast<u64>(static_cast<uint32_t>(entityID));
         }
 
-        std::vector<OrderedSlotRef> CollectOrderedSlots(entt::registry& registry) {
-            std::vector<OrderedSlotRef> ordered;
-            auto view = registry.view<ScriptStackComponent>();
-            for (auto entityID : view) {
-                const u64 entityUUID = ResolveEntityUUID(registry, entityID);
-                const auto& stack = view.get<ScriptStackComponent>(entityID);
-                for (const auto& slot : stack.Slots) {
-                    ordered.push_back(OrderedSlotRef{
-                        slot.ExecutionOrder,
-                        entityUUID,
-                        static_cast<u64>(slot.SlotID),
-                        entityID
-                    });
-                }
-            }
-            std::sort(ordered.begin(), ordered.end(), [](const OrderedSlotRef& a, const OrderedSlotRef& b) {
-                return std::tie(a.ExecutionOrder, a.EntityUUID, a.SlotID) <
-                       std::tie(b.ExecutionOrder, b.EntityUUID, b.SlotID);
-            });
-            return ordered;
-        }
-
         ScriptSlot* ResolveSlot(entt::registry& registry, const OrderedSlotRef& ref) {
             if (!registry.valid(ref.EntityHandle) || !registry.all_of<ScriptStackComponent>(ref.EntityHandle)) {
                 return nullptr;
             }
-            return registry.get<ScriptStackComponent>(ref.EntityHandle).FindSlot(UUID(ref.SlotID));
+            auto& stack = registry.get<ScriptStackComponent>(ref.EntityHandle);
+            if (ref.SlotIndex < stack.Slots.size() && stack.Slots[ref.SlotIndex].SlotID == UUID(ref.SlotID)) {
+                return &stack.Slots[ref.SlotIndex];
+            }
+            return stack.FindSlot(UUID(ref.SlotID));
+        }
+
+        bool NeedsLifecycleUpdate(const ScriptSlot& slot, bool entityActive) {
+            const bool shouldRun = slot.Enabled && entityActive;
+            if (!slot.Runtime) return shouldRun && slot.InstantiateScript;
+            return (!slot.Created && entityActive) || (slot.ActiveEnabled != shouldRun);
+        }
+
+        // Existing native scripts can edit the public Slots vector and its fields
+        // directly. Observe slot metadata at each phase boundary so these changes
+        // remain visible with the v5 component layout. Rebuild only on changes.
+        ScriptDispatchIndex& RefreshDispatchIndex(SceneData& scene, bool runtime) {
+            auto& registry = scene.GetRegistry();
+            auto& index = registry.ctx().emplace<ScriptDispatchIndex>();
+            bool orderDirty = false;
+            bool activeDirty = false;
+            index.NeedsLifecycle = false;
+            size_t count = 0;
+            auto view = registry.view<ScriptStackComponent>();
+            for (auto entity : view) {
+                const u64 uuid = ResolveEntityUUID(registry, entity);
+                const bool entityActive = IsEntityActive(registry, entity, runtime);
+                const auto& slots = view.get<ScriptStackComponent>(entity).Slots;
+                for (size_t i = 0; i < slots.size(); ++i, ++count) {
+                    const auto& slot = slots[i];
+                    const SlotObservation observed{
+                        {slot.ExecutionOrder, uuid, static_cast<u64>(slot.SlotID), entity, i},
+                        slot.Enabled && entityActive && slot.GetInstance()
+                    };
+                    index.NeedsLifecycle |= NeedsLifecycleUpdate(slot, entityActive);
+                    if (count == index.Observed.size()) {
+                        orderDirty = true;
+                        index.Observed.push_back(observed);
+                        continue;
+                    }
+                    auto& previous = index.Observed[count];
+                    orderDirty |= previous.Ref != observed.Ref;
+                    activeDirty |= previous.Dispatchable != observed.Dispatchable;
+                    previous = observed;
+                }
+            }
+            if (count < index.Observed.size()) {
+                index.Observed.resize(count);
+                orderDirty = true;
+            }
+            if (orderDirty) {
+                auto ordered = std::make_shared<SlotList>();
+                ordered->reserve(count);
+                for (const auto& observation : index.Observed) ordered->push_back(observation.Ref);
+                std::sort(ordered->begin(), ordered->end(), [](const OrderedSlotRef& a, const OrderedSlotRef& b) {
+                    return std::tie(a.ExecutionOrder, a.EntityUUID, a.SlotID) <
+                           std::tie(b.ExecutionOrder, b.EntityUUID, b.SlotID);
+                });
+                index.Ordered = std::move(ordered);
+                ++index.OrderRebuilds;
+            }
+            if (orderDirty || activeDirty) {
+                auto active = std::make_shared<SlotList>();
+                active->reserve(count);
+                for (const auto& ref : *index.Ordered) {
+                    const auto* slot = ResolveSlot(registry, ref);
+                    if (slot && slot->Enabled && slot->GetInstance() &&
+                        IsEntityActive(registry, ref.EntityHandle, runtime)) active->push_back(ref);
+                }
+                index.Active = std::move(active);
+            }
+            return index;
         }
 
         void UnregisterSlotAndEntityUIActions(SceneData& scene, entt::entity entityID, UUID slotID) {
@@ -75,16 +142,14 @@ namespace Axle {
             }
         }
 
-        void EnsureRuntimeSlotsInitialized(SceneData& scene) {
+        void EnsureRuntimeSlotsInitialized(SceneData& scene, const SlotList& ordered, bool isRuntime) {
             auto& registry = scene.GetRegistry();
-            auto* runtimeScene = scene.GetRuntimeScene();
-            const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
-            const auto ordered = CollectOrderedSlots(registry);
             for (const auto& ref : ordered) {
                 auto* slot = ResolveSlot(registry, ref);
                 if (!slot) continue;
 
                 const bool entityActive = IsEntityActive(registry, ref.EntityHandle, isRuntime);
+                if (!NeedsLifecycleUpdate(*slot, entityActive)) continue;
 
                 if (!slot->Runtime && slot->InstantiateScript) {
                     if (!slot->Enabled || !entityActive) {
@@ -131,73 +196,54 @@ namespace Axle {
             }
         }
 
+        void DispatchPhase(SceneData& scene, Timestep ts, void (ScriptableEntity::*callback)(Timestep)) {
+            const bool runtime = scene.IsRuntimeSimulationActive();
+            auto& index = RefreshDispatchIndex(scene, runtime);
+            if (runtime && index.NeedsLifecycle) {
+                const auto ordered = index.Ordered;
+                EnsureRuntimeSlotsInitialized(scene, *ordered, runtime);
+                RefreshDispatchIndex(scene, runtime);
+            }
+            const auto active = index.Active;
+            SceneData::IterationScope iteration(scene);
+            ScriptHotReloadManager::Get().SyncInputContext();
+            auto& registry = scene.GetRegistry();
+            for (const auto& ref : *active) {
+                auto* slot = ResolveSlot(registry, ref);
+                if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, runtime)) continue;
+                if (auto* instance = slot->GetInstance()) (instance->*callback)(ts);
+            }
+        }
+
     } // namespace
 
+    u64 SceneScriptBridge::GetSlotOrderRebuildCount(const SceneData& scene) {
+        const auto* index = scene.GetRegistry().ctx().find<ScriptDispatchIndex>();
+        return index ? index->OrderRebuilds : 0;
+    }
+
     void SceneScriptBridge::OnRuntimeStart(SceneData& scene) {
-        EnsureRuntimeSlotsInitialized(scene);
+        const bool runtime = scene.IsRuntimeSimulationActive();
+        const auto ordered = RefreshDispatchIndex(scene, runtime).Ordered;
+        EnsureRuntimeSlotsInitialized(scene, *ordered, runtime);
     }
 
     void SceneScriptBridge::OnUpdate(SceneData& scene, Timestep ts) {
-        auto* runtimeScene = scene.GetRuntimeScene();
-        if (runtimeScene && runtimeScene->IsRuntimeActive()) {
-            EnsureRuntimeSlotsInitialized(scene);
-        }
-        SceneData::IterationScope iteration(scene);
-        ScriptHotReloadManager::Get().SyncInputContext();
-        auto& registry = scene.GetRegistry();
-        const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
-        const auto ordered = CollectOrderedSlots(registry);
-        for (const auto& ref : ordered) {
-            auto* slot = ResolveSlot(registry, ref);
-            if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, isRuntime)) continue;
-            if (auto* instance = slot->GetInstance()) {
-                instance->OnUpdate(ts);
-            }
-        }
+        DispatchPhase(scene, ts, &ScriptableEntity::OnUpdate);
     }
 
     void SceneScriptBridge::OnFixedUpdate(SceneData& scene, Timestep ts) {
-        auto* runtimeScene = scene.GetRuntimeScene();
-        if (runtimeScene && runtimeScene->IsRuntimeActive()) {
-            EnsureRuntimeSlotsInitialized(scene);
-        }
-        SceneData::IterationScope iteration(scene);
-        ScriptHotReloadManager::Get().SyncInputContext();
-        auto& registry = scene.GetRegistry();
-        const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
-        const auto ordered = CollectOrderedSlots(registry);
-        for (const auto& ref : ordered) {
-            auto* slot = ResolveSlot(registry, ref);
-            if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, isRuntime)) continue;
-            if (auto* instance = slot->GetInstance()) {
-                instance->OnFixedUpdate(ts);
-            }
-        }
+        DispatchPhase(scene, ts, &ScriptableEntity::OnFixedUpdate);
     }
 
     void SceneScriptBridge::OnLateUpdate(SceneData& scene, Timestep ts) {
-        auto* runtimeScene = scene.GetRuntimeScene();
-        if (runtimeScene && runtimeScene->IsRuntimeActive()) {
-            EnsureRuntimeSlotsInitialized(scene);
-        }
-        SceneData::IterationScope iteration(scene);
-        ScriptHotReloadManager::Get().SyncInputContext();
-        auto& registry = scene.GetRegistry();
-        const bool isRuntime = (runtimeScene != nullptr && runtimeScene->IsRuntimeActive());
-        const auto ordered = CollectOrderedSlots(registry);
-        for (const auto& ref : ordered) {
-            auto* slot = ResolveSlot(registry, ref);
-            if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, isRuntime)) continue;
-            if (auto* instance = slot->GetInstance()) {
-                instance->OnLateUpdate(ts);
-            }
-        }
+        DispatchPhase(scene, ts, &ScriptableEntity::OnLateUpdate);
     }
 
     void SceneScriptBridge::OnRuntimeStop(SceneData& scene) {
         auto& registry = scene.GetRegistry();
-        auto ordered = CollectOrderedSlots(registry);
-        for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+        const auto ordered = RefreshDispatchIndex(scene, scene.IsRuntimeSimulationActive()).Ordered;
+        for (auto it = ordered->rbegin(); it != ordered->rend(); ++it) {
             auto* slot = ResolveSlot(registry, *it);
             if (!slot) continue;
             if (auto* instance = slot->GetInstance()) {
@@ -223,8 +269,8 @@ namespace Axle {
 
     void SceneScriptBridge::OnPreScriptReload(SceneData& scene) {
         auto& registry = scene.GetRegistry();
-        auto ordered = CollectOrderedSlots(registry);
-        for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+        const auto ordered = RefreshDispatchIndex(scene, scene.IsRuntimeSimulationActive()).Ordered;
+        for (auto it = ordered->rbegin(); it != ordered->rend(); ++it) {
             auto* slot = ResolveSlot(registry, *it);
             if (!slot) continue;
             if (auto* instance = slot->GetInstance()) {
@@ -256,8 +302,8 @@ namespace Axle {
 
     void SceneScriptBridge::OnPostScriptReload(SceneData& scene, bool isRuntimeActive) {
         auto& registry = scene.GetRegistry();
-        const auto ordered = CollectOrderedSlots(registry);
-        for (const auto& ref : ordered) {
+        const auto ordered = RefreshDispatchIndex(scene, isRuntimeActive).Ordered;
+        for (const auto& ref : *ordered) {
             auto* slot = ResolveSlot(registry, ref);
             if (!slot) continue;
             if (!slot->ScriptName.empty() && ScriptRegistry::Has(slot->ScriptName)) {

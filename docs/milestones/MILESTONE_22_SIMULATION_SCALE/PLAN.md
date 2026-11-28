@@ -58,6 +58,15 @@ runs at full rate by default.
   architecture boundary and forbidden-edge checks, SceneData, Scene codecs,
   prefab variants, runtime phases, and physics regressions. Local logs:
   `build/m22-a01-Debug-gate-test.log` and `build/m22-a01-Release-gate-test.log`.
+- **M22-A0.2:** Frame, fixed, and late callbacks reuse indexed script order
+  and active-slot snapshots. A metadata check at each phase detects direct
+  edits supported by the v5 script ABI. Regression tests assert zero order
+  rebuilds for stable slots and check live insertion and disablement. Both
+  fixed-tick entry points share the same phase sequence. The external physics
+  path retains caller-owned stepping. Five targeted CTest suites and the
+  full `AxleTests` executable passed in Debug and Release. Local logs:
+  `build/m22-a02-{Debug,Release}-gate-test.log` and
+  `build/m22-a02-{Debug,Release}-full-final.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

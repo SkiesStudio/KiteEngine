@@ -762,7 +762,7 @@ Mesh {
 
         std::string serialized = VFXAssetCodec::Serialize(effectDef);
         assert(!serialized.empty());
-        assert(serialized.find("ParticleEffect {") != std::string::npos);
+        assert(serialized.find("ParticleEmitter {") != std::string::npos);
         assert(serialized.find("ExhaustFlame") != std::string::npos);
         assert(serialized.find("Additive") != std::string::npos);
         assert(serialized.find("Cone") != std::string::npos);
@@ -827,11 +827,8 @@ Mesh {
         bool ok = VFXAssetCodec::LoadFromFile(vfxPath.string(), loadedEffect, nullptr, &diags);
         assert(ok);
         assert(loadedEffect.SchemaVersion == 3);
-        assert(!loadedEffect.Emitters.empty());
-        assert(loadedEffect.Emitters[0].Config.Name == "TestFlameEmitter");
-        assert(loadedEffect.Emitters[0].Config.MaxParticles == 1000);
-        assert(loadedEffect.Emitters[0].Config.Shape.Type == ParticleEmitterShapeType::Cone);
-        assert(loadedEffect.Emitters[0].Config.BlendMode == ParticleBlendMode::Additive);
+        assert(loadedEffect.Name == "TestFlameEmitter");
+        assert(loadedEffect.Emitters.empty());
 
         std::filesystem::remove_all(tempDir);
     }

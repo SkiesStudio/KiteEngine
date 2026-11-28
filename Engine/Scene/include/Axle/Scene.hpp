@@ -193,6 +193,7 @@ namespace Axle {
         uint64_t GetFixedTickIndex() const { return m_SimulationTickCounter; }
 
     private:
+        void ExecuteFixedTickInternal(Timestep fixedDt, PhysicsScene* physicsScene, bool stepPhysics);
         bool RunExtensionPhase(ExtensionPhase phase, float dt);
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
         const struct SceneSerializerContext* m_SerializerContext = nullptr;

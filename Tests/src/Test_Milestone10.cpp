@@ -679,6 +679,12 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
         advEmitter.Resources.TexturePath = "textures/particles/flame.png";
         advEmitter.Resources.UseTexture = true;
         advDef.Emitters.push_back(advEmitter);
+        EmitterDefinition sparkEmitter;
+        sparkEmitter.Id = "sparks";
+        sparkEmitter.Name = "CampfireSparks";
+        sparkEmitter.Config = ParticleEmitterConfig::CreateSparks();
+        sparkEmitter.Config.Name = sparkEmitter.Name;
+        advDef.Emitters.push_back(std::move(sparkEmitter));
 
         std::string dsl = VFXAssetCodec::Serialize(advDef);
         assert(dsl.find("Campfire_Advanced_VFX") != std::string::npos);
@@ -691,7 +697,9 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
         ParticleEffectDefinition loadedAdvDef;
         bool ok = VFXAssetCodec::Deserialize(dsl, loadedAdvDef);
         assert(ok);
-        assert(loadedAdvDef.Emitters.size() == 1);
+        assert(loadedAdvDef.Emitters.size() == 2);
+        const auto* loadedSparks = loadedAdvDef.FindEmitter("sparks");
+        assert(loadedSparks && loadedSparks->Name == "CampfireSparks");
         const ParticleEmitterConfig& loadedCfg = loadedAdvDef.Emitters[0].Config;
         assert(loadedCfg.Name == "Campfire_Advanced_VFX");
         assert(loadedCfg.MaxParticles == 2500);

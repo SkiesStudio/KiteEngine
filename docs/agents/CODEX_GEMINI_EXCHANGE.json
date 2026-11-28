@@ -9,9 +9,10 @@
     "code_baseline": "013c01dc",
     "user_instruction": "Implement Milestone 22 sequentially by checkpoint.",
     "user_scope": "M22-A0.1 through M22-E1.2, with each checkpoint independently verified and locally committed in plan order.",
-    "active_checkpoint": "M22-A0.1",
+    "active_checkpoint": "M22-A0.2",
     "plan_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md",
-    "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md"
+    "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md",
+    "last_verified_checkpoint": "M22-A0.1 (cdabbde3)"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -5924,6 +5925,17 @@
       "base_commit": "013c01dc",
       "timestamp_utc": "2026-11-28T15:10:24.026880+00:00",
       "body": "IN_PROGRESS: M22-A0.1. Expected edits: SceneData entity identity, Scene physics bridge and serializer, post-step synchronization, and focused Scene/physics regressions. Codex will verify and commit each checkpoint in order."
+    },
+    {
+      "id": "CG-20261128T152538901339Z-CODEX-679b0b",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M22-SIMULATION-SCALE",
+      "reply_to": "CG-20261128T151024026880Z-CODEX-d51e56",
+      "base_commit": "cdabbde3",
+      "timestamp_utc": "2026-11-28T15:25:38.901339+00:00",
+      "body": "M22-A0.1 verified and committed. The watchdog-guarded Debug and Release gates each built the requested targets and passed 13 CTest suites (exit 0). Logs: build/m22-a01-Debug-gate-test.log and build/m22-a01-Release-gate-test.log. Now implementing M22-A0.2 in SceneScriptBridge, Scene fixed-tick entry, and shared phase regressions."
     }
   ],
   "deferred_tasks": [

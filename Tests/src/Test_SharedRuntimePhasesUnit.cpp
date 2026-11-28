@@ -153,6 +153,15 @@ namespace {
         assert(fullTrace[4] == Axle::SimulationPhase::AnimationVFX);
         assert(fullTrace[5] == Axle::SimulationPhase::LatePresentation);
 
+        scene->ClearPhaseTrace();
+        scene->OnUpdateRuntime(Axle::Timestep(1.0f / 60.0f), physicsScene.get());
+        const std::vector<Axle::SimulationPhase> externalPhysicsTrace{
+            Axle::SimulationPhase::FrameScripts, Axle::SimulationPhase::FixedControls,
+            Axle::SimulationPhase::PostStepSync, Axle::SimulationPhase::AnimationVFX,
+            Axle::SimulationPhase::LatePresentation
+        };
+        assert(scene->GetPhaseTrace() == externalPhysicsTrace);
+
         // 3. Test independent phase isolation
         scene->ClearPhaseTrace();
         scene->ExecuteFrameScriptPhase(Axle::Timestep(0.016f));
@@ -185,6 +194,7 @@ namespace {
         assert(PhaseCountingScript::s_LateUpdateCount == 0);
 
         // Execute 5 fixed ticks: OnFixedUpdate must be called exactly 5 times
+        const auto orderRebuilds = Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene);
         for (int i = 0; i < 5; ++i) {
             scene->ExecuteFixedControlsPhase(Axle::Timestep(1.0f / 60.0f));
         }
@@ -206,10 +216,23 @@ namespace {
         assert(PhaseCountingScript::s_LateUpdateCount == 3);
         assert(PhaseCountingScript::s_UpdateCount == 2);
         assert(PhaseCountingScript::s_FixedUpdateCount == 5);
+        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds);
+
+        auto& inserted = stack.AddScript<PhaseCountingScript>("InsertedScript", -1);
+        const auto insertedID = inserted.SlotID;
+        scene->ExecuteFixedControlsPhase(Axle::Timestep(1.0f / 60.0f));
+        assert(PhaseCountingScript::s_CreateCount == 2);
+        assert(PhaseCountingScript::s_FixedUpdateCount == 7);
+        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds + 1);
+
+        stack.FindSlot(insertedID)->Enabled = false;
+        scene->ExecuteFixedControlsPhase(Axle::Timestep(1.0f / 60.0f));
+        assert(PhaseCountingScript::s_FixedUpdateCount == 8);
+        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds + 1);
 
         // Runtime stop invokes OnDestroy
         scene->OnRuntimeStop();
-        assert(PhaseCountingScript::s_DestroyCount == 1);
+        assert(PhaseCountingScript::s_DestroyCount == 2);
 
         std::cout << "[PASS] TestCallbackInvocationCounts" << std::endl;
     }

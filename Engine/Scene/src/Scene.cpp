@@ -124,6 +124,7 @@ namespace Axle {
             for (std::size_t i = 0; i < sources.size(); ++i) {
                 const ComponentCopyContext context{m_Registry, created[i], m_Registry, sources[i], entities};
                 ComponentCodecRegistry::Get().CopyAllComponents(context);
+                created[i].GetComponent<TagComponent>().Tag = sources[i].GetName() + " (Copy)";
                 if (!CopyExtensions(created[i], sources[i], remap)) { rollback(); return {}; }
             }
             for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -429,8 +430,12 @@ namespace Axle {
     }
 
     void Scene::ExecuteFixedTick(Timestep fixedDt, PhysicsScene* physicsScene) {
+        ExecuteFixedTickInternal(fixedDt, physicsScene, true);
+    }
+
+    void Scene::ExecuteFixedTickInternal(Timestep fixedDt, PhysicsScene* physicsScene, bool stepPhysics) {
         ExecuteFixedControlsPhase(fixedDt, physicsScene);
-        ExecutePhysicsPhase(fixedDt, physicsScene);
+        if (stepPhysics) ExecutePhysicsPhase(fixedDt, physicsScene);
         ExecutePostStepSyncPhase(physicsScene);
         ExecuteAnimationVFXPhase(fixedDt, physicsScene);
     }
@@ -457,9 +462,7 @@ namespace Axle {
         auto* ps = m_RuntimePhysicsScene;
 
         ExecuteFrameScriptPhase(ts);
-        ExecuteFixedControlsPhase(ts, ps);
-        ExecutePostStepSyncPhase(ps);
-        ExecuteAnimationVFXPhase(ts, ps);
+        ExecuteFixedTickInternal(ts, ps, false);
         ExecuteLatePresentationPhase(ts, ps);
     }
 
