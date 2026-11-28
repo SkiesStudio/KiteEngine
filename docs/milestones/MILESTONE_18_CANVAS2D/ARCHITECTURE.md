@@ -1,6 +1,6 @@
 # Milestone 18 — Canvas2D and In-Game UI Architecture
 
-**Status** — Proposed target for **Phase 47** (Clean-Slate Canvas2D & Visual UI Studio Refactor; 3-Batch / 7-Checkpoint schedule `M18-A1`..`M18-C3`). Builds directly atop the completed **M17 Core Systems** baseline merged on `main` (`2661fc38`) with zero dependency on deferred M16 Ray Tracing (`RT-01`..`RT-09`), M19 Animation, or M20 VFX. [Execution and acceptance plan](PLAN.md).
+**Status** — **Delivered & Verified (`M18-A1`..`M18-C2`; `bc8b33c5`..`cc6cb45e`; see [M18_C2_GEMINI_DELIVERY.md](../../reviews/M18_C2_GEMINI_DELIVERY.md)); Consolidated Independent Codex Closure (`M18-C3`) remains Open/Pending.** Clean-Slate Canvas2D & Visual UI Studio target for **Phase 47** (3-Batch / 7-Checkpoint schedule `M18-A1`..`M18-C3`). Built directly atop the completed **M17 Core Systems** baseline merged on `main` (`2661fc38`) with zero dependency on deferred M16 Ray Tracing (`RT-01`..`RT-09`), M19 Animation, or M20 VFX. [Execution and acceptance plan](PLAN.md).
 
 ---
 
