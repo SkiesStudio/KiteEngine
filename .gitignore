@@ -60,7 +60,6 @@ Makefile
 
 # IDE & Editor Specific Files
 .vs/
-.vscode/
 .idea/
 *.sln
 *.vcxproj*

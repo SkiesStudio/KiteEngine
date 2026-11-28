@@ -1,0 +1,13 @@
+{
+    "cmake.generator": "Ninja Multi-Config",
+    "cmake.preferredGenerators": [
+        "Ninja Multi-Config",
+        "Ninja"
+    ],
+    "cmake.buildDirectory": "${workspaceFolder}/build",
+    "cmake.configureSettings": {
+        "AXLE_ENABLE_PCH": true,
+        "AXLE_ENABLE_SCCACHE": true
+    },
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
+}
