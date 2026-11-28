@@ -205,7 +205,7 @@ public: bool Present(const Window&) override{return false;}void Shutdown() overr
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/ProjectRenderSettingsSync.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/Material.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/MaterialCache.hpp>
@@ -264,7 +264,7 @@ static bool RunM15Parity(const std::string& mode) {
     }
     AssetManager::Sync();
 
-    const auto asmPath = assets / "assemblies" / "Rig.axle";
+    const auto asmPath = assets / "assemblies" / "Rig.axleasset";
     {
         Scene authorScene;
         auto sun = authorScene.CreateEntity("ParitySun");
@@ -279,7 +279,7 @@ static bool RunM15Parity(const std::string& mode) {
         auto fog = authorScene.CreateEntity("ParityFog");
         auto& vfc = fog.AddComponent<VolumetricFogComponent>();
         vfc.Enabled = true; vfc.Density = 0.01f;
-        Require(AssemblySerializer::Serialize(asmPath, probe), "Save probe assembly");
+        Require(PrefabSerializer::Serialize(asmPath, probe), "Save probe prefab");
 
         auto sphere = authorScene.CreateEntity("HeroSphere");
         sphere.GetComponent<TransformComponent>().Translation = {0.0f, 0.0f, 0.0f};

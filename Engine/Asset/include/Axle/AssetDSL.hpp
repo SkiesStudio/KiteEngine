@@ -25,7 +25,8 @@ namespace Axle {
         SkeletalMesh,
         AnimationClip,
         AnimatorController,
-        AnimationRetargetProfile
+        AnimationRetargetProfile,
+        Prefab
     };
 
     using AssetSourceLocation = TextSourceLocation;
@@ -37,8 +38,11 @@ namespace Axle {
 
         std::string AsString() const;
         float AsFloat(float defaultVal = 0.0f) const;
+        double AsDouble(double defaultVal = 0.0) const;
         int32_t AsInt(int32_t defaultVal = 0) const;
+        int64_t AsInt64(int64_t defaultVal = 0) const;
         uint32_t AsUInt(uint32_t defaultVal = 0) const;
+        uint64_t AsUInt64(uint64_t defaultVal = 0) const;
         bool AsBool(bool defaultVal = false) const;
         glm::vec2 AsVec2(const glm::vec2& defaultVal = glm::vec2(0.0f)) const;
         glm::vec3 AsVec3(const glm::vec3& defaultVal = glm::vec3(0.0f)) const;
@@ -60,8 +64,11 @@ namespace Axle {
 
         std::string GetString(const std::string& key, const std::string& defaultVal = "") const;
         float GetFloat(const std::string& key, float defaultVal = 0.0f) const;
+        double GetDouble(const std::string& key, double defaultVal = 0.0) const;
         int32_t GetInt(const std::string& key, int32_t defaultVal = 0) const;
+        int64_t GetInt64(const std::string& key, int64_t defaultVal = 0) const;
         uint32_t GetUInt(const std::string& key, uint32_t defaultVal = 0) const;
+        uint64_t GetUInt64(const std::string& key, uint64_t defaultVal = 0) const;
         bool GetBool(const std::string& key, bool defaultVal = false) const;
         glm::vec2 GetVec2(const std::string& key, const glm::vec2& defaultVal = glm::vec2(0.0f)) const;
         glm::vec3 GetVec3(const std::string& key, const glm::vec3& defaultVal = glm::vec3(0.0f)) const;
@@ -69,8 +76,11 @@ namespace Axle {
 
         void SetString(const std::string& key, const std::string& val);
         void SetFloat(const std::string& key, float val);
+        void SetDouble(const std::string& key, double val);
         void SetInt(const std::string& key, int32_t val);
+        void SetInt64(const std::string& key, int64_t val);
         void SetUInt(const std::string& key, uint32_t val);
+        void SetUInt64(const std::string& key, uint64_t val);
         void SetBool(const std::string& key, bool val);
         void SetVec2(const std::string& key, const glm::vec2& val);
         void SetVec3(const std::string& key, const glm::vec3& val);

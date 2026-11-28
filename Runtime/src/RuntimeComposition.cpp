@@ -7,7 +7,7 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
 #include <Axle/Path.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneUISystem.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <algorithm>
@@ -24,11 +24,29 @@ void ValidateCompiledRuntimeContent(const std::filesystem::path& assets) {
     for (const auto& path : documents) {
         auto extension = PathToUtf8(path.extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-        if (extension != ".axlescene" && extension != ".axle" && extension != ".axleasset") continue;
+        if (extension != ".axlescene" && extension != ".axleasset") continue;
         const auto text = FileSystem::ReadTextFile(path);
         std::string error;
         if (text.find("AxlePlugin_") != std::string::npos && !ValidatePluginAssetDocument(path, error)) throw std::runtime_error(error);
-        if (extension != ".axlescene" && !AssemblySerializer::IsAssemblyFile(path)) continue;
+        if (extension == ".axleasset") {
+            if (!PrefabSerializer::IsPrefabSource(text)) continue;
+            PrefabDocument doc = PrefabSerializer::LoadPrefabDocumentFromString(text, path);
+            if (!doc.IsValid) throw std::runtime_error("Invalid cooked prefab document");
+            std::function<void(const PrefabNode&)> validateNodeScripts = [&](const PrefabNode& node) {
+                if (const auto* stackTree = node.FindComponent("ScriptStackComponent")) {
+                    for (const auto& [propPath, propVal] : stackTree->Properties) {
+                        if (!propPath.starts_with("Slots[") || !propPath.ends_with(".ScriptName")) continue;
+                        const std::string& name = propVal.AsString();
+                        if (!name.empty() && !ScriptRegistry::Has(name)) {
+                            throw std::runtime_error("Required project script is absent from the compiled player: " + name);
+                        }
+                    }
+                }
+                for (const auto& child : node.Children) validateNodeScripts(child);
+            };
+            validateNodeScripts(doc.RootNode);
+            continue;
+        }
         SceneData document;
         if (!SceneDataDocument::Deserialize(text, document)) throw std::runtime_error("Invalid cooked scene document");
         for (auto entity : document.GetRegistry().view<PassiveExtensionComponent>())

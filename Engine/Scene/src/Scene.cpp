@@ -9,7 +9,7 @@
 #include <Axle/AnimationComponents.hpp>
 #include <Axle/VFXComponents.hpp>
 #include <Axle/Input.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/SceneAudioBridge.hpp>
 #include <Axle/SceneScriptBridge.hpp>
@@ -42,15 +42,15 @@ namespace Axle {
         ScriptHotReloadManager::Get().UnregisterScene(this);
     }
 
-    Entity Scene::InstantiateAssembly(const std::filesystem::path& filepath,
-                                      PhysicsScene* physicsScene,
-                                      const glm::vec3& spawnPosition,
-                                      const SceneSerializerContext* context) {
-        return AssemblySerializer::Deserialize(filepath, this, physicsScene, spawnPosition, context);
+    Entity Scene::InstantiatePrefab(const std::filesystem::path& filepath,
+                                    PhysicsScene* physicsScene,
+                                    const glm::vec3& spawnPosition,
+                                    const SceneSerializerContext* context) {
+        return PrefabSerializer::Deserialize(filepath, this, physicsScene, spawnPosition, context);
     }
 
     Entity Scene::InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition) {
-        return InstantiateAssembly(filepath, m_RuntimePhysicsScene, spawnPosition, m_SerializerContext);
+        return InstantiatePrefab(filepath, m_RuntimePhysicsScene, spawnPosition, m_SerializerContext);
     }
 
     void Scene::DestroyEntity(Entity entity) {

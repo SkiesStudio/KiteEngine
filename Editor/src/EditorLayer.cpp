@@ -21,7 +21,7 @@
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/AssetSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/MaterialGraphSession.hpp>
@@ -237,8 +237,8 @@ void EditorLayer::OnAttach() {
     m_ContentBrowserPanel.SetOpenHLSLStudioCallback([this](const std::filesystem::path& path) {
         OpenShaderDocument(path);
     });
-    m_ContentBrowserPanel.SetInstantiateAssemblyCallback([this](const std::filesystem::path& path) {
-        auto ent = m_Scene->InstantiateAssembly(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
+    m_ContentBrowserPanel.SetInstantiatePrefabCallback([this](const std::filesystem::path& path) {
+        auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
         if (ent) {
             m_SceneHierarchyPanel.SetSelectedEntity(ent);
         }
@@ -249,32 +249,32 @@ void EditorLayer::OnAttach() {
         m_SceneHierarchyPanel.SetSelectedAsset(path);
     });
 
-    // Flow 3: Package Entity from Scene Hierarchy to Content Browser as Prefab Assembly (.axle)
+    // Flow 3: Package Entity from Scene Hierarchy to Content Browser as Prefab (.axleasset)
     m_ContentBrowserPanel.SetPackageEntityCallback([this](uint32_t entityID, const std::filesystem::path& targetDir) {
         if (!m_Scene || !m_Scene->GetRegistry().valid((entt::entity)entityID)) return;
         Axle::Entity ent((entt::entity)entityID, m_Scene.get());
         std::string baseName = ent.GetName().empty() ? "Entity_Prefab" : ent.GetName();
-        std::filesystem::path targetPath = targetDir / (baseName + ".axle");
+        std::filesystem::path targetPath = targetDir / (baseName + ".axleasset");
         int counter = 1;
         while (std::filesystem::exists(targetPath)) {
-            targetPath = targetDir / (baseName + "_" + std::to_string(counter++) + ".axle");
+            targetPath = targetDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
         }
-        if (Axle::AssemblySerializer::Serialize(targetPath, ent, m_PhysicsScene.get(), &m_SerializerContext)) {
+        if (Axle::PrefabSerializer::Serialize(targetPath, ent, m_PhysicsScene.get(), &m_SerializerContext)) {
             Axle::AssetManager::GetOrCreateMetadata(targetPath);
-            m_ContentBrowserPanel.SetStatusNotification("Packaged Prefab Assembly: " + Axle::PathToUtf8(targetPath.filename()));
-            AXLE_INFO("Packaged Entity '{0}' into Prefab Assembly '{1}'", ent.GetName(), Axle::PathToUtf8(targetPath));
+            m_ContentBrowserPanel.SetStatusNotification("Packaged Prefab: " + Axle::PathToUtf8(targetPath.filename()));
+            AXLE_INFO("Packaged Entity '{0}' into Prefab '{1}'", ent.GetName(), Axle::PathToUtf8(targetPath));
         }
     });
 
     m_SceneHierarchyPanel.SetSpawnAssetCallback([this](const std::filesystem::path& path) {
         std::string ext = Axle::PathToUtf8(path.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        if (ext == ".axle") {
-            auto ent = m_Scene->InstantiateAssembly(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
+        if (ext == ".axleasset" && Axle::PrefabSerializer::IsPrefabFile(path)) {
+            auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
             if (ent) {
                 m_SceneHierarchyPanel.SetSelectedEntity(ent);
             }
-        } else if (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+        } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
             std::filesystem::path axlePath = path;
             if (ext != ".axlemesh" && ext != ".axle") {
                 axlePath = path.parent_path() / (Axle::PathToUtf8(path.stem()) + ".axlemesh");
@@ -3008,7 +3008,7 @@ void EditorLayer::OnImGuiRender() {
 
             if (ext == ".axlescene" || ext == ".scene") {
                 OpenScene(assetPath);
-            } else if (ext == ".axle") {
+            } else if (ext == ".axleasset" && Axle::PrefabSerializer::IsPrefabFile(assetPath)) {
                 glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
                 ImVec2 mousePos = ImGui::GetMousePos();
                 float mouseX = mousePos.x - viewportMin.x;
@@ -3048,13 +3048,13 @@ void EditorLayer::OnImGuiRender() {
                     }
                 }
 
-                auto spawned = m_Scene->InstantiateAssembly(assetPath, m_PhysicsScene.get(), spawnPos, &m_SerializerContext);
+                auto spawned = m_Scene->InstantiatePrefab(assetPath, m_PhysicsScene.get(), spawnPos, &m_SerializerContext);
                 if (spawned) {
                     m_SceneHierarchyPanel.SetSelectedEntity(spawned);
-                    AXLE_INFO("Instantiated Assembly '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
+                    AXLE_INFO("Instantiated Prefab '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
                         Axle::PathToUtf8(assetPath.stem()), spawnPos.x, spawnPos.y, spawnPos.z);
                 }
-            } else if (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+            } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                 if (ext != ".axlemesh" && ext != ".axle") {
                     std::filesystem::path axlePath = assetPath.parent_path() / (Axle::PathToUtf8(assetPath.stem()) + ".axlemesh");
                     if (!std::filesystem::exists(axlePath)) {

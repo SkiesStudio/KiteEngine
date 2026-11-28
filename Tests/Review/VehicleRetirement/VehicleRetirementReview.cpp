@@ -1,4 +1,4 @@
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/JobSystem.hpp>
@@ -59,14 +59,14 @@ bool SamePayload(Entity a, Entity b) {
 bool Run(const std::string& scenario, const std::filesystem::path& workspace) {
     if (scenario == "assembly-editor-authored") {
         const auto original = std::filesystem::path(AXLE_RETIREMENT_SOURCE_DIR)
-            / "Tests/Fixtures/Assets/prefabs/SportsCar_Assembly.axle";
-        const auto input = workspace / "SportsCar-input.axle";
-        const auto output = workspace / "SportsCar-saved.axle";
+            / "Tests/Fixtures/Assets/prefabs/SportsCar_Prefab.axleasset";
+        const auto input = workspace / "SportsCar-input.axleasset";
+        const auto output = workspace / "SportsCar-saved.axleasset";
         std::filesystem::copy_file(original, input, std::filesystem::copy_options::overwrite_existing);
-        if (Read(input).find("VehicleComponent:") == std::string::npos) return false;
-        const auto data = AssemblySerializer::LoadAssemblyData(input);
-        if (!data.IsValid || !AssemblySerializer::SaveAssemblyData(output, data)) return false;
-        const bool kept = Read(output).find("VehicleComponent:") != std::string::npos;
+        if (Read(input).find("VehicleComponent") == std::string::npos) return false;
+        const auto data = PrefabSerializer::LoadPrefabDocument(input);
+        if (!data.IsValid || !PrefabSerializer::SavePrefabDocument(output, data)) return false;
+        const bool kept = Read(output).find("VehicleComponent") != std::string::npos;
         std::cout << "authored_editor_kept_legacy=" << kept << '\n';
         return kept;
     }
@@ -115,19 +115,19 @@ bool Run(const std::string& scenario, const std::filesystem::path& workspace) {
             lines.push_back("  TorqueCurve: [900, 7000]");
             lines.push_back("# authored note");
         }
-        const auto path = workspace / (scenario + "-input.axle");
-        if (!AssemblySerializer::Serialize(path, car)) return false;
+        const auto path = workspace / (scenario + "-input.axleasset");
+        if (!PrefabSerializer::Serialize(path, car)) return false;
         if (scenario == "assembly-editor") {
-            const auto data = AssemblySerializer::LoadAssemblyData(path);
-            const auto output = workspace / "assembly-editor-saved.axle";
-            if (!data.IsValid || !AssemblySerializer::SaveAssemblyData(output, data)) return false;
-            const bool kept = Read(output).find("VehicleComponent:") != std::string::npos;
+            const auto data = PrefabSerializer::LoadPrefabDocument(path);
+            const auto output = workspace / "assembly-editor-saved.axleasset";
+            if (!data.IsValid || !PrefabSerializer::SavePrefabDocument(output, data)) return false;
+            const bool kept = Read(output).find("VehicleComponent") != std::string::npos;
             std::cout << "editor_kept_legacy=" << kept << '\n';
             return kept;
         }
         Scene target;
         PhysicsScene physics;
-        auto spawned = AssemblySerializer::Deserialize(path, &target,
+        auto spawned = PrefabSerializer::Deserialize(path, &target,
             scenario == "assembly-physics" ? &physics : nullptr);
         std::cout << "assembly_bodies=" << physics.GetNumBodies() << '\n';
         return SamePayload(car, spawned) && physics.GetNumBodies() == 0;

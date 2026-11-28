@@ -1,7 +1,7 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
 #include <Axle/AssetManager.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/MeshResourceResolver.hpp>
@@ -117,12 +117,13 @@ static bool Pixels(const std::filesystem::path& root, bool gl) {
         auto copy = Scene::Copy(reopened);
         auto copied = copy->GetEntityByUUID(id);
         RENDER_CHECK(copied.GetComponent<MeshInstance3D>().AssetPath == BuiltinMeshes[i].URI, "reopened scene copy retains identity");
-        const auto assembly = root / ("primitive-" + std::to_string(i) + "-assembly.axle");
-        RENDER_CHECK(AssemblySerializer::Serialize(assembly, restored), "actual assembly save");
-        const auto data = AssemblySerializer::LoadAssemblyData(assembly);
-        RENDER_CHECK(data.IsValid && data.RootNode.HasMesh && data.RootNode.Mesh.AssetPath == BuiltinMeshes[i].URI, "assembly data resolves its own builtin, never an implicit cube");
+        const auto assembly = root / ("primitive-" + std::to_string(i) + "-assembly.axleasset");
+        RENDER_CHECK(PrefabSerializer::Serialize(assembly, restored), "actual prefab save");
+        const auto data = PrefabSerializer::LoadPrefabDocument(assembly);
+        const auto* meshAssetProp = data.RootNode.FindProperty("MeshInstance3D", "AssetPath");
+        RENDER_CHECK(data.IsValid && data.RootNode.HasComponent("MeshInstance3D") && meshAssetProp && meshAssetProp->AsString() == BuiltinMeshes[i].URI, "prefab data resolves its own builtin, never an implicit cube");
         auto assemblyScene = std::make_shared<Scene>();
-        auto assembled = AssemblySerializer::Deserialize(assembly, assemblyScene.get());
+        auto assembled = PrefabSerializer::Deserialize(assembly, assemblyScene.get());
         RENDER_CHECK(assembled && assembled.GetComponent<MeshInstance3D>().AssetPath == BuiltinMeshes[i].URI, "actual assembly instantiation retains identity");
         PerspectiveCamera camera(45, 1, .1f, 200);
         const float distance = i == 4 ? 35.f : 4.f;

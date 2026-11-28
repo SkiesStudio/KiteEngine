@@ -2,7 +2,7 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
@@ -264,7 +264,7 @@ namespace {
 
         // 1) Opt-in inline fallback test: default save must NOT emit hex fallback blobs!
         const auto scenePath = scratch.Assets / "DefaultNoFallback.axlescene";
-        const auto asmPath = scratch.Assets / "Hero.axle";
+        const auto asmPath = scratch.Assets / "Hero.axleasset";
         {
             Scene scene;
             auto ent = scene.CreateEntity("ActorA");
@@ -289,7 +289,7 @@ namespace {
             ANIMATION_CHECK(sceneText.find("MaterialOverride: slot_body armor.axleasset") != std::string::npos,
                             "Default save persists MaterialOverrides");
 
-            ANIMATION_CHECK(AssemblySerializer::Serialize(asmPath, ent), "Save assembly with EmbedInlineFallback=false");
+            ANIMATION_CHECK(PrefabSerializer::Serialize(asmPath, ent), "Save prefab with EmbedInlineFallback=false");
             const std::string asmText = FileSystem::ReadTextFile(asmPath);
             ANIMATION_CHECK(asmText.find("RigFallbackData:") == std::string::npos &&
                             asmText.find("InlineFallbackData:") == std::string::npos,

@@ -6,7 +6,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/SceneDataDocument.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/ExtensionDocument.hpp>
 #include <Axle/Entity.hpp>
@@ -175,22 +175,24 @@ int Run(int argc, wchar_t** argv) {
     CHECK(api.GetComponent(api.User, owner, {reopened->GetInstanceId(), 100}, "custom.plugin/Mover"));
     auto dataOnly = std::make_shared<Axle::SceneData>(); CHECK(Axle::SceneDataDocument::Deserialize(serialized, *dataOnly));
     CHECK(Axle::SceneDataDocument::Serialize(*dataOnly).find("AxlePlugin_") != std::string::npos);
-    const auto assemblyFile = root / "Mover.axle";
-    CHECK(Axle::AssemblySerializer::Serialize(assemblyFile, entity));
-    auto assemblyData = Axle::AssemblySerializer::LoadAssemblyData(assemblyFile); CHECK(assemblyData.IsValid && assemblyData.RootNode.AuthoredUUID == 100);
-    CHECK(Axle::AssemblySerializer::SaveAssemblyData(assemblyFile, assemblyData));
+    const auto assemblyFile = root / "Mover.axleasset";
+    CHECK(Axle::PrefabSerializer::Serialize(assemblyFile, entity));
+    auto assemblyData = Axle::PrefabSerializer::LoadPrefabDocument(assemblyFile); CHECK(assemblyData.IsValid && assemblyData.RootNode.NodeUUID == 100);
+    CHECK(Axle::PrefabSerializer::SavePrefabDocument(assemblyFile, assemblyData));
     auto assemblyScene = std::make_shared<Axle::Scene>();
-    auto instantiated = Axle::AssemblySerializer::Deserialize(assemblyFile, assemblyScene.get()); CHECK(instantiated);
+    auto instantiated = Axle::PrefabSerializer::Deserialize(assemblyFile, assemblyScene.get()); CHECK(instantiated);
     const Axle::SDK::EntityRef instantiatedRef{assemblyScene->GetInstanceId(), static_cast<std::uint64_t>(instantiated.GetUUID())};
     CHECK(reference(api.GetComponent(api.User, owner, instantiatedRef, "custom.plugin/Mover")) == instantiatedRef.Entity);
     {
         const auto validText = Axle::FileSystem::ReadTextFile(assemblyFile);
-        const auto invalidFile = root / "Invalid.axle";
+        const auto invalidFile = root / "Invalid.axleasset";
         const auto before = assemblyScene->GetRegistry().view<Axle::IDComponent>().size();
-        for (const auto& invalidText : {validText + "  - Entity: 100\n", std::string("RootEntityID: 0\nEntities:\n  - Entity: 0\n")}) {
+        for (const auto& invalidText : {
+                validText + "\nNode {\n  nodeUUID: 100\n  parentUUID: 0\n  tag: \"Dup\"\n}\n",
+                std::string("Prefab {\n  schemaVersion: 1\n  rootNodeUUID: 0\n  Node {\n    nodeUUID: 0\n    parentUUID: 0\n  }\n}\n")}) {
             std::ofstream(invalidFile) << invalidText;
-            CHECK(!Axle::AssemblySerializer::Deserialize(invalidFile, assemblyScene.get()));
-            CHECK(!Axle::AssemblySerializer::LoadAssemblyData(invalidFile).IsValid);
+            CHECK(!Axle::PrefabSerializer::Deserialize(invalidFile, assemblyScene.get()));
+            CHECK(!Axle::PrefabSerializer::LoadPrefabDocument(invalidFile).IsValid);
             CHECK(assemblyScene->GetRegistry().view<Axle::IDComponent>().size() == before);
         }
     }
@@ -211,19 +213,19 @@ int Run(int argc, wchar_t** argv) {
     CHECK(entity.GetComponent<Axle::TransformComponent>().Translation.x == 0);
     auto snapshot = Axle::ExtractRenderWorld(*play); CHECK(snapshot.DebugLines.size() == 1 && snapshot.DebugLines.front().To.x == 3);
     const auto startsBeforeImport = totalStarts(), stopsBeforeImport = totalStops();
-    auto runningImport = Axle::AssemblySerializer::Deserialize(assemblyFile, play.get(), physics.get()); CHECK(runningImport);
+    auto runningImport = Axle::PrefabSerializer::Deserialize(assemblyFile, play.get(), physics.get()); CHECK(runningImport);
     const Axle::SDK::EntityRef importRef{play->GetInstanceId(), static_cast<std::uint64_t>(runningImport.GetUUID())};
     const auto* importData = api.GetComponent(api.User, owner, importRef, "custom.plugin/Mover");
     CHECK(importData && starts(importData) == 1 && stops(importData) == 0 && startReference(importData) == importRef.Entity && startPhysics(importData));
     CHECK(totalStarts() == startsBeforeImport + 1 && totalStops() == stopsBeforeImport);
     play->DestroyEntity(runningImport, physics.get());
     CHECK(set(ref.Scene, 100, "3 100 \"fail-clone\""));
-    const auto failedImportFile = root / "FailedImport.axle";
-    CHECK(Axle::AssemblySerializer::Serialize(failedImportFile, entity)); CHECK(set(ref.Scene, 100, payload));
+    const auto failedImportFile = root / "FailedImport.axleasset";
+    CHECK(Axle::PrefabSerializer::Serialize(failedImportFile, entity)); CHECK(set(ref.Scene, 100, payload));
     const auto startsBeforeFailure = totalStarts(), stopsBeforeFailure = totalStops();
     const auto entitiesBeforeFailure = play->GetRegistry().view<Axle::IDComponent>().size();
     const auto bodiesBeforeFailure = physics->GetNumBodies();
-    CHECK(!Axle::AssemblySerializer::Deserialize(failedImportFile, play.get(), physics.get()));
+    CHECK(!Axle::PrefabSerializer::Deserialize(failedImportFile, play.get(), physics.get()));
     CHECK(play->IsRuntimeActive() && totalStarts() == startsBeforeFailure && totalStops() == stopsBeforeFailure);
     CHECK(play->GetRegistry().view<Axle::IDComponent>().size() == entitiesBeforeFailure && physics->GetNumBodies() == bodiesBeforeFailure);
     CHECK(mutate(playRef.Scene, playRef.Entity)); Axle::JobSystem::WaitForAll(); services.Drain(); Axle::JobSystem::PumpMainThreadCompletions();

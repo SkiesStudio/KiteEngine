@@ -1,6 +1,6 @@
 #include "RHIReadback.hpp"
 #include "RenderTestCommon.hpp"
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/AudioListener.hpp>
 #include <Axle/CameraDirector.hpp>
 #include <Axle/Components.hpp>
@@ -238,7 +238,7 @@ namespace {
         CHECK(shake.Trauma < 1.0f, "CameraShake trauma decays over time");
         scene.OnRuntimeStop(nullptr);
 
-        // Verify SceneSerializer + Scene::Copy + DuplicateEntity + AssemblySerializer UUID remap
+        // Verify SceneSerializer + Scene::Copy + DuplicateEntity + PrefabSerializer UUID remap
         const auto scratchDir = std::filesystem::path(AXLE_TEST_WORKSPACE_DIR) / "CameraDirectorPersistence";
         std::filesystem::create_directories(scratchDir);
         const auto sceneFile = scratchDir / "rig_roundtrip.axlescene";
@@ -279,21 +279,21 @@ namespace {
         CHECK(clonedCam.GetComponent<Axle::CameraFollowComponent>().LookAtTarget == clonedHero.GetUUID(),
               "DuplicateEntity remapped LookAtTarget to cloned hero UUID");
 
-        // AssemblySerializer save & instantiate remaps FollowTarget/LookAtTarget as well
-        const auto asmFile = scratchDir / "rig.axle";
-        CHECK(Axle::AssemblySerializer::Serialize(asmFile, group), "Serialize rig assembly");
+        // PrefabSerializer save & instantiate remaps FollowTarget/LookAtTarget as well
+        const auto asmFile = scratchDir / "rig.axleasset";
+        CHECK(Axle::PrefabSerializer::Serialize(asmFile, group), "Serialize rig prefab");
         Axle::Scene asmTargetScene;
-        auto instGroup = Axle::AssemblySerializer::Deserialize(asmFile, &asmTargetScene);
-        CHECK(instGroup, "Deserialize rig assembly");
+        auto instGroup = Axle::PrefabSerializer::Deserialize(asmFile, &asmTargetScene);
+        CHECK(instGroup, "Deserialize rig prefab");
         Axle::Entity instHero, instCam;
         for (entt::entity child : instGroup.GetComponent<Axle::HierarchyComponent>().Children) {
             Axle::Entity ce{ child, &asmTargetScene };
             if (ce.HasComponent<Axle::SpringArmComponent>()) instHero = ce;
             if (ce.HasComponent<Axle::CameraFollowComponent>()) instCam = ce;
         }
-        CHECK(instHero && instCam, "Assembly contains hero and cam");
+        CHECK(instHero && instCam, "Prefab contains hero and cam");
         CHECK(instCam.GetComponent<Axle::CameraFollowComponent>().FollowTarget == instHero.GetUUID(),
-              "AssemblySerializer remapped FollowTarget to new hero UUID");
+              "PrefabSerializer remapped FollowTarget to new hero UUID");
 
         std::error_code ec;
         std::filesystem::remove_all(scratchDir, ec);

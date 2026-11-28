@@ -16,7 +16,7 @@
 #include <Axle/PrimitiveMesh.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/SceneRenderBridge.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
@@ -505,19 +505,19 @@ namespace Axle {
                         std::filesystem::path p(pathStr);
                         std::string ext = p.extension().string();
                         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                        if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-                            if (ext == ".axle") {
-                                SceneSerializerContext ctx;
-                                ctx.CubeMesh = m_CubeMesh;
-                                ctx.SphereMesh = m_SphereMesh;
-                                ctx.CylinderMesh = m_CylinderMesh;
-                                ctx.ConeMesh = m_ConeMesh;
-                                ctx.PlaneMesh = m_PlaneMesh;
-                                auto spawned = m_Scene->InstantiateAssembly(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
-                                if (spawned) {
-                                    m_SelectedEntity = spawned;
-                                }
-                            } else {
+                        if (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(p)) {
+                            SceneSerializerContext ctx;
+                            ctx.CubeMesh = m_CubeMesh;
+                            ctx.SphereMesh = m_SphereMesh;
+                            ctx.CylinderMesh = m_CylinderMesh;
+                            ctx.ConeMesh = m_ConeMesh;
+                            ctx.PlaneMesh = m_PlaneMesh;
+                            auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
+                            if (spawned) {
+                                m_SelectedEntity = spawned;
+                            }
+                        } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                            {
                                 if (ext != ".axlemesh" && ext != ".axle") {
                                     std::filesystem::path axlePath = p.parent_path() / (p.stem().string() + ".axlemesh");
                                     if (!std::filesystem::exists(axlePath)) {
@@ -672,19 +672,19 @@ namespace Axle {
                             std::filesystem::path p(pathStr);
                             std::string ext = p.extension().string();
                             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                            if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-                                if (ext == ".axle") {
-                                    SceneSerializerContext ctx;
-                                    ctx.CubeMesh = m_CubeMesh;
-                                    ctx.SphereMesh = m_SphereMesh;
-                                    ctx.CylinderMesh = m_CylinderMesh;
-                                    ctx.ConeMesh = m_ConeMesh;
-                                    ctx.PlaneMesh = m_PlaneMesh;
-                                    auto spawned = m_Scene->InstantiateAssembly(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
-                                    if (spawned) {
-                                        m_SelectedEntity = spawned;
-                                    }
-                                } else {
+                            if (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(p)) {
+                                SceneSerializerContext ctx;
+                                ctx.CubeMesh = m_CubeMesh;
+                                ctx.SphereMesh = m_SphereMesh;
+                                ctx.CylinderMesh = m_CylinderMesh;
+                                ctx.ConeMesh = m_ConeMesh;
+                                ctx.PlaneMesh = m_PlaneMesh;
+                                auto spawned = m_Scene->InstantiatePrefab(p, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
+                                if (spawned) {
+                                    m_SelectedEntity = spawned;
+                                }
+                            } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                                {
                                     if (ext != ".axlemesh" && ext != ".axle") {
                                         std::filesystem::path axlePath = p.parent_path() / (p.stem().string() + ".axlemesh");
                                         if (!std::filesystem::exists(axlePath)) {
@@ -1000,14 +1000,16 @@ namespace Axle {
                 }
             }
 
-            if (ImGui::MenuItem("Save as Assembly...")) {
-                std::string entityTag = entity.HasComponent<TagComponent>() ? entity.GetComponent<TagComponent>().Tag : "Assembly";
-                std::filesystem::path outPath = FileSystem::GetAssetDirectory() / (entityTag + ".axle");
+            if (ImGui::MenuItem("Save as Prefab...")) {
+                std::string entityTag = entity.HasComponent<TagComponent>() ? entity.GetComponent<TagComponent>().Tag : "Prefab";
+                std::filesystem::path outPath = FileSystem::GetAssetDirectory() / (entityTag + ".axleasset");
                 int counter = 1;
                 while (std::filesystem::exists(outPath)) {
-                    outPath = FileSystem::GetAssetDirectory() / (entityTag + "_" + std::to_string(counter++) + ".axle");
+                    outPath = FileSystem::GetAssetDirectory() / (entityTag + "_" + std::to_string(counter++) + ".axleasset");
                 }
-                AssemblySerializer::Serialize(outPath, entity, m_PhysicsScene);
+                if (PrefabSerializer::Serialize(outPath, entity, m_PhysicsScene)) {
+                    AssetManager::GetOrCreateMetadata(outPath);
+                }
             }
             if (entity.HasComponent<PrefabInstanceComponent>()) {
                 if (ImGui::MenuItem("Unpack Prefab")) {

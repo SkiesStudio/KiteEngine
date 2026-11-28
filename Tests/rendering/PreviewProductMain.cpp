@@ -62,11 +62,25 @@ static bool Run(const std::string& mode) {
         ImGuiLayer ui(native?(backend==RHIType::Vulkan?ImGuiBackendType::Vulkan:ImGuiBackendType::Direct3D12):ImGuiBackendType::OpenGL);ui.Init(window?window->GetNativeWindow():nullptr);
         ImGui::GetIO().DisplaySize={960,640};ImGui::GetIO().DeltaTime=1.0f/60;
         ImageTextureCache::SetSourceResolver(LoadImageSource);
-        AssemblyData data;data.IsValid=true;data.RootNode.Tag="Authored root";data.RootNode.HasMesh=true;data.RootNode.Mesh.AssetPath="builtin://cube";
-        data.RootNode.Transform.Rotation=glm::angleAxis(glm::radians(70.0f),glm::vec3(0,1,0));data.RootNode.Transform.Scale={1.2f,0.8f,1};
-        data.RootNode.HasMaterial=true;data.RootNode.Material.AlbedoColor={1,0,0,1};data.RootNode.Material.EmissionColor={1,0,0};data.RootNode.Material.EmissionIntensity=1;
-        AssemblyNode child;child.Tag="Authored child";child.HasMesh=true;child.Mesh.AssetPath="builtin://sphere";child.Transform.Translation={1,0.4f,0};child.Transform.Scale=glm::vec3(0.35f);child.HasMaterial=true;child.Material=data.RootNode.Material;data.RootNode.Children.push_back(child);
-        auto path=root/"hierarchy.axle";Require(AssemblySerializer::SaveAssemblyData(path,data),"authored assembly fixture");
+        Scene fixtureScene;
+        auto rootEnt = fixtureScene.CreateEntity("Authored root");
+        rootEnt.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+        auto& rootTf = rootEnt.GetComponent<TransformComponent>();
+        rootTf.Rotation = glm::angleAxis(glm::radians(70.0f), glm::vec3(0, 1, 0));
+        rootTf.Scale = {1.2f, 0.8f, 1.0f};
+        auto& rootMat = rootEnt.AddComponent<MaterialComponent>();
+        rootMat.AlbedoColor = {1, 0, 0, 1};
+        rootMat.EmissionColor = {1, 0, 0};
+        rootMat.EmissionIntensity = 1.0f;
+        auto childEnt = fixtureScene.CreateEntity("Authored child");
+        childEnt.SetParent(rootEnt);
+        childEnt.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
+        auto& childTf = childEnt.GetComponent<TransformComponent>();
+        childTf.Translation = {1.0f, 0.4f, 0.0f};
+        childTf.Scale = glm::vec3(0.35f);
+        childEnt.AddComponent<MaterialComponent>() = rootMat;
+        auto path = root / "hierarchy.axleasset";
+        Require(PrefabSerializer::Serialize(path, rootEnt), "authored prefab fixture");
         Scene main;auto marker=main.CreateEntity("Untouched main");const auto markerID=marker.GetUUID();
         auto assembly=std::make_unique<AssemblyEditorPanel>();assembly->SetSceneContext(&main,nullptr,nullptr);assembly->InitRHI(&ui);assembly->SetAssembly(path);
         auto asset=std::make_unique<AssetPreviewPanel>();asset->SetSceneContext(&main,nullptr,nullptr);asset->InitRHI(&ui);asset->SetAsset(path);
@@ -93,7 +107,7 @@ static bool Run(const std::string& mode) {
             auto world=ExtractRenderWorld(*asset->GetPreviewScene());Require(world.Meshes.size()==2,"Asset Preview retains authored mesh count");
             Require(world.Meshes[0].Material.RHIMaterialAsset&&world.Meshes[1].Material.RHIMaterialAsset,"Asset Preview retains assembly materials");
             const float distance=glm::length(glm::vec3(world.Meshes[0].WorldTransform[3]-world.Meshes[1].WorldTransform[3]));
-            const float expected=glm::length(glm::vec3(data.RootNode.Transform.GetTransform()*child.Transform.GetTransform()*glm::vec4(0,0,0,1)));
+            const float expected=glm::length(glm::vec3(rootTf.GetTransform()*childTf.GetTransform()*glm::vec4(0,0,0,1)));
             Require(std::abs(distance-expected)<0.001f,"Asset Preview retains parent rotation/scale in child world transforms");
             Require(marker&&marker.GetUUID()==markerID&&main.GetRegistry().view<MeshInstance3D>().size()==0,"preview never inserts into the main scene");
             if(frame==2){asset.reset();assembly.reset();}
@@ -117,7 +131,7 @@ static bool Run(const std::string& mode) {
         importedPreview.reset();Finish(ui,native);
         // Raw images and deferred 3D work both respect the configured bounds.
         AssetThumbnailManager manager;manager.SetImGuiLayer(&ui);
-        for(int i=0;i<270;++i){auto pending=root/("pending"+std::to_string(i)+".axle");std::filesystem::copy_file(path,pending);manager.GetOrCreateThumbnail(pending);}
+        for(int i=0;i<270;++i){auto pending=root/("pending"+std::to_string(i)+".axleasset");std::filesystem::copy_file(path,pending);manager.GetOrCreateThumbnail(pending);}
         Require(manager.GetPendingCount()==256,"thumbnail pending work is bounded");manager.OnUpdate();Require(manager.GetCachedCount()==6&&manager.GetPendingCount()==250,"thumbnail frame work is bounded to six jobs");manager.Clear();
         for(int i=0;i<260;++i){auto image=root/("raw"+std::to_string(i)+".tga");std::ofstream file(image,std::ios::binary);char header[18]{};header[2]=2;header[12]=header[14]=1;header[16]=32;file.write(header,18);const char color[4]={0,0,char(255),char(255)};file.write(color,4);file.close();Require(manager.GetOrCreateThumbnail(image)!=0,"raw thumbnail fixture");}
         Require(manager.GetCachedCount()<=256,"raw thumbnail memory is bounded too");manager.Clear();

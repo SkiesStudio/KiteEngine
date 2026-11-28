@@ -1,6 +1,6 @@
 #include "RHIReadback.hpp"
 #include "RenderTestCommon.hpp"
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/CameraComponents.hpp>
 #include <Axle/Entity.hpp>
@@ -192,13 +192,13 @@ namespace {
         };
         if (!verifyCam(loadedE.GetComponent<Axle::CameraComponent>(), "SceneSerializer round-trip")) return false;
 
-        // AssemblySerializer round-trip
-        const auto asmFile = workDir / "cam_prefab.axle";
-        CHECK(Axle::AssemblySerializer::Serialize(asmFile, e), "AssemblySerializer::Serialize succeeds");
+        // PrefabSerializer round-trip
+        const auto asmFile = workDir / "cam_prefab.axleasset";
+        CHECK(Axle::PrefabSerializer::Serialize(asmFile, e), "PrefabSerializer::Serialize succeeds");
         Axle::Scene asmScene;
-        auto inst = Axle::AssemblySerializer::Deserialize(asmFile, &asmScene);
-        CHECK(inst && inst.HasComponent<Axle::CameraComponent>(), "AssemblySerializer::Deserialize preserves CameraComponent");
-        if (!verifyCam(inst.GetComponent<Axle::CameraComponent>(), "AssemblySerializer round-trip")) return false;
+        auto inst = Axle::PrefabSerializer::Deserialize(asmFile, &asmScene);
+        CHECK(inst && inst.HasComponent<Axle::CameraComponent>(), "PrefabSerializer::Deserialize preserves CameraComponent");
+        if (!verifyCam(inst.GetComponent<Axle::CameraComponent>(), "PrefabSerializer round-trip")) return false;
 
         // Scene::Copy & DuplicateEntity
         auto copied = Axle::Scene::Copy(srcScene);

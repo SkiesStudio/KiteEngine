@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <iomanip>
+#include <cmath>
 
 namespace Axle {
 
@@ -49,6 +50,7 @@ namespace Axle {
         if (str == "AnimationClip") return AssetKind::AnimationClip;
         if (str == "AnimatorController") return AssetKind::AnimatorController;
         if (str == "AnimationRetargetProfile") return AssetKind::AnimationRetargetProfile;
+        if (str == "Prefab") return AssetKind::Prefab;
         return AssetKind::Unknown;
     }
 
@@ -66,6 +68,7 @@ namespace Axle {
             case AssetKind::AnimationClip: return "AnimationClip";
             case AssetKind::AnimatorController: return "AnimatorController";
             case AssetKind::AnimationRetargetProfile: return "AnimationRetargetProfile";
+            case AssetKind::Prefab: return "Prefab";
             case AssetKind::Unknown:
             default:
                 return "Unknown";
@@ -169,6 +172,14 @@ namespace Axle {
         }
     }
 
+    double AssetProperty::AsDouble(double defaultVal) const {
+        try {
+            return std::stod(std::string(Trim(RawValue)));
+        } catch (...) {
+            return defaultVal;
+        }
+    }
+
     int32_t AssetProperty::AsInt(int32_t defaultVal) const {
         try {
             return std::stoi(std::string(Trim(RawValue)));
@@ -177,9 +188,25 @@ namespace Axle {
         }
     }
 
+    int64_t AssetProperty::AsInt64(int64_t defaultVal) const {
+        try {
+            return std::stoll(std::string(Trim(RawValue)));
+        } catch (...) {
+            return defaultVal;
+        }
+    }
+
     uint32_t AssetProperty::AsUInt(uint32_t defaultVal) const {
         try {
             return static_cast<uint32_t>(std::stoul(std::string(Trim(RawValue))));
+        } catch (...) {
+            return defaultVal;
+        }
+    }
+
+    uint64_t AssetProperty::AsUInt64(uint64_t defaultVal) const {
+        try {
+            return std::stoull(std::string(Trim(RawValue)));
         } catch (...) {
             return defaultVal;
         }
@@ -388,14 +415,29 @@ namespace Axle {
         return prop ? prop->AsFloat(defaultVal) : defaultVal;
     }
 
+    double AssetBlock::GetDouble(const std::string& key, double defaultVal) const {
+        const auto* prop = GetProperty(key);
+        return prop ? prop->AsDouble(defaultVal) : defaultVal;
+    }
+
     int32_t AssetBlock::GetInt(const std::string& key, int32_t defaultVal) const {
         const auto* prop = GetProperty(key);
         return prop ? prop->AsInt(defaultVal) : defaultVal;
     }
 
+    int64_t AssetBlock::GetInt64(const std::string& key, int64_t defaultVal) const {
+        const auto* prop = GetProperty(key);
+        return prop ? prop->AsInt64(defaultVal) : defaultVal;
+    }
+
     uint32_t AssetBlock::GetUInt(const std::string& key, uint32_t defaultVal) const {
         const auto* prop = GetProperty(key);
         return prop ? prop->AsUInt(defaultVal) : defaultVal;
+    }
+
+    uint64_t AssetBlock::GetUInt64(const std::string& key, uint64_t defaultVal) const {
+        const auto* prop = GetProperty(key);
+        return prop ? prop->AsUInt64(defaultVal) : defaultVal;
     }
 
     bool AssetBlock::GetBool(const std::string& key, bool defaultVal) const {
@@ -429,8 +471,22 @@ namespace Axle {
     }
 
     void AssetBlock::SetFloat(const std::string& key, float val) {
+        const float safeVal = std::isfinite(val) ? val : 0.0f;
         std::ostringstream ss;
-        ss << val;
+        ss << std::setprecision(9) << safeVal;
+        for (auto& prop : Properties) {
+            if (prop.Key == key) {
+                prop.RawValue = ss.str();
+                return;
+            }
+        }
+        Properties.push_back({ key, ss.str() });
+    }
+
+    void AssetBlock::SetDouble(const std::string& key, double val) {
+        const double safeVal = std::isfinite(val) ? val : 0.0;
+        std::ostringstream ss;
+        ss << std::setprecision(17) << safeVal;
         for (auto& prop : Properties) {
             if (prop.Key == key) {
                 prop.RawValue = ss.str();
@@ -451,7 +507,29 @@ namespace Axle {
         Properties.push_back({ key, s });
     }
 
+    void AssetBlock::SetInt64(const std::string& key, int64_t val) {
+        std::string s = std::to_string(val);
+        for (auto& prop : Properties) {
+            if (prop.Key == key) {
+                prop.RawValue = s;
+                return;
+            }
+        }
+        Properties.push_back({ key, s });
+    }
+
     void AssetBlock::SetUInt(const std::string& key, uint32_t val) {
+        std::string s = std::to_string(val);
+        for (auto& prop : Properties) {
+            if (prop.Key == key) {
+                prop.RawValue = s;
+                return;
+            }
+        }
+        Properties.push_back({ key, s });
+    }
+
+    void AssetBlock::SetUInt64(const std::string& key, uint64_t val) {
         std::string s = std::to_string(val);
         for (auto& prop : Properties) {
             if (prop.Key == key) {
@@ -475,7 +553,7 @@ namespace Axle {
 
     void AssetBlock::SetVec2(const std::string& key, const glm::vec2& val) {
         std::ostringstream ss;
-        ss << "[" << val.x << ", " << val.y << "]";
+        ss << std::setprecision(9) << "[" << (std::isfinite(val.x) ? val.x : 0.0f) << ", " << (std::isfinite(val.y) ? val.y : 0.0f) << "]";
         for (auto& prop : Properties) {
             if (prop.Key == key) {
                 prop.RawValue = ss.str();
@@ -487,7 +565,7 @@ namespace Axle {
 
     void AssetBlock::SetVec3(const std::string& key, const glm::vec3& val) {
         std::ostringstream ss;
-        ss << "[" << val.x << ", " << val.y << ", " << val.z << "]";
+        ss << std::setprecision(9) << "[" << (std::isfinite(val.x) ? val.x : 0.0f) << ", " << (std::isfinite(val.y) ? val.y : 0.0f) << ", " << (std::isfinite(val.z) ? val.z : 0.0f) << "]";
         for (auto& prop : Properties) {
             if (prop.Key == key) {
                 prop.RawValue = ss.str();
@@ -499,7 +577,7 @@ namespace Axle {
 
     void AssetBlock::SetVec4(const std::string& key, const glm::vec4& val) {
         std::ostringstream ss;
-        ss << "[" << val.x << ", " << val.y << ", " << val.z << ", " << val.w << "]";
+        ss << std::setprecision(9) << "[" << (std::isfinite(val.x) ? val.x : 0.0f) << ", " << (std::isfinite(val.y) ? val.y : 0.0f) << ", " << (std::isfinite(val.z) ? val.z : 0.0f) << ", " << (std::isfinite(val.w) ? val.w : 0.0f) << "]";
         for (auto& prop : Properties) {
             if (prop.Key == key) {
                 prop.RawValue = ss.str();

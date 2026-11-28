@@ -13,7 +13,7 @@
 #include <Axle/DataComponents.hpp>
 #include <Axle/SceneLighting.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/ComponentCodec.hpp>
 #include <Axle/FileSystem.hpp>
 #include <chrono>
@@ -237,7 +237,7 @@ namespace Axle::RenderTests {
             "M15-U5-44.3: Omitted RectLight Shape defaults to Rectangle");
 
         const auto assemblyPath=std::filesystem::temp_directory_path()/
-            ("axle-local-light-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".axle");
+            ("axle-local-light-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".axleasset");
         struct Cleanup {std::filesystem::path Path;~Cleanup(){std::error_code error;std::filesystem::remove(Path,error);}}cleanup{assemblyPath};
         // Exercise both entity export/import and Assembly Editor data save/load.
         auto verifyShadows=[](const LocalShadowSettings& a,const LocalShadowSettings& b){return
@@ -252,8 +252,8 @@ namespace Axle::RenderTests {
         assemblyRect.Range=18.5f; assemblyRect.TwoSided=true; assemblyRect.Intensity=14.0f;
         plc.Shadows={false,.012f,.023f,.034f,1.25f,.15f};
         assemblySpot.Shadows={true,.045f,.056f,.067f,.75f,.2f};
-        RENDER_CHECK(AssemblySerializer::Serialize(assemblyPath,lamp),"Export local-light assembly");
-        Scene assemblyScene;auto imported=AssemblySerializer::Deserialize(assemblyPath,&assemblyScene);
+        RENDER_CHECK(PrefabSerializer::Serialize(assemblyPath,lamp),"Export local-light prefab");
+        Scene assemblyScene;auto imported=PrefabSerializer::Deserialize(assemblyPath,&assemblyScene);
         RENDER_CHECK(imported&&verifyShadows(imported.GetComponent<PointLightComponent>().Shadows,plc.Shadows)&&
             verifyShadows(imported.GetComponent<SpotLightComponent>().Shadows,assemblySpot.Shadows)&&
             imported.HasComponent<RectLightComponent>()&&
@@ -263,30 +263,52 @@ namespace Axle::RenderTests {
             imported.HasComponent<PlanarReflectionComponent>()&&
             Near(imported.GetComponent<PlanarReflectionComponent>().HalfExtents.x,7.25f)&&
             Near(imported.GetComponent<PlanarReflectionComponent>().ResolutionScale,0.8f)&&
-            imported.GetComponent<PlanarReflectionComponent>().CaptureMode==PlanarReflectionCaptureMode::Manual,"Entity assembly round-trip keeps local-shadow, area-light and planar reflection fields");
-        auto assembly=AssemblySerializer::LoadAssemblyData(assemblyPath);
-        RENDER_CHECK(assembly.IsValid&&assembly.RootNode.HasPointLight&&assembly.RootNode.HasSpotLight&&assembly.RootNode.HasRectLight&&
-            assembly.RootNode.HasPlanarReflection&&Near(assembly.RootNode.PlanarReflection.ResolutionScale,0.8f)&&
-            assembly.RootNode.RectLight.Shape==AreaLightShape::Disk&&
-            verifyShadows(assembly.RootNode.PointLight.Shadows,plc.Shadows)&&verifyShadows(assembly.RootNode.SpotLight.Shadows,assemblySpot.Shadows),"Assembly Editor data keeps local lights, shadows, area light and planar reflection");
-        RENDER_CHECK(AssemblySerializer::SaveAssemblyData(assemblyPath,assembly),"Save local-light assembly data");
-        const auto savedAssembly=AssemblySerializer::LoadAssemblyData(assemblyPath);
-        RENDER_CHECK(savedAssembly.IsValid&&savedAssembly.RootNode.HasPointLight&&savedAssembly.RootNode.HasSpotLight&&savedAssembly.RootNode.HasRectLight&&
-            savedAssembly.RootNode.HasPlanarReflection&&Near(savedAssembly.RootNode.PlanarReflection.MaxRoughness,0.55f)&&
-            savedAssembly.RootNode.RectLight.Shape==AreaLightShape::Disk&&
-            Near(savedAssembly.RootNode.RectLight.Height,1.25f)&&
-            verifyShadows(savedAssembly.RootNode.PointLight.Shadows,plc.Shadows)&&verifyShadows(savedAssembly.RootNode.SpotLight.Shadows,assemblySpot.Shadows),"Assembly Editor save preserves shadow, area-light and planar reflection fields");
+            imported.GetComponent<PlanarReflectionComponent>().CaptureMode==PlanarReflectionCaptureMode::Manual,"Entity prefab round-trip keeps local-shadow, area-light and planar reflection fields");
+        auto assembly=PrefabSerializer::LoadPrefabDocument(assemblyPath);
+        const auto* prScale = assembly.RootNode.FindProperty("PlanarReflectionComponent", "ResolutionScale");
+        const auto* rectShape = assembly.RootNode.FindProperty("RectLightComponent", "Shape");
+        const auto* plBias = assembly.RootNode.FindProperty("PointLightComponent", "Shadows.Bias");
+        const auto* spBias = assembly.RootNode.FindProperty("SpotLightComponent", "Shadows.Bias");
+        RENDER_CHECK(assembly.IsValid&&assembly.RootNode.HasComponent("PointLightComponent")&&
+            assembly.RootNode.HasComponent("SpotLightComponent")&&assembly.RootNode.HasComponent("RectLightComponent")&&
+            assembly.RootNode.HasComponent("PlanarReflectionComponent")&&
+            prScale&&Near(prScale->AsFloat(),0.8f)&&
+            rectShape&&rectShape->AsString()=="Disk"&&
+            plBias&&Near(plBias->AsFloat(),plc.Shadows.Bias)&&spBias&&Near(spBias->AsFloat(),assemblySpot.Shadows.Bias),
+            "Prefab Document keeps local lights, shadows, area light and planar reflection");
+        RENDER_CHECK(PrefabSerializer::SavePrefabDocument(assemblyPath,assembly),"Save local-light prefab document");
+        const auto savedAssembly=PrefabSerializer::LoadPrefabDocument(assemblyPath);
+        const auto* prMaxR = savedAssembly.RootNode.FindProperty("PlanarReflectionComponent", "MaxRoughness");
+        const auto* rectShape2 = savedAssembly.RootNode.FindProperty("RectLightComponent", "Shape");
+        const auto* rectH = savedAssembly.RootNode.FindProperty("RectLightComponent", "Height");
+        const auto* plBias2 = savedAssembly.RootNode.FindProperty("PointLightComponent", "Shadows.Bias");
+        const auto* spBias2 = savedAssembly.RootNode.FindProperty("SpotLightComponent", "Shadows.Bias");
+        RENDER_CHECK(savedAssembly.IsValid&&savedAssembly.RootNode.HasComponent("PointLightComponent")&&
+            savedAssembly.RootNode.HasComponent("SpotLightComponent")&&savedAssembly.RootNode.HasComponent("RectLightComponent")&&
+            savedAssembly.RootNode.HasComponent("PlanarReflectionComponent")&&
+            prMaxR&&Near(prMaxR->AsFloat(),0.55f)&&
+            rectShape2&&rectShape2->AsString()=="Disk"&&
+            rectH&&Near(rectH->AsFloat(),1.25f)&&
+            plBias2&&Near(plBias2->AsFloat(),plc.Shadows.Bias)&&spBias2&&Near(spBias2->AsFloat(),assemblySpot.Shadows.Bias),
+            "Prefab save preserves shadow, area-light and planar reflection fields");
         const auto validAssembly=FileSystem::ReadTextFile(assemblyPath);
         for(const auto* invalid:{"invalid","1e9999"}) {
-            auto corrupt=[&](std::string text){const auto start=text.find("ShadowBias:");
+            auto corruptPrefab=[&](std::string text){
+                const auto marker = text.find("path: \"Shadows.Bias\"");
+                const auto valStart = text.find("value:", marker);
+                text.replace(valStart, text.find('\n', valStart) - valStart, std::string("value: ") + invalid);
+                return text;
+            };
+            auto corruptScene=[&](std::string text){const auto start=text.find("ShadowBias:");
                 text.replace(start,text.find('\n',start)-start,std::string("ShadowBias: ")+invalid);return text;};
-            RENDER_CHECK(FileSystem::WriteTextFileAtomically(assemblyPath,corrupt(validAssembly)),"Stage malformed shadow value");
-            auto malformed=AssemblySerializer::LoadAssemblyData(assemblyPath);
-            RENDER_CHECK(malformed.IsValid&&Near(malformed.RootNode.PointLight.Shadows.Bias,LocalShadowSettings{}.Bias),"Malformed assembly shadow float keeps default without throwing");
-            Scene malformedScene;auto malformedEntity=AssemblySerializer::Deserialize(assemblyPath,&malformedScene);
-            RENDER_CHECK(malformedEntity&&Near(malformedEntity.GetComponent<PointLightComponent>().Shadows.Bias,LocalShadowSettings{}.Bias),"Malformed assembly entity shadow value is safe");
+            RENDER_CHECK(FileSystem::WriteTextFileAtomically(assemblyPath,corruptPrefab(validAssembly)),"Stage malformed shadow value");
+            auto malformed=PrefabSerializer::LoadPrefabDocument(assemblyPath);
+            const auto* biasProp = malformed.RootNode.FindProperty("PointLightComponent", "Shadows.Bias");
+            RENDER_CHECK(malformed.IsValid&&(!biasProp||Near(biasProp->AsFloat(LocalShadowSettings{}.Bias),LocalShadowSettings{}.Bias)),"Malformed prefab shadow float keeps default without throwing");
+            Scene malformedScene;auto malformedEntity=PrefabSerializer::Deserialize(assemblyPath,&malformedScene);
+            RENDER_CHECK(malformedEntity&&Near(malformedEntity.GetComponent<PointLightComponent>().Shadows.Bias,LocalShadowSettings{}.Bias),"Malformed prefab entity shadow value is safe");
             Scene malformedSceneText;
-            RENDER_CHECK(SceneSerializer(&malformedSceneText).DeserializeFromString(corrupt(SceneSerializer(&scene).SerializeToString())),"Malformed scene shadow float is safe");
+            RENDER_CHECK(SceneSerializer(&malformedSceneText).DeserializeFromString(corruptScene(SceneSerializer(&scene).SerializeToString())),"Malformed scene shadow float is safe");
         }
 
         RENDER_CHECK(world.Skybox.Enabled, "Skybox enabled");

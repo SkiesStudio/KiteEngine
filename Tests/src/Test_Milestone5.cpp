@@ -557,28 +557,28 @@ bool RunTest_Step25_Phase20_ComponentPerWheelVehicle() {
     }
     std::cout << "  -> PASS: Clean SceneSerializer roundtrip verified." << std::endl;
 
-    // 2. Assembly roundtrip test
-    std::cout << "[25.2] Testing vehicle-free AssemblySerializer roundtrip..." << std::endl;
-    std::filesystem::path testAsmPath = "temp_clean_vehicle_free_test.axle";
+    // 2. Prefab roundtrip test
+    std::cout << "[25.2] Testing vehicle-free PrefabSerializer roundtrip..." << std::endl;
+    std::filesystem::path testAsmPath = "temp_clean_vehicle_free_test.axleasset";
     {
         auto asmScene = std::make_shared<Axle::Scene>();
         auto rootProp = asmScene->CreateEntity("RootPropAssembly");
         rootProp.AddComponent<Axle::MeshInstance3D>();
 
-        bool saved = Axle::AssemblySerializer::Serialize(testAsmPath, rootProp);
+        bool saved = Axle::PrefabSerializer::Serialize(testAsmPath, rootProp);
         assert(saved);
     }
 
     {
         auto testScene = std::make_shared<Axle::Scene>();
         auto physics = std::make_unique<Axle::PhysicsScene>();
-        Axle::Entity spawned = Axle::AssemblySerializer::Deserialize(testAsmPath, testScene.get(), physics.get());
+        Axle::Entity spawned = Axle::PrefabSerializer::Deserialize(testAsmPath, testScene.get(), physics.get());
         assert(spawned);
         assert(spawned.HasComponent<Axle::MeshInstance3D>());
 
         std::filesystem::remove(testAsmPath);
     }
-    std::cout << "  -> PASS: Clean AssemblySerializer roundtrip verified." << std::endl;
+    std::cout << "  -> PASS: Clean PrefabSerializer roundtrip verified." << std::endl;
 
     // 3. Vehicle-free scene runtime lifecycle
     std::cout << "[25.3] Testing vehicle-free scene runtime lifecycle..." << std::endl;

@@ -339,7 +339,7 @@ namespace Axle {
                     continue;
                 }
 
-                if ((ext == ".axle" || ext == ".axlemesh") && assetType != static_cast<std::uint16_t>(AssetType::Assembly) && settings.BakeMeshesToBinary) {
+                if ((ext == ".axle" || ext == ".axlemesh") && settings.BakeMeshesToBinary) {
                     // Pre-bake or ensure binary cache exists
                     const auto cacheRel = relPath.parent_path() / ".cache" / (relPath.stem().wstring() + L".axlebin");
                     const auto cachePath = outputDir / ".cook-cache" / relPath;

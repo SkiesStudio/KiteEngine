@@ -17,7 +17,7 @@
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Texture2D.hpp>

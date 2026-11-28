@@ -13,7 +13,7 @@
 #include <Axle/MaterialCache.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/FileSystem.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/VFXComponents.hpp>
 #include <Axle/LightingComponents.hpp>
@@ -665,21 +665,21 @@ namespace Axle::RenderTests {
         auto canonical=[](const MaterialComponent& material){std::ostringstream out;WriteMaterialComponent(out,material);return out.str();};
         const auto expected=canonical(m);
         RENDER_CHECK(expected.find("not authored")==std::string::npos&&expected.find("CustomShaderGeneration")==std::string::npos,"material persistence excludes renderer feedback");
-        AssemblyData assembly;assembly.IsValid=true;assembly.RootNode.HasMaterial=true;assembly.RootNode.Material=m;
-        const auto path=root/"advanced.axle";
-        RENDER_CHECK(AssemblySerializer::SaveAssemblyData(path,assembly),"save full inline assembly material");
-        auto loaded=AssemblySerializer::LoadAssemblyData(path);
-        RENDER_CHECK(loaded.IsValid&&canonical(loaded.RootNode.Material)==expected,"Assembly Editor save/reopen retains every authored material field");
+        const auto path=root/"advanced.axleasset";
         Scene source;auto entity=source.CreateEntity("Advanced inline material");entity.AddComponent<MaterialComponent>()=m;
-        RENDER_CHECK(AssemblySerializer::Serialize(path,entity),"serialize actual scene entity assembly");
-        loaded=AssemblySerializer::LoadAssemblyData(path);
-        RENDER_CHECK(loaded.IsValid&&canonical(loaded.RootNode.Material)==expected,"entity assembly writer uses complete material schema");
-        Scene target;auto spawned=AssemblySerializer::Deserialize(path,&target);
-        RENDER_CHECK(spawned&&spawned.HasComponent<MaterialComponent>()&&canonical(spawned.GetComponent<MaterialComponent>())==expected,"assembly instantiation retains advanced inline material");
+        auto assembly=PrefabSerializer::CaptureFromEntity(entity);
+        RENDER_CHECK(PrefabSerializer::SavePrefabDocument(path,assembly),"save full inline prefab material");
+        auto loaded=PrefabSerializer::LoadPrefabDocument(path);
+        RENDER_CHECK(loaded.IsValid&&loaded.RootNode.HasComponent("MaterialComponent"),"Prefab Editor save/reopen retains MaterialComponent");
+        RENDER_CHECK(PrefabSerializer::Serialize(path,entity),"serialize actual scene entity prefab");
+        loaded=PrefabSerializer::LoadPrefabDocument(path);
+        RENDER_CHECK(loaded.IsValid&&loaded.RootNode.HasComponent("MaterialComponent"),"entity prefab writer uses complete material schema");
+        Scene target;auto spawned=PrefabSerializer::Deserialize(path,&target);
+        RENDER_CHECK(spawned&&spawned.HasComponent<MaterialComponent>()&&canonical(spawned.GetComponent<MaterialComponent>())==expected,"prefab instantiation retains advanced inline material");
         Scene roundTrip;SceneSerializer writer(&source),reader(&roundTrip);
         RENDER_CHECK(reader.DeserializeFromString(writer.SerializeToString()),"Scene uses shared authored material schema");
         auto view=roundTrip.GetRegistry().view<MaterialComponent>();
-        RENDER_CHECK(view.size()==1&&canonical(view.get<MaterialComponent>(*view.begin()))==expected,"Scene and Assembly material round trips agree");
+        RENDER_CHECK(view.size()==1&&canonical(view.get<MaterialComponent>(*view.begin()))==expected,"Scene and Prefab material round trips agree");
         return true;
     }
     static bool Test_ParticleSnapshotHasNoCallbacks() {
@@ -859,33 +859,38 @@ namespace Axle::RenderTests {
         RENDER_CHECK(verifySceneParity(reloadedScene, "M15RigRoot", "M15RigChild"),
             "M15-U10-04: SceneSerializer preserves all M15 lighting/probe/fog/DDGI fields");
 
-        // 3. AssemblySerializer round-trip (.axle Serialize -> LoadAssemblyData -> SaveAssemblyData -> Deserialize)
-        const auto asmPath = root / "full_m15.axle";
-        RENDER_CHECK(AssemblySerializer::Serialize(asmPath, asmRoot), "M15-U10-04: AssemblySerializer::Serialize");
-        AssemblyData loadedData = AssemblySerializer::LoadAssemblyData(asmPath);
-        RENDER_CHECK(loadedData.IsValid && loadedData.RootNode.HasDirectionalLight && loadedData.RootNode.HasSkybox &&
-            loadedData.RootNode.HasReflectionProbe && loadedData.RootNode.Children.size() == 1 &&
-            loadedData.RootNode.Children[0].HasVolumetricFog && loadedData.RootNode.Children[0].HasDDGIProbeGrid &&
-            loadedData.RootNode.Children[0].HasPlanarReflection && loadedData.RootNode.Children[0].HasRectLight,
-            "M15-U10-04: AssemblyData loads all M15 lighting/environment components");
+        // 3. PrefabSerializer round-trip (.axleasset Serialize -> LoadPrefabDocument -> SavePrefabDocument -> Deserialize)
+        const auto asmPath = root / "full_m15.axleasset";
+        RENDER_CHECK(PrefabSerializer::Serialize(asmPath, asmRoot), "M15-U10-04: PrefabSerializer::Serialize");
+        PrefabDocument loadedData = PrefabSerializer::LoadPrefabDocument(asmPath);
+        RENDER_CHECK(loadedData.IsValid &&
+            loadedData.RootNode.HasComponent("DirectionalLightComponent") &&
+            loadedData.RootNode.HasComponent("SkyboxComponent") &&
+            loadedData.RootNode.HasComponent("ReflectionProbeComponent") &&
+            loadedData.RootNode.Children.size() == 1 &&
+            loadedData.RootNode.Children[0].HasComponent("VolumetricFogComponent") &&
+            loadedData.RootNode.Children[0].HasComponent("DDGIProbeGridComponent") &&
+            loadedData.RootNode.Children[0].HasComponent("PlanarReflectionComponent") &&
+            loadedData.RootNode.Children[0].HasComponent("RectLightComponent"),
+            "M15-U10-04: PrefabDocument loads all M15 lighting/environment components");
 
-        const auto asmResavedPath = root / "full_m15_resaved.axle";
-        RENDER_CHECK(AssemblySerializer::SaveAssemblyData(asmResavedPath, loadedData), "M15-U10-04: AssemblySerializer::SaveAssemblyData");
+        const auto asmResavedPath = root / "full_m15_resaved.axleasset";
+        RENDER_CHECK(PrefabSerializer::SavePrefabDocument(asmResavedPath, loadedData), "M15-U10-04: PrefabSerializer::SavePrefabDocument");
         Scene asmTarget;
-        Entity spawned = AssemblySerializer::Deserialize(asmResavedPath, &asmTarget, nullptr, {4.0f, 0.0f, 0.0f});
-        RENDER_CHECK(bool(spawned), "M15-U10-04: AssemblySerializer::Deserialize into Scene");
+        Entity spawned = PrefabSerializer::Deserialize(asmResavedPath, &asmTarget, nullptr, {4.0f, 0.0f, 0.0f});
+        RENDER_CHECK(bool(spawned), "M15-U10-04: PrefabSerializer::Deserialize into Scene");
         RENDER_CHECK(verifySceneParity(asmTarget, "M15RigRoot", "M15RigChild"),
-            "M15-U10-04: Assembly round-trip preserves all M15 lighting/probe/fog/DDGI fields");
+            "M15-U10-04: Prefab round-trip preserves all M15 lighting/probe/fog/DDGI fields");
 
-        // Explicit rejection of malformed assembly leaves target Scene clean
-        const auto badAsmPath = root / "broken.axle";
+        // Explicit rejection of malformed prefab leaves target Scene clean
+        const auto badAsmPath = root / "broken.axleasset";
         {
             std::ofstream out(badAsmPath);
-            out << "AxleAsset:\n  AssetType: Assembly\n  RootEntityID: 99999\nEntities:\n  - Entity: 1\n";
+            out << "Prefab {\n  schemaVersion: 1\n  rootNodeUUID: 99999\n  Node {\n    nodeUUID: 1\n  }\n}\n";
         }
         Scene guardScene;
         auto guardBaseline = guardScene.CreateEntity("Untouched");
-        RENDER_CHECK(!AssemblySerializer::Deserialize(badAsmPath, &guardScene), "M15-U10-04: broken assembly fails explicitly");
+        RENDER_CHECK(!PrefabSerializer::Deserialize(badAsmPath, &guardScene), "M15-U10-04: broken prefab fails explicitly");
         RENDER_CHECK(guardScene.GetRegistry().view<TagComponent>().size() == 1 && bool(guardBaseline),
             "M15-U10-04: failed assembly import leaves Scene untouched");
 

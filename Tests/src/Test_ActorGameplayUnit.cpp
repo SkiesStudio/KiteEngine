@@ -15,7 +15,8 @@
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
+#include <Axle/FileSystem.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include <Axle/Input.hpp>
 
@@ -322,20 +323,20 @@ namespace {
         CHECK(loadedChild.HasGameplayTag("Unit.Scout") && loadedChild.HasGameplayTag("Team.Blue"),
               "Scene deserialize must restore GameplayTagComponent");
 
-        // 3. AssemblySerializer round-trip
+        // 3. PrefabSerializer round-trip
         const auto asmFile = tempDir / "ActorState.axleasset";
-        CHECK(AssemblySerializer::Serialize(asmFile, parent), "Assembly serialize should succeed");
+        CHECK(PrefabSerializer::Serialize(asmFile, parent), "Prefab serialize should succeed");
         auto targetScene = std::make_shared<Scene>();
-        Entity instRoot = AssemblySerializer::Deserialize(asmFile, targetScene.get(), nullptr, glm::vec3(0.0f));
-        CHECK(instRoot, "Assembly instantiate should succeed");
+        Entity instRoot = PrefabSerializer::Deserialize(asmFile, targetScene.get(), nullptr, glm::vec3(0.0f));
+        CHECK(instRoot, "Prefab instantiate should succeed");
         auto instChildren = instRoot.GetChildren();
-        CHECK(instChildren.size() == 1, "Assembly should restore child hierarchy");
+        CHECK(instChildren.size() == 1, "Prefab should restore child hierarchy");
         Entity instChild = instChildren[0];
         CHECK(!instChild.IsEnabledInHierarchy() && !instChild.IsVisibleSelf() &&
               instChild.IsHiddenInGame() && instChild.IsEditorOnly(),
-              "Assembly instantiate must restore and propagate EntityStateComponent");
+              "Prefab instantiate must restore and propagate EntityStateComponent");
         CHECK(instChild.GetLayer() == 4 && instChild.HasGameplayTag("Unit.Scout"),
-              "Assembly instantiate must restore Layer and GameplayTags");
+              "Prefab instantiate must restore Layer and GameplayTags");
 
         std::filesystem::remove_all(tempDir);
         return true;
@@ -696,28 +697,31 @@ namespace {
         CHECK(copiedCtrl && copied->GetPossessedPawn(copiedCtrl) == copied->GetEntityByUUID(pawn.GetUUID()),
               "Scene::Copy must preserve PossessedPawnUUID mapping");
 
-        // PrefabInstanceComponent serialization + AssemblySerializer Deserialize identity tracking
+        // PrefabInstanceComponent serialization + PrefabSerializer Deserialize identity tracking
         const auto tempDir = std::filesystem::temp_directory_path() / "AxlePrefabIdentityTest";
         std::filesystem::remove_all(tempDir);
         std::filesystem::create_directories(tempDir);
         auto root = scene->CreateEntity("PrefabRoot");
         auto child = scene->CreateEntity("PrefabChild");
         child.SetParent(root);
-        const auto prefabPath = tempDir / "UnitPrefab.axle";
-        CHECK(AssemblySerializer::Serialize(prefabPath, root), "Assembly serialize should succeed");
+        const auto prefabPath = tempDir / "UnitPrefab.axleasset";
+        CHECK(PrefabSerializer::Serialize(prefabPath, root), "Prefab serialize should succeed");
+        uint64_t expectedSourceUUID = 0;
+        CHECK(FileSystem::ReadFileIdentity(prefabPath, expectedSourceUUID, nullptr) && expectedSourceUUID != 0,
+              "UnitPrefab.axleasset must carry AF-01 file identity");
 
         auto targetScene = std::make_shared<Scene>();
-        Entity instRoot = AssemblySerializer::Deserialize(prefabPath, targetScene.get(), nullptr, glm::vec3(1.0f, 0.0f, 0.0f));
+        Entity instRoot = PrefabSerializer::Deserialize(prefabPath, targetScene.get(), nullptr, glm::vec3(1.0f, 0.0f, 0.0f));
         CHECK(instRoot && instRoot.HasComponent<PrefabInstanceComponent>(),
-              "AssemblySerializer::Deserialize must attach PrefabInstanceComponent on root");
+              "PrefabSerializer::Deserialize must attach PrefabInstanceComponent on root");
         const auto& rootPic = instRoot.GetComponent<PrefabInstanceComponent>();
-        CHECK(rootPic.IsRoot && rootPic.SourceUUID == root.GetUUID() && rootPic.InstanceNodeUUID == root.GetUUID(),
-              "Root PrefabInstanceComponent metadata must match source root");
+        CHECK(rootPic.IsRoot && rootPic.SourceUUID == UUID(expectedSourceUUID) && rootPic.InstanceNodeUUID == root.GetUUID(),
+              "Root PrefabInstanceComponent metadata must match source AF-01 UUID and root node UUID");
         auto instChildren = instRoot.GetChildren();
         CHECK(instChildren.size() == 1 && instChildren[0].HasComponent<PrefabInstanceComponent>(),
-              "AssemblySerializer::Deserialize must attach PrefabInstanceComponent on child");
+              "PrefabSerializer::Deserialize must attach PrefabInstanceComponent on child");
         const auto& childPic = instChildren[0].GetComponent<PrefabInstanceComponent>();
-        CHECK(!childPic.IsRoot && childPic.SourceUUID == root.GetUUID() && childPic.InstanceNodeUUID == child.GetUUID(),
+        CHECK(!childPic.IsRoot && childPic.SourceUUID == UUID(expectedSourceUUID) && childPic.InstanceNodeUUID == child.GetUUID(),
               "Child PrefabInstanceComponent must record root SourceUUID and child InstanceNodeUUID");
 
         // SceneSerializer round-trip of PrefabInstanceComponent & PlayerControllerComponent

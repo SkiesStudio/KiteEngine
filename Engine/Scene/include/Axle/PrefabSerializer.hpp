@@ -1,0 +1,126 @@
+#pragma once
+
+#include <Axle/Types.hpp>
+#include <Axle/UUID.hpp>
+#include <Axle/Entity.hpp>
+#include <Axle/Scene.hpp>
+#include <Axle/PhysicsScene.hpp>
+#include <Axle/SceneSerializer.hpp>
+#include <Axle/Components.hpp>
+#include <Axle/ComponentCodec.hpp>
+#include <Axle/SceneComponentCodec.hpp>
+
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Axle {
+
+    struct PrefabNode {
+        UUID NodeUUID{ 0 };
+        UUID ParentUUID{ 0 };
+        std::string Tag = "Entity";
+        TransformComponent Transform;
+        bool InheritTransform = true;
+        bool InheritScale = true;
+
+        std::map<std::string, ComponentPropertyTree> Components;
+        std::vector<UnknownComponentSection> PassiveSections;
+        std::vector<PrefabNode> Children;
+
+        bool HasComponent(std::string_view name) const {
+            return Components.find(std::string(name)) != Components.end();
+        }
+
+        ComponentPropertyTree* FindComponent(std::string_view name) {
+            auto it = Components.find(std::string(name));
+            return it == Components.end() ? nullptr : &it->second;
+        }
+
+        const ComponentPropertyTree* FindComponent(std::string_view name) const {
+            auto it = Components.find(std::string(name));
+            return it == Components.end() ? nullptr : &it->second;
+        }
+
+        void SetComponentTree(ComponentPropertyTree tree) {
+            if (tree.ComponentName.empty()) return;
+            std::string name = tree.ComponentName;
+            Components[std::move(name)] = std::move(tree);
+        }
+
+        void RemoveComponent(std::string_view name) {
+            Components.erase(std::string(name));
+        }
+
+        const PropertyValue* FindProperty(std::string_view componentName, std::string_view propertyPath) const {
+            const auto* comp = FindComponent(componentName);
+            if (!comp) return nullptr;
+            auto it = comp->Properties.find(std::string(propertyPath));
+            return it == comp->Properties.end() ? nullptr : &it->second;
+        }
+    };
+
+    struct PrefabDocument {
+        u32 SchemaVersion = 1;
+        std::string Name = "New_Prefab";
+        std::filesystem::path SourcePath;
+        UUID AssetUUID{ 0 };
+        UUID BasePrefabUUID{ 0 };
+        std::string BasePrefabRef;
+        PrefabNode RootNode;
+        bool IsValid = false;
+    };
+
+    class PrefabSerializer {
+    public:
+        static bool IsPrefabFile(const std::filesystem::path& filepath);
+        static bool IsPrefabSource(std::string_view source);
+
+        static PrefabDocument CaptureFromEntity(Entity rootEntity,
+                                              PhysicsScene* physicsScene = nullptr,
+                                              const SceneSerializerContext* context = nullptr);
+
+        static bool Serialize(const std::filesystem::path& filepath,
+                              Entity rootEntity,
+                              PhysicsScene* physicsScene = nullptr,
+                              const SceneSerializerContext* context = nullptr,
+                              std::string* outError = nullptr);
+
+        static PrefabDocument LoadPrefabDocument(const std::filesystem::path& filepath,
+                                                 std::string* outError = nullptr);
+
+        static PrefabDocument LoadPrefabDocumentFromString(std::string_view source,
+                                                           const std::filesystem::path& sourcePath = {},
+                                                           std::string* outError = nullptr);
+
+        static std::string SerializeDocumentToString(const PrefabDocument& data,
+                                                     std::string* outError = nullptr);
+
+        static bool SavePrefabDocument(const std::filesystem::path& filepath,
+                                       const PrefabDocument& data,
+                                       std::string* outError = nullptr);
+
+        static Entity Deserialize(const std::filesystem::path& filepath,
+                                  Scene* targetScene,
+                                  PhysicsScene* physicsScene = nullptr,
+                                  const glm::vec3& spawnPosition = glm::vec3(0.0f),
+                                  const SceneSerializerContext* context = nullptr,
+                                  std::string* outError = nullptr);
+
+        static Entity InstantiateDocument(const PrefabDocument& data,
+                                          Scene* targetScene,
+                                          PhysicsScene* physicsScene = nullptr,
+                                          const glm::vec3& spawnPosition = glm::vec3(0.0f),
+                                          const SceneSerializerContext* context = nullptr,
+                                          bool preserveAuthoredUUIDs = false,
+                                          bool stampPrefabInstance = true,
+                                          std::string* outError = nullptr);
+
+        static bool CreateEmptyPrefab(const std::filesystem::path& filepath,
+                                      const std::string& name = "New_Prefab",
+                                      std::string* outError = nullptr);
+    };
+
+} // namespace Axle

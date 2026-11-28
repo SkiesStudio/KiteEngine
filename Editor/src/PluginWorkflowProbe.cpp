@@ -120,8 +120,8 @@ void EditorLayer::VerifyPluginWorkflow() {
     OpenUICanvasDesigner(firstPath);
     const auto shader = oldAssets / "shaders/Relocated.hlsl";
     Require(FileSystem::WriteTextFileAtomically(shader,"// clean shader document\n"), "Could not write shader fixture"); m_HLSLStudioPanel.OpenFile(shader);
-    const auto assembly = oldAssets / "Relocated.axle";
-    Require(AssemblySerializer::Serialize(assembly,m_EditorScene->GetEntityByUUID(UUID(100))), "Could not write Assembly fixture"); m_AssemblyEditorPanel.SetAssembly(assembly);
+    const auto assembly = oldAssets / "RelocatedPrefab.axleasset";
+    Require(PrefabSerializer::Serialize(assembly,m_EditorScene->GetEntityByUUID(UUID(100))), "Could not write Prefab fixture"); m_AssemblyEditorPanel.SetAssembly(assembly);
     const auto effect = oldAssets / "Relocated.axleasset";
     auto& vfxPanel = GetVFXStudioPanel();
     Require(vfxPanel.SaveDocumentAs(PathToUtf8(effect)), "Could not write VFX fixture");

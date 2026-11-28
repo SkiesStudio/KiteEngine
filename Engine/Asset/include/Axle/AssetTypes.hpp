@@ -13,7 +13,7 @@ namespace Axle {
         None = 0,
         Scene,
         Mesh,
-        Assembly,
+        Prefab,
         Material,
         PhysicsMaterial,
         Script,
@@ -34,7 +34,7 @@ namespace Axle {
         switch (type) {
             case AssetType::Scene:           return "Scene";
             case AssetType::Mesh:            return "Mesh";
-            case AssetType::Assembly:        return "Assembly";
+            case AssetType::Prefab:          return "Prefab";
             case AssetType::Material:        return "Material";
             case AssetType::PhysicsMaterial: return "PhysicsMaterial";
             case AssetType::Script:          return "Script";
@@ -57,7 +57,7 @@ namespace Axle {
     inline AssetType AssetTypeFromString(std::string_view typeStr) {
         if (typeStr == "Scene")                                  return AssetType::Scene;
         if (typeStr == "Mesh")                                   return AssetType::Mesh;
-        if (typeStr == "Assembly")                               return AssetType::Assembly;
+        if (typeStr == "Prefab")                                 return AssetType::Prefab;
         if (typeStr == "Material")                               return AssetType::Material;
         if (typeStr == "PhysicsMaterial")                        return AssetType::PhysicsMaterial;
         if (typeStr == "Script")                                 return AssetType::Script;
@@ -95,13 +95,13 @@ namespace Axle {
                 case AssetKind::AnimationClip:   return AssetType::AnimationClip;
                 case AssetKind::AnimatorController: return AssetType::AnimatorController;
                 case AssetKind::AnimationRetargetProfile: return AssetType::AnimationRetargetProfile;
+                case AssetKind::Prefab:          return AssetType::Prefab;
                 default:                         return AssetType::None;
             }
         }
         if (ext == ".axlemat" || ext == ".amat" || ext == ".mat") return AssetType::Material;
         if (ext == ".physmat") return AssetType::PhysicsMaterial;
-        if (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") return AssetType::Mesh;
-        if (ext == ".axle") return AssetType::Assembly;
+        if (ext == ".axle" || ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") return AssetType::Mesh;
         if (ext == ".axleterrain") return AssetType::Terrain;
         if (ext == ".hpp" || ext == ".cpp" || ext == ".cs" || ext == ".lua") return AssetType::Script;
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") return AssetType::Texture;

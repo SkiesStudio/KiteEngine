@@ -5,7 +5,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/SceneVFXSystem.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Package.hpp>
 #include <Axle/VFXResourceCache.hpp>
@@ -738,32 +738,33 @@ static bool TestAssemblyAndPrefabVFXRoundTrip() {
     cvCfg.LandingEffectPath = "vfx/land.axleasset";
     child.AddComponent<Axle::CharacterVFXComponent>(cvCfg);
 
-    const auto asmPath = temp.Path / "vfx_kit.axle";
-    const auto asmCopyPath = temp.Path / "vfx_kit_saved.axle";
-    VFX_TEST_CHECK(Axle::AssemblySerializer::Serialize(asmPath, root), "Serialize VFX assembly");
+    const auto asmPath = temp.Path / "vfx_kit.axleasset";
+    const auto asmCopyPath = temp.Path / "vfx_kit_saved.axleasset";
+    VFX_TEST_CHECK(Axle::PrefabSerializer::Serialize(asmPath, root), "Serialize VFX prefab");
 
     std::ifstream in(asmPath);
     std::string asmText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    VFX_TEST_CHECK(asmText.find("VFXComponent:") != std::string::npos, "Assembly contains VFXComponent");
-    VFX_TEST_CHECK(asmText.find("EffectRef: vfx/torch.axleasset") != std::string::npos, "Assembly writes EffectRef");
-    VFX_TEST_CHECK(asmText.find("ParamOverride: SparkRate Float 42") != std::string::npos, "Assembly writes ParamOverride");
-    VFX_TEST_CHECK(asmText.find("MaterialOverride: main materials/spark.axleasset") != std::string::npos,
-                   "Assembly writes MaterialOverride");
-    VFX_TEST_CHECK(asmText.find("CharacterVFXComponent:") != std::string::npos, "Assembly writes CharacterVFXComponent");
+    VFX_TEST_CHECK(asmText.find("VFXComponent") != std::string::npos, "Prefab contains VFXComponent");
+    VFX_TEST_CHECK(asmText.find("vfx/torch.axleasset") != std::string::npos, "Prefab writes EffectPath");
+    VFX_TEST_CHECK(asmText.find("SparkRate") != std::string::npos, "Prefab writes ParamOverride");
+    VFX_TEST_CHECK(asmText.find("materials/spark.axleasset") != std::string::npos,
+                   "Prefab writes MaterialOverride");
+    VFX_TEST_CHECK(asmText.find("CharacterVFXComponent") != std::string::npos, "Prefab writes CharacterVFXComponent");
     VFX_TEST_CHECK(asmText.find("EffectData:") == std::string::npos &&
                    asmText.find("EffectFallbackData:") == std::string::npos,
-                   "Assembly contains zero hex fallback blobs");
+                   "Prefab contains zero hex fallback blobs");
 
-    const auto loadedAsm = Axle::AssemblySerializer::LoadAssemblyData(asmPath);
-    VFX_TEST_CHECK(loadedAsm.IsValid && loadedAsm.RootNode.HasVFX &&
-                   loadedAsm.RootNode.VFX.BindingMode == Axle::VFXBindingMode::Reference &&
+    const auto loadedAsm = Axle::PrefabSerializer::LoadPrefabDocument(asmPath);
+    const auto* bindingProp = loadedAsm.RootNode.FindProperty("VFXComponent", "BindingMode");
+    VFX_TEST_CHECK(loadedAsm.IsValid && loadedAsm.RootNode.HasComponent("VFXComponent") &&
+                   bindingProp && bindingProp->AsString() == "Reference" &&
                    loadedAsm.RootNode.Children.size() == 1 &&
-                   loadedAsm.RootNode.Children[0].HasCharacterVFX,
-                   "LoadAssemblyData preserves VFX and CharacterVFX nodes");
-    VFX_TEST_CHECK(Axle::AssemblySerializer::SaveAssemblyData(asmCopyPath, loadedAsm), "SaveAssemblyData succeeds");
+                   loadedAsm.RootNode.Children[0].HasComponent("CharacterVFXComponent"),
+                   "LoadPrefabDocument preserves VFX and CharacterVFX nodes");
+    VFX_TEST_CHECK(Axle::PrefabSerializer::SavePrefabDocument(asmCopyPath, loadedAsm), "SavePrefabDocument succeeds");
 
     auto dstScene = std::make_shared<Axle::Scene>();
-    auto spawnedRoot = Axle::AssemblySerializer::Deserialize(asmCopyPath, dstScene.get(), nullptr, {1.0f, 2.0f, 3.0f});
+    auto spawnedRoot = Axle::PrefabSerializer::Deserialize(asmCopyPath, dstScene.get(), nullptr, {1.0f, 2.0f, 3.0f});
     VFX_TEST_CHECK(spawnedRoot && spawnedRoot.HasComponent<Axle::VFXComponent>() &&
                    spawnedRoot.HasComponent<Axle::PrefabInstanceComponent>(),
                    "Assembly Deserialize instantiates VFXComponent and PrefabInstanceComponent");

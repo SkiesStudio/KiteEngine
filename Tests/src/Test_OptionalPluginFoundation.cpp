@@ -3,7 +3,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/SceneExtraction.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/ExtensionDocument.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/JobSystem.hpp>
@@ -75,7 +75,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     SceneSerializer serializer(edit.get()); const auto authored=serializer.SerializeToString(); CHECK(!authored.empty());
     CHECK(serializer.Serialize(root/"assets/scenes/Foundation.axlescene"));
-    CHECK(AssemblySerializer::Serialize(root/"assets/Vehicle.axle",chassis));
+    CHECK(PrefabSerializer::Serialize(root/"assets/Vehicle.axleasset",chassis));
     auto reopened=std::make_shared<Scene>(); CHECK(SceneSerializer(reopened.get()).Deserialize(root/"assets/scenes/Foundation.axlescene"));
     CHECK(reopened->ExtensionsReady(errors));
     // EnTT enumeration may reverse after load; compare each authored entity.

@@ -12,7 +12,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/Material.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -275,9 +275,9 @@ namespace {
     bool SceneAssemblyAndProjectSavesKeepPreviousBytes() {
         auto root=Fixture(); auto scene=std::make_shared<Scene>(); auto entity=scene->CreateEntity("Ordinary");
         SceneSerializer serializer(scene.get());
-        auto scenePath=root/"save.axlescene", assemblyPath=root/"save.axle", projectPath=root/"test.axleproj";
+        auto scenePath=root/"save.axlescene", assemblyPath=root/"save.axleasset", projectPath=root/"test.axleproj";
         CHECK(serializer.Serialize(scenePath));
-        CHECK(AssemblySerializer::Serialize(assemblyPath,entity));
+        CHECK(PrefabSerializer::Serialize(assemblyPath,entity));
         auto project=std::make_shared<Project>();
         auto& rs = project->GetConfig().RenderSettings;
         rs.EnableShadows = false;
@@ -316,7 +316,7 @@ namespace {
             HANDLE lock=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
             CHECK(lock!=INVALID_HANDLE_VALUE);
             bool saved=path==scenePath ? serializer.Serialize(path) :
-                       path==assemblyPath ? AssemblySerializer::Serialize(path,entity) : writer.Serialize(path);
+                       path==assemblyPath ? PrefabSerializer::Serialize(path,entity) : writer.Serialize(path);
             CloseHandle(lock);
             CHECK(!saved && FileSystem::ReadBinaryFile(path)==before);
         }
@@ -401,20 +401,20 @@ namespace {
         scene->StorePassiveSection(entity, "PluginVehicleComponent", {"Chassis: Sports", "Wheels: 4"});
         CHECK(scene->HasPassiveSections(entity));
 
-        auto assemblyPath = root / "vehicle.axle";
-        CHECK(AssemblySerializer::Serialize(assemblyPath, entity));
+        auto assemblyPath = root / "vehicle.axleasset";
+        CHECK(PrefabSerializer::Serialize(assemblyPath, entity));
         auto text = FileSystem::ReadTextFile(assemblyPath);
-        CHECK(text.find("PluginVehicleComponent:") != std::string::npos);
+        CHECK(text.find("PluginVehicleComponent") != std::string::npos);
         CHECK(text.find("Chassis: Sports") != std::string::npos);
 
-        auto data = AssemblySerializer::LoadAssemblyData(assemblyPath);
+        auto data = PrefabSerializer::LoadPrefabDocument(assemblyPath);
         CHECK(data.IsValid);
         CHECK(data.RootNode.PassiveSections.size() == 1);
         CHECK(data.RootNode.PassiveSections[0].SectionName == "PluginVehicleComponent");
-        CHECK(AssemblySerializer::SaveAssemblyData(assemblyPath, data));
+        CHECK(PrefabSerializer::SavePrefabDocument(assemblyPath, data));
 
         Scene targetScene;
-        auto spawned = AssemblySerializer::Deserialize(assemblyPath, &targetScene);
+        auto spawned = PrefabSerializer::Deserialize(assemblyPath, &targetScene);
         CHECK(bool(spawned));
         CHECK(targetScene.HasPassiveSections(spawned));
         const auto* sections = targetScene.GetPassiveSections(spawned);
@@ -426,12 +426,12 @@ namespace {
             "          TransformComponent:", "            Translation: opaque",
             "      # authored comment", "", "      Tail: preserved"};
         scene->StorePassiveSection(entity, "NestedPluginComponent", nested);
-        CHECK(AssemblySerializer::Serialize(assemblyPath, entity));
-        data = AssemblySerializer::LoadAssemblyData(assemblyPath);
+        CHECK(PrefabSerializer::Serialize(assemblyPath, entity));
+        data = PrefabSerializer::LoadPrefabDocument(assemblyPath);
         CHECK(data.IsValid && data.RootNode.PassiveSections.size() == 2);
         CHECK(data.RootNode.PassiveSections[1].Lines == nested);
-        CHECK(AssemblySerializer::SaveAssemblyData(assemblyPath, data));
-        data = AssemblySerializer::LoadAssemblyData(assemblyPath);
+        CHECK(PrefabSerializer::SavePrefabDocument(assemblyPath, data));
+        data = PrefabSerializer::LoadPrefabDocument(assemblyPath);
         CHECK(data.IsValid && data.RootNode.PassiveSections[1].Lines == nested);
         CHECK(NoAuxiliary(root));
         return true;

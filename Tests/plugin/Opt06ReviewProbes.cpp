@@ -1,6 +1,6 @@
 #include <Axle/Plugin.hpp>
 #include <Axle/PluginRuntime.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include "PluginBuild.hpp"
 #include <fstream>
@@ -64,9 +64,9 @@ int main(int argc, char** argv) {
     Axle::Scene scene;
     auto entity = scene.CreateEntity("NestedPluginData");
     scene.StorePassiveSection(entity, "CustomPluginComponent", {"      Value: 4", "      Children:", "        Label: nested", "      Tail: keep"});
-    const auto assemblyPath = root / "Nested.axle";
-    if (!Axle::AssemblySerializer::Serialize(assemblyPath, entity)) return 3;
-    const auto data = Axle::AssemblySerializer::LoadAssemblyData(assemblyPath);
+    const auto assemblyPath = root / "Nested.axleasset";
+    if (!Axle::PrefabSerializer::Serialize(assemblyPath, entity)) return 3;
+    const auto data = Axle::PrefabSerializer::LoadPrefabDocument(assemblyPath);
     bool retained = data.IsValid && data.RootNode.PassiveSections.size() == 1 && data.RootNode.PassiveSections[0].Lines.size() == 4;
     probe("nested plugin Children data lost in assembly", !retained);
 

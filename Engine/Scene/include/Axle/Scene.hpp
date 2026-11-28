@@ -41,11 +41,11 @@ namespace Axle {
         Scene();
         virtual ~Scene() override;
 
-        // Assembly / Prefab instantiation (with physics body creation)
-        Entity InstantiateAssembly(const std::filesystem::path& filepath,
-                                  PhysicsScene* physicsScene = nullptr,
-                                  const glm::vec3& spawnPosition = glm::vec3(0.0f),
-                                  const struct SceneSerializerContext* context = nullptr);
+        // Prefab instantiation (with physics body creation)
+        Entity InstantiatePrefab(const std::filesystem::path& filepath,
+                                 PhysicsScene* physicsScene,
+                                 const glm::vec3& spawnPosition = glm::vec3(0.0f),
+                                 const struct SceneSerializerContext* context = nullptr);
         Entity InstantiatePrefab(const std::filesystem::path& filepath,
                                  const glm::vec3& spawnPosition = glm::vec3(0.0f)) override;
         void SetSerializerContext(const struct SceneSerializerContext* context) { m_SerializerContext = context; }

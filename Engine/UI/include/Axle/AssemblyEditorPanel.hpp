@@ -1,6 +1,6 @@
 #pragma once
 #include <Axle/Types.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/Framebuffer.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/PhysicsScene.hpp>
@@ -22,7 +22,7 @@ namespace Axle {
 
         void SetAssembly(const std::filesystem::path& filepath);
         const std::filesystem::path& GetCurrentAsset() const { return m_CurrentAssetPath; }
-        void RelocateCleanDocument(const std::filesystem::path& path) { if (!m_IsDirty) { m_CurrentAssetPath = path; m_AssemblyData.SourcePath = path; } }
+        void RelocateCleanDocument(const std::filesystem::path& path) { if (!m_IsDirty) { m_CurrentAssetPath = path; m_PrefabData.SourcePath = path; } }
 
         void SetSceneContext(Scene* scene, PhysicsScene* physicsScene, const SceneSerializerContext* serializerContext);
 
@@ -33,7 +33,7 @@ namespace Axle {
 
         // Preview scene and data inspection
         Scene* GetPreviewScene() const { return m_PreviewScene.get(); }
-        const AssemblyData& GetAssemblyData() const { return m_AssemblyData; }
+        const PrefabDocument& GetPrefabDocument() const { return m_PrefabData; }
         void SyncPreviewScene();
         bool IsDirty() const { return m_IsDirty; }
         bool SaveDocument();
@@ -47,22 +47,22 @@ namespace Axle {
 
     private:
         void RenderPreview(float width, float height);
-        void DrawNodeHierarchy(AssemblyNode& node, std::uint64_t index, std::uint64_t& selectedId, AssemblyNode*& selectedNode);
-        void DrawNodeInspector(AssemblyNode* node);
+        void DrawNodeHierarchy(PrefabNode& node, std::uint64_t index, std::uint64_t& selectedId, PrefabNode*& selectedNode);
+        void DrawNodeInspector(PrefabNode* node);
         bool SaveAssembly();
         bool CapturePreviewData();
         void InstantiateIntoScene();
 
     private:
         std::filesystem::path m_CurrentAssetPath;
-        AssemblyData m_AssemblyData;
+        PrefabDocument m_PrefabData;
         bool m_HasAssembly = false;
         bool m_IsOpen = false;
         bool m_IsDirty = false;
 
         // Selection in hierarchy
         std::uint64_t m_SelectedNodeIndex = 0;
-        AssemblyNode* m_SelectedNode = nullptr;
+        PrefabNode* m_SelectedNode = nullptr;
         std::unordered_map<std::uint64_t, uint32_t> m_NodeIndexToEntityID;
 
         // Scene context for instantiating & asset loading

@@ -10,7 +10,7 @@
 #include <Axle/AnimationStateMachine.hpp>
 #include <Axle/AnimationStudioPanel.hpp>
 #include <Axle/Animator.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/Components.hpp>
@@ -809,11 +809,11 @@ namespace {
             B21_CHECK(ctrlEdges.size() >= 3);
         }
 
-        // Assembly / PrefabInstanceComponent round-trip
-        const std::filesystem::path asmPath = env.Assets / "prefabs" / "HeroActor.axle";
+        // Prefab / PrefabInstanceComponent round-trip
+        const std::filesystem::path asmPath = env.Assets / "prefabs" / "HeroActor.axleasset";
         std::filesystem::create_directories(asmPath.parent_path());
-        B21_CHECK(AssemblySerializer::Serialize(asmPath, actorA));
-        Entity prefabHero = AssemblySerializer::Deserialize(asmPath, scene.get(), nullptr, glm::vec3(2.0f, 0.0f, 0.0f));
+        B21_CHECK(PrefabSerializer::Serialize(asmPath, actorA));
+        Entity prefabHero = PrefabSerializer::Deserialize(asmPath, scene.get(), nullptr, glm::vec3(2.0f, 0.0f, 0.0f));
         B21_CHECK((bool)prefabHero);
         B21_CHECK(prefabHero.HasComponent<PrefabInstanceComponent>());
         B21_CHECK(prefabHero.GetComponent<PrefabInstanceComponent>().IsRoot);

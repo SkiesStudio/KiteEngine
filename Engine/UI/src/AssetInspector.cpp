@@ -120,23 +120,24 @@ namespace Axle {
         }
 
         const AssetKind dslKind = (ext == ".axleasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
-        bool isAssembly = (ext == ".axle");
+        bool isPrefab = (dslKind == AssetKind::Prefab);
         bool isMaterial = (dslKind == AssetKind::Material);
         bool isMaterialGraph = isMaterial && (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
         bool isAnimationAsset = (dslKind == AssetKind::Skeleton || dslKind == AssetKind::SkeletalMesh ||
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
                                  dslKind == AssetKind::AnimationRetargetProfile);
         bool isVFXAsset = (dslKind == AssetKind::ParticleEmitter);
-        bool isMesh = (ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
+        bool isMesh = (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
         // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)
         const ImVec4 catCol = isAnimationAsset
             ? EditorTheme::CatAnimation
             : (isVFXAsset ? EditorTheme::CatVFX
-                          : EditorTheme::GetAssetCategoryColor(isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : (isAssembly ? ".axle" : ext))));
+                          : (isPrefab ? EditorTheme::CatPrefab
+                                      : EditorTheme::GetAssetCategoryColor(isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : ext))));
         const char* badgeLabel = "ASSET";
-        if (isAssembly) badgeLabel = "ASSEMBLY";
+        if (isPrefab) badgeLabel = "PREFAB";
         else if (isVFXAsset) badgeLabel = "VFX EFFECT";
         else if (isMaterialGraph) badgeLabel = "MAT GRAPH";
         else if (isMaterial) badgeLabel = "MATERIAL";
@@ -414,8 +415,8 @@ namespace Axle {
             return;
         }
 
-        // 4. Embedded Interactive 3D Asset Preview Viewport (Mesh & Assembly)
-        if (m_AssetPreviewPanel && (isAssembly || isMesh)) {
+        // 4. Embedded Interactive 3D Asset Preview Viewport (Mesh & Prefab)
+        if (m_AssetPreviewPanel && (isPrefab || isMesh)) {
             if (m_AssetPreviewPanel->GetCurrentAsset() != path) {
                 m_AssetPreviewPanel->SetAsset(path);
             }
@@ -428,40 +429,40 @@ namespace Axle {
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (isAssembly && m_AssetPreviewPanel && m_AssetPreviewPanel->HasAsset() && m_AssetPreviewPanel->IsAssembly()) {
-            const auto& asmData = m_AssetPreviewPanel->GetAssemblyData();
+        if (isPrefab && m_AssetPreviewPanel && m_AssetPreviewPanel->HasAsset() && m_AssetPreviewPanel->IsPrefab()) {
+            const auto& prefabDoc = m_AssetPreviewPanel->GetPrefabDocument();
 
             size_t totalParts = 0;
             float totalMass = 0.0f;
 
-            std::function<void(const AssemblyNode&)> countRecursive = [&](const AssemblyNode& node) {
+            std::function<void(const PrefabNode&)> countRecursive = [&](const PrefabNode& node) {
                 totalParts++;
-                if (node.HasRigidBody) {
-                    totalMass += node.RigidBody.Mass;
+                if (const auto* massProp = node.FindProperty("RigidBody3D", "Mass")) {
+                    totalMass += massProp->AsFloat(0.0f);
                 }
                 for (const auto& child : node.Children) {
                     countRecursive(child);
                 }
             };
-            countRecursive(asmData.RootNode);
+            countRecursive(prefabDoc.RootNode);
 
-            if (ImGui::CollapsingHeader("Assembly Specifications", ImGuiTreeNodeFlags_DefaultOpen)) {
-                ImGui::Columns(2, "AsmSpecsColumns", false);
+            if (ImGui::CollapsingHeader("Prefab Specifications", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::Columns(2, "PrefabSpecsColumns", false);
                 ImGui::SetColumnWidth(0, 130.0f);
 
-                ImGui::TextDisabled("Assembly Name:");
+                ImGui::TextDisabled("Prefab Name:");
                 ImGui::NextColumn();
-                ImGui::Text("%s", asmData.Name.empty() ? filenameStr.c_str() : asmData.Name.c_str());
-                ImGui::NextColumn();
-
-                ImGui::TextDisabled("Root Part:");
-                ImGui::NextColumn();
-                ImGui::Text("%s", asmData.RootNode.Tag.c_str());
+                ImGui::Text("%s", prefabDoc.Name.empty() ? filenameStr.c_str() : prefabDoc.Name.c_str());
                 ImGui::NextColumn();
 
-                ImGui::TextDisabled("Total Parts:");
+                ImGui::TextDisabled("Root Node:");
                 ImGui::NextColumn();
-                ImGui::Text("%zu parts", totalParts);
+                ImGui::Text("%s", prefabDoc.RootNode.Tag.c_str());
+                ImGui::NextColumn();
+
+                ImGui::TextDisabled("Total Nodes:");
+                ImGui::NextColumn();
+                ImGui::Text("%zu nodes", totalParts);
                 ImGui::NextColumn();
 
                 ImGui::TextDisabled("Total Mass:");
@@ -479,8 +480,8 @@ namespace Axle {
 
             ImGui::Spacing();
 
-            if (ImGui::CollapsingHeader("Part Structure Hierarchy", ImGuiTreeNodeFlags_DefaultOpen)) {
-                std::function<void(const AssemblyNode&, int)> drawPartTree = [&](const AssemblyNode& node, int depth) {
+            if (ImGui::CollapsingHeader("Node Structure Hierarchy", ImGuiTreeNodeFlags_DefaultOpen)) {
+                std::function<void(const PrefabNode&, int)> drawPartTree = [&](const PrefabNode& node, int depth) {
                     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
                     if (node.Children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
                     else flags |= ImGuiTreeNodeFlags_DefaultOpen;
@@ -488,13 +489,14 @@ namespace Axle {
                     ImGui::PushID(&node);
                     bool opened = ImGui::TreeNodeEx("PartNode", flags, "%s", node.Tag.c_str());
                     if (opened) {
-                        if (node.HasRigidBody) {
+                        if (const auto* massProp = node.FindProperty("RigidBody3D", "Mass")) {
                             ImGui::SameLine();
-                            ImGui::TextDisabled("(%.1fkg)", node.RigidBody.Mass);
+                            ImGui::TextDisabled("(%.1fkg)", massProp->AsFloat(0.0f));
                         }
-                        if (node.HasMesh && !node.Mesh.AssetPath.empty()) {
+                        if (const auto* meshProp = node.FindProperty("MeshInstance3D", "AssetPath");
+                            meshProp && !meshProp->AsString().empty()) {
                             ImGui::SameLine();
-                            ImGui::TextDisabled("[%s]", node.Mesh.AssetPath.c_str());
+                            ImGui::TextDisabled("[%s]", meshProp->AsString().c_str());
                         }
                         for (const auto& child : node.Children) {
                             drawPartTree(child, depth + 1);
@@ -503,7 +505,7 @@ namespace Axle {
                     }
                     ImGui::PopID();
                 };
-                drawPartTree(asmData.RootNode, 0);
+                drawPartTree(prefabDoc.RootNode, 0);
             }
 
             ImGui::Spacing();
@@ -525,14 +527,14 @@ namespace Axle {
                     ctx.CylinderMesh = m_CylinderMesh;
                     ctx.ConeMesh = m_ConeMesh;
                     ctx.PlaneMesh = m_PlaneMesh;
-                    auto ent = m_Scene->InstantiateAssembly(path, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
+                    auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene, glm::vec3(0.0f, 0.0f, 0.0f), &ctx);
                     if (ent) m_SelectedEntity = ent;
                 }
             }
             ImGui::PopStyleColor(3);
 
             ImGui::Spacing();
-            if (ImGui::Button("Open in Assembly Editor", ImVec2(availW, 26.0f))) {
+            if (ImGui::Button("Open in Prefab Editor", ImVec2(availW, 26.0f))) {
                 if (m_OnOpenAssemblyEditorCallback) {
                     m_OnOpenAssemblyEditorCallback(path);
                 }
@@ -601,7 +603,7 @@ namespace Axle {
                 }
             }
             ImGui::PopStyleColor(3);
-        } else if (isAssembly || isMesh) {
+        } else if (isPrefab || isMesh) {
             ImGui::TextDisabled("Loading 3D asset metadata...");
         } else {
             ImGui::TextDisabled("File Type: %s", ext.c_str());

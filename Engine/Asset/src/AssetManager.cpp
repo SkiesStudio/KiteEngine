@@ -63,6 +63,16 @@ namespace Axle {
             return lowerKey == "source" || lowerKey == "texture" || lowerKey == "font" || lowerKey == "clip" ||
                    lowerKey.ends_with("path") || lowerKey.ends_with("map") || lowerKey.ends_with("ref");
         }
+        bool ShouldRewritePropertyPath(const std::string& rawPropPath) {
+            std::string lower = rawPropPath;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower.starts_with("materialoverrides.") || lower.starts_with("customproperties.")) {
+                return true;
+            }
+            const auto dot = lower.rfind('.');
+            const std::string lastSeg = (dot == std::string::npos) ? lower : lower.substr(dot + 1);
+            return ShouldRewritePathField(lastSeg);
+        }
         bool TryRewriteSingleRefValue(const std::string& plain,
                                       const std::filesystem::path& docDir,
                                       const std::filesystem::path& rootDir,
@@ -99,15 +109,21 @@ namespace Axle {
             if (PathKey(oldDir) == PathKey(newDir)) return text;
             static const std::regex property(R"(^([ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*:[ \t]*)(.*?)(\r?)$)");
             std::istringstream input(text);
-            std::string line, output;
+            std::string line, output, currentPropPath;
             while (std::getline(input, line)) {
+                if (line.find('{') != std::string::npos || line.find('}') != std::string::npos) {
+                    currentPropPath.clear();
+                }
                 std::smatch match;
                 if (std::regex_match(line, match, property)) {
                     auto key = match[2].str(), value = match[3].str();
                     std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (ShouldRewritePathField(key)) {
-                        const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
-                        const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                    const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
+                    const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                    if (key == "path") {
+                        currentPropPath = plain;
+                    } else if (ShouldRewritePathField(key) ||
+                               (key == "value" && !currentPropPath.empty() && ShouldRewritePropertyPath(currentPropPath))) {
                         if (!IsVirtualOrInlineRef(plain)) {
                             const auto plainPath = PathFromUtf8(plain);
                             if (!plainPath.is_absolute()) {
@@ -149,15 +165,21 @@ namespace Axle {
             const auto docDir = (ec ? docPath : canonDoc).parent_path().lexically_normal();
 
             std::istringstream input(text);
-            std::string line, output;
+            std::string line, output, currentPropPath;
             while (std::getline(input, line)) {
+                if (line.find('{') != std::string::npos || line.find('}') != std::string::npos) {
+                    currentPropPath.clear();
+                }
                 std::smatch match;
                 if (std::regex_match(line, match, property)) {
                     auto key = match[2].str(), value = match[3].str();
                     std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
-                    if (ShouldRewritePathField(key)) {
-                        const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
-                        const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                    const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
+                    const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                    if (key == "path") {
+                        currentPropPath = plain;
+                    } else if (ShouldRewritePathField(key) ||
+                               (key == "value" && !currentPropPath.empty() && ShouldRewritePropertyPath(currentPropPath))) {
                         std::string replaced;
                         if (TryRewriteSingleRefValue(plain, docDir, effectiveRoot, oldFull, newFull, newRel, replaced)) {
                             line = match[1].str() + (quoted ? "\"" + replaced + "\"" : replaced) + match[4].str();

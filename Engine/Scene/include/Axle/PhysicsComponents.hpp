@@ -34,13 +34,13 @@ namespace Axle {
         // Box / Plane: 2 args (shape, halfExtent) and 4 args (shape, halfExtent, friction, restitution)
         CollisionShape3D(CollisionShapeType shape, const glm::vec3& halfExtent)
             : ShapeType(shape), HalfExtent(halfExtent) {
-            Radius = glm::max(halfExtent.x, 0.01f);
-            HalfHeight = glm::max(halfExtent.y, 0.01f);
+            Radius = (glm::max)(halfExtent.x, 0.01f);
+            HalfHeight = (glm::max)(halfExtent.y, 0.01f);
         }
         CollisionShape3D(CollisionShapeType shape, const glm::vec3& halfExtent, float friction, float restitution)
             : ShapeType(shape), HalfExtent(halfExtent), Friction(friction), Restitution(restitution) {
-            Radius = glm::max(halfExtent.x, 0.01f);
-            HalfHeight = glm::max(halfExtent.y, 0.01f);
+            Radius = (glm::max)(halfExtent.x, 0.01f);
+            HalfHeight = (glm::max)(halfExtent.y, 0.01f);
         }
 
         // Sphere: 2 args (shape, radius) and 4 args (shape, radius, friction, restitution)

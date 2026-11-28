@@ -238,12 +238,7 @@ namespace Axle {
             std::string trimmed = Trim(line);
             if (trimmed.empty() || trimmed[0] == '#') continue;
 
-            if (trimmed.rfind("AssetType:", 0) == 0) {
-                std::string val = Trim(trimmed.substr(10));
-                if (val == "Assembly") {
-                    return false;
-                }
-            } else if (trimmed.rfind("Name:", 0) == 0) {
+            if (trimmed.rfind("Name:", 0) == 0) {
                 outMesh.Name = Trim(trimmed.substr(5));
             } else if (trimmed.rfind("Material:", 0) == 0) {
                 currentSection = Section::Material;
@@ -1475,9 +1470,6 @@ namespace Axle {
                 // Check if package manifest
                 std::ifstream testFile(path);
                 const std::string header((std::istreambuf_iterator<char>(testFile)), {});
-                // Assembly is authored scene data; compiling it as mesh data
-                // would discard its native component sections.
-                if (header.starts_with("AssetType: Assembly") || header.find("\nAssetType: Assembly") != std::string::npos) continue;
                 bool isPackage = header.starts_with("Package:") || header.find("\nPackage:") != std::string::npos;
 
                 if (isPackage) {

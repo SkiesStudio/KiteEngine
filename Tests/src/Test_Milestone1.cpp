@@ -196,18 +196,18 @@ bool RunTest_Step4_AssemblyRoundtrip() {
     auto& stack = rootCar.AddComponent<Axle::ScriptStackComponent>("CarPlayerScript");
     stack.PrimarySlot()->FloatFields["ForwardTorque"] = 4500.0f;
 
-    std::filesystem::path tempPath = "temp_verify_vehicle.axle";
-    std::cout << "[4.1] Exporting assembly hierarchy with script to '" << tempPath.string() << "'..." << std::endl;
-    bool exported = Axle::AssemblySerializer::Serialize(tempPath, rootCar, nullptr);
+    std::filesystem::path tempPath = "temp_verify_vehicle.axleasset";
+    std::cout << "[4.1] Exporting prefab hierarchy with script to '" << tempPath.string() << "'..." << std::endl;
+    bool exported = Axle::PrefabSerializer::Serialize(tempPath, rootCar, nullptr);
     if (!exported) {
-        std::cerr << "FAIL: Could not export assembly!" << std::endl;
+        std::cerr << "FAIL: Could not export prefab!" << std::endl;
         return false;
     }
     std::cout << "  -> Exported successfully." << std::endl;
 
-    std::cout << "[4.2] Deserializing assembly into fresh scene..." << std::endl;
+    std::cout << "[4.2] Deserializing prefab into fresh scene..." << std::endl;
     auto freshScene = std::make_shared<Axle::Scene>();
-    auto spawnedCar = freshScene->InstantiateAssembly(tempPath, nullptr);
+    auto spawnedCar = freshScene->InstantiatePrefab(tempPath, nullptr);
 
     if (!spawnedCar) {
         std::cerr << "FAIL: Could not instantiate assembly!" << std::endl;

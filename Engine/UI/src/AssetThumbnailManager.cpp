@@ -20,7 +20,7 @@
 #include <Axle/Window.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/PrimitiveMesh.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/MaterialGraph.hpp>
@@ -305,19 +305,12 @@ namespace Axle {
             sphere.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
             sphere.AddComponent<MaterialComponent>() = material;
             world = ExtractRenderWorld(scene); minimum = glm::vec3(-1); maximum = glm::vec3(1);
-        } else if (ext == ".axle" && AssemblySerializer::IsAssemblyFile(path)) {
-            const auto assembly = AssemblySerializer::LoadAssemblyData(path);
-            if (!assembly.IsValid) return false;
+        } else if (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(path)) {
+            const auto prefab = PrefabSerializer::LoadPrefabDocument(path);
+            if (!prefab.IsValid) return false;
             Scene scene;
-            std::function<void(const AssemblyNode&, Entity)> append = [&](const AssemblyNode& node, Entity parent) {
-                auto entity = scene.CreateEntity(node.Tag);
-                entity.GetComponent<TransformComponent>() = node.Transform;
-                if (parent) entity.SetParent(parent, false);
-                if (node.HasMesh) entity.AddComponent<MeshInstance3D>() = node.Mesh;
-                if (node.HasMaterial) entity.AddComponent<MaterialComponent>() = node.Material;
-                for (const auto& child : node.Children) append(child, entity);
-            };
-            append(assembly.RootNode, {}); world = ExtractRenderWorld(scene);
+            if (!PrefabSerializer::InstantiateDocument(prefab, &scene, nullptr, glm::vec3(0.0f), nullptr, true, false)) return false;
+            world = ExtractRenderWorld(scene);
             for (const auto& mesh : world.Meshes) {
                 if (const auto builtin = ParseBuiltinMesh(mesh.MeshURI)) {
                     const auto* definition = GetBuiltinMeshDefinition(*builtin);

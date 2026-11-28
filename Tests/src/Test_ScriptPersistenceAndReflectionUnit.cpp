@@ -10,7 +10,7 @@
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/SceneCommandBuffer.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SimulationDriver.hpp>
 
 #include <atomic>
@@ -237,12 +237,12 @@ namespace {
         // Author a temporary prefab (.axle) with an entity carrying OrderedScriptA
         const auto tempDir = std::filesystem::temp_directory_path() / "AxleM17B1LateSpawn";
         std::filesystem::create_directories(tempDir);
-        const auto prefabPath = tempDir / "LatePrefab.axle";
+        const auto prefabPath = tempDir / "LatePrefab.axleasset";
         {
             auto author = std::make_shared<Axle::Scene>();
             auto root = author->CreateEntity("PrefabRoot");
             root.AddComponent<Axle::ScriptStackComponent>("OrderedScriptA");
-            CHECK(Axle::AssemblySerializer::Serialize(prefabPath, root, nullptr), "Write LatePrefab.axle");
+            CHECK(Axle::PrefabSerializer::Serialize(prefabPath, root, nullptr), "Write LatePrefab.axleasset");
         }
 
         struct SpawnerScript final : public Axle::ScriptableEntity {
@@ -373,24 +373,24 @@ namespace {
         CHECK(dStack.Slots[1].EntityFields.at("TargetRef") == external.GetUUID(),
               "DuplicateEntity preserved external EntityRef UUID");
 
-        // 3. AssemblySerializer (.axle) Export + Import UUID Remap
+        // 3. PrefabSerializer (.axleasset) Export + Import UUID Remap
         const auto tempDir = std::filesystem::temp_directory_path() / "AxleM17B1AssemblyRemap";
         std::filesystem::create_directories(tempDir);
-        const auto asmPath = tempDir / "Subtree.axle";
-        CHECK(Axle::AssemblySerializer::Serialize(asmPath, parent, nullptr), "Serialize Assembly");
+        const auto asmPath = tempDir / "Subtree.axleasset";
+        CHECK(Axle::PrefabSerializer::Serialize(asmPath, parent, nullptr), "Serialize Prefab");
 
         auto targetScene = std::make_shared<Axle::Scene>();
-        auto instParent = targetScene->InstantiateAssembly(asmPath, nullptr);
-        CHECK(instParent && instParent.HasComponent<Axle::ScriptStackComponent>(), "Instantiate Assembly");
+        auto instParent = targetScene->InstantiatePrefab(asmPath, nullptr);
+        CHECK(instParent && instParent.HasComponent<Axle::ScriptStackComponent>(), "Instantiate Prefab");
         auto instChildren = instParent.GetChildren();
-        CHECK(instChildren.size() == 1, "Instantiated Assembly child");
+        CHECK(instChildren.size() == 1, "Instantiated Prefab child");
         const auto& aStack = instParent.GetComponent<Axle::ScriptStackComponent>();
         CHECK(aStack.Slots[0].EntityFields.at("TargetRef") == instChildren[0].GetUUID(),
-              "AssemblySerializer remapped internal EntityRef to instantiated child UUID");
+              "PrefabSerializer remapped internal EntityRef to instantiated child UUID");
         CHECK(aStack.Slots[0].EntityFields.at("TargetRef") != child.GetUUID(),
-              "Instantiated Assembly EntityRef differs from source child UUID");
+              "Instantiated Prefab EntityRef differs from source child UUID");
         CHECK(aStack.Slots[0].StringFields.at("Title") == "Line with \"quotes\" and   spaces",
-              "AssemblySerializer preserved string spaces/quotes");
+              "PrefabSerializer preserved string spaces/quotes");
 
         // 4. Scene::Copy Copy-Safe Handles + CopyValuesOnly (values preserved, action lambdas NOT copied)
         scene->OnRuntimeStart();

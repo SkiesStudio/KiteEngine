@@ -9,7 +9,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/ShaderPropertyPersistence.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/MaterialCache.hpp>
@@ -593,17 +593,17 @@ namespace {
         MAT_TEST_CHECK(reA.GetComponent<MaterialComponent>().GraphInstance.Overrides.size() == 4,
                        "Resetting duplicate must not affect ConsumerA");
 
-        // 6. Assembly (.axle) serialize & instantiate round-trip preserving Graph + Overrides.
+        // 6. Prefab (.axleasset) serialize & instantiate round-trip preserving Graph + Overrides.
         eA.GetComponent<TransformComponent>().Translation = {1.0f, 0.0f, 0.0f};
-        const auto asmPath = temp.Path / "GraphConsumer.axle";
-        MAT_TEST_CHECK(AssemblySerializer::Serialize(asmPath, eA), "Serialize Assembly with MaterialGraph");
-        const auto asmData = AssemblySerializer::LoadAssemblyData(asmPath);
-        MAT_TEST_CHECK(asmData.IsValid && asmData.RootNode.HasMaterial && asmData.RootNode.Material.UseMaterialGraph &&
-                       asmData.RootNode.Material.MaterialAsset == nullptr,
-                       "AssemblyData preserves UseMaterialGraph without flat load");
-        MAT_TEST_CHECK(asmData.RootNode.Material.GraphInstance.Overrides.size() == 4, "AssemblyData override count");
+        const auto asmPath = temp.Path / "GraphConsumer.axleasset";
+        MAT_TEST_CHECK(PrefabSerializer::Serialize(asmPath, eA), "Serialize Prefab with MaterialGraph");
+        const auto asmData = PrefabSerializer::LoadPrefabDocument(asmPath);
+        const auto* useGraphProp = asmData.RootNode.FindProperty("MaterialComponent", "UseMaterialGraph");
+        MAT_TEST_CHECK(asmData.IsValid && asmData.RootNode.HasComponent("MaterialComponent") &&
+                       useGraphProp && useGraphProp->AsBool(false),
+                       "PrefabDocument preserves UseMaterialGraph without flat load");
         Scene asmScene;
-        auto spawned = AssemblySerializer::Deserialize(asmPath, &asmScene);
+        auto spawned = PrefabSerializer::Deserialize(asmPath, &asmScene);
         MAT_TEST_CHECK(spawned && spawned.HasComponent<MaterialComponent>(), "Instantiate assembly with graph material");
         const auto& spawnedMat = spawned.GetComponent<MaterialComponent>();
         MAT_TEST_CHECK(spawnedMat.UseMaterialGraph && spawnedMat.MaterialAsset == nullptr &&

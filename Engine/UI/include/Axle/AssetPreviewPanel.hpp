@@ -1,7 +1,7 @@
 #pragma once
 #include <Axle/Types.hpp>
 #include <Axle/AssetSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneRenderSettings.hpp>
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/Framebuffer.hpp>
@@ -47,8 +47,8 @@ namespace Axle {
         void SetAsset(const std::filesystem::path& assetPath);
         const std::filesystem::path& GetCurrentAsset() const { return m_CurrentAssetPath; }
         bool HasAsset() const { return m_HasAsset; }
-        bool IsAssembly() const { return m_IsAssembly; }
-        const AssemblyData& GetAssemblyData() const { return m_CurrentAssembly; }
+        bool IsPrefab() const { return m_IsPrefab; }
+        const PrefabDocument& GetPrefabDocument() const { return m_CurrentPrefab; }
         const AxleLoadedPackage& GetPackageData() const { return m_CurrentPackage; }
         const glm::vec3& GetBoundsSize() const { return m_Size; }
         size_t GetTotalVertices() const { return m_TotalVertices; }
@@ -105,8 +105,8 @@ namespace Axle {
         std::filesystem::path m_CurrentAssetPath;
         AxleLoadedPackage m_CurrentPackage;
         std::vector<std::shared_ptr<VertexArray>> m_PartVAOs;
-        bool m_IsAssembly = false;
-        AssemblyData m_CurrentAssembly;
+        bool m_IsPrefab = false;
+        PrefabDocument m_CurrentPrefab;
         bool m_HasAsset = false;
 
         // Viewport & Rendering

@@ -4,7 +4,7 @@
 #include <Axle/AnimationDefinition.hpp>
 #include <Axle/AnimationIK.hpp>
 #include <Axle/Animator.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/CharacterController.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -390,23 +390,23 @@ namespace {
                         AnimationTests::Near(swordLoaded.GetComponent<BoneSocketComponent>().AttachmentOffsetPosition, glm::vec3(0.0f, 0.0f, 0.3f)),
                         "SceneSerializer preserved BoneSocketComponent target, bone, and attachment offset");
 
-        // Verify AssemblySerializer round-trip + UUID remap
-        const std::filesystem::path asmPath = tmp.Path / "SocketHero.axle";
-        ANIMATION_CHECK(AssemblySerializer::Serialize(asmPath, hero), "AssemblySerializer serialized Hero + Socket Sword");
-        auto asmData = AssemblySerializer::LoadAssemblyData(asmPath);
-        ANIMATION_CHECK(asmData.IsValid && !asmData.RootNode.Children.empty() && asmData.RootNode.Children[0].HasBoneSocket,
-                        "LoadAssemblyData parsed BoneSocketComponent on child");
-        const std::filesystem::path asmResaved = tmp.Path / "SocketHeroResaved.axle";
-        ANIMATION_CHECK(AssemblySerializer::SaveAssemblyData(asmResaved, asmData), "SaveAssemblyData wrote BoneSocketComponent");
+        // Verify PrefabSerializer round-trip + UUID remap
+        const std::filesystem::path asmPath = tmp.Path / "SocketHero.axleasset";
+        ANIMATION_CHECK(PrefabSerializer::Serialize(asmPath, hero), "PrefabSerializer serialized Hero + Socket Sword");
+        auto asmData = PrefabSerializer::LoadPrefabDocument(asmPath);
+        ANIMATION_CHECK(asmData.IsValid && !asmData.RootNode.Children.empty() && asmData.RootNode.Children[0].HasComponent("BoneSocketComponent"),
+                        "LoadPrefabDocument parsed BoneSocketComponent on child");
+        const std::filesystem::path asmResaved = tmp.Path / "SocketHeroResaved.axleasset";
+        ANIMATION_CHECK(PrefabSerializer::SavePrefabDocument(asmResaved, asmData), "SavePrefabDocument wrote BoneSocketComponent");
 
         auto scene3 = std::make_shared<Scene>();
-        Entity spawnedHero = AssemblySerializer::Deserialize(asmResaved, scene3.get());
-        ANIMATION_CHECK((bool)spawnedHero && spawnedHero.GetChildCount() == 1, "Spawned SocketHero assembly");
+        Entity spawnedHero = PrefabSerializer::Deserialize(asmResaved, scene3.get());
+        ANIMATION_CHECK((bool)spawnedHero && spawnedHero.GetChildCount() == 1, "Spawned SocketHero prefab");
         Entity spawnedSword = spawnedHero.GetChildren()[0];
         ANIMATION_CHECK(spawnedSword.HasComponent<BoneSocketComponent>() &&
                         spawnedSword.GetComponent<BoneSocketComponent>().TargetEntityUUID == spawnedHero.GetUUID() &&
                         spawnedSword.GetComponent<BoneSocketComponent>().TargetEntityUUID != hero.GetUUID(),
-                        "AssemblySerializer::Deserialize remapped BoneSocket TargetEntityUUID to spawned hero instance");
+                        "PrefabSerializer::Deserialize remapped BoneSocket TargetEntityUUID to spawned hero instance");
 
         // Cycle rejection + fallback transform preservation
         auto cycA = scene3->CreateEntity("CycleA");
@@ -670,7 +670,7 @@ namespace {
 } // namespace
 
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <cstring>
 #include <filesystem>
 
@@ -1154,16 +1154,17 @@ namespace {
                         dFalse.GetComponent<AnimatorComponent>().RequiresPrePhysicsPose == false,
                         "RequiresPrePhysicsPose round-trips accurately through SceneSerializer");
 
-        const auto tempAssembly = std::filesystem::temp_directory_path() / "axle_m19_a14_assembly_test.axle";
+        const auto tempAssembly = std::filesystem::temp_directory_path() / "axle_m19_a14_prefab_test.axleasset";
         std::error_code ec;
         std::filesystem::remove(tempAssembly, ec);
-        ANIMATION_CHECK(AssemblySerializer::Serialize(tempAssembly, eTrue),
-                        "AssemblySerializer::Serialize succeeded for RequiresPrePhysicsPose entity");
-        const AssemblyData loadedAssembly = AssemblySerializer::LoadAssemblyData(tempAssembly);
+        ANIMATION_CHECK(PrefabSerializer::Serialize(tempAssembly, eTrue),
+                        "PrefabSerializer::Serialize succeeded for RequiresPrePhysicsPose entity");
+        const PrefabDocument loadedAssembly = PrefabSerializer::LoadPrefabDocument(tempAssembly);
         std::filesystem::remove(tempAssembly, ec);
-        ANIMATION_CHECK(loadedAssembly.IsValid && loadedAssembly.RootNode.HasAnimator &&
-                        loadedAssembly.RootNode.Animator.RequiresPrePhysicsPose == true,
-                        "RequiresPrePhysicsPose round-trips accurately through AssemblySerializer");
+        const auto* reqPrePhysics = loadedAssembly.RootNode.FindProperty("AnimatorComponent", "RequiresPrePhysicsPose");
+        ANIMATION_CHECK(loadedAssembly.IsValid && loadedAssembly.RootNode.HasComponent("AnimatorComponent") &&
+                        reqPrePhysics && reqPrePhysics->AsBool(false) == true,
+                        "RequiresPrePhysicsPose round-trips accurately through PrefabSerializer");
         return true;
     }
 

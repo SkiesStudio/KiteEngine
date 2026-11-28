@@ -6,7 +6,7 @@
 #include <Axle/UIComponents.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Scene.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetSerializer.hpp>

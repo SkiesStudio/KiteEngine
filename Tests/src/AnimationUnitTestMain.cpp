@@ -16,7 +16,7 @@
 #include <Axle/Components.hpp>
 #include <Axle/AnimationComponents.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string_view>
 #include <limits>
@@ -1206,30 +1206,32 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     ANIMATION_CHECK(ac1.GetFloat("Speed") == 99.0f, "Instance 1 parameter mutated");
     ANIMATION_CHECK(ac2.GetFloat("Speed") == 2.5f, "Instance 2 parameter completely isolated from instance 1");
 
-    // 5. Assembly serialization, LoadAssemblyData, and SaveAssemblyData round trip
-    std::filesystem::path asmPath = tempDir / "TestAssembly.axle";
-    bool savedAsm = Axle::AssemblySerializer::Serialize(asmPath, firstEntity);
-    ANIMATION_CHECK(savedAsm, "AssemblySerializer serialized entity with skeletal components");
+    // 5. Prefab serialization, LoadPrefabDocument, and SavePrefabDocument round trip
+    std::filesystem::path asmPath = tempDir / "TestAssembly.axleasset";
+    bool savedAsm = Axle::PrefabSerializer::Serialize(asmPath, firstEntity);
+    ANIMATION_CHECK(savedAsm, "PrefabSerializer serialized entity with skeletal components");
 
-    Axle::AssemblyData asmData = Axle::AssemblySerializer::LoadAssemblyData(asmPath);
-    ANIMATION_CHECK(asmData.IsValid, "LoadAssemblyData loaded valid assembly data");
-    ANIMATION_CHECK(asmData.RootNode.HasSkeletalMesh, "AssemblyNode contains HasSkeletalMesh");
-    ANIMATION_CHECK(asmData.RootNode.HasAnimator, "AssemblyNode contains HasAnimator");
-    ANIMATION_CHECK(asmData.RootNode.Animator.GetFloat("Speed") == 99.0f, "AssemblyNode preserved Animator parameter override");
+    Axle::PrefabDocument asmData = Axle::PrefabSerializer::LoadPrefabDocument(asmPath);
+    ANIMATION_CHECK(asmData.IsValid, "LoadPrefabDocument loaded valid prefab data");
+    ANIMATION_CHECK(asmData.RootNode.HasComponent("SkeletalMeshComponent"), "PrefabNode contains SkeletalMeshComponent");
+    ANIMATION_CHECK(asmData.RootNode.HasComponent("AnimatorComponent"), "PrefabNode contains AnimatorComponent");
+    const auto* speedProp = asmData.RootNode.FindProperty("AnimatorComponent", "FloatOverrides.Speed");
+    if (!speedProp) speedProp = asmData.RootNode.FindProperty("AnimatorComponent", "Speed");
+    ANIMATION_CHECK(speedProp && speedProp->AsFloat() == 99.0f, "PrefabNode preserved Animator parameter override");
 
-    // Save assembly data back out
-    std::filesystem::path asmSavedPath = tempDir / "TestAssemblyResaved.axle";
-    bool resavedAsm = Axle::AssemblySerializer::SaveAssemblyData(asmSavedPath, asmData);
-    ANIMATION_CHECK(resavedAsm, "SaveAssemblyData wrote assembly data cleanly");
+    // Save prefab data back out
+    std::filesystem::path asmSavedPath = tempDir / "TestAssemblyResaved.axleasset";
+    bool resavedAsm = Axle::PrefabSerializer::SavePrefabDocument(asmSavedPath, asmData);
+    ANIMATION_CHECK(resavedAsm, "SavePrefabDocument wrote prefab data cleanly");
 
-    // Deserialize resaved assembly into target scene
+    // Deserialize resaved prefab into target scene
     auto sceneAsm = std::make_shared<Axle::Scene>();
-    Axle::Entity spawnedAsm = Axle::AssemblySerializer::Deserialize(asmSavedPath, sceneAsm.get());
-    ANIMATION_CHECK((bool)spawnedAsm, "Spawned entity from assembly is valid");
-    ANIMATION_CHECK(spawnedAsm.HasComponent<Axle::SkeletalMeshComponent>(), "Spawned assembly entity has SkeletalMeshComponent");
-    ANIMATION_CHECK(spawnedAsm.HasComponent<Axle::AnimatorComponent>(), "Spawned assembly entity has AnimatorComponent");
+    Axle::Entity spawnedAsm = Axle::PrefabSerializer::Deserialize(asmSavedPath, sceneAsm.get());
+    ANIMATION_CHECK((bool)spawnedAsm, "Spawned entity from prefab is valid");
+    ANIMATION_CHECK(spawnedAsm.HasComponent<Axle::SkeletalMeshComponent>(), "Spawned prefab entity has SkeletalMeshComponent");
+    ANIMATION_CHECK(spawnedAsm.HasComponent<Axle::AnimatorComponent>(), "Spawned prefab entity has AnimatorComponent");
     auto& acSpawned = spawnedAsm.GetComponent<Axle::AnimatorComponent>();
-    ANIMATION_CHECK(acSpawned.AnimatorInstance != nullptr, "Spawned assembly entity has active AnimatorInstance");
+    ANIMATION_CHECK(acSpawned.AnimatorInstance != nullptr, "Spawned prefab entity has active AnimatorInstance");
 
     // Clean up temporary files
     std::error_code ec;

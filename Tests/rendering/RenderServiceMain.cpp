@@ -7,7 +7,7 @@
 #include <Axle/UI/Canvas2D.hpp>
 #include <Axle/UI/UIFont.hpp>
 #include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/ImGuiLayer.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/RenderCommand.hpp>
@@ -334,15 +334,21 @@ static std::filesystem::path ThumbnailFixture(const std::string& mode) {
     auto root = std::filesystem::path("build/agent-runs/OPT-05/consumer-fixtures") /
         (mode + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(root);
-    AssemblyData data; data.IsValid = true; data.Name = "Authored thumbnail";
-    data.RootNode.HasMesh = true; data.RootNode.Mesh.AssetPath = "builtin://cube";
-    data.RootNode.HasMaterial = true; data.RootNode.Material.AlbedoColor = {1,0,0,1};
-    data.RootNode.Material.EmissionColor = {1,0,0}; data.RootNode.Material.EmissionIntensity = 1;
-    AssemblyNode child; child.HasMesh = true; child.Mesh.AssetPath = "builtin://sphere";
-    child.Transform.Translation = {1.2f,0,0}; child.Transform.Scale = glm::vec3(0.35f);
-    data.RootNode.Children.push_back(child);
-    const auto path = root/"thumbnail.axle";
-    return AssemblySerializer::SaveAssemblyData(path,data) ? path : std::filesystem::path{};
+    Scene authorScene;
+    auto rootEnt = authorScene.CreateEntity("Authored thumbnail");
+    rootEnt.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
+    auto& rootMat = rootEnt.AddComponent<MaterialComponent>();
+    rootMat.AlbedoColor = {1, 0, 0, 1};
+    rootMat.EmissionColor = {1, 0, 0};
+    rootMat.EmissionIntensity = 1.0f;
+    auto childEnt = authorScene.CreateEntity("Child");
+    childEnt.SetParent(rootEnt);
+    childEnt.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
+    auto& childTf = childEnt.GetComponent<TransformComponent>();
+    childTf.Translation = {1.2f, 0.0f, 0.0f};
+    childTf.Scale = glm::vec3(0.35f);
+    const auto path = root / "thumbnail.axleasset";
+    return PrefabSerializer::Serialize(path, rootEnt) ? path : std::filesystem::path{};
 }
 static bool Thumbnails(RHIType backend) {
     auto& device = RHIDevice::Get();

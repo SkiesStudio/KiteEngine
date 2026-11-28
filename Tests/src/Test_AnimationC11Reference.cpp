@@ -7,7 +7,7 @@
 #include <Axle/Animator.hpp>
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetManager.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -672,7 +672,7 @@ namespace {
         out.AssetsDir = assets;
         out.ProjectPath = authoringRoot / "Project.axleproj";
         out.ScenePath = assets / "scenes/M19Reference.axlescene";
-        out.HeroAssemblyPath = assets / "assemblies/RefHero.axle";
+        out.HeroAssemblyPath = assets / "assemblies/RefHero.axleasset";
 
         std::error_code ec;
         std::filesystem::create_directories(assets / "anim", ec);
@@ -811,8 +811,8 @@ namespace {
             compAc.ControllerPath = "anim/Companion_Controller.axleasset";
             compAc.Playing = true;
 
-            C11_CHECK(AssemblySerializer::Serialize(out.HeroAssemblyPath, hero),
-                      "Serialized RefHero hierarchy to RefHero.axle Assembly");
+            C11_CHECK(PrefabSerializer::Serialize(out.HeroAssemblyPath, hero),
+                      "Serialized RefHero hierarchy to RefHero.axleasset Prefab");
             C11_CHECK(SceneSerializer(&scene).Serialize(out.ScenePath),
                       "Serialized M19Reference.axlescene");
         }
@@ -831,11 +831,11 @@ namespace {
 
     bool VerifyAssemblyAndPrefabRoundTrip(const C11FixtureInfo& info) {
         Scene tempScene;
-        Entity prefabHero = tempScene.InstantiateAssembly(info.HeroAssemblyPath, nullptr, { 3.0f, 0.0f, 0.0f });
+        Entity prefabHero = tempScene.InstantiatePrefab(info.HeroAssemblyPath, nullptr, { 3.0f, 0.0f, 0.0f });
         C11_CHECK((bool)prefabHero && prefabHero.HasComponent<PrefabInstanceComponent>(),
-                  "Instantiated RefHero.axle assembly with PrefabInstanceComponent");
+                  "Instantiated RefHero prefab with PrefabInstanceComponent");
         const auto& pic = prefabHero.GetComponent<PrefabInstanceComponent>();
-        C11_CHECK(pic.IsRoot && pic.SourceAssetPath.find("RefHero.axle") != std::string::npos,
+        C11_CHECK(pic.IsRoot && pic.SourceAssetPath.find("RefHero") != std::string::npos,
                   "PrefabInstanceComponent records SourceAssetPath and IsRoot");
         C11_CHECK(prefabHero.GetChildCount() == 1, "Instantiated hero prefab includes HandWeapon child");
         Entity prefabWeapon = prefabHero.GetChildren()[0];

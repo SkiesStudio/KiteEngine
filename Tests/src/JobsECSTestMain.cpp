@@ -11,7 +11,7 @@
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/ScriptComponents.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/JobSystemEnkiTS.hpp>
 #include <Axle/ParallelECS.hpp>
 #include <Axle/Log.hpp>
@@ -1701,17 +1701,17 @@ int RunCurrentFormatLifecycleProbe(const std::filesystem::path& workspace) {
         return 1;
     }
 
-    // 4. Assembly save and load
-    const auto asmPath = workspace / "OrdinaryBody.axle";
-    if (!Axle::AssemblySerializer::Serialize(asmPath, targetBody)) {
-        std::cerr << "FAIL: AssemblySerializer::Serialize failed\n";
+    // 4. Prefab save and load
+    const auto asmPath = workspace / "OrdinaryBody.axleasset";
+    if (!Axle::PrefabSerializer::Serialize(asmPath, targetBody)) {
+        std::cerr << "FAIL: PrefabSerializer::Serialize failed\n";
         return 1;
     }
     Axle::Scene asmScene;
     Axle::PhysicsScene asmPhysics;
-    auto asmSpawned = Axle::AssemblySerializer::Deserialize(asmPath, &asmScene, &asmPhysics);
+    auto asmSpawned = Axle::PrefabSerializer::Deserialize(asmPath, &asmScene, &asmPhysics);
     if (!asmSpawned || !asmSpawned.HasComponent<Axle::RigidBody3D>() || asmPhysics.GetNumBodies() != 1) {
-        std::cerr << "FAIL: AssemblySerializer::Deserialize failed or body not created\n";
+        std::cerr << "FAIL: PrefabSerializer::Deserialize failed or body not created\n";
         return 1;
     }
 

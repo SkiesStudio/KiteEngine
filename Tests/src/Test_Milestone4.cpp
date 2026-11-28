@@ -283,23 +283,23 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
     cabin.AddComponent<Axle::TransformComponent>(glm::vec3(0.0f, 0.8f, 0.0f));
     cabin.SetParent(rootCar);
 
-    std::filesystem::path prefabPath = testDir / "CyberTruck_Prefab.axle";
-    if (!Axle::AssemblySerializer::Serialize(prefabPath, rootCar)) {
-        std::cerr << "FAIL: Failed to serialize entity hierarchy into Prefab Assembly file!" << std::endl;
+    std::filesystem::path prefabPath = testDir / "CyberTruck_Prefab.axleasset";
+    if (!Axle::PrefabSerializer::Serialize(prefabPath, rootCar)) {
+        std::cerr << "FAIL: Failed to serialize entity hierarchy into Prefab file!" << std::endl;
         return false;
     }
 
     auto prefabMeta = Axle::AssetManager::GetOrCreateMetadata(prefabPath);
-    if (prefabMeta.Type != Axle::AssetType::Assembly) {
-        std::cerr << "FAIL: Prefab Assembly not recognized as AssetType::Assembly!" << std::endl;
+    if (prefabMeta.Type != Axle::AssetType::Prefab) {
+        std::cerr << "FAIL: Prefab not recognized as AssetType::Prefab!" << std::endl;
         return false;
     }
-    std::cout << "  -> PASS: Entity hierarchy serialized to Prefab Assembly '" << prefabPath.filename().string() << "'." << std::endl;
+    std::cout << "  -> PASS: Entity hierarchy serialized to Prefab '" << prefabPath.filename().string() << "'." << std::endl;
 
-    // 3. Spawning / Deserializing the packaged Prefab Assembly
+    // 3. Spawning / Deserializing the packaged Prefab
     std::cout << "\n[17.3] Testing Spawning Packaged Prefab into Fresh Scene..." << std::endl;
     auto targetScene = std::make_shared<Axle::Scene>();
-    auto spawnedCar = Axle::AssemblySerializer::Deserialize(prefabPath, targetScene.get(), nullptr, glm::vec3(10.0f, 0.0f, -5.0f));
+    auto spawnedCar = Axle::PrefabSerializer::Deserialize(prefabPath, targetScene.get(), nullptr, glm::vec3(10.0f, 0.0f, -5.0f));
 
     if (!spawnedCar || !spawnedCar.HasComponent<Axle::HierarchyComponent>()) {
         std::cerr << "FAIL: Deserialized Prefab missing or lacks HierarchyComponent!" << std::endl;

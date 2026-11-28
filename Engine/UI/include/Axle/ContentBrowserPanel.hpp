@@ -27,7 +27,7 @@ namespace Axle {
         void SetOpenSceneCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenSceneCallback = callback; }
         void SetOpenProjectCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenProjectCallback = callback; }
         void SetOpenAssemblyCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnOpenAssemblyCallback = callback; }
-        void SetInstantiateAssemblyCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnInstantiateAssemblyCallback = callback; }
+        void SetInstantiatePrefabCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnInstantiatePrefabCallback = callback; }
         void SetSelectAssetCallback(std::function<void(const std::filesystem::path&)> callback) { m_OnSelectAssetCallback = callback; }
         void SetPackageEntityCallback(std::function<void(uint32_t, const std::filesystem::path&)> callback) { m_OnPackageEntityCallback = callback; }
         void RefreshThumbnails();
@@ -85,7 +85,7 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> m_OnOpenSceneCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenProjectCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenAssemblyCallback;
-        std::function<void(const std::filesystem::path&)> m_OnInstantiateAssemblyCallback;
+        std::function<void(const std::filesystem::path&)> m_OnInstantiatePrefabCallback;
         std::function<void(const std::filesystem::path&)> m_OnSelectAssetCallback;
         std::function<void(uint32_t, const std::filesystem::path&)> m_OnPackageEntityCallback;
         std::function<void(const std::filesystem::path&)> m_OnOpenUICanvasCallback;

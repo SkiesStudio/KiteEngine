@@ -22,6 +22,7 @@
 #include <Axle/ImageTextureCache.hpp>
 #include <Axle/AssetSerializer.hpp>
 #include <Axle/AssetDSL.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/RenderCommand.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/Components.hpp>
@@ -185,30 +186,32 @@ namespace Axle {
         m_CurrentAssetPath = assetPath;
         if (assetPath.empty() || !std::filesystem::exists(assetPath)) {
             m_HasAsset = false;
-            m_IsAssembly = false;
+            m_IsPrefab = false;
             m_CurrentPackage = {};
-            m_CurrentAssembly = {};
+            m_CurrentPrefab = {};
             return;
         }
 
         std::string ext = PathToUtf8(assetPath.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
-        bool isMaterial = (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) == AssetKind::Material);
-        bool is3D = (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" || isMaterial ||
-            (ext==".axleasset"&&AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath))==AssetKind::Mesh));
+        const AssetKind dslKind = (ext == ".axleasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) : AssetKind::Unknown;
+        bool isMaterial = (dslKind == AssetKind::Material);
+        bool isPrefab = (dslKind == AssetKind::Prefab);
+        bool is3D = (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
+            isMaterial || isPrefab || (dslKind == AssetKind::Mesh));
         if (!is3D) {
             m_HasAsset = false;
-            m_IsAssembly = false;
+            m_IsPrefab = false;
             m_CurrentPackage = {};
-            m_CurrentAssembly = {};
+            m_CurrentPrefab = {};
             return;
         }
 
         if (isMaterial) {
             MaterialComponent mat;
             if (SceneHierarchyPanel::LoadMaterialAsset(assetPath, mat)) {
-                m_IsAssembly = false;
+                m_IsPrefab = false;
                 m_CurrentPackage = {};
                 m_CurrentPackage.Name = PathToUtf8(assetPath.stem());
                 m_CurrentPackage.BoundingSize = glm::vec3(1.0f);
@@ -273,50 +276,52 @@ namespace Axle {
             }
         }
 
-        if (ext == ".axle" && AssemblySerializer::IsAssemblyFile(assetPath)) {
-            m_IsAssembly = true;
-            m_CurrentAssembly = AssemblySerializer::LoadAssemblyData(assetPath, m_SerializerContext);
-            m_HasAsset = m_CurrentAssembly.IsValid;
+        if (isPrefab && PrefabSerializer::IsPrefabFile(assetPath)) {
+            m_IsPrefab = true;
+            m_CurrentPrefab = PrefabSerializer::LoadPrefabDocument(assetPath);
+            m_HasAsset = m_CurrentPrefab.IsValid;
             if (!m_HasAsset) return;
 
-            // Compute aggregate bounding box from assembly
             glm::vec3 minBound(1e9f);
             glm::vec3 maxBound(-1e9f);
             size_t totalVertices = 0;
             size_t totalIndices = 0;
 
-            std::function<void(const AssemblyNode&, const glm::mat4&)> computeBounds = [&](const AssemblyNode& node, const glm::mat4& parentMat) {
-                glm::mat4 localMat = node.Transform.GetTransform();
-                glm::mat4 worldMat = parentMat * localMat;
-                if (node.HasMesh) {
-                    const auto& source=node.Mesh.Source;
+            Scene boundsScene;
+            if (PrefabSerializer::InstantiateDocument(m_CurrentPrefab, &boundsScene, nullptr, glm::vec3(0.0f), m_SerializerContext, true, false)) {
+                boundsScene.UpdateWorldTransforms();
+                auto meshView = boundsScene.GetRegistry().view<MeshInstance3D, TransformComponent>();
+                for (auto entId : meshView) {
+                    const auto& mesh = meshView.get<MeshInstance3D>(entId);
+                    const glm::mat4 worldMat = meshView.get<TransformComponent>(entId).WorldMatrix;
+                    const auto& source = mesh.Source;
                     if (source && !source->Vertices.empty()) {
                         for (const auto& vertex : source->Vertices) {
-                            const auto position=glm::vec3(worldMat*glm::vec4(vertex,1));
-                            minBound=glm::min(minBound,position);maxBound=glm::max(maxBound,position);
+                            const auto position = glm::vec3(worldMat * glm::vec4(vertex, 1.0f));
+                            minBound = glm::min(minBound, position);
+                            maxBound = glm::max(maxBound, position);
                         }
-                        totalVertices+=source->Vertices.size();totalIndices+=source->Indices.size();
+                        totalVertices += source->Vertices.size();
+                        totalIndices += source->Indices.size();
                     } else {
-                        auto half=glm::vec3(0.5f);
-                        if (auto builtin=ParseBuiltinMesh(node.Mesh.AssetPath)) {
-                            const auto* definition=GetBuiltinMeshDefinition(*builtin);
-                            if (definition->Radius>0) half={definition->Radius,definition->Height>0?definition->Height*0.5f:definition->Radius,definition->Radius};
-                        } else {
-                            const auto loaded=AssetSerializer::LoadMesh(FileSystem::ResolveAssetPath(node.Mesh.AssetPath));
-                            if (loaded.Success) half=loaded.SourceData.HalfExtent;
+                        auto half = glm::vec3(0.5f);
+                        if (auto builtin = ParseBuiltinMesh(mesh.AssetPath)) {
+                            const auto* definition = GetBuiltinMeshDefinition(*builtin);
+                            if (definition->Radius > 0) half = {definition->Radius, definition->Height > 0 ? definition->Height * 0.5f : definition->Radius, definition->Radius};
+                        } else if (!mesh.AssetPath.empty()) {
+                            const auto loaded = AssetSerializer::LoadMesh(FileSystem::ResolveAssetPath(mesh.AssetPath));
+                            if (loaded.Success) half = loaded.SourceData.HalfExtent;
                         }
-                        for (int x : {-1,1}) for (int y : {-1,1}) for (int z : {-1,1}) {
-                            const auto position=glm::vec3(worldMat*glm::vec4(half*glm::vec3(x,y,z),1));
-                            minBound=glm::min(minBound,position);maxBound=glm::max(maxBound,position);
+                        for (int x : {-1, 1}) for (int y : {-1, 1}) for (int z : {-1, 1}) {
+                            const auto position = glm::vec3(worldMat * glm::vec4(half * glm::vec3(x, y, z), 1.0f));
+                            minBound = glm::min(minBound, position);
+                            maxBound = glm::max(maxBound, position);
                         }
-                        totalVertices+=24;totalIndices+=36;
+                        totalVertices += 24;
+                        totalIndices += 36;
                     }
                 }
-                for (const auto& child : node.Children) {
-                    computeBounds(child, worldMat);
-                }
-            };
-            computeBounds(m_CurrentAssembly.RootNode, glm::mat4(1.0f));
+            }
 
             if (minBound.x > maxBound.x) {
                 minBound = glm::vec3(-1.0f);
@@ -329,7 +334,6 @@ namespace Axle {
             m_TotalVertices = totalVertices;
             m_TotalTriangles = totalIndices / 3;
 
-            // Reset camera framing
             m_Pitch = 20.0f;
             m_Yaw = 35.0f;
             m_ObjectYaw = 0.0f;
@@ -340,7 +344,7 @@ namespace Axle {
             return;
         }
 
-        m_IsAssembly = false;
+        m_IsPrefab = false;
         m_CurrentPackage = AssetSerializer::LoadPackage(assetPath);
         if (!m_CurrentPackage.Success || m_CurrentPackage.Parts.empty()) {
             m_HasAsset = false;
@@ -427,9 +431,9 @@ namespace Axle {
     void AssetPreviewPanel::SpawnCurrentAssetIntoScene() {
         if (!m_Scene || !m_HasAsset) return;
 
-        if (m_IsAssembly) {
-            auto spawned = m_Scene->InstantiateAssembly(m_CurrentAssetPath, m_PhysicsScene, glm::vec3(0.0f, 1.0f, 0.0f), m_SerializerContext);
-            AXLE_INFO("AssetPreviewPanel: Instantiated Assembly '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
+        if (m_IsPrefab) {
+            auto spawned = m_Scene->InstantiatePrefab(m_CurrentAssetPath, m_PhysicsScene, glm::vec3(0.0f, 1.0f, 0.0f), m_SerializerContext);
+            AXLE_INFO("AssetPreviewPanel: Instantiated Prefab '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
             return;
         }
 
@@ -882,32 +886,15 @@ namespace Axle {
                 for (int stripe = -4; stripe <= 4; ++stripe)
                     addBackdrop("Refraction stripe", {stripe * 0.8f, 0.0f, -4.4f}, {0.36f, 10.0f, 0.04f}, 0.7f);
             }
-        } else if (m_IsAssembly) {
-            auto centeredRoot=m_PreviewScene->CreateEntity("Assembly origin");
-            centeredRoot.SetParent(m_PreviewEntity,false);
-            centeredRoot.GetComponent<TransformComponent>().Translation=-m_Center;
-            std::function<void(const AssemblyNode&, Entity)> spawnNodes = [&](const AssemblyNode& node, Entity parent) {
-                auto part=node.AuthoredUUID ? m_PreviewScene->CreateEntityWithUUID(UUID(node.AuthoredUUID), node.Tag.empty()?"Node":node.Tag)
-                                            : m_PreviewScene->CreateEntity(node.Tag.empty()?"Node":node.Tag);
-                part.SetParent(parent,false);
-                part.GetComponent<TransformComponent>()=node.Transform;
-                if (node.HasMesh) part.AddComponent<MeshInstance3D>()=node.Mesh;
-                if (node.HasMaterial) part.AddComponent<MaterialComponent>()=node.Material;
-                if (node.HasDirectionalLight) part.AddComponent<DirectionalLightComponent>()=node.DirectionalLight;
-                if (node.HasSkybox) part.AddComponent<SkyboxComponent>()=node.Skybox;
-                if (node.HasReflectionProbe) part.AddComponent<ReflectionProbeComponent>()=node.ReflectionProbe;
-                if (node.HasRectLight) part.AddComponent<RectLightComponent>()=node.RectLight;
-                if (node.HasPlanarReflection) part.AddComponent<PlanarReflectionComponent>()=node.PlanarReflection;
-                if (node.HasVolumetricFog) part.AddComponent<VolumetricFogComponent>()=node.VolumetricFog;
-                if (node.HasDDGIProbeGrid) part.AddComponent<DDGIProbeGridComponent>()=node.DDGIProbeGrid;
-                if (node.HasPointLight) part.AddComponent<PointLightComponent>()=node.PointLight;
-                if (node.HasSpotLight) part.AddComponent<SpotLightComponent>()=node.SpotLight;
-                if (node.HasSkeletalMesh) part.AddComponent<SkeletalMeshComponent>()=node.SkeletalMesh;
-                if (node.HasAnimator) part.AddComponent<AnimatorComponent>()=node.Animator;
-                for (const auto& section : node.PassiveSections) m_PreviewScene->StorePassiveSection(part, section.SectionName, section.Lines);
-                for (const auto& child : node.Children) spawnNodes(child,part);
-            };
-            spawnNodes(m_CurrentAssembly.RootNode,centeredRoot);
+        } else if (m_IsPrefab) {
+            auto centeredRoot = m_PreviewScene->CreateEntity("Prefab origin");
+            centeredRoot.SetParent(m_PreviewEntity, false);
+            centeredRoot.GetComponent<TransformComponent>().Translation = -m_Center;
+            Entity prefabRoot = PrefabSerializer::InstantiateDocument(
+                m_CurrentPrefab, m_PreviewScene.get(), nullptr, glm::vec3(0.0f), m_SerializerContext, true, false);
+            if (prefabRoot) {
+                prefabRoot.SetParent(centeredRoot, false);
+            }
         } else {
             for (size_t i = 0; i < m_CurrentPackage.Parts.size(); ++i) {
                 const auto& part = m_CurrentPackage.Parts[i];
@@ -1269,7 +1256,7 @@ namespace Axle {
         ImVec2 footer1(p1.x, footer0.y + footerHeight);
         drawList->AddRectFilled(footer0, footer1, EditorTheme::ToU32(EditorTheme::BgElevated), 4.0f * uiScale);
         drawList->AddRect(footer0, footer1, EditorTheme::ToU32(EditorTheme::BorderSubtle), 4.0f * uiScale, 0, 1.0f);
-        std::string badgeText = isMaterial ? "BaseMaterial3D" : (m_IsAssembly ? "Assembly3D" : "MeshInstance3D");
+        std::string badgeText = isMaterial ? "BaseMaterial3D" : (m_IsPrefab ? "Prefab3D" : "MeshInstance3D");
         if (m_EnvironmentMode == PreviewEnvironmentMode::MatchScene) {
             badgeText += m_HasMatchedSceneLights ? " [Match Scene]" : " [Studio Fallback]";
         }

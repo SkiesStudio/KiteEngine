@@ -11,7 +11,7 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/AssetTypes.hpp>
 #include <Axle/FileSystem.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/PhysicsMaterial.hpp>
 #include <Axle/TerrainAsset.hpp>
@@ -81,11 +81,8 @@ namespace Axle {
         auto ext = PathToUtf8(entry.path().extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
-        if (ext == ".axlemesh") {
+        if (ext == ".axlemesh" || ext == ".axle") {
             return { CBAssetKind::Model3D, "3D Mesh", "MSH", IM_COL32(65, 195, 255, 255) };
-        }
-        if (ext == ".axle") {
-            return { CBAssetKind::Assembly, "Assembly Prefab", "ASY", IM_COL32(255, 175, 45, 255) };
         }
         if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
             return { CBAssetKind::Model3D, "3D Mesh", "3D", IM_COL32(65, 195, 255, 255) };
@@ -141,10 +138,9 @@ namespace Axle {
                     return { CBAssetKind::Other, "Animator Controller", "CTRL", IM_COL32(217, 164, 56, 255) };
                 case Axle::AssetKind::AnimationRetargetProfile:
                     return { CBAssetKind::Other, "Retarget Profile", "RETG", IM_COL32(217, 164, 56, 255) };
+                case Axle::AssetKind::Prefab:
+                    return { CBAssetKind::Assembly, "Prefab Asset", "PFB", IM_COL32(82, 148, 226, 255) };
                 default:
-                    if (AssemblySerializer::IsAssemblyFile(entry.path())) {
-                        return { CBAssetKind::Assembly, "Assembly Prefab", "ASY", IM_COL32(255, 175, 45, 255) };
-                    }
                     return { CBAssetKind::Other, "Axle Asset", "AST", IM_COL32(180, 180, 180, 255) };
             }
         }
@@ -626,6 +622,11 @@ namespace Axle {
                     return true;
                 }
                 return false;
+            }
+            if (kind == AssetKind::Prefab && m_OnOpenAssemblyCallback) {
+                m_OnOpenAssemblyCallback(path);
+                SetStatusNotification("Opened Prefab: " + PathToUtf8(path.filename()));
+                return true;
             }
             if (kind == AssetKind::Skeleton ||
                 kind == AssetKind::SkeletalMesh ||
@@ -1143,17 +1144,17 @@ namespace Axle {
                 }
                 ImGui::EndMenu();
             }
-            if (ImGui::MenuItem("Assembly Prefab (.axleasset)")) {
-                std::filesystem::path newAsmPath = m_CurrentDirectory / "New_Assembly.axleasset";
+            if (ImGui::MenuItem("Prefab Asset (.axleasset)")) {
+                std::filesystem::path newPrefabPath = m_CurrentDirectory / "New_Prefab.axleasset";
                 int counter = 1;
-                while (std::filesystem::exists(newAsmPath)) {
-                    newAsmPath = m_CurrentDirectory / ("New_Assembly_" + std::to_string(counter++) + ".axleasset");
+                while (std::filesystem::exists(newPrefabPath)) {
+                    newPrefabPath = m_CurrentDirectory / ("New_Prefab_" + std::to_string(counter++) + ".axleasset");
                 }
-                if (AssemblySerializer::CreateEmptyAssembly(newAsmPath, PathToUtf8(newAsmPath.stem()))) {
-                    AssetManager::GetOrCreateMetadata(newAsmPath);
-                    SetStatusNotification("Created Assembly: " + PathToUtf8(newAsmPath.filename()));
+                if (PrefabSerializer::CreateEmptyPrefab(newPrefabPath, PathToUtf8(newPrefabPath.stem()))) {
+                    AssetManager::GetOrCreateMetadata(newPrefabPath);
+                    SetStatusNotification("Created Prefab: " + PathToUtf8(newPrefabPath.filename()));
                     if (m_OnOpenAssemblyCallback) {
-                        m_OnOpenAssemblyCallback(newAsmPath);
+                        m_OnOpenAssemblyCallback(newPrefabPath);
                     }
                 }
             }
@@ -1414,7 +1415,8 @@ namespace Axle {
                         if (m_AssetPreviewPanel && !isDir) {
                             std::string ext = PathToUtf8(path.extension());
                             std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                            if (ext == ".axle" || ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                            if (ext == ".axle" || ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
+                                (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(path))) {
                                 m_AssetPreviewPanel->SetAsset(path);
                             }
                         }
@@ -1435,20 +1437,6 @@ namespace Axle {
                                     m_OnOpenHLSLStudioCallback(path);
                                 }
                             }
-                        }
-                        if (ext == ".axle") {
-                            if (ImGui::MenuItem("Open in Assembly Editor")) {
-                                if (m_OnOpenAssemblyCallback) {
-                                    m_OnOpenAssemblyCallback(path);
-                                }
-                            }
-                            if (ImGui::MenuItem("Instantiate into Active Scene")) {
-                                if (m_OnInstantiateAssemblyCallback) {
-                                    m_OnInstantiateAssemblyCallback(path);
-                                    SetStatusNotification("Spawned Assembly: " + PathToUtf8(path.filename()));
-                                }
-                            }
-                            ImGui::Separator();
                         }
 
                         if (ext == ".axlescene" || ext == ".scene") {
@@ -1496,6 +1484,19 @@ namespace Axle {
                                         if (m_OnOpenFlatMaterialInStudioCallback) {
                                             m_OnOpenFlatMaterialInStudioCallback(path);
                                         }
+                                    }
+                                }
+                                ImGui::Separator();
+                            } else if (assetKind == AssetKind::Prefab) {
+                                if (ImGui::MenuItem("Open in Prefab Editor")) {
+                                    if (m_OnOpenAssemblyCallback) {
+                                        m_OnOpenAssemblyCallback(path);
+                                    }
+                                }
+                                if (ImGui::MenuItem("Instantiate into Active Scene")) {
+                                    if (m_OnInstantiatePrefabCallback) {
+                                        m_OnInstantiatePrefabCallback(path);
+                                        SetStatusNotification("Spawned Prefab: " + PathToUtf8(path.filename()));
                                     }
                                 }
                                 ImGui::Separator();
@@ -1954,17 +1955,17 @@ namespace Axle {
                         }
                         ImGui::EndMenu();
                     }
-                    if (ImGui::MenuItem("Assembly (.axle)")) {
-                        std::filesystem::path newAsmPath = m_CurrentDirectory / "New_Assembly.axle";
+                    if (ImGui::MenuItem("Prefab Asset (.axleasset)")) {
+                        std::filesystem::path newPrefabPath = m_CurrentDirectory / "New_Prefab.axleasset";
                         int counter = 1;
-                        while (std::filesystem::exists(newAsmPath)) {
-                            newAsmPath = m_CurrentDirectory / ("New_Assembly_" + std::to_string(counter++) + ".axle");
+                        while (std::filesystem::exists(newPrefabPath)) {
+                            newPrefabPath = m_CurrentDirectory / ("New_Prefab_" + std::to_string(counter++) + ".axleasset");
                         }
-                        if (AssemblySerializer::CreateEmptyAssembly(newAsmPath, PathToUtf8(newAsmPath.stem()))) {
-                            AssetManager::GetOrCreateMetadata(newAsmPath);
-                            SetStatusNotification("Created Assembly: " + PathToUtf8(newAsmPath.filename()));
+                        if (PrefabSerializer::CreateEmptyPrefab(newPrefabPath, PathToUtf8(newPrefabPath.stem()))) {
+                            AssetManager::GetOrCreateMetadata(newPrefabPath);
+                            SetStatusNotification("Created Prefab: " + PathToUtf8(newPrefabPath.filename()));
                             if (m_OnOpenAssemblyCallback) {
-                                m_OnOpenAssemblyCallback(newAsmPath);
+                                m_OnOpenAssemblyCallback(newPrefabPath);
                             }
                             RefreshThumbnails();
                         }

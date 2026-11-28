@@ -120,27 +120,31 @@ int Run(int argc, wchar_t** argv) {
         CHECK(!serializer.Serialize(root / "assets/scenes/Conflict.axlescene") && FileSystem::ReadTextFile(uiPath) == savedUI);
         scene->DestroyEntity(secondUI); scene->DestroyEntity(thirdUI); canvas.Document->SetDirty(false);
         {
-            AssemblyData data; data.IsValid = true; data.Name = "Wide and deep native data"; data.RootNode.AuthoredUUID = 10000;
-            auto addData = [&](AssemblyNode& node, std::uint64_t id) {
-                node.AuthoredUUID = id; std::ostringstream encoded;
+            PrefabDocument data; data.IsValid = true; data.Name = "Wide and deep native data"; data.RootNode.NodeUUID = 10000;
+            auto addData = [&](PrefabNode& node, std::uint64_t id) {
+                node.NodeUUID = id; std::ostringstream encoded;
                 WriteExtensionDocument(encoded,{"studio.mover/Mover",1,true,false,std::to_string(id)+" \"node"+std::to_string(id)+"\""});
                 std::istringstream source(encoded.str()); std::string header; std::getline(source,header);
                 UnknownComponentSection section{header.substr(4,header.size()-5),{}};
                 std::string line; while(std::getline(source,line)) section.Lines.push_back(line);
                 node.PassiveSections.push_back(std::move(section));
             };
-            for(unsigned i=0;i<101;++i) { AssemblyNode child; addData(child,10100+i); data.RootNode.Children.push_back(std::move(child)); }
-            AssemblyNode nested; addData(nested,20000); data.RootNode.Children[0].Children.push_back(std::move(nested));
+            for(unsigned i=0;i<101;++i) { PrefabNode child; addData(child,10100+i); data.RootNode.Children.push_back(std::move(child)); }
+            PrefabNode nested; addData(nested,20000); data.RootNode.Children[0].Children.push_back(std::move(nested));
             auto* deep = &data.RootNode.Children[1];
-            for(unsigned i=0;i<20;++i) { AssemblyNode child; addData(child,30000+i); deep->Children.push_back(std::move(child)); deep=&deep->Children.back(); }
-            data.RootNode.HasRectLight = true;
-            data.RootNode.RectLight.Shape = AreaLightShape::Disk;
-            data.RootNode.RectLight.Width = 3.0f;
-            data.RootNode.HasPlanarReflection = true;
-            data.RootNode.PlanarReflection.MaxRoughness = 0.25f;
-            data.RootNode.PlanarReflection.EdgeFadeDistance = 0.20f;
-            const auto file = root / "assets/Wide.axle"; CHECK(AssemblySerializer::SaveAssemblyData(file,data));
-            AssemblyEditorPanel panel; panel.SetAssembly(file); CHECK(panel.GetAssemblyData().IsValid);
+            for(unsigned i=0;i<20;++i) { PrefabNode child; addData(child,30000+i); deep->Children.push_back(std::move(child)); deep=&deep->Children.back(); }
+            ComponentPropertyTree rectTree;
+            rectTree.ComponentName = "RectLightComponent";
+            rectTree.Properties["Shape"] = PropertyValue::FromString("Disk");
+            rectTree.Properties["Width"] = PropertyValue::FromFloat(3.0f);
+            data.RootNode.SetComponentTree(std::move(rectTree));
+            ComponentPropertyTree reflTree;
+            reflTree.ComponentName = "PlanarReflectionComponent";
+            reflTree.Properties["MaxRoughness"] = PropertyValue::FromFloat(0.25f);
+            reflTree.Properties["EdgeFadeDistance"] = PropertyValue::FromFloat(0.20f);
+            data.RootNode.SetComponentTree(std::move(reflTree));
+            const auto file = root / "assets/Wide.axleasset"; CHECK(PrefabSerializer::SavePrefabDocument(file,data));
+            AssemblyEditorPanel panel; panel.SetAssembly(file); CHECK(panel.GetPrefabDocument().IsValid);
             const auto preview = panel.GetPreviewScene(); CHECK(preview && preview->GetEntityByUUID(UUID(20000)) && preview->GetEntityByUUID(UUID(10200)));
             auto previewLamp = preview->GetEntityByUUID(UUID(10000));
             CHECK(previewLamp && previewLamp.HasComponent<RectLightComponent>());
@@ -151,21 +155,26 @@ int Run(int argc, wchar_t** argv) {
             CHECK(previewWorld.RectLights.size() == 1 && previewWorld.PlanarReflectors.size() == 1);
             previewLamp.GetComponent<RectLightComponent>().Width = 4.5f;
             previewLamp.GetComponent<PlanarReflectionComponent>().EdgeFadeDistance = 0.45f;
-            CHECK(panel.SaveDocument()); auto saved = AssemblySerializer::LoadAssemblyData(file);
-            CHECK(saved.RootNode.HasRectLight && saved.RootNode.RectLight.Width == 4.5f);
-            CHECK(saved.RootNode.RectLight.Shape == AreaLightShape::Disk);
-            CHECK(saved.RootNode.HasPlanarReflection && saved.RootNode.PlanarReflection.EdgeFadeDistance == 0.45f);
+            CHECK(panel.SaveDocument()); auto saved = PrefabSerializer::LoadPrefabDocument(file);
+            CHECK(saved.RootNode.HasComponent("RectLightComponent"));
+            CHECK(saved.RootNode.FindProperty("RectLightComponent", "Width") &&
+                  saved.RootNode.FindProperty("RectLightComponent", "Width")->AsFloat() == 4.5f);
+            CHECK(saved.RootNode.FindProperty("RectLightComponent", "Shape") &&
+                  saved.RootNode.FindProperty("RectLightComponent", "Shape")->AsString() == "Disk");
+            CHECK(saved.RootNode.HasComponent("PlanarReflectionComponent"));
+            CHECK(saved.RootNode.FindProperty("PlanarReflectionComponent", "EdgeFadeDistance") &&
+                  saved.RootNode.FindProperty("PlanarReflectionComponent", "EdgeFadeDistance")->AsFloat() == 0.45f);
             previewLamp.RemoveComponent<RectLightComponent>();
             previewLamp.RemoveComponent<PlanarReflectionComponent>();
             CHECK(panel.SaveDocument());
-            const auto cleared = AssemblySerializer::LoadAssemblyData(file);
-            CHECK(!cleared.RootNode.HasRectLight && !cleared.RootNode.HasPlanarReflection);
+            const auto cleared = PrefabSerializer::LoadPrefabDocument(file);
+            CHECK(!cleared.RootNode.HasComponent("RectLightComponent") && !cleared.RootNode.HasComponent("PlanarReflectionComponent"));
             ExtensionDocument first, last;
             const auto& a = saved.RootNode.Children[0].Children[0].PassiveSections.front();
             const auto& b = saved.RootNode.Children[100].PassiveSections.front();
             CHECK(ParseExtensionDocument(a.SectionName,a.Lines,first) && ParseExtensionDocument(b.SectionName,b.Lines,last));
             CHECK(first.Payload == "20000 \"node20000\"" && last.Payload == "10200 \"node10200\"");
-            CHECK(saved.RootNode.Children[0].Children[0].AuthoredUUID == 20000 && saved.RootNode.Children[100].AuthoredUUID == 10200);
+            CHECK(saved.RootNode.Children[0].Children[0].NodeUUID == 20000 && saved.RootNode.Children[100].NodeUUID == 10200);
             panel.ShutdownPreview();
         }
         uiReloaded.reset(); scene->DestroyEntity(ui);

@@ -48,16 +48,16 @@ namespace Axle {
     }
 
     void AssemblyEditorPanel::SetAssembly(const std::filesystem::path& filepath) {
-        auto candidate = AssemblySerializer::LoadAssemblyData(filepath, m_SerializerContext);
-        if (!candidate.IsValid) { m_StatusMessage = "Could not open Assembly: " + PathToUtf8(filepath); return; }
+        auto candidate = PrefabSerializer::LoadPrefabDocument(filepath);
+        if (!candidate.IsValid) { m_StatusMessage = "Could not open Prefab: " + PathToUtf8(filepath); return; }
         m_CurrentAssetPath = filepath;
-        m_AssemblyData = std::move(candidate);
+        m_PrefabData = std::move(candidate);
         m_NodeIndexToEntityID.clear();
-        m_HasAssembly = m_AssemblyData.IsValid;
+        m_HasAssembly = m_PrefabData.IsValid;
         m_IsOpen = true;
         m_IsDirty = false;
         m_SelectedNodeIndex = 0;
-        m_SelectedNode = m_HasAssembly ? &m_AssemblyData.RootNode : nullptr;
+        m_SelectedNode = m_HasAssembly ? &m_PrefabData.RootNode : nullptr;
 
         m_Pitch = 22.0f;
         m_Yaw = 40.0f;
@@ -65,66 +65,68 @@ namespace Axle {
         m_PanOffset = glm::vec3(0.0f);
 
         SyncPreviewScene();
-        if (m_HasAssembly) m_SelectedNodeIndex = m_AssemblyData.RootNode.AuthoredUUID;
+        if (m_HasAssembly) m_SelectedNodeIndex = static_cast<std::uint64_t>(m_PrefabData.RootNode.NodeUUID);
     }
 
     bool AssemblyEditorPanel::CapturePreviewData() {
         if (!m_PreviewScene || !m_HasAssembly || m_NodeIndexToEntityID.empty()) return true;
-        std::function<bool(AssemblyNode&)> capture = [&](AssemblyNode& node) {
-            const auto found = m_NodeIndexToEntityID.find(node.AuthoredUUID);
-            if (found != m_NodeIndexToEntityID.end()) {
-                Entity entity{static_cast<entt::entity>(found->second), m_PreviewScene.get()};
-                if (!entity) return false;
-                std::vector<UnknownComponentSection> sections;
-                if (const auto* passive = m_PreviewScene->GetPassiveSections(entity)) sections = *passive;
-                std::ostringstream encoded;
-                if (!m_PreviewScene->SerializeExtensions(entity, encoded)) return false;
-                UnknownComponentSection current;
-                const auto flush = [&] {
-                    if (current.SectionName.empty()) return true;
-                    if (std::any_of(sections.begin(), sections.end(), [&](const auto& other) { return other.SectionName == current.SectionName; })) return false;
-                    sections.push_back(std::move(current)); current = {}; return true;
-                };
-                std::istringstream input(encoded.str()); std::string line;
-                while (std::getline(input, line)) {
-                    if (line.starts_with("    ") && !line.starts_with("     ") && line.ends_with(':')) {
-                        if (!flush()) return false;
-                        current.SectionName = line.substr(4, line.size() - 5);
-                    } else if (!current.SectionName.empty()) current.Lines.push_back(line);
-                }
-                if (!flush()) return false;
-                node.HasDirectionalLight = entity.HasComponent<DirectionalLightComponent>();
-                if (node.HasDirectionalLight) node.DirectionalLight = entity.GetComponent<DirectionalLightComponent>();
-                node.HasSkybox = entity.HasComponent<SkyboxComponent>();
-                if (node.HasSkybox) node.Skybox = entity.GetComponent<SkyboxComponent>();
-                node.HasReflectionProbe = entity.HasComponent<ReflectionProbeComponent>();
-                if (node.HasReflectionProbe) node.ReflectionProbe = entity.GetComponent<ReflectionProbeComponent>();
-                node.HasRectLight = entity.HasComponent<RectLightComponent>();
-                if (node.HasRectLight) node.RectLight = entity.GetComponent<RectLightComponent>();
-                node.HasPlanarReflection = entity.HasComponent<PlanarReflectionComponent>();
-                if (node.HasPlanarReflection) node.PlanarReflection = entity.GetComponent<PlanarReflectionComponent>();
-                node.HasVolumetricFog = entity.HasComponent<VolumetricFogComponent>();
-                if (node.HasVolumetricFog) node.VolumetricFog = entity.GetComponent<VolumetricFogComponent>();
-                node.HasDDGIProbeGrid = entity.HasComponent<DDGIProbeGridComponent>();
-                if (node.HasDDGIProbeGrid) node.DDGIProbeGrid = entity.GetComponent<DDGIProbeGridComponent>();
-                node.HasSkeletalMesh = entity.HasComponent<SkeletalMeshComponent>();
-                if (node.HasSkeletalMesh) node.SkeletalMesh = entity.GetComponent<SkeletalMeshComponent>();
-                node.HasAnimator = entity.HasComponent<AnimatorComponent>();
-                if (node.HasAnimator) node.Animator = entity.GetComponent<AnimatorComponent>();
-                node.HasBoneSocket = entity.HasComponent<BoneSocketComponent>();
-                if (node.HasBoneSocket) node.BoneSocket = entity.GetComponent<BoneSocketComponent>();
-                node.HasFootIK = entity.HasComponent<FootIKComponent>();
-                if (node.HasFootIK) node.FootIK = entity.GetComponent<FootIKComponent>();
-                node.HasVFX = entity.HasComponent<VFXComponent>();
-                if (node.HasVFX) node.VFX = entity.GetComponent<VFXComponent>();
-                node.HasCharacterVFX = entity.HasComponent<CharacterVFXComponent>();
-                if (node.HasCharacterVFX) node.CharacterVFX = entity.GetComponent<CharacterVFXComponent>();
-                node.PassiveSections = std::move(sections); node.AuthoredUUID = entity.GetUUID();
+        const auto rootIt = m_NodeIndexToEntityID.find(static_cast<std::uint64_t>(m_PrefabData.RootNode.NodeUUID));
+        if (rootIt == m_NodeIndexToEntityID.end()) return false;
+        Entity rootEntity{ static_cast<entt::entity>(rootIt->second), m_PreviewScene.get() };
+        if (!rootEntity) return false;
+        PrefabDocument captured = PrefabSerializer::CaptureFromEntity(rootEntity, nullptr, m_SerializerContext);
+        if (!captured.IsValid) return false;
+
+        std::function<void(PrefabNode&, const PrefabNode&)> reconcile = [&](PrefabNode& existing, const PrefabNode& fresh) {
+            existing.Tag = fresh.Tag;
+            existing.Transform = fresh.Transform;
+            existing.InheritTransform = fresh.InheritTransform;
+            existing.InheritScale = fresh.InheritScale;
+            existing.Components = fresh.Components;
+            existing.PassiveSections = fresh.PassiveSections;
+
+            std::unordered_map<std::uint64_t, const PrefabNode*> freshChildrenByUUID;
+            freshChildrenByUUID.reserve(fresh.Children.size());
+            for (const auto& fc : fresh.Children) {
+                freshChildrenByUUID.emplace(static_cast<std::uint64_t>(fc.NodeUUID), &fc);
             }
-            for (auto& child : node.Children) if (!capture(child)) return false;
-            return true;
+
+            std::vector<PrefabNode> reconciledChildren;
+            reconciledChildren.reserve(fresh.Children.size());
+            std::unordered_set<std::uint64_t> keptUUIDs;
+            keptUUIDs.reserve(fresh.Children.size());
+            for (auto& ec : existing.Children) {
+                const std::uint64_t cid = static_cast<std::uint64_t>(ec.NodeUUID);
+                const auto it = freshChildrenByUUID.find(cid);
+                if (it != freshChildrenByUUID.end()) {
+                    reconcile(ec, *it->second);
+                    keptUUIDs.insert(cid);
+                    reconciledChildren.push_back(std::move(ec));
+                }
+            }
+            for (const auto& fc : fresh.Children) {
+                const std::uint64_t cid = static_cast<std::uint64_t>(fc.NodeUUID);
+                if (keptUUIDs.insert(cid).second) {
+                    reconciledChildren.push_back(fc);
+                }
+            }
+            existing.Children = std::move(reconciledChildren);
         };
-        return capture(m_AssemblyData.RootNode);
+
+        reconcile(m_PrefabData.RootNode, captured.RootNode);
+        m_PrefabData.IsValid = true;
+        const std::uint64_t selectedUUID = m_SelectedNodeIndex;
+        m_SelectedNode = nullptr;
+        std::function<void(PrefabNode&)> reselect = [&](PrefabNode& node) {
+            if (static_cast<std::uint64_t>(node.NodeUUID) == selectedUUID) m_SelectedNode = &node;
+            for (auto& ch : node.Children) reselect(ch);
+        };
+        reselect(m_PrefabData.RootNode);
+        if (!m_SelectedNode) {
+            m_SelectedNode = &m_PrefabData.RootNode;
+            m_SelectedNodeIndex = static_cast<std::uint64_t>(m_PrefabData.RootNode.NodeUUID);
+        }
+        return true;
     }
     bool AssemblyEditorPanel::SaveDocument() { return SaveAssembly(); }
     void AssemblyEditorPanel::DiscardChanges() { if (!m_CurrentAssetPath.empty()) SetAssembly(m_CurrentAssetPath); }
@@ -132,19 +134,20 @@ namespace Axle {
         m_ComponentDrawer = {}; m_AddComponentDrawer = {};
         if (m_PreviewScene) m_PreviewScene->Clear();
         m_PreviewScene.reset(); m_NodeIndexToEntityID.clear();
+        m_SelectedNode = nullptr;
     }
     bool AssemblyEditorPanel::SaveAssembly() {
         if (!m_HasAssembly || m_CurrentAssetPath.empty()) return false;
-        if (!CapturePreviewData()) { m_StatusMessage = "Could not save plugin data in the Assembly preview."; return false; }
+        if (!CapturePreviewData()) { m_StatusMessage = "Could not save plugin data in the Prefab preview."; return false; }
 
-        if (AssemblySerializer::SaveAssemblyData(m_CurrentAssetPath, m_AssemblyData)) {
+        if (PrefabSerializer::SavePrefabDocument(m_CurrentAssetPath, m_PrefabData)) {
             m_IsDirty = false;
-            m_StatusMessage = "Saved Assembly successfully!";
+            m_StatusMessage = "Saved Prefab successfully!";
             m_StatusTimer = 3.5f;
-            AXLE_INFO("Assembly Editor: Saved '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
+            AXLE_INFO("Prefab Editor: Saved '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
             return true;
         }
-        m_StatusMessage = "Could not save Assembly. Changes are still pending.";
+        m_StatusMessage = "Could not save Prefab. Changes are still pending.";
         return false;
     }
 
@@ -154,8 +157,8 @@ namespace Axle {
         // Auto-save before instantiating if modified
         if (m_IsDirty && !SaveAssembly()) return;
 
-        m_Scene->InstantiateAssembly(m_CurrentAssetPath, m_PhysicsScene, glm::vec3(0.0f), m_SerializerContext);
-        m_StatusMessage = "Added Assembly instance into active Scene!";
+        m_Scene->InstantiatePrefab(m_CurrentAssetPath, m_PhysicsScene, glm::vec3(0.0f), m_SerializerContext);
+        m_StatusMessage = "Added Prefab instance into active Scene!";
         m_StatusTimer = 3.5f;
     }
 
@@ -199,101 +202,19 @@ namespace Axle {
             ResolveMeshResources(mesh, m_SerializerContext);
         }
 
-        // 3. Recursive Assembly Hierarchy
+        // 3. Recursive Prefab Hierarchy
         if (m_HasAssembly) {
-            std::function<void(AssemblyNode&, Entity)> buildNode = [&](AssemblyNode& node, Entity parent) {
-                Entity ent = node.AuthoredUUID ? m_PreviewScene->CreateEntityWithUUID(UUID(node.AuthoredUUID), node.Tag.empty() ? "Part" : node.Tag)
-                                              : m_PreviewScene->CreateEntity(node.Tag.empty() ? "Part" : node.Tag);
-                if (parent) {
-                    ent.SetParent(parent, false);
-                }
-                ent.GetComponent<TransformComponent>() = node.Transform;
-                for (const auto& section : node.PassiveSections) {
-                    m_PreviewScene->StorePassiveSection(ent, section.SectionName, section.Lines);
-                }
-
-                if (node.HasMesh) {
-                    auto& mesh = ent.AddComponent<MeshInstance3D>();
-                    mesh = node.Mesh;
-                    ResolveMeshResources(mesh, m_SerializerContext);
-                }
-
-                if (node.HasMaterial) {
-                    auto& mat = ent.AddComponent<MaterialComponent>();
-                    mat = node.Material;
-                }
-
-                if (node.HasDirectionalLight) {
-                    ent.AddComponent<DirectionalLightComponent>(node.DirectionalLight);
-                }
-                if (node.HasSkybox) {
-                    ent.AddComponent<SkyboxComponent>(node.Skybox);
-                }
-                if (node.HasReflectionProbe) {
-                    ent.AddComponent<ReflectionProbeComponent>(node.ReflectionProbe);
-                }
-                if (node.HasRectLight) {
-                    ent.AddComponent<RectLightComponent>(node.RectLight);
-                }
-                if (node.HasPlanarReflection) {
-                    ent.AddComponent<PlanarReflectionComponent>(node.PlanarReflection);
-                }
-                if (node.HasVolumetricFog) {
-                    ent.AddComponent<VolumetricFogComponent>(node.VolumetricFog);
-                }
-                if (node.HasDDGIProbeGrid) {
-                    ent.AddComponent<DDGIProbeGridComponent>(node.DDGIProbeGrid);
-                }
-
-                if (node.HasSkeletalMesh) {
-                    auto& skm = ent.AddComponent<SkeletalMeshComponent>();
-                    skm = node.SkeletalMesh;
-                }
-                if (node.HasAnimator) {
-                    auto& anim = ent.AddComponent<AnimatorComponent>();
-                    anim = node.Animator;
-                }
-                if (node.HasBoneSocket) {
-                    ent.AddComponent<BoneSocketComponent>(node.BoneSocket);
-                }
-                if (node.HasFootIK) {
-                    ent.AddComponent<FootIKComponent>(node.FootIK);
-                }
-                if (node.HasSkeletalMesh || node.HasAnimator) {
-                    auto* skmPtr = ent.HasComponent<SkeletalMeshComponent>() ? &ent.GetComponent<SkeletalMeshComponent>() : nullptr;
-                    auto* animPtr = ent.HasComponent<AnimatorComponent>() ? &ent.GetComponent<AnimatorComponent>() : nullptr;
-                    ResolveAnimationBinding(skmPtr, animPtr, PathToUtf8(m_CurrentAssetPath));
-                }
-
-                if (node.HasCollisionShape) {
-                    auto& col = ent.AddComponent<CollisionShape3D>();
-                    col = node.CollisionShape;
-                }
-
-                if (node.HasRigidBody) {
-                    auto& rb = ent.AddComponent<RigidBody3D>();
-                    rb = node.RigidBody;
-                }
-
-                if (node.HasVFX) {
-                    auto& vfx = ent.AddComponent<VFXComponent>(node.VFX);
-                    vfx.ClearRuntimeState();
-                }
-
-                if (node.HasCharacterVFX) {
-                    auto& cvfx = ent.AddComponent<CharacterVFXComponent>(node.CharacterVFX);
-                    cvfx.ClearRuntimeState();
-                }
-
-                node.AuthoredUUID = ent.GetUUID();
-                m_NodeIndexToEntityID[node.AuthoredUUID] = static_cast<uint32_t>((entt::entity)ent);
-
-                for (size_t i = 0; i < node.Children.size(); ++i) {
-                    buildNode(node.Children[i], ent);
-                }
-            };
-
-            buildNode(m_AssemblyData.RootNode, Entity{});
+            if (PrefabSerializer::InstantiateDocument(
+                    m_PrefabData, m_PreviewScene.get(), nullptr, glm::vec3(0.0f), m_SerializerContext, true, false)) {
+                std::function<void(PrefabNode&)> recordMap = [&](PrefabNode& node) {
+                    Entity ent = m_PreviewScene->GetEntityByUUID(node.NodeUUID);
+                    if (ent) {
+                        m_NodeIndexToEntityID[static_cast<std::uint64_t>(node.NodeUUID)] = static_cast<uint32_t>(static_cast<entt::entity>(ent));
+                    }
+                    for (auto& child : node.Children) recordMap(child);
+                };
+                recordMap(m_PrefabData.RootNode);
+            }
         }
 
         m_PreviewScene->UpdateWorldTransforms();
@@ -386,7 +307,7 @@ namespace Axle {
         }
     }
 
-    void AssemblyEditorPanel::DrawNodeHierarchy(AssemblyNode& node, std::uint64_t index, std::uint64_t& selectedId, AssemblyNode*& selectedNode) {
+    void AssemblyEditorPanel::DrawNodeHierarchy(PrefabNode& node, std::uint64_t index, std::uint64_t& selectedId, PrefabNode*& selectedNode) {
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
         if (index == selectedId) {
             flags |= ImGuiTreeNodeFlags_Selected;
@@ -407,12 +328,18 @@ namespace Axle {
 
         if (ImGui::BeginPopupContextItem()) {
             if (ImGui::MenuItem("+ Add Child Part")) {
-                AssemblyNode newChild;
+                PrefabNode newChild;
+                newChild.NodeUUID = UUID();
+                newChild.ParentUUID = node.NodeUUID;
                 newChild.Tag = "Part_" + std::to_string(node.Children.size() + 1);
-                newChild.HasMesh = true;
-                newChild.Mesh.AssetPath = "builtin://cube";
-                newChild.HasCollisionShape = true;
-                node.Children.push_back(newChild);
+                ComponentPropertyTree meshTree;
+                meshTree.ComponentName = "MeshInstance3D";
+                meshTree.Properties["AssetPath"] = PropertyValue::FromString("builtin://cube");
+                newChild.SetComponentTree(std::move(meshTree));
+                ComponentPropertyTree colTree;
+                colTree.ComponentName = "CollisionShape3D";
+                newChild.SetComponentTree(std::move(colTree));
+                node.Children.push_back(std::move(newChild));
                 m_IsDirty = true;
                 SyncPreviewScene();
             }
@@ -421,7 +348,7 @@ namespace Axle {
 
         if (opened && !node.Children.empty()) {
             for (size_t i = 0; i < node.Children.size(); ++i) {
-                auto childId = node.Children[i].AuthoredUUID;
+                auto childId = static_cast<std::uint64_t>(node.Children[i].NodeUUID);
                 DrawNodeHierarchy(node.Children[i], childId, selectedId, selectedNode);
             }
             ImGui::TreePop();
@@ -429,6 +356,7 @@ namespace Axle {
     }
 
     static void DrawVec3(const char* label, glm::vec3& values, float resetValue = 0.0f) {
+        (void)resetValue;
         ImGui::PushID(label);
         ImGui::Columns(2);
         ImGui::SetColumnWidth(0, 95.0f);
@@ -449,348 +377,170 @@ namespace Axle {
         ImGui::PopID();
     }
 
-    void AssemblyEditorPanel::DrawNodeInspector(AssemblyNode* node) {
-        if (!node) {
+    void AssemblyEditorPanel::DrawNodeInspector(PrefabNode* node) {
+        if (!node || !m_PreviewScene) {
             ImGui::TextDisabled("No part selected in hierarchy.");
             return;
         }
+        const auto entIt = m_NodeIndexToEntityID.find(static_cast<std::uint64_t>(node->NodeUUID));
+        if (entIt == m_NodeIndexToEntityID.end()) {
+            ImGui::TextDisabled("Preview entity not ready.");
+            return;
+        }
+        Entity ent{ static_cast<entt::entity>(entIt->second), m_PreviewScene.get() };
+        if (!ent) return;
 
+        auto& tagComp = ent.GetComponent<TagComponent>();
         char tagBuf[128];
-        std::strncpy(tagBuf, node->Tag.c_str(), sizeof(tagBuf) - 1);
+        std::strncpy(tagBuf, tagComp.Tag.c_str(), sizeof(tagBuf) - 1);
         tagBuf[sizeof(tagBuf) - 1] = '\0';
         ImGui::Text("Part Name:");
         ImGui::SameLine();
         if (ImGui::InputText("##PartName", tagBuf, sizeof(tagBuf))) {
+            tagComp.Tag = tagBuf;
             node->Tag = tagBuf;
             m_IsDirty = true;
-            SyncPreviewScene();
         }
         ImGui::Separator();
 
         // 1. TransformComponent
         if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
-            glm::vec3 translation = node->Transform.Translation;
+            auto& tr = ent.GetComponent<TransformComponent>();
+            glm::vec3 translation = tr.Translation;
             DrawVec3("Translation", translation);
-            if (translation != node->Transform.Translation) {
+            if (translation != tr.Translation) {
+                tr.Translation = translation;
                 node->Transform.Translation = translation;
+                m_PreviewScene->UpdateWorldTransforms();
                 m_IsDirty = true;
-                SyncPreviewScene();
             }
 
-            glm::vec3 eulerAngles = glm::degrees(glm::eulerAngles(node->Transform.Rotation));
+            glm::vec3 eulerAngles = glm::degrees(glm::eulerAngles(tr.Rotation));
             glm::vec3 oldEuler = eulerAngles;
             DrawVec3("Rotation", eulerAngles);
             if (eulerAngles != oldEuler) {
-                node->Transform.Rotation = glm::quat(glm::radians(eulerAngles));
+                tr.Rotation = glm::quat(glm::radians(eulerAngles));
+                node->Transform.Rotation = tr.Rotation;
+                m_PreviewScene->UpdateWorldTransforms();
                 m_IsDirty = true;
-                SyncPreviewScene();
             }
 
-            glm::vec3 scale = node->Transform.Scale;
+            glm::vec3 scale = tr.Scale;
             DrawVec3("Scale", scale, 1.0f);
-            if (scale != node->Transform.Scale) {
+            if (scale != tr.Scale) {
+                tr.Scale = scale;
                 node->Transform.Scale = scale;
+                m_PreviewScene->UpdateWorldTransforms();
                 m_IsDirty = true;
-                SyncPreviewScene();
             }
         }
 
         // 2. MeshInstance3D
         if (ImGui::CollapsingHeader("Mesh Instance 3D", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Checkbox("Enable Mesh", &node->HasMesh)) {
+            bool hasMesh = ent.HasComponent<MeshInstance3D>();
+            if (ImGui::Checkbox("Enable Mesh", &hasMesh)) {
+                if (hasMesh) ent.AddComponent<MeshInstance3D>();
+                else ent.RemoveComponent<MeshInstance3D>();
                 m_IsDirty = true;
-                SyncPreviewScene();
             }
-            if (node->HasMesh) {
+            if (ent.HasComponent<MeshInstance3D>()) {
+                auto& mesh = ent.GetComponent<MeshInstance3D>();
                 char pathBuf[256];
-                std::strncpy(pathBuf, node->Mesh.AssetPath.c_str(), sizeof(pathBuf) - 1);
+                std::strncpy(pathBuf, mesh.AssetPath.c_str(), sizeof(pathBuf) - 1);
                 pathBuf[sizeof(pathBuf) - 1] = '\0';
                 ImGui::Text("Mesh Path:");
                 if (ImGui::InputText("##MeshAssetPath", pathBuf, sizeof(pathBuf))) {
-                    node->Mesh.AssetPath = pathBuf;
-                    node->Mesh.VAO = nullptr; // force reload
-                    node->Mesh.RHIMeshAsset = nullptr;
+                    mesh.AssetPath = pathBuf;
+                    mesh.VAO = nullptr;
+                    mesh.RHIMeshAsset = nullptr;
+                    ResolveMeshResources(mesh, m_SerializerContext);
                     m_IsDirty = true;
-                    SyncPreviewScene();
                 }
-
-                // Drop target for 3D model from Content Browser
                 if (ImGui::BeginDragDropTarget()) {
                     if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
                         std::string droppedPath = (const char*)payload->Data;
                         std::string ext = std::filesystem::path(droppedPath).extension().string();
                         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                        if (ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb") {
-                            node->Mesh.AssetPath = droppedPath;
-                            node->Mesh.VAO = nullptr;
-                            node->Mesh.RHIMeshAsset = nullptr;
+                        if (ext == ".axle" || ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb") {
+                            mesh.AssetPath = droppedPath;
+                            mesh.VAO = nullptr;
+                            mesh.RHIMeshAsset = nullptr;
+                            ResolveMeshResources(mesh, m_SerializerContext);
                             m_IsDirty = true;
-                            SyncPreviewScene();
                         }
                     }
                     ImGui::EndDragDropTarget();
                 }
 
                 const char* patterns[] = { "0: World XZ Caro", "1: 3D Caro", "2: Spherical Caro", "3: Solid Color" };
-                int currentPat = node->Mesh.PatternMode;
+                int currentPat = mesh.PatternMode;
                 if (ImGui::Combo("Pattern Mode", &currentPat, patterns, 4)) {
-                    node->Mesh.PatternMode = currentPat;
+                    mesh.PatternMode = currentPat;
                     m_IsDirty = true;
-                    SyncPreviewScene();
                 }
-
-                if (ImGui::SliderFloat("Tile Scale", &node->Mesh.TileScale, 0.2f, 32.0f, "%.1fx")) {
-                    m_IsDirty = true;
-                    SyncPreviewScene();
-                }
-
-                if (ImGui::ColorEdit4("Color 1", glm::value_ptr(node->Mesh.Color1))) {
-                    m_IsDirty = true;
-                    SyncPreviewScene();
-                }
-                if (ImGui::ColorEdit4("Color 2", glm::value_ptr(node->Mesh.Color2))) {
-                    m_IsDirty = true;
-                    SyncPreviewScene();
-                }
+                if (ImGui::SliderFloat("Tile Scale", &mesh.TileScale, 0.2f, 32.0f, "%.1fx")) m_IsDirty = true;
+                if (ImGui::ColorEdit4("Color 1", glm::value_ptr(mesh.Color1))) m_IsDirty = true;
+                if (ImGui::ColorEdit4("Color 2", glm::value_ptr(mesh.Color2))) m_IsDirty = true;
             }
         }
 
         // 3. CollisionShape3D
         if (ImGui::CollapsingHeader("Collision Shape 3D", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Checkbox("Enable Collider", &node->HasCollisionShape)) {
+            bool hasCol = ent.HasComponent<CollisionShape3D>();
+            if (ImGui::Checkbox("Enable Collider", &hasCol)) {
+                if (hasCol) ent.AddComponent<CollisionShape3D>();
+                else ent.RemoveComponent<CollisionShape3D>();
                 m_IsDirty = true;
-                SyncPreviewScene();
             }
-            if (node->HasCollisionShape) {
+            if (ent.HasComponent<CollisionShape3D>()) {
+                auto& col = ent.GetComponent<CollisionShape3D>();
                 const char* shapeTypes[] = { "Box", "Sphere", "Cylinder", "Cone", "Plane", "Mesh" };
-                int currentShape = (int)node->CollisionShape.ShapeType;
+                int currentShape = (int)col.ShapeType;
                 if (ImGui::Combo("Shape Type", &currentShape, shapeTypes, 6)) {
-                    node->CollisionShape.ShapeType = (CollisionShapeType)currentShape;
+                    col.ShapeType = (CollisionShapeType)currentShape;
                     m_IsDirty = true;
-                    SyncPreviewScene();
                 }
-
-                if (node->CollisionShape.ShapeType == CollisionShapeType::Box || node->CollisionShape.ShapeType == CollisionShapeType::Plane) {
-                    DrawVec3("Half Extent", node->CollisionShape.HalfExtent, 0.5f);
-                } else if (node->CollisionShape.ShapeType == CollisionShapeType::Sphere) {
-                    if (ImGui::SliderFloat("Radius", &node->CollisionShape.Radius, 0.05f, 10.0f)) {
-                        m_IsDirty = true;
-                        SyncPreviewScene();
-                    }
-                } else if (node->CollisionShape.ShapeType == CollisionShapeType::Cylinder || node->CollisionShape.ShapeType == CollisionShapeType::Cone) {
-                    if (ImGui::SliderFloat("Half Height", &node->CollisionShape.HalfHeight, 0.05f, 10.0f)) {
-                        m_IsDirty = true;
-                        SyncPreviewScene();
-                    }
-                    if (ImGui::SliderFloat("Radius", &node->CollisionShape.Radius, 0.05f, 10.0f)) {
-                        m_IsDirty = true;
-                        SyncPreviewScene();
-                    }
+                if (col.ShapeType == CollisionShapeType::Box || col.ShapeType == CollisionShapeType::Plane) {
+                    glm::vec3 he = col.HalfExtent;
+                    DrawVec3("Half Extent", he, 0.5f);
+                    if (he != col.HalfExtent) { col.HalfExtent = he; m_IsDirty = true; }
+                } else if (col.ShapeType == CollisionShapeType::Sphere) {
+                    if (ImGui::SliderFloat("Radius", &col.Radius, 0.05f, 10.0f)) m_IsDirty = true;
+                } else if (col.ShapeType == CollisionShapeType::Cylinder || col.ShapeType == CollisionShapeType::Cone) {
+                    if (ImGui::SliderFloat("Half Height", &col.HalfHeight, 0.05f, 10.0f)) m_IsDirty = true;
+                    if (ImGui::SliderFloat("Radius", &col.Radius, 0.05f, 10.0f)) m_IsDirty = true;
                 }
-
-                DrawVec3("Collider Offset", node->CollisionShape.Offset, 0.0f);
-                if (ImGui::SliderFloat("Friction", &node->CollisionShape.Friction, 0.0f, 1.0f)) m_IsDirty = true;
-                if (ImGui::SliderFloat("Restitution", &node->CollisionShape.Restitution, 0.0f, 1.0f)) m_IsDirty = true;
-                if (ImGui::Checkbox("Is Trigger", &node->CollisionShape.IsTrigger)) m_IsDirty = true;
+                glm::vec3 off = col.Offset;
+                DrawVec3("Collider Offset", off, 0.0f);
+                if (off != col.Offset) { col.Offset = off; m_IsDirty = true; }
+                if (ImGui::SliderFloat("Friction", &col.Friction, 0.0f, 1.0f)) m_IsDirty = true;
+                if (ImGui::SliderFloat("Restitution", &col.Restitution, 0.0f, 1.0f)) m_IsDirty = true;
+                if (ImGui::Checkbox("Is Trigger", &col.IsTrigger)) m_IsDirty = true;
             }
         }
 
         // 4. RigidBody3D
         if (ImGui::CollapsingHeader("Rigid Body 3D", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Checkbox("Enable Rigid Body", &node->HasRigidBody)) {
+            bool hasRb = ent.HasComponent<RigidBody3D>();
+            if (ImGui::Checkbox("Enable Rigid Body", &hasRb)) {
+                if (hasRb) ent.AddComponent<RigidBody3D>();
+                else ent.RemoveComponent<RigidBody3D>();
                 m_IsDirty = true;
-                SyncPreviewScene();
             }
-            if (node->HasRigidBody) {
+            if (ent.HasComponent<RigidBody3D>()) {
+                auto& rb = ent.GetComponent<RigidBody3D>();
                 const char* motions[] = { "Static", "Kinematic", "Dynamic" };
-                int curMotion = (int)node->RigidBody.MotionType;
+                int curMotion = (int)rb.MotionType;
                 if (ImGui::Combo("Motion Type", &curMotion, motions, 3)) {
-                    node->RigidBody.MotionType = (BodyMotionType)curMotion;
+                    rb.MotionType = (BodyMotionType)curMotion;
+                    rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
                     m_IsDirty = true;
                 }
-
-                if (node->RigidBody.MotionType == BodyMotionType::Dynamic) {
-                    if (ImGui::DragFloat("Mass (kg)", &node->RigidBody.Mass, 1.0f, 0.1f, 50000.0f)) m_IsDirty = true;
-                    if (ImGui::SliderFloat("Linear Damping", &node->RigidBody.LinearDamping, 0.0f, 1.0f)) m_IsDirty = true;
-                    if (ImGui::SliderFloat("Angular Damping", &node->RigidBody.AngularDamping, 0.0f, 1.0f)) m_IsDirty = true;
-                    if (ImGui::SliderFloat("Gravity Factor", &node->RigidBody.GravityFactor, 0.0f, 5.0f)) m_IsDirty = true;
-                }
-            }
-        }
-
-        // 5. Skeletal Mesh Component
-        if (ImGui::CollapsingHeader("Skeletal Mesh")) {
-            if (ImGui::Checkbox("Enable Skeletal Mesh", &node->HasSkeletalMesh)) {
-                m_IsDirty = true;
-                SyncPreviewScene();
-            }
-            if (node->HasSkeletalMesh) {
-                char meshBuf[512]{};
-                std::strncpy(meshBuf, node->SkeletalMesh.AssetPath.c_str(), sizeof(meshBuf) - 1);
-                if (ImGui::InputText("Mesh Asset##AsmSkm", meshBuf, sizeof(meshBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    node->SkeletalMesh.AssetPath = meshBuf;
-                    node->SkeletalMesh.Mesh.reset();
-                    m_IsDirty = true;
-                    SyncPreviewScene();
-                }
-                if (ImGui::BeginDragDropTarget()) {
-                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                        const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
-                        if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::SkeletalMesh) {
-                            std::string ref;
-                            node->SkeletalMesh.AssetPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
-                            node->SkeletalMesh.Mesh.reset();
-                            m_IsDirty = true;
-                            SyncPreviewScene();
-                        }
-                    }
-                    ImGui::EndDragDropTarget();
-                }
-
-                char skelBuf[512]{};
-                std::strncpy(skelBuf, node->SkeletalMesh.SkeletonPath.c_str(), sizeof(skelBuf) - 1);
-                if (ImGui::InputText("Skeleton Ref##AsmSkm", skelBuf, sizeof(skelBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    node->SkeletalMesh.SkeletonPath = skelBuf;
-                    m_IsDirty = true;
-                    SyncPreviewScene();
-                }
-                if (ImGui::BeginDragDropTarget()) {
-                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                        const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
-                        if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::Skeleton) {
-                            std::string ref;
-                            node->SkeletalMesh.SkeletonPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
-                            m_IsDirty = true;
-                            SyncPreviewScene();
-                        }
-                    }
-                    ImGui::EndDragDropTarget();
-                }
-
-                if (ImGui::Checkbox("Visible##AsmSkm", &node->SkeletalMesh.Visible)) {
-                    m_IsDirty = true;
-                    SyncPreviewScene();
-                }
-                if (node->SkeletalMesh.Mesh) {
-                    const auto slots = node->SkeletalMesh.Mesh->GetMaterialSlots();
-                    for (size_t i = 0; i < slots.size(); ++i) {
-                        const std::string slotId = slots[i].Id.empty() ? std::to_string(i) : slots[i].Id;
-                        std::string& curRef = node->SkeletalMesh.MaterialOverrides[slotId];
-                        ImGui::PushID(slotId.c_str());
-                        char matBuf[512]{};
-                        std::strncpy(matBuf, curRef.c_str(), sizeof(matBuf) - 1);
-                        if (ImGui::InputText(slots[i].Name.c_str(), matBuf, sizeof(matBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                            curRef = matBuf;
-                            if (curRef.empty()) node->SkeletalMesh.MaterialOverrides.erase(slotId);
-                            m_IsDirty = true;
-                            SyncPreviewScene();
-                        }
-                        ImGui::PopID();
-                    }
-                }
-            }
-        }
-
-        // 6. Animator Controller Component
-        if (ImGui::CollapsingHeader("Animator Controller")) {
-            if (ImGui::Checkbox("Enable Animator", &node->HasAnimator)) {
-                m_IsDirty = true;
-                SyncPreviewScene();
-            }
-            if (node->HasAnimator) {
-                char ctrlBuf[512]{};
-                std::strncpy(ctrlBuf, node->Animator.ControllerPath.c_str(), sizeof(ctrlBuf) - 1);
-                if (ImGui::InputText("Controller##AsmAnim", ctrlBuf, sizeof(ctrlBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    node->Animator.ControllerPath = ctrlBuf;
-                    node->Animator.IsUnique = false;
-                    node->Animator.AnimatorInstance.reset();
-                    m_IsDirty = true;
-                    SyncPreviewScene();
-                }
-                if (ImGui::BeginDragDropTarget()) {
-                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                        const std::filesystem::path dropped = PathFromUtf8(static_cast<const char*>(payload->Data));
-                        if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(dropped)) == AssetKind::AnimatorController) {
-                            std::string ref;
-                            node->Animator.ControllerPath = FileSystem::MakeAssetReference(dropped, ref) ? ref : PathToUtf8(dropped);
-                            node->Animator.IsUnique = false;
-                            node->Animator.AnimatorInstance.reset();
-                            m_IsDirty = true;
-                            SyncPreviewScene();
-                        }
-                    }
-                    ImGui::EndDragDropTarget();
-                }
-                if (!node->Animator.ControllerPath.empty() && ImGui::Button("Make Unique##AsmAnim")) {
-                    auto* skmPtr = node->HasSkeletalMesh ? &node->SkeletalMesh : nullptr;
-                    if (MakeUniqueAnimatorController(skmPtr, node->Animator, PathToUtf8(m_CurrentAssetPath))) {
-                        m_IsDirty = true;
-                        SyncPreviewScene();
-                    }
-                }
-                if (ImGui::Checkbox("Playing##AsmAnim", &node->Animator.Playing)) m_IsDirty = true;
-                if (ImGui::DragFloat("Playback Speed##AsmAnim", &node->Animator.PlaybackSpeed, 0.05f, 0.0f, 8.0f)) m_IsDirty = true;
-                if (ImGui::Checkbox("Apply Root Motion##AsmAnim", &node->Animator.ApplyRootMotion)) m_IsDirty = true;
-                if (ImGui::Checkbox("PrePhysics Pose##AsmAnim", &node->Animator.RequiresPrePhysicsPose)) m_IsDirty = true;
-                if (node->Animator.AnimatorInstance && node->Animator.AnimatorInstance->GetCompiledProgram()) {
-                    for (const auto& p : node->Animator.AnimatorInstance->GetCompiledProgram()->Parameters) {
-                        ImGui::PushID(p.Id.c_str());
-                        if (p.Type == AnimatorParameterType::Float) {
-                            float v = node->Animator.GetFloat(p.Name);
-                            if (ImGui::DragFloat(p.Name.c_str(), &v, 0.05f)) { node->Animator.SetFloat(p.Name, v); m_IsDirty = true; }
-                        } else if (p.Type == AnimatorParameterType::Int) {
-                            int v = node->Animator.GetInt(p.Name);
-                            if (ImGui::DragInt(p.Name.c_str(), &v)) { node->Animator.SetInt(p.Name, v); m_IsDirty = true; }
-                        } else if (p.Type == AnimatorParameterType::Bool) {
-                            bool v = node->Animator.GetBool(p.Name);
-                            if (ImGui::Checkbox(p.Name.c_str(), &v)) { node->Animator.SetBool(p.Name, v); m_IsDirty = true; }
-                        }
-                        ImGui::PopID();
-                    }
-                }
-            }
-        }
-
-        // 7. Bone Socket Component
-        if (ImGui::CollapsingHeader("Bone Socket")) {
-            if (ImGui::Checkbox("Enable Bone Socket", &node->HasBoneSocket)) {
-                m_IsDirty = true;
-                SyncPreviewScene();
-            }
-            if (node->HasBoneSocket) {
-                char sName[128]{};
-                std::strncpy(sName, node->BoneSocket.SocketName.c_str(), sizeof(sName) - 1);
-                if (ImGui::InputText("Socket Label##AsmSock", sName, sizeof(sName))) { node->BoneSocket.SocketName = sName; m_IsDirty = true; }
-                char bName[128]{};
-                std::strncpy(bName, node->BoneSocket.BoneName.c_str(), sizeof(bName) - 1);
-                if (ImGui::InputText("Target Joint##AsmSock", bName, sizeof(bName))) { node->BoneSocket.BoneName = bName; m_IsDirty = true; }
-                DrawVec3("Local Offset##AsmSock", node->BoneSocket.LocalPosition);
-                if (ImGui::Checkbox("Inherit Scale##AsmSock", &node->BoneSocket.InheritScale)) m_IsDirty = true;
-            }
-        }
-
-        // 8. Foot IK Component
-        if (ImGui::CollapsingHeader("Foot IK")) {
-            if (ImGui::Checkbox("Enable Foot IK", &node->HasFootIK)) {
-                m_IsDirty = true;
-                SyncPreviewScene();
-            }
-            if (node->HasFootIK) {
-                char pelvisBuf[128]{};
-                std::strncpy(pelvisBuf, node->FootIK.Config.PelvisBoneName.c_str(), sizeof(pelvisBuf) - 1);
-                if (ImGui::InputText("Pelvis Joint##AsmIK", pelvisBuf, sizeof(pelvisBuf))) {
-                    node->FootIK.Config.PelvisBoneName = pelvisBuf;
-                    m_IsDirty = true;
-                }
-                if (ImGui::DragFloat("Max Step Down##AsmIK", &node->FootIK.Config.MaxPelvisStepDown, 0.01f, 0.0f, 2.0f)) m_IsDirty = true;
-                if (ImGui::DragFloat("Max Step Up##AsmIK", &node->FootIK.Config.MaxPelvisStepUp, 0.01f, 0.0f, 1.0f)) m_IsDirty = true;
-                ImGui::Text("Foot Chains: %zu", node->FootIK.Config.Feet.size());
-                if (ImGui::SmallButton("+ Add Chain##AsmIK")) {
-                    TwoBoneIKChainConfig c;
-                    c.Id = GenerateAnimationId();
-                    c.Label = "Foot_" + std::to_string(node->FootIK.Config.Feet.size());
-                    node->FootIK.Config.Feet.push_back(std::move(c));
-                    m_IsDirty = true;
+                if (rb.MotionType == BodyMotionType::Dynamic) {
+                    if (ImGui::DragFloat("Mass (kg)", &rb.Mass, 1.0f, 0.1f, 50000.0f)) m_IsDirty = true;
+                    if (ImGui::SliderFloat("Linear Damping", &rb.LinearDamping, 0.0f, 1.0f)) m_IsDirty = true;
+                    if (ImGui::SliderFloat("Angular Damping", &rb.AngularDamping, 0.0f, 1.0f)) m_IsDirty = true;
+                    if (ImGui::SliderFloat("Gravity Factor", &rb.GravityFactor, 0.0f, 5.0f)) m_IsDirty = true;
                 }
             }
         }
@@ -803,7 +553,7 @@ namespace Axle {
         if (!m_IsOpen) return;
 
         ImGui::SetNextWindowSize(ImVec2(1050.0f, 650.0f), ImGuiCond_FirstUseEver);
-        std::string winTitle = "Assembly Editor: " + (m_HasAssembly ? m_AssemblyData.Name : "No Assembly") +
+        std::string winTitle = "Prefab Editor: " + (m_HasAssembly ? m_PrefabData.Name : "No Prefab") +
                                (m_IsDirty ? " *###AssemblyEditor" : "###AssemblyEditor");
 
         if (ImGui::Begin(winTitle.c_str(), &m_IsOpen, ImGuiWindowFlags_MenuBar)) {
@@ -816,7 +566,7 @@ namespace Axle {
             // Top Menu Bar
             if (ImGui::BeginMenuBar()) {
                 if (ImGui::BeginMenu("File")) {
-                    if (ImGui::MenuItem("Save Assembly", "Ctrl+S", false, m_HasAssembly)) {
+                    if (ImGui::MenuItem("Save Prefab", "Ctrl+S", false, m_HasAssembly)) {
                         SaveAssembly();
                     }
                     if (ImGui::MenuItem("Add to Scene", nullptr, false, m_HasAssembly && m_Scene != nullptr)) {
@@ -858,10 +608,10 @@ namespace Axle {
 
             // Left Pane: Hierarchy
             ImGui::BeginChild("AsmHierarchyPane", ImVec2(hierarchyWidth, totalHeight), true);
-            ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "Assembly Parts");
+            ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), "Prefab Hierarchy");
             ImGui::Separator();
             if (m_HasAssembly) {
-                DrawNodeHierarchy(m_AssemblyData.RootNode, m_AssemblyData.RootNode.AuthoredUUID, m_SelectedNodeIndex, m_SelectedNode);
+                DrawNodeHierarchy(m_PrefabData.RootNode, static_cast<std::uint64_t>(m_PrefabData.RootNode.NodeUUID), m_SelectedNodeIndex, m_SelectedNode);
             } else {
                 ImGui::TextDisabled("No Assembly loaded.");
             }
@@ -956,7 +706,7 @@ namespace Axle {
 
             // Bottom Action Bar
             ImGui::Spacing();
-            if (ImGui::Button("Save Assembly", ImVec2(140.0f, 28.0f))) {
+            if (ImGui::Button("Save Prefab", ImVec2(140.0f, 28.0f))) {
                 SaveAssembly();
             }
             ImGui::SameLine();

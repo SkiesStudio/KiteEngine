@@ -370,15 +370,15 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
             return false;
         }
 
-        // Also test Assembly serialization
-        auto assemblyPath = testDir / "WheelAssembly.axle";
-        if (!Axle::AssemblySerializer::Serialize(assemblyPath, ent)) {
-            std::cerr << "FAIL: AssemblySerializer::Serialize failed!" << std::endl;
+        // Also test Prefab serialization
+        auto assemblyPath = testDir / "WheelAssembly.axleasset";
+        if (!Axle::PrefabSerializer::Serialize(assemblyPath, ent)) {
+            std::cerr << "FAIL: PrefabSerializer::Serialize failed!" << std::endl;
             return false;
         }
 
         auto assScene = std::make_shared<Axle::Scene>();
-        auto spawned = Axle::AssemblySerializer::Deserialize(assemblyPath, assScene.get());
+        auto spawned = Axle::PrefabSerializer::Deserialize(assemblyPath, assScene.get());
         if (!spawned || !spawned.HasComponent<Axle::MaterialComponent>()) {
             std::cerr << "FAIL: Deserialize assembly failed or missing MaterialComponent!" << std::endl;
             return false;
@@ -1042,19 +1042,19 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     }
     std::cout << "  -> PASS: Audio components serialized and deserialized with 100% precision." << std::endl;
 
-    // 8. Assembly Prefab Serialization Roundtrip (.axle)
-    std::cout << "[31.8] Verifying AssemblySerializer roundtrip for AudioSource prefabs..." << std::endl;
-    std::filesystem::path asmPath = testDir / "AudioSpeakerAssembly.axle";
-    if (!Axle::AssemblySerializer::Serialize(asmPath, soundEntity, nullptr)) {
-        std::cerr << "FAIL: AssemblySerializer failed to export audio assembly!" << std::endl;
+    // 8. Prefab Serialization Roundtrip (.axleasset)
+    std::cout << "[31.8] Verifying PrefabSerializer roundtrip for AudioSource prefabs..." << std::endl;
+    std::filesystem::path asmPath = testDir / "AudioSpeakerAssembly.axleasset";
+    if (!Axle::PrefabSerializer::Serialize(asmPath, soundEntity, nullptr)) {
+        std::cerr << "FAIL: PrefabSerializer failed to export audio prefab!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
 
     auto asmScene = std::make_shared<Axle::Scene>();
-    Axle::Entity instantiatedEntity = Axle::AssemblySerializer::Deserialize(asmPath, asmScene.get(), nullptr);
+    Axle::Entity instantiatedEntity = Axle::PrefabSerializer::Deserialize(asmPath, asmScene.get(), nullptr);
     if (!instantiatedEntity || !instantiatedEntity.HasComponent<Axle::AudioSourceComponent>()) {
-        std::cerr << "FAIL: AssemblySerializer failed to instantiate entity with AudioSourceComponent!" << std::endl;
+        std::cerr << "FAIL: PrefabSerializer failed to instantiate entity with AudioSourceComponent!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
@@ -1073,7 +1073,7 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     std::cout << "  -> Granular engine synthesis, slip acoustics and suspension thud retired from Engine core." << std::endl;
 
     // 10. General AudioSourceComponent Serialization Roundtrip
-    std::cout << "[31.10] Verifying AudioSourceComponent roundtrip in SceneSerializer and AssemblySerializer..." << std::endl;
+    std::cout << "[31.10] Verifying AudioSourceComponent roundtrip in SceneSerializer and PrefabSerializer..." << std::endl;
     {
         auto audioScene = std::make_shared<Axle::Scene>();
         auto soundEntity = audioScene->CreateEntity("SpatialAudioSource");

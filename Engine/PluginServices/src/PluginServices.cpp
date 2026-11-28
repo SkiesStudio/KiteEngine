@@ -6,7 +6,7 @@
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/ExtensionDocument.hpp>
 #include <Axle/SceneDataDocument.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/JobSystem.hpp>
@@ -21,10 +21,10 @@ namespace Axle {
 bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string& error) {
     try {
         std::vector<std::string> errors;
-        if (AssemblySerializer::IsAssemblyFile(path)) {
+        if (PrefabSerializer::IsPrefabFile(path)) {
             Scene preview;
-            if (!AssemblySerializer::Deserialize(path, &preview) || !preview.ExtensionsReady(errors)) {
-                error = errors.empty() ? "Assembly plugin data could not be instantiated" : errors.front(); return false;
+            if (!PrefabSerializer::Deserialize(path, &preview) || !preview.ExtensionsReady(errors)) {
+                error = errors.empty() ? "Prefab plugin data could not be instantiated" : errors.front(); return false;
             }
             return true;
         }

@@ -8,7 +8,7 @@
 #include <Axle/AnimationSceneBinding.hpp>
 #include <Axle/AnimationStudioPanel.hpp>
 #include <Axle/Animator.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/AssetCooker.hpp>
 #include <Axle/AssetManager.hpp>
 #include <Axle/Components.hpp>
@@ -798,8 +798,8 @@ namespace {
         B22_CHECK(ResolveAnimationBinding(&skm, &ac));
         B22_CHECK(ac.AnimatorInstance != nullptr);
 
-        const std::filesystem::path asmPath = env.Assets / "target" / "PaladinPrefab.axle";
-        B22_CHECK(AssemblySerializer::Serialize(asmPath, paladin));
+        const std::filesystem::path asmPath = env.Assets / "target" / "PaladinPrefab.axleasset";
+        B22_CHECK(PrefabSerializer::Serialize(asmPath, paladin));
 
         SceneSerializer ser(scene.get());
         const std::string sceneData = ser.SerializeToString();
@@ -829,7 +829,7 @@ namespace {
         B22_CHECK((bool)loadedPaladin && loadedPaladin.HasComponent<AnimatorComponent>());
         B22_CHECK(loadedPaladin.GetComponent<AnimatorComponent>().AnimatorInstance != nullptr);
 
-        Entity prefabPaladin = AssemblySerializer::Deserialize(asmPath, cleanScene.get(), nullptr, glm::vec3(3.0f, 0.0f, 0.0f));
+        Entity prefabPaladin = PrefabSerializer::Deserialize(asmPath, cleanScene.get(), nullptr, glm::vec3(3.0f, 0.0f, 0.0f));
         B22_CHECK((bool)prefabPaladin && prefabPaladin.HasComponent<PrefabInstanceComponent>());
         B22_CHECK(prefabPaladin.GetComponent<AnimatorComponent>().AnimatorInstance != nullptr);
 

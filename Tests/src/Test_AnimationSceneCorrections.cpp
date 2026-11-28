@@ -3,7 +3,7 @@
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/AssemblySerializer.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/FileSystem.hpp>
 #include <chrono>
 #include <Axle/AnimationComponents.hpp>
@@ -115,13 +115,13 @@ bool RunAnimationSceneCorrectionTests() {
     loaded.AnimatorInstance->SetFloat("Speed", 1); loaded.AnimatorInstance->Update(0.2f);
     ANIMATION_CHECK(loaded.AnimatorInstance->GetCurrentStateName() == "Walk" && loaded.AnimatorInstance->GetCurrentPose().Transforms[0].Translation.x > 4, "Reopened typed transition evaluates actual target motion");
 
-    const auto assembly = scratch.Path / "keyed.axle";
-    ANIMATION_CHECK(AssemblySerializer::Serialize(assembly, entity), "Keyed assembly saves");
-    auto document = AssemblySerializer::LoadAssemblyData(assembly);
-    ANIMATION_CHECK(document.IsValid && AssemblySerializer::SaveAssemblyData(assembly, document), "Assembly editor document round-trips");
-    Scene target; auto instance = AssemblySerializer::Deserialize(assembly, &target);
-    ANIMATION_CHECK(instance && instance.GetComponent<SkeletalMeshComponent>().Mesh && instance.GetComponent<AnimatorComponent>().AnimatorInstance, "Assembly document round trip resolves native mesh/controller");
-    auto other = AssemblySerializer::Deserialize(assembly, &target);
+    const auto assembly = scratch.Path / "keyed.axleasset";
+    ANIMATION_CHECK(PrefabSerializer::Serialize(assembly, entity), "Keyed prefab saves");
+    auto document = PrefabSerializer::LoadPrefabDocument(assembly);
+    ANIMATION_CHECK(document.IsValid && PrefabSerializer::SavePrefabDocument(assembly, document), "Prefab document round-trips");
+    Scene target; auto instance = PrefabSerializer::Deserialize(assembly, &target);
+    ANIMATION_CHECK(instance && instance.GetComponent<SkeletalMeshComponent>().Mesh && instance.GetComponent<AnimatorComponent>().AnimatorInstance, "Prefab document round trip resolves native mesh/controller");
+    auto other = PrefabSerializer::Deserialize(assembly, &target);
     auto firstAnimator = instance.GetComponent<AnimatorComponent>().AnimatorInstance;
     auto secondAnimator = other.GetComponent<AnimatorComponent>().AnimatorInstance;
     firstAnimator->Update(0.25f);
