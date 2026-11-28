@@ -4,6 +4,7 @@
 #include <Axle/AudioSource.hpp>
 #include <Axle/AudioListener.hpp>
 #include <glm/glm.hpp>
+#include <cstdint>
 #include <string>
 #include <memory>
 #include <vector>
@@ -18,6 +19,7 @@ namespace Axle {
         u32 Channels = 2;
         f32 MasterVolume = 1.0f;
         bool HeadlessSafe = true;
+        bool NoDevice = false;
     };
 
     class AudioEngine {
@@ -31,6 +33,7 @@ namespace Axle {
         static f32 GetMasterVolume();
 
         static void Update();
+        static bool ReadPCMFrames(float* outFrames, uint64_t frameCount, uint64_t* outFramesRead = nullptr);
 
         // One-shot audio playback helpers
         static void PlayOneShot(const std::string& filepath, f32 volume = 1.0f, f32 pitch = 1.0f);

@@ -26,6 +26,7 @@ namespace Axle {
 
     static std::filesystem::path s_AssetDirectory;
     static std::unique_ptr<Package> s_MountedPackage = nullptr;
+    static std::atomic<bool> s_StrictPackageMode{false};
     static uint64_t s_SourceGeneration = 1;
     static std::atomic<uint64_t> s_ContentRevision{1};
     static std::mutex s_PathRevisionMutex;
@@ -83,6 +84,7 @@ namespace Axle {
             ++s_SourceGeneration;
             s_ContentRevision.fetch_add(1, std::memory_order_release);
         }
+        s_StrictPackageMode.store(false, std::memory_order_release);
     }
 
     bool FileSystem::HasMountedPackage() {
@@ -91,6 +93,18 @@ namespace Axle {
 
     const Package* FileSystem::GetMountedPackage() {
         return s_MountedPackage.get();
+    }
+
+    void FileSystem::SetStrictPackageMode(bool strict) {
+        const bool prev = s_StrictPackageMode.exchange(strict, std::memory_order_acq_rel);
+        if (prev != strict) {
+            ++s_SourceGeneration;
+            s_ContentRevision.fetch_add(1, std::memory_order_release);
+        }
+    }
+
+    bool FileSystem::IsStrictPackageMode() {
+        return s_StrictPackageMode.load(std::memory_order_acquire);
     }
 
     void FileSystem::SetAssetDirectory(const std::filesystem::path& path) {
@@ -112,9 +126,12 @@ namespace Axle {
         // 0. If package is mounted and contains this virtual path, return it directly
         if (s_MountedPackage && s_MountedPackage->IsOpen()) {
             std::string norm = PackageKey(relativePath);
-            if (s_MountedPackage->HasEntry(norm)) {
+            if (!norm.empty() && s_MountedPackage->HasEntry(norm)) {
                 return relativePath;
             }
+        }
+        if (IsStrictPackageMode()) {
+            return {};
         }
 
         // If already an absolute path and exists, return directly
@@ -175,9 +192,13 @@ namespace Axle {
         // 1. Check mounted VFS package first
         if (s_MountedPackage && s_MountedPackage->IsOpen()) {
             std::string norm = PackageKey(filepath);
-            if (s_MountedPackage->HasEntry(norm)) {
+            if (!norm.empty() && s_MountedPackage->HasEntry(norm)) {
                 return s_MountedPackage->ReadEntryAsText(norm);
             }
+        }
+        if (IsStrictPackageMode()) {
+            AXLE_CORE_WARN("FileSystem (strict package mode): Asset missing from package: {0}", PathToUtf8(filepath));
+            return "";
         }
 
         // 2. Physical disk read
@@ -205,9 +226,13 @@ namespace Axle {
         // 1. Check mounted VFS package first
         if (s_MountedPackage && s_MountedPackage->IsOpen()) {
             std::string norm = PackageKey(filepath);
-            if (s_MountedPackage->HasEntry(norm)) {
+            if (!norm.empty() && s_MountedPackage->HasEntry(norm)) {
                 return s_MountedPackage->ReadEntry(norm);
             }
+        }
+        if (IsStrictPackageMode()) {
+            AXLE_CORE_WARN("FileSystem (strict package mode): Binary asset missing from package: {0}", PathToUtf8(filepath));
+            return {};
         }
 
         // 2. Physical disk read
@@ -348,9 +373,13 @@ namespace Axle {
     bool FileSystem::ReadFileIdentity(const std::filesystem::path& path, uint64_t& id, std::string* error) {
         id = 0;
         std::string first;
-        if (HasMountedPackage() && s_MountedPackage->HasEntry(PackageKey(path))) {
+        const std::string pkgKey = PackageKey(path);
+        if (HasMountedPackage() && !pkgKey.empty() && s_MountedPackage->HasEntry(pkgKey)) {
             std::istringstream input(ReadTextFile(path));
             std::getline(input, first);
+        } else if (IsStrictPackageMode()) {
+            if (error) *error = "Asset not found in mounted package (strict package mode): " + PathToUtf8(path);
+            return false;
         } else {
             std::ifstream input(path, std::ios::binary);
             std::getline(input, first);
@@ -426,9 +455,12 @@ namespace Axle {
     bool FileSystem::Exists(const std::filesystem::path& filepath) {
         if (s_MountedPackage && s_MountedPackage->IsOpen()) {
             std::string norm = PackageKey(filepath);
-            if (s_MountedPackage->HasEntry(norm)) {
+            if (!norm.empty() && s_MountedPackage->HasEntry(norm)) {
                 return true;
             }
+        }
+        if (IsStrictPackageMode()) {
+            return false;
         }
         return std::filesystem::exists(filepath);
     }
@@ -439,13 +471,18 @@ namespace Axle {
 
         if (s_MountedPackage && s_MountedPackage->IsOpen()) {
             const std::string norm = PackageKey(filepath);
-            if (const auto* entry = s_MountedPackage->GetEntry(norm)) {
-                result.Exists = true;
-                result.IsRegularFile = true;
-                result.Size = entry->Size;
-                result.LastWriteTicks = static_cast<int64_t>(entry->Checksum);
-                return result;
+            if (!norm.empty()) {
+                if (const auto* entry = s_MountedPackage->GetEntry(norm)) {
+                    result.Exists = true;
+                    result.IsRegularFile = true;
+                    result.Size = entry->Size;
+                    result.LastWriteTicks = static_cast<int64_t>(entry->Checksum);
+                    return result;
+                }
             }
+        }
+        if (IsStrictPackageMode()) {
+            return result;
         }
 
 #ifdef _WIN32

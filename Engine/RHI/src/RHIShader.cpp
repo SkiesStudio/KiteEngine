@@ -130,19 +130,11 @@ namespace Axle::RHI {
                     if (candidate.empty()) continue;
                     std::string text;
                     bool found = false;
-                    if (candidate.is_absolute()) {
-                        std::error_code ec;
-                        if (std::filesystem::is_regular_file(candidate, ec)) {
+                    if (candidate.is_absolute() && !FileSystem::IsStrictPackageMode()) {
+                        const auto st = FileSystem::StatFile(candidate);
+                        if (st.Exists && st.IsRegularFile) {
                             text = FileSystem::ReadTextFile(candidate);
-                            if (text.empty()) {
-                                std::ifstream f(candidate, std::ios::binary);
-                                if (f.is_open()) {
-                                    std::stringstream sbuf;
-                                    sbuf << f.rdbuf();
-                                    text = sbuf.str();
-                                }
-                            }
-                            found = true;
+                            found = !text.empty() || st.Size == 0;
                         }
                     }
                     if (!found) {
@@ -174,7 +166,7 @@ namespace Axle::RHI {
                 }
             }
 
-            if (m_Fallback) {
+            if (m_Fallback && !FileSystem::IsStrictPackageMode()) {
                 return m_Fallback->LoadSource(pFilename, ppIncludeSource);
             }
             return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
@@ -398,22 +390,9 @@ namespace Axle::RHI {
         bc.Stage = stage;
         bc.EntryPoint = entryPoint;
 
-        if (!std::filesystem::exists(filepath)) return bc;
+        if (!FileSystem::Exists(filepath)) return bc;
 
-        try {
-            std::ifstream in(filepath, std::ios::binary | std::ios::ate);
-            if (!in.is_open()) return bc;
-            std::streamsize size = in.tellg();
-            in.seekg(0, std::ios::beg);
-            if (size > 0) {
-                bc.Data.resize(static_cast<size_t>(size));
-                in.read(reinterpret_cast<char*>(bc.Data.data()), size);
-            }
-        } catch (const std::exception& e) {
-            AXLE_CORE_ERROR("Failed to load shader bytecode from '{0}': {1}", PathToUtf8(filepath), e.what());
-            bc.Data.clear();
-        }
-
+        bc.Data = FileSystem::ReadBinaryFile(filepath);
         return bc;
     }
 
@@ -812,15 +791,6 @@ namespace Axle::RHI {
                     return true;
                 }
             }
-            if (std::filesystem::exists(filepath)) {
-                std::ifstream file(filepath, std::ios::binary);
-                if (file.is_open()) {
-                    std::stringstream buffer;
-                    buffer << file.rdbuf();
-                    outText = buffer.str();
-                    return true;
-                }
-            }
             return false;
         }
 
@@ -835,16 +805,11 @@ namespace Axle::RHI {
                     return true;
                 }
             }
-            if (std::filesystem::exists(filepath)) {
-                std::ifstream file(filepath, std::ios::binary | std::ios::ate);
-                if (file.is_open()) {
-                    const auto size = file.tellg();
-                    if (size > 0) {
-                        file.seekg(0, std::ios::beg);
-                        outBytes.resize(static_cast<size_t>(size));
-                        file.read(reinterpret_cast<char*>(outBytes.data()), size);
-                        return file.good() || file.eof();
-                    }
+            const auto resolved = FileSystem::ResolveAssetPath(filepath);
+            if (!resolved.empty() && FileSystem::Exists(resolved)) {
+                outBytes = FileSystem::ReadBinaryFile(resolved);
+                if (!outBytes.empty()) {
+                    return true;
                 }
             }
             return false;
@@ -915,16 +880,11 @@ namespace Axle::RHI {
                     }
                     std::filesystem::path resolvedTarget;
                     std::string incText;
-                    if (candidate.is_absolute()) {
-                        std::error_code ec;
-                        if (std::filesystem::is_regular_file(candidate, ec)) {
+                    if (candidate.is_absolute() && !FileSystem::IsStrictPackageMode()) {
+                        const auto st = FileSystem::StatFile(candidate);
+                        if (st.Exists && st.IsRegularFile) {
                             resolvedTarget = candidate.lexically_normal();
-                            std::ifstream f(candidate, std::ios::binary);
-                            if (f.is_open()) {
-                                std::stringstream sbuf;
-                                sbuf << f.rdbuf();
-                                incText = sbuf.str();
-                            }
+                            incText = FileSystem::ReadTextFile(candidate);
                         }
                     }
                     if (resolvedTarget.empty()) {
@@ -936,14 +896,6 @@ namespace Axle::RHI {
                             if (!vfsResolved.empty() && FileSystem::Exists(vfsResolved)) {
                                 resolvedTarget = vfsResolved.lexically_normal();
                                 incText = FileSystem::ReadTextFile(vfsResolved);
-                            } else if (std::filesystem::exists(candidate)) {
-                                resolvedTarget = candidate.lexically_normal();
-                                std::ifstream f(candidate, std::ios::binary);
-                                if (f.is_open()) {
-                                    std::stringstream sbuf;
-                                    sbuf << f.rdbuf();
-                                    incText = sbuf.str();
-                                }
                             }
                         }
                     }
@@ -1188,10 +1140,11 @@ namespace Axle::RHI {
         if (visited.count(canonicalKey)) return;
         visited.insert(canonicalKey);
 
-        if (!std::filesystem::exists(filepath)) return;
+        if (!FileSystem::Exists(filepath)) return;
 
-        std::ifstream file(filepath);
-        if (!file.is_open()) return;
+        const std::string text = FileSystem::ReadTextFile(filepath);
+        if (text.empty()) return;
+        std::istringstream file(text);
 
         std::vector<std::filesystem::path> searchDirs;
         if (filepath.has_parent_path()) {
@@ -1200,11 +1153,13 @@ namespace Axle::RHI {
         for (const auto& inc : includeDirs) {
             searchDirs.push_back(PathFromUtf8(inc));
         }
-        searchDirs.push_back("ThirdParty/NRI/Include");
-        searchDirs.push_back("../ThirdParty/NRI/Include");
-        searchDirs.push_back("../../ThirdParty/NRI/Include");
-        searchDirs.push_back("../../../ThirdParty/NRI/Include");
-        searchDirs.push_back("../../../../ThirdParty/NRI/Include");
+        if (!FileSystem::IsStrictPackageMode()) {
+            searchDirs.push_back("ThirdParty/NRI/Include");
+            searchDirs.push_back("../ThirdParty/NRI/Include");
+            searchDirs.push_back("../../ThirdParty/NRI/Include");
+            searchDirs.push_back("../../../ThirdParty/NRI/Include");
+            searchDirs.push_back("../../../../ThirdParty/NRI/Include");
+        }
 
         std::string line;
         while (std::getline(file, line)) {
@@ -1221,7 +1176,7 @@ namespace Axle::RHI {
                 std::string incName = line.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
                 for (const auto& searchDir : searchDirs) {
                     std::filesystem::path candidate = searchDir / PathFromUtf8(incName);
-                    if (std::filesystem::exists(candidate)) {
+                    if (FileSystem::Exists(candidate)) {
                         std::filesystem::path normCandidate = candidate.lexically_normal();
                         result.push_back(normCandidate);
                         ExtractDependenciesInternal(normCandidate, includeDirs, visited, result);
@@ -1262,7 +1217,7 @@ namespace Axle::RHI {
             }
         }
 
-        if (!hasSource && !std::filesystem::exists(filepath)) {
+        if (!hasSource) {
             result.ErrorMessage = "Shader source file does not exist: " + PathToUtf8(filepath);
             return result;
         }
@@ -1272,7 +1227,7 @@ namespace Axle::RHI {
 
         bool needsCompile = forceRecompile;
 
-        if (!needsCompile && std::filesystem::exists(cachePath)) {
+        if (!needsCompile && !FileSystem::IsStrictPackageMode() && std::filesystem::exists(cachePath)) {
             std::error_code ec;
             auto cacheTime = std::filesystem::last_write_time(cachePath, ec);
             auto sourceTime = std::filesystem::last_write_time(filepath, ec);
@@ -1303,16 +1258,11 @@ namespace Axle::RHI {
 
                         // Populate reflection metadata
                         if (desc.Format == RHIShaderFormat::SPIRV) {
-                            std::ifstream sf(filepath);
-                            if (sf.is_open()) {
-                                std::stringstream sbuf;
-                                sbuf << sf.rdbuf();
-                                RHIShaderCompileDesc reflDesc = desc;
-                                reflDesc.Source = sbuf.str();
-                                reflDesc.SourcePath = PathToUtf8(filepath);
-                                result.Reflection = ReflectFromSource(reflDesc);
-                                ReconcileSPIRVDescriptorBindings(result.Bytecode, result.Reflection);
-                            }
+                            RHIShaderCompileDesc reflDesc = desc;
+                            reflDesc.Source = sourceText;
+                            reflDesc.SourcePath = PathToUtf8(filepath);
+                            result.Reflection = ReflectFromSource(reflDesc);
+                            ReconcileSPIRVDescriptorBindings(result.Bytecode, result.Reflection);
                         } else {
                             result.Reflection = Reflect(result.Bytecode);
                         }

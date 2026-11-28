@@ -2,6 +2,7 @@
 #include <Axle/AudioEngine.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -92,13 +93,21 @@ namespace Axle {
         ma_engine* engine = AudioEngine::GetNativeEngine();
         if (!engine) return false;
 
+        const std::filesystem::path relPath = PathFromUtf8(filepath);
+        const std::filesystem::path resolved = FileSystem::ResolveAssetPath(relPath);
+        const std::filesystem::path loadPath = (!resolved.empty() && FileSystem::Exists(resolved)) ? resolved : relPath;
+        if (loadPath.empty() || !FileSystem::Exists(loadPath)) {
+            AXLE_CORE_WARN("AudioSource: Audio file missing from VFS/filesystem: '{0}'", filepath);
+            return false;
+        }
+
         m_Sound = std::make_unique<ma_sound>();
-        std::filesystem::path resolved = FileSystem::ResolveAssetPath(filepath);
+        const std::string vfsPathUtf8 = PathToUtf8(loadPath);
 
         ma_uint32 flags = streamFromDisk ? MA_SOUND_FLAG_STREAM : MA_SOUND_FLAG_DECODE;
         ma_result result = ma_sound_init_from_file(
             engine,
-            resolved.string().c_str(),
+            vfsPathUtf8.c_str(),
             flags,
             nullptr,
             nullptr,

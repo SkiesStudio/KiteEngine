@@ -49,15 +49,14 @@ namespace Axle {
             for (std::string_view candidate : candidates) {
                 const auto relPath = PathFromUtf8(candidate);
                 const auto resolved = FileSystem::ResolveAssetPath(relPath);
-                std::error_code ec;
-                if (std::filesystem::is_regular_file(resolved, ec)) {
+                if (!resolved.empty() && FileSystem::Exists(resolved)) {
                     auto bytes = FileSystem::ReadBinaryFile(resolved);
                     if (!bytes.empty()) {
                         outSourceKey = "vfs-font:" + std::string(candidate);
                         return bytes;
                     }
                 }
-                if (std::filesystem::is_regular_file(relPath, ec)) {
+                if (FileSystem::Exists(relPath)) {
                     auto bytes = FileSystem::ReadBinaryFile(relPath);
                     if (!bytes.empty()) {
                         outSourceKey = "vfs-font:" + std::string(candidate);
@@ -332,8 +331,11 @@ namespace Axle {
 
         const auto relPath = PathFromUtf8(fontPath);
         const auto resolvedPath = FileSystem::ResolveAssetPath(relPath);
-        std::vector<uint8_t> bytes = FileSystem::ReadBinaryFile(resolvedPath);
-        if (bytes.empty()) {
+        std::vector<uint8_t> bytes;
+        if (!resolvedPath.empty() && FileSystem::Exists(resolvedPath)) {
+            bytes = FileSystem::ReadBinaryFile(resolvedPath);
+        }
+        if (bytes.empty() && FileSystem::Exists(relPath)) {
             bytes = FileSystem::ReadBinaryFile(relPath);
         }
         if (bytes.empty()) {

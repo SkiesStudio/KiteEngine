@@ -221,16 +221,12 @@ namespace Axle {
 
     bool UIFont::LoadFromAxleFont(const std::string& filepath) {
         const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(filepath));
-        std::string content = FileSystem::ReadTextFile(resolved);
-        if (content.empty()) {
-            content = FileSystem::ReadTextFile(PathFromUtf8(filepath));
+        std::string content;
+        if (!resolved.empty() && FileSystem::Exists(resolved)) {
+            content = FileSystem::ReadTextFile(resolved);
         }
         if (content.empty()) {
-            std::ifstream in(filepath);
-            if (!in.is_open()) return false;
-            std::ostringstream ss;
-            ss << in.rdbuf();
-            content = ss.str();
+            content = FileSystem::ReadTextFile(PathFromUtf8(filepath));
         }
         if (content.empty()) return false;
 

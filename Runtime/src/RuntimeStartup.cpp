@@ -26,7 +26,10 @@ namespace Axle {
         // The export's project configuration sits at its root; payload entries
         // use the project's asset root after activation. Keep these two lookups
         // distinct, including when --project is an absolute virtual file path.
-        if (FileSystem::HasMountedPackage()) FileSystem::SetAssetDirectory(std::filesystem::absolute(directory));
+        if (FileSystem::HasMountedPackage()) {
+            FileSystem::SetStrictPackageMode(true);
+            FileSystem::SetAssetDirectory(std::filesystem::absolute(directory));
+        }
         if (startup.ProjectPath.empty()) {
             for (const auto* name : {"Sandbox.axleproj", "Project.axleproj"})
                 if (FileSystem::Exists(name)) { startup.ProjectPath = name; break; }

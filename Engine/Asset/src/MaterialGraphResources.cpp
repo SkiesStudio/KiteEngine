@@ -40,6 +40,7 @@ namespace {
             const auto entry=package->GetEntries().find(reference);
             if(entry!=package->GetEntries().end())return package->ReadEntry(entry->second);
         }
+        if(FileSystem::IsStrictPackageMode())return {};
         std::error_code error;
         if(!std::filesystem::is_regular_file(path,error) || error)return {};
         std::ifstream file(path,std::ios::binary|std::ios::ate);if(!file)return {};

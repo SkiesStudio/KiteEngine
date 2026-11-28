@@ -196,17 +196,19 @@ namespace {
 
         std::string shaderSource;
         auto shaderPath = FileSystem::ResolveAssetPath("shaders/ObjectID.hlsl");
-        if (!FileSystem::Exists(shaderPath)) {
+        if (shaderPath.empty() || !FileSystem::Exists(shaderPath)) {
             shaderPath = PathFromUtf8("shaders/ObjectID.hlsl");
         }
-        if (!FileSystem::Exists(shaderPath)) {
-            shaderPath = std::filesystem::current_path() / "Engine" / "Resources" / "Shaders" / "ObjectID.hlsl";
-        }
-        if (!FileSystem::Exists(shaderPath)) {
-            shaderPath = "Engine/Resources/Shaders/ObjectID.hlsl";
+        if (!FileSystem::IsStrictPackageMode()) {
+            if (!FileSystem::Exists(shaderPath)) {
+                shaderPath = std::filesystem::current_path() / "Engine" / "Resources" / "Shaders" / "ObjectID.hlsl";
+            }
+            if (!FileSystem::Exists(shaderPath)) {
+                shaderPath = "Engine/Resources/Shaders/ObjectID.hlsl";
+            }
         }
 
-        if (FileSystem::Exists(shaderPath)) shaderSource = FileSystem::ReadTextFile(shaderPath);
+        if (!shaderPath.empty() && FileSystem::Exists(shaderPath)) shaderSource = FileSystem::ReadTextFile(shaderPath);
 
         if (shaderSource.empty()) {
             AXLE_CORE_ERROR("RHIObjectPicker: Failed to locate ObjectID.hlsl at '{0}'", PathToUtf8(shaderPath));

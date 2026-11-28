@@ -1908,6 +1908,18 @@ list(APPEND AXLE_TEST_TARGETS AxlePackageV2UnitTests)
 add_test(NAME PackageV2UnitTests COMMAND $<TARGET_FILE:AxlePackageV2UnitTests>)
 set_tests_properties(PackageV2UnitTests PROPERTIES LABELS "core;package;cpu" TIMEOUT 90)
 
+add_executable(AxleStrictVFSAndAudioTests EXCLUDE_FROM_ALL src/Test_StrictVFSAndAudio.cpp)
+target_include_directories(AxleStrictVFSAndAudioTests PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Scene/src")
+target_link_libraries(AxleStrictVFSAndAudioTests PRIVATE
+    Axle::Core Axle::Audio Axle::Asset Axle::Cooker Axle::RHI Axle::Scene Axle::UI2D)
+target_compile_definitions(AxleStrictVFSAndAudioTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
+if(MSVC)
+    target_compile_options(AxleStrictVFSAndAudioTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleStrictVFSAndAudioTests)
+add_test(NAME StrictVFSAndAudioTests COMMAND $<TARGET_FILE:AxleStrictVFSAndAudioTests>)
+set_tests_properties(StrictVFSAndAudioTests PROPERTIES LABELS "core;vfs;audio;cooker;cpu" TIMEOUT 90)
+
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

@@ -844,28 +844,6 @@ namespace Axle {
                         return result;
                     }
                 }
-
-                // Legacy loose audio copy preserved strictly until M21-C1.2 VFS AudioSource lands.
-                auto audioSrcDir = assetDir / "audio";
-                if (std::filesystem::exists(audioSrcDir, ec)) {
-                    auto audioDstDir = outputDir / "assets" / "audio";
-                    std::filesystem::create_directories(audioDstDir, ec);
-                    std::filesystem::copy(audioSrcDir, audioDstDir, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
-                    if (ec) throw std::runtime_error("Cannot copy required loose audio: " + ec.message());
-                    AXLE_INFO("ProjectCooker: Bundled companion audio assets to '{0}'", PathToUtf8(audioDstDir));
-                }
-
-                for (const auto& path : assetFiles) {
-                    std::string ext = PathToUtf8(path.extension());
-                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
-                        auto rel = std::filesystem::relative(path, assetDir);
-                        auto targetAudioPath = outputDir / "assets" / rel;
-                        std::filesystem::create_directories(targetAudioPath.parent_path(), ec);
-                        std::filesystem::copy_file(path, targetAudioPath, std::filesystem::copy_options::overwrite_existing, ec);
-                        if (ec) throw std::runtime_error("Cannot copy required audio file: " + ec.message());
-                    }
-                }
             }
 
             return result;

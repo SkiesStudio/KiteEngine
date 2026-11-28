@@ -64,8 +64,8 @@ namespace Axle {
             // Check if an opt-in companion descriptor exists
             std::filesystem::path companion = p.parent_path() / (p.stem().string() + ".axleasset");
             std::filesystem::path resolvedCompanion = FileSystem::ResolveAssetPath(companion);
-            if (FileSystem::Exists(resolvedCompanion) || std::filesystem::exists(companion)) {
-                std::string companionPath = FileSystem::Exists(resolvedCompanion) ? resolvedCompanion.string() : companion.string();
+            if ((!resolvedCompanion.empty() && FileSystem::Exists(resolvedCompanion)) || FileSystem::Exists(companion)) {
+                std::filesystem::path companionPath = (!resolvedCompanion.empty() && FileSystem::Exists(resolvedCompanion)) ? resolvedCompanion : companion;
                 std::string content = FileSystem::ReadTextFile(companionPath);
                 if (!content.empty() && Deserialize(content, outDesc)) {
                     return true;
@@ -78,19 +78,20 @@ namespace Axle {
         }
 
         std::filesystem::path resolved = FileSystem::ResolveAssetPath(p);
-        if (FileSystem::Exists(resolved)) {
+        if (!resolved.empty() && FileSystem::Exists(resolved)) {
             std::string content = FileSystem::ReadTextFile(resolved);
             if (!content.empty()) {
                 return Deserialize(content, outDesc);
             }
         }
 
-        std::ifstream file(filepath);
-        if (!file.is_open()) return false;
-
-        std::stringstream ss;
-        ss << file.rdbuf();
-        return Deserialize(ss.str(), outDesc);
+        if (FileSystem::Exists(p)) {
+            std::string content = FileSystem::ReadTextFile(p);
+            if (!content.empty()) {
+                return Deserialize(content, outDesc);
+            }
+        }
+        return false;
     }
 
     bool TextureDescriptor::Save(const std::string& filepath, const TextureDescriptor& desc) {

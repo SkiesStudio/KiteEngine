@@ -27,10 +27,12 @@ namespace Axle::Passes {
     inline std::filesystem::path FindSceneShaderPath(std::string_view shaderFileName) {
         const std::string fileName(shaderFileName);
         auto path = FileSystem::ResolveAssetPath("shaders/" + fileName);
-        if (std::filesystem::exists(path)) return path;
+        if (!path.empty() && FileSystem::Exists(path)) return path;
 
         path = FileSystem::ResolveAssetPath(fileName);
-        if (std::filesystem::exists(path)) return path;
+        if (!path.empty() && FileSystem::Exists(path)) return path;
+
+        if (FileSystem::IsStrictPackageMode()) return {};
 
         const std::vector<std::filesystem::path> roots = {
             std::filesystem::current_path(),
@@ -78,7 +80,7 @@ namespace Axle::Passes {
                      FileSystem::ResolveAssetPath(fileName),
                      PathFromUtf8(fileName),
                  }) {
-                if (FileSystem::Exists(candidate)) {
+                if (!candidate.empty() && FileSystem::Exists(candidate)) {
                     outPath = candidate;
                     outSource = FileSystem::ReadTextFile(candidate);
                     break;
@@ -94,12 +96,7 @@ namespace Axle::Passes {
             }
             return true;
         }
-        std::ifstream file(outPath);
-        if (file.is_open()) {
-            std::stringstream ss;
-            ss << file.rdbuf();
-            outSource = ss.str();
-        }
+        outSource = FileSystem::ReadTextFile(outPath);
         if (outSource.empty()) {
             AXLE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
             return false;

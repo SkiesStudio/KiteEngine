@@ -16,6 +16,8 @@ namespace Axle {
         static void UnmountPackage();
         static bool HasMountedPackage();
         static const Package* GetMountedPackage();
+        static void SetStrictPackageMode(bool strict);
+        static bool IsStrictPackageMode();
 
         // Configure or query asset directory root
         static void SetAssetDirectory(const std::filesystem::path& path);
