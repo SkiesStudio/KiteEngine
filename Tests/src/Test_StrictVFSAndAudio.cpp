@@ -321,6 +321,7 @@ namespace {
         settings.EnableDerivedCache = false;
         settings.RunAssetLintPreflight = false;
         settings.RequireScriptsDll = false;
+        settings.VerifyStagedRuntimeContent = false;
 
         const CookResult res = ProjectCooker::CookProject(settings);
         STRICT_CHECK(res.Success, "ProjectCooker succeeds on audio project");

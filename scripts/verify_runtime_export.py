@@ -1,6 +1,7 @@
 """Real OPT-09 export/build/import/player evidence; never substitutes fake players."""
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -117,6 +118,25 @@ def main():
         product_build = Path(re.search(r"Runtime product build: (.+?); generation:", export_log)[1])
         player = exported / "AxleRuntime.exe"
         assert player.is_file() and (exported / "Data.axlepak").is_file()
+        assert (exported / "AxleExport.receipt").is_file()
+        export_receipt_path = exported / "ExportReceipt.json"
+        assert export_receipt_path.is_file(), (case, "Missing ExportReceipt.json")
+        export_receipt = json.loads(export_receipt_path.read_text(encoding="utf-8"))
+        assert export_receipt["schemaVersion"] == 1
+        assert export_receipt["packageName"] == "Data.axlepak"
+        assert export_receipt["verifiedPackageIntegrity"] is True
+        assert export_receipt["verifiedRuntimeContent"] is True
+        assert export_receipt["packageEntryCount"] > 0
+        assert export_receipt["runtimeSnapshot"]
+        assert export_receipt["toolchain"]
+        assert export_receipt["packageSHA256"] == hashlib.sha256((exported / "Data.axlepak").read_bytes()).hexdigest()
+        assert export_receipt["runtimeExeSHA256"] == hashlib.sha256(player.read_bytes()).hexdigest()
+        for out_item in export_receipt["outputs"]:
+            out_file = exported / out_item["path"]
+            assert out_file.is_file(), (case, out_item["path"])
+            out_bytes = out_file.read_bytes()
+            assert len(out_bytes) == out_item["sizeBytes"], (case, out_item["path"])
+            assert hashlib.sha256(out_bytes).hexdigest() == out_item["sha256"], (case, out_item["path"])
         receipt = (exported / "AxleRuntime.build.receipt").read_text(encoding="utf-8")
         configuration = re.search(r"^configuration=(.+)$", receipt, re.M)[1]
         if args.configuration:

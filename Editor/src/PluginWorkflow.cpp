@@ -57,11 +57,11 @@ bool Axle::InspectEditorAssetDependencies(const std::filesystem::path& path,
 
 bool EditorLayer::WorkFrozen() const {
     return m_Closing || m_DocumentGuard.IsPending() || m_PluginRestart.IsWaiting() ||
-        (m_PluginSession && m_PluginSession->IsBuilding()) || m_RuntimeBuildFuture.valid();
+        (m_PluginSession && m_PluginSession->IsBuilding()) || IsExportActive();
 }
 bool EditorLayer::CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document) {
     if (m_Attaching) return true;
-    if (m_Closing || m_PluginRestart.IsWaiting() || m_RuntimeBuildFuture.valid() ||
+    if (m_Closing || m_PluginRestart.IsWaiting() || IsExportActive() ||
         (m_PluginSession && m_PluginSession->IsBuilding())) return false;
     // Invalidate mutation-capable completion work before capturing documents.
     m_CompileOwner.Invalidate(); Axle::ScriptCompiler::Get().Cancel(); Axle::ScriptCompiler::Get().WaitForCompletion(); m_CompileOwner.Reset();
@@ -250,7 +250,8 @@ void EditorLayer::BuildSelectedPlugins() {
 }
 void EditorLayer::StartExportGame() {
     using namespace Axle;
-    if (m_SceneState != SceneState::Edit || !CheckDocuments("export-game", "Save or discard document edits before exporting.", [this] { StartExportGame(); })) return;
+    if (m_SceneState != SceneState::Edit || IsExportActive() ||
+        !CheckDocuments("export-game", "Save or discard document edits before exporting.", [this] { StartExportGame(); })) return;
     if (m_CurrentProjectPath.empty()) { m_ExportStatusMessage = "Save Project As before exporting"; return; }
     CookSettings settings;
     settings.ProjectPath = m_CurrentProjectPath; settings.AssetDirectory = Project::GetAssetDirectory();
@@ -258,10 +259,9 @@ void EditorLayer::StartExportGame() {
     settings.IncludeShaders = m_ExportIncludeShaders; settings.CopyExecutables = m_ExportCopyExecutables;
     settings.Profile = (m_ExportProfileIndex == 1) ? CookProfile::Shipping : CookProfile::Development;
     settings.EnginePluginRoot = GetPluginSessionEnvironment().EnginePlugins;
-    settings.RunAssetLintPreflight = true;
+    settings.RunAssetLintPreflight = false; // Validated synchronously on the UI thread below before async dispatch.
     m_LastExportLintReport = AssetLintReport{};
-    settings.Preflight = [this, copy = settings.CopyExecutables, profile = settings.Profile,
-                          enginePlugins = settings.EnginePluginRoot](std::string& error) {
+    const auto runUiPreflight = [this, profile = settings.Profile, enginePlugins = settings.EnginePluginRoot](std::string& error) {
         if (!m_PluginSession || !m_PluginSession->MatchesDesired()) { error = "Build and restart to activate Desired plugins before exporting"; return false; }
         std::vector<std::string> errors;
         if (m_EditorScene && !m_EditorScene->ExtensionsReady(errors)) { error = errors.empty() ? "Scene plugin data is not ready" : errors.front(); return false; }
@@ -277,8 +277,9 @@ void EditorLayer::StartExportGame() {
     settings.ValidatePluginDocument = ValidatePluginAssetDocument;
     settings.InspectAssetDependencies = InspectEditorAssetDependencies;
     m_ExportStatusSuccess = false; m_ExportLastOutputDir.clear();
-    if (!settings.Preflight(m_ExportStatusMessage)) return;
+    if (!runUiPreflight(m_ExportStatusMessage)) return;
     auto request = GetRuntimeBuildRequest(); request.ProjectPath = m_CurrentProjectPath;
+    request.Configuration = (settings.Profile == CookProfile::Shipping) ? "Release" : "Debug";
     if (!FreezeRuntimeBuildRequest(request, m_ExportStatusMessage)) return;
     if (!ValidateRuntimeBuildDocuments(request, settings.ValidatePluginDocument, m_ExportStatusMessage)) return;
     settings.OutputDirectory = std::filesystem::absolute(settings.OutputDirectory.is_absolute() ? settings.OutputDirectory : m_CurrentProjectPath.parent_path() / settings.OutputDirectory);
@@ -395,7 +396,12 @@ bool EditorLayer::OpenAnimationAssetForCapture(const std::filesystem::path& path
 void EditorLayer::RequestClose() {
     if (m_PluginRestart.IsWaiting()) m_PluginRestart.Cancel();
     if (m_PluginSession && m_PluginSession->IsBuilding()) { m_PluginSession->CancelBuild(); m_CloseAfterWork = true; return; }
-    if (m_RuntimeBuildFuture.valid()) { if (m_RuntimeBuildCancel) *m_RuntimeBuildCancel = true; m_CloseAfterWork = true; return; }
+    if (IsExportActive()) {
+        if (m_RuntimeBuildCancel) *m_RuntimeBuildCancel = true;
+        if (m_ExportCookCancel) *m_ExportCookCancel = true;
+        m_CloseAfterWork = true;
+        return;
+    }
     if (!CheckDocuments("close-editor", "Save or discard edits before closing the Editor.", [this] { RequestClose(); })) return;
     m_Closing = true; Axle::Application::Get().Close();
 }

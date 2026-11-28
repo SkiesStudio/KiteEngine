@@ -42,6 +42,7 @@
 #include <memory>
 #include <future>
 #include <atomic>
+#include <mutex>
 #include <Axle/AssetLinter.hpp>
 #include <Axle/ProjectCooker.hpp>
 #include "RuntimeBuild.hpp"
@@ -491,10 +492,22 @@ private:
     std::string m_ExportLastOutputDir;
     Axle::AssetLintReport m_LastExportLintReport;
 
+    struct ExportProgressState {
+        std::mutex Mutex;
+        float Progress = 0.0f;
+        std::string Stage;
+    };
+
+    bool IsExportActive() const { return m_RuntimeBuildFuture.valid() || m_ExportCookFuture.valid(); }
     void RenderExportGameModal();
     void FinishExportGame(const Axle::CookSettings& settings);
+    void PollExportWorkers();
+    void ApplyExportCookResult(const Axle::CookResult& res);
     std::future<Axle::RuntimeBuildResult> m_RuntimeBuildFuture;
     std::shared_ptr<std::atomic_bool> m_RuntimeBuildCancel;
+    std::future<Axle::CookResult> m_ExportCookFuture;
+    std::shared_ptr<std::atomic_bool> m_ExportCookCancel;
+    std::shared_ptr<ExportProgressState> m_ExportProgress;
     Axle::CookSettings m_PendingExportSettings;
 
     Axle::EditorPreferences m_EditorPreferences;

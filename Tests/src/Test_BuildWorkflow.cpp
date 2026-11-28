@@ -1,6 +1,7 @@
 #include "TestWorkspace.hpp"
 #include "RuntimeBuild.hpp"
 #include <Axle/ProjectCooker.hpp>
+#include <Axle/CryptoHash.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
 #include <Axle/Project.hpp>
@@ -89,8 +90,27 @@ int main(int argc, char** argv) {
     CHECK(Axle::BindRuntimeExport(request, built, settings, error), error);
     auto cooked = Axle::ProjectCooker::CookProject(settings);
     CHECK(cooked.Success && cooked.RuntimeCopied && !cooked.ScriptsCopied, cooked.ErrorMessage);
+    CHECK(cooked.VerifiedPackageIntegrity && cooked.VerifiedRuntimeContent && cooked.PackageEntryCount > 0,
+          "Staged Package::VerifyIntegrity and AxleRuntime --check-content verification recorded");
+    CHECK(!cooked.ReceiptPath.empty() && std::filesystem::is_regular_file(cooked.ReceiptPath) &&
+          std::filesystem::is_regular_file(settings.OutputDirectory / "AxleExport.receipt"),
+          "Both ExportReceipt.json and AxleExport.receipt emitted");
     CHECK(!std::filesystem::exists(settings.OutputDirectory / "AxleScripts.dll"), "Static exports do not ship script DLLs");
     const auto goodPackage = Read(cooked.PackagePath), goodPlayer = Read(settings.OutputDirectory / "AxleRuntime.exe");
+    const auto goodReceipt = Read(cooked.ReceiptPath);
+    const std::string actualPakSHA = Axle::SHA256Hasher::ComputeFile(cooked.PackagePath).ToHex();
+    const std::string actualExeSHA = Axle::SHA256Hasher::ComputeFile(settings.OutputDirectory / "AxleRuntime.exe").ToHex();
+    CHECK(cooked.PackageSHA256 == actualPakSHA, "CookResult::PackageSHA256 matches actual Data.axlepak SHA-256");
+    CHECK(goodReceipt.find("\"schemaVersion\": 1") != std::string::npos &&
+          goodReceipt.find("\"packageName\": \"Data.axlepak\"") != std::string::npos &&
+          goodReceipt.find("\"verifiedPackageIntegrity\": true") != std::string::npos &&
+          goodReceipt.find("\"verifiedRuntimeContent\": true") != std::string::npos &&
+          goodReceipt.find("\"packageSHA256\": \"" + actualPakSHA + "\"") != std::string::npos &&
+          goodReceipt.find("\"runtimeExeSHA256\": \"" + actualExeSHA + "\"") != std::string::npos &&
+          goodReceipt.find("\"path\": \"Data.axlepak\"") != std::string::npos &&
+          goodReceipt.find("\"path\": \"AxleRuntime.exe\"") != std::string::npos &&
+          goodReceipt.find("\"path\": \"AxleExport.receipt\"") != std::string::npos,
+          "ExportReceipt.json records schemaVersion, verified flags, and exact output SHA-256 digests");
     Axle::Package package; CHECK(package.Open(cooked.PackagePath), "Read cooked package");
     CHECK(package.ReadEntryAsText("fixture.txt") == "authored content", "Cooked payload uses frozen bytes");
     {
@@ -106,6 +126,8 @@ int main(int argc, char** argv) {
               pc.InputActions.size() == 1 && pc.InputActions[0].Name == "Jump" &&
               pc.InputAxes.size() == 1 && pc.InputAxes[0].Name == "LookX",
               "Packaged Project.axleproj preserves M17 layer/input config and v2 fields");
+        CHECK(goodReceipt.find("\"runtimeSnapshot\": \"" + pc.RuntimeSnapshot + "\"") != std::string::npos,
+              "ExportReceipt.json records exact RuntimeSnapshot hash");
     }
     package.Close();
     Write(built.GenerationDirectory / "project/assets/fixture.txt", "mixed generation");
@@ -147,6 +169,54 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(std::chrono::seconds(2)); cancel = true;
     CHECK(pending.wait_for(std::chrono::seconds(8)) == std::future_status::ready, "Cancellation kills owned process tree promptly");
     CHECK(!pending.get().Success && Read(cooked.PackagePath) == goodPackage, "Cancellation preserves successful export");
+    {
+        const auto badStageProj = root / "bad_stage_project";
+        Write(badStageProj / "Project.axleproj", config);
+        Write(badStageProj / "assets/scenes/Start.axlescene",
+              "Scene: Start\nEntities:\n  - Entity: 99\n    TagComponent:\n      Tag: Bad\n    ScriptStackComponent:\n      - Slot: 1\n        ScriptName: MissingStagedScriptSymbol\n        Enabled: true\n        ExecutionOrder: 0\n");
+        Write(badStageProj / "assets/scenes/Bonus.axlescene", "Scene: Bonus\nEntities:\n");
+        Axle::CookSettings badStageSettings;
+        badStageSettings.ProjectPath = badStageProj / "Project.axleproj";
+        badStageSettings.AssetDirectory = badStageProj / "assets";
+        badStageSettings.OutputDirectory = settings.OutputDirectory;
+        badStageSettings.ExecutableDirectory = built.ExecutableDirectory;
+        badStageSettings.CopyExecutables = true;
+        badStageSettings.RequireScriptsDll = false;
+        badStageSettings.BakeMeshesToBinary = false;
+        badStageSettings.IncludeShaders = false;
+        badStageSettings.VerifyStagedRuntimeContent = true;
+        const auto badStageRes = Axle::ProjectCooker::CookProject(badStageSettings);
+        CHECK(!badStageRes.Success && !badStageRes.VerifiedRuntimeContent,
+              "Staged AxleRuntime --check-content failure aborts export publication");
+        CHECK(Read(cooked.PackagePath) == goodPackage && Read(cooked.ReceiptPath) == goodReceipt,
+              "Staged validation failure preserves prior valid Data.axlepak and ExportReceipt.json");
+    }
+    {
+        std::atomic_bool workerCancel{ false };
+        Axle::CookSettings asyncCancelSettings = settings;
+        asyncCancelSettings.Preflight = {};
+        asyncCancelSettings.CancelFlag = &workerCancel;
+        auto worker = std::async(std::launch::async, [&]() {
+            return Axle::ProjectCooker::CookProject(asyncCancelSettings, [&](const std::string&, float) {
+                workerCancel.store(true);
+            });
+        });
+        CHECK(worker.wait_for(std::chrono::seconds(15)) == std::future_status::ready,
+              "Async ProjectCooker worker exits promptly on cancellation");
+        const auto cancelRes = worker.get();
+        CHECK(!cancelRes.Success && cancelRes.Cancelled,
+              "Async ProjectCooker reports Cancelled=true when aborted mid-cook");
+        CHECK(Read(cooked.PackagePath) == goodPackage && Read(cooked.ReceiptPath) == goodReceipt,
+              "Async cook worker cancellation preserves prior valid export untouched");
+        bool leftoverTempDirs = false;
+        for (const auto& entry : std::filesystem::directory_iterator(settings.OutputDirectory.parent_path())) {
+            const auto fname = entry.path().filename().string();
+            if (fname.rfind("Export.staging-", 0) == 0 || fname.rfind("Export.previous-", 0) == 0) {
+                leftoverTempDirs = true;
+            }
+        }
+        CHECK(!leftoverTempDirs, "Cancelled cook cleans up all temporary staging/previous directories");
+    }
     Write(project / "Project.axleproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: missing.axlescene\n");
     CHECK(!Axle::FreezeRuntimeBuildRequest(request, error), "Missing required startup content is rejected before compiler dispatch");
     Write(project / "Project.axleproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: scenes/Start.axlescene\n  IncludedScenes:\n    - scenes/MissingIncluded.axlescene\n");

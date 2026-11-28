@@ -1,3 +1,4 @@
+#include <Axle/CryptoHash.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Package.hpp>
@@ -219,9 +220,21 @@ namespace {
                  "AxleCooker pack exits 0: " + packRes.Output);
 
         const auto pakPath = exportDir / "Data.axlepak";
+        const auto receiptJsonPath = exportDir / "ExportReceipt.json";
         CC_CHECK(std::filesystem::is_regular_file(pakPath) &&
-                 std::filesystem::is_regular_file(exportDir / "AxleExport.receipt"),
-                 "Data.axlepak and AxleExport.receipt emitted");
+                 std::filesystem::is_regular_file(exportDir / "AxleExport.receipt") &&
+                 std::filesystem::is_regular_file(receiptJsonPath),
+                 "Data.axlepak, AxleExport.receipt, and ExportReceipt.json emitted");
+
+        {
+            std::ifstream recIn(receiptJsonPath, std::ios::binary);
+            std::string recText((std::istreambuf_iterator<char>(recIn)), std::istreambuf_iterator<char>());
+            const std::string pakSha = SHA256Hasher::ComputeFile(pakPath).ToHex();
+            CC_CHECK(recText.find("\"schemaVersion\": 1") != std::string::npos &&
+                     recText.find("\"verifiedPackageIntegrity\": true") != std::string::npos &&
+                     recText.find("\"packageSHA256\": \"" + pakSha + "\"") != std::string::npos,
+                     "ExportReceipt.json records schemaVersion, verifiedPackageIntegrity, and Data.axlepak SHA-256");
+        }
 
         Package pkg;
         CC_CHECK(pkg.Open(pakPath), "Open cooked Data.axlepak");

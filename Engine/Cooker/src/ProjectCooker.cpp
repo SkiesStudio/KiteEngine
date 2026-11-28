@@ -23,8 +23,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <unordered_set>
 
@@ -663,7 +667,7 @@ namespace Axle {
                     }
 
                     if (progressCb) {
-                        float p = static_cast<float>(i + 1) / static_cast<float>(total);
+                        const float p = 0.80f * static_cast<float>(i + 1) / static_cast<float>(std::max<size_t>(total, 1));
                         progressCb(virtPath, p);
                     }
                 }
@@ -749,6 +753,9 @@ namespace Axle {
                 }
 
                 if (settings.PrewarmShaders) {
+                    if (progressCb) {
+                        progressCb("Prewarming shaders...", 0.84f);
+                    }
                     ShaderPrewarmRequest prewarmReq;
                     prewarmReq.ShaderDirectory = resolvedShaderDir;
                     prewarmReq.AssetDirectory = assetDir;
@@ -787,6 +794,9 @@ namespace Axle {
             }
 
             // 4. Finalize Monolithic Package Archive
+            if (progressCb) {
+                progressCb("Finalizing package archive...", 0.88f);
+            }
             if (!writer.Finish()) {
                 result.ErrorMessage = "Failed writing final package archive: " + PathToUtf8(pkgPath);
                 AXLE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
@@ -802,17 +812,22 @@ namespace Axle {
 
             // 5. Copy Standalone Executables & DLLs (omit DXC & loose Resources in Shipping)
             if (settings.CopyExecutables) {
+                const auto companionDir = !settings.ExecutableDirectory.empty()
+                    ? settings.ExecutableDirectory
+                    : (!runtimeExe.empty() ? runtimeExe.parent_path() : std::filesystem::path{});
                 if (settings.Profile == CookProfile::Shipping) {
                     for (const auto* companion : {"AxleRuntimeHost.dll", "AxleRuntime.build.receipt"}) {
-                        const auto source = settings.ExecutableDirectory / companion;
-                        if (settings.ExecutableDirectory.empty() || !std::filesystem::exists(source)) continue;
+                        if (companionDir.empty()) continue;
+                        const auto source = companionDir / companion;
+                        if (!std::filesystem::exists(source, ec)) continue;
                         std::filesystem::copy(source, outputDir / companion,
                             std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
                     }
                 } else {
                     for (const auto* companion : {"AxleRuntimeHost.dll", "dxcompiler.dll", "dxil.dll", "Resources", "AxleRuntime.build.receipt"}) {
-                        const auto source = settings.ExecutableDirectory / companion;
-                        if (settings.ExecutableDirectory.empty() || !std::filesystem::exists(source)) continue;
+                        if (companionDir.empty()) continue;
+                        const auto source = companionDir / companion;
+                        if (!std::filesystem::exists(source, ec)) continue;
                         std::filesystem::copy(source, outputDir / companion,
                             std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
                     }
@@ -847,6 +862,325 @@ namespace Axle {
             }
 
             return result;
+        }
+
+        std::string JsonEscape(std::string_view text) {
+            std::string out;
+            out.reserve(text.size() + 8);
+            for (unsigned char c : text) {
+                switch (c) {
+                    case '"': out += "\\\""; break;
+                    case '\\': out += "\\\\"; break;
+                    case '\b': out += "\\b"; break;
+                    case '\f': out += "\\f"; break;
+                    case '\n': out += "\\n"; break;
+                    case '\r': out += "\\r"; break;
+                    case '\t': out += "\\t"; break;
+                    default:
+                        if (c < 0x20) {
+                            std::ostringstream hex;
+                            hex << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<unsigned>(c);
+                            out += hex.str();
+                        } else {
+                            out.push_back(static_cast<char>(c));
+                        }
+                        break;
+                }
+            }
+            return out;
+        }
+
+        std::string DefaultToolchainString() {
+            std::ostringstream ss;
+#if defined(_MSC_VER)
+            ss << "MSVC-" << _MSC_VER;
+#elif defined(__clang__)
+            ss << "Clang-" << __clang_major__ << "." << __clang_minor__;
+#elif defined(__GNUC__)
+            ss << "GCC-" << __GNUC__ << "." << __GNUC_MINOR__;
+#else
+            ss << "UnknownCompiler";
+#endif
+#if defined(_WIN32)
+            ss << ";Platform=Windows-x64";
+#elif defined(__linux__)
+            ss << ";Platform=Linux-x64";
+#else
+            ss << ";Platform=Unknown";
+#endif
+#if defined(NDEBUG)
+            ss << ";Config=Release";
+#else
+            ss << ";Config=Debug";
+#endif
+            return ss.str();
+        }
+
+        bool IsAutoMountedPackageName(std::string_view name) {
+            return name == "Data.axlepak" || name == "Game.axlepak" || name == "assets.axlepak";
+        }
+
+        bool RunStagedRuntimeCheckContent(const std::filesystem::path& stageDir,
+                                          const std::filesystem::path& logFilePath,
+                                          const CookSettings& settings,
+                                          bool& outCancelled,
+                                          std::string& outError) {
+            outCancelled = false;
+#ifdef _WIN32
+            const std::filesystem::path runtimeExe = stageDir / "AxleRuntime.exe";
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(runtimeExe, ec)) {
+                outError = "Staged AxleRuntime.exe is missing for content preflight";
+                return false;
+            }
+
+            struct TempLogGuard {
+                std::filesystem::path Path;
+                ~TempLogGuard() {
+                    if (!Path.empty()) {
+                        std::error_code cleanupEc;
+                        std::filesystem::remove(Path, cleanupEc);
+                    }
+                }
+            } logGuard{ logFilePath };
+
+            SECURITY_ATTRIBUTES sa{};
+            sa.nLength = sizeof(sa);
+            sa.bInheritHandle = TRUE;
+
+            HANDLE logHandle = CreateFileW(
+                logFilePath.c_str(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ,
+                &sa,
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_TEMPORARY,
+                nullptr);
+            if (logHandle == INVALID_HANDLE_VALUE) {
+                outError = "Failed creating temporary log file for staged runtime content preflight";
+                return false;
+            }
+
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdOutput = logHandle;
+            si.hStdError = logHandle;
+            si.hStdInput = nullptr;
+
+            std::wstring cmdLine = L"\"" + runtimeExe.wstring() + L"\" --check-content";
+            std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
+            cmdBuf.push_back(L'\0');
+
+            PROCESS_INFORMATION pi{};
+            const BOOL launched = CreateProcessW(
+                runtimeExe.wstring().c_str(),
+                cmdBuf.data(),
+                nullptr,
+                nullptr,
+                TRUE,
+                CREATE_NO_WINDOW,
+                nullptr,
+                stageDir.wstring().c_str(),
+                &si,
+                &pi);
+            CloseHandle(logHandle);
+
+            if (!launched) {
+                outError = "Failed to launch staged AxleRuntime.exe --check-content (Win32 error " +
+                           std::to_string(::GetLastError()) + ")";
+                return false;
+            }
+
+            struct ProcessGuard {
+                PROCESS_INFORMATION Pi{};
+                ~ProcessGuard() {
+                    if (Pi.hThread) CloseHandle(Pi.hThread);
+                    if (Pi.hProcess) CloseHandle(Pi.hProcess);
+                }
+            } procGuard{ pi };
+
+            const auto startTime = std::chrono::steady_clock::now();
+            constexpr auto kTimeout = std::chrono::seconds(60);
+            while (true) {
+                const DWORD waitRes = WaitForSingleObject(pi.hProcess, 50);
+                if (waitRes == WAIT_OBJECT_0) {
+                    break;
+                }
+                if (waitRes == WAIT_FAILED) {
+                    TerminateProcess(pi.hProcess, 1);
+                    WaitForSingleObject(pi.hProcess, 2000);
+                    outError = "WaitForSingleObject failed on staged AxleRuntime.exe --check-content";
+                    return false;
+                }
+                if (IsCancelled(settings)) {
+                    TerminateProcess(pi.hProcess, 1);
+                    WaitForSingleObject(pi.hProcess, 5000);
+                    outCancelled = true;
+                    outError = "Cook cancelled during staged runtime validation";
+                    return false;
+                }
+                if (std::chrono::steady_clock::now() - startTime > kTimeout) {
+                    TerminateProcess(pi.hProcess, 1);
+                    WaitForSingleObject(pi.hProcess, 5000);
+                    outError = "Staged AxleRuntime --check-content timed out";
+                    return false;
+                }
+            }
+
+            DWORD exitCode = 1;
+            if (!GetExitCodeProcess(pi.hProcess, &exitCode)) {
+                outError = "Failed querying staged AxleRuntime --check-content exit code";
+                return false;
+            }
+            if (exitCode != 0) {
+                std::string tail;
+                std::ifstream logIn(logFilePath, std::ios::binary);
+                if (logIn.is_open()) {
+                    std::string content((std::istreambuf_iterator<char>(logIn)), std::istreambuf_iterator<char>());
+                    if (content.size() > 1024) {
+                        content = content.substr(content.size() - 1024);
+                    }
+                    for (char& c : content) {
+                        if (c == '\r' || c == '\n') c = ' ';
+                    }
+                    tail = content;
+                }
+                outError = "Staged AxleRuntime --check-content failed (exit " + std::to_string(exitCode) + ")";
+                if (!tail.empty()) {
+                    outError += ": " + tail;
+                }
+                return false;
+            }
+            return true;
+#else
+            (void)stageDir;
+            (void)logFilePath;
+            (void)settings;
+            (void)outError;
+            return true;
+#endif
+        }
+
+        struct StagedOutputFileEntry {
+            std::string RelativePath;
+            uint64_t SizeBytes = 0;
+            std::string SHA256;
+        };
+
+        void WriteExportReceiptJson(const std::filesystem::path& stageDir,
+                                    const CookSettings& settings,
+                                    const std::string& cookManifestSHA256,
+                                    CookResult& result) {
+            std::error_code ec;
+            const std::filesystem::path stagedPkgPath = stageDir / settings.PackageName;
+            bool pkgHashOk = false;
+            const SHA256Digest pkgDigest = SHA256Hasher::ComputeFile(stagedPkgPath, &pkgHashOk);
+            if (!pkgHashOk) {
+                throw std::runtime_error("Cannot hash staged package archive for ExportReceipt.json");
+            }
+            result.PackageSHA256 = pkgDigest.ToHex();
+
+            std::string projectName;
+            int projectSchemaVersion = 0;
+            std::string runtimeSnapshot;
+            std::string projectSHA256;
+            if (!settings.ProjectPath.empty() && std::filesystem::is_regular_file(settings.ProjectPath, ec)) {
+                bool projHashOk = false;
+                const SHA256Digest projDigest = SHA256Hasher::ComputeFile(settings.ProjectPath, &projHashOk);
+                if (projHashOk) {
+                    projectSHA256 = projDigest.ToHex();
+                }
+                auto proj = std::make_shared<Project>();
+                ProjectSerializer ser(proj);
+                if (ser.Deserialize(settings.ProjectPath)) {
+                    projectName = proj->GetConfig().Name;
+                    projectSchemaVersion = static_cast<int>(proj->GetConfig().SchemaVersion);
+                    runtimeSnapshot = proj->GetConfig().RuntimeSnapshot;
+                }
+            }
+
+            std::string runtimeExeSHA256;
+            if (result.RuntimeCopied && std::filesystem::is_regular_file(stageDir / "AxleRuntime.exe", ec)) {
+                bool exeHashOk = false;
+                const SHA256Digest exeDigest = SHA256Hasher::ComputeFile(stageDir / "AxleRuntime.exe", &exeHashOk);
+                if (exeHashOk) runtimeExeSHA256 = exeDigest.ToHex();
+            }
+
+            std::string scriptsDllSHA256;
+            if (result.ScriptsCopied && std::filesystem::is_regular_file(stageDir / "AxleScripts.dll", ec)) {
+                bool dllHashOk = false;
+                const SHA256Digest dllDigest = SHA256Hasher::ComputeFile(stageDir / "AxleScripts.dll", &dllHashOk);
+                if (dllHashOk) scriptsDllSHA256 = dllDigest.ToHex();
+            }
+
+            std::vector<StagedOutputFileEntry> outputs;
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(stageDir)) {
+                if (!entry.is_regular_file()) continue;
+                std::string rel = PathToUtf8(std::filesystem::relative(entry.path(), stageDir));
+                for (char& ch : rel) {
+                    if (ch == '\\') ch = '/';
+                }
+                if (rel == "ExportReceipt.json") continue;
+                bool fileHashOk = false;
+                const SHA256Digest fileDigest = SHA256Hasher::ComputeFile(entry.path(), &fileHashOk);
+                if (!fileHashOk) {
+                    throw std::runtime_error("Cannot hash staged export artifact: " + rel);
+                }
+                StagedOutputFileEntry item;
+                item.RelativePath = std::move(rel);
+                item.SizeBytes = std::filesystem::file_size(entry.path(), ec);
+                item.SHA256 = fileDigest.ToHex();
+                outputs.push_back(std::move(item));
+            }
+            std::sort(outputs.begin(), outputs.end(), [](const StagedOutputFileEntry& a, const StagedOutputFileEntry& b) {
+                return a.RelativePath < b.RelativePath;
+            });
+
+            const std::string profileStr = (settings.Profile == CookProfile::Shipping) ? "Shipping" : "Development";
+            const std::string toolchainStr = settings.ToolchainInfo.empty() ? DefaultToolchainString() : settings.ToolchainInfo;
+
+            std::ostringstream json;
+            json << "{\n"
+                 << "  \"schemaVersion\": 1,\n"
+                 << "  \"profile\": \"" << JsonEscape(profileStr) << "\",\n"
+                 << "  \"toolchain\": \"" << JsonEscape(toolchainStr) << "\",\n"
+                 << "  \"projectName\": \"" << JsonEscape(projectName) << "\",\n"
+                 << "  \"projectSchemaVersion\": " << projectSchemaVersion << ",\n"
+                 << "  \"projectSHA256\": \"" << JsonEscape(projectSHA256) << "\",\n"
+                 << "  \"runtimeSnapshot\": \"" << JsonEscape(runtimeSnapshot) << "\",\n"
+                 << "  \"packageName\": \"" << JsonEscape(settings.PackageName) << "\",\n"
+                 << "  \"packageEntryCount\": " << result.PackageEntryCount << ",\n"
+                 << "  \"packageSizeBytes\": " << result.PackageSizeBytes << ",\n"
+                 << "  \"packageSHA256\": \"" << JsonEscape(result.PackageSHA256) << "\",\n"
+                 << "  \"cookManifestSHA256\": \"" << JsonEscape(cookManifestSHA256) << "\",\n"
+                 << "  \"runtimeExeSHA256\": \"" << JsonEscape(runtimeExeSHA256) << "\",\n"
+                 << "  \"scriptsDllSHA256\": \"" << JsonEscape(scriptsDllSHA256) << "\",\n"
+                 << "  \"totalAssetsCooked\": " << result.TotalAssetsCooked << ",\n"
+                 << "  \"texturesCooked\": " << result.TexturesCooked << ",\n"
+                 << "  \"shadersPrewarmed\": " << result.ShadersPrewarmed << ",\n"
+                 << "  \"derivedCacheHits\": " << result.DerivedCacheHits << ",\n"
+                 << "  \"derivedCacheMisses\": " << result.DerivedCacheMisses << ",\n"
+                 << "  \"verifiedPackageIntegrity\": " << (result.VerifiedPackageIntegrity ? "true" : "false") << ",\n"
+                 << "  \"verifiedRuntimeContent\": " << (result.VerifiedRuntimeContent ? "true" : "false") << ",\n"
+                 << "  \"outputs\": [\n";
+            for (size_t i = 0; i < outputs.size(); ++i) {
+                const auto& item = outputs[i];
+                json << "    { \"path\": \"" << JsonEscape(item.RelativePath) << "\", "
+                     << "\"sizeBytes\": " << item.SizeBytes << ", "
+                     << "\"sha256\": \"" << JsonEscape(item.SHA256) << "\" }";
+                if (i + 1 < outputs.size()) json << ",";
+                json << "\n";
+            }
+            json << "  ]\n}\n";
+
+            const std::filesystem::path jsonPath = stageDir / "ExportReceipt.json";
+            std::ofstream out(jsonPath, std::ios::binary);
+            out << json.str();
+            out.close();
+            if (!out) {
+                throw std::runtime_error("Cannot write staged ExportReceipt.json");
+            }
         }
 
     } // namespace
@@ -886,8 +1220,10 @@ namespace Axle {
                 result.ErrorMessage = "Package name must be a filename";
                 return result;
             }
+            const bool hasOwnedReceipt = std::filesystem::is_regular_file(output / "AxleExport.receipt") ||
+                                         std::filesystem::is_regular_file(output / "ExportReceipt.json");
             if (std::filesystem::exists(output) && (!std::filesystem::is_directory(output) ||
-                (!std::filesystem::is_empty(output) && !std::filesystem::is_regular_file(output / "AxleExport.receipt")))) {
+                (!std::filesystem::is_empty(output) && !hasOwnedReceipt))) {
                 result.ErrorMessage = "Export output contains files not owned by an earlier export";
                 return result;
             }
@@ -910,7 +1246,7 @@ namespace Axle {
             backup = output.parent_path() / (output.filename().wstring() + L".previous-" + std::filesystem::path(suffix).wstring());
             auto staged = settings;
             staged.OutputDirectory = stage;
-            result = CookInto(staged, std::move(progressCb));
+            result = CookInto(staged, progressCb);
             if (!result.Success) {
                 std::error_code cleanup;
                 std::filesystem::remove_all(stage, cleanup);
@@ -924,16 +1260,108 @@ namespace Axle {
                 std::filesystem::remove_all(stage, cleanup);
                 return result;
             }
+
+            std::string cookManifestSHA256;
+            const std::filesystem::path stagedPkgPath = stage / settings.PackageName;
+            {
+                if (progressCb) {
+                    progressCb("Verifying package integrity...", 0.90f);
+                }
+                Package pkg;
+                std::string pkgErr;
+                if (!pkg.Open(stagedPkgPath, &pkgErr)) {
+                    result.Success = false;
+                    result.ErrorMessage = "Staged package failed to open: " + pkgErr;
+                    std::error_code cleanup;
+                    std::filesystem::remove_all(stage, cleanup);
+                    return result;
+                }
+                result.PackageEntryCount = pkg.GetEntryCount();
+                if (settings.VerifyStagedPackageIntegrity) {
+                    std::string verifyErr;
+                    if (!pkg.VerifyIntegrity(&verifyErr)) {
+                        pkg.Close();
+                        result.Success = false;
+                        result.ErrorMessage = "Staged package integrity verification failed: " + verifyErr;
+                        std::error_code cleanup;
+                        std::filesystem::remove_all(stage, cleanup);
+                        return result;
+                    }
+                    result.VerifiedPackageIntegrity = true;
+                }
+                if (pkg.HasEntry(CookManifest::CanonicalPackagePath)) {
+                    const std::vector<uint8_t> manifestBytes = pkg.ReadEntry(CookManifest::CanonicalPackagePath);
+                    if (!manifestBytes.empty()) {
+                        cookManifestSHA256 = SHA256Hasher::Compute(manifestBytes.data(), manifestBytes.size()).ToHex();
+                    }
+                }
+                pkg.Close();
+            }
+
+            if (IsCancelled(settings)) {
+                result.Success = false;
+                result.Cancelled = true;
+                result.ErrorMessage = "Cook cancelled";
+                std::error_code cleanup;
+                std::filesystem::remove_all(stage, cleanup);
+                return result;
+            }
+
+            if (settings.CopyExecutables && result.RuntimeCopied &&
+                settings.VerifyStagedRuntimeContent && IsAutoMountedPackageName(settings.PackageName)) {
+                if (progressCb) {
+                    progressCb("Validating staged runtime content...", 0.94f);
+                }
+                const auto checkLogPath = output.parent_path() /
+                    (output.filename().wstring() + L".check-" + std::filesystem::path(suffix).wstring() + L".log");
+                bool checkCancelled = false;
+                std::string checkErr;
+                if (!RunStagedRuntimeCheckContent(stage, checkLogPath, settings, checkCancelled, checkErr)) {
+                    result.Success = false;
+                    result.Cancelled = checkCancelled;
+                    result.ErrorMessage = checkErr;
+                    std::error_code cleanup;
+                    std::filesystem::remove_all(stage, cleanup);
+                    return result;
+                }
+                result.VerifiedRuntimeContent = true;
+            }
+
+            if (IsCancelled(settings)) {
+                result.Success = false;
+                result.Cancelled = true;
+                result.ErrorMessage = "Cook cancelled";
+                std::error_code cleanup;
+                std::filesystem::remove_all(stage, cleanup);
+                return result;
+            }
+
             if (settings.Preflight && !settings.Preflight(result.ErrorMessage)) {
                 result.Success = false;
                 std::error_code cleanup;
                 std::filesystem::remove_all(stage, cleanup);
                 return result;
             }
-            std::ofstream marker(stage / "AxleExport.receipt");
+
+            if (progressCb) {
+                progressCb("Writing export receipt...", 0.97f);
+            }
+            std::ofstream marker(stage / "AxleExport.receipt", std::ios::binary);
             marker << "schema=1\npackage=" << settings.PackageName << '\n';
             marker.close();
             if (!marker) throw std::runtime_error("Cannot finish export receipt");
+
+            WriteExportReceiptJson(stage, settings, cookManifestSHA256, result);
+
+            if (IsCancelled(settings)) {
+                result.Success = false;
+                result.Cancelled = true;
+                result.ErrorMessage = "Cook cancelled";
+                std::error_code cleanup;
+                std::filesystem::remove_all(stage, cleanup);
+                return result;
+            }
+
             if (std::filesystem::exists(output)) std::filesystem::rename(output, backup);
             try {
                 std::filesystem::rename(stage, output);
@@ -944,6 +1372,10 @@ namespace Axle {
             std::error_code cleanup;
             std::filesystem::remove_all(backup, cleanup);
             result.PackagePath = output / settings.PackageName;
+            result.ReceiptPath = output / "ExportReceipt.json";
+            if (progressCb) {
+                progressCb("Export complete", 1.0f);
+            }
         } catch (const std::exception& exception) {
             result.Success = false;
             result.ErrorMessage = exception.what();

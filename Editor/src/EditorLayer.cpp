@@ -463,7 +463,9 @@ void EditorLayer::OnDetach() {
     Axle::ScriptCompiler::Get().Cancel();
     Axle::ScriptCompiler::Get().WaitForCompletion();
     if (m_RuntimeBuildCancel) m_RuntimeBuildCancel->store(true);
+    if (m_ExportCookCancel) m_ExportCookCancel->store(true);
     if (m_RuntimeBuildFuture.valid()) m_RuntimeBuildFuture.wait();
+    if (m_ExportCookFuture.valid()) m_ExportCookFuture.wait();
     Axle::JobSystem::WaitForAll();
     AXLE_INFO("EditorLayer::OnDetach -> [1/14] UnlockCursor");
     UnlockCursor();
@@ -1475,6 +1477,7 @@ void EditorLayer::ResetSimulation() {
 }
 
 void EditorLayer::OnUpdate(Axle::Timestep ts) {
+    PollExportWorkers();
     if (m_PluginSession) {
         const bool wasBuilding = m_PluginSession->IsBuilding(); m_PluginSession->Pump();
         if (wasBuilding && !m_PluginSession->IsBuilding()) {
@@ -1487,8 +1490,9 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         const auto [stage, log] = m_PluginSession->BuildProgress();
         if (m_PluginSession->IsBuilding() && !log.empty()) m_PluginsPanel.SetBuildLog(log, [log] { ShellExecuteW(nullptr, L"open", log.c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
         const auto status = m_PluginSession->GetStatus();
-        m_PluginsPanel.SetBusy(m_PluginSession->IsBuilding() || m_RuntimeBuildFuture.valid() || m_PluginRestart.IsWaiting(),
-            m_PluginSession->IsBuilding() ? stage : m_PluginRestart.IsWaiting() ? "Waiting for new Editor startup..." : m_RuntimeBuildFuture.valid() ? "Building Runtime..." :
+        m_PluginsPanel.SetBusy(m_PluginSession->IsBuilding() || IsExportActive() || m_PluginRestart.IsWaiting(),
+            m_PluginSession->IsBuilding() ? stage : m_PluginRestart.IsWaiting() ? "Waiting for new Editor startup..." :
+            m_RuntimeBuildFuture.valid() ? "Building Runtime..." : m_ExportCookFuture.valid() ? "Cooking & Packaging..." :
             status == Axle::PluginProjectSession::Status::NeedsRestart ? "Plugin build is ready. Restart to activate it." :
             status == Axle::PluginProjectSession::Status::NeedsBuild ? "Build selected plugins before restarting." :
             status == Axle::PluginProjectSession::Status::Recovery ? "Native plugins are disabled for recovery." :
@@ -1504,7 +1508,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     });
     if (restart == Axle::PluginRestart::Result::Failed) m_PluginsPanel.SetExternalError(restartError);
     if (restart == Axle::PluginRestart::Result::Committed) { m_Closing = true; Axle::Application::Get().Close(); return; }
-    if (m_CloseAfterWork && !m_RuntimeBuildFuture.valid() && (!m_PluginSession || !m_PluginSession->IsBuilding())) {
+    if (m_CloseAfterWork && !IsExportActive() && (!m_PluginSession || !m_PluginSession->IsBuilding())) {
         m_CloseAfterWork = false; RequestClose();
     }
     if (WorkFrozen()) { UnlockCursor(); return; }
@@ -4573,10 +4577,13 @@ void EditorLayer::RenderImportModal() {
     }
 }
 
-void EditorLayer::FinishExportGame(const Axle::CookSettings& settings) {
-    auto res = Axle::ProjectCooker::CookProject(settings);
+void EditorLayer::ApplyExportCookResult(const Axle::CookResult& res) {
     m_ExportStatusSuccess = res.Success;
-    if (res.Success) {
+    if (res.Cancelled) {
+        m_ExportLastOutputDir.clear();
+        m_ExportStatusMessage = "Export cancelled. Any previous valid export was kept intact.";
+        AXLE_WARN("Export Game: {0}", m_ExportStatusMessage);
+    } else if (res.Success) {
         m_ExportLastOutputDir = Axle::PathToUtf8(res.PackagePath.parent_path());
         std::string extraBundle;
         if (res.RuntimeCopied && res.ScriptsCopied) {
@@ -4587,6 +4594,7 @@ void EditorLayer::FinishExportGame(const Axle::CookSettings& settings) {
         m_ExportStatusMessage = "Succeeded! Created " + Axle::PathToUtf8(res.PackagePath.filename()) + " (" +
             std::to_string(res.TotalAssetsCooked) + " assets, " +
             std::to_string(res.PackageSizeBytes / 1024) + " KB)" + extraBundle +
+            "\nReceipt: " + Axle::PathToUtf8(res.ReceiptPath.filename()) +
             "\nOutput Folder: " + m_ExportLastOutputDir;
         AXLE_INFO("Export Game: {0}", m_ExportStatusMessage);
     } else {
@@ -4596,23 +4604,72 @@ void EditorLayer::FinishExportGame(const Axle::CookSettings& settings) {
     }
 }
 
-void EditorLayer::RenderExportGameModal() {
+void EditorLayer::FinishExportGame(const Axle::CookSettings& settings) {
+    m_ExportStatusSuccess = false;
+    m_ExportLastOutputDir.clear();
+    m_ExportCookCancel = std::make_shared<std::atomic_bool>(false);
+    m_ExportProgress = std::make_shared<ExportProgressState>();
+    {
+        std::lock_guard<std::mutex> lock(m_ExportProgress->Mutex);
+        m_ExportProgress->Progress = 0.0f;
+        m_ExportProgress->Stage = "Staging & cooking assets...";
+    }
+    try {
+        m_ExportCookFuture = std::async(std::launch::async,
+            [workerSettings = settings, cancel = m_ExportCookCancel, progress = m_ExportProgress]() mutable {
+                workerSettings.CancelFlag = cancel.get();
+                return Axle::ProjectCooker::CookProject(workerSettings,
+                    [progress](const std::string& asset, float p) {
+                        std::lock_guard<std::mutex> lock(progress->Mutex);
+                        progress->Progress = std::clamp(p, 0.0f, 1.0f);
+                        progress->Stage = asset;
+                    });
+            });
+        m_ExportStatusMessage = "Cooking & packaging standalone game...";
+    } catch (const std::exception& error) {
+        m_ExportCookCancel.reset();
+        m_ExportProgress.reset();
+        m_ExportStatusSuccess = false;
+        m_ExportStatusMessage = "Failed starting cook worker: " + std::string(error.what());
+    }
+}
+
+void EditorLayer::PollExportWorkers() {
     if (m_RuntimeBuildFuture.valid() && m_RuntimeBuildFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             const auto result = m_RuntimeBuildFuture.get();
-            if (result.Success && result.Request && Axle::BindRuntimeExport(*result.Request, result, m_PendingExportSettings, m_ExportStatusMessage)) FinishExportGame(m_PendingExportSettings);
-            else {
+            m_RuntimeBuildCancel.reset();
+            if (result.Success && result.Request && Axle::BindRuntimeExport(*result.Request, result, m_PendingExportSettings, m_ExportStatusMessage)) {
+                FinishExportGame(m_PendingExportSettings);
+            } else {
                 m_ExportStatusSuccess = false;
                 if (!result.Error.empty()) m_ExportStatusMessage = result.Error;
                 if (!result.LogPath.empty()) m_ExportStatusMessage += "\nBuild log: " + Axle::PathToUtf8(result.LogPath);
             }
         } catch (const std::exception& error) {
+            m_RuntimeBuildCancel.reset();
             m_ExportStatusSuccess = false;
             m_ExportStatusMessage = "Runtime build failed: " + std::string(error.what());
         }
-        m_RuntimeBuildCancel.reset();
     }
-    const bool buildBusy = m_RuntimeBuildFuture.valid();
+    if (m_ExportCookFuture.valid() && m_ExportCookFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            const auto res = m_ExportCookFuture.get();
+            m_ExportCookCancel.reset();
+            m_ExportProgress.reset();
+            ApplyExportCookResult(res);
+        } catch (const std::exception& error) {
+            m_ExportCookCancel.reset();
+            m_ExportProgress.reset();
+            m_ExportStatusSuccess = false;
+            m_ExportStatusMessage = "Export cook worker failed: " + std::string(error.what());
+        }
+    }
+}
+
+void EditorLayer::RenderExportGameModal() {
+    PollExportWorkers();
+    const bool buildBusy = IsExportActive();
     if (m_ShowExportGameModal) {
         ImGui::OpenPopup("Export Standalone Game##Modal");
     }
@@ -4654,6 +4711,16 @@ void EditorLayer::RenderExportGameModal() {
             ImGui::Spacing();
             if (buildBusy) {
                 ImGui::TextWrapped("%s", m_ExportStatusMessage.c_str());
+                if (m_ExportCookFuture.valid() && m_ExportProgress) {
+                    float pct = 0.0f;
+                    std::string stage;
+                    {
+                        std::lock_guard<std::mutex> lock(m_ExportProgress->Mutex);
+                        pct = m_ExportProgress->Progress;
+                        stage = m_ExportProgress->Stage;
+                    }
+                    ImGui::ProgressBar(pct, ImVec2(-1.0f, 0.0f), stage.empty() ? nullptr : stage.c_str());
+                }
             } else if (m_ExportStatusSuccess) {
                 ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), "%s", m_ExportStatusMessage.c_str());
             } else {
@@ -4687,8 +4754,16 @@ void EditorLayer::RenderExportGameModal() {
         if (ImGui::Button("Export & Cook Game", ImVec2(180.0f, 32.0f))) {
             StartExportGame();
         }
+        ImGui::EndDisabled();
 
-        if (m_ExportStatusSuccess && !m_ExportLastOutputDir.empty()) {
+        if (buildBusy) {
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel Export", ImVec2(140.0f, 32.0f))) {
+                if (m_RuntimeBuildCancel) *m_RuntimeBuildCancel = true;
+                if (m_ExportCookCancel) *m_ExportCookCancel = true;
+                m_ExportStatusMessage = "Cancelling export...";
+            }
+        } else if (m_ExportStatusSuccess && !m_ExportLastOutputDir.empty()) {
             ImGui::SameLine();
             if (ImGui::Button("Open Output Folder", ImVec2(160.0f, 32.0f))) {
 #ifdef _WIN32
@@ -4698,14 +4773,13 @@ void EditorLayer::RenderExportGameModal() {
         }
 
         ImGui::SameLine();
-        ImGui::BeginDisabled(m_RuntimeBuildFuture.valid());
+        ImGui::BeginDisabled(buildBusy);
         if (ImGui::Button("Close", ImVec2(100.0f, 32.0f))) {
             m_ShowExportGameModal = false;
             m_ExportStatusMessage.clear();
             ImGui::CloseCurrentPopup();
         }
 
-        ImGui::EndDisabled();
         ImGui::EndDisabled();
         ImGui::EndPopup();
     } else {

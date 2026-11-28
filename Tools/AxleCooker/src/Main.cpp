@@ -6,13 +6,39 @@
 #include <Axle/ProjectSerializer.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <csignal>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
+
+    std::atomic_bool g_CookerCancelRequested{ false };
+
+    void SignalCancelHandler(int) {
+        g_CookerCancelRequested.store(true);
+    }
+
+#ifdef _WIN32
+    BOOL WINAPI ConsoleCtrlCancelHandler(DWORD ctrlType) {
+        if (ctrlType == CTRL_C_EVENT || ctrlType == CTRL_BREAK_EVENT || ctrlType == CTRL_CLOSE_EVENT) {
+            g_CookerCancelRequested.store(true);
+            return TRUE;
+        }
+        return FALSE;
+    }
+#endif
 
     void PrintUsage() {
         std::cout
@@ -35,6 +61,7 @@ namespace {
             << "  --copy-executables          Copy standalone player binaries when available\n"
             << "  --executable-dir <dir>      Explicit executable directory for standalone binaries\n"
             << "  --require-scripts-dll       Require AxleScripts.dll alongside AxleRuntime.exe\n"
+            << "  --no-verify-runtime         Skip staged AxleRuntime --check-content verification\n"
             << "  --no-lint                   Skip pre-cook AssetLinter preflight\n\n"
             << "Lint Options:\n"
             << "  --project <path>            Required path to .axleproj file\n"
@@ -130,6 +157,8 @@ namespace {
                 settings.ExecutableDirectory = Axle::PathFromUtf8(val);
             } else if (arg == "--require-scripts-dll") {
                 settings.RequireScriptsDll = true;
+            } else if (arg == "--no-verify-runtime") {
+                settings.VerifyStagedRuntimeContent = false;
             } else if (arg == "--no-lint") {
                 settings.RunAssetLintPreflight = false;
             } else if (arg == "--help" || arg == "-h") {
@@ -173,7 +202,27 @@ namespace {
             ? (outputDir.is_relative() ? (std::filesystem::current_path() / outputDir) : outputDir)
             : (projectRoot / "Export");
 
-        const auto res = Axle::ProjectCooker::PackProject(settings);
+        g_CookerCancelRequested.store(false);
+        settings.CancelFlag = &g_CookerCancelRequested;
+        std::signal(SIGINT, SignalCancelHandler);
+        std::signal(SIGTERM, SignalCancelHandler);
+#ifdef _WIN32
+        SetConsoleCtrlHandler(ConsoleCtrlCancelHandler, TRUE);
+#endif
+
+        auto worker = std::async(std::launch::async, [settings]() {
+            return Axle::ProjectCooker::PackProject(settings);
+        });
+        const auto res = worker.get();
+
+#ifdef _WIN32
+        SetConsoleCtrlHandler(ConsoleCtrlCancelHandler, FALSE);
+#endif
+
+        if (res.Cancelled) {
+            std::cerr << "AxleCooker pack CANCELLED [" << profileName << "]: " << res.ErrorMessage << "\n";
+            return 1;
+        }
         if (!res.Success) {
             std::cerr << "AxleCooker pack FAIL [" << profileName << "]: " << res.ErrorMessage << "\n";
             return 1;
@@ -183,7 +232,9 @@ namespace {
                   << Axle::PathToUtf8(res.PackagePath)
                   << " (" << res.TotalAssetsCooked << " assets, "
                   << res.ShadersPrewarmed << " shaders, "
-                  << res.PackageSizeBytes << " bytes)\n";
+                  << res.PackageSizeBytes << " bytes, receipt="
+                  << Axle::PathToUtf8(res.ReceiptPath)
+                  << ", sha256=" << res.PackageSHA256 << ")\n";
         return 0;
     }
 

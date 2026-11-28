@@ -40,6 +40,9 @@ namespace Axle {
         bool RunAssetLintPreflight = false;                // Run AssetLinter before writing staging/output directories
         bool LintWarningsAsErrors = false;                 // Elevate lint warnings when RunAssetLintPreflight is true
         std::filesystem::path EnginePluginRoot;            // Engine Plugins root forwarded to AssetLinter / CookGraphBuilder
+        bool VerifyStagedPackageIntegrity = true;          // Run Package::VerifyIntegrity on staged archive before publication
+        bool VerifyStagedRuntimeContent = true;            // Run staged AxleRuntime --check-content when player is bundled
+        std::string ToolchainInfo;                         // Optional deterministic toolchain metadata recorded in ExportReceipt.json
         const std::atomic_bool* CancelFlag = nullptr;      // Optional cooperative cancellation flag
         // Composition-owned validation runs before opening or modifying output.
         std::function<bool(std::string&)> Preflight;
@@ -51,6 +54,9 @@ namespace Axle {
         bool Success = false;
         bool Cancelled = false;
         std::filesystem::path PackagePath;
+        std::filesystem::path ReceiptPath;
+        std::string PackageSHA256;
+        size_t PackageEntryCount = 0;
         size_t TotalAssetsCooked = 0;
         size_t TexturesCooked = 0;
         size_t ShadersPrewarmed = 0;
@@ -60,6 +66,8 @@ namespace Axle {
         std::string ErrorMessage;
         bool RuntimeCopied = false;
         bool ScriptsCopied = false;
+        bool VerifiedPackageIntegrity = false;
+        bool VerifiedRuntimeContent = false;
     };
 
     class ProjectCooker {

@@ -244,9 +244,12 @@ int EditorMain(int argc, char** argv) {
             for (int option = 1; option < argc; ++option) {
                 const std::string value = argv[option];
                 if (value.starts_with("--runtime-configuration=")) request.Configuration = value.substr(24);
+                else if (value == "--profile=Shipping" || value == "--profile=shipping") settings.Profile = Axle::CookProfile::Shipping;
+                else if (value == "--profile=Development" || value == "--profile=development") settings.Profile = Axle::CookProfile::Development;
             }
             if (!Axle::FreezeRuntimeBuildRequest(request, error) || !Axle::ValidateRuntimeBuildDocuments(request, settings.ValidatePluginDocument, error)) { AXLE_ERROR("Product preflight failed: {0}", error); return 1; }
             settings.OutputDirectory = std::filesystem::absolute(outDir.is_absolute() ? outDir : requestedProject.parent_path() / outDir);
+            settings.CancelFlag = &cancel;
             if (settings.CopyExecutables) {
                 const auto built = Axle::BuildRuntime(request, cancel);
                 if (!built.Success || !Axle::BindRuntimeExport(request, built, settings, error)) { AXLE_ERROR("Runtime export build failed: {0} {1}; log: {2}", built.Error, error, Axle::PathToUtf8(built.LogPath)); return 1; }
@@ -255,8 +258,9 @@ int EditorMain(int argc, char** argv) {
 
             auto res = Axle::ProjectCooker::CookProject(settings);
             if (res.Success) {
-                AXLE_INFO("CLI Export Succeeded! Created {0} ({1} assets, {2} KB)",
-                    Axle::PathToUtf8(res.PackagePath), res.TotalAssetsCooked, res.PackageSizeBytes / 1024);
+                AXLE_INFO("CLI Export Succeeded! Created {0} ({1} assets, {2} KB, receipt={3}, sha256={4})",
+                    Axle::PathToUtf8(res.PackagePath), res.TotalAssetsCooked, res.PackageSizeBytes / 1024,
+                    Axle::PathToUtf8(res.ReceiptPath), res.PackageSHA256);
                 return 0;
             } else {
                 AXLE_ERROR("CLI Export Failed: {0}", res.ErrorMessage);
