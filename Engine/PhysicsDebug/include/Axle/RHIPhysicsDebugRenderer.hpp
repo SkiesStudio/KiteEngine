@@ -81,6 +81,9 @@ namespace Axle {
 
         bool Flush(RHI::RHICommandBuffer& cmd);
         bool End(RHI::RHICommandBuffer& cmd);
+        bool UploadPreparedBatch();
+        bool RecordPreparedBatch(RHI::RHICommandBuffer& cmd);
+        uint32_t GetPreparedVertexCount() const { return m_PreparedVertexCount; }
 
         void Clear();
 
@@ -118,6 +121,7 @@ namespace Axle {
         bool CreatePipelineLayout(RHI::RHIDevice& device);
         bool CreateBuffers(RHI::RHIDevice& device);
         bool EnsureSlotBuffers(size_t slotIndex);
+        bool DrawPreparedBatch(RHI::RHICommandBuffer& cmd);
 
     private:
         struct FrameBufferSlot {
@@ -153,6 +157,7 @@ namespace Axle {
         bool m_ActiveDepthTest = true;
 
         std::vector<RHIDebugLineVertex> m_LineVertices;
+        uint32_t m_PreparedVertexCount = 0;
         uint32_t m_DrawCallCount = 0;
         uint32_t m_FlushedVertexCount = 0;
     };

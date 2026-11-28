@@ -220,7 +220,7 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         if (!snapshot->Plan.IsValid()) throw std::runtime_error(snapshot->Plan.Diagnostics.front().Message);
         snapshot->Selection = config.SelectedPlugins;
         snapshot->Files.push_back({request.EngineSourceDirectory / "CMakeLists.txt", "source/CMakeLists.txt", Read(request.EngineSourceDirectory / "CMakeLists.txt")});
-        for (const auto* name : {"Engine", "Runtime", "ThirdParty"}) AddTree(*snapshot, request.EngineSourceDirectory / name, std::filesystem::path("source") / name, true);
+        for (const auto* name : {"cmake", "Engine", "Runtime", "ThirdParty"}) AddTree(*snapshot, request.EngineSourceDirectory / name, std::filesystem::path("source") / name, true);
         AddTree(*snapshot, assets, "project/assets", true);
         AddTree(*snapshot, projectRoot / scriptsRel, "project/Scripts", false);
         snapshot->Files.push_back({request.ProjectPath, "project/Authored.axleproj", Read(request.ProjectPath)});

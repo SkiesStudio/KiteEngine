@@ -92,6 +92,7 @@ namespace Axle {
         m_PipelineHDR_NoDepth = nullptr;
 
         m_LineVertices.clear();
+        m_PreparedVertexCount = 0;
         m_Device = nullptr;
         m_Initialized = false;
         m_InBatch = false;
@@ -320,21 +321,25 @@ namespace Axle {
 
         SetCameraPos(JPH::RVec3(cameraPos.x, cameraPos.y, cameraPos.z));
         m_LineVertices.clear();
+        m_PreparedVertexCount = 0;
         m_DrawCallCount = 0;
         m_FlushedVertexCount = 0;
 
         NextFrame();
     }
 
-    bool RHIPhysicsDebugRenderer::Flush(RHI::RHICommandBuffer& cmd) {
+    bool RHIPhysicsDebugRenderer::UploadPreparedBatch() {
         if (!m_Initialized) return false;
-        if (m_LineVertices.empty()) return true;
 
         uint32_t totalVertices = static_cast<uint32_t>(m_LineVertices.size());
         uint32_t verticesToRender = std::min(totalVertices, MAX_VERTICES_PER_BATCH);
         // Ensure even number of vertices for LINE_LIST
-        verticesToRender = (verticesToRender / 2) * 2;
-        if (verticesToRender == 0) return true;
+        verticesToRender = (verticesToRender / 2u) * 2u;
+        m_PreparedVertexCount = verticesToRender;
+        if (verticesToRender == 0) {
+            m_LineVertices.clear();
+            return true;
+        }
 
         if (m_ActiveBufferSlot >= m_BufferSlots.size() && !PrepareFrameSlot()) return false;
         auto& activeSlot = m_BufferSlots[m_ActiveBufferSlot];
@@ -344,7 +349,7 @@ namespace Axle {
         }
         auto& slot = m_BufferSlots[m_ActiveBufferSlot];
 
-        // 1. Upload Constant Buffer
+        // 1. Upload Constant Buffer before RenderGraph pins the slot for the active pass
         void* cbData = slot.ConstantBuffer.Map(0, sizeof(RHIPhysicsDebugConstants));
         if (!cbData) return false;
         {
@@ -353,13 +358,26 @@ namespace Axle {
         }
 
         // 2. Upload Dynamic Vertex Buffer
-        uint64_t uploadBytes = verticesToRender * sizeof(RHIDebugLineVertex);
+        const uint64_t uploadBytes = verticesToRender * sizeof(RHIDebugLineVertex);
         void* vbData = slot.VertexBuffer.Map(0, uploadBytes);
         if (!vbData) return false;
         {
             std::memcpy(vbData, m_LineVertices.data(), uploadBytes);
             slot.VertexBuffer.Unmap();
         }
+
+        m_LineVertices.clear();
+        return true;
+    }
+
+    bool RHIPhysicsDebugRenderer::DrawPreparedBatch(RHI::RHICommandBuffer& cmd) {
+        if (!m_Initialized) return false;
+        const uint32_t verticesToRender = m_PreparedVertexCount;
+        m_PreparedVertexCount = 0;
+        if (verticesToRender == 0) return true;
+        if (m_ActiveBufferSlot >= m_BufferSlots.size()) return false;
+
+        auto& slot = m_BufferSlots[m_ActiveBufferSlot];
 
         // 3. Pipeline State Binding
         nri::Pipeline* pso = GetOrCreatePipeline(m_ActiveColorFormat, m_ActiveDepthFormat, m_ActiveSampleCount, m_ActiveDepthTest);
@@ -381,19 +399,32 @@ namespace Axle {
         if (!cmd.IsRecording()) return false;
         m_DrawCallCount++;
         m_FlushedVertexCount += verticesToRender;
-        m_LineVertices.clear();
         return true;
+    }
+
+    bool RHIPhysicsDebugRenderer::Flush(RHI::RHICommandBuffer& cmd) {
+        if (!m_Initialized) return false;
+        if (m_LineVertices.empty()) return true;
+        if (!UploadPreparedBatch()) return false;
+        return DrawPreparedBatch(cmd);
+    }
+
+    bool RHIPhysicsDebugRenderer::RecordPreparedBatch(RHI::RHICommandBuffer& cmd) {
+        if (!m_InBatch) return false;
+        m_InBatch = false;
+        return DrawPreparedBatch(cmd);
     }
 
     bool RHIPhysicsDebugRenderer::End(RHI::RHICommandBuffer& cmd) {
         if (!m_InBatch) return false;
-        const bool result=Flush(cmd);
+        const bool result = Flush(cmd);
         m_InBatch = false;
         return result;
     }
 
     void RHIPhysicsDebugRenderer::Clear() {
         m_LineVertices.clear();
+        m_PreparedVertexCount = 0;
     }
 
     void RHIPhysicsDebugRenderer::DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor) {

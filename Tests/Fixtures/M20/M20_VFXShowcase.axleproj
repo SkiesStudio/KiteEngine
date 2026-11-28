@@ -1,0 +1,114 @@
+# Axle Engine Project Configuration File
+Project:
+  SchemaVersion: 1
+  Name: M20_VFXShowcase
+  StartScene: scenes/VFXShowcase.axlescene
+  AssetDirectory: assets
+  ScriptDirectory: Scripts
+  RHIBackend: Direct3D12
+  RenderSettings:
+    EnableShadows: true
+    EnableSkybox: true
+    EnableGTAO: true
+    EnableContactShadows: true
+    EnableBloom: true
+    EnableSubsurfaceScattering: true
+    EnableVolumetricFog: true
+    FogOverride: -1
+    FogQuality: 2
+    FogTemporalWeight: 0.8
+    EnableDDGI: true
+    DDGIOverride: -1
+    EnableToneMapping: true
+    ToneMappingMode: 0
+    Exposure: 1
+    Gamma: 2.2
+    WhitePoint: 4
+    EnableAutoExposure: false
+    AutoExposureMin: 0.1
+    AutoExposureMax: 10
+    AutoExposureSpeed: 3
+    AutoExposureKeyValue: 0.18
+    EnableFXAA: true
+    EnableTAA: false
+    MSAASamples: 1
+    EnableSSR: true
+    EnablePlanarReflections: true
+    PlanarReflectionResolutionScale: 0.5
+    PlanarReflectionStrength: 1
+    PlanarReflectionMaxRoughness: 0.45
+    ReflectionCaptureMaxProbesPerFrame: 2
+    ReflectionCaptureMaxFacesPerFrame: 6
+    ReflectionCaptureCacheBudgetBytes: 67108864
+    QualityPreset: 4
+    GTAOSliceCount: 8
+    GTAOStepCount: 7
+    ContactShadowSteps: 16
+    SSRMaxSteps: 64
+  LayerNames:
+    0: Default
+    1: Layer 1
+    2: Layer 2
+    3: Layer 3
+    4: Layer 4
+    5: Layer 5
+    6: Layer 6
+    7: Layer 7
+    8: Layer 8
+    9: Layer 9
+    10: Layer 10
+    11: Layer 11
+    12: Layer 12
+    13: Layer 13
+    14: Layer 14
+    15: Layer 15
+    16: Layer 16
+    17: Layer 17
+    18: Layer 18
+    19: Layer 19
+    20: Layer 20
+    21: Layer 21
+    22: Layer 22
+    23: Layer 23
+    24: Layer 24
+    25: Layer 25
+    26: Layer 26
+    27: Layer 27
+    28: Layer 28
+    29: Layer 29
+    30: Layer 30
+    31: Layer 31
+  LayerCollisionMatrix:
+    0: 4294967295
+    1: 4294967295
+    2: 4294967295
+    3: 4294967295
+    4: 4294967295
+    5: 4294967295
+    6: 4294967295
+    7: 4294967295
+    8: 4294967295
+    9: 4294967295
+    10: 4294967295
+    11: 4294967295
+    12: 4294967295
+    13: 4294967295
+    14: 4294967295
+    15: 4294967295
+    16: 4294967295
+    17: 4294967295
+    18: 4294967295
+    19: 4294967295
+    20: 4294967295
+    21: 4294967295
+    22: 4294967295
+    23: 4294967295
+    24: 4294967295
+    25: 4294967295
+    26: 4294967295
+    27: 4294967295
+    28: 4294967295
+    29: 4294967295
+    30: 4294967295
+    31: 4294967295
+  Plugins:

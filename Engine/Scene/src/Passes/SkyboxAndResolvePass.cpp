@@ -20,6 +20,42 @@
 namespace Axle::Passes {
     using namespace Axle::RHI;
 
+    namespace {
+        bool PreparePhysicsDebugBatch(const RenderPassContext& context,
+                                      PhysicsScene* physics,
+                                      const RenderViewOverrides* viewOverrides,
+                                      RHIPhysicsDebugRenderer& renderer,
+                                      nri::Format colorFormat,
+                                      nri::Format depthFormat,
+                                      uint8_t sampleCount) {
+            if (!context.Camera || !context.World || !context.Settings || !renderer.PrepareFrameSlot()) {
+                return false;
+            }
+            const glm::mat4 unjitteredVP = context.Camera->GetProjectionMatrixZO() * context.Camera->GetViewMatrix();
+            renderer.Begin(
+                context.Camera->GetPosition(),
+                unjitteredVP,
+                colorFormat,
+                depthFormat,
+                sampleCount,
+                true,
+                context.Settings->PhysicsDepthBias,
+                context.Settings->PhysicsAlphaMultiplier);
+            if (context.Settings->ShowPhysicsDebug && physics) {
+                physics->DrawDebug(renderer, context.Settings->PhysicsDrawSettings);
+            }
+            for (const auto& line : context.World->DebugLines) {
+                renderer.DrawLineSegment(line.From, line.To, line.Color);
+            }
+            if (viewOverrides && viewOverrides->ExtraDebugLines) {
+                for (const auto& line : *viewOverrides->ExtraDebugLines) {
+                    renderer.DrawLineSegment(line.From, line.To, line.Color);
+                }
+            }
+            return renderer.UploadPreparedBatch();
+        }
+    }
+
     bool SkyboxAndResolvePass::Init(RHIDevice& device, RHIDescriptorPool& sharedDescriptorPool) {
         Shutdown();
         if (!CompileSkyboxShaders(device) || !CreateSkyboxPipelineLayout() || !CreateSkyboxPipeline()) {
@@ -387,9 +423,15 @@ namespace Axle::Passes {
                 : fs.QueuesPrepareError);
         }
         if (!b.DeferPhysicsDebugOverlay && b.HasPhysicsDebug && b.PhysicsDebugRenderer) {
-            if (!b.PhysicsDebugRenderer->PrepareFrameSlot() ||
-                !context.Graph->DeclareRead("ParticlesAndPhysics", b.PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
-                !context.Graph->DeclareBuffer("ParticlesAndPhysics", b.PhysicsDebugRenderer->GetVertexBuffer().AcquireLease(), RHIAccess::VertexBuffer)) {
+            if (!PreparePhysicsDebugBatch(context, b.Physics, b.ViewOverrides, *b.PhysicsDebugRenderer,
+                                          b.SceneTargetFormat, b.DepthFormat, b.SampleCount)) {
+                return RenderPassResult::Failed("ParticlesAndPhysics: physics debug preparation failed");
+            }
+            if (b.PhysicsDebugRenderer->GetPreparedVertexCount() > 0 &&
+                (!context.Graph->DeclareRead("ParticlesAndPhysics", b.PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
+                 !context.Graph->DeclareBuffer("ParticlesAndPhysics",
+                                               b.PhysicsDebugRenderer->GetVertexBuffer().AcquireLease(),
+                                               RHIAccess::VertexBuffer))) {
                 return RenderPassResult::Failed("ParticlesAndPhysics: physics debug buffer declaration failed");
             }
         }
@@ -439,30 +481,9 @@ namespace Axle::Passes {
             static_cast<nri::Dim_t>(vpRect.Height)});
 
         if (!b.DeferPhysicsDebugOverlay && b.HasPhysicsDebug && b.PhysicsDebugRenderer) {
-            const glm::mat4 unjitteredVP = context.Camera->GetProjectionMatrixZO() * context.Camera->GetViewMatrix();
-            b.PhysicsDebugRenderer->Begin(
-                context.Camera->GetPosition(),
-                unjitteredVP,
-                b.SceneTargetFormat,
-                b.DepthFormat,
-                b.SampleCount,
-                true,
-                context.Settings->PhysicsDepthBias,
-                context.Settings->PhysicsAlphaMultiplier);
-            if (context.Settings->ShowPhysicsDebug && b.Physics) {
-                b.Physics->DrawDebug(*b.PhysicsDebugRenderer, context.Settings->PhysicsDrawSettings);
-            }
-            for (const auto& line : context.World->DebugLines) {
-                b.PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
-            }
-            if (b.ViewOverrides && b.ViewOverrides->ExtraDebugLines) {
-                for (const auto& line : *b.ViewOverrides->ExtraDebugLines) {
-                    b.PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
-                }
-            }
-            if (!b.PhysicsDebugRenderer->End(commands)) {
+            if (!b.PhysicsDebugRenderer->RecordPreparedBatch(commands)) {
                 m_Recorder.EndRendering();
-                return RenderPassResult::Failed("physics debug upload or recording failed");
+                return RenderPassResult::Failed("physics debug recording failed");
             }
             if (b.DrawCallCount) *b.DrawCallCount += b.PhysicsDebugRenderer->GetDrawCallCount();
         }
@@ -518,11 +539,16 @@ namespace Axle::Passes {
             return RenderPassResult::Failed("PhysicsDebugOverlay: missing inputs");
         }
         m_Recorder.Reset(&context);
-        if (!m_Binding->PhysicsDebugRenderer->PrepareFrameSlot() ||
-            !context.Graph->DeclareRead("PhysicsDebugOverlay", m_Binding->PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
-            !context.Graph->DeclareBuffer("PhysicsDebugOverlay",
-                                          m_Binding->PhysicsDebugRenderer->GetVertexBuffer().AcquireLease(),
-                                          RHIAccess::VertexBuffer)) {
+        const auto& b = *m_Binding;
+        if (!PreparePhysicsDebugBatch(context, b.Physics, b.ViewOverrides, *b.PhysicsDebugRenderer,
+                                      b.ColorFormat, b.DepthFormat, 1)) {
+            return RenderPassResult::Failed("PhysicsDebugOverlay: preparation failed");
+        }
+        if (b.PhysicsDebugRenderer->GetPreparedVertexCount() > 0 &&
+            (!context.Graph->DeclareRead("PhysicsDebugOverlay", b.PhysicsDebugRenderer->GetConstantBuffer().GetCBV()) ||
+             !context.Graph->DeclareBuffer("PhysicsDebugOverlay",
+                                           b.PhysicsDebugRenderer->GetVertexBuffer().AcquireLease(),
+                                           RHIAccess::VertexBuffer))) {
             return RenderPassResult::Failed("PhysicsDebugOverlay: buffer declaration failed");
         }
         return {};
@@ -566,29 +592,7 @@ namespace Axle::Passes {
             static_cast<nri::Dim_t>(vpRect.Width),
             static_cast<nri::Dim_t>(vpRect.Height)});
 
-        const glm::mat4 unjitteredVP = context.Camera->GetProjectionMatrixZO() * context.Camera->GetViewMatrix();
-        b.PhysicsDebugRenderer->Begin(
-            context.Camera->GetPosition(),
-            unjitteredVP,
-            b.ColorFormat,
-            b.DepthFormat,
-            1,
-            true,
-            context.Settings->PhysicsDepthBias,
-            context.Settings->PhysicsAlphaMultiplier);
-        PhysicsScene* activePhysics = context.Settings->ShowPhysicsDebug ? b.Physics : nullptr;
-        if (context.Settings->ShowPhysicsDebug && activePhysics) {
-            activePhysics->DrawDebug(*b.PhysicsDebugRenderer, context.Settings->PhysicsDrawSettings);
-        }
-        for (const auto& line : context.World->DebugLines) {
-            b.PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
-        }
-        if (b.ViewOverrides && b.ViewOverrides->ExtraDebugLines) {
-            for (const auto& line : *b.ViewOverrides->ExtraDebugLines) {
-                b.PhysicsDebugRenderer->DrawLineSegment(line.From, line.To, line.Color);
-            }
-        }
-        if (!b.PhysicsDebugRenderer->End(*context.Commands)) {
+        if (!b.PhysicsDebugRenderer->RecordPreparedBatch(*context.Commands)) {
             m_Recorder.EndRendering();
             return RenderPassResult::Failed("PhysicsDebugOverlay: recording failed");
         }
