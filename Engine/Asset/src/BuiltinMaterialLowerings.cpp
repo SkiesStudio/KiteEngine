@@ -97,8 +97,13 @@ namespace {
         output.Surface = context.Inputs; return true;
     }
     bool UnpackNormal(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Statements = "    float3 " + context.Temporary + " = " + context.Inputs.at("rgb") + " * 2.0 - 1.0;\n";
-        output.Outputs["normal"] = "(dot(" + context.Temporary + ", " + context.Temporary + ") > 1e-12 ? normalize(" + context.Temporary + ") : float3(0,0,1))";
+        const std::string xyVar = context.Temporary + "_xy";
+        const std::string zVar = context.Temporary + "_z";
+        output.Statements =
+            "    float2 " + xyVar + " = (" + context.Inputs.at("rgb") + ").xy * 2.0 - 1.0;\n"
+            "    float " + zVar + " = sqrt(saturate(1.0 - dot(" + xyVar + ", " + xyVar + ")));\n"
+            "    float3 " + context.Temporary + " = float3(" + xyVar + ", max(" + zVar + ", 1e-4));\n";
+        output.Outputs["normal"] = "normalize(" + context.Temporary + ")";
         return true;
     }
     bool BlendNormal(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {

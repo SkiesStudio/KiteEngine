@@ -11,6 +11,7 @@ namespace Axle {
         RG8,
         RGB8,
         RGBA8,
+        RGBA16F,
         RGBA32F
     };
 

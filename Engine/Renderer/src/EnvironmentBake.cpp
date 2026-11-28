@@ -36,8 +36,14 @@ template<class F> void Each(uint32_t count,F&& f) {
 }
 struct Source {
     const DecodedImage& Image;
+    bool IsHalf = false;
     glm::dvec3 Pixel(const ImageMipData& mip,int x,int y) const {
         x=(x%int(mip.Width)+int(mip.Width))%int(mip.Width);y=std::clamp(y,0,int(mip.Height)-1);
+        if (IsHalf) {
+            uint16_t rgba16[4]{};
+            std::memcpy(rgba16, mip.Pixels.data() + (size_t(y) * mip.Width + x) * 8, 8);
+            return { DecodeHalfFloat(rgba16[0]), DecodeHalfFloat(rgba16[1]), DecodeHalfFloat(rgba16[2]) };
+        }
         float rgba[4];std::memcpy(rgba,mip.Pixels.data()+(size_t(y)*mip.Width+x)*16,16);
         return {rgba[0],rgba[1],rgba[2]};
     }
@@ -147,21 +153,33 @@ glm::vec2 IntegrateEnvironmentBRDF(float nDotV,float roughness,uint32_t samples)
 }
 bool BakeEnvironment(const DecodedImage& image,const EnvironmentBakeSettings& s,BakedEnvironment& output,std::string* error) {
     if(!ValidateEnvironmentBakeSettings(s,error))return false;
-    if(!image.HDR||image.Options.FlipVertically||image.Options.SRGB||image.Mips.empty())
+    const CookedPixelFormat effFmt = image.EffectiveFormat();
+    const bool isHalf = (effFmt == CookedPixelFormat::RGBA16_FLOAT);
+    const bool isFloat = (effFmt == CookedPixelFormat::RGBA32_FLOAT);
+    if((!isHalf && !isFloat && !image.HDR)||image.Options.FlipVertically||image.Options.SRGB||image.Mips.empty())
         return Fail(error,"ENV_BAKE_SOURCE: unflipped linear floating-point image required");
+    const uint64_t pixelBytes = isHalf ? 8ull : 16ull;
     uint32_t width=0,height=0;
     for(const auto& mip:image.Mips) {
-        if(!mip.Width||!mip.Height||mip.Width>8192||mip.Height>8192||mip.Pixels.size()!=uint64_t(mip.Width)*mip.Height*16||
+        if(!mip.Width||!mip.Height||mip.Width>8192||mip.Height>8192||mip.Pixels.size()!=uint64_t(mip.Width)*mip.Height*pixelBytes||
            (width&&(mip.Width!=std::max(1u,width/2)||mip.Height!=std::max(1u,height/2))))
             return Fail(error,"ENV_BAKE_SOURCE: invalid image dimensions or mip chain");
-        for(size_t i=0;i<mip.Pixels.size();i+=4) {
-            float value;std::memcpy(&value,mip.Pixels.data()+i,4);
-            if(!std::isfinite(value)||value<0||value>1e12f)return Fail(error,"ENV_BAKE_VALUE: image values must be finite and in [0, 1e12]");
+        if (isHalf) {
+            for(size_t i=0;i<mip.Pixels.size();i+=2) {
+                uint16_t hval=0;std::memcpy(&hval,mip.Pixels.data()+i,2);
+                const float value=DecodeHalfFloat(hval);
+                if(!std::isfinite(value)||value<0||value>1e12f)return Fail(error,"ENV_BAKE_VALUE: image values must be finite and in [0, 1e12]");
+            }
+        } else {
+            for(size_t i=0;i<mip.Pixels.size();i+=4) {
+                float value;std::memcpy(&value,mip.Pixels.data()+i,4);
+                if(!std::isfinite(value)||value<0||value>1e12f)return Fail(error,"ENV_BAKE_VALUE: image values must be finite and in [0, 1e12]");
+            }
         }
         width=mip.Width;height=mip.Height;
     }
     try {
-        BakedEnvironment candidate;const Source source{image};
+        BakedEnvironment candidate;const Source source{image, isHalf};
         for(uint32_t face=0;face<6;++face) {
             for(uint32_t size=s.EnvironmentSize;size;size>>=1) {
                 auto mip=MakeMip(size);

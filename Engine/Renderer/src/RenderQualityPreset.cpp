@@ -72,8 +72,7 @@ namespace Axle {
         }
 
         uint64_t Bytes2D(uint32_t w, uint32_t h, RHI::RHITextureFormat fmt, uint32_t samples = 1u) {
-            return static_cast<uint64_t>(w) * static_cast<uint64_t>(h) *
-                   FormatBytesPerPixel(fmt) * static_cast<uint64_t>(std::max(1u, samples));
+            return RHI::ComputeTextureSliceSizeBytes(fmt, w, h) * static_cast<uint64_t>(std::max(1u, samples));
         }
 
         bool MatchesBudget(const SceneRenderSettings& s, const RenderQualityTierBudget& b) {

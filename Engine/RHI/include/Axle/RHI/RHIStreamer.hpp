@@ -2,6 +2,7 @@
 #include <Axle/RHI/RHICommon.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHITexture.hpp>
 
 #include <NRI.h>
 #include <Extensions/NRIStreamer.h>
@@ -125,7 +126,20 @@ namespace Axle::RHI {
         RHIStreamedBuffer StreamBufferUploadChunks(RHICopyBatch copyBatch, RHIBuffer& dstBuffer, uint64_t dstOffset, const std::vector<RHIStreamChunk>& chunks, uint32_t alignment = 16);
 
         // Stream texture mipmap/subresource data into staging ring buffer and enqueue copy
+        static RHIStreamTextureDesc MakeStreamTextureDesc(RHICopyBatch copyBatch,
+                                                          const RHITexture& dstTexture,
+                                                          uint16_t mipLevel,
+                                                          uint16_t arrayLayer,
+                                                          const void* data,
+                                                          uint32_t width = 0,
+                                                          uint32_t height = 0,
+                                                          uint32_t depth = 1);
         RHIStreamedBuffer StreamTextureData(const RHIStreamTextureDesc& desc);
+        RHIStreamedBuffer StreamTextureMip(RHICopyBatch copyBatch,
+                                           const RHITexture& dstTexture,
+                                           uint16_t mipLevel,
+                                           uint16_t arrayLayer,
+                                           const void* data);
 
         // Record copies of all batched staging requests into command buffer (destinations must be in CopyDest state)
         void CmdCopyStreamedData(nri::CommandBuffer& cmdBuffer, RHICopyBatch copyBatch);

@@ -17,6 +17,7 @@ namespace Axle {
                 case ImageFormat::RG8:     return GL_RG8;
                 case ImageFormat::RGB8:    return sRGB ? GL_SRGB8 : GL_RGB8;
                 case ImageFormat::RGBA8:   return sRGB ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+                case ImageFormat::RGBA16F: return GL_RGBA16F;
                 case ImageFormat::RGBA32F: return GL_RGBA32F;
                 default:                   return GL_RGBA8;
             }
@@ -28,6 +29,7 @@ namespace Axle {
                 case ImageFormat::RG8:     return GL_RG;
                 case ImageFormat::RGB8:    return GL_RGB;
                 case ImageFormat::RGBA8:   return GL_RGBA;
+                case ImageFormat::RGBA16F: return GL_RGBA;
                 case ImageFormat::RGBA32F: return GL_RGBA;
                 default:                   return GL_RGBA;
             }
@@ -116,7 +118,8 @@ namespace Axle {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
             TextureFilterToGL(m_Specification.MagFilter, false, false));
 
-        GLenum dataType = (m_Specification.Format == ImageFormat::RGBA32F) ? GL_FLOAT : GL_UNSIGNED_BYTE;
+        GLenum dataType = (m_Specification.Format == ImageFormat::RGBA32F) ? GL_FLOAT
+            : ((m_Specification.Format == ImageFormat::RGBA16F) ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE);
 
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexImage2D(
@@ -144,7 +147,8 @@ namespace Axle {
         glBindTexture(GL_TEXTURE_2D, m_RendererID);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
-        GLenum dataType = (m_Specification.Format == ImageFormat::RGBA32F) ? GL_FLOAT : GL_UNSIGNED_BYTE;
+        GLenum dataType = (m_Specification.Format == ImageFormat::RGBA32F) ? GL_FLOAT
+            : ((m_Specification.Format == ImageFormat::RGBA16F) ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE);
         glTexSubImage2D(
             GL_TEXTURE_2D,
             0,

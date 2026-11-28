@@ -352,6 +352,12 @@ float ApplyParticleDistanceFade(PSInput input, VFXEmitterHeader hdr, float alpha
     return alpha;
 }
 
+float3 DecodeParticleNormal(float2 rg, float strength) {
+    float2 xy = rg * 2.0 - 1.0;
+    float z = sqrt(saturate(1.0 - dot(xy, xy)));
+    return normalize(float3(xy * max(0.0, strength), max(z, 1e-4)));
+}
+
 float3 EvaluateParticleLighting(PSInput input, VFXEmitterHeader hdr, float3 baseColor) {
     uint shadingModel = (u_VFXRenderFlags >> 7u) & 3u;
     if ((u_VFXRenderFlags & 8u) == 0u || shadingModel == 0u) {
@@ -360,10 +366,10 @@ float3 EvaluateParticleLighting(PSInput input, VFXEmitterHeader hdr, float3 base
 
     float3 N = normalize(input.Normal);
     if ((u_VFXRenderFlags & 4u) != 0u) {
-        float3 normalTex = u_ParticleNormalMap.Sample(u_LinearClampSampler, input.TexCoord * u_VFXUVTransform.xy + u_VFXUVTransform.zw).xyz * 2.0 - 1.0;
         float str = max(0.0, hdr.LightingAndStretch.z);
-        normalTex.xy *= str;
-        normalTex.z = lerp(1.0, normalTex.z, saturate(str));
+        float3 normalTex = DecodeParticleNormal(
+            u_ParticleNormalMap.Sample(u_LinearClampSampler, input.TexCoord * u_VFXUVTransform.xy + u_VFXUVTransform.zw).rg,
+            str);
         float3 fwd = normalize(cross(input.Tangent, input.Bitangent));
         float3 mappedNormal = normalize(input.Tangent * normalTex.x + input.Bitangent * normalTex.y + fwd * normalTex.z);
         N = normalize(lerp(N, mappedNormal, saturate(str)));
@@ -574,10 +580,10 @@ float4 PSNormal(PSInput input) : SV_Target0 {
     }
     float3 N = normalize(input.Normal);
     if ((u_VFXRenderFlags & 4u) != 0u) {
-        float3 normalTex = u_ParticleNormalMap.Sample(u_LinearClampSampler, input.TexCoord * u_VFXUVTransform.xy + u_VFXUVTransform.zw).xyz * 2.0 - 1.0;
         float str = max(0.0, hdr.LightingAndStretch.z);
-        normalTex.xy *= str;
-        normalTex.z = lerp(1.0, normalTex.z, saturate(str));
+        float3 normalTex = DecodeParticleNormal(
+            u_ParticleNormalMap.Sample(u_LinearClampSampler, input.TexCoord * u_VFXUVTransform.xy + u_VFXUVTransform.zw).rg,
+            str);
         float3 fwd = normalize(cross(input.Tangent, input.Bitangent));
         float3 mappedNormal = normalize(input.Tangent * normalTex.x + input.Bitangent * normalTex.y + fwd * normalTex.z);
         N = normalize(lerp(N, mappedNormal, saturate(str)));

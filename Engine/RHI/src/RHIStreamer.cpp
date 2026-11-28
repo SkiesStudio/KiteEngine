@@ -257,6 +257,39 @@ namespace Axle::RHI {
         return StreamBufferUploadChunks(copyBatch, dstBuffer.GetNative(), dstOffset, chunks, alignment);
     }
 
+    RHIStreamTextureDesc RHIStreamer::MakeStreamTextureDesc(RHICopyBatch copyBatch,
+                                                            const RHITexture& dstTexture,
+                                                            uint16_t mipLevel,
+                                                            uint16_t arrayLayer,
+                                                            const void* data,
+                                                            uint32_t width,
+                                                            uint32_t height,
+                                                            uint32_t depth) {
+        const auto& tDesc = dstTexture.GetDesc();
+        const uint32_t mipW = width ? width : (std::max)(1u, tDesc.Width >> mipLevel);
+        const uint32_t mipH = height ? height : (std::max)(1u, tDesc.Height >> mipLevel);
+        RHIStreamTextureDesc out{};
+        out.Data = data;
+        out.DataRowPitch = ComputeTextureRowPitchBytes(tDesc.Format, mipW);
+        out.DataSlicePitch = static_cast<uint32_t>(ComputeTextureSliceSizeBytes(tDesc.Format, mipW, mipH));
+        out.CopyBatch = copyBatch;
+        out.DstTexture = dstTexture.GetNative();
+        out.MipOffset = mipLevel;
+        out.LayerOffset = arrayLayer;
+        out.Width = width;
+        out.Height = height;
+        out.Depth = depth;
+        return out;
+    }
+
+    RHIStreamedBuffer RHIStreamer::StreamTextureMip(RHICopyBatch copyBatch,
+                                                    const RHITexture& dstTexture,
+                                                    uint16_t mipLevel,
+                                                    uint16_t arrayLayer,
+                                                    const void* data) {
+        return StreamTextureData(MakeStreamTextureDesc(copyBatch, dstTexture, mipLevel, arrayLayer, data));
+    }
+
     RHIStreamedBuffer RHIStreamer::StreamTextureData(const RHIStreamTextureDesc& desc) {
         if (!IsValid() || !m_Device || !desc.DstTexture || !desc.Data || desc.CopyBatch == 0) return {};
         const auto& streamerInterface = m_Device->GetNRIStreamer();

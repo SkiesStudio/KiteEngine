@@ -83,6 +83,7 @@ add_subdirectory(ThirdParty/spdlog)
 add_subdirectory(ThirdParty/enkiTS)
 add_subdirectory(ThirdParty/JoltPhysics/Build ThirdParty/JoltPhysics)
 add_subdirectory(ThirdParty/NRI)
+add_subdirectory(ThirdParty/bc7enc_rdo)
 
 
 # Load engine modules according to architectural hierarchy

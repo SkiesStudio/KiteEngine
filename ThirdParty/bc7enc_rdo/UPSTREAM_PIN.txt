@@ -1,0 +1,6 @@
+Upstream repository: https://github.com/richgel999/bc7enc_rdo.git
+Pinned commit SHA: b9438627eef73a1157e84201b6fa6eb2ffd6d9f0
+License: MIT (see LICENSE in this directory)
+Library files copied cleanly:
+  - bc7decomp.h / bc7decomp.cpp (AxleBCnDecode)
+  - bc7enc.h / bc7enc.cpp / rgbcx.h / rgbcx.cpp / rgbcx_table4.h / rgbcx_table4_small.h (AxleBCnEncode)

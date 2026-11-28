@@ -137,4 +137,10 @@ target_link_libraries(AxleRenderer
 )
 
 target_include_directories(AxleRenderer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+if(AXLE_ENABLE_GL_COMPATIBILITY)
+    target_link_libraries(AxleRenderer PRIVATE AxleBCnDecode)
+    target_compile_definitions(AxleRenderer PRIVATE AXLE_ENABLE_GL_COMPATIBILITY=1)
+else()
+    target_compile_definitions(AxleRenderer PRIVATE AXLE_ENABLE_GL_COMPATIBILITY=0)
+endif()
 axle_target_pch(AxleRenderer CORE)

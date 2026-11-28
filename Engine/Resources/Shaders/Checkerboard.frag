@@ -207,9 +207,9 @@ float CalculateShadow(vec3 worldPos, vec3 normal, vec3 lightDir) {
 // Cotangent-Frame Normal Perturbation from Screen-Space Derivatives
 // ----------------------------------------------------------------------------
 vec3 PerturbNormal(vec3 N, vec3 V, vec2 texcoord, float strength) {
-    vec3 mapNormal = texture(u_NormalMap, texcoord).xyz * 2.0 - 1.0;
-    mapNormal.xy *= strength;
-    mapNormal = normalize(mapNormal);
+    vec2 normalXY = texture(u_NormalMap, texcoord).rg * 2.0 - 1.0;
+    float normalZ = sqrt(clamp(1.0 - dot(normalXY, normalXY), 0.0, 1.0));
+    vec3 mapNormal = normalize(vec3(normalXY * max(0.0, strength), max(normalZ, 1e-4)));
 
     vec3 dp1 = dFdx(v_WorldPos);
     vec3 dp2 = dFdy(v_WorldPos);

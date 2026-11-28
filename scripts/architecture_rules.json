@@ -111,7 +111,8 @@
       "Axle::Core",
       "Axle::Platform",
       "Axle::RHI",
-      "glad"
+      "glad",
+      "AxleBCnDecode"
     ],
     "Audio": [
       "Axle::Core"

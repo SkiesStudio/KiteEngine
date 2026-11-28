@@ -7,22 +7,63 @@
 #include <filesystem>
 
 namespace Axle {
+    enum class CookedPixelFormat : uint8_t {
+        RGBA8_UNORM = 0,
+        RGBA8_SRGB = 1,
+        RGBA16_FLOAT = 2,
+        RGBA32_FLOAT = 3,
+        BC1_UNORM = 4,
+        BC1_SRGB = 5,
+        BC3_UNORM = 6,
+        BC3_SRGB = 7,
+        BC4_UNORM = 8,
+        BC5_UNORM = 9,
+        BC6H_UFLOAT = 10,
+        BC7_UNORM = 11,
+        BC7_SRGB = 12
+    };
+
+    bool IsBlockCompressedFormat(CookedPixelFormat fmt);
+    bool IsSRGBFormat(CookedPixelFormat fmt);
+    bool IsHDRFormat(CookedPixelFormat fmt);
+    uint32_t GetFormatBlockDimension(CookedPixelFormat fmt);
+    uint32_t GetFormatBlockBytes(CookedPixelFormat fmt);
+    uint32_t ComputeRowPitchBytes(CookedPixelFormat fmt, uint32_t width);
+    uint64_t ComputeSliceSizeBytes(CookedPixelFormat fmt, uint32_t width, uint32_t height);
+    uint16_t EncodeHalfFloat(float value) noexcept;
+    float DecodeHalfFloat(uint16_t half) noexcept;
+
     struct ImageDecodeOptions {
         bool FlipVertically = false, SRGB = false, GenerateMips = false, AlphaWeighted = false;
         bool ForceFloat = false;
+        bool RenormalizeNormals = false;
         uint32_t MaxResolution = 0;
         bool operator==(const ImageDecodeOptions&) const = default;
     };
     struct ImageMipData {
         uint32_t Width = 0, Height = 0;
-        std::vector<uint8_t> Pixels; // RGBA8 or four native floats; no GPU/context state.
+        std::vector<uint8_t> Pixels; // Uncompressed or BCn block-compressed payload; no GPU/context state.
     };
     struct DecodedImage {
         bool HDR = false;
+        CookedPixelFormat Format = CookedPixelFormat::RGBA8_UNORM;
         uint32_t SourceChannels = 0;
         ImageDecodeOptions Options;
         std::vector<ImageMipData> Mips;
-        uint32_t BytesPerPixel() const { return HDR ? 16 : 4; }
+        CookedPixelFormat EffectiveFormat() const {
+            if (Format != CookedPixelFormat::RGBA8_UNORM) return Format;
+            if (HDR) return CookedPixelFormat::RGBA32_FLOAT;
+            return Options.SRGB ? CookedPixelFormat::RGBA8_SRGB : CookedPixelFormat::RGBA8_UNORM;
+        }
+        uint32_t BytesPerPixel() const {
+            switch (EffectiveFormat()) {
+                case CookedPixelFormat::RGBA16_FLOAT: return 8;
+                case CookedPixelFormat::RGBA32_FLOAT: return 16;
+                case CookedPixelFormat::RGBA8_UNORM:
+                case CookedPixelFormat::RGBA8_SRGB:   return 4;
+                default: return 0; // Block-compressed
+            }
+        }
     };
     uint64_t ImageContentRevision(std::span<const uint8_t> bytes);
     std::string ImageInterpretationKey(const ImageDecodeOptions& options);

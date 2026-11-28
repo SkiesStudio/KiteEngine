@@ -113,6 +113,9 @@ namespace Axle::RHI {
             (desc.IsCubeMap && (desc.Width != desc.Height || desc.ArrayLayers != 6 || desc.SampleCount != 1)) ||
             ((desc.Usage & RHITextureUsage::DepthStencil) && !depthFormat) ||
             (depthFormat && ((desc.Usage & RHITextureUsage::ColorAttachment) || (desc.Usage & RHITextureUsage::Storage))) ||
+            (IsBlockCompressed(desc.Format) && ((desc.Usage & RHITextureUsage::ColorAttachment) ||
+                (desc.Usage & RHITextureUsage::DepthStencil) || (desc.Usage & RHITextureUsage::Storage) ||
+                desc.SampleCount > 1)) ||
             (desc.SampleCount != 1 && desc.SampleCount != 2 && desc.SampleCount != 4 && desc.SampleCount != 8) ||
             (desc.SampleCount > 1 && (isVolume || desc.MipLevels != 1 || (desc.Usage & RHITextureUsage::HostTransfer))) ||
             (desc.SampleCount > 1 && (desc.Usage & RHITextureUsage::Storage)) ||

@@ -18,8 +18,68 @@ namespace Axle::RHI {
         R32_FLOAT,
         R32_UINT,
         D32_FLOAT,
-        D24_UNORM_S8_UINT
+        D24_UNORM_S8_UINT,
+        BC1_UNORM,
+        BC1_SRGB,
+        BC3_UNORM,
+        BC3_SRGB,
+        BC4_UNORM,
+        BC5_UNORM,
+        BC6H_UFLOAT,
+        BC7_UNORM,
+        BC7_SRGB
     };
+
+    inline bool IsBlockCompressed(RHITextureFormat format) {
+        switch (format) {
+            case RHITextureFormat::BC1_UNORM:
+            case RHITextureFormat::BC1_SRGB:
+            case RHITextureFormat::BC3_UNORM:
+            case RHITextureFormat::BC3_SRGB:
+            case RHITextureFormat::BC4_UNORM:
+            case RHITextureFormat::BC5_UNORM:
+            case RHITextureFormat::BC6H_UFLOAT:
+            case RHITextureFormat::BC7_UNORM:
+            case RHITextureFormat::BC7_SRGB:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    inline uint32_t ComputeTextureRowPitchBytes(RHITextureFormat format, uint32_t width) {
+        if (width == 0) return 0u;
+        if (IsBlockCompressed(format)) {
+            const uint32_t blockBytes = (format == RHITextureFormat::BC1_UNORM ||
+                                         format == RHITextureFormat::BC1_SRGB ||
+                                         format == RHITextureFormat::BC4_UNORM) ? 8u : 16u;
+            const uint64_t blocksX = (static_cast<uint64_t>(width) + 3u) / 4u;
+            return static_cast<uint32_t>(blocksX * blockBytes);
+        }
+        uint32_t bpp = 4u;
+        switch (format) {
+            case RHITextureFormat::R8_UNORM:     bpp = 1u; break;
+            case RHITextureFormat::RG16_FLOAT:
+            case RHITextureFormat::RGBA8_UNORM:
+            case RHITextureFormat::RGBA8_SRGB:
+            case RHITextureFormat::BGRA8_UNORM:
+            case RHITextureFormat::R32_FLOAT:
+            case RHITextureFormat::R32_UINT:
+            case RHITextureFormat::D32_FLOAT:
+            case RHITextureFormat::D24_UNORM_S8_UINT: bpp = 4u; break;
+            case RHITextureFormat::RGBA16_FLOAT: bpp = 8u; break;
+            case RHITextureFormat::RGBA32_FLOAT: bpp = 16u; break;
+            default: break;
+        }
+        return static_cast<uint32_t>(static_cast<uint64_t>(width) * bpp);
+    }
+
+    inline uint64_t ComputeTextureSliceSizeBytes(RHITextureFormat format, uint32_t width, uint32_t height) {
+        if (width == 0 || height == 0) return 0ull;
+        const uint64_t rowPitch = ComputeTextureRowPitchBytes(format, width);
+        const uint64_t rowsY = IsBlockCompressed(format) ? ((static_cast<uint64_t>(height) + 3u) / 4u) : height;
+        return rowPitch * rowsY;
+    }
 
     inline nri::Format ToNRIFormat(RHITextureFormat format) {
         switch (format) {
@@ -34,6 +94,15 @@ namespace Axle::RHI {
             case RHITextureFormat::R32_UINT:          return nri::Format::R32_UINT;
             case RHITextureFormat::D32_FLOAT:         return nri::Format::D32_SFLOAT;
             case RHITextureFormat::D24_UNORM_S8_UINT: return nri::Format::D24_UNORM_S8_UINT;
+            case RHITextureFormat::BC1_UNORM:         return nri::Format::BC1_RGBA_UNORM;
+            case RHITextureFormat::BC1_SRGB:          return nri::Format::BC1_RGBA_SRGB;
+            case RHITextureFormat::BC3_UNORM:         return nri::Format::BC3_RGBA_UNORM;
+            case RHITextureFormat::BC3_SRGB:          return nri::Format::BC3_RGBA_SRGB;
+            case RHITextureFormat::BC4_UNORM:         return nri::Format::BC4_R_UNORM;
+            case RHITextureFormat::BC5_UNORM:         return nri::Format::BC5_RG_UNORM;
+            case RHITextureFormat::BC6H_UFLOAT:       return nri::Format::BC6H_RGB_UFLOAT;
+            case RHITextureFormat::BC7_UNORM:         return nri::Format::BC7_RGBA_UNORM;
+            case RHITextureFormat::BC7_SRGB:          return nri::Format::BC7_RGBA_SRGB;
             default:                                  return nri::Format::UNKNOWN;
         }
     }
@@ -51,6 +120,15 @@ namespace Axle::RHI {
             case nri::Format::R32_UINT:          return RHITextureFormat::R32_UINT;
             case nri::Format::D32_SFLOAT:        return RHITextureFormat::D32_FLOAT;
             case nri::Format::D24_UNORM_S8_UINT: return RHITextureFormat::D24_UNORM_S8_UINT;
+            case nri::Format::BC1_RGBA_UNORM:    return RHITextureFormat::BC1_UNORM;
+            case nri::Format::BC1_RGBA_SRGB:     return RHITextureFormat::BC1_SRGB;
+            case nri::Format::BC3_RGBA_UNORM:    return RHITextureFormat::BC3_UNORM;
+            case nri::Format::BC3_RGBA_SRGB:     return RHITextureFormat::BC3_SRGB;
+            case nri::Format::BC4_R_UNORM:       return RHITextureFormat::BC4_UNORM;
+            case nri::Format::BC5_RG_UNORM:      return RHITextureFormat::BC5_UNORM;
+            case nri::Format::BC6H_RGB_UFLOAT:   return RHITextureFormat::BC6H_UFLOAT;
+            case nri::Format::BC7_RGBA_UNORM:    return RHITextureFormat::BC7_UNORM;
+            case nri::Format::BC7_RGBA_SRGB:     return RHITextureFormat::BC7_SRGB;
             default:                             return RHITextureFormat::RGBA8_UNORM;
         }
     }
