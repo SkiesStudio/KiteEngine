@@ -6,14 +6,20 @@
 #include <Axle/AssetTypes.hpp>
 #include <Axle/CookGraph.hpp>
 #include <Axle/CookManifest.hpp>
+#include <Axle/ComponentCodec.hpp>
 #include <Axle/CookedTexture.hpp>
 #include <Axle/CryptoHash.hpp>
 #include <Axle/DerivedCacheStore.hpp>
+#include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
+#include <Axle/PrefabSerializer.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/ProjectSerializer.hpp>
+#include <Axle/SceneComponentCodec.hpp>
+#include <Axle/SceneData.hpp>
+#include <Axle/SceneDataDocument.hpp>
 #include <Axle/SectionedBinaryContainer.hpp>
 #include <Axle/ShaderPrewarmer.hpp>
 #include <Axle/TextureCooker.hpp>
@@ -163,6 +169,132 @@ namespace Axle {
                     outClosure.EditorOnlyRefs.push_back(dep.Path);
                 }
             }
+            return true;
+        }
+
+        std::string ExtractLeadingIdentityLine(std::string_view text) {
+            if (!text.starts_with("# AxleFileIdentity:")) return {};
+            const size_t eol = text.find('\n');
+            if (eol == std::string_view::npos) return {};
+            return std::string(text.substr(0, eol + 1));
+        }
+
+        bool IsNodeEditorOnly(const PrefabNode& node) {
+            const PropertyValue* p = node.FindProperty("EntityStateComponent", "EditorOnly");
+            return p != nullptr && p->AsBool(false);
+        }
+
+        void CollectPrefabSubtreeNodeUUIDs(const PrefabNode& node, std::unordered_set<uint64_t>& outUUIDs) {
+            outUUIDs.insert(static_cast<uint64_t>(node.NodeUUID));
+            for (const auto& child : node.Children) {
+                CollectPrefabSubtreeNodeUUIDs(child, outUUIDs);
+            }
+        }
+
+        void PruneEditorOnlyPrefabChildren(std::vector<PrefabNode>& nodes, std::unordered_set<uint64_t>& outPrunedUUIDs) {
+            for (auto it = nodes.begin(); it != nodes.end();) {
+                if (IsNodeEditorOnly(*it)) {
+                    CollectPrefabSubtreeNodeUUIDs(*it, outPrunedUUIDs);
+                    it = nodes.erase(it);
+                } else {
+                    PruneEditorOnlyPrefabChildren(it->Children, outPrunedUUIDs);
+                    ++it;
+                }
+            }
+        }
+
+        bool TryStripEditorOnlyFromPrefabText(const std::string& text,
+                                              const std::filesystem::path& path,
+                                              std::string& outStripped,
+                                              size_t& outPrunedCount) {
+            outStripped.clear();
+            outPrunedCount = 0;
+            PrefabDocument doc = PrefabSerializer::LoadPrefabDocumentFromString(text, path);
+            if (!doc.IsValid) return false;
+
+            std::unordered_set<uint64_t> prunedUUIDs;
+            PruneEditorOnlyPrefabChildren(doc.RootNode.Children, prunedUUIDs);
+            PruneEditorOnlyPrefabChildren(doc.AddedNodes, prunedUUIDs);
+            if (prunedUUIDs.empty()) return false;
+
+            doc.ComponentOverrides.erase(
+                std::remove_if(doc.ComponentOverrides.begin(), doc.ComponentOverrides.end(),
+                               [&](const PrefabComponentOverride& co) {
+                                   return prunedUUIDs.contains(static_cast<uint64_t>(co.TargetNodeUUID));
+                               }),
+                doc.ComponentOverrides.end());
+            doc.PropertyOverrides.erase(
+                std::remove_if(doc.PropertyOverrides.begin(), doc.PropertyOverrides.end(),
+                               [&](const PrefabPropertyOverride& po) {
+                                   return prunedUUIDs.contains(static_cast<uint64_t>(po.TargetNodeUUID));
+                               }),
+                doc.PropertyOverrides.end());
+
+            std::string serErr;
+            std::string serialized = PrefabSerializer::SerializeDocumentToString(doc, &serErr);
+            if (serialized.empty()) return false;
+            const std::string header = ExtractLeadingIdentityLine(text);
+            outStripped = header + serialized;
+            outPrunedCount = prunedUUIDs.size();
+            return true;
+        }
+
+        bool TryStripEditorOnlyFromSceneText(const std::string& text,
+                                             std::string& outStripped,
+                                             size_t& outPrunedCount) {
+            outStripped.clear();
+            outPrunedCount = 0;
+            SceneData sceneData;
+            if (!SceneDataDocument::Deserialize(text, sceneData)) return false;
+
+            auto& reg = sceneData.GetRegistry();
+            std::unordered_set<uint64_t> prunedUUIDs;
+            for (auto ent : reg.view<IDComponent, PassiveExtensionComponent>()) {
+                const auto& pec = reg.get<PassiveExtensionComponent>(ent);
+                for (const auto& sec : pec.Sections) {
+                    if (sec.SectionName != "EntityStateComponent") continue;
+                    for (const auto& line : sec.Lines) {
+                        std::string k, v;
+                        if (CodecYaml::TrySplitKeyValue(line, k, v) && k == "EditorOnly" && (v == "true" || v == "1")) {
+                            prunedUUIDs.insert(static_cast<uint64_t>(reg.get<IDComponent>(ent).ID));
+                            break;
+                        }
+                    }
+                }
+            }
+            if (prunedUUIDs.empty()) return false;
+
+            bool changed = true;
+            while (changed) {
+                changed = false;
+                for (auto ent : reg.view<IDComponent, HierarchyComponent>()) {
+                    const uint64_t selfId = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+                    const entt::entity parentEnt = reg.get<HierarchyComponent>(ent).Parent;
+                    if (parentEnt != entt::null && reg.valid(parentEnt) && reg.all_of<IDComponent>(parentEnt)) {
+                        const uint64_t parentId = static_cast<uint64_t>(reg.get<IDComponent>(parentEnt).ID);
+                        if (prunedUUIDs.contains(parentId) && prunedUUIDs.insert(selfId).second) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            std::vector<Entity> toDestroy;
+            for (auto ent : reg.view<IDComponent>()) {
+                const uint64_t id = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+                if (prunedUUIDs.contains(id)) {
+                    toDestroy.emplace_back(ent, &sceneData);
+                }
+            }
+            for (Entity e : toDestroy) {
+                if (e && reg.valid(static_cast<entt::entity>(e))) sceneData.DestroyEntity(e);
+            }
+
+            std::string serialized = SceneDataDocument::Serialize(sceneData);
+            if (serialized.empty()) return false;
+            const std::string header = ExtractLeadingIdentityLine(text);
+            outStripped = header + serialized;
+            outPrunedCount = prunedUUIDs.size();
             return true;
         }
 
@@ -368,7 +500,7 @@ namespace Axle {
                 };
 
                 CookGraph discoveredGraph;
-                if (settings.CookTextures && !projFile.empty() && std::filesystem::is_regular_file(projFile, ec)) {
+                if (!projFile.empty() && std::filesystem::is_regular_file(projFile, ec)) {
                     CookSnapshot discSnap;
                     CookGraphBuildOptions gOpts;
                     gOpts.EnginePluginRoot = settings.EnginePluginRoot;
@@ -462,6 +594,15 @@ namespace Axle {
                 std::unordered_set<std::string> requiredRuntimeSet;
                 std::unordered_set<std::string> editorOnlySet;
                 std::vector<std::pair<std::string, std::string>> requiredRuntimeRaw;
+
+                for (const auto& rt : discoveredGraph.ReachableRuntimeAssets) {
+                    const std::string norm = NormalizeCookRef(rt);
+                    if (!norm.empty()) requiredRuntimeSet.insert(norm);
+                }
+                for (const auto& ed : discoveredGraph.EditorOnlyExcludedAssets) {
+                    const std::string norm = NormalizeCookRef(ed);
+                    if (!norm.empty()) editorOnlySet.insert(norm);
+                }
 
                 for (const auto& path : assetFiles) {
                     if (IsCancelled(settings)) {
@@ -641,7 +782,34 @@ namespace Axle {
                         }
                     }
 
-                    if (!writer.AddFile(virtPath, path, uuid, assetType)) throw std::runtime_error("Failed to append required package input");
+                    bool wroteStrippedDoc = false;
+                    if (ext == ".axlescene") {
+                        const std::string sceneText = FileSystem::ReadTextFile(path);
+                        std::string strippedScene;
+                        size_t prunedCount = 0;
+                        if (TryStripEditorOnlyFromSceneText(sceneText, strippedScene, prunedCount)) {
+                            if (!writer.AddData(virtPath, strippedScene.data(), strippedScene.size(), uuid, assetType)) {
+                                throw std::runtime_error("Failed to append stripped scene: " + virtPath);
+                            }
+                            AXLE_INFO("ProjectCooker: Pruned {0} EditorOnly entity subtree(s) from '{1}'", prunedCount, virtPath);
+                            wroteStrippedDoc = true;
+                        }
+                    } else if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Prefab) {
+                        const std::string prefabText = FileSystem::ReadTextFile(path);
+                        std::string strippedPrefab;
+                        size_t prunedCount = 0;
+                        if (TryStripEditorOnlyFromPrefabText(prefabText, path, strippedPrefab, prunedCount)) {
+                            if (!writer.AddData(virtPath, strippedPrefab.data(), strippedPrefab.size(), uuid, assetType)) {
+                                throw std::runtime_error("Failed to append stripped prefab: " + virtPath);
+                            }
+                            AXLE_INFO("ProjectCooker: Pruned {0} EditorOnly node(s) from prefab '{1}'", prunedCount, virtPath);
+                            wroteStrippedDoc = true;
+                        }
+                    }
+
+                    if (!wroteStrippedDoc) {
+                        if (!writer.AddFile(virtPath, path, uuid, assetType)) throw std::runtime_error("Failed to append required package input");
+                    }
                     packagedNormPaths.insert(normVirt);
                     result.TotalAssetsCooked++;
 

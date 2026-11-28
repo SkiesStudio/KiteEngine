@@ -120,7 +120,9 @@ int RuntimeMain(int argc, char** argv) {
         bool checkContent = false;
         bool verifyUISequence = false;
         bool requirePrewarmedShaders = false;
+        float fixedStepDt = 0.0f;
         std::filesystem::path captureFramePath;
+        std::filesystem::path traceOutPath;
         auto rhiConfig = Axle::RHI::RHISwitcher::ParseCommandLine(argc, argv);
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -129,6 +131,13 @@ int RuntimeMain(int argc, char** argv) {
             else if (arg == "--ui-verify-sequence") verifyUISequence = true;
             else if (arg == "--require-prewarmed-shaders") requirePrewarmedShaders = true;
             else if (arg.rfind("--capture-frame=", 0) == 0) captureFramePath = Axle::PathFromUtf8(arg.substr(16));
+            else if (arg.rfind("--trace-out=", 0) == 0) traceOutPath = Axle::PathFromUtf8(arg.substr(12));
+            else if (arg.rfind("--fixed-step-dt=", 0) == 0) {
+                fixedStepDt = std::stof(arg.substr(16));
+                if (!(fixedStepDt > 0.0f && fixedStepDt <= 0.25f)) {
+                    throw std::invalid_argument("--fixed-step-dt must be in (0, 0.25]");
+                }
+            }
             else if (arg.rfind("--frames=", 0) == 0) {
                 size_t consumed = 0; const auto value = std::stoul(arg.substr(9),&consumed);
                 if (consumed != arg.size()-9 || value == 0 || value > 1000000) throw std::invalid_argument("--frames requires an integer from 1 to 1000000");
@@ -202,6 +211,8 @@ int RuntimeMain(int argc, char** argv) {
                 app->RegisterService(std::make_shared<PhysicsApplicationService>());
                 layer = std::make_shared<Axle::RuntimeLayer>(projectPath,startup.ProjectDefinition);
                 if (verifyUISequence) layer->SetVerifyUISequence(true);
+                if (fixedStepDt > 0.0f) layer->SetFixedStepDelta(fixedStepDt);
+                if (!traceOutPath.empty()) layer->SetTraceOutputPath(traceOutPath);
                 if (!captureFramePath.empty()) layer->SetCaptureFramePath(captureFramePath, frameLimit ? frameLimit : 5u);
                 app->PushLayer(layer);
                 if (api != Axle::GraphicsAPI::OpenGL) {

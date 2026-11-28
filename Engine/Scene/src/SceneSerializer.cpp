@@ -355,37 +355,6 @@ namespace Axle {
 
             if (indent <= 2 && trimmed.rfind("- Entity:", 0) == 0) {
                 if (!flushSection()) return false;
-
-        // Pass 2: Expand delta-backed PrefabInstance roots before resolving Resource/EntityRef/Hierarchy links.
-        std::vector<std::pair<Entity, std::vector<Entity>>> authoredPrefabOrders;
-        {
-            std::vector<Entity> deltaRoots;
-            for (auto entityID : m_Scene->GetRegistry().view<IDComponent, PrefabInstanceComponent>()) {
-                const auto& pic = m_Scene->GetRegistry().get<PrefabInstanceComponent>(entityID);
-                if (pic.IsRoot && pic.IsDeltaInstance) {
-                    deltaRoots.emplace_back(entityID, m_Scene);
-                }
-            }
-            std::sort(deltaRoots.begin(), deltaRoots.end(), [](Entity a, Entity b) {
-                return static_cast<u64>(a.GetUUID()) < static_cast<u64>(b.GetUUID());
-            });
-            for (Entity rootEnt : deltaRoots) {
-                std::string expandError;
-                if (!PrefabComposer::ExpandScenePrefabInstance(
-                        rootEnt,
-                        m_Scene,
-                        m_PhysicsScene,
-                        &m_Context,
-                        PathFromUtf8(m_ResourceOwnerPath),
-                        false,
-                        &authoredPrefabOrders,
-                        &expandError)) {
-                    AXLE_ERROR("SceneSerializer: Failed expanding prefab instance: {0}", expandError);
-                    m_Scene->Clear();
-                    return false;
-                }
-            }
-        }
                 u64 uuid = 0;
                 try {
                     uuid = std::stoull(CodecYaml::Trim(trimmed.substr(9)));
@@ -397,37 +366,6 @@ namespace Axle {
                 continue;
             } else if (indent <= 4 && trimmed.back() == ':' && trimmed.find(' ') == std::string::npos) {
                 if (!flushSection()) return false;
-
-        // Pass 2: Expand delta-backed PrefabInstance roots before resolving Resource/EntityRef/Hierarchy links.
-        std::vector<std::pair<Entity, std::vector<Entity>>> authoredPrefabOrders;
-        {
-            std::vector<Entity> deltaRoots;
-            for (auto entityID : m_Scene->GetRegistry().view<IDComponent, PrefabInstanceComponent>()) {
-                const auto& pic = m_Scene->GetRegistry().get<PrefabInstanceComponent>(entityID);
-                if (pic.IsRoot && pic.IsDeltaInstance) {
-                    deltaRoots.emplace_back(entityID, m_Scene);
-                }
-            }
-            std::sort(deltaRoots.begin(), deltaRoots.end(), [](Entity a, Entity b) {
-                return static_cast<u64>(a.GetUUID()) < static_cast<u64>(b.GetUUID());
-            });
-            for (Entity rootEnt : deltaRoots) {
-                std::string expandError;
-                if (!PrefabComposer::ExpandScenePrefabInstance(
-                        rootEnt,
-                        m_Scene,
-                        m_PhysicsScene,
-                        &m_Context,
-                        PathFromUtf8(m_ResourceOwnerPath),
-                        false,
-                        &authoredPrefabOrders,
-                        &expandError)) {
-                    AXLE_ERROR("SceneSerializer: Failed expanding prefab instance: {0}", expandError);
-                    m_Scene->Clear();
-                    return false;
-                }
-            }
-        }
                 currentSectionName = trimmed.substr(0, trimmed.length() - 1);
             } else if (!currentSectionName.empty()) {
                 if (currentSectionName == "VFXComponent" && trimmed == "InlineEffectBegin:") {

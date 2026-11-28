@@ -1,0 +1,903 @@
+# AxleFileIdentity: 1 2916983012377705656
+ParticleEmitter {
+    schemaVersion: 3
+    name: "MultiShowcaseVFX"
+    seed: 1337
+    authoringMode: "ModuleStack"
+    boundsPolicy: "AuthoredConservative"
+    boundsMin: [-2, -2, -2]
+    boundsMax: [2, 2, 2]
+    warmStartSeconds: 0.25
+    looping: true
+    duration: 2
+    significancePolicy: "Cosmetic"
+
+    QualityScaling {
+        lowMultiplier: 0.349999994
+        mediumMultiplier: 0.649999976
+        highMultiplier: 1
+        ultraMultiplier: 1.25
+    }
+
+    Emitter {
+        id: "em_red"
+        name: "RedBurst"
+        enabled: true
+        triggerOnly: false
+        requestedRoute: "CPU"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
+        translation: [-0.449999988, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        useTexture: false
+        useNormalMap: false
+
+        Config {
+            name: "Emitter"
+            moduleEmission: true
+            moduleShape: false
+            moduleSize: false
+            moduleSpeed: false
+            moduleColor: false
+            moduleAlpha: false
+            moduleRotation: false
+            moduleForces: false
+            moduleTextureSheet: false
+            moduleSubEmitters: false
+            maxParticles: 128
+            emissionRate: 30
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "0"
+            lifetime: 5
+            speed: 0
+            drag: 0
+            shape: "Point"
+            coneAngle: 0.52359879
+            radius: 1
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: 1.39999998
+            endSize: 1.39999998
+            startRotation: 0
+            angularVelocity: 0
+            sizeCurveBezier: [1, 1, 1, 1]
+            sizeCurveType: 6
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 6
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 6
+            SizeCurveP01: [0, 1, 0.330000013, 1]
+            SizeCurveP23: [0.660000026, 1, 1, 1]
+            SpeedCurveP01: [0, 1, 0.330000013, 1]
+            SpeedCurveP23: [0.660000026, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.330000013, 1]
+            AlphaCurveP23: [0.660000026, 1, 1, 1]
+            particleStartColor: [1, 0.0799999982, 0.0500000007, 1]
+            startColor: [1, 0.0799999982, 0.0500000007, 1]
+            endColor: [1, 0.0799999982, 0.0500000007, 1]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: false
+            enable3DOrientation: false
+            blendMode: "AlphaBlend"
+            simulationSpace: "World"
+            orientation: "CameraFacing"
+            velocityStretch: 0.25
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.400000006
+            scatteringFactor: 0.25
+            normalMapStrength: 1
+            nearFadeEnabled: false
+            nearFadeStart: 0.200000003
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 100
+            farFadeEnd: 200
+            softnessDistance: 0
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1
+            curlNoiseOctaves: 1
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: false
+            orbitalVelocity: [0, 0, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: 0
+            collisionEnabled: false
+            collisionMode: 1
+            collisionRestitution: 0.5
+            collisionFriction: 0.200000003
+            killOnCollision: false
+            minBounceSpeed: 0.100000001
+            particleRadius: 0.0500000007
+            floorHeight: 0
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: false
+
+            Ribbon {
+                width: 0.25
+                minVertexDistance: 0.0500000007
+                maxLifetime: 1
+                maxNodesPerTrail: 64
+                maxMiterRatio: 2
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+
+            Burst {
+                time: 0
+                minCount: 4
+                maxCount: 4
+                cycles: 1
+                interval: 0
+                probability: 1
+            }
+
+            ColorKey {
+                time: 0
+                color: [1, 0.0799999982, 0.0500000007]
+            }
+
+            ColorKey {
+                time: 1
+                color: [1, 0.0799999982, 0.0500000007]
+            }
+
+            AlphaKey {
+                time: 0
+                alpha: 1
+            }
+
+            AlphaKey {
+                time: 1
+                alpha: 1
+            }
+
+            ScalarDistribution {
+                slot: "size"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            ScalarDistribution {
+                slot: "speed"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            ScalarDistribution {
+                slot: "alpha"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velX"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velY"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velZ"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceX"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceY"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceZ"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            LinearColorGradient {
+                ColorStop {
+                    time: 0
+                    linearRGB: [1, 1, 1]
+                }
+
+                ColorStop {
+                    time: 1
+                    linearRGB: [1, 1, 1]
+                }
+
+                AlphaStop {
+                    time: 0
+                    alpha: 1
+                }
+
+                AlphaStop {
+                    time: 1
+                    alpha: 0
+                }
+            }
+        }
+    }
+
+    Emitter {
+        id: "em_cyan"
+        name: "CyanStream"
+        enabled: true
+        triggerOnly: false
+        requestedRoute: "CPU"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
+        translation: [0.449999988, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        useTexture: false
+        useNormalMap: false
+
+        Config {
+            name: "Emitter"
+            moduleEmission: true
+            moduleShape: false
+            moduleSize: false
+            moduleSpeed: false
+            moduleColor: false
+            moduleAlpha: false
+            moduleRotation: false
+            moduleForces: false
+            moduleTextureSheet: false
+            moduleSubEmitters: false
+            maxParticles: 128
+            emissionRate: 30
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "0"
+            lifetime: 5
+            speed: 0
+            drag: 0
+            shape: "Point"
+            coneAngle: 0.52359879
+            radius: 1
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: 1.39999998
+            endSize: 1.39999998
+            startRotation: 0
+            angularVelocity: 0
+            sizeCurveBezier: [1, 1, 1, 1]
+            sizeCurveType: 6
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 6
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 6
+            SizeCurveP01: [0, 1, 0.330000013, 1]
+            SizeCurveP23: [0.660000026, 1, 1, 1]
+            SpeedCurveP01: [0, 1, 0.330000013, 1]
+            SpeedCurveP23: [0.660000026, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.330000013, 1]
+            AlphaCurveP23: [0.660000026, 1, 1, 1]
+            particleStartColor: [0.0500000007, 0.850000024, 1, 1]
+            startColor: [0.0500000007, 0.850000024, 1, 1]
+            endColor: [0.0500000007, 0.850000024, 1, 1]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: false
+            enable3DOrientation: false
+            blendMode: "AlphaBlend"
+            simulationSpace: "World"
+            orientation: "CameraFacing"
+            velocityStretch: 0.25
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.400000006
+            scatteringFactor: 0.25
+            normalMapStrength: 1
+            nearFadeEnabled: false
+            nearFadeStart: 0.200000003
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 100
+            farFadeEnd: 200
+            softnessDistance: 0
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1
+            curlNoiseOctaves: 1
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: false
+            orbitalVelocity: [0, 0, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: 0
+            collisionEnabled: false
+            collisionMode: 1
+            collisionRestitution: 0.5
+            collisionFriction: 0.200000003
+            killOnCollision: false
+            minBounceSpeed: 0.100000001
+            particleRadius: 0.0500000007
+            floorHeight: 0
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: false
+
+            Ribbon {
+                width: 0.25
+                minVertexDistance: 0.0500000007
+                maxLifetime: 1
+                maxNodesPerTrail: 64
+                maxMiterRatio: 2
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+
+            Burst {
+                time: 0
+                minCount: 4
+                maxCount: 4
+                cycles: 1
+                interval: 0
+                probability: 1
+            }
+
+            ColorKey {
+                time: 0
+                color: [0.0500000007, 0.850000024, 1]
+            }
+
+            ColorKey {
+                time: 1
+                color: [0.0500000007, 0.850000024, 1]
+            }
+
+            AlphaKey {
+                time: 0
+                alpha: 1
+            }
+
+            AlphaKey {
+                time: 1
+                alpha: 1
+            }
+
+            ScalarDistribution {
+                slot: "size"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            ScalarDistribution {
+                slot: "speed"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            ScalarDistribution {
+                slot: "alpha"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velX"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velY"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velZ"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceX"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceY"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceZ"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            LinearColorGradient {
+                ColorStop {
+                    time: 0
+                    linearRGB: [1, 1, 1]
+                }
+
+                ColorStop {
+                    time: 1
+                    linearRGB: [1, 1, 1]
+                }
+
+                AlphaStop {
+                    time: 0
+                    alpha: 1
+                }
+
+                AlphaStop {
+                    time: 1
+                    alpha: 0
+                }
+            }
+        }
+    }
+
+    EditorLayout {
+        editorOnlyRefs: ["textures/vfx_editor_guide.png"]
+    }
+}

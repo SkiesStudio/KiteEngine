@@ -1,0 +1,17 @@
+# AxleFileIdentity: 1 8007454269938496530
+Prefab {
+    schemaVersion: 1
+    name: "VariantShowcase"
+    rootNodeUUID: 0
+    basePrefabUUID: 210002001
+    basePrefabRef: "prefabs/NestedAnchor.axleasset"
+
+    PropertyOverride {
+        targetNodeUUID: 210002102
+        component: "TransformComponent"
+        path: "Scale"
+        kind: "vec3"
+        value: [1.29999995, 0.449999988, 1.29999995]
+        remove: false
+    }
+}

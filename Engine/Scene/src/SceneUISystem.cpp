@@ -1,6 +1,7 @@
 #include <Axle/SceneUISystem.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
+#include <Axle/CookManifest.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
 #include <Axle/Path.hpp>
@@ -204,7 +205,18 @@ namespace Axle {
             }
             const auto rel = PathFromUtf8(dep.AssetRef);
             const auto resolved = FileSystem::ResolveAssetPath(rel);
-            const bool exists = FileSystem::Exists(resolved) || FileSystem::Exists(rel);
+            bool exists = FileSystem::Exists(resolved) || FileSystem::Exists(rel);
+            if (!exists && dep.Kind == UIDependencyKind::Image) {
+                if (const auto manifest = CookManifest::GetMounted()) {
+                    for (const auto* entry : manifest->FindTexturesForRef(dep.AssetRef)) {
+                        if (entry && !entry->DerivedPath.empty() &&
+                            FileSystem::Exists(PathFromUtf8(entry->DerivedPath))) {
+                            exists = true;
+                            break;
+                        }
+                    }
+                }
+            }
             if (exists) {
                 return true;
             }

@@ -1,0 +1,21 @@
+# AxleFileIdentity: 1 4114318080452759541
+SkeletalMesh {
+    id: "m21-hero-mesh"
+    name: "HeroCharacter"
+    version: 1
+    skeletonRef: "anim/SharedRig.axleasset"
+    geometryRef: "anim/HeroCharacter.skelgeom"
+    sourceImportPath: "raw/hero_source.fbx"
+
+    MaterialSlot {
+        id: "slot_body"
+        name: "Body"
+        defaultMaterialRef: "materials/M_HeroBody.axleasset"
+    }
+
+    MaterialSlot {
+        id: "slot_accent"
+        name: "Accent"
+        defaultMaterialRef: "materials/M_HeroAccent.axleasset"
+    }
+}

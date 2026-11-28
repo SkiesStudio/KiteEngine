@@ -7,11 +7,14 @@
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/PrimitiveMesh.hpp>
 #include <Axle/AssetSerializer.hpp>
+#include <Axle/AnimationComponents.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/ScriptComponents.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
+#include <Axle/SceneVFXSystem.hpp>
+#include <Axle/VFXComponents.hpp>
 #include <Axle/Path.hpp>
 #include <stdexcept>
 #include <Axle/RenderCommand.hpp>
@@ -19,8 +22,12 @@
 #include <Axle/ApplicationUI.hpp>
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <unordered_set>
 
 namespace {
     uint32_t RuntimeCrc32(const uint8_t* data, size_t size) {
@@ -216,6 +223,9 @@ namespace Axle {
             Application::Get().GetWindow().SetTitle("Axle Game - Standalone Player");
         }
 
+        // Strip EditorOnly subtrees before runtime systems & physics start (mirrors cooked pak stripping).
+        PruneEditorOnlyEntitiesBeforeRuntimeStart();
+
         // Step E: Start simulation runtime
         std::vector<std::string> extensionErrors;
         if (!m_Scene->ExtensionsReady(extensionErrors))
@@ -267,7 +277,194 @@ namespace Axle {
         }
         m_Scene->OnRuntimeStart(m_PhysicsScene.get());
         if (!m_Scene->IsRuntimeActive()) throw std::runtime_error("Runtime simulation startup failed");
+        if (m_VerifyUISequence) {
+            auto& uiCtx = m_Scene->GetUIDataContext();
+            if (!uiCtx.Has("Hud.Status")) uiCtx.SetString("Hud.Status", "STANDBY");
+            uiCtx.SetInt("Hud.ActionCount", static_cast<int32_t>(m_VerifyUIActionCount));
+            uiCtx.RegisterAction("RuntimeVerify.Primary", [this]() {
+                ++m_VerifyUIActionCount;
+                if (m_Scene) {
+                    m_Scene->GetUIDataContext().SetString("Hud.Status", "ACTION_PRIMARY");
+                    m_Scene->GetUIDataContext().SetInt("Hud.ActionCount", static_cast<int32_t>(m_VerifyUIActionCount));
+                }
+                AXLE_INFO("RUNTIME_UI_ACTION_EXECUTED action=RuntimeVerify.Primary count={0}", m_VerifyUIActionCount);
+            });
+            uiCtx.RegisterAction("RuntimeVerify.Secondary", [this]() {
+                ++m_VerifyUIActionCount;
+                if (m_Scene) {
+                    m_Scene->GetUIDataContext().SetString("Hud.Status", "ACTION_SECONDARY");
+                    m_Scene->GetUIDataContext().SetInt("Hud.ActionCount", static_cast<int32_t>(m_VerifyUIActionCount));
+                }
+                AXLE_INFO("RUNTIME_UI_ACTION_EXECUTED action=RuntimeVerify.Secondary count={0}", m_VerifyUIActionCount);
+            });
+        }
+        if (!m_TraceOutputPath.empty()) {
+            RecordInitialSceneTrace();
+        }
         AXLE_INFO("Runtime: Simulation lifecycle started successfully.");
+    }
+
+    void RuntimeLayer::PruneEditorOnlyEntitiesBeforeRuntimeStart() {
+        m_LoadedEditorOnlyCount = 0;
+        m_RuntimeEditorOnlyCount = 0;
+        if (!m_Scene) return;
+        auto& reg = m_Scene->GetRegistry();
+        std::unordered_set<uint64_t> prunedUUIDs;
+        for (auto ent : reg.view<IDComponent, EntityStateComponent>()) {
+            if (reg.get<EntityStateComponent>(ent).EditorOnly) {
+                ++m_LoadedEditorOnlyCount;
+                prunedUUIDs.insert(static_cast<uint64_t>(reg.get<IDComponent>(ent).ID));
+            }
+        }
+        if (prunedUUIDs.empty()) return;
+
+        bool expanded = true;
+        while (expanded) {
+            expanded = false;
+            for (auto ent : reg.view<IDComponent, HierarchyComponent>()) {
+                const uint64_t selfId = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+                const entt::entity parentEnt = reg.get<HierarchyComponent>(ent).Parent;
+                if (parentEnt != entt::null && reg.valid(parentEnt) && reg.all_of<IDComponent>(parentEnt)) {
+                    const uint64_t parentId = static_cast<uint64_t>(reg.get<IDComponent>(parentEnt).ID);
+                    if (prunedUUIDs.contains(parentId) && prunedUUIDs.insert(selfId).second) {
+                        expanded = true;
+                    }
+                }
+            }
+        }
+
+        std::vector<Entity> toDestroy;
+        for (auto ent : reg.view<IDComponent>()) {
+            const uint64_t id = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+            if (prunedUUIDs.contains(id)) {
+                toDestroy.emplace_back(ent, m_Scene.get());
+            }
+        }
+        for (Entity e : toDestroy) {
+            if (e && reg.valid(static_cast<entt::entity>(e))) m_Scene->DestroyEntity(e);
+        }
+        m_Scene->UpdateWorldTransforms();
+        for (auto ent : reg.view<EntityStateComponent>()) {
+            if (reg.get<EntityStateComponent>(ent).EditorOnly) {
+                ++m_RuntimeEditorOnlyCount;
+            }
+        }
+        AXLE_INFO("Runtime: Pruned {0} EditorOnly subtree entity(ies) before startup (remaining={1})",
+                  toDestroy.size(), m_RuntimeEditorOnlyCount);
+    }
+
+    namespace {
+        std::string FormatTraceFloat(float v) {
+            if (std::abs(v) < 0.0005f) v = 0.0f;
+            std::ostringstream ss;
+            ss << std::fixed << std::setprecision(3) << v;
+            return ss.str();
+        }
+    }
+
+    void RuntimeLayer::RecordInitialSceneTrace() {
+        m_TraceLines.clear();
+        m_TraceLines.push_back(std::string("mode=") + (FileSystem::HasMountedPackage() ? "packaged" : "loose"));
+        m_TraceLines.push_back(std::string("strict_package_mode=") + (FileSystem::IsStrictPackageMode() ? "1" : "0"));
+        m_TraceLines.push_back("loaded_editor_only=" + std::to_string(m_LoadedEditorOnlyCount));
+        m_TraceLines.push_back("runtime_editor_only=" + std::to_string(m_RuntimeEditorOnlyCount));
+
+        if (!m_Scene) return;
+        const auto& reg = m_Scene->GetRegistry();
+        struct Row {
+            uint64_t UUID = 0;
+            std::string Line;
+        };
+        std::vector<Row> rows;
+        for (auto ent : reg.view<IDComponent, TagComponent, TransformComponent>()) {
+            const uint64_t id = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+            const auto& tag = reg.get<TagComponent>(ent).Tag;
+            const auto& xf = reg.get<TransformComponent>(ent);
+            std::ostringstream ss;
+            ss << "entity uuid=" << id
+               << " tag=" << tag
+               << " pos=" << FormatTraceFloat(xf.Translation.x) << ","
+                          << FormatTraceFloat(xf.Translation.y) << ","
+                          << FormatTraceFloat(xf.Translation.z)
+               << " prefab=" << (reg.all_of<PrefabInstanceComponent>(ent) ? 1 : 0)
+               << " skel=" << (reg.all_of<SkeletalMeshComponent>(ent) ? 1 : 0)
+               << " anim=" << (reg.all_of<AnimatorComponent>(ent) ? 1 : 0)
+               << " vfx=" << (reg.all_of<VFXComponent>(ent) ? 1 : 0)
+               << " ui=" << (reg.all_of<UICanvasComponent>(ent) ? 1 : 0);
+            rows.push_back({ id, ss.str() });
+        }
+        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.UUID < b.UUID; });
+        m_TraceLines.push_back("entity_count=" + std::to_string(rows.size()));
+        for (auto& r : rows) {
+            m_TraceLines.push_back(std::move(r.Line));
+        }
+    }
+
+    void RuntimeLayer::RecordFrameTrace() {
+        if (!m_Scene) return;
+        const auto& reg = m_Scene->GetRegistry();
+        {
+            std::ostringstream ss;
+            ss << "frame=" << m_RenderFrameCount
+               << " ticks=" << m_SimulationDriver.GetClock().GetDiagnostics().TotalTicksExecuted
+               << " ui_ptr=" << m_PointerActionsTriggered
+               << " ui_kbd=" << m_KeyboardActionsTriggered
+               << " ui_verified=" << (m_UISequenceVerified ? 1 : 0)
+               << " ui_actions=" << m_VerifyUIActionCount;
+            m_TraceLines.push_back(ss.str());
+        }
+
+        struct TraceRow {
+            uint64_t UUID = 0;
+            std::string Line;
+        };
+        std::vector<TraceRow> animRows;
+        for (auto ent : reg.view<IDComponent, TagComponent, AnimatorComponent>()) {
+            const uint64_t id = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+            const auto& tag = reg.get<TagComponent>(ent).Tag;
+            const auto& anim = reg.get<AnimatorComponent>(ent);
+            const float bone1Y = (anim.CurrTickPose.Transforms.size() > 1)
+                ? anim.CurrTickPose.Transforms[1].Translation.y
+                : 0.0f;
+            std::ostringstream ss;
+            ss << "anim uuid=" << id
+               << " tag=" << tag
+               << " tick=" << anim.CurrTickIndex
+               << " bones=" << anim.ActiveBoneCount
+               << " bone1_y=" << FormatTraceFloat(bone1Y);
+            animRows.push_back({ id, ss.str() });
+        }
+        std::sort(animRows.begin(), animRows.end(), [](const TraceRow& a, const TraceRow& b) { return a.UUID < b.UUID; });
+        for (auto& r : animRows) m_TraceLines.push_back(std::move(r.Line));
+
+        std::vector<TraceRow> vfxRows;
+        const auto& vfxSys = m_Scene->GetVFXSystem();
+        for (auto ent : reg.view<IDComponent, TagComponent, VFXComponent>()) {
+            const uint64_t id = static_cast<uint64_t>(reg.get<IDComponent>(ent).ID);
+            const auto& tag = reg.get<TagComponent>(ent).Tag;
+            const auto& vfx = reg.get<VFXComponent>(ent);
+            const auto* inst = vfxSys.GetInstance(vfx.RuntimeHandle);
+            const size_t emitters = inst ? inst->Emitters.size() : 0;
+            const uint32_t alive = vfxSys.GetActiveParticleCount(vfx.RuntimeHandle);
+            std::ostringstream ss;
+            ss << "vfx uuid=" << id
+               << " tag=" << tag
+               << " playing=" << ((inst && inst->Playing) ? 1 : 0)
+               << " emitters=" << emitters
+               << " alive=" << alive;
+            vfxRows.push_back({ id, ss.str() });
+        }
+        std::sort(vfxRows.begin(), vfxRows.end(), [](const TraceRow& a, const TraceRow& b) { return a.UUID < b.UUID; });
+        for (auto& r : vfxRows) m_TraceLines.push_back(std::move(r.Line));
+    }
+
+    void RuntimeLayer::FlushTraceFile() {
+        if (m_TraceOutputPath.empty()) return;
+        std::ostringstream out;
+        for (const auto& line : m_TraceLines) {
+            out << line << '\n';
+        }
+        FileSystem::WriteTextFileAtomically(m_TraceOutputPath, out.str());
     }
 
     void RuntimeLayer::OnUpdate(Timestep ts) {
@@ -297,9 +494,10 @@ namespace Axle {
         m_Camera.SetProjection(45.0f, aspect, 0.1f, 1000.0f);
 
         m_SimulationDriver.SetPaused(m_IsPaused);
+        const float stepDt = (m_FixedStepDelta > 0.0f) ? m_FixedStepDelta : ts.GetSeconds();
         if (m_Scene) {
             m_Scene->GetCameraDirector().SetDefaultViewportAspect(aspect);
-            m_SimulationDriver.AdvanceFrame(ts.GetSeconds(), *m_Scene, m_PhysicsScene.get());
+            m_SimulationDriver.AdvanceFrame(stepDt, *m_Scene, m_PhysicsScene.get());
         }
 
         // 3. Render Scene via CameraDirector & unified RenderService
@@ -331,7 +529,7 @@ namespace Axle {
             dispatch.MainGLTargetFBO = nullptr;
             dispatch.IsGameplayView = true;
             dispatch.TransformsCurrent = true;
-            dispatch.DeltaTime = ts.GetSeconds();
+            dispatch.DeltaTime = stepDt;
             dispatch.MainCameraOverride = hasDirectorCam ? nullptr : &m_Camera;
             dispatch.ForceMainCameraCut = (hasDirectorCam != m_HadDirectorCamera);
 
@@ -342,6 +540,9 @@ namespace Axle {
 
         // 5. Render In-Game UI & HUD via Hardware Canvas2D (Zero-ImGui Shipping Runtime)
         RenderUI();
+        if (!m_TraceOutputPath.empty()) {
+            RecordFrameTrace();
+        }
     }
 
     void RuntimeLayer::RenderUI() {
@@ -482,6 +683,7 @@ namespace Axle {
     void RuntimeLayer::OnDetach() {
         JobSystem::WaitForAll();
         AXLE_INFO("RuntimeLayer detached - Shutting down Game Player");
+        FlushTraceFile();
         Input::SetCursorMode(CursorMode::Normal);
         m_SimulationDriver.Reset();
         m_Canvas.Shutdown();

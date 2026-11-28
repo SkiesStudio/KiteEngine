@@ -773,14 +773,16 @@ namespace Axle {
                 for (const auto& child : block.Children) {
                     if (!child) continue;
                     if (child->Type == "Component") {
-                        const std::string compName = child->GetString("name");
+                        std::string compName = child->GetString("type", "");
+                        if (compName.empty()) compName = child->GetString("name", "");
                         if (compName.empty()) continue;
                         ComponentPropertyTree tree;
                         tree.ComponentName = compName;
                         for (const auto& propBlock : child->Children) {
                             if (!propBlock || propBlock->Type != "Property") continue;
                             const std::string pPath = propBlock->GetString("path");
-                            const std::string pType = propBlock->GetString("type", "string");
+                            std::string pType = propBlock->GetString("kind", "");
+                            if (pType.empty()) pType = propBlock->GetString("type", "string");
                             if (pPath.empty()) continue;
                             if (pType == "bool") {
                                 tree.Properties[pPath] = PropertyValue::FromBool(propBlock->GetBool("value", false));

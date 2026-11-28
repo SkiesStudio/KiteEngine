@@ -910,6 +910,33 @@ foreach(backend dx12 vulkan)
     set_tests_properties(PipelineCache_${backend} PROPERTIES LABELS "rhi;pipeline;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+# Dedicated M21-C2.1 Integrated Gameplay Fixture, Loose-vs-Pak Parity & M23 Handoff Tests
+add_executable(AxlePackagedProductTests EXCLUDE_FROM_ALL rendering/PackagedProductMain.cpp)
+target_include_directories(AxlePackagedProductTests PRIVATE rendering)
+target_link_libraries(AxlePackagedProductTests PRIVATE
+    Axle::Cooker Axle::Scene Axle::Renderer Axle::Asset Axle::RHI Axle::Animation Axle::VFX Axle::Project)
+add_dependencies(AxlePackagedProductTests AxleRuntime AxleCooker)
+target_compile_definitions(AxlePackagedProductTests PRIVATE
+    AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders"
+    AXLE_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
+    AXLE_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    AXLE_COOKER_EXE="$<TARGET_FILE:AxleCooker>")
+if(WIN32)
+    add_custom_command(TARGET AxlePackagedProductTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxlePackagedProductTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxlePackagedProductTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxlePackagedProductTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxlePackagedProductTests)
+add_test(NAME PackagedProductCPU COMMAND $<TARGET_FILE:AxlePackagedProductTests> cook)
+set_tests_properties(PackagedProductCPU PROPERTIES LABELS "cooker;packaged;cpu" TIMEOUT 180)
+foreach(backend dx12 vulkan opengl)
+    add_test(NAME PackagedProduct_${backend} COMMAND $<TARGET_FILE:AxlePackagedProductTests> ${backend})
+    set_tests_properties(PackagedProduct_${backend} PROPERTIES LABELS "cooker;packaged;render;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
 add_executable(AxleRHIResourceViewTests EXCLUDE_FROM_ALL rendering/RHIResourceViewMain.cpp)
 target_include_directories(AxleRHIResourceViewTests PRIVATE rendering)
 target_link_libraries(AxleRHIResourceViewTests PRIVATE Axle::UI Axle::Scene)

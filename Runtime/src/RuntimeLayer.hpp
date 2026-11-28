@@ -42,6 +42,10 @@ namespace Axle {
 
         void SetVerifyUISequence(bool enabled) { m_VerifyUISequence = enabled; }
         bool WasUISequenceVerified() const { return m_UISequenceVerified; }
+        void SetFixedStepDelta(float dtSeconds) { m_FixedStepDelta = dtSeconds; }
+        void SetTraceOutputPath(std::filesystem::path outputPath) { m_TraceOutputPath = std::move(outputPath); }
+        size_t GetLoadedEditorOnlyCount() const { return m_LoadedEditorOnlyCount; }
+        size_t GetRuntimeEditorOnlyCount() const { return m_RuntimeEditorOnlyCount; }
         void SetCaptureFramePath(std::filesystem::path outputPath, uint32_t targetFrame) {
             m_CaptureFramePath = std::move(outputPath);
             m_CaptureTargetFrame = targetFrame;
@@ -50,6 +54,10 @@ namespace Axle {
 
     private:
         void LoadProjectAndStartScene();
+        void PruneEditorOnlyEntitiesBeforeRuntimeStart();
+        void RecordInitialSceneTrace();
+        void RecordFrameTrace();
+        void FlushTraceFile();
         void RenderUI();
 
     private:
@@ -83,6 +91,12 @@ namespace Axle {
         uint32_t m_CaptureTargetFrame = 0;
         bool m_CaptureRequested = false;
         bool m_CaptureCompleted = false;
+        float m_FixedStepDelta = 0.0f;
+        std::filesystem::path m_TraceOutputPath;
+        std::vector<std::string> m_TraceLines;
+        size_t m_LoadedEditorOnlyCount = 0;
+        size_t m_RuntimeEditorOnlyCount = 0;
+        uint32_t m_VerifyUIActionCount = 0;
     };
 
 }
