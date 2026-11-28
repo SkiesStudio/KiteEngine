@@ -9,6 +9,16 @@
 
 namespace Axle {
 
+    const FixedTickContext* ScriptableEntity::GetActiveFixedTickContext() const {
+        auto* scene = m_Entity.GetScene();
+        return scene ? scene->GetActiveFixedTickContext() : nullptr;
+    }
+
+    uint64_t ScriptableEntity::GetLastCommittedTickId() const {
+        auto* scene = m_Entity.GetScene();
+        return scene ? scene->GetLastCommittedTickId() : 0;
+    }
+
     SceneCommandBuffer& ScriptableEntity::GetCommandBuffer() {
         auto* sceneData = m_Entity.GetSceneData();
         assert(sceneData != nullptr && "ScriptableEntity::GetCommandBuffer requires a bound Entity");

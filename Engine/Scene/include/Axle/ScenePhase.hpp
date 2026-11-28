@@ -1,8 +1,17 @@
 #pragma once
 #include <Axle/Types.hpp>
+#include <Axle/Timestep.hpp>
+#include <array>
 #include <string_view>
 
 namespace Axle {
+
+    struct FixedTickContext {
+        uint64_t TickIndex = 0;
+        Timestep FixedDt{0.0f};
+        uint64_t SessionGeneration = 0;
+        uint64_t DiscontinuityEpoch = 0;
+    };
 
     enum class SimulationPhase : uint8_t {
         None = 0,
@@ -13,6 +22,14 @@ namespace Axle {
         AnimationVFX,          // Animator & VFX particle updates, intermediate world transform completion
         LatePresentation       // OnLateUpdate, final world transforms, spatial audio sync, camera/UI
     };
+
+    struct SimulationPhaseTiming {
+        uint64_t Invocations = 0;
+        uint64_t TotalNanoseconds = 0;
+    };
+
+    using SimulationPhaseTimings = std::array<SimulationPhaseTiming,
+        static_cast<size_t>(SimulationPhase::LatePresentation) + 1>;
 
     inline std::string_view SimulationPhaseToString(SimulationPhase phase) {
         switch (phase) {

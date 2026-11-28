@@ -16,6 +16,7 @@ namespace Axle {
         if (m_IsPaused && m_SingleStepRequested) {
             m_SingleStepRequested = false;
             ++m_Diagnostics.TotalTicksExecuted;
+            ++m_Diagnostics.TotalTicksAdmitted;
             m_Diagnostics.TotalSimulationTime += m_FixedTimestep;
             m_FrameSimulationDelta = m_FixedTimestep;
             m_FrameUnscaledDelta = m_FixedTimestep;
@@ -52,6 +53,7 @@ namespace Axle {
         m_Accumulator = accumulated - scheduled * fixed;
         m_FrameSimulationDelta = static_cast<float>(std::max(0.0, interval - dropped));
         m_Diagnostics.TotalTicksExecuted += ticks;
+        m_Diagnostics.TotalTicksAdmitted += ticks;
         m_Diagnostics.TotalSimulationTime += ticks * fixed;
         return ticks;
     }
@@ -80,6 +82,7 @@ namespace Axle {
     }
 
     void SimulationClock::Reset() {
+        ++m_DiscontinuityEpoch;
         m_Accumulator = 0.0;
         m_FrameSimulationDelta = 0.0f;
         m_FrameUnscaledDelta = 0.0f;
@@ -89,7 +92,9 @@ namespace Axle {
     }
 
     void SimulationClock::SetFixedTimestep(float fixedDt) {
-        if (std::isfinite(fixedDt) && fixedDt >= 1e-6f) m_FixedTimestep = fixedDt;
+        if (!std::isfinite(fixedDt) || fixedDt < 1e-6f || fixedDt == m_FixedTimestep) return;
+        m_FixedTimestep = fixedDt;
+        ++m_DiscontinuityEpoch;
     }
 
     void SimulationClock::SetSpeed(float speed) {

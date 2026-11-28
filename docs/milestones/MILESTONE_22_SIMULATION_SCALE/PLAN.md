@@ -67,6 +67,13 @@ runs at full rate by default.
   full `AxleTests` executable passed in Debug and Release. Local logs:
   `build/m22-a02-{Debug,Release}-gate-test.log` and
   `build/m22-a02-{Debug,Release}-full-final.log`.
+- **M22-A1.1:** The shared fixed entry publishes one active tick identity and
+  commits it after the final phase. Clock admission is exposed separately from
+  Scene execution. Session restart and timebase discontinuities invalidate
+  root-motion and animation history. Native script helpers preserve ABI v5.
+  Eleven focused suites and full `AxleTests` passed in Debug and Release. See
+  the [CPU baseline](../../reviews/M22_A1_1_CPU_BASELINE.md) for capture data
+  and reproduction commands.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -75,7 +82,7 @@ checkpoints in §4.
 
 ### Phase 51.0: Pre-Scale `O(N)` Hot-Path Prerequisites & Unified Tick Entry
 
-- [ ] **C22-00 — Eliminate Baseline `O(N)` Lookup, Transform & Script-Sort Bottlenecks (`M22-A0.1`, `M22-A0.2`).**
+- [x] **C22-00 — Eliminate Baseline `O(N)` Lookup, Transform & Script-Sort Bottlenecks (`M22-A0.1`, `M22-A0.2`).**
   Remove verified baseline bottlenecks before capturing scaling baselines:
   1. Add an `O(1)` `UUID -> entt::entity` index in `SceneData` maintained across
      entity creation, destruction, clear, and `Scene::Copy` / `SceneData::Copy`.
@@ -97,7 +104,7 @@ checkpoints in §4.
 
 ### Phase 51.1: Monotonic Tick Identity & Significance Policy
 
-- [ ] **C22-01 — Public Monotonic Tick Identity (`M22-A1.1`).**
+- [x] **C22-01 — Public Monotonic Tick Identity (`M22-A1.1`).**
   Allocate one monotonic `FixedTickContext` (`TickIndex`, `FixedDt`,
   `SessionGeneration`, `DiscontinuityEpoch`) at entry to
   `Scene::ExecuteFixedTickInternal` before `FixedControls`, eliminating the

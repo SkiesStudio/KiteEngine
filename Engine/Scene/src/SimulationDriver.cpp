@@ -20,6 +20,7 @@ namespace Axle {
 
     uint32_t SimulationDriver::AdvanceFrame(float rawDt, Scene& scene, PhysicsScene* physicsScene) {
         if (!scene.CanMutate()) return 0;
+        scene.ObserveSimulationClock(m_Clock);
         RestoreTickInput restore{m_InputAdapter};
         if (scene.IsSimulationFaulted()) {
             Pause();
@@ -81,6 +82,7 @@ namespace Axle {
 
     void SimulationDriver::ExecuteFixedTick(float fixedDt, Scene& scene, PhysicsScene* physicsScene) {
         if (!scene.CanMutate()) return;
+        scene.ObserveSimulationClock(m_Clock);
         RestoreTickInput restore{m_InputAdapter};
         m_InputAdapter.PrepareTickSnapshots(1);
         m_InputAdapter.ActivateTickContext(0);

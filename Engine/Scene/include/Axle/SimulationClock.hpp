@@ -13,7 +13,7 @@ namespace Axle {
     };
 
     struct SimulationClockDiagnostics {
-        uint64_t TotalTicksExecuted = 0;
+        uint64_t TotalTicksExecuted = 0; // Historical admission counter.
         uint64_t TotalFrames = 0;
         uint64_t OverloadDrops = 0;
         uint64_t InvalidDtDrops = 0;
@@ -22,6 +22,7 @@ namespace Axle {
         double DroppedSimulationTime = 0.0;
         double DroppedWallTime = 0.0;
         uint64_t DroppedTicks = 0;
+        uint64_t TotalTicksAdmitted = 0;
     };
 
     class SimulationClock {
@@ -47,6 +48,7 @@ namespace Axle {
         // Parameters
         void SetFixedTimestep(float fixedDt);
         float GetFixedTimestep() const { return m_FixedTimestep; }
+        uint64_t GetDiscontinuityEpoch() const { return m_DiscontinuityEpoch; }
 
         void SetSpeed(float speed);
         float GetSpeed() const { return m_Speed; }
@@ -78,6 +80,7 @@ namespace Axle {
         bool m_SingleStepRequested = false;
         ClockOverloadPolicy m_OverloadPolicy = ClockOverloadPolicy::Clamp;
         SimulationClockDiagnostics m_Diagnostics;
+        uint64_t m_DiscontinuityEpoch = 1;
     };
 
 }

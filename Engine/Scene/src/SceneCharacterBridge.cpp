@@ -54,6 +54,8 @@ namespace {
     }
 
     void SceneCharacterBridge::OnFixedUpdate(SceneData& scene, Timestep fixedDt, PhysicsScene* /*physicsScene*/) {
+        const auto* runtimeScene = scene.GetRuntimeScene();
+        const auto* activeTick = runtimeScene ? runtimeScene->GetActiveFixedTickContext() : nullptr;
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
         const float dt = fixedDt.GetSeconds();
@@ -94,7 +96,9 @@ namespace {
                 const bool animatorMatches = ac && ac->Playing && ac->ApplyRootMotion &&
                     ac->AnimatorInstance &&
                     ac->AnimatorInstance->GetInstanceGeneration() == pendingRM.AnimatorGeneration;
-                if (dt <= 1e-6f || !ccc.ConsumeRootMotion || !animatorMatches) {
+                const bool sourceMatches = activeTick && activeTick->TickIndex > 1 &&
+                    pendingRM.SourceTick == activeTick->TickIndex - 1;
+                if (dt <= 1e-6f || !ccc.ConsumeRootMotion || !animatorMatches || !sourceMatches) {
                     if (pendingRM.Valid && !ccc.RuntimeController) {
                         ccc.RootMotionDiagnostic = "Root motion discarded: CharacterController RuntimeController is null.";
                     }

@@ -9,10 +9,10 @@
     "code_baseline": "013c01dc",
     "user_instruction": "Implement Milestone 22 sequentially by checkpoint.",
     "user_scope": "M22-A0.1 through M22-E1.2, with each checkpoint independently verified and locally committed in plan order.",
-    "active_checkpoint": "M22-A0.2",
+    "active_checkpoint": "M22-A1.1",
     "plan_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md",
-    "last_verified_checkpoint": "M22-A0.1 (cdabbde3)"
+    "last_verified_checkpoint": "M22-A0.2 (21563da6)"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -5936,6 +5936,17 @@
       "base_commit": "cdabbde3",
       "timestamp_utc": "2026-11-28T15:25:38.901339+00:00",
       "body": "M22-A0.1 verified and committed. The watchdog-guarded Debug and Release gates each built the requested targets and passed 13 CTest suites (exit 0). Logs: build/m22-a01-Debug-gate-test.log and build/m22-a01-Release-gate-test.log. Now implementing M22-A0.2 in SceneScriptBridge, Scene fixed-tick entry, and shared phase regressions."
+    },
+    {
+      "id": "CG-20261128T160331000822Z-CODEX-3086b2",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M22-SIMULATION-SCALE",
+      "reply_to": "CG-20261128T152538901339Z-CODEX-679b0b",
+      "base_commit": "21563da6",
+      "timestamp_utc": "2026-11-28T16:03:31.000822+00:00",
+      "body": "M22-A0.2 verified and committed. Debug and Release passed five focused CTest suites and the full AxleTests integration runner (exit 0). Logs: build/m22-a02-{Debug,Release}-gate-test.log and build/m22-a02-{Debug,Release}-full-final.log. Now implementing M22-A1.1 in Scene fixed ticks, SimulationClock/Driver, script context, animation root-motion validation, and baseline coverage."
     }
   ],
   "deferred_tasks": [

@@ -547,7 +547,9 @@ namespace {
         const float dt = fixedDt.GetSeconds();
         const bool liveStep = dt > 1e-6f;
         Scene* runtimeScene = scene.GetRuntimeScene();
-        const uint64_t tickIndex = (liveStep && runtimeScene) ? runtimeScene->NextFixedTickIndex() : (runtimeScene ? runtimeScene->GetFixedTickIndex() : 0);
+        const auto* activeTick = runtimeScene ? runtimeScene->GetActiveFixedTickContext() : nullptr;
+        const uint64_t tickIndex = activeTick ? activeTick->TickIndex :
+            (runtimeScene ? runtimeScene->GetLastCommittedTickId() : 0);
 
         // 0. Clear per-tick animation event buffers cleanly at the start of AnimationVFX phase
         for (auto entityID : registry.view<AnimationEventBufferComponent>()) {
@@ -633,7 +635,7 @@ namespace {
             } else if (!ccc->ConsumeRootMotion) {
                 ccc->PurgePendingRootMotion();
                 ccc->RootMotionDiagnostic = "ApplyRootMotion queued delta ignored because ConsumeRootMotion is disabled.";
-            } else if (rm.HasMotion) {
+            } else if (rm.HasMotion && activeTick) {
                 ccc->RootMotionDiagnostic.clear();
                 ccc->PendingRootMotion.Valid = true;
                 ccc->PendingRootMotion.LocalTranslation = rm.LocalTranslation;

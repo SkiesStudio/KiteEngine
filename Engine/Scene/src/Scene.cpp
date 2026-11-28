@@ -22,10 +22,29 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/SceneCommandBuffer.hpp>
+#include <Axle/SimulationClock.hpp>
 #include <Axle/ScriptHotReloadManager.hpp>
 #include <Axle/Log.hpp>
+#include <chrono>
 
 namespace Axle {
+    namespace {
+        struct PhaseTimer {
+            using Clock = std::chrono::steady_clock;
+            SimulationPhaseTiming* Timing;
+            Clock::time_point Start;
+
+            explicit PhaseTimer(SimulationPhaseTiming* timing)
+                : Timing(timing), Start(timing ? Clock::now() : Clock::time_point{}) {}
+
+            ~PhaseTimer() {
+                if (!Timing) return;
+                ++Timing->Invocations;
+                Timing->TotalNanoseconds += static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - Start).count());
+            }
+        };
+    }
 
     Scene::Scene()
         : SceneData(),
@@ -163,7 +182,7 @@ namespace Axle {
         m_RuntimePhysicsScene = nullptr;
         m_RuntimeControl = {};
         m_EventBus.Clear();
-        m_SimulationTickCounter = 0;
+        ResetFixedTickSession();
         m_ExtractionMaterialCache.reset();
         m_CameraDirector.Reset();
 
@@ -332,7 +351,9 @@ namespace Axle {
         std::vector<std::string> extensionErrors;
         if (!ExtensionsReady(extensionErrors)) { m_SimulationFaulted = true; return; }
         m_SimulationFaulted = false;
-        m_SimulationTickCounter = 0;
+        ++m_SessionGeneration;
+        ResetFixedTickSession();
+        InvalidateFixedTickContinuity();
         PropagateEntityState();
         UpdateWorldTransforms();
         CameraRigSystem::ResetState(*this);
@@ -364,6 +385,7 @@ namespace Axle {
 
     void Scene::ExecuteFrameScriptPhase(Timestep dt) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        const PhaseTimer timer(GetPhaseTiming(SimulationPhase::FrameScripts));
         RecordPhase(SimulationPhase::FrameScripts);
         SceneScriptBridge::OnUpdate(*this, dt);
         m_EventBus.Drain(4);
@@ -372,6 +394,7 @@ namespace Axle {
 
     void Scene::ExecuteFixedControlsPhase(Timestep fixedDt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        const PhaseTimer timer(GetPhaseTiming(SimulationPhase::FixedControls));
         m_ExtensionFixedDelta = fixedDt.GetSeconds();
         RecordPhase(SimulationPhase::FixedControls);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
@@ -385,6 +408,7 @@ namespace Axle {
 
     void Scene::ExecutePhysicsPhase(Timestep fixedDt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        const PhaseTimer timer(GetPhaseTiming(SimulationPhase::Physics));
         RecordPhase(SimulationPhase::Physics);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         if (ps) {
@@ -394,6 +418,7 @@ namespace Axle {
 
     void Scene::ExecutePostStepSyncPhase(PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        const PhaseTimer timer(GetPhaseTiming(SimulationPhase::PostStepSync));
         RecordPhase(SimulationPhase::PostStepSync);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         if (ps) ScenePhysicsBridge::SynchronizeTransforms(*this, ps);
@@ -407,6 +432,7 @@ namespace Axle {
 
     void Scene::ExecuteAnimationVFXPhase(Timestep fixedDt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        const PhaseTimer timer(GetPhaseTiming(SimulationPhase::AnimationVFX));
         RecordPhase(SimulationPhase::AnimationVFX);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         SceneCharacterBridge::UpdateAnimationAndVFX(*this, fixedDt, ps);
@@ -417,6 +443,7 @@ namespace Axle {
 
     void Scene::ExecuteLatePresentationPhase(Timestep dt, PhysicsScene* physicsScene) {
         if (!CanMutate() || m_SimulationFaulted) return;
+        const PhaseTimer timer(GetPhaseTiming(SimulationPhase::LatePresentation));
         RecordPhase(SimulationPhase::LatePresentation);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         SceneScriptBridge::OnLateUpdate(*this, dt);
@@ -434,10 +461,56 @@ namespace Axle {
     }
 
     void Scene::ExecuteFixedTickInternal(Timestep fixedDt, PhysicsScene* physicsScene, bool stepPhysics) {
+        const float dt = fixedDt.GetSeconds();
+        if (!CanMutate() || m_SimulationFaulted || m_ActiveFixedTick || !std::isfinite(dt) || dt <= 0.0f) return;
+        if (m_PreviousFixedDt != 0.0f && m_PreviousFixedDt != dt) InvalidateFixedTickContinuity();
+        m_PreviousFixedDt = dt;
+        m_ActiveFixedTick = FixedTickContext{++m_SimulationTickCounter, fixedDt,
+            m_SessionGeneration, m_DiscontinuityEpoch};
+        struct CloseTick {
+            std::optional<FixedTickContext>& Active;
+            ~CloseTick() { Active.reset(); }
+        } close{m_ActiveFixedTick};
+
         ExecuteFixedControlsPhase(fixedDt, physicsScene);
         if (stepPhysics) ExecutePhysicsPhase(fixedDt, physicsScene);
         ExecutePostStepSyncPhase(physicsScene);
         ExecuteAnimationVFXPhase(fixedDt, physicsScene);
+        if (m_ActiveFixedTick && !m_SimulationFaulted) {
+            m_LastCommittedTickId = m_ActiveFixedTick->TickIndex;
+            ++m_CommittedTickCount;
+        }
+    }
+
+    void Scene::ResetFixedTickSession() {
+        m_ActiveFixedTick.reset();
+        m_LastCommittedTickId = 0;
+        m_CommittedTickCount = 0;
+        m_SimulationTickCounter = 0;
+        m_PreviousFixedDt = 0.0f;
+        m_ObservedClock = nullptr;
+        m_ObservedClockEpoch = 0;
+    }
+
+    void Scene::InvalidateFixedTickContinuity() {
+        ++m_DiscontinuityEpoch;
+        m_PreviousFixedDt = 0.0f;
+        m_PresentationAlpha = 1.0f;
+        for (auto [entity, controller] : m_Registry.view<CharacterControllerComponent>().each()) {
+            controller.PurgePendingRootMotion();
+        }
+        for (auto [entity, animator] : m_Registry.view<AnimatorComponent>().each()) {
+            animator.NotifyContinuityCut();
+        }
+    }
+
+    void Scene::ObserveSimulationClock(const SimulationClock& clock) {
+        const auto epoch = clock.GetDiscontinuityEpoch();
+        if (m_ObservedClock && (m_ObservedClock != &clock || m_ObservedClockEpoch != epoch)) {
+            InvalidateFixedTickContinuity();
+        }
+        m_ObservedClock = &clock;
+        m_ObservedClockEpoch = epoch;
     }
     bool Scene::RunExtensionPhase(ExtensionPhase phase, float dt) {
         if (UpdateExtensions(phase, dt)) return true;
@@ -470,7 +543,7 @@ namespace Axle {
         if (!CanMutate()) return;
         StopExtensions();
         m_RuntimeActive = false;
-        m_SimulationTickCounter = 0;
+        ResetFixedTickSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);

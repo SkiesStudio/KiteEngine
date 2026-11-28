@@ -1,6 +1,7 @@
 #pragma once
 #include <Axle/Entity.hpp>
 #include <Axle/SceneEventBus.hpp>
+#include <Axle/ScenePhase.hpp>
 #include <Axle/Timestep.hpp>
 #include <Axle/UI/UIDataContext.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -55,6 +56,10 @@ namespace Axle {
         void SetEntity(Entity entity) { m_Entity = entity; }
         UUID GetSlotID() const { return m_SlotID; }
         void SetSlotID(UUID slotID) { m_SlotID = slotID; }
+
+        // Borrowed for the duration of the current fixed tick.
+        const FixedTickContext* GetActiveFixedTickContext() const;
+        uint64_t GetLastCommittedTickId() const;
 
         // Hierarchy Traversal & Relationship Helpers
         Entity GetParent() const { return m_Entity.GetParent(); }

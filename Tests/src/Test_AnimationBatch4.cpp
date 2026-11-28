@@ -561,6 +561,17 @@ namespace {
         ANIMATION_CHECK(zAfterTick2 > 0.07f && ccc.IsGrounded,
                         "FixedControls N+1 consumes PendingRootMotion and advances grounded character along +Z");
 
+        ANIMATION_CHECK(ccc.PendingRootMotion.SourceTick == scene->GetLastCommittedTickId(),
+                        "Root motion publishes the same tick identity as the scene");
+        ccc.PendingRootMotion.SourceTick = 0;
+        scene->ExecuteFixedTick(Timestep(dt), ps.get());
+        ANIMATION_CHECK(std::abs(runner.GetComponent<TransformComponent>().Translation.z - zAfterTick2) < 0.02f,
+                        "FixedControls discards root motion from a stale source tick");
+        ++ccc.PendingRootMotion.AnimatorGeneration;
+        scene->ExecuteFixedTick(Timestep(dt), ps.get());
+        ANIMATION_CHECK(std::abs(runner.GetComponent<TransformComponent>().Translation.z - zAfterTick2) < 0.02f,
+                        "FixedControls discards root motion from an obsolete animator generation");
+
         // Explicit input priority over root motion: set MoveDirection = (1, 0, 0) while root motion wants +Z
         ccc.MoveDirection = glm::vec3(1.0f, 0.0f, 0.0f);
         const float zBeforeOverride = runner.GetComponent<TransformComponent>().Translation.z;
@@ -1523,12 +1534,12 @@ namespace {
         auto* script = ssc.GetScript<SocketSlashVFXScript>();
         ANIMATION_CHECK(script != nullptr, "Initialized SocketSlashVFXScript instance");
 
-        // Step 1: 0.4s (< 0.45s marker) establishes PrevTickPose
-        scene->ExecuteFixedTick(Timestep(0.4f), nullptr);
+        // Four equal fixed ticks establish the pose immediately before the marker.
+        for (int i = 0; i < 4; ++i) scene->ExecuteFixedTick(Timestep(0.1f), nullptr);
         ANIMATION_CHECK(script->MarkerFireCount == 0 && !script->SpawnedHandle.IsValid(),
                         "SlashImpact does not fire before trigger time 0.45s");
 
-        // Step 2: 0.4s -> 0.5s crosses 0.45s marker; ExecuteAnimationVFXPhase drains bus and steps VFX in SAME tick
+        // The fifth tick crosses the marker and steps its VFX in the same tick.
         scene->ExecuteFixedTick(Timestep(0.1f), nullptr);
         ANIMATION_CHECK(script->MarkerFireCount == 1 && script->IsVFXHandleValid(script->SpawnedHandle),
                         "M19 SlashImpact marker fires exactly once and spawns socket VFX in the same tick");
@@ -1550,6 +1561,14 @@ namespace {
         ANIMATION_CHECK(world0.VFX.Batches[0].Position.x < worldHalf.VFX.Batches[0].Position.x &&
                             worldHalf.VFX.Batches[0].Position.x < world1.VFX.Batches[0].Position.x,
                         "Socket VFX extraction interpolates cleanly between PrevTickPose and CurrTickPose");
+
+        scene->ExecuteFixedTick(Timestep(0.05f), nullptr);
+        const auto cutStart = ExtractRenderWorld(*scene, opt0);
+        const auto cutEnd = ExtractRenderWorld(*scene, opt1);
+        ANIMATION_CHECK(!cutStart.VFX.IsEmpty() && !cutEnd.VFX.IsEmpty() &&
+                            AnimationTests::Near(cutStart.VFX.Batches[0].Position.x,
+                                                 cutEnd.VFX.Batches[0].Position.x, 1e-4f),
+                        "A fixed-dt change cuts socket presentation interpolation");
 
         // Entity/slot teardown and runtime stop invalidate ScriptVFXHandle safely with zero UAF or leaked listeners
         const Axle::ScriptVFXHandle staleHandle = script->SpawnedHandle;

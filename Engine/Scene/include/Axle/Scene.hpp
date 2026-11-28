@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -25,6 +26,7 @@ namespace Axle {
     class Entity;
     class SceneVFXSystem;
     class SkinningPipeline;
+    class SimulationClock;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
@@ -125,6 +127,9 @@ namespace Axle {
         bool IsPhaseTracingEnabled() const { return m_PhaseTracingEnabled; }
         void ClearPhaseTrace() { m_PhaseTrace.clear(); }
         const std::vector<SimulationPhase>& GetPhaseTrace() const { return m_PhaseTrace; }
+        void EnablePhaseTimings(bool enable) { m_PhaseTimingsEnabled = enable; }
+        void ClearPhaseTimings() { m_PhaseTimings = {}; }
+        const SimulationPhaseTimings& GetPhaseTimings() const { return m_PhaseTimings; }
         void RecordPhase(SimulationPhase phase) {
             if (m_PhaseTracingEnabled) {
                 m_PhaseTrace.push_back(phase);
@@ -189,10 +194,20 @@ namespace Axle {
         void SetIsPreviewScene(bool isPreview) { m_IsPreviewScene = isPreview; }
         bool IsPreviewScene() const { return m_IsPreviewScene; }
 
-        uint64_t NextFixedTickIndex() { return ++m_SimulationTickCounter; }
         uint64_t GetFixedTickIndex() const { return m_SimulationTickCounter; }
+        const FixedTickContext* GetActiveFixedTickContext() const {
+            return m_ActiveFixedTick ? &*m_ActiveFixedTick : nullptr;
+        }
+        uint64_t GetLastCommittedTickId() const { return m_LastCommittedTickId; }
+        uint64_t GetCommittedTickCount() const { return m_CommittedTickCount; }
 
     private:
+        SimulationPhaseTiming* GetPhaseTiming(SimulationPhase phase) {
+            return m_PhaseTimingsEnabled ? &m_PhaseTimings[static_cast<size_t>(phase)] : nullptr;
+        }
+        void ResetFixedTickSession();
+        void InvalidateFixedTickContinuity();
+        void ObserveSimulationClock(const SimulationClock& clock);
         void ExecuteFixedTickInternal(Timestep fixedDt, PhysicsScene* physicsScene, bool stepPhysics);
         bool RunExtensionPhase(ExtensionPhase phase, float dt);
         PhysicsScene* m_RuntimePhysicsScene = nullptr;
@@ -214,8 +229,19 @@ namespace Axle {
         uint64_t m_SimulationTickCounter = 0;
         std::unordered_set<entt::entity> m_PendingPhysicsEntities;
         std::vector<SimulationPhase> m_PhaseTrace;
+        std::optional<FixedTickContext> m_ActiveFixedTick;
+        uint64_t m_LastCommittedTickId = 0;
+        uint64_t m_CommittedTickCount = 0;
+        uint64_t m_SessionGeneration = 1;
+        uint64_t m_DiscontinuityEpoch = 1;
+        float m_PreviousFixedDt = 0.0f;
+        const SimulationClock* m_ObservedClock = nullptr;
+        uint64_t m_ObservedClockEpoch = 0;
+        bool m_PhaseTimingsEnabled = false;
+        SimulationPhaseTimings m_PhaseTimings{};
 
         friend class Entity;
+        friend class SimulationDriver;
     };
 
 }

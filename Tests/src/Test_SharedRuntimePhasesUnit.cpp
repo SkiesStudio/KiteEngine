@@ -7,6 +7,7 @@
 #include <Axle/SceneScriptBridge.hpp>
 #include <Axle/SceneCharacterBridge.hpp>
 #include <Axle/ScenePhysicsBridge.hpp>
+#include <Axle/SimulationDriver.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/ScriptModule.hpp>
@@ -21,6 +22,8 @@
 #include <fstream>
 #include <cassert>
 #include <cmath>
+#include <algorithm>
+#include <string_view>
 
 #ifdef _WIN32
     #ifndef NOMINMAX
@@ -176,6 +179,78 @@ namespace {
     // =========================================================================
     // Test 2: Callback Invocation Counts Across Disjoint Phases
     // =========================================================================
+    struct FixedTickProbe : Axle::ScriptableEntity {
+        std::vector<Axle::FixedTickContext> Ticks;
+        std::vector<uint64_t> PreviouslyCommitted;
+
+        void OnFixedUpdate(Axle::Timestep dt) override {
+            const auto* tick = GetActiveFixedTickContext();
+            assert(tick && tick->FixedDt.GetSeconds() == dt.GetSeconds());
+            Ticks.push_back(*tick);
+            PreviouslyCommitted.push_back(GetLastCommittedTickId());
+        }
+
+        void OnUpdate(Axle::Timestep) override { assert(!GetActiveFixedTickContext()); }
+        void OnLateUpdate(Axle::Timestep) override { assert(!GetActiveFixedTickContext()); }
+    };
+
+    void TestFixedTickIdentity() {
+        std::cout << "[RUN] TestFixedTickIdentity..." << std::endl;
+        constexpr float dt = 1.0f / 60.0f;
+        Axle::Scene scene;
+        Axle::SimulationDriver driver(dt);
+        auto entity = scene.CreateEntity("Tick observer");
+        auto& slot = entity.AddComponent<Axle::ScriptStackComponent>().AddScript<FixedTickProbe>();
+        scene.OnRuntimeStart();
+        auto* probe = static_cast<FixedTickProbe*>(slot.GetInstance());
+        assert(probe);
+
+        assert(driver.AdvanceFrame(0.0f, scene) == 0);
+        assert(scene.GetLastCommittedTickId() == 0 && probe->Ticks.empty());
+        assert(driver.AdvanceFrame(3 * dt, scene) == 3);
+        assert(probe->Ticks.size() == 3);
+        for (size_t i = 0; i < probe->Ticks.size(); ++i) {
+            assert(probe->Ticks[i].TickIndex == i + 1);
+            assert(probe->PreviouslyCommitted[i] == i);
+        }
+        const auto first = probe->Ticks.front();
+        assert(scene.GetCommittedTickCount() == 3 && !scene.GetActiveFixedTickContext());
+        assert(driver.GetClock().GetDiagnostics().TotalTicksAdmitted == 3);
+
+        driver.Pause();
+        assert(driver.AdvanceFrame(dt, scene) == 0);
+        assert(scene.GetLastCommittedTickId() == 3);
+        driver.RequestSingleStep();
+        assert(driver.AdvanceFrame(0.0f, scene) == 1);
+        assert(scene.GetLastCommittedTickId() == 4);
+        assert(probe->Ticks.back().DiscontinuityEpoch == first.DiscontinuityEpoch);
+
+        driver.Reset();
+        assert(driver.AdvanceFrame(dt, scene) == 1);
+        assert(probe->Ticks.back().TickIndex == 5);
+        const auto resetEpoch = probe->Ticks.back().DiscontinuityEpoch;
+        assert(resetEpoch > first.DiscontinuityEpoch);
+        driver.GetClock().SetFixedTimestep(dt * 2);
+        assert(driver.AdvanceFrame(dt * 2, scene) == 1);
+        assert(probe->Ticks.back().TickIndex == 6);
+        assert(probe->Ticks.back().DiscontinuityEpoch > resetEpoch);
+
+        scene.OnUpdateRuntime(dt * 2);
+        assert(scene.GetLastCommittedTickId() == 7);
+        assert(driver.GetClock().GetDiagnostics().TotalTicksAdmitted == 2);
+        assert(probe->Ticks.back().SessionGeneration == first.SessionGeneration);
+
+        scene.OnRuntimeStop();
+        scene.OnRuntimeStart();
+        probe = static_cast<FixedTickProbe*>(slot.GetInstance());
+        scene.ExecuteFixedTick(dt);
+        assert(probe->Ticks.size() == 1 && probe->Ticks.front().TickIndex == 1);
+        assert(probe->Ticks.front().SessionGeneration > first.SessionGeneration);
+        assert(scene.GetCommittedTickCount() == 1);
+        scene.OnRuntimeStop();
+        std::cout << "[PASS] TestFixedTickIdentity" << std::endl;
+    }
+
     void TestCallbackInvocationCounts() {
         std::cout << "[RUN] TestCallbackInvocationCounts..." << std::endl;
 
@@ -377,6 +452,58 @@ namespace {
         std::cout << "[PASS] TestCharacterBridgePhaseIsolation" << std::endl;
     }
 
+    void CaptureSimulationPhaseBaseline() {
+        constexpr float dt = 1.0f / 60.0f;
+        constexpr size_t bodyCount = 64;
+        constexpr size_t scriptCount = 32;
+        constexpr size_t entityCount = 512;
+        constexpr size_t sampleCount = 120;
+        Axle::PhysicsScene physics;
+        Axle::Scene scene;
+        for (size_t i = 0; i < entityCount; ++i) {
+            auto actor = scene.CreateEntityWithUUID(Axle::UUID(1000 + i));
+            actor.GetComponent<Axle::TransformComponent>().Translation =
+                {4.0f * float(i % 32), 0.0f, 4.0f * float(i / 32)};
+            if (i < bodyCount) {
+                actor.AddComponent<Axle::CollisionShape3D>();
+                actor.AddComponent<Axle::RigidBody3D>().GravityFactor = 0.0f;
+            }
+            if (i < scriptCount) {
+                actor.AddComponent<Axle::ScriptStackComponent>().AddScript<PhaseCountingScript>();
+            }
+        }
+        scene.OnRuntimeStart(&physics);
+        for (auto entity : scene.GetRegistry().view<Axle::RigidBody3D>()) {
+            physics.SetLinearVelocity(scene.GetRegistry().get<Axle::RigidBody3D>(entity).RuntimeBodyID,
+                glm::vec3(0.1f, 0.0f, 0.0f));
+        }
+        for (size_t i = 0; i < 16; ++i) scene.StepSimulation(dt, &physics);
+        scene.EnablePhaseTimings(true);
+        std::array<std::vector<uint64_t>, 6> durations;
+        for (auto& samples : durations) samples.reserve(sampleCount);
+        for (size_t frame = 0; frame < sampleCount; ++frame) {
+            scene.ClearPhaseTimings();
+            scene.StepSimulation(dt, &physics);
+            for (size_t i = 0; i < durations.size(); ++i) {
+                const auto& timing = scene.GetPhaseTimings()[i + 1];
+                assert(timing.Invocations == 1 && timing.TotalNanoseconds > 0);
+                durations[i].push_back(timing.TotalNanoseconds);
+            }
+        }
+        assert(scene.GetCommittedTickCount() == 16 + sampleCount);
+        std::cout << "M22 baseline entities=" << entityCount << " bodies=" << bodyCount
+            << " scripts=" << scriptCount << " fixedDt=" << dt << " samples=" << sampleCount << '\n';
+        for (size_t i = 0; i < durations.size(); ++i) {
+            auto& samples = durations[i];
+            std::sort(samples.begin(), samples.end());
+            std::cout << Axle::SimulationPhaseToString(static_cast<Axle::SimulationPhase>(i + 1))
+                << " p50_ns=" << samples[sampleCount / 2 - 1]
+                << " p95_ns=" << samples[sampleCount * 95 / 100 - 1]
+                << " p99_ns=" << samples[(sampleCount * 99 + 99) / 100 - 1] << '\n';
+        }
+        scene.Clear();
+    }
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -386,7 +513,14 @@ int main(int argc, char** argv) {
 
     Axle::JobSystem::Init(2);
 
+    if (argc == 2 && std::string_view(argv[1]) == "--m22-baseline") {
+        CaptureSimulationPhaseBaseline();
+        Axle::JobSystem::Shutdown();
+        return 0;
+    }
+
     TestPhaseTraceOrder();
+    TestFixedTickIdentity();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();
