@@ -3,6 +3,7 @@ add_library(AxleSceneData STATIC
     src/SceneExtension.cpp
     src/ExtensionDocument.cpp
     src/ComponentCodec.cpp
+    src/SceneComponentCodec.cpp
     src/Entity.cpp
     src/SceneCommandBuffer.cpp
     src/SceneDataDocument.cpp

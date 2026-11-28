@@ -64,6 +64,7 @@ add_library(AxleScene STATIC
     src/ScriptableEntity.cpp
     src/RuntimeEntity.cpp
     src/RuntimeComponentCodec.cpp
+    src/SceneComponentCodecs.cpp
     src/ScenePhysicsBridge.cpp
     src/SceneAudioBridge.cpp
     src/SceneScriptBridge.cpp

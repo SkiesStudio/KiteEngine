@@ -1,16 +1,11 @@
-#include "LocalShadowPersistence.hpp"
-#include "LightingComponentPersistence.hpp"
-#include "ScriptStackPersistence.hpp"
-#include "ActorStatePersistence.hpp"
-#include "CameraPersistence.hpp"
+#include "SceneCodecUserContext.hpp"
 #include <Axle/Path.hpp>
 #include <cwctype>
 #include <map>
 #include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/VFXSceneBinding.hpp>
-#include <Axle/ShaderPropertyPersistence.hpp>
 #include <Axle/SceneSerializer.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
+#include <Axle/ComponentCodec.hpp>
+#include <Axle/SceneComponentCodec.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/ScriptComponents.hpp>
@@ -21,35 +16,18 @@
 #include <Axle/UIComponents.hpp>
 #include <Axle/VFXComponents.hpp>
 #include <Axle/Entity.hpp>
-#include <Axle/AssetSerializer.hpp>
 #include <Axle/AssetManager.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/SceneRenderBridge.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/Skeleton.hpp>
-#include <Axle/AnimationClip.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/AnimationStateMachine.hpp>
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/UI/UIParser.hpp>
 
-#include <fstream>
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
 #include <unordered_map>
 
 namespace Axle {
-
-    static std::string Trim(const std::string& str) {
-        size_t first = str.find_first_not_of(" \t\r\n");
-        if (first == std::string::npos) return "";
-        size_t last = str.find_last_not_of(" \t\r\n");
-        return str.substr(first, (last - first + 1));
-    }
 
     SceneSerializer::SceneSerializer(Scene* scene, PhysicsScene* physicsScene)
         : m_Scene(scene), m_PhysicsScene(physicsScene) {
@@ -65,6 +43,7 @@ namespace Axle {
         const auto serialized = SerializeToString();
         return !serialized.empty() && FileSystem::WriteIdentifiedTextFile(filepath, serialized);
     }
+
     std::filesystem::path SceneSerializer::CanvasDocumentPath(Entity entity) {
         const auto& canvas = entity.GetComponent<UICanvasComponent>();
         if (canvas.Document && !canvas.Document->GetFilePath().empty())
@@ -76,6 +55,7 @@ namespace Axle {
         if (!canvas.AssetPath.empty()) return FileSystem::ResolveAssetPath(PathFromUtf8(canvas.AssetPath));
         return FileSystem::GetAssetDirectory() / "ui" / (std::to_string(static_cast<std::uint64_t>(entity.GetUUID())) + ".axleasset");
     }
+
     bool SceneSerializer::SaveCanvasDocuments(std::string& error) {
         if (!m_Scene) return false;
         try {
@@ -117,6 +97,7 @@ namespace Axle {
 
     std::string SceneSerializer::SerializeToString() {
         if (!m_Scene) return "";
+        RegisterRuntimeComponentCodecs();
 
         std::stringstream ss;
         ss << std::fixed << std::setprecision(6);
@@ -136,6 +117,10 @@ namespace Axle {
             }
         }
 
+        const auto codecs = ComponentCodecRegistry::Get().GetRegisteredCodecs();
+        std::string writeError;
+        SceneCodecUserContext userCtx{ &m_Context, m_PhysicsScene, false, &writeError };
+
         auto idView = registry.view<IDComponent>();
         for (auto entityID : idView) {
             Entity entity{ entityID, m_Scene };
@@ -143,343 +128,14 @@ namespace Axle {
 
             ss << "  - Entity: " << uuid << "\n";
 
-            // TagComponent
-            if (entity.HasComponent<TagComponent>()) {
-                auto& tc = entity.GetComponent<TagComponent>();
-                ss << "    TagComponent:\n";
-                ss << "      Tag: " << tc.Tag << "\n";
-            }
-
-            WriteEntityActorStateYaml(ss, entity);
-
-            // TransformComponent
-            if (entity.HasComponent<TransformComponent>()) {
-                auto& tc = entity.GetComponent<TransformComponent>();
-                ss << "    TransformComponent:\n";
-                ss << "      Translation: [ " << tc.Translation.x << " , " << tc.Translation.y << " , " << tc.Translation.z << " ]\n";
-                ss << "      Rotation: [ " << tc.Rotation.w << " , " << tc.Rotation.x << " , " << tc.Rotation.y << " , " << tc.Rotation.z << " ]\n";
-                ss << "      Scale: [ " << tc.Scale.x << " , " << tc.Scale.y << " , " << tc.Scale.z << " ]\n";
-            }
-
-            // MeshInstance3D
-            if (entity.HasComponent<MeshInstance3D>()) {
-                auto& mc = entity.GetComponent<MeshInstance3D>();
-                std::string assetPath = mc.AssetPath;
-
-                if (assetPath.empty()) assetPath = IdentifyBuiltinMesh(mc.VAO, m_Context);
-
-                ss << "    MeshInstance3D:\n";
-                ss << "      AssetPath: " << assetPath << "\n";
-                ss << "      PatternMode: " << mc.PatternMode << "\n";
-                ss << "      TileScale: " << mc.TileScale << "\n";
-                ss << "      Color1: [ " << mc.Color1.r << " , " << mc.Color1.g << " , " << mc.Color1.b << " , " << mc.Color1.a << " ]\n";
-                ss << "      Color2: [ " << mc.Color2.r << " , " << mc.Color2.g << " , " << mc.Color2.b << " , " << mc.Color2.a << " ]\n";
-            }
-
-            // RigidBody3D
-            if (entity.HasComponent<RigidBody3D>()) {
-                auto& rb = entity.GetComponent<RigidBody3D>();
-                bool isDynamic = rb.IsDynamic;
-                if (m_PhysicsScene && !rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                    isDynamic = (m_PhysicsScene->GetBodyInterface().GetMotionType(rb.RuntimeBodyID) == JPH::EMotionType::Dynamic);
-                }
-
-                std::string motionStr = isDynamic ? "Dynamic" : "Static";
-                if (rb.MotionType == BodyMotionType::Kinematic) motionStr = "Kinematic";
-
-                ss << "    RigidBody3D:\n";
-                ss << "      MotionType: " << motionStr << "\n";
-                ss << "      IsDynamic: " << (isDynamic ? "true" : "false") << "\n";
-                ss << "      Mass: " << rb.Mass << "\n";
-                ss << "      LinearDamping: " << rb.LinearDamping << "\n";
-                ss << "      AngularDamping: " << rb.AngularDamping << "\n";
-                ss << "      GravityFactor: " << rb.GravityFactor << "\n";
-            }
-
-            // CollisionShape3D
-            if (entity.HasComponent<CollisionShape3D>()) {
-                auto& cs = entity.GetComponent<CollisionShape3D>();
-                std::string shapeName = "Box";
-                if (cs.ShapeType == CollisionShapeType::Plane) shapeName = "Plane";
-                else if (cs.ShapeType == CollisionShapeType::Sphere) shapeName = "Sphere";
-                else if (cs.ShapeType == CollisionShapeType::Cylinder) shapeName = "Cylinder";
-                else if (cs.ShapeType == CollisionShapeType::Cone) shapeName = "Cone";
-                else if (cs.ShapeType == CollisionShapeType::Mesh) shapeName = "Mesh";
-
-                float friction = cs.Friction;
-                float restitution = cs.Restitution;
-                if (entity.HasComponent<RigidBody3D>() && m_PhysicsScene) {
-                    auto& rb = entity.GetComponent<RigidBody3D>();
-                    if (!rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                        friction = m_PhysicsScene->GetBodyInterface().GetFriction(rb.RuntimeBodyID);
-                        restitution = m_PhysicsScene->GetBodyInterface().GetRestitution(rb.RuntimeBodyID);
-                    }
-                }
-
-                ss << "    CollisionShape3D:\n";
-                ss << "      ShapeType: " << shapeName << "\n";
-                ss << "      HalfExtent: [ " << cs.HalfExtent.x << " , " << cs.HalfExtent.y << " , " << cs.HalfExtent.z << " ]\n";
-                ss << "      Radius: " << cs.Radius << "\n";
-                ss << "      HalfHeight: " << cs.HalfHeight << "\n";
-                ss << "      Offset: [ " << cs.Offset.x << " , " << cs.Offset.y << " , " << cs.Offset.z << " ]\n";
-                ss << "      Friction: " << friction << "\n";
-                ss << "      Restitution: " << restitution << "\n";
-                ss << "      IsTrigger: " << (cs.IsTrigger ? "true" : "false") << "\n";
-            }
-
-            // HierarchyComponent
-            if (entity.HasComponent<HierarchyComponent>()) {
-                auto& hc = entity.GetComponent<HierarchyComponent>();
-                u64 parentUUID = 0;
-                if (hc.Parent != entt::null && registry.valid(hc.Parent) && registry.all_of<IDComponent>(hc.Parent)) {
-                    parentUUID = registry.get<IDComponent>(hc.Parent).ID;
-                }
-                ss << "    HierarchyComponent:\n";
-                ss << "      Parent: " << parentUUID << "\n";
-                ss << "      InheritTransform: " << (hc.InheritTransform ? "true" : "false") << "\n";
-                ss << "      InheritScale: " << (hc.InheritScale ? "true" : "false") << "\n";
-            }
-
-            // ScriptStackComponent
-            if (entity.HasComponent<ScriptStackComponent>()) {
-                WriteScriptStackComponent(ss, entity.GetComponent<ScriptStackComponent>());
-            }
-
-
-            // DirectionalLightComponent
-            if (entity.HasComponent<DirectionalLightComponent>()) {
-                WriteDirectionalLightComponent(ss, entity.GetComponent<DirectionalLightComponent>());
-            }
-
-            // MaterialComponent
-            if (entity.HasComponent<MaterialComponent>()) {
-                WriteMaterialComponent(ss,entity.GetComponent<MaterialComponent>());
-            }
-
-            // SkyboxComponent
-            if (entity.HasComponent<SkyboxComponent>()) {
-                WriteSkyboxComponent(ss, entity.GetComponent<SkyboxComponent>());
-            }
-
-            // PointLightComponent
-            if (entity.HasComponent<PointLightComponent>()) {
-                auto& plc = entity.GetComponent<PointLightComponent>();
-                ss << "    PointLightComponent:\n";
-                ss << "      Color: [ " << plc.Color.r << " , " << plc.Color.g << " , " << plc.Color.b << " ]\n";
-                ss << "      Intensity: " << plc.Intensity << "\n";
-                ss << "      Radius: " << plc.Radius << "\n";
-                ss << "      Falloff: " << plc.Falloff << "\n";
-                WriteLocalShadows(ss,plc.Shadows);
-            }
-
-            // SpotLightComponent
-            if (entity.HasComponent<SpotLightComponent>()) {
-                auto& slc = entity.GetComponent<SpotLightComponent>();
-                ss << "    SpotLightComponent:\n";
-                ss << "      Enabled: " << (slc.Enabled ? "true" : "false") << "\n";
-                ss << "      Color: [ " << slc.Color.r << " , " << slc.Color.g << " , " << slc.Color.b << " ]\n";
-                ss << "      Intensity: " << slc.Intensity << "\n";
-                ss << "      Range: " << slc.Range << "\n";
-                ss << "      InnerConeAngle: " << slc.InnerConeAngle << "\n";
-                ss << "      OuterConeAngle: " << slc.OuterConeAngle << "\n";
-                WriteLocalShadows(ss,slc.Shadows);
-            }
-
-            // ReflectionProbeComponent
-            if (entity.HasComponent<ReflectionProbeComponent>()) {
-                auto& rpc = entity.GetComponent<ReflectionProbeComponent>();
-                ss << "    ReflectionProbeComponent:\n";
-                ss << "      Enabled: " << (rpc.Enabled ? "true" : "false") << "\n";
-                ss << "      Shape: " << (rpc.Shape == ProbeShape::Sphere ? "Sphere" : "Box") << "\n";
-                ss << "      BoxExtents: [ " << rpc.BoxExtents.x << " , " << rpc.BoxExtents.y << " , " << rpc.BoxExtents.z << " ]\n";
-                ss << "      Radius: " << rpc.Radius << "\n";
-                ss << "      BoxOffset: [ " << rpc.BoxOffset.x << " , " << rpc.BoxOffset.y << " , " << rpc.BoxOffset.z << " ]\n";
-                ss << "      Intensity: " << rpc.Intensity << "\n";
-                ss << "      CubemapPath: " << rpc.CubemapPath << "\n";
-                ss << "      ParallaxCorrected: " << (rpc.ParallaxCorrected ? "true" : "false") << "\n";
-                ss << "      DynamicCapture: " << (rpc.DynamicCapture ? "true" : "false") << "\n";
-                ss << "      CaptureResolution: " << rpc.CaptureResolution << "\n";
-                ss << "      CaptureShadows: " << (rpc.CaptureShadows ? "true" : "false") << "\n";
-                ss << "      CaptureNearPlane: " << rpc.CaptureNearPlane << "\n";
-                ss << "      CaptureFarPlane: " << rpc.CaptureFarPlane << "\n";
-                ss << "      CaptureMode: " << ReflectionProbeCaptureModeToString(rpc.CaptureMode) << "\n";
-                ss << "      BlendDistance: " << rpc.BlendDistance << "\n";
-            }
-
-            // PlanarReflectionComponent
-            if (entity.HasComponent<PlanarReflectionComponent>()) {
-                const auto& prc = entity.GetComponent<PlanarReflectionComponent>();
-                ss << "    PlanarReflectionComponent:\n";
-                ss << "      Enabled: " << (prc.Enabled ? "true" : "false") << "\n";
-                ss << "      HalfExtents: [ " << prc.HalfExtents.x << " , " << prc.HalfExtents.y << " ]\n";
-                ss << "      ResolutionScale: " << prc.ResolutionScale << "\n";
-                ss << "      ClipPlaneOffset: " << prc.ClipPlaneOffset << "\n";
-                ss << "      EdgeFadeDistance: " << prc.EdgeFadeDistance << "\n";
-                ss << "      MaxRoughness: " << prc.MaxRoughness << "\n";
-                ss << "      Intensity: " << prc.Intensity << "\n";
-                ss << "      CaptureNearPlane: " << prc.CaptureNearPlane << "\n";
-                ss << "      CaptureFarPlane: " << prc.CaptureFarPlane << "\n";
-                ss << "      CaptureShadows: " << (prc.CaptureShadows ? "true" : "false") << "\n";
-                ss << "      CaptureSkybox: " << (prc.CaptureSkybox ? "true" : "false") << "\n";
-                ss << "      ClipToExtents: " << (prc.ClipToExtents ? "true" : "false") << "\n";
-                ss << "      CaptureMode: " << PlanarReflectionCaptureModeToString(prc.CaptureMode) << "\n";
-            }
-
-            // RectLightComponent
-            if (entity.HasComponent<RectLightComponent>()) {
-                WriteRectLightComponent(ss, entity.GetComponent<RectLightComponent>());
-            }
-
-            // VolumetricFogComponent
-            if (entity.HasComponent<VolumetricFogComponent>()) {
-                WriteVolumetricFogComponent(ss, entity.GetComponent<VolumetricFogComponent>());
-            }
-
-            // DDGIProbeGridComponent
-            if (entity.HasComponent<DDGIProbeGridComponent>()) {
-                WriteDDGIProbeGridComponent(ss, entity.GetComponent<DDGIProbeGridComponent>());
-            }
-
-            // CameraComponent
-            if (entity.HasComponent<CameraComponent>()) {
-                detail::WriteCameraComponent(ss, entity.GetComponent<CameraComponent>());
-            }
-            if (entity.HasComponent<SpringArmComponent>()) {
-                detail::WriteSpringArmComponent(ss, entity.GetComponent<SpringArmComponent>());
-            }
-            if (entity.HasComponent<CameraFollowComponent>()) {
-                detail::WriteCameraFollowComponent(ss, entity.GetComponent<CameraFollowComponent>());
-            }
-            if (entity.HasComponent<CameraShakeComponent>()) {
-                detail::WriteCameraShakeComponent(ss, entity.GetComponent<CameraShakeComponent>());
-            }
-
-            // AudioListenerComponent
-            if (entity.HasComponent<AudioListenerComponent>()) {
-                auto& alc = entity.GetComponent<AudioListenerComponent>();
-                ss << "    AudioListenerComponent:\n";
-                ss << "      Active: " << (alc.Active ? "true" : "false") << "\n";
-            }
-
-            // AudioSourceComponent
-            if (entity.HasComponent<AudioSourceComponent>()) {
-                auto& asc = entity.GetComponent<AudioSourceComponent>();
-                ss << "    AudioSourceComponent:\n";
-                ss << "      AssetPath: " << asc.AssetPath << "\n";
-                ss << "      Volume: " << asc.Volume << "\n";
-                ss << "      Pitch: " << asc.Pitch << "\n";
-                ss << "      Loop: " << (asc.Loop ? "true" : "false") << "\n";
-                ss << "      PlayOnAwake: " << (asc.PlayOnAwake ? "true" : "false") << "\n";
-                ss << "      Spatialized: " << (asc.Spatialized ? "true" : "false") << "\n";
-                ss << "      AttenuationModel: " << (int)asc.Attenuation << "\n";
-                ss << "      MinDistance: " << asc.MinDistance << "\n";
-                ss << "      MaxDistance: " << asc.MaxDistance << "\n";
-                ss << "      RollOff: " << asc.RollOff << "\n";
-                ss << "      InnerAngle: " << asc.InnerAngle << "\n";
-                ss << "      OuterAngle: " << asc.OuterAngle << "\n";
-                ss << "      OuterGain: " << asc.OuterGain << "\n";
-                ss << "      DopplerFactor: " << asc.DopplerFactor << "\n";
-            }
-
-            // SkeletalMeshComponent
-            if (entity.HasComponent<SkeletalMeshComponent>()) {
-                auto& smc = entity.GetComponent<SkeletalMeshComponent>();
-                ss << "    SkeletalMeshComponent:\n";
-                if (!WriteAnimationComponentBindingLines(ss, &smc, nullptr)) { return ""; }
-                ss << "      AssetPath: " << smc.AssetPath << "\n";
-                if (!smc.SkeletonPath.empty()) {
-                    ss << "      SkeletonPath: " << smc.SkeletonPath << "\n";
-                }
-                ss << "      PatternMode: " << smc.PatternMode << "\n";
-                ss << "      TileScale: " << smc.TileScale << "\n";
-                ss << "      Color1: [ " << smc.Color1.r << " , " << smc.Color1.g << " , " << smc.Color1.b << " , " << smc.Color1.a << " ]\n";
-                ss << "      Color2: [ " << smc.Color2.r << " , " << smc.Color2.g << " , " << smc.Color2.b << " , " << smc.Color2.a << " ]\n";
-                ss << "      CastShadows: " << (smc.CastShadows ? "true" : "false") << "\n";
-                ss << "      Visible: " << (smc.Visible ? "true" : "false") << "\n";
-            }
-
-            // AnimatorComponent
-            if (entity.HasComponent<AnimatorComponent>()) {
-                auto& ac = entity.GetComponent<AnimatorComponent>();
-                ss << "    AnimatorComponent:\n";
-                ss << "      ControllerPath: " << ac.ControllerPath << "\n";
-                ss << "      IsUnique: " << (ac.IsUnique ? "true" : "false") << "\n";
-                ss << "      Playing: " << (ac.Playing ? "true" : "false") << "\n";
-                ss << "      PlaybackSpeed: " << ac.PlaybackSpeed << "\n";
-                ss << "      ApplyRootMotion: " << (ac.ApplyRootMotion ? "true" : "false") << "\n";
-                ss << "      AllowSceneEventDispatch: " << (ac.AllowSceneEventDispatch ? "true" : "false") << "\n";
-                ss << "      RequiresPrePhysicsPose: " << (ac.RequiresPrePhysicsPose ? "true" : "false") << "\n";
-                ss << "      Speed: " << ac.Speed << "\n";
-                ss << "      IsGrounded: " << (ac.IsGrounded ? "true" : "false") << "\n";
-                ss << "      VerticalVelocity: " << ac.VerticalVelocity << "\n";
-                if (!WriteAnimationComponentBindingLines(ss, nullptr, &ac)) { return ""; }
-                for (const auto& [param, val] : ac.FloatOverrides) {
-                    ss << "      FloatOverride: " << param << " " << val << "\n";
-                }
-                for (const auto& [param, val] : ac.IntOverrides) {
-                    ss << "      IntOverride: " << param << " " << val << "\n";
-                }
-                for (const auto& [param, val] : ac.BoolOverrides) {
-                    ss << "      BoolOverride: " << param << " " << (val ? "true" : "false") << "\n";
-                }
-            }
-
-            // CharacterControllerComponent
-            if (entity.HasComponent<CharacterControllerComponent>()) {
-                auto& ccc = entity.GetComponent<CharacterControllerComponent>();
-                ss << "    CharacterControllerComponent:\n";
-                ss << "      WalkSpeed: " << ccc.WalkSpeed << "\n";
-                ss << "      RunSpeed: " << ccc.RunSpeed << "\n";
-                ss << "      JumpSpeed: " << ccc.JumpSpeed << "\n";
-                ss << "      TurnSmoothing: " << ccc.TurnSmoothing << "\n";
-                ss << "      OrientRotationToMovement: " << (ccc.OrientRotationToMovement ? "true" : "false") << "\n";
-                ss << "      Radius: " << ccc.Settings.Radius << "\n";
-                ss << "      HalfHeight: " << ccc.Settings.HalfHeight << "\n";
-                ss << "      Mass: " << ccc.Settings.Mass << "\n";
-                ss << "      MaxSlopeAngle: " << ccc.Settings.MaxSlopeAngle << "\n";
-                ss << "      StepOffset: " << ccc.Settings.StepOffset << "\n";
-                ss << "      ConsumeRootMotion: " << (ccc.ConsumeRootMotion ? "true" : "false") << "\n";
-            }
-
-            // VFXComponent & CharacterVFXComponent
-            if (entity.HasComponent<VFXComponent>()) {
-                WriteVFXComponentLines(ss, entity.GetComponent<VFXComponent>());
-            }
-
-            if (entity.HasComponent<CharacterVFXComponent>()) {
-                WriteCharacterVFXComponentLines(ss, entity.GetComponent<CharacterVFXComponent>());
-            }
-
-            // BoneSocketComponent
-            if (entity.HasComponent<BoneSocketComponent>()) {
-                WriteBoneSocketComponentLines(ss, entity.GetComponent<BoneSocketComponent>());
-            }
-
-            // FootIKComponent
-            if (entity.HasComponent<FootIKComponent>()) {
-                WriteFootIKComponentLines(ss, entity.GetComponent<FootIKComponent>());
-            }
-
-            // UICanvasComponent
-            if (entity.HasComponent<UICanvasComponent>()) {
-                auto& uic = entity.GetComponent<UICanvasComponent>();
-                ss << "    UICanvasComponent:\n";
-                uint64_t handleVal = static_cast<uint64_t>(uic.AssetHandle);
-                if (handleVal == 0 && !uic.AssetPath.empty()) {
-                    handleVal = static_cast<uint64_t>(AssetManager::GetAssetUUID(FileSystem::ResolveAssetPath(PathFromUtf8(uic.AssetPath))));
-                }
-                if (handleVal != 0) {
-                    ss << "      AssetHandle: " << handleVal << "\n";
-                }
-                ss << "      AssetPath: " << uic.AssetPath << "\n";
-                if (uic.DataSourceEntityID != 0) {
-                    ss << "      DataSourceEntityID: " << static_cast<uint64_t>(uic.DataSourceEntityID) << "\n";
-                }
-                if (!uic.RenderTargetId.empty()) {
-                    ss << "      RenderTargetId: " << uic.RenderTargetId << "\n";
-                }
-                ss << "      SortOrder: " << uic.SortOrder << "\n";
-                ss << "      Visible: " << (uic.Visible ? "true" : "false") << "\n";
+            ComponentWriteContext writeCtx{ registry, entityID, &userCtx, true };
+            for (const auto& reg : codecs) {
+                if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
+                if (!reg->Codec->HasComponent(registry, entityID)) continue;
+                ComponentPropertyTree tree;
+                tree.ComponentName = std::string(reg->Codec->GetComponentName());
+                if (!reg->Codec->WritePropertyTree(writeCtx, tree)) return "";
+                if (!reg->Codec->WriteYamlSection(writeCtx, tree, ss)) return "";
             }
 
             // Custom Entity Serializer Hook (for plugins e.g. SplineComponent, TerrainComponent)
@@ -521,6 +177,7 @@ namespace Axle {
 
     bool SceneSerializer::DeserializeFromString(const std::string& data) {
         if (!m_Scene) return false;
+        RegisterRuntimeComponentCodecs();
 
         m_Scene->Clear();
 
@@ -536,987 +193,143 @@ namespace Axle {
         std::vector<PendingHierarchy> pendingHierarchy;
 
         Entity currentEntity{};
-        VFXComponentParseState vfxParseState;
-        enum class ComponentSection {
-            None,
-            Tag,
-            EntityState,
-            Layer,
-            GameplayTags,
-            PlayerController,
-            PrefabInstance,
-            Transform,
-            Mesh,
-            Material,
-            RigidBody,
-            CollisionShape,
-            Hierarchy,
-            ScriptStack,
-            DirectionalLight,
-            PointLight,
-            SpotLight,
-            ReflectionProbe,
-            PlanarReflection,
-            RectLight,
-            VolumetricFog,
-            DDGIProbeGrid,
-            Skybox,
-            Camera,
-            SpringArm,
-            CameraFollow,
-            CameraShake,
-            AudioListener,
-            AudioSource,
-            SkeletalMesh,
-            Animator,
-            CharacterController,
-            VFX,
-            CharacterVFX,
-            BoneSocket,
-            FootIK,
-            UICanvas,
-            Custom
-        };
-        ComponentSection currentSection = ComponentSection::None;
-        std::string currentCustomSectionName;
-        std::vector<std::string> customSectionLines;
-        ScriptStackParserState scriptParserState;
+        std::string currentSectionName;
+        std::vector<std::string> currentSectionLines;
+        bool inVfxInlineBlock = false;
 
-        auto flushScriptStackSection = [&]() {
-            if (currentSection == ComponentSection::ScriptStack && currentEntity && currentEntity.HasComponent<ScriptStackComponent>()) {
-                auto& stack = currentEntity.GetComponent<ScriptStackComponent>();
-                for (auto& slot : stack.Slots) {
-                    slot.Bind(slot.ScriptName, false);
-                    if (m_Context.ScriptBinder && !slot.ScriptName.empty()) {
-                        m_Context.ScriptBinder(currentEntity, slot.ScriptName);
+        auto& registry = m_Scene->GetRegistry();
+        auto& codecRegistry = ComponentCodecRegistry::Get();
+
+        auto hasLegacyInlineShapeLines = [](const std::vector<std::string>& lines) {
+            for (const auto& l : lines) {
+                const std::string t = CodecYaml::Trim(l);
+                if (t.rfind("ShapeType:", 0) == 0 || t.rfind("HalfExtent:", 0) == 0 ||
+                    t.rfind("Radius:", 0) == 0 || t.rfind("HalfHeight:", 0) == 0 ||
+                    t.rfind("Friction:", 0) == 0 || t.rfind("Restitution:", 0) == 0) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        auto flushSection = [&]() -> bool {
+            if (!currentEntity || currentSectionName.empty()) {
+                currentSectionLines.clear();
+                currentSectionName.clear();
+                inVfxInlineBlock = false;
+                return true;
+            }
+
+            if (const auto reg = codecRegistry.FindCodec(currentSectionName);
+                reg && reg->Codec && reg->Codec->SupportsPropertyTree()) {
+                const std::string_view canonical = reg->Codec->GetComponentName();
+                ComponentPropertyTree tree;
+                if (!reg->Codec->ReadYamlLines(currentSectionLines, tree)) {
+                    currentSectionLines.clear();
+                    currentSectionName.clear();
+                    inVfxInlineBlock = false;
+                    return false;
+                }
+
+                if (canonical == "HierarchyComponent") {
+                    const auto pIt = tree.Properties.find("ParentUUID");
+                    const auto tIt = tree.Properties.find("InheritTransform");
+                    const auto sIt = tree.Properties.find("InheritScale");
+                    const u64 parentUUID = (pIt != tree.Properties.end()) ? pIt->second.AsUInt64(0) : 0ull;
+                    const bool inheritT = (tIt != tree.Properties.end()) ? tIt->second.AsBool(true) : true;
+                    const bool inheritS = (sIt != tree.Properties.end()) ? sIt->second.AsBool(true) : true;
+                    auto& hc = currentEntity.HasComponent<HierarchyComponent>()
+                        ? currentEntity.GetComponent<HierarchyComponent>()
+                        : currentEntity.AddComponent<HierarchyComponent>();
+                    hc.InheritTransform = inheritT;
+                    hc.InheritScale = inheritS;
+                    if (parentUUID != 0) {
+                        pendingHierarchy.push_back({ currentEntity, parentUUID, inheritT, inheritS });
+                    }
+                } else {
+                    SceneCodecUserContext userCtx{ &m_Context, m_PhysicsScene, false, nullptr };
+                    ComponentReadContext readCtx{ registry, static_cast<entt::entity>(currentEntity), &userCtx, true, nullptr };
+                    if (!reg->Codec->ReadPropertyTree(readCtx, tree)) {
+                        currentSectionLines.clear();
+                        currentSectionName.clear();
+                        inVfxInlineBlock = false;
+                        return false;
+                    }
+
+                    if (canonical == "RigidBody3D" && hasLegacyInlineShapeLines(currentSectionLines)) {
+                        if (const auto shapeReg = codecRegistry.FindCodec("CollisionShape3D");
+                            shapeReg && shapeReg->Codec && shapeReg->Codec->SupportsPropertyTree()) {
+                            ComponentPropertyTree shapeTree;
+                            if (shapeReg->Codec->ReadYamlLines(currentSectionLines, shapeTree) && !shapeTree.Properties.empty()) {
+                                shapeReg->Codec->ReadPropertyTree(readCtx, shapeTree);
+                            }
+                        }
+                    }
+
+                    if (canonical == "ScriptStackComponent" && currentEntity.HasComponent<ScriptStackComponent>()) {
+                        auto& stack = currentEntity.GetComponent<ScriptStackComponent>();
+                        for (auto& slot : stack.Slots) {
+                            slot.Bind(slot.ScriptName, false);
+                            if (m_Context.ScriptBinder && !slot.ScriptName.empty()) {
+                                m_Context.ScriptBinder(currentEntity, slot.ScriptName);
+                            }
+                        }
                     }
                 }
-                scriptParserState.Reset();
-            }
-        };
-
-        auto flushCustomSection = [&]() {
-            flushScriptStackSection();
-            if (currentSection == ComponentSection::VFX && currentEntity && currentEntity.HasComponent<VFXComponent>()) {
-                FinalizeVFXComponentParse(currentEntity.GetComponent<VFXComponent>(), vfxParseState);
-            }
-            if (currentSection == ComponentSection::Custom && currentEntity && !currentCustomSectionName.empty()) {
+            } else {
                 bool handled = false;
                 if (m_Context.CustomSectionDeserializer) {
-                    handled = m_Context.CustomSectionDeserializer(currentEntity, currentCustomSectionName, customSectionLines);
+                    handled = m_Context.CustomSectionDeserializer(currentEntity, currentSectionName, currentSectionLines);
                 }
                 if (!handled) {
-                    m_Scene->StorePassiveSection(currentEntity, currentCustomSectionName, customSectionLines);
+                    m_Scene->StorePassiveSection(currentEntity, currentSectionName, currentSectionLines);
                 }
-                customSectionLines.clear();
-                currentCustomSectionName.clear();
             }
+
+            currentSectionLines.clear();
+            currentSectionName.clear();
+            inVfxInlineBlock = false;
+            return true;
         };
 
         while (std::getline(stream, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            std::string trimmed = Trim(line);
-            if (currentSection == ComponentSection::VFX && vfxParseState.InInlineBlock && currentEntity && currentEntity.HasComponent<VFXComponent>()) {
-                if (!ReadVFXComponentLine(line, trimmed, currentEntity.GetComponent<VFXComponent>(), vfxParseState)) {
-                    return false;
+            const std::string trimmed = CodecYaml::Trim(line);
+
+            if (currentSectionName == "VFXComponent" && inVfxInlineBlock) {
+                currentSectionLines.push_back(line);
+                if (trimmed == "InlineEffectEnd:") {
+                    inVfxInlineBlock = false;
                 }
                 continue;
             }
-            if (trimmed.empty() || trimmed[0] == '#') continue;
-            const auto indent = line.find_first_not_of(" \t");
 
-            if (trimmed.rfind("- Entity:", 0) == 0) {
-                flushCustomSection();
+            if (trimmed.empty() || trimmed[0] == '#') continue;
+            const size_t indent = line.find_first_not_of(" \t");
+
+            if (indent <= 2 && trimmed.rfind("- Entity:", 0) == 0) {
+                if (!flushSection()) return false;
                 u64 uuid = 0;
                 try {
-                    uuid = std::stoull(Trim(trimmed.substr(9)));
+                    uuid = std::stoull(CodecYaml::Trim(trimmed.substr(9)));
                 } catch (...) {
                     uuid = UUID();
                 }
                 currentEntity = m_Scene->CreateEntityWithUUID(uuid, "Entity");
-                currentSection = ComponentSection::None;
             } else if (!currentEntity) {
                 continue;
-            } else if (trimmed == "TagComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Tag;
-            } else if (trimmed == "EntityStateComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::EntityState;
-            } else if (trimmed == "LayerComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Layer;
-            } else if (trimmed == "GameplayTagComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::GameplayTags;
-                if (!currentEntity.HasComponent<GameplayTagComponent>()) {
-                    currentEntity.AddComponent<GameplayTagComponent>();
+            } else if (indent <= 4 && trimmed.back() == ':' && trimmed.find(' ') == std::string::npos) {
+                if (!flushSection()) return false;
+                currentSectionName = trimmed.substr(0, trimmed.length() - 1);
+            } else if (!currentSectionName.empty()) {
+                if (currentSectionName == "VFXComponent" && trimmed == "InlineEffectBegin:") {
+                    inVfxInlineBlock = true;
                 }
-            } else if (trimmed == "PlayerControllerComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::PlayerController;
-                if (!currentEntity.HasComponent<PlayerControllerComponent>()) {
-                    currentEntity.AddComponent<PlayerControllerComponent>();
-                }
-            } else if (trimmed == "PrefabInstanceComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::PrefabInstance;
-                if (!currentEntity.HasComponent<PrefabInstanceComponent>()) {
-                    currentEntity.AddComponent<PrefabInstanceComponent>();
-                }
-            } else if (trimmed == "TransformComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Transform;
-            } else if (trimmed == "MeshInstance3D:" || trimmed == "MeshComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Mesh;
-            } else if (trimmed == "MaterialComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Material;
-            } else if (trimmed == "RigidBody3D:" || trimmed == "RigidBodyComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::RigidBody;
-            } else if (trimmed == "CollisionShape3D:" || trimmed == "CollisionShape:") {
-                flushCustomSection();
-                currentSection = ComponentSection::CollisionShape;
-            } else if (trimmed == "HierarchyComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Hierarchy;
-            } else if (trimmed == "ScriptStackComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::ScriptStack;
-                scriptParserState.Reset();
-                if (!currentEntity.HasComponent<ScriptStackComponent>()) {
-                    currentEntity.AddComponent<ScriptStackComponent>();
-                }
-            } else if (trimmed == "DirectionalLightComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::DirectionalLight;
-            } else if (trimmed == "PointLightComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::PointLight;
-                if (!currentEntity.HasComponent<PointLightComponent>()) {
-                    currentEntity.AddComponent<PointLightComponent>();
-                }
-            } else if (trimmed == "SpotLightComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::SpotLight;
-                if (!currentEntity.HasComponent<SpotLightComponent>()) {
-                    currentEntity.AddComponent<SpotLightComponent>();
-                }
-            } else if (trimmed == "ReflectionProbeComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::ReflectionProbe;
-                if (!currentEntity.HasComponent<ReflectionProbeComponent>()) {
-                    currentEntity.AddComponent<ReflectionProbeComponent>();
-                }
-            } else if (trimmed == "PlanarReflectionComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::PlanarReflection;
-                if (!currentEntity.HasComponent<PlanarReflectionComponent>()) {
-                    currentEntity.AddComponent<PlanarReflectionComponent>();
-                }
-            } else if (trimmed == "RectLightComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::RectLight;
-                if (!currentEntity.HasComponent<RectLightComponent>()) {
-                    currentEntity.AddComponent<RectLightComponent>();
-                }
-            } else if (trimmed == "VolumetricFogComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::VolumetricFog;
-                if (!currentEntity.HasComponent<VolumetricFogComponent>()) {
-                    currentEntity.AddComponent<VolumetricFogComponent>();
-                }
-            } else if (trimmed == "DDGIProbeGridComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::DDGIProbeGrid;
-                if (!currentEntity.HasComponent<DDGIProbeGridComponent>()) {
-                    currentEntity.AddComponent<DDGIProbeGridComponent>();
-                }
-            } else if (trimmed == "SkyboxComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Skybox;
-            } else if (trimmed == "CameraComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Camera;
-                if (!currentEntity.HasComponent<CameraComponent>()) {
-                    currentEntity.AddComponent<CameraComponent>();
-                }
-            } else if (trimmed == "SpringArmComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::SpringArm;
-                if (!currentEntity.HasComponent<SpringArmComponent>()) {
-                    currentEntity.AddComponent<SpringArmComponent>();
-                }
-            } else if (trimmed == "CameraFollowComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::CameraFollow;
-                if (!currentEntity.HasComponent<CameraFollowComponent>()) {
-                    currentEntity.AddComponent<CameraFollowComponent>();
-                }
-            } else if (trimmed == "CameraShakeComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::CameraShake;
-                if (!currentEntity.HasComponent<CameraShakeComponent>()) {
-                    currentEntity.AddComponent<CameraShakeComponent>();
-                }
-            } else if (trimmed == "AudioListenerComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::AudioListener;
-                if (!currentEntity.HasComponent<AudioListenerComponent>()) {
-                    currentEntity.AddComponent<AudioListenerComponent>();
-                }
-            } else if (trimmed == "AudioSourceComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::AudioSource;
-                if (!currentEntity.HasComponent<AudioSourceComponent>()) {
-                    currentEntity.AddComponent<AudioSourceComponent>();
-                }
-            } else if (trimmed == "SkeletalMeshComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::SkeletalMesh;
-                if (!currentEntity.HasComponent<SkeletalMeshComponent>()) {
-                    currentEntity.AddComponent<SkeletalMeshComponent>();
-                }
-            } else if (trimmed == "AnimatorComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::Animator;
-                if (!currentEntity.HasComponent<AnimatorComponent>()) {
-                    currentEntity.AddComponent<AnimatorComponent>();
-                }
-            } else if (trimmed == "CharacterControllerComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::CharacterController;
-                if (!currentEntity.HasComponent<CharacterControllerComponent>()) {
-                    currentEntity.AddComponent<CharacterControllerComponent>();
-                }
-            } else if (trimmed == "VFXComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::VFX;
-                vfxParseState = VFXComponentParseState{};
-                if (!currentEntity.HasComponent<VFXComponent>()) {
-                    currentEntity.AddComponent<VFXComponent>();
-                }
-            } else if (trimmed == "CharacterVFXComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::CharacterVFX;
-                if (!currentEntity.HasComponent<CharacterVFXComponent>()) {
-                    currentEntity.AddComponent<CharacterVFXComponent>();
-                }
-            } else if (trimmed == "BoneSocketComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::BoneSocket;
-                if (!currentEntity.HasComponent<BoneSocketComponent>()) {
-                    currentEntity.AddComponent<BoneSocketComponent>();
-                }
-            } else if (trimmed == "FootIKComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::FootIK;
-                if (!currentEntity.HasComponent<FootIKComponent>()) {
-                    currentEntity.AddComponent<FootIKComponent>();
-                }
-            } else if (trimmed == "UICanvasComponent:") {
-                flushCustomSection();
-                currentSection = ComponentSection::UICanvas;
-                if (!currentEntity.HasComponent<UICanvasComponent>()) {
-                    currentEntity.AddComponent<UICanvasComponent>();
-                }
-            } else if (currentSection == ComponentSection::ScriptStack && indent > 4) {
-                if (!currentEntity.HasComponent<ScriptStackComponent>()) {
-                    currentEntity.AddComponent<ScriptStackComponent>();
-                }
-                ReadScriptStackComponentLine(line, trimmed, currentEntity.GetComponent<ScriptStackComponent>().Slots, scriptParserState);
-            } else if (trimmed.back() == ':' && ((trimmed.length() >= 10 && trimmed.substr(trimmed.length() - 10) == "Component:") || (indent == 4 && trimmed.find(' ') == std::string::npos))) {
-                flushCustomSection();
-                currentSection = ComponentSection::Custom;
-                currentCustomSectionName = trimmed.substr(0, trimmed.length() - 1);
-            } else {
-                switch (currentSection) {
-                    case ComponentSection::Tag: {
-                        if (trimmed.rfind("Tag:", 0) == 0) {
-                            currentEntity.GetComponent<TagComponent>().Tag = Trim(trimmed.substr(4));
-                        }
-                        break;
-                    }
-                    case ComponentSection::EntityState: {
-                        if (!currentEntity.HasComponent<EntityStateComponent>()) {
-                            currentEntity.AddComponent<EntityStateComponent>();
-                        }
-                        ReadEntityStateField(trimmed, currentEntity.GetComponent<EntityStateComponent>());
-                        break;
-                    }
-                    case ComponentSection::Layer: {
-                        if (!currentEntity.HasComponent<LayerComponent>()) {
-                            currentEntity.AddComponent<LayerComponent>();
-                        }
-                        ReadLayerField(trimmed, currentEntity.GetComponent<LayerComponent>());
-                        break;
-                    }
-                    case ComponentSection::GameplayTags: {
-                        if (!currentEntity.HasComponent<GameplayTagComponent>()) {
-                            currentEntity.AddComponent<GameplayTagComponent>();
-                        }
-                        ReadGameplayTagLine(trimmed, currentEntity.GetComponent<GameplayTagComponent>());
-                        break;
-                    }
-                    case ComponentSection::PlayerController: {
-                        if (!currentEntity.HasComponent<PlayerControllerComponent>()) {
-                            currentEntity.AddComponent<PlayerControllerComponent>();
-                        }
-                        ReadPlayerControllerField(trimmed, currentEntity.GetComponent<PlayerControllerComponent>());
-                        break;
-                    }
-                    case ComponentSection::PrefabInstance: {
-                        if (!currentEntity.HasComponent<PrefabInstanceComponent>()) {
-                            currentEntity.AddComponent<PrefabInstanceComponent>();
-                        }
-                        ReadPrefabInstanceField(trimmed, currentEntity.GetComponent<PrefabInstanceComponent>());
-                        break;
-                    }
-                    case ComponentSection::Transform: {
-                        if (!currentEntity.HasComponent<TransformComponent>()) {
-                            currentEntity.AddComponent<TransformComponent>();
-                        }
-                        auto& tc = currentEntity.GetComponent<TransformComponent>();
-                        if (trimmed.rfind("Translation:", 0) == 0) {
-                            float x = 0, y = 0, z = 0;
-                            sscanf(trimmed.c_str(), "Translation: [ %f , %f , %f ]", &x, &y, &z);
-                            tc.Translation = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("Rotation:", 0) == 0) {
-                            float w = 1, x = 0, y = 0, z = 0;
-                            sscanf(trimmed.c_str(), "Rotation: [ %f , %f , %f , %f ]", &w, &x, &y, &z);
-                            tc.Rotation = glm::quat(w, x, y, z);
-                        } else if (trimmed.rfind("Scale:", 0) == 0) {
-                            float x = 1, y = 1, z = 1;
-                            sscanf(trimmed.c_str(), "Scale: [ %f , %f , %f ]", &x, &y, &z);
-                            tc.Scale = glm::vec3(x, y, z);
-                        }
-                        break;
-                    }
-                    case ComponentSection::Mesh: {
-                        if (!currentEntity.HasComponent<MeshInstance3D>()) {
-                            currentEntity.AddComponent<MeshInstance3D>();
-                        }
-                        auto& mc = currentEntity.GetComponent<MeshInstance3D>();
-                        if (trimmed.rfind("AssetPath:", 0) == 0) {
-                            mc.AssetPath = Trim(trimmed.substr(10));
-                        } else if (trimmed.rfind("PatternMode:", 0) == 0) {
-                            mc.PatternMode = std::stoi(Trim(trimmed.substr(12)));
-                        } else if (trimmed.rfind("TileScale:", 0) == 0) {
-                            mc.TileScale = std::stof(Trim(trimmed.substr(10)));
-                        } else if (trimmed.rfind("Color1:", 0) == 0) {
-                            float r = 1, g = 1, b = 1, a = 1;
-                            sscanf(trimmed.c_str(), "Color1: [ %f , %f , %f , %f ]", &r, &g, &b, &a);
-                            mc.Color1 = glm::vec4(r, g, b, a);
-                        } else if (trimmed.rfind("Color2:", 0) == 0) {
-                            float r = 0, g = 0, b = 0, a = 1;
-                            sscanf(trimmed.c_str(), "Color2: [ %f , %f , %f , %f ]", &r, &g, &b, &a);
-                            mc.Color2 = glm::vec4(r, g, b, a);
-                        }
-                        break;
-                    }
-                    case ComponentSection::RigidBody: {
-                        if (!currentEntity.HasComponent<RigidBody3D>()) {
-                            currentEntity.AddComponent<RigidBody3D>();
-                        }
-                        auto& rb = currentEntity.GetComponent<RigidBody3D>();
-                        if (trimmed.rfind("MotionType:", 0) == 0) {
-                            std::string mType = Trim(trimmed.substr(11));
-                            if (mType == "Static") { rb.MotionType = BodyMotionType::Static; rb.IsDynamic = false; }
-                            else if (mType == "Kinematic") { rb.MotionType = BodyMotionType::Kinematic; rb.IsDynamic = false; }
-                            else { rb.MotionType = BodyMotionType::Dynamic; rb.IsDynamic = true; }
-                        } else if (trimmed.rfind("IsDynamic:", 0) == 0) {
-                            rb.IsDynamic = (Trim(trimmed.substr(10)) == "true");
-                            rb.MotionType = rb.IsDynamic ? BodyMotionType::Dynamic : BodyMotionType::Static;
-                        } else if (trimmed.rfind("Mass:", 0) == 0) {
-                            rb.Mass = std::stof(Trim(trimmed.substr(5)));
-                        } else if (trimmed.rfind("LinearDamping:", 0) == 0) {
-                            rb.LinearDamping = std::stof(Trim(trimmed.substr(14)));
-                        } else if (trimmed.rfind("AngularDamping:", 0) == 0) {
-                            rb.AngularDamping = std::stof(Trim(trimmed.substr(15)));
-                        } else if (trimmed.rfind("GravityFactor:", 0) == 0) {
-                            rb.GravityFactor = std::stof(Trim(trimmed.substr(14)));
-                        }
-                        // Backward compatibility: If legacy scene stored shape under RigidBody:
-                        else if (trimmed.rfind("ShapeType:", 0) == 0 || trimmed.rfind("HalfExtent:", 0) == 0 ||
-                                 trimmed.rfind("Radius:", 0) == 0 || trimmed.rfind("HalfHeight:", 0) == 0 ||
-                                 trimmed.rfind("Friction:", 0) == 0 || trimmed.rfind("Restitution:", 0) == 0) {
-                            if (!currentEntity.HasComponent<CollisionShape3D>()) {
-                                currentEntity.AddComponent<CollisionShape3D>();
-                            }
-                            auto& cs = currentEntity.GetComponent<CollisionShape3D>();
-                            if (trimmed.rfind("ShapeType:", 0) == 0) {
-                                std::string sName = Trim(trimmed.substr(10));
-                                if (sName == "Plane") cs.ShapeType = CollisionShapeType::Plane;
-                                else if (sName == "Sphere") cs.ShapeType = CollisionShapeType::Sphere;
-                                else if (sName == "Cylinder") cs.ShapeType = CollisionShapeType::Cylinder;
-                                else if (sName == "Cone") cs.ShapeType = CollisionShapeType::Cone;
-                                else cs.ShapeType = CollisionShapeType::Box;
-                            } else if (trimmed.rfind("Friction:", 0) == 0) {
-                                cs.Friction = std::stof(Trim(trimmed.substr(9)));
-                            } else if (trimmed.rfind("Restitution:", 0) == 0) {
-                                cs.Restitution = std::stof(Trim(trimmed.substr(12)));
-                            } else if (trimmed.rfind("HalfExtent:", 0) == 0) {
-                                float x = 0.5f, y = 0.5f, z = 0.5f;
-                                sscanf(trimmed.c_str(), "HalfExtent: [ %f , %f , %f ]", &x, &y, &z);
-                                cs.HalfExtent = glm::vec3(x, y, z);
-                            } else if (trimmed.rfind("Radius:", 0) == 0) {
-                                cs.Radius = std::stof(Trim(trimmed.substr(7)));
-                            } else if (trimmed.rfind("HalfHeight:", 0) == 0) {
-                                cs.HalfHeight = std::stof(Trim(trimmed.substr(11)));
-                            }
-                        }
-                        break;
-                    }
-                    case ComponentSection::CollisionShape: {
-                        if (!currentEntity.HasComponent<CollisionShape3D>()) {
-                            currentEntity.AddComponent<CollisionShape3D>();
-                        }
-                        auto& cs = currentEntity.GetComponent<CollisionShape3D>();
-                        if (trimmed.rfind("ShapeType:", 0) == 0) {
-                            std::string sName = Trim(trimmed.substr(10));
-                            if (sName == "Plane") cs.ShapeType = CollisionShapeType::Plane;
-                            else if (sName == "Sphere") cs.ShapeType = CollisionShapeType::Sphere;
-                            else if (sName == "Cylinder") cs.ShapeType = CollisionShapeType::Cylinder;
-                            else if (sName == "Cone") cs.ShapeType = CollisionShapeType::Cone;
-                            else if (sName == "Mesh") cs.ShapeType = CollisionShapeType::Mesh;
-                            else cs.ShapeType = CollisionShapeType::Box;
-                        } else if (trimmed.rfind("HalfExtent:", 0) == 0) {
-                            float x = 0.5f, y = 0.5f, z = 0.5f;
-                            sscanf(trimmed.c_str(), "HalfExtent: [ %f , %f , %f ]", &x, &y, &z);
-                            cs.HalfExtent = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("Radius:", 0) == 0) {
-                            cs.Radius = std::stof(Trim(trimmed.substr(7)));
-                        } else if (trimmed.rfind("HalfHeight:", 0) == 0) {
-                            cs.HalfHeight = std::stof(Trim(trimmed.substr(11)));
-                        } else if (trimmed.rfind("Offset:", 0) == 0) {
-                            float x = 0.0f, y = 0.0f, z = 0.0f;
-                            sscanf(trimmed.c_str(), "Offset: [ %f , %f , %f ]", &x, &y, &z);
-                            cs.Offset = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("Friction:", 0) == 0) {
-                            cs.Friction = std::stof(Trim(trimmed.substr(9)));
-                        } else if (trimmed.rfind("Restitution:", 0) == 0) {
-                            cs.Restitution = std::stof(Trim(trimmed.substr(12)));
-                        } else if (trimmed.rfind("IsTrigger:", 0) == 0) {
-                            cs.IsTrigger = (Trim(trimmed.substr(10)) == "true");
-                        }
-                        break;
-                    }
-                    case ComponentSection::Hierarchy: {
-                        if (trimmed.rfind("Parent:", 0) == 0) {
-                            u64 pUUID = 0;
-                            try {
-                                pUUID = std::stoull(Trim(trimmed.substr(7)));
-                            } catch (...) {}
-                            pendingHierarchy.push_back({ currentEntity, pUUID, true, true });
-                        } else if (trimmed.rfind("InheritTransform:", 0) == 0) {
-                            if (!pendingHierarchy.empty() && pendingHierarchy.back().ChildEntity == currentEntity) {
-                                pendingHierarchy.back().InheritTransform = (Trim(trimmed.substr(17)) == "true");
-                            }
-                        } else if (trimmed.rfind("InheritScale:", 0) == 0) {
-                            if (!pendingHierarchy.empty() && pendingHierarchy.back().ChildEntity == currentEntity) {
-                                pendingHierarchy.back().InheritScale = (Trim(trimmed.substr(13)) == "true");
-                            }
-                        }
-                        break;
-                    }
-                    case ComponentSection::ScriptStack: {
-                        if (!currentEntity.HasComponent<ScriptStackComponent>()) {
-                            currentEntity.AddComponent<ScriptStackComponent>();
-                        }
-                        ReadScriptStackComponentLine(line, trimmed, currentEntity.GetComponent<ScriptStackComponent>().Slots, scriptParserState);
-                        break;
-                    }
-                    case ComponentSection::DirectionalLight: {
-                        if (!currentEntity.HasComponent<DirectionalLightComponent>()) {
-                            currentEntity.AddComponent<DirectionalLightComponent>();
-                        }
-                        ReadDirectionalLightComponentLine(trimmed, currentEntity.GetComponent<DirectionalLightComponent>());
-                        break;
-                    }
-                    case ComponentSection::PointLight: {
-                        if (!currentEntity.HasComponent<PointLightComponent>()) {
-                            currentEntity.AddComponent<PointLightComponent>();
-                        }
-                        auto& plc = currentEntity.GetComponent<PointLightComponent>();
-                        if(ReadLocalShadows(trimmed,plc.Shadows))break;
-                        if (trimmed.rfind("Color:", 0) == 0) {
-                            float r = 1, g = 1, b = 1;
-                            sscanf(trimmed.c_str(), "Color: [ %f , %f , %f ]", &r, &g, &b);
-                            plc.Color = glm::vec3(r, g, b);
-                        } else if (trimmed.rfind("Intensity:", 0) == 0) {
-                            plc.Intensity = std::stof(Trim(trimmed.substr(10)));
-                        } else if (trimmed.rfind("Radius:", 0) == 0) {
-                            plc.Radius = std::stof(Trim(trimmed.substr(7)));
-                        } else if (trimmed.rfind("Falloff:", 0) == 0) {
-                            plc.Falloff = std::stof(Trim(trimmed.substr(8)));
-                        }
-                        break;
-                    }
-                    case ComponentSection::SpotLight: {
-                        if (!currentEntity.HasComponent<SpotLightComponent>()) {
-                            currentEntity.AddComponent<SpotLightComponent>();
-                        }
-                        auto& slc = currentEntity.GetComponent<SpotLightComponent>();
-                        if(ReadLocalShadows(trimmed,slc.Shadows))break;
-                        if (trimmed.rfind("Enabled:", 0) == 0) {
-                            slc.Enabled = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("Color:", 0) == 0) {
-                            float r = 1, g = 1, b = 1;
-                            sscanf(trimmed.c_str(), "Color: [ %f , %f , %f ]", &r, &g, &b);
-                            slc.Color = glm::vec3(r, g, b);
-                        } else if (trimmed.rfind("Intensity:", 0) == 0) {
-                            slc.Intensity = std::stof(Trim(trimmed.substr(10)));
-                        } else if (trimmed.rfind("Range:", 0) == 0) {
-                            slc.Range = std::stof(Trim(trimmed.substr(6)));
-                        } else if (trimmed.rfind("InnerConeAngle:", 0) == 0) {
-                            slc.InnerConeAngle = std::stof(Trim(trimmed.substr(15)));
-                        } else if (trimmed.rfind("OuterConeAngle:", 0) == 0) {
-                            slc.OuterConeAngle = std::stof(Trim(trimmed.substr(15)));
-                        }
-                        break;
-                    }
-                    case ComponentSection::ReflectionProbe: {
-                        if (!currentEntity.HasComponent<ReflectionProbeComponent>()) {
-                            currentEntity.AddComponent<ReflectionProbeComponent>();
-                        }
-                        auto& rpc = currentEntity.GetComponent<ReflectionProbeComponent>();
-                        if (trimmed.rfind("Enabled:", 0) == 0) {
-                            rpc.Enabled = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("Shape:", 0) == 0) {
-                            rpc.Shape = (Trim(trimmed.substr(6)) == "Sphere") ? ProbeShape::Sphere : ProbeShape::Box;
-                        } else if (trimmed.rfind("BoxExtents:", 0) == 0) {
-                            float x = 10, y = 10, z = 10;
-                            sscanf(trimmed.c_str(), "BoxExtents: [ %f , %f , %f ]", &x, &y, &z);
-                            rpc.BoxExtents = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("Radius:", 0) == 0) {
-                            rpc.Radius = std::stof(Trim(trimmed.substr(7)));
-                        } else if (trimmed.rfind("BoxOffset:", 0) == 0) {
-                            float x = 0, y = 0, z = 0;
-                            sscanf(trimmed.c_str(), "BoxOffset: [ %f , %f , %f ]", &x, &y, &z);
-                            rpc.BoxOffset = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("Intensity:", 0) == 0) {
-                            rpc.Intensity = std::stof(Trim(trimmed.substr(10)));
-                        } else if (trimmed.rfind("CubemapPath:", 0) == 0) {
-                            rpc.CubemapPath = Trim(trimmed.substr(12));
-                        } else if (trimmed.rfind("ParallaxCorrected:", 0) == 0) {
-                            rpc.ParallaxCorrected = (Trim(trimmed.substr(18)) == "true");
-                        } else if (trimmed.rfind("DynamicCapture:", 0) == 0) {
-                            rpc.DynamicCapture = (Trim(trimmed.substr(15)) == "true");
-                        } else if (trimmed.rfind("CaptureResolution:", 0) == 0) {
-                            rpc.CaptureResolution = static_cast<uint32_t>(std::max(1, std::stoi(Trim(trimmed.substr(18)))));
-                        } else if (trimmed.rfind("CaptureShadows:", 0) == 0) {
-                            rpc.CaptureShadows = (Trim(trimmed.substr(15)) == "true");
-                        } else if (trimmed.rfind("CaptureNearPlane:", 0) == 0) {
-                            rpc.CaptureNearPlane = std::stof(Trim(trimmed.substr(17)));
-                        } else if (trimmed.rfind("CaptureFarPlane:", 0) == 0) {
-                            rpc.CaptureFarPlane = std::stof(Trim(trimmed.substr(16)));
-                        } else if (trimmed.rfind("CaptureMode:", 0) == 0) {
-                            rpc.CaptureMode = StringToReflectionProbeCaptureMode(Trim(trimmed.substr(12)));
-                        } else if (trimmed.rfind("BlendDistance:", 0) == 0) {
-                            rpc.BlendDistance = std::max(0.0f, std::stof(Trim(trimmed.substr(14))));
-                        }
-                        break;
-                    }
-                    case ComponentSection::PlanarReflection: {
-                        if (!currentEntity.HasComponent<PlanarReflectionComponent>()) {
-                            currentEntity.AddComponent<PlanarReflectionComponent>();
-                        }
-                        auto& prc = currentEntity.GetComponent<PlanarReflectionComponent>();
-                        if (trimmed.rfind("Enabled:", 0) == 0) {
-                            prc.Enabled = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("HalfExtents:", 0) == 0) {
-                            float hx = 5.0f, hy = 5.0f;
-                            sscanf(trimmed.c_str(), "HalfExtents: [ %f , %f ]", &hx, &hy);
-                            if (std::isfinite(hx) && std::isfinite(hy)) prc.HalfExtents = glm::vec2(std::max(0.01f, hx), std::max(0.01f, hy));
-                        } else if (trimmed.rfind("ResolutionScale:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(16))); if (std::isfinite(v)) prc.ResolutionScale = std::clamp(v, 0.25f, 1.0f); } catch (...) {}
-                        } else if (trimmed.rfind("ClipPlaneOffset:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(16))); if (std::isfinite(v)) prc.ClipPlaneOffset = v; } catch (...) {}
-                        } else if (trimmed.rfind("EdgeFadeDistance:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(17))); if (std::isfinite(v)) prc.EdgeFadeDistance = std::max(0.0f, v); } catch (...) {}
-                        } else if (trimmed.rfind("MaxRoughness:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(13))); if (std::isfinite(v)) prc.MaxRoughness = std::clamp(v, 0.02f, 1.0f); } catch (...) {}
-                        } else if (trimmed.rfind("Intensity:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(10))); if (std::isfinite(v)) prc.Intensity = std::clamp(v, 0.0f, 10.0f); } catch (...) {}
-                        } else if (trimmed.rfind("CaptureNearPlane:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(17))); if (std::isfinite(v)) prc.CaptureNearPlane = std::max(0.01f, v); } catch (...) {}
-                        } else if (trimmed.rfind("CaptureFarPlane:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(16))); if (std::isfinite(v)) prc.CaptureFarPlane = std::max(0.1f, v); } catch (...) {}
-                        } else if (trimmed.rfind("CaptureShadows:", 0) == 0) {
-                            prc.CaptureShadows = (Trim(trimmed.substr(15)) == "true");
-                        } else if (trimmed.rfind("CaptureSkybox:", 0) == 0) {
-                            prc.CaptureSkybox = (Trim(trimmed.substr(14)) == "true");
-                        } else if (trimmed.rfind("ClipToExtents:", 0) == 0) {
-                            prc.ClipToExtents = (Trim(trimmed.substr(14)) == "true");
-                        } else if (trimmed.rfind("CaptureMode:", 0) == 0) {
-                            prc.CaptureMode = StringToPlanarReflectionCaptureMode(Trim(trimmed.substr(12)));
-                        }
-                        break;
-                    }
-                    case ComponentSection::RectLight: {
-                        if (!currentEntity.HasComponent<RectLightComponent>()) {
-                            currentEntity.AddComponent<RectLightComponent>();
-                        }
-                        auto& rlc = currentEntity.GetComponent<RectLightComponent>();
-                        if (trimmed.rfind("Enabled:", 0) == 0) {
-                            rlc.Enabled = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("Shape:", 0) == 0) {
-                            std::string shapeStr = Trim(trimmed.substr(6));
-                            rlc.Shape = (shapeStr == "Disk" || shapeStr == "1")
-                                ? AreaLightShape::Disk
-                                : AreaLightShape::Rectangle;
-                        } else if (trimmed.rfind("Color:", 0) == 0) {
-                            float r = 1, g = 1, b = 1;
-                            sscanf(trimmed.c_str(), "Color: [ %f , %f , %f ]", &r, &g, &b);
-                            rlc.Color = glm::vec3(r, g, b);
-                        } else if (trimmed.rfind("Intensity:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(10))); if (std::isfinite(v)) rlc.Intensity = std::max(0.0f, v); } catch (...) {}
-                        } else if (trimmed.rfind("Width:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(6))); if (std::isfinite(v)) rlc.Width = std::max(0.01f, v); } catch (...) {}
-                        } else if (trimmed.rfind("Height:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(7))); if (std::isfinite(v)) rlc.Height = std::max(0.01f, v); } catch (...) {}
-                        } else if (trimmed.rfind("Range:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(6))); if (std::isfinite(v)) rlc.Range = std::max(0.0f, v); } catch (...) {}
-                        } else if (trimmed.rfind("TwoSided:", 0) == 0) {
-                            rlc.TwoSided = (Trim(trimmed.substr(9)) == "true");
-                        }
-                        break;
-                    }
-                    case ComponentSection::VolumetricFog: {
-                        if (!currentEntity.HasComponent<VolumetricFogComponent>()) {
-                            currentEntity.AddComponent<VolumetricFogComponent>();
-                        }
-                        auto& vfc = currentEntity.GetComponent<VolumetricFogComponent>();
-                        if (trimmed.rfind("Enabled:", 0) == 0) {
-                            vfc.Enabled = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("Density:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(8))); if (std::isfinite(v)) vfc.Density = std::max(0.0f, v); } catch (...) {}
-                        } else if (trimmed.rfind("HeightFalloff:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(14))); if (std::isfinite(v)) vfc.HeightFalloff = std::max(0.0f, v); } catch (...) {}
-                        } else if (trimmed.rfind("ScatteringAsymmetry:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(20))); if (std::isfinite(v)) vfc.ScatteringAsymmetry = std::clamp(v, -0.95f, 0.95f); } catch (...) {}
-                        } else if (trimmed.rfind("Color:", 0) == 0) {
-                            float r = 1, g = 1, b = 1;
-                            if (sscanf(trimmed.c_str(), "Color: [ %f , %f , %f ]", &r, &g, &b) == 3 &&
-                                std::isfinite(r) && std::isfinite(g) && std::isfinite(b)) {
-                                vfc.Color = glm::clamp(glm::vec3(r, g, b), glm::vec3(0.0f), glm::vec3(1.0f));
-                            }
-                        } else if (trimmed.rfind("MaxDistance:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(12))); if (std::isfinite(v)) vfc.MaxDistance = v; } catch (...) {}
-                        } else if (trimmed.rfind("Intensity:", 0) == 0) {
-                            try { float v = std::stof(Trim(trimmed.substr(10))); if (std::isfinite(v)) vfc.Intensity = std::max(0.0f, v); } catch (...) {}
-                        }
-                        break;
-                    }
-                    case ComponentSection::DDGIProbeGrid: {
-                        if (!currentEntity.HasComponent<DDGIProbeGridComponent>()) {
-                            currentEntity.AddComponent<DDGIProbeGridComponent>();
-                        }
-                        auto& ddgi = currentEntity.GetComponent<DDGIProbeGridComponent>();
-                        if (trimmed.rfind("Enabled:", 0) == 0) {
-                            ddgi.Enabled = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("GridDimensions:", 0) == 0) {
-                            int x = 16, y = 8, z = 16;
-                            sscanf(trimmed.c_str(), "GridDimensions: [ %d , %d , %d ]", &x, &y, &z);
-                            ddgi.GridDimensions = glm::ivec3(x, y, z);
-                        } else if (trimmed.rfind("GridSpacing:", 0) == 0) {
-                            float x = 2, y = 2, z = 2;
-                            sscanf(trimmed.c_str(), "GridSpacing: [ %f , %f , %f ]", &x, &y, &z);
-                            ddgi.GridSpacing = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("GridOrigin:", 0) == 0) {
-                            float x = 0, y = 0, z = 0;
-                            sscanf(trimmed.c_str(), "GridOrigin: [ %f , %f , %f ]", &x, &y, &z);
-                            ddgi.GridOrigin = glm::vec3(x, y, z);
-                        } else if (trimmed.rfind("EnergyMultiplier:", 0) == 0) {
-                            ddgi.EnergyMultiplier = std::stof(Trim(trimmed.substr(17)));
-                        } else if (trimmed.rfind("RaysPerProbe:", 0) == 0) {
-                            ddgi.RaysPerProbe = std::stoi(Trim(trimmed.substr(13)));
-                        } else if (trimmed.rfind("UpdateFraction:", 0) == 0) {
-                            ddgi.UpdateFraction = std::stof(Trim(trimmed.substr(15)));
-                        } else if (trimmed.rfind("MaxProbesPerFrame:", 0) == 0) {
-                            ddgi.MaxProbesPerFrame = std::stoi(Trim(trimmed.substr(18)));
-                        } else if (trimmed.rfind("Hysteresis:", 0) == 0) {
-                            ddgi.Hysteresis = std::stof(Trim(trimmed.substr(11)));
-                        } else if (trimmed.rfind("ViewBias:", 0) == 0) {
-                            ddgi.ViewBias = std::stof(Trim(trimmed.substr(9)));
-                        } else if (trimmed.rfind("NormalBias:", 0) == 0) {
-                            ddgi.NormalBias = std::stof(Trim(trimmed.substr(11)));
-                        }
-                        break;
-                    }
-                    case ComponentSection::Skybox: {
-                        if (!currentEntity.HasComponent<SkyboxComponent>()) {
-                            currentEntity.AddComponent<SkyboxComponent>();
-                        }
-                        ReadSkyboxComponentLine(trimmed, currentEntity.GetComponent<SkyboxComponent>());
-                        break;
-                    }
-                    case ComponentSection::Camera: {
-                        if (!currentEntity.HasComponent<CameraComponent>()) {
-                            currentEntity.AddComponent<CameraComponent>();
-                        }
-                        detail::ReadCameraComponentLine(trimmed, currentEntity.GetComponent<CameraComponent>());
-                        break;
-                    }
-                    case ComponentSection::SpringArm: {
-                        if (!currentEntity.HasComponent<SpringArmComponent>()) {
-                            currentEntity.AddComponent<SpringArmComponent>();
-                        }
-                        detail::ReadSpringArmComponentLine(trimmed, currentEntity.GetComponent<SpringArmComponent>());
-                        break;
-                    }
-                    case ComponentSection::CameraFollow: {
-                        if (!currentEntity.HasComponent<CameraFollowComponent>()) {
-                            currentEntity.AddComponent<CameraFollowComponent>();
-                        }
-                        detail::ReadCameraFollowComponentLine(trimmed, currentEntity.GetComponent<CameraFollowComponent>());
-                        break;
-                    }
-                    case ComponentSection::CameraShake: {
-                        if (!currentEntity.HasComponent<CameraShakeComponent>()) {
-                            currentEntity.AddComponent<CameraShakeComponent>();
-                        }
-                        detail::ReadCameraShakeComponentLine(trimmed, currentEntity.GetComponent<CameraShakeComponent>());
-                        break;
-                    }
-                    case ComponentSection::Material: {
-                        if (!currentEntity.HasComponent<MaterialComponent>()) {
-                            currentEntity.AddComponent<MaterialComponent>();
-                        }
-                        auto& mat = currentEntity.GetComponent<MaterialComponent>();
-                        ReadMaterialComponentLine(mat,trimmed);
-                        break;
-                    }
-                    case ComponentSection::AudioListener: {
-                        if (!currentEntity.HasComponent<AudioListenerComponent>()) {
-                            currentEntity.AddComponent<AudioListenerComponent>();
-                        }
-                        auto& alc = currentEntity.GetComponent<AudioListenerComponent>();
-                        if (trimmed.rfind("Active:", 0) == 0) {
-                            alc.Active = (Trim(trimmed.substr(7)) == "true");
-                        }
-                        break;
-                    }
-                    case ComponentSection::AudioSource: {
-                        if (!currentEntity.HasComponent<AudioSourceComponent>()) {
-                            currentEntity.AddComponent<AudioSourceComponent>();
-                        }
-                        auto& asc = currentEntity.GetComponent<AudioSourceComponent>();
-                        if (trimmed.rfind("AssetPath:", 0) == 0) {
-                            asc.AssetPath = Trim(trimmed.substr(10));
-                        } else if (trimmed.rfind("Volume:", 0) == 0) {
-                            try { asc.Volume = std::stof(Trim(trimmed.substr(7))); } catch (...) {}
-                        } else if (trimmed.rfind("Pitch:", 0) == 0) {
-                            try { asc.Pitch = std::stof(Trim(trimmed.substr(6))); } catch (...) {}
-                        } else if (trimmed.rfind("Loop:", 0) == 0) {
-                            asc.Loop = (Trim(trimmed.substr(5)) == "true");
-                        } else if (trimmed.rfind("PlayOnAwake:", 0) == 0) {
-                            asc.PlayOnAwake = (Trim(trimmed.substr(12)) == "true");
-                        } else if (trimmed.rfind("Spatialized:", 0) == 0) {
-                            asc.Spatialized = (Trim(trimmed.substr(12)) == "true");
-                        } else if (trimmed.rfind("AttenuationModel:", 0) == 0) {
-                            try { asc.Attenuation = static_cast<AttenuationModel>(std::stoi(Trim(trimmed.substr(17)))); } catch (...) {}
-                        } else if (trimmed.rfind("MinDistance:", 0) == 0) {
-                            try { asc.MinDistance = std::stof(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("MaxDistance:", 0) == 0) {
-                            try { asc.MaxDistance = std::stof(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("RollOff:", 0) == 0) {
-                            try { asc.RollOff = std::stof(Trim(trimmed.substr(8))); } catch (...) {}
-                        } else if (trimmed.rfind("InnerAngle:", 0) == 0) {
-                            try { asc.InnerAngle = std::stof(Trim(trimmed.substr(11))); } catch (...) {}
-                        } else if (trimmed.rfind("OuterAngle:", 0) == 0) {
-                            try { asc.OuterAngle = std::stof(Trim(trimmed.substr(11))); } catch (...) {}
-                        } else if (trimmed.rfind("OuterGain:", 0) == 0) {
-                            try { asc.OuterGain = std::stof(Trim(trimmed.substr(10))); } catch (...) {}
-                        } else if (trimmed.rfind("DopplerFactor:", 0) == 0) {
-                            try { asc.DopplerFactor = std::stof(Trim(trimmed.substr(14))); } catch (...) {}
-                        }
-                        break;
-                    }
-                    case ComponentSection::SkeletalMesh: {
-                        if (!currentEntity.HasComponent<SkeletalMeshComponent>()) {
-                            currentEntity.AddComponent<SkeletalMeshComponent>();
-                        }
-                        auto& smc = currentEntity.GetComponent<SkeletalMeshComponent>();
-                        if (trimmed.rfind("AssetPath:", 0) == 0) {
-                            smc.AssetPath = Trim(trimmed.substr(10));
-                        } else if (trimmed.rfind("SkeletonPath:", 0) == 0) {
-                            smc.SkeletonPath = Trim(trimmed.substr(13));
-                        } else if (trimmed.rfind("MaterialOverride:", 0) == 0) {
-                            std::string rest = Trim(trimmed.substr(17));
-                            auto sp = rest.find(' ');
-                            if (sp != std::string::npos) {
-                                std::string slotId = Trim(rest.substr(0, sp));
-                                std::string matRef = Trim(rest.substr(sp + 1));
-                                if (!slotId.empty() && !matRef.empty()) smc.MaterialOverrides[slotId] = matRef;
-                            }
-                        } else if (trimmed.rfind("PatternMode:", 0) == 0) {
-                            smc.PatternMode = std::stoi(Trim(trimmed.substr(12)));
-                        } else if (trimmed.rfind("TileScale:", 0) == 0) {
-                            smc.TileScale = std::stof(Trim(trimmed.substr(10)));
-                        } else if (trimmed.rfind("Color1:", 0) == 0) {
-                            float r = 1, g = 1, b = 1, a = 1;
-                            sscanf(trimmed.c_str(), "Color1: [ %f , %f , %f , %f ]", &r, &g, &b, &a);
-                            smc.Color1 = glm::vec4(r, g, b, a);
-                        } else if (trimmed.rfind("Color2:", 0) == 0) {
-                            float r = 0, g = 0, b = 0, a = 1;
-                            sscanf(trimmed.c_str(), "Color2: [ %f , %f , %f , %f ]", &r, &g, &b, &a);
-                            smc.Color2 = glm::vec4(r, g, b, a);
-                        } else if (trimmed.rfind("CastShadows:", 0) == 0) {
-                            smc.CastShadows = (Trim(trimmed.substr(12)) == "true");
-                        } else if (trimmed.rfind("Visible:", 0) == 0) {
-                            smc.Visible = (Trim(trimmed.substr(8)) == "true");
-                        }
-                        break;
-                    }
-                    case ComponentSection::Animator: {
-                        if (!currentEntity.HasComponent<AnimatorComponent>()) {
-                            currentEntity.AddComponent<AnimatorComponent>();
-                        }
-                        auto& ac = currentEntity.GetComponent<AnimatorComponent>();
-                        if (trimmed.rfind("ControllerPath:", 0) == 0) {
-                            ac.ControllerPath = Trim(trimmed.substr(15));
-                        } else if (trimmed.rfind("IsUnique:", 0) == 0) {
-                            ac.IsUnique = (Trim(trimmed.substr(9)) == "true");
-                        } else if (trimmed.rfind("Playing:", 0) == 0) {
-                            ac.Playing = (Trim(trimmed.substr(8)) == "true");
-                        } else if (trimmed.rfind("PlaybackSpeed:", 0) == 0) {
-                            ac.PlaybackSpeed = std::stof(Trim(trimmed.substr(14)));
-                        } else if (trimmed.rfind("ApplyRootMotion:", 0) == 0) {
-                            ac.ApplyRootMotion = (Trim(trimmed.substr(16)) == "true");
-                        } else if (trimmed.rfind("AllowSceneEventDispatch:", 0) == 0) {
-                            ac.AllowSceneEventDispatch = (Trim(trimmed.substr(24)) == "true");
-                        } else if (trimmed.rfind("RequiresPrePhysicsPose:", 0) == 0) {
-                            ac.RequiresPrePhysicsPose = (Trim(trimmed.substr(23)) == "true");
-                        } else if (trimmed.rfind("Speed:", 0) == 0) {
-                            ac.Speed = std::stof(Trim(trimmed.substr(6)));
-                            ac.FloatOverrides["Speed"] = ac.Speed;
-                        } else if (trimmed.rfind("IsGrounded:", 0) == 0) {
-                            ac.IsGrounded = (Trim(trimmed.substr(11)) == "true");
-                            ac.BoolOverrides["IsGrounded"] = ac.IsGrounded;
-                        } else if (trimmed.rfind("VerticalVelocity:", 0) == 0) {
-                            ac.VerticalVelocity = std::stof(Trim(trimmed.substr(17)));
-                            ac.FloatOverrides["VerticalVelocity"] = ac.VerticalVelocity;
-                        } else if (trimmed.rfind("FloatOverride:", 0) == 0) {
-                            std::string rest = Trim(trimmed.substr(14));
-                            auto sp = rest.find(' ');
-                            if (sp != std::string::npos) {
-                                std::string pName = rest.substr(0, sp);
-                                float pVal = std::stof(Trim(rest.substr(sp + 1)));
-                                ac.FloatOverrides[pName] = pVal;
-                            }
-                        } else if (trimmed.rfind("IntOverride:", 0) == 0) {
-                            std::string rest = Trim(trimmed.substr(12));
-                            auto sp = rest.find(' ');
-                            if (sp != std::string::npos) {
-                                std::string pName = rest.substr(0, sp);
-                                int32_t pVal = std::stoi(Trim(rest.substr(sp + 1)));
-                                ac.IntOverrides[pName] = pVal;
-                            }
-                        } else if (trimmed.rfind("BoolOverride:", 0) == 0) {
-                            std::string rest = Trim(trimmed.substr(13));
-                            auto sp = rest.find(' ');
-                            if (sp != std::string::npos) {
-                                std::string pName = rest.substr(0, sp);
-                                bool pVal = (Trim(rest.substr(sp + 1)) == "true");
-                                ac.BoolOverrides[pName] = pVal;
-                            }
-                        }
-                        break;
-                    }
-                    case ComponentSection::CharacterController: {
-                        if (!currentEntity.HasComponent<CharacterControllerComponent>()) {
-                            currentEntity.AddComponent<CharacterControllerComponent>();
-                        }
-                        auto& ccc = currentEntity.GetComponent<CharacterControllerComponent>();
-                        if (trimmed.rfind("WalkSpeed:", 0) == 0) {
-                            ccc.WalkSpeed = std::stof(Trim(trimmed.substr(10)));
-                        } else if (trimmed.rfind("RunSpeed:", 0) == 0) {
-                            ccc.RunSpeed = std::stof(Trim(trimmed.substr(9)));
-                        } else if (trimmed.rfind("JumpSpeed:", 0) == 0) {
-                            ccc.JumpSpeed = std::stof(Trim(trimmed.substr(10)));
-                        } else if (trimmed.rfind("TurnSmoothing:", 0) == 0) {
-                            ccc.TurnSmoothing = std::stof(Trim(trimmed.substr(14)));
-                        } else if (trimmed.rfind("OrientRotationToMovement:", 0) == 0) {
-                            ccc.OrientRotationToMovement = (Trim(trimmed.substr(25)) == "true");
-                        } else if (trimmed.rfind("Radius:", 0) == 0) {
-                            ccc.Settings.Radius = std::stof(Trim(trimmed.substr(7)));
-                        } else if (trimmed.rfind("HalfHeight:", 0) == 0) {
-                            ccc.Settings.HalfHeight = std::stof(Trim(trimmed.substr(11)));
-                        } else if (trimmed.rfind("Mass:", 0) == 0) {
-                            ccc.Settings.Mass = std::stof(Trim(trimmed.substr(5)));
-                        } else if (trimmed.rfind("MaxSlopeAngle:", 0) == 0) {
-                            ccc.Settings.MaxSlopeAngle = std::stof(Trim(trimmed.substr(14)));
-                        } else if (trimmed.rfind("StepOffset:", 0) == 0) {
-                            ccc.Settings.StepOffset = std::stof(Trim(trimmed.substr(11)));
-                        } else if (trimmed.rfind("ConsumeRootMotion:", 0) == 0) {
-                            ccc.ConsumeRootMotion = (Trim(trimmed.substr(18)) == "true");
-                        }
-                        break;
-                    }
-                    case ComponentSection::VFX: {
-                        if (!currentEntity.HasComponent<VFXComponent>()) {
-                            currentEntity.AddComponent<VFXComponent>();
-                        }
-                        if (!ReadVFXComponentLine(line, trimmed, currentEntity.GetComponent<VFXComponent>(), vfxParseState)) {
-                            return false;
-                        }
-                        break;
-                    }
-                    case ComponentSection::CharacterVFX: {
-                        if (!currentEntity.HasComponent<CharacterVFXComponent>()) {
-                            currentEntity.AddComponent<CharacterVFXComponent>();
-                        }
-                        ReadCharacterVFXComponentLine(trimmed, currentEntity.GetComponent<CharacterVFXComponent>());
-                        break;
-                    }
-                    case ComponentSection::BoneSocket: {
-                        if (!currentEntity.HasComponent<BoneSocketComponent>()) {
-                            currentEntity.AddComponent<BoneSocketComponent>();
-                        }
-                        ReadBoneSocketComponentLine(trimmed, currentEntity.GetComponent<BoneSocketComponent>());
-                        break;
-                    }
-                    case ComponentSection::FootIK: {
-                        if (!currentEntity.HasComponent<FootIKComponent>()) {
-                            currentEntity.AddComponent<FootIKComponent>();
-                        }
-                        ReadFootIKComponentLine(trimmed, currentEntity.GetComponent<FootIKComponent>());
-                        break;
-                    }
-                    case ComponentSection::UICanvas: {
-                        if (!currentEntity.HasComponent<UICanvasComponent>()) {
-                            currentEntity.AddComponent<UICanvasComponent>();
-                        }
-                        auto& uic = currentEntity.GetComponent<UICanvasComponent>();
-                        if (trimmed.rfind("AssetHandle:", 0) == 0) {
-                            try { uic.AssetHandle = std::stoull(Trim(trimmed.substr(12))); } catch (...) {}
-                        } else if (trimmed.rfind("AssetPath:", 0) == 0) {
-                            uic.AssetPath = Trim(trimmed.substr(10));
-                        } else if (trimmed.rfind("DataSourceEntityID:", 0) == 0) {
-                            try { uic.DataSourceEntityID = std::stoull(Trim(trimmed.substr(19))); } catch (...) {}
-                        } else if (trimmed.rfind("RenderTargetId:", 0) == 0) {
-                            uic.RenderTargetId = Trim(trimmed.substr(15));
-                        } else if (trimmed.rfind("SortOrder:", 0) == 0) {
-                            try { uic.SortOrder = std::stoi(Trim(trimmed.substr(10))); } catch (...) {}
-                        } else if (trimmed.rfind("Visible:", 0) == 0) {
-                            uic.Visible = (Trim(trimmed.substr(8)) == "true");
-                        }
-                        break;
-                    }
-                    case ComponentSection::Custom: {
-                        customSectionLines.push_back(line);
-                        break;
-                    }
-                    default:
-                        break;
-                }
+                currentSectionLines.push_back(line);
             }
         }
 
-        flushCustomSection();
+        if (!flushSection()) return false;
 
         // Resolve canvas resources through FileSystem (VFS safe) + AF-01 UUID handles.
         for (auto entityID : m_Scene->GetRegistry().view<UICanvasComponent>()) {
@@ -1617,7 +430,6 @@ namespace Axle {
                     restitution = cs.Restitution;
                     offset = cs.Offset;
                 } else {
-                    // Create default CollisionShape3D matching mesh or box
                     if (m_Scene->GetRegistry().all_of<MeshInstance3D>(entityID)) {
                         auto& mc = m_Scene->GetRegistry().get<MeshInstance3D>(entityID);
                         std::string aPath = mc.AssetPath;
@@ -1679,14 +491,20 @@ namespace Axle {
             if (item.ParentUUID != 0 && entityMap.find(item.ParentUUID) != entityMap.end()) {
                 Entity parentEntity = entityMap[item.ParentUUID];
                 Entity childEntity = item.ChildEntity;
-                auto& childHc = childEntity.AddComponent<HierarchyComponent>(
-                    static_cast<entt::entity>(parentEntity), item.InheritTransform, item.InheritScale);
+                auto& childHc = childEntity.HasComponent<HierarchyComponent>()
+                    ? childEntity.GetComponent<HierarchyComponent>()
+                    : childEntity.AddComponent<HierarchyComponent>();
+                childHc.Parent = static_cast<entt::entity>(parentEntity);
+                childHc.InheritTransform = item.InheritTransform;
+                childHc.InheritScale = item.InheritScale;
 
                 if (!parentEntity.HasComponent<HierarchyComponent>()) {
                     parentEntity.AddComponent<HierarchyComponent>();
                 }
-                parentEntity.GetComponent<HierarchyComponent>().Children.push_back(
-                    static_cast<entt::entity>(childEntity));
+                auto& siblings = parentEntity.GetComponent<HierarchyComponent>().Children;
+                if (std::find(siblings.begin(), siblings.end(), static_cast<entt::entity>(childEntity)) == siblings.end()) {
+                    siblings.push_back(static_cast<entt::entity>(childEntity));
+                }
             }
         }
 

@@ -1,20 +1,19 @@
 #include <Axle/SceneDataDocument.hpp>
 #include <Axle/SceneData.hpp>
+#include <Axle/ComponentCodec.hpp>
 #include <Axle/DataComponents.hpp>
 #include <Axle/Entity.hpp>
+#include <Axle/SceneComponentCodec.hpp>
 #include <sstream>
 #include <iomanip>
 #include <stdexcept>
 
 namespace Axle {
 namespace {
-    std::string Trim(const std::string& line) {
-        const auto first = line.find_first_not_of(" \t\r\n");
-        return first == std::string::npos ? "" : line.substr(first, line.find_last_not_of(" \t\r\n") - first + 1);
-    }
-    std::istringstream Numbers(std::string value) {
-        for (auto& ch : value) if (ch == '[' || ch == ']' || ch == ',') ch = ' ';
-        return std::istringstream(value);
+    bool IsLevel0StructuralSection(std::string_view section) {
+        return section == "TagComponent" ||
+               section == "TransformComponent" ||
+               section == "HierarchyComponent";
     }
 }
     bool SceneDataDocument::Deserialize(const std::string& text, SceneData& scene) {
@@ -22,18 +21,60 @@ namespace {
         scene.Clear();
         Entity current;
         std::string section, line;
-        std::vector<std::string> passive;
-        struct Link { Entity Child; uint64_t Parent = 0; };
+        std::vector<std::string> sectionLines;
+        struct Link { Entity Child; uint64_t Parent = 0; bool InheritTransform = true; bool InheritScale = true; };
         std::vector<Link> links;
-        const auto isData = [&] { return section == "TagComponent" || section == "TransformComponent" || section == "HierarchyComponent"; };
+        auto& registry = scene.GetRegistry();
+
         const auto flush = [&] {
-            if (current && !section.empty() && !isData()) scene.StorePassiveSection(current, section, passive);
-            passive.clear();
+            if (!current || section.empty()) {
+                sectionLines.clear();
+                return;
+            }
+            if (!IsLevel0StructuralSection(section)) {
+                scene.StorePassiveSection(current, section, sectionLines);
+                sectionLines.clear();
+                return;
+            }
+
+            const auto codecReg = ComponentCodecRegistry::Get().FindCodec(section);
+            if (!codecReg || !codecReg->Codec || !codecReg->Codec->SupportsPropertyTree()) {
+                sectionLines.clear();
+                return;
+            }
+
+            ComponentPropertyTree tree;
+            if (!codecReg->Codec->ReadYamlLines(sectionLines, tree)) {
+                throw std::invalid_argument("Invalid " + section);
+            }
+            if (section == "TransformComponent") {
+                for (const auto& rawLine : sectionLines) {
+                    std::string k, v;
+                    if (!CodecYaml::TrySplitKeyValue(rawLine, k, v)) continue;
+                    if ((k == "Translation" || k == "Scale") && !tree.Properties.contains(k)) throw std::invalid_argument("Invalid transform");
+                    if (k == "Rotation" && !tree.Properties.contains(k)) throw std::invalid_argument("Invalid transform");
+                }
+            }
+            if (section == "HierarchyComponent") {
+                const auto pIt = tree.Properties.find("ParentUUID");
+                const auto tIt = tree.Properties.find("InheritTransform");
+                const auto sIt = tree.Properties.find("InheritScale");
+                const uint64_t parentId = pIt != tree.Properties.end() ? pIt->second.AsUInt64(0) : 0ull;
+                const bool inheritT = tIt != tree.Properties.end() ? tIt->second.AsBool(true) : true;
+                const bool inheritS = sIt != tree.Properties.end() ? sIt->second.AsBool(true) : true;
+                if (pIt != tree.Properties.end()) {
+                    links.push_back({ current, parentId, inheritT, inheritS });
+                }
+            }
+
+            ComponentReadContext readCtx{ registry, static_cast<entt::entity>(current), nullptr, false, nullptr };
+            codecReg->Codec->ReadPropertyTree(readCtx, tree);
+            sectionLines.clear();
         };
         try {
             std::istringstream input(text);
             while (std::getline(input, line)) {
-                const auto trimmed = Trim(line);
+                const auto trimmed = CodecYaml::Trim(line);
                 if (line.find_first_not_of(" \t") == 2 && trimmed.starts_with("- Entity:")) {
                     flush();
                     const auto id = std::stoull(trimmed.substr(9));
@@ -43,28 +84,19 @@ namespace {
                 } else if (current && line.starts_with("    ") && !line.starts_with("     ") && trimmed.ends_with(':')) {
                     flush();
                     section = trimmed.substr(0, trimmed.size() - 1);
-                } else if (current && isData()) {
-                    const auto colon = trimmed.find(':');
-                    if (colon == std::string::npos) continue;
-                    const auto key = trimmed.substr(0, colon), value = Trim(trimmed.substr(colon + 1));
-                    auto& transform = current.GetComponent<TransformComponent>();
-                    auto& hierarchy = current.GetComponent<HierarchyComponent>();
-                    if (section == "TagComponent" && key == "Tag") current.GetComponent<TagComponent>().Tag = value;
-                    else if (section == "TransformComponent") {
-                        auto numbers = Numbers(value);
-                        if (key == "Translation") numbers >> transform.Translation.x >> transform.Translation.y >> transform.Translation.z;
-                        else if (key == "Scale") numbers >> transform.Scale.x >> transform.Scale.y >> transform.Scale.z;
-                        else if (key == "Rotation") numbers >> transform.Rotation.w >> transform.Rotation.x >> transform.Rotation.y >> transform.Rotation.z;
-                        if (numbers.fail()) throw std::invalid_argument("Invalid transform");
-                    } else if (section == "HierarchyComponent") {
-                        if (key == "Parent") links.push_back({current, std::stoull(value)});
-                        else if (key == "InheritTransform") hierarchy.InheritTransform = value == "true";
-                        else if (key == "InheritScale") hierarchy.InheritScale = value == "true";
-                    }
-                } else if (current && !section.empty()) passive.push_back(line);
+                } else if (current && !section.empty()) {
+                    sectionLines.push_back(line);
+                }
             }
             flush();
-            for (auto& link : links) link.Child.SetParent(scene.GetEntityByUUID(UUID(link.Parent)), false);
+            for (auto& link : links) {
+                link.Child.SetParent(scene.GetEntityByUUID(UUID(link.Parent)), false);
+                if (link.Child && link.Child.HasComponent<HierarchyComponent>()) {
+                    auto& h = link.Child.GetComponent<HierarchyComponent>();
+                    h.InheritTransform = link.InheritTransform;
+                    h.InheritScale = link.InheritScale;
+                }
+            }
             scene.UpdateWorldTransforms();
             return true;
         } catch (const std::exception&) {
@@ -77,19 +109,21 @@ namespace {
         std::ostringstream out;
         out << std::setprecision(9) << "# Axle Scene Definition File\nScene: Untitled\nEntities:\n";
         const auto& registry = scene.GetRegistry();
+        auto& codecs = ComponentCodecRegistry::Get();
+        const auto tagCodec = codecs.FindCodec("TagComponent");
+        const auto transformCodec = codecs.FindCodec("TransformComponent");
+        const auto hierarchyCodec = codecs.FindCodec("HierarchyComponent");
+
         for (auto entity : registry.view<IDComponent, TagComponent, TransformComponent, HierarchyComponent>()) {
-            const auto& t = registry.get<TransformComponent>(entity);
-            const auto& h = registry.get<HierarchyComponent>(entity);
-            uint64_t parent = 0;
-            if (registry.valid(h.Parent) && registry.all_of<IDComponent>(h.Parent)) parent = registry.get<IDComponent>(h.Parent).ID;
-            out << "  - Entity: " << uint64_t(registry.get<IDComponent>(entity).ID)
-                << "\n    TagComponent:\n      Tag: " << registry.get<TagComponent>(entity).Tag
-                << "\n    TransformComponent:\n      Translation: [ " << t.Translation.x << " , " << t.Translation.y << " , " << t.Translation.z
-                << " ]\n      Rotation: [ " << t.Rotation.w << " , " << t.Rotation.x << " , " << t.Rotation.y << " , " << t.Rotation.z
-                << " ]\n      Scale: [ " << t.Scale.x << " , " << t.Scale.y << " , " << t.Scale.z
-                << " ]\n    HierarchyComponent:\n      Parent: " << parent
-                << "\n      InheritTransform: " << (h.InheritTransform ? "true" : "false")
-                << "\n      InheritScale: " << (h.InheritScale ? "true" : "false") << '\n';
+            out << "  - Entity: " << uint64_t(registry.get<IDComponent>(entity).ID) << '\n';
+            ComponentWriteContext writeCtx{ registry, entity, nullptr, false };
+            for (const auto& reg : { tagCodec, transformCodec, hierarchyCodec }) {
+                if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
+                ComponentPropertyTree tree;
+                tree.ComponentName = std::string(reg->Codec->GetComponentName());
+                if (!reg->Codec->WritePropertyTree(writeCtx, tree)) return {};
+                if (!reg->Codec->WriteYamlSection(writeCtx, tree, out)) return {};
+            }
             if (registry.all_of<PassiveExtensionComponent>(entity)) {
                 for (const auto& section : registry.get<PassiveExtensionComponent>(entity).Sections) {
                     out << "    " << section.SectionName << ":\n";

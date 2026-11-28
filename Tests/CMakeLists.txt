@@ -1133,6 +1133,26 @@ endif()
 add_test(NAME SceneDataUnitTests COMMAND $<TARGET_FILE:AxleSceneDataUnitTests>)
 set_tests_properties(SceneDataUnitTests PROPERTIES LABELS "scene;data;cpu" TIMEOUT 30)
 
+# Dedicated SceneComponentCodec & Unified SceneSerializer Unit Test Target (M21-A0.1)
+add_executable(AxleSceneCodecUnitTests EXCLUDE_FROM_ALL
+    src/Test_SceneComponentCodecUnit.cpp
+)
+target_include_directories(AxleSceneCodecUnitTests PRIVATE src)
+target_link_libraries(AxleSceneCodecUnitTests PRIVATE
+    Axle::Core
+    Axle::SceneData
+    Axle::Scene
+    Axle::Physics
+    Axle::Animation
+    Axle::VFX
+    Axle::UI2D
+)
+if (MSVC)
+    target_compile_options(AxleSceneCodecUnitTests PRIVATE /bigobj /FS)
+endif()
+add_test(NAME SceneCodecUnitTests COMMAND $<TARGET_FILE:AxleSceneCodecUnitTests>)
+set_tests_properties(SceneCodecUnitTests PROPERTIES LABELS "scene;codec;cpu" TIMEOUT 30)
+
 # Dedicated Shared Runtime Phases and Script API Unit Test Target (EJ-11)
 add_executable(AxleSharedRuntimePhasesUnitTests EXCLUDE_FROM_ALL
     src/Test_SharedRuntimePhasesUnit.cpp
@@ -1306,7 +1326,7 @@ endif()
 add_test(NAME Opt0203ReviewRegressions COMMAND $<TARGET_FILE:AxleOpt0203ReviewTests>)
 set_tests_properties(Opt0203ReviewRegressions PROPERTIES LABELS "review;ecs-jobs;sim;cpu" TIMEOUT 60)
 
-set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxleSceneDataUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
+set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxleSceneDataUnitTests AxleSceneCodecUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
 list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests AxleRHIIndirectTests)
