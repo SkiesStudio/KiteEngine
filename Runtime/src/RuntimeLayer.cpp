@@ -529,7 +529,8 @@ namespace Axle {
             dispatch.MainGLTargetFBO = nullptr;
             dispatch.IsGameplayView = true;
             dispatch.TransformsCurrent = true;
-            dispatch.DeltaTime = stepDt;
+            dispatch.DeltaTime = ts.GetSeconds();
+            if (m_FixedStepDelta > 0.0f) dispatch.DeltaTime = m_FixedStepDelta;
             dispatch.MainCameraOverride = hasDirectorCam ? nullptr : &m_Camera;
             dispatch.ForceMainCameraCut = (hasDirectorCam != m_HadDirectorCamera);
 

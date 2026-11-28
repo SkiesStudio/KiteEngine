@@ -1,5 +1,6 @@
 #include <Axle/DerivedCacheStore.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -142,7 +143,7 @@ namespace Axle {
         std::string validationErr;
         if (!ValidateContainerBytes(bytes, key, expectedDomainFourCC, &validationErr)) {
             AXLE_WARN("DerivedCacheStore: Corrupt or mismatched entry '{0}' ({1}); auto-rebuilding",
-                      entryPath.string(), validationErr);
+                      PathToUtf8(entryPath), validationErr);
             std::filesystem::remove(entryPath, ec);
             if (outWasCorrupt) *outWasCorrupt = true;
             m_CorruptAutoRebuilds.fetch_add(1, std::memory_order_relaxed);
@@ -179,12 +180,13 @@ namespace Axle {
         const uint64_t seq = s_TempCounter.fetch_add(1, std::memory_order_relaxed);
         std::ostringstream tmpSuffix;
         tmpSuffix << ".tmp." << CurrentProcessId() << "." << CurrentThreadIdHash() << "." << seq;
-        const std::filesystem::path tmpPath = entryPath.string() + tmpSuffix.str();
+        std::filesystem::path tmpPath = entryPath;
+        tmpPath += PathFromUtf8(tmpSuffix.str());
 
         {
             std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
             if (!out.is_open()) {
-                if (outError) *outError = "Failed opening temp cache file: " + tmpPath.string();
+                if (outError) *outError = "Failed opening temp cache file: " + PathToUtf8(tmpPath);
                 return false;
             }
             if (!bytes.empty()) {
@@ -193,7 +195,7 @@ namespace Axle {
             out.flush();
             if (!out.good()) {
                 std::filesystem::remove(tmpPath, ec);
-                if (outError) *outError = "Failed writing temp cache file: " + tmpPath.string();
+                if (outError) *outError = "Failed writing temp cache file: " + PathToUtf8(tmpPath);
                 return false;
             }
         }
@@ -227,7 +229,7 @@ namespace Axle {
 
         if (!renamed) {
             std::filesystem::remove(tmpPath, ec);
-            if (outError) *outError = "Failed atomic rename into DerivedCache: " + entryPath.string();
+            if (outError) *outError = "Failed atomic rename into DerivedCache: " + PathToUtf8(entryPath);
             return false;
         }
 

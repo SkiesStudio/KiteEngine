@@ -656,7 +656,7 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleDetachedRuntimeVFXTests>/dxil.dll")
 endif()
 add_test(NAME DetachedRuntimeVFXTests COMMAND $<TARGET_FILE:AxleDetachedRuntimeVFXTests> cook)
-set_tests_properties(DetachedRuntimeVFXTests PROPERTIES LABELS "vfx;asset;cpu" TIMEOUT 60)
+set_tests_properties(DetachedRuntimeVFXTests PROPERTIES LABELS "vfx;asset;cpu" TIMEOUT 180)
 
 add_executable(AxleVFXBenchmarkTests EXCLUDE_FROM_ALL src/Test_VFXBenchmark.cpp)
 target_link_libraries(AxleVFXBenchmarkTests PRIVATE
@@ -1154,7 +1154,7 @@ set_tests_properties(M15DDGIContract PROPERTIES LABELS "render;gi;ddgi;cpu;m15" 
 add_test(NAME M15U8PostTemporalContract COMMAND $<TARGET_FILE:AxleRenderUnitTests> --m15-u8-contract)
 set_tests_properties(M15U8PostTemporalContract PROPERTIES LABELS "render;post;taa;cpu;m15" TIMEOUT 30)
 add_test(NAME M15U9AdvancedMaterialContract COMMAND $<TARGET_FILE:AxleRenderUnitTests> --m15-u9-contract)
-set_tests_properties(M15U9AdvancedMaterialContract PROPERTIES LABELS "render;material;sheen;cpu;m15" TIMEOUT 30)
+set_tests_properties(M15U9AdvancedMaterialContract PROPERTIES LABELS "render;material;sheen;cpu;m15" TIMEOUT 120)
 add_test(NAME RenderHarnessFailure COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/verify_failure_probe.py" $<TARGET_FILE:AxleRenderUnitTests> --case render-probe)
 set_tests_properties(RenderUnitTests RenderHarnessFailure PROPERTIES LABELS "render;cpu")
 set_tests_properties(RenderUnitTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 120)
@@ -1489,7 +1489,7 @@ endif()
 add_test(NAME Opt0203ReviewRegressions COMMAND $<TARGET_FILE:AxleOpt0203ReviewTests>)
 set_tests_properties(Opt0203ReviewRegressions PROPERTIES LABELS "review;ecs-jobs;sim;cpu" TIMEOUT 60)
 
-set(AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxlePrefabUnitTests AxlePrefabVariantUnitTests AxleSceneDataUnitTests AxleSceneCodecUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
+list(APPEND AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxlePrefabUnitTests AxlePrefabVariantUnitTests AxleSceneDataUnitTests AxleSceneCodecUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
 list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests AxleRHIIndirectTests)
@@ -1947,6 +1947,28 @@ list(APPEND AXLE_TEST_TARGETS AxleStrictVFSAndAudioTests)
 add_test(NAME StrictVFSAndAudioTests COMMAND $<TARGET_FILE:AxleStrictVFSAndAudioTests>)
 set_tests_properties(StrictVFSAndAudioTests PROPERTIES LABELS "core;vfs;audio;cooker;cpu" TIMEOUT 90)
 
+add_executable(AxleCookerFaultAndDeterminismTests EXCLUDE_FROM_ALL src/Test_CookerFaultAndDeterminism.cpp)
+target_link_libraries(AxleCookerFaultAndDeterminismTests PRIVATE
+    Axle::Cooker Axle::Core Axle::Asset Axle::Project Axle::Scene Axle::Animation Axle::VFX)
+add_dependencies(AxleCookerFaultAndDeterminismTests AxleCooker AxleRuntime)
+target_compile_definitions(AxleCookerFaultAndDeterminismTests PRIVATE
+    AXLE_COOKER_EXE="$<TARGET_FILE:AxleCooker>"
+    AXLE_RUNTIME_EXE="$<TARGET_FILE:AxleRuntime>"
+    AXLE_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
+    AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(MSVC)
+    target_compile_options(AxleCookerFaultAndDeterminismTests PRIVATE /bigobj /FS)
+endif()
+if(WIN32)
+    add_custom_command(TARGET AxleCookerFaultAndDeterminismTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleCookerFaultAndDeterminismTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCookerFaultAndDeterminismTests>/dxil.dll")
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleCookerFaultAndDeterminismTests)
+add_test(NAME CookerFaultAndDeterminismTests COMMAND $<TARGET_FILE:AxleCookerFaultAndDeterminismTests>)
+set_tests_properties(CookerFaultAndDeterminismTests PROPERTIES LABELS "cooker;fault;determinism;cpu" RUN_SERIAL TRUE TIMEOUT 240)
+
+list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the

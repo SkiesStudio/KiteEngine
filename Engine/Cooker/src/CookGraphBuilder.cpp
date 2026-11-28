@@ -116,14 +116,14 @@ namespace Axle {
                 stripped.erase(0, 7);
             }
 
-            std::filesystem::path combined = stripped;
+            std::filesystem::path combined;
             if (stripped.rfind("..", 0) == 0 && !ownerDirRelativeToAssets.empty()) {
                 combined = (ownerDirRelativeToAssets / PathFromUtf8(stripped)).lexically_normal();
             } else {
                 combined = PathFromUtf8(stripped).lexically_normal();
             }
 
-            const std::string combinedGeneric = combined.generic_string();
+            const std::string combinedGeneric = PathToUtf8(combined);
             if (combined.is_absolute() || combinedGeneric == ".." || combinedGeneric.rfind("../", 0) == 0) {
                 outError = "Relative path escapes asset root: " + clean;
                 return false;
@@ -1640,7 +1640,7 @@ namespace Axle {
 
             const auto rel = std::filesystem::relative(it->path(), outSnapshot.AssetDirectory, ec);
             if (ec) continue;
-            const std::string relStr = rel.generic_string();
+            const std::string relStr = PathToUtf8(rel);
             const std::string normKey = ToLowerAscii(relStr);
 
             u64 embeddedId = 0;
@@ -1720,7 +1720,7 @@ namespace Axle {
                             if (!it->is_regular_file()) continue;
                             const auto rel = std::filesystem::relative(it->path(), srcDir, ec);
                             if (ec) continue;
-                            const std::string mountRel = "Plugins/" + plugin.Id + "/" + rel.generic_string();
+                            const std::string mountRel = "Plugins/" + plugin.Id + "/" + PathToUtf8(rel);
                             u64 embeddedId = 0;
                             FileSystem::ReadFileIdentity(it->path(), embeddedId);
                             CookSnapshotFile f;
@@ -1795,14 +1795,14 @@ namespace Axle {
         };
 
         if (!snapshot.Config.StartScene.empty()) {
-            seedFile(snapshot.Config.StartScene.generic_string(), "StartScene", CookTargetKind::Scene);
+            seedFile(PathToUtf8(snapshot.Config.StartScene), "StartScene", CookTargetKind::Scene);
         }
         for (size_t i = 0; i < snapshot.Config.IncludedScenes.size(); ++i) {
-            seedFile(snapshot.Config.IncludedScenes[i].generic_string(),
+            seedFile(PathToUtf8(snapshot.Config.IncludedScenes[i]),
                      "IncludedScenes[" + std::to_string(i) + "]", CookTargetKind::Scene);
         }
         for (size_t i = 0; i < snapshot.Config.DynamicAssetRoots.size(); ++i) {
-            const std::string rawRoot = snapshot.Config.DynamicAssetRoots[i].generic_string();
+            const std::string rawRoot = PathToUtf8(snapshot.Config.DynamicAssetRoots[i]);
             std::string relPath, normKey, normErr;
             const std::string field = "DynamicAssetRoots[" + std::to_string(i) + "]";
             if (!NormalizeAssetPath(rawRoot, {}, relPath, normKey, normErr)) {
