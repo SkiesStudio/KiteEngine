@@ -23,6 +23,7 @@ namespace Axle::RHI {
             const Recorder& prepare = {}, const Recorder& draw = {}, nri::Texture* blitSource = nullptr);
         uint64_t GetPresentCount() const;
         bool IsVSync() const;
+        static const char* GetBlitShaderSource();
     private:
         struct Storage;
         std::unique_ptr<Storage> m_Storage;

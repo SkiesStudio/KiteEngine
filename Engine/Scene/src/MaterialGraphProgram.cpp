@@ -62,6 +62,76 @@ namespace {
         outProgram=std::move(candidate); return true;
     }
 
+    bool MaterialGraphProgram::EnumerateCompileDescs(
+        const MaterialGraphDocument& document,
+        RHI::RHIShaderFormat format,
+        std::vector<RHI::RHIShaderCompileDesc>& outDescs,
+        MaterialGraphDiagnostic* error,
+        const MaterialNodeRegistry& definitions,
+        const MaterialHLSLRegistry& lowerings,
+        RHI::RHIType backend) {
+        outDescs.clear();
+        CompiledMaterialGraphProgram candidate;
+        if (!Prepare(document, format, candidate, error, definitions, lowerings, MaterialGraphCompilerBackend::DXC, backend)) {
+            return false;
+        }
+        auto makeDesc = [&](const char* entry, RHI::RHIShaderStage stage, std::vector<RHI::RHIShaderMacro> macros = {}) {
+            RHI::RHIShaderCompileDesc desc;
+            desc.Source = candidate.HLSL;
+            desc.SourcePath = "mg_generated_material.hlsl";
+            desc.Format = candidate.Vertex.Format;
+            desc.Stage = stage;
+            desc.EntryPoint = entry;
+            desc.Macros = std::move(macros);
+            return desc;
+        };
+        outDescs.reserve(13);
+        outDescs.push_back(makeDesc("VSMain", RHI::RHIShaderStage::Vertex));
+        outDescs.push_back(makeDesc("VSMainSkinned", RHI::RHIShaderStage::Vertex, {{"AXLE_SKINNED_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSMain", RHI::RHIShaderStage::Fragment));
+        outDescs.push_back(makeDesc("PSNormalMain", RHI::RHIShaderStage::Fragment));
+        outDescs.push_back(makeDesc("PSReflectionMain", RHI::RHIShaderStage::Fragment));
+        outDescs.push_back(makeDesc("PSSSSMain", RHI::RHIShaderStage::Fragment));
+        outDescs.push_back(makeDesc("PSReflectionSSSMain", RHI::RHIShaderStage::Fragment));
+        outDescs.push_back(makeDesc("VSMainParticleBillboard", RHI::RHIShaderStage::Vertex,
+            {{"AXLE_PARTICLE_VERTEX", "1"}, {"AXLE_PARTICLE_BILLBOARD_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("VSMainParticleRibbon", RHI::RHIShaderStage::Vertex,
+            {{"AXLE_PARTICLE_VERTEX", "1"}, {"AXLE_PARTICLE_RIBBON_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("VSMainParticleMesh", RHI::RHIShaderStage::Vertex,
+            {{"AXLE_PARTICLE_VERTEX", "1"}, {"AXLE_PARTICLE_MESH_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSMainParticle", RHI::RHIShaderStage::Fragment, {{"AXLE_PARTICLE_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSParticleReactiveMain", RHI::RHIShaderStage::Fragment, {{"AXLE_PARTICLE_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSParticleNormalMain", RHI::RHIShaderStage::Fragment, {{"AXLE_PARTICLE_VERTEX", "1"}}));
+        return true;
+    }
+
+    bool MaterialGraphProgram::ValidatePrewarmedReflections(
+        const MaterialGraphDocument& document,
+        RHI::RHIShaderFormat format,
+        const std::vector<RHI::RHIShaderReflection>& stageReflections13,
+        MaterialGraphDiagnostic* error,
+        const MaterialNodeRegistry& definitions,
+        const MaterialHLSLRegistry& lowerings,
+        RHI::RHIType backend) {
+        if (stageReflections13.size() != 13) {
+            if (error) *error = CompileError(document, "Expected 13 MaterialGraph stage reflections for validation", "MG_REFL_COUNT", "Validate");
+            return false;
+        }
+        CompiledMaterialGraphProgram candidate;
+        if (!Prepare(document, format, candidate, error, definitions, lowerings, MaterialGraphCompilerBackend::DXC, backend)) {
+            return false;
+        }
+        candidate.ParticleBillboardVertex.Data = { 1 };
+        candidate.ParticleRibbonVertex.Data = { 1 };
+        candidate.ParticleMeshVertex.Data = { 1 };
+        candidate.Reflection = RHI::RHIShaderReflection::Merge({ stageReflections13[0], stageReflections13[2] });
+        candidate.SkinnedReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[1], stageReflections13[2] });
+        candidate.ParticleBillboardReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[7], stageReflections13[10] });
+        candidate.ParticleRibbonReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[8], stageReflections13[10] });
+        candidate.ParticleMeshReflection = RHI::RHIShaderReflection::Merge({ stageReflections13[9], stageReflections13[10] });
+        return Finalize(candidate, error);
+    }
+
     bool MaterialGraphProgram::Prepare(const MaterialGraphDocument& document, RHI::RHIShaderFormat format,
                                      CompiledMaterialGraphProgram& candidate, MaterialGraphDiagnostic* error,
                                      const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings,

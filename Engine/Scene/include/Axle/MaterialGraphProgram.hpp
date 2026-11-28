@@ -56,6 +56,22 @@ namespace Axle {
         // All outputs remain unchanged on failure. No synthetic legacy metadata.
         static bool BuildLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
                                 MaterialBindingPlan& plan, std::string& key, MaterialGraphDiagnostic* error = nullptr);
+        static bool EnumerateCompileDescs(
+            const MaterialGraphDocument& document,
+            RHI::RHIShaderFormat format,
+            std::vector<RHI::RHIShaderCompileDesc>& outDescs,
+            MaterialGraphDiagnostic* error = nullptr,
+            const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+            const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
+            RHI::RHIType backend = RHI::RHIType::None);
+        static bool ValidatePrewarmedReflections(
+            const MaterialGraphDocument& document,
+            RHI::RHIShaderFormat format,
+            const std::vector<RHI::RHIShaderReflection>& stageReflections13,
+            MaterialGraphDiagnostic* error = nullptr,
+            const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+            const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
+            RHI::RHIType backend = RHI::RHIType::None);
     private:
         friend class MaterialGraphRuntime;
         friend class MaterialGraphCompileQueue;

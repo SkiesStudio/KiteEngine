@@ -103,15 +103,6 @@ namespace Axle::RHI {
 
             const std::string baseName = std::filesystem::path(req).filename().generic_string();
             std::vector<std::filesystem::path> candidates;
-            if (!req.empty()) {
-                candidates.push_back(PathFromUtf8(req));
-                if (req.rfind("shaders/", 0) != 0) {
-                    candidates.push_back(PathFromUtf8("shaders/" + req));
-                }
-            }
-            if (!baseName.empty()) {
-                candidates.push_back(PathFromUtf8("shaders/" + baseName));
-            }
             if (!m_SourcePath.empty()) {
                 const auto srcParent = PathFromUtf8(m_SourcePath).parent_path();
                 if (!srcParent.empty()) {
@@ -124,26 +115,52 @@ namespace Axle::RHI {
                 if (!req.empty()) candidates.push_back(dirPath / PathFromUtf8(req));
                 if (!baseName.empty()) candidates.push_back(dirPath / PathFromUtf8(baseName));
             }
+            if (!req.empty()) {
+                candidates.push_back(PathFromUtf8(req));
+                if (req.rfind("shaders/", 0) != 0) {
+                    candidates.push_back(PathFromUtf8("shaders/" + req));
+                }
+            }
+            if (!baseName.empty()) {
+                candidates.push_back(PathFromUtf8("shaders/" + baseName));
+            }
 
             if (m_Utils) {
                 for (const auto& candidate : candidates) {
                     if (candidate.empty()) continue;
-                    std::filesystem::path loadTarget;
-                    if (FileSystem::Exists(candidate)) {
-                        loadTarget = candidate;
-                    } else {
-                        const auto resolved = FileSystem::ResolveAssetPath(candidate);
-                        if (!resolved.empty() && FileSystem::Exists(resolved)) {
-                            loadTarget = resolved;
+                    std::string text;
+                    bool found = false;
+                    if (candidate.is_absolute()) {
+                        std::error_code ec;
+                        if (std::filesystem::is_regular_file(candidate, ec)) {
+                            text = FileSystem::ReadTextFile(candidate);
+                            if (text.empty()) {
+                                std::ifstream f(candidate, std::ios::binary);
+                                if (f.is_open()) {
+                                    std::stringstream sbuf;
+                                    sbuf << f.rdbuf();
+                                    text = sbuf.str();
+                                }
+                            }
+                            found = true;
                         }
                     }
-                    if (loadTarget.empty()) continue;
-
-                    const std::string text = FileSystem::ReadTextFile(loadTarget);
-                    if (text.empty()) {
-                        const auto stat = FileSystem::StatFile(loadTarget);
-                        if (!stat.Exists) continue;
+                    if (!found) {
+                        std::filesystem::path loadTarget;
+                        if (FileSystem::Exists(candidate)) {
+                            loadTarget = candidate;
+                        } else {
+                            const auto resolved = FileSystem::ResolveAssetPath(candidate);
+                            if (!resolved.empty() && FileSystem::Exists(resolved)) {
+                                loadTarget = resolved;
+                            }
+                        }
+                        if (!loadTarget.empty()) {
+                            text = FileSystem::ReadTextFile(loadTarget);
+                            found = !text.empty() || FileSystem::StatFile(loadTarget).Exists;
+                        }
                     }
+                    if (!found) continue;
                     IDxcBlobEncoding* pEncoding = nullptr;
                     const HRESULT blobHr = m_Utils->CreateBlob(
                         text.empty() ? "" : text.data(),
@@ -868,13 +885,6 @@ namespace Axle::RHI {
 
                 const std::string baseName = std::filesystem::path(req).filename().generic_string();
                 std::vector<std::filesystem::path> candidates;
-                candidates.push_back(PathFromUtf8(req));
-                if (req.rfind("shaders/", 0) != 0) {
-                    candidates.push_back(PathFromUtf8("shaders/" + req));
-                }
-                if (!baseName.empty()) {
-                    candidates.push_back(PathFromUtf8("shaders/" + baseName));
-                }
                 if (!currentSourcePath.empty()) {
                     const auto srcParent = PathFromUtf8(currentSourcePath).parent_path();
                     if (!srcParent.empty()) {
@@ -891,6 +901,13 @@ namespace Axle::RHI {
                         candidates.push_back(dirPath / PathFromUtf8(baseName));
                     }
                 }
+                candidates.push_back(PathFromUtf8(req));
+                if (req.rfind("shaders/", 0) != 0) {
+                    candidates.push_back(PathFromUtf8("shaders/" + req));
+                }
+                if (!baseName.empty()) {
+                    candidates.push_back(PathFromUtf8("shaders/" + baseName));
+                }
 
                 for (const auto& candidate : candidates) {
                     if (candidate.empty()) {
@@ -898,21 +915,35 @@ namespace Axle::RHI {
                     }
                     std::filesystem::path resolvedTarget;
                     std::string incText;
-                    if (FileSystem::Exists(candidate)) {
-                        resolvedTarget = candidate.lexically_normal();
-                        incText = FileSystem::ReadTextFile(candidate);
-                    } else {
-                        const auto vfsResolved = FileSystem::ResolveAssetPath(candidate);
-                        if (!vfsResolved.empty() && FileSystem::Exists(vfsResolved)) {
-                            resolvedTarget = vfsResolved.lexically_normal();
-                            incText = FileSystem::ReadTextFile(vfsResolved);
-                        } else if (std::filesystem::exists(candidate)) {
+                    if (candidate.is_absolute()) {
+                        std::error_code ec;
+                        if (std::filesystem::is_regular_file(candidate, ec)) {
                             resolvedTarget = candidate.lexically_normal();
                             std::ifstream f(candidate, std::ios::binary);
                             if (f.is_open()) {
                                 std::stringstream sbuf;
                                 sbuf << f.rdbuf();
                                 incText = sbuf.str();
+                            }
+                        }
+                    }
+                    if (resolvedTarget.empty()) {
+                        if (FileSystem::Exists(candidate)) {
+                            resolvedTarget = candidate.lexically_normal();
+                            incText = FileSystem::ReadTextFile(candidate);
+                        } else {
+                            const auto vfsResolved = FileSystem::ResolveAssetPath(candidate);
+                            if (!vfsResolved.empty() && FileSystem::Exists(vfsResolved)) {
+                                resolvedTarget = vfsResolved.lexically_normal();
+                                incText = FileSystem::ReadTextFile(vfsResolved);
+                            } else if (std::filesystem::exists(candidate)) {
+                                resolvedTarget = candidate.lexically_normal();
+                                std::ifstream f(candidate, std::ios::binary);
+                                if (f.is_open()) {
+                                    std::stringstream sbuf;
+                                    sbuf << f.rdbuf();
+                                    incText = sbuf.str();
+                                }
                             }
                         }
                     }

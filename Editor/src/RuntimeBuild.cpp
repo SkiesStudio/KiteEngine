@@ -382,7 +382,7 @@ bool BindRuntimeExport(const RuntimeBuildRequest& request, const RuntimeBuildRes
         settings.ProjectPath = result.GenerationDirectory / "project/Project.axleproj";
         settings.AssetDirectory = result.GenerationDirectory / "project/assets";
         settings.ExecutableDirectory = result.ExecutableDirectory; settings.RequireScriptsDll = false;
-        settings.ShaderDirectory = result.CookOnly ? result.GenerationDirectory / "source/Engine/Resources/Shaders" : result.ExecutableDirectory / "Resources/Shaders";
+        settings.ShaderDirectory = result.CookOnly ? result.GenerationDirectory / "source/Engine/Resources/Shaders" : result.FrozenSourceDirectory / "Engine/Resources/Shaders";
         const auto prior = settings.Preflight;
         settings.Preflight = [request, result, prior](std::string& diagnostic) {
             try {

@@ -28,6 +28,7 @@ namespace Axle {
         bool CookTextures = true;                          // Compress/cook textures into .axletex + CookManifest
         bool StripRawCookedTextures = false;               // Omit raw .png/.tga/.hdr from Data.axlepak when cooked
         bool IncludeShaders = true;                        // Bundle Engine shaders (Checkerboard, Skybox, etc.)
+        bool PrewarmShaders = true;                        // Compile DXIL/SPIR-V .axleshader blobs + REFL into Data.axlepak
         std::filesystem::path ShaderDirectory;             // Explicit product resources; no cwd fallback when supplied
         std::filesystem::path ExecutableDirectory;         // Explicit build output; no cross-config fallback when set
         bool CopyExecutables = true;                       // Bundle AxleRuntime.exe & AxleScripts.dll
@@ -52,6 +53,7 @@ namespace Axle {
         std::filesystem::path PackagePath;
         size_t TotalAssetsCooked = 0;
         size_t TexturesCooked = 0;
+        size_t ShadersPrewarmed = 0;
         size_t DerivedCacheHits = 0;
         size_t DerivedCacheMisses = 0;
         uint64_t PackageSizeBytes = 0;

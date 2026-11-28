@@ -10,6 +10,15 @@
 #include <utility>
 
 namespace Axle::RHI {
+    const char* RHIPresentationContext::GetBlitShaderSource() {
+        return R"(
+                    Texture2D image:register(t0,space1); SamplerState linearSampler:register(s0,space0);
+                    struct Output { float4 position:SV_Position; float2 uv:TEXCOORD0; };
+                    Output VSMain(uint id:SV_VertexID){Output o; o.uv=float2((id<<1)&2,id&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;}
+                    float4 PSMain(Output i):SV_Target0{return image.Sample(linearSampler,i.uv);}
+                )";
+    }
+
     struct RHIPresentationContext::Storage {
         RHISurface Surface;
         RHISwapChain SwapChain;
@@ -37,13 +46,7 @@ namespace Axle::RHI {
                 nri::PipelineLayoutDesc desc{}; desc.descriptorSets=&set; desc.descriptorSetNum=1;
                 desc.rootSamplers=&sampler; desc.rootSamplerNum=1; desc.shaderStages=nri::StageBits::VERTEX_SHADER|nri::StageBits::FRAGMENT_SHADER;
                 if (!ImageLayout.Init(desc)) return false;
-                constexpr const char* shader=R"(
-                    Texture2D image:register(t0,space1); SamplerState linearSampler:register(s0,space0);
-                    struct Output { float4 position:SV_Position; float2 uv:TEXCOORD0; };
-                    Output VSMain(uint id:SV_VertexID){Output o; o.uv=float2((id<<1)&2,id&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;}
-                    float4 PSMain(Output i):SV_Target0{return image.Sample(linearSampler,i.uv);}
-                )";
-                RHIShaderCompileDesc compile; compile.Source=shader;
+                RHIShaderCompileDesc compile; compile.Source = RHIPresentationContext::GetBlitShaderSource();
                 compile.Format=device.GetBackend()==RHIType::Vulkan?RHIShaderFormat::SPIRV:RHIShaderFormat::DXIL;
                 compile.Stage=RHIShaderStage::Vertex; compile.EntryPoint="VSMain";
                 auto vs=RHIShaderCompiler::Get().Compile(compile); if(!vs.Success)return false; ImageVS=std::move(vs.Bytecode);

@@ -15,6 +15,7 @@
 #include <Axle/Project.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/SectionedBinaryContainer.hpp>
+#include <Axle/ShaderPrewarmer.hpp>
 #include <Axle/TextureCooker.hpp>
 #include <Axle/TextureDescriptor.hpp>
 #include <Axle/UUID.hpp>
@@ -297,6 +298,33 @@ namespace Axle {
                 AXLE_INFO("ProjectCooker: Bundled project configuration '{0}'", PathToUtf8(projFile.filename()));
             }
 
+            ProjectCookProfileConfig activeProfile{};
+            activeProfile.Name = (settings.Profile == CookProfile::Shipping) ? "Shipping" : "Development";
+            if (!projFile.empty() && std::filesystem::is_regular_file(projFile, ec)) {
+                auto cfgProj = std::make_shared<Project>();
+                ProjectSerializer cfgSer(cfgProj);
+                if (cfgSer.Deserialize(projFile)) {
+                    std::string resolvedProfName;
+                    AssetLinter::ResolveProfile(cfgProj->GetConfig(), activeProfile.Name, activeProfile, resolvedProfName);
+                }
+            }
+            const SHA256Digest profileHash = DerivedCacheStore::ComputeCookProfileHash(activeProfile);
+
+            std::unique_ptr<DerivedCacheStore> derivedCache;
+            if (settings.EnableDerivedCache) {
+                std::filesystem::path cacheRoot = settings.DerivedCacheDirectory;
+                if (cacheRoot.empty() && !projFile.empty()) {
+                    cacheRoot = DerivedCacheStore::DefaultCacheRootForProject(projFile);
+                }
+                if (!cacheRoot.empty()) {
+                    derivedCache = std::make_unique<DerivedCacheStore>(cacheRoot);
+                }
+            }
+
+            std::vector<std::filesystem::path> prewarmMaterialGraphs;
+            std::vector<std::filesystem::path> prewarmParticleEmitters;
+            std::vector<std::filesystem::path> prewarmCustomShaders;
+
             // 2. Asset Directory Traversal
             const auto& assetDir = effectiveAssets;
             std::vector<std::filesystem::path> assetFiles;
@@ -321,29 +349,6 @@ namespace Axle {
                     if (na != nb) return na < nb;
                     return PathToUtf8(a) < PathToUtf8(b);
                 });
-
-                ProjectCookProfileConfig activeProfile{};
-                activeProfile.Name = (settings.Profile == CookProfile::Shipping) ? "Shipping" : "Development";
-                if (!projFile.empty() && std::filesystem::is_regular_file(projFile, ec)) {
-                    auto cfgProj = std::make_shared<Project>();
-                    ProjectSerializer cfgSer(cfgProj);
-                    if (cfgSer.Deserialize(projFile)) {
-                        std::string resolvedProfName;
-                        AssetLinter::ResolveProfile(cfgProj->GetConfig(), activeProfile.Name, activeProfile, resolvedProfName);
-                    }
-                }
-                const SHA256Digest profileHash = DerivedCacheStore::ComputeCookProfileHash(activeProfile);
-
-                std::unique_ptr<DerivedCacheStore> derivedCache;
-                if (settings.EnableDerivedCache) {
-                    std::filesystem::path cacheRoot = settings.DerivedCacheDirectory;
-                    if (cacheRoot.empty() && !projFile.empty()) {
-                        cacheRoot = DerivedCacheStore::DefaultCacheRootForProject(projFile);
-                    }
-                    if (!cacheRoot.empty()) {
-                        derivedCache = std::make_unique<DerivedCacheStore>(cacheRoot);
-                    }
-                }
 
                 auto isRawTextureExt = [](const std::string& e) {
                     return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".tga" || e == ".bmp" || e == ".hdr";
@@ -636,6 +641,27 @@ namespace Axle {
                     packagedNormPaths.insert(normVirt);
                     result.TotalAssetsCooked++;
 
+                    if (ext == ".axleasset") {
+                        const AssetKind kind = AssetDSL::PeekAssetKindFromFile(path);
+                        if (kind == AssetKind::Material) {
+                            const std::string matText = FileSystem::ReadTextFile(path);
+                            AssetDocument matDoc;
+                            if (AssetDSL::ParseSource(matText, matDoc, nullptr) && matDoc.Root) {
+                                std::string matType = matDoc.Root->GetString("type", "");
+                                std::transform(matType.begin(), matType.end(), matType.begin(), [](unsigned char c) {
+                                    return static_cast<char>(std::tolower(c));
+                                });
+                                if (matType == "graph") {
+                                    prewarmMaterialGraphs.push_back(path);
+                                }
+                            }
+                        } else if (kind == AssetKind::ParticleEmitter) {
+                            prewarmParticleEmitters.push_back(path);
+                        }
+                    } else if (ext == ".hlsl") {
+                        prewarmCustomShaders.push_back(path);
+                    }
+
                     if (progressCb) {
                         float p = static_cast<float>(i + 1) / static_cast<float>(total);
                         progressCb(virtPath, p);
@@ -678,7 +704,8 @@ namespace Axle {
                 }
             }
 
-            // 3. Engine Resources & Shaders
+            // 3. Engine Resources & Shaders + Unified Prewarm (.axleshader)
+            std::filesystem::path resolvedShaderDir;
             if (settings.IncludeShaders) {
                 if (IsCancelled(settings)) {
                     result.Cancelled = true;
@@ -703,6 +730,7 @@ namespace Axle {
                         break;
                     }
                 }
+                resolvedShaderDir = shaderDir;
 
                 if (!shaderDir.empty()) {
                     AXLE_INFO("ProjectCooker: Packaging engine shaders from '{0}'", PathToUtf8(shaderDir));
@@ -718,6 +746,43 @@ namespace Axle {
                             result.TotalAssetsCooked++;
                         }
                     }
+                }
+
+                if (settings.PrewarmShaders) {
+                    ShaderPrewarmRequest prewarmReq;
+                    prewarmReq.ShaderDirectory = resolvedShaderDir;
+                    prewarmReq.AssetDirectory = assetDir;
+                    prewarmReq.TargetBackends = settings.TargetBackends;
+                    prewarmReq.MaterialGraphAssets = prewarmMaterialGraphs;
+                    prewarmReq.ParticleEmitterAssets = prewarmParticleEmitters;
+                    prewarmReq.CustomShaderAssets = prewarmCustomShaders;
+                    prewarmReq.IncludeEngineShaders = !resolvedShaderDir.empty();
+                    prewarmReq.StrictEngineInventory = false;
+                    prewarmReq.DerivedCache = derivedCache.get();
+                    prewarmReq.ProfileHash = profileHash;
+                    prewarmReq.CancelFlag = settings.CancelFlag;
+
+                    const ShaderPrewarmResult prewarmRes = ShaderPrewarmer::Prewarm(prewarmReq);
+                    if (prewarmRes.Cancelled) {
+                        result.Cancelled = true;
+                        result.ErrorMessage = prewarmRes.ErrorMessage.empty() ? "Cook cancelled" : prewarmRes.ErrorMessage;
+                        return result;
+                    }
+                    if (!prewarmRes.Success) {
+                        result.ErrorMessage = prewarmRes.ErrorMessage;
+                        return result;
+                    }
+                    result.DerivedCacheHits += prewarmRes.CacheHits;
+                    result.DerivedCacheMisses += prewarmRes.CacheMisses;
+                    for (const auto& artifact : prewarmRes.Artifacts) {
+                        if (!writer.AddData(artifact.VirtualPath, artifact.Bytes.data(), artifact.Bytes.size())) {
+                            throw std::runtime_error("Failed to append prewarmed shader: " + artifact.VirtualPath);
+                        }
+                        result.TotalAssetsCooked++;
+                        result.ShadersPrewarmed++;
+                    }
+                    AXLE_INFO("ProjectCooker: Prewarmed {0} .axleshader artifact(s) for backends '{1}' (cache hits={2}, misses={3})",
+                        result.ShadersPrewarmed, settings.TargetBackends, prewarmRes.CacheHits, prewarmRes.CacheMisses);
                 }
             }
 
@@ -735,13 +800,22 @@ namespace Axle {
             AXLE_INFO("ProjectCooker: Package archive '{0}' created ({1} assets, {2} KB)",
                 settings.PackageName, result.TotalAssetsCooked, result.PackageSizeBytes / 1024);
 
-            // 5. Copy Standalone Executables & DLLs
+            // 5. Copy Standalone Executables & DLLs (omit DXC & loose Resources in Shipping)
             if (settings.CopyExecutables) {
-                for (const auto* companion : {"AxleRuntimeHost.dll", "dxcompiler.dll", "dxil.dll", "Resources", "AxleRuntime.build.receipt"}) {
-                    const auto source = settings.ExecutableDirectory / companion;
-                    if (settings.ExecutableDirectory.empty() || !std::filesystem::exists(source)) continue;
-                    std::filesystem::copy(source, outputDir / companion,
-                        std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+                if (settings.Profile == CookProfile::Shipping) {
+                    for (const auto* companion : {"AxleRuntimeHost.dll", "AxleRuntime.build.receipt"}) {
+                        const auto source = settings.ExecutableDirectory / companion;
+                        if (settings.ExecutableDirectory.empty() || !std::filesystem::exists(source)) continue;
+                        std::filesystem::copy(source, outputDir / companion,
+                            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+                    }
+                } else {
+                    for (const auto* companion : {"AxleRuntimeHost.dll", "dxcompiler.dll", "dxil.dll", "Resources", "AxleRuntime.build.receipt"}) {
+                        const auto source = settings.ExecutableDirectory / companion;
+                        if (settings.ExecutableDirectory.empty() || !std::filesystem::exists(source)) continue;
+                        std::filesystem::copy(source, outputDir / companion,
+                            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+                    }
                 }
                 if (!runtimeExe.empty()) {
                     auto targetExe = outputDir / "AxleRuntime.exe";

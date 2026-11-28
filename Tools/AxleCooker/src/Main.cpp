@@ -30,6 +30,7 @@ namespace {
             << "  --backends <list>           Target shader backends (default: dx12,vulkan)\n"
             << "  --no-bake-meshes            Skip baking text .axle/.axlemesh into .axlebin\n"
             << "  --no-shaders                Skip bundling engine shader sources\n"
+            << "  --no-prewarm-shaders        Skip offline DXIL/SPIR-V .axleshader prewarming\n"
             << "  --shaders-dir <dir>         Explicit shader directory\n"
             << "  --copy-executables          Copy standalone player binaries when available\n"
             << "  --executable-dir <dir>      Explicit executable directory for standalone binaries\n"
@@ -115,6 +116,8 @@ namespace {
                 settings.BakeMeshesToBinary = false;
             } else if (arg == "--no-shaders") {
                 settings.IncludeShaders = false;
+            } else if (arg == "--no-prewarm-shaders") {
+                settings.PrewarmShaders = false;
             } else if (arg == "--shaders-dir") {
                 std::string val;
                 if (!needValue(arg, val)) return 2;
@@ -179,6 +182,7 @@ namespace {
         std::cout << "AxleCooker pack PASS [" << profileName << "]: "
                   << Axle::PathToUtf8(res.PackagePath)
                   << " (" << res.TotalAssetsCooked << " assets, "
+                  << res.ShadersPrewarmed << " shaders, "
                   << res.PackageSizeBytes << " bytes)\n";
         return 0;
     }

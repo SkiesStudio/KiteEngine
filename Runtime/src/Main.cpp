@@ -7,6 +7,8 @@
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/RHI/RHISwitcher.hpp>
 #include <Axle/RHI/RHIPresentationContext.hpp>
+#include <Axle/RHI/RHIShader.hpp>
+#include <Axle/FileSystem.hpp>
 #include <Axle/RenderService.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/ProjectSerializer.hpp>
@@ -117,6 +119,7 @@ int RuntimeMain(int argc, char** argv) {
         bool verifySimulation = false;
         bool checkContent = false;
         bool verifyUISequence = false;
+        bool requirePrewarmedShaders = false;
         std::filesystem::path captureFramePath;
         auto rhiConfig = Axle::RHI::RHISwitcher::ParseCommandLine(argc, argv);
         for (int i = 1; i < argc; ++i) {
@@ -124,6 +127,7 @@ int RuntimeMain(int argc, char** argv) {
             if (arg == "--verify-simulation") verifySimulation = true;
             else if (arg == "--check-content") checkContent = true;
             else if (arg == "--ui-verify-sequence") verifyUISequence = true;
+            else if (arg == "--require-prewarmed-shaders") requirePrewarmedShaders = true;
             else if (arg.rfind("--capture-frame=", 0) == 0) captureFramePath = Axle::PathFromUtf8(arg.substr(16));
             else if (arg.rfind("--frames=", 0) == 0) {
                 size_t consumed = 0; const auto value = std::stoul(arg.substr(9),&consumed);
@@ -137,6 +141,14 @@ int RuntimeMain(int argc, char** argv) {
 
         const auto startup = Axle::PrepareRuntimeStartup(projectPath,rhiConfig);
         projectPath = startup.ProjectPath; rhiConfig = startup.Backend;
+#if defined(AXLE_SHIPPING)
+        if (Axle::FileSystem::HasMountedPackage()) {
+            requirePrewarmedShaders = true;
+        }
+#endif
+        if (requirePrewarmedShaders) {
+            Axle::RHI::RHIShaderCompiler::Get().SetAllowDXCFallback(false);
+        }
         if (checkContent) {
             if (!startup.ProjectDefinition) throw std::runtime_error("Content preflight requires a project");
             Axle::Log::Init(); Axle::JobSystem::Init(4);
@@ -210,6 +222,20 @@ int RuntimeMain(int argc, char** argv) {
         if(!verifySimulation&&nativePresenter) {
             AXLE_INFO("Runtime frames presented: {0}",nativePresenter->GetPresentCount());
             if(frameLimit&&nativePresenter->GetPresentCount()!=frameLimit)throw std::runtime_error("Bounded Runtime loop did not present all frames");
+        }
+        if (!verifySimulation && !checkContent) {
+            auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+            const uint64_t hits = compiler.GetPrewarmHitCount();
+            const uint64_t dxc = compiler.GetDXCCompileCount();
+            const int initFlag = compiler.IsInitialized() ? 1 : 0;
+            fprintf(stdout, "Runtime shader cache stats: hits=%llu dxc=%llu initialized=%d\n",
+                static_cast<unsigned long long>(hits),
+                static_cast<unsigned long long>(dxc),
+                initFlag);
+            fflush(stdout);
+            if (requirePrewarmedShaders && (dxc > 0 || initFlag != 0)) {
+                throw std::runtime_error("Prewarmed shader enforcement violated: runtime invoked DXC");
+            }
         }
         if (verifyUISequence && !layer->WasUISequenceVerified()) {
             throw std::runtime_error("Runtime UI verification sequence failed: pointer and keyboard actions did not both trigger");

@@ -864,6 +864,31 @@ foreach(backend dx12 vulkan)
     set_tests_properties(ShaderPrewarmHook_${backend} PROPERTIES LABELS "render;shader;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 90)
 endforeach()
 
+# Dedicated M21-B3.2 Offline ShaderPrewarmer, Shipping Gate & DXC-Free Launch Tests
+add_executable(AxleShaderPrewarmTests EXCLUDE_FROM_ALL rendering/ShaderPrewarmMain.cpp)
+target_include_directories(AxleShaderPrewarmTests PRIVATE rendering)
+target_link_libraries(AxleShaderPrewarmTests PRIVATE Axle::Cooker Axle::Scene Axle::Renderer Axle::Asset Axle::RHI)
+add_dependencies(AxleShaderPrewarmTests AxleRuntime AxleCooker)
+target_compile_definitions(AxleShaderPrewarmTests PRIVATE
+    AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders"
+    AXLE_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
+    AXLE_COOKER_EXE="$<TARGET_FILE:AxleCooker>")
+if(WIN32)
+    add_custom_command(TARGET AxleShaderPrewarmTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleShaderPrewarmTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleShaderPrewarmTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleShaderPrewarmTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleShaderPrewarmTests)
+add_test(NAME ShaderPrewarmCPU COMMAND $<TARGET_FILE:AxleShaderPrewarmTests> cpu)
+set_tests_properties(ShaderPrewarmCPU PROPERTIES LABELS "cooker;shader;cpu" TIMEOUT 180)
+foreach(backend dx12 vulkan opengl)
+    add_test(NAME ShaderPrewarm_${backend} COMMAND $<TARGET_FILE:AxleShaderPrewarmTests> ${backend})
+    set_tests_properties(ShaderPrewarm_${backend} PROPERTIES LABELS "cooker;render;shader;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
+endforeach()
+
 add_executable(AxleRHIResourceViewTests EXCLUDE_FROM_ALL rendering/RHIResourceViewMain.cpp)
 target_include_directories(AxleRHIResourceViewTests PRIVATE rendering)
 target_link_libraries(AxleRHIResourceViewTests PRIVATE Axle::UI Axle::Scene)

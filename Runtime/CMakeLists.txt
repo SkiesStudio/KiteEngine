@@ -87,11 +87,6 @@ if(NOT AXLE_BUILD_EDITOR)
     if(MSVC)
         target_link_options(AxleRuntime PRIVATE "/MAP:${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/AxleRuntime.map")
     endif()
-    add_custom_command(TARGET AxleRuntime POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Engine/Resources" "$<TARGET_FILE_DIR:AxleRuntime>/Resources"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleRuntime>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleRuntime>"
-        VERBATIM)
     return()
 endif()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp" CONTENT "namespace Axle { void InitializeCompiledScripts() {} }\n")
