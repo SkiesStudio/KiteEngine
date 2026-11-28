@@ -219,6 +219,60 @@ namespace Axle {
             }
             return output;
         }
+        std::string RewriteProjectConfigPaths(const std::string& text,
+                                              const std::filesystem::path& rootDir,
+                                              const std::filesystem::path& oldFull,
+                                              const std::filesystem::path& newFull,
+                                              const std::filesystem::path& newRel) {
+            static const std::regex propRegex(R"(^([ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*:[ \t]*)(.*?)(\r?)$)");
+            static const std::regex itemRegex(R"(^([ \t]*-[ \t]*)(.*?)(\r?)$)");
+            std::error_code ec;
+            const auto canonRoot = std::filesystem::weakly_canonical(rootDir, ec);
+            const auto effectiveRoot = ec ? rootDir.lexically_normal() : canonRoot;
+
+            enum class ProjPathSection { None, IncludedScenes, DynamicAssetRoots };
+            ProjPathSection section = ProjPathSection::None;
+
+            std::istringstream input(text);
+            std::string line, output;
+            while (std::getline(input, line)) {
+                std::smatch match;
+                if (std::regex_match(line, match, propRegex)) {
+                    auto key = match[2].str();
+                    auto value = match[3].str();
+                    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+                    if (key == "includedscenes") {
+                        section = ProjPathSection::IncludedScenes;
+                    } else if (key == "dynamicassetroots") {
+                        section = ProjPathSection::DynamicAssetRoots;
+                    } else {
+                        section = ProjPathSection::None;
+                        if (key == "startscene" && !value.empty()) {
+                            const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
+                            const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                            std::string replaced;
+                            if (TryRewriteSingleRefValue(plain, {}, effectiveRoot, oldFull, newFull, newRel, replaced)) {
+                                line = match[1].str() + (quoted ? "\"" + replaced + "\"" : replaced) + match[4].str();
+                            }
+                        }
+                    }
+                } else if ((section == ProjPathSection::IncludedScenes || section == ProjPathSection::DynamicAssetRoots) &&
+                           std::regex_match(line, match, itemRegex)) {
+                    const auto value = match[2].str();
+                    const bool quoted = value.size() >= 2 && value.front() == '"' && value.back() == '"';
+                    const auto plain = quoted ? value.substr(1, value.size() - 2) : value;
+                    std::string replaced;
+                    if (TryRewriteSingleRefValue(plain, {}, effectiveRoot, oldFull, newFull, newRel, replaced)) {
+                        line = match[1].str() + (quoted ? "\"" + replaced + "\"" : replaced) + match[3].str();
+                    }
+                }
+                output += line;
+                if (!input.eof()) output += "\n";
+            }
+            return output;
+        }
         bool CollectPathEdits(const std::filesystem::path& root,
                               const std::filesystem::path& oldFull,
                               const std::filesystem::path& newFull,
@@ -237,6 +291,21 @@ namespace Axle {
                 if (after != before) edits.push_back({it->path(), before, after});
             }
             if (ec) { if (error) *error = ec.message(); return false; }
+
+            const auto projectRoot = root.parent_path();
+            if (!projectRoot.empty() && std::filesystem::is_directory(projectRoot, ec)) {
+                for (std::filesystem::directory_iterator it(projectRoot, ec), end; it != end && !ec; it.increment(ec)) {
+                    if (!it->is_regular_file()) continue;
+                    std::string ext = PathToUtf8(it->path().extension());
+                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+                    if (ext != ".axleproj") continue;
+                    auto before = FileSystem::ReadTextFile(it->path());
+                    auto after = RewriteProjectConfigPaths(before, root, oldFull, newFull, newRel);
+                    if (after != before) edits.push_back({it->path(), before, after});
+                }
+            }
             return true;
         }
         bool RollbackEdits(const std::vector<PathEdit>& edits, size_t count, std::string* error) {

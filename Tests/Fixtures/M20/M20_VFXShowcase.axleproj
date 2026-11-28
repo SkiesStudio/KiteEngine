@@ -1,6 +1,6 @@
 # Axle Engine Project Configuration File
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M20_VFXShowcase
   StartScene: scenes/VFXShowcase.axlescene
   AssetDirectory: assets

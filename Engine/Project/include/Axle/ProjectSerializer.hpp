@@ -10,6 +10,7 @@ namespace Axle {
     public:
         ProjectSerializer(std::shared_ptr<Project> project);
 
+        std::string SerializeToString() const;
         bool Serialize(const std::filesystem::path& filepath);
         bool Deserialize(const std::filesystem::path& filepath);
 

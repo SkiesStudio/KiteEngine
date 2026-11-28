@@ -56,9 +56,24 @@ namespace Axle {
         int SSRMaxSteps = 64;
     };
 
+    struct ProjectCookProfileConfig {
+        std::string Name;
+        u32 MaxTextureResolution = 2048;
+        std::string TextureCompressionPolicy = "BCn"; // "BCn" | "Uncompressed"
+        int CompressionLevel = 6;                     // LZ4_HC level [0..12]
+        bool RejectOversizedTextures = false;
+    };
+
     struct ProjectConfig {
-        static constexpr int CurrentSchemaVersion = 1;
+        static constexpr int CurrentSchemaVersion = 2;
         static constexpr size_t NumPhysicsLayers = 32;
+
+        static std::vector<ProjectCookProfileConfig> MakeDefaultCookProfiles() {
+            return {
+                ProjectCookProfileConfig{ "Development", 2048, "BCn", 3, false },
+                ProjectCookProfileConfig{ "Shipping", 2048, "BCn", 9, false }
+            };
+        }
 
         static std::array<std::string, NumPhysicsLayers> MakeDefaultLayerNames() {
             std::array<std::string, NumPhysicsLayers> names{};
@@ -82,7 +97,13 @@ namespace Axle {
         std::filesystem::path ScriptDirectory = "Scripts";
         std::string RHIBackend = "Direct3D12"; // "Direct3D12", "Vulkan", "OpenGL"
         std::vector<std::string> SelectedPlugins;
+        std::vector<std::filesystem::path> IncludedScenes;
+        std::vector<std::filesystem::path> DynamicAssetRoots;
+        std::string DefaultCookProfile = "Development";
+        std::vector<ProjectCookProfileConfig> CookProfiles = MakeDefaultCookProfiles();
         std::string RuntimeSnapshot; // Set only in a compiled product's packaged configuration.
+
+        const ProjectCookProfileConfig* FindCookProfile(std::string_view name) const;
         ProjectRenderSettings RenderSettings{};
         bool HasAuthoredRenderSettings = false;
         std::array<std::string, NumPhysicsLayers> LayerNames = MakeDefaultLayerNames();

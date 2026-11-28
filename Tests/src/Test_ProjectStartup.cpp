@@ -3,6 +3,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/UIComponents.hpp>
+#include <Axle/AssetManager.hpp>
 #include <Axle/UUID.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/UIPalettePanel.hpp>
@@ -160,6 +161,86 @@ int main() {
               lrs.ContactShadowSteps == 24 && lrs.SSRMaxSteps == 96,
               "ProjectSerializer preserves all U10-B1 Environment/Exposure/AA/Reflection & U10-C preset settings cleanly");
         std::filesystem::remove(rtPath);
+    }
+
+    // Verify ProjectConfig v2 roundtrip, rejection rules, and AssetManager::RelocateAsset project relinking
+    {
+        const auto v2Dir = source / "ProjectV2";
+        const auto v2Assets = v2Dir / "assets";
+        std::filesystem::create_directories(v2Assets / "scenes");
+        std::filesystem::create_directories(v2Assets / "prefabs");
+        std::filesystem::create_directories(v2Assets / "moved");
+        std::ofstream(v2Assets / "scenes/Main.axlescene") << "Scene: Main\nEntities:\n";
+        std::ofstream(v2Assets / "scenes/Arena.axlescene") << "Scene: Arena\nEntities:\n";
+
+        auto v2Proj = Project::New(v2Dir);
+        auto& cfg = v2Proj->GetConfig();
+        CHECK(cfg.SchemaVersion == 2, "New project defaults to SchemaVersion 2");
+        cfg.Name = "V2RoundTrip";
+        cfg.StartScene = "scenes/Main.axlescene";
+        cfg.IncludedScenes = { "scenes/Arena.axlescene" };
+        cfg.DynamicAssetRoots = { "prefabs" };
+        cfg.DefaultCookProfile = "Shipping";
+        cfg.CookProfiles = {
+            Axle::ProjectCookProfileConfig{ "Development", 2048, "BCn", 3, false },
+            Axle::ProjectCookProfileConfig{ "Shipping", 1024, "Uncompressed", 9, true }
+        };
+        cfg.LayerNames[5] = "Projectiles";
+        cfg.LayerCollisionMatrix[5] = 0x00FF00FFu;
+        cfg.InputActions.push_back(Axle::ProjectConfig::InputActionData{
+            "Fire", { Axle::ProjectConfig::InputActionBindingData{ 1, 0 } } });
+        cfg.InputAxes.push_back(Axle::ProjectConfig::InputAxisData{
+            "MoveX", 0.05f, { Axle::ProjectConfig::InputAxisBindingData{ 0, 68, 65, 1.0f, 0.0f, 1.0f } } });
+
+        const auto v2Path = v2Dir / "ProjectV2.axleproj";
+        ProjectSerializer v2Ser(v2Proj);
+        const std::string text1 = v2Ser.SerializeToString();
+        CHECK(v2Ser.Serialize(v2Path), "Serialize ProjectConfig v2");
+
+        auto v2Loaded = std::make_shared<Project>();
+        ProjectSerializer v2Loader(v2Loaded);
+        CHECK(v2Loader.Deserialize(v2Path), "Deserialize ProjectConfig v2");
+        const auto& lcfg = v2Loaded->GetConfig();
+        CHECK(lcfg.SchemaVersion == 2 &&
+              lcfg.IncludedScenes.size() == 1 && lcfg.IncludedScenes[0] == std::filesystem::path("scenes/Arena.axlescene") &&
+              lcfg.DynamicAssetRoots.size() == 1 && lcfg.DynamicAssetRoots[0] == std::filesystem::path("prefabs") &&
+              lcfg.DefaultCookProfile == "Shipping" &&
+              lcfg.CookProfiles.size() == 2 &&
+              lcfg.CookProfiles[1].MaxTextureResolution == 1024 &&
+              lcfg.CookProfiles[1].TextureCompressionPolicy == "Uncompressed" &&
+              lcfg.CookProfiles[1].CompressionLevel == 9 &&
+              lcfg.CookProfiles[1].RejectOversizedTextures &&
+              lcfg.LayerNames[5] == "Projectiles" && lcfg.LayerCollisionMatrix[5] == 0x00FF00FFu &&
+              lcfg.InputActions.size() == 1 && lcfg.InputActions[0].Name == "Fire" &&
+              lcfg.InputAxes.size() == 1 && lcfg.InputAxes[0].Name == "MoveX",
+              "ProjectConfig v2 fields + M17 settings round-trip cleanly");
+        CHECK(v2Loader.SerializeToString() == text1, "ProjectConfig v2 SerializeToString is bit-exact deterministic");
+
+        // Reject LegacyProject.axleproj (missing SchemaVersion) & SchemaVersion: 1 & bad profile/escapes
+        const auto legacyFixture = std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/LegacyProject.axleproj";
+        auto badProj = std::make_shared<Project>();
+        CHECK(!ProjectSerializer(badProj).Deserialize(legacyFixture), "LegacyProject without SchemaVersion is rejected");
+
+        std::ofstream(v2Dir / "V1.axleproj") << "Project:\n  SchemaVersion: 1\n  Name: Old\n  AssetDirectory: assets\n";
+        CHECK(!ProjectSerializer(badProj).Deserialize(v2Dir / "V1.axleproj"), "SchemaVersion 1 is rejected in clean-slate v2");
+
+        std::ofstream(v2Dir / "BadScene.axleproj") << "Project:\n  SchemaVersion: 2\n  Name: Bad\n  AssetDirectory: assets\n  IncludedScenes:\n    - ../Outside.axlescene\n";
+        CHECK(!ProjectSerializer(badProj).Deserialize(v2Dir / "BadScene.axleproj"), "Escaping IncludedScenes is rejected");
+
+        std::ofstream(v2Dir / "BadProfile.axleproj") << "Project:\n  SchemaVersion: 2\n  Name: Bad\n  AssetDirectory: assets\n  DefaultCookProfile: MissingProfile\n";
+        CHECK(!ProjectSerializer(badProj).Deserialize(v2Dir / "BadProfile.axleproj"), "Missing DefaultCookProfile target is rejected");
+
+        // AssetManager::RelocateAsset updates StartScene & IncludedScenes inside ProjectV2.axleproj
+        Axle::AssetManager::Init(v2Assets);
+        std::string relinkErr;
+        CHECK(Axle::AssetManager::RelocateAsset("scenes/Arena.axlescene", "moved/Arena.axlescene", &relinkErr),
+              "RelocateAsset moves scene cleanly: " + relinkErr);
+        auto relinkedProj = std::make_shared<Project>();
+        CHECK(ProjectSerializer(relinkedProj).Deserialize(v2Path) &&
+              relinkedProj->GetConfig().IncludedScenes.size() == 1 &&
+              relinkedProj->GetConfig().IncludedScenes[0] == std::filesystem::path("moved/Arena.axlescene"),
+              "RelocateAsset updated IncludedScenes in ProjectV2.axleproj");
+        Axle::AssetManager::Shutdown();
     }
 
     Project::SetActive(nullptr);

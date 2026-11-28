@@ -7,6 +7,13 @@
 
 namespace Axle {
 
+    const ProjectCookProfileConfig* ProjectConfig::FindCookProfile(std::string_view name) const {
+        for (const auto& profile : CookProfiles) {
+            if (profile.Name == name) return &profile;
+        }
+        return nullptr;
+    }
+
     std::shared_ptr<Project> Project::s_ActiveProject;
     std::shared_ptr<Project> Project::GetActive() { return s_ActiveProject; }
 

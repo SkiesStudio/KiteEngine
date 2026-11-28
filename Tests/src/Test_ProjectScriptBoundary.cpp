@@ -153,7 +153,7 @@ bool Test_ProjectScriptDirectoryPersistenceAndValidation() {
     {
         const auto defaultProj = root / "Default.axleproj";
         std::ofstream out(defaultProj, std::ios::binary);
-        out << "Project:\n  SchemaVersion: 1\n  Name: DefaultProj\n  AssetDirectory: assets\n  Plugins:\n";
+        out << "Project:\n  SchemaVersion: 2\n  Name: DefaultProj\n  AssetDirectory: assets\n  Plugins:\n";
         out.close();
 
         auto loaded = std::make_shared<Axle::Project>();
@@ -184,7 +184,7 @@ bool Test_ProjectScriptDirectoryPersistenceAndValidation() {
     {
         const auto escapeProj = root / "Escape.axleproj";
         std::ofstream out(escapeProj, std::ios::binary);
-        out << "Project:\n  SchemaVersion: 1\n  Name: Bad\n  AssetDirectory: assets\n  ScriptDirectory: ../OutsideScripts\n  Plugins:\n";
+        out << "Project:\n  SchemaVersion: 2\n  Name: Bad\n  AssetDirectory: assets\n  ScriptDirectory: ../OutsideScripts\n  Plugins:\n";
         out.close();
         auto bad = std::make_shared<Axle::Project>();
         TEST_CHECK(!Axle::ProjectSerializer(bad).Deserialize(escapeProj), "Escaping ScriptDirectory must be rejected");
@@ -192,7 +192,7 @@ bool Test_ProjectScriptDirectoryPersistenceAndValidation() {
     {
         const auto absProj = root / "Abs.axleproj";
         std::ofstream out(absProj, std::ios::binary);
-        out << "Project:\n  SchemaVersion: 1\n  Name: BadAbs\n  AssetDirectory: assets\n  ScriptDirectory: C:/AbsoluteScripts\n  Plugins:\n";
+        out << "Project:\n  SchemaVersion: 2\n  Name: BadAbs\n  AssetDirectory: assets\n  ScriptDirectory: C:/AbsoluteScripts\n  Plugins:\n";
         out.close();
         auto bad = std::make_shared<Axle::Project>();
         TEST_CHECK(!Axle::ProjectSerializer(bad).Deserialize(absProj), "Absolute ScriptDirectory must be rejected");

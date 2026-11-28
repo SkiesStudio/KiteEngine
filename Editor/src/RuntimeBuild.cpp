@@ -212,6 +212,14 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         if (scriptsRel.is_absolute() || !Within(projectRoot / scriptsRel, projectRoot)) throw std::runtime_error("Script directory must be relative to the project root");
         if (config.StartScene.is_absolute() || (!config.StartScene.empty() && !Within(assets / config.StartScene, assets))) throw std::runtime_error("Startup scene must be relative to the asset root");
         if (!config.StartScene.empty() && !std::filesystem::is_regular_file(assets / config.StartScene)) throw std::runtime_error("Required startup scene is missing");
+        for (const auto& incScene : config.IncludedScenes) {
+            if (incScene.is_absolute() || !Within(assets / incScene, assets)) throw std::runtime_error("Included scene must be relative to the asset root");
+            if (!std::filesystem::is_regular_file(assets / incScene)) throw std::runtime_error("Required included scene is missing");
+        }
+        for (const auto& dynRoot : config.DynamicAssetRoots) {
+            if (dynRoot.is_absolute() || !Within(assets / dynRoot, assets)) throw std::runtime_error("Dynamic asset root must be relative to the asset root");
+            if (!std::filesystem::exists(assets / dynRoot)) throw std::runtime_error("Required dynamic asset root is missing");
+        }
         auto snapshot = std::make_shared<RuntimeProductSnapshot>();
         snapshot->AssetRoot = std::filesystem::weakly_canonical(assets);
         snapshot->ScriptRoot = std::filesystem::weakly_canonical(projectRoot / scriptsRel);
@@ -260,12 +268,13 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         }
         snapshot->Identity = hash.Text();
         snapshot->SourceIdentity = sourceHash.Text();
-        std::ostringstream packaged;
-        packaged << "Project:\n  SchemaVersion: 1\n  Name: " << config.Name << "\n  StartScene: " << PathToUtf8(config.StartScene) << "\n  AssetDirectory: assets\n  RHIBackend: " << config.RHIBackend << "\n  RuntimeSnapshot: " << snapshot->Identity << "\n";
-        ProjectSerializer::AppendRenderSettingsYaml(packaged, config.RenderSettings);
-        packaged << "  Plugins:\n";
-        for (const auto& id : config.SelectedPlugins) packaged << "    - " << id << '\n';
-        snapshot->PackagedProject = packaged.str();
+        auto packagedProject = std::make_shared<Project>();
+        auto packagedConfig = config;
+        packagedConfig.SchemaVersion = ProjectConfig::CurrentSchemaVersion;
+        packagedConfig.AssetDirectory = "assets";
+        packagedConfig.RuntimeSnapshot = snapshot->Identity;
+        packagedProject->GetConfig() = std::move(packagedConfig);
+        snapshot->PackagedProject = ProjectSerializer(packagedProject).SerializeToString();
         request.BuildDirectory = request.EngineSourceDirectory / "build/p";
         if (Within(request.BuildDirectory, assets)) throw std::runtime_error("Runtime build output overlaps the authored asset tree");
         request.Snapshot = std::move(snapshot); return true;

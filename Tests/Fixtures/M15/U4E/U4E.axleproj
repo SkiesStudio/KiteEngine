@@ -1,5 +1,5 @@
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M15_U4E_MappedDeformation
   StartScene: scenes/MappedDeformation.axlescene
   AssetDirectory: assets

@@ -106,7 +106,7 @@ def main():
         (assets / "Start.axlescene").write_text(scene, encoding="utf-8")
         selected = "".join("    - " + p + "\n" for p in CASES[case])
         config = project / "Project.axleproj"
-        config.write_text("Project:\n  SchemaVersion: 1\n  Name: ExportFixture\n  StartScene: Start.axlescene\n  AssetDirectory: assets\n  Plugins:\n" + selected, encoding="utf-8")
+        config.write_text("Project:\n  SchemaVersion: 2\n  Name: ExportFixture\n  StartScene: Start.axlescene\n  AssetDirectory: assets\n  Plugins:\n" + selected, encoding="utf-8")
         if "project.mover" in CASES[case]:
             create(config, "project.mover", "Mover", "Project mover")
         exported = project / "Export"

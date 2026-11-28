@@ -1,5 +1,5 @@
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M18_HUDShowcase
   StartScene: scenes/HudShowcase.axlescene
   AssetDirectory: assets

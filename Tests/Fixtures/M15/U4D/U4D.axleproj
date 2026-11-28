@@ -1,5 +1,5 @@
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M15_U4D_UnoccludedSphere
   StartScene: scenes/UnoccludedSphere.axlescene
   AssetDirectory: assets

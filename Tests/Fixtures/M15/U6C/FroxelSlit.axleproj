@@ -1,5 +1,5 @@
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M15_U6_C_FroxelSlit
   StartScene: scenes/FroxelSlit.axlescene
   AssetDirectory: assets

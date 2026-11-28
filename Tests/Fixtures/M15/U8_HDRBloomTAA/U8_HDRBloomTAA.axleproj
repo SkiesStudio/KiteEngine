@@ -1,5 +1,5 @@
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M15 HDR Post and Temporal Review
   StartScene: U8_HDRBloomTAA.axlescene
   AssetDirectory: assets

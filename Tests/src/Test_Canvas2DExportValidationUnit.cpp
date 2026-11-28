@@ -123,7 +123,7 @@ namespace {
             CHECK(Axle::FileSystem::WriteTextFile(sandbox.Root / "assets" / "ui" / "BrokenFont.axleasset", brokenFont),
                   "Write broken font canvas");
             CHECK(Axle::FileSystem::WriteTextFile(sandbox.Root / "Test.axleproj",
-                  "Project:\n  SchemaVersion: 1\n  Name: Broken\n  AssetDirectory: assets\n"), "Write proj");
+                  "Project:\n  SchemaVersion: 2\n  Name: Broken\n  AssetDirectory: assets\n"), "Write proj");
 
             std::string err;
             CHECK(!Axle::SceneUISystem::ValidateProjectCanvasAssets(sandbox.Root / "assets", err),

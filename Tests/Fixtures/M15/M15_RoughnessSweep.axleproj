@@ -1,6 +1,6 @@
 # Axle Engine Project Configuration File
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M15_RoughnessSweep
   StartScene: ../../../Tests/Fixtures/M15/M15_RoughnessSweep.axlescene
   AssetDirectory: ../../../Samples/Sandbox/assets

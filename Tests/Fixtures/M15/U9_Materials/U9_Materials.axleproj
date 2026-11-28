@@ -1,5 +1,5 @@
 Project:
-  SchemaVersion: 1
+  SchemaVersion: 2
   Name: M15 Advanced Materials Review
   StartScene: U9_Materials.axlescene
   AssetDirectory: assets

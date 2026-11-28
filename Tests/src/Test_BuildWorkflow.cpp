@@ -3,6 +3,8 @@
 #include <Axle/ProjectCooker.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Package.hpp>
+#include <Axle/Project.hpp>
+#include <Axle/ProjectSerializer.hpp>
 #include <Axle/UUID.hpp>
 #include <chrono>
 #include <fstream>
@@ -30,9 +32,44 @@ int main(int argc, char** argv) {
     Write(engine / "Engine/Resources/Shaders/fixture.hlsl", "// frozen shader fixture\n");
     Write(engine / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.22)\nproject(ProductFixture NONE)\nadd_custom_target(AxleRuntime COMMAND \"${CMAKE_COMMAND}\" \"-DOUTPUT=${AXLE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>\" \"-DFLAGS=" + control.generic_string() + "\" -P \"${CMAKE_SOURCE_DIR}/ThirdParty/WriteRuntime.cmake\" VERBATIM)\n");
     Write(engine / "ThirdParty/WriteRuntime.cmake", "if(EXISTS \"${FLAGS}/fail\")\nmessage(FATAL_ERROR \"Intentional compiler failure\")\nendif()\nif(EXISTS \"${FLAGS}/slow\")\nexecute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 20)\nendif()\nfile(MAKE_DIRECTORY \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(AXLE_TEST_RUNTIME_EXE).generic_string() + "\" DESTINATION \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(AXLE_TEST_RUNTIME_HOST).generic_string() + "\" DESTINATION \"${OUTPUT}\")\n");
-    const std::string config = "Project:\n  SchemaVersion: 1\n  Name: Fixture\n  AssetDirectory: assets\n  Plugins:\n";
+    const std::string config =
+        "Project:\n"
+        "  SchemaVersion: 2\n"
+        "  Name: Fixture\n"
+        "  StartScene: scenes/Start.axlescene\n"
+        "  AssetDirectory: assets\n"
+        "  IncludedScenes:\n"
+        "    - scenes/Bonus.axlescene\n"
+        "  DynamicAssetRoots:\n"
+        "    - dyn\n"
+        "  DefaultCookProfile: Shipping\n"
+        "  CookProfiles:\n"
+        "    - Name: Development\n"
+        "      MaxTextureResolution: 2048\n"
+        "      TextureCompressionPolicy: BCn\n"
+        "      CompressionLevel: 3\n"
+        "      RejectOversizedTextures: false\n"
+        "    - Name: Shipping\n"
+        "      MaxTextureResolution: 1024\n"
+        "      TextureCompressionPolicy: BCn\n"
+        "      CompressionLevel: 9\n"
+        "      RejectOversizedTextures: true\n"
+        "  LayerNames:\n"
+        "    0: Default\n"
+        "    3: GameplayActors\n"
+        "  LayerCollisionMatrix:\n"
+        "    3: 42\n"
+        "  InputBindings:\n"
+        "    Action: Jump\n"
+        "      Binding: 0 32\n"
+        "    Axis: LookX 0.05\n"
+        "      AxisBinding: 2 1 0 1 0 0.5\n"
+        "  Plugins:\n";
     Write(project / "Project.axleproj", config);
     Write(project / "assets/fixture.txt", "authored content");
+    Write(project / "assets/scenes/Start.axlescene", "Scene: Start\nEntities:\n");
+    Write(project / "assets/scenes/Bonus.axlescene", "Scene: Bonus\nEntities:\n");
+    Write(project / "assets/dyn/dyn_marker.txt", "dynamic");
     Axle::RuntimeBuildRequest request = Axle::GetRuntimeBuildRequest();
     request.CMake = argv[1]; request.EngineSourceDirectory = engine; request.ProjectPath = project / "Project.axleproj"; request.Configuration = argv[3];
     std::string error;
@@ -55,7 +92,22 @@ int main(int argc, char** argv) {
     CHECK(!std::filesystem::exists(settings.OutputDirectory / "AxleScripts.dll"), "Static exports do not ship script DLLs");
     const auto goodPackage = Read(cooked.PackagePath), goodPlayer = Read(settings.OutputDirectory / "AxleRuntime.exe");
     Axle::Package package; CHECK(package.Open(cooked.PackagePath), "Read cooked package");
-    CHECK(package.ReadEntryAsText("fixture.txt") == "authored content", "Cooked payload uses frozen bytes"); package.Close();
+    CHECK(package.ReadEntryAsText("fixture.txt") == "authored content", "Cooked payload uses frozen bytes");
+    {
+        const auto packagedProjText = package.ReadEntryAsText("Project.axleproj");
+        const auto tmpProjPath = root / "verify_packaged.axleproj";
+        Write(tmpProjPath, packagedProjText);
+        auto packedProj = std::make_shared<Axle::Project>();
+        CHECK(Axle::ProjectSerializer(packedProj).Deserialize(tmpProjPath), "Packaged Project.axleproj deserializes cleanly as v2");
+        const auto& pc = packedProj->GetConfig();
+        CHECK(pc.SchemaVersion == 2 && !pc.RuntimeSnapshot.empty() &&
+              pc.DefaultCookProfile == "Shipping" && pc.IncludedScenes.size() == 1 && pc.DynamicAssetRoots.size() == 1 &&
+              pc.LayerNames[3] == "GameplayActors" && pc.LayerCollisionMatrix[3] == 42u &&
+              pc.InputActions.size() == 1 && pc.InputActions[0].Name == "Jump" &&
+              pc.InputAxes.size() == 1 && pc.InputAxes[0].Name == "LookX",
+              "Packaged Project.axleproj preserves M17 layer/input config and v2 fields");
+    }
+    package.Close();
     Write(built.GenerationDirectory / "project/assets/fixture.txt", "mixed generation");
     CHECK(!Axle::ProjectCooker::CookProject(settings).Success, "Modified frozen data is rejected");
     CHECK(Read(cooked.PackagePath) == goodPackage, "Rejected generation preserves successful package");
@@ -95,8 +147,10 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(std::chrono::seconds(2)); cancel = true;
     CHECK(pending.wait_for(std::chrono::seconds(8)) == std::future_status::ready, "Cancellation kills owned process tree promptly");
     CHECK(!pending.get().Success && Read(cooked.PackagePath) == goodPackage, "Cancellation preserves successful export");
-    Write(project / "Project.axleproj", "Project:\n  SchemaVersion: 1\n  AssetDirectory: assets\n  StartScene: missing.axlescene\n");
+    Write(project / "Project.axleproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: missing.axlescene\n");
     CHECK(!Axle::FreezeRuntimeBuildRequest(request, error), "Missing required startup content is rejected before compiler dispatch");
+    Write(project / "Project.axleproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: scenes/Start.axlescene\n  IncludedScenes:\n    - scenes/MissingIncluded.axlescene\n");
+    CHECK(!Axle::FreezeRuntimeBuildRequest(request, error), "Missing required included scene is rejected before compiler dispatch");
     Write(project / "Plugins/Content/Payload/fixture.dat", "selected plugin content");
     Write(project / "Plugins/Content/Content.axleplugin", R"({"schema":1,"id":"test.content","name":"Content","version":"1.0.0","modules":[{"name":"ContentData","kind":"content","sourceRoot":"Payload"}]})");
     Write(project / "Project.axleproj", config + "    - test.content\n");

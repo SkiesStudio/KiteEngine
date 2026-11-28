@@ -164,7 +164,7 @@ namespace {
 
         FileSystem::WriteTextFile(projPath,
             "Project:\n"
-            "  SchemaVersion: 1\n"
+            "  SchemaVersion: 2\n"
             "  Name: CookerCLITest\n"
             "  StartScene: scenes/Start.axlescene\n"
             "  AssetDirectory: assets\n");
