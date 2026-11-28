@@ -19,6 +19,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import msvc_env
 STAGES = ("build", "unit", "native", "export")
 
 
@@ -58,11 +60,12 @@ class Evidence:
         row = dict(name=name, command=list(map(str, argv)), cwd=str(cwd), expected_exit=expected,
                    log=str(log), status="NOT RUN", required_proof=proof)
         started = time.monotonic()
+        effective_env = msvc_env.ensure_msvc_env(env) if (env is not None or os.name == "nt") else None
         try:
             with log.open("wb") as stream:
                 flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
                 process = subprocess.Popen(row["command"], cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
-                                           env=env, creationflags=flags)
+                                           env=effective_env, creationflags=flags)
                 try:
                     row["exit"] = process.wait(timeout=timeout)
                     proved = proof is None or proof in log.read_text(encoding="utf-8", errors="replace")

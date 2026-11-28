@@ -1325,6 +1325,7 @@ if(WIN32)
     target_compile_definitions(AxleBuildWorkflowTests PRIVATE AXLE_TEST_RUNTIME_EXE="$<TARGET_FILE:AxleRuntime>" AXLE_TEST_RUNTIME_HOST="$<TARGET_FILE:AxleRuntimeHost>")
     list(APPEND AXLE_TEST_TARGETS AxleBuildWorkflowTests AxleScriptLifecycleReviewTests)
     add_test(NAME BuildWorkflowFixtureConfigure COMMAND "${CMAKE_COMMAND}"
+        -G "${CMAKE_GENERATOR}"
         -S "${CMAKE_CURRENT_SOURCE_DIR}/src/BuildWorkflowFixture"
         -B "${CMAKE_CURRENT_BINARY_DIR}/Build Workflow Fixture")
     set_tests_properties(BuildWorkflowFixtureConfigure PROPERTIES FIXTURES_SETUP BuildWorkflow)
@@ -1682,7 +1683,8 @@ foreach(testTarget IN LISTS AXLE_TEST_TARGETS)
     target_include_directories(${testTarget} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(${testTarget} PRIVATE
         AXLE_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        AXLE_TEST_WORKSPACE_DIR="${AXLE_TEST_WORKSPACE}")
+        AXLE_TEST_WORKSPACE_DIR="${AXLE_TEST_WORKSPACE}"
+        AXLE_TEST_CMAKE_GENERATOR="${CMAKE_GENERATOR}")
     add_dependencies(${testTarget} AxleTestResources)
     if(AXLE_USE_PCH)
         get_target_property(_axle_test_srcs ${testTarget} SOURCES)

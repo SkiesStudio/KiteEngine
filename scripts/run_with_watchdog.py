@@ -21,6 +21,9 @@ import threading
 import time
 from typing import Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import msvc_env
+
 
 EXIT_INACTIVITY_TIMEOUT = 124
 EXIT_TOTAL_TIMEOUT = 125
@@ -84,6 +87,26 @@ def _reader_worker(fd: int, out_queue: queue.Queue[bytes | None]) -> None:
         out_queue.put(None)
 
 
+def _should_inject_msvc_env(cmd_list: Sequence[str], force_msvc_env: bool) -> bool:
+    if os.name != "nt":
+        return False
+    if force_msvc_env:
+        return True
+    if not cmd_list:
+        return False
+    head = Path(cmd_list[0]).stem.lower()
+    if head in {"cmake", "ctest", "ninja"}:
+        return True
+    if head.startswith("python") and len(cmd_list) >= 2:
+        script = Path(cmd_list[1]).name.lower()
+        return script in {
+            "capture_architecture_baseline.py",
+            "run_architecture_acceptance.py",
+            "verify_runtime_export.py",
+        }
+    return False
+
+
 def run_step(
     command: Sequence[str],
     *,
@@ -94,6 +117,7 @@ def run_step(
     log_file: Path | None = None,
     shell_command: bool = False,
     tail_lines_count: int = 30,
+    ensure_msvc_env: bool = False,
 ) -> StepResult:
     """Execute one command/step and kill its tree immediately after inactivity_timeout silence."""
     if inactivity_timeout <= 0.0:
@@ -116,6 +140,8 @@ def run_step(
         "cwd": str(cwd),
         "bufsize": 0,
     }
+    if _should_inject_msvc_env(cmd_list, ensure_msvc_env):
+        popen_kwargs["env"] = msvc_env.ensure_msvc_env()
     if os.name == "nt":
         popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
@@ -320,6 +346,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--steps-file", type=Path, help="JSON array of steps [{name, command, cwd?, inactivity_timeout?}].")
     parser.add_argument("--report", type=Path, help="Optional JSON report path summarizing executed steps.")
     parser.add_argument("--shell", action="store_true", help="Execute command through the system shell.")
+    parser.add_argument("--msvc-env", action="store_true", help="Ensure Windows MSVC x64 developer environment variables are present in the child process.")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="Command to execute (prefix with '--' if flags collide).")
     args = parser.parse_args(argv)
 
@@ -348,6 +375,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_total_timeout=step["max_total_timeout"],
                 log_file=step_log,
                 shell_command=step["shell"],
+                ensure_msvc_env=args.msvc_env,
             )
             results.append(res)
             if res.exit_code != 0:
@@ -363,6 +391,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_total_timeout=args.max_total_timeout,
             log_file=step_log,
             shell_command=args.shell,
+            ensure_msvc_env=args.msvc_env,
         )
         results.append(res)
         final_rc = res.exit_code

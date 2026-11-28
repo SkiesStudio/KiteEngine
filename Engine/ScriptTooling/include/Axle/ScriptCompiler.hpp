@@ -147,7 +147,9 @@ namespace Axle {
         bool RunSubprocess(const std::wstring& commandLine,
                            const std::filesystem::path& workingDir,
                            CompilationResult& result,
-                           int& outExitCode);
+                           int& outExitCode,
+                           bool ensureMSVCEnvironment = false,
+                           const std::filesystem::path& msvcToolchainHint = {});
         CompilationResult ExecuteCompileProcess(const CompileRequest& request);
 
     private:

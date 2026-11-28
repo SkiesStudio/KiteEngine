@@ -4,7 +4,7 @@ Tests are a separate opt-in build product. Neither Editor nor Runtime depends on
 test executables, fixture staging, or the sample gameplay script DLL.
 
 ```powershell
-cmake -S . -B build
+cmake --preset ninja
 cmake --build build --config Release --target AxleAllTests --parallel 6
 ctest --test-dir build -C Release --output-on-failure
 ```

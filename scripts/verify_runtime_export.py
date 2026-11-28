@@ -115,20 +115,43 @@ def main():
             command.append("--runtime-configuration=" + args.configuration)
         export_log = run(case + "-export", command, ROOT)
         product_build = Path(re.search(r"Runtime product build: (.+?); generation:", export_log)[1])
-        solution = (product_build / "AxleEngine.sln").read_text(encoding="utf-8-sig")
-        assert not re.search(r'"(?:AxleUI|AxleEditor|AxleEditorHost|AxleScriptTooling|AxleScripts|AxleSplineRuntime|AxleTerrainRuntime|\w+Editor)"', solution)
-        selected_modules = {"empty": [], "vehicle": ["VehicleRuntime"], "spline": ["SplineRuntime"],
-                            "terrain": ["SplineRuntime", "TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
-        for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
-            assert ('"' + name + '"' in solution) == (name in selected_modules), (case, name)
-        runtime_project = (product_build / "Runtime/AxleRuntime.vcxproj").read_text(encoding="utf-8-sig")
-        assert not re.search(r"AxleUI\.lib|AxleEditor|imgui|AxleScripts\.dll", runtime_project, re.I)
         player = exported / "AxleRuntime.exe"
         assert player.is_file() and (exported / "Data.axlepak").is_file()
         receipt = (exported / "AxleRuntime.build.receipt").read_text(encoding="utf-8")
         configuration = re.search(r"^configuration=(.+)$", receipt, re.M)[1]
         if args.configuration:
             assert configuration == args.configuration
+        selected_modules = {"empty": [], "vehicle": ["VehicleRuntime"], "spline": ["SplineRuntime"],
+                            "terrain": ["SplineRuntime", "TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
+        if (product_build / "AxleEngine.sln").is_file():
+            solution = (product_build / "AxleEngine.sln").read_text(encoding="utf-8-sig")
+            assert not re.search(r'"(?:AxleUI|AxleEditor|AxleEditorHost|AxleScriptTooling|AxleScripts|AxleSplineRuntime|AxleTerrainRuntime|\w+Editor)"', solution)
+            for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
+                assert ('"' + name + '"' in solution) == (name in selected_modules), (case, name)
+            runtime_project = (product_build / "Runtime/AxleRuntime.vcxproj").read_text(encoding="utf-8-sig")
+            assert not re.search(r"AxleUI\.lib|AxleEditor|imgui|AxleScripts\.dll", runtime_project, re.I)
+        else:
+            ninja_config_file = product_build / f"build-{configuration}.ninja"
+            ninja_impl_file = product_build / "CMakeFiles" / f"impl-{configuration}.ninja"
+            assert ninja_config_file.is_file() and ninja_impl_file.is_file(), (case, product_build)
+            ninja_text = (
+                ninja_config_file.read_text(encoding="utf-8", errors="replace")
+                + "\n"
+                + ninja_impl_file.read_text(encoding="utf-8", errors="replace")
+            )
+            defined_targets = set(re.findall(r"^build ([^\s:]+): phony ", ninja_text, re.M))
+            for forbidden in ("AxleUI", "AxleEditor", "AxleEditorHost", "AxleScriptTooling", "AxleScripts", "AxleSplineRuntime", "AxleTerrainRuntime"):
+                assert forbidden not in defined_targets, (case, forbidden)
+            assert not any(t.endswith("Editor") for t in defined_targets), (case, sorted(t for t in defined_targets if t.endswith("Editor")))
+            for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
+                assert (name in defined_targets) == (name in selected_modules), (case, name)
+            runtime_rule = re.search(
+                rf"^build [^\r\n]*?AxleRuntime\.exe:\s*CXX_EXECUTABLE_LINKER__AxleRuntime_{re.escape(configuration)}\b[\s\S]*?(?=\nbuild |\Z)",
+                ninja_text,
+                re.M,
+            )
+            assert runtime_rule, (case, configuration)
+            assert not re.search(r"AxleUI\.lib|AxleEditor|imgui|AxleScripts\.dll", runtime_rule.group(0), re.I)
         linkmap = product_build / "Runtime" / configuration / "AxleRuntime.map"
         symbols = linkmap.read_text(encoding="utf-8", errors="replace")
         for module in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):

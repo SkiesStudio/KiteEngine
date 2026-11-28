@@ -1,5 +1,6 @@
 #include "PluginBuild.hpp"
 #include "OwnedProcess.hpp"
+#include <Axle/BuildEnvironment.hpp>
 #include <Axle/PluginArtifact.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/UUID.hpp>
@@ -163,16 +164,23 @@ PluginBuildResult BuildPlugins(const PluginBuildRequest& request, const std::ato
             << "set(AXLE_PLUGIN_OUTPUT_DIRECTORY " << QuotePath(output) << ")\n"
             << "include(${CMAKE_CURRENT_LIST_DIR}/SelectedPlugins.cmake)\n";
         if (!FileSystem::WriteTextFileAtomically(source / "CMakeLists.txt", bootstrap.str(), &error)) { result.Error = error; return result; }
+        const bool isVisualStudio = request.Generator.empty() || request.Generator.rfind("Visual Studio", 0) == 0;
+        const std::string cachedGenerator = ReadCMakeCacheGenerator(build);
+        if (!cachedGenerator.empty() && !request.Generator.empty() && cachedGenerator != request.Generator) {
+            std::error_code removeEc;
+            std::filesystem::remove_all(build, removeEc);
+        }
         std::vector<std::wstring> configure{L"-S", source.wstring(), L"-B", build.wstring()};
-        if (request.Generator.empty() || request.Generator.find("Visual Studio") != std::string::npos) {
+        if (isVisualStudio) {
             configure.push_back(L"-A");
             configure.push_back(L"x64");
         }
         if (!request.Generator.empty()) { configure.push_back(L"-G"); configure.push_back(std::filesystem::u8path(request.Generator).wstring()); }
-        if (!request.GeneratorToolset.empty()) { configure.push_back(L"-T"); configure.push_back(std::filesystem::u8path(request.GeneratorToolset).wstring()); }
-        if (!request.GeneratorInstance.empty()) configure.push_back(L"-DCMAKE_GENERATOR_INSTANCE=" + request.GeneratorInstance.wstring());
+        if (isVisualStudio && !request.GeneratorToolset.empty()) { configure.push_back(L"-T"); configure.push_back(std::filesystem::u8path(request.GeneratorToolset).wstring()); }
+        if (isVisualStudio && !request.GeneratorInstance.empty()) configure.push_back(L"-DCMAKE_GENERATOR_INSTANCE=" + request.GeneratorInstance.wstring());
+        const bool needsMSVCEnv = GeneratorRequiresMSVCEnvironment(request.Generator);
         if (request.Progress) request.Progress->Set("Configuring selected plugin modules...");
-        auto process = RunOwnedProcess(request.CMake, configure, root, result.LogPath, cancel);
+        auto process = RunOwnedProcess(request.CMake, configure, root, result.LogPath, cancel, needsMSVCEnv, request.GeneratorInstance);
         result.ExitCode = process.ExitCode; result.Cancelled = process.Cancelled;
         if (process.ExitCode != 0 || process.Cancelled) { result.Error = process.Error; return result; }
         // A successful target is not evidence that it emitted a current binary.
@@ -186,10 +194,19 @@ PluginBuildResult BuildPlugins(const PluginBuildRequest& request, const std::ato
                 std::filesystem::remove(file);
             }
         }
+        // On Windows, Ninja's `.ninja_deps` stores ANSI `/showIncludes` output from `cl.exe`
+        // and stats paths with `FindFirstFileExA`, which fails on non-ACP Unicode paths.
+        const bool sanitizeUnicodeNinja = needsMSVCEnv &&
+            (PathContainsNonAscii(work) || PathContainsNonAscii(request.SdkDirectory));
+        if (sanitizeUnicodeNinja) {
+            std::error_code depsEc;
+            std::filesystem::remove(build / ".ninja_deps", depsEc);
+        }
         std::vector<std::wstring> arguments{L"--build", build.wstring(), L"--config", std::filesystem::u8path(plan.Configuration).wstring(), L"--target"};
         for (const auto& artifact : plan.Artifacts) if (artifact.Kind != Plugin::ModuleKind::Content) arguments.push_back(std::filesystem::u8path(artifact.ModuleName).wstring());
+        if (sanitizeUnicodeNinja) arguments.push_back(L"--clean-first");
         if (request.Progress) request.Progress->Set("Compiling selected plugin modules...");
-        process = RunOwnedProcess(request.CMake, arguments, root, result.LogPath, cancel);
+        process = RunOwnedProcess(request.CMake, arguments, root, result.LogPath, cancel, needsMSVCEnv, request.GeneratorInstance);
         result.ExitCode = process.ExitCode; result.Cancelled = process.Cancelled;
         if (process.ExitCode != 0 || process.Cancelled) { result.Error = process.Error; return result; }
         if (request.Progress) request.Progress->Set("Validating and publishing the plugin generation...");

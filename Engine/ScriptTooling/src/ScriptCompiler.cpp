@@ -1,4 +1,5 @@
 #include <Axle/ScriptCompiler.hpp>
+#include <Axle/BuildEnvironment.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 #include <algorithm>
@@ -325,7 +326,16 @@ namespace Axle {
             return false;
         }
 
-        outNeedsConfigure = cmakeChanged || !std::filesystem::exists(outBuildDir / "CMakeCache.txt");
+        const std::string cachedGenerator = ReadCMakeCacheGenerator(outBuildDir);
+        const bool generatorChanged =
+            !cachedGenerator.empty() && !request.Generator.empty() && cachedGenerator != request.Generator;
+        if (generatorChanged) {
+            std::error_code removeEc;
+            std::filesystem::remove(outBuildDir / "CMakeCache.txt", removeEc);
+            std::filesystem::remove_all(outBuildDir / "CMakeFiles", removeEc);
+        }
+
+        outNeedsConfigure = cmakeChanged || generatorChanged || !std::filesystem::exists(outBuildDir / "CMakeCache.txt");
         return true;
     }
 
@@ -436,7 +446,9 @@ namespace Axle {
         const std::wstring& commandLine,
         const std::filesystem::path& workingDir,
         CompilationResult& result,
-        int& outExitCode) {
+        int& outExitCode,
+        bool ensureMSVCEnvironment,
+        const std::filesystem::path& msvcToolchainHint) {
         outExitCode = -1;
 #ifdef _WIN32
         if (m_CancelRequested.load(std::memory_order_acquire)) {
@@ -445,6 +457,17 @@ namespace Axle {
             std::lock_guard<std::mutex> lock(m_ResultMutex);
             m_LiveOutputLog += "Compilation cancelled before process creation.\n";
             return false;
+        }
+
+        std::vector<wchar_t> envBlock;
+        if (ensureMSVCEnvironment) {
+            std::string envError;
+            envBlock = BuildMSVCChildEnvironmentBlock(msvcToolchainHint, &envError);
+            if (envBlock.empty() && !envError.empty()) {
+                std::lock_guard<std::mutex> lock(m_ResultMutex);
+                m_LiveOutputLog += envError + "\n";
+                return false;
+            }
         }
 
         SECURITY_ATTRIBUTES sa{};
@@ -471,14 +494,15 @@ namespace Axle {
         std::wstring mutableCmd = commandLine;
         const std::wstring workingDirW = workingDir.empty() ? std::wstring{} : workingDir.wstring();
 
+        const DWORD createFlags = CREATE_NO_WINDOW | CREATE_SUSPENDED | (envBlock.empty() ? 0u : CREATE_UNICODE_ENVIRONMENT);
         BOOL processCreated = CreateProcessW(
             nullptr,
             mutableCmd.data(),
             nullptr,
             nullptr,
             TRUE,
-            CREATE_NO_WINDOW | CREATE_SUSPENDED,
-            nullptr,
+            createFlags,
+            envBlock.empty() ? nullptr : envBlock.data(),
             workingDirW.empty() ? nullptr : workingDirW.c_str(),
             &si,
             &pi
@@ -591,6 +615,8 @@ namespace Axle {
         (void)commandLine;
         (void)workingDir;
         (void)result;
+        (void)ensureMSVCEnvironment;
+        (void)msvcToolchainHint;
         return false;
 #endif
     }
@@ -625,32 +651,51 @@ namespace Axle {
                 return result;
             }
 
+            const bool isVisualStudioGenerator =
+                request.Generator.empty() || request.Generator.rfind("Visual Studio", 0) == 0;
+            const std::string effectiveGenerator = !request.Generator.empty()
+                ? request.Generator
+                : ReadCMakeCacheGenerator(buildDir);
+            const bool needsMSVCEnv = GeneratorRequiresMSVCEnvironment(effectiveGenerator);
+
             if (needsConfigure) {
                 std::wstring configCmd = cmakeExe + L" -S " + QuoteWinArg(generatedDir.wstring()) +
                                          L" -B " + QuoteWinArg(buildDir.wstring());
                 if (!request.Generator.empty()) {
                     configCmd += L" -G " + QuoteWinArg(PathFromUtf8(request.Generator).wstring());
                 }
-                if (!request.GeneratorToolset.empty()) {
+                if (isVisualStudioGenerator && !request.GeneratorToolset.empty()) {
                     configCmd += L" -T " + QuoteWinArg(PathFromUtf8(request.GeneratorToolset).wstring());
                 }
-                if (!request.GeneratorInstance.empty()) {
+                if (isVisualStudioGenerator && !request.GeneratorInstance.empty()) {
                     configCmd += L" -DCMAKE_GENERATOR_INSTANCE=" + QuoteWinArg(request.GeneratorInstance.wstring());
                 }
                 if (!request.WindowsSDK.empty()) {
                     configCmd += L" -DCMAKE_SYSTEM_VERSION=" + QuoteWinArg(PathFromUtf8(request.WindowsSDK).wstring());
                 }
-                success = RunSubprocess(configCmd, request.IntermediateBuildDirectory, result, exitCode);
+                success = RunSubprocess(configCmd, request.IntermediateBuildDirectory, result, exitCode,
+                    needsMSVCEnv, request.GeneratorInstance);
             } else {
                 success = true;
                 exitCode = 0;
             }
 
             if (success && !m_CancelRequested.load(std::memory_order_acquire)) {
+                const bool sanitizeUnicodeNinja = needsMSVCEnv &&
+                    (PathContainsNonAscii(buildDir) || PathContainsNonAscii(generatedDir) ||
+                     PathContainsNonAscii(request.ProjectScriptsDirectory));
+                if (sanitizeUnicodeNinja) {
+                    std::error_code depsEc;
+                    std::filesystem::remove(buildDir / ".ninja_deps", depsEc);
+                }
                 std::wstring buildCmd = cmakeExe + L" --build " + QuoteWinArg(buildDir.wstring()) +
                                         L" --config " + PathFromUtf8(request.BuildConfig).wstring() +
                                         L" --target " + PathFromUtf8(request.Target).wstring();
-                success = RunSubprocess(buildCmd, request.IntermediateBuildDirectory, result, exitCode);
+                if (sanitizeUnicodeNinja) {
+                    buildCmd += L" --clean-first";
+                }
+                success = RunSubprocess(buildCmd, request.IntermediateBuildDirectory, result, exitCode,
+                    needsMSVCEnv, request.GeneratorInstance);
             }
 
             if (success) {
@@ -660,10 +705,15 @@ namespace Axle {
             const std::filesystem::path buildDir = !request.IntermediateBuildDirectory.empty()
                 ? request.IntermediateBuildDirectory
                 : std::filesystem::path("build");
+            const std::string effectiveGenerator = !request.Generator.empty()
+                ? request.Generator
+                : ReadCMakeCacheGenerator(buildDir);
+            const bool needsMSVCEnv = GeneratorRequiresMSVCEnvironment(effectiveGenerator);
             std::wstring buildCmd = cmakeExe + L" --build " + QuoteWinArg(buildDir.wstring()) +
                                     L" --config " + PathFromUtf8(request.BuildConfig).wstring() +
                                     L" --target " + PathFromUtf8(request.Target).wstring();
-            success = RunSubprocess(buildCmd, request.WorkspaceDirectory, result, exitCode);
+            success = RunSubprocess(buildCmd, request.WorkspaceDirectory, result, exitCode,
+                needsMSVCEnv, request.GeneratorInstance);
         }
 
         auto endTime = std::chrono::high_resolution_clock::now();

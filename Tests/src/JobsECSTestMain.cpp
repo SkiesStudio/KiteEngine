@@ -1,4 +1,5 @@
 #include <Axle/JobSystem.hpp>
+#include <Axle/BuildEnvironment.hpp>
 #include <Axle/ScriptCompiler.hpp>
 #include <Axle/ScriptHotReloadManager.hpp>
 #include <Axle/ScriptRegistry.hpp>
@@ -46,7 +47,29 @@ int RunCompilerThreadProbe(const std::filesystem::path& workspace) {
     cmakeFile.close();
 
     // Configure fixture once
-    std::string configureCmd = "cmake -S \"" + fixtureDir.string() + "\" -B \"" + (fixtureDir / "build").string() + "\"";
+    const std::filesystem::path fixtureBuildDir = fixtureDir / "build";
+#ifdef AXLE_TEST_CMAKE_GENERATOR
+    const std::string generator = AXLE_TEST_CMAKE_GENERATOR;
+#else
+    const std::string generator = "Ninja Multi-Config";
+#endif
+    const std::string cachedGenerator = Axle::ReadCMakeCacheGenerator(fixtureBuildDir);
+    if (!cachedGenerator.empty() && !generator.empty() && cachedGenerator != generator) {
+        std::error_code ec;
+        std::filesystem::remove_all(fixtureBuildDir, ec);
+    }
+    if (Axle::GeneratorRequiresMSVCEnvironment(generator)) {
+        std::string envError;
+        if (!Axle::EnsureMSVCEnvironmentInCurrentProcess({}, &envError)) {
+            std::cerr << "ERROR: " << envError << '\n';
+            Axle::JobSystem::Shutdown();
+            return 2;
+        }
+    }
+    std::string configureCmd = "cmake -S \"" + fixtureDir.string() + "\" -B \"" + fixtureBuildDir.string() + "\"";
+    if (!generator.empty()) {
+        configureCmd += " -G \"" + generator + "\"";
+    }
     if (std::system(configureCmd.c_str()) != 0) {
         std::cerr << "ERROR: Compiler fixture configure failed\n";
         Axle::JobSystem::Shutdown();
@@ -736,12 +759,34 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
               << "add_custom_target(EJ03ValidTarget\n"
               << "    COMMAND \"${CMAKE_COMMAND}\" -E echo \"EJ03TargetExecuted\"\n"
               << "    VERBATIM)\n"
-              << "add_custom_target(EJ03SlowTarget COMMAND \"${CMAKE_COMMAND}\" -P \"${CMAKE_SOURCE_DIR}/slow.cmake\" VERBATIM)\n";
+              << "add_custom_target(EJ03SlowTarget COMMAND \"${CMAKE_COMMAND}\" -P \"${CMAKE_SOURCE_DIR}/slow.cmake\" USES_TERMINAL VERBATIM)\n";
     cmakeFile.close();
     std::ofstream(fixtureDir / "slow.cmake")
         << "message(\"EJ03_CHILD_READY\")\nexecute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 30)\n";
 
-    std::string configureCmd = "cmake -S \"" + fixtureDir.string() + "\" -B \"" + (fixtureDir / "build").string() + "\"";
+    const std::filesystem::path fixtureBuildDir = fixtureDir / "build";
+#ifdef AXLE_TEST_CMAKE_GENERATOR
+    const std::string generator = AXLE_TEST_CMAKE_GENERATOR;
+#else
+    const std::string generator = "Ninja Multi-Config";
+#endif
+    const std::string cachedGenerator = Axle::ReadCMakeCacheGenerator(fixtureBuildDir);
+    if (!cachedGenerator.empty() && !generator.empty() && cachedGenerator != generator) {
+        std::error_code ec;
+        std::filesystem::remove_all(fixtureBuildDir, ec);
+    }
+    if (Axle::GeneratorRequiresMSVCEnvironment(generator)) {
+        std::string envError;
+        if (!Axle::EnsureMSVCEnvironmentInCurrentProcess({}, &envError)) {
+            std::cerr << "FAIL [EJ-03]: " << envError << '\n';
+            Axle::JobSystem::Shutdown();
+            return 2;
+        }
+    }
+    std::string configureCmd = "cmake -S \"" + fixtureDir.string() + "\" -B \"" + fixtureBuildDir.string() + "\"";
+    if (!generator.empty()) {
+        configureCmd += " -G \"" + generator + "\"";
+    }
     if (std::system(configureCmd.c_str()) != 0) {
         std::cerr << "FAIL [EJ-03]: Compiler fixture configure failed\n";
         Axle::JobSystem::Shutdown();

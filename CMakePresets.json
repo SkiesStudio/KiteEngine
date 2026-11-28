@@ -1,0 +1,92 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 22,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "ninja",
+      "displayName": "Ninja Multi-Config (sccache + /Z7)",
+      "description": "Default Ninja Multi-Config configure with MSVC x64 and sccache compiler launcher",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "toolset": {
+        "value": "host=x64",
+        "strategy": "external"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl.exe",
+        "CMAKE_CXX_COMPILER": "cl.exe",
+        "AXLE_ENABLE_PCH": "ON",
+        "AXLE_ENABLE_SCCACHE": "ON"
+      }
+    },
+    {
+      "name": "ninja-pch",
+      "inherits": "ninja",
+      "displayName": "Ninja Multi-Config (PCH, no sccache)",
+      "description": "Ninja Multi-Config configure using precompiled headers without sccache",
+      "cacheVariables": {
+        "AXLE_ENABLE_PCH": "ON",
+        "AXLE_ENABLE_SCCACHE": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "ninja-debug",
+      "displayName": "Build Debug (Ninja + sccache)",
+      "configurePreset": "ninja",
+      "configuration": "Debug"
+    },
+    {
+      "name": "ninja-release",
+      "displayName": "Build Release (Ninja + sccache)",
+      "configurePreset": "ninja",
+      "configuration": "Release"
+    },
+    {
+      "name": "ninja-pch-debug",
+      "displayName": "Build Debug (Ninja + PCH)",
+      "configurePreset": "ninja-pch",
+      "configuration": "Debug"
+    },
+    {
+      "name": "ninja-pch-release",
+      "displayName": "Build Release (Ninja + PCH)",
+      "configurePreset": "ninja-pch",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "ninja-debug",
+      "displayName": "Test Debug (Ninja + sccache)",
+      "configurePreset": "ninja",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ninja-release",
+      "displayName": "Test Release (Ninja + sccache)",
+      "configurePreset": "ninja",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

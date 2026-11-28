@@ -1,4 +1,5 @@
 #include "OwnedProcess.hpp"
+#include <Axle/BuildEnvironment.hpp>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -28,7 +29,8 @@ std::wstring Quote(const std::wstring& value) {
 #endif
 OwnedProcessResult RunOwnedProcess(const std::filesystem::path& executable,
     const std::vector<std::wstring>& arguments, const std::filesystem::path& workingDirectory,
-    const std::filesystem::path& log, const std::atomic_bool& cancel) {
+    const std::filesystem::path& log, const std::atomic_bool& cancel,
+    bool ensureMSVCEnvironment, const std::filesystem::path& msvcToolchainHint) {
     OwnedProcessResult result;
     if (cancel.load()) { result.Cancelled = true; result.Error = "Process cancelled"; return result; }
 #ifdef _WIN32
@@ -47,11 +49,21 @@ OwnedProcessResult RunOwnedProcess(const std::filesystem::path& executable,
     auto command = Quote(executable.wstring());
     for (const auto& argument : arguments) command += L" " + Quote(argument);
     std::vector<wchar_t> mutableCommand(command.begin(), command.end()); mutableCommand.push_back(0);
+    std::vector<wchar_t> envBlock;
+    if (ensureMSVCEnvironment) {
+        std::string envError;
+        envBlock = BuildMSVCChildEnvironmentBlock(msvcToolchainHint, &envError);
+        if (envBlock.empty() && !envError.empty()) {
+            result.Error = envError;
+            return result;
+        }
+    }
     STARTUPINFOW startup{}; startup.cb = sizeof(startup); startup.dwFlags = STARTF_USESTDHANDLES;
     startup.hStdOutput = startup.hStdError = output.Value; startup.hStdInput = input.Value;
     PROCESS_INFORMATION process{};
+    const DWORD createFlags = CREATE_NO_WINDOW | CREATE_SUSPENDED | (envBlock.empty() ? 0u : CREATE_UNICODE_ENVIRONMENT);
     if (!CreateProcessW(executable.c_str(), mutableCommand.data(), nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, workingDirectory.c_str(), &startup, &process)) {
+        createFlags, envBlock.empty() ? nullptr : envBlock.data(), workingDirectory.c_str(), &startup, &process)) {
         result.Error = "Cannot launch process (Windows error " + std::to_string(GetLastError()) + ")"; return result;
     }
     Handle processHandle(process.hProcess), thread(process.hThread);

@@ -1,4 +1,5 @@
 #include "TestCommon.hpp"
+#include <Axle/BuildEnvironment.hpp>
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/ScriptComponents.hpp>
 #include <Axle/LightingComponents.hpp>
@@ -753,7 +754,25 @@ bool RunTest_Step21_Phase18_AsyncBackgroundScriptCompiler() {
         source << "extern \"C\" __declspec(dllexport) int AxleAsyncCompilerProbe() { return 42; }\n";
         assert(cmake && source);
     }
-    const std::string configure = "cmake -S \"" + fixture.string() + "\" -B \"" + (fixture / "build").string() + "\"";
+    const auto fixtureBuild = fixture / "build";
+#ifdef AXLE_TEST_CMAKE_GENERATOR
+    const std::string generator = AXLE_TEST_CMAKE_GENERATOR;
+#else
+    const std::string generator = "Ninja Multi-Config";
+#endif
+    const std::string cachedGenerator = Axle::ReadCMakeCacheGenerator(fixtureBuild);
+    if (!cachedGenerator.empty() && !generator.empty() && cachedGenerator != generator) {
+        std::error_code ec;
+        std::filesystem::remove_all(fixtureBuild, ec);
+    }
+    if (Axle::GeneratorRequiresMSVCEnvironment(generator)) {
+        std::string envError;
+        assert(Axle::EnsureMSVCEnvironmentInCurrentProcess({}, &envError) && !generator.empty());
+    }
+    std::string configure = "cmake -S \"" + fixture.string() + "\" -B \"" + fixtureBuild.string() + "\"";
+    if (!generator.empty()) {
+        configure += " -G \"" + generator + "\"";
+    }
     assert(std::system(configure.c_str()) == 0);
     const auto previousWorkspace = compiler.GetWorkspaceDirectory();
     const auto previousConfig = compiler.GetBuildConfig();

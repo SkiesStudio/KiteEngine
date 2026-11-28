@@ -10,19 +10,25 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"scripts"))
 import check_architecture as arch
+import msvc_env
 
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
-def capture(build, configure=True):
+def capture(build, configure=True, generator=None):
     build = build.resolve()
     query = build/".cmake/api/v1/query/codemodel-v2"
     query.parent.mkdir(parents=True, exist_ok=True)
     query.touch()
     if configure:
-        subprocess.run(["cmake", "-S", str(ROOT), "-B", str(build)], check=True)
+        effective_generator = generator or msvc_env.read_cmake_generator(build) or "Ninja Multi-Config"
+        subprocess.run(
+            ["cmake", "-S", str(ROOT), "-B", str(build), "-G", effective_generator],
+            env=msvc_env.ensure_msvc_env(),
+            check=True,
+        )
     reply = build/".cmake/api/v1/reply"
     index_path = max(reply.glob("index-*.json"), key=lambda p: p.stat().st_mtime)
     index = json.loads(index_path.read_text(encoding="utf-8"))
@@ -108,9 +114,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT/"build")
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--generator", help="CMake generator to use when configuring (default: Ninja Multi-Config)")
     parser.add_argument("--no-configure", action="store_true", help="Use an already refreshed File API reply")
     args = parser.parse_args()
-    data = capture(args.build, configure=not args.no_configure)
+    data = capture(args.build, configure=not args.no_configure, generator=args.generator)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(data, indent=2)+"\n", encoding="utf-8")
     print(f"Captured {len(data['source_target_links'])} source link edges and actual Debug/Release graph: {args.report}")

@@ -5,6 +5,7 @@ add_library(AxleCore STATIC
     src/UUID.cpp
     src/JobSystem.cpp
     src/Package.cpp
+    src/BuildEnvironment.cpp
     src/DecodedImage.cpp
     src/stb_image.cpp
 )

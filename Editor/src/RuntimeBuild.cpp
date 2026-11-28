@@ -1,6 +1,7 @@
 #include "RuntimeBuild.hpp"
 #include "RuntimeBuildConfig.hpp"
 #include "OwnedProcess.hpp"
+#include <Axle/BuildEnvironment.hpp>
 #include <Axle/AssetCooker.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Plugin.hpp>
@@ -336,13 +337,15 @@ RuntimeBuildResult BuildRuntime(const RuntimeBuildRequest& request, const std::a
             L"-DAXLE_RUNTIME_PLUGIN_GRAPH=" + (generation / "SelectedPlugins.cmake").wstring(),
             L"-DAXLE_RUNTIME_OUTPUT_DIRECTORY=" + (generation / "bin").wstring(),
             L"-DAXLE_RUNTIME_SCRIPTS_ROOT=" + (generation / "project/Scripts").wstring()};
+        const bool isVisualStudioGenerator = request.Generator.empty() || request.Generator.rfind("Visual Studio", 0) == 0;
+        const bool needsMSVCEnv = GeneratorRequiresMSVCEnvironment(request.Generator);
         if (!request.Generator.empty()) { args.push_back(L"-G"); args.push_back(PathFromUtf8(request.Generator).wstring()); }
-        if (!request.GeneratorToolset.empty() && request.Generator.rfind("Visual Studio", 0) == 0) { args.push_back(L"-T"); args.push_back(PathFromUtf8(request.GeneratorToolset).wstring()); }
-        if (!request.GeneratorInstance.empty()) args.push_back(L"-DCMAKE_GENERATOR_INSTANCE=" + request.GeneratorInstance.wstring());
-        auto process = RunOwnedProcess(request.CMake, args, generation, result.LogPath, cancel);
+        if (isVisualStudioGenerator && !request.GeneratorToolset.empty()) { args.push_back(L"-T"); args.push_back(PathFromUtf8(request.GeneratorToolset).wstring()); }
+        if (isVisualStudioGenerator && !request.GeneratorInstance.empty()) args.push_back(L"-DCMAKE_GENERATOR_INSTANCE=" + request.GeneratorInstance.wstring());
+        auto process = RunOwnedProcess(request.CMake, args, generation, result.LogPath, cancel, needsMSVCEnv, request.Compiler);
         result.ExitCode = process.ExitCode;
         if (process.ExitCode != 0 || process.Cancelled) throw std::runtime_error(process.Cancelled ? "Runtime build cancelled" : "Runtime configure failed: " + process.Error);
-        process = RunOwnedProcess(request.CMake, {L"--build", result.ProductBuildDirectory.wstring(), L"--config", PathFromUtf8(request.Configuration).wstring(), L"--target", L"AxleRuntime", L"--parallel", L"12"}, generation, generation / "compile.log", cancel);
+        process = RunOwnedProcess(request.CMake, {L"--build", result.ProductBuildDirectory.wstring(), L"--config", PathFromUtf8(request.Configuration).wstring(), L"--target", L"AxleRuntime", L"--parallel", L"12"}, generation, generation / "compile.log", cancel, needsMSVCEnv, request.Compiler);
         result.LogPath = generation / "compile.log"; result.ExitCode = process.ExitCode;
         if (process.ExitCode != 0 || process.Cancelled) throw std::runtime_error(process.Cancelled ? "Runtime build cancelled" : "Runtime build failed: " + process.Error);
         if (!std::filesystem::is_regular_file(result.ExecutableDirectory / "AxleRuntime.exe")) throw std::runtime_error("Runtime build did not produce its player");
