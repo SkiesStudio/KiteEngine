@@ -86,7 +86,7 @@ bool SceneData::CopyExtensions(Entity destination, Entity source, const std::uno
 }
 bool SceneData::StartExtensions() {
     for (const auto& [key, extension] : m_Extensions) if (extension) extension->Start();
-    std::vector<std::string> errors; return ExtensionsReady(errors);
+    thread_local std::vector<std::string> errors; errors.clear(); return ExtensionsReady(errors);
 }
 void SceneData::StopExtensions() { for (const auto& [key, extension] : m_Extensions) if (extension) extension->Stop(); }
 void SceneData::ClearExtensions() { for (const auto& [key, extension] : m_Extensions) if (extension) extension->Clear(); }
@@ -96,7 +96,7 @@ bool SceneData::UpdateExtensions(ExtensionPhase phase, float dt) {
         IterationScope iteration(*this);
         for (const auto& [key, extension] : m_Extensions) if (extension) extension->Update(phase, dt);
     }
-    std::vector<std::string> errors; return ExtensionsReady(errors);
+    thread_local std::vector<std::string> errors; errors.clear(); return ExtensionsReady(errors);
 }
 std::vector<ExtensionDebugLine> SceneData::ExtractExtensionDebug() const {
     std::vector<ExtensionDebugLine> lines;

@@ -225,7 +225,8 @@ namespace Axle {
         uint64_t droppedSpawns = 0;
         uint64_t eventsDispatched = 0;
         for (int generation = 0; generation < 4; ++generation) {
-            std::vector<ParticleEvent> events;
+            thread_local std::vector<ParticleEvent> events;
+            events.clear();
             for (auto& stack : stacks) {
                 if (stack.System) {
                     stack.System->DrainEvents(events);
@@ -233,7 +234,7 @@ namespace Axle {
             }
             if (events.empty()) break;
 
-            std::stable_sort(events.begin(), events.end(), [](const ParticleEvent& a, const ParticleEvent& b) {
+            std::sort(events.begin(), events.end(), [](const ParticleEvent& a, const ParticleEvent& b) {
                 return std::tie(a.SourceEmitterIndex, a.SourceParticleUID, a.EventSeq) <
                        std::tie(b.SourceEmitterIndex, b.SourceParticleUID, b.EventSeq);
             });
@@ -382,6 +383,7 @@ namespace Axle {
         }
 
         ResolveInstanceRoutes(inst, m_GpuSimulationAvailable, m_AllowAutoGpuRoute, m_AutoGpuMinMaxParticles);
+        inst.PhysicsBindingsDirty = true;
         BindPhysicsSceneToInstance(inst, physicsScene);
         UpdateInstanceWorldBounds(inst);
         inst.Transport.NotifyExternalReset(inst.Playing ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
@@ -429,6 +431,7 @@ namespace Axle {
             inst.RequestedRoute = inst.EffectiveDefinition.Emitters.front().RequestedRoute;
         }
         ResolveInstanceRoutes(inst, m_GpuSimulationAvailable, m_AllowAutoGpuRoute, m_AutoGpuMinMaxParticles);
+        inst.PhysicsBindingsDirty = true;
         for (auto& stack : inst.Emitters) {
             if (stack.System) {
                 stack.System->SetConfig(stack.Config);
@@ -463,7 +466,6 @@ namespace Axle {
     void SceneVFXSystem::BindPhysicsSceneToInstance(VFXRuntimeInstance& inst,
                                                     PhysicsScene* physicsScene,
                                                     const SceneData* scene) {
-        inst.RuntimeDiagnostics.clear();
         if (scene != nullptr && inst.OwnerEntity != entt::null) {
             const auto& registry = scene->GetRegistry();
             if (registry.valid(inst.OwnerEntity)) {
@@ -488,18 +490,28 @@ namespace Axle {
                 collectEntityBodies(inst.OwnerEntity);
                 if (const auto* bsc = registry.try_get<BoneSocketComponent>(inst.OwnerEntity);
                     bsc && static_cast<uint64_t>(bsc->TargetEntityUUID) != 0) {
-                    if (const auto* idMap = &registry) {
-                        for (auto targetEnt : idMap->view<IDComponent>()) {
-                            if (idMap->get<IDComponent>(targetEnt).ID == bsc->TargetEntityUUID) {
-                                collectEntityBodies(targetEnt);
-                                break;
-                            }
+                    for (auto targetEnt : registry.view<IDComponent>()) {
+                        if (registry.get<IDComponent>(targetEnt).ID == bsc->TargetEntityUUID) {
+                            collectEntityBodies(targetEnt);
+                            break;
                         }
                     }
                 }
             }
         }
 
+        uint64_t ignoreHash = 14695981039346656037ull;
+        for (uint32_t raw : inst.OwnerIgnoreBodyRawIDs) {
+            ignoreHash ^= static_cast<uint64_t>(raw);
+            ignoreHash *= 1099511628211ull;
+        }
+        if (!inst.PhysicsBindingsDirty &&
+            inst.BoundPhysicsScene == physicsScene &&
+            inst.BoundIgnoreBodiesHash == ignoreHash) {
+            return;
+        }
+
+        inst.RuntimeDiagnostics.clear();
         std::vector<BodyID> ignoreBodies;
         ignoreBodies.reserve(inst.OwnerIgnoreBodyRawIDs.size());
         for (uint32_t raw : inst.OwnerIgnoreBodyRawIDs) {
@@ -561,6 +573,9 @@ namespace Axle {
                 stack.System->GetConfig().Collision.WorldRaycast = callback;
             }
         }
+        inst.BoundPhysicsScene = physicsScene;
+        inst.BoundIgnoreBodiesHash = ignoreHash;
+        inst.PhysicsBindingsDirty = false;
     }
 
     VFXInstanceHandle SceneVFXSystem::EnsureInstance(SceneData& scene, entt::entity entity, PhysicsScene* physicsScene) {
@@ -1252,7 +1267,57 @@ namespace Axle {
             !inst.Emitters.empty();
         archiveInstanceDrops(inst);
 
-        if (sameShapeReuse) {
+        const bool sameAssetFastReuse = sameShapeReuse &&
+            inst.SharedRecord &&
+            inst.SharedRecord == sharedRecord &&
+            inst.ActiveParameterOverrides.empty() &&
+            inst.ActiveMaterialOverrides.empty();
+
+        if (sameAssetFastReuse) {
+            inst.Handle = extHandle;
+            inst.OwnerEntity = entt::null;
+            inst.OverrideDiagnostics.clear();
+            inst.RuntimeDiagnostics.clear();
+            inst.Stats = {};
+            inst.OwnerIgnoreBodyRawIDs.clear();
+            inst.Seed = (seedOverride != 0u) ? seedOverride : inst.EffectiveDefinition.Seed;
+            inst.Playing = true;
+            inst.IsCharacterEffect = false;
+            inst.FinishedEventEmitted = false;
+            inst.PrevActiveParticleCount = 0u;
+            inst.LastPublishedCollisionCount = 0u;
+            inst.IsPooledTransient = true;
+            inst.Priority = priority;
+            inst.OffscreenPolicy = inst.EffectiveDefinition.OffscreenPolicy;
+            inst.WasCulledOffscreen = false;
+            inst.HasSteppedOnce = false;
+            inst.DecimationCounter = 0u;
+            inst.AccumulatedDecimatedDt = 0.0f;
+            inst.LastWorldPosition = worldPos;
+            inst.LastWorldRotation = worldRot;
+            inst.LastWorldScale = worldScale;
+            for (size_t idx = 0; idx < inst.Emitters.size(); ++idx) {
+                auto& stack = inst.Emitters[idx];
+                if (stack.System) {
+                    stack.System->Reset();
+                    stack.System->SetSeed(HashEmitterSeed(inst.Seed, stack.Id));
+                    stack.System->SetDeterministicIdentity(inst.Seed, VFXHashPRNG::HashString32(stack.Id.empty() ? stack.Name : stack.Id));
+                    stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
+                    stack.System->SetEmitting(stack.Enabled && !stack.TriggerOnly && stack.Config.PlayOnAwake);
+                    stack.ObservedTeleportCount = stack.System->GetTeleportCutCount();
+                } else {
+                    stack.Initialize(inst.Seed);
+                    stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
+                }
+                stack.RibbonBuilder.Reset();
+                ResetGpuStackState(stack);
+            }
+            inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
+            inst.PhysicsBindingsDirty = (inst.BoundPhysicsScene != physicsScene);
+            BindPhysicsSceneToInstance(inst, physicsScene);
+            UpdateInstanceWorldBounds(inst);
+            PrewarmInstance(inst, physicsScene);
+        } else if (sameShapeReuse) {
             inst.Handle = extHandle;
             inst.OwnerEntity = entt::null;
             inst.SharedRecord = std::move(sharedRecord);
@@ -1309,8 +1374,10 @@ namespace Axle {
                     stack.System->SetEmitterIndex(static_cast<uint32_t>(idx));
                 }
                 stack.RibbonBuilder.Reset();
+                ResetGpuStackState(stack);
             }
             inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
+            inst.PhysicsBindingsDirty = true;
             BindPhysicsSceneToInstance(inst, physicsScene);
             UpdateInstanceWorldBounds(inst);
             PrewarmInstance(inst, physicsScene);
@@ -1349,6 +1416,7 @@ namespace Axle {
                 ResetGpuStackState(inst.Emitters[idx]);
             }
             ResolveInstanceRoutes(inst, m_GpuSimulationAvailable, m_AllowAutoGpuRoute, m_AutoGpuMinMaxParticles);
+            inst.PhysicsBindingsDirty = true;
             BindPhysicsSceneToInstance(inst, physicsScene);
             UpdateInstanceWorldBounds(inst);
             inst.Transport.NotifyExternalReset(VFXPlaybackState::Playing);
@@ -1646,23 +1714,13 @@ namespace Axle {
                     if (totalCollisions > inst->LastPublishedCollisionCount) {
                         inst->LastPublishedCollisionCount = totalCollisions;
                         ++inst->Stats.CollisionEventsPublished;
-                        SceneEvent ev;
-                        ev.Name = "OnVFXCollision";
-                        ev.SenderUUID = ownerUUID;
-                        ev.TargetUUID = ownerUUID;
-                        ev.Payload = collisionWorldPos;
-                        runtimeScene->GetEventBus().Publish(std::move(ev));
+                        runtimeScene->GetEventBus().Publish("OnVFXCollision", ownerUUID, ownerUUID, collisionWorldPos);
                         publishedAnyBusEvent = true;
                     }
                     if (inst->PrevActiveParticleCount > 0 && totalActive == 0 && anyFinished && !inst->FinishedEventEmitted) {
                         inst->FinishedEventEmitted = true;
                         ++inst->Stats.FinishedEventsPublished;
-                        SceneEvent ev;
-                        ev.Name = "OnVFXFinished";
-                        ev.SenderUUID = ownerUUID;
-                        ev.TargetUUID = ownerUUID;
-                        ev.Payload = ownerUUID;
-                        runtimeScene->GetEventBus().Publish(std::move(ev));
+                        runtimeScene->GetEventBus().Publish("OnVFXFinished", ownerUUID, ownerUUID, ownerUUID);
                         publishedAnyBusEvent = true;
                     }
                     inst->PrevActiveParticleCount = totalActive;
@@ -1705,16 +1763,29 @@ namespace Axle {
             runtimeScene->GetEventBus().Drain(4);
         }
 
-        // 4. Populate unified scene VFXRuntimeTelemetry
-        VFXRuntimeTelemetry tel{};
+        // 4. Populate unified scene VFXRuntimeTelemetry in-place (zero temporary string/container allocs)
+        VFXRuntimeTelemetry& tel = m_Telemetry;
         tel.RequestedRoute = VFXExecutionRoute::Auto;
         tel.EffectiveRoute = VFXExecutionRoute::CPU;
+        tel.FallbackOrFailureReason.clear();
+        tel.ActiveInstances = 0u;
         tel.PooledIdleInstances = m_TransientPool.GetIdleCount();
+        tel.CulledInstances = 0u;
+        tel.AuthoritativeInstances = 0u;
+        tel.HighTierInstances = 0u;
+        tel.MediumTierInstances = 0u;
+        tel.LowTierInstances = 0u;
+        tel.AliveParticles = 0u;
+        tel.SpawnedThisTick = 0u;
+        tel.DroppedSpawns = GetDroppedSpawnCount();
         tel.DroppedInstances = m_TransientPool.GetDroppedAdmissions();
         tel.EvictedInstances = m_TransientPool.GetEvictedCount();
+        tel.CollisionQueriesUsed = 0u;
         tel.DroppedCollisionQueries = m_DroppedCollisionQueries;
-        tel.DroppedSpawns = GetDroppedSpawnCount();
+        tel.EventsDispatched = 0u;
         tel.DroppedEvents = GetDroppedEventCount();
+        tel.CpuPoolBytes = 0u;
+        tel.GpuPoolBytes = 0u;
 
         auto accumulateInstanceTel = [&](const VFXRuntimeInstance& inst) {
             if (!inst.Handle.IsValid()) return;
@@ -1757,7 +1828,6 @@ namespace Axle {
 
         const auto tickEnd = std::chrono::steady_clock::now();
         tel.CpuTickMicroseconds = std::chrono::duration<double, std::micro>(tickEnd - tickStart).count();
-        m_Telemetry = std::move(tel);
     }
 
     void SceneVFXSystem::TickEditPreview(SceneData& scene, Timestep dt, PhysicsScene* physicsScene) {

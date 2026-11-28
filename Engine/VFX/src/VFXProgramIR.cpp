@@ -704,7 +704,8 @@ namespace Axle {
                                                               const VFXIrEvalContext& ctx) {
         VFXIrInitOutputs out{};
         if (!ir.Valid) return out;
-        std::vector<ResolvedValue> regs;
+        thread_local std::vector<ResolvedValue> regs;
+        regs.clear();
         ExecuteStageCpu(ir.InitStage, ctx, regs);
 
         if (ir.InitStage.RegPositionOffset >= 0) {
@@ -730,7 +731,8 @@ namespace Axle {
                                                             const VFXIrEvalContext& ctx) {
         VFXIrUpdateOutputs out{};
         if (!ir.Valid) return out;
-        std::vector<ResolvedValue> regs;
+        thread_local std::vector<ResolvedValue> regs;
+        regs.clear();
         ExecuteStageCpu(ir.UpdateStage, ctx, regs);
 
         if (ir.UpdateStage.RegAccelOffset >= 0) {

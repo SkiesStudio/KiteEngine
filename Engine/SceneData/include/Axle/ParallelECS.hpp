@@ -169,7 +169,8 @@ namespace Axle {
 
             // Fast path for flat scenes (no active parent/child links): skip rebuilding Children vectors.
             if (!anyHierarchy) {
-                std::vector<entt::entity> entities;
+                thread_local std::vector<entt::entity> entities;
+                entities.clear();
                 entities.reserve(GetViewSizeHint(view));
                 for (auto entityID : view) entities.push_back(entityID);
                 const uint32_t count = static_cast<uint32_t>(entities.size());
@@ -195,10 +196,11 @@ namespace Axle {
                 }
 
                 std::atomic<bool> anyChanged{hierarchyRepaired};
-                JobSystem::ParallelForRange(count, [&entities, &updateFlat, &anyChanged](uint32_t start, uint32_t end, uint32_t) {
+                const entt::entity* entityData = entities.data();
+                JobSystem::ParallelForRange(count, [entityData, &updateFlat, &anyChanged](uint32_t start, uint32_t end, uint32_t) {
                     bool localChanged = false;
                     for (uint32_t i = start; i < end; ++i) {
-                        if (updateFlat(entities[i])) localChanged = true;
+                        if (updateFlat(entityData[i])) localChanged = true;
                     }
                     if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
                 }, minBatchSize);
@@ -220,7 +222,8 @@ namespace Axle {
             }
 
             // 2. Collect all root entities (entities without active parents)
-            std::vector<entt::entity> rootEntities;
+            thread_local std::vector<entt::entity> rootEntities;
+            rootEntities.clear();
             rootEntities.reserve(GetViewSizeHint(view));
 
             for (auto entityID : view) {
@@ -250,11 +253,12 @@ namespace Axle {
 
             // 4. Parallel evaluation: Each thread processes its slice of root subtrees (disjoint memory)
             std::atomic<bool> anyChanged{hierarchyRepaired};
-            JobSystem::ParallelForRange(rootCount, [&registry, &rootEntities, &anyChanged](uint32_t start, uint32_t end, uint32_t threadNum) {
+            const entt::entity* rootData = rootEntities.data();
+            JobSystem::ParallelForRange(rootCount, [&registry, rootData, &anyChanged](uint32_t start, uint32_t end, uint32_t threadNum) {
                 (void)threadNum;
                 bool localChanged = false;
                 for (uint32_t i = start; i < end; ++i) {
-                    if (UpdateEntitySubtree(registry, rootEntities[i], glm::mat4(1.0f), 0)) localChanged = true;
+                    if (UpdateEntitySubtree(registry, rootData[i], glm::mat4(1.0f), 0)) localChanged = true;
                 }
                 if (localChanged) anyChanged.store(true, std::memory_order_relaxed);
             }, minBatchSize);

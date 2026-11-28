@@ -125,6 +125,9 @@ namespace Axle {
         VFXExecutionRoute RequestedRoute = VFXExecutionRoute::Auto;
         VFXExecutionRoute EffectiveRoute = VFXExecutionRoute::CPU;
         std::string FallbackOrFailureReason;
+        PhysicsScene* BoundPhysicsScene = nullptr;
+        uint64_t BoundIgnoreBodiesHash = 0ull;
+        bool PhysicsBindingsDirty = true;
         VFXTransportController Transport;
         std::vector<VFXRuntimeEmitterStack> Emitters;
     };

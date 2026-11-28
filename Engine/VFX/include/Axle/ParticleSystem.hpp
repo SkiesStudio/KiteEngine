@@ -2,11 +2,61 @@
 
 #include <Axle/ParticlePool.hpp>
 #include <Axle/ParticleEmitter.hpp>
+#include <algorithm>
+#include <cstring>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 
 namespace Axle {
+
+    struct VFXFixedName {
+        static constexpr size_t kCapacity = 64;
+        char Data[kCapacity]{};
+        uint8_t Length = 0;
+
+        VFXFixedName() = default;
+        explicit VFXFixedName(const char* s) { Assign(s ? std::string_view(s) : std::string_view{}); }
+        explicit VFXFixedName(const std::string& s) { Assign(std::string_view(s)); }
+        explicit VFXFixedName(std::string_view sv) { Assign(sv); }
+
+        VFXFixedName& operator=(const char* s) {
+            Assign(s ? std::string_view(s) : std::string_view{});
+            return *this;
+        }
+        VFXFixedName& operator=(const std::string& s) {
+            Assign(std::string_view(s));
+            return *this;
+        }
+        VFXFixedName& operator=(std::string_view sv) {
+            Assign(sv);
+            return *this;
+        }
+
+        void Assign(std::string_view sv) {
+            const size_t n = std::min(sv.size(), kCapacity - 1);
+            if (n > 0) {
+                std::memcpy(Data, sv.data(), n);
+            }
+            Data[n] = '\0';
+            Length = static_cast<uint8_t>(n);
+        }
+
+        void clear() {
+            Data[0] = '\0';
+            Length = 0;
+        }
+
+        bool empty() const { return Length == 0; }
+        size_t size() const { return Length; }
+        const char* c_str() const { return Data; }
+        std::string_view View() const { return std::string_view(Data, Length); }
+        operator std::string_view() const { return View(); }
+
+        bool operator==(const VFXFixedName& other) const { return View() == other.View(); }
+        bool operator==(std::string_view other) const { return View() == other; }
+    };
 
     struct BurstRuntimeState {
         uint32_t CompletedCycles = 0;
@@ -14,8 +64,8 @@ namespace Axle {
     };
 
     struct ParticleEvent {
-        std::string SourceEmitterName;
-        std::string TargetEmitterName;
+        VFXFixedName SourceEmitterName;
+        VFXFixedName TargetEmitterName;
         SubEmitterTrigger Trigger = SubEmitterTrigger::Collision;
         glm::vec3 WorldPosition{ 0.0f };
         glm::vec3 WorldVelocity{ 0.0f };
