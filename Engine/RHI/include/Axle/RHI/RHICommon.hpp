@@ -91,6 +91,8 @@ namespace Axle::RHI {
         bool SupportsHDRFormats = false;
         bool SupportsMSAATargets = false;
         bool SupportsDrawIndirectCount = false;
+        bool SupportsPipelineCache = false;
+        bool SupportsPipelineCacheControl = false;
 
         // Resource & Compute Limits
         uint32_t MaxTextureDimension2D = 0;
@@ -110,6 +112,8 @@ namespace Axle::RHI {
         // Embedded NRI validation can be used independently when the OS graphics
         // debug layer is unavailable. EnableValidation still requests both layers.
         bool EnableNRIValidation = false;
+        bool EnableDriverPipelineCache = true;
+        std::string DriverPipelineCacheDirectory;
     };
 
 }

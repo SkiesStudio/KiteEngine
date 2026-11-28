@@ -2,6 +2,7 @@
 #include <Axle/RHI/RHICommon.hpp>
 #include <Axle/RHI/RHIStatus.hpp>
 #include <Axle/RHI/RHIResource.hpp>
+#include <Axle/RHI/RHIDriverPipelineCache.hpp>
 
 #include <NRI.h>
 #include <Extensions/NRIDeviceCreation.h>
@@ -10,6 +11,7 @@
 #include <Extensions/NRISwapChain.h>
 #include <Extensions/NRIWrapperVK.h>
 
+#include <filesystem>
 #include <memory>
 #include <vector>
 #include <functional>
@@ -104,6 +106,12 @@ namespace Axle::RHI {
         const nri::SwapChainInterface& GetNRISwapChain() const { return m_NRI.SwapChain; }
         const nri::WrapperVKInterface& GetNRIWrapperVK() const { return m_NRI.WrapperVK; }
 
+        nri::PipelineCache* GetDriverPipelineCache() const { return m_DriverPipelineCache.GetNative(); }
+        const RHIDriverPipelineCacheStats& GetDriverPipelineCacheStats() const { return m_DriverPipelineCache.GetStats(); }
+        void MarkDriverPipelineCacheDirty() { m_DriverPipelineCache.MarkDirty(); }
+        bool SaveDriverPipelineCache(bool force = false);
+        static std::filesystem::path GetDefaultDriverPipelineCacheDirectory();
+
     private:
         friend class RHITransientResources;
         static constexpr uint64_t PackState(RHIDeviceState state, uint64_t epoch) {
@@ -141,6 +149,7 @@ namespace Axle::RHI {
         uint64_t m_QueueDrainCount = 0;
         std::vector<PendingSubmission> m_PendingSubmissions;
         std::vector<RHIRecordingLease> m_AmbiguousSubmissions;
+        RHIDriverPipelineCache m_DriverPipelineCache;
     };
 
 }

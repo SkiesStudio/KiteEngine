@@ -431,6 +431,7 @@ namespace Axle::RHI {
         if (!nriAttrs.empty() || !nriStreams.empty()) {
             pipelineDesc.vertexInput = &vi;
         }
+        pipelineDesc.cache = rhiDevice.GetDriverPipelineCache();
 
         nri::Pipeline* newPipeline = nullptr;
         nri::Result res = ScopedRHIFault::Invoke("CreateGraphicsPipeline", [&] { return nriCore.CreateGraphicsPipeline(*nativeDevice, pipelineDesc, newPipeline); });
@@ -442,6 +443,7 @@ namespace Axle::RHI {
             AXLE_CORE_ERROR("RHIPipelineCache: CreateGraphicsPipeline failed with code {0}!", static_cast<uint32_t>(res));
             return nullptr;
         }
+        rhiDevice.MarkDriverPipelineCacheDirty();
 
         // 3. Evict least-recently-used entry if cache is full
         if (m_LRUList.size() >= m_MaxCapacity) {
@@ -501,6 +503,7 @@ namespace Axle::RHI {
         nri::ComputePipelineDesc compDesc = {};
         compDesc.pipelineLayout = desc.Layout ? desc.Layout->GetNative() : nullptr;
         compDesc.shader = desc.ComputeShader.ToNRIShaderDesc();
+        compDesc.cache = rhiDevice.GetDriverPipelineCache();
 
         nri::Pipeline* newPipeline = nullptr;
         nri::Result res = ScopedRHIFault::Invoke("CreateComputePipeline", [&] { return nriCore.CreateComputePipeline(*nativeDevice, compDesc, newPipeline); });
@@ -512,6 +515,7 @@ namespace Axle::RHI {
             AXLE_CORE_ERROR("RHIPipelineCache: CreateComputePipeline failed with code {0}!", static_cast<uint32_t>(res));
             return nullptr;
         }
+        rhiDevice.MarkDriverPipelineCacheDirty();
 
         // 3. Evict least-recently-used entry if cache is full
         if (m_LRUList.size() >= m_MaxCapacity) {

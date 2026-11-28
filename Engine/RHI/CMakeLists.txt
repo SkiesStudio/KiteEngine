@@ -7,6 +7,7 @@ add_library(AxleRHI STATIC
     src/RHIShader.cpp
     src/RHIShaderCache.cpp
     src/RHISlangCompiler.cpp
+    src/RHIDriverPipelineCache.cpp
     src/RHIPipeline.cpp
     src/RHIBarrier.cpp
     src/RHICommandBuffer.cpp

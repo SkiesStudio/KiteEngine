@@ -889,6 +889,27 @@ foreach(backend dx12 vulkan opengl)
     set_tests_properties(ShaderPrewarm_${backend} PROPERTIES LABELS "cooker;render;shader;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+# Dedicated M21-B3.3 External User-Local Driver PSO Cache Tests
+add_executable(AxlePipelineCacheTests EXCLUDE_FROM_ALL rendering/PipelineCacheMain.cpp)
+target_include_directories(AxlePipelineCacheTests PRIVATE rendering)
+target_link_libraries(AxlePipelineCacheTests PRIVATE Axle::Core Axle::RHI)
+target_compile_definitions(AxlePipelineCacheTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
+if(WIN32)
+    add_custom_command(TARGET AxlePipelineCacheTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxlePipelineCacheTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxlePipelineCacheTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxlePipelineCacheTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxlePipelineCacheTests)
+add_test(NAME PipelineCacheCPU COMMAND $<TARGET_FILE:AxlePipelineCacheTests> cpu)
+set_tests_properties(PipelineCacheCPU PROPERTIES LABELS "rhi;pipeline;cpu" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME PipelineCache_${backend} COMMAND $<TARGET_FILE:AxlePipelineCacheTests> ${backend})
+    set_tests_properties(PipelineCache_${backend} PROPERTIES LABELS "rhi;pipeline;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
+endforeach()
+
 add_executable(AxleRHIResourceViewTests EXCLUDE_FROM_ALL rendering/RHIResourceViewMain.cpp)
 target_include_directories(AxleRHIResourceViewTests PRIVATE rendering)
 target_link_libraries(AxleRHIResourceViewTests PRIVATE Axle::UI Axle::Scene)

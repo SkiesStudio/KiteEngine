@@ -4,6 +4,7 @@
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/Path.hpp>
 
 #include <cstring>
 #include <algorithm>
@@ -263,6 +264,12 @@ namespace Axle::RHI {
         if (!m_Resources.Open([native] { if (native) nri::nriDestroyDevice(native); })) return false;
         m_Initialized = true;
         SetState(RHIDeviceState::Ready);
+        if (m_Device) {
+            const std::filesystem::path cacheDir = desc.DriverPipelineCacheDirectory.empty()
+                ? std::filesystem::path{}
+                : PathFromUtf8(desc.DriverPipelineCacheDirectory);
+            m_DriverPipelineCache.Init(m_Device, m_NRI.Core, desc.EnableDriverPipelineCache, cacheDir);
+        }
         return true;
     }
 
@@ -392,6 +399,8 @@ namespace Axle::RHI {
         m_Capabilities.SupportsDescriptorSets = false;
         m_Capabilities.SupportsHDRFormats = false;
         m_Capabilities.SupportsMSAATargets = false;
+        m_Capabilities.SupportsPipelineCache = false;
+        m_Capabilities.SupportsPipelineCacheControl = false;
 
         m_Capabilities.MaxTextureDimension2D = 16384;
         m_Capabilities.MaxComputeWorkGroupInvocations = 1024;
@@ -454,6 +463,8 @@ namespace Axle::RHI {
         m_Capabilities.SupportsMSAATargets = modernBackend;
         m_Capabilities.SupportsDrawIndirectCount = modernBackend && desc.features.drawIndirectCount;
         m_Capabilities.MaxDrawIndirectCount = modernBackend ? desc.other.drawIndirectMaxNum : 0u;
+        m_Capabilities.SupportsPipelineCache = modernBackend && desc.features.pipelineCache;
+        m_Capabilities.SupportsPipelineCacheControl = modernBackend && desc.features.pipelineCacheControl;
 
         AXLE_CORE_INFO("==================================================");
         AXLE_CORE_INFO(" RHI Active Backend: {0}", RHITypeToString(m_Capabilities.ActiveBackend));
@@ -705,6 +716,17 @@ namespace Axle::RHI {
         return nri::Result::SUCCESS;
     }
 
+    bool RHIDevice::SaveDriverPipelineCache(bool force) {
+        if (!IsNativeReady() || GetState() == RHIDeviceState::Lost) {
+            return false;
+        }
+        return m_DriverPipelineCache.Save(m_NRI.Core, force);
+    }
+
+    std::filesystem::path RHIDevice::GetDefaultDriverPipelineCacheDirectory() {
+        return RHIDriverPipelineCache::GetDefaultDirectory();
+    }
+
     void RHIDevice::ReleaseNative(std::function<void()> release) {
         if (m_UnresolvedWork && GetState() == RHIDeviceState::Stopping) m_DeferredCleanup.push_back(std::move(release));
         else release();
@@ -733,12 +755,18 @@ namespace Axle::RHI {
         }
         SetState(GetState() == RHIDeviceState::Lost ? RHIDeviceState::Lost : RHIDeviceState::Stopping);
 
+        if (GetState() != RHIDeviceState::Lost && m_Device) {
+            m_DriverPipelineCache.Save(m_NRI.Core, false);
+        }
+
         m_Resources.PrepareDeviceClose();
         RHIPipelineCache::Get().Clear();
 
         RHIMaterial::ReleaseDefaultTextures();
 
         if (!WaitIdle() && GetState() != RHIDeviceState::Lost) return false;
+
+        m_DriverPipelineCache.Shutdown(m_NRI.Core);
 
         if (m_IdleFence) { m_NRI.Core.DestroyFence(m_IdleFence); m_IdleFence = nullptr; }
         if (m_SubmissionFence) { m_NRI.Core.DestroyFence(m_SubmissionFence); m_SubmissionFence = nullptr; }
