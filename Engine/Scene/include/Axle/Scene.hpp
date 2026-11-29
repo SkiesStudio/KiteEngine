@@ -28,6 +28,8 @@ namespace Axle {
     class SkinningPipeline;
     class SimulationClock;
     class SceneSpatialGrid;
+    class SceneSignificance;
+    struct SimulationDecision;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
@@ -203,6 +205,7 @@ namespace Axle {
         uint64_t GetCommittedTickCount() const { return m_CommittedTickCount; }
         // Spatial membership published at scene start and completed fixed ticks.
         const SceneSpatialGrid& GetSpatialGrid() const { return *m_SpatialGrid; }
+        SimulationDecision GetSimulationDecision(entt::entity entity) const;
 
     private:
         void RefreshSpatialGrid();
@@ -246,6 +249,7 @@ namespace Axle {
         bool m_PhaseTimingsEnabled = false;
         SimulationPhaseTimings m_PhaseTimings{};
         std::unique_ptr<SceneSpatialGrid> m_SpatialGrid;
+        std::unique_ptr<SceneSignificance> m_Significance;
         entt::sparse_set m_PendingSpatialEntities;
 
         friend class Entity;

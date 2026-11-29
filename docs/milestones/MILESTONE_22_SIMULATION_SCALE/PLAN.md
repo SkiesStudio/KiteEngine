@@ -96,6 +96,13 @@ runs at full rate by default.
   round-trips, variant overrides, undo/redo, and headless Cooker preservation
   and linting passed. The Debug and Release gates each passed eight suites.
   Local logs: `build/m22-b21-{Debug,Release}-final-test.log`.
+- **M22-B2.2:** `SceneSignificance` latches pawn and authored interest-point
+  observers at fixed-tick boundaries and evaluates nearest-observer Full,
+  Near, Far, and Dormant tiers. Authored overrides, protected animation/socket
+  work, missing-observer full-rate fallback, enter/exit hysteresis, residence
+  ticks, and camera-cut independence are covered by the shared runtime suite.
+  Debug and Release focused gates passed, and architecture checks remained
+  green. Local logs: `build/m22-b22-{Debug,Release}-retry-test.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -144,7 +151,7 @@ checkpoints in §4.
   parity, and root-motion `N -> N+1` handoff (including mismatch rejection) are
   verified by production-path tests.
 
-- [ ] **C22-02 — Significance Policy & Distance Tiers (`M22-B2.1`, `M22-B2.2`).**
+- [x] **C22-02 — Significance Policy & Distance Tiers (`M22-B2.1`, `M22-B2.2`).**
   Define latched fixed-tick gameplay observers (pawns and explicit interest
   points—never `CameraDirector` cameras), four default tiers (`Full`, `Near`,
   `Far`, `Dormant`) with hysteresis and minimum residence time, full-rate

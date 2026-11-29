@@ -1,5 +1,6 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSpatialGrid.hpp>
+#include <Axle/SceneSignificance.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -50,7 +51,8 @@ namespace Axle {
     Scene::Scene()
         : SceneData(),
           m_VFXSystem(std::make_unique<SceneVFXSystem>()),
-          m_SpatialGrid(std::make_unique<SceneSpatialGrid>()) {
+          m_SpatialGrid(std::make_unique<SceneSpatialGrid>()),
+          m_Significance(std::make_unique<SceneSignificance>(*this)) {
         ScenePhysicsBridge::InitializeBodyIndex(*this);
         EnableWorldTransformChangeTracking();
         m_Registry.on_construct<TransformComponent>().connect<&Scene::QueueSpatialEntity>(*this);
@@ -219,10 +221,15 @@ namespace Axle {
             const auto& [transform, identity] = m_Registry.get<TransformComponent, IDComponent>(entity);
             const auto position = glm::vec3(transform.WorldMatrix[3]);
             m_SpatialGrid->Upsert({entity, identity.ID, position, {position, position}});
+            if (m_Significance) m_Significance->MarkEntityChanged(entity);
         };
         for (auto entity : m_PendingSpatialEntities) publish(entity);
         m_PendingSpatialEntities.clear();
         ConsumeWorldTransformChanges(publish);
+    }
+
+    SimulationDecision Scene::GetSimulationDecision(entt::entity entity) const {
+        return m_Significance ? m_Significance->GetCommittedDecision(entity) : SimulationDecision{};
     }
 
     Entity Scene::FindEntityByBodyID(BodyID bodyID) {
@@ -438,6 +445,10 @@ namespace Axle {
         RecordPhase(SimulationPhase::FixedControls);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         GetCommandBuffer().Execute(*this);
+        RefreshSpatialGrid();
+        if (m_Significance && m_ActiveFixedTick) {
+            m_Significance->BeginTick(*m_SpatialGrid, m_ActiveFixedTick->TickIndex, m_RuntimeActive);
+        }
         UpdatePlayerControllers();
         SceneScriptBridge::OnFixedUpdate(*this, fixedDt);
         SceneCharacterBridge::OnFixedUpdate(*this, fixedDt, ps);
@@ -517,6 +528,7 @@ namespace Axle {
         ExecuteAnimationVFXPhase(fixedDt, physicsScene);
         if (m_ActiveFixedTick && !m_SimulationFaulted) {
             RefreshSpatialGrid();
+            if (m_Significance) m_Significance->CommitTick();
             m_LastCommittedTickId = m_ActiveFixedTick->TickIndex;
             ++m_CommittedTickCount;
         }

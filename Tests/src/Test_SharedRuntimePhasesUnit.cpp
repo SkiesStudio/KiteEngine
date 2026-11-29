@@ -8,6 +8,7 @@
 #include <Axle/SceneCharacterBridge.hpp>
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/SceneSpatialGrid.hpp>
+#include <Axle/SceneSignificance.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
@@ -526,6 +527,68 @@ namespace {
         std::cout << "[PASS] TestSpatialGridAgainstBruteForce" << std::endl;
     }
 
+    void TestGameplaySignificanceTiers() {
+        using namespace Axle;
+        std::cout << "[RUN] TestGameplaySignificanceTiers..." << std::endl;
+        Scene scene;
+        auto pawn = scene.CreateEntity("GameplayPawn");
+        pawn.AddComponent<PawnControlInputComponent>();
+        auto controller = scene.CreateEntity("GameplayController");
+        controller.AddComponent<PlayerControllerComponent>().PossessedPawnUUID = pawn.GetUUID();
+
+        auto nearEntity = scene.CreateEntity("NearPolicy");
+        auto& nearPolicy = nearEntity.AddComponent<SimulationPolicyComponent>();
+        nearPolicy.OptIn = true;
+        scene.SetLocalTransform(nearEntity, {50.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+
+        auto farEntity = scene.CreateEntity("FarPolicy");
+        auto& farPolicy = farEntity.AddComponent<SimulationPolicyComponent>();
+        farPolicy.OptIn = true;
+        farPolicy.AllowDormancy = true;
+        scene.SetLocalTransform(farEntity, {150.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+
+        auto protectedEntity = scene.CreateEntity("ProtectedPolicy");
+        auto& protectedPolicy = protectedEntity.AddComponent<SimulationPolicyComponent>();
+        protectedPolicy.OptIn = true;
+        scene.SetLocalTransform(protectedEntity, {300.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        auto& protectedAnimator = protectedEntity.AddComponent<AnimatorComponent>();
+        protectedAnimator.ApplyRootMotion = true;
+
+        scene.OnRuntimeStart();
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        const auto nearDecision = scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity));
+        const auto farDecision = scene.GetSimulationDecision(static_cast<entt::entity>(farEntity));
+        const auto protectedDecision = scene.GetSimulationDecision(static_cast<entt::entity>(protectedEntity));
+        assert(nearDecision.Tier == SimulationTier::Near && nearDecision.IntervalTicks == 2);
+        assert(farDecision.Tier == SimulationTier::Far && farDecision.IntervalTicks == 30);
+        assert(protectedDecision.Tier == SimulationTier::Full &&
+            protectedDecision.Reason == SimulationTierReason::ProtectedWork);
+
+        scene.SetLocalTransform(nearEntity, {21.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity)).Tier == SimulationTier::Near);
+        for (int i = 0; i < 3; ++i) scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity)).Tier == SimulationTier::Near);
+
+        Scene noObserver;
+        auto fallback = noObserver.CreateEntity("NoObserverPolicy");
+        auto& fallbackPolicy = fallback.AddComponent<SimulationPolicyComponent>();
+        fallbackPolicy.OptIn = true;
+        noObserver.OnRuntimeStart();
+        noObserver.ExecuteFixedTick(1.0f / 60.0f);
+        const auto fallbackDecision = noObserver.GetSimulationDecision(static_cast<entt::entity>(fallback));
+        assert(fallbackDecision.Tier == SimulationTier::Full &&
+            fallbackDecision.Reason == SimulationTierReason::NoObserver);
+
+        const auto beforeCameraCut = scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity));
+        scene.GetCameraDirector().ConsumeCameraCut();
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity)) == beforeCameraCut);
+        scene.OnRuntimeStop();
+        noObserver.OnRuntimeStop();
+        std::cout << "[PASS] TestGameplaySignificanceTiers" << std::endl;
+    }
+
     void CaptureSimulationPhaseBaseline() {
         constexpr float dt = 1.0f / 60.0f;
         constexpr size_t bodyCount = 64;
@@ -596,6 +659,7 @@ int main(int argc, char** argv) {
     TestPhaseTraceOrder();
     TestFixedTickIdentity();
     TestSpatialGridAgainstBruteForce();
+    TestGameplaySignificanceTiers();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();
