@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <memory>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Axle {
@@ -33,13 +35,55 @@ namespace Axle {
             bool Dispatchable;
         };
 
+        struct KnownSlotState {
+            OrderedSlotRef Ref;
+            bool Dispatchable = false;
+        };
+
         struct ScriptDispatchIndex {
             std::vector<SlotObservation> Observed;
             std::shared_ptr<const SlotList> Ordered = std::make_shared<const SlotList>();
             std::shared_ptr<const SlotList> Active = Ordered;
+            std::unordered_map<entt::entity, std::vector<KnownSlotState>> EntityKnownSlots;
+            std::unordered_set<entt::entity> EntitiesNeedingLifecycle;
+            entt::sparse_set NonDormantEntities;
+            entt::sparse_set DirtyEntities;
             u64 OrderRebuilds = 0;
+            u64 FullScanCount = 0;
+            uint64_t ObservedMutationEpoch = 0;
             bool NeedsLifecycle = false;
+            bool FullRefreshDirty = true;
+            bool DirectSlotAuditEnabled = false;
+            bool LastRuntimeState = false;
+            bool SignalsConnected = false;
         };
+
+        void OnScriptStackMutatedSignal(entt::registry& reg, entt::entity entity) {
+            if (auto* index = reg.ctx().find<ScriptDispatchIndex>()) {
+                if (!index->DirtyEntities.contains(entity)) index->DirtyEntities.push(entity);
+            }
+        }
+
+        void OnScriptStackDestroyedSignal(entt::registry& reg, entt::entity entity) {
+            if (auto* index = reg.ctx().find<ScriptDispatchIndex>()) {
+                index->FullRefreshDirty = true;
+                index->NonDormantEntities.remove(entity);
+                index->DirtyEntities.remove(entity);
+                index->EntitiesNeedingLifecycle.erase(entity);
+            }
+        }
+
+        ScriptDispatchIndex& GetOrCreateIndex(SceneData& scene) {
+            auto& registry = scene.GetRegistry();
+            auto& index = registry.ctx().emplace<ScriptDispatchIndex>();
+            if (!index.SignalsConnected) {
+                registry.on_construct<ScriptStackComponent>().connect<&OnScriptStackMutatedSignal>();
+                registry.on_update<ScriptStackComponent>().connect<&OnScriptStackMutatedSignal>();
+                registry.on_destroy<ScriptStackComponent>().connect<&OnScriptStackDestroyedSignal>();
+                index.SignalsConnected = true;
+            }
+            return index;
+        }
 
         u64 ResolveEntityUUID(const entt::registry& registry, entt::entity entityID) {
             if (registry.valid(entityID) && registry.all_of<IDComponent>(entityID)) {
@@ -65,15 +109,133 @@ namespace Axle {
             return (!slot.Created && entityActive) || (slot.ActiveEnabled != shouldRun);
         }
 
-        // Existing native scripts can edit the public Slots vector and its fields
-        // directly. Observe slot metadata at each phase boundary so these changes
-        // remain visible with the v5 component layout. Rebuild only on changes.
+        // Steady-state dispatch skips registry-wide slot scans unless structure, slot
+        // metadata epoch, or opt-in direct-slot audit requires reconciliation.
         ScriptDispatchIndex& RefreshDispatchIndex(SceneData& scene, bool runtime) {
             auto& registry = scene.GetRegistry();
             auto* runtimeScene = scene.GetRuntimeScene();
-            auto& index = registry.ctx().emplace<ScriptDispatchIndex>();
+            auto& index = GetOrCreateIndex(scene);
+            const uint64_t currentEpoch = GetScriptSlotMutationEpoch().load(std::memory_order_relaxed);
+            if (runtime != index.LastRuntimeState) {
+                index.FullRefreshDirty = true;
+                index.LastRuntimeState = runtime;
+            }
+
+            if (!index.FullRefreshDirty &&
+                index.ObservedMutationEpoch == currentEpoch &&
+                !index.DirectSlotAuditEnabled) {
+                // Steady-state checks only non-dormant entities + dirty transition entities,
+                // keeping zero allocations when dispatch/lifecycle states are unchanged and
+                // avoiding O(N_dormant) scans over dormant script entities.
+                bool metadataCompatible = true;
+                bool activeListChanged = false;
+                auto inspectEntity = [&](entt::entity entity) {
+                    if (!registry.valid(entity) || !registry.all_of<ScriptStackComponent>(entity)) {
+                        metadataCompatible = false;
+                        return;
+                    }
+                    const auto& slots = registry.get<ScriptStackComponent>(entity).Slots;
+                    const auto knownIt = index.EntityKnownSlots.find(entity);
+                    if (knownIt == index.EntityKnownSlots.end() || knownIt->second.size() != slots.size()) {
+                        metadataCompatible = false;
+                        return;
+                    }
+                    const u64 uuid = ResolveEntityUUID(registry, entity);
+                    const bool entityActive = IsEntityActive(registry, entity, runtime);
+                    const bool dormant = runtime && runtimeScene && runtimeScene->IsSimulationDormant(entity);
+                    bool needsLife = false;
+                    for (size_t i = 0; i < slots.size(); ++i) {
+                        const auto& slot = slots[i];
+                        const OrderedSlotRef curRef{slot.ExecutionOrder, uuid, static_cast<u64>(slot.SlotID), entity, i};
+                        if (curRef != knownIt->second[i].Ref) {
+                            metadataCompatible = false;
+                            return;
+                        }
+                        needsLife |= NeedsLifecycleUpdate(slot, entityActive);
+                        const bool curDispatchable = slot.Enabled && entityActive && !dormant && slot.GetInstance();
+                        if (curDispatchable != knownIt->second[i].Dispatchable) {
+                            activeListChanged = true;
+                        }
+                    }
+                    if (needsLife) index.EntitiesNeedingLifecycle.insert(entity);
+                    else index.EntitiesNeedingLifecycle.erase(entity);
+                };
+
+                for (const entt::entity entity : index.NonDormantEntities) {
+                    inspectEntity(entity);
+                    if (!metadataCompatible) break;
+                }
+                if (metadataCompatible) {
+                    for (const entt::entity entity : index.DirtyEntities) {
+                        if (index.NonDormantEntities.contains(entity)) continue;
+                        inspectEntity(entity);
+                        if (!metadataCompatible) break;
+                    }
+                }
+
+                if (metadataCompatible) {
+                    index.NeedsLifecycle = !index.EntitiesNeedingLifecycle.empty();
+                    if (activeListChanged) {
+                        entt::sparse_set changedSet;
+                        std::vector<OrderedSlotRef> updatedActiveRefs;
+                        auto applyEntityUpdate = [&](entt::entity entity) {
+                            const auto& slots = registry.get<ScriptStackComponent>(entity).Slots;
+                            auto& known = index.EntityKnownSlots[entity];
+                            const bool entityActive = IsEntityActive(registry, entity, runtime);
+                            const bool dormant = runtime && runtimeScene && runtimeScene->IsSimulationDormant(entity);
+                            bool entityChanged = false;
+                            for (size_t i = 0; i < slots.size(); ++i) {
+                                const auto& slot = slots[i];
+                                const bool curDispatchable = slot.Enabled && entityActive && !dormant && slot.GetInstance();
+                                if (curDispatchable != known[i].Dispatchable) {
+                                    known[i].Dispatchable = curDispatchable;
+                                    entityChanged = true;
+                                }
+                            }
+                            if (entityChanged) {
+                                if (!changedSet.contains(entity)) changedSet.push(entity);
+                                for (size_t i = 0; i < slots.size(); ++i) {
+                                    if (known[i].Dispatchable) {
+                                        updatedActiveRefs.push_back(known[i].Ref);
+                                    }
+                                }
+                            }
+                        };
+                        for (const entt::entity entity : index.NonDormantEntities) applyEntityUpdate(entity);
+                        for (const entt::entity entity : index.DirtyEntities) {
+                            if (!index.NonDormantEntities.contains(entity)) applyEntityUpdate(entity);
+                        }
+
+                        auto slotCmp = [](const OrderedSlotRef& a, const OrderedSlotRef& b) {
+                            return std::tie(a.ExecutionOrder, a.EntityUUID, a.SlotID) <
+                                   std::tie(b.ExecutionOrder, b.EntityUUID, b.SlotID);
+                        };
+                        auto nextActive = std::make_shared<SlotList>();
+                        nextActive->reserve(index.Active->size() + updatedActiveRefs.size());
+                        for (const auto& ref : *index.Active) {
+                            if (!changedSet.contains(ref.EntityHandle)) {
+                                nextActive->push_back(ref);
+                            }
+                        }
+                        for (const auto& ref : updatedActiveRefs) {
+                            auto pos = std::lower_bound(nextActive->begin(), nextActive->end(), ref, slotCmp);
+                            nextActive->insert(pos, ref);
+                        }
+                        index.Active = std::move(nextActive);
+                    }
+                    index.DirtyEntities.clear();
+                    return index;
+                }
+
+                index.FullRefreshDirty = true;
+            }
+
+            ++index.FullScanCount;
             bool orderDirty = false;
-            bool activeDirty = false;
+            bool activeDirty = index.FullRefreshDirty;
+            index.EntitiesNeedingLifecycle.clear();
+            index.EntityKnownSlots.clear();
+            index.NonDormantEntities.clear();
             index.NeedsLifecycle = false;
             size_t count = 0;
             auto view = registry.view<ScriptStackComponent>();
@@ -81,14 +243,22 @@ namespace Axle {
                 const u64 uuid = ResolveEntityUUID(registry, entity);
                 const bool entityActive = IsEntityActive(registry, entity, runtime);
                 const bool dormant = runtime && runtimeScene && runtimeScene->IsSimulationDormant(entity);
+                if (!dormant) {
+                    index.NonDormantEntities.push(entity);
+                }
                 const auto& slots = view.get<ScriptStackComponent>(entity).Slots;
+                auto& known = index.EntityKnownSlots[entity];
+                known.reserve(slots.size());
+                bool entityNeedsLifecycle = false;
                 for (size_t i = 0; i < slots.size(); ++i, ++count) {
                     const auto& slot = slots[i];
-                    const SlotObservation observed{
-                        {slot.ExecutionOrder, uuid, static_cast<u64>(slot.SlotID), entity, i},
-                        slot.Enabled && entityActive && !dormant && slot.GetInstance()
-                    };
-                    index.NeedsLifecycle |= NeedsLifecycleUpdate(slot, entityActive);
+                    const OrderedSlotRef curRef{slot.ExecutionOrder, uuid, static_cast<u64>(slot.SlotID), entity, i};
+                    const bool dispatchable = slot.Enabled && entityActive && !dormant && slot.GetInstance();
+                    known.push_back(KnownSlotState{curRef, dispatchable});
+                    const SlotObservation observed{curRef, dispatchable};
+                    const bool slotNeedsLife = NeedsLifecycleUpdate(slot, entityActive);
+                    entityNeedsLifecycle |= slotNeedsLife;
+                    index.NeedsLifecycle |= slotNeedsLife;
                     if (count == index.Observed.size()) {
                         orderDirty = true;
                         index.Observed.push_back(observed);
@@ -99,6 +269,7 @@ namespace Axle {
                     activeDirty |= previous.Dispatchable != observed.Dispatchable;
                     previous = observed;
                 }
+                if (entityNeedsLifecycle) index.EntitiesNeedingLifecycle.insert(entity);
             }
             if (count < index.Observed.size()) {
                 index.Observed.resize(count);
@@ -126,6 +297,9 @@ namespace Axle {
                 }
                 index.Active = std::move(active);
             }
+            index.FullRefreshDirty = false;
+            index.DirtyEntities.clear();
+            index.ObservedMutationEpoch = currentEpoch;
             return index;
         }
 
@@ -155,6 +329,7 @@ namespace Axle {
                 const bool entityActive = IsEntityActive(registry, ref.EntityHandle, isRuntime);
                 if (!NeedsLifecycleUpdate(*slot, entityActive)) continue;
 
+                SceneScriptBridge::MarkEntityDirty(scene, ref.EntityHandle);
                 if (!slot->Runtime && slot->InstantiateScript) {
                     if (!slot->Enabled || !entityActive) {
                         continue;
@@ -231,10 +406,50 @@ namespace Axle {
         return index ? index->OrderRebuilds : 0;
     }
 
+    u64 SceneScriptBridge::GetFullSlotScanCount(const SceneData& scene) {
+        const auto* index = scene.GetRegistry().ctx().find<ScriptDispatchIndex>();
+        return index ? index->FullScanCount : 0;
+    }
+
+    void SceneScriptBridge::OnEntityDormancyChanged(SceneData& scene, entt::entity entityID, bool dormant) {
+        auto& registry = scene.GetRegistry();
+        if (auto* index = registry.ctx().find<ScriptDispatchIndex>()) {
+            if (!registry.valid(entityID) || !registry.all_of<ScriptStackComponent>(entityID)) {
+                index->NonDormantEntities.remove(entityID);
+                return;
+            }
+            if (dormant) {
+                index->NonDormantEntities.remove(entityID);
+            } else if (!index->NonDormantEntities.contains(entityID)) {
+                index->NonDormantEntities.push(entityID);
+            }
+            if (!index->DirtyEntities.contains(entityID)) {
+                index->DirtyEntities.push(entityID);
+            }
+        }
+    }
+
+    void SceneScriptBridge::MarkEntityDirty(SceneData& scene, entt::entity entityID) {
+        auto& registry = scene.GetRegistry();
+        if (auto* index = registry.ctx().find<ScriptDispatchIndex>()) {
+            if (registry.valid(entityID) && !index->DirtyEntities.contains(entityID)) {
+                index->DirtyEntities.push(entityID);
+            }
+        }
+    }
+
+    void SceneScriptBridge::SetDirectSlotAuditMode(SceneData& scene, bool enabled) {
+        auto& index = GetOrCreateIndex(scene);
+        index.DirectSlotAuditEnabled = enabled;
+        if (enabled) index.FullRefreshDirty = true;
+    }
+
     void SceneScriptBridge::OnRuntimeStart(SceneData& scene) {
         const bool runtime = scene.IsRuntimeSimulationActive();
+        GetOrCreateIndex(scene).FullRefreshDirty = true;
         const auto ordered = RefreshDispatchIndex(scene, runtime).Ordered;
         EnsureRuntimeSlotsInitialized(scene, *ordered, runtime);
+        RefreshDispatchIndex(scene, runtime);
     }
 
     void SceneScriptBridge::OnUpdate(SceneData& scene, Timestep ts) {
@@ -252,6 +467,7 @@ namespace Axle {
     void SceneScriptBridge::OnRuntimeStop(SceneData& scene) {
         if (auto* runtimeScene = scene.GetRuntimeScene()) runtimeScene->GetScheduler().Reset();
         auto& registry = scene.GetRegistry();
+        GetOrCreateIndex(scene).FullRefreshDirty = true;
         const auto ordered = RefreshDispatchIndex(scene, scene.IsRuntimeSimulationActive()).Ordered;
         for (auto it = ordered->rbegin(); it != ordered->rend(); ++it) {
             auto* slot = ResolveSlot(registry, *it);
@@ -275,11 +491,13 @@ namespace Axle {
             runtimeScene->GetUIDataContext().ClearOwnedActions();
             runtimeScene->GetEventBus().Clear();
         }
+        GetOrCreateIndex(scene).FullRefreshDirty = true;
     }
 
     void SceneScriptBridge::OnPreScriptReload(SceneData& scene) {
         auto* runtimeScene = scene.GetRuntimeScene();
         auto& registry = scene.GetRegistry();
+        GetOrCreateIndex(scene).FullRefreshDirty = true;
         const auto ordered = RefreshDispatchIndex(scene, scene.IsRuntimeSimulationActive()).Ordered;
         for (auto it = ordered->rbegin(); it != ordered->rend(); ++it) {
             auto* slot = ResolveSlot(registry, *it);
@@ -314,10 +532,12 @@ namespace Axle {
             runtimeScene->GetUIDataContext().ClearOwnedActions();
             runtimeScene->GetEventBus().Clear();
         }
+        GetOrCreateIndex(scene).FullRefreshDirty = true;
     }
 
     void SceneScriptBridge::OnPostScriptReload(SceneData& scene, bool isRuntimeActive) {
         auto& registry = scene.GetRegistry();
+        GetOrCreateIndex(scene).FullRefreshDirty = true;
         const auto ordered = RefreshDispatchIndex(scene, isRuntimeActive).Ordered;
         for (const auto& ref : *ordered) {
             auto* slot = ResolveSlot(registry, ref);
@@ -347,6 +567,7 @@ namespace Axle {
                 slot->DestroyScript = nullptr;
             }
         }
+        GetOrCreateIndex(scene).FullRefreshDirty = true;
     }
 
     void SceneScriptBridge::TeardownEntityScript(SceneData& scene, entt::entity entityID) {
@@ -354,6 +575,12 @@ namespace Axle {
         if (!registry.valid(entityID)) return;
 
         if (registry.all_of<ScriptStackComponent>(entityID)) {
+            if (auto* index = registry.ctx().find<ScriptDispatchIndex>()) {
+                index->FullRefreshDirty = true;
+                index->NonDormantEntities.remove(entityID);
+                index->DirtyEntities.remove(entityID);
+                index->EntitiesNeedingLifecycle.erase(entityID);
+            }
             auto& stack = registry.get<ScriptStackComponent>(entityID);
             auto* runtimeScene = scene.GetRuntimeScene();
             const auto entityUUID = registry.all_of<IDComponent>(entityID)
@@ -381,6 +608,7 @@ namespace Axle {
         if (!registry.valid(entityID) || !registry.all_of<ScriptStackComponent>(entityID)) return;
 
         const bool entityActive = IsEntityActive(registry, entityID, true);
+        MarkEntityDirty(scene, entityID);
         std::vector<UUID> slotIDs;
         {
             const auto& stack = registry.get<ScriptStackComponent>(entityID);

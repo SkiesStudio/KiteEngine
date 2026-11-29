@@ -22,6 +22,10 @@ namespace Axle {
         static void OnLateUpdate(SceneData& scene, Timestep ts);
 
         static u64 GetSlotOrderRebuildCount(const SceneData& scene);
+        static u64 GetFullSlotScanCount(const SceneData& scene);
+        static void OnEntityDormancyChanged(SceneData& scene, entt::entity entityID, bool dormant);
+        static void MarkEntityDirty(SceneData& scene, entt::entity entityID);
+        static void SetDirectSlotAuditMode(SceneData& scene, bool enabled);
 
         // Teardown and destroy all active native script instances
         static void OnRuntimeStop(SceneData& scene);

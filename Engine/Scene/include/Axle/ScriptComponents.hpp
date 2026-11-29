@@ -4,6 +4,7 @@
 #include <Axle/ScriptField.hpp>
 #include <glm/glm.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -16,6 +17,15 @@
 namespace Axle {
 
     class ScriptableEntity;
+
+    // Header-only mutation epoch incremented by ScriptStackComponent mutators so SceneScriptBridge skips steady-state scans.
+    inline std::atomic<uint64_t>& GetScriptSlotMutationEpoch() noexcept {
+        static std::atomic<uint64_t> s_Epoch{ 1 };
+        return s_Epoch;
+    }
+    inline void NotifyScriptSlotMutated() noexcept {
+        GetScriptSlotMutationEpoch().fetch_add(1, std::memory_order_relaxed);
+    }
 
     class ScriptRuntimeHandle {
     public:
@@ -193,6 +203,7 @@ namespace Axle {
 
         ScriptSlot& AddScript(const std::string& scriptName, int32_t executionOrder = 0, bool enabled = true) {
             Slots.emplace_back(scriptName, executionOrder, enabled);
+            NotifyScriptSlotMutated();
             return Slots.back();
         }
 
@@ -203,12 +214,16 @@ namespace Axle {
             slot.ExecutionOrder = executionOrder;
             slot.Bind<T>(name);
             Slots.push_back(std::move(slot));
+            NotifyScriptSlotMutated();
             return Slots.back();
         }
 
         ScriptSlot* FindSlot(UUID slotID) {
             for (auto& slot : Slots) {
-                if (slot.SlotID == slotID) return &slot;
+                if (slot.SlotID == slotID) {
+                    NotifyScriptSlotMutated();
+                    return &slot;
+                }
             }
             return nullptr;
         }
@@ -222,7 +237,10 @@ namespace Axle {
 
         ScriptSlot* FindScript(std::string_view scriptName) {
             for (auto& slot : Slots) {
-                if (slot.ScriptName == scriptName) return &slot;
+                if (slot.ScriptName == scriptName) {
+                    NotifyScriptSlotMutated();
+                    return &slot;
+                }
             }
             return nullptr;
         }
@@ -248,13 +266,18 @@ namespace Axle {
             for (auto it = Slots.begin(); it != Slots.end(); ++it) {
                 if (it->SlotID == slotID) {
                     Slots.erase(it);
+                    NotifyScriptSlotMutated();
                     return true;
                 }
             }
             return false;
         }
 
-        ScriptSlot* PrimarySlot() noexcept { return Slots.empty() ? nullptr : &Slots.front(); }
+        ScriptSlot* PrimarySlot() noexcept {
+            if (Slots.empty()) return nullptr;
+            NotifyScriptSlotMutated();
+            return &Slots.front();
+        }
         const ScriptSlot* PrimarySlot() const noexcept { return Slots.empty() ? nullptr : &Slots.front(); }
         bool Empty() const noexcept { return Slots.empty(); }
     };

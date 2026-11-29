@@ -64,6 +64,10 @@ namespace Axle {
         bool RegisterScheduledTask(const std::string& name, uint32_t intervalTicks,
             uint32_t maxDeferralTicks, std::function<void(uint64_t)> callback);
         bool CancelScheduledTask(const std::string& name);
+        void NotifyTransformDiscontinuity();
+        void TeleportLocal(const glm::vec3& translation,
+                           const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                           const glm::vec3& scale = glm::vec3(1.0f));
 
         // Hierarchy Traversal & Relationship Helpers
         Entity GetParent() const { return m_Entity.GetParent(); }

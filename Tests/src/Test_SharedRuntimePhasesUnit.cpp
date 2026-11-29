@@ -1288,6 +1288,129 @@ namespace {
         std::cout << "[PASS] TestSparsePresentationInterpolation" << std::endl;
     }
 
+    void TestZeroSteadyStateScriptScanAndDormantWake() {
+        std::cout << "[RUN] TestZeroSteadyStateScriptScanAndDormantWake..." << std::endl;
+
+        Axle::Scene scene;
+        auto obs = scene.CreateEntityWithUUID(Axle::UUID(910001ull), "Observer");
+        scene.SetLocalTransform(obs, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        auto& obsPol = obs.AddComponent<Axle::SimulationPolicyComponent>();
+        obsPol.OptIn = true;
+        obsPol.InterestPoint = true;
+        obsPol.PinnedFullRate = true;
+
+        PhaseCountingScript::ResetCounts();
+        std::vector<Axle::Entity> dormantScripts;
+        for (size_t i = 0; i < 500; ++i) {
+            auto e = scene.CreateEntityWithUUID(Axle::UUID(920000ull + i), "DormantScript");
+            scene.SetLocalTransform(e, {450.0f + float(i % 20), 0.0f, float(i / 20)}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+            auto& pol = e.AddComponent<Axle::SimulationPolicyComponent>();
+            pol.OptIn = true;
+            pol.AllowDormancy = true;
+            e.AddComponent<Axle::ScriptStackComponent>().AddScript<PhaseCountingScript>();
+            dormantScripts.push_back(e);
+        }
+
+        for (size_t i = 0; i < 4; ++i) {
+            auto e = scene.CreateEntityWithUUID(Axle::UUID(930000ull + i), "NearScript");
+            scene.SetLocalTransform(e, {2.0f + float(i), 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+            auto& pol = e.AddComponent<Axle::SimulationPolicyComponent>();
+            pol.OptIn = true;
+            e.AddComponent<Axle::ScriptStackComponent>().AddScript<PhaseCountingScript>();
+        }
+
+        const Axle::Timestep dt(1.0f / 60.0f);
+        scene.OnRuntimeStart();
+        for (int t = 0; t < 5; ++t) {
+            scene.ExecuteFixedTick(dt);
+        }
+        assert(scene.IsSimulationDormant(static_cast<entt::entity>(dormantScripts.front())));
+
+        const Axle::u64 scansAfterWarmup = Axle::SceneScriptBridge::GetFullSlotScanCount(scene);
+        const Axle::u64 rebuildsAfterWarmup = Axle::SceneScriptBridge::GetSlotOrderRebuildCount(scene);
+        const int fixedBefore = PhaseCountingScript::s_FixedUpdateCount;
+        const int updateBefore = PhaseCountingScript::s_UpdateCount;
+        const int lateBefore = PhaseCountingScript::s_LateUpdateCount;
+
+        for (int t = 0; t < 20; ++t) {
+            scene.ExecuteFrameScriptPhase(dt);
+            scene.ExecuteFixedTick(dt);
+            scene.ExecuteLatePresentationPhase(dt);
+        }
+
+        assert(Axle::SceneScriptBridge::GetFullSlotScanCount(scene) == scansAfterWarmup);
+        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(scene) == rebuildsAfterWarmup);
+        assert(PhaseCountingScript::s_FixedUpdateCount - fixedBefore == 20 * 4);
+        assert(PhaseCountingScript::s_UpdateCount - updateBefore == 20 * 4);
+        assert(PhaseCountingScript::s_LateUpdateCount - lateBefore == 20 * 4);
+
+        // Waking one dormant entity updates active dispatch incrementally (zero full scans).
+        scene.SetLocalTransform(dormantScripts[0], {5.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        scene.ExecuteFixedTick(dt);
+        assert(!scene.IsSimulationDormant(static_cast<entt::entity>(dormantScripts[0])));
+        assert(Axle::SceneScriptBridge::GetFullSlotScanCount(scene) == scansAfterWarmup);
+        assert(PhaseCountingScript::s_FixedUpdateCount - fixedBefore == 20 * 4 + 5);
+
+        scene.OnRuntimeStop();
+        std::cout << "[PASS] TestZeroSteadyStateScriptScanAndDormantWake" << std::endl;
+    }
+
+    struct TeleportTestScript final : public Axle::ScriptableEntity {
+        void MoveSmooth(const glm::vec3& pos) {
+            GetEntity().GetSceneData()->SetLocalTransform(GetEntity(), pos, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        }
+        void DoTeleport(const glm::vec3& pos) {
+            TeleportLocal(pos, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        }
+    };
+
+    void TestCameraLightInterpolationAndScriptTeleport() {
+        std::cout << "[RUN] TestCameraLightInterpolationAndScriptTeleport..." << std::endl;
+
+        Axle::Scene scene;
+        auto rig = scene.CreateEntityWithUUID(Axle::UUID(940001ull), "MovingRig");
+        scene.SetLocalTransform(rig, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        auto& pol = rig.AddComponent<Axle::SimulationPolicyComponent>();
+        pol.OptIn = true;
+        rig.AddComponent<Axle::ScriptStackComponent>().AddScript<TeleportTestScript>("TeleportTestScript");
+        auto& ptLight = rig.AddComponent<Axle::PointLightComponent>();
+        ptLight.Color = {1.0f, 1.0f, 1.0f};
+        auto& spotLight = rig.AddComponent<Axle::SpotLightComponent>();
+        spotLight.Enabled = true;
+        auto& cam = rig.AddComponent<Axle::CameraComponent>();
+        cam.Primary = true;
+
+        const Axle::Timestep dt(1.0f / 60.0f);
+        scene.OnRuntimeStart();
+        auto* script = rig.GetComponent<Axle::ScriptStackComponent>().PrimarySlot()->GetInstance();
+        auto* tpScript = dynamic_cast<TeleportTestScript*>(script);
+        assert(tpScript != nullptr);
+
+        tpScript->MoveSmooth({10.0f, 0.0f, 0.0f});
+        scene.ExecuteFixedTick(dt);
+        tpScript->MoveSmooth({20.0f, 0.0f, 0.0f});
+        scene.ExecuteFixedTick(dt);
+
+        Axle::SceneExtractionOptions opts;
+        opts.UpdateTransforms = false;
+        opts.PresentationAlphaOverride = 0.5f;
+        const auto rw = Axle::ExtractRenderWorld(scene, opts);
+        assert(std::abs(rw.Camera.Position.x - 15.0f) < 1e-3f);
+        assert(rw.PointLights.size() == 1 && std::abs(rw.PointLights[0].Position.x - 15.0f) < 1e-3f);
+        assert(rw.SpotLights.size() == 1 && std::abs(rw.SpotLights[0].Position.x - 15.0f) < 1e-3f);
+
+        // Teleport via ScriptableEntity::TeleportLocal snaps immediately without blending across jump.
+        tpScript->DoTeleport({100.0f, 0.0f, 0.0f});
+        scene.ExecuteFixedTick(dt);
+        const auto rwSnap = Axle::ExtractRenderWorld(scene, opts);
+        assert(std::abs(rwSnap.Camera.Position.x - 100.0f) < 1e-3f);
+        assert(std::abs(rwSnap.PointLights[0].Position.x - 100.0f) < 1e-3f);
+        assert(std::abs(rwSnap.SpotLights[0].Position.x - 100.0f) < 1e-3f);
+
+        scene.OnRuntimeStop();
+        std::cout << "[PASS] TestCameraLightInterpolationAndScriptTeleport" << std::endl;
+    }
+
     void CaptureSimulationPhaseBaseline() {
         constexpr float dt = 1.0f / 60.0f;
         constexpr size_t bodyCount = 64;
@@ -1370,6 +1493,8 @@ int main(int argc, char** argv) {
     TestPhysicsBodyLifetimeAndSleepPublication();
     TestDormantPhysicsDetachmentImpulsesAndMassWake();
     TestSparsePresentationInterpolation();
+    TestZeroSteadyStateScriptScanAndDormantWake();
+    TestCameraLightInterpolationAndScriptTeleport();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();

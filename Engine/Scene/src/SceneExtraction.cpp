@@ -856,6 +856,47 @@ namespace Axle {
         const float presentationAlpha = options.PresentationAlphaOverride.value_or(scene.GetPresentationAlpha());
         world.SkipTargetTextureId = RuntimeRenderTargetRegistry::NormalizeTargetId(options.SkipTargetTextureId);
 
+        auto hasInterpolatedRigAncestor = [&](entt::entity e) -> bool {
+            entt::entity cur = e;
+            for (int depth = 0; depth < 64 && registry.valid(cur); ++depth) {
+                const auto* hc = registry.try_get<HierarchyComponent>(cur);
+                if (!hc || hc->Parent == entt::null || !registry.valid(hc->Parent)) break;
+                cur = hc->Parent;
+                if (const auto* bsc = registry.try_get<BoneSocketComponent>(cur); bsc && bsc->Enabled) return true;
+                if (const auto* ac = registry.try_get<AnimatorComponent>(cur); ac && ac->AnimatorInstance) return true;
+            }
+            return false;
+        };
+        auto resolvePresentationEntityWorldImpl = [&](auto& self, entt::entity e, int depth) -> glm::mat4 {
+            if (!registry.valid(e) || depth > 64) return scene.GetWorldTransform(e);
+            if (const auto* bsc = registry.try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
+                glm::mat4 socketWorld(1.0f);
+                if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, e, presentationAlpha, socketWorld)) {
+                    return socketWorld;
+                }
+            }
+            if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
+                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, e, presentationAlpha)) {
+                    return cached->WorldTransform;
+                }
+            }
+            if (!hasInterpolatedRigAncestor(e)) {
+                glm::mat4 sampledWorld(1.0f);
+                if (scene.SamplePresentationWorldTransform(e, presentationAlpha, sampledWorld)) {
+                    return sampledWorld;
+                }
+            }
+            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
+                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
+                const glm::mat4 parentWorld = self(self, hc->Parent, depth + 1);
+                return InheritedParentTransform(parentWorld, *hc) * registry.get<TransformComponent>(e).GetTransform();
+            }
+            return scene.GetWorldTransform(e);
+        };
+        auto resolvePresentationEntityWorld = [&](entt::entity e) -> glm::mat4 {
+            return resolvePresentationEntityWorldImpl(resolvePresentationEntityWorldImpl, e, 0);
+        };
+
         // 1. Camera extraction
         if (options.CameraOverride) {
             world.Camera.Position = options.CameraOverride->GetPosition();
@@ -901,7 +942,7 @@ namespace Axle {
                 const auto& cam = cameraView.get<CameraComponent>(bestEntity);
                 PerspectiveCamera extractedCam;
                 cam.ApplyToCamera(extractedCam, options.FallbackAspectRatio);
-                extractedCam.SetWorldTransform(scene.GetWorldTransform(bestEntity));
+                extractedCam.SetWorldTransform(resolvePresentationEntityWorld(bestEntity));
                 world.Camera.Position = extractedCam.GetPosition();
                 world.Camera.ViewMatrix = extractedCam.GetViewMatrix();
                 world.Camera.ProjectionMatrix = extractedCam.GetProjectionMatrix();
@@ -931,7 +972,7 @@ namespace Axle {
             rdl.Gamma = dl.Gamma; rdl.ToneMappingMode = dl.ToneMappingMode;
 
             if (registry.all_of<TransformComponent>(entity)) {
-                glm::mat4 worldMat = scene.GetWorldTransform(entity);
+                glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
                 rdl.Direction = glm::normalize(glm::mat3(worldMat) * dl.GetDirection());
             } else {
                 rdl.Direction = dl.GetDirection();
@@ -950,7 +991,7 @@ namespace Axle {
         for (auto entity : pointLightView) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& pl = pointLightView.get<PointLightComponent>(entity);
-            glm::mat4 worldMat = scene.GetWorldTransform(entity);
+            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
             RenderPointLight rpl;
             rpl.Shadows = pl.Shadows;
             rpl.EntityID = static_cast<uint32_t>(entity);
@@ -968,7 +1009,7 @@ namespace Axle {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& sl = spotLightView.get<SpotLightComponent>(entity);
             if (!sl.Enabled) continue;
-            glm::mat4 worldMat = scene.GetWorldTransform(entity);
+            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
             RenderSpotLight rsl;
             rsl.Shadows = sl.Shadows;
             rsl.EntityID = static_cast<uint32_t>(entity);
@@ -988,7 +1029,7 @@ namespace Axle {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& probe = probeView.get<ReflectionProbeComponent>(entity);
             if (!probe.Enabled) continue;
-            glm::mat4 worldMat = scene.GetWorldTransform(entity);
+            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
             RenderReflectionProbe rprobe;
             rprobe.EntityID = static_cast<uint32_t>(entity);
             if (registry.all_of<IDComponent>(entity)) {
@@ -1020,7 +1061,7 @@ namespace Axle {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& pr = planarView.get<PlanarReflectionComponent>(entity);
             if (!pr.Enabled) continue;
-            glm::mat4 worldMat = scene.GetWorldTransform(entity);
+            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
             auto safeNormalize = [](const glm::vec3& v, const glm::vec3& fallback) {
                 const float lenSq = glm::dot(v, v);
                 return (std::isfinite(lenSq) && lenSq > 1e-12f) ? (v * (1.0f / std::sqrt(lenSq))) : fallback;
@@ -1075,7 +1116,7 @@ namespace Axle {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
             const auto& rl = rectLightView.get<RectLightComponent>(entity);
             if (!rl.Enabled) continue;
-            glm::mat4 worldMat = scene.GetWorldTransform(entity);
+            glm::mat4 worldMat = resolvePresentationEntityWorld(entity);
             auto safeNormalize = [](const glm::vec3& v, const glm::vec3& fallback) {
                 const float lenSq = glm::dot(v, v);
                 return (std::isfinite(lenSq) && lenSq > 1e-12f) ? (v * (1.0f / std::sqrt(lenSq))) : fallback;
@@ -1143,47 +1184,6 @@ namespace Axle {
         }
 
         // 6. Mesh instances extraction
-        auto hasInterpolatedRigAncestor = [&](entt::entity e) -> bool {
-            entt::entity cur = e;
-            for (int depth = 0; depth < 64 && registry.valid(cur); ++depth) {
-                const auto* hc = registry.try_get<HierarchyComponent>(cur);
-                if (!hc || hc->Parent == entt::null || !registry.valid(hc->Parent)) break;
-                cur = hc->Parent;
-                if (const auto* bsc = registry.try_get<BoneSocketComponent>(cur); bsc && bsc->Enabled) return true;
-                if (const auto* ac = registry.try_get<AnimatorComponent>(cur); ac && ac->AnimatorInstance) return true;
-            }
-            return false;
-        };
-        auto resolvePresentationEntityWorldImpl = [&](auto& self, entt::entity e, int depth) -> glm::mat4 {
-            if (!registry.valid(e) || depth > 64) return scene.GetWorldTransform(e);
-            if (const auto* bsc = registry.try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
-                glm::mat4 socketWorld(1.0f);
-                if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, e, presentationAlpha, socketWorld)) {
-                    return socketWorld;
-                }
-            }
-            if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
-                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, e, presentationAlpha)) {
-                    return cached->WorldTransform;
-                }
-            }
-            if (!hasInterpolatedRigAncestor(e)) {
-                glm::mat4 sampledWorld(1.0f);
-                if (scene.SamplePresentationWorldTransform(e, presentationAlpha, sampledWorld)) {
-                    return sampledWorld;
-                }
-            }
-            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
-                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
-                const glm::mat4 parentWorld = self(self, hc->Parent, depth + 1);
-                return InheritedParentTransform(parentWorld, *hc) * registry.get<TransformComponent>(e).GetTransform();
-            }
-            return scene.GetWorldTransform(e);
-        };
-        auto resolvePresentationEntityWorld = [&](entt::entity e) -> glm::mat4 {
-            return resolvePresentationEntityWorldImpl(resolvePresentationEntityWorldImpl, e, 0);
-        };
-
         auto meshView = registry.view<TransformComponent, MeshInstance3D>();
         for (auto entity : meshView) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;

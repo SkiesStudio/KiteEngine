@@ -263,6 +263,7 @@ namespace Axle {
             m_DormantEntities.remove(entity);
         }
         if (dormant != wasDormant) {
+            SceneScriptBridge::OnEntityDormancyChanged(*this, entity, dormant);
             if (m_TransformHistory) {
                 m_TransformHistory->NotifyEntityDiscontinuity(entity);
             }

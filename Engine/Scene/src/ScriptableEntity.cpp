@@ -40,6 +40,23 @@ namespace Axle {
         return scene && scene->GetScheduler().Cancel({m_Entity.GetUUID(), m_SlotID, name});
     }
 
+    void ScriptableEntity::NotifyTransformDiscontinuity() {
+        auto* scene = m_Entity.GetScene();
+        if (scene && m_Entity) {
+            scene->NotifyTransformDiscontinuity(static_cast<entt::entity>(m_Entity));
+        }
+    }
+
+    void ScriptableEntity::TeleportLocal(const glm::vec3& translation,
+                                         const glm::quat& rotation,
+                                         const glm::vec3& scale) {
+        auto* sceneData = m_Entity.GetSceneData();
+        if (sceneData && m_Entity) {
+            sceneData->SetLocalTransform(m_Entity, translation, rotation, scale);
+            NotifyTransformDiscontinuity();
+        }
+    }
+
     SceneCommandBuffer& ScriptableEntity::GetCommandBuffer() {
         auto* sceneData = m_Entity.GetSceneData();
         assert(sceneData != nullptr && "ScriptableEntity::GetCommandBuffer requires a bound Entity");
