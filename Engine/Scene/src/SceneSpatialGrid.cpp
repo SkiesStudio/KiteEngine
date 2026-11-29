@@ -38,6 +38,31 @@ namespace Axle {
         return hash;
     }
 
+    glm::dvec3 SceneSpatialGrid::ComputeExtent(const SpatialEntity& entity) {
+        const glm::dvec3 position(entity.Position);
+        return glm::max(
+            glm::abs(glm::dvec3(entity.Bounds.Min) - position),
+            glm::abs(glm::dvec3(entity.Bounds.Max) - position));
+    }
+
+    void SceneSpatialGrid::RecomputeMaximumExtentIfDirty() const {
+        if (!m_ExtentDirty) return;
+        glm::dvec3 maxExtent(0.0);
+        for (const auto& [cell, bucket] : m_Cells) {
+            (void)cell;
+            for (const auto& entry : bucket) {
+                maxExtent = glm::max(maxExtent, ComputeExtent(entry));
+            }
+        }
+        m_MaximumExtent = maxExtent;
+        m_ExtentDirty = false;
+    }
+
+    glm::vec3 SceneSpatialGrid::GetMaximumExtent() const {
+        RecomputeMaximumExtentIfDirty();
+        return glm::vec3(m_MaximumExtent);
+    }
+
     glm::ivec3 SceneSpatialGrid::FindCell(const glm::dvec3& position) const {
         const auto cell = glm::floor(position / static_cast<double>(m_CellSize));
         return glm::ivec3(glm::clamp(cell,
@@ -52,12 +77,20 @@ namespace Axle {
         }
         const auto cell = FindCell(entity.Position);
         const auto existing = m_Locations.find(entity.Handle);
+        glm::dvec3 oldExtent(0.0);
+        bool hadOld = false;
         if (existing != m_Locations.end() && existing->second.Cell == cell) {
             auto& entry = m_Cells.at(cell)[existing->second.Index];
             if (entry.Position == entity.Position && entry.StableID == entity.StableID &&
                 entry.Bounds.Min == entity.Bounds.Min && entry.Bounds.Max == entity.Bounds.Max) return;
+            oldExtent = ComputeExtent(entry);
+            hadOld = true;
             entry = entity;
         } else {
+            if (existing != m_Locations.end()) {
+                oldExtent = ComputeExtent(m_Cells.at(existing->second.Cell)[existing->second.Index]);
+                hadOld = true;
+            }
             auto& bucket = m_Cells[cell];
             try {
                 bucket.push_back(entity);
@@ -79,10 +112,14 @@ namespace Axle {
                 }
             }
         }
-        const glm::dvec3 position(entity.Position);
-        m_MaximumExtent = glm::max(m_MaximumExtent, glm::max(
-            glm::abs(glm::dvec3(entity.Bounds.Min) - position),
-            glm::abs(glm::dvec3(entity.Bounds.Max) - position)));
+        const glm::dvec3 newExtent = ComputeExtent(entity);
+        if (hadOld && !m_ExtentDirty &&
+            ((oldExtent.x >= m_MaximumExtent.x && newExtent.x < m_MaximumExtent.x) ||
+             (oldExtent.y >= m_MaximumExtent.y && newExtent.y < m_MaximumExtent.y) ||
+             (oldExtent.z >= m_MaximumExtent.z && newExtent.z < m_MaximumExtent.z))) {
+            m_ExtentDirty = true;
+        }
+        m_MaximumExtent = glm::max(m_MaximumExtent, newExtent);
         ++m_Revision;
     }
 
@@ -100,8 +137,20 @@ namespace Axle {
     void SceneSpatialGrid::Remove(entt::entity entity) {
         const auto existing = m_Locations.find(entity);
         if (existing == m_Locations.end()) return;
+        const auto& oldEntry = m_Cells.at(existing->second.Cell)[existing->second.Index];
+        const glm::dvec3 oldExtent = ComputeExtent(oldEntry);
+        if (!m_ExtentDirty &&
+            (oldExtent.x >= m_MaximumExtent.x ||
+             oldExtent.y >= m_MaximumExtent.y ||
+             oldExtent.z >= m_MaximumExtent.z)) {
+            m_ExtentDirty = true;
+        }
         RemoveFromCell(existing->second);
         m_Locations.erase(existing);
+        if (m_Locations.empty()) {
+            m_MaximumExtent = glm::dvec3(0.0);
+            m_ExtentDirty = false;
+        }
         ++m_Revision;
     }
 
@@ -110,6 +159,7 @@ namespace Axle {
         m_Cells.clear();
         m_Locations.clear();
         m_MaximumExtent = glm::dvec3(0.0);
+        m_ExtentDirty = false;
     }
 
     template<typename Visitor>
@@ -151,6 +201,28 @@ namespace Axle {
         SortCandidates(output);
     }
 
+    void SceneSpatialGrid::QuerySegmentRadius(const glm::vec3& start, const glm::vec3& end, float radius,
+        std::vector<SpatialEntity>& output) const {
+        output.clear();
+        if (!IsFinite(start) || !IsFinite(end) || !std::isfinite(radius) || radius < 0.0f) return;
+        const glm::dvec3 a(start);
+        const glm::dvec3 b(end);
+        const glm::dvec3 ab = b - a;
+        const double abLenSq = glm::dot(ab, ab);
+        const double range = radius;
+        const double rangeSq = range * range;
+        const glm::dvec3 boxMin = glm::min(a, b) - range;
+        const glm::dvec3 boxMax = glm::max(a, b) + range;
+        VisitCells(boxMin, boxMax, [&](const SpatialEntity& entity) {
+            const glm::dvec3 p(entity.Position);
+            const double t = (abLenSq > 0.0) ? std::clamp(glm::dot(p - a, ab) / abLenSq, 0.0, 1.0) : 0.0;
+            const glm::dvec3 closest = a + t * ab;
+            const glm::dvec3 delta = p - closest;
+            if (glm::dot(delta, delta) <= rangeSq) output.push_back(entity);
+        });
+        SortCandidates(output);
+    }
+
     void SceneSpatialGrid::QueryFrustum(const SpatialBounds& enclosingBox, std::span<const glm::vec4> planes,
         std::vector<SpatialEntity>& output) const {
         output.clear();
@@ -158,6 +230,7 @@ namespace Axle {
         for (const auto& plane : planes) {
             if (!IsFinite(glm::vec3(plane)) || !std::isfinite(plane.w)) return;
         }
+        RecomputeMaximumExtentIfDirty();
         VisitCells(glm::dvec3(enclosingBox.Min) - m_MaximumExtent, glm::dvec3(enclosingBox.Max) + m_MaximumExtent,
             [&](const SpatialEntity& entity) {
             if (glm::any(glm::lessThan(entity.Bounds.Max, enclosingBox.Min)) ||

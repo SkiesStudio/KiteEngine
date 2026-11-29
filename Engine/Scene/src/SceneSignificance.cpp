@@ -51,6 +51,9 @@ namespace Axle {
     void SceneSignificance::OnPolicyRemoved(entt::registry&, entt::entity entity) {
         m_Policies.remove(entity);
         m_InterestPoints.remove(entity);
+        m_ForcedWake.erase(entity);
+        m_SweptWake.erase(entity);
+        m_ReevaluateNextTick.erase(entity);
         m_Changed.insert(entity);
     }
 
@@ -67,22 +70,31 @@ namespace Axle {
     void SceneSignificance::ForgetEntity(entt::entity entity) {
         m_Committed.erase(entity);
         m_Changed.erase(entity);
+        m_ForcedWake.erase(entity);
+        m_SweptWake.erase(entity);
+        m_ReevaluateNextTick.erase(entity);
         m_Policies.remove(entity);
         m_InterestPoints.remove(entity);
         m_PreviousRelevant.remove(entity);
         m_ResidencePending.remove(entity);
         m_Pawns.remove(entity);
+        m_PreviousObserverPositions.erase(entity);
     }
 
     void SceneSignificance::ResetSession() {
         m_Committed.clear();
         m_Pending.clear();
+        m_ForcedWake.clear();
+        m_SweptWake.clear();
+        m_ReevaluateNextTick.clear();
         m_PreviousRelevant.clear();
         m_ResidencePending.clear();
         m_Candidates.clear();
         m_Pawns.clear();
         m_Observers.clear();
+        m_ObserverEntries.clear();
         m_ObserverPositions.clear();
+        m_PreviousObserverPositions.clear();
         m_HadObservers = false;
         m_Rebuild = true;
         m_Stats = {};
@@ -95,6 +107,7 @@ namespace Axle {
         }
         m_Pawns.clear();
         m_Observers.clear();
+        m_ObserverEntries.clear();
         m_ObserverPositions.clear();
         const auto addObserver = [&](entt::entity entity) {
             if (entity == entt::null || m_Observers.contains(entity) ||
@@ -104,6 +117,7 @@ namespace Axle {
             const auto position = glm::vec3(transform->WorldMatrix[3]);
             if (!IsFinitePosition(position)) return;
             m_Observers.push(entity);
+            m_ObserverEntries.emplace_back(entity, position);
             m_ObserverPositions.push_back(position);
         };
         for (auto [controller, control] : registry.view<const PlayerControllerComponent>().each()) {
@@ -121,6 +135,14 @@ namespace Axle {
         const auto& registry = m_Scene.GetRegistry();
         m_Pending.clear();
         m_Candidates.clear();
+        m_SweptWake.clear();
+        m_Stats.SweptWakeCount = 0;
+
+        for (auto entity : m_ReevaluateNextTick) {
+            if (registry.valid(entity)) m_Candidates.insert(entity);
+        }
+        m_ReevaluateNextTick.clear();
+
         for (auto entity : m_Changed) {
             if (!registry.valid(entity)) {
                 m_Committed.erase(entity);
@@ -136,8 +158,10 @@ namespace Axle {
         m_Changed.clear();
         LatchObservers(runtime);
         m_Stats.ObserverCount = m_ObserverPositions.size();
+
         const bool hasObservers = !m_ObserverPositions.empty();
-        if (m_Rebuild || hasObservers != m_HadObservers) {
+        const bool isRebuild = m_Rebuild || hasObservers != m_HadObservers;
+        if (isRebuild) {
             for (auto entity : m_Policies) m_Candidates.insert(entity);
             m_Rebuild = false;
             m_HadObservers = hasObservers;
@@ -146,6 +170,7 @@ namespace Axle {
         m_PreviousRelevant.clear();
         for (auto entity : m_ResidencePending) m_Candidates.insert(entity);
         m_ResidencePending.clear();
+
         const float queryRadius = m_Settings.DistanceThresholds.back() + m_Settings.ExitHysteresis;
         for (const auto& observer : m_ObserverPositions) {
             grid.QueryRadius(observer, queryRadius, m_SpatialMatches);
@@ -156,16 +181,33 @@ namespace Axle {
             }
         }
 
+        // Sweep fast observer motion across dormant regions so fly-throughs cannot skip wake.
+        for (const auto& [observerEntity, currPos] : m_ObserverEntries) {
+            const auto prevIt = m_PreviousObserverPositions.find(observerEntity);
+            if (prevIt == m_PreviousObserverPositions.end()) continue;
+            const glm::vec3 delta = currPos - prevIt->second;
+            if (glm::dot(delta, delta) <= 1e-6f) continue;
+            grid.QuerySegmentRadius(prevIt->second, currPos, queryRadius, m_SpatialMatches);
+            for (const auto& match : m_SpatialMatches) {
+                if (!m_Policies.contains(match.Handle)) continue;
+                if (GetCommittedDecision(match.Handle).Tier != SimulationTier::Dormant) continue;
+                m_Candidates.insert(match.Handle);
+                Insert(m_PreviousRelevant, match.Handle);
+                m_SweptWake.insert(match.Handle);
+            }
+        }
+
+        m_Stats.SweptWakeCount = m_SweptWake.size();
         m_Stats.EvaluatedEntities = m_Candidates.size();
         for (auto entity : m_Candidates) {
             const auto previous = GetCommittedDecision(entity);
-            const auto next = Evaluate(entity, previous, tick, runtime);
+            const auto next = Evaluate(entity, previous, tick, runtime, isRebuild);
             if (next != previous) m_Pending.emplace_back(entity, next);
         }
     }
 
     SimulationDecision SceneSignificance::Evaluate(entt::entity entity, const SimulationDecision& previous,
-        uint64_t tick, bool runtime) {
+        uint64_t tick, bool runtime, bool isRebuild) {
         const auto& registry = m_Scene.GetRegistry();
         const auto* policy = registry.try_get<SimulationPolicyComponent>(entity);
         if (!policy) return {};
@@ -175,12 +217,13 @@ namespace Axle {
         const auto* animator = registry.try_get<AnimatorComponent>(entity);
         const auto* socket = registry.try_get<BoneSocketComponent>(entity);
         const auto* transform = registry.try_get<TransformComponent>(entity);
+        const bool isForcedOrSweptWake = m_ForcedWake.contains(entity) || m_SweptWake.contains(entity);
         if (!IsEntityActive(registry, entity, runtime)) {
             next.Reason = SimulationTierReason::Inactive;
             next.IntervalTicks = 0;
         } else if (!policy->OptIn) {
             next.Reason = SimulationTierReason::OptedOut;
-        } else if (m_ForcedWake.contains(entity)) {
+        } else if (isForcedOrSweptWake) {
             next.Reason = SimulationTierReason::ExplicitWake;
             next.Tier = SimulationTier::Full;
         } else if (policy->PinnedFullRate || !policy->AllowThrottle) {
@@ -205,7 +248,7 @@ namespace Axle {
             const double distance = std::sqrt(squaredDistance);
             const auto& thresholds = m_Settings.DistanceThresholds;
             size_t tier = 0;
-            if (previous.Reason == SimulationTierReason::Distance && !m_Rebuild) {
+            if (previous.Reason == SimulationTierReason::Distance && !isRebuild) {
                 tier = static_cast<size_t>(previous.Tier);
                 while (tier < thresholds.size() && distance >= thresholds[tier] + m_Settings.ExitHysteresis) ++tier;
                 while (tier > 0 && distance < thresholds[tier - 1] - m_Settings.EnterHysteresis) --tier;
@@ -214,7 +257,7 @@ namespace Axle {
             }
             if (!policy->AllowDormancy) tier = std::min(tier, static_cast<size_t>(SimulationTier::Far));
             next.Tier = static_cast<SimulationTier>(tier);
-            if (previous.Reason == SimulationTierReason::Distance && next.Tier != previous.Tier &&
+            if (!isRebuild && previous.Reason == SimulationTierReason::Distance && next.Tier != previous.Tier &&
                 tick - previous.SinceTick < m_Settings.MinimumResidenceTicks) {
                 next.Tier = previous.Tier;
                 Insert(m_ResidencePending, entity);
@@ -232,16 +275,31 @@ namespace Axle {
         return next;
     }
 
-    void SceneSignificance::CommitTick() {
+    void SceneSignificance::CommitTick(
+        const std::function<void(entt::entity, const SimulationDecision&)>& onChanged) {
+        const auto& registry = m_Scene.GetRegistry();
         for (const auto& [entity, decision] : m_Pending) {
-            if (decision.Reason == SimulationTierReason::NoPolicy || !m_Scene.GetRegistry().valid(entity)) {
+            if (decision.Reason == SimulationTierReason::NoPolicy || !registry.valid(entity)) {
                 m_Committed.erase(entity);
             } else {
                 m_Committed.insert_or_assign(entity, decision);
             }
+            if (onChanged) onChanged(entity, decision);
         }
-        for (const auto& [entity, decision] : m_Pending) m_ForcedWake.erase(entity);
+        for (auto entity : m_ForcedWake) {
+            if (registry.valid(entity)) m_ReevaluateNextTick.insert(entity);
+        }
+        for (auto entity : m_SweptWake) {
+            if (registry.valid(entity)) m_ReevaluateNextTick.insert(entity);
+        }
+        m_ForcedWake.clear();
+        m_SweptWake.clear();
         m_Pending.clear();
+
+        m_PreviousObserverPositions.clear();
+        for (const auto& [entity, pos] : m_ObserverEntries) {
+            m_PreviousObserverPositions.emplace(entity, pos);
+        }
     }
 
     SimulationDecision SceneSignificance::GetCommittedDecision(entt::entity entity) const {

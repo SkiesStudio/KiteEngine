@@ -2,6 +2,7 @@
 
 #include <Axle/SceneSpatialGrid.hpp>
 #include <array>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -35,6 +36,7 @@ namespace Axle {
     struct SimulationSignificanceStats {
         size_t ObserverCount = 0;
         size_t EvaluatedEntities = 0;
+        size_t SweptWakeCount = 0;
     };
 
     class SceneSignificance {
@@ -45,12 +47,13 @@ namespace Axle {
         SceneSignificance& operator=(const SceneSignificance&) = delete;
 
         bool SetSettings(const SimulationScaleSettings& settings);
+        const SimulationScaleSettings& GetSettings() const { return m_Settings; }
         void MarkEntityChanged(entt::entity entity);
         void RequestWake(entt::entity entity);
         void ForgetEntity(entt::entity entity);
         void ResetSession();
         void BeginTick(const SceneSpatialGrid& grid, uint64_t tick, bool runtime);
-        void CommitTick();
+        void CommitTick(const std::function<void(entt::entity, const SimulationDecision&)>& onChanged = {});
         SimulationDecision GetCommittedDecision(entt::entity entity) const;
         const SimulationSignificanceStats& GetStats() const { return m_Stats; }
 
@@ -58,7 +61,8 @@ namespace Axle {
         void OnPolicyChanged(entt::registry&, entt::entity entity);
         void OnPolicyRemoved(entt::registry&, entt::entity entity);
         void LatchObservers(bool runtime);
-        SimulationDecision Evaluate(entt::entity entity, const SimulationDecision& previous, uint64_t tick, bool runtime);
+        SimulationDecision Evaluate(entt::entity entity, const SimulationDecision& previous,
+            uint64_t tick, bool runtime, bool isRebuild);
 
         SceneData& m_Scene;
         SimulationScaleSettings m_Settings;
@@ -67,6 +71,8 @@ namespace Axle {
         std::vector<std::pair<entt::entity, SimulationDecision>> m_Pending;
         std::unordered_set<entt::entity> m_Changed;
         std::unordered_set<entt::entity> m_ForcedWake;
+        std::unordered_set<entt::entity> m_SweptWake;
+        std::unordered_set<entt::entity> m_ReevaluateNextTick;
         std::unordered_set<entt::entity> m_Candidates;
         entt::sparse_set m_Policies;
         entt::sparse_set m_InterestPoints;
@@ -74,7 +80,9 @@ namespace Axle {
         entt::sparse_set m_ResidencePending;
         entt::sparse_set m_Pawns;
         entt::sparse_set m_Observers;
+        std::vector<std::pair<entt::entity, glm::vec3>> m_ObserverEntries;
         std::vector<glm::vec3> m_ObserverPositions;
+        std::unordered_map<entt::entity, glm::vec3> m_PreviousObserverPositions;
         std::vector<SpatialEntity> m_SpatialMatches;
         bool m_HadObservers = false;
         bool m_Rebuild = true;

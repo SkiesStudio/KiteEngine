@@ -92,6 +92,8 @@ namespace Axle {
         if (!std::isfinite(dt) || dt <= 0.0f || collisionSteps <= 0)
             return;
 
+        ApplyQueuedImpulses();
+
         // Jolt physics simulation update
         m_PhysicsSystem.Update(dt, collisionSteps, m_TempAllocator.get(), m_JobSystem.get());
     }
@@ -384,9 +386,9 @@ namespace Axle {
         bi.DestroyBody(bodyID);
     }
 
-    void PhysicsScene::SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate) {
+    bool PhysicsScene::SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate) {
         if (bodyID.IsInvalid() || !IsBodyAlive(bodyID))
-            return;
+            return false;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         const bool isAdded = bi.IsAdded(bodyID);
         if (inSimulation && !isAdded) {
@@ -394,6 +396,44 @@ namespace Axle {
         } else if (!inSimulation && isAdded) {
             m_ContactCollector.NotifyBodyRemoved(bodyID);
             bi.RemoveBody(bodyID);
+        }
+        return bi.IsAdded(bodyID) == inSimulation;
+    }
+
+    void PhysicsScene::QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse) {
+        if (bodyID.IsInvalid() || !std::isfinite(impulse.x) || !std::isfinite(impulse.y) || !std::isfinite(impulse.z))
+            return;
+        std::lock_guard<std::mutex> lock(m_ImpulseMutex);
+        m_PendingImpulses.push_back(PendingImpulse{ bodyID, impulse });
+    }
+
+    size_t PhysicsScene::GetPendingImpulseCount() const {
+        std::lock_guard<std::mutex> lock(m_ImpulseMutex);
+        return m_PendingImpulses.size();
+    }
+
+    void PhysicsScene::ApplyQueuedImpulses() {
+        std::vector<PendingImpulse> pending;
+        {
+            std::lock_guard<std::mutex> lock(m_ImpulseMutex);
+            pending.swap(m_PendingImpulses);
+        }
+
+        if (pending.empty()) return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        std::vector<PendingImpulse> deferred;
+        deferred.reserve(pending.size());
+        for (const auto& request : pending) {
+            if (!IsBodyAlive(request.Body)) continue;
+            if (!bi.IsAdded(request.Body)) {
+                deferred.push_back(request);
+                continue;
+            }
+            bi.AddImpulse(request.Body, ToJolt(request.Impulse));
+        }
+        if (!deferred.empty()) {
+            std::lock_guard<std::mutex> lock(m_ImpulseMutex);
+            m_PendingImpulses.insert(m_PendingImpulses.end(), deferred.begin(), deferred.end());
         }
     }
 
@@ -467,8 +507,9 @@ namespace Axle {
         if (!IsBodyAlive(bodyID))
             return;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
-        bi.SetPositionAndRotation(bodyID, ToJolt(position), ToJolt(rotation),
-                                  activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        const JPH::EActivation activationMode =
+            (activate && bi.IsAdded(bodyID)) ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
+        bi.SetPositionAndRotation(bodyID, ToJolt(position), ToJolt(rotation), activationMode);
     }
 
     glm::vec3 PhysicsScene::GetLinearVelocity(BodyID bodyID) const {
@@ -492,6 +533,20 @@ namespace Axle {
         JPH::BodyLockWrite lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
         if (lock.Succeeded() && !lock.GetBody().IsStatic())
             lock.GetBody().SetLinearVelocityClamped(ToJolt(velocity));
+    }
+
+    void PhysicsScene::SetAngularVelocity(BodyID bodyID, const glm::vec3 &velocity) {
+        if (!IsBodyAlive(bodyID))
+            return;
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        if (bi.IsAdded(bodyID)) {
+            bi.SetAngularVelocity(bodyID, ToJolt(velocity));
+            return;
+        }
+
+        JPH::BodyLockWrite lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (lock.Succeeded() && !lock.GetBody().IsStatic())
+            lock.GetBody().SetAngularVelocityClamped(ToJolt(velocity));
     }
 
     bool PhysicsScene::IsActive(BodyID bodyID) const {

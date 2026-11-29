@@ -101,9 +101,6 @@ namespace Axle {
         }
     };
 
-    /**
-     * @brief User-defined gameplay/physics/selection layer index (0..31).
-     */
     enum class SimulationTierOverride : uint8_t {
         Automatic,
         Full,
@@ -130,6 +127,9 @@ namespace Axle {
         bool operator==(const SimulationPolicyComponent&) const = default;
     };
 
+    /**
+     * @brief User-defined gameplay/physics/selection layer index (0..31).
+     */
     struct LayerComponent {
         static constexpr u8 MaxLayerIndex = 31;
         u8 Layer = 0;

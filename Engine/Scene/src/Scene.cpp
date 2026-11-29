@@ -207,6 +207,7 @@ namespace Axle {
         m_SpatialGrid->Clear();
         m_PendingSpatialEntities.clear();
         m_DormantEntities.clear();
+        if (m_Significance) m_Significance->ResetSession();
     }
 
     void Scene::QueueSpatialEntity(entt::registry&, entt::entity entity) {
@@ -216,6 +217,7 @@ namespace Axle {
     void Scene::RemoveSpatialEntity(entt::registry&, entt::entity entity) {
         m_PendingSpatialEntities.remove(entity);
         m_DormantEntities.remove(entity);
+        if (m_Significance) m_Significance->ForgetEntity(entity);
         m_SpatialGrid->Remove(entity);
     }
 
@@ -230,6 +232,34 @@ namespace Axle {
         for (auto entity : m_PendingSpatialEntities) publish(entity);
         m_PendingSpatialEntities.clear();
         ConsumeWorldTransformChanges(publish);
+    }
+
+    bool Scene::SetSimulationScaleSettings(const SimulationScaleSettings& settings) {
+        return m_Significance && m_Significance->SetSettings(settings);
+    }
+
+    void Scene::ApplySimulationDecision(entt::entity entity, const SimulationDecision& decision, uint64_t tick) {
+        if (!m_Registry.valid(entity)) {
+            m_DormantEntities.remove(entity);
+            return;
+        }
+        const bool wasDormant = m_DormantEntities.contains(entity);
+        const bool dormant = (decision.Tier == SimulationTier::Dormant) &&
+            m_Registry.all_of<SimulationPolicyComponent>(entity) &&
+            m_Registry.get<SimulationPolicyComponent>(entity).AllowDormancy;
+        if (dormant) {
+            if (!wasDormant) m_DormantEntities.push(entity);
+        } else {
+            m_DormantEntities.remove(entity);
+        }
+        if (dormant != wasDormant && m_RuntimePhysicsScene &&
+            m_Registry.all_of<SimulationPolicyComponent, RigidBody3D>(entity) &&
+            m_Registry.get<SimulationPolicyComponent>(entity).AllowPhysicsDetachment) {
+            ScenePhysicsBridge::SyncEntityState(*this, entity, m_RuntimePhysicsScene);
+        }
+        if (m_Scheduler && m_Registry.all_of<IDComponent>(entity)) {
+            m_Scheduler->OnEntityDecisionChanged(m_Registry.get<IDComponent>(entity).ID, decision, tick);
+        }
     }
 
     SimulationDecision Scene::GetSimulationDecision(entt::entity entity) const {
@@ -415,6 +445,8 @@ namespace Axle {
         ++m_SessionGeneration;
         ResetFixedTickSession();
         InvalidateFixedTickContinuity();
+        m_DormantEntities.clear();
+        if (m_Significance) m_Significance->ResetSession();
         PropagateEntityState();
         UpdateWorldTransforms();
         CameraRigSystem::ResetState(*this);
@@ -462,10 +494,14 @@ namespace Axle {
         RecordPhase(SimulationPhase::FixedControls);
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         GetCommandBuffer().Execute(*this);
+        UpdateWorldTransformsParallel(64);
         RefreshSpatialGrid();
         if (m_Significance && m_ActiveFixedTick) {
-            m_Significance->BeginTick(*m_SpatialGrid, m_ActiveFixedTick->TickIndex, m_RuntimeActive);
-            m_Significance->CommitTick();
+            const uint64_t tickIndex = m_ActiveFixedTick->TickIndex;
+            m_Significance->BeginTick(*m_SpatialGrid, tickIndex, m_RuntimeActive);
+            m_Significance->CommitTick([this, tickIndex](entt::entity entity, const SimulationDecision& decision) {
+                ApplySimulationDecision(entity, decision, tickIndex);
+            });
         }
         if (m_Scheduler && m_ActiveFixedTick) m_Scheduler->Dispatch(m_ActiveFixedTick->TickIndex);
         UpdatePlayerControllers();
@@ -547,16 +583,6 @@ namespace Axle {
         ExecuteAnimationVFXPhase(fixedDt, physicsScene);
         if (m_ActiveFixedTick && !m_SimulationFaulted) {
             RefreshSpatialGrid();
-            if (m_Significance) m_Significance->CommitTick();
-            for (auto entity : m_Registry.view<SimulationPolicyComponent>()) {
-                const auto decision = GetSimulationDecision(entity);
-                if (decision.Tier == SimulationTier::Dormant &&
-                    m_Registry.get<SimulationPolicyComponent>(entity).AllowDormancy) {
-                    if (!m_DormantEntities.contains(entity)) m_DormantEntities.push(entity);
-                } else {
-                    m_DormantEntities.remove(entity);
-                }
-            }
             m_LastCommittedTickId = m_ActiveFixedTick->TickIndex;
             ++m_CommittedTickCount;
         }
@@ -625,6 +651,8 @@ namespace Axle {
         StopExtensions();
         m_RuntimeActive = false;
         ResetFixedTickSession();
+        m_DormantEntities.clear();
+        if (m_Significance) m_Significance->ResetSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);
@@ -753,6 +781,17 @@ namespace Axle {
     void Scene::OnEntityEffectiveStateChanged(Entity entity) {
         if (!entity || entity.GetSceneData() != this) return;
         const entt::entity handle = static_cast<entt::entity>(entity);
+        if (m_Significance) m_Significance->MarkEntityChanged(handle);
+        if (!IsEntityActive(m_Registry, handle, m_RuntimeActive)) {
+            m_DormantEntities.remove(handle);
+            if (m_Scheduler && m_Registry.all_of<IDComponent>(handle)) {
+                SimulationDecision inactiveDecision;
+                inactiveDecision.Reason = SimulationTierReason::Inactive;
+                inactiveDecision.IntervalTicks = 0;
+                const uint64_t tick = m_ActiveFixedTick ? m_ActiveFixedTick->TickIndex : m_LastCommittedTickId;
+                m_Scheduler->OnEntityDecisionChanged(m_Registry.get<IDComponent>(handle).ID, inactiveDecision, tick);
+            }
+        }
         ScenePhysicsBridge::SyncEntityState(*this, handle, m_RuntimePhysicsScene);
         SceneCharacterBridge::SyncEntityState(*this, handle);
         SceneAudioBridge::SyncEntityState(*this, handle);

@@ -23,9 +23,16 @@ namespace Axle {
     bool ScriptableEntity::RegisterScheduledTask(const std::string& name, uint32_t intervalTicks,
         uint32_t maxDeferralTicks, std::function<void(uint64_t)> callback) {
         auto* scene = m_Entity.GetScene();
-        return scene && scene->GetScheduler().Register(
+        if (!scene) return false;
+        int32_t executionOrder = 0;
+        if (m_Entity && static_cast<u64>(m_SlotID) != 0 && m_Entity.HasComponent<ScriptStackComponent>()) {
+            if (const auto* slot = m_Entity.GetComponent<ScriptStackComponent>().FindSlot(m_SlotID)) {
+                executionOrder = slot->ExecutionOrder;
+            }
+        }
+        return scene->GetScheduler().Register(
             {m_Entity.GetUUID(), m_SlotID, name}, intervalTicks, maxDeferralTicks,
-            0, std::move(callback));
+            executionOrder, std::move(callback));
     }
 
     bool ScriptableEntity::CancelScheduledTask(const std::string& name) {

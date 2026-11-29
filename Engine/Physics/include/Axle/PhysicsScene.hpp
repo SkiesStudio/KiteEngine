@@ -159,11 +159,14 @@ namespace Axle {
         void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         glm::vec3 GetLinearVelocity(BodyID bodyID) const;
         void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
+        void SetAngularVelocity(BodyID bodyID, const glm::vec3& velocity);
 
         bool IsBodyAlive(BodyID bodyID) const;
         bool IsBodyValid(BodyID bodyID) const { return IsBodyInSimulation(bodyID); }
         bool IsBodyInSimulation(BodyID bodyID) const;
-        void SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
+        bool SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
+        void QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
+        size_t GetPendingImpulseCount() const;
         void GetActiveBodyIDs(std::vector<BodyID>& outBodies) const;
         void DrainJustDeactivatedBodies(std::vector<BodyID>& outBodies);
         void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
@@ -224,6 +227,13 @@ namespace Axle {
         const JPH::TempAllocator* GetTempAllocator() const { return m_TempAllocator.get(); }
 
     private:
+        struct PendingImpulse {
+            BodyID Body;
+            glm::vec3 Impulse{ 0.0f };
+        };
+
+        void ApplyQueuedImpulses();
+
         class ActivationListener final : public JPH::BodyActivationListener {
         public:
             void OnBodyActivated(const JPH::BodyID&, JPH::uint64) override {}
@@ -258,6 +268,8 @@ namespace Axle {
         JPH::PhysicsSystem m_PhysicsSystem;
         ActivationListener m_ActivationListener;
         mutable JPH::BodyIDVector m_ActiveBodyIDs;
+        mutable std::mutex m_ImpulseMutex;
+        std::vector<PendingImpulse> m_PendingImpulses;
     };
 
 }

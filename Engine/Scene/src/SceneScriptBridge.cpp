@@ -70,6 +70,7 @@ namespace Axle {
         // remain visible with the v5 component layout. Rebuild only on changes.
         ScriptDispatchIndex& RefreshDispatchIndex(SceneData& scene, bool runtime) {
             auto& registry = scene.GetRegistry();
+            auto* runtimeScene = scene.GetRuntimeScene();
             auto& index = registry.ctx().emplace<ScriptDispatchIndex>();
             bool orderDirty = false;
             bool activeDirty = false;
@@ -79,12 +80,13 @@ namespace Axle {
             for (auto entity : view) {
                 const u64 uuid = ResolveEntityUUID(registry, entity);
                 const bool entityActive = IsEntityActive(registry, entity, runtime);
+                const bool dormant = runtime && runtimeScene && runtimeScene->IsSimulationDormant(entity);
                 const auto& slots = view.get<ScriptStackComponent>(entity).Slots;
                 for (size_t i = 0; i < slots.size(); ++i, ++count) {
                     const auto& slot = slots[i];
                     const SlotObservation observed{
                         {slot.ExecutionOrder, uuid, static_cast<u64>(slot.SlotID), entity, i},
-                        slot.Enabled && entityActive && slot.GetInstance()
+                        slot.Enabled && entityActive && !dormant && slot.GetInstance()
                     };
                     index.NeedsLifecycle |= NeedsLifecycleUpdate(slot, entityActive);
                     if (count == index.Observed.size()) {
@@ -118,7 +120,8 @@ namespace Axle {
                 active->reserve(count);
                 for (const auto& ref : *index.Ordered) {
                     const auto* slot = ResolveSlot(registry, ref);
-                    if (slot && slot->Enabled && slot->GetInstance() &&
+                    const bool dormant = runtime && runtimeScene && runtimeScene->IsSimulationDormant(ref.EntityHandle);
+                    if (slot && slot->Enabled && !dormant && slot->GetInstance() &&
                         IsEntityActive(registry, ref.EntityHandle, runtime)) active->push_back(ref);
                 }
                 index.Active = std::move(active);
@@ -191,6 +194,9 @@ namespace Axle {
                         instance->OnEnable();
                     } else if (!shouldRun && slot->ActiveEnabled) {
                         slot->ActiveEnabled = false;
+                        if (auto* runtimeScene = scene.GetRuntimeScene()) {
+                            runtimeScene->GetScheduler().PurgeOwner(UUID(ref.EntityUUID), slot->SlotID);
+                        }
                         instance->OnDisable();
                     }
                 }
@@ -199,6 +205,7 @@ namespace Axle {
 
         void DispatchPhase(SceneData& scene, Timestep ts, void (ScriptableEntity::*callback)(Timestep)) {
             const bool runtime = scene.IsRuntimeSimulationActive();
+            auto* runtimeScene = scene.GetRuntimeScene();
             auto& index = RefreshDispatchIndex(scene, runtime);
             if (runtime && index.NeedsLifecycle) {
                 const auto ordered = index.Ordered;
@@ -210,6 +217,7 @@ namespace Axle {
             ScriptHotReloadManager::Get().SyncInputContext();
             auto& registry = scene.GetRegistry();
             for (const auto& ref : *active) {
+                if (runtime && runtimeScene && runtimeScene->IsSimulationDormant(ref.EntityHandle)) continue;
                 auto* slot = ResolveSlot(registry, ref);
                 if (!slot || !slot->Enabled || !IsEntityActive(registry, ref.EntityHandle, runtime)) continue;
                 if (auto* instance = slot->GetInstance()) (instance->*callback)(ts);
@@ -300,8 +308,9 @@ namespace Axle {
             slot->InstantiateScript = nullptr;
             slot->DestroyScript = nullptr;
         }
-        // Strict pre-FreeLibrary barrier: drop every script-owned UI callback and event bus listener.
+        // Strict pre-FreeLibrary barrier: drop every script-owned UI callback, event bus listener, and scheduled task.
         if (auto* runtimeScene = scene.GetRuntimeScene()) {
+            runtimeScene->GetScheduler().Reset();
             runtimeScene->GetUIDataContext().ClearOwnedActions();
             runtimeScene->GetEventBus().Clear();
         }
@@ -409,6 +418,9 @@ namespace Axle {
                     instance->OnEnable();
                 } else if (!shouldRun && slot->ActiveEnabled) {
                     slot->ActiveEnabled = false;
+                    const UUID entityUUID = registry.all_of<IDComponent>(entityID)
+                        ? registry.get<IDComponent>(entityID).ID : UUID(0);
+                    runtimeScene->GetScheduler().PurgeOwner(entityUUID, slot->SlotID);
                     instance->OnDisable();
                 }
             }

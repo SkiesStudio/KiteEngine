@@ -31,6 +31,7 @@ namespace Axle {
     class SceneSignificance;
     class SceneScheduler;
     struct SimulationDecision;
+    struct SimulationScaleSettings;
     struct SimulationSignificanceStats;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
@@ -207,6 +208,7 @@ namespace Axle {
         uint64_t GetCommittedTickCount() const { return m_CommittedTickCount; }
         // Spatial membership published at scene start and completed fixed ticks.
         const SceneSpatialGrid& GetSpatialGrid() const { return *m_SpatialGrid; }
+        bool SetSimulationScaleSettings(const SimulationScaleSettings& settings);
         SimulationDecision GetSimulationDecision(entt::entity entity) const;
         SimulationSignificanceStats GetSimulationSignificanceStats() const;
         void RequestSimulationWake(entt::entity entity);
@@ -215,6 +217,7 @@ namespace Axle {
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
     private:
+        void ApplySimulationDecision(entt::entity entity, const SimulationDecision& decision, uint64_t tick);
         void RefreshSpatialGrid();
         void QueueSpatialEntity(entt::registry& registry, entt::entity entity);
         void RemoveSpatialEntity(entt::registry& registry, entt::entity entity);

@@ -1,4 +1,5 @@
 #include <Axle/ScenePhysicsBridge.hpp>
+#include <Axle/Scene.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
@@ -57,7 +58,9 @@ namespace Axle {
         physicsScene->DrainJustDeactivatedBodies(bodyIndex.JustDeactivatedScratch);
         for (const auto bodyID : bodyIndex.JustDeactivatedScratch) {
             const auto entity = FindEntityByBodyID(scene, bodyID);
-            if (entity && !registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity)))
+            if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
+            const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
+            if (body && body->MotionType != BodyMotionType::Static)
                 scene.MarkTransformDirty(static_cast<entt::entity>(entity));
         }
         physicsScene->GetActiveBodyIDs(bodyIndex.ActiveBodyScratch);
@@ -107,7 +110,7 @@ namespace Axle {
                 glm::vec3 worldPos = tc.Translation + tc.Rotation * offset;
                 physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, worldPos, tc.Rotation, true);
                 physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
-                physicsScene->GetBodyInterface().SetAngularVelocity(rb.RuntimeBodyID, JPH::Vec3::sZero());
+                physicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
             }
         }
     }
@@ -286,8 +289,18 @@ namespace Axle {
         if (rb.RuntimeBodyID.IsInvalid()) return;
 
         const bool isRuntime = scene.IsRuntimeSimulationActive();
-        const bool active = IsEntityActive(registry, entityID, isRuntime);
-        if (active && !physicsScene->IsBodyInSimulation(rb.RuntimeBodyID) && registry.all_of<TransformComponent>(entityID)) {
+        const auto* runtimeScene = scene.GetRuntimeScene();
+        const auto* policy = registry.try_get<SimulationPolicyComponent>(entityID);
+        const bool detachForDormancy = policy && policy->AllowPhysicsDetachment &&
+            runtimeScene && runtimeScene->IsSimulationDormant(entityID);
+        const bool active = IsEntityActive(registry, entityID, isRuntime) && !detachForDormancy;
+        const bool inSimulation = physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
+        if (active && !physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
+            AXLE_CORE_WARN("ScenePhysicsBridge: cannot wake entity {0}; runtime body is no longer alive",
+                           static_cast<u32>(entityID));
+            return;
+        }
+        if (active && !inSimulation && registry.all_of<TransformComponent>(entityID)) {
             const auto world = scene.RecomputeWorldTransform(entityID);
             auto axes = glm::mat3(world);
             for (int axis = 0; axis < 3; ++axis) {
@@ -300,11 +313,21 @@ namespace Axle {
                 offset = registry.get<CollisionShape3D>(entityID).Offset;
             }
             const glm::vec3 position = glm::vec3(world[3]) + rotation * offset;
-            physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, true, true);
-            physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, position, rotation, true);
+            // Prepare restored pose while detached so broad-phase insertion uses the current world transform.
+            physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, position, rotation, false);
+            const auto velocity = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
+            physicsScene->SetLinearVelocity(rb.RuntimeBodyID, velocity);
+            if (!physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, true, rb.MotionType != BodyMotionType::Static)) {
+                AXLE_CORE_WARN("ScenePhysicsBridge: failed to add detached body for entity {0}",
+                               static_cast<u32>(entityID));
+            }
             return;
         }
-        physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, active, true);
+        const bool changed = physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, active, true);
+        if ((active || detachForDormancy) && !changed) {
+            AXLE_CORE_WARN("ScenePhysicsBridge: failed to synchronize body state for entity {0}",
+                           static_cast<u32>(entityID));
+        }
     }
 
     void ScenePhysicsBridge::SyncEntityLayer(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene, u8 newLayer) {

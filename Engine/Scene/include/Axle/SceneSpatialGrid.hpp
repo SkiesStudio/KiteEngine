@@ -31,12 +31,16 @@ namespace Axle {
 
         // Closed radius test against the center of each entity.
         void QueryRadius(const glm::vec3& center, float radius, std::vector<SpatialEntity>& output) const;
+        // Closed radius test along the swept segment [start, end] against entity centers.
+        void QuerySegmentRadius(const glm::vec3& start, const glm::vec3& end, float radius,
+            std::vector<SpatialEntity>& output) const;
         // Inward-facing world-space planes and a finite world-space enclosing box.
         void QueryFrustum(const SpatialBounds& enclosingBox, std::span<const glm::vec4> planes,
             std::vector<SpatialEntity>& output) const;
 
         size_t GetEntityCount() const { return m_Locations.size(); }
         uint64_t GetRevision() const { return m_Revision; }
+        glm::vec3 GetMaximumExtent() const;
 
     private:
         struct CellHash {
@@ -48,6 +52,8 @@ namespace Axle {
             size_t Index = 0;
         };
 
+        static glm::dvec3 ComputeExtent(const SpatialEntity& entity);
+        void RecomputeMaximumExtentIfDirty() const;
         glm::ivec3 FindCell(const glm::dvec3& position) const;
         void RemoveFromCell(Location location);
         template<typename Visitor>
@@ -56,7 +62,8 @@ namespace Axle {
         float m_CellSize;
         std::unordered_map<glm::ivec3, std::vector<SpatialEntity>, CellHash> m_Cells;
         std::unordered_map<entt::entity, Location> m_Locations;
-        glm::dvec3 m_MaximumExtent{};
+        mutable glm::dvec3 m_MaximumExtent{};
+        mutable bool m_ExtentDirty = false;
         uint64_t m_Revision = 0;
     };
 

@@ -103,36 +103,32 @@ runs at full rate by default.
   ticks, and camera-cut independence are covered by the shared runtime suite.
   Debug and Release focused gates passed, and architecture checks remained
   green. Local logs: `build/m22-b22-{Debug,Release}-retry-test.log`.
-- **M22-B2.3:** `SceneScheduler` stores owner-keyed tasks in deterministic
-  due buckets with UUID-hashed initial phase, elapsed lateness, interval and
-  dormancy checks. `ScriptableEntity` exposes non-virtual registration and
-  cancellation helpers. Runtime stop, entity teardown, and pre-DLL-reload
+- **M22-B2.3 (Hardened):** `SceneScheduler` stores owner-keyed tasks in
+  ordered `NextDueTick` buckets (`std::map<uint64_t, ...>`) with UUID-hashed
+  initial phase, tier-driven effective intervals, deterministic work-count
+  budget + bounded `MaxDeferralTicks`, elapsed-tick callback deltas, and
+  reentrancy-safe deferred mutations. `ScriptableEntity` exposes non-virtual
+  registration (carrying actual `ScriptSlot::ExecutionOrder`) and cancellation
+  helpers. Runtime stop, slot disablement, entity teardown, and pre-DLL-reload
   barriers purge callbacks before script instances or modules are released.
-  Debug and Release shared runtime gates passed, with architecture checks
-  green. Local logs: `build/m22-b23-{Debug,Release}-retry-test.log`.
-- **M22-B2.4:** The pilot AI fixture holds eight active scheduled tasks while
-  total entity counts grow from 500 to 5,000 and 10,000. Release p50 fixed
-  step samples were 4.7, 4.7, and 4.9 µs. Candidate counts, dispatch hashes,
-  lateness bounds, and zero audit scans match across runs. Debug and Release
-  shared runtime gates passed, with architecture checks green. Local logs:
-  `build/m22-b24-{Debug,Release}-last-test.log`.
-- **M22-C1.1:** Dormant policies now produce a Scene-owned dormant state and
-  scheduler eligibility of zero while preserving `EntityStateComponent`,
-  VFX/audio ownership, and script enablement callbacks. Explicit wake requests
-  and observer proximity are applied at the fixed-tick boundary. Debug and
-  Release shared runtime gates passed, with architecture checks green. Local
-  logs: `build/m22-c11-Debug-final2-test.log` and
-  `build/m22-c11-Release-final3-test.log`.
-- **M22-C1.2:** Jolt body lifetime now distinguishes allocated bodies from
-  bodies currently in the broad phase. Detached bodies accept restored poses
-  and velocities before `AddBody`, while an activation listener publishes
-  just-deactivated body IDs. Scene physics synchronization marks active bodies
-  and just-slept bodies through the O(1) body index, skipping sleeping and
-  static bodies on the steady-state path. Debug and Release shared runtime
-  gates, CTest checks, and architecture validation passed. Local logs:
-  `build/m22-c12-Debug-commit-ctest.log`,
-  `build/m22-c12-Release-commit-ctest.log`, and
-  `build/m22-c12-architecture-commit.log`.
+- **M22-B2.4 (Hardened):** The pilot AI fixture registers tasks across all
+  `N` entities (`500 -> 5,000 -> 10,000`) against an all-near full-rate control,
+  proving `O(moving + relevant + due)` scaling, identical dispatch hashes,
+  bounded lateness, and zero audit scans.
+- **M22-C1.1 (Hardened):** Dormant policies update `m_DormantEntities` and
+  `SceneScheduler` eligibility incrementally (`O(Delta)`) on `CommitTick`
+  without per-tick policy scans, suppressing script phase and scheduled
+  dispatch while preserving `EntityStateComponent`, VFX/audio ownership, and
+  `OnDisable`/`OnEnable` stability. Explicit wake requests, swept observer
+  motion (`QuerySegmentRadius`), and observer proximity apply at the fixed-tick
+  boundary and re-evaluate cleanly on subsequent ticks.
+- **M22-C1.2 (Hardened):** Jolt body lifetime distinguishes allocated bodies
+  (`IsBodyAlive`) from broad-phase membership (`IsBodyInSimulation`). Detached
+  bodies safely accept `SetBodyPositionAndRotation` (guarding `IsAdded`
+  activation), `SetLinearVelocity`, and `SetAngularVelocity` before `AddBody` in
+  `SyncEntityState`. An activation listener publishes just-deactivated bodies so
+  `SynchronizeTransforms` captures the final resting pose on sleep and skips
+  sleeping/static bodies in steady state.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

@@ -34,6 +34,8 @@
     #define NOMINMAX
     #endif
     #include <windows.h>
+    #include <crtdbg.h>
+    #include <cstdlib>
 #endif
 
 namespace {
@@ -80,14 +82,31 @@ namespace {
 
     class ScheduledProbeScript : public Axle::ScriptableEntity {
     public:
-        std::vector<uint64_t> Lateness;
+        std::vector<uint64_t> ElapsedTicks;
         bool Registered = false;
 
-        void OnCreate() override {
-            Registered = RegisterScheduledTask("probe", 2, 1, [this](uint64_t lateness) {
-                Lateness.push_back(lateness);
+        void OnEnable() override {
+            Registered = RegisterScheduledTask("probe", 2, 1, [this](uint64_t elapsedTicks) {
+                ElapsedTicks.push_back(elapsedTicks);
             });
         }
+    };
+
+    class DormancyLifecycleScript : public Axle::ScriptableEntity {
+    public:
+        int EnableCount = 0;
+        int DisableCount = 0;
+        int FixedCount = 0;
+        int ScheduledCount = 0;
+
+        void OnCreate() override {
+            RegisterScheduledTask("dormancy_probe", 1, 0, [this](uint64_t) {
+                ++ScheduledCount;
+            });
+        }
+        void OnEnable() override { ++EnableCount; }
+        void OnDisable() override { ++DisableCount; }
+        void OnFixedUpdate(Axle::Timestep) override { ++FixedCount; }
     };
 
     // =========================================================================
@@ -538,6 +557,15 @@ namespace {
         std::vector<SpatialEntity> matches;
         grid.QueryFrustum({glm::vec3(-64), glm::vec3(64)}, planes, matches);
         assert(matches.size() == 1 && matches.front().StableID == Axle::UUID(11));
+
+        // Segment query catches entities swept past between endpoints and shrinks max extent on removal.
+        grid.QuerySegmentRadius({-20.0f, 0.0f, 0.0f}, {120.0f, 0.0f, 0.0f}, 5.0f, matches);
+        assert(matches.size() == 2 && matches[0].StableID == Axle::UUID(12) && matches[1].StableID == Axle::UUID(13));
+        assert(grid.GetMaximumExtent().x >= 103.0f);
+        grid.Remove(static_cast<entt::entity>(1));
+        assert(grid.GetMaximumExtent().x <= 5.01f);
+        grid.QueryFrustum({glm::vec3(-64), glm::vec3(64)}, planes, matches);
+        assert(matches.empty());
         std::cout << "[PASS] TestSpatialGridAgainstBruteForce" << std::endl;
     }
 
@@ -561,6 +589,12 @@ namespace {
         farPolicy.AllowDormancy = true;
         scene.SetLocalTransform(farEntity, {150.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
 
+        auto dormantEntity = scene.CreateEntity("DormantPolicy");
+        auto& dormantPolicy = dormantEntity.AddComponent<SimulationPolicyComponent>();
+        dormantPolicy.OptIn = true;
+        dormantPolicy.AllowDormancy = true;
+        scene.SetLocalTransform(dormantEntity, {500.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+
         auto protectedEntity = scene.CreateEntity("ProtectedPolicy");
         auto& protectedPolicy = protectedEntity.AddComponent<SimulationPolicyComponent>();
         protectedPolicy.OptIn = true;
@@ -572,17 +606,38 @@ namespace {
         scene.ExecuteFixedTick(1.0f / 60.0f);
         const auto nearDecision = scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity));
         const auto farDecision = scene.GetSimulationDecision(static_cast<entt::entity>(farEntity));
+        const auto dormantDecision = scene.GetSimulationDecision(static_cast<entt::entity>(dormantEntity));
         const auto protectedDecision = scene.GetSimulationDecision(static_cast<entt::entity>(protectedEntity));
         assert(nearDecision.Tier == SimulationTier::Near && nearDecision.IntervalTicks == 2);
         assert(farDecision.Tier == SimulationTier::Far && farDecision.IntervalTicks == 30);
+        assert(dormantDecision.Tier == SimulationTier::Dormant && dormantDecision.IntervalTicks == 0);
         assert(protectedDecision.Tier == SimulationTier::Full &&
             protectedDecision.Reason == SimulationTierReason::ProtectedWork);
 
-        scene.SetLocalTransform(nearEntity, {21.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        // Entering [18 m, 20 m) stays Near due to enter hysteresis (2 m), even past minimum residence.
+        scene.SetLocalTransform(nearEntity, {19.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        for (int i = 0; i < 4; ++i) scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity)).Tier == SimulationTier::Near);
+
+        // Crossing below 18 m promotes to Full.
+        scene.SetLocalTransform(nearEntity, {17.5f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity)).Tier == SimulationTier::Full);
+
+        // Updating settings forces immediate rebuild without stale hysteresis from the old thresholds.
+        SimulationScaleSettings tighter{};
+        tighter.DistanceThresholds = {10.0f, 80.0f, 200.0f};
+        assert(scene.SetSimulationScaleSettings(tighter));
         scene.ExecuteFixedTick(1.0f / 60.0f);
         assert(scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity)).Tier == SimulationTier::Near);
-        for (int i = 0; i < 3; ++i) scene.ExecuteFixedTick(1.0f / 60.0f);
-        assert(scene.GetSimulationDecision(static_cast<entt::entity>(nearEntity)).Tier == SimulationTier::Near);
+
+        // Explicit wake promotes for the wake tick and re-evaluates back to Dormant on the following tick.
+        scene.RequestSimulationWake(static_cast<entt::entity>(dormantEntity));
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        const auto woken = scene.GetSimulationDecision(static_cast<entt::entity>(dormantEntity));
+        assert(woken.Tier == SimulationTier::Full && woken.Reason == SimulationTierReason::ExplicitWake);
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationDecision(static_cast<entt::entity>(dormantEntity)).Tier == SimulationTier::Dormant);
 
         Scene noObserver;
         auto fallback = noObserver.CreateEntity("NoObserverPolicy");
@@ -607,21 +662,75 @@ namespace {
         using namespace Axle;
         std::cout << "[RUN] TestDeterministicScheduledTasks..." << std::endl;
         Scene scene;
+        auto pawn = scene.CreateEntity("SchedPawn");
+        auto controller = scene.CreateEntity("SchedController");
+        controller.AddComponent<PlayerControllerComponent>().PossessedPawnUUID = pawn.GetUUID();
+
         auto entity = scene.CreateEntity("ScheduledProbe");
+        auto& policy = entity.AddComponent<SimulationPolicyComponent>();
+        policy.OptIn = true;
         auto& stack = entity.AddComponent<ScriptStackComponent>();
-        auto& slot = stack.AddScript<ScheduledProbeScript>();
+        auto& slot = stack.AddScript<ScheduledProbeScript>("ScheduledProbe", 5);
         scene.OnRuntimeStart();
         auto* probe = static_cast<ScheduledProbeScript*>(slot.GetInstance());
         assert(probe && probe->Registered);
         assert(scene.GetScheduler().GetTaskCount() == 1);
-        for (int i = 0; i < 7; ++i) scene.ExecuteFixedTick(1.0f / 60.0f);
-        assert(probe->Lateness.size() >= 3 && probe->Lateness.size() <= 4);
-        assert(scene.GetScheduler().GetDispatchCount() == probe->Lateness.size());
-        assert(scene.GetScheduler().GetLastMaxLateness() <= 1);
+        for (int i = 0; i < 8; ++i) scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(probe->ElapsedTicks.size() == 4);
+        uint64_t totalElapsed = 0;
+        for (uint64_t e : probe->ElapsedTicks) totalElapsed += e;
+        assert(totalElapsed == 7 || totalElapsed == 8);
+
+        // Moving into Near/Far throttles effective interval via committed SimulationDecision.
+        const size_t dispatchesAtFull = scene.GetScheduler().GetDispatchCount();
+        scene.SetLocalTransform(entity, {150.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        for (int i = 0; i < 12; ++i) scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetScheduler().GetDispatchCount() - dispatchesAtFull <= 1);
+        scene.SetLocalTransform(entity, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationDecision(static_cast<entt::entity>(entity)).Tier == SimulationTier::Full);
+
+        // Disabling a slot purges its scheduled tasks cleanly; pre-reload drops all tasks.
+        slot.Enabled = false;
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetScheduler().GetTaskCount() == 0);
+        slot.Enabled = true;
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetScheduler().GetTaskCount() == 1);
         scene.OnPreScriptReload();
         assert(scene.GetScheduler().GetTaskCount() == 0);
         scene.OnRuntimeStop();
-        assert(scene.GetScheduler().GetTaskCount() == 0);
+
+        // Work budget + MaxDeferralTicks + reentrant Cancel/Register safety + repeat determinism.
+        auto runBudgeted = []() -> std::vector<std::string> {
+            Scene s;
+            s.OnRuntimeStart();
+            s.GetScheduler().SetWorkBudgetPerTick(2);
+            std::vector<std::string> trace;
+            for (int i = 0; i < 4; ++i) {
+                auto e = s.CreateEntityWithUUID(Axle::UUID(95000 + i));
+                const std::string tag = "E" + std::to_string(i);
+                s.GetScheduler().Register({e.GetUUID(), Axle::UUID(96000 + i), tag}, 1, 2, 3 - i,
+                    [&, tag, i](uint64_t elapsed) {
+                        trace.push_back(tag + ":" + std::to_string(elapsed));
+                        if (i == 3 && trace.size() == 1) {
+                            s.GetScheduler().Cancel({Axle::UUID(95002), Axle::UUID(96002), "E2"});
+                            s.GetScheduler().Register({Axle::UUID(95000), Axle::UUID(96099), "LateAdded"},
+                                1, 0, -10, [&](uint64_t) { trace.push_back("LateAdded"); });
+                        }
+                    });
+            }
+            for (int t = 0; t < 6; ++t) s.ExecuteFixedTick(1.0f / 60.0f);
+            assert(s.GetScheduler().GetDeferredCount() > 0);
+            assert(s.GetScheduler().GetLastMaxLateness() <= 2);
+            s.OnRuntimeStop();
+            return trace;
+        };
+        const auto runA = runBudgeted();
+        const auto runB = runBudgeted();
+        assert(runA == runB);
+        assert(std::find(runA.begin(), runA.end(), "LateAdded") != runA.end());
+        assert(std::none_of(runA.begin(), runA.end(), [](const std::string& s) { return s.rfind("E2:", 0) == 0; }));
         std::cout << "[PASS] TestDeterministicScheduledTasks" << std::endl;
     }
 
@@ -635,7 +744,7 @@ namespace {
         uint64_t DispatchHash = 14695981039346656037ull;
     };
 
-    PilotRun RunPilot(size_t totalEntities) {
+    PilotRun RunPilot(size_t totalEntities, bool allNearControl = false) {
         using namespace Axle;
         Scene scene;
         auto observer = scene.CreateEntityWithUUID(Axle::UUID(700000));
@@ -649,16 +758,18 @@ namespace {
             auto& policy = entity.AddComponent<SimulationPolicyComponent>();
             policy.OptIn = true;
             policy.AllowDormancy = true;
-            const float x = i < kActive ? static_cast<float>(i * 2 + 4) : 1000.0f + static_cast<float>(i);
+            const float x = (allNearControl || i < kActive)
+                ? static_cast<float>((i % kActive) * 2 + 4)
+                : 1000.0f + static_cast<float>(i);
             scene.SetLocalTransform(entity, {x, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
         }
         scene.OnRuntimeStart();
         uint64_t pilotHash = 14695981039346656037ull;
-        for (size_t i = 0; i < kActive; ++i) {
+        for (size_t i = 0; i < totalEntities; ++i) {
             const Axle::UUID entityUUID(710000 + i);
             scene.GetScheduler().Register({entityUUID, Axle::UUID(720000 + i), "pilot"}, 2, 2, 0,
-                [&, entityUUID](uint64_t lateness) {
-                    const auto value = static_cast<uint64_t>(entityUUID) ^ lateness;
+                [&, entityUUID](uint64_t elapsed) {
+                    const auto value = static_cast<uint64_t>(entityUUID) ^ elapsed;
                     pilotHash ^= value;
                     pilotHash *= 1099511628211ull;
                 });
@@ -678,19 +789,29 @@ namespace {
             samples[samples.size() / 2], samples[samples.size() * 95 / 100], samples[samples.size() * 99 / 100],
             pilotHash};
         assert(scene.GetTransformPropagationMetrics().AuditPasses == 0);
-        assert(result.CandidateCount <= kActive * 4);
-        assert(result.Dispatches >= kActive * 14 && result.Dispatches <= kActive * 15);
+        if (!allNearControl) {
+            assert(result.CandidateCount <= kActive * 4);
+            assert(result.Dispatches >= kActive * 14 && result.Dispatches <= kActive * 15);
+        } else {
+            assert(result.Dispatches >= totalEntities * 14);
+        }
         return result;
     }
 
     void TestPilotAIScaling() {
         std::cout << "[RUN] TestPilotAIScaling..." << std::endl;
+        const auto allNear = RunPilot(500, true);
         const auto pilotSmall = RunPilot(500);
         const auto pilotMedium = RunPilot(5000);
         const auto pilotLarge = RunPilot(10000);
+        assert(pilotSmall.Dispatches < allNear.Dispatches / 10);
+        assert(pilotSmall.Dispatches == pilotMedium.Dispatches &&
+            pilotMedium.Dispatches == pilotLarge.Dispatches);
         assert(pilotSmall.DispatchHash == pilotMedium.DispatchHash &&
             pilotMedium.DispatchHash == pilotLarge.DispatchHash);
-        assert(pilotLarge.P50Nanoseconds < pilotSmall.P50Nanoseconds * 100 + 100000000);
+        assert(pilotLarge.P50Nanoseconds < pilotSmall.P50Nanoseconds * 4 + 250000);
+        std::cout << "M22 pilot all_near N=" << allNear.EntityCount << " dispatches=" << allNear.Dispatches
+            << " p50_ns=" << allNear.P50Nanoseconds << '\n';
         std::cout << "M22 pilot N=" << pilotSmall.EntityCount << " p50_ns=" << pilotSmall.P50Nanoseconds
             << " p95_ns=" << pilotSmall.P95Nanoseconds << " p99_ns=" << pilotSmall.P99Nanoseconds << '\n';
         std::cout << "M22 pilot N=" << pilotMedium.EntityCount << " p50_ns=" << pilotMedium.P50Nanoseconds
@@ -712,26 +833,55 @@ namespace {
         policy.OptIn = true;
         policy.AllowDormancy = true;
         scene.SetLocalTransform(dormant, {500.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
-        auto& state = dormant.GetComponent<EntityStateComponent>();
-        state.EnabledSelf = true;
-        size_t scheduledCalls = 0;
+        auto& slot = dormant.AddComponent<ScriptStackComponent>().AddScript<DormancyLifecycleScript>();
+
+        // Authored-disabled entity must remain disabled across explicit wake requests.
+        auto disabledDormant = scene.CreateEntity("DisabledDormant");
+        auto& disabledPolicy = disabledDormant.AddComponent<SimulationPolicyComponent>();
+        disabledPolicy.OptIn = true;
+        disabledPolicy.AllowDormancy = true;
+        scene.SetLocalTransform(disabledDormant, {500.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene.SetEntityEnabled(disabledDormant, false);
+        size_t disabledScheduledCalls = 0;
+
+        // Swept-motion dormant entity placed mid-flight along [400 -> 1000].
+        auto sweptActor = scene.CreateEntity("SweptDormant");
+        auto& sweptPolicy = sweptActor.AddComponent<SimulationPolicyComponent>();
+        sweptPolicy.OptIn = true;
+        sweptPolicy.AllowDormancy = true;
+        scene.SetLocalTransform(sweptActor, {700.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+
         scene.OnRuntimeStart();
-        scene.GetScheduler().Register({dormant.GetUUID(), Axle::UUID(880001), "wake-test"}, 1, 0, 0,
-            [&](uint64_t) { ++scheduledCalls; });
+        auto* lifecycle = static_cast<DormancyLifecycleScript*>(slot.GetInstance());
+        assert(lifecycle && lifecycle->EnableCount == 1 && lifecycle->DisableCount == 0);
+        scene.GetScheduler().Register({disabledDormant.GetUUID(), Axle::UUID(880002), "disabled-wake"}, 1, 0, 0,
+            [&](uint64_t) { ++disabledScheduledCalls; });
+
         scene.ExecuteFixedTick(1.0f / 60.0f);
         assert(scene.IsSimulationDormant(static_cast<entt::entity>(dormant)));
-        assert(dormant.IsEnabledInHierarchy() && scheduledCalls == 0);
+        assert(dormant.IsEnabledInHierarchy());
+        assert(lifecycle->DisableCount == 0 && lifecycle->FixedCount == 0 && lifecycle->ScheduledCount == 0);
         scene.ExecuteFixedTick(1.0f / 60.0f);
-        assert(scheduledCalls == 0);
+        assert(lifecycle->FixedCount == 0 && lifecycle->ScheduledCount == 0);
 
+        // Explicit wake runs for that tick without calling OnEnable/OnDisable again.
         scene.RequestSimulationWake(static_cast<entt::entity>(dormant));
+        scene.RequestSimulationWake(static_cast<entt::entity>(disabledDormant));
         scene.ExecuteFixedTick(1.0f / 60.0f);
         assert(!scene.IsSimulationDormant(static_cast<entt::entity>(dormant)));
-        assert(dormant.IsEnabledInHierarchy() && scheduledCalls == 1);
+        assert(dormant.IsEnabledInHierarchy());
+        assert(lifecycle->EnableCount == 1 && lifecycle->DisableCount == 0);
+        assert(lifecycle->FixedCount == 1 && lifecycle->ScheduledCount == 1);
+        assert(!disabledDormant.IsEnabledInHierarchy() && disabledScheduledCalls == 0);
 
-        scene.SetLocalTransform(pawn, {500.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        // Moving pawn onto x=400 then jumping across x=700 to x=1000 wakes SweptDormant along the swept segment.
+        scene.SetLocalTransform(pawn, {400.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
         scene.ExecuteFixedTick(1.0f / 60.0f);
-        assert(!scene.IsSimulationDormant(static_cast<entt::entity>(dormant)));
+        assert(scene.IsSimulationDormant(static_cast<entt::entity>(sweptActor)));
+        scene.SetLocalTransform(pawn, {1000.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(scene.GetSimulationSignificanceStats().SweptWakeCount >= 1);
+        assert(!scene.IsSimulationDormant(static_cast<entt::entity>(sweptActor)));
         scene.OnRuntimeStop();
         std::cout << "[PASS] TestDormantWakeProtocol" << std::endl;
     }
@@ -743,7 +893,7 @@ namespace {
         const auto body = physics.CreateBox({glm::vec3(0), glm::vec3(0.5f), glm::quat(1, 0, 0, 0),
             true, 0.5f, 0.0f, true, 1.0f, 0, false});
         assert(physics.IsBodyAlive(body) && !physics.IsBodyInSimulation(body));
-        physics.SetBodyPositionAndRotation(body, {4.0f, 2.0f, -3.0f}, glm::quat(1, 0, 0, 0), false);
+        physics.SetBodyPositionAndRotation(body, {4.0f, 2.0f, -3.0f}, glm::quat(1, 0, 0, 0), true);
         physics.SetLinearVelocity(body, {1.0f, 0.0f, 0.0f});
         assert(physics.GetBodyPosition(body).x == 4.0f && physics.GetLinearVelocity(body).x == 1.0f);
         physics.SetBodyInSimulation(body, true, true);
@@ -763,6 +913,49 @@ namespace {
         assert(physics.IsBodyAlive(body) && !physics.IsBodyInSimulation(body));
         physics.DestroyBody(body);
         assert(!physics.IsBodyAlive(body));
+
+        // Verify prepare-before-add in SyncEntityState and natural Jolt sleep pose sync in Scene.
+        PhysicsScene scenePhysics;
+        Scene scene;
+        auto floor = scene.CreateEntity("Floor");
+        scene.SetLocalTransform(floor, {0.0f, -0.5f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        floor.AddComponent<CollisionShape3D>().HalfExtent = {20.0f, 0.5f, 20.0f};
+        floor.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Static;
+
+        auto crate = scene.CreateEntity("SleepCrate");
+        scene.SetLocalTransform(crate, {0.0f, 0.75f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        crate.AddComponent<CollisionShape3D>().HalfExtent = {0.5f, 0.5f, 0.5f};
+        auto& crateRb = crate.AddComponent<RigidBody3D>();
+        crateRb.MotionType = BodyMotionType::Dynamic;
+        crateRb.Mass = 1.0f;
+
+        scene.OnRuntimeStart(&scenePhysics);
+        scene.SetEntityEnabled(crate, false);
+        assert(!scenePhysics.IsBodyInSimulation(crateRb.RuntimeBodyID));
+        scene.SetLocalTransform(crate, {2.0f, 0.6f, -1.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        scene.SetEntityEnabled(crate, true);
+        assert(scenePhysics.IsBodyInSimulation(crateRb.RuntimeBodyID));
+        assert(std::abs(scenePhysics.GetBodyPosition(crateRb.RuntimeBodyID).x - 2.0f) < 1e-4f);
+
+        bool slept = false;
+        for (int tick = 0; tick < 240; ++tick) {
+            scene.StepSimulation(1.0f / 60.0f, &scenePhysics);
+            if (!scenePhysics.IsActive(crateRb.RuntimeBodyID)) {
+                slept = true;
+                break;
+            }
+        }
+        assert(slept);
+        const glm::vec3 joltFinalPos = scenePhysics.GetBodyPosition(crateRb.RuntimeBodyID);
+        const Entity constCrate = crate;
+        const glm::vec3 ecsFinalPos = constCrate.GetComponent<TransformComponent>().Translation;
+        assert(glm::length(joltFinalPos - ecsFinalPos) < 1e-3f);
+        assert(glm::length(joltFinalPos - glm::vec3(scene.GetWorldTransform(crate)[3])) < 1e-3f);
+
+        const uint64_t visitedBeforeIdle = scene.GetTransformPropagationMetrics().VisitedTransforms;
+        for (int tick = 0; tick < 5; ++tick) scene.StepSimulation(1.0f / 60.0f, &scenePhysics);
+        assert(scene.GetTransformPropagationMetrics().VisitedTransforms == visitedBeforeIdle);
+        scene.OnRuntimeStop(&scenePhysics);
         std::cout << "[PASS] TestPhysicsBodyLifetimeAndSleepPublication" << std::endl;
     }
 
@@ -821,6 +1014,11 @@ namespace {
 } // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32) && defined(_DEBUG)
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
     std::cout << "=========================================" << std::endl;
     std::cout << "  Axle Shared Runtime Phases Unit Tests  " << std::endl;
     std::cout << "=========================================" << std::endl;
