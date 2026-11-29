@@ -91,6 +91,11 @@ runs at full rate by default.
   oracle covers signed coordinates, movement, reparenting, copy, destruction,
   spawn, and clear. Architecture checks and 12 CTest suites passed in Debug
   and Release. Local logs: `build/m22-b12-{Debug,Release}-gate-test.log`.
+- **M22-B2.1:** The authored `SimulationPolicyComponent` uses the Level-0
+  property codec and is editable in the Entity Inspector. Scene and prefab
+  round-trips, variant overrides, undo/redo, and headless Cooker preservation
+  and linting passed. The Debug and Release gates each passed eight suites.
+  Local logs: `build/m22-b21-{Debug,Release}-final-test.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

@@ -7,6 +7,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <map>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -103,6 +104,32 @@ namespace Axle {
     /**
      * @brief User-defined gameplay/physics/selection layer index (0..31).
      */
+    enum class SimulationTierOverride : uint8_t {
+        Automatic,
+        Full,
+        Near,
+        Far,
+        Dormant
+    };
+
+    inline constexpr std::array<const char*, 5> SimulationTierOverrideNames{
+        "Automatic", "Full", "Near", "Far", "Dormant"
+    };
+
+    struct SimulationPolicyComponent {
+        bool OptIn = false;
+        bool PinnedFullRate = false;
+        bool AllowThrottle = true;
+        bool AllowDormancy = false;
+        bool AllowPhysicsDetachment = false;
+        bool InterestPoint = false;
+        SimulationTierOverride TierOverride = SimulationTierOverride::Automatic;
+        uint32_t MaxDeferralTicks = 0;
+        int32_t Priority = 0;
+
+        bool operator==(const SimulationPolicyComponent&) const = default;
+    };
+
     struct LayerComponent {
         static constexpr u8 MaxLayerIndex = 31;
         u8 Layer = 0;

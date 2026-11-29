@@ -1905,7 +1905,7 @@ set_tests_properties(CookGraphUnitTests PROPERTIES LABELS "cooker;graph;cpu" TIM
 
 add_executable(AxleCookerLintTests EXCLUDE_FROM_ALL src/Test_CookerLintUnit.cpp)
 target_link_libraries(AxleCookerLintTests PRIVATE
-    Axle::Cooker Axle::Core Axle::Asset Axle::Animation Axle::VFX Axle::Project Axle::Plugin)
+    Axle::Cooker Axle::Core Axle::Asset Axle::Animation Axle::VFX Axle::Project Axle::Plugin Axle::SceneData)
 add_dependencies(AxleCookerLintTests AxleCooker)
 target_compile_definitions(AxleCookerLintTests PRIVATE AXLE_COOKER_EXE="$<TARGET_FILE:AxleCooker>")
 if(MSVC)

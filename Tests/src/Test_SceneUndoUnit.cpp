@@ -153,6 +153,7 @@ namespace {
         SceneTransactionHistory history;
 
         Entity box = scene.CreateEntity("PhysBox");
+        box.AddComponent<SimulationPolicyComponent>().Priority = -2;
         box.GetComponent<TransformComponent>().Translation = { 1.0f, 2.0f, 3.0f };
         box.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
         box.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Dynamic;
@@ -162,6 +163,7 @@ namespace {
 
         // Move entity & sync body
         SU_CHECK(history.BeginEntityTransaction(scene, box, "Move Box", "", physics.get()), "Begin move box");
+        box.GetComponent<SimulationPolicyComponent>().Priority = 11;
         box.GetComponent<TransformComponent>().Translation = { 10.0f, 5.0f, -4.0f };
         box.RecomputeWorldTransform();
         SU_CHECK(history.CommitTransaction(scene, physics.get()), "Commit move box");
@@ -183,6 +185,7 @@ namespace {
 
         // Undo Move Box -> Jolt body moved back to (1, 2, 3)
         SU_CHECK(history.Undo(scene, physics.get()), "Undo move box");
+        SU_CHECK(box.GetComponent<SimulationPolicyComponent>().Priority == -2, "Undo restores authored simulation policy");
         const glm::vec3 posAfterMoveUndo = physics->GetBodyPosition(box.GetComponent<RigidBody3D>().RuntimeBodyID);
         SU_CHECK(Near(box.GetComponent<TransformComponent>().Translation.x, 1.0f) &&
                  Near(posAfterMoveUndo.x, 1.0f) && Near(posAfterMoveUndo.y, 2.0f) && Near(posAfterMoveUndo.z, 3.0f),
@@ -190,6 +193,7 @@ namespace {
 
         // Redo Move Box -> (10, 5, -4)
         SU_CHECK(history.Redo(scene, physics.get()), "Redo move box");
+        SU_CHECK(box.GetComponent<SimulationPolicyComponent>().Priority == 11, "Redo restores the edited simulation policy");
         const glm::vec3 posAfterMoveRedo = physics->GetBodyPosition(box.GetComponent<RigidBody3D>().RuntimeBodyID);
         SU_CHECK(Near(posAfterMoveRedo.x, 10.0f) && Near(posAfterMoveRedo.z, -4.0f),
                  "Jolt body synchronized to (10, 5, -4) on Transform Redo");

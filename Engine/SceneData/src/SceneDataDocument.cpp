@@ -13,7 +13,8 @@ namespace {
     bool IsLevel0StructuralSection(std::string_view section) {
         return section == "TagComponent" ||
                section == "TransformComponent" ||
-               section == "HierarchyComponent";
+               section == "HierarchyComponent" ||
+               section == "SimulationPolicyComponent";
     }
 }
     bool SceneDataDocument::Deserialize(const std::string& text, SceneData& scene) {
@@ -68,7 +69,9 @@ namespace {
             }
 
             ComponentReadContext readCtx{ registry, static_cast<entt::entity>(current), nullptr, false, nullptr };
-            codecReg->Codec->ReadPropertyTree(readCtx, tree);
+            if (!codecReg->Codec->ReadPropertyTree(readCtx, tree)) {
+                throw std::invalid_argument("Invalid " + section);
+            }
             sectionLines.clear();
         };
         try {
@@ -113,12 +116,14 @@ namespace {
         const auto tagCodec = codecs.FindCodec("TagComponent");
         const auto transformCodec = codecs.FindCodec("TransformComponent");
         const auto hierarchyCodec = codecs.FindCodec("HierarchyComponent");
+        const auto policyCodec = codecs.FindCodec("SimulationPolicyComponent");
 
         for (auto entity : registry.view<IDComponent, TagComponent, TransformComponent, HierarchyComponent>()) {
             out << "  - Entity: " << uint64_t(registry.get<IDComponent>(entity).ID) << '\n';
             ComponentWriteContext writeCtx{ registry, entity, nullptr, false };
-            for (const auto& reg : { tagCodec, transformCodec, hierarchyCodec }) {
-                if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree()) continue;
+            for (const auto& reg : { tagCodec, transformCodec, hierarchyCodec, policyCodec }) {
+                if (!reg || !reg->Codec || !reg->Codec->SupportsPropertyTree() ||
+                    !reg->Codec->HasComponent(registry, entity)) continue;
                 ComponentPropertyTree tree;
                 tree.ComponentName = std::string(reg->Codec->GetComponentName());
                 if (!reg->Codec->WritePropertyTree(writeCtx, tree)) return {};

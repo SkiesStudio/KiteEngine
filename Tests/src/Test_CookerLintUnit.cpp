@@ -1,10 +1,13 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationDefinition.hpp>
 #include <Axle/AssetLinter.hpp>
+#include <Axle/DataComponents.hpp>
+#include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/ProjectCooker.hpp>
+#include <Axle/SceneDataDocument.hpp>
 #include <Axle/VFXAssetCodec.hpp>
 
 #include <chrono>
@@ -268,6 +271,12 @@ namespace {
             "      Translation: [0, 0, 0]\n"
             "      Rotation: [1, 0, 0, 0]\n"
             "      Scale: [1, 1, 1]\n"
+            "    SimulationPolicyComponent:\n"
+            "      OptIn: true\n"
+            "      AllowThrottle: true\n"
+            "      TierOverride: Far\n"
+            "      MaxDeferralTicks: 9\n"
+            "      Priority: -3\n"
             "    PrefabInstanceComponent:\n"
             "      SourceUUID: 6001\n"
             "      SourceAssetPath: prefabs/BaseProp.axleasset\n"
@@ -281,6 +290,21 @@ namespace {
         ScopedTempDir sandbox("axle_lint_pass");
         WriteBaseValidProject(sandbox.Root);
         const auto projPath = sandbox.Root / "Game.axleproj";
+        Axle::SceneData scene;
+        LINT_CHECK(Axle::SceneDataDocument::Deserialize(Axle::FileSystem::ReadTextFile(
+                   sandbox.Root / "assets/scenes/Start.axlescene"), scene), "Pure-CPU policy scene is loadable");
+        auto actor = scene.GetEntityByUUID(Axle::UUID(100));
+        LINT_CHECK(actor && actor.HasComponent<Axle::SimulationPolicyComponent>(), "Headless SceneData reads authored policy");
+        const auto& policy = actor.GetComponent<Axle::SimulationPolicyComponent>();
+        LINT_CHECK(policy.OptIn && policy.TierOverride == Axle::SimulationTierOverride::Far &&
+                   policy.Priority == -3 && policy.MaxDeferralTicks == 9, "Headless policy values match scene input");
+        Axle::SceneData resaved;
+        LINT_CHECK(Axle::SceneDataDocument::Deserialize(Axle::SceneDataDocument::Serialize(scene), resaved),
+                   "Cooker scene rewrite preserves a valid policy document");
+        auto resavedActor = resaved.GetEntityByUUID(Axle::UUID(100));
+        LINT_CHECK(resavedActor && resavedActor.HasComponent<Axle::SimulationPolicyComponent>() &&
+                   resavedActor.GetComponent<Axle::SimulationPolicyComponent>() == policy,
+                   "Cooker scene rewrite preserves authored simulation policy");
 
         const auto res1 = RunCookerProcess(
             { "lint", "--project", Axle::PathToUtf8(projPath), "--format", "json" },
@@ -311,6 +335,19 @@ namespace {
         LINT_CHECK(textRes.Launched && textRes.ExitCode == 0 &&
                    textRes.StdOut.find("AxleCooker lint PASS") != std::string::npos,
                    "Text format exits 0 cleanly");
+
+        const auto scenePath = sandbox.Root / "assets/scenes/Start.axlescene";
+        auto invalidPolicyScene = Axle::FileSystem::ReadTextFile(scenePath);
+        const std::string deferral = "MaxDeferralTicks: 9";
+        const auto deferralOffset = invalidPolicyScene.find(deferral);
+        LINT_CHECK(deferralOffset != std::string::npos, "Fixture contains a deferral setting");
+        invalidPolicyScene.replace(deferralOffset, deferral.size(), "MaxDeferralTicks: -1");
+        LINT_CHECK(Axle::FileSystem::WriteTextFile(scenePath, invalidPolicyScene), "Write invalid simulation policy");
+        const auto invalid = RunCookerProcess(
+            {"lint", "--project", Axle::PathToUtf8(projPath), "--format", "json"}, sandbox.Root);
+        LINT_CHECK(invalid.Launched && invalid.ExitCode == 1 &&
+                   invalid.StdOut.find("LINT_INVALID_SCENE") != std::string::npos,
+                   "Headless lint rejects a negative maximum deferral");
         return true;
     }
 

@@ -107,6 +107,10 @@ namespace {
 
         auto src = std::make_shared<Scene>();
         Entity root = src->CreateEntity("MegaRoot");
+        auto& policy = root.AddComponent<SimulationPolicyComponent>();
+        policy.OptIn = true;
+        policy.MaxDeferralTicks = 5;
+        policy.TierOverride = SimulationTierOverride::Near;
         auto& rootTf = root.GetComponent<TransformComponent>();
         rootTf.Translation = { 2.0f, 3.0f, -1.0f };
         rootTf.Scale = { 1.5f, 1.5f, 1.5f };
@@ -227,6 +231,9 @@ namespace {
         PhysicsScene physics;
         Entity spawned = PrefabSerializer::Deserialize(resavedPath, &dst, &physics, { 10.0f, 0.0f, -5.0f });
         PREFAB_CHECK(spawned && spawned.GetUUID() != root.GetUUID(), "Instantiate spawns fresh root UUID");
+        PREFAB_CHECK(spawned.HasComponent<SimulationPolicyComponent>() &&
+                     spawned.GetComponent<SimulationPolicyComponent>() == policy,
+                     "Instantiate preserves authored simulation policy");
         PREFAB_CHECK(physics.GetNumBodies() == 1, "Instantiate creates physics body when PhysicsScene supplied");
         PREFAB_CHECK(Near(spawned.GetComponent<TransformComponent>().Translation.x, 12.0f),
                      "Instantiate adds spawn offset");

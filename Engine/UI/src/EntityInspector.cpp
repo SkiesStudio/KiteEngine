@@ -3382,6 +3382,24 @@ namespace Axle {
             m_CustomComponentDrawer(entity);
         }
 
+        DrawComponent<SimulationPolicyComponent>("Simulation Policy", entity, [&](SimulationPolicyComponent& policy) {
+            bool changed = ImGui::Checkbox("Opt into simulation scaling", &policy.OptIn);
+            changed |= ImGui::Checkbox("Pin full rate", &policy.PinnedFullRate);
+            changed |= ImGui::Checkbox("Allow throttling", &policy.AllowThrottle);
+            changed |= ImGui::Checkbox("Allow dormancy", &policy.AllowDormancy);
+            changed |= ImGui::Checkbox("Allow physics detachment", &policy.AllowPhysicsDetachment);
+            changed |= ImGui::Checkbox("Gameplay interest point", &policy.InterestPoint);
+            int tier = static_cast<int>(policy.TierOverride);
+            if (ImGui::Combo("Tier override", &tier, SimulationTierOverrideNames.data(),
+                static_cast<int>(SimulationTierOverrideNames.size()))) {
+                policy.TierOverride = static_cast<SimulationTierOverride>(tier);
+                changed = true;
+            }
+            changed |= ImGui::InputScalar("Maximum deferral (ticks)", ImGuiDataType_U32, &policy.MaxDeferralTicks);
+            changed |= ImGui::InputInt("Priority", &policy.Priority);
+            if (changed) entity.GetSceneData()->GetRegistry().patch<SimulationPolicyComponent>(entity);
+        });
+
         DrawComponent<PlayerControllerComponent>("Player Controller", entity, [&](PlayerControllerComponent& pcc) {
             if (EditorWidgets::BeginPropertyGrid("PlayerControllerGrid", 0.35f)) {
                 EditorWidgets::PropertyRow("Auto Possess", "Possess target pawn when runtime starts");
@@ -3982,6 +4000,11 @@ namespace Axle {
             "Scripts", "PlayerControllerComponent", "Routes InputActionMap into a possessed pawn entity",
             entity.HasComponent<PlayerControllerComponent>(), true,
             [&]() { entity.AddComponent<PlayerControllerComponent>(); }
+        });
+        items.push_back({
+            "Scripts", "Simulation Policy", "Controls simulation cadence and gameplay interest",
+            entity.HasComponent<SimulationPolicyComponent>(), true,
+            [&]() { entity.AddComponent<SimulationPolicyComponent>(); }
         });
 
         const auto& registeredScripts = ScriptRegistry::GetScripts();

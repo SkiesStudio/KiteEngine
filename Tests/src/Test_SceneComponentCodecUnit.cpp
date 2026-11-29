@@ -444,6 +444,16 @@ namespace {
         auto src = std::make_shared<Axle::Scene>();
         auto e = src->CreateEntityWithUUID(Axle::UUID(4001), "LegacyAndInline");
         e.AddComponent<Axle::TagComponent>("LegacyCarrier");
+        auto& policy = e.AddComponent<Axle::SimulationPolicyComponent>();
+        policy.OptIn = true;
+        policy.PinnedFullRate = true;
+        policy.AllowThrottle = false;
+        policy.AllowDormancy = true;
+        policy.AllowPhysicsDetachment = true;
+        policy.InterestPoint = true;
+        policy.TierOverride = Axle::SimulationTierOverride::Far;
+        policy.MaxDeferralTicks = 17;
+        policy.Priority = -42;
 
         auto& vfx = e.AddComponent<Axle::VFXComponent>();
         vfx.BindingMode = Axle::VFXBindingMode::Inline;
@@ -480,6 +490,9 @@ namespace {
         auto dstE1 = dst->GetEntityByUUID(Axle::UUID(4001));
         CODEC_TEST_CHECK(dstE1 && dstE1.HasComponent<Axle::VFXComponent>(), "Inline VFX missing after YAML round-trip");
         CODEC_TEST_CHECK(dstE1.GetComponent<Axle::VFXComponent>().InlineDefinition.Name == "InlineSmoke", "Inline VFX name mismatch");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Axle::SimulationPolicyComponent>() &&
+            dstE1.GetComponent<Axle::SimulationPolicyComponent>() == policy,
+            "Canonical scene YAML round-trips all authored simulation policy fields");
         CODEC_TEST_CHECK(dst->HasPassiveSections(dstE1), "Passive section lost");
 
         auto dstE2 = dst->GetEntityByUUID(Axle::UUID(4002));

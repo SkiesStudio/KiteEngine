@@ -2,6 +2,8 @@
 #include <Axle/DataComponents.hpp>
 
 #include <algorithm>
+#include <charconv>
+#include <limits>
 #include <stdexcept>
 
 namespace Axle {
@@ -28,6 +30,44 @@ namespace Axle {
         T& EnsureComp(entt::registry& registry, entt::entity entity) {
             if (registry.all_of<T>(entity)) return registry.get<T>(entity);
             return registry.emplace<T>(entity);
+        }
+
+        constexpr std::pair<const char*, bool SimulationPolicyComponent::*> SimulationPolicyFlags[]{
+            {"OptIn", &SimulationPolicyComponent::OptIn},
+            {"PinnedFullRate", &SimulationPolicyComponent::PinnedFullRate},
+            {"AllowThrottle", &SimulationPolicyComponent::AllowThrottle},
+            {"AllowDormancy", &SimulationPolicyComponent::AllowDormancy},
+            {"AllowPhysicsDetachment", &SimulationPolicyComponent::AllowPhysicsDetachment},
+            {"InterestPoint", &SimulationPolicyComponent::InterestPoint}
+        };
+
+        const char* GetSimulationTierOverrideName(SimulationTierOverride tier) {
+            const auto index = static_cast<size_t>(tier);
+            return index < SimulationTierOverrideNames.size()
+                ? SimulationTierOverrideNames[index] : SimulationTierOverrideNames[0];
+        }
+
+        void ReadSimulationPolicyTree(const ComponentPropertyTree& tree, SimulationPolicyComponent& policy) {
+            for (const auto& [name, field] : SimulationPolicyFlags) {
+                if (const auto it = tree.Properties.find(name); it != tree.Properties.end()) {
+                    policy.*field = it->second.AsBool(policy.*field);
+                }
+            }
+            if (const auto it = tree.Properties.find("TierOverride"); it != tree.Properties.end()) {
+                const auto name = it->second.AsString();
+                const auto tier = std::find(SimulationTierOverrideNames.begin(), SimulationTierOverrideNames.end(), name);
+                if (tier != SimulationTierOverrideNames.end()) {
+                    policy.TierOverride = static_cast<SimulationTierOverride>(tier - SimulationTierOverrideNames.begin());
+                }
+            }
+            if (const auto it = tree.Properties.find("MaxDeferralTicks"); it != tree.Properties.end()) {
+                policy.MaxDeferralTicks = static_cast<uint32_t>(std::min<uint64_t>(
+                    it->second.AsUInt64(policy.MaxDeferralTicks), std::numeric_limits<uint32_t>::max()));
+            }
+            if (const auto it = tree.Properties.find("Priority"); it != tree.Properties.end()) {
+                policy.Priority = static_cast<int32_t>(std::clamp<int64_t>(it->second.AsInt(policy.Priority),
+                    std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
+            }
         }
 
         bool IsEntityRefPropertyPath(std::string_view compName, std::string_view propPath) {
@@ -227,6 +267,70 @@ namespace Axle {
                     if ((k == "EnabledSelf" || k == "VisibleSelf" || k == "HiddenInGame" || k == "EditorOnly") &&
                         CodecYaml::ParseBool(v, b)) {
                         out.Properties[k] = PropertyValue::FromBool(b);
+                    }
+                }
+                return true;
+            };
+            RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
+        }
+
+        {
+            auto cb = MakeSimpleCallbacks<SimulationPolicyComponent>("SimulationPolicyComponent");
+            cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
+                const auto& policy = ctx.Registry.get<SimulationPolicyComponent>(ctx.Entity);
+                for (const auto& [name, field] : SimulationPolicyFlags) {
+                    out.Properties[name] = PropertyValue::FromBool(policy.*field);
+                }
+                out.Properties["TierOverride"] = PropertyValue::FromString(GetSimulationTierOverrideName(policy.TierOverride));
+                out.Properties["MaxDeferralTicks"] = PropertyValue::FromUInt64(policy.MaxDeferralTicks);
+                out.Properties["Priority"] = PropertyValue::FromInt(policy.Priority);
+                return true;
+            };
+            cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
+                auto& policy = EnsureComp<SimulationPolicyComponent>(ctx.Registry, ctx.Entity);
+                ReadSimulationPolicyTree(tree, policy);
+                ctx.Registry.patch<SimulationPolicyComponent>(ctx.Entity);
+                return true;
+            };
+            cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
+                SimulationPolicyComponent policy;
+                ReadSimulationPolicyTree(tree, policy);
+                out << "    SimulationPolicyComponent:\n";
+                for (const auto& [name, field] : SimulationPolicyFlags) {
+                    out << "      " << name << ": " << (policy.*field ? "true" : "false") << "\n";
+                }
+                out << "      TierOverride: " << GetSimulationTierOverrideName(policy.TierOverride) << "\n"
+                    << "      MaxDeferralTicks: " << policy.MaxDeferralTicks << "\n"
+                    << "      Priority: " << policy.Priority << "\n";
+                return true;
+            };
+            cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
+                out.ComponentName = "SimulationPolicyComponent";
+                for (const auto& line : lines) {
+                    std::string key, value;
+                    if (!CodecYaml::TrySplitKeyValue(line, key, value)) continue;
+                    if (key == "TierOverride") {
+                        if (std::find(SimulationTierOverrideNames.begin(), SimulationTierOverrideNames.end(), value) ==
+                            SimulationTierOverrideNames.end()) return false;
+                        out.Properties[key] = PropertyValue::FromString(value);
+                    } else if (key == "MaxDeferralTicks") {
+                        uint32_t ticks = 0;
+                        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), ticks);
+                        if (error != std::errc{} || end != value.data() + value.size()) return false;
+                        out.Properties[key] = PropertyValue::FromUInt64(ticks);
+                    } else if (key == "Priority") {
+                        int32_t priority = 0;
+                        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), priority);
+                        if (error != std::errc{} || end != value.data() + value.size()) return false;
+                        out.Properties[key] = PropertyValue::FromInt(priority);
+                    } else {
+                        for (const auto& [name, field] : SimulationPolicyFlags) {
+                            if (key != name) continue;
+                            bool flag = false;
+                            if (!CodecYaml::ParseBool(value, flag)) return false;
+                            out.Properties[key] = PropertyValue::FromBool(flag);
+                            break;
+                        }
                     }
                 }
                 return true;

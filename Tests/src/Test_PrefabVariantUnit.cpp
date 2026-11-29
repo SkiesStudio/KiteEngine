@@ -82,6 +82,9 @@ namespace {
         using namespace Axle;
         Scene src;
         Entity turretRoot = src.CreateEntity("TurretRoot");
+        auto& policy = turretRoot.AddComponent<SimulationPolicyComponent>();
+        policy.OptIn = true;
+        policy.Priority = -7;
         turretRoot.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
         auto& pl = turretRoot.AddComponent<PointLightComponent>();
         pl.Color = glm::vec3(1.0f, 0.8f, 0.2f);
@@ -125,6 +128,10 @@ namespace {
             PropertyValue::FromFloat(9.5f),
             false
         });
+        variantDoc.PropertyOverrides.push_back({
+            turretIDs.RootNodeUUID, "SimulationPolicyComponent", "Priority",
+            PropertyValue::FromInt(27), false
+        });
         const auto variantPath = assets / "prefabs" / "FastTurret.axleasset";
         PV_CHECK(PrefabSerializer::SavePrefabDocument(variantPath, variantDoc), "Save FastTurret variant");
         AssetManager::Sync();
@@ -159,6 +166,11 @@ namespace {
         PV_CHECK(Near(inst1.GetComponent<PointLightComponent>().Intensity, 9.5f) &&
                  Near(inst2.GetComponent<PointLightComponent>().Intensity, 9.5f),
                  "Variant override Intensity = 9.5 applied to both instances");
+        PV_CHECK(inst1.HasComponent<SimulationPolicyComponent>() &&
+                 inst2.HasComponent<SimulationPolicyComponent>() &&
+                 inst1.GetComponent<SimulationPolicyComponent>().Priority == 27 &&
+                 inst2.GetComponent<SimulationPolicyComponent>().Priority == 27,
+                 "Both variant instances apply the simulation policy override");
         PV_CHECK(barrel1.GetComponent<CameraFollowComponent>().FollowTarget == inst1.GetUUID() &&
                  barrel1.GetComponent<PlayerControllerComponent>().PossessedPawnUUID == inst1.GetUUID(),
                  "Inst1 Barrel internal EntityRefs point to Inst1 Root");
@@ -180,6 +192,9 @@ namespace {
         Entity relBarrel1 = reloaded->GetEntityByUUID(barrel1.GetUUID());
         Entity relWatcher = reloaded->GetEntityByUUID(watcher.GetUUID());
         PV_CHECK(relInst1 && relBarrel1 && relWatcher, "All exact scene EntityUUIDs preserved on reload");
+        PV_CHECK(relInst1.HasComponent<SimulationPolicyComponent>() &&
+                 relInst1.GetComponent<SimulationPolicyComponent>().Priority == 27,
+                 "Simulation policy variant override survives scene reload");
         PV_CHECK(relWatcher.GetComponent<CameraFollowComponent>().FollowTarget == relBarrel1.GetUUID(),
                  "External scene EntityRef to prefab child survives round-trip");
         PV_CHECK(relBarrel1.GetComponent<CameraFollowComponent>().FollowTarget == relInst1.GetUUID(),
