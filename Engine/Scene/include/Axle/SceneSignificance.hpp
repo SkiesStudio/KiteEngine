@@ -10,7 +10,7 @@ namespace Axle {
 
     enum class SimulationTier : uint8_t { Full, Near, Far, Dormant };
     enum class SimulationTierReason : uint8_t {
-        NoPolicy, OptedOut, AuthoredPin, ProtectedWork, NoObserver, AuthoredOverride, Distance, Inactive
+        NoPolicy, OptedOut, AuthoredPin, ProtectedWork, NoObserver, AuthoredOverride, Distance, Inactive, ExplicitWake
     };
 
     struct SimulationDecision {
@@ -46,6 +46,7 @@ namespace Axle {
 
         bool SetSettings(const SimulationScaleSettings& settings);
         void MarkEntityChanged(entt::entity entity);
+        void RequestWake(entt::entity entity);
         void ForgetEntity(entt::entity entity);
         void ResetSession();
         void BeginTick(const SceneSpatialGrid& grid, uint64_t tick, bool runtime);
@@ -65,6 +66,7 @@ namespace Axle {
         std::unordered_map<entt::entity, SimulationDecision> m_Committed;
         std::vector<std::pair<entt::entity, SimulationDecision>> m_Pending;
         std::unordered_set<entt::entity> m_Changed;
+        std::unordered_set<entt::entity> m_ForcedWake;
         std::unordered_set<entt::entity> m_Candidates;
         entt::sparse_set m_Policies;
         entt::sparse_set m_InterestPoints;

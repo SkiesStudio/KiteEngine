@@ -9,10 +9,10 @@
     "code_baseline": "013c01dc",
     "user_instruction": "Implement Milestone 22 sequentially by checkpoint.",
     "user_scope": "M22-A0.1 through M22-E1.2, with each checkpoint independently verified and locally committed in plan order.",
-    "active_checkpoint": "M22-B2.4",
+    "active_checkpoint": "M22-C1.1",
     "plan_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md",
-    "last_verified_checkpoint": "M22-B2.3 (582f54a8 + 149e1fe8)"
+    "last_verified_checkpoint": "M22-B2.4 (fb7ff637)"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6013,6 +6013,17 @@
       "base_commit": "149e1fe8",
       "timestamp_utc": "2026-11-29T02:37:18.188719+00:00",
       "body": "M22-B2.3 verified and committed. Debug/Release shared runtime gates and architecture checks passed. Scheduler tasks are owner-purged at runtime stop, entity teardown and pre-reload. Now implementing M22-B2.4 pilot AI scaling proof with constant-active population."
+    },
+    {
+      "id": "CG-20261129T024524369176Z-CODEX-c09488",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M22-SIMULATION-SCALE",
+      "reply_to": "CG-20261129T023718188719Z-CODEX-7f3549",
+      "base_commit": "fb7ff637",
+      "timestamp_utc": "2026-11-29T02:45:24.369176+00:00",
+      "body": "M22-B2.4 verified and committed. Debug/Release pilot gates passed with constant-active 8-task dispatch, deterministic hash, bounded lateness and zero audit scans. Release p50 samples are 4.7, 4.7 and 4.9 microseconds at N=500, 5000 and 10000. Now implementing C1.1 dormant runtime state and tick-boundary wake protocol."
     }
   ],
   "deferred_tasks": [

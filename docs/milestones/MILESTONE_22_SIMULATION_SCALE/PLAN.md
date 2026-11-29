@@ -116,6 +116,13 @@ runs at full rate by default.
   lateness bounds, and zero audit scans match across runs. Debug and Release
   shared runtime gates passed, with architecture checks green. Local logs:
   `build/m22-b24-{Debug,Release}-last-test.log`.
+- **M22-C1.1:** Dormant policies now produce a Scene-owned dormant state and
+  scheduler eligibility of zero while preserving `EntityStateComponent`,
+  VFX/audio ownership, and script enablement callbacks. Explicit wake requests
+  and observer proximity are applied at the fixed-tick boundary. Debug and
+  Release shared runtime gates passed, with architecture checks green. Local
+  logs: `build/m22-c11-Debug-final2-test.log` and
+  `build/m22-c11-Release-final3-test.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -215,7 +222,7 @@ checkpoints in §4.
 
 ### Phase 51.3: Spatial Dormancy Bubble & Sparse Interpolation
 
-- [ ] **C22-05 — Spatial Dormancy Bubble & Wake-Up Protocol (`M22-C1.1`).**
+- [x] **C22-05 — Spatial Dormancy Bubble & Wake-Up Protocol (`M22-C1.1`).**
   Suspend only eligible runtime tasks when Dormant. Compose strictly with
   `EntityStateComponent::EnabledInHierarchy` without mutating authored state
   and without firing `ScriptableEntity::OnDisable()`/`OnEnable()`. Keep dormant

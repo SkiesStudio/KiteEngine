@@ -206,6 +206,7 @@ namespace Axle {
         ClearData();
         m_SpatialGrid->Clear();
         m_PendingSpatialEntities.clear();
+        m_DormantEntities.clear();
     }
 
     void Scene::QueueSpatialEntity(entt::registry&, entt::entity entity) {
@@ -214,6 +215,7 @@ namespace Axle {
 
     void Scene::RemoveSpatialEntity(entt::registry&, entt::entity entity) {
         m_PendingSpatialEntities.remove(entity);
+        m_DormantEntities.remove(entity);
         m_SpatialGrid->Remove(entity);
     }
 
@@ -236,6 +238,15 @@ namespace Axle {
 
     SimulationSignificanceStats Scene::GetSimulationSignificanceStats() const {
         return m_Significance ? m_Significance->GetStats() : SimulationSignificanceStats{};
+    }
+
+    void Scene::RequestSimulationWake(entt::entity entity) {
+        if (!m_Registry.valid(entity) || !m_Significance) return;
+        m_Significance->RequestWake(entity);
+    }
+
+    bool Scene::IsSimulationDormant(entt::entity entity) const {
+        return m_DormantEntities.contains(entity);
     }
 
     Entity Scene::FindEntityByBodyID(BodyID bodyID) {
@@ -454,6 +465,7 @@ namespace Axle {
         RefreshSpatialGrid();
         if (m_Significance && m_ActiveFixedTick) {
             m_Significance->BeginTick(*m_SpatialGrid, m_ActiveFixedTick->TickIndex, m_RuntimeActive);
+            m_Significance->CommitTick();
         }
         if (m_Scheduler && m_ActiveFixedTick) m_Scheduler->Dispatch(m_ActiveFixedTick->TickIndex);
         UpdatePlayerControllers();
@@ -536,6 +548,15 @@ namespace Axle {
         if (m_ActiveFixedTick && !m_SimulationFaulted) {
             RefreshSpatialGrid();
             if (m_Significance) m_Significance->CommitTick();
+            for (auto entity : m_Registry.view<SimulationPolicyComponent>()) {
+                const auto decision = GetSimulationDecision(entity);
+                if (decision.Tier == SimulationTier::Dormant &&
+                    m_Registry.get<SimulationPolicyComponent>(entity).AllowDormancy) {
+                    if (!m_DormantEntities.contains(entity)) m_DormantEntities.push(entity);
+                } else {
+                    m_DormantEntities.remove(entity);
+                }
+            }
             m_LastCommittedTickId = m_ActiveFixedTick->TickIndex;
             ++m_CommittedTickCount;
         }

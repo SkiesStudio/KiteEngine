@@ -58,6 +58,12 @@ namespace Axle {
         if (m_Scene.GetRegistry().all_of<SimulationPolicyComponent>(entity)) m_Changed.insert(entity);
     }
 
+    void SceneSignificance::RequestWake(entt::entity entity) {
+        if (!m_Scene.GetRegistry().valid(entity)) return;
+        m_ForcedWake.insert(entity);
+        m_Changed.insert(entity);
+    }
+
     void SceneSignificance::ForgetEntity(entt::entity entity) {
         m_Committed.erase(entity);
         m_Changed.erase(entity);
@@ -174,6 +180,9 @@ namespace Axle {
             next.IntervalTicks = 0;
         } else if (!policy->OptIn) {
             next.Reason = SimulationTierReason::OptedOut;
+        } else if (m_ForcedWake.contains(entity)) {
+            next.Reason = SimulationTierReason::ExplicitWake;
+            next.Tier = SimulationTier::Full;
         } else if (policy->PinnedFullRate || !policy->AllowThrottle) {
             next.Reason = SimulationTierReason::AuthoredPin;
         } else if (m_Pawns.contains(entity) || (animator && (animator->ApplyRootMotion || animator->RequiresPrePhysicsPose)) ||
@@ -231,6 +240,7 @@ namespace Axle {
                 m_Committed.insert_or_assign(entity, decision);
             }
         }
+        for (const auto& [entity, decision] : m_Pending) m_ForcedWake.erase(entity);
         m_Pending.clear();
     }
 

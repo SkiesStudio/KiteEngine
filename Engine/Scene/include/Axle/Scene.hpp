@@ -209,6 +209,8 @@ namespace Axle {
         const SceneSpatialGrid& GetSpatialGrid() const { return *m_SpatialGrid; }
         SimulationDecision GetSimulationDecision(entt::entity entity) const;
         SimulationSignificanceStats GetSimulationSignificanceStats() const;
+        void RequestSimulationWake(entt::entity entity);
+        bool IsSimulationDormant(entt::entity entity) const;
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
@@ -257,6 +259,7 @@ namespace Axle {
         std::unique_ptr<SceneSignificance> m_Significance;
         std::unique_ptr<SceneScheduler> m_Scheduler;
         entt::sparse_set m_PendingSpatialEntities;
+        entt::sparse_set m_DormantEntities;
 
         friend class Entity;
         friend class SimulationDriver;
